@@ -37,6 +37,11 @@ const u16* pcGameTextGlyph(const u8* s, u16* width);
  * the player opted in, in a heap block of `flags`; NULL: the disc's. */
 u8* pcGameTextMember(void* src, s32 flags);
 
+/* IDs of the status labels in a translated menu font. Returns 0 for a
+ * font that uses the running game's own IDs. */
+enum { PC_STATUS_LABEL_COUNT = 48 };
+int pcGameTextStatusLabels(const void* font, s32 labels[PC_STATUS_LABEL_COUNT]);
+
 /* A pack that prints proportionally (its pack.ini's opt-in) gave a text:
  * the printer asks pcGameTextPrint for each glyph. 0 until then. */
 extern int pcGameTextProportionalOn;

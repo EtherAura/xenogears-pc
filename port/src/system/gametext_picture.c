@@ -456,6 +456,46 @@ static int recordLength(const uint8_t* table, int size, int k, const uint8_t** r
     return length;
 }
 
+enum { US_MENU_GLYPHS = 385, MENU_OFFSETS_END = 4 + 2 * US_MENU_GLYPHS };
+static const uint8_t statusLabelTag[] = "xgmenu01";
+#define STATUS_LABEL_BYTES (sizeof(statusLabelTag) - 1 + 2 * PC_STATUS_LABEL_COUNT)
+
+/* Helsionium 1.03 uses its own glyph IDs at the original coordinates. Read
+ * those IDs from the patch's menu overlay on the player's disc. The two US
+ * discs share each of these layouts. */
+static int readStatusLabels(GtImage* image, uint16_t labels[PC_STATUS_LABEL_COUNT]) {
+    enum { LABEL_POSITIONS = 0x24B60, LABEL_GLYPHS = 0x2539C,
+           LABEL_TABLE_BYTES = 4 * PC_STATUS_LABEL_COUNT };
+    int size;
+    uint8_t* overlay = gtImageFile(image, 0x10, 5, &size);
+    int matched = overlay && size >= LABEL_GLYPHS + LABEL_TABLE_BYTES &&
+        gtSpriteFingerprint(overlay + LABEL_POSITIONS, 2 * LABEL_TABLE_BYTES) == UINT64_C(0x8b8bc8a937c6ba5e) &&
+        gtSpriteFingerprint(overlay + LABEL_GLYPHS, LABEL_TABLE_BYTES) == UINT64_C(0xf8b370de4e4d8aa8);
+    if (matched) {
+        for (int i = 0; i < PC_STATUS_LABEL_COUNT; i++)
+            labels[i] = (uint16_t)rd32(overlay + LABEL_GLYPHS + 4 * i);
+    }
+    free(overlay);
+    return matched;
+}
+
+/* The mapping travels with the loaded font across settings changes and save
+ * states. It sits between the offset array and the first sprite record. */
+int pcGameTextStatusLabels(const void* font, s32 labels[PC_STATUS_LABEL_COUNT]) {
+    const uint8_t* table = font;
+    if (!table || rd32(table) != US_MENU_GLYPHS || rd16(table + 4) != MENU_OFFSETS_END + STATUS_LABEL_BYTES)
+        return 0;
+    const uint8_t* map = table + MENU_OFFSETS_END;
+    if (memcmp(map, statusLabelTag, sizeof(statusLabelTag) - 1)) return 0;
+    map += sizeof(statusLabelTag) - 1;
+    for (int i = 0; i < PC_STATUS_LABEL_COUNT; i++) {
+        uint16_t glyph = rd16(map + 2 * i);
+        if (glyph >= US_MENU_GLYPHS && glyph != 0xFFFF) return 0;
+        labels[i] = glyph;
+    }
+    return 1;
+}
+
 /* The disc's sprite table with the source's record wherever the two differ
  * and the source's shows other pixels (a word picture: the source's own),
  * the disc's where both only point at the same pixels elsewhere (the code
@@ -463,7 +503,8 @@ static int recordLength(const uint8_t* table, int size, int k, const uint8_t** r
  * button icons, its arrows). Measured US with JP: battle 33 of 234 from JP,
  * 13 kept; menu 1 of 385 from JP, 29 kept. */
 static uint8_t* fittedSprites(const uint8_t* disc, int discSize, const uint8_t* src, int srcSize,
-                              const WordRect* a, int na, const WordRect* b, int nb, int* outSize) {
+                              const WordRect* a, int na, const WordRect* b, int nb,
+                              GtImage* image, const uint8_t* srcImage, int srcImageSize, int* outSize) {
     uint32_t n = discSize >= 8 ? rd32(disc) : 0, m = srcSize >= 8 ? rd32(src) : 0;
     if (n == 0 || n > 4096 || 4 + 2 * n > (uint32_t)discSize || m > 4096 || 4 + 2 * m > (uint32_t)srcSize) return NULL;
     /* Atelier 1.1 uses the US battle sprite IDs on both discs. Its wheel
@@ -473,10 +514,28 @@ static uint8_t* fittedSprites(const uint8_t* disc, int discSize, const uint8_t* 
     int atelierBattle = discSize == 45032 && srcSize == 42120 &&
             gtSpriteFingerprint(disc, discSize) == UINT64_C(0xd346070744937f43) &&
             gtSpriteFingerprint(src, srcSize) == UINT64_C(0x0a47aa88894a4f19);
+    uint16_t statusLabels[PC_STATUS_LABEL_COUNT];
+    int germanMenu = n == US_MENU_GLYPHS && m == US_MENU_GLYPHS &&
+            discSize == 23623 && srcSize == 21580 && srcImageSize == 41730 &&
+            gtSpriteFingerprint(disc, discSize) == UINT64_C(0x940f39a88c1e94db) &&
+            gtSpriteFingerprint(src, srcSize) == UINT64_C(0xb514429d2eed1280) &&
+            gtSpriteFingerprint(srcImage, srcImageSize) == UINT64_C(0xf5ff3953e7e65428) &&
+            readStatusLabels(image, statusLabels);
     uint8_t* out = malloc(65536);
     if (out == NULL) return NULL;
     uint32_t o = 4 + 2 * n;
     memcpy(out, disc, 4);
+    uint8_t statusGlyph[US_MENU_GLYPHS] = {0};
+    if (germanMenu) {
+        memcpy(out + o, statusLabelTag, sizeof(statusLabelTag) - 1);
+        o += sizeof(statusLabelTag) - 1;
+        for (int i = 0; i < PC_STATUS_LABEL_COUNT; i++) {
+            uint16_t glyph = statusLabels[i];
+            out[o++] = (uint8_t)glyph;
+            out[o++] = (uint8_t)(glyph >> 8);
+            if (glyph < US_MENU_GLYPHS) statusGlyph[glyph] = 1;
+        }
+    }
     int taken = 0;
     for (uint32_t k = 0; k < n; k++) {
         const uint8_t *dr = NULL, *sr = NULL;
@@ -485,7 +544,8 @@ static uint8_t* fittedSprites(const uint8_t* disc, int discSize, const uint8_t* 
         const uint8_t* rec = dr;
         int length = dl;
         if (sl > 0 && (dl != sl || memcmp(dr, sr, (size_t)dl)) &&
-            (atelierBattle || !sameRegions(sr, sl, a, na, b, nb) || (dl && !sameRegions(dr, dl, a, na, b, nb)))) {
+            (atelierBattle || (germanMenu && statusGlyph[k]) || !sameRegions(sr, sl, a, na, b, nb) ||
+             (dl && !sameRegions(dr, dl, a, na, b, nb)))) {
             rec = sr, length = sl, taken++;
         }
         if (rec == NULL || o + (uint32_t)length > 65535) {
@@ -533,7 +593,7 @@ static uint8_t* sourceMember(int d, int i, const uint8_t* src, int* size) {
             static WordRect a[64], b[64];
             int na = imageRects(pics[k].kind, discImage, discImageSize, a, 64);
             int nb = imageRects(pics[k].kind, srcImage, srcImageSize, b, 64);
-            merged = fittedSprites(disc, discSize, out, *size, a, na, b, nb, &fitted);
+            merged = fittedSprites(disc, discSize, out, *size, a, na, b, nb, im, srcImage, srcImageSize, &fitted);
         }
         free(disc);
         free(discImage);
@@ -665,7 +725,8 @@ int gtPictureExport(GtImage* disc1, GtImage* disc2, const char* dir, int sourceM
                     WordRect a[64], b[64];
                     int na = imageRects(pics[k].kind, base[k], baseSize[k], a, 64);
                     int nb = imageRects(pics[k].kind, data[k], size[k], b, 64);
-                    merged = fittedSprites(base[i], baseSize[i], data[i], size[i], a, na, b, nb, &fitted);
+                    merged = fittedSprites(base[i], baseSize[i], data[i], size[i], a, na, b, nb,
+                                           discs[d - 1], data[k], size[k], &fitted);
                 }
                 free(data[i]); data[i] = merged; size[i] = fitted;
             }

@@ -502,6 +502,25 @@ static void pictureSnapshots(void) {
     CHECK(!gtPictureSnapshot(texture, sizeof(texture), texture, sizeof(texture), GT_PICTURE_TEXTURES, &size));
 }
 
+static void statusLabels(void) {
+    enum { OFFSETS_END = 4 + 2 * 385, MAP_START = OFFSETS_END + 8,
+           FIRST_SPRITE = MAP_START + 2 * PC_STATUS_LABEL_COUNT };
+    uint8_t table[FIRST_SPRITE + 4] = {0x81, 1};
+    s32 labels[PC_STATUS_LABEL_COUNT];
+    CHECK(!pcGameTextStatusLabels(NULL, labels));
+    CHECK(!pcGameTextStatusLabels(table, labels));
+    table[4] = FIRST_SPRITE & 255;
+    table[5] = FIRST_SPRITE >> 8;
+    CHECK(!pcGameTextStatusLabels(table, labels));
+    memcpy(table + OFFSETS_END, "xgmenu01", 8);
+    table[MAP_START] = 7;
+    table[FIRST_SPRITE - 2] = table[FIRST_SPRITE - 1] = 255;
+    CHECK(pcGameTextStatusLabels(table, labels));
+    CHECK(labels[0] == 7 && labels[PC_STATUS_LABEL_COUNT - 1] == 0xFFFF);
+    table[FIRST_SPRITE - 1] = 2;
+    CHECK(!pcGameTextStatusLabels(table, labels));
+}
+
 /* A text image's pictures are kept against the running release's own
  * members (the snapshot's fingerprints, the fitted sprite tables). Without
  * this release's Disc 2 image, Disc 2 is left out and Disc 1's pictures are
@@ -559,6 +578,7 @@ int main(int argc, char** argv) {
     ownFont(argv[1]);
     proportionalPrint();
     pictureSnapshots();
+    statusLabels();
     for (int i = 2; i < argc && i <= 3; i++) roundTrip(argv[1], argv[i]); /* US disc 1, JP disc 1 */
     if (argc > 2) pictureExport(argv[1], argv[2], argc > 4 ? argv[4] : NULL);
     snapshotCapacity();

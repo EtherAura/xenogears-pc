@@ -2,7 +2,7 @@
 
 # 翻訳されたテキストで遊ぶ
 
-ダウンロードできる北米版は英語で遊べます。お手持ちの元の北米版ディスクからゲームを起動し、テキストの読み込み元として翻訳を選んでください。パッチを当てたイメージから読むのはテキストだけです。v2026.11.20 以降では、イタリア語、スペイン語、Helsionium のドイツ語、Atelier のフランス語を、パッチを当てたイメージからそのまま使えます。
+ダウンロードできる北米版は英語で遊べます。お手持ちの元の北米版ディスクからゲームを起動し、翻訳されたテキスト、フォント、ラベルの読み込み元として、パッチを当てたコピーを選んでください。v2026.11.20 以降では、**言語（Language）** で翻訳を選べます。
 
 ## 翻訳を選ぶ
 
@@ -19,6 +19,10 @@
 **Helsionium のドイツ語**では、xdelta を北米版ディスク 2 枚のコピーに当てます。ディスク 1 はバージョン 1.03-final-cd1fix、ディスク 2 はバージョン 1.03-final です。それらのイメージを **テキストイメージ** に入力して名前を付け、**言語** でその名前を選びます。移植版は、そこからドイツ語のテキストとフォントを読みます。ムービーは元の映像のままです。[Helsionium のパッチと手順](https://xenogears.helsionium.eu/deutsch/)
 
 北米版ビルドで日本語のゲームテキストを読むには、お手持ちの日本版ディスクを用意し、**言語** で **日本語（Japanese）** を選びます。インストールしたテキストパックは名前で一覧に出ます。パックには独自のムービー字幕を入れることができます。イメージパッチの場合、移植版は元のムービー映像を使うので、映像に初めから入っている文字もそのままです。読み込み元に字幕トラックがないときは、セレクターが別付けの字幕をオフにします。日本語版のバトルボイスとムービー音声は、**F1 → サウンド（Audio）** で別に設定します。[サウンドの設定](gameplay-ja.md#controls-and-audio)
+
+### ゲーム内のアクセント付き文字
+
+移植版は、選んだテキストイメージからテキストと一緒にフォントを読み込みます。Helsionium のフォントには、**ä**、**ö**、**ü**、**ß** など、ドイツ語で使う文字が含まれています。下のステータス画面では **Kämpferkappe** と **Ausrüstung** が表示されています。テキストパックにも独自のグリフを入れられます。翻訳文に必要なグリフがない場合は、元のディスクの文が表示されます。
 
 ## v2026.11.20 より前のダウンロード版
 
@@ -50,20 +54,20 @@ v2026.11.17 でフランス語の BIN を直接選ぶと、フェイのせりふ
 
 ## どの翻訳が使えるか
 
-以下の結果は **v2026.11.17 の Linux x86-64 版ダウンロードのオリジナルエンジン** で得たものです。テストの範囲は、各ディスクの会話とステータス画面 1 つ、それにディスク 1 でのバトル 1 回です。Windows、強化エンジン、ムービー字幕、最後までの通しプレイはこのテストに含まれていません。[テストしたリリース](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.17)
+以下は **Linux x86-64 版のオリジナルエンジン**での結果です。ドイツ語の会話とバトルは v2026.11.28 で撮影しました。ドイツ語のステータス画面は、上段の表示を修正した開発版で撮影しました。ほかの確認には v2026.11.17 を使いました。[v2026.11.28](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.28) · [v2026.11.17](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.17)
 
-| 翻訳 | このビルドでの結果 |
+| 翻訳 | 確認結果 |
 |---|---|
 | イタリア語 · SadNES cITy 1.2.1 | 両ディスクでイタリア語の会話と装備のテキストが表示されました。バトルでは **Attacco** と **Tempo** が表示されました。ステータスのラベルの一部は英語のままでした。[パッチと手順](https://www.sadnescity.it/traduzioni/xeno/xeno.php) |
 | スペイン語 · Romhack Hispano v1 | テキストとグラフィックを訳した版で、両ディスクにスペイン語の会話、メニューのラベル、装備の名前が表示されました。バトルのコマンドは **Atacar** でした。ステータスのラベルの一部は英語のままでした。[パッチと手順](https://xenogears.romhackhispano.org/traduccion.html) |
-| ドイツ語 · Helsionium 1.03-final-cd1fix | イタリア語やスペイン語のパッチと同じく、両ディスクの xdelta をテキストイメージとして読みます。ディスク 1 は 1.03-final-cd1fix、ディスク 2 は 1.03-final です。[パッチと手順](https://xenogears.helsionium.eu/deutsch/) |
+| ドイツ語 · Helsionium 1.03-final | ディスク 1（1.03-final-cd1fix）では、ドイツ語の会話、装備名、バトルの **Angriff** と **Zeit** が表示されました。ディスク 2（1.03-final）では、ドイツ語のナレーションが表示されました。どちらもパッチ済みイメージをテキストの読み込み元として直接使いました。[パッチと手順](https://xenogears.helsionium.eu/deutsch/) |
 | 英語 · Perfect Works Build 0.11.4 | テストしたテキストを使うには、**`story_mode_script`** プリセットでパッチを当てたご自分のイメージを使ってください。ディスク 2 で、改訂された英語のナレーションが表示されました。6 つの `all_*` プリセットはすべて、両ディスクで検証に失敗しました。`bug_fixes` と `story_mode` のイメージは検証に通りましたが、会話はテストしていません。テキストイメージを選んでも、ゲームプレイのルールは PC 版のエンジンが決めたままです。[Perfect Works のリリース](https://github.com/PWBuild-Team/Perfect_Works_Build/releases/tag/0.11.4) |
 | フランス語 · Atelier Traduction 1.1 | 個人用パックで、両ディスクにフランス語の会話と装備のテキストが表示されました。更新されたヘルパーでは、ディスク 1 のバトルのコマンドホイールに **Attaque**、ゲージに **Temps** と表示されます。[フランス語の設定](#french-with-atelier-traduction-11) |
 | ブラジルポルトガル語 · TransXeno | このチームの翻訳との互換性は**未確認**です。別に用意した 2 行だけのポルトガル語テストパックでは、足りないグリフをパックが補うと、アクセント付きの会話が表示されました。北米版の標準フォントでは、2 行とも英語に戻りました。[TransXeno の翻訳のスクリーンショット](https://transxeno.blogspot.com/2010/06/novas-imagens-da-traducao.html) |
 
 ## スクリーンショットの比較
 
-PC のスクリーンショットは公開中の Linux 版オリジナルエンジンのビルドで撮り、各場面を言語どうしで同じフレームにそろえています。PS1 のバトルのスクリーンショットは、Atelier のパッチを当てたディスクで同じコマンドホイールを写したものです。ディスク 2 のナレーションにはストーリーのネタバレがあります。
+PC のスクリーンショットでは、同じ場面を言語ごとに見比べられます。PS1 のバトルのスクリーンショットは、Atelier のパッチを当てたディスクで同じコマンドホイールを写したものです。ディスク 2 のナレーションにはストーリーのネタバレがあります。
 
 ### ディスク 1 の会話
 
@@ -73,9 +77,9 @@ PC のスクリーンショットは公開中の Linux 版オリジナルエン�
 |---|---|
 | ![北米製品版、フェイの会話](img/translations/field14-us.png) | ![フェイがフランス語で「Fiou ! Ça devrait suffire...」と話す](img/translations/field14-fr-pack.png) |
 
-| SadNES cITy イタリア語 | Romhack Hispano スペイン語 |
-|---|---|
-| ![SadNES cITy イタリア語、フェイの会話](img/translations/field14-it.png) | ![Romhack Hispano スペイン語、フェイの会話](img/translations/field14-es.png) |
+| SadNES cITy イタリア語 | Romhack Hispano スペイン語 | Helsionium ドイツ語 |
+|---|---|---|
+| ![SadNES cITy イタリア語、フェイの会話](img/translations/field14-it.png) | ![Romhack Hispano スペイン語、フェイの会話](img/translations/field14-es.png) | ![フェイのドイツ語のせりふ「Hui! Das sollte reichen...」](img/translations/field14-de.png) |
 
 ### バトルとステータス
 
@@ -85,25 +89,31 @@ PC のスクリーンショットは公開中の Linux 版オリジナルエン�
 |---|---|
 | ![PC のコマンドホイール。Attaque の上に Temps と PA](img/translations/battle-fr-wheel.png) | ![Atelier の PS1 のコマンドホイール。Attaque、Temps、PA](img/translations/battle-fr-ps1.png) |
 
-| イタリア語のバトルコマンド | スペイン語のバトルコマンド |
-|---|---|
-| ![イタリア語のバトルコマンド、バトル画面](img/translations/battle-it.png) | ![スペイン語のバトルコマンド、バトル画面](img/translations/battle-es.png) |
-
-| イタリア語のステータス画面 | スペイン語のステータス画面 | フランス語のステータス画面 |
+| イタリア語のバトルコマンド | スペイン語のバトルコマンド | ドイツ語のバトルコマンド |
 |---|---|---|
-| ![イタリア語のステータス画面](img/translations/status-it.png) | ![スペイン語のステータス画面](img/translations/status-es.png) | ![Force、Défense、Tenue de Kung Fu が表示されたフランス語のステータス画面](img/translations/status-fr-pack.png) |
+| ![イタリア語のバトルコマンド、バトル画面](img/translations/battle-it.png) | ![スペイン語のバトルコマンド、バトル画面](img/translations/battle-es.png) | ![ドイツ語のコマンドホイールに Angriff、ゲージに Zeit と表示](img/translations/battle-de.png) |
+
+| イタリア語のステータス画面 | スペイン語のステータス画面 |
+|---|---|
+| ![イタリア語のステータス画面](img/translations/status-it.png) | ![スペイン語のステータス画面](img/translations/status-es.png) |
+
+古いビルドでは、Helsionium のステータス画面で上段の文字が欠けることがあります。その場合は **種類別のテキスト設定 → ゲームのメニュー** の **Pictures with text** を **オフ（Off）** にしてゲームのメニューを開き直すと、北米版のラベルが表示されます。
+
+| フランス語のステータス画面 | ドイツ語のステータス画面 |
+|---|---|
+| ![Force、Défense、Tenue de Kung Fu が表示されたフランス語のステータス画面](img/translations/status-fr-pack.png) | ![上段に Level、Erfahr.、Nächster Level、装備欄に Kämpferkappe などが表示されたドイツ語のステータス画面](img/translations/status-de.png) |
 
 ### ディスク 2 のナレーション
 
-ナレーションの同じ場面で、Perfect Works の `story_mode_script` プリセットによる言い回しの変更と、フランス語、イタリア語、スペイン語の訳文を見比べられます。
+ナレーションの同じ場面で、Perfect Works の `story_mode_script` プリセットによる言い回しの変更と、フランス語、イタリア語、スペイン語、ドイツ語の訳文を見比べられます。
 
 | 北米製品版 | Atelier Français 1.1 パック | Perfect Works 英語版 |
 |---|---|---|
 | ![北米製品版、ディスク 2 のナレーション](img/translations/field618-us.png) | ![「J’étais impuissant...」で始まるフランス語のディスク 2 のナレーション](img/translations/field618-fr-pack.png) | ![Perfect Works 英語版、ディスク 2 のナレーション](img/translations/field618-pw-story.png) |
 
-| SadNES cITy イタリア語 | Romhack Hispano スペイン語 |
-|---|---|
-| ![SadNES cITy イタリア語、ディスク 2 のナレーション](img/translations/field618-it.png) | ![Romhack Hispano スペイン語、ディスク 2 のナレーション](img/translations/field618-es.png) |
+| SadNES cITy イタリア語 | Romhack Hispano スペイン語 | Helsionium ドイツ語 |
+|---|---|---|
+| ![SadNES cITy イタリア語、ディスク 2 のナレーション](img/translations/field618-it.png) | ![Romhack Hispano スペイン語、ディスク 2 のナレーション](img/translations/field618-es.png) | ![「Ich war machtlos...」で始まるドイツ語のディスク 2 のナレーション](img/translations/field618-de.png) |
 
 ### ブラジルポルトガル語のフォントの確認
 

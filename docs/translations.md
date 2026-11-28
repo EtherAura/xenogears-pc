@@ -3,9 +3,8 @@ English | [日本語](translations-ja.md)
 # Playing with translated text
 
 The US download plays in English. Start the game from your original US
-discs and select a translation as its text source; the patched images are
-read only for their text. Italian, Spanish, Helsionium's German and Atelier's
-French work straight from patched images in v2026.11.20 and later.
+discs and select the patched copies as a source for translated text, fonts
+and labels. In v2026.11.20 and later, choose the translation under **Language**.
 
 ## Choose a translation
 
@@ -47,6 +46,15 @@ port keeps the original movie video, including any text already in that
 video. The selector turns separate subtitles off when the source has no
 track. Japanese battle voices and movie audio have separate settings under
 **F1 → Audio**. [Audio settings](gameplay.md#controls-and-audio)
+
+### Accented letters in game text
+
+The port reads the font from the selected text image along with its text.
+Helsionium's font supplies German letters such as **ä**, **ö**, **ü** and
+**ß**. The status screenshot below shows **Kämpferkappe** and
+**Ausrüstung**. Text packs can supply their own glyphs too. If the game
+cannot draw a translated line with the available glyphs, it shows the
+original disc's line.
 
 ## Downloads before v2026.11.20
 
@@ -102,23 +110,23 @@ images and account for those slots themselves. [Direct-image result](img/transla
 
 ## Which translations work?
 
-These results are from the **Original engine in the Linux x86-64 download
-of v2026.11.17**. Testing covered dialogue and a status screen on each disc,
-plus a Disc 1 battle. Windows, Enhanced, movie subtitles and a complete
-playthrough were outside this test. [Tested release](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.17)
+These results use the **Original engine on Linux x86-64**. The German
+dialogue and battle captures use v2026.11.28. The German status screenshot
+uses a development build with the corrected header. The other results use
+v2026.11.17. [v2026.11.28](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.28) · [v2026.11.17](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.17)
 
-| Translation | Result on this build |
+| Translation | Observed result |
 |---|---|
 | Italian · SadNES cITy 1.2.1 | Both discs showed Italian dialogue and equipment text. The battle showed **Attacco** and **Tempo**. Some status labels stayed in English. [Patch and instructions](https://www.sadnescity.it/traduzioni/xeno/xeno.php) |
 | Spanish · Romhack Hispano v1 | The text-and-graphics edition showed Spanish dialogue, menu labels and equipment names on both discs. The battle command read **Atacar**. Some status labels stayed in English. [Patch and instructions](https://xenogears.romhackhispano.org/traduccion.html) |
-| German · Helsionium 1.03-final-cd1fix | An xdelta of both US discs, read as a text image the same way as the Italian and Spanish patches. Disc 1 is 1.03-final-cd1fix and Disc 2 is 1.03-final. [Patch and instructions](https://xenogears.helsionium.eu/deutsch/) |
+| German · Helsionium 1.03-final | Disc 1 (1.03-final-cd1fix) showed German dialogue, equipment names and the battle labels **Angriff** and **Zeit**. Disc 2 (1.03-final) showed German narration. Both discs were used directly as text images. [Patch and instructions](https://xenogears.helsionium.eu/deutsch/) |
 | English · Perfect Works Build 0.11.4 | Use your own images patched with the **`story_mode_script`** preset for the tested text option. Revised English narration appeared on Disc 2. All six `all_*` presets failed verification on both discs. The `bug_fixes` and `story_mode` images passed verification, but their dialogue was untested. Selecting a text image leaves gameplay rules under the control of the PC engine. [Perfect Works release](https://github.com/PWBuild-Team/Perfect_Works_Build/releases/tag/0.11.4) |
 | French · Atelier Traduction 1.1 | The personal pack showed French dialogue and equipment text on both discs. With the updated helper, the Disc 1 battle wheel reads **Attaque** and the gauge reads **Temps**. [French setup](#french-with-atelier-traduction-11) |
 | Brazilian Portuguese · TransXeno | Compatibility with the team's translation is **unverified**. In a separate two-line Portuguese test pack, accented dialogue appeared when the pack supplied the missing glyphs. With the stock US font, both lines fell back to English. [TransXeno's translation screenshots](https://transxeno.blogspot.com/2010/06/novas-imagens-da-traducao.html) |
 
 ## Screenshot comparisons
 
-The PC screenshots use the published Linux Original build, with each scene captured at the same frame across languages. The PS1 battle screenshot shows the same command wheel from Atelier’s patched disc. The Disc 2 narration contains a story spoiler.
+The PC screenshots show the same scenes across languages. The PS1 battle screenshot shows the same command wheel from Atelier’s patched disc. The Disc 2 narration contains a story spoiler.
 
 ### Disc 1 dialogue
 
@@ -128,9 +136,9 @@ Fei says “Whew! That about does it...” in US retail and “Fiou ! Ça devrai
 |---|---|
 | ![US retail, Fei’s dialogue](img/translations/field14-us.png) | ![Fei says “Fiou ! Ça devrait suffire...” in French](img/translations/field14-fr-pack.png) |
 
-| SadNES cITy Italian | Romhack Hispano Spanish |
-|---|---|
-| ![SadNES cITy Italian, Fei’s dialogue](img/translations/field14-it.png) | ![Romhack Hispano Spanish, Fei’s dialogue](img/translations/field14-es.png) |
+| SadNES cITy Italian | Romhack Hispano Spanish | Helsionium German |
+|---|---|---|
+| ![SadNES cITy Italian, Fei’s dialogue](img/translations/field14-it.png) | ![Romhack Hispano Spanish, Fei’s dialogue](img/translations/field14-es.png) | ![Fei’s German dialogue reading “Hui! Das sollte reichen...”](img/translations/field14-de.png) |
 
 ### Battle and status
 
@@ -140,25 +148,33 @@ On the Disc 1 battle wheel, the French command **Attaque** and the **Temps** gau
 |---|---|
 | ![PC battle wheel showing Attaque with Temps and PA above it](img/translations/battle-fr-wheel.png) | ![Atelier’s PS1 battle wheel showing Attaque, Temps and PA](img/translations/battle-fr-ps1.png) |
 
-| Italian battle commands | Spanish battle commands |
-|---|---|
-| ![Italian battle commands, battle](img/translations/battle-it.png) | ![Spanish battle commands, battle](img/translations/battle-es.png) |
-
-| Italian status screen | Spanish status screen | French status screen |
+| Italian battle commands | Spanish battle commands | German battle commands |
 |---|---|---|
-| ![Italian status screen](img/translations/status-it.png) | ![Spanish status screen](img/translations/status-es.png) | ![French status screen with Force, Défense and Tenue de Kung Fu](img/translations/status-fr-pack.png) |
+| ![Italian battle commands, battle](img/translations/battle-it.png) | ![Spanish battle commands, battle](img/translations/battle-es.png) | ![German battle wheel with Angriff and a Zeit gauge](img/translations/battle-de.png) |
+
+| Italian status screen | Spanish status screen |
+|---|---|
+| ![Italian status screen](img/translations/status-it.png) | ![Spanish status screen](img/translations/status-es.png) |
+
+Older builds can clip Helsionium's status header. If this happens, set
+**Pictures with text** to **Off** under **Individual text settings → Game
+menus** and reopen the game menu to use the original US labels.
+
+| French status screen | German status screen |
+|---|---|
+| ![French status screen with Force, Défense and Tenue de Kung Fu](img/translations/status-fr-pack.png) | ![German status screen showing Level, Erfahr. and Nächster Level above equipment names including Kämpferkappe](img/translations/status-de.png) |
 
 ### Disc 2 narration
 
-The same moment in the narration shows a wording change with the Perfect Works `story_mode_script` preset and translated lines in French, Italian and Spanish.
+The same moment in the narration shows a wording change with the Perfect Works `story_mode_script` preset and translated lines in French, Italian, Spanish and German.
 
 | US retail | Atelier Français 1.1 pack | Perfect Works English |
 |---|---|---|
 | ![US retail, Disc 2 narration](img/translations/field618-us.png) | ![French Disc 2 narration beginning “J’étais impuissant...”](img/translations/field618-fr-pack.png) | ![Perfect Works English, Disc 2 narration](img/translations/field618-pw-story.png) |
 
-| SadNES cITy Italian | Romhack Hispano Spanish |
-|---|---|
-| ![SadNES cITy Italian, Disc 2 narration](img/translations/field618-it.png) | ![Romhack Hispano Spanish, Disc 2 narration](img/translations/field618-es.png) |
+| SadNES cITy Italian | Romhack Hispano Spanish | Helsionium German |
+|---|---|---|
+| ![SadNES cITy Italian, Disc 2 narration](img/translations/field618-it.png) | ![Romhack Hispano Spanish, Disc 2 narration](img/translations/field618-es.png) | ![German Disc 2 narration beginning “Ich war machtlos...”](img/translations/field618-de.png) |
 
 ### Brazilian Portuguese font check
 
