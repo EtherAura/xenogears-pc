@@ -47,6 +47,8 @@ extern "C" {
 #include "system/backlog.h"
 int pcFreeCameraEnabled(void); /* port/src/system/freecam.c */
 void pcFreeCameraSet(int on);
+int pcFreeCameraWallTransparency(void);
+void pcFreeCameraSetWallTransparency(int on);
 int pcFirstPersonEnabled(void);
 void pcFirstPersonSet(int on);
 int pcFirstPersonNavigation(void);
@@ -482,6 +484,8 @@ std::vector<Spec>& table() {
     }
     add("free_camera", N_("Free camera in fields"), [](int) { return pcFreeCameraEnabled(); },
         [](int, int v) { pcFreeCameraSet(v); }, 0);
+    add("free_camera_wall_transparency", N_("Wall transparency"), [](int) { return pcFreeCameraWallTransparency(); },
+        [](int, int v) { pcFreeCameraSetWallTransparency(v); }, 0);
     add("first_person_look", N_("First-person look"), [](int) { return pcFirstPersonEnabled(); },
         [](int, int v) { pcFirstPersonSet(v); }, 0);
     add("first_person_navigation", N_("First-person navigation"), [](int) { return pcFirstPersonNavigation(); },
@@ -1526,6 +1530,7 @@ const std::vector<Preset>& presets() {
                 {"mouse_target", 0, nullptr},
                 {"mouse_camera", 0, nullptr},
                 {"free_camera", 1, nullptr},
+                {"free_camera_wall_transparency", 0, nullptr},
                 {"first_person_look", 1, nullptr},
                 {"first_person_navigation", 1, nullptr},
                 {"camera_invert_x", 0, nullptr},

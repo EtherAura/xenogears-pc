@@ -2447,6 +2447,15 @@ msgstr "遊戲的相機"
 msgid "Free camera"
 msgstr "自由視角"
 
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Wall transparency"
+msgstr "牆面透明"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Fade walls and scenery that hide the character while using the free camera."
+msgstr "使用自由視角時，讓遮住角色的牆面和場景物件變得透明。"
+
 #: port/src/extras/maps.cpp
 msgid "Animate"
 msgstr "動畫"

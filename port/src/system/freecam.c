@@ -94,8 +94,8 @@ static struct {
  * degrees above the tilt asked for and raised it in 2-degree jumps as the party walked (the
  * picture shook). Nothing needed clearing there: the near walls are back faces from outside the
  * room and are not drawn, the dollhouse view of the game's own interior shots. Outdoors, behind
- * a house, the house filled the view lifted or not. Scenery covering the party fades
- * (pcSceneryFade) either way. XG_FREECAM_WALLS=1 lifts as before (A/B).
+ * a house, the house filled the view lifted or not. Wall transparency is a separate
+ * setting (pcSceneryFade). XG_FREECAM_WALLS=1 lifts as before (A/B).
  *
  * The camera's offset from its target, laid on the floor, is followed through the tracked actor's
  * walkmesh from the actor (triangle to neighbouring triangle across the edge the line leaves by).
@@ -211,6 +211,15 @@ int pcFreeCameraEnabled(void) {
     return fc.forced || sweepRequested() || settingsBool("free_camera", 0);
 }
 void pcFreeCameraSet(int on) { settingsSetInt("free_camera", on ? 1 : 0); settingsSave(); }
+
+int pcFreeCameraWallTransparency(void) { return settingsBool("free_camera_wall_transparency", 0); }
+
+void pcFreeCameraSetWallTransparency(int on) {
+    settingsDescribe("free_camera_wall_transparency", "free_camera_wall_transparency: 1: fade scenery that hides "
+                                                      "the tracked character in free camera, 0: off (default)");
+    settingsSetInt("free_camera_wall_transparency", on ? 1 : 0);
+    settingsSave();
+}
 
 static int playerCamera(void) {
     /* Rooms where L1/R1 may not turn the game's camera (dolly set/stop 0xFF, op 0x99 flag
@@ -468,7 +477,8 @@ int pcFreeCameraActive(void) {
     static int fade = -1;
     if (fade < 0) { const char* e = getenv("XG_FREECAM_FADE"); fade = !(e && *e == '0'); }
     return !look.active && fade && !sw.on && fc.blend > 0 &&
-           (fabs(fc.turn) > 0.03 || fabs(fc.pitch - fc.gamePitch) > 0.03 || fabs(fc.zoom - 1) > 0.02);
+           (fabs(fc.turn) > 0.03 || fabs(fc.pitch - fc.gamePitch) > 0.03 || fabs(fc.zoom - 1) > 0.02) &&
+           pcFreeCameraWallTransparency();
 }
 
 void pcFieldCamera(VECTOR* eye, VECTOR* at) {

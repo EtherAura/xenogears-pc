@@ -6,6 +6,8 @@
 #include <vulkan/vulkan.h>
 extern "C" int pcFreeCameraEnabled(void); /* port/src/system/freecam.c */
 extern "C" void pcFreeCameraSet(int on);
+extern "C" int pcFreeCameraWallTransparency(void);
+extern "C" void pcFreeCameraSetWallTransparency(int on);
 extern "C" int pcFirstPersonEnabled(void);
 extern "C" void pcFirstPersonSet(int on);
 extern "C" int pcFirstPersonNavigation(void);
@@ -2553,6 +2555,13 @@ void cameraSection() {
                       "game's view. Scenes and rooms with a fixed camera keep the game's."));
         if (touchRowsWanted()) hint("By touch: the touch pad's Buttons and sticks layout (Controls > Touch pad); its right stick is the camera's.");
         overrideNote("free_camera");
+    }
+
+    if (row("Wall transparency", "free_camera_wall_transparency", opt::ENHANCED)) {
+        bool on = pcFreeCameraWallTransparency() != 0;
+        if (offOnList("##free_camera_wall_transparency", &on)) pcFreeCameraSetWallTransparency(on);
+        hint("Fade walls and scenery that hide the character while using the free camera.");
+        overrideNote("free_camera_wall_transparency");
     }
 
     if (row("First-person look", "first_person_look", opt::ENHANCED)) {

@@ -7024,6 +7024,15 @@ msgstr "ゲームのカメラ"
 msgid "Free camera"
 msgstr "自由カメラ"
 
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Wall transparency"
+msgstr "かべの透過"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Fade walls and scenery that hide the character while using the free camera."
+msgstr "自由カメラでキャラクターを隠すかべや背景の一部を半透明にします。"
+
 #: port/src/extras/maps.cpp
 msgid "Animate"
 msgstr "動かす"

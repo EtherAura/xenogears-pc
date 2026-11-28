@@ -2574,6 +2574,17 @@ msgstr "La caméra du jeu"
 msgid "Free camera"
 msgstr "Caméra libre"
 
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Wall transparency"
+msgstr "Transparence des murs"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Fade walls and scenery that hide the character while using the free camera."
+msgstr ""
+"Rend transparents les murs et les éléments du décor qui masquent le "
+"personnage avec la caméra libre."
+
 #: port/src/extras/maps.cpp
 msgid "Animate"
 msgstr "Animé"

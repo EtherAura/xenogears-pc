@@ -2552,6 +2552,17 @@ msgstr "Камера игры"
 msgid "Free camera"
 msgstr "Свободная камера"
 
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Wall transparency"
+msgstr "Прозрачность стен"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Fade walls and scenery that hide the character while using the free camera."
+msgstr ""
+"Делает стены и детали окружения прозрачными, если они закрывают персонажа "
+"при свободной камере."
+
 #: port/src/extras/maps.cpp
 msgid "Animate"
 msgstr "анимационный"
