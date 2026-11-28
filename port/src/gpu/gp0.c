@@ -133,6 +133,7 @@ static struct {
     TextureRequest glyphSource; /* authenticated glyph/Cel canvas shared by both halves */
     /* A 2D-class polygon's sampled texels, both halves together (flatSpanTexels). */
     int flatUvValid; uint32_t flatUvMin, flatUvMax;
+    const PVertex* spriteCellQuad; /* only while drawing an authenticated sprite cell */
     int poseSkip; /* a part its actor's pose replaced in the copy (spritePose) */
     TextureSample sample;
     TextureSample packMips;
@@ -986,6 +987,18 @@ static void sceneVertexZ(HiVertex* o, const PVertex* p) {
     o->z = o->z < 0 ? -p->depth : p->depth;
 }
 
+static void hiSpriteCellUv(HiVertex* o, const PVertex* p) {
+    if (!gp.spriteCellQuad || !(o->mode & DRAW_TEXTURED)) return;
+    int corner = (int)(p - gp.spriteCellQuad);
+    o->uvMin = gp.flatUvMin;
+    o->uvMax = gp.flatUvMax;
+    /* At the projected position the shader adds half a texel. Start at
+     * the cell's low boundary and end just past its last texel. */
+    o->u = (corner & 1) ? (int16_t)o->uvMax + 0.5f : (int16_t)o->uvMin - 0.5f;
+    o->v = (corner & 2) ? (int16_t)(o->uvMax >> 16) + 0.5f : (int16_t)(o->uvMin >> 16) - 0.5f;
+    o->mode |= DRAW_PRECISE;
+}
+
 void gp0SceneDepth(int on, float z) {
     if (on && !gp.sceneOn) gp.scratchOn = gp.stagedCount = 0; /* a scene's walk starts: nothing staged yet */
     gp.sceneOn = on;
@@ -1019,6 +1032,7 @@ static void recordCapturedTriangle(const PVertex* a,const PVertex* b,const PVert
         const PVertex* p=points[k];
         hiVertex(&owned[k],precise?p->preciseX:(float)p->x,precise?p->preciseY:(float)p->y,
             (float)p->u,(float)p->v,(float)p->r,(float)p->g,(float)p->b,mode,tex,lo,hi);
+        if (enhanced) hiSpriteCellUv(&owned[k], p);
         if(precise&&hiresPerspective())owned[k].w=p->depth/4096.0f;
         sceneVertexZ(&owned[k],p);
     }
@@ -1142,6 +1156,7 @@ static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t t
         hiVertex(&out[k], p->precise ? p->preciseX : (float)p->x, p->precise ? p->preciseY : (float)p->y,
                  (float)p->u, (float)p->v, (float)p->r, (float)p->g, (float)p->b, drawMode, tex,
                  lo, hi);
+        hiSpriteCellUv(&out[k], p);
         if (p->precise && hiresPerspective()) out[k].w = p->depth / 4096.0f;
         sceneVertexZ(&out[k], p);
         if (precision) {
@@ -1345,6 +1360,7 @@ static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uin
         hiVertex(&o[i], p[i]->precise ? p[i]->preciseX : (float)p[i]->x,
                  p[i]->precise ? p[i]->preciseY : (float)p[i]->y, (float)p[i]->u, (float)p[i]->v, (float)p[i]->r,
                  (float)p[i]->g, (float)p[i]->b, mode, tex, uvMin, uvMax);
+        hiSpriteCellUv(&o[i], p[i]);
         if (probeSolid) { o[i].r = o[i].g = o[i].b = 248; }
         if (p[i]->precise && hiresPerspective()) o[i].w = p[i]->depth / 4096.0f;
         sceneVertexZ(&o[i], p[i]);
@@ -2690,11 +2706,13 @@ static void hiSliver(const PVertex* a, const PVertex* b, const PVertex* c, uint3
     if (mode & DRAW_TEXTURED) {
         triangleReads(&reads, a, b, c, tpage, clut, uv);
     }
-    prepareFaceTexture(a, b, c, mode,tpage | clut<<16,uvWord(uv[0],uv[2]),uvWord(uv[1],uv[3]),box,&reads);
+    uint32_t lo = gp.spriteCellQuad ? gp.flatUvMin : uvWord(uv[0], uv[2]);
+    uint32_t hi = gp.spriteCellQuad ? gp.flatUvMax : uvWord(uv[1], uv[3]);
+    prepareFaceTexture(a, b, c, mode, tpage | clut << 16, lo, hi, box, &reads);
     if (!batchAddHi(box, &reads)) {
         return;
     }
-    hiTriangle(a, b, c, mode, tpage | clut << 16, uvWord(uv[0], uv[2]), uvWord(uv[1], uv[3]), perimeter);
+    hiTriangle(a, b, c, mode, tpage | clut << 16, lo, hi, perimeter);
 }
 
 static void triangle(const PVertex* a, const PVertex* b, const PVertex* c, uint32_t mode, uint32_t tpage,
@@ -3192,6 +3210,35 @@ static void spriteCellFromCorners(const PVertex* v, uint32_t tpage, uint32_t clu
     gp.flatUvMax = uvWord(cell.u + cell.w - 1, cell.v + cell.h - 1);
 }
 
+/* Sprite actors lay out their parts in full cell widths and heights. The
+ * packet's inclusive UV endpoints are for the PS1's integer sampler. Using
+ * them as display-copy endpoints stretches the texel rows and can expose
+ * a transparent row where two parts should meet. The submitter records the
+ * actual cell before shifting the packet UVs for a mirror. */
+static int setupSpriteCell(const PVertex* v, const void* firstCorner, uint32_t tpage, uint32_t clut) {
+    PoseGroup* group = widePoseGroup(gp.pkt->poseGroup);
+    if (!group || gvkHiScale() <= 1 || ((tpage >> 7) & 3) >= 2 || textureUsePack(PC_TEX_SPRITE)) return 0;
+    for (int i = 0; i < group->n; i++) {
+        const PosePart* part = &group->part[i];
+        if (part->xy[0] != firstCorner) continue;
+        const TextureRequest* cell = &part->cell;
+        int u = cell->u, y = cell->v, lastU = u + cell->w - 1, lastV = y + cell->h - 1;
+        if (cell->tpage != tpage || cell->clut != clut || cell->w <= 0 || cell->h <= 0 ||
+            u < 0 || y < 0 || lastU > 255 || lastV > 255) return 0;
+        int mirrored = v[3].x < v[0].x;
+        int packetU = u - (mirrored && u > 0);
+        for (int k = 0; k < 4; k++) {
+            if (v[k].u != ((k & 1) ? (uint8_t)(lastU - mirrored) : packetU) ||
+                v[k].v != ((k & 2) ? lastV : y)) return 0;
+        }
+        gp.flatUvMin = uvWord(u, y);
+        gp.flatUvMax = uvWord(lastU, lastV);
+        gp.spriteCellQuad = v;
+        return 1;
+    }
+    return 0;
+}
+
 /* Both draws of one packet use the same address-validated projections.
  * Coordinate offsets and wrapping are still checked in each target. */
 static unsigned packetProjectionChecked, packetProjectionValid;
@@ -3376,13 +3423,14 @@ static void polygon(void) {
     if (quad && textured && gp.pkt && gp.pkt->poseGroup && gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE &&
         gvkHiScale() && textureUseSpriteCel(PC_TEX_SPRITE) && textureSpriteCelEnabled())
         gp.poseSkip = spritePose(widePoseGroup(gp.pkt->poseGroup), mode, &v[0]);
-    /* Flat pixel art (every class but 3D and the portraits, which keep their
-     * own canvas clamp): the hi-res copy and the smooth-motion recording
-     * clamp to the texels the native walk samples over the whole polygon. */
+    /* Use whole authored cells for registered sprites. Other flat pixel
+     * art clamps to the native walk's texels over the whole polygon. */
     gp.flatUvValid = 0;
     if (textured && gvkHiScale() && gp.pkt && gp.pkt->classified && gp.pkt->texClass != PC_TEX_3D &&
         !PC_TEX_IS_PORTRAIT(gp.pkt->texClass)) {
-        if (!gp.wide && gp.replayed && gp.wideUv.flatSaved) {
+        if (quad && !gp.poseSkip && !gp.texWindow && gp.pkt->texClass == PC_TEX_SPRITE && setupSpriteCell(v, addr[0], tpage, clut)) {
+            gp.flatUvValid = 1;
+        } else if (!gp.wide && gp.replayed && gp.wideUv.flatSaved) {
             gp.flatUvValid = gp.wideUv.flatValid; gp.flatUvMin = gp.wideUv.flatMin; gp.flatUvMax = gp.wideUv.flatMax;
         } else {
             gp.flatUvValid = flatSpanTexels(v, !firstInvalid, quad && !secondInvalid, 1, &gp.flatUvMin, &gp.flatUvMax);
@@ -3409,6 +3457,7 @@ static void polygon(void) {
         triangle(&v[1], &v[2], &v[3], mode, tpage, clut, 6);
     }
     gp.flatUvValid = 0;
+    gp.spriteCellQuad = NULL;
     gp.poseSkip = 0;
     gp.portraitSource = (TextureRequest){0};
     gp.glyphSource = (TextureRequest){0};

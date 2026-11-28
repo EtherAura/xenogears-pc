@@ -593,8 +593,9 @@ void main() {
     // centre. A 1:1 map (2D) gives each texel an exact N x N block.
     // Projected 3D faces instead sample at the actual covered position.
     // A native-block shift can cross a thin face or a quad's diagonal,
-    // selecting another texture strip as the face turns. Keep sprite,
-    // HUD, text and integer-fallback sampling on the native block grid.
+    // selecting another texture strip as the face turns. Sprite actor
+    // cells with explicit texel boundaries also sample at their projected
+    // position. Other pixel art keeps its native-block sampling phase.
     float shift = (vMode & DRAW_PRECISE) != 0u ? 0.0 : (0.5 - 0.5 * float(n)) / step;
     vec2 uvDx = dFdx(vUV), uvDy = dFdy(vUV);
     vec2 uvAt = vUV + shift * (uvDx + uvDy) + 0.5;

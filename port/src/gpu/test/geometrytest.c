@@ -41,6 +41,52 @@ static void quad(POLY_F4* p, int x0, int y0, int x1, int y1, double dx, double d
     tag(&p->x0, dx, dy, 1000); tag(&p->x1, dx, dy, 1000);
     tag(&p->x2, dx, dy, 1000); tag(&p->x3, dx, dy, 1000);
 }
+
+/* Bledavik's festival NPC has the head over the transparent top of the
+ * torso cell. At this projection they touch between native sample rows. */
+static int spriteCellJoin(int mirrored) {
+    uint16_t texels[8 * 17] = {0};
+    uint16_t palette[16] = {0, 31, 31 << 5};
+    RECT tex = {704, 0, 8, 17}, clut = {800, 0, 16, 1};
+    for (int y = 0; y < 17; y++) {
+        for (int x = 0; x < 4; x++) {
+            texels[y * 8 + x] = y < 13 ? 0x1111 : 0;
+            texels[y * 8 + 4 + x] = y >= 5 ? 0x2222 : 0;
+        }
+    }
+    LoadImage(&tex, (u32*)texels);
+    LoadImage(&clut, (u32*)palette);
+    POLY_FT4 cells[2];
+    OTag table;
+    ClearOTagR(&table, 1);
+    for (int i = 1; i >= 0; i--) {
+        POLY_FT4* p = &cells[i];
+        int top = i ? 93 : 87, bottom = i ? 104 : 96, height = i ? 17 : 13;
+        double topOffset = i ? .42578125 : 1.05078125;
+        double bottomOffset = i ? .84765625 : .78515625;
+        SetPolyFT4(p); SetShadeTex(p, 1);
+        p->tpage = GetTPage(0, 0, 704, 0); p->clut = GetClut(800, 0);
+        p->x0 = p->x2 = mirrored ? 56 : 45;
+        p->x1 = p->x3 = mirrored ? 45 : 56;
+        p->y0 = p->y1 = top; p->y2 = p->y3 = bottom;
+        p->u0 = p->u2 = i * 16 - (i && mirrored);
+        p->u1 = p->u3 = i * 16 + 15 - mirrored;
+        p->v0 = p->v1 = 0; p->v2 = p->v3 = height - 1;
+        tag(&p->x0, 0, topOffset, 1000); tag(&p->x1, 0, topOffset, 1000);
+        tag(&p->x2, 0, bottomOffset, 1000); tag(&p->x3, 0, bottomOffset, 1000);
+        pcTextureClass(p, PC_TEX_SPRITE);
+        pcSpritePosePart(cells, p, &p->x0, &p->x1, &p->x2, p->tpage, p->clut, i * 16, 0, 16, height);
+        AddPrim(&table, p);
+    }
+    clear(); DrawOTag(&table); DrawSync(0);
+    uint16_t native[2];
+    RECT join = {50, 96, 1, 2};
+    StoreImage(&join, (u32*)native);
+    CHECK(native[0] == (31 | 31 << 10)); /* the original rasterizer shows a gap */
+    CHECK(hiPixel(200, 387) == 0x0000ff && hiPixel(200, 388) == 0x00ff00);
+    CHECK(hiPixel(223, 388) == 0x00ff00);
+    return 0;
+}
 int main(void) {
     testSetEnv("XG_SETTINGS", "none");
     CHECK(SDL_Init(SDL_INIT_VIDEO));
@@ -108,6 +154,7 @@ int main(void) {
     CHECK((int)(hiPixel(241, 200) & 255) == 123);
     CHECK(memcmp(exact, again, sizeof(exact)) == 0);
     hiresSetPerspective(1);
+    if (spriteCellJoin(0) || spriteCellJoin(1)) return 1;
 
     /* A clipped affine walker starts at u=15 here. Projective sampling at
      * that same edge needs u=6, inside the vertex patch but outside the
