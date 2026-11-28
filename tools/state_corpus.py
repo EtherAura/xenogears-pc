@@ -114,6 +114,7 @@ OFF_TEXT = b"slots that other versions load come in a later release"  # statepor
 # image holds less of it is taken for portable and its corpus fails (no portable slot): held, never passed.
 OFF_MARK = OFF_TEXT[:32]
 SAFE_NAMES = {1: "field", 2: "battle", 3: "world map", 4: "Battling", 5: "menu"}  # include/pc_state.h PC_SAFE_*
+WIDE_FIELD_CASE = "wide-field"
 
 
 class CorpusError(Exception):
@@ -187,6 +188,9 @@ SCENE_CASES = [
 # port/src/extras/field_locations.cpp), each started cold (XG_FIELD, the default party) and walked with
 # engine_diff's field pad: towns, interiors, dungeons, ships, cutscenes, Gear fields and disc 2.
 FIELD_CASES = [
+    Case(WIDE_FIELD_CASE, "field", "1",
+         (("XG_ASPECT", "16:9"), ("XG_EXPANDED_VERTICAL", "1"), ("XG_FIELD", "14"), ("XG_PARTY", "0")),
+         1000, 1, ("field", 14), "Field 14 at 16:9 with expanded vertical framing"),
     field_case(2, "town: Lahan village square (the night of the attack)"),
     field_case(29, "town: Dazil, the water pump"),
     field_case(102, "town: Bledavik southern market"),
@@ -330,35 +334,39 @@ def schema_version(path: Path) -> str | None:
     return m.group(1).decode() if m else None
 
 
+def executable_schema(exe: Path) -> Path | None:
+    """Match the runtime's lookup order. Several engines can share a build directory."""
+    name = f"{exe.name.removesuffix('.exe')}.xgschema"
+    candidates = (exe.parent / name, exe.parent.parent / "share" / PACKAGE / name,
+                  exe.parent / "state_schema.json")
+    return next((candidate for candidate in candidates if candidate.is_file()), None)
+
+
 def resolve_builds(path: Path, region: str | None = None, region_default: str | None = None) -> list[Build]:
     """The configurations a path holds: a build folder (one), an installed prefix or unpacked tarball (one per
     engine in bin/), or an executable. The region: given, else the schema's, else the build's cache, else
     region_default."""
     path = path.absolute()
-    found: list[tuple[Path, Path | None]] = []
+    found: list[Path] = []
     if path.is_file():
-        exe = path
-        cand = [exe.parent / "state_schema.json", exe.parent / f"{exe.name}.xgschema",
-                exe.parent.parent / "share" / PACKAGE / f"{exe.name}.xgschema"]
-        found.append((exe, next((c for c in cand if c.is_file()), None)))
+        found.append(path)
     elif (path / "bin").is_dir() and not (path / "CMakeCache.txt").exists():
         for name in ENGINES.values():
             exe = path / "bin" / name
             if exe.is_file():
-                schema = path / "share" / PACKAGE / f"{name}.xgschema"
-                found.append((exe, schema if schema.is_file() else None))
+                found.append(exe)
     else:
         for name in ENGINES.values():
             exe = path / name
             if exe.is_file():
-                schema = next((c for c in (path / "state_schema.json", path / f"{name}.xgschema") if c.is_file()), None)
-                found.append((exe, schema))
+                found.append(exe)
                 break  # a build folder has one engine (XG_ENGINE)
     if not found:
         raise CorpusError(f"{path}: no xenogears or xenogears-enhanced executable (a build folder, an installed "
                           "prefix or an unpacked release)")
     builds = []
-    for exe, schema in found:
+    for exe in found:
+        schema = executable_schema(exe)
         engine = "enhanced" if exe.name.startswith(ENGINES["enhanced"]) else "original"
         reg = region or (schema_version(schema) if schema else None) or cache_region(path) or region_default
         if reg not in ("us", "jp"):
@@ -605,6 +613,8 @@ def make_case(build: Build, case: Case, work: Path, discs: Path | None, verify: 
         raise CorpusError(f"{where}: no invariant line after the save")
     shutil.copyfile(slot, out / "slot1.xgs")
     header, body = sc.read_state(slot)
+    if case.id == WIDE_FIELD_CASE and not any(tag == "wide.wide.target" and size for tag, _, size in sc.chunks(body)):
+        raise CorpusError(f"{where}: the slot did not capture a widescreen target")
     rec = {
         "id": where, "config": build.config, "case": case.id, "kind": case.kind, "why": case.why,
         "region": build.region, "engine": build.engine, "disc": case.disc,

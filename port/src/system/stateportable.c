@@ -59,10 +59,11 @@ static struct {
 } own;
 
 /* Where this build's schema is: XG_STATE_SCHEMA (a file, or "none"), else the first of these that is there
- *   <base>state_schema.json            a build's folder: tools/state_schema.py writes it beside the image
- *   <base>NAME                         beside the executable: the Windows packages
+ *   <base>NAME                         beside the executable: local builds and Windows packages
  *   <base>../share/xenogears-pc/NAME   an install's: <prefix>/bin's executable (the Linux packages)
+ *   <base>state_schema.json            fallback for a build with only the unpacked schema
  *   NAME                               Android: the APK's assets (SDL's file API reads them)
+ * The named schema takes priority because several engines can share a build directory.
  * (<base> the executable's folder, NAME XG_STATE_SCHEMA_NAME), looked for once. */
 static const char* ownPath(void) {
     if (!own.known) {
@@ -83,11 +84,11 @@ static const char* ownPath(void) {
 #else
         const char* base = SDL_GetBasePath(); /* the executable's folder, with its separator */
         if (base != NULL) {
-            snprintf(where[n++], sizeof where[0], "%sstate_schema.json", base);
             snprintf(where[n++], sizeof where[0], "%s%s", base, XG_STATE_SCHEMA_NAME);
 #ifndef _WIN32
             snprintf(where[n++], sizeof where[0], "%s../share/xenogears-pc/%s", base, XG_STATE_SCHEMA_NAME);
 #endif
+            snprintf(where[n++], sizeof where[0], "%sstate_schema.json", base);
         }
 #endif
         snprintf(own.looked, sizeof own.looked, "%s", n ? where[n - 1] : "no folder for this executable");

@@ -1886,11 +1886,32 @@ void pcGeometryBlend(void* packet, int abr) {
 #define STATE_WIDE_ROWS WIDE_VIEW_Y
 #define STATE_WIDE_STRIP 512 /* rows per transfer: 2 MB, the device's staging size */
 
-void wideStateIo(XgState* s) {
+int wideStateNeedsFallback(void) {
+    if (wideActive() || wideSlotsLive) return 1;
+    for (int a = 0; a < ARENAS; a++) {
+        if (wd.arenaUsed[a]) return 1; /* geometry-only packets can use the arenas at 4:3 */
+    }
+    return 0;
+}
+
+static void wideStateIoImpl(XgState* s, int fallback) {
     int guard = wd.guard, noShift = wd.noShift, logMoves = wd.logMoves, log = wd.log;
     unsigned ready = wd.ready;
     int liveCount = wd.count;
-    xgStateIo(s, "wd.head", &wd, offsetof(__typeof__(wd), key));
+    size_t headSize = offsetof(__typeof__(wd), key);
+    if (fallback) {
+        /* Readers that build their load template at boot have no wide target strips. Keep the
+         * display, mode and margins, and let them rebuild the wide copies from native VRAM. */
+        uint8_t head[offsetof(__typeof__(wd), key)];
+        memcpy(head, &wd, headSize);
+        memset(head + offsetof(__typeof__(wd), fb), 0, sizeof wd.fb);
+        memset(head + offsetof(__typeof__(wd), slot), 0, sizeof wd.slot);
+        memset(head + offsetof(__typeof__(wd), slotAge), 0, sizeof wd.slotAge);
+        memset(head + offsetof(__typeof__(wd), view), 0, sizeof wd.view);
+        xgStateIo(s, "wd.head", head, headSize);
+    } else {
+        xgStateIo(s, "wd.head", &wd, headSize);
+    }
     if (xgStateLoading(s)) {
         wd.guard = guard;
         wd.noShift = noShift;
@@ -1931,9 +1952,12 @@ void wideStateIo(XgState* s) {
     free(live);
     XG_STATE_VAR(s, wd.arena);
     for (int a = 0; a < ARENAS; a++) {
-        size_t used = xgStateLen(s, "wd.arenaUsed", wd.arenaUsed[a]);
+        /* The old converter reuses the last record of a given tag. Only the current arena
+         * can have packets pending DrawOTag. Give each occurrence its size and contents. */
+        int source = fallback ? wd.arena : a;
+        size_t used = xgStateLen(s, "wd.arenaUsed", wd.arenaUsed[source]);
         used = used <= ARENA_BYTES ? used : 0;
-        xgStateIo(s, "wd.arenaMem", wd.arenaMem[a], used);
+        xgStateIo(s, "wd.arenaMem", wd.arenaMem[source], used);
         if (xgStateLoading(s)) {
             wd.arenaUsed[a] = used;
         }
@@ -1942,12 +1966,14 @@ void wideStateIo(XgState* s) {
     XG_STATE_VAR(s, pcWideCull);
     XG_STATE_VAR(s, pcVerticalCull);
     XG_STATE_VAR(s, pcWideOnlyScope);
-    XG_STATE_VAR(s, wideSlotsLive);
+    int slots = fallback ? 0 : wideSlotsLive;
+    xgStateIo(s, "wideSlotsLive", &slots, sizeof slots);
+    if (xgStateLoading(s)) wideSlotsLive = slots;
 
     size_t strip = (size_t)WIDE_W * STATE_WIDE_STRIP;
     int saving = xgStateSaving(s);
-    size_t rows = xgStateLen(s, "wide.rows", saving && (wideActive() || wideSlotsLive) ? STATE_WIDE_ROWS : 0);
-    int columns = gvkWideUsedWidth();
+    size_t rows = xgStateLen(s, "wide.rows", saving && !fallback && (wideActive() || wideSlotsLive) ? STATE_WIDE_ROWS : 0);
+    int columns = fallback ? 0 : gvkWideUsedWidth();
     xgStateIo(s, "wide.columns", &columns, sizeof columns);
     if (xgStateLoading(s)) gvkRestoreWideWidth(columns);
     uint16_t* px = rows > 0 ? malloc(strip * sizeof(uint16_t)) : NULL;
@@ -1963,3 +1989,6 @@ void wideStateIo(XgState* s) {
     }
     free(px);
 }
+
+void wideStateIo(XgState* s) { wideStateIoImpl(s, 0); }
+void wideStateIoFallback(XgState* s) { wideStateIoImpl(s, 1); }

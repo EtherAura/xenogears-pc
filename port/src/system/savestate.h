@@ -118,6 +118,8 @@ void gpuStateIo(XgState* s);
 void vramStateIo(XgState* s);
 void gp0StateIo(XgState* s);
 void wideStateIo(XgState* s);
+int wideStateNeedsFallback(void);
+void wideStateIoFallback(XgState* s); /* portable save only: the older reader's wide chunks */
 void primStateIo(XgState* s);
 void quitAtStateIo(XgState* s);
 void gametextStateIo(XgState* s);

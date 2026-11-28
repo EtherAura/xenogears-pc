@@ -26,6 +26,46 @@ static void put(const char* path, const void* data, size_t n) {
     if (io != NULL) SDL_CloseIO(io);
 }
 
+static size_t appendChunk(uint8_t* out, const char* tag, const void* bytes, size_t size) {
+    size_t tagSize = strlen(tag);
+    out[0] = (uint8_t)tagSize;
+    memcpy(out + 1, tag, tagSize);
+    for (int i = 0; i < 4; i++) out[1 + tagSize + i] = (uint8_t)(size >> (i * 8));
+    memcpy(out + 1 + tagSize + 4, bytes, size);
+    return 1 + tagSize + 4 + size;
+}
+
+static void wideSnapshotChecks(const char* path, const StateHeader* h, const StatePortable* portable) {
+    uint8_t exact[128], body[256], expected[256];
+    size_t payload = appendChunk(exact, "wide.wd.head", "full", 4);
+    payload += appendChunk(exact + payload, "wide.wide.target", "pixels", 6);
+    size_t before = appendChunk(body, "other.before", "a", 1);
+    size_t size = before + appendChunk(body + before, "wide.wd.head", "fallback", 8);
+    size += appendChunk(body + size, "wide.full", exact, payload);
+    size_t after = appendChunk(body + size, "other.after", "b", 1);
+    memcpy(expected, body, before);
+    memcpy(expected + before, exact, payload);
+    memcpy(expected + before + payload, body + size, after);
+
+    StateHeader header = *h, read;
+    header.flags |= STATE_FLAG_WIDE_FULL;
+    header.bodySize = size + after;
+    header.bodyHash = stateHash(body, (size_t)header.bodySize, 0);
+    char why[256];
+    uint8_t* loaded = NULL;
+    CHECK(stateFileWritePortable(path, &header, NULL, body, portable, why, sizeof why));
+    CHECK(stateFileRead(path, &read, &loaded, why, sizeof why));
+    CHECK(loaded && read.bodySize == before + payload + after && !memcmp(loaded, expected, (size_t)read.bodySize));
+    free(loaded);
+
+    /* End inside the full chunk, but with an intact file checksum and trailer. */
+    header.bodySize = size - 1;
+    header.bodyHash = stateHash(body, (size_t)header.bodySize, 0);
+    CHECK(stateFileWritePortable(path, &header, NULL, body, portable, why, sizeof why));
+    CHECK(!stateFileRead(path, &read, &loaded, why, sizeof why) && strstr(why, "widescreen snapshot"));
+    CHECK(loaded == NULL);
+}
+
 /* A copy of the good file with 4 bytes at `at` replaced: refused by both readers. */
 static void refused(const char* name, const char* path, const uint8_t* file, size_t size, size_t at, const char* with) {
     uint8_t* bad = malloc(size);
@@ -226,6 +266,7 @@ int main(int argc, char** argv) {
         }
         SDL_free(portFile);
     }
+    wideSnapshotChecks(portPath, &h, &port);
     CHECK(SDL_RemovePath(portPath));
     statePortableFree(&port);
 

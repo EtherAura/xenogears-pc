@@ -16,6 +16,8 @@
  *   u64 the writer's schema hash, s32 its safe point, u32 the string count,
  *   each string: u64 address, u32 length, the bytes (no NUL), by address;
  *   u64 stateHash of the trailer before it, from its magic on.
+ * A portable slot with STATE_FLAG_WIDE_FULL has older readers' wide chunks
+ * followed by wide.full, an exact widescreen snapshot in the same chunk format.
  */
 
 #include <stddef.h>
@@ -54,6 +56,7 @@ typedef struct {
 
 #define STATE_FLAG_STEPPED 1u  /* saved with XG_CLOCK=step */
 #define STATE_FLAG_PORTABLE 2u /* a trailer follows the body (StatePortable): another build converts it */
+#define STATE_FLAG_WIDE_FULL 4u /* wide chunks for older readers followed by their exact replacement */
 
 /* One string of a trailer's table: the text at addr in the writer's read-only data, to its NUL. */
 typedef struct {
@@ -132,8 +135,9 @@ int stateFileReadPortable(const char* path, StatePortable* out, char* why, size_
 /* Reads a state's header (and its thumbnail, malloc'd, when thumb is not
  * NULL); 0 if it is no state file. */
 int stateFileReadHeader(const char* path, StateHeader* h, uint8_t** thumb);
-/* Reads a whole state: the body (malloc'd, h->bodySize bytes) checked
- * against its hash. 0 with why on failure. */
+/* Reads a whole state and checks the on-disk body against its hash. The body
+ * is malloc'd, using the full wide snapshot when present. h->bodySize and
+ * bodyHash describe the returned bytes. 0 with why on failure. */
 int stateFileRead(const char* path, StateHeader* h, uint8_t** body, char* why, size_t whySize);
 
 /* The slots' folder (XG_STATE_DIR, else beside settings.ini: states/<US|JP>),

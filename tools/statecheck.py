@@ -48,6 +48,8 @@ from pathlib import Path
 ROOT = next((p for p in Path(__file__).absolute().parents if (p / "config" / "us").is_dir()),
             Path(__file__).resolve().parents[1])
 HEADER_SIZE = 256
+FLAG_PORTABLE = 2  # statefile.h STATE_FLAG_PORTABLE
+FLAG_WIDE_FULL = 4  # statefile.h STATE_FLAG_WIDE_FULL
 
 
 # ---- the format ---------------------------------------------------------------------------
@@ -200,6 +202,20 @@ def schema_text(data: bytes) -> bytes:
     return unpack(data[16:], struct.unpack_from("<Q", data, 8)[0])
 
 
+def _unwrap_wide_body(body: bytes) -> bytes:
+    start = None
+    for tag, off, size in chunks(body):
+        if tag == "wide.wd.head":
+            start = off - len(tag) - 5
+        elif tag == "wide.full":
+            if start is None or not size or off + size > len(body):
+                break
+            return body[:start] + body[off:off + size] + body[off + size:]
+        elif not tag.startswith("wide."):
+            start = None
+    raise ValueError("damaged widescreen snapshot")
+
+
 def read_state(path: Path) -> tuple[dict, bytes]:
     data = path.read_bytes()
     if data[:8] != b"XGSTATE\0":
@@ -232,10 +248,9 @@ def read_state(path: Path) -> tuple[dict, bytes]:
     body_packed = struct.unpack_from("<Q", data, 224)[0]
     at = HEADER_SIZE + thumb_packed
     body = unpack(data[at:at + body_packed], h["bodySize"])
+    if h["flags"] & FLAG_WIDE_FULL:
+        body = _unwrap_wide_body(body)
     return h, body
-
-
-FLAG_PORTABLE = 2  # statefile.h STATE_FLAG_PORTABLE
 
 
 def read_trailer(path: Path) -> dict | None:

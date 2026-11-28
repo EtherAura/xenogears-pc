@@ -1388,9 +1388,14 @@ def encode(state: Path, schema: Schema, heap: bool = True, infer: bool = False) 
     enc = Encoder(schema)
     records, raw = [], []
     covered = Counter(); total = Counter()
-    chunks = {t: body[o:o + n] for t, o, n in sc.chunks(body)}
+    spans = sc.chunks(body)
+    chunks = {t: body[o:o + n] for t, o, n in spans}
     heap_doc = encode_heap(schema, chunks, enc, infer) if heap and "mem.heap" in chunks else None
-    for tag, at, size in sc.chunks(body):
+    occurrences = Counter()
+    for tag, at, size in spans:
+        occurrence = occurrences[tag]
+        occurrences[tag] += 1
+        position = {"occurrence": occurrence} if occurrence else {}
         data = memoryview(body)[at:at + size]
         if tag == "mem.heap" and heap_doc is not None:
             covered["heap"] += size; total["heap"] += size
@@ -1399,7 +1404,8 @@ def encode(state: Path, schema: Schema, heap: bool = True, infer: bool = False) 
         if m:
             sec = schema.sections.get(f"{m.group(1)}.{m.group(2)}")
             if sec is None:
-                raw.append({"tag": tag, "b64": base64.b64encode(bytes(data)).decode(), "why": "section not in schema"})
+                raw.append({"tag": tag, **position, "b64": base64.b64encode(bytes(data)).decode(),
+                            "why": "section not in schema"})
                 continue
             lo, hi = sec
             mask = bytearray(size)
@@ -1420,25 +1426,26 @@ def encode(state: Path, schema: Schema, heap: bool = True, infer: bool = False) 
             gaps = bytes(b if not mask[i] else 0 for i, b in enumerate(bytes(data)))
             n_cov = sum(mask); covered["module sections"] += n_cov; total["module sections"] += size
             if any(gaps):
-                raw.append({"tag": tag, "b64": base64.b64encode(gaps).decode(), "why": "bytes outside every variable"})
+                raw.append({"tag": tag, **position, "b64": base64.b64encode(gaps).decode(),
+                            "why": "bytes outside every variable"})
             continue
         pt = part_target(schema, tag) if not tag.startswith("mem.") else None
         if pt is not None:
             var, path, tid, _ = pt
             if schema.size(tid) == size:
                 enc.current = tag
-                records.append({"part": tag, "id": var["id"], "p": path, "v": enc.value(tid, data, 0)})
+                records.append({"part": tag, **position, "id": var["id"], "p": path, "v": enc.value(tid, data, 0)})
                 covered["host parts"] += size; total["host parts"] += size
                 continue
             et = part_array(schema, tag, size)
             if et is not None:  # the array the variable points at, element by element
                 enc.current = tag; es = schema.size(et)
-                records.append({"part": tag, "id": var["id"], "p": path, "arr": stable_name(schema, et) or et,
+                records.append({"part": tag, **position, "id": var["id"], "p": path, "arr": stable_name(schema, et) or et,
                                 "v": [enc.value(et, data, k * es) for k in range(size // es)]})
                 covered["host parts"] += size; total["host parts"] += size
                 continue
         why = "same build only (P2: heap, P3/P4: stack)" if tag.startswith("mem.") else "part not in the schema"
-        raw.append({"tag": tag, "b64": base64.b64encode(bytes(data)).decode(), "why": why})
+        raw.append({"tag": tag, **position, "b64": base64.b64encode(bytes(data)).decode(), "why": why})
         total["raw" if tag.startswith("mem.") else "host parts"] += size
     doc = {"format": FORMAT, "header": h, "records": records, "raw": raw, "heap": heap_doc,
            "coverage": {k: [covered[k], total[k]] for k in total}}
@@ -1500,6 +1507,18 @@ def put_variable(dec: "Decoder", v: dict, r: dict, wid: str, buf, off: int) -> N
         var_lost(dec, v, buf, off, "type")
 
 
+def chunk_records(records, key: str) -> dict:
+    """Index by tag and position. Older documents without positions stored repeats in order."""
+    seen = Counter()
+    indexed = {}
+    for record in records:
+        tag = record[key]
+        occurrence = record.get("occurrence", seen[tag])
+        indexed[tag, occurrence] = record
+        seen[tag] = occurrence + 1
+    return indexed
+
+
 def decode(doc: dict, schema: Schema, template: Path, stackless: bool = False,
            writer: Schema | None = None) -> tuple[bytes, Decoder]:
     """The raw body for this build, chunk by chunk in the template's order (P1: the template is a raw state
@@ -1517,8 +1536,8 @@ def decode(doc: dict, schema: Schema, template: Path, stackless: bool = False,
         dec.warn["state rule this build cannot read (ignored)"] += rules.unknown
     R = dec.rules
     by_id = {r["id"]: r for r in doc["records"] if "part" not in r}
-    by_part = {r["part"]: r for r in doc["records"] if "part" in r}
-    raws = {r["tag"]: r for r in doc["raw"]}
+    by_part = chunk_records((r for r in doc["records"] if "part" in r), "part")
+    raws = chunk_records(doc["raw"], "tag")
     if doc.get("heap"):
         decode_heap_layout(doc["heap"], schema, dec)
     for r in doc["records"]:
@@ -1526,7 +1545,10 @@ def decode(doc: dict, schema: Schema, template: Path, stackless: bool = False,
         if "arena" in r and rid in schema.by_id:
             decode_arena_layout(r["arena"], schema, schema.by_id[rid], dec)
     out = bytearray()
+    occurrences = Counter()
     for tag, at, size in sc.chunks(tbody):
+        occurrence = occurrences[tag]
+        occurrences[tag] += 1
         if stackless and tag in STACK_CHUNKS:  # no frames: stack.sp 0 says so (savestate.c memoryRegions)
             t = tag.encode()
             data = b"" if tag == "mem.stack" else bytes(8)
@@ -1540,6 +1562,7 @@ def decode(doc: dict, schema: Schema, template: Path, stackless: bool = False,
             continue
         m = re.fullmatch(r"mem\.(\w+)\.(data|bss)", tag)
         ptag = R.tag_source(tag) if R is not None and not m else tag
+        source = (ptag, occurrence)
         if m and f"{m.group(1)}.{m.group(2)}" in schema.sections:
             lo, hi = schema.sections[f"{m.group(1)}.{m.group(2)}"]
             if m.group(2) == "data":
@@ -1551,8 +1574,8 @@ def decode(doc: dict, schema: Schema, template: Path, stackless: bool = False,
                     if v.get("module") == m.group(1) and lo <= v["addr"] < hi:
                         o = v["addr"] - lo; n = max(0, min(o + v["size"], size) - o)
                         buf[o:o + n] = bytes(n)
-            elif tag in raws:
-                b = base64.b64decode(raws[tag]["b64"]); buf[:len(b)] = b[:size]
+            elif source in raws:
+                b = base64.b64decode(raws[source]["b64"]); buf[:len(b)] = b[:size]
             for v in schema.vars:
                 if v.get("module") == m.group(1) and lo <= v["addr"] < hi:
                     if v.get("const"):  # this build's own constant, as the template has it
@@ -1568,8 +1591,8 @@ def decode(doc: dict, schema: Schema, template: Path, stackless: bool = False,
                         put_arena(dec, r["arena"], buf, v["addr"] - lo, v["size"])
                         continue
                     put_variable(dec, v, r, wid, buf, v["addr"] - lo)
-        elif ptag is not None and ptag in by_part:
-            r = by_part[ptag]
+        elif source in by_part:
+            r = by_part[source]
             if ptag != tag:
                 dec.applied["renamed by a state rule"] += 1
             pt = part_target(schema, tag)
@@ -1589,10 +1612,10 @@ def decode(doc: dict, schema: Schema, template: Path, stackless: bool = False,
                         dec.put(et, v, buf, k * es, wet)
             elif pt is not None:
                 dec.put(pt[2], r["v"], buf, 0, wpt[2] if wpt is not None else None)
-        elif ptag is not None and ptag in raws:
+        elif source in raws:
             if ptag != tag:
                 dec.applied["renamed by a state rule"] += 1
-            b = base64.b64decode(raws[ptag]["b64"]); buf[:len(b)] = b[:size]
+            b = base64.b64decode(raws[source]["b64"]); buf[:len(b)] = b[:size]
         else:
             dec.warn["chunk not in the state (left zero)"] += 1
         t = tag.encode()
@@ -1610,6 +1633,8 @@ def write_state(template: Path, body: bytes, out: Path) -> None:
     for i in range(0, len(body), 1 << 20):
         part = body[i:i + (1 << 20)]
         blocks += struct.pack("<II", len(part), len(part)) + part
+    flags = struct.unpack_from("<I", head, 180)[0] & ~(sc.FLAG_PORTABLE | sc.FLAG_WIDE_FULL)
+    struct.pack_into("<I", head, 180, flags)
     struct.pack_into("<Q", head, 200, len(body))
     struct.pack_into("<Q", head, 208, state_hash(body))
     struct.pack_into("<Q", head, 224, len(blocks))

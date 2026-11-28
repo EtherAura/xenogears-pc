@@ -707,6 +707,15 @@ int stateFileRead(const char* path, StateHeader* h, uint8_t** body, char* why, s
                stateHash(raw, (size_t)h->bodySize, 0) != h->bodyHash) {
         snprintf(why, whySize, "the file is damaged");
         ok = 0;
+    } else if (h->flags & STATE_FLAG_WIDE_FULL) {
+        size_t size = stateUnwrapWideBody(raw, (size_t)h->bodySize);
+        if (size == 0) {
+            snprintf(why, whySize, "its widescreen snapshot is damaged");
+            ok = 0;
+        } else {
+            h->bodySize = size;
+            h->bodyHash = stateHash(raw, size, 0);
+        }
     }
     free(packed);
     if (!ok) {

@@ -8,8 +8,8 @@
  * same engine and region loads it by converting (stateconvert.h).
  *
  * This build's schema is the one tools/state_schema.py wrote from its image
- * (port/CMakeLists.txt XG_STATE_SCHEMA): state_schema.json beside the image in
- * its build folder, or the packed <image>.xgschema a package installs
+ * (port/CMakeLists.txt XG_STATE_SCHEMA): the packed <image>.xgschema in a
+ * build or install, with state_schema.json as a development fallback
  * (stateportable.c ownPath has where; XG_STATE_SCHEMA names another file, or
  * "none"). Without one portable saving is off: slots save as before and load
  * only in this build. It is read at the first portable save or conversion

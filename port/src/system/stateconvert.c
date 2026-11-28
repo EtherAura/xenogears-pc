@@ -3787,20 +3787,35 @@ static void emit(Ctx* c, Buf* out, const uint8_t* tag, int tagLen, const uint8_t
     out->n = at + 1 + tagLen + 4 + n;
 }
 
-static const ARaw* lastRaw(const Ctx* c, const uint8_t* tag, int n) {
-    for (int32_t i = c->nraw - 1; i >= 0; i--) {
-        const Chunk* k = &c->ac[c->raws[i].chunk];
-        if (tagEq(k->tag, k->tagLen, tag, n)) return &c->raws[i];
+/* Some tags repeat, including a length and payload with one name and the arenas and rows of a wide picture. */
+static int32_t chunkOccurrence(const Chunk* chunks, int32_t i) {
+    const Chunk* k = &chunks[i];
+    int32_t occurrence = 0;
+    for (int32_t j = 0; j < i; j++) {
+        occurrence += tagEq(chunks[j].tag, chunks[j].tagLen, k->tag, k->tagLen);
+    }
+    return occurrence;
+}
+
+static int32_t findChunk(const Chunk* chunks, int32_t count, const uint8_t* tag, int n, int32_t occurrence) {
+    for (int32_t i = 0; i < count; i++) {
+        if (tagEq(chunks[i].tag, chunks[i].tagLen, tag, n) && occurrence-- == 0) return i;
+    }
+    return -1;
+}
+
+static const ARaw* rawForChunk(const Ctx* c, int32_t chunk) {
+    for (int32_t i = 0; i < c->nraw; i++) {
+        if (c->raws[i].chunk == chunk) return &c->raws[i];
     }
     return NULL;
 }
 
-static const ARec* lastPart(const Ctx* c, const uint8_t* tag, int n) {
+static const ARec* partForChunk(const Ctx* c, int32_t chunk) {
     for (int32_t i = c->nrec - 1; i >= 0; i--) {
         const ARec* r = &c->recs[i];
-        if (r->kind != R_PART && r->kind != R_PARTARR) continue;
-        const Chunk* k = &c->ac[r->chunk];
-        if (tagEq(k->tag, k->tagLen, tag, n)) return r;
+        if (r->chunk < chunk) break;
+        if (r->chunk == chunk && (r->kind == R_PART || r->kind == R_PARTARR)) return r;
     }
     return NULL;
 }
@@ -3902,6 +3917,8 @@ static void decodeBody(Ctx* c, const uint8_t* tbody, size_t tsize_, int stackles
         char own[260];
         snprintf(own, sizeof own, "%.*s", k->tagLen, (const char*)k->tag);
         const char* ptag = R && !section ? nameSource(R, &R->tagWas, own) : own;
+        int32_t source = ptag ? findChunk(c->ac, c->nac, (const uint8_t*)ptag, (int)strlen(ptag),
+                                         chunkOccurrence(tc, ti)) : -1;
         const ARec* part;
         const ARaw* raw;
         if (sec.name) {
@@ -3918,7 +3935,7 @@ static void decodeBody(Ctx* c, const uint8_t* tbody, size_t tsize_, int stackles
                     if (e > k->size) e = k->size;
                     if (e > o) bufSet(c, &buf, o, e, NULL, e - o);
                 }
-            } else if ((raw = lastRaw(c, k->tag, k->tagLen)) != NULL) {
+            } else if (source >= 0 && (raw = rawForChunk(c, source)) != NULL) {
                 applyRaw(c, raw, &buf, &scratch);
             }
             for (int32_t i = 0; i < stateSchemaVarCount(s) && !c->failed; i++) {
@@ -3945,7 +3962,7 @@ static void decodeBody(Ctx* c, const uint8_t* tbody, size_t tsize_, int stackles
                 }
                 putVariable(c, v, r, wid, &buf, at);
             }
-        } else if (ptag && (part = lastPart(c, (const uint8_t*)ptag, (int)strlen(ptag))) != NULL) {
+        } else if (source >= 0 && (part = partForChunk(c, source)) != NULL) {
             if (strcmp(ptag, own) != 0) warn(c, &c->notes, "renamed by a state rule");
             PartTarget pt;
             int has = partTarget(&c->b, k->tag, k->tagLen, &pt);
@@ -3967,7 +3984,7 @@ static void decodeBody(Ctx* c, const uint8_t* tbody, size_t tsize_, int stackles
                 makeVal(c, part->tid, data, 0, 0, &val);
                 put(c, pt.tid, &val, &buf, 0, part->tid);
             }
-        } else if (ptag && (raw = lastRaw(c, (const uint8_t*)ptag, (int)strlen(ptag))) != NULL) {
+        } else if (source >= 0 && (raw = rawForChunk(c, source)) != NULL) {
             if (strcmp(ptag, own) != 0) warn(c, &c->notes, "renamed by a state rule");
             applyRaw(c, raw, &buf, &scratch);
         } else {
@@ -4131,23 +4148,16 @@ int stateConvertTemplate(const uint8_t* reader, size_t readerSize, const StateSc
         parseChunks(c, writer, writerSize, &wc, &nw) && bufGrow(c, &body, (int64_t)readerSize + (1 << 16))) {
         for (int32_t i = 0; i < nr && !c->failed; i++) {
             const Chunk* k = &rc[i];
+            if (tagIs(k->tag, k->tagLen, "wide.wide.target")) continue;
+            int32_t source = findChunk(wc, nw, k->tag, k->tagLen, chunkOccurrence(rc, i));
             int64_t size = k->size;
             PartTarget pt;
             /* a variable of the reader's whose type fills the chunk is decoded at the reader's size; the rest
              * is bytes, an array a pointer points at among them (gp0's cachePend; hw.queue is resized by its
              * count anyway) */
             int typed = partTarget(&c->b, k->tag, k->tagLen, &pt) && tsize(&c->b, pt.tid) == k->size;
-            if (!(k->tagLen >= 4 && memcmp(k->tag, "mem.", 4) == 0) && !typed) {
-                /* the writer's chunk of that tag that comes as many times before (a length and its bytes
-                 * can share a tag: gp0's loadBuf) */
-                int32_t nth = 0;
-                for (int32_t j = 0; j < i; j++) nth += tagEq(rc[j].tag, rc[j].tagLen, k->tag, k->tagLen);
-                for (int32_t j = 0; j < nw; j++) {
-                    if (tagEq(wc[j].tag, wc[j].tagLen, k->tag, k->tagLen) && nth-- == 0) {
-                        size = wc[j].size;
-                        break;
-                    }
-                }
+            if (source >= 0 && !(k->tagLen >= 4 && memcmp(k->tag, "mem.", 4) == 0) && !typed) {
+                size = wc[source].size;
             }
             int64_t at = body.n;
             if (!bufGrow(c, &body, at + 1 + k->tagLen + 4 + size)) break;
@@ -4161,6 +4171,13 @@ int stateConvertTemplate(const uint8_t* reader, size_t readerSize, const StateSc
                 memset(data, 0, (size_t)size);
             }
             body.n = at + 1 + k->tagLen + 4 + size;
+            if (source >= 0 && tagIs(k->tag, k->tagLen, "wide.wide.columns")) {
+                /* wideStateIo reads the row count from the save, so the live game may have a different
+                 * number of target strips (including none when the load is requested at boot). */
+                for (int32_t j = source + 1; j < nw && tagIs(wc[j].tag, wc[j].tagLen, "wide.wide.target"); j++) {
+                    emit(c, &body, wc[j].tag, wc[j].tagLen, writer + wc[j].off, wc[j].size);
+                }
+            }
         }
     }
     free(rc);

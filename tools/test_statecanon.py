@@ -438,7 +438,8 @@ def main() -> int:
             subprocess.run([str(b / "xenogears"), str(b / "data.bin"), str(b / "heap.bin")], check=True)
             s = b / "state.xgs"
             s.write_bytes(state_bytes([("mem.testmod.data", (b / "data.bin").read_bytes()),
-                                       ("mem.heap", (b / "heap.bin").read_bytes())]))
+                                       ("mem.heap", (b / "heap.bin").read_bytes()),
+                                       ("wide.wide.target", b"upper"), ("wide.wide.target", b"middle")]))
             builds.append(cn.Schema(b)); states.append(s)
         a, b = builds
         check({"List", "List*", "Target"} <= {e["name"] for e in a.heap_types.values()},

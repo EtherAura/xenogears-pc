@@ -255,6 +255,33 @@ int stateUnpack(const uint8_t* in, size_t size, uint8_t* out, size_t rawSize) {
     return op == rawSize;
 }
 
+size_t stateUnwrapWideBody(uint8_t* body, size_t size) {
+    static const char first[] = "wide.wd.head";
+    static const char full[] = "wide." STATE_WIDE_FULL_CHUNK;
+    size_t start = SIZE_MAX;
+    for (size_t at = 0; at < size;) {
+        size_t tagSize = body[at];
+        if (size - at < 1 + tagSize + 4) return 0;
+        const uint8_t* tag = body + at + 1;
+        size_t data = at + 1 + tagSize + 4;
+        size_t bytes = get32(body + data - 4);
+        if (bytes > size - data) return 0;
+        size_t next = data + bytes;
+        if (tagSize == sizeof first - 1 && !memcmp(tag, first, tagSize)) {
+            start = at;
+        } else if (tagSize == sizeof full - 1 && !memcmp(tag, full, tagSize)) {
+            if (start == SIZE_MAX || !bytes) return 0;
+            memmove(body + start, body + data, bytes);
+            memmove(body + start + bytes, body + next, size - next);
+            return start + bytes + size - next;
+        } else if (tagSize < 5 || memcmp(tag, "wide.", 5)) {
+            start = SIZE_MAX;
+        }
+        at = next;
+    }
+    return 0;
+}
+
 /* ---- the hash ---- */
 
 static uint64_t rotl(uint64_t v, int r) {

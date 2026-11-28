@@ -33,6 +33,12 @@ size_t statePack(const uint8_t* in, size_t n, uint8_t* out);
  * 1 on success, 0 for a damaged or mismatched stream (out then undefined). */
 int stateUnpack(const uint8_t* in, size_t size, uint8_t* out, size_t rawSize);
 
+#define STATE_WIDE_FULL_CHUNK "full" /* in the "wide" part */
+
+/* Replace the on-disk wide chunks with the exact wide.full payload in place.
+ * Returns the resulting body size, or 0 if the extension is damaged or absent. */
+size_t stateUnwrapWideBody(uint8_t* body, size_t size);
+
 /* A 64-bit hash of n bytes (the state body's checksum, the build id). */
 uint64_t stateHash(const void* data, size_t n, uint64_t seed);
 

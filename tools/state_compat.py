@@ -96,6 +96,12 @@ def matches(rec: dict, only: list[str]) -> bool:
     return not only or rec["case"] in only or rec["id"] in only
 
 
+def sampled_cases(records: list[dict], n: int) -> list[dict]:
+    """Include widescreen coverage even when the ordinary cases are sampled."""
+    sampled = {r["id"] for r in spread(records, n)}
+    return [r for r in records if r["id"] in sampled or r["case"] == cs.WIDE_FIELD_CASE]
+
+
 def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | None = None,
         new_release: str | None = None, cache: cs.ReleaseCache | None = None, jobs: int = 4,
         discs: Path | None = None, work: Path | None = None, sample: int = 0, only: list[str] | None = None,
@@ -174,7 +180,7 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
                 if config not in new_builds:
                     continue
                 recs = [r for r in m["cases"] if r["config"] == config and matches(r, only)]
-                for r in spread(recs, n):
+                for r in sampled_cases(recs, n):
                     tasks.append(("forward", f"{rel} {r['id']} -> new", new_builds[config], d, r,
                                   work / "forward" / rel / r["id"]))
         if "backward" in directions and new_m is not None:
@@ -196,7 +202,7 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
                                          f"({reader.image_id()}, the corpus says {expected_image})")
                     continue
                 recs = [r for r in new_m["cases"] if r["config"] == config and matches(r, only)]
-                for r in spread(recs, n):
+                for r in sampled_cases(recs, n):
                     tasks.append(("backward", f"new {r['id']} -> {rel}", reader, new_corpus, r,
                                   work / "backward" / rel / r["id"]))
             for config in sorted(set(new_m["configs"]) - set(m["configs"])):

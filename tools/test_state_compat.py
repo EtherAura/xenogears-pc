@@ -57,6 +57,29 @@ def write_corpus(root: Path, release: str, configs: dict, canonical: bool = True
     return d
 
 
+class BuildResolutionTest(TestCase):
+    def test_executable_schema_precedes_shared_json(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            exe = bin_dir / "xenogears-enhanced"
+            exe.touch()
+            fallback = bin_dir / "state_schema.json"
+            fallback.write_text('{"version":"jp"}')
+            installed = root / "share" / cs.PACKAGE / "xenogears-enhanced.xgschema"
+            installed.parent.mkdir(parents=True)
+            installed.write_text('{"version":"us"}')
+            local = bin_dir / installed.name
+            local.write_text('{"version":"us"}')
+            for expected, region in ((local, "us"), (installed, "us"), (fallback, "jp")):
+                for target in (exe, root, bin_dir):
+                    with self.subTest(expected=expected.name, target=target):
+                        (build,) = cs.resolve_builds(target)
+                        self.assertEqual((build.schema, build.region), (expected, region))
+                expected.unlink()
+
+
 class ManifestTest(TestCase):
     def test_reads_a_good_one(self):
         with TemporaryDirectory() as t:
@@ -306,6 +329,11 @@ class LogsTest(TestCase):
         self.assertEqual(state_compat.spread(items, 3), [0, 4, 9])  # first, middle, last
         self.assertEqual(state_compat.spread(items, 1), [0])
         self.assertEqual(state_compat.spread(items, 20), items)
+
+    def test_widescreen_case_survives_sampling(self):
+        cases = [case_rec("us-enhanced", name) for name in ("field", cs.WIDE_FIELD_CASE, "battle")]
+        self.assertEqual(state_compat.sampled_cases(cases, 2), cases)
+        self.assertEqual(state_compat.sampled_cases(cases[:1], 1), cases[:1])
 
 
 class CheckLoadTest(TestCase):
@@ -808,11 +836,11 @@ class CasesTest(TestCase):
         for region in ("us", "jp"):
             ids = [c.id for c in cs.all_cases(region)]
             self.assertEqual(len(ids), len(set(ids)), region)  # one variant of each case per region
-            self.assertEqual(len(ids), 33, region)
+            self.assertEqual(len(ids), 34, region)
             self.assertEqual([c.id for c in cs.find_cases(["b-boss", "field"], region)], ["field", "b-boss"])
             self.assertEqual({c.region for c in cs.find_cases(["b-foot"], region)}, {region})
         ids = [c.id for c in cases]
-        self.assertEqual(len({c.id for c in cs.FIELD_CASES}), 20)
+        self.assertEqual(len({c.id for c in cs.FIELD_CASES}), 21)
         self.assertEqual({c.safe for c in cs.BATTLE_CASES}, {0x201})
         self.assertNotIn("movie", ids)
         for c in cases:

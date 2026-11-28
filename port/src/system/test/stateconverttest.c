@@ -18,6 +18,7 @@
 
 #include "../statecodec.h"
 #include "../stateconvert.h"
+#include "../statefile.h"
 #include "../stateschema.h"
 
 static int failures;
@@ -655,6 +656,59 @@ static void rulesChecks(void) {
     stateSchemaFree(after);
 }
 
+static void repeatedChunkChecks(void) {
+    char err[300];
+    char* json = schemaText(0, 0);
+    StateSchema* schema = stateSchemaParseAt(json, strlen(json), 0, err, sizeof err);
+    free(json);
+    check(schema != NULL, "parse repeated-chunk schema");
+    if (!schema) return;
+
+    Bytes narrow = {0}, wide = {0};
+    chunk(&narrow, "wide.wd.arenaUsed", "\0", 1);
+    chunk(&narrow, "wide.wd.arenaMem", NULL, 0);
+    chunk(&narrow, "wide.wd.arenaUsed", "\0", 1);
+    chunk(&narrow, "wide.wd.arenaMem", NULL, 0);
+    chunk(&narrow, "wide.wide.columns", "n", 1);
+    chunk(&narrow, "hw.thing", "\0\0\0\0", 4);
+    chunk(&narrow, "hw.thing", NULL, 0);
+    chunk(&wide, "wide.wd.arenaUsed", "\0", 1);
+    chunk(&wide, "wide.wd.arenaMem", NULL, 0);
+    chunk(&wide, "wide.wd.arenaUsed", "\3", 1);
+    chunk(&wide, "wide.wd.arenaMem", "pkt", 3);
+    chunk(&wide, "wide.wide.columns", "w", 1);
+    chunk(&wide, "wide.wide.target", "first", 5);
+    chunk(&wide, "wide.wide.target", "other", 5);
+    chunk(&wide, "hw.thing", "\7\0\0\0", 4);
+    chunk(&wide, "hw.thing", "buf", 3);
+
+    StateStrings strings = {0};
+    for (int i = 0; i < 2; i++) {
+        const Bytes* source = i == 0 ? &wide : &narrow;
+        const Bytes* live = i == 0 ? &narrow : &wide;
+        uint8_t* body = NULL;
+        size_t size = 0;
+        int ok = stateConvertTemplate(live->p, live->n, schema, source->p, source->n, &body, &size,
+                                      err, sizeof err);
+        check(ok, "build template with saved number of wide strips");
+        if (!ok) continue;
+        StateConvertSide writer = {source->p, source->n, schema, strings};
+        StateConvertSide reader = {body, size, schema, strings};
+        StateConvertResult result;
+        ok = stateConvert(&writer, &reader, 0, &result, err, sizeof err);
+        check(ok, "convert a state with repeated tags");
+        if (ok) {
+            check(result.size == source->n && !memcmp(result.body, source->p, source->n),
+                  "preserve each repeated chunk, including mixed raw and typed chunks");
+            stateConvertResultFree(&result);
+        }
+        free(body);
+    }
+    free(narrow.p);
+    free(wide.p);
+    stateSchemaFree(schema);
+}
+
 /* ---- real states ---------------------------------------------------------------------------------- */
 
 static uint8_t* readFile(const char* path, size_t* size) {
@@ -716,6 +770,14 @@ static uint8_t* readState(const char* path, uint8_t** file, size_t* fileSize, si
         fprintf(stderr, "stateconverttest: %s: a damaged body\n", path);
         free(body);
         return NULL;
+    }
+    if (get32(*file + 180) & STATE_FLAG_WIDE_FULL) {
+        raw = stateUnwrapWideBody(body, (size_t)raw);
+        if (!raw) {
+            fprintf(stderr, "stateconverttest: %s: a damaged wide snapshot\n", path);
+            free(body);
+            return NULL;
+        }
     }
     *bodySize = raw;
     return body;
@@ -826,6 +888,7 @@ static int convertFiles(int argc, char** argv) {
     uint32_t thumb = get32(ft + 216);
     uint8_t head[HEADER_SIZE];
     memcpy(head, ft, HEADER_SIZE);
+    put32(head + 180, get32(head + 180) & ~(STATE_FLAG_PORTABLE | STATE_FLAG_WIDE_FULL));
     size_t blocks = 0;
     for (size_t i = 0; i < r.size; i += STATE_PACK_BLOCK) blocks += 8 + (r.size - i < STATE_PACK_BLOCK ? r.size - i : STATE_PACK_BLOCK);
     put64(head + 200, r.size);
@@ -870,6 +933,7 @@ int main(int argc, char** argv) {
     }
     convertChecks();
     rulesChecks();
+    repeatedChunkChecks();
     if (failures) {
         printf("stateconverttest: %d checks failed\n", failures);
         return 1;

@@ -104,6 +104,7 @@ struct XgState {
     int failed;
     char why[256];
     int late; /* LIST: device reads may be queued (xgStateLate) */
+    int wideFull; /* SAVE: include a compatible wide snapshot for older readers */
 };
 
 int xgStateLoading(const XgState* s) {
@@ -525,7 +526,15 @@ static void walk(XgState* s) {
     memoryRegions(s);
     for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]) && !s->failed; i++) {
         s->part = parts[i].name;
-        parts[i].io(s);
+        if (s->wideFull && parts[i].io == wideStateIo) {
+            XgState exact = {.mode = MODE_SAVE, .part = s->part};
+            wideStateIo(&exact);
+            wideStateIoFallback(s);
+            xgStateIo(s, STATE_WIDE_FULL_CHUNK, exact.out, exact.size);
+            free(exact.out);
+        } else {
+            parts[i].io(s);
+        }
     }
     s->part = NULL;
 }
@@ -721,7 +730,7 @@ static void finishAtExit(void) {
 }
 
 /* Writes in the background (sync: here, before going on). Takes the body. */
-static void writeState(const char* path, const char* what, uint8_t* body, size_t size, int sync, int portable) {
+static void writeState(const char* path, const char* what, uint8_t* body, size_t size, int sync, uint32_t flags) {
     static int registered;
     finishJob(1);
     if (!registered) {
@@ -738,7 +747,8 @@ static void writeState(const char* path, const char* what, uint8_t* body, size_t
     fillHeader(&j->header, size, body);
     j->thumb = thumbnail();
     j->body = body;
-    j->portable = portable;
+    j->portable = (flags & STATE_FLAG_PORTABLE) != 0;
+    j->header.flags |= flags;
     fprintf(stderr, "state: saving %s at vblank %u (audio dump frame %llu)\n", path, j->header.vblank,
             (unsigned long long)j->header.dumpFrames);
     job = j;
@@ -757,10 +767,11 @@ static void writeState(const char* path, const char* what, uint8_t* body, size_t
 /* ---- capture and restore -------------------------------------------------------------- */
 
 /* The game as it is now (parked): the body, malloc'd. */
-static uint8_t* capture(size_t* size) {
+static uint8_t* capture(size_t* size, uint32_t flags) {
     XgState s;
     memset(&s, 0, sizeof s);
     s.mode = MODE_SAVE;
+    s.wideFull = (flags & STATE_FLAG_WIDE_FULL) != 0;
     CPU_TIME_BEGIN(CPU_STATE);
     gp0StateFlush(); /* the batch ended: what the device drew can be read back */
     walk(&s);
@@ -955,7 +966,7 @@ static StateHeader bootHeader;
 
 void stateRememberBoot(void) {
     size_t size;
-    uint8_t* raw = capture(&size);
+    uint8_t* raw = capture(&size, 0);
     bootPacked = malloc(statePackBound(size));
     if (bootPacked != NULL) {
         bootPackedSize = statePack(raw, size, bootPacked);
@@ -1093,7 +1104,7 @@ static void serveRestart(void) {
     if (req.keep) {
         size_t size;
         free(kept.body);
-        kept.body = capture(&size);
+        kept.body = capture(&size, 0);
         fillHeader(&kept.header, size, kept.body);
         fprintf(stderr, "state: the game kept in memory (%zu bytes) at vblank %u\n", size, kept.header.vblank);
     }
@@ -1459,7 +1470,9 @@ void stateSafePark(void) {
 static void serveSave(void) {
     size_t size;
     uint64_t t0 = SDL_GetTicksNS();
-    uint8_t* body = capture(&size);
+    uint32_t flags = req.safe && req.slot > 0 ? STATE_FLAG_PORTABLE : 0;
+    if (flags && wideStateNeedsFallback()) flags |= STATE_FLAG_WIDE_FULL;
+    uint8_t* body = capture(&size, flags);
     char what[64];
     if (req.slot > 0) {
         snprintf(what, sizeof what, "slot %d", req.slot);
@@ -1470,7 +1483,7 @@ static void serveSave(void) {
     if (logOn()) {
         fprintf(stderr, "state: captured %zu bytes in %.2f ms\n", size, (double)(SDL_GetTicksNS() - t0) * 1e-6);
     }
-    writeState(req.path, what, body, size, req.sync, req.safe && req.slot > 0);
+    writeState(req.path, what, body, size, req.sync, flags);
 }
 
 static void serveLoad(void) {
@@ -1513,7 +1526,7 @@ static void serveLoad(void) {
     statePortableWriter(&h, writer, sizeof writer);
     if (how == LOADS_CONVERTED) {
         finishJob(1); /* (a save's worker may be reading this build's schema) */
-        now = capture(&nowSize);
+        now = capture(&nowSize, 0);
         if (!statePortableConvert(&h, body, req.path, now, nowSize, &conv, why, sizeof why)) {
             note("Cannot load %s: %s", what, why);
             free(now);
@@ -1533,7 +1546,7 @@ static void serveLoad(void) {
             return;
         }
     } else if (keepUndo) {
-        now = capture(&nowSize);
+        now = capture(&nowSize, 0);
     }
     if (keepUndo && now != NULL) {
         writeState(undo, "undo", now, nowSize, req.sync, 0);
