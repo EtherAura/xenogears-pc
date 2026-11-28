@@ -5160,7 +5160,7 @@ static void interpolationPlane(const HiVertex* v, int axis, float* p) {
 static int hiBatchDisjoint(const HiVertex* v,uint32_t count);
 static int hiTrianglesDisjoint(const HiVertex*,const HiVertex*);
 static int hiSceneTriangle(const HiVertex* v);
-static VkRect2D hiBatchScissor(const HiVertex* vertices, uint32_t count, int n, int tw, int th);
+static VkRect2D hiMsaaScissor(const HiVertex* vertices, uint32_t count, int raster, int w, int h);
 static VkPipeline hiMsaaPipeline(int samples, int depth, int coarse, int wide);
 static void hiMsaaDraw(VkCommandBuffer cmd, VkPipeline pipeline, VkDescriptorSet target, VkDescriptorSet depth,
                        VkRect2D clip, HiDrawConstants* c, int samples, uint32_t first, uint32_t count);
@@ -5691,7 +5691,7 @@ static int interpolationRender(const GpuDisplay* d, double vblank, PresentConsta
                                           f->wide != 0, targetSet, interpolationDepthSet, &draw, aaPipeline, samples);
                         vkCmdBindVertexBuffers(cmd, 0, 1, &ctx->vertices.buffer, &offset);
                     } else {
-                        VkRect2D scissor = hiBatchScissor(v, end - first, draw.rasterScale,
+                        VkRect2D scissor = hiMsaaScissor(v, end - first, draw.rasterScale,
                             coarse ? coarseW : canvasW, coarse ? coarseH : canvasH);
                         hiMsaaDraw(cmd, aaPipeline, targetSet, interpolationDepthSet, scissor, &draw, samples, first, end - first);
                     }
@@ -7732,6 +7732,32 @@ static VkRect2D hiBatchScissor(const HiVertex* vertices, uint32_t count, int n, 
     return (VkRect2D){{x0*n, y0*n}, {(uint32_t)(x1-x0+1)*n, (uint32_t)(y1-y0+1)*n}};
 }
 
+/* MSAA submits the run again for each scratch band. Limit the band to the
+ * geometry as well as the draw clip, especially for small runs mixed into
+ * a full-screen scene. Round outward on the native grid so every coarse
+ * raster cell still maps to the same fine pixels. */
+static VkRect2D hiMsaaScissor(const HiVertex* vertices, uint32_t count, int raster, int w, int h) {
+    VkRect2D clip = hiBatchScissor(vertices, count, raster, w, h);
+    if (!clip.extent.width || !clip.extent.height) return clip;
+    float left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+    for (uint32_t i = 0; i < count; ++i) {
+        const HiVertex* v = vertices + i;
+        if (!isfinite(v->x) || !isfinite(v->y) || !isfinite(v->w) || v->w <= 0) return clip;
+        left = fminf(left, v->x + rasterShiftX(v));
+        top = fminf(top, v->y + rasterShiftY(v));
+        right = fmaxf(right, v->x + rasterShiftX(v));
+        bottom = fmaxf(bottom, v->y + rasterShiftY(v));
+    }
+    /* The vertex shader adds half a raster pixel. Leave one native pixel
+     * at either edge for that offset and the rasterizer's rounding. */
+    int x0 = (int)fmax(clip.offset.x, fmin(w, (floor(left) - 1) * raster));
+    int y0 = (int)fmax(clip.offset.y, fmin(h, (floor(top) - 1) * raster));
+    int x1 = (int)fmin(clip.offset.x + (int)clip.extent.width, fmax(0, (ceil(right) + 1) * raster));
+    int y1 = (int)fmin(clip.offset.y + (int)clip.extent.height, fmax(0, (ceil(bottom) + 1) * raster));
+    if (x1 <= x0 || y1 <= y0) return (VkRect2D){0};
+    return (VkRect2D){{x0, y0}, {(uint32_t)(x1-x0), (uint32_t)(y1-y0)}};
+}
+
 /* A single triangle has only one invocation per destination sample. Two
  * triangles sharing an edge are also disjoint when their other corners
  * lie on opposite sides of that edge. The identical shared endpoints go
@@ -8180,7 +8206,7 @@ static void hiOrderedMsaaDraw(FrameCtx* f, const HiVertex* v, VkDeviceSize offse
     /* Scratch indexes copy pixels. Keep each band alive through the whole
      * run, including every 64-triangle group and each smaller list stripe. */
     int n = draw->n, raster = draw->rasterScale;
-    VkRect2D clip = hiBatchScissor(v, count, n, w, h);
+    VkRect2D clip = hiMsaaScissor(v, count, n, w, h);
     if (!clip.extent.width || !clip.extent.height) return;
     int rows = hiMsaaPoints(samples) / clip.extent.width;
     int bottom = clip.offset.y + (int)clip.extent.height;
@@ -8405,7 +8431,9 @@ static void drawHiBatch(FrameCtx* f, int wide) {
             vw = hiViewportSize((vmax / n) * runScale);
             vh = hiViewportSize((hmax / n) * runScale);
         }
-        VkRect2D scissor = hiBatchScissor(src + first, run, runScale, (rw / n) * runScale, (rh / n) * runScale);
+        VkRect2D scissor = aaPipeline ?
+            hiMsaaScissor(src + first, run, runScale, (rw / n) * runScale, (rh / n) * runScale) :
+            hiBatchScissor(src + first, run, runScale, (rw / n) * runScale, (rh / n) * runScale);
         HiDrawConstants c = {.n = n, .color = vk.hiColor, .targetW = vw, .targetH = vh,
                              .wideW = vk.hiWideW * n, .wideH = WIDE_H * n, .rasterScale = runScale};
         if (sceneDepth) {

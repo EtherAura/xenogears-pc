@@ -810,8 +810,7 @@ void main() {
     BEGIN_ORDERED();
     if (write) for (int by = 0; by < extent.y; by++) for (int bx = 0; bx < extent.x; bx++) {
         ivec2 pp = p + ivec2(bx, by); // the block's pixel (p itself at full resolution)
-        uint dst = imageLoad(DST, pp).r;
-        bool ownsDepth = hiKeeps(dst, mode);
+        bool ownsDepth;
 #ifdef MSAA
         uint allSamples = (1u << sampleCount) - 1u;
         uint coverageMask = uint(gl_SampleMaskIn[0]) & allSamples;
@@ -824,9 +823,12 @@ void main() {
         // Uniform pixels can otherwise take the usual path when fully covered.
         bool opaqueSurface = !semi && textCover >= 1.0 &&
             (mode & (DRAW_SURFACE | DRAW_FRINGE | DRAW_CHECK_MASK)) == DRAW_SURFACE;
+        // A full opaque write supplies color, coverage and mask and clears
+        // the previous HDR emission without reading the destination.
+        uint dst = coverageMask == allSamples && opaqueSurface ? 0u : imageLoad(DST, pp).r;
+        ownsDepth = hiKeeps(dst, mode);
         if (coverageMask == allSamples && (!split || opaqueSurface)) {
             if (split) sampleStamps[point] = 0u;
-            if (opaqueSurface) ownsDepth = true;
             if (ownsDepth) {
                 imageStore(DST, pp, uvec4(hiPixel(dst, pp, q, mode, resolved, fill, raw, semi, semiMode,
                                                   dithered, front8, front5, maskOut, emission)));
@@ -855,6 +857,8 @@ void main() {
             imageStore(DST, pp, uvec4(pack8((sum + int(sampleCount / 2u)) / int(sampleCount)) | flags | hdr));
         }
 #else
+        uint dst = imageLoad(DST, pp).r;
+        ownsDepth = hiKeeps(dst, mode);
         if (ownsDepth) {
             imageStore(DST, pp, uvec4(hiPixel(dst, pp, q, mode, resolved, fill, raw, semi, semiMode, dithered,
                                               front8, front5, maskOut, emission)));
