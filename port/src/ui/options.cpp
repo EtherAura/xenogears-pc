@@ -283,7 +283,10 @@ std::vector<Spec>& table() {
         [](int, int v) { presentSetMovieFilter(v + PRESENT_FILTER_SAME); }, 0, movieFilterNames, 6);
     add("upscale_cpu_effects", N_("High-resolution pause blur"), [](int) { return hiresCpuEffects(); },
         [](int, int v) { hiresSetCpuEffects(v); }, 0);
-    add("upscale_large", N_("Half-resolution large surfaces"), [](int) { return hiresCoarseLarge(); },
+    add("upscale_large", N_("Half-resolution large surfaces"), [](int) {
+        const char* value = settingsGet("upscale_large");
+        return value != nullptr && strcmp(value, "half") == 0 ? 1 : 0;
+    },
         [](int, int v) { hiresSetCoarseLarge(v); }, 0);
     add("geometry_precision", N_("Subpixel geometry"), [](int) { return hiresPrecision(); },
         [](int, int v) { hiresSetPrecision(v); }, 0)
@@ -339,6 +342,17 @@ std::vector<Spec>& table() {
                 shaderChainSetPath(v);
             },
             "");
+    addText("present_movie_shader", N_("Movie shader"),
+            [] {
+                shaderChainEdit(1);
+                int mode = shaderChainMovieMode();
+                return mode == 2 ? shaderChainPath() : mode == 1 ? "none" : "same";
+            },
+            [](const char* v) {
+                shaderChainEdit(1);
+                shaderChainSetPath(v);
+            },
+            "same");
     add("menu_scale", N_("Menu size"), [](int) { return skin::scalePercent(); },
         [](int, int v) { skin::setScalePercent(v); }, skin::SCALE_DEFAULT, nullptr)
         .unit = "%";
@@ -1434,7 +1448,11 @@ const std::vector<Preset>& presets() {
                 {"expanded_vertical", 1, nullptr},
                 {"scale", 0, nullptr},
                 {"widefill", 1, nullptr},
-                {"upscale", 0, nullptr},
+                {"hdr_output", 1, nullptr},
+                {"hdr_paper_white", 168, nullptr},
+                {"upscale", 9, nullptr},
+                {"scene_msaa", 2, nullptr},          // 4x samples
+                {"texture_anisotropy", 3, nullptr},  // 8x filtering
                 {"vsync_wait", 1, nullptr},
                 {"display_lock", 1, nullptr},
                 {"display_lock_tolerance", 20, nullptr},
@@ -1461,7 +1479,7 @@ const std::vector<Preset>& presets() {
                 {"present_filter", 0, nullptr},
                 {"present_movie_filter", 4, nullptr},
                 {"upscale_cpu_effects", 1, nullptr},
-                {"upscale_large", 1, nullptr},
+                {"upscale_large", 0, nullptr},
                 {"geometry_precision", 1, nullptr},
                 {"perspective_textures", 1, nullptr},
                 {"geometry_slivers", 1, nullptr},
@@ -1472,6 +1490,7 @@ const std::vector<Preset>& presets() {
                 {"texture_style_battle_hud", 0, nullptr},
                 {"texture_style_text", 0, nullptr},
                 {"texture_style_icon", 0, nullptr},
+                {"texture_filter_interface", TEXTURE_FILTER_NEAREST, nullptr},
                 {"texture_filter_portrait", 0, nullptr},
                 {"texture_filter_menu_portrait", 0, nullptr},
                 {"texture_filter_battle_portrait", 0, nullptr},
@@ -1480,6 +1499,7 @@ const std::vector<Preset>& presets() {
                 {"battle_portrait_set", 0, "original"},
                 {"text_smooth", 0, nullptr},
                 {"present_shader", 0, ""},
+                {"present_movie_shader", 0, "builtin:movie-smooth.slangp"},
                 {"menu_scale", 100, nullptr},
                 {"menu_font_scale", 85, nullptr},
                 {"menu_dark", 1, nullptr},
@@ -1558,13 +1578,13 @@ const std::vector<Preset>& presets() {
     };
     p.push_back({N_("Enhanced (Normal Mode)"),
                  N_("The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded vertical framing, "
-                    "Auto resolution, original artwork, 60 Hz modes, full HD-2D scene "
+                    "9x resolution, original artwork, 60 Hz modes, full HD-2D scene "
                     "effects, free and first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
                     "vanilla 100% encounter rate and rewards."),
                  enhancedValues(false, false)});
     p.push_back({N_("Enhanced (Hard Mode)"),
                  N_("The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded vertical framing, "
-                    "Auto resolution, original artwork, 60 Hz modes, full HD-2D scene "
+                    "9x resolution, original artwork, 60 Hz modes, full HD-2D scene "
                     "effects, free and first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
                     "Hard difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning."),
                  enhancedValues(true, false)});

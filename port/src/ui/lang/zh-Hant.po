@@ -7291,11 +7291,11 @@ msgstr "增強版（普通模式）"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded "
-"vertical framing, Auto resolution, original artwork, 60 Hz modes, full "
+"vertical framing, 9x resolution, original artwork, 60 Hz modes, full "
 "HD-2D scene effects, free and first-person camera, Speedup, bug fixes, "
 "enemy info and battle retry, with vanilla 100% encounter rate and rewards."
 msgstr ""
-"在正常困難上加強的設定: 16: 9 寬螢幕, 展開垂直框架, 自動解析度, 原始藝術品, 60 Hz 模式, 完整的 HD-2D 場景效果, "
+"在正常困難上加強的設定: 16: 9 寬螢幕, 展開垂直框架, 9x 解析度, 原始藝術品, 60 Hz 模式, 完整的 HD-2D 場景效果, "
 "自由第一人称相機, 速度、 錯誤修正、 敵人資訊與戰鬥重試, 香草100%的遇見率與報酬 。"
 
 #: port/src/ui/options.cpp
@@ -7305,12 +7305,12 @@ msgstr "增強版（困難模式）"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded "
-"vertical framing, Auto resolution, original artwork, 60 Hz modes, full "
+"vertical framing, 9x resolution, original artwork, 60 Hz modes, full "
 "HD-2D scene effects, free and first-person camera, Speedup, bug fixes, "
 "enemy info and battle retry, with Hard difficulty, 26% encounter rate and "
 "300% EXP, gold and deathblow learning."
 msgstr ""
-"硬度難度的增強設定 : 16: 9 寬螢幕, 具有展開的垂直框架, 自動解析度, 原始藝術品, 60 Hz 模式, 完整的 HD-2D 場景效果, "
+"硬度難度的增強設定 : 16: 9 寬螢幕, 具有展開的垂直框架, 9x 解析度, 原始藝術品, 60 Hz 模式, 完整的 HD-2D 場景效果, "
 "自由第一人称相機, 速度、 錯誤修正、 敵人資訊與戰鬥重試, 硬度難度、 26% 遇見率與 300% EXP, 金色與死亡的學習 。"
 
 #: port/src/ui/options.cpp
