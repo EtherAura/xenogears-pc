@@ -24,6 +24,7 @@ void spuSync(double now) { (void)now; }
  * the budget it was given and, at the same moment, how far the next vblank
  * and the next queued event are. */
 static int armed, polls, parks, fired;
+static int audioGaps;
 static double given, toVBlank, toEvent;
 uint64_t gpuHostDeadline(void) { return armed ? 0 : UINT64_MAX; }
 void gpuHostPoll(uint64_t now, double vblank, uint64_t available) {
@@ -36,6 +37,7 @@ void gpuHostPoll(uint64_t now, double vblank, uint64_t available) {
     toEvent = nextEventTime() - t;
 }
 void stateVBlankPoint(void) { parks++; }
+void spuOutputClockGap(void) { audioGaps++; }
 static void timer(void* arg) { (void)arg; fired++; }
 
 /* Right after a vblank: a timer 4 ms ahead, the next vblank ~16 ms. */
@@ -111,6 +113,15 @@ int main(void) {
     uint32_t now = hwVSyncCount();
     CHECK(hwWaitVSyncSince(previous) == now && parks == park + 1);
     CHECK(hwWaitVSyncSince(now) == now + 1 && parks == park + 2);
+
+    /* Host preparation at a restart leaves the real clock like a stall.
+     * Audio must forget device requests made during that time. */
+    int gaps = audioGaps;
+    hwGameStart();
+    CHECK(audioGaps == gaps + 1);
+    hwSetSteppedClock(1, hwNow());
+    hwGameStart();
+    CHECK(audioGaps == gaps + 1);
 
     SDL_Quit();
     printf("Host presentation budget: %d checks passed (%d timers)\n", checks, fired);

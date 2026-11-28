@@ -862,6 +862,9 @@ void hwGameStart(void) {
     startNs += t - lastBeatNs;
     lastBeatNs = t;
     if (gpuHostReset) gpuHostReset();
+    /* A soft reset can run the device out of sound during host preparation.
+     * The skipped boot time will never produce samples to repay that gap. */
+    if (spuOutputClockGap) spuOutputClockGap();
 }
 
 /* ---- a world of its own (world.h) ---- */
