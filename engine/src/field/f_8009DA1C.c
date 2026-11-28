@@ -648,14 +648,11 @@ void OP_UPDATE_CHARACTER(void) {
             } else {
                 rotation = updateCharacterRotationOrder2[(padButtonForScripts >> 12) ^ 0xF];
             }
-            if (rotation & 0x8000) {
-                pcCameraResetMovement();
-            } else {
-                rotation = (rotation - pcFieldMovementHeading(camera2Tan, padButtonForScripts >> 12)) & 0xFFF;
+            if (!(rotation & 0x8000)) {
+                rotation = (rotation - pcFirstPersonMovementHeading(camera2Tan)) & 0xFFF;
             }
             pCurrentFieldScriptActor->m104_rotation = rotation;
         } else {
-            pcCameraResetMovement();
             pCurrentFieldScriptActor->m104_rotation = rotation | 0x8000;
         }
     } else if (updateCharacterVar0 == 0) {

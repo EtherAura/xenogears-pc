@@ -89,7 +89,7 @@ s32 changeWorldmapEntityState(s32 index, s32 state);
 
 /* model-rotation task update: spins worldmap models 2 and 3 (task states 1 spin up, 2 spin down) */
 /* Enhanced, the 60 Hz world map (w_80070CFC.c) */
-static s16 pcWm60ControlYaw(u16 direction);
+s32 pcWm60ControlYaw(void);
 s32 pcWm60On(void);
 s32 pcWm60FrameIndex(void);
 s32 pcWm60OffTick(void);
@@ -191,45 +191,38 @@ void checkWorldmapGearToggleInput(void) {
     worldmapGearTogglePrevHeld = worldmapGearToggleHeld;
 }
 
-/* Directional movement is shared by the party on foot, Gears and the landed ship. */
-static void worldmapUpdateDirection(sWorldmapStateEntry* p) {
-    u16 direction = worldmapInput1_0 >> 12;
-    s16 yaw = pcWm60ControlYaw(direction);
-    switch (direction) {
+/* Noah: worldmapUpdatePlayerControls (worldmapPlayer.cpp); jump table jtbl_80070B54 */
+s32 worldmapUpdatePlayerControls(sWorldmapStateEntry* p) {
+    switch (worldmapInput1_0 >> 12) {
     case 1:
-        p->m48_direction = yaw;
+        p->m48_direction = pcWm60ControlYaw();
         break;
     case 2:
-        p->m48_direction = (yaw + 0x400) & 0xFFF;
+        p->m48_direction = (pcWm60ControlYaw() + 0x400) & 0xFFF;
         break;
     case 3:
-        p->m48_direction = (yaw + 0x200) & 0xFFF;
+        p->m48_direction = (pcWm60ControlYaw() + 0x200) & 0xFFF;
         break;
     case 4:
-        p->m48_direction = (yaw + 0x800) & 0xFFF;
+        p->m48_direction = (pcWm60ControlYaw() + 0x800) & 0xFFF;
         break;
     case 6:
-        p->m48_direction = (yaw + 0x600) & 0xFFF;
+        p->m48_direction = (pcWm60ControlYaw() + 0x600) & 0xFFF;
         break;
     case 8:
-        p->m48_direction = (yaw - 0x400) & 0xFFF;
+        p->m48_direction = (pcWm60ControlYaw() - 0x400) & 0xFFF;
         break;
     case 9:
-        p->m48_direction = (yaw - 0x200) & 0xFFF;
+        p->m48_direction = (pcWm60ControlYaw() - 0x200) & 0xFFF;
         break;
     case 12:
-        p->m48_direction = (yaw - 0x600) & 0xFFF;
+        p->m48_direction = (pcWm60ControlYaw() - 0x600) & 0xFFF;
         break;
     }
-    if (direction) {
+    if (worldmapInput1_0 & 0xF000) {
         p->m38_step.vx = getAngleCos(p->m48_direction);
         p->m38_step.vz = -getAngleSin(p->m48_direction);
     }
-}
-
-/* Noah: worldmapUpdatePlayerControls (worldmapPlayer.cpp); jump table jtbl_80070B54 */
-s32 worldmapUpdatePlayerControls(sWorldmapStateEntry* p) {
-    worldmapUpdateDirection(p);
     if (pcWm60OffTick()) {
         return 0; /* Enhanced, 60 Hz: the frame between walks; the presses are the tick's */
     }
@@ -252,7 +245,36 @@ s32 worldmapUpdatePlayerControls(sWorldmapStateEntry* p) {
 
 /* Noah: worldmapUpdatePlayerGearsControls (worldmapPlayerGear.cpp); jump table jtbl_80070B84 */
 s32 worldmapUpdatePlayerGearsControls(sWorldmapStateEntry* p) {
-    worldmapUpdateDirection(p);
+    switch (worldmapInput1_0 >> 12) {
+    case 1:
+        p->m48_direction = pcWm60ControlYaw();
+        break;
+    case 2:
+        p->m48_direction = (pcWm60ControlYaw() + 0x400) & 0xFFF;
+        break;
+    case 3:
+        p->m48_direction = (pcWm60ControlYaw() + 0x200) & 0xFFF;
+        break;
+    case 4:
+        p->m48_direction = (pcWm60ControlYaw() + 0x800) & 0xFFF;
+        break;
+    case 6:
+        p->m48_direction = (pcWm60ControlYaw() + 0x600) & 0xFFF;
+        break;
+    case 8:
+        p->m48_direction = (pcWm60ControlYaw() - 0x400) & 0xFFF;
+        break;
+    case 9:
+        p->m48_direction = (pcWm60ControlYaw() - 0x200) & 0xFFF;
+        break;
+    case 12:
+        p->m48_direction = (pcWm60ControlYaw() - 0x600) & 0xFFF;
+        break;
+    }
+    if (worldmapInput1_0 & 0xF000) {
+        p->m38_step.vx = getAngleCos(p->m48_direction);
+        p->m38_step.vz = -getAngleSin(p->m48_direction);
+    }
     if (pcWm60OffTick()) {
         return 0; /* Enhanced, 60 Hz: the frame between walks; the presses are the tick's */
     }
@@ -273,7 +295,36 @@ s32 worldmapUpdatePlayerGearsControls(sWorldmapStateEntry* p) {
 
 /* Noah: processYggdrasilInputs_mode4 (worldmapTaskYggdrasil.cpp); jump table jtbl_80070BB4 */
 s32 processYggdrasilInputs_mode4(sWorldmapStateEntry* p) {
-    worldmapUpdateDirection(p);
+    switch (worldmapInput1_0 >> 12) {
+    case 1:
+        p->m48_direction = pcWm60ControlYaw();
+        break;
+    case 2:
+        p->m48_direction = (pcWm60ControlYaw() + 0x400) & 0xFFF;
+        break;
+    case 3:
+        p->m48_direction = (pcWm60ControlYaw() + 0x200) & 0xFFF;
+        break;
+    case 4:
+        p->m48_direction = (pcWm60ControlYaw() + 0x800) & 0xFFF;
+        break;
+    case 6:
+        p->m48_direction = (pcWm60ControlYaw() + 0x600) & 0xFFF;
+        break;
+    case 8:
+        p->m48_direction = (pcWm60ControlYaw() - 0x400) & 0xFFF;
+        break;
+    case 9:
+        p->m48_direction = (pcWm60ControlYaw() - 0x200) & 0xFFF;
+        break;
+    case 12:
+        p->m48_direction = (pcWm60ControlYaw() - 0x600) & 0xFFF;
+        break;
+    }
+    if (worldmapInput1_0 & 0xF000) {
+        p->m38_step.vx = getAngleCos(p->m48_direction);
+        p->m38_step.vz = -getAngleSin(p->m48_direction);
+    }
     if (pcWm60OffTick()) {
         return 0; /* Enhanced, 60 Hz: the presses are the tick's */
     }
@@ -1006,11 +1057,11 @@ void pcWm60CamCommit(void) {
     worldmapRadarPosition3 = p->m28_position;
 }
 
-/* The yaw the controls turn the stick's direction by. On the frame between
- * native frames, the camera's second half is still to come. */
-static s16 pcWm60ControlYaw(u16 direction) {
+/* The yaw the controls turn the stick's direction by: on the frame between
+ * the native frame's (the camera's half is still to come). */
+s32 pcWm60ControlYaw(void) {
     s16 game = pcWm60OffTick() && pcWm60YawSplit ? pcWm60YawFull : worldmapRotation.vy;
-    return pcWorldMovementHeading(game, direction);
+    return pcFirstPersonMovementHeading(game);
 }
 
 /* The camera's eye from its state (as the cases draw it), and the free camera's. */
