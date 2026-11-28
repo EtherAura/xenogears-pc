@@ -14,8 +14,9 @@
  * It is free while the game's own camera follows the tracked actor (interpolation mode 0 or 2),
  * also in rooms whose camera L1/R1 may not turn (playerCamera). Otherwise it blends back to the
  * game's camera (scripted shots) and, while fully the game's, follows it, so freeing it again
- * starts where the game is. The heading it ends with is written to m10E_cameraTan (every sprite's 8-way facing,
- * the compass) and m10C_camera2Tan (the pad's walking directions), so those follow the view.
+ * starts where the game is. m10E_cameraTan tracks the view for sprite drawing and the compass.
+ * Scripts keep the game's m10C_camera2Tan. Manual movement samples the view when the player
+ * chooses a direction and keeps that heading for as long as the direction is held.
  *
  * The player's camera settings (pad.c: camera_invert_x/y, camera_turn_speed, camera_tilt_speed,
  * camera_stick_deadzone) reach it through padCameraInput: TURN_SPEED and TILT_SPEED below are
@@ -83,7 +84,7 @@ static struct {
     double gamePitch;              /* the game's own pitch this frame */
     double startPitch, startZoom, startTurn;
     uint32_t vblank;
-    int recentring;
+    int recentring, viewHeadingActive;
     double clip;                   /* radians the walls lift the camera's pitch (wallClip) */
 } fc;
 
@@ -341,6 +342,37 @@ s16 pcFirstPersonMovementHeading(s16 game) {
     return look.mode == PC_WIDE_FIELD ? -firstPersonYaw() - 0x400 : firstPersonYaw() & 0xfff;
 }
 
+static struct {
+    u16 direction;
+    s16 heading;
+} movement;
+
+void pcCameraResetMovement(void) { movement.direction = 0; }
+
+static s16 heldMovementHeading(s16 view, u16 direction) {
+    if (!direction || direction != movement.direction) {
+        movement.direction = direction;
+        movement.heading = view;
+    }
+    return movement.heading;
+}
+
+s16 pcFieldMovementHeading(s16 game, u16 direction) {
+    if (!look.active && fc.viewHeadingActive && pcFreeCameraEnabled() && playerCamera()) {
+        return heldMovementHeading(fieldSceneState.m10E_cameraTan, direction);
+    }
+    pcCameraResetMovement();
+    return pcFirstPersonMovementHeading(game);
+}
+
+s16 pcWorldMovementHeading(s16 game, u16 direction) {
+    if (!look.active && pcFreeCameraEnabled()) {
+        return heldMovementHeading(game, direction);
+    }
+    pcCameraResetMovement();
+    return pcFirstPersonMovementHeading(game);
+}
+
 /* The world uses Y rotation for its compass bearing. Positive pitch raises the view. */
 void pcFirstPersonWorldFrame(int leader, s16 facing, int moving, int followBearing) {
     if (!pcFirstPersonWanted()) return;
@@ -472,6 +504,7 @@ int pcFreeCameraActive(void) {
 }
 
 void pcFieldCamera(VECTOR* eye, VECTOR* at) {
+    fc.viewHeadingActive = 0;
     if (!pcFreeCameraEnabled()) { fc.blend = 0; return; }
     uint32_t now = hwVSyncCount();
     double dt = fc.vblank && now - fc.vblank < 30 ? (now - fc.vblank) / 60.0 : 1 / 60.0;
@@ -500,7 +533,7 @@ void pcFieldCamera(VECTOR* eye, VECTOR* at) {
             eye->vy = at->vy + (int32_t)(-dist * sin(sp));
             eye->vz = at->vz + (int32_t)(dist * cos(sp) * sin(sh));
             fieldSceneState.m10E_cameraTan = (s16)(lround((sh + M_PI) * 2048 / M_PI) - 0x400);
-            fieldSceneState.m10C_camera2Tan = fieldSceneState.m10E_cameraTan;
+            fc.viewHeadingActive = 1;
             return;
         }
     }
@@ -565,13 +598,10 @@ void pcFieldCamera(VECTOR* eye, VECTOR* at) {
                 (int)(eye->vy >> 16), (int)(eye->vz >> 16), (int)(at->vx >> 16), (int)(at->vy >> 16), (int)(at->vz >> 16));
     if (trace) fprintf(stderr, "freecam raw: vb %u eye %d %d %d at %d %d %d\n", now, (int)eye->vx, (int)eye->vy, (int)eye->vz,
                        (int)at->vx, (int)at->vy, (int)at->vz);
-    /* the view's heading, as the game derives it from eye and target (ratan2 - 0x400). The
-     * sprites' facing and the compass read m10E; walking (OP_UPDATE_CHARACTER) reads m10C, the
-     * heading of the camera's target pair, which the game recomputes after movement each frame,
-     * so both are written here and the pad's directions follow the view on screen */
+    /* The view's heading, as the game derives it from eye and target (ratan2 - 0x400). */
     double h = atan2((double)at->vz - eye->vz, (double)at->vx - eye->vx);
     fieldSceneState.m10E_cameraTan = (s16)(lround(h * 2048 / M_PI) - 0x400);
-    fieldSceneState.m10C_camera2Tan = fieldSceneState.m10E_cameraTan;
+    fc.viewHeadingActive = 1;
 }
 
 /* ---- the drawn view at full precision (xg-ugy.9) ------------------------------------------

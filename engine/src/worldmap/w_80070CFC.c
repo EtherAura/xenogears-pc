@@ -321,6 +321,7 @@ void worldmapEntryPoint(void) {
     VSyncCallback(vsyncCallback);
     InitGeom();
     pcInterpolationScene(); /* nothing of the field before carries over */
+    pcCameraResetMovement();
     isWorldMapOverlayLoaded = 1;
     if (gameState.m2320_worldmapMode == 0) {
         gameState.m231A_fieldID = 0x400;

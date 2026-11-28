@@ -6,6 +6,10 @@
 #include "common.h"
 #include "psyq.h"
 void pcFieldCamera(VECTOR* eye, VECTOR* at);
+/* Free-camera movement uses the view at the start of each directional press. */
+s16 pcFieldMovementHeading(s16 game, u16 direction);
+s16 pcWorldMovementHeading(s16 game, u16 direction);
+void pcCameraResetMovement(void);
 /* Enhanced first-person view. Only navigation changes the heading used for movement. */
 int pcFirstPersonEnabled(void);
 void pcFirstPersonSet(int on);

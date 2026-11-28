@@ -1889,6 +1889,7 @@ void pcFieldSubAdvance(void) {
     pcFieldNativeScope = 0;
     if (pcFieldFrameIndex <= 1) {
         pcFieldPreviewDrop(); /* a new field */
+        pcCameraResetMovement();
         pcFieldSecondDue = 0;
         pcFieldBetweenCount = 0;
     }

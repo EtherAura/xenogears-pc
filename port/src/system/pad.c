@@ -1541,6 +1541,7 @@ void padStateIo(XgState* s) {
     if (xgStateLoading(s)) {
 #if XG_ENGINE_ENHANCED
         pcFirstPersonEnd();
+        pcCameraResetMovement();
 #endif
         script.pos = 0; /* readScript catches up from the start */
         script2.pos = 0;

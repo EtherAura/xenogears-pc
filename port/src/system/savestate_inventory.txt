@@ -600,6 +600,7 @@ system/freecam.c limits host the XG_FREECAM_LIMITS switch
 system/freecam.c on host the XG_PRECISE_CAMERA switch
 system/freecam.c field host log state
 system/freecam.c look host the first-person view (the player's, not the game's), as fc
+system/freecam.c movement host the free-camera heading for the current held input, reset after a state load
 system/freecam.c row host log state
 system/freecam.c sw host the XG_FREECAM_SWEEP tool's state
 system/freecam.c trace host the XG_FREECAM_TRACE switch
