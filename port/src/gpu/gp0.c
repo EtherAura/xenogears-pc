@@ -862,9 +862,15 @@ static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi
     if (!gp.sampled && gp.filter) gp.sampled = textureSampleGet(d,patch,sampleFilter,&gp.sample);
 }
 
+/* Menu tiles can have an interface filter without an artwork class. They
+ * keep subpixel positions but sample like flat art. */
+static int projectedSurface(int kind) {
+    return kind == PC_TEX_3D && !(gp.pkt && gp.pkt->interfaceArt);
+}
+
 static int projectedSceneTriangle(const PVertex* a, const PVertex* b, const PVertex* c, int kind) {
-    return gp.sceneRaster && kind == PC_TEX_3D && a->depth > 0 && b->depth > 0 && c->depth > 0 &&
-           (!gp.pkt || (!gp.pkt->interfaceArt && !(gp.pkt->flags & PC_WIDE_NOT_SCENE)));
+    return gp.sceneRaster && projectedSurface(kind) && a->depth > 0 && b->depth > 0 && c->depth > 0 &&
+           !(gp.pkt && (gp.pkt->flags & PC_WIDE_NOT_SCENE));
 }
 
 /* A subpixel position for the hi-res copy, the same in VRAM and in the
@@ -1027,7 +1033,7 @@ static void recordCapturedTriangle(const PVertex* a,const PVertex* b,const PVert
     const PVertex* points[3]={a,b,c};HiVertex owned[3];
     int precise=enhanced&&a->precise&&b->precise&&c->precise;
     int kind=gp.pkt&&gp.pkt->classified?gp.pkt->texClass:PC_TEX_3D;
-    if(enhanced&&kind==PC_TEX_3D)mode|=DRAW_SURFACE|(precise?DRAW_PRECISE:0);
+    if(enhanced&&projectedSurface(kind))mode|=DRAW_SURFACE|(precise?DRAW_PRECISE:0);
     for(int k=0;k<3;k++) {
         const PVertex* p=points[k];
         hiVertex(&owned[k],precise?p->preciseX:(float)p->x,precise?p->preciseY:(float)p->y,
@@ -1103,6 +1109,7 @@ static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t t
     if (gp.pkt && ((gp.pkt->geometry == PC_GEOMETRY_ONLY && !gvkHiScale()) ||
                    (gp.pkt->geometry == PC_GEOMETRY_HIDE && gvkHiScale() && hiresPrecision()))) return;
     int kind = gp.pkt && gp.pkt->classified ? gp.pkt->texClass : PC_TEX_3D;
+    int surface = projectedSurface(kind);
     uint32_t lo, hi; polygonUvBounds(v, count, kind, &lo, &hi);
     if (gp.flatUvValid) { lo = gp.flatUvMin; hi = gp.flatUvMax; } /* the native walk's texels (flatSpanTexels) */
     if (gp.glyphSource.w) {
@@ -1115,7 +1122,7 @@ static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t t
         if (v[k].x != (int16_t)word + gp.offX + gp.wideShift ||
             v[k].y != (int16_t)(word >> 16) + gp.offY + gp.wideShiftY) precision = 0;
     }
-    if (gvkHiScale() && kind == PC_TEX_3D) {
+    if (gvkHiScale() && surface) {
         int precise = 1;
         for (int k = 0; k < count; k++) if (!v[k].precise) precise = 0;
         /* Match hiTriangle's sampling phase. Losing DRAW_PRECISE makes
@@ -1175,7 +1182,7 @@ static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t t
     }
     /* The triangles hiTriangle seals (opaque, precise, projected) carry their perimeter edges, as
      * triangle() hands them (a quad's halves 5 and 6), so the replay seals them alike (xg-ugy.9). */
-    if ((mode & DRAW_PRECISE) && !(mode & DRAW_SEMI) && kind == PC_TEX_3D && hiresSeamGuard()) {
+    if ((mode & DRAW_PRECISE) && !(mode & DRAW_SEMI) && surface && hiresSeamGuard()) {
         for (int k = 0; k < n; k++) out[k].mode |= (count == 4 ? (k < 3 ? 5u : 6u) : 7u) << DRAW_SEAL_SHIFT;
     }
     interpolationDrawPolygons(out, n, kind, gp.wide, gp.wideShift, gp.wideShiftY, piece, footprints, gearPose ? gear : NULL);
@@ -1350,12 +1357,13 @@ static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uin
      * pixel outward over whatever 2D neighbour is there: the next packed
      * line of a text atlas, or the outline the memory card screen draws
      * around each save icon (its LINE_F3s come before the icon's quad). */
-    int seal = a->precise && b->precise && c->precise && hiresSeamGuard() && !(mode & DRAW_SEMI) &&
-               kind == PC_TEX_3D;
+    int surface = projectedSurface(kind);
+    int preciseSurface = surface && a->precise && b->precise && c->precise;
+    int seal = preciseSurface && hiresSeamGuard() && !(mode & DRAW_SEMI);
     if (probeSolid) mode = DRAW_FILL;
-    if (kind == PC_TEX_3D) mode |= DRAW_SURFACE;
+    if (surface) mode |= DRAW_SURFACE;
     if (projectedSceneTriangle(a, b, c, kind)) mode |= DRAW_SCENE_RASTER;
-    if (a->precise && b->precise && c->precise && kind == PC_TEX_3D) mode |= DRAW_PRECISE;
+    if (preciseSurface) mode |= DRAW_PRECISE;
     for (int i = 0; i < 3; i++) {
         hiVertex(&o[i], p[i]->precise ? p[i]->preciseX : (float)p[i]->x,
                  p[i]->precise ? p[i]->preciseY : (float)p[i]->y, (float)p[i]->u, (float)p[i]->v, (float)p[i]->r,
@@ -3426,15 +3434,15 @@ static void polygon(void) {
     /* Use whole authored cells for registered sprites. Other flat pixel
      * art clamps to the native walk's texels over the whole polygon. */
     gp.flatUvValid = 0;
-    if (textured && gvkHiScale() && gp.pkt && gp.pkt->classified && gp.pkt->texClass != PC_TEX_3D &&
-        !PC_TEX_IS_PORTRAIT(gp.pkt->texClass)) {
-        if (quad && !gp.poseSkip && !gp.texWindow && gp.pkt->texClass == PC_TEX_SPRITE && setupSpriteCell(v, addr[0], tpage, clut)) {
+    int kind = gp.pkt && gp.pkt->classified ? gp.pkt->texClass : PC_TEX_3D;
+    if (textured && gvkHiScale() && !projectedSurface(kind) && !PC_TEX_IS_PORTRAIT(kind)) {
+        if (quad && !gp.poseSkip && !gp.texWindow && kind == PC_TEX_SPRITE && setupSpriteCell(v, addr[0], tpage, clut)) {
             gp.flatUvValid = 1;
         } else if (!gp.wide && gp.replayed && gp.wideUv.flatSaved) {
             gp.flatUvValid = gp.wideUv.flatValid; gp.flatUvMin = gp.wideUv.flatMin; gp.flatUvMax = gp.wideUv.flatMax;
         } else {
             gp.flatUvValid = flatSpanTexels(v, !firstInvalid, quad && !secondInvalid, 1, &gp.flatUvMin, &gp.flatUvMax);
-            if (gp.flatUvValid && quad && !gp.poseSkip && !gp.texWindow && gp.pkt->texClass == PC_TEX_SPRITE &&
+            if (gp.flatUvValid && quad && !gp.poseSkip && !gp.texWindow && kind == PC_TEX_SPRITE &&
                 textureUseSpriteCel(PC_TEX_SPRITE) && textureSpriteCelEnabled()) spriteCellFromCorners(v, tpage, clut);
             if (gp.wide) {
                 gp.wideUv.flatSaved = 1; gp.wideUv.flatValid = gp.flatUvValid;

@@ -87,6 +87,43 @@ static int spriteCellJoin(int mirrored) {
     CHECK(hiPixel(223, 388) == 0x00ff00);
     return 0;
 }
+
+/* Menu borders join interface-only quads with exclusive UV endpoints.
+ * The 1x rasterizer stops before those endpoints in the transparent gutter. */
+static int interfaceTileJoin(void) {
+    uint16_t texels[16 * 4];
+    for (int y = 0; y < 4; y++) {
+        for (int x = 0; x < 16; x++) {
+            texels[y * 16 + x] = x == 7 || x == 15 ? 0 : x < 7 ? 31 : 31 << 5;
+        }
+    }
+    RECT tex = {768, 0, 16, 4};
+    LoadImage(&tex, (u32*)texels);
+    OTag table;
+    POLY_FT4 tiles[2];
+    ClearOTagR(&table, 1);
+    for (int i = 0; i < 2; i++) {
+        POLY_FT4* p = &tiles[i];
+        SetPolyFT4(p); SetShadeTex(p, 1); SetSemiTrans(p, 1);
+        p->tpage = GetTPage(2, 0, tex.x, tex.y); p->clut = 0;
+        p->x0 = p->x2 = 30 + 7 * i; p->x1 = p->x3 = p->x0 + 7;
+        p->y0 = p->y1 = 30; p->y2 = p->y3 = 34;
+        p->u0 = p->u2 = 8 * i; p->u1 = p->u3 = p->u0 + 7;
+        p->v0 = p->v1 = 0; p->v2 = p->v3 = 4;
+        tag(&p->x0, .25, .25, 1000); tag(&p->x1, .25, .25, 1000);
+        tag(&p->x2, .25, .25, 1000); tag(&p->x3, .25, .25, 1000);
+        pcTextureInterface(p);
+        AddPrim(&table, p);
+    }
+    clear(); DrawOTag(&table); DrawSync(0);
+    uint16_t native[2];
+    RECT join = {36, 31, 2, 1};
+    StoreImage(&join, (u32*)native);
+    CHECK(native[0] == 31 && native[1] == (31 << 5));
+    CHECK(hiPixel(148, 125) == 0x0000ff && hiPixel(149, 125) == 0x00ff00);
+    return 0;
+}
+
 int main(void) {
     testSetEnv("XG_SETTINGS", "none");
     CHECK(SDL_Init(SDL_INIT_VIDEO));
@@ -154,7 +191,7 @@ int main(void) {
     CHECK((int)(hiPixel(241, 200) & 255) == 123);
     CHECK(memcmp(exact, again, sizeof(exact)) == 0);
     hiresSetPerspective(1);
-    if (spriteCellJoin(0) || spriteCellJoin(1)) return 1;
+    if (spriteCellJoin(0) || spriteCellJoin(1) || interfaceTileJoin()) return 1;
 
     /* A clipped affine walker starts at u=15 here. Projective sampling at
      * that same edge needs u=6, inside the vertex patch but outside the
