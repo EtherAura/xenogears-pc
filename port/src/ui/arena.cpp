@@ -1269,7 +1269,7 @@ void onlineBlock(OnlineMatch mode) {
         skin::endCombo();
     }
     hint("Use the same game version, disc and session code.");
-    if (mode == OnlineBattling) hint("After connecting, choose BONUS BATTLING, then PLAYER1 VS PLAYER2.");
+    if (mode == OnlineBattling) hint("After connecting, choose BONUS BATTLING, then Player 1 vs Player 2.");
     opt::row(N_("Session code"));
     ImGui::SetNextItemWidth(-1);
     ImGui::InputText("##netplaycode", O.code, sizeof O.code, ImGuiInputTextFlags_Password);
@@ -1460,7 +1460,7 @@ void battlingBlock(void (*resumeGame)()) {
         }
         ImGui::EndDisabled();
         availability(available, why);
-        if (available) hint("Choose PLAYER1 VS PLAYER2 in Battling. Both players can rematch or leave after a bout.");
+        if (available) hint("Choose Player 1 vs Player 2 in Battling. Both players can rematch or leave after a bout.");
         break;
     }
     case ARENA_PHASE_PENDING:

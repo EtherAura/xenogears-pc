@@ -3662,10 +3662,10 @@ msgstr "プレイヤー 1 はゲームパッドで遊びます。"
 
 #: port/src/ui/arena.cpp
 msgid ""
-"Battling's two-player bouts from where you walk: BONUS BATTLING, PLAYER1 VS "
-"PLAYER2. EXIT in its menu brings you back; the save stays as it was."
+"Battling's two-player bouts from where you walk: BONUS BATTLING, Player 1 vs "
+"Player 2. EXIT in its menu brings you back; the save stays as it was."
 msgstr ""
-"バトリングの 2 人対戦を、歩いている場所から: BONUS BATTLING、PLAYER1 VS PLAYER2。メニューの EXIT "
+"バトリングの 2 人対戦を、歩いている場所から: BONUS BATTLING、Player 1 vs Player 2。メニューの EXIT "
 "でもどり、セーブはそのままです。"
 
 #: port/src/ui/arena.cpp
@@ -8526,8 +8526,8 @@ msgid "A name or an IPv4 address, then the port (192.168.1.20:7461); an IPv6 add
 msgstr "名前か IPv4 アドレスのあとにポートを書きます(192.168.1.20:7461)。IPv6 アドレスは [ ] でかこみます([2001:db8::20]:7461)。"
 
 #: port/src/ui/arena.cpp
-msgid "Battling's PLAYER1 VS PLAYER2, or a versus battle, with a player elsewhere: on your network, at an address you share, or over a VPN you both use. The session plays in a window of its own, from power-on; this game waits until it ends. Both players need the same version of the game (a Linux and a Windows build of one version play together) and the same disc."
-msgstr "バトリングの PLAYER1 VS PLAYER2 か対戦を、別の場所のプレイヤーと: 同じネットワークで、教えたアドレスで、または二人で使う VPN で。セッションは電源オンから自分のウィンドウで動き、このゲームは終わるまで待ちます。二人とも同じバージョンのゲーム(同じバージョンなら Linux のビルドと Windows のビルドでも一緒に遊べます)と同じディスクが必要です。"
+msgid "Battling's Player 1 vs Player 2, or a versus battle, with a player elsewhere: on your network, at an address you share, or over a VPN you both use. The session plays in a window of its own, from power-on; this game waits until it ends. Both players need the same version of the game (a Linux and a Windows build of one version play together) and the same disc."
+msgstr "バトリングの Player 1 vs Player 2 か対戦を、別の場所のプレイヤーと: 同じネットワークで、教えたアドレスで、または二人で使う VPN で。セッションは電源オンから自分のウィンドウで動き、このゲームは終わるまで待ちます。二人とも同じバージョンのゲーム(同じバージョンなら Linux のビルドと Windows のビルドでも一緒に遊べます)と同じディスクが必要です。"
 
 #: port/src/ui/arena.cpp
 msgid "Each player picks their own side: player 2 the formation they command, you your party."
@@ -10171,8 +10171,8 @@ msgid "Play mode"
 msgstr "対戦モード"
 
 #: port/src/ui/arena.cpp
-msgid "After connecting, choose BONUS BATTLING, then PLAYER1 VS PLAYER2."
-msgstr "接続したら BONUS BATTLING、次に PLAYER1 VS PLAYER2 を選びます。"
+msgid "After connecting, choose BONUS BATTLING, then Player 1 vs Player 2."
+msgstr "接続したら BONUS BATTLING、次に Player 1 vs Player 2 を選びます。"
 
 #: port/src/ui/arena.cpp
 msgid "The host is playing a different match type. Ask them to host Gear Battling."
@@ -10303,8 +10303,8 @@ msgid "Both players see each other's IP address. The host's gameplay settings ap
 msgstr "両プレイヤーに相手の IP アドレスが見えます。ゲームプレイの設定はホストのものを使います。"
 
 #: port/src/ui/arena.cpp
-msgid "Choose PLAYER1 VS PLAYER2 in Battling. Both players can rematch or leave after a bout."
-msgstr "バトリングで PLAYER1 VS PLAYER2 を選びます。試合後は再戦するか抜けるかを選べます。"
+msgid "Choose Player 1 vs Player 2 in Battling. Both players can rematch or leave after a bout."
+msgstr "バトリングで Player 1 vs Player 2 を選びます。試合後は再戦するか抜けるかを選べます。"
 
 #: port/src/ui/arena_saves.cpp
 msgid "Refresh the save list from both memory cards."

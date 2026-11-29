@@ -5622,9 +5622,9 @@ msgid "Use the same game version, disc and session code."
 msgstr "Utilizzare la stessa versione di gioco, disco e codice di sessione."
 
 #: port/src/ui/arena.cpp
-msgid "After connecting, choose BONUS BATTLING, then PLAYER1 VS PLAYER2."
+msgid "After connecting, choose BONUS BATTLING, then Player 1 vs Player 2."
 msgstr ""
-"Dopo la connessione, scegliere BONUS BATTLING, quindi PLAYER1 VS PLAYER2."
+"Dopo la connessione, scegliere BONUS BATTLING, quindi Player 1 vs Player 2."
 
 #: port/src/ui/arena.cpp
 msgid "Session code"
@@ -5791,10 +5791,10 @@ msgstr "Vai all'arena"
 
 #: port/src/ui/arena.cpp
 msgid ""
-"Choose PLAYER1 VS PLAYER2 in Battling. Both players can rematch or leave "
+"Choose Player 1 vs Player 2 in Battling. Both players can rematch or leave "
 "after a bout."
 msgstr ""
-"Scelga PLAYER1 VS PLAYER2 in Battling. Entrambi i giocatori possono rematch "
+"Scelga Player 1 vs Player 2 in Battling. Entrambi i giocatori possono rematch "
 "o lasciare dopo un bout."
 
 #: port/src/ui/arena.cpp

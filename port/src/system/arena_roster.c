@@ -393,8 +393,11 @@ static int validLoadout(const ArenaLoadout* loadout, const int party[3]) {
     return 1;
 }
 
+static char encodeHexDigit(unsigned int digit) {
+    return (char)(digit < 10 ? '0' + digit : 'a' + digit - 10);
+}
+
 int pcArenaLoadoutEncode(const ArenaLoadout* loadout, const int party[3], char code[ARENA_LOADOUT_CODE]) {
-    static const char hex[] = "0123456789abcdef";
     uint8_t bytes[ARENA_LOADOUT_CODE / 2];
     int n = 0;
     if (!validLoadout(loadout, party)) return 0;
@@ -433,8 +436,8 @@ int pcArenaLoadoutEncode(const ArenaLoadout* loadout, const int party[3], char c
         n += ARENA_ROSTER_ITEMS;
     }
     for (int i = 0; i < n; i++) {
-        code[2 * i] = hex[bytes[i] >> 4];
-        code[2 * i + 1] = hex[bytes[i] & 15];
+        code[2 * i] = encodeHexDigit(bytes[i] >> 4);
+        code[2 * i + 1] = encodeHexDigit(bytes[i] & 15);
     }
     code[n * 2] = 0;
     return n * 2;
