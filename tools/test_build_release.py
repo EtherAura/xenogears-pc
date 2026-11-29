@@ -70,27 +70,29 @@ class ReleaseTests(unittest.TestCase):
 
     def test_windows_builder_recipe_is_pinned(self):
         """mingw_debian.Dockerfile: the base by digest, every package but ca-certificates from one archive snapshot
-        read with errors fatal, no file copied in, the mount point the release scripts use, a final non-root user."""
+        read after expiry with errors fatal, no file copied in, the shared mount point, a final non-root user."""
         import re
         text = release.MINGW_RECIPE.read_text()
         steps = re.sub(r"\\\n\s*", " ", "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#")))
         froms = re.findall(r"^FROM (.+)$", steps, re.M)
         self.assertEqual(len(froms), 1)
         self.assertRegex(froms[0], r"^--platform=linux/amd64 debian:\w+@sha256:[0-9a-f]{64}$")
-        parts = [part.strip() for line in re.findall(r"^RUN (.+)$", steps, re.M) for part in line.split(";")]
+        parts = [" ".join(part.split()) for line in re.findall(r"^RUN (.+)$", steps, re.M) for part in line.split(";")]
         snapshot = re.findall(r"--snapshot=(\d{8}T\d{6}Z)", steps)
         self.assertEqual(len(set(snapshot)), 1, snapshot)
+        allow_expired = "-o Acquire::Check-Valid-Until=false"
+        updates = [part for part in parts if part.startswith("apt-get update")]
+        self.assertEqual(updates, ["apt-get update",
+                                   f"apt-get update --snapshot={snapshot[0]} {allow_expired} -o APT::Update::Error-Mode=any"])
         installs = [part for part in parts if "apt-get install" in part]
         self.assertEqual(len(installs), 2)
-        self.assertTrue(installs[0].endswith("--no-install-recommends ca-certificates") and "--snapshot" not in installs[0])
-        self.assertIn(f"--snapshot={snapshot[0]}", installs[1])
+        self.assertEqual(installs[0], "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates")
+        self.assertIn(f"--snapshot={snapshot[0]} {allow_expired}", installs[1])
         for package in ("gcc-mingw-w64-x86-64-posix", "g++-mingw-w64-x86-64-posix", "binutils-mingw-w64-x86-64",
                         "cmake", "ninja-build", "meson", "nasm", "glslc", "python3-yaml", "libvulkan-dev"):
             self.assertIn(package, installs[1].split())
         self.assertNotIn("gcc-mingw-w64-x86-64-win32", installs[1])  # one thread model: x86_64-w64-mingw32-gcc is posix
-        update = [part for part in parts if part.startswith("apt-get update --snapshot")]
-        self.assertEqual(update, [f"apt-get update --snapshot={snapshot[0]} -o APT::Update::Error-Mode=any"])
-        self.assertLess(parts.index("rm -rf /var/lib/apt/lists/*"), parts.index(update[0]))
+        self.assertLess(parts.index("rm -rf /var/lib/apt/lists/*"), parts.index(updates[1]))
         self.assertIn("mkdir -p /work", parts)
         self.assertNotRegex(steps, r"^(COPY|ADD|ENV|ARG) ", "nothing is copied in and nothing set for the build")
         self.assertRegex(steps.rstrip().splitlines()[-2], r"^USER [1-9]\d*:[1-9]\d*$")

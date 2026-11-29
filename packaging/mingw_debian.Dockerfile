@@ -36,6 +36,8 @@
 # archive, as the base image lists it; no other source is added and no suite
 # replaced). The build that runs in it downloads, installs, starts and uploads
 # nothing.
+# The archived metadata keeps its original expiry date. Skip that check only
+# for the pinned snapshot; apt still verifies its signatures and package hashes.
 
 FROM --platform=linux/amd64 debian:forky@sha256:15f483ba923e165dde04ac535be6f479a62008ae5fefb42fed21896288ce447a
 
@@ -50,8 +52,9 @@ RUN set -eu; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates; \
     rm -rf /var/lib/apt/lists/*; \
-    apt-get update --snapshot=20261120T000000Z -o APT::Update::Error-Mode=any; \
-    DEBIAN_FRONTEND=noninteractive apt-get install --snapshot=20261120T000000Z -y --no-install-recommends \
+    apt-get update --snapshot=20261120T000000Z -o Acquire::Check-Valid-Until=false -o APT::Update::Error-Mode=any; \
+    DEBIAN_FRONTEND=noninteractive apt-get install --snapshot=20261120T000000Z \
+        -o Acquire::Check-Valid-Until=false -y --no-install-recommends \
         gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev \
         gcc g++ libc6-dev cmake ninja-build meson nasm xz-utils glslc python3 python3-yaml libvulkan-dev llvm; \
     rm -rf /var/lib/apt/lists/*; \
