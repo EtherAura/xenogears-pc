@@ -2,7 +2,7 @@ name: Build without a disc
 
 # Rebuilds a release's Linux and Windows executables with no disc anywhere, and
 # requires them to be the bytes in that release's Linux tarball and Windows
-# .zip.
+# .zip. A release has one executable per platform, which holds both engines.
 #
 # A release carries its link tables, xenogears-pc-<version>-link-tables.tar.gz:
 # what the build takes from the disc otherwise, as addresses, sizes, offsets and
@@ -16,9 +16,9 @@ name: Build without a disc
 # in the release's own builders (packaging/deb_ubuntu.Dockerfile for Linux,
 # packaging/mingw_debian.Dockerfile for Windows: each base image by digest, its
 # packages from one snapshot of its distribution's archive). --reproduce fails
-# unless each executable is the one the tables record; the last step then
-# compares them, and for Windows SDL3.dll too, with the files inside the
-# release's package. The executables still read the player's own disc at every
+# unless the executable is the one both engines' tables record; the last step
+# then compares it, and for Windows SDL3.dll too, with the file inside the
+# release's package. The executable still reads the player's own disc at every
 # start.
 #
 # It runs when a release is edited, which is what happens once its files are up
@@ -118,7 +118,7 @@ jobs:
         run: |
           test ! -e disc && test ! -e bin && test ! -e asm
 
-      - name: Build both engines and compare them with the recorded executables
+      - name: Build the executable and compare it with the recorded one
         if: steps.assets.outputs.found == 'true'
         env:
           VERSION: ${{ steps.tag.outputs.version }}
@@ -128,7 +128,11 @@ jobs:
           bash build-release.sh --version "$VERSION" --tables "$TABLES" --only "$PLATFORM" --out "$RUNNER_TEMP/out" \
             --reproduce | tee "$RUNNER_TEMP/build.log"
 
-      - name: Compare them with the release's package
+      # One executable per platform, with both engines in it. A release from
+      # before that has a second one, of the Enhanced engine alone: where the
+      # build or the package holds it, it is compared as well, so it can never
+      # be in one and not in the other.
+      - name: Compare it with the release's package
         if: steps.assets.outputs.found == 'true'
         env:
           VERSION: ${{ steps.tag.outputs.version }}
@@ -138,13 +142,18 @@ jobs:
           mkdir -p "$RUNNER_TEMP/packaged"
           if [[ "$PLATFORM" == linux ]]; then
             folder="xenogears-pc-$VERSION-linux-x86_64"
-            files=(bin/xenogears bin/xenogears-enhanced)
+            files=(bin/xenogears)
+            second=bin/xenogears-enhanced
             tar -xzf "$PACKAGE" -C "$RUNNER_TEMP/packaged"
           else
             folder="xenogears-pc-$VERSION-windows-x64"
-            files=(xenogears.exe xenogears-enhanced.exe SDL3.dll)
+            files=(xenogears.exe SDL3.dll)
+            second=xenogears-enhanced.exe
             python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
               "$PACKAGE" "$RUNNER_TEMP/packaged"
+          fi
+          if [[ -e "$RUNNER_TEMP/out/$folder/$second" || -e "$RUNNER_TEMP/packaged/$folder/$second" ]]; then
+            files+=("$second")
           fi
           for file in "${files[@]}"; do
             cmp "$RUNNER_TEMP/out/$folder/$file" "$RUNNER_TEMP/packaged/$folder/$file"

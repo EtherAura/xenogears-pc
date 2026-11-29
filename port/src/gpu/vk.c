@@ -535,7 +535,7 @@ static size_t frameVertexBytes = VERTEX_BYTES;
  * the area's colour (AREA_SLOT: the fog pass writes rgb), footstep dust's
  * puffs (DUST_SLOT: their count, then two vec4s each), and the range's two
  * (RANGE_SLOT: the line that keeps it, then its ends, which pass 26 writes). */
-#define LIGHT_BLOCK_BYTES ((8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 3) * 16) /* ... and the surfaces' (SURFACE_SLOT: metal sheen, water glints) */
+#define LIGHT_BLOCK_BYTES ((8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 4) * 16) /* ... the surfaces' (SURFACE_SLOT: metal sheen, water glints) and the light kept (KEEP_SLOT) */
 /* With ambient particles (xg-rgcf.5.10), after it: the room's frame and the
  * particles' settings (5 vec4s), a record of 3 vec4s per particle (light.comp
  * pass 20 writes them), and a 2048-bit mask per 16x16 PS1-pixel tile of the
@@ -7051,6 +7051,9 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p) {
     rg[0] = p->rangeFrom; rg[1] = p->rangeGain; rg[2] = p->rangeLo; rg[3] = p->rangeOn ? 1.0f : 0.0f;
     rg[4] = rg[5] = rg[6] = rg[7] = 0;
     rg[8] = p->sheen; rg[9] = p->glints; rg[10] = p->glintDensity; rg[11] = p->surfaceTime; /* SURFACE_SLOT */
+    /* The light kept (light.comp KEEP_SLOT, xg-rgcf.5.33): the clouds' give-back and the top light's mean, which
+     * the fog pass measures; 1: nothing changed. */
+    rg[12] = rg[13] = 1.0f; rg[14] = rg[15] = 0;
     for (int k = 0; k < count; k++) {
         b[8 + 4 * k] = p->figure[k][0]; b[9 + 4 * k] = p->figure[k][1]; b[10 + 4 * k] = p->figure[k][2]; b[11 + 4 * k] = 0;
     }
@@ -7088,7 +7091,7 @@ static void lightPipeline(VkCommandBuffer cmd, int pass, VkPipeline* bound) {
  * Both passes use this frame's span buffer. A full buffer can still use the
  * single-group calculation without interrupting a recorded scene. */
 static void recordFog(VkCommandBuffer cmd, FrameCtx* ctx, LightConstants c, VkPipeline* bound) {
-    enum { groups = 8, bytes = groups * groups * 4 * 16 }; /* four vec4s a group: light.comp fogColour */
+    enum { groups = 8, bytes = groups * groups * 5 * 16 }; /* five vec4s a group: light.comp fogColour */
     size_t at = (ctx->spanUsed + 15) & ~(size_t)15;
     c.layerX = 0;
     if (at > 0 && at + bytes <= SPAN_BYTES) {
@@ -7124,8 +7127,10 @@ static int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary,
     int area = p->gradeArea > 0 && p->grade > 0, dust = p->dustCount > 0, glare = p->glare > 0;
     int range = p->rangeOn || p->rangeMeasure;
     int surfaces = p->sheen > 0 || p->glints > 0; /* metal sheen, water glints */
-    int32_t block = shadows || fog || particles || shafts || clouds || figures || flicker || area || dust || glare || range || surfaces ? lightBlock(ctx, p) : -1;
-    if (block < 0) shadows = fog = particles = shafts = clouds = figures = dust = glare = range = surfaces = 0; /* no room for the block: none of these here */
+    int top = p->top > 0; /* the top light keeps the picture's brightness: its mean, the fog pass's (xg-rgcf.5.33) */
+    int32_t block = shadows || fog || particles || shafts || clouds || figures || flicker || area || dust || glare || range || surfaces || top
+                        ? lightBlock(ctx, p) : -1;
+    if (block < 0) shadows = fog = particles = shafts = clouds = figures = dust = glare = range = surfaces = top = 0; /* no room for the block: none of these here */
     LightConstants c = {0, n, n < 3 ? n : 3, (p->debug ? 1 : 0) | (p->all ? 2 : 0) | (figures ? 4 : 0), x * n, y * n, w * n,
                         h * n, w, h, 0, 0, {p->up[0], p->up[1], p->up[2]}, p->screenZ, centerX, centerY, p->focus,
                         (float)block, p->top, p->shade, p->bounce, p->glow};
@@ -7150,7 +7155,7 @@ static int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary,
                      ((pass == 8 || pass == 9) && shade) ||
                      ((pass == 12 || pass == 13) && glow) ||
                      (pass >= LIGHT_SHADOWS && pass < LIGHT_FOG && shadows) ||  /* cast shadows */
-                     (pass == LIGHT_FOG && (fog || particles || shafts || area || glare)); /* the fog's colour; the room's brightness and colour; the glare's openness */
+                     (pass == LIGHT_FOG && (fog || particles || shafts || area || glare || clouds || top)); /* the fog's colour; the room's brightness and colour; the glare's openness; the light kept */
         /* The sprites in the light (xg-rgcf.5.19): after the shade is
          * smoothed (9), each sprite pixel's part, on the PS1's grid. */
         static int perPass = -1; /* XG_GPU_TIMING_PASSES: each pass its own kind (lp<n>) */

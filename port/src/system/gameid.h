@@ -11,8 +11,14 @@ unsigned portGameId(void);
 int portGameFresh(void);
 /* A record keeper's hook (weak, the extras' bestiary): the game changed
  * (a new game, a loaded save, a save state), or the running game was just
- * given its id (assigned 1): its records move under that id. */
+ * given its id (assigned 1): its records move under that id. Weak for the
+ * callers only, as include/pc_bestiary.h's are (PC_BESTIARY_DEFINE: the file
+ * that defines it). */
+#ifdef PC_BESTIARY_DEFINE
+void pcBestiaryGameChanged(unsigned id, int fresh, int assigned);
+#else
 void pcBestiaryGameChanged(unsigned id, int fresh, int assigned) __attribute__((weak));
+#endif
 #ifdef __cplusplus
 }
 #endif

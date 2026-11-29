@@ -43,6 +43,9 @@
 #               cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo; read as it is, not rebuilt): its
 #               coverage, reported (P0 measures, nothing fails yet); skipped without one
 #   state-schema-tests the schema reader on a small program built here (with the tests)
+#   engine-part-tests an executable with both engines in small (tools/engine_part.py: two
+#               parts of the same names in one program, each with its own data and
+#               module sections; tools/state_schema.py --part: each engine's schema)
 #   stateschema-c the state schema's C reader (port/src/system/stateschema.c) gives every
 #               index tools/statecanon.py's Schema does, on $SCHEMA_BUILD's schema
 #   statecanon-tests canonical states' reference converter (tools/statecanon.py) on a
@@ -259,6 +262,7 @@ if [ "$TESTS" = 1 ]; then
     gate port-runner "$PY" tools/test_port_tests.py
     gate state-runner "$PY" tools/test_statecheck.py
     gate state-schema-tests "$PY" tools/test_state_schema.py
+    gate engine-part-tests "$PY" tools/test_engine_part.py
     gate statecanon-tests "$PY" tools/test_statecanon.py
     gate state-compat-tests "$PY" tools/test_state_compat.py
     gate art-tags "$PY" tools/test_art_tags.py

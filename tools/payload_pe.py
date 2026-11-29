@@ -59,17 +59,35 @@ def export_ordinals(data: bytes, sections: list[tuple[int, int, int, str, bool]]
     return first, end
 
 
+# An executable with both engines (port/CMakeLists.txt XG_ENGINE=both) is linked from two parts, one relocatable
+# object an engine, and its map only knows those. Each part's own link map, written beside the part by the build
+# (engine-<name>.o.map: the relocatable link of that engine's objects), has the objects at their offsets in the
+# part's sections; compose() puts the two together. Named here by the part's name in the executable's map.
+PART_MAPS = {"engine-original.o": "engine-original.o.map", "engine-enhanced.o": "enhanced/engine-enhanced.o.map"}
+
+
+def part_maps(exe: Path) -> dict[str, Path]:
+    """The part maps beside an executable with both engines (none beside an executable of one engine)."""
+    return {name: exe.parent / rel for name, rel in PART_MAPS.items() if (exe.parent / rel).is_file()}
+
+
+def seal(exe: Path) -> dict:
+    """What binds an executable to the maps it is audited by: its own, and its parts' when it has parts."""
+    out = {"version": 1, "exe": digest(exe), "map": digest(Path(str(exe) + ".map"))}
+    parts = part_maps(exe)
+    if parts:
+        out["parts"] = {name: digest(path) for name, path in sorted(parts.items())}
+    return out
+
+
 def record(exe: Path) -> None:
-    mapping = Path(str(exe) + ".map")
-    seal = {"version": 1, "exe": digest(exe), "map": digest(mapping)}
-    Path(str(exe) + ".payload.json").write_text(json.dumps(seal, sort_keys=True) + "\n")
+    Path(str(exe) + ".payload.json").write_text(json.dumps(seal(exe), sort_keys=True) + "\n")
 
 
 def verified_map(exe: Path) -> str:
     mapping = Path(str(exe) + ".map")
     try:
-        seal = json.loads(Path(str(exe) + ".payload.json").read_text())
-        if seal != {"version": 1, "exe": digest(exe), "map": digest(mapping)}:
+        if json.loads(Path(str(exe) + ".payload.json").read_text()) != seal(exe):
             raise ValueError("stale executable/map hashes")
         return mapping.read_text()
     except (OSError, ValueError) as e:
@@ -104,6 +122,74 @@ def map_spans(text: str) -> list[Span]:
         pending = None
         if int(address, 16) and int(size, 16):
             out.append(Span(int(address, 16), int(size, 16), section, obj))
+    return sorted(out, key=lambda s: s.address)
+
+
+def part_sections(text: str) -> dict[str, list[list[Span]]]:
+    """A part's link map (a relocatable link: every output section starts at 0): its output sections by name, in the
+    map's order (a name may come more than once: sections a C++ function has of its own), each with its inputs at
+    their offsets in it. A section's line starts in the first column; its inputs' lines are indented, as in
+    map_spans, and may sit at offset 0."""
+    out: dict[str, list[list[Span]]] = {}
+    current: list[Span] | None = None
+    pending = None
+    at = text.find("Linker script and memory map")
+    for line in text[max(at, 0):].splitlines():
+        m = re.match(r"^([^\s*/(][^\s]*)(?:\s+0x[0-9a-fA-F]+\s+0x[0-9a-fA-F]+)?\s*$", line)
+        if m:
+            current = []
+            out.setdefault(m[1], []).append(current)
+            pending = None
+            continue
+        m = re.match(r"^ (\S+)\s+(0x[0-9a-fA-F]+)\s+(0x[0-9a-fA-F]+)\s+(.+\.(?:o|obj)(?:\))?)$", line)
+        if m:
+            section, address, size, obj = m.groups()
+        else:
+            m = re.match(r"^ (\S+)\s*$", line)
+            if m:
+                pending = m[1]
+                continue
+            m = re.match(r"^\s+(0x[0-9a-fA-F]+)\s+(0x[0-9a-fA-F]+)\s+(.+\.(?:o|obj)(?:\))?)$", line)
+            if not pending or not m:
+                pending = None
+                continue
+            section, (address, size, obj) = pending, m.groups()
+        pending = None
+        if current is not None and int(size, 16):
+            current.append(Span(int(address, 16), int(size, 16), section, obj))
+    return out
+
+
+def compose(spans: list[Span], parts: dict[str, tuple[str, Path]]) -> list[Span]:
+    """The input ranges of an executable with both engines, down to the engines' own objects: each range the
+    executable's map gives a part's section is replaced by that section's inputs from the part's map (parts: the
+    part's name in the executable's map -> its map's text and the folder its inputs' paths are relative to, its
+    build's), moved to where the section is. A part's Nth section of a name is the executable's Nth input of that
+    name from that part (both maps keep the object's order among sections of one name); a game module's sections
+    carry the engine's letter in the executable and not in the part (tools/engine_part.py). A range with no
+    counterpart, or one the part's map does not fit in, stays the part's own: Origins leaves it to the evidence of
+    the engine's objects, as it leaves link-time optimisation's. The inputs' names come back absolute."""
+    inner = {name: part_sections(text) for name, (text, _) in parts.items()}
+    taken: dict[tuple[str, str], int] = {}
+    out = []
+    for span in spans:
+        name = Path(span.obj).name
+        if name not in parts or span.obj.endswith(")"):
+            out.append(span)
+            continue
+        base = parts[name][1]
+        section = re.sub(r"^xg[oe](data|bss)_", r"xg\1_", span.section)
+        nth = taken.get((name, section), 0)
+        taken[name, section] = nth + 1
+        candidates = inner[name].get(section, [])
+        inputs = candidates[nth] if nth < len(candidates) else []
+        if not inputs or max(i.address + i.size for i in inputs) > span.size:
+            out.append(span)
+            continue
+        for i in inputs:
+            archive = re.match(r"^(.+\.a)\((.+)\)$", i.obj)
+            obj = f"{(base / archive[1]).resolve()}({archive[2]})" if archive else str((base / i.obj).resolve())
+            out.append(Span(span.address + i.address, i.size, i.section, obj))
     return sorted(out, key=lambda s: s.address)
 
 
@@ -205,11 +291,17 @@ class Coff:
 
 
 class Origins:
-    def __init__(self, build: Path, mapping: str, objects: list[tuple[str, str, Path, str]]):
+    def __init__(self, build: Path, mapping: str, objects: list[tuple[str, str, Path, str]],
+                 parts: dict[str, tuple[str, Path]] | None = None):
         self.build = build
         self.spans = map_spans(mapping)
         if not self.spans:
             raise ValueError("PE linker map has no input ranges")
+        # an executable with both engines: its parts' own inputs (compose), each engine's module objects
+        self.parts = set(parts or ())
+        self.modules = {(build / "modules").resolve()} | {(base / "modules").resolve() for _, base in (parts or {}).values()}
+        if parts:
+            self.spans = compose(self.spans, parts)
         self.starts = [s.address for s in self.spans]
         if any(a.address + a.size > b.address for a, b in zip(self.spans, self.spans[1:])):
             raise ValueError("overlapping PE linker input ranges")
@@ -233,10 +325,12 @@ class Origins:
             path = (self.build / obj).resolve()
             if path in self.objects:
                 category, source = self.objects[path]
-            elif path.parent == (self.build / "modules").resolve():
+            elif path.parent in self.modules:
                 return [(0, len(data), ("generated", f"modules/{path.name}", "-"))]
             elif re.search(r"\.ltrans\d+(?:\.ltrans)?\.o$", path.name):
                 return [(0, len(data), None)]  # GCC LTO: original object/symbol evidence handles these
+            elif path.name in self.parts:
+                return [(0, len(data), None)]  # a part's range its own map does not place: the same evidence
             else:
                 return [(0, len(data), ("other", f"unknown mapped input: {obj}", "-"))]
             key = path, ""

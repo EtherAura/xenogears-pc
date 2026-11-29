@@ -159,9 +159,11 @@ static const float glowGain[] = {0, 0.3f, 0.5f, 0.75f};
 /* How dark a full shadow makes what it falls on, by level. */
 static const float shadowDark[] = {0, 0.25f, 0.45f, 0.6f};
 /* Fog (docs/PORT_HD2D.md section 27): the most it takes and how quickly it
- * thickens, Medium and Strong the prototype's "fog" and "fog, strong"; the
- * grade's amount, Medium the prototype's "warm/cool". */
-static const float fogMost[] = {0, 0.35f, 0.5f, 0.7f};
+ * thickens, Medium and Strong the prototype's "fog" and "fog, strong" as
+ * they thicken, the most taken two thirds of theirs (0.35, 0.5, 0.7): at
+ * those an open view's far scenery went half way to the haze, pale all over
+ * (xg-rgcf.5.33); the grade's amount, Medium the prototype's "warm/cool". */
+static const float fogMost[] = {0, 0.23f, 0.33f, 0.47f};
 static const float fogDensity[] = {0, 0.8f, 1.1f, 1.4f};
 static const float gradeAmount[] = {0, 0.5f, 1.0f, 1.5f};
 /* The vignette: the corners' darkening per level (xg-rgcf.5.13). */

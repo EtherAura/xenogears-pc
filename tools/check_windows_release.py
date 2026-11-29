@@ -16,12 +16,19 @@
    data): names gives the version as the tag spells it, a bounded NSIS version
    and the asset names; render writes a script with that version, a File line
    for every staged file and a Delete line for each, RMDir (never /r) for each
-   folder, shortcuts for the executables present, and no placeholder left; zip
+   folder, one Start menu shortcut for the game beside the uninstaller's, the
+   removal of an older copy's second executable (xenogears-enhanced.exe) and
+   of that executable's shortcut, /UPDATE= taking xenogears.exe or that older
+   name and starting xenogears.exe afterwards, and no placeholder left; zip
    writes one folder holding exactly the stage's files and bytes, the same bytes
    twice; sha256 writes each asset's real SHA-256 (sha256sum -c agrees).
 3. Refusals, exit 1 with nothing written: malformed tags and an N past NSIS's
    16-bit limit; templates with a missing, unknown or invalid placeholder; stages
-   that are missing, a file, incomplete, or hold a symbolic link, an empty folder,
+   that are missing, a file, incomplete (the executable, SDL3.dll, the licence
+   and the state schema of each engine are required, the schemas in their packed
+   form), or hold xenogears-enhanced.exe (the second executable of releases
+   that had one for each engine: in any case, in any folder, with or without
+   xenogears.exe), a symbolic link, an empty folder,
    an unsafe or reserved name, a case clash, the uninstaller's name, a disc image,
    a PS-X EXE, CD sectors, a memory card or settings.ini; output inside the stage;
    a checksum of a file that is not the tag's asset.
@@ -87,9 +94,11 @@ BAD_TAGS = ["2026.11.0", "v2026.11", "v2026.13.0", "v2026.00.0", "v2026.1.0", "v
             "v26.11.0", "v2026.11.0-rc1", "v2026.11.-1", " v2026.11.0", "v2026.11.0\n", "V2026.11.0", "",
             "v2026.11.65536", "v2026.11.0.0", "v2026.11.0/../x"]
 # What cmake --install (port/CMakeLists.txt) and tools/build_windows.sh put in the folder.
-INSTALLED = ["xenogears.exe", "xenogears-enhanced.exe", "SDL3.dll", "COPYING.txt", "LICENSE-Jukebox-font.txt",
+INSTALLED = ["xenogears.exe", "SDL3.dll", "COPYING.txt", "LICENSE-Jukebox-font.txt",
              "LICENSE-glslang.txt", "LICENSE-dav1d.txt", "LICENSE-SDL3.txt", "LICENSE-imgui.txt", "README.txt",
-             "xenogears.xgschema", "xenogears-enhanced.xgschema"]  # (each executable's state schema beside it)
+             "xenogears.xgschema", "xenogears-enhanced.xgschema"]  # (one executable, each engine's state schema)
+# What a release with an executable for each engine also installed: its second executable and that one's shortcut.
+OLD_EXECUTABLE, OLD_SHORTCUT = "xenogears-enhanced.exe", "Xenogears (Enhanced engine)"
 SUBFOLDER = ["extra/notes/FIXTURE.txt", "extra/FIXTURE.txt"]  # exercises folders; the install has none today
 
 failures: list[str] = []
@@ -184,9 +193,26 @@ def check_script(text: str, version: str, nsis: str, setup: str, files: dict[str
     check(len(sources) == len(files) and resolved == set(files)
           and not any(s.startswith("/") for s in sources),
           f"script: one relative File line for each of the {len(files)} staged files")
-    deleted = set(re.findall(r'^  Delete "\$INSTDIR\\([^"]+)"$', text, re.M))
-    check(deleted == {n.replace("/", "\\") for n in files} | {"uninstall.exe", "release.txt"},
-          "script: a Delete line for each staged file, the release file and the uninstaller, nothing else in $INSTDIR")
+    install, _, uninstall = text[text.find('Section "Install"'):].partition('Section "Uninstall"')
+    deleted = re.findall(r'^  Delete "\$INSTDIR\\([^"]+)"$', uninstall, re.M)
+    check(len(deleted) == len(set(deleted))
+          and set(deleted) == {n.replace("/", "\\") for n in files} | {"uninstall.exe", "release.txt"},
+          "script: the uninstaller has a Delete line for each staged file (the one executable and both engines' state "
+          "schemas among them), the release file and the uninstaller, nothing else in $INSTDIR")
+    # Over a copy of a release that had an executable for each engine: its second one and that one's shortcut go,
+    # the executable after this release's files are in place, the shortcut before this release's own are made.
+    old_exe = f'Delete "$INSTDIR\\{OLD_EXECUTABLE}"'
+    old_link = f'Delete "$SMPROGRAMS\\${{PRODUCT}}\\{OLD_SHORTCUT}.lnk"'
+    code = "\n".join(line for line in install.splitlines() if not line.lstrip().startswith(";"))  # not the comments
+    last_file = max((m.end() for m in re.finditer(r'^  File "[^"]+"$', code, re.M)), default=-1)
+    check(re.findall(r"^\s*(Delete [^\n]+)$", code, re.M) == [old_exe, old_link]
+          and 0 <= last_file < code.find(old_exe) < code.find("WriteUninstaller")
+          and code.find("CreateDirectory") < code.find(old_link) < code.find("CreateShortcut"),
+          f"script: the install removes an older copy's {OLD_EXECUTABLE} and its Start menu shortcut "
+          f"({OLD_SHORTCUT!r}), and deletes nothing else")
+    check(code.count(OLD_EXECUTABLE) == 1 and code.count(OLD_SHORTCUT) == 1
+          and OLD_EXECUTABLE not in uninstall and OLD_SHORTCUT not in uninstall,
+          f"script: nothing installs, links or starts {OLD_EXECUTABLE}; the uninstaller does not name it")
     check(re.search(r'^  FileOpen \$0 "\$INSTDIR\\release\.txt" w\n  FileWrite \$0 "version='
                     + re.escape(version) + r'\$\\nkind=setup\$\\n"\n  FileClose \$0$', text, re.M) is not None,
           f"script: the install writes release.txt, version {version} and kind setup (the in-app updater's)")
@@ -199,11 +225,18 @@ def check_script(text: str, version: str, nsis: str, setup: str, files: dict[str
     update = re.search(r'\$\{GetOptions\} \$R0 "/UPDATE=" \$UpdateExe\n  \$\{If\} \$\{Errors\}\n'
                        r'  \$\{OrIf\} \$UpdateExe != "xenogears\.exe"\n'
                        r'  \$\{AndIf\} \$UpdateExe != "xenogears-enhanced\.exe"\n    StrCpy \$UpdateExe ""', text)
-    restart = re.search(r'^    Exec \'"\$WINDIR\\explorer\.exe" "\$INSTDIR\\\$UpdateExe"\'$', text, re.M)
-    check(update is not None and restart is not None and "    Call WaitForTheGame\n" in text
+    check(update is not None and "    Call WaitForTheGame\n" in text
           and 'FileOpen $R2 "$INSTDIR\\$UpdateExe" a' in text,
-          "script: /UPDATE= takes the two executables only, waits for the game, then starts it again through "
-          "Explorer (the in-app updater's silent update)")
+          "script: /UPDATE= takes xenogears.exe and, from a game of a release with an executable for each engine, "
+          "xenogears-enhanced.exe, nothing else, and waits for the game that asked under the name it gave "
+          "(the in-app updater's silent update)")
+    # What starts afterwards is xenogears.exe whichever name asked: the old game's own executable is gone by then.
+    started = re.findall(r"^\s*Exec\w* [^\n]+$", text, re.M)
+    check(started == ['    Exec \'"$WINDIR\\explorer.exe" "$INSTDIR\\xenogears.exe"\'']
+          and re.search(r'^  \$\{If\} \$UpdateExe != ""\n    Exec [^\n]+\n  \$\{EndIf\}$', text, re.M) is not None
+          and text.find(old_exe) < text.find(started[0]),
+          f"script: after an update xenogears.exe is started again through Explorer, also when {OLD_EXECUTABLE} "
+          f"asked, and nothing else is ever started ({started})")
     init = text[text.find("Function .onInit"):text.find("FunctionEnd", text.find("Function .onInit"))]
     reinstall = re.search(r'  \$\{If\} \$UpdateExe == ""\n  \$\{AndIf\} \$INSTDIR == "\$PROGRAMFILES64\\\$\{PRODUCT\}"\n'
                           r'    ClearErrors\n    ReadRegStr \$R1 HKLM "\$\{UNINSTALL_KEY\}" "InstallLocation"\n'
@@ -214,8 +247,13 @@ def check_script(text: str, version: str, nsis: str, setup: str, files: dict[str
           "in, unless /D= gave one (xg-dyci)")
     check(not re.search(r"(Delete|RMDir)[^\n]*\$(APPDATA|LOCALAPPDATA|PROFILE|DOCUMENTS)", text),
           "script: the uninstaller touches none of the player's folders")
-    check('"$INSTDIR\\xenogears.exe"' in text and '"$INSTDIR\\xenogears-enhanced.exe"' in text
-          and text.count("CreateShortcut") == 3, "script: shortcuts for both executables and the uninstaller")
+    menu = r'"\$SMPROGRAMS\\\$\{PRODUCT\}\\([^"]+)\.lnk"'
+    shortcuts = re.findall(rf'^  CreateShortcut {menu} "\$INSTDIR\\([^"]+)"$', text, re.M)
+    removed = re.findall(rf"^  Delete {menu}$", uninstall, re.M)
+    check(shortcuts == [("Xenogears", "xenogears.exe"), ("Uninstall ${PRODUCT}", "uninstall.exe")]
+          and text.count("CreateShortcut") == 2 and removed == ["Xenogears", "Uninstall ${PRODUCT}"],
+          f"script: one Start menu shortcut for the game, Xenogears, and the uninstaller's; the uninstaller "
+          f"removes both ({shortcuts}, {removed})")
     # resolved as windows_release.py writes it: a work folder parked behind a symlink stays the same (xg-3hmq)
     licence = os.path.relpath((stage / "COPYING.txt").resolve(), script.parent.resolve())
     check(f'MUI_PAGE_LICENSE "{licence}"' in text,
@@ -350,12 +388,25 @@ def refusals(public: Path, work: Path, good: Path) -> None:
     bad("no xenogears.exe", "no xenogears.exe", drop=["xenogears.exe"])
     bad("no SDL3.dll", "no SDL3.dll", drop=["SDL3.dll"])
     bad("no COPYING.txt", "no COPYING.txt", drop=["COPYING.txt"])
-    bad("no state schema beside xenogears.exe", "no xenogears.xgschema", drop=["xenogears.xgschema"])
-    bad("no state schema beside xenogears-enhanced.exe", "no xenogears-enhanced.xgschema",
+    # Both engines' state schemas are required beside the one executable, each in its packed form.
+    bad("no state schema of the Original engine", "no xenogears.xgschema (each engine's state schema",
+        drop=["xenogears.xgschema"])
+    bad("no state schema of the Enhanced engine", "no xenogears-enhanced.xgschema (each engine's state schema",
         drop=["xenogears-enhanced.xgschema"])
-    bad("a state schema without its executable", "without its executable", drop=["xenogears-enhanced.exe"])
-    bad("a state schema that is not the packed form", "packed form",
-        edit=lambda s: (s / "xenogears.xgschema").write_text('{"version": "us"}\n'))
+    bad("no state schema at all", "no xenogears.xgschema, xenogears-enhanced.xgschema (each engine's state schema",
+        drop=["xenogears.xgschema", "xenogears-enhanced.xgschema"])
+    for schema in ("xenogears.xgschema", "xenogears-enhanced.xgschema"):
+        bad(f"{schema} not in the packed form", f"{schema} is not a state schema in its packed form",
+            edit=lambda s, schema=schema: (s / schema).write_text('{"version": "us"}\n'))
+    # No second executable: the one a release with an executable for each engine had is refused wherever it is.
+    bad("the second executable of an older release", f"stage: {OLD_EXECUTABLE} is the second executable",
+        extra=[OLD_EXECUTABLE])
+    bad("that executable spelled in another case", "stage: Xenogears-Enhanced.EXE is the second executable",
+        extra=["Xenogears-Enhanced.EXE"])
+    bad("that executable in a folder", f"stage: extra/{OLD_EXECUTABLE} is the second executable",
+        extra=[f"extra/{OLD_EXECUTABLE}"])
+    bad("that executable and no xenogears.exe (a build of the Enhanced engine alone)",
+        f"stage: {OLD_EXECUTABLE} is the second executable", extra=[OLD_EXECUTABLE], drop=["xenogears.exe"])
     bad("a symbolic link to a file", "symbolic link",
         edit=lambda s: (s / "LICENSE-link.txt").symlink_to(s / "COPYING.txt"))
     bad("a symbolic link to a folder", "symbolic link", edit=lambda s: (s / "linked").symlink_to(s.parent))
@@ -728,6 +779,11 @@ def package_checks(public: Path, work: Path, stage: Path) -> None:
                exe=exe, expect="16-bit" if tag == "v2026.11.65536" else "vYYYY.MM.N")
     bad = root / "bad-stages"
     for what, drop, extra, expect in (("no xenogears.exe", ["xenogears.exe"], {}, "no xenogears.exe"),
+                                      ("no state schema of the Enhanced engine", ["xenogears-enhanced.xgschema"], {},
+                                       "no xenogears-enhanced.xgschema"),
+                                      ("the second executable of an older release", [],
+                                       {OLD_EXECUTABLE: b"synthetic fixture: an older release's second executable\n"},
+                                       "is the second executable"),
                                       ("settings.ini", [], {"settings.ini": b"x\n"}, "player's file"),
                                       ("a PS-X EXE", [], {"data.dat": b"PS-X EXE" + bytes(2040)}, "PlayStation")):
         s = make_stage(bad / str(len(list(bad.iterdir())) if bad.is_dir() else 0),

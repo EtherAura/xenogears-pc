@@ -60,6 +60,9 @@ void settingsDescribe(const char* key, const char* comment);
 /* Write the file now if a key changed since it was read or last written.
  * Returns 0 when it could not be written. */
 int settingsSave(void);
+/* This copy of the settings is never written again (system/engine.c enginePass: an executable
+ * with both engines has the settings in each engine's part, and the part that runs keeps them). */
+void settingsAbandon(void);
 
 /* The file's path, or NULL with XG_SETTINGS=none or no pref path. */
 const char* settingsPath(void);

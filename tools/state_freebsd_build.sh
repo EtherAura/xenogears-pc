@@ -23,6 +23,12 @@ if [ ! -f "$root/.configured" ]; then
     touch "$root/.configured"
 fi
 
+# A region's package folder holds one executable with both engines (port/CMakeLists.txt
+# XG_ENGINE=both) and each engine's schema of it beside it, under the name that engine looks
+# for: xenogears.xgschema is the Original's, xenogears-enhanced.xgschema the Enhanced's. The
+# build makes the Enhanced engine in a build of its own inside it, which takes its number of
+# jobs from the environment, not from --parallel below.
+export CMAKE_BUILD_PARALLEL_LEVEL="$jobs"
 stage="$root/package"
 metadata="$root/metadata"
 mkdir -p "$metadata"
@@ -32,20 +38,19 @@ for region in us jp; do
     upper=$(printf '%s' "$region" | tr '[:lower:]' '[:upper:]')
     prefix="usr/local/libexec/xenogears-pc/$region"
     mkdir -p "$stage/$prefix"
-    for engine in original enhanced; do
-        name=xenogears
-        if [ "$engine" = enhanced ]; then name=xenogears-enhanced; fi
-        build="$root/build-$upper-$engine"
-        cmake -S port -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DXG_VERSION="$upper" \
-            -DXG_ENGINE="$engine" -DXG_DIST=ON -DXG_STATE_SCHEMA=ON \
-            -DXG_SCHEMA_GCC="${XG_FREEBSD_GCC:-/usr/local/bin/gcc14}" -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
-        cmake --build "$build" --parallel "$jobs" --target "$name"
-        install -m 0755 "$build/$name" "$stage/$prefix/$name"
-        llvm-strip --strip-debug "$stage/$prefix/$name"
-        install -m 0644 "$build/$name.xgschema" "$stage/$prefix/$name.xgschema"
-        .venv/bin/python tools/state_schema.py --verify "$stage/$prefix/$name.xgschema" \
-            --image "$stage/$prefix/$name" --stripped --portable
-        printf '/%s/%s\n/%s/%s.xgschema\n' "$prefix" "$name" "$prefix" "$name" >> "$plist"
+    build="$root/build-$upper-both"
+    cmake -S port -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DXG_VERSION="$upper" \
+        -DXG_ENGINE=both -DXG_DIST=ON -DXG_STATE_SCHEMA=ON \
+        -DXG_SCHEMA_GCC="${XG_FREEBSD_GCC:-/usr/local/bin/gcc14}" -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
+    cmake --build "$build" --parallel "$jobs" --target xenogears
+    install -m 0755 "$build/xenogears" "$stage/$prefix/xenogears"
+    llvm-strip --strip-debug "$stage/$prefix/xenogears"
+    printf '/%s/xenogears\n' "$prefix" >> "$plist"
+    for schema in xenogears.xgschema xenogears-enhanced.xgschema; do
+        install -m 0644 "$build/$schema" "$stage/$prefix/$schema"
+        .venv/bin/python tools/state_schema.py --verify "$stage/$prefix/$schema" \
+            --image "$stage/$prefix/xenogears" --stripped --portable
+        printf '/%s/%s\n' "$prefix" "$schema" >> "$plist"
     done
 done
 

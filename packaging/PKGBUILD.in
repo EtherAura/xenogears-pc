@@ -6,10 +6,12 @@
 # asset's .sha256.
 #
 # The package has no game data: the port reads the player's own disc. Like
-# the Ubuntu package (port/cmake/deb.cmake) it holds the US executable, built
-# Release with the extras, in /usr/bin, its state schema in /usr/share/xenogears-pc
-# and its licences in /usr/share/doc. makepkg strips the executable's debug
-# information (its default options), which the schema is read from first.
+# the Ubuntu package (port/cmake/deb.cmake) it holds the one US executable,
+# which has both engines in it (-DXG_ENGINE=both), built Release with the
+# extras, in /usr/bin, each engine's state schema (xenogears.xgschema and
+# xenogears-enhanced.xgschema) in /usr/share/xenogears-pc and its licences in
+# /usr/share/doc. makepkg strips the executable's debug information (its
+# default options), which the schemas are read from first.
 #
 # The source cannot build the port by itself yet: the PC link step reads the
 # split PS1 assembly and link facts that only come from the player's own
@@ -60,6 +62,7 @@ build() {
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DXG_VERSION=US \
+        -DXG_ENGINE=both \
         -DXG_EXTRAS=ON \
         -DXG_PACKAGE_VERSION="$pkgver" \
         -DXG_INSTALL_KIND=arch

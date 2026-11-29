@@ -1,24 +1,46 @@
 #!/usr/bin/env python3
 """tools/state_corpus.py and tools/state_compat.py without the game: the corpus manifest, the canonical set,
 the release cache (download stand-in, checksums, unpacking), the load check's verdicts and the gate's
-directions (xg-htn.60.5)."""
+directions (xg-htn.60.5); what an executable with both engines is to them and to the platform gate
+(tools/state_platform_gate.py, tools/state_runtime.py, tools/state_freebsd_build.sh) beside an executable of
+one engine: its two configurations, their schemas, the engine each run names."""
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import json
+import os
 import shutil
+import struct
+import subprocess
 import sys
 import tarfile
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase, main
+from types import SimpleNamespace
+from unittest import TestCase, main, skipUnless
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import state_compat  # noqa: E402
 import state_corpus as cs  # noqa: E402
 import state_platform_gate as sp  # noqa: E402
+import state_runtime as sr  # noqa: E402
+
+BOTH = ["original", "enhanced"]  # an executable record's "engines" when its executable holds both
+
+
+def put(path: Path, data: bytes | str = b"") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data.encode() if isinstance(data, str) else data)
+    return path
+
+
+def schema_of(region: str) -> str:
+    """A schema as far as state_corpus.schema_version reads it."""
+    return '{"version":"%s"}' % region
 
 
 def case_rec(config: str, case: str, vblank: int = 1000, build: str = "aa" * 16, schema: str = "11" * 8) -> dict:
@@ -77,7 +99,185 @@ class BuildResolutionTest(TestCase):
                     with self.subTest(expected=expected.name, target=target):
                         (build,) = cs.resolve_builds(target)
                         self.assertEqual((build.schema, build.region), (expected, region))
+                        self.assertEqual((build.engine, build.both, build.engine_env()), ("enhanced", False, {}))
                 expected.unlink()
+
+
+class BothEnginesTest(TestCase):
+    """An executable with both engines (port/CMakeLists.txt XG_ENGINE=both) is two configurations, each with its
+    engine's schema and each run with its engine named; an executable of one engine stays one configuration,
+    run as it is. Which of the two a file named xenogears is: the build's cache says, or the files beside it."""
+
+    @staticmethod
+    def found(path: Path, **how) -> list[tuple]:
+        return [(b.config, b.exe, b.schema, b.both) for b in cs.resolve_builds(path, **how)]
+
+    def test_a_build_folder_is_what_its_cache_says(self):
+        with TemporaryDirectory() as t:
+            b = Path(t) / "both"
+            put(b / "CMakeCache.txt", "XG_VERSION:STRING=JP\nXG_ENGINE:STRING=both\nXG_ENGINE_PART:BOOL=OFF\n")
+            put(b / "enhanced/CMakeCache.txt",
+                "XG_VERSION:STRING=JP\nXG_ENGINE:STRING=enhanced\nXG_ENGINE_PART:BOOL=ON\n")
+            exe = put(b / "xenogears", b"\x7fELF")
+            # No schema: the two configurations all the same, their region the cache's.
+            self.assertEqual(self.found(b), [("jp-original", exe, None, True), ("jp-enhanced", exe, None, True)])
+            # Each engine's JSON, the Enhanced's in the build inside the build; then the packed ones beside the
+            # executable, each under its engine's name.
+            for own, other in (("state_schema.json", "enhanced/state_schema.json"),
+                               ("xenogears.xgschema", "xenogears-enhanced.xgschema")):
+                own, other = put(b / own, schema_of("jp")), put(b / other, schema_of("jp"))
+                for target in (b, exe):
+                    self.assertEqual(self.found(target),
+                                     [("jp-original", exe, own, True), ("jp-enhanced", exe, other, True)])
+            self.assertEqual([x.engine_env() for x in cs.resolve_builds(b)],
+                             [{"XG_ENGINE": "original"}, {"XG_ENGINE": "enhanced"}])
+            # The Enhanced engine's half is no build to run.
+            with self.assertRaisesRegex(cs.CorpusError, "give the build around it"):
+                cs.resolve_builds(b / "enhanced")
+
+    def test_a_build_folder_of_one_engine_is_one_configuration(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            # Configured for both engines once and for the Original since: the Enhanced schema of the earlier
+            # build still lies beside the executable, and the cache says what the executable is now.
+            b = root / "release"
+            put(b / "CMakeCache.txt", "XG_VERSION:STRING=US\nXG_ENGINE:STRING=original\n")
+            exe, own = put(b / "xenogears", b"\x7fELF"), put(b / "xenogears.xgschema", schema_of("us"))
+            put(b / "xenogears-enhanced.xgschema", schema_of("us"))
+            for target in (b, exe):
+                self.assertEqual(self.found(target), [("us-original", exe, own, False)])
+            self.assertEqual(cs.resolve_builds(b)[0].engine_env(), {})
+            # A cache without the option (not the port's, or from before it): one engine.
+            put(b / "CMakeCache.txt", "XG_VERSION:STRING=US\n")
+            self.assertEqual(self.found(b), [("us-original", exe, own, False)])
+            e = root / "enhanced"
+            put(e / "CMakeCache.txt", "XG_VERSION:STRING=US\nXG_ENGINE:STRING=enhanced\nXG_ENGINE_PART:BOOL=OFF\n")
+            exe, own = put(e / "xenogears-enhanced", b"\x7fELF"), put(e / "state_schema.json", schema_of("us"))
+            self.assertEqual(self.found(e), [("us-enhanced", exe, own, False)])
+
+    def test_an_install_is_what_its_files_say(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            exe = put(root / "bin/xenogears", b"\x7fELF")
+            own = put(root / "share" / cs.PACKAGE / "xenogears.xgschema", schema_of("us"))
+            # The Original alone (a package of one engine): one configuration.
+            for target in (root, exe):
+                self.assertEqual(self.found(target), [("us-original", exe, own, False)])
+            # With the Enhanced engine's schema and no executable of that engine: the one executable has both.
+            other = put(root / "share" / cs.PACKAGE / "xenogears-enhanced.xgschema", schema_of("us"))
+            for target in (root, exe):
+                self.assertEqual(self.found(target),
+                                 [("us-original", exe, own, True), ("us-enhanced", exe, other, True)])
+            # A release with two executables: each is its own engine, whatever schemas lie there.
+            second = put(root / "bin/xenogears-enhanced", b"\x7fELF")
+            self.assertEqual(self.found(root),
+                             [("us-original", exe, own, False), ("us-enhanced", second, other, False)])
+            self.assertEqual(self.found(exe), [("us-original", exe, own, False)])
+            self.assertEqual(self.found(second), [("us-enhanced", second, other, False)])
+            self.assertEqual([x.engine_env() for x in cs.resolve_builds(root)], [{}, {}])
+
+    def test_an_executable_with_both_schemas_beside_it(self):
+        with TemporaryDirectory() as t:
+            for name in ("xenogears", "xenogears.exe"):
+                with self.subTest(name=name):
+                    d = Path(t) / name.replace(".", "-")
+                    exe = put(d / name, b"image")
+                    own = put(d / "xenogears.xgschema", schema_of("jp"))
+                    other = put(d / "xenogears-enhanced.xgschema", schema_of("jp"))
+                    self.assertEqual(self.found(exe),
+                                     [("jp-original", exe, own, True), ("jp-enhanced", exe, other, True)])
+                    put(d / name.replace("xenogears", "xenogears-enhanced"), b"image")
+                    self.assertEqual(self.found(exe), [("jp-original", exe, own, False)])
+            # A folder that is neither a build nor an install: its executable by the same rule.
+            d = Path(t) / "xenogears"
+            (d / "xenogears-enhanced").unlink()
+            self.assertEqual([c for c, *_ in self.found(d)], ["jp-original", "jp-enhanced"])
+
+    def test_one_executable_is_one_region(self):
+        with TemporaryDirectory() as t:
+            d = Path(t)
+            exe = put(d / "xenogears", b"\x7fELF")
+            put(d / "xenogears.xgschema", schema_of("us"))
+            put(d / "xenogears-enhanced.xgschema", schema_of("jp"))
+            with self.assertRaisesRegex(cs.CorpusError, "different regions .*xenogears.xgschema: us.*xgschema: jp"):
+                cs.resolve_builds(exe)
+            self.assertEqual([c for c, *_ in self.found(exe, region="jp")], ["jp-original", "jp-enhanced"])
+
+    def test_every_run_names_the_engine_of_an_executable_with_both_and_of_no_other(self):
+        seen = []
+
+        def game(command, env, **_):
+            seen.append((Path(command[-2]).name, env.get("XG_ENGINE"), env.get("XG_PAD_SCRIPT")))
+            return subprocess.CompletedProcess(command, 0)
+
+        with TemporaryDirectory() as t, patch.object(cs.subprocess, "run", side_effect=game), \
+                patch.dict(os.environ, {"XG_ENGINE": "enhanced", "XG_STATE_DIR": "/the/caller's"}):
+            for both, engine in ((True, "original"), (True, "enhanced"), (False, "original"), (False, "enhanced")):
+                build = cs.Build("us", engine, Path(t) / cs.ENGINES["original" if both else engine], None, both=both)
+                self.assertEqual(build.play(Path(t) / "run", Path(t) / "disc.cue", 10, {"XG_PAD_SCRIPT": "pad"}), 0)
+            handed = []
+            build = cs.Build("us", "enhanced", Path(t) / "xenogears", None, both=True,
+                             runner=lambda out, image, quit_at, env: handed.append(env) or 0)
+            build.play(Path(t) / "run", Path(t) / "disc.cue", 10, {"XG_PAD_SCRIPT": "pad"})
+        # The host's XG_ENGINE reaches no run; the configuration's reaches every run of the one executable.
+        self.assertEqual(seen, [("xenogears", "original", "pad"), ("xenogears", "enhanced", "pad"),
+                                ("xenogears", None, "pad"), ("xenogears-enhanced", None, "pad")])
+        self.assertEqual(handed, [{"XG_PAD_SCRIPT": "pad", "XG_ENGINE": "enhanced"}])
+
+    def test_a_run_of_the_one_executable_that_names_no_engine_is_refused(self):
+        """run_game called for the executable itself, past Build.play: it would be the Original's run, whichever
+        configuration was meant."""
+        ran = []
+
+        def game(command, env, **_):
+            ran.append(env.get("XG_ENGINE"))
+            return subprocess.CompletedProcess(command, 0)
+
+        with TemporaryDirectory() as t, patch.object(cs.subprocess, "run", side_effect=game), \
+                patch.dict(os.environ, {"XG_ENGINE": "enhanced"}):
+            exe = put(Path(t) / "bin/xenogears", b"\x7fELF")
+            put(Path(t) / "share" / cs.PACKAGE / "xenogears.xgschema", schema_of("us"))
+            run = (Path(t) / "run", Path(t) / "disc.cue", 10)
+            self.assertEqual(cs.run_game(exe, *run, {}), 0)  # (the Original alone: as it is)
+            put(Path(t) / "share" / cs.PACKAGE / "xenogears-enhanced.xgschema", schema_of("us"))
+            with self.assertRaisesRegex(cs.CorpusError, "both engines, run with none named"):
+                cs.run_game(exe, *run, {})
+            self.assertEqual(cs.run_game(exe, *run, {"XG_ENGINE": "enhanced"}), 0)
+        self.assertEqual(ran, [None, "enhanced"])
+
+    @staticmethod
+    def state(engine: int) -> bytes:
+        return b"XGSTATE\0" + bytes(cs.ENGINE_AT - 8) + struct.pack("<I", engine) + bytes(32)
+
+    def test_a_slot_says_which_engine_saved_it(self):
+        with TemporaryDirectory() as t:
+            slot = Path(t) / "slot1.xgs"
+            for number, name in ((0, "original"), (1, "enhanced"), (7, "number 7")):
+                slot.write_bytes(self.state(number))
+                self.assertEqual(cs.slot_engine(slot), name)
+            slot.write_bytes(b"XGSTATE\0")
+            self.assertEqual(cs.slot_engine(slot), "number -1")
+
+    def test_a_writer_that_ran_the_other_engine_is_refused(self):
+        """XG_ENGINE lost on the way to the game: the one executable runs the Original for its Enhanced
+        configuration, saves, and would load its own slot back and agree with itself."""
+        def game(exe, out, image, quit_at, env):
+            self.assertEqual(env["XG_ENGINE"], "enhanced")
+            put(Path(env["XG_STATE_DIR"]) / "slot1.xgs", self.state(0))
+            put(out / "port.log", "state: saving slot1.xgs at vblank 1005\nstate: State saved (slot 1)\n")
+            return 0
+
+        with TemporaryDirectory() as t, patch.object(cs, "run_game", side_effect=game):
+            case = cs.find_cases(["f2"], "us")[0]
+            build = cs.Build("us", "enhanced", Path(t) / "xenogears", None, both=True)
+            with self.assertRaisesRegex(cs.CorpusError, "us-enhanced/f2: the engine that saved the slot is original, "
+                                                        "not the configuration's .XG_ENGINE=enhanced did not pick it"):
+                cs.make_case(build, case, Path(t) / "work", None, verify=False)
+            build = cs.Build("us", "enhanced", Path(t) / "xenogears", None)
+            with patch.object(cs, "run_game", side_effect=lambda exe, out, image, quit_at, env: game(
+                    exe, out, image, quit_at, {**env, "XG_ENGINE": "enhanced"})):
+                with self.assertRaisesRegex(cs.CorpusError, "xenogears is not that engine's executable"):
+                    cs.make_case(build, case, Path(t) / "work", None, verify=False)
 
 
 class ManifestTest(TestCase):
@@ -118,6 +318,38 @@ class ManifestTest(TestCase):
             self.assertIn("us-original/field: slot1.xgs changed", problems)
             self.assertIn("us-original/field: no pad.txt", problems)
             self.assertTrue(any("schema" in p and "missing" in p for p in problems))
+
+    def test_an_executable_record_says_when_its_executable_holds_both_engines(self):
+        both = cs.Build("jp", "enhanced", Path("/x/bin/xenogears"), None, both=True)
+        record = both.executable_record(kind="local", path="/x/bin/xenogears")
+        self.assertEqual(record, {"kind": "local", "path": "/x/bin/xenogears", "engines": BOTH})
+        back = cs.record_build({"region": "jp", "engine": "enhanced", "executable": record}, both.exe)
+        self.assertEqual((back.config, back.exe, back.both, back.engine_env()),
+                         ("jp-enhanced", both.exe, True, {"XG_ENGINE": "enhanced"}))
+        # An executable of one engine, and every record written before the one executable: nothing said, and
+        # nothing named to it.
+        one = cs.Build("jp", "enhanced", Path("/x/bin/xenogears-enhanced"), None)
+        record = one.executable_record(kind="tarball", tag="v2026.12.0", path="bin/xenogears-enhanced")
+        self.assertEqual(record, {"kind": "tarball", "tag": "v2026.12.0", "path": "bin/xenogears-enhanced"})
+        back = cs.record_build({"region": "jp", "engine": "enhanced", "executable": record}, one.exe)
+        self.assertEqual((back.config, back.both, back.engine_env()), ("jp-enhanced", False, {}))
+
+    def test_a_record_of_an_executable_without_its_configurations_engine_is_refused(self):
+        with TemporaryDirectory() as t:
+            d = write_corpus(Path(t), "v2026.12.0", {"us-enhanced": ("aa" * 16, ["field"])})
+            good = json.loads((d / "manifest.json").read_text())
+
+            def with_engines(engines) -> None:
+                info = good["configs"]["us-enhanced"]
+                info = {**info, "executable": {**info["executable"], "engines": engines}}
+                (d / "manifest.json").write_text(json.dumps({**good, "configs": {"us-enhanced": info}}))
+
+            with_engines(BOTH)
+            self.assertEqual(cs.read_manifest(d)["configs"]["us-enhanced"]["executable"]["engines"], BOTH)
+            for engines in ("both", ["original"], ["original", "enhanced", "third"], [{"enhanced": 1}]):
+                with_engines(engines)
+                with self.subTest(engines=engines), self.assertRaisesRegex(cs.CorpusError, "does not hold its engine"):
+                    cs.read_manifest(d)
 
 
 class CanonicalSetTest(TestCase):
@@ -505,6 +737,216 @@ class PlatformGateTest(TestCase):
             sp.require_result(outcome)
 
 
+class PlatformPackagesTest(TestCase):
+    """What the platform gate takes out of a desktop package: one executable with both engines and each engine's
+    schema (a release's), or an executable per engine (the releases before it, whose packages the gate still
+    reads); and that a run in the one executable names its engine, whatever the runner."""
+    TAG = "v2099.01.0"
+    ONE = ("xenogears", "xenogears.xgschema", "xenogears-enhanced.xgschema")
+    TWO = (*ONE, "xenogears-enhanced")
+
+    @staticmethod
+    def platform(target: str, work: Path) -> sp.Platform:
+        return sp.Platform(target, {"backend": "command", "command": ["true"]}, work)
+
+    def windows(self, root: Path, names: tuple) -> Path:
+        path = root / sp.asset_name(self.TAG, "windows-x64")
+        with zipfile.ZipFile(path, "w") as archive:
+            for name in ("SDL3.dll", "release.txt", *names):
+                name += "" if "." in name else ".exe"
+                archive.writestr(f"{path.name.removesuffix('.zip')}/{name}",
+                                 schema_of("us") if name.endswith(".xgschema") else f"MZ {name}")
+        return path
+
+    def freebsd(self, root: Path, names: tuple) -> Path:
+        path = root / sp.asset_name(self.TAG, "freebsd-amd64")
+        with tarfile.open(path, "w") as package:
+            for region in ("us", "jp"):
+                for name in names:
+                    data = (schema_of(region) if name.endswith(".xgschema") else f"\x7fELF {region} {name}").encode()
+                    info = tarfile.TarInfo(f"/usr/local/libexec/xenogears-pc/{region}/{name}")
+                    info.size = len(data)
+                    package.addfile(info, io.BytesIO(data))
+        return path
+
+    @staticmethod
+    def read(builds: list) -> list[tuple]:
+        return [(b.config, b.exe.name, b.schema.name, b.both, b.source["executable"].get("engines")) for b in builds]
+
+    def test_windows_zip_with_one_executable(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            platform = self.platform("windows-x64", root / "work")
+            builds = platform.builds(self.TAG, self.windows(root, self.ONE), "d" * 64)
+            self.assertEqual(self.read(builds), [
+                ("us-original", "xenogears.exe", "xenogears.xgschema", True, BOTH),
+                ("us-enhanced", "xenogears.exe", "xenogears-enhanced.xgschema", True, BOTH)])
+            self.assertFalse((builds[0].exe.parent / "xenogears-enhanced.exe").exists())
+            for b in builds:  # (the runner here: a command handed the case as JSON)
+                self.assertEqual(b.play(root / "run" / b.engine, Path("disc.cue"), 10, {"XG_PAD_SCRIPT": "pad"}), 0)
+                case = json.loads((root / "run" / b.engine / "runtime.json").read_text())
+                self.assertEqual((case["executable"], case["engine"], case["env"]),
+                                 (str(b.exe), b.engine, {"XG_PAD_SCRIPT": "pad", "XG_ENGINE": b.engine}))
+
+    def test_windows_zip_of_a_release_with_two_executables(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            platform = self.platform("windows-x64", root / "work")
+            builds = platform.builds(self.TAG, self.windows(root, self.TWO), "d" * 64)
+            self.assertEqual(self.read(builds), [
+                ("us-original", "xenogears.exe", "xenogears.xgschema", False, None),
+                ("us-enhanced", "xenogears-enhanced.exe", "xenogears-enhanced.xgschema", False, None)])
+            for b in builds:
+                b.play(root / "run" / b.engine, Path("disc.cue"), 10, {"XG_PAD_SCRIPT": "pad"})
+                case = json.loads((root / "run" / b.engine / "runtime.json").read_text())
+                self.assertEqual((case["executable"], case["env"]), (str(b.exe), {"XG_PAD_SCRIPT": "pad"}))
+
+    def test_a_package_without_the_enhanced_engine_is_refused(self):
+        own, other = "xenogears.xgschema", "xenogears-enhanced.xgschema"
+        for names, missing in ((("xenogears", own), other), (("xenogears", "xenogears-enhanced", own), other),
+                               (("xenogears-enhanced", own, other), "xenogears.exe")):
+            with self.subTest(names=names), TemporaryDirectory() as t:
+                root = Path(t)
+                with self.assertRaisesRegex(cs.CorpusError, rf"windows-x64\.zip: no {missing}$"):
+                    self.platform("windows-x64", root / "work").builds(self.TAG, self.windows(root, names), "d" * 64)
+
+    @skipUnless(shutil.which("bsdtar"), "the gate reads a FreeBSD package with bsdtar")
+    def test_freebsd_package_with_one_executable_per_region(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            platform = self.platform("freebsd-amd64", root / "work")
+            builds = platform.builds(self.TAG, self.freebsd(root, self.ONE), "d" * 64)
+            self.assertEqual(self.read(builds), [
+                (f"{region}-{engine}", "xenogears", f"{cs.ENGINES[engine]}.xgschema", True, BOTH)
+                for region in ("us", "jp") for engine in BOTH])
+            self.assertEqual([b.exe.read_text() for b in builds],
+                             [f"\x7fELF {region} xenogears" for region in ("us", "us", "jp", "jp")])
+            self.assertTrue(all(os.access(b.exe, os.X_OK) for b in builds))
+            self.assertEqual([b.engine_env() for b in builds], [{"XG_ENGINE": engine} for engine in BOTH] * 2)
+
+    @skipUnless(shutil.which("bsdtar"), "the gate reads a FreeBSD package with bsdtar")
+    def test_freebsd_package_of_a_release_with_two_executables(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            platform = self.platform("freebsd-amd64", root / "work")
+            builds = platform.builds(self.TAG, self.freebsd(root, self.TWO), "d" * 64)
+            self.assertEqual(self.read(builds), [
+                (f"{region}-{engine}", cs.ENGINES[engine], f"{cs.ENGINES[engine]}.xgschema", False, None)
+                for region in ("us", "jp") for engine in BOTH])
+            self.assertTrue(all(os.access(b.exe, os.X_OK) for b in builds))
+            self.assertEqual([b.engine_env() for b in builds], [{}] * 4)
+            lacking = self.freebsd(root, ("xenogears", "xenogears.xgschema"))
+            with self.assertRaisesRegex(cs.CorpusError, "/xenogears-pc/us/: no xenogears-enhanced.xgschema"):
+                self.platform("freebsd-amd64", root / "other").builds(self.TAG, lacking, "e" * 64)
+
+    def test_wine_gets_the_engine_in_its_environment(self):
+        seen = []
+
+        def wine(command, env, **_):
+            seen.append((command[-3:-1], env.get("XG_ENGINE"), env["WINEPREFIX"]))
+            return subprocess.CompletedProcess(command, 0)
+
+        with TemporaryDirectory() as t, patch.object(cs.subprocess, "run", side_effect=wine):
+            exe = Path(t) / "xenogears.exe"
+            runner = sr.wine_runner(exe, {"prefix": str(Path(t) / "prefix"), "command": ["wine"]})
+            run = (Path(t) / "run", Path("disc.cue"), 10, {})
+            for engine in BOTH:
+                cs.Build("us", engine, exe, None, runner=runner, both=True).play(*run)
+            cs.Build("us", "original", exe, None, runner=runner).play(*run)
+            prefix = str((Path(t) / "prefix").resolve())
+        self.assertEqual(seen, [(["wine", str(exe)], engine, prefix) for engine in (*BOTH, None)])
+
+    def test_the_freebsd_guest_gets_the_engine_and_its_schema_beside_the_one_executable(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            exe = put(root / "jp/xenogears", b"\x7fELF jp both")
+            schemas = {engine: put(root / "jp" / f"{name}.xgschema", schema_of("jp"))
+                       for engine, name in cs.ENGINES.items()}
+            pad = put(root / "pad.txt", "0 0000\n")
+            empty = io.BytesIO()
+            tarfile.open(fileobj=empty, mode="w").close()
+            sent = []
+
+            def ssh(*command, data=None, check=True, timeout=120):
+                sent.append(command)
+                out = {"mktemp": b"/guest/work/case.1\n", "tar": empty.getvalue()}.get(command[0], b"")
+                return SimpleNamespace(stdout=out, stderr=b"", returncode=1 if command[0] in ("sha256", "cat") else 0)
+
+            guest = object.__new__(sr.FreeBSD)
+            guest.root, guest.discs, guest.ssh = Path("/guest/work"), Path("/guest/discs"), ssh
+            guest.launcher = ["xvfb-run", "-a"]
+            folder = f"/guest/work/{cs.sha256(exe)}"
+            for engine in BOTH:
+                sent.clear()
+                build = cs.Build("jp", engine, exe, schemas[engine], both=True,
+                                 runner=functools.partial(guest.play, exe, schemas[engine]))
+                env = {"XG_STATE_DIR": str(root / "run" / engine / "states"), "XG_PAD_SCRIPT": str(pad),
+                       "XG_DISC2": "/host/jp2/disc2.cue"}
+                self.assertEqual(build.play(root / "run" / engine, Path("/host/jp1/disc1.cue"), 10, env), 0)
+                uploads = [c[4] for c in sent if c[:2] == ("sh", "-c") and c[4].startswith(folder)]
+                self.assertEqual(uploads, [f"{folder}/xenogears", f"{folder}/{cs.ENGINES[engine]}.xgschema"])
+                (game,) = [c for c in sent if c[0] == "timeout"]
+                self.assertIn(f"XG_ENGINE={engine}", game)
+                self.assertEqual(game[-2:], (f"{folder}/xenogears", "/guest/discs/jp1/disc1.cue"))
+
+
+class FreeBSDPackageBuildTest(TestCase):
+    """tools/state_freebsd_build.sh with the tools it calls replaced by stand-ins that write down their calls:
+    per region one build with both engines, and the package's list is the one executable and its two schemas."""
+    SCRIPT = Path(__file__).resolve().with_name("state_freebsd_build.sh")
+
+    def test_one_build_per_region_and_both_schemas_in_the_package(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            calls = root / "calls"
+
+            def tool(path: Path, body: str) -> None:
+                put(path, f'#!/bin/sh\necho "{path.name} jobs=${{CMAKE_BUILD_PARALLEL_LEVEL-}} $*" >> "{calls}"\n{body}')
+                path.chmod(0o755)
+
+            tool(root / "bin/uname", "echo 'FreeBSD amd64'\n")
+            tool(root / "bin/llvm-strip", "")
+            # cmake -S port -B BUILD ...: the folder; cmake --build BUILD ...: what a build with both engines makes.
+            tool(root / "bin/cmake", 'if [ "$1" = --build ]; then\n'
+                                     '    for f in xenogears xenogears.xgschema xenogears-enhanced.xgschema; do\n'
+                                     '        echo "$2 $f" > "$2/$f"\n    done\n'
+                                     'else\n    mkdir -p "$4"\nfi\n')
+            # pkg create -r STAGE -m METADATA -p PLIST -o OUT
+            tool(root / "bin/pkg", f'cp "$7" "{root}/plist"\n(cd "$3" && find . -type f) > "{root}/staged"\n'
+                                   ': > "$9/xenogears-pc-1.2.3.pkg"\n')
+            retail = root / "retail"
+            (retail / "disc").mkdir(parents=True)
+            (retail / "tools/toolchain").mkdir(parents=True)
+            tool(retail / ".venv/bin/python", "")
+            source, work = root / "source.tar.gz", root / "work"
+            make_tarball(source, "xenogears-pc-1.2.3", {"tools/configure.py": b"", "port/CMakeLists.txt": b""})
+            done = subprocess.run(["sh", str(self.SCRIPT), str(source), "1.2.3", str(retail), str(work), "3"],
+                                  env={**os.environ, "XG_FREEBSD_TOOLS": str(root / "bin")}, capture_output=True,
+                                  text=True, timeout=120)
+            # Its last step is FreeBSD's own sha256, by its path: nothing else may stop it on another system.
+            if done.returncode:
+                self.assertIn("/sbin/sha256", done.stderr, done.stderr)
+            lines = calls.read_text().splitlines()
+            at = "usr/local/libexec/xenogears-pc"
+            files = [f"{at}/{region}/{name}" for region in ("us", "jp")
+                     for name in ("xenogears", "xenogears.xgschema", "xenogears-enhanced.xgschema")]
+            self.assertEqual((root / "plist").read_text().splitlines(), [f"/{f}" for f in files])
+            self.assertEqual(sorted((root / "staged").read_text().splitlines()), sorted(f"./{f}" for f in files))
+            configured = [line for line in lines if line.startswith("cmake ") and " -S port " in line]
+            for v, line in zip(("US", "JP"), configured, strict=True):
+                for option in (f" -B {work}/build-{v}-both ", f" -DXG_VERSION={v} ", " -DXG_ENGINE=both "):
+                    self.assertIn(option, line)
+            # The build inside the build takes its jobs from the environment.
+            self.assertEqual([line for line in lines if line.startswith("cmake ") and " --build " in line], [
+                f"cmake jobs=3 --build {work}/build-{v}-both --parallel 3 --target xenogears" for v in ("US", "JP")])
+            self.assertEqual(sum(line.startswith("llvm-strip ") for line in lines), 2)
+            # Each schema is checked against the one executable, as the package holds them.
+            folders = [f"{work}/package/{at}/{region}" for region in ("us", "jp")]
+            self.assertEqual([line.split(" ", 2)[2] for line in lines if " tools/state_schema.py " in line], [
+                f"tools/state_schema.py --verify {folder}/{schema} --image {folder}/xenogears --stripped --portable"
+                for folder in folders for schema in ("xenogears.xgschema", "xenogears-enhanced.xgschema")])
+
+
 class GateTest(TestCase):
     def test_vacuous(self):
         with TemporaryDirectory() as t:
@@ -586,20 +1028,61 @@ class GateTest(TestCase):
             self.assertFalse(r.passed)
             self.assertIn("not the build that wrote its corpus", r.errors[0])
 
+    def test_each_side_runs_its_executable_as_what_it_is(self):
+        """The new side and one earlier release have one executable with both engines, another earlier release
+        an executable per engine: every load in the one executable names the configuration's engine, and no
+        load in an executable of one engine names any."""
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            both = {"us-original": ("aa" * 16, ["field"]), "us-enhanced": ("aa" * 16, ["field"])}
+            one = write_corpus(root / "corpora", "v2026.12.1", both)
+            m = json.loads((one / "manifest.json").read_text())
+            for info in m["configs"].values():
+                info["executable"] = {"kind": "local", "path": "/one/bin/xenogears", "engines": BOTH}
+            (one / "manifest.json").write_text(json.dumps(m))
+            write_corpus(root / "corpora", "v2026.12.0", {"us-original": ("cc" * 16, ["field"]),
+                                                         "us-enhanced": ("dd" * 16, ["field"])})
+            new = write_corpus(root, "new", {c: ("bb" * 16, ["field"]) for c in both})
+            builds = {c: cs.Build("us", c.split("-")[1], Path("/new/xenogears"), None, both=True) for c in both}
+            seen = []
+
+            def fake(reader, corpus, rec, work, *a):
+                seen.append((corpus.name, rec["config"], str(reader.exe), reader.engine_env().get("XG_ENGINE")))
+                return cs.Loaded(True, [], [], "converted")
+
+            ids = {"/one/bin/xenogears": "aa" * 16, "/nowhere/v2026.12.0/us-original": "cc" * 16,
+                   "/nowhere/v2026.12.0/us-enhanced": "dd" * 16}
+            with patch.object(cs, "check_load", side_effect=fake), \
+                    patch.object(cs.ReleaseCache, "executable", side_effect=lambda rel, e, *a: Path(e["path"])), \
+                    patch.object(cs, "image_id", side_effect=lambda exe: ids[str(exe)]):
+                r = state_compat.run(root / "corpora", new, builds, work=root / "w", quiet=True)
+            self.assertTrue(r.passed, r.line())
+            self.assertEqual(sorted(x for x in seen if x[0] != "new"), sorted(
+                (release, f"us-{engine}", "/new/xenogears", engine)
+                for release in ("v2026.12.0", "v2026.12.1") for engine in BOTH))
+            self.assertEqual(sorted(x for x in seen if x[0] == "new"), sorted(
+                [("new", f"us-{engine}", "/one/bin/xenogears", engine) for engine in BOTH]
+                + [("new", f"us-{engine}", f"/nowhere/v2026.12.0/us-{engine}", None) for engine in BOTH]))
+
 
 class KeptExecutablesTest(TestCase):
     """Executables that are no asset (JP, for the gate only) live in their release's corpus:
     state_corpus.py release --build keeps them there, state_compat.py runs them from there."""
     TAG = "v2099.01.0"
 
-    def tarball(self, d: Path, region: str, off: bool = False) -> Path:
+    def tarball(self, d: Path, region: str, off: bool = False, both: bool = True, enhanced_schema: bool = True) -> Path:
+        """A region's release tarball: one executable with both engines and each engine's schema (both), or
+        as the releases before it were, an executable per engine."""
         name = cs.tarball_name(self.TAG)
         d.mkdir(parents=True, exist_ok=True)
         exe = b"\x7fELF " + region.encode() + (cs.OFF_TEXT if off else b"")
-        make_tarball(d / name, name.removesuffix(".tar.gz"), {
-            "bin/xenogears": exe + b" original", "bin/xenogears-enhanced": exe + b" enhanced",
-            "share/xenogears-pc/xenogears.xgschema": b"XGSCHEMA " + region.encode(),
-            "share/xenogears-pc/xenogears-enhanced.xgschema": b"XGSCHEMA " + region.encode()})
+        files = {"bin/xenogears": exe + (b" both" if both else b" original"),
+                 "share/xenogears-pc/xenogears.xgschema": b"XGSCHEMA " + region.encode()}
+        if not both:
+            files["bin/xenogears-enhanced"] = exe + b" enhanced"
+        if enhanced_schema:
+            files["share/xenogears-pc/xenogears-enhanced.xgschema"] = b"XGSCHEMA " + region.encode()
+        make_tarball(d / name, name.removesuffix(".tar.gz"), files)
         (d / f"{name}.sha256").write_text(f"{cs.sha256(d / name)}  {name}\n")
         return d / name
 
@@ -640,10 +1123,18 @@ class KeptExecutablesTest(TestCase):
         return code, out.getvalue() + err.getvalue()
 
     def test_a_jp_tarball_is_kept_in_the_corpus_and_read_from_there(self):
+        self.check_a_kept_jp_tarball(both=True)
+
+    def test_a_jp_tarball_of_a_release_with_two_executables_is_kept_and_read_as_before(self):
+        self.check_a_kept_jp_tarball(both=False)
+
+    def check_a_kept_jp_tarball(self, both: bool):
+        """both: each region's tarball has one executable with both engines, so a region's two configurations
+        name the same file and say that it holds both; else an executable per engine, and nothing more said."""
         with TemporaryDirectory() as t:
             root = Path(t)
-            self.tarball(root / "assets" / self.TAG, "us")
-            jp = self.tarball(root / "local", "jp")
+            self.tarball(root / "assets" / self.TAG, "us", both=both)
+            jp = self.tarball(root / "local", "jp", both=both)
             code, said = self.release(root, "--build", str(jp), gate_passes=True)
             self.assertEqual(code, 0, said)
             self.assertEqual(self.made, [["us-original", "us-enhanced", "jp-original", "jp-enhanced"]])
@@ -655,19 +1146,28 @@ class KeptExecutablesTest(TestCase):
             m = cs.read_manifest(corpus)
             self.assertTrue(m["canonical"])
             rec = m["configs"]["jp-enhanced"]["executable"]
-            self.assertEqual((rec["kind"], rec["kept"], rec["path"], rec["sha256"]),
-                             ("tarball", f"executables/jp/{jp.name}", "bin/xenogears-enhanced", cs.sha256(jp)))
+            self.assertEqual((rec["kind"], rec["kept"], rec["path"], rec["sha256"], rec.get("engines")),
+                             ("tarball", f"executables/jp/{jp.name}",
+                              "bin/xenogears" if both else "bin/xenogears-enhanced", cs.sha256(jp), BOTH if both else None))
             us = m["configs"]["us-original"]["executable"]
-            self.assertEqual(us["kept"], f"executables/us/{jp.name}")
+            self.assertEqual((us["kept"], us["path"], us.get("engines")),
+                             (f"executables/us/{jp.name}", "bin/xenogears", BOTH if both else None))
+            self.assertEqual({c: info["executable"]["path"] for c, info in m["configs"].items()}, {
+                f"{region}-{engine}": "bin/xenogears" if both or engine == "original" else "bin/xenogears-enhanced"
+                for region in ("us", "jp") for engine in BOTH})
             self.assertEqual(cs.check_corpus(corpus), [])
             # A later release's backward run: from the corpus alone (the local build and the cache gone).
             shutil.rmtree(root / "local")
             shutil.rmtree(root / "cache")
             cache = cs.ReleaseCache(root / "cache2", offline=True)
             exe = cache.executable(self.TAG, rec, corpus)
-            self.assertEqual(exe.read_bytes(), b"\x7fELF jp enhanced")
+            self.assertEqual(exe.read_bytes(), b"\x7fELF jp both" if both else b"\x7fELF jp enhanced")
+            self.assertEqual(cs.record_build(m["configs"]["jp-enhanced"], exe).engine_env(),
+                             {"XG_ENGINE": "enhanced"} if both else {})
             exe = cache.executable(self.TAG, us, corpus)
-            self.assertEqual(exe.read_bytes(), b"\x7fELF us original")
+            self.assertEqual(exe.read_bytes(), b"\x7fELF us both" if both else b"\x7fELF us original")
+            self.assertEqual(cs.record_build(m["configs"]["us-original"], exe).engine_env(),
+                             {"XG_ENGINE": "original"} if both else {})
             with self.assertRaisesRegex(cs.CorpusError, "no corpus was named"):
                 cache.executable(self.TAG, rec)
             kept.write_bytes(b"other")
@@ -701,6 +1201,23 @@ class KeptExecutablesTest(TestCase):
             self.assertEqual(code, 1, said)
             self.assertIn("requires every corpus case", said)
             self.assertEqual(self.made, [])
+
+    def test_release_gate_requires_both_engines_of_each_regions_executable(self):
+        """One executable per region satisfies the gate with both of its schemas, and only with both: without its
+        Enhanced schema it is the Original alone, and a release with an executable per engine needs both."""
+        for us, jp, missing in (({}, {"enhanced_schema": False}, "jp-enhanced"),
+                                ({"enhanced_schema": False}, {}, "us-enhanced"),
+                                ({"both": False, "enhanced_schema": False}, {"both": False}, None)):
+            with self.subTest(us=us, jp=jp), TemporaryDirectory() as t:
+                root = Path(t)
+                self.tarball(root / "assets" / self.TAG, "us", **us)
+                code, said = self.release(root, "--build", str(self.tarball(root / "local", "jp", **jp)),
+                                          gate_passes=True)
+                self.assertEqual(code, 1, said)
+                self.assertEqual(self.made, [])
+                # (an Enhanced executable without its schema writes no portable slots: refused before the count)
+                self.assertIn(f"needs builds for {missing}\n" if missing else
+                              "xenogears-enhanced writes no portable slots", said)
 
     def test_production_gate_rejects_missing_published_history_before_recording(self):
         with TemporaryDirectory() as t:
@@ -757,6 +1274,37 @@ class KeptExecutablesTest(TestCase):
             exe = cs.ReleaseCache(root / "cache").executable(self.TAG, rec, corpus)
             self.assertEqual(exe, corpus / "executables/jp-original/bin/xenogears")
             self.assertEqual(exe.read_bytes(), b"\x7fELF jp dev build")
+            self.assertEqual(cs.record_build(cs.read_manifest(corpus)["configs"]["jp-original"], exe).engine_env(), {})
+
+    def test_a_build_folder_with_both_engines_keeps_each_configuration_taken(self):
+        for taken, configs in (("", ["jp-original", "jp-enhanced"]), ("jp-enhanced=", ["jp-enhanced"])):
+            with self.subTest(taken=taken), TemporaryDirectory() as t:
+                root = Path(t)
+                self.tarball(root / "assets" / self.TAG, "us")
+                folder = root / "jp-build"
+                put(folder / "CMakeCache.txt", "XG_VERSION:STRING=JP\nXG_ENGINE:STRING=both\n")
+                put(folder / "xenogears", b"\x7fELF jp both engines")
+                put(folder / "xenogears.xgschema", b"XGSCHEMA original jp")
+                put(folder / "xenogears-enhanced.xgschema", b"XGSCHEMA enhanced jp")
+                code, said = self.release(root, "--build", f"{taken}{folder}")
+                self.assertEqual(code, 0, said)
+                self.assertEqual(self.made, [["us-original", "us-enhanced", *configs]])
+                corpus = root / "corpora" / self.TAG
+                m = cs.read_manifest(corpus)
+                self.assertEqual(cs.check_corpus(corpus), [])
+                for config in configs:
+                    engine = config.split("-")[1]
+                    rec = m["configs"][config]["executable"]
+                    # Under the configuration, as an install lays it out: the engine's schema under the name
+                    # that engine looks for it by.
+                    self.assertEqual((rec["kind"], rec["path"], rec["schema"]["path"], rec["engines"]), (
+                        "kept", f"executables/{config}/bin/xenogears",
+                        f"executables/{config}/share/xenogears-pc/{cs.ENGINES[engine]}.xgschema", BOTH))
+                    self.assertEqual((corpus / rec["schema"]["path"]).read_bytes(), f"XGSCHEMA {engine} jp".encode())
+                    exe = cs.ReleaseCache(root / "cache").executable(self.TAG, rec, corpus)
+                    self.assertEqual(exe.read_bytes(), b"\x7fELF jp both engines")
+                    self.assertEqual(cs.record_build(m["configs"][config], exe).engine_env(), {"XG_ENGINE": engine})
+                self.assertEqual(sorted(p.name for p in (corpus / "executables").iterdir()), sorted(configs))
 
     def test_a_kept_path_outside_the_corpus_is_refused(self):
         with TemporaryDirectory() as t:
@@ -798,10 +1346,13 @@ class KeptExecutablesTest(TestCase):
 class ReleaseTest(TestCase):
     def test_raw_only_releases_are_allowed_before_the_canonical_baseline(self):
         for tag, expected in (("v2026.11.28", 0), (cs.FIRST_CANONICAL_RELEASE, 1), ("v2099.01.0", 1)):
-            with self.subTest(tag=tag):
-                self.check_raw_only_release(tag, expected)
+            for both in (False, True):
+                with self.subTest(tag=tag, both=both):
+                    self.check_raw_only_release(tag, expected, both)
 
-    def check_raw_only_release(self, tag: str, expected: int):
+    def check_raw_only_release(self, tag: str, expected: int, both: bool):
+        """both: the one executable has both engines (and both schemas): it is named once, for its two
+        configurations."""
         with TemporaryDirectory() as t:
             root = Path(t)
             name = cs.tarball_name(tag)
@@ -809,13 +1360,14 @@ class ReleaseTest(TestCase):
             (root / "assets" / tag).mkdir(parents=True)
             make_tarball(root / "assets" / tag / name, top, {
                 "bin/xenogears": b"\x7fELF ..." + cs.OFF_TEXT + b"...",
-                "share/xenogears-pc/xenogears.xgschema": b"XGSCHEMA"})
+                "share/xenogears-pc/xenogears.xgschema": b"XGSCHEMA",
+                **({"share/xenogears-pc/xenogears-enhanced.xgschema": b"XGSCHEMA"} if both else {})})
             with patch.object(cs, "schema_version", return_value="us"), \
                     patch("sys.stdout", new_callable=io.StringIO) as out, patch("sys.stderr", new_callable=io.StringIO) as err:
                 code = cs.main(["release", tag, "--assets-from", str(root / "assets"), "--cache", str(root / "cache"),
                                 "--corpora", str(root / "corpora")])
             self.assertEqual(code, expected)
-            self.assertIn("writes no portable slots", out.getvalue() + err.getvalue())
+            self.assertIn(f"{tag}: xenogears writes no portable slots", out.getvalue() + err.getvalue())
             self.assertFalse((root / "corpora").exists())
 
     def test_the_reason_in_pieces_still_says_off(self):
@@ -836,7 +1388,7 @@ class CasesTest(TestCase):
         for region in ("us", "jp"):
             ids = [c.id for c in cs.all_cases(region)]
             self.assertEqual(len(ids), len(set(ids)), region)  # one variant of each case per region
-            self.assertEqual(len(ids), 34, region)
+            self.assertEqual(len(ids), 35, region)
             self.assertEqual([c.id for c in cs.find_cases(["b-boss", "field"], region)], ["field", "b-boss"])
             self.assertEqual({c.region for c in cs.find_cases(["b-foot"], region)}, {region})
         ids = [c.id for c in cases]

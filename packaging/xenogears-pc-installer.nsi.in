@@ -14,12 +14,24 @@
 ; put there, such as a disc image beside the executable, stays.
 ; No file of the game is in the setup: the port reads the player's own disc.
 ;
+; One executable, xenogears.exe, holds both engines, with one Start menu
+; shortcut; the engine is chosen in the game. Earlier releases had an
+; executable for each engine. Installed over such a copy, this setup removes
+; that copy's xenogears-enhanced.exe and its Start menu shortcut: nothing else
+; would, since the uninstaller written here knows only this release's files.
+;
 ; An update from the game (port/src/update/update_install.c, xg-4oq.14.4) runs
 ; this setup as "/S /UPDATE=<executable> /D=<the installed folder>": silently,
 ; over the installed copy. It first waits, up to a minute, until the game has
-; quit (its executable can be opened for writing), and when done starts that
-; executable again as the player, not elevated: through Explorer. Only the
-; two executables' names are taken.
+; quit (its executable can be opened for writing), and when done starts the
+; game again as the player, not elevated: through Explorer. Only two names
+; are taken. xenogears.exe is what this release's game gives.
+; xenogears-enhanced.exe is what the Enhanced engine of an earlier release
+; gives: the setup waits for that executable, since it is the game that asked,
+; and then treats the name as xenogears.exe, which is what it starts. By then
+; the old game has quit and this setup has removed its engine's executable, so
+; nothing else would start the game again; xenogears.exe starts the engine the
+; player's setting names.
 
 Unicode true
 ManifestDPIAware true
@@ -34,7 +46,7 @@ RequestExecutionLevel admin
 !define PRODUCT "Xenogears PC"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\xenogears-pc"
 
-Var UpdateExe ; the game's executable, when the game runs this setup to update itself
+Var UpdateExe ; the executable of the game that runs this setup to update itself: the one to wait for
 
 Name "${PRODUCT} @VERSION@"
 OutFile "@SETUP_NAME@"
@@ -67,6 +79,8 @@ Function .onInit
   SetShellVarContext all
   ${GetParameters} $R0
   ClearErrors
+  ; The executable of the game that asks: xenogears.exe, or from the Enhanced engine of an
+  ; earlier release xenogears-enhanced.exe (see the top). Any other name is not an update.
   ${GetOptions} $R0 "/UPDATE=" $UpdateExe
   ${If} ${Errors}
   ${OrIf} $UpdateExe != "xenogears.exe"
@@ -118,6 +132,9 @@ Section "Install"
   ${EndIf}
 @INSTALL_FILES@
   SetOutPath "$INSTDIR"
+  ; Over a copy of an earlier release: the Enhanced engine's own executable goes (both engines are
+  ; in xenogears.exe now), and its Start menu shortcut below. Neither is there otherwise.
+  Delete "$INSTDIR\xenogears-enhanced.exe"
   ; What the in-app updater reads (port/src/system/release.h): this release, installed by its setup.
   FileOpen $0 "$INSTDIR\release.txt" w
   FileWrite $0 "version=@VERSION@$\nkind=setup$\n"
@@ -125,6 +142,7 @@ Section "Install"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\${PRODUCT}"
+  Delete "$SMPROGRAMS\${PRODUCT}\Xenogears (Enhanced engine).lnk"
 @SHORTCUTS@
   CreateShortcut "$SMPROGRAMS\${PRODUCT}\Uninstall ${PRODUCT}.lnk" "$INSTDIR\uninstall.exe"
 
@@ -140,8 +158,10 @@ Section "Install"
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
 
   ; An update: the game again, as the player (Explorer starts it; this setup runs elevated).
+  ; Always xenogears.exe, also when an earlier release's Enhanced engine asked under its own
+  ; executable's name: that game has quit and its executable was removed above.
   ${If} $UpdateExe != ""
-    Exec '"$WINDIR\explorer.exe" "$INSTDIR\$UpdateExe"'
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\xenogears.exe"'
   ${EndIf}
 SectionEnd
 

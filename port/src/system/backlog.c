@@ -18,6 +18,7 @@
  * it is dropped (the world map's place names come again each time).
  */
 
+#define PC_BACKLOG_DEFINE /* this file defines them: not weak here (include/pc_backlog.h) */
 #include "backlog.h"
 
 #include <SDL3/SDL.h>

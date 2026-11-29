@@ -175,7 +175,11 @@ int updateInstallPlace(UpdateInstallPlace* p, char* why, size_t whySize) {
 #else
     const char* ext = "";
 #endif
+#ifdef XG_ENGINE_BOTH
+    const char* name = "xenogears"; /* one executable with both engines (port/CMakeLists.txt XG_ENGINE=both) */
+#else
     const char* name = engineThis() == ENGINE_ENHANCED ? "xenogears-enhanced" : "xenogears";
+#endif
     if (p->kind == RELEASE_TARBALL) {
         snprintf(p->root, sizeof p->root, "%s..%c", base, base[strlen(base) - 1]); /* bin/.. */
         snprintf(p->exe, sizeof p->exe, "bin/%s%s", name, ext);
@@ -776,7 +780,39 @@ void updateInstallTidy(const UpdateInstallPlace* p) {
     listFree(&l);
 }
 
+#if defined(XG_ENGINE_BOTH) && !defined(__ANDROID__)
+/* A copy that came here by an update from a release with an executable an engine: the Enhanced engine's own
+ * file is still beside this one, the old release's game, which this executable (both engines) never starts and
+ * no update reaches any more. Removed, with the tarball's menu entry for it. Only in a release's own copy (a
+ * tarball, a zip, a setup's folder: release.txt says which), never a build folder or a package manager's
+ * files; a setup's folder may refuse (Program Files), and the next setup removes it there. */
+static void removeOldEngineExecutable(void) {
+    ReleaseKind kind = releaseKind();
+    if (kind != RELEASE_TARBALL && kind != RELEASE_ZIP && kind != RELEASE_SETUP) return;
+    const char* base = SDL_GetBasePath();
+    if (base == NULL) return;
+    char path[1500];
+#ifdef _WIN32
+    snprintf(path, sizeof path, "%sxenogears-enhanced.exe", base);
+#else
+    snprintf(path, sizeof path, "%sxenogears-enhanced", base);
+#endif
+    if (exists(path)) {
+        fprintf(stderr, "update: %s is an older release's Enhanced engine (this executable holds both): %s\n", path,
+                SDL_RemovePath(path) ? "removed" : "could not be removed");
+    }
+    if (kind == RELEASE_TARBALL) {
+        snprintf(path, sizeof path, "%s..%cshare%capplications%cxenogears-enhanced.desktop", base, base[strlen(base) - 1],
+                 base[strlen(base) - 1], base[strlen(base) - 1]);
+        if (exists(path)) SDL_RemovePath(path);
+    }
+}
+#endif
+
 void updateInstallCleanup(void) {
+#if defined(XG_ENGINE_BOTH) && !defined(__ANDROID__)
+    removeOldEngineExecutable();
+#endif
     UpdateInstallPlace p;
     memset(&p, 0, sizeof p);
     char* pref = SDL_GetPrefPath(NULL, "xenogears");

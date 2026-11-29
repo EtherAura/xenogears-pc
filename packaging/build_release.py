@@ -7,15 +7,23 @@ builds gets the same compilers: deb_ubuntu.Dockerfile for Linux (GCC 15) and
 mingw_debian.Dockerfile for Windows (MinGW-w64 GCC 16). Both run under
 bubblewrap with no network.
 
+A release holds one executable per platform, bin/xenogears and xenogears.exe,
+with both engines in it (port/CMakeLists.txt XG_ENGINE=both), a state schema
+per engine beside it, and link tables per engine. An executable of the Enhanced
+engine alone (bin/xenogears-enhanced, xenogears-enhanced.exe, which the
+releases with an executable per engine held) is refused wherever it turns up:
+in a builder's stage and in a package.
+
 With --discs, the player's US Disc 1 image: the Windows and Linux assets, each
 executable through the payload audit before it is packaged, and the release's
 link tables, xenogears-pc-<version>-link-tables.tar.gz: what a checkout links
 from instead of the disc (port/CMakeLists.txt XG_LINK_FROM), as addresses,
-sizes, offsets and hashes, never game bytes. The Windows build writes its
-engines' tables as it builds; for Linux both engines are built once more in
-the builder with the release's configuration. Each engine's executable, audited
-and required to be the bytes just packaged, is recorded with its tables by its
-SHA-256, beside a digest of the sources it was built from (executable.json).
+sizes, offsets and hashes, never game bytes. The Windows build writes both
+engines' tables as it builds; for Linux the executable is built once more in
+the builder with the release's configuration. Each platform's executable,
+audited and required to be the bytes just packaged, is recorded with each
+engine's tables by its SHA-256, beside a digest of the sources it was built
+from (executable.json).
 
 With --discs and --write-tables DIR: those tables as files in DIR and nothing
 else (for a checkout of one's own: DIR is its port/link-tables), for the US
@@ -24,11 +32,11 @@ release or, with --region jp and the JP Disc 1 image in --discs, the JP one.
 With --discs and --write-linux DIR: one region's Linux tarball and its
 .sha256 (--region, default us; for jp, the JP Disc 1 image in --discs), built
 in the Linux builder with the release's configuration and packaged as the
-release's is (both engines, the payload audit, the state schemas checked), in
-DIR and nothing else. It is no release asset: the releases' Linux tarball is
-US. The release run keeps a JP one beside its save-state corpus, so the
-state-compat gate loads states both ways in JP too (tools/state_corpus.py
-release --build).
+release's is (the one executable with both engines, its payload audit, each
+engine's state schema checked against it), in DIR and nothing else. It is no
+release asset: the releases' Linux tarball is US. The release run keeps a JP
+one beside its save-state corpus, so the state-compat gate loads states both
+ways in JP too (tools/state_corpus.py release --build).
 
 Without --discs: the Linux and Windows executables of one region (--region,
 default us; --only linux or windows for one of them), built in the same
@@ -36,9 +44,9 @@ builders from link tables: --tables FILE, a release's link-tables.tar.gz, else
 the checkout's own port/link-tables. No disc is read and none is needed. It is
 not the release: there is no payload audit without the images, so nothing is
 packaged. The executables go into new folders of --out with their SHA-256
-beside them, and each is compared with the one the tables record: with the
-same sources it must be the same bytes, which passed the audit when the
-tables were made (a difference is a failure). With other sources there is
+beside them, and each is compared with the one both engines' tables record:
+with the same sources it must be the same bytes, which passed the audit when
+the tables were made (a difference is a failure). With other sources there is
 nothing to compare, which --reproduce turns into a failure. The default cache
 gets the builders (and for Windows the pinned library sources) when it has
 none (Docker, network); a cache named with --cache is never fetched into.
@@ -78,12 +86,22 @@ UBUNTU_MARK, MINGW_MARK = "usr/bin/makensis", "usr/bin/x86_64-w64-mingw32-gcc-po
 PYTHON_TOOLS = ("splat64[mips]", "spimdisasm", "rabbitizer", "pyyaml")
 DEFAULT_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "xenogears-pc"
 REGIONS = ("us", "jp")
-ENGINES = {"original": "bin/xenogears", "enhanced": "bin/xenogears-enhanced"}  # the builds' XG_ENGINE: installed as
-TABLES_CONFIG = "{engine}-linux-x86_64"  # port/CMakeLists.txt XG_TABLES_CONFIG, in the builder
-WINDOWS = {"original": "xenogears.exe", "enhanced": "xenogears-enhanced.exe"}  # what the Windows engines install
-WINDOWS_CONFIG = "{engine}-windows-x86_64"
-WINDOWS_BUILD = {"original": "win-{region}-dist", "enhanced": "win-{region}-enhanced-dist"}  # tools/build_windows.sh
 PLATFORMS = ("linux", "windows")
+# One executable per platform holds both engines (the build's XG_ENGINE=both), with a state schema per engine
+# beside it (port/src/system/stateportable.c: each engine looks for its own) and link tables per engine.
+ENGINES = ("original", "enhanced")
+EXECUTABLE = {"linux": "bin/xenogears", "windows": "xenogears.exe"}  # what the build of both engines installs
+SCHEMAS = {"linux": ("share/xenogears-pc/xenogears.xgschema", "share/xenogears-pc/xenogears-enhanced.xgschema"),
+           "windows": ("xenogears.xgschema", "xenogears-enhanced.xgschema")}  # the Original's, the Enhanced's
+# An executable of the Enhanced engine alone and a desktop entry for one, which the releases with an executable
+# per engine held: never in a release now, so a stage or a package that holds one is refused.
+ENGINE_ALONE = {"linux": ("bin/xenogears-enhanced", "share/applications/xenogears-enhanced.desktop"),
+                "windows": ("xenogears-enhanced.exe",)}
+# port/CMakeLists.txt XG_TABLES_CONFIG, in the builders: one set of link tables per engine
+TABLES_CONFIG = {"linux": "{engine}-linux-x86_64", "windows": "{engine}-windows-x86_64"}
+LINUX_BUILD = "{region}-both"  # packaging/build-linux-executables.sh: the build of both engines, in /work/build
+WINDOWS_BUILD = "win-{region}-dist"  # tools/build_windows.sh --dist --engine both: the same, in build/pc
+ENHANCED = "enhanced"  # in a build of both engines, the build of the Enhanced engine inside it: <build>/enhanced
 RECORD = "executable.json"  # beside a configuration's tables: the executable a disc-backed build made of them
 TABLES_ASSET = "{package}-{version}-link-tables.tar.gz"  # the release's link tables: one folder, link-tables/
 TABLES_FOLDER = "link-tables"
@@ -207,8 +225,8 @@ def host_sandbox(work: Path, cwd: Path, *inputs: Path) -> list[str]:
 
 def build_windows(work: Path, tree: Path, cache: Path, python: Path, ubuntu: Path, mingw: Path,
                   discs: Path, tag: str, pending: Path, makensis: str | None, tables: Path) -> None:
-    """The Windows assets, built in the Windows builder; each engine's link tables and installed bytes' SHA-256
-    into tables/<engine>/."""
+    """The Windows assets, built in the Windows builder; each engine's link tables into tables/<engine>/, each with
+    the SHA-256 of the one executable's installed bytes."""
     env = dict(os.environ, PATH=os.pathsep.join([str(python / "bin"), os.environ.get("PATH", os.defpath)]))
     if makensis is None:
         env.update(NSISDIR=str(ubuntu / "usr/share/nsis"), NSISCONFDIR=str(ubuntu / "etc"))
@@ -230,17 +248,16 @@ def windows_builder(mingw: Path, work: Path, cache: Path, *command) -> None:
         "--setenv", "GIT_CEILING_DIRECTORIES", "/work/w", "--chdir", "/work/w/tree", "--", *command)
 
 
-def windows_executables(work: Path, mingw: Path, cache: Path, region: str, *, audit: bool, tables: bool) -> Path:
-    """Both Windows engines of one region built in work/tree by tools/build_windows.sh --dist in the Windows builder
-    (with the payload audit, or without for a tree that has no disc images; with link tables written, or not),
-    installed into work/windows-stage; that folder."""
+def windows_executable(work: Path, mingw: Path, cache: Path, region: str, *, audit: bool, tables: bool) -> Path:
+    """The Windows executable of one region, which holds both engines, built in work/tree by tools/build_windows.sh
+    --dist --engine both in the Windows builder (with the payload audit, or without for a tree that has no disc
+    images; with each engine's link tables written, or not), installed into work/windows-stage; that folder, which
+    must hold the executable and each engine's state schema, and no executable of one engine."""
     options = [*(["--jp"] if region == "jp" else []), "--dist", *([] if audit else ["--no-audit"]),
                *(["--write-tables"] if tables else []), "--engine", "both"]
     windows_builder(mingw, work, cache, "bash", "/work/w/tree/tools/build_windows.sh", *options, "/work/w/windows-stage")
     stage = work / "windows-stage"
-    for name in WINDOWS.values():
-        if not (stage / name).is_file() or (stage / name).is_symlink():
-            raise ReleaseError(f"the Windows builder left no {name}")
+    staged_executable(stage, "windows")
     return stage
 
 
@@ -277,25 +294,42 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def staged_executables(stage: Path) -> dict[str, Path]:
-    found = {engine: stage / rel for engine, rel in ENGINES.items()}
-    for path in found.values():
+def engine_alone(platform: str, paths) -> list[str]:
+    """Those of these paths that are an executable of the Enhanced engine alone or a desktop entry for one
+    (ENGINE_ALONE), on Windows in whatever case the name is written: it is the same file there."""
+    fold = str.casefold if platform == "windows" else str
+    alone = {fold(rel) for rel in ENGINE_ALONE[platform]}
+    return sorted(path for path in paths if fold(path) in alone)
+
+
+def staged_executable(stage: Path, platform: str = "linux") -> Path:
+    """The one executable in a builder's stage. Each engine's state schema must be there with it, and a stage
+    that holds an executable of one engine is refused: a release holds the one executable and no other."""
+    who = "the Windows builder" if platform == "windows" else "the builder"
+    if alone := engine_alone(platform, (path.relative_to(stage).as_posix() for path in stage.rglob("*"))):
+        raise ReleaseError(f"{who} left {', '.join(alone)}: a release holds one executable with both engines")
+    for rel in (EXECUTABLE[platform], *SCHEMAS[platform]):
+        path = stage / rel
         if path.is_symlink() or not path.is_file() or not path.stat().st_size:
-            raise ReleaseError(f"the builder left no {path.relative_to(stage)}")
-    return found
+            raise ReleaseError(f"{who} left no {rel}")
+    return stage / EXECUTABLE[platform]
 
 
-def audit(ubuntu: Path, tree: Path, build: Path, engine: str, region: str, count: int) -> str:
-    """tools/payloadcheck.py --dist on one installed executable, in the builder (the auditor reads the
-    libraries the link took): its "payload ok" line, or ReleaseError."""
-    exe = build / f"{region}-stage" / ENGINES[engine]
+def audit(ubuntu: Path, tree: Path, build: Path, region: str, count: int) -> str:
+    """tools/payloadcheck.py --dist on the installed executable, in the builder (the auditor reads the
+    libraries the link took, and both engines' objects from the build of both): its "payload ok" line, or
+    ReleaseError. The auditor's heading must say it audited an executable with both engines, each engine's half
+    against that engine's own objects: audited as an executable of one engine, it has not passed."""
+    rel = EXECUTABLE["linux"]
+    exe = build / f"{region}-stage" / rel
     before = sha256(exe)
     argv = [*builder_argv(ubuntu, tree, build), "python3", "-E", "-s", "-B", "/work/source/tools/payloadcheck.py",
-            "--exe", f"/work/build/{region}-stage/{ENGINES[engine]}", "--build", f"/work/build/{region}-{engine}",
+            "--exe", f"/work/build/{region}-stage/{rel}", "--build", f"/work/build/{LINUX_BUILD.format(region=region)}",
             "--ver", region, "--dist"]
     result = subprocess.run([str(part) for part in argv], stdin=subprocess.DEVNULL, capture_output=True, text=True)
     lines = result.stdout.splitlines()
-    if (result.returncode != 0 or len(lines) != 2 or f"({region.upper()}): {count} module images" not in lines[0]
+    heading = f"({region.upper()}, both engines): {count} module images"
+    if (result.returncode != 0 or len(lines) != 2 or heading not in lines[0]
             or not lines[1].startswith(AUDIT_OK) or sha256(exe) != before):
         said = "".join(f"\n    | {line[:200]}" for line in lines[-20:] + result.stderr.splitlines()[-5:])
         raise ReleaseError(f"payload audit of the {region} {exe.name} FAILED (exit {result.returncode}){said}")
@@ -308,61 +342,106 @@ def record(folder: Path, file: str, digest_: str, sources: str) -> None:
         json.dumps({"version": 1, "file": file, "sha256": digest_, "sources": sources}, sort_keys=True) + "\n")
 
 
+def engine_folders(build: Path) -> dict[str, Path]:
+    """Where a build of both engines keeps each engine's link tables (in link-tables/ there): the Original's in
+    the build itself, the Enhanced's in the build of that engine inside it."""
+    return {"original": build, "enhanced": build / ENHANCED}
+
+
+def record_tables(folders: dict[str, Path], platform: str, region: str, made: str, digest: str) -> None:
+    """The one executable (its SHA-256) recorded with each engine's link tables (engine: the folder holding its
+    link-tables/). Both engines' tables are required, each saying it is that engine's for this region and
+    platform (config.txt, as port/CMakeLists.txt writes it): the executable links from both."""
+    for engine in ENGINES:
+        want = f"{region} {TABLES_CONFIG[platform].format(engine=engine)}"
+        try:
+            got = " ".join((folders[engine] / "link-tables" / "config.txt").read_text().split())
+        except (OSError, KeyError):
+            raise ReleaseError(f"the {platform.title()} build wrote no link tables of the {engine} engine") from None
+        if got != want:
+            raise ReleaseError(f"the {platform.title()} build's link tables of the {engine} engine are {got!r}, "
+                               f"not {want!r}")
+    for engine in ENGINES:
+        record(folders[engine], EXECUTABLE[platform], made, digest)
+
+
 def linux_tables(work: Path, tree: Path, ubuntu: Path, tag: str, digest: str,
                  tarball: Path | None = None, region: str = "us") -> list[Path]:
-    """Both Linux engines of one region built for their link tables, audited and recorded; their build folders.
-    With tarball, the release's Linux package, the executables built for the tables must be the ones in it."""
+    """The Linux executable of one region built for its link tables, audited and recorded with each engine's
+    tables; its build folder, the build of both engines, from which tools/link_tables.py takes both sets.
+    With tarball, the release's Linux package, the executable built for the tables must be the one in it."""
     count = release_inputs.module_count(tree, region)
     build = work / "tables"
     build.mkdir()
     builder(ubuntu, tree, build, "/bin/bash", "/work/source/packaging/build-linux-executables.sh", region, tag,
             "--write-tables")
-    packaged = packaged_executables(tarball) if tarball else None
-    builds = []
-    for engine, exe in staged_executables(build / f"{region}-stage").items():
-        folder = build / f"{region}-{engine}"
-        verdict = audit(ubuntu, tree, build, engine, region, count)
-        made = sha256(exe)
-        print(f"Link tables: {region} linux {engine} {made} ({count} module images; {verdict})", flush=True)
-        if packaged is not None and packaged.get(ENGINES[engine]) != made:
-            raise ReleaseError(f"the table build's {ENGINES[engine]} is not the bytes packaged in {tarball.name}")
-        record(folder, ENGINES[engine], made, digest)
-        builds.append(folder)
-    return builds
+    packaged = packaged_executable(tarball) if tarball else None
+    exe = staged_executable(build / f"{region}-stage")
+    folder = build / LINUX_BUILD.format(region=region)
+    verdict = audit(ubuntu, tree, build, region, count)
+    made = sha256(exe)
+    print(f"Link tables: {region} linux {made} ({count} module images; {verdict})", flush=True)
+    if tarball is not None and packaged != made:
+        raise ReleaseError(f"the table build's {EXECUTABLE['linux']} is not the bytes packaged in {tarball.name}")
+    record_tables(engine_folders(folder), "linux", region, made, digest)
+    return [folder]
 
 
 def windows_tables(found: dict[str, tuple[Path, str]], region: str, digest: str,
-                   packaged: dict[str, str] | None = None, archive: str = "") -> list[Path]:
-    """The Windows engines' tables (engine: (build folder holding link-tables/, its installed bytes' SHA-256)),
-    recorded; their build folders. With packaged (name: SHA-256 in the release's .zip), they must be those bytes."""
-    builds = []
-    for engine, (folder, made) in found.items():
-        if packaged is not None and packaged.get(WINDOWS[engine]) != made:
-            raise ReleaseError(f"the Windows build's {WINDOWS[engine]} is not the bytes packaged in {archive}")
-        if not (folder / "link-tables" / "config.txt").is_file():
-            raise ReleaseError(f"the Windows build of {engine} wrote no link tables")
-        record(folder, WINDOWS[engine], made, digest)
-        print(f"Link tables: {region} windows {engine} {made}", flush=True)
-        builds.append(folder)
-    return builds
+                   packaged: str | None = None, archive: str = "") -> None:
+    """The Windows executable's link tables, a set per engine (engine: (folder holding its link-tables/, the
+    SHA-256 of the executable's installed bytes as given with that set)), recorded. Both sets are required and
+    both must name the same bytes, the one executable; with archive, the release's .zip, the bytes packaged in
+    it (packaged: their SHA-256)."""
+    name = EXECUTABLE["windows"]
+    if missing := [engine for engine in ENGINES if engine not in found]:
+        raise ReleaseError(f"the Windows build wrote no link tables of the {missing[0]} engine")
+    sums = {engine: found[engine][1] for engine in ENGINES}
+    made = sums["original"]
+    if len(set(sums.values())) != 1:
+        raise ReleaseError(f"the Windows build's link tables name two executables ({', '.join(sums.values())}): "
+                           f"both engines are in the one {name}")
+    if archive and packaged != made:
+        raise ReleaseError(f"the Windows build's {name} is not the bytes packaged in {archive}")
+    record_tables({engine: found[engine][0] for engine in ENGINES}, "windows", region, made, digest)
+    print(f"Link tables: {region} windows {made}", flush=True)
 
 
-def gather_tables(work: Path, tree: Path, python: Path, builds: list[Path]) -> Path:
-    """The builds' tables gathered and scanned for retail bytes (tools/link_tables.py); their folder."""
+def gather_tables(work: Path, tree: Path, python: Path, builds: list[Path], region: str) -> Path:
+    """The builds' tables gathered and scanned for retail bytes (tools/link_tables.py: a build of both engines
+    gives both of its sets); their folder. It must hold both engines' tables for Linux and for Windows, each
+    with the record of its executable: an executable links from both engines' tables or not at all."""
     staged = work / TABLES_FOLDER
     run(*host_sandbox(work, tree, python), python / "bin/python3", "-E", "-s", "-B", tree / "tools/link_tables.py",
         *builds, "--dest", staged)
+    for platform in PLATFORMS:
+        for engine in ENGINES:
+            config = staged / region / TABLES_CONFIG[platform].format(engine=engine)
+            if not all((config / name).is_file() for name in ("facts.json", RECORD)):
+                raise ReleaseError(f"the gathered link tables hold no {region} {config.name} with its executable's "
+                                   "record")
     return staged
 
 
-def packaged_windows(archive: Path, tag: str) -> dict[str, str]:
-    """SHA-256 of each Windows engine in the release's .zip, by its name under the one folder."""
+def check_package(name: str, platform: str, entries: set[str], files: set[str]) -> None:
+    """What a package holds under its one folder (entries: every path there; files: the regular files among
+    them): the executable and each engine's state schema, and no executable or desktop entry of one engine."""
+    if alone := engine_alone(platform, entries):
+        raise ReleaseError(f"{name} holds {', '.join(alone)}: a release holds one executable with both engines")
+    if missing := [rel for rel in (EXECUTABLE[platform], *SCHEMAS[platform]) if rel not in files]:
+        raise ReleaseError(f"{name} holds no {', '.join(missing)}")
+
+
+def packaged_windows(archive: Path, tag: str) -> str:
+    """SHA-256 of the executable in the release's .zip, by its name under the one folder; the .zip must hold each
+    engine's state schema with it and no second executable (check_package)."""
     import zipfile
     top = windows_release.release_names(tag)["folder"]
     with zipfile.ZipFile(archive) as packed:
-        listed = set(packed.namelist())
-        return {name: hashlib.sha256(packed.read(f"{top}/{name}")).hexdigest()
-                for name in WINDOWS.values() if f"{top}/{name}" in listed}
+        listed = {name.removeprefix(f"{top}/") for name in packed.namelist() if name.startswith(f"{top}/")}
+        check_package(archive.name, "windows", {name.rstrip("/") for name in listed},
+                      {name for name in listed if not name.endswith("/")})
+        return hashlib.sha256(packed.read(f"{top}/{EXECUTABLE['windows']}")).hexdigest()
 
 
 def pack_tables(staged: Path, pending: Path, tag: str) -> None:
@@ -406,14 +485,19 @@ def unpack_tables(asset: Path, tree: Path) -> None:
         raise ReleaseError(f"--tables {asset}: not a link tables archive ({error})") from error
 
 
-def packaged_executables(tarball: Path) -> dict[str, str]:
-    """SHA-256 of each executable in the Linux tarball, by its name under the one folder."""
-    found = {}
+def packaged_executable(tarball: Path) -> str:
+    """SHA-256 of the executable in the Linux tarball, by its name under the one folder; the tarball must hold
+    each engine's state schema with it and no executable or desktop entry of one engine (check_package)."""
+    entries, files, found = set(), set(), None
     with tarfile.open(tarball) as archive:
         for member in archive:
-            rel = member.name.partition("/")[2]
-            if member.isfile() and rel in ENGINES.values():
-                found[rel] = hashlib.file_digest(archive.extractfile(member), "sha256").hexdigest()
+            rel = member.name.partition("/")[2].rstrip("/")
+            entries.add(rel)
+            if member.isfile():
+                files.add(rel)
+                if rel == EXECUTABLE["linux"]:
+                    found = hashlib.file_digest(archive.extractfile(member), "sha256").hexdigest()
+    check_package(tarball.name, "linux", entries, files)
     return found
 
 
@@ -432,29 +516,32 @@ def install_tables(staged: Path, dest: Path) -> None:
             print(target)
 
 
-def compare(made: dict[str, str], tables: Path, digest: str, reproduce: bool, what: str,
-            platform: str = "linux") -> list[str]:
-    """Each executable made (engine: SHA-256) against the one its tables record; the lines to print, or
-    ReleaseError when the same sources gave other bytes, or with reproduce when there is nothing to compare."""
-    config, names = (TABLES_CONFIG, ENGINES) if platform == "linux" else (WINDOWS_CONFIG, WINDOWS)
+def compare(got: str, tables: Path, digest: str, reproduce: bool, what: str, platform: str = "linux") -> list[str]:
+    """The executable made (its SHA-256) against the one each engine's tables record, since it was linked from
+    both sets; the lines to print, or ReleaseError when the same sources gave other bytes or the record is of
+    another file, or with reproduce when a set gives nothing to compare."""
+    name = EXECUTABLE[platform]
     lines, failures = [], []
-    for engine, got in made.items():
+    for engine in ENGINES:
         try:
-            recorded = json.loads((tables / config.format(engine=engine) / RECORD).read_text())
-            want, sources = recorded["sha256"], recorded["sources"]
+            recorded = json.loads((tables / TABLES_CONFIG[platform].format(engine=engine) / RECORD).read_text())
+            want, sources, file = recorded["sha256"], recorded["sources"], recorded["file"]
         except (OSError, ValueError, KeyError, TypeError):
-            want = sources = None
+            want = sources = file = None
         if sources != digest:
-            lines.append(f"{names[engine]} {got}: nothing to compare (the tables record "
+            lines.append(f"{name} {got}: nothing to compare (the {engine} engine's tables record "
                          + ("no executable)" if sources is None else "an executable of other sources)"))
             if reproduce:
-                failures.append(f"--reproduce: the tables record no {names[engine]} built from these sources")
+                failures.append(f"--reproduce: the {engine} engine's tables record no {name} built from these "
+                                "sources")
+        elif file != name:
+            failures.append(f"the {engine} engine's tables record {file} for these same sources, not {name}")
         elif want == got:
-            lines.append(f"{names[engine]} {got}: the bytes of the disc-backed build these tables were made with "
-                         "(payload audit passed there)")
+            lines.append(f"{name} {got}: the bytes of the disc-backed build the {engine} engine's tables were made "
+                         "with (payload audit passed there)")
         else:
-            failures.append(f"{names[engine]} is {got}, but the tables record {want} for these same sources: "
-                            f"{what}")
+            failures.append(f"{name} is {got}, but the {engine} engine's tables record {want} for these same "
+                            f"sources: {what}")
     if failures:
         raise ReleaseError("; ".join(failures))
     return lines
@@ -550,18 +637,19 @@ def build_free(args, cache: Path, ubuntu: Path, mingw: Path, tag: str) -> None:
             builder(ubuntu, tree, build_dir, "/bin/bash", "/work/source/packaging/build-linux-executables.sh",
                     args.region, tag)
             stages["linux"] = build_dir / f"{args.region}-stage"
-            made = {engine: sha256(exe) for engine, exe in staged_executables(stages["linux"]).items()}
+            made = sha256(staged_executable(stages["linux"]))
             verdicts += compare(made, tables, digest, args.reproduce,
                                 "the build is not reproduced (another builder image?)")
-            lines += [f"{got}  {folders['linux']}/{ENGINES[engine]}\n" for engine, got in made.items()]
+            lines.append(f"{made}  {folders['linux']}/{EXECUTABLE['linux']}\n")
         if "windows" in platforms:
-            if not (tables / WINDOWS_CONFIG.format(engine="original") / "facts.json").is_file():
+            if not all((tables / TABLES_CONFIG["windows"].format(engine=engine) / "facts.json").is_file()
+                       for engine in ENGINES):
                 raise ReleaseError(f"the tables hold no Windows tables for {args.region} (--only linux builds Linux alone)")
-            stages["windows"] = windows_executables(work, mingw, cache, args.region, audit=False, tables=False)
-            made = {engine: sha256(stages["windows"] / name) for engine, name in WINDOWS.items()}
+            stages["windows"] = windows_executable(work, mingw, cache, args.region, audit=False, tables=False)
+            made = sha256(stages["windows"] / EXECUTABLE["windows"])
             verdicts += compare(made, tables, digest, args.reproduce,
                                 "the build is not reproduced (another builder image?)", platform="windows")
-            lines += [f"{got}  {folders['windows']}/{WINDOWS[engine]}\n" for engine, got in made.items()]
+            lines.append(f"{made}  {folders['windows']}/{EXECUTABLE['windows']}\n")
         check_out(out, names)
         out.mkdir(parents=True, exist_ok=True)
         written = []
@@ -609,18 +697,20 @@ def build_tables(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag
                      ("tools/configure.py", args.region)):
             run(*host_sandbox(work, tree, python, image.parent), python / "bin/python3", "-E", "-s", "-B", *argv)
         builds = linux_tables(work, tree, ubuntu, tag, digest, region=args.region)
-        stage = windows_executables(work, mingw, cache, args.region, audit=True, tables=True)
-        found = {engine: (tree / "build/pc" / WINDOWS_BUILD[engine].format(region=args.region), sha256(stage / name))
-                 for engine, name in WINDOWS.items()}
-        builds += windows_tables(found, args.region, digest)
-        install_tables(gather_tables(work, tree, python, builds), dest)
+        stage = windows_executable(work, mingw, cache, args.region, audit=True, tables=True)
+        folder = tree / "build/pc" / WINDOWS_BUILD.format(region=args.region)
+        made = sha256(stage / EXECUTABLE["windows"])
+        windows_tables({engine: (part, made) for engine, part in engine_folders(folder).items()}, args.region, digest)
+        builds.append(folder)  # the build of both engines: tools/link_tables.py takes both of its sets
+        install_tables(gather_tables(work, tree, python, builds, args.region), dest)
 
 
 def build_linux_tarball(args, cache: Path, python: Path, ubuntu: Path, tag: str) -> None:
-    """One region's Linux tarball and its .sha256 from that region's disc, into --write-linux: both engines built in
-    the Linux builder as the release's tables build builds them (packaging/build-linux-executables.sh, the release's
-    configuration and version), then packaged by linux_release.py as build-linux-release.sh packages the release's
-    (each executable's payload audit, each state schema against its executable). No asset."""
+    """One region's Linux tarball and its .sha256 from that region's disc, into --write-linux: the executable with
+    both engines built in the Linux builder as the release's tables build builds it
+    (packaging/build-linux-executables.sh, the release's configuration and version), then packaged by
+    linux_release.py as build-linux-release.sh packages the release's (the executable's payload audit, each
+    engine's state schema against it). No asset."""
     region = args.region
     discs = args.discs.resolve()
     image = release_inputs.disc_image(ROOT, discs, region)
@@ -650,11 +740,10 @@ def build_linux_tarball(args, cache: Path, python: Path, ubuntu: Path, tag: str)
         print(f"Linux {region} tarball: {count} checked module images", flush=True)
         builder(ubuntu, tree, build_dir, "/bin/bash", "/work/source/packaging/build-linux-executables.sh", region, tag)
         stage = build_dir / f"{region}-stage"
-        staged_executables(stage)
+        staged_executable(stage)
         builder(ubuntu, tree, build_dir, "python3", "-I", "-B", "/work/source/packaging/linux_release.py", "package",
                 "--tag", tag, "--stage", f"/work/build/{region}-stage", "--out-dir", "/work/out", "--ver", region,
-                "--build", f"/work/build/{region}-original", "--enhanced-build", f"/work/build/{region}-enhanced",
-                out=pending)
+                "--build", f"/work/build/{LINUX_BUILD.format(region=region)}", out=pending)
         promote(pending, dest, names)
 
 
@@ -690,10 +779,13 @@ def build(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str) 
         build_linux(work, tree, python, ubuntu, image, tag, deb, pending)
         builds = linux_tables(work, tree, ubuntu, tag, digest, pending / linux_release.release_names(tag)["tarball"])
         archive = windows_release.release_names(tag)["zip"]
+        # packaging/build-windows-zip.sh --tables-out: each engine's tables in a folder of its own, each with the
+        # SHA-256 of the one executable's installed bytes
         found = {engine: (windows / engine, (windows / engine / "installed.sha256").read_text().strip())
-                 for engine in WINDOWS}
-        builds += windows_tables(found, "us", digest, packaged_windows(pending / archive, tag), archive)
-        pack_tables(gather_tables(work, tree, python, builds), pending, tag)
+                 for engine in ENGINES}
+        windows_tables(found, "us", digest, packaged_windows(pending / archive, tag), archive)
+        builds += [folder for folder, _ in found.values()]
+        pack_tables(gather_tables(work, tree, python, builds, "us"), pending, tag)
         promote(pending, out, names)
 
 
@@ -708,7 +800,7 @@ def main() -> int:
                         "port/link-tables) and build no asset")
     parser.add_argument("--write-linux", type=Path, metavar="DIR",
                         help="with --discs: build one region's Linux tarball and its .sha256 into DIR, packaged as the "
-                        "release's, and no asset (the state-compat gate's JP executables)")
+                        "release's, and no asset (the state-compat gate's JP executable)")
     parser.add_argument("--tables", type=Path, metavar="FILE",
                         help="without --discs: a release's link-tables.tar.gz to link from, in place of the "
                         "checkout's port/link-tables")

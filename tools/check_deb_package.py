@@ -5,18 +5,21 @@
     python tools/check_deb_package.py --ver us --settings-only  # the CPack settings only (no build)
     python tools/check_deb_package.py --ver us --package-version 2026.11.1 --require-deps
 
-1. Settings: a Release configure (the shipped options, docs/PORT_SETUP.md) in
-   build/pc/deb-<ver>; CPackConfig.cmake must name the DEB generator, the
-   package, its version and file name, amd64 (on x86_64), the /usr prefix,
-   shlibdeps and libvulkan1 (SDL3 opens the Vulkan loader at run time). A
-   version that is not a Debian version (a tag's v kept) must be refused.
-2. Install plan: cmake --install into a staging folder holds exactly the
-   executable, its state schema (XG_STATE_SCHEMA, the default) and the
-   licences (so no game data); the schema describes that executable
-   (tools/state_schema.py --verify).
+1. Settings: a Release configure (the shipped options, docs/PORT_SETUP.md,
+   with both engines in one executable, -DXG_ENGINE=both) in build/pc/deb-<ver>;
+   CPackConfig.cmake must name the DEB generator, the package, its version and
+   file name, amd64 (on x86_64), the /usr prefix, shlibdeps and libvulkan1
+   (SDL3 opens the Vulkan loader at run time). A version that is not a Debian
+   version (a tag's v kept) must be refused.
+2. Install plan: cmake --install into a staging folder holds exactly the one
+   executable, its desktop entry and icon, its two state schemas, one per
+   engine (XG_STATE_SCHEMA, the default), and the licences (so no game data,
+   and no executable or desktop entry of the Enhanced engine alone); each
+   schema describes that executable (tools/state_schema.py --verify, one run
+   per schema).
 3. Package: cpack -G DEB, then dpkg-deb -c and -I on the .deb itself (without
    dpkg-deb, the staging folder and the settings stand in, and it says so);
-   the packaged schema describes the packaged executable, which carries no
+   each packaged schema describes the packaged executable, which carries no
    debug information (CPack's strip; --verify --stripped).
 4. Depends: proven only where dpkg knows which package holds each library the
    executable needs (a Debian or Ubuntu host); every one must be in Depends.
@@ -42,9 +45,11 @@ ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = "xenogears-pc"
 DOC = "usr/share/doc/xenogears-pc"
 ICON = "usr/share/icons/hicolor/scalable/apps/xenogears.svg"
-DESKTOP_DIR = "usr/share/applications"
+EXE = "usr/bin/xenogears"  # the one executable, which holds both engines (port/CMakeLists.txt XG_ENGINE=both)
+DESKTOP = "usr/share/applications/xenogears.desktop"
 RELEASE = "usr/share/xenogears-pc/release.txt"
-SCHEMA_DIR = "usr/share/xenogears-pc"  # the executable's state schema, <name>.xgschema (port/cmake/deb.cmake)
+# The executable's two state schemas, the Original engine's and the Enhanced engine's (port/cmake/deb.cmake).
+SCHEMAS = ("usr/share/xenogears-pc/xenogears.xgschema", "usr/share/xenogears-pc/xenogears-enhanced.xgschema")
 RELEASE_VERSION = re.compile(r"20[0-9][0-9]\.(0[1-9]|1[0-2])\.(0|[1-9][0-9]*)")  # a release's (port/cmake/deb.cmake)
 LICENCES = {"COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt"}
 OPTIONAL_LICENCES = {"LICENSE-glslang.txt": "glslang", "LICENSE-dav1d.txt": "dav1d"}
@@ -68,8 +73,10 @@ def run(argv: list[str], cwd: Path = ROOT, quiet: bool = False) -> subprocess.Co
 
 
 def configure(build: Path, ver: str, version: str | None, quiet: bool = False) -> subprocess.CompletedProcess:
+    """The release's configure: both engines in one executable (the package holds no other)."""
     argv = ["cmake", "-S", ROOT / "port", "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-            f"-DXG_VERSION={ver.upper()}", "-DXG_EXTRAS=ON", f"-DPython3_EXECUTABLE={sys.executable}"]
+            f"-DXG_VERSION={ver.upper()}", "-DXG_ENGINE=both", "-DXG_EXTRAS=ON",
+            f"-DPython3_EXECUTABLE={sys.executable}"]
     if version is not None:
         argv.append(f"-DXG_PACKAGE_VERSION={version}")
     return run(argv, quiet=quiet)
@@ -97,20 +104,23 @@ def settings(build: Path, version: str) -> tuple[dict[str, str], str]:
     check(cpack.get("CPACK_DEBIAN_PACKAGE_SHLIBDEPS") == "ON", "Depends from dpkg-shlibdeps")
     check("libvulkan1" in re.split(r"[,\s]+", cpack.get("CPACK_DEBIAN_PACKAGE_DEPENDS", "")),
           "libvulkan1 in the extra Depends (the Vulkan loader, opened at run time)")
-    if cmake_sets(build / "CMakeCache.txt").get("XG_UPDATER") == "ON":
+    cache = cmake_sets(build / "CMakeCache.txt")
+    if cache.get("XG_UPDATER") == "ON":
         check("libcurl4t64" in re.split(r"[,\s|]+", cpack.get("CPACK_DEBIAN_PACKAGE_RECOMMENDS", "")),
               "libcurl4t64 in Recommends (the update check's fetcher, opened at run time)")
+    check(cache.get("XG_ENGINE") == "both",
+          f"a build of both engines in one executable (XG_ENGINE {cache.get('XG_ENGINE')!r})")
     return cpack, deb
 
 
 def expected_files(build: Path) -> tuple[str, set[str]]:
-    """The executable's path and the files the package must hold (and nothing else)."""
+    """The executable's path and the files the package must hold (and nothing else): the one executable of a
+    build of both engines, its desktop entry and icon, both engines' state schemas and the licences."""
     cache = cmake_sets(build / "CMakeCache.txt")
-    exe = "usr/bin/xenogears-enhanced" if cache.get("XG_ENGINE") == "enhanced" else "usr/bin/xenogears"
-    desktop = f"{DESKTOP_DIR}/{Path(exe).name}.desktop"
-    need = {exe, ICON, desktop} | {f"{DOC}/{name}" for name in LICENCES}
+    exe = EXE
+    need = {exe, ICON, DESKTOP} | {f"{DOC}/{name}" for name in LICENCES}
     if cache.get("XG_STATE_SCHEMA", "ON") == "ON":
-        need.add(f"{SCHEMA_DIR}/{Path(exe).name}.xgschema")  # (XG_STATE_SCHEMA: on unless turned off)
+        need.update(SCHEMAS)  # (XG_STATE_SCHEMA: on unless turned off; one schema per engine)
     if RELEASE_VERSION.fullmatch(cache.get("XG_PACKAGE_VERSION", "")):
         need.add(RELEASE)  # a release's version: what the in-app updater reads (port/cmake/deb.cmake)
     linked = {"glslang": not cache.get("glslang_DIR", "NOTFOUND").endswith("NOTFOUND")
@@ -124,20 +134,23 @@ def expected_files(build: Path) -> tuple[str, set[str]]:
 
 
 def plan_check(files: set[str], need: set[str], allowed: set[str], where: str) -> None:
-    check(need <= files, f"{where}: the executable and the licences ({sorted(need - files) or 'all there'})")
-    check(files <= allowed, f"{where}: nothing else, so no game data ({sorted(files - allowed) or 'nothing else'})")
+    check(need <= files, f"{where}: the one executable, its desktop entry and icon, both engines' state schemas and "
+                         f"the licences ({sorted(need - files) or 'all there'})")
+    check(files <= allowed, f"{where}: nothing else, so no game data and no executable of one engine alone "
+                            f"({sorted(files - allowed) or 'nothing else'})")
 
 
 def verify_schema(folder: Path, exe_rel: str, files: set[str], where: str, stripped: bool) -> None:
-    """The schema beside the executable in a staged or packaged tree (tools/state_schema.py --verify)."""
-    schema = f"{SCHEMA_DIR}/{Path(exe_rel).name}.xgschema"
-    if schema not in files:
-        return
-    argv = [sys.executable, ROOT / "tools/state_schema.py", "--verify", folder / schema, "--image", folder / exe_rel]
-    result = run(argv + (["--stripped"] if stripped else []))
-    check(result.returncode == 0, f"{where}: {schema} describes {exe_rel}"
-          + (" and that has no debug information" if stripped else "")
-          + f" ({(result.stdout + result.stderr).strip().splitlines()[-1:] or 'no output'})")
+    """Each engine's schema of the executable in a staged or packaged tree (tools/state_schema.py --verify, one run
+    per schema, both against the one executable)."""
+    for schema in SCHEMAS:
+        if schema not in files:
+            continue
+        argv = [sys.executable, ROOT / "tools/state_schema.py", "--verify", folder / schema, "--image", folder / exe_rel]
+        result = run(argv + (["--stripped"] if stripped else []))
+        check(result.returncode == 0, f"{where}: {schema} describes {exe_rel}"
+              + (" and that has no debug information" if stripped else "")
+              + f" ({(result.stdout + result.stderr).strip().splitlines()[-1:] or 'no output'})")
 
 
 def needed_libraries(exe: Path) -> list[str]:

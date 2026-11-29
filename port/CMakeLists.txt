@@ -71,15 +71,20 @@ if(XG_DIST)
     if(NOT XG_ROOT_REAL STREQUAL XG_ROOT_ABS)
         list(APPEND XG_DIST_MAPS "-ffile-prefix-map=${XG_ROOT_REAL}/=")
     endif()
-    list(APPEND XG_DIST_MAPS "-ffile-prefix-map=${XG_ROOT_ABS}/=" "-ffile-prefix-map=${CMAKE_BINARY_DIR}/=build/")
+    # (XG_DIST_BUILD_NAME: what the build folder is called there. The Enhanced engine's build inside an
+    # XG_ENGINE=both build is build/enhanced, set by that build: the state schema tells the two engines'
+    # compile units apart by the folder they were compiled in, tools/state_schema.py --part.)
+    set(XG_DIST_BUILD_NAME "build" CACHE STRING "XG_DIST: the build folder's name in the debug information")
+    mark_as_advanced(XG_DIST_BUILD_NAME)
+    list(APPEND XG_DIST_MAPS "-ffile-prefix-map=${XG_ROOT_ABS}/=" "-ffile-prefix-map=${CMAKE_BINARY_DIR}/=${XG_DIST_BUILD_NAME}/")
     # The build folder itself too, with no separator after it: the compiler's working folder,
     # the compilation folder of the debug information (XG_STATE_SCHEMA's -g), which the maps
     # above only reach inside the repository or the home. As spelled and resolved (a build
     # folder reached through a symbolic link: the working folder is the resolved one).
     get_filename_component(XG_BINARY_REAL "${CMAKE_BINARY_DIR}" REALPATH)
-    list(APPEND XG_DIST_MAPS "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build")
+    list(APPEND XG_DIST_MAPS "-ffile-prefix-map=${CMAKE_BINARY_DIR}=${XG_DIST_BUILD_NAME}")
     if(NOT XG_BINARY_REAL STREQUAL CMAKE_BINARY_DIR)
-        list(APPEND XG_DIST_MAPS "-ffile-prefix-map=${XG_BINARY_REAL}=build")
+        list(APPEND XG_DIST_MAPS "-ffile-prefix-map=${XG_BINARY_REAL}=${XG_DIST_BUILD_NAME}")
     endif()
     foreach(map IN LISTS XG_DIST_MAPS)
         add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:${map}>")
@@ -157,24 +162,46 @@ endif()
 # compiles engine/, the Enhanced engine's fork of it (tools/fork_engine.py),
 # as xenogears-enhanced. Everything below reaches the game C and its headers
 # through XG_GAME_ROOT; the platform layer, the UI and the tools are shared.
-set(XG_ENGINE "original" CACHE STRING "Game engine: original (src/) or enhanced (engine/)")
-set_property(CACHE XG_ENGINE PROPERTY STRINGS original enhanced)
-if(XG_ENGINE STREQUAL "enhanced")
+#
+# "both" is the executable that is handed out: one xenogears with the two
+# engines in it, the one the player's setting names started at each run
+# (port/src/launcher/engines.c, port/src/system/engine.c). The platform layer
+# and the menu are compiled against one engine's headers, so nothing of the two
+# is shared: each engine is linked from its own objects into one relocatable
+# object, its part (engine-<name>.o: the same objects as its own executable's,
+# every name local but its entry, tools/engine_part.py), and the executable is
+# the two parts and a main that picks. This build tree compiles the Original
+# (XG_ENGINE_OWN) as an "original" build does; the Enhanced's part comes from a
+# build of its own inside this one (<build>/enhanced: this file configured with
+# XG_ENGINE=enhanced and XG_ENGINE_PART=ON, further down).
+set(XG_ENGINE "original" CACHE STRING "Game engine: original (src/), enhanced (engine/) or both (one executable)")
+set_property(CACHE XG_ENGINE PROPERTY STRINGS original enhanced both)
+option(XG_ENGINE_PART "make this engine's part of an executable with both engines (set by an XG_ENGINE=both build)" OFF)
+set(XG_ENGINE_OWN "${XG_ENGINE}")
+if(XG_ENGINE STREQUAL "both")
+    set(XG_ENGINE_OWN original)
+    set(XG_ENGINE_PART ON)
+endif()
+if(XG_ENGINE_OWN STREQUAL "enhanced")
     set(XG_GAME_ROOT "${XG_ROOT}/engine")
     if(NOT EXISTS "${XG_GAME_ROOT}/src")
         message(FATAL_ERROR "${XG_GAME_ROOT}/src missing: run python tools/fork_engine.py")
     endif()
-elseif(XG_ENGINE STREQUAL "original")
+elseif(XG_ENGINE_OWN STREQUAL "original")
     set(XG_GAME_ROOT "${XG_ROOT}")
 else()
-    message(FATAL_ERROR "XG_ENGINE must be original or enhanced, not ${XG_ENGINE}")
+    message(FATAL_ERROR "XG_ENGINE must be original, enhanced or both, not ${XG_ENGINE}")
 endif()
-if(XG_ENGINE STREQUAL "enhanced")
+if(XG_ENGINE_OWN STREQUAL "enhanced")
     set(XG_ENGINE_ENHANCED 1)
     set(XG_BUILD_TYPE_SUFFIX " enhanced")
+    set(XG_ENGINE_ENTRY xenogearsEnhancedMain)
+    set(XG_ENGINE_TAG e)
 else()
     set(XG_ENGINE_ENHANCED 0)
     set(XG_BUILD_TYPE_SUFFIX "")
+    set(XG_ENGINE_ENTRY xenogearsOriginalMain)
+    set(XG_ENGINE_TAG o)
 endif()
 set(XG_VERSION "US" CACHE STRING "Game version: US or JP")
 set_property(CACHE XG_VERSION PROPERTY STRINGS US JP)
@@ -194,6 +221,10 @@ option(XG_PIE "position-independent code, a PIE executable (the Android layout)"
 option(XG_SHARED "the game as libxenogears.so plus a launcher (the Android app's shape)" OFF)
 if(XG_SHARED AND WIN32)
     message(FATAL_ERROR "XG_SHARED: Linux (ELF) only")
+endif()
+if(XG_ENGINE_PART AND (XG_SHARED OR ANDROID OR APPLE))
+    message(FATAL_ERROR "XG_ENGINE=both: an executable (Linux, Windows). An Android app carries both engines as "
+        "libraries (tools/build_android.sh).")
 endif()
 if(XG_SHARED OR APPLE)
     set(XG_PIE ON)
@@ -585,6 +616,10 @@ if(XG_DIST)
 endif()
 target_compile_definitions(platform PRIVATE PLATFORM_PC VERSION_${XG_VERSION} ${XG_ROOT_DEFINE}
     XG_ENGINE_ENHANCED=${XG_ENGINE_ENHANCED})
+if(XG_ENGINE_PART)
+    # One engine of an executable with both: its entry's name (main.c) and the other engine in this same file (engine.c).
+    target_compile_definitions(platform PRIVATE XG_ENGINE_BOTH=1 XG_ENGINE_ENTRY=${XG_ENGINE_ENTRY})
+endif()
 # Save state slots that other builds load (port/src/system/stateportable.c), in every build since
 # canonical states' compatibility phase: the first release that writes them is the
 # first canonical one, and from then on each release's slots load in every earlier canonical release
@@ -682,6 +717,9 @@ target_include_directories(ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_IM
 # shell through SDL on Windows too.
 target_compile_definitions(ui PRIVATE PLATFORM_PC VERSION_${XG_VERSION} XG_ENGINE_ENHANCED=${XG_ENGINE_ENHANCED} IMGUI_IMPL_VULKAN_NO_PROTOTYPES
     $<$<BOOL:${WIN32}>:IMGUI_DISABLE_WIN32_FUNCTIONS>)
+if(XG_ENGINE_PART)
+    target_compile_definitions(ui PRIVATE XG_ENGINE_BOTH=1)
+endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(${XG_UI_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wno-unused-parameter")
 endif()
@@ -764,7 +802,7 @@ add_dependencies(ui ui_l10n)
 # made again at each build, so a Linux and a Windows build of the same game play together.
 add_custom_target(netplay_compat
     COMMAND "${Python3_EXECUTABLE}" "${XG_ROOT}/tools/netplay_compat.py" "${CMAKE_BINARY_DIR}/gen/netplay_compat.h"
-            ${XG_VERSION} ${XG_ENGINE}
+            ${XG_VERSION} ${XG_ENGINE_OWN}
     BYPRODUCTS "${CMAKE_BINARY_DIR}/gen/netplay_compat.h"
     VERBATIM)
 add_dependencies(platform netplay_compat)
@@ -840,7 +878,7 @@ set(XG_LINK_FROM "auto" CACHE STRING "What the link reads: auto, disc or tables"
 set_property(CACHE XG_LINK_FROM PROPERTY STRINGS auto disc tables)
 set(XG_LINK_TABLES "${CMAKE_CURRENT_SOURCE_DIR}/link-tables" CACHE PATH "The link tables (XG_LINK_FROM=tables)")
 option(XG_WRITE_LINK_TABLES "Write this disc-backed build's link tables to <build>/link-tables" OFF)
-string(TOLOWER "${XG_ENGINE}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}" XG_TABLES_CONFIG)
+string(TOLOWER "${XG_ENGINE_OWN}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}" XG_TABLES_CONFIG)
 set(xg_link_from "${XG_LINK_FROM}")
 if(xg_link_from STREQUAL "auto")
     if(EXISTS "${XG_ROOT}/asm/${XG_VERSION_LOWER}")
@@ -967,6 +1005,17 @@ if(XG_SHARED)
         target_link_libraries(xenogears PRIVATE xenogears_game)
         set_target_properties(xenogears PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
     endif()
+elseif(XG_ENGINE STREQUAL "both")
+    # The executable with both engines: main (src/launcher/engines.c) and the two engines' parts,
+    # this build's own and the Enhanced's from the build inside this one (both made at the end
+    # of this file, where the link's options are known).
+    set(XG_GAME_TARGET xenogears)
+    set(XG_PART_OBJECT "${CMAKE_BINARY_DIR}/engine-${XG_ENGINE_OWN}.o")
+    set(XG_OTHER_BUILD "${CMAKE_BINARY_DIR}/enhanced")
+    set(XG_OTHER_PART_OBJECT "${XG_OTHER_BUILD}/engine-enhanced.o")
+    set_source_files_properties("${XG_PART_OBJECT}" "${XG_OTHER_PART_OBJECT}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+    add_executable(xenogears src/launcher/engines.c "${XG_PART_OBJECT}" "${XG_OTHER_PART_OBJECT}")
+    target_compile_options(xenogears PRIVATE ${XG_PIC_OPTIONS})
 else()
     set(XG_GAME_TARGET xenogears)
     add_executable(xenogears
@@ -975,13 +1024,22 @@ else()
         ${XG_MODULE_OBJECTS}
         $<TARGET_OBJECTS:game_generated>
     )
+    if(XG_ENGINE_PART)
+        # The build inside an XG_ENGINE=both build makes its engine's part (engine_part, at the
+        # end of this file). Its own executable is the same objects linked alone, with a main that
+        # calls the part's entry: what the payload audit reads (tools/payloadcheck.py), not handed out.
+        set(XG_PART_OBJECT "${CMAKE_BINARY_DIR}/engine-${XG_ENGINE_OWN}.o")
+        target_sources(xenogears PRIVATE src/launcher/alone.c)
+        set_property(SOURCE src/launcher/alone.c APPEND PROPERTY COMPILE_DEFINITIONS XG_ENGINE_ENTRY=${XG_ENGINE_ENTRY})
+        set_property(SOURCE src/launcher/alone.c APPEND PROPERTY COMPILE_OPTIONS ${XG_PIC_OPTIONS})
+    endif()
 endif()
 set_target_properties(${XG_GAME_TARGET} PROPERTIES LINKER_LANGUAGE CXX)
 if(ANDROID)
     if(NOT XG_SHARED)
         message(FATAL_ERROR "Android builds are shared libraries: -DXG_SHARED=ON (tools/build_android.sh)")
     endif()
-    if(XG_ENGINE STREQUAL "enhanced")
+    if(XG_ENGINE_OWN STREQUAL "enhanced")
         set_target_properties(xenogears_game PROPERTIES OUTPUT_NAME xenogears-enhanced-${XG_VERSION_LOWER})
     else()
         set_target_properties(xenogears_game PROPERTIES OUTPUT_NAME xenogears-${XG_VERSION_LOWER})
@@ -1019,23 +1077,63 @@ if(XG_STATE_SCHEMA)
     if(XG_SCHEMA_GCC)
         set(xg_schema_gcc --gcc "${XG_SCHEMA_GCC}")
     endif()
-    add_custom_command(TARGET ${XG_GAME_TARGET} POST_BUILD
-        COMMAND Python3::Interpreter "${XG_ROOT}/tools/state_schema.py" "${CMAKE_BINARY_DIR}"
-                --image $<TARGET_FILE:${XG_GAME_TARGET}> --dwarfdump "${XG_DWARFDUMP}" ${xg_schema_gcc}
-                --ship "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}" --quiet
-        BYPRODUCTS "${CMAKE_BINARY_DIR}/state_schema.json" "${CMAKE_BINARY_DIR}/state_schema.json.gz"
-                   "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}"
-        WORKING_DIRECTORY "${XG_ROOT}"
-        COMMENT "Writing the state schema of ${xg_image_name} (tools/state_schema.py)"
-        VERBATIM)
+    if(XG_ENGINE STREQUAL "both")
+        # Two schemas of the one image, each engine's own, read by its part of the image
+        # (tools/state_schema.py --part): the Original's from this build's folder under this
+        # executable's name, the Enhanced's from the build inside this one under the name its
+        # own executable has (XG_OTHER_STATE_SCHEMA_FILE, which that engine's
+        # stateportable.c looks for), both beside the executable. In a build to hand out the
+        # debug information calls the two folders build and build/enhanced (XG_DIST_BUILD_NAME).
+        set(XG_OTHER_STATE_SCHEMA_FILE "xenogears-enhanced.xgschema")
+        set(xg_schema_own_dir "${CMAKE_BINARY_DIR}")
+        set(xg_schema_other_dir "${XG_OTHER_BUILD}")
+        if(XG_DIST)
+            set(xg_schema_own_dir "${XG_DIST_BUILD_NAME}")
+            set(xg_schema_other_dir "${XG_DIST_BUILD_NAME}/enhanced")
+        endif()
+        add_custom_command(TARGET xenogears POST_BUILD
+            COMMAND Python3::Interpreter "${XG_ROOT}/tools/state_schema.py" "${CMAKE_BINARY_DIR}"
+                    --image $<TARGET_FILE:xenogears> --part original --map "$<TARGET_FILE:xenogears>.map"
+                    --comp-dir "${xg_schema_own_dir}" --dwarfdump "${XG_DWARFDUMP}" ${xg_schema_gcc}
+                    --ship "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}" --quiet
+            COMMAND Python3::Interpreter "${XG_ROOT}/tools/state_schema.py" "${XG_OTHER_BUILD}"
+                    --image $<TARGET_FILE:xenogears> --part enhanced --map "$<TARGET_FILE:xenogears>.map"
+                    --comp-dir "${xg_schema_other_dir}" --dwarfdump "${XG_DWARFDUMP}" ${xg_schema_gcc}
+                    --ship "${CMAKE_BINARY_DIR}/${XG_OTHER_STATE_SCHEMA_FILE}" --quiet
+            BYPRODUCTS "${CMAKE_BINARY_DIR}/state_schema.json" "${CMAKE_BINARY_DIR}/state_schema.json.gz"
+                       "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}"
+                       "${XG_OTHER_BUILD}/state_schema.json" "${XG_OTHER_BUILD}/state_schema.json.gz"
+                       "${CMAKE_BINARY_DIR}/${XG_OTHER_STATE_SCHEMA_FILE}"
+            WORKING_DIRECTORY "${XG_ROOT}"
+            COMMENT "Writing the two engines' state schemas of ${xg_image_name} (tools/state_schema.py)"
+            VERBATIM)
+    elseif(NOT XG_ENGINE_PART)
+        # (not for an engine's part linked alone: its schema is read from the executable with both)
+        add_custom_command(TARGET ${XG_GAME_TARGET} POST_BUILD
+            COMMAND Python3::Interpreter "${XG_ROOT}/tools/state_schema.py" "${CMAKE_BINARY_DIR}"
+                    --image $<TARGET_FILE:${XG_GAME_TARGET}> --dwarfdump "${XG_DWARFDUMP}" ${xg_schema_gcc}
+                    --ship "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}" --quiet
+            BYPRODUCTS "${CMAKE_BINARY_DIR}/state_schema.json" "${CMAKE_BINARY_DIR}/state_schema.json.gz"
+                       "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}"
+            WORKING_DIRECTORY "${XG_ROOT}"
+            COMMENT "Writing the state schema of ${xg_image_name} (tools/state_schema.py)"
+            VERBATIM)
+    endif()
     # A change to what the schema is made of writes it again (the link, then the step above).
     set_property(TARGET ${XG_GAME_TARGET} APPEND PROPERTY LINK_DEPENDS "${XG_ROOT}/tools/state_schema.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/system/savestate_inventory.txt")
     if(WIN32)
         install(FILES "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}" DESTINATION .)
+        if(XG_OTHER_STATE_SCHEMA_FILE)
+            install(FILES "${CMAKE_BINARY_DIR}/${XG_OTHER_STATE_SCHEMA_FILE}" DESTINATION .)
+        endif()
     endif()
 endif()
 target_link_libraries(${XG_GAME_TARGET} PRIVATE SDL3::SDL3 m ${XG_GLSLANG_LIBS} ${XG_DAV1D_LIBS})
+if(XG_ENGINE STREQUAL "both")
+    # Where the link put each engine's part: the state schemas above and the payload audit read it.
+    target_link_options(xenogears PRIVATE "-Wl,-Map,$<TARGET_FILE:xenogears>.map")
+endif()
 set(XG_ELF_PAYLOAD_MAP OFF CACHE INTERNAL "Use archive provenance in the ELF payload audit" FORCE)
 if(XG_DIST AND NOT XG_SHARED AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
         CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND
@@ -1152,4 +1250,92 @@ set(XG_MARCH "" CACHE STRING "-march for the platform layer and the menu (empty:
 if(XG_MARCH)
     target_compile_options(platform PRIVATE -march=${XG_MARCH})
     target_compile_options(ui PRIVATE -march=${XG_MARCH})
+endif()
+
+# An executable with both engines (XG_ENGINE=both, above): each engine's part, and the
+# Enhanced's build inside this one. Here, after the link's options are all known.
+if(XG_ENGINE_PART)
+    # The part: every object the engine's own executable links, in one relocatable object
+    # (the compiler driver's -r, with the options an executable's link has), then
+    # tools/engine_part.py: every name local but the entry, the module sections tagged.
+    # Link-time optimisation runs in this link, not the executable's, and sees its whole
+    # program here as it does there (-fwhole-program: what no ordinary object of the link
+    # uses becomes local, so it inlines and drops as in an executable's link; without it
+    # a relocatable link keeps every function for a later link that has none to offer).
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" xg_part_config)
+    separate_arguments(xg_part_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${xg_part_config}}")
+    get_directory_property(xg_part_link_options LINK_OPTIONS)
+    set(xg_part_lto)
+    if(XG_LTO AND XG_IPO)
+        set(xg_part_lto ${CMAKE_CXX_COMPILE_OPTIONS_IPO} -flinker-output=nolto-rel -fwhole-program)
+    endif()
+    set(xg_part_format)
+    if(NOT WIN32)
+        # ELF: a C++ inline function's section group is given out here, where its one copy is
+        # chosen; left a group, the two parts' copies would be one in the executable.
+        set(xg_part_format -Wl,--force-group-allocation)
+    endif()
+    # (Its link map, engine-<name>.o.map: where each object's sections are in the part. With the
+    # executable's own map, which only knows the part, the payload audit places every input in the
+    # image, tools/payloadcheck.py.)
+    add_custom_command(OUTPUT "${XG_PART_OBJECT}"
+        COMMAND "${CMAKE_CXX_COMPILER}" ${xg_part_flags} ${xg_part_link_options} ${xg_part_lto} ${XG_PIC_OPTIONS}
+                -r -nostdlib -Wl,-d ${xg_part_format} "-Wl,-Map,${XG_PART_OBJECT}.map" -o "${XG_PART_OBJECT}.raw"
+                $<TARGET_OBJECTS:platform> $<TARGET_OBJECTS:ui> ${XG_MODULE_OBJECTS} $<TARGET_OBJECTS:game_generated>
+        COMMAND Python3::Interpreter "${XG_ROOT}/tools/engine_part.py" part --objcopy "${XG_OBJCOPY}" --nm "${CMAKE_NM}"
+                --ld "${XG_LD}" --entry ${XG_ENGINE_ENTRY} --tag ${XG_ENGINE_TAG} "${XG_PART_OBJECT}.raw" "${XG_PART_OBJECT}"
+        COMMAND ${CMAKE_COMMAND} -E rm -f "${XG_PART_OBJECT}.raw"
+        BYPRODUCTS "${XG_PART_OBJECT}.map"
+        DEPENDS platform ui game_generated $<TARGET_OBJECTS:platform> $<TARGET_OBJECTS:ui> ${XG_MODULE_OBJECTS}
+                $<TARGET_OBJECTS:game_generated> "${XG_ROOT}/tools/engine_part.py"
+        COMMENT "Linking the ${XG_ENGINE_OWN} engine's part (engine-${XG_ENGINE_OWN}.o)"
+        COMMAND_EXPAND_LISTS
+        VERBATIM)
+    add_custom_target(engine_part DEPENDS "${XG_PART_OBJECT}")
+endif()
+if(XG_ENGINE STREQUAL "both")
+    # The Enhanced engine's build, inside this one: this file configured again with
+    # XG_ENGINE=enhanced, this build's own options (its cache: what was given on the command
+    # line, every XG_ option, the compilers and where packages were found) and
+    # XG_ENGINE_PART=ON; its engine_part target is built at every build of this one, after
+    # this build's own part (one engine at a time), and says itself what is out of date.
+    get_cmake_property(xg_cache_names CACHE_VARIABLES)
+    set(xg_other_cache "# ${XG_OTHER_BUILD}: the options of the build around it (port/CMakeLists.txt XG_ENGINE=both).\n")
+    foreach(name IN LISTS xg_cache_names)
+        get_property(type CACHE "${name}" PROPERTY TYPE)
+        get_property(help CACHE "${name}" PROPERTY HELPSTRING)
+        if(type MATCHES "^(INTERNAL|STATIC)$" OR name MATCHES "^(XG_ENGINE|XG_ENGINE_PART|XG_DIST_BUILD_NAME)$")
+            continue()
+        endif()
+        if(name MATCHES "^XG_" OR help MATCHES "specified on the command line" OR name MATCHES "_DIR$" OR
+                name MATCHES "^(CMAKE_BUILD_TYPE|CMAKE_TOOLCHAIN_FILE|CMAKE_PREFIX_PATH|CMAKE_INSTALL_PREFIX|CMAKE_(C|CXX|RC)_COMPILER|CMAKE_(C|CXX|RC|EXE_LINKER)_FLAGS(_[A-Z]+)?|Python3_EXECUTABLE)$")
+            if(type STREQUAL "UNINITIALIZED")
+                set(type STRING)
+            endif()
+            string(APPEND xg_other_cache "set(${name} [==[${${name}}]==] CACHE ${type} \"\" FORCE)\n")
+        endif()
+    endforeach()
+    string(APPEND xg_other_cache "set(XG_ENGINE enhanced CACHE STRING \"\" FORCE)\n"
+        "set(XG_ENGINE_PART ON CACHE BOOL \"\" FORCE)\n")
+    if(XG_DIST)
+        string(APPEND xg_other_cache "set(XG_DIST_BUILD_NAME [==[${XG_DIST_BUILD_NAME}/enhanced]==] CACHE STRING \"\" FORCE)\n")
+    endif()
+    set(xg_other_cache_file "${CMAKE_BINARY_DIR}/enhanced-options.cmake")
+    file(GENERATE OUTPUT "${xg_other_cache_file}" CONTENT "${xg_other_cache}")
+    add_custom_command(OUTPUT "${XG_OTHER_BUILD}/configured.stamp"
+        COMMAND ${CMAKE_COMMAND} -S "${CMAKE_CURRENT_SOURCE_DIR}" -B "${XG_OTHER_BUILD}" -G "${CMAKE_GENERATOR}"
+                -C "${xg_other_cache_file}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${XG_OTHER_BUILD}/configured.stamp"
+        DEPENDS "${xg_other_cache_file}"
+        COMMENT "Configuring the Enhanced engine's build (${XG_OTHER_BUILD})"
+        VERBATIM)
+    add_custom_target(engine_other
+        COMMAND ${CMAKE_COMMAND} --build "${XG_OTHER_BUILD}" --target engine_part
+        DEPENDS "${XG_OTHER_BUILD}/configured.stamp"
+        BYPRODUCTS "${XG_OTHER_PART_OBJECT}"
+        COMMENT "Building the Enhanced engine's part (${XG_OTHER_BUILD})"
+        USES_TERMINAL
+        VERBATIM)
+    add_dependencies(engine_other engine_part)
+    add_dependencies(xenogears engine_part engine_other)
 endif()

@@ -7,22 +7,37 @@ the offline Windows ZIP and installer build of xenogears-pc (xg-4oq.3).
 The helper runs as the public tree would run it (bash packaging/build-windows-zip.sh
 from another folder, every path with spaces in it), in a fixture public tree:
 the real packaging/windows_release.py and tools/deps.py beside DOUBLES of the
-disc extraction, configure.py, build_windows.sh (both engines and SDL3 as labelled fixture
-bytes, their link maps, seals and cmake_install.cmake strip commands, each engine's
-state schema), the strip it names, payloadcheck.py, state_schema.py and makensis. Nothing here is a build, a disc or game
-data. The real proof uses a player's disc, the pinned tarballs and NSIS.
+disc extraction, configure.py, build_windows.sh (the one executable with both
+engines and SDL3 as labelled fixture bytes, their link maps, seals and
+cmake_install.cmake strip commands, the build of both engines with the Enhanced
+engine's build inside it, each engine's state schema and link tables), the strip
+it names, payloadcheck.py, state_schema.py and makensis. Nothing here is a build,
+a disc or game data. The real proof uses a player's disc, the pinned tarballs and
+NSIS.
 
 Checked: the counter-zero tag and the exact asset names; a missing or corrupt
-cache refused before anything is built, with no fetch; a bad seal, a staged
-executable that is not the reproducible strip, and either engine's audit refusal
-(of the linked executable or of the installed bytes) refused; either engine's state
-schema refused by the schema check (against the audited installed bytes), or missing
-from the stage, refused; an incomplete stage
-or extraction refused; existing outputs kept; on each refusal nothing new in OUT
-and no work folder left; on success the .zip holding exactly the stage's bytes,
-its executables the audited bytes, no map or seal, and its .sha256. Installer
-mode checks makensis before building, compiles from the audited stage, and
-checks the installer checksum and compiler record before promoting assets.
+cache refused before anything is built, with no fetch; one build asked of
+build_windows.sh (--dist --engine both, its folder win-<region>-dist, no second
+build folder named); a bad seal, a staged executable that is not the reproducible
+strip, and an audit refusal (of the linked executable or of the installed bytes)
+refused, for the game's executable and for SDL3; every audit of the executable
+given the build of both engines, with its sealed map and each engine's part map
+there to read; a part map that is missing, that the seal does not match, or that
+changes during the installed bytes' audit refused; an auditor that does not say
+it read the executable as both engines, or says so of SDL3, refused; a build
+that is not of both engines, or whose build inside is missing or not the
+Enhanced engine's, refused; either engine's state schema refused by the schema
+check (both against the one executable's audited installed bytes), or missing
+from the stage, refused; a stage that still holds xenogears-enhanced.exe
+refused; an incomplete stage or extraction refused;
+existing outputs kept; on each refusal nothing new in OUT and no work folder
+left; on success the .zip holding exactly the stage's bytes, its executables the
+audited bytes, no map or seal, and its .sha256. Installer mode checks makensis
+before building, compiles from the audited stage, and checks the installer
+checksum and compiler record before promoting assets. --tables-out writes each
+engine's link tables (the Original's from the build, the Enhanced's from the
+build inside it) with the one executable's installed SHA-256, and refuses, with
+nothing written there, tables that are missing or another engine's.
 """
 from __future__ import annotations
 
@@ -48,6 +63,9 @@ SETUP = FOLDER + "-setup.exe"
 BUILD_INFO = SETUP + ".build.json"
 LABEL = "FIXTURE DOUBLE for tools/check_build_windows_zip.py (not a build, not game data)"
 MODULES = ["fixture_main", "fixture_one", "fixture_two"]  # the first an executable (iso:), as main is
+SCHEMAS = ("xenogears.xgschema", "xenogears-enhanced.xgschema")  # the Original engine's, the Enhanced engine's
+# Each engine's part of the executable with both and that part's link map in the build (tools/payload_pe.py PART_MAPS).
+PART_MAPS = {"engine-original.o": "engine-original.o.map", "engine-enhanced.o": "enhanced/engine-enhanced.o.map"}
 
 failures: list[str] = []
 
@@ -98,30 +116,52 @@ assert "--dist" in args and args[args.index("--engine") + 1] == "both"
 stage = Path(args[-1])
 env = os.environ
 assert "SDL3_TARBALL" not in env  # the ZIP build uses the pinned cache even with a developer override
+assert "XG_WIN_BUILD_ENHANCED" not in env  # one build: no second build folder is named
 with open(env["FIXTURE_LOG"], "a") as log:
     log.write(json.dumps({{"build": args, "SOURCE_DATE_EPOCH": env.get("SOURCE_DATE_EPOCH"),
-                          "XG_DEPS_CACHE": env.get("XG_DEPS_CACHE")}}) + "\\n")
+                          "XG_DEPS_CACHE": env.get("XG_DEPS_CACHE"), "XG_WIN_BUILD": env["XG_WIN_BUILD"]}}) + "\\n")
 region = "JP" if "--jp" in args else "US"
 stage.mkdir(parents=True)
-for target, name, build in (("original", "xenogears.exe", env["XG_WIN_BUILD"]),
-                            ("enhanced", "xenogears-enhanced.exe", env["XG_WIN_BUILD_ENHANCED"]),
+for target, name, build in (("game", "xenogears.exe", env["XG_WIN_BUILD"]),
                             ("sdl3", "SDL3.dll", tools / "toolchain-src/sdl3-mingw/build")):
-    if target == "enhanced" and env.get("FIXTURE_NO_ENHANCED"):
-        continue
     build = Path(build)
     build.mkdir(parents=True)
     if target == "sdl3":
         cache = "CMAKE_PROJECT_NAME:STATIC=SDL3\\nSDL_SHARED:BOOL=ON\\n"
         destination = "bin"
     else:
-        cache = f"XG_VERSION:STRING={{region}}\\nXG_ENGINE:STRING={{target}}\\nXG_DIST:BOOL=ON\\n"
+        # The build of both engines (XG_ENGINE=both) and the Enhanced engine's build inside it, enhanced/.
+        game = f"XG_VERSION:STRING={{region}}\\nXG_DIST:BOOL=ON\\nXG_ENGINE:STRING="
+        cache = game + env.get("FIXTURE_ENGINE", "both") + "\\nXG_ENGINE_PART:BOOL=OFF\\n"
         destination = "."
+        if not env.get("FIXTURE_NO_ENHANCED_BUILD"):
+            (build / "enhanced").mkdir()
+            (build / "enhanced" / "CMakeCache.txt").write_text(
+                "CMAKE_BUILD_TYPE:STRING=Release\\n" + game + env.get("FIXTURE_ENHANCED_ENGINE", "enhanced")
+                + "\\nXG_ENGINE_PART:BOOL=ON\\n")
+        if "--write-tables" in args:  # each engine's link tables: the Original's here, the Enhanced's inside
+            for engine, folder in (("original", build), ("enhanced", build / "enhanced")):
+                if engine == "enhanced" and env.get("FIXTURE_NO_ENHANCED_TABLES"):
+                    continue
+                named = engine
+                if env.get("FIXTURE_SWAPPED_TABLES"):
+                    named = "original" if engine == "enhanced" else "enhanced"
+                (folder / "link-tables").mkdir(parents=True)
+                (folder / "link-tables" / "config.txt").write_text(f"{{region.lower()}} {{named}}-windows-x86_64\\n")
+                (folder / "link-tables" / "facts.json").write_text(f"fixture facts of {{engine}}\\n")
     (build / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\\n" + cache)
     exe = build / name
     exe.write_bytes(b"MZ fixture linked " + name.encode() + b"\\nSYMBOLS\\nfixture symbols of " + name.encode())
     (build / (name + ".map")).write_text("fixture map of " + name)
     def h(p): return hashlib.sha256(p.read_bytes()).hexdigest()
     seal = {{"version": 1, "exe": h(exe), "map": h(build / (name + ".map"))}}
+    if target == "game":  # each engine's part map, beside its part; the seal names the ones there (tools/payload_pe.py)
+        for part, rel in {PART_MAPS!r}.items():
+            if (build / rel).parent.is_dir() and env.get("FIXTURE_NO_PART_MAP") != part:
+                (build / rel).write_text("fixture map of " + part)
+                seal.setdefault("parts", {{}})[part] = h(build / rel)
+        if env.get("FIXTURE_BAD_PART_SEAL"):
+            seal["parts"][env["FIXTURE_BAD_PART_SEAL"]] = "0" * 64
     if env.get("FIXTURE_BAD_SEAL") == target:
         seal["map"] = "0" * 64
     (build / (name + ".payload.json")).write_text(json.dumps(seal, sort_keys=True) + "\\n")
@@ -136,13 +176,17 @@ for target, name, build in (("original", "xenogears.exe", env["XG_WIN_BUILD"]),
             f.write(b"!")
     if target == "sdl3" and env.get("FIXTURE_NO_SDL_MAP"):
         (build / "SDL3.dll.map").unlink()
-    if target != "sdl3" and env.get("FIXTURE_NO_SCHEMA") != target:  # its state schema beside it (the install's)
-        (stage / name.replace(".exe", ".xgschema")).write_bytes(b"XGSCHEMA" + bytes(8) + b"fixture schema of " + name.encode())
+    if target != "sdl3":  # each engine's state schema beside the one executable (the install's)
+        for schema in ("xenogears.xgschema", "xenogears-enhanced.xgschema"):
+            if env.get("FIXTURE_NO_SCHEMA") != schema:
+                (stage / schema).write_bytes(b"XGSCHEMA" + bytes(8) + b"fixture schema " + schema.encode())
 for n in ("COPYING.txt", "README.txt", "LICENSE-SDL3.txt", "LICENSE-imgui.txt", "LICENSE-Jukebox-font.txt",
           "LICENSE-glslang.txt", "LICENSE-dav1d.txt"):
     (stage / n).write_text("fixture " + n + "\\n")
 if env.get("FIXTURE_STAGE_EXE"):
     (stage / "LICENSE-dav1d.txt").write_bytes(b"MZ fixture executable under a licence's name")
+if env.get("FIXTURE_OLD_EXE"):  # what a release with an executable for each engine also installed
+    (stage / env["FIXTURE_OLD_EXE"]).write_bytes(b"MZ fixture second executable\\nstripped")
 '''
 
 STRIP = f'''#!/usr/bin/env python3
@@ -159,23 +203,36 @@ import hashlib, json, os, sys
 from pathlib import Path
 root = Path(__file__).resolve().parent.parent
 def h(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+PART_MAPS = {PART_MAPS!r}
+def seal(exe):
+    """As tools/payload_pe.py seals: the executable, its map, and each engine's part map found beside it."""
+    out = {{"version": 1, "exe": h(exe), "map": h(str(exe) + ".map")}}
+    parts = {{part: h(exe.parent / rel) for part, rel in PART_MAPS.items() if (exe.parent / rel).is_file()}}
+    return dict(out, parts=parts) if parts else out
 if sys.argv[1] == "--record-map":
     exe = Path(sys.argv[2])
-    Path(str(exe) + ".payload.json").write_text(json.dumps({{"version": 1, "exe": h(exe), "map": h(str(exe) + ".map")}},
-                                                           sort_keys=True) + "\\n")
+    Path(str(exe) + ".payload.json").write_text(json.dumps(seal(exe), sort_keys=True) + "\\n")
     sys.exit(0)
 a = sys.argv
-exe, ver = Path(a[a.index("--exe") + 1]), a[a.index("--ver") + 1]
-assert "--dist" in a and Path(a[a.index("--build") + 1]).is_dir()
+exe, ver, build = Path(a[a.index("--exe") + 1]), a[a.index("--ver") + 1], Path(a[a.index("--build") + 1])
+assert "--dist" in a and build.is_dir()
 assert ("--sdl3" in a) == (exe.name == "SDL3.dll")
+stripped = exe.read_bytes().endswith(b"stripped")
+# An executable with both engines, by its build: audited with the build's own map and each engine's part map.
+both = "--sdl3" not in a and "XG_ENGINE:STRING=both\\n" in (build / "CMakeCache.txt").read_text()
+read = {{rel: h(build / rel) for rel in ("xenogears.exe.map", *PART_MAPS.values())}} if both else {{}}
 with open(os.environ["FIXTURE_LOG"], "a") as log:
-    log.write(json.dumps({{"audit": exe.name, "stripped": exe.read_bytes().endswith(b"stripped")}}) + "\\n")
-seal = json.loads(Path(str(exe) + ".payload.json").read_text())
-if seal != {{"version": 1, "exe": h(exe), "map": h(str(exe) + ".map")}}:
+    log.write(json.dumps({{"audit": exe.name, "stripped": stripped, "with": str(build), "both": both,
+                          "read": read}}) + "\\n")
+if json.loads(Path(str(exe) + ".payload.json").read_text()) != seal(exe):
     print("payload: attribution error: the seal does not match")
     sys.exit(1)
+if both and stripped and os.environ.get("FIXTURE_PART_MAP_CHANGES"):
+    (build / PART_MAPS["engine-enhanced.o"]).write_text("fixture map, written again during the installed bytes' audit")
 n = len(list((root / "disc" / ver).iterdir()))
-print(f"retail module data in {{exe}} ({{ver.upper()}}): {{n}} module images, runs of >= 16 bytes")
+mark = {{"never": False, "always": True}}.get(os.environ.get("FIXTURE_AUDIT_MARK"), both)
+print(f"retail module data in {{exe}} ({{ver.upper()}}{{', both engines' if mark else ''}}): {{n}} module images, "
+      "runs of >= 16 bytes")
 fail = os.environ.get("FIXTURE_AUDIT_FAIL", "")
 if fail == exe.name + (":installed" if exe.read_bytes().endswith(b"stripped") else ":linked"):
     print("  src         64 bytes     1 runs  src/fixture.c")
@@ -269,12 +326,12 @@ def make_public(base: Path, region: str) -> tuple[Path, Path, Path, dict]:
 
 
 def expected_stage() -> dict[str, bytes]:
+    """What a release's Windows folder holds: one executable, SDL3, each engine's state schema, the texts."""
     out = {}
-    for name in ("xenogears.exe", "xenogears-enhanced.exe"):
+    for name in ("xenogears.exe", "SDL3.dll"):
         out[name] = b"MZ fixture linked " + name.encode() + b"\nstripped"
-    out["SDL3.dll"] = b"MZ fixture linked SDL3.dll\nstripped"
-    for name in ("xenogears.exe", "xenogears-enhanced.exe"):
-        out[name.replace(".exe", ".xgschema")] = b"XGSCHEMA" + bytes(8) + b"fixture schema of " + name.encode()
+    for schema in SCHEMAS:
+        out[schema] = b"XGSCHEMA" + bytes(8) + b"fixture schema " + schema.encode()
     for n in ("COPYING.txt", "README.txt", "LICENSE-SDL3.txt", "LICENSE-imgui.txt", "LICENSE-Jukebox-font.txt",
               "LICENSE-glslang.txt", "LICENSE-dav1d.txt"):
         out[n] = f"fixture {n}\n".encode()
@@ -349,22 +406,31 @@ def success(run: Run) -> None:
     check(len(builds) == 1 and builds[0]["SOURCE_DATE_EPOCH"] == "0"
           and builds[0]["XG_DEPS_CACHE"] == str(run.cache.resolve()),
           "the builder ran once with SOURCE_DATE_EPOCH=0 and the verified cache as XG_DEPS_CACHE")
+    asked = builds[0]["build"] if builds else []
+    folder = Path(builds[0]["XG_WIN_BUILD"]) if builds else Path()
+    check(asked[:-1] == ([] if run.region == "us" else ["--jp"]) + ["--dist", "--engine", "both"]
+          and folder.name == f"win-{run.region}-dist" and folder.parent.name == "pc",
+          f"one build asked for: --dist --engine both in build/pc/win-{run.region}-dist ({asked[:-1]}, {folder.name})")
     audits = [(e["audit"], e["stripped"]) for e in logged if "audit" in e]
-    check(audits == [("xenogears.exe", False), ("xenogears.exe", True),
-                     ("xenogears-enhanced.exe", False), ("xenogears-enhanced.exe", True),
-                     ("SDL3.dll", False), ("SDL3.dll", True)],
-          f"both engines and SDL3 audited: the linked image, then the installed bytes ({audits})")
+    check(audits == [("xenogears.exe", False), ("xenogears.exe", True), ("SDL3.dll", False), ("SDL3.dll", True)],
+          f"the one executable and SDL3 audited: the linked image, then the installed bytes ({audits})")
+    given = [(e["with"], e["both"]) for e in logged if e.get("audit") == "xenogears.exe"]
+    check(given == [(str(folder), True)] * 2,
+          f"both audits of the executable given the build of both engines as --build ({given})")
+    maps = {"xenogears.exe.map": sha(b"fixture map of xenogears.exe"),
+            **{rel: sha(f"fixture map of {part}".encode()) for part, rel in PART_MAPS.items()}}
+    check([e["read"] for e in logged if "audit" in e] == [maps, maps, {}, {}],
+          "both audits of the executable had the build's sealed map and each engine's part map to read; SDL3's none")
     order = [("audit", e["audit"], e["stripped"]) if "audit" in e else ("schema", e["schema"], e["stripped"])
              for e in logged if "audit" in e or "schema" in e]
     check(order == [("audit", "xenogears.exe", False), ("audit", "xenogears.exe", True),
-                    ("schema", "xenogears.xgschema", True),
-                    ("audit", "xenogears-enhanced.exe", False), ("audit", "xenogears-enhanced.exe", True),
-                    ("schema", "xenogears-enhanced.xgschema", True),
+                    ("schema", "xenogears.xgschema", True), ("schema", "xenogears-enhanced.xgschema", True),
                     ("audit", "SDL3.dll", False), ("audit", "SDL3.dll", True)],
-          f"each engine's schema checked after its installed bytes' audit, against those bytes ({order})")
+          f"each engine's schema checked after the executable's installed bytes' audit, against those bytes ({order})")
     schemas = [e for e in logged if "schema" in e]
-    check(all(Path(e["audited"]).name == "all" and e["image"] == e["schema"].replace(".xgschema", ".exe")
-              for e in schemas), f"each schema checked against its engine's audited copy ({schemas})")
+    check(len(schemas) == 2 and all(Path(e["audited"]).name == "all" and e["image"] == "xenogears.exe"
+                                    for e in schemas),
+          f"both schemas checked against the one executable's audited copy ({schemas})")
     want = expected_stage()
     data = (out / ZIP).read_bytes()
     with zipfile.ZipFile(out / ZIP) as z:
@@ -396,8 +462,8 @@ def installer_checks(run: Run) -> None:
         events = run.logged()
         compiled = [i for i, e in enumerate(events) if e.get("nsis") == "compile"]
         audits = [i for i, e in enumerate(events) if "audit" in e]
-        check(len(compiled) == 1 and len(audits) == 6 and max(audits) < compiled[0],
-              "makensis compiles once after both audits of all three binaries")
+        check(len(compiled) == 1 and len(audits) == 4 and max(audits) < compiled[0],
+              "makensis compiles once after both audits of the executable and of SDL3")
         check(events[0] == {"nsis": "version", "version": "v3.10"}, "makensis is checked before extraction")
         if compiled:
             expected = {name: sha(data) for name, data in expected_stage().items()}
@@ -432,6 +498,41 @@ def installer_checks(run: Run) -> None:
             extra=run.installer, FIXTURE_NSIS_DRIFT=1, built=True, compiled=True)
 
 
+def tables_checks(run: Run) -> None:
+    """--tables-out: each engine's link tables out of the one build, with the one executable's installed SHA-256."""
+    tables = run.base / "link tables"
+    tables.mkdir()
+    out = run.base / "out with tables"
+    result = run(out, extra=("--tables-out", tables))
+    if check(result.returncode == 0, f"build with --tables-out exits 0 ({result.stderr.strip()[-300:]!r})"):
+        builds = [e["build"] for e in run.logged() if "build" in e]
+        check(len(builds) == 1 and "--write-tables" in builds[0], "the one build is asked to write its link tables")
+        check(sorted(p.name for p in tables.iterdir()) == ["enhanced", "original"],
+              "the tables folder holds a folder for each engine")
+        installed = sha(expected_stage()["xenogears.exe"]) + "\n"
+        for engine in ("original", "enhanced"):
+            folder = tables / engine
+            got = {p.name: p.read_text() for p in (folder / "link-tables").iterdir()} if folder.is_dir() else {}
+            check(got == {"config.txt": f"{run.region} {engine}-windows-x86_64\n",
+                          "facts.json": f"fixture facts of {engine}\n"},
+                  f"{engine}: its own link tables, from the build{' inside the build' if engine == 'enhanced' else ''}")
+            check((folder / "installed.sha256").read_text() == installed,
+                  f"{engine}: installed.sha256 is the one executable's audited installed bytes")
+        check((out / ZIP).read_bytes() == (run.base / "out dir" / "release assets" / ZIP).read_bytes(),
+              "the same ZIP as without --tables-out")
+    for what, expect, knobs in (
+            ("no link tables written for the Enhanced engine", "enhanced: the build wrote no link tables for it",
+             {"FIXTURE_NO_ENHANCED_TABLES": 1}),
+            ("each engine's link tables in the other's place", "original: its link tables are for",
+             {"FIXTURE_SWAPPED_TABLES": 1})):
+        empty = run.base / f"tables {what}"
+        empty.mkdir()
+        refused(run, what, expect, extra=("--tables-out", empty), built=True, **knobs)
+        check(not any(empty.iterdir()), f"  {what}: nothing written into the tables folder")
+    refused(run, "a tables folder that is not empty", "not an empty folder", extra=("--tables-out", tables),
+            built=False)
+
+
 def refusals(run: Run, pins: dict) -> None:
     refused(run, "a tag not vYYYY.MM.N", "release tag", tag="v2026.13.0", built=False)
     # The cache: a missing and a corrupt tarball, refused before any build and with no fetch.
@@ -457,7 +558,7 @@ def refusals(run: Run, pins: dict) -> None:
     refused(run, "OUT already holds the .sha256", "already holds", out=out2, built=False)
     check((out2 / (ZIP + ".sha256")).read_text() == "kept\n", "the existing .sha256 is kept as it was")
     # Provenance, byte equality and the audits, for each executable.
-    for target, name in (("original", "xenogears.exe"), ("enhanced", "xenogears-enhanced.exe"), ("sdl3", "SDL3.dll")):
+    for target, name in (("game", "xenogears.exe"), ("sdl3", "SDL3.dll")):
         refused(run, f"{target}: a bad original seal", "do not match their seal", FIXTURE_BAD_SEAL=target)
         refused(run, f"{target}: the staged PE is not the reproducible strip", "not the reproducible strip",
                 FIXTURE_STAGE_DIFFERS=target)
@@ -465,10 +566,34 @@ def refusals(run: Run, pins: dict) -> None:
         refused(run, f"{target}: the installed bytes' audit refuses", "FAILED",
                 FIXTURE_AUDIT_FAIL=f"{name}:installed")
     refused(run, "SDL3: no linker map", "no SDL3.dll.map", FIXTURE_NO_SDL_MAP=1)
-    for target, name in (("original", "xenogears.xgschema"), ("enhanced", "xenogears-enhanced.xgschema")):
-        refused(run, f"{target}: its state schema refused", f"state schema {name} FAILED", FIXTURE_SCHEMA_FAIL=name)
-        refused(run, f"{target}: no state schema in the stage", f"no {name}", FIXTURE_NO_SCHEMA=target)
-    refused(run, "a stage without the Enhanced engine", "no xenogears-enhanced.exe", FIXTURE_NO_ENHANCED=1)
+    # The executable's seal also binds each engine's part map, which both audits read from the build.
+    for part, rel in PART_MAPS.items():
+        refused(run, f"game: no part map of {part}", f"game: no {rel} in its build", FIXTURE_NO_PART_MAP=part)
+        refused(run, f"game: a seal that does not match the part map of {part}", "do not match their seal",
+                FIXTURE_BAD_PART_SEAL=part)
+    refused(run, "game: a part map changes during the installed bytes' audit", "changed after its audit",
+            FIXTURE_PART_MAP_CHANGES=1)
+    # The auditor says whether it read an executable as both engines: the game's must be, SDL3 never.
+    refused(run, "the auditor reads the game's executable as one engine", "did not read it as the executable with both",
+            FIXTURE_AUDIT_MARK="never")
+    refused(run, "the auditor reads SDL3 as both engines", "read it as an executable with both engines",
+            FIXTURE_AUDIT_MARK="always")
+    # The build behind the executable: of both engines, the Enhanced engine's build inside it.
+    refused(run, "a build of one engine, not of both", "game: its build has XG_ENGINE=original, not both",
+            FIXTURE_ENGINE="original")
+    refused(run, "no Enhanced engine's build inside the build", "the Enhanced engine: no CMakeCache.txt",
+            FIXTURE_NO_ENHANCED_BUILD=1)
+    refused(run, "a build inside that is not the Enhanced engine's",
+            "the Enhanced engine: its build has XG_ENGINE=original, not enhanced", FIXTURE_ENHANCED_ENGINE="original")
+    # Each engine's state schema, both against the one executable.
+    for engine, name in zip(("the Original", "the Enhanced"), SCHEMAS):
+        refused(run, f"{engine} engine's state schema refused", f"state schema {name} FAILED against xenogears.exe",
+                FIXTURE_SCHEMA_FAIL=name)
+        refused(run, f"{engine} engine's state schema missing from the stage", f"no {name}", FIXTURE_NO_SCHEMA=name)
+    # No second executable: what a release with one for each engine installed is refused, however it is spelled.
+    for name in ("xenogears-enhanced.exe", "Xenogears-Enhanced.EXE"):
+        refused(run, f"a stage that still holds {name}", f"stage: {name} is the second executable",
+                FIXTURE_OLD_EXE=name)
     refused(run, "an unexpected executable in the stage", "unexpected executable", FIXTURE_STAGE_EXE=1)
     refused(run, "an extraction with an unexpected file", "extraction incomplete or unexpected",
             FIXTURE_EXTRACT_EXTRA=1, built=False)
@@ -516,6 +641,7 @@ def main() -> int:
         run = Run(base, public, discs, cache, a.ver)
         success(run)
         installer_checks(run)
+        tables_checks(run)
         refusals(run, pins)
     finally:
         if a.keep:

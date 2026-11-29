@@ -27,9 +27,10 @@ body:
     id: engine
     attributes:
       label: Engine
+      description: The engine chosen in F1 > System > Engine.
       options:
-        - the default engine (xenogears)
-        - the Enhanced engine (xenogears-enhanced)
+        - Original (the default)
+        - Enhanced
         - both
         - it does not build
     validations:

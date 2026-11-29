@@ -1,4 +1,13 @@
-"""Run release save-state cases on the platform that shipped the game."""
+"""Run release save-state cases on the platform that shipped the game.
+
+Each runner here is a state_corpus.Build's (its `runner`), called by Build.play with the case's environment.
+The Windows zip and the FreeBSD package hold one executable with both engines, so that environment names
+the configuration's engine (XG_ENGINE, which Build.play adds for such an executable, in every run), and each
+runner hands the whole of it to the game: Wine through the host's environment, the Windows and FreeBSD
+guests and a native runner with the case's other options. For a package of the releases with an executable
+per engine there is no XG_ENGINE to hand on, and the executable named is the engine. Android's app picks
+one of its two libraries per region by XG_ENGINE, which its runner sets itself for every run.
+"""
 from __future__ import annotations
 
 import base64
@@ -172,6 +181,8 @@ class FreeBSD:
         return proc
 
     def build_package(self, tag: str, source: Path, digest: str, destination: Path, config: dict):
+        """The release's package, built on the runner from its tagged source by state_freebsd_build.sh: per
+        region one executable with both engines and its two schemas (state_platform_gate.py reads it back)."""
         directory = self.root / f"package-{tag}-{digest[:16]}"
         self.ssh("mkdir", "-p", str(directory))
         archive = str(directory / "source.tar.gz")
@@ -206,7 +217,9 @@ class FreeBSD:
         binaries = self.root / ident
         self.ssh("mkdir", "-p", str(binaries))
         guest_exe = binaries / exe.name
-        # The schema is adjacent to the ELF, just as it is in the package.
+        # The schema is adjacent to the ELF, just as it is in the package: the schema of the engine this run
+        # is of, under that engine's name. An ELF with both engines is the same file for both of its
+        # configurations, so they share this folder and each brings its own schema to it.
         for source in (exe, schema):
             dest = str(binaries / source.name)
             digest = self.ssh("sha256", "-q", dest, check=False)

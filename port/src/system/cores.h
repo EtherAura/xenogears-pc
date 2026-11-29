@@ -25,8 +25,13 @@ void coresPinGameThread(void);
 #if defined(__linux__) && !defined(__ANDROID__)
 /* The calling thread on the game thread's cores (fast) or on every core the
  * process had before the pin; nothing before it (weak: the programs that link
- * a worker's file without cores.c start it as is). */
+ * a worker's file without cores.c start it as is; not in cores.c itself,
+ * CORES_DEFINE, where it would make the definition weak). */
+#ifdef CORES_DEFINE
+void coresPlace(int fast);
+#else
 void coresPlace(int fast) __attribute__((weak));
+#endif
 
 typedef struct {
     SDL_ThreadFunction fn;

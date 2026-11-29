@@ -15,8 +15,11 @@ sweep logs of the 600 vblanks after the load equal the writer's own continuation
     tools/state_compat.py --release TAG [--corpora DIR]                     a release whose corpus is filed
     tools/state_compat.py ... [--new-corpus DIR] [--sample N] [--forward-only | --backward-only] [--jobs N]
 
-BUILD as state_corpus.py takes it (a build folder, an install, an unpacked release); one configuration
-(region and engine) each. The new build's corpus is made in --work unless --new-corpus names one. The
+BUILD as state_corpus.py takes it (a build folder, an install, an unpacked release): one configuration
+(region and engine) for an executable of one engine, two for an executable with both engines. Such an
+executable is run with XG_ENGINE naming the configuration's engine, on the new side and for every earlier
+release whose corpus manifest says its executable holds both (state_corpus.py record_build); an executable
+of one engine is run as it is. The new build's corpus is made in --work unless --new-corpus names one. The
 canonical releases: every corpus under --corpora (work/state-corpus) whose manifest says "canonical": true
 (state_corpus.py release writes it), earlier than the new one (a development build comes after them all).
 With none the gate passes, saying so: the releases before the first canonical one wrote no portable slots
@@ -190,7 +193,7 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
                 try:
                     if reader_for is None:
                         exe = cache.executable(rel, info["executable"], d)
-                        reader = cs.Build(info["region"], info["engine"], exe, None)
+                        reader = cs.record_build(info, exe)
                     else:
                         reader = reader_for(rel, info, d)
                 except (cs.CorpusError, KeyError) as error:
@@ -279,7 +282,7 @@ def main() -> int:
             new_corpus = new_corpus or d
             for config, info in m["configs"].items():
                 exe = cache.executable(args.release, info["executable"], d)
-                new_builds[config] = cs.Build(info["region"], info["engine"], exe, None)
+                new_builds[config] = cs.record_build(info, exe)
         for path in args.new:
             for b in cs.resolve_builds(path):
                 if b.config in new_builds:

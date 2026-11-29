@@ -3,12 +3,12 @@
 # container, unproven so far; not Debian 13), made from a Linux Release build
 # with CPack:
 #   cmake -S port -B <build> -G Ninja -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US -DXG_EXTRAS=ON \
-#       -DXG_PACKAGE_VERSION=<release version without the v>
+#       -DXG_ENGINE=both -DXG_PACKAGE_VERSION=<release version without the v>
 #   cmake --build <build> && (cd <build> && cpack -G DEB)
-# gives xenogears-pc_<version>_amd64.deb: the executable in /usr/bin, the
-# licences in /usr/share/doc/xenogears-pc, and the release file and the
-# executable's state schema in /usr/share/xenogears-pc (tools/check_deb_package.py
-# checks it).
+# gives xenogears-pc_<version>_amd64.deb: the executable (both engines) in
+# /usr/bin, the licences in /usr/share/doc/xenogears-pc, and the release file
+# and the executable's two state schemas, one an engine, in
+# /usr/share/xenogears-pc (tools/check_deb_package.py checks it).
 # SDL3, glslang and dav1d come from the system's packages, with their licences;
 # Depends is worked out by dpkg-shlibdeps from what the executable links. The
 # release's Depends must come from building in an Ubuntu 26.04 container (its
@@ -48,12 +48,13 @@ endif()
 
 install(TARGETS xenogears RUNTIME DESTINATION bin)
 # Desktop launcher entry and icon (matches SDL_SetAppMetadata app_id "xenogears").
+# The entry starts xenogears: the executable of a build of both engines
+# (XG_ENGINE=both, what a release hands out) and of the Original engine alone.
+# A build of the Enhanced engine alone (xenogears-enhanced, for development)
+# installs no entry.
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/xenogears.svg"
     DESTINATION share/icons/hicolor/scalable/apps)
-if(XG_ENGINE STREQUAL "enhanced")
-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/xenogears-enhanced.desktop"
-        DESTINATION share/applications)
-else()
+if(NOT XG_ENGINE STREQUAL "enhanced")
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/xenogears.desktop"
         DESTINATION share/applications)
 endif()
@@ -61,6 +62,9 @@ endif()
 # reads it from <prefix>/share/xenogears-pc (port/src/system/stateportable.c), one file per engine.
 if(XG_STATE_SCHEMA)
     install(FILES "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}" DESTINATION share/xenogears-pc)
+    if(XG_OTHER_STATE_SCHEMA_FILE) # XG_ENGINE=both: the Enhanced engine's, of the same executable
+        install(FILES "${CMAKE_BINARY_DIR}/${XG_OTHER_STATE_SCHEMA_FILE}" DESTINATION share/xenogears-pc)
+    endif()
 endif()
 set(XG_DOC_DIR share/doc/xenogears-pc)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/COPYING" DESTINATION ${XG_DOC_DIR})

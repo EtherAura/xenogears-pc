@@ -1,10 +1,11 @@
 /*
  * Which engine runs (engine.c; docs/ENGINE_PLAN.md): the Original, the
- * bit-validated game from src/ (xenogears), or the Enhanced, built from the
- * fork in engine/ (xenogears-enhanced). Both executables share this platform
- * layer; the setting `engine` (XG_ENGINE for one run) names the one the
- * player wants, and whichever executable starts hands over to the other when
- * it is asked for and can be found.
+ * bit-validated game from src/, or the Enhanced, built from the fork in
+ * engine/. The setting `engine` (XG_ENGINE for one run) names the one the
+ * player wants. The executable that is handed out holds both
+ * (port/CMakeLists.txt XG_ENGINE=both) and starts the one asked for. A build
+ * of one engine (xenogears, xenogears-enhanced: development and tests) hands
+ * over to the other's executable when it is asked for and can be found.
  */
 #ifndef XG_ENGINE_H
 #define XG_ENGINE_H
@@ -15,13 +16,14 @@ extern "C" {
 
 enum { ENGINE_ORIGINAL = 0, ENGINE_ENHANCED = 1 };
 
-int engineThis(void);              /* this executable's engine */
+int engineThis(void);              /* the engine that is running */
 const char* engineName(int e);     /* "original" / "enhanced" (the setting's words) */
 const char* engineTitle(int e);    /* "Original" / "Enhanced" */
 int engineSetting(void);           /* the setting: ENGINE_*, or -1 when unset */
 void engineSetSetting(int e);      /* set it (saved with the settings) */
-/* That engine's executable, looked for beside this one (and, in a build run
- * from the repository, in the sibling build directories); NULL when none. */
+/* That engine's executable: this one when it holds both engines; else looked
+ * for beside this one (and, in a build run from the repository, in the
+ * sibling build directories); NULL when none. */
 const char* engineExecutable(int e);
 
 /* A folder of packs or other data that lives beside the executable (name:
@@ -39,6 +41,15 @@ char* enginePackDir(const char* name, char* out, unsigned long size);
 void engineInit(int argc, char** argv);
 void engineRedirect(void);
 const char* engineNote(void);
+
+/* An executable with both engines: what an engine's entry returns to the
+ * executable's main (port/src/launcher/engines.c) when the setting names the
+ * other engine and nothing of the game has started yet; main then calls the
+ * other engine's entry with the same arguments, in the same process.
+ * enginePass says whether to (always 0 in a build of one engine); it leaves
+ * the settings to the other engine (settingsAbandon). */
+#define ENGINE_PASS 0x58474550
+int enginePass(void);
 
 /* The settings menu: save the settings and start engine e now (this process
  * ends; whatever was not saved in the game is lost). 0 when it cannot. */

@@ -181,6 +181,17 @@ static int loadGameData(SDL_Window* window, const char* image, int extras) {
  * (port/src/launcher) calls this, the library's only export. */
 __attribute__((visibility("default"))) int xenogearsMain(int argc, char** argv);
 int xenogearsMain(int argc, char** argv) {
+#elif defined(XG_ENGINE_ENTRY)
+/* One engine of an executable with both (port/CMakeLists.txt XG_ENGINE=both): the executable's
+ * main (port/src/launcher/engines.c) calls this, the only name its engine's part keeps. Kept by
+ * name: the part is optimised as a whole program, which would drop a function nothing in it calls. */
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((externally_visible, used))
+#else
+__attribute__((used))
+#endif
+int XG_ENGINE_ENTRY(int argc, char** argv);
+int XG_ENGINE_ENTRY(int argc, char** argv) {
 #else
 int main(int argc, char** argv) {
 #endif
@@ -237,6 +248,7 @@ int main(int argc, char** argv) {
     /* The engine the player asked for (system/engine.h): the other executable
      * takes over here, with these arguments, when it is wanted and found. */
     engineInit(argc, argv);
+    if (enginePass()) return ENGINE_PASS; /* both engines in this executable: its main calls the other's entry */
     engineRedirect();
 #if defined(__linux__) && !defined(__ANDROID__)
     /* debug_attach=1 (XG_DEBUG_ATTACH=1 for one run; default off): a debugger

@@ -20,6 +20,12 @@ other builds find them:
                                                         and executable.json (packaging/build_release.py:
                                                         the executable a release build made of them)
 
+A build of the executable with both engines (-DXG_ENGINE=both) holds two
+sets, one per engine: the Original's in BUILD/link-tables and the Enhanced's in
+BUILD/enhanced/link-tables, the build of that engine inside it. Give BUILD:
+both are gathered, each as its own configuration. A build of one engine gives
+its one set.
+
 All of a region's configurations are given together: its layout is written
 from the builds named, and a configuration left out keeps its folder but may
 find its questions unanswered (--keep merges the answers already there, for a
@@ -32,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -44,6 +51,10 @@ import pc_link  # noqa: E402
 # Copied where a build has them: the PS1 object facts need the PS1 build's images, which the release's builder
 # does not make.
 OPTIONAL = ("ps1-objects.json", "compiler.txt", "executable.json")
+# In a build of both engines (port/CMakeLists.txt XG_ENGINE=both), the build of the Enhanced engine inside it,
+# where that engine's tables are written; the build's own are the Original's.
+ENHANCED = "enhanced"
+ENGINE_KEY = re.compile(r"^XG_ENGINE:\w+=(.*?)\s*$", re.M)
 
 
 class TablesError(Exception):
@@ -63,14 +74,41 @@ def build_tables(build: Path) -> tuple[str, str, Path]:
     return ver, config, tables
 
 
+def build_engine(build: Path) -> str | None:
+    """What a build's CMakeCache.txt says XG_ENGINE is (None without a cache or the entry: a folder that only
+    holds link-tables/, as packaging/build-windows-zip.sh --tables-out writes one per engine)."""
+    try:
+        cache = (build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    m = ENGINE_KEY.search(cache)
+    return m.group(1) if m else None
+
+
+def table_sets(build: Path) -> list[tuple[str, str, Path]]:
+    """(region, configuration, folder) of each set of tables a build holds: its own, and for a build of both
+    engines the Enhanced engine's too, from the build inside it. The two must be one region's and one platform's
+    original-... and enhanced-... (a build inside left by another configuration is not gathered as this one's)."""
+    own = build_tables(build)
+    if build_engine(build) != "both":
+        return [own]
+    other = build_tables(build / ENHANCED)
+    (ver, config, _), (other_ver, other_config, _) = own, other
+    engine, _, platform = config.partition("-")
+    if engine != "original" or (other_ver, other_config) != (ver, f"enhanced-{platform}"):
+        raise TablesError(f"{build}: a build of both engines, but its tables are {ver} {config} and those of its "
+                          f"{ENHANCED}/ {other_ver} {other_config}, not {ver} original-... and the same enhanced-...")
+    return [own, other]
+
+
 def gather(builds: list[Path], dest: Path, keep: bool) -> list[str]:
     """Write the builds' tables under dest; the report's lines. An error leaves dest as it was."""
     found: dict[str, dict[str, Path]] = {}
     for build in builds:
-        ver, config, tables = build_tables(build)
-        if config in found.setdefault(ver, {}):
-            raise TablesError(f"{build} and {found[ver][config].parent} are both {ver} {config}")
-        found[ver][config] = tables
+        for ver, config, tables in table_sets(build):
+            if config in found.setdefault(ver, {}):
+                raise TablesError(f"{tables.parent} and {found[ver][config].parent} are both {ver} {config}")
+            found[ver][config] = tables
     report = []
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".link-tables-") as tmp:
         staged = Path(tmp)
@@ -128,7 +166,8 @@ def gather(builds: list[Path], dest: Path, keep: bool) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("builds", nargs="+", type=Path, help="build folders configured with XG_WRITE_LINK_TABLES")
+    ap.add_argument("builds", nargs="+", type=Path,
+                    help="build folders configured with XG_WRITE_LINK_TABLES (a build of both engines gives both sets)")
     ap.add_argument("--dest", type=Path, default=pc_link.ROOT / "port" / "link-tables")
     ap.add_argument("--keep", action="store_true", help="merge the answers of the layout already in --dest")
     a = ap.parse_args(argv)

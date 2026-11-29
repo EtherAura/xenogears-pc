@@ -6,8 +6,11 @@
 # asset: git archive of the tag, everything under xenogears-pc-<version>/.
 #
 # The package has no game data: the port reads the player's own disc. Like
-# the Ubuntu package (port/cmake/deb.cmake) it holds the US executable, built
-# Release with the extras, in /usr/bin and its licences in /usr/share/doc.
+# the Ubuntu package (port/cmake/deb.cmake) it holds the one US executable,
+# which has both engines in it (-DXG_ENGINE=both), built Release with the
+# extras, in /usr/bin, each engine's state schema (xenogears.xgschema and
+# xenogears-enhanced.xgschema) in /usr/share/xenogears-pc and its licences in
+# /usr/share/doc.
 #
 # The source cannot build the port by itself yet: the PC link step reads the
 # split PS1 assembly and link facts that only come from the player's own
@@ -99,6 +102,7 @@ src_configure() {
 		-DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG"
 		-DBUILD_SHARED_LIBS=OFF
 		-DXG_VERSION=US
+		-DXG_ENGINE=both
 		-DXG_EXTRAS=ON
 		-DXG_PACKAGE_VERSION="${PV}"
 		-DXG_INSTALL_KIND=gentoo

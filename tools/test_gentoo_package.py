@@ -35,9 +35,12 @@
    same comparison: it loses -O3 -DNDEBUG. Fixture evidence, not Gentoo's.
 4. The template agrees with the port's rules: the release-source workflow's
    tarball name and prefix, the CMake requirements as dependencies, the
-   Ubuntu package's configure options and install rules, the licences, every
-   add_library of the port having a type, and no first-run claims
-   (pkg_postinst, a setup option, a Vulkan version) left in it.
+   Ubuntu package's configure options (both engines in one executable,
+   -DXG_ENGINE=both, as packaging/deb_ubuntu.py configures it; never one
+   engine) and install rules (which install both engines' state schemas and
+   one desktop entry), the licences, every add_library of the port having a
+   type, and no first-run claims (pkg_postinst, a setup option, a Vulkan
+   version) left in it.
 5. Refusals, exit 1 with nothing written (an earlier ebuild left as it was):
    malformed or shell-unsafe tags and versions, broken templates, a missing
    template, a folder or symlink in the output's place.
@@ -151,6 +154,7 @@ cmake_minimum_required(VERSION 3.25)
 project(eclass_like_fixture C)
 enable_language(CXX)
 set(XG_VERSION "US" CACHE STRING "")
+set(XG_ENGINE "original" CACHE STRING "")
 option(XG_EXTRAS "" ON)
 set(XG_PACKAGE_VERSION "0~dev" CACHE STRING "")
 add_library(objects OBJECT probe.c)
@@ -416,8 +420,8 @@ def renders(helper: Path, scratch: Path) -> dict[str, Path]:
             args, flags = capture
             captured[version] = capture
             want = ["-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG", "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG",
-                    "-DBUILD_SHARED_LIBS=OFF", "-DXG_VERSION=US", "-DXG_EXTRAS=ON", f"-DXG_PACKAGE_VERSION={version}",
-                    "-DXG_INSTALL_KIND=gentoo"]
+                    "-DBUILD_SHARED_LIBS=OFF", "-DXG_VERSION=US", "-DXG_ENGINE=both", "-DXG_EXTRAS=ON",
+                    f"-DXG_PACKAGE_VERSION={version}", "-DXG_INSTALL_KIND=gentoo"]
             check(args == want, f"{tag}: src_configure's arguments ({args})")
             check(flags == dict.fromkeys(FLAG_NAMES), f"{tag}: the user's {', '.join(FLAG_NAMES)} are unset ({flags})")
 
@@ -544,7 +548,8 @@ def release_flags(ebuilds: dict[str, Path], scratch: Path) -> None:
     initial.write_text(eclass_like_cache("Release"))
 
     # 1. The contract: the port's documented release configure (port/cmake/deb.cmake), plain CMake.
-    port_args = ["-DXG_VERSION=US", "-DXG_EXTRAS=ON", f"-DXG_PACKAGE_VERSION={version}", "-DXG_INSTALL_KIND=gentoo"]
+    port_args = ["-DXG_VERSION=US", "-DXG_ENGINE=both", "-DXG_EXTRAS=ON", f"-DXG_PACKAGE_VERSION={version}",
+                 "-DXG_INSTALL_KIND=gentoo"]
     release = cmake_build(source, root / "plain-release", port_args, dict.fromkeys(FLAG_NAMES), "Release", None)
     check(release is not None, "fixture: a plain CMake Release build of the fixture project")
     if release is None:
@@ -663,8 +668,26 @@ def port_rules(text: str) -> None:
             check(re.search(rf"^\t\t{re.escape(flag)}$", text, re.M) is not None, f"src_configure passes {flag} as the Ubuntu release does")
     check(re.search(r"^\t\t-DXG_INSTALL_KIND=gentoo$", text, re.M) is not None and "XG_INSTALL_KIND" in deb,
           "src_configure names the package gentoo (release.txt's kind, port/cmake/deb.cmake)")
-    for option in ("XG_SHARED", "XG_PIE", "XG_LTO", "XG_MARCH", "XG_ENGINE", "XG_GLSLANG", "XG_DAV1D"):
+    for option in ("XG_SHARED", "XG_PIE", "XG_LTO", "XG_MARCH", "XG_GLSLANG", "XG_DAV1D"):
         check(f"-D{option}" not in text, f"the ebuild leaves {option} at the port's default")
+    # Both engines in the one executable, as the Ubuntu release's own configure (packaging/deb_ubuntu.py): every
+    # package holds both, and the port's install rules then install each engine's state schema and one desktop entry.
+    ubuntu = (OVERLAY / "deb_ubuntu.py").read_text()
+    engines = re.findall(r"-DXG_ENGINE=(\w*)", text)  # (the header comment names it too)
+    check('"-DXG_ENGINE=both"' in ubuntu and set(engines) == {"both"}
+          and len(re.findall(r"^\t\t-DXG_ENGINE=both$", text, re.M)) == 1,
+          f"src_configure configures both engines in one executable, -DXG_ENGINE=both, as the Ubuntu release does, and "
+          f"names no other engine ({engines})")
+    check('set_property(CACHE XG_ENGINE PROPERTY STRINGS original enhanced both)' in cmake
+          and 'set(XG_OTHER_STATE_SCHEMA_FILE "xenogears-enhanced.xgschema")' in cmake
+          and 'install(FILES "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}" DESTINATION share/xenogears-pc)' in deb
+          and 'install(FILES "${CMAKE_BINARY_DIR}/${XG_OTHER_STATE_SCHEMA_FILE}" DESTINATION share/xenogears-pc)' in deb,
+          "the port has that build, and its install rules put both engines' state schemas in share/xenogears-pc")
+    check("xenogears-enhanced.desktop" not in deb and deb.count("xenogears.desktop") == 1
+          and not (ROOT / "port/cmake/xenogears-enhanced.desktop").exists()
+          and "xenogears-enhanced" not in text.replace("xenogears-enhanced.xgschema", ""),
+          "one desktop entry, xenogears.desktop: the port has none for an executable of the Enhanced engine alone, and "
+          "the template names no such executable")
     check("install(TARGETS xenogears RUNTIME DESTINATION bin)" in deb and "set(XG_DOC_DIR share/doc/xenogears-pc)" in deb
           and "cmake_src_install" in text and 'mv "${ED}/usr/share/doc/${PN}" "${ED}/usr/share/doc/${PF}" || die' in text,
           "src_install uses the port's install rules, the licences moved to Gentoo's doc folder")
@@ -684,7 +707,14 @@ def port_rules(text: str) -> None:
           and '"${EPYTHON}" tools/pc_sources.py' in text, "src_prepare writes the PC source list CMake requires")
 
     # Release flags: what the port relies on, and what the recipe says.
-    check("CMAKE_C_FLAGS" not in cmake and "CMAKE_CXX_FLAGS" not in cmake and "-O2" not in cmake and "-O3" not in cmake,
+    # (One line names the flags and sets none: for an executable with both engines, each engine's part is linked on
+    # its own with the flags the build type gives an executable's link, read there once and handed to that link only.)
+    reader = 'separate_arguments(xg_part_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${xg_part_config}}")'
+    own = cmake.replace(reader, "")
+    check(cmake.count(reader) == 1 and cmake.count('COMMAND "${CMAKE_CXX_COMPILER}" ${xg_part_flags} ') == 1
+          and cmake.count("xg_part_flags") == 2,
+          "the port reads the build type's own flags once and only hands them to the link of an engine's part")
+    check("CMAKE_C_FLAGS" not in own and "CMAKE_CXX_FLAGS" not in own and "-O2" not in own and "-O3" not in own,
           "the port sets no optimisation level itself: Release's flags are CMake's own")
     check("unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS" in text and '-DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG"' in text
           and '-DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG"' in text,

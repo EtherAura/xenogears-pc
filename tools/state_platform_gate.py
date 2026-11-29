@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Replay every release save-state case with the actual desktop and Android artifacts."""
+"""Replay every release save-state case with the actual desktop and Android artifacts.
+
+What each artifact holds (Platform.builds): the Windows zip and, per region, the FreeBSD package have one
+executable with both engines, xenogears, and each engine's schema beside it (xenogears.xgschema,
+xenogears-enhanced.xgschema); each of its two configurations is run with its engine named (XG_ENGINE). The
+packages of the releases before the one executable have xenogears-enhanced as well, an executable per engine,
+and are read as that: run_target captures a release's history from the earlier Windows zips, and
+replay_matrix runs an earlier corpus' loads in the package kept with that corpus, whichever platform's. The
+APK has a library per region and engine.
+"""
 from __future__ import annotations
 
 import argparse
@@ -62,6 +71,30 @@ def extract_member(archive: zipfile.ZipFile, member: str, dest: Path) -> None:
         shutil.copyfileobj(source, output)
 
 
+def package_files(artifact: Path) -> set[str]:
+    """The names a FreeBSD package holds, without their leading slash."""
+    proc = subprocess.run(["bsdtar", "-tf", str(artifact)], capture_output=True, text=True, timeout=120)
+    if proc.returncode:
+        raise cs.CorpusError(f"{artifact.name}: not a package ({proc.stderr.strip()[-300:]})")
+    return {line.lstrip("/") for line in proc.stdout.splitlines()}
+
+
+def desktop_files(held: set[str], ext: str, where: str) -> list[str]:
+    """The game's files in one folder of a desktop package (the Windows zip's, a region's of the FreeBSD
+    package), of the names it holds there. A release's package has one executable with both engines,
+    xenogears, and each engine's schema beside it. The packages of the releases before it had an executable
+    per engine, xenogears-enhanced too, with the same two schemas, and are still read: a release's history is
+    captured from them, and an earlier corpus' loads run in the package kept with it. Either way the Enhanced
+    engine is required, as its schema; a package without it is refused."""
+    other = cs.ENGINES["enhanced"] + ext
+    wanted = [cs.BOTH_EXECUTABLE + ext, *(f"{name}.xgschema" for name in cs.ENGINES.values()),
+              *([other] if other in held else [])]
+    missing = [name for name in wanted if name not in held]
+    if missing:
+        raise cs.CorpusError(f"{where}: no {', '.join(missing)}")
+    return wanted
+
+
 class Platform:
     def __init__(self, target: str, config: dict, work: Path):
         self.target, self.config, self.work = target, config, work
@@ -91,12 +124,10 @@ class Platform:
         if self.target == "windows-x64":
             with zipfile.ZipFile(artifact) as archive:
                 stem = artifact.name.removesuffix(".zip")
-                for name in ("SDL3.dll", "release.txt", *(n + ext for n in cs.ENGINES.values()
-                              for ext in (".exe", ".xgschema"))):
+                held = {name.removeprefix(f"{stem}/") for name in archive.namelist() if name.startswith(f"{stem}/")}
+                for name in ("SDL3.dll", "release.txt", *desktop_files(held, ".exe", artifact.name)):
                     extract_member(archive, f"{stem}/{name}", folder / name)
-                for engine, name in cs.ENGINES.items():
-                    builds.append(self.build(tag, artifact, digest, "us", engine,
-                                             folder / f"{name}.exe", folder / f"{name}.xgschema"))
+            builds += self.desktop(tag, artifact, digest, "us", folder, ".exe")
         elif self.target in ABIS:
             abi = ABIS[self.target]
             with zipfile.ZipFile(artifact) as archive:
@@ -109,24 +140,38 @@ class Platform:
                         extract_member(archive, f"assets/schemas/{abi}/{schema.name}", schema)
                         builds.append(self.build(tag, artifact, digest, region, engine, exe, schema))
         else:
+            listed = package_files(artifact)
             for region in ("us", "jp"):
-                for engine, name in cs.ENGINES.items():
-                    files = [folder / region / name, folder / region / f"{name}.xgschema"]
-                    files[0].parent.mkdir(parents=True, exist_ok=True)
-                    for path in files:
-                        member = f"/usr/local/libexec/xenogears-pc/{region}/{path.name}"
-                        with path.open("wb") as output:
-                            proc = subprocess.run(["bsdtar", "-xOf", str(artifact), member],
-                                                  stdout=output, stderr=subprocess.PIPE, timeout=120)
-                        if proc.returncode or not path.stat().st_size:
-                            raise cs.CorpusError(f"{artifact.name}: no {member}")
-                    files[0].chmod(0o755)
-                    builds.append(self.build(tag, artifact, digest, region, engine, *files))
+                at = f"usr/local/libexec/xenogears-pc/{region}/"
+                held = {name.removeprefix(at) for name in listed if name.startswith(at)}
+                (folder / region).mkdir(parents=True, exist_ok=True)
+                for name in desktop_files(held, "", f"{artifact.name}: /{at}"):
+                    path, member = folder / region / name, f"/{at}{name}"
+                    with path.open("wb") as output:
+                        proc = subprocess.run(["bsdtar", "-xOf", str(artifact), member],
+                                              stdout=output, stderr=subprocess.PIPE, timeout=120)
+                    if proc.returncode or not path.stat().st_size:
+                        raise cs.CorpusError(f"{artifact.name}: no {member}")
+                    if not name.endswith(".xgschema"):
+                        path.chmod(0o755)
+                builds += self.desktop(tag, artifact, digest, region, folder / region)
         self.extracted[digest] = builds
         return builds
 
+    def desktop(self, tag: str, artifact: Path, digest: str, region: str, folder: Path,
+                ext: str = "") -> list[cs.Build]:
+        """A region's two configurations of a desktop package, from its files as extracted into folder
+        (desktop_files): one executable with both engines, each configuration run with its engine named, or an
+        executable per engine (state_corpus.holds_both: both schemas are there either way, so an
+        xenogears-enhanced beside xenogears is what tells them apart)."""
+        one = folder / (cs.BOTH_EXECUTABLE + ext)
+        both = cs.holds_both(one)
+        return [self.build(tag, artifact, digest, region, engine, one if both else folder / (name + ext),
+                           folder / f"{name}.xgschema", both)
+                for engine, name in cs.ENGINES.items()]
+
     def build(self, tag: str, artifact: Path, digest: str, region: str, engine: str,
-              exe: Path, schema: Path) -> cs.Build:
+              exe: Path, schema: Path, both: bool = False) -> cs.Build:
         if cs.schema_version(schema) != region or cs.portable_off(exe):
             raise cs.CorpusError(f"{artifact.name}: {region}-{engine} has no portable state schema")
         if self.backend == "adb":
@@ -139,9 +184,12 @@ class Platform:
             runner = wine_runner(exe, self.config)
         else:
             runner = external_runner(self.config["command"], artifact, exe, self.target, region, engine)
-        return cs.Build(region, engine, exe, schema, {"executable": {
-            "kind": "runtime", "tag": tag, "kept": f"{cs.KEPT}/{artifact.name}", "sha256": digest,
-        }}, runner)
+        # both: every run of this configuration names its engine to the one executable (Build.play, whatever the
+        # runner). Android's libraries are one engine each, and its runner names the engine to the app's loader.
+        build = cs.Build(region, engine, exe, schema, runner=runner, both=both)
+        build.source = {"executable": build.executable_record(
+            kind="runtime", tag=tag, kept=f"{cs.KEPT}/{artifact.name}", sha256=digest)}
+        return build
 
     def reader(self, tag: str, info: dict, corpus: Path) -> cs.Build:
         rec = info["executable"]
@@ -462,7 +510,7 @@ def gate(args) -> int:
             exe = cache.executable(args.tag, info["executable"], linux / args.tag)
             if cs.image_id(exe) != info["build"]:
                 raise cs.CorpusError(f"{args.tag}: wrong Linux executable for {key}")
-            readers[key] = cs.Build(info["region"], info["engine"], exe, None)
+            readers[key] = cs.record_build(info, exe)
         runtimes = {"linux-x86_64": (None, linux / args.tag, readers)}
         capture_failures = []
         for target in TARGETS:

@@ -13,11 +13,26 @@ safe point, or at once with the last safe point's state when none is near: state
 save folder of the case's own, so the slot carries its trailer and the folder its writer's schema
 (schemas/<hash>.xgschema).
 
-BUILD is one configuration: a CMake build folder of the port (its xenogears or xenogears-enhanced and its
-state_schema.json), an installed prefix or an unpacked release tarball (bin/ and share/xenogears-pc/: both
-engines, one configuration each), or an executable. The region comes from the schema ("version"), the engine
-from the executable's name. Each build's states must be portable: a build without portable slots (a release
-before canonical states, XG_PORTABLE_SLOTS off) writes none, and its corpus is refused.
+BUILD holds executables, and an executable its configurations (resolve_builds; holds_both tells the two kinds
+apart, by the build's cache or by the files beside the executable):
+
+  with both engines   What a release holds (port/CMakeLists.txt XG_ENGINE=both): one xenogears that is two
+                      configurations, <region>-original and <region>-enhanced, each with its engine's schema
+                      and each run with XG_ENGINE=<engine> in its environment, the writer's runs and every
+                      reader's. As a CMake build folder whose CMakeCache.txt says XG_ENGINE:STRING=both (its
+                      xenogears, xenogears.xgschema and xenogears-enhanced.xgschema, else state_schema.json
+                      and enhanced/state_schema.json); as an installed prefix or an unpacked release tarball
+                      with bin/xenogears, both schemas in share/xenogears-pc/ and no bin/xenogears-enhanced;
+                      as an executable file named xenogears with both schemas beside it.
+  of one engine       A development build (a CMake build folder: its xenogears or xenogears-enhanced and its
+                      state_schema.json) and each of the two executables of a release before the one
+                      executable (bin/xenogears, bin/xenogears-enhanced, share/xenogears-pc/): one
+                      configuration, the engine the executable's name says, run with no XG_ENGINE.
+
+An engine's schema has one name in every shape: xenogears.xgschema is the Original's, xenogears-enhanced.xgschema
+the Enhanced's. The region comes from the schema ("version"). Each build's states must be portable: a build
+without portable slots (a release before canonical states, XG_PORTABLE_SLOTS off) writes none, and its corpus
+is refused.
 
 Each case: the game runs from power-on to the case's moment through the existing scene machinery
 (tools/statecheck.py SCENES, tools/engine_diff.py's ad-hoc fields and selector battles, the stepped clock
@@ -45,7 +60,9 @@ States hold game memory read from the disc: a corpus never leaves this host (wor
 A canonical release: one whose corpus manifest says "canonical": true. `release` writes that, and only
 for a release whose executables write portable slots and, with --gate, pass state_compat.py both ways
 against every earlier canonical release. The release gate requires every case for both engines and
-regions. It checks the public release history and the retained corpora for a real cut.
+regions (a region's one executable gives both of its engines, with both of its schemas; an executable without
+its Enhanced schema gives the Original alone, and the gate then stops for want of the Enhanced). It checks the
+public release history and the retained corpora for a real cut.
 Gated corpora keep the exact US and JP tarballs so later checks can run even if an asset is removed.
 `release TAG` takes the release's Linux tarball (--tarball, as the release run made it,
 before the upload; else downloaded from GitHub into the cache, checksum-verified), unpacks it in the cache
@@ -56,9 +73,14 @@ gate only: the release run builds them, packaging/build_release.py --write-linux
 Either that region's Linux tarball of the tag (FILE.tar.gz, FILE.sha256 beside it: both engines) or a folder
 (a build folder, an install; CONFIG=DIR to take one configuration of it). The corpus keeps them, since no
 later release can download them: the tarball and its .sha256 as executables/<region>/<name>, a folder's
-executable and schema as executables/<config>/bin/ and share/; the manifest's executable records name them
+executable and schema as executables/<config>/bin/ and share/ (an executable with both engines under each
+configuration taken of it, with that engine's schema); the manifest's executable records name them
 by their path in the corpus and their SHA-256, and state_compat.py runs them from there (the backward
 direction of every later release).
+
+A configuration's executable record says when its executable holds both engines ("engines": the two), and
+whoever runs it from the record then names the configuration's engine in every run (record_build). A record
+without it is an executable of that one engine: every corpus of the releases with two executables.
 """
 
 from __future__ import annotations
@@ -99,14 +121,26 @@ REPO = "EtherAura/xenogears-pc"
 PACKAGE = "xenogears-pc"
 TAG = re.compile(r"v(\d{4})\.(0[1-9]|1[0-2])\.(0|[1-9]\d*)")  # linux_release.py's: vYYYY.MM.N
 FIRST_CANONICAL_RELEASE = "v2026.11.29"
+# Each engine's name in files. Its schema is <name>.xgschema wherever an executable holds the engine
+# (port/src/system/stateportable.c XG_STATE_SCHEMA_NAME), and an executable of that engine alone is <name>:
+# a development build's, and each of the two a release had before the one executable.
 ENGINES = {"original": "xenogears", "enhanced": "xenogears-enhanced"}
+# The executable with both engines (port/CMakeLists.txt XG_ENGINE=both): what a release holds. It has the name
+# of an Original executable; holds_both tells them apart.
+BOTH_EXECUTABLE = "xenogears"
+# The engine that saved a state: its header's number at this offset (port/src/system/statefile.c H_ENGINE,
+# system/engine.h ENGINE_ORIGINAL 0 and ENGINE_ENHANCED 1), in this order.
+ENGINE_AT = 220
+ENGINE_NUMBERS = ("original", "enhanced")
 RELEASE_CONFIGS = {f"{region}-{engine}" for region in ("us", "jp") for engine in ENGINES}
 # Start options (port/src/system/options.c): a reader boots the plain way and loads the slot at its first
 # park, so only the load can give it the writer's moment; everything else (Speedup, battle speed) is a
 # setting a player keeps, and the reader runs with it too.
 BOOT_KEYS = ("XG_FIELD", "XG_BOOT_MODE", "XG_PARTY", "XG_PRESET", "XG_GAMESTATE")
 # A run's environment starts from the host's without its XG_ variables but these (a caller's XG_STATE_SCHEMA,
-# XG_STATE_DIR or dump folders must not reach a case).
+# XG_STATE_DIR or dump folders must not reach a case). XG_ENGINE is not one of them: the host's never reaches a
+# case (it would send an executable of one engine off to the other engine's), and an executable with both
+# engines gets its configuration's from Build.play, in every run.
 KEEP_ENV = ("XG_VK_DEVICE", "XG_YIELD_JOBS")
 OFF_TEXT = b"slots that other versions load come in a later release"  # stateportable.c, XG_PORTABLE_SLOTS off
 # What portable_off finds of it: its first 32 bytes. A compiler may copy the literal in pieces: the release builder's
@@ -293,13 +327,16 @@ def write_pad(case: Case, path: Path) -> None:
 
 @dataclass
 class Build:
-    """One configuration's executable and the schema it reads."""
+    """One configuration: its executable, the schema that engine of it reads, and what a run of it is given.
+    both: the executable holds both engines (holds_both), so it is the executable of two configurations and
+    every run names this one's engine; an executable of one engine is run with no engine named."""
     region: str
     engine: str
     exe: Path
     schema: Path | None
     source: dict = field(default_factory=dict)
     runner: Callable[[Path, Path, int, dict], int] | None = None
+    both: bool = False
 
     @property
     def config(self) -> str:
@@ -308,10 +345,31 @@ class Build:
     def image_id(self) -> str:
         return image_id(self.exe)
 
+    def engine_env(self) -> dict:
+        """What names this configuration's engine to its executable, in every run of it. An executable with
+        both engines: XG_ENGINE, always (unset it would run the Original, and no setting is read:
+        XG_SETTINGS=none). An executable of one engine: nothing, since it is that engine and, given another's
+        name, would hand the run over to that engine's executable (port/src/system/engine.c)."""
+        return {"XG_ENGINE": self.engine} if self.both else {}
+
+    def executable_record(self, **record) -> dict:
+        """This configuration's executable record for a corpus manifest: where the executable is, as given, and
+        that it holds both engines when it does (record_build reads it back)."""
+        return {**record, **({"engines": list(ENGINES)} if self.both else {})}
+
     def play(self, out: Path, image: Path, quit_at: int, env: dict) -> int:
+        env = {**env, **self.engine_env()}
         if self.runner is not None:
             return self.runner(out, image, quit_at, env)
         return run_game(self.exe, out, image, quit_at, env)
+
+
+def record_build(info: dict, exe: Path) -> Build:
+    """A corpus configuration's Build to read with: its manifest entry and its executable, found
+    (ReleaseCache.executable). The entry's record says whether that executable holds both engines."""
+    record = info.get("executable")
+    engines = record.get("engines") if isinstance(record, dict) else None
+    return Build(info["region"], info["engine"], exe, None, both=bool(engines) and len(engines) > 1)
 
 
 _ids: dict = {}
@@ -340,18 +398,52 @@ def schema_version(path: Path) -> str | None:
     return m.group(1).decode() if m else None
 
 
-def executable_schema(exe: Path) -> Path | None:
-    """Match the runtime's lookup order. Several engines can share a build directory."""
-    name = f"{exe.name.removesuffix('.exe')}.xgschema"
-    candidates = (exe.parent / name, exe.parent.parent / "share" / PACKAGE / name,
-                  exe.parent / "state_schema.json")
+def packed_schemas(exe: Path, name: str) -> tuple[Path, Path]:
+    """Where the game looks for the schema of this name: beside the executable, then in its prefix' share/."""
+    return exe.parent / f"{name}.xgschema", exe.parent.parent / "share" / PACKAGE / f"{name}.xgschema"
+
+
+def holds_both(exe: Path) -> bool:
+    """Whether an executable holds both engines (port/CMakeLists.txt XG_ENGINE=both) or is one engine, which a
+    file named xenogears can be either way. By evidence:
+
+    in a CMake build folder   the cache beside it says which was built: XG_ENGINE "both", or one engine. It
+                              is asked first, since files of an earlier configuration can still lie there.
+    anywhere else             the Enhanced engine's schema is where the game looks for it, and no
+                              xenogears-enhanced is beside the executable. That is sound because the
+                              Enhanced schema never comes with an Original executable of its own: a build
+                              or an install of one engine writes that engine's schema alone, and a release
+                              with two executables installed xenogears-enhanced.xgschema from the build
+                              that installed xenogears-enhanced, so there the Enhanced executable is beside
+                              it and each of the two is its own engine. An executable with both engines
+                              that lacks its Enhanced schema is taken for the Original alone: that engine
+                              is what it runs with no XG_ENGINE, the Enhanced could save no portable slot,
+                              and a gate that needs the Enhanced configuration stops for want of it."""
+    name = exe.name.removesuffix(".exe")
+    if name != BOTH_EXECUTABLE:
+        return False
+    if (exe.parent / "CMakeCache.txt").is_file():
+        return cache_value(exe.parent, "XG_ENGINE") == "both"
+    other = exe.with_name(ENGINES["enhanced"] + exe.name[len(name):])
+    return not other.is_file() and any(p.is_file() for p in packed_schemas(exe, ENGINES["enhanced"]))
+
+
+def executable_schema(exe: Path, engine: str | None = None) -> Path | None:
+    """Match the runtime's lookup order, then a build folder's JSON. engine: for an executable with both engines,
+    the engine whose schema this is (it has that engine's name: ENGINES; the Enhanced's JSON is in the build
+    inside the build, enhanced/). None: an executable of one engine, whose schema has the executable's name
+    (several of them can share a folder)."""
+    name = ENGINES[engine] if engine else exe.name.removesuffix(".exe")
+    build = exe.parent / "enhanced" if engine == "enhanced" else exe.parent
+    candidates = (*packed_schemas(exe, name), build / "state_schema.json")
     return next((candidate for candidate in candidates if candidate.is_file()), None)
 
 
 def resolve_builds(path: Path, region: str | None = None, region_default: str | None = None) -> list[Build]:
-    """The configurations a path holds: a build folder (one), an installed prefix or unpacked tarball (one per
-    engine in bin/), or an executable. The region: given, else the schema's, else the build's cache, else
-    region_default."""
+    """The configurations a path holds: a build folder, an installed prefix or unpacked tarball, or an
+    executable. Each executable of one engine is one configuration (a build folder's; the two in the bin/ of
+    a release with two); an executable with both engines is two (holds_both). The region: given, else the
+    schema's, else the build's cache, else region_default."""
     path = path.absolute()
     found: list[Path] = []
     if path.is_file():
@@ -362,32 +454,57 @@ def resolve_builds(path: Path, region: str | None = None, region_default: str | 
             if exe.is_file():
                 found.append(exe)
     else:
+        if cache_value(path, "XG_ENGINE_PART") == "ON":
+            raise CorpusError(f"{path}: the Enhanced engine's half of a build with both engines, which has no "
+                              f"executable to run: give the build around it ({path.parent})")
         for name in ENGINES.values():
             exe = path / name
             if exe.is_file():
                 found.append(exe)
-                break  # a build folder has one engine (XG_ENGINE)
+                break  # a build folder has one executable (XG_ENGINE: one engine's, or xenogears with both)
     if not found:
         raise CorpusError(f"{path}: no xenogears or xenogears-enhanced executable (a build folder, an installed "
                           "prefix or an unpacked release)")
     builds = []
     for exe in found:
-        schema = executable_schema(exe)
-        engine = "enhanced" if exe.name.startswith(ENGINES["enhanced"]) else "original"
-        reg = region or (schema_version(schema) if schema else None) or cache_region(path) or region_default
-        if reg not in ("us", "jp"):
-            raise CorpusError(f"{exe}: its region is not known (no schema: give --region)")
-        builds.append(Build(reg, engine, exe, schema, {"kind": "build", "path": str(path)}))
+        both = holds_both(exe)
+        engines = list(ENGINES) if both else ["enhanced" if exe.name.startswith(ENGINES["enhanced"]) else "original"]
+        held = []
+        for engine in engines:
+            schema = executable_schema(exe, engine if both else None)
+            reg = region or (schema_version(schema) if schema else None) or cache_region(path) or region_default
+            if reg not in ("us", "jp"):
+                raise CorpusError(f"{exe}: its region is not known (no schema: give --region)")
+            held.append(Build(reg, engine, exe, schema, {"kind": "build", "path": str(path)}, both=both))
+        if len({b.region for b in held}) > 1:  # one executable is one region's game
+            raise CorpusError(f"{exe}: its engines' schemas are of different regions ("
+                              + ", ".join(f"{b.schema.name if b.schema else 'no schema'}: {b.region}" for b in held)
+                              + ")")
+        builds += held
     return builds
 
 
-def cache_region(path: Path) -> str | None:
-    cache = path / "CMakeCache.txt"
+def cache_value(folder: Path, name: str) -> str | None:
+    """An option of a CMake build folder, from its cache (None: no cache there, or no such option in it)."""
+    cache = folder / "CMakeCache.txt"
     if cache.is_file():
-        m = re.search(r"^XG_VERSION:\w+=(\w+)$", cache.read_text(errors="replace"), re.M)
+        m = re.search(rf"^{re.escape(name)}:\w+=(\w+)$", cache.read_text(errors="replace"), re.M)
         if m:
-            return m.group(1).lower()
+            return m.group(1)
     return None
+
+
+def cache_region(path: Path) -> str | None:
+    version = cache_value(path, "XG_VERSION")
+    return version.lower() if version else None
+
+
+def slot_engine(slot: Path) -> str:
+    """The engine that saved a state, as its header says (ENGINE_AT); a number no engine has, as it is."""
+    with open(slot, "rb") as f:
+        data = f.read(ENGINE_AT + 4)
+    number = struct.unpack_from("<I", data, ENGINE_AT)[0] if len(data) == ENGINE_AT + 4 else -1
+    return ENGINE_NUMBERS[number] if 0 <= number < len(ENGINE_NUMBERS) else f"number {number}"
 
 
 def portable_off(exe: Path) -> bool:
@@ -410,8 +527,10 @@ def disc_path(region: str, disc: str, discs: Path | None = None) -> Path:
 
 def run_game(exe: Path, out: Path, image: Path, quit_at: int, env: dict, timeout: int = 300,
              launcher: tuple[str, ...] = (), host_env: dict | None = None) -> int:
-    """statecheck.run_port's run, for one executable named outright (a release's bin/ holds both engines):
-    headless, the stepped clock, no settings, cards of its own, no frame or sound dumps unless env asks."""
+    """statecheck.run_port's run, for one executable named outright (a release's bin/ can hold one per engine):
+    headless, the stepped clock, no settings, cards of its own, no frame or sound dumps unless env asks. The
+    engine of an executable with both is env's to name (Build.play does: call that, not this, for a Build); a
+    run of one that names none is refused, since it would be the Original's whatever was meant."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "cards").mkdir(exist_ok=True)
     e = {k: v for k, v in os.environ.items() if not k.startswith("XG_") or k in KEEP_ENV}
@@ -422,6 +541,9 @@ def run_game(exe: Path, out: Path, image: Path, quit_at: int, env: dict, timeout
     })
     e.update(env)
     e.update(host_env or {})
+    if "XG_ENGINE" not in e and holds_both(exe):
+        raise CorpusError(f"{exe}: an executable with both engines, run with none named (XG_ENGINE): Build.play "
+                          "names its configuration's")
     with open(out / "port.log", "w") as log:
         try:
             p = subprocess.run(["nice", "-n", "19", "ionice", "-c3", "timeout", "-s", "INT", "-k", "30", str(timeout),
@@ -588,6 +710,14 @@ def make_case(build: Build, case: Case, work: Path, discs: Path | None, verify: 
         reason = next((line.removeprefix("state: ") for line in reversed(state_lines(log))
                        if "State not saved" in line or "waiting for a safe point" in line), "")
         raise CorpusError(f"{where}: no slot saved (asked at {case.asked})" + (f": {reason}" if reason else ""))
+    # The engine that ran is the configuration's: the slot says which saved it. Nothing else would tell when an
+    # executable with both engines ran the Original for its Enhanced configuration (XG_ENGINE lost on the way
+    # to the game), since a reader run the same way would load that slot and agree with it.
+    wrote = slot_engine(slot)
+    if wrote != build.engine:
+        raise CorpusError(f"{where}: the engine that saved the slot is {wrote}, not the configuration's "
+                          + (f"(XG_ENGINE={build.engine} did not pick it in {build.exe.name})" if build.both else
+                             f"({build.exe.name} is not that engine's executable)"))
     v = int(saved.group(1))
     if v + RUN >= quit_at:
         raise CorpusError(f"{where}: saved at {v}, too late for {RUN} vblanks of continuation (asked at {case.asked})")
@@ -692,7 +822,8 @@ def make_corpus(builds: list[Build], out: Path, release: str, case_ids: list[str
         raise CorpusError(f"two builds of one configuration: {', '.join(configs)}")
     for b in builds:
         if b.schema is None:
-            raise CorpusError(f"{b.exe}: no state schema beside it: its slots would not be portable")
+            raise CorpusError(f"{b.exe}: no state schema beside it"
+                              + (f" for its {b.engine} engine" if b.both else "") + ": its slots would not be portable")
         if portable_off(b.exe):
             raise CorpusError(f"{b.exe}: portable slots are off in this build (XG_PORTABLE_SLOTS): it writes no "
                               "canonical state")
@@ -759,7 +890,7 @@ def make_corpus(builds: list[Build], out: Path, release: str, case_ids: list[str
             manifest["configs"][b.config] = {
                 "region": b.region, "engine": b.engine, "build": recs[0]["build"] if recs else b.image_id(),
                 "schemas": sorted({r["schema"] for r in recs}), "executable": b.source.get("executable")
-                or {"kind": "local", "path": str(b.exe)}, "cases": len(recs),
+                or b.executable_record(kind="local", path=str(b.exe)), "cases": len(recs),
             }
             if recs and "image_id" in recs[0]:
                 manifest["configs"][b.config]["image_id"] = recs[0]["image_id"]
@@ -810,9 +941,15 @@ def read_manifest(corpus: Path) -> dict:
         if ".." in Path(r["dir"]).parts or Path(r["dir"]).is_absolute():
             raise CorpusError(f"{path}: case {r['id']} outside the corpus")
     for config, info in m["configs"].items():
-        for rel, _ in kept_files(info.get("executable") if isinstance(info, dict) else None):
+        record = info.get("executable") if isinstance(info, dict) else None
+        for rel, _ in kept_files(record):
             if not rel or ".." in Path(rel).parts or Path(rel).is_absolute() or Path(rel).parts[0] != KEPT:
                 raise CorpusError(f"{path}: {config}'s executable outside the corpus' {KEPT}/")
+        # (record_build: the engines an executable with both holds, the configuration's own among them)
+        engines = record.get("engines") if isinstance(record, dict) else None
+        if engines is not None and (not isinstance(engines, list) or any(e not in list(ENGINES) for e in engines)
+                                    or info.get("engine") not in engines):
+            raise CorpusError(f"{path}: {config}'s executable does not hold its engine ({engines!r})")
     return m
 
 
@@ -1178,8 +1315,10 @@ def other_build(tag: str, spec: str, cache: ReleaseCache) -> tuple[list[Build], 
     FILE.tar.gz: the tag's Linux tarball of another region (packaging/build_release.py --write-linux), its
     FILE.sha256 beside it and matching; unpacked in the cache by its digest; both engines; kept as
     executables/<region>/FILE and FILE.sha256. [CONFIG=]DIR: a build folder, an install or an unpacked tarball
-    (CONFIG: only that configuration of it); each executable and its schema kept as executables/<config>/bin/ and
-    share/xenogears-pc/, as an install lays them out. Every one must write portable slots."""
+    (CONFIG: only that configuration of it); each configuration's executable and schema kept as
+    executables/<config>/bin/ and share/xenogears-pc/, as an install lays them out: an executable with both
+    engines under each configuration taken of it, with that engine's schema under that engine's name, where a
+    run from there finds it. Every one must write portable slots."""
     config, eq, path = spec.partition("=")
     if not eq:
         config, path = "", spec
@@ -1203,8 +1342,8 @@ def other_build(tag: str, spec: str, cache: ReleaseCache) -> tuple[list[Build], 
             raise CorpusError(f"--build {spec}: engines of {' and '.join(regions)} in one tarball")
         kept = f"{KEPT}/{regions[0]}/{given.name}"
         for b in more:
-            b.source = {"executable": {"kind": "tarball", "tag": tag, "sha256": digest, "kept": kept,
-                                       "path": str(b.exe.relative_to(folder))}}
+            b.source = {"executable": b.executable_record(kind="tarball", tag=tag, sha256=digest, kept=kept,
+                                                          path=str(b.exe.relative_to(folder)))}
         files += [(kept, given), (kept + ".sha256", side)]
     else:
         more = resolve_builds(given)
@@ -1218,9 +1357,11 @@ def other_build(tag: str, spec: str, cache: ReleaseCache) -> tuple[list[Build], 
             data = b.schema.read_bytes()
             packed = sc.schema_file(data) if b.schema.name.endswith(".json") else data
             rel = f"{KEPT}/{b.config}"
-            exe, schema = f"{rel}/bin/{b.exe.name}", f"{rel}/share/{PACKAGE}/{b.exe.name}.xgschema"
-            b.source = {"executable": {"kind": "kept", "path": exe, "sha256": sha256(b.exe),
-                                       "schema": {"path": schema, "sha256": hashlib.sha256(packed).hexdigest()}}}
+            name = ENGINES[b.engine] if b.both else b.exe.name  # (the name its engine looks for its schema under)
+            exe, schema = f"{rel}/bin/{b.exe.name}", f"{rel}/share/{PACKAGE}/{name}.xgschema"
+            b.source = {"executable": b.executable_record(
+                kind="kept", path=exe, sha256=sha256(b.exe),
+                schema={"path": schema, "sha256": hashlib.sha256(packed).hexdigest()})}
             files += [(exe, b.exe), (schema, packed)]
     for b in more:
         if portable_off(b.exe) or b.schema is None:
@@ -1284,14 +1425,15 @@ def cmd_release(argv: list[str]) -> int:
         if args.gate:
             keep.append((kept_us, args.cache / args.tag / name))
         for b in builds:
-            b.source = {"executable": {"kind": "tarball", "tag": args.tag, "sha256": digest,
-                                       "path": str(b.exe.relative_to(folder))}}
+            b.source = {"executable": b.executable_record(kind="tarball", tag=args.tag, sha256=digest,
+                                                          path=str(b.exe.relative_to(folder)))}
             if args.gate:
                 b.source["executable"]["kept"] = kept_us
         off = [b for b in builds if portable_off(b.exe) or b.schema is None]
         if off:
-            why = (f"{args.tag}: {', '.join(b.exe.name for b in off)} "
-                   f"write{'s' if len(off) == 1 else ''} no portable slots (XG_PORTABLE_SLOTS off, or no state schema)")
+            names = list(dict.fromkeys(b.exe.name for b in off))  # (an executable with both engines: named once)
+            why = (f"{args.tag}: {', '.join(names)} "
+                   f"write{'s' if len(names) == 1 else ''} no portable slots (XG_PORTABLE_SLOTS off, or no state schema)")
             if release_order(args.tag) >= release_order(FIRST_CANONICAL_RELEASE):
                 raise CorpusError(why)
             print(f"state_corpus: {why}: no corpus written")

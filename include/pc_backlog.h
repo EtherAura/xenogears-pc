@@ -14,11 +14,21 @@
  *                  (4-pixel units), its line and whether that line is the odd
  *                  one of its pair (bits 2-3)
  */
-void pcBacklogText(const void* window) __attribute__((weak));
+/* Weak for the callers only. The file that defines these says PC_BACKLOG_DEFINE
+ * before this header: a weak declaration there would make its definitions
+ * weak too, and a relocatable link with link-time optimisation loses a weak
+ * definition on Windows (an engine's part of the executable with both,
+ * port/CMakeLists.txt XG_ENGINE=both). */
+#ifdef PC_BACKLOG_DEFINE
+#define PC_BACKLOG_WEAK
+#else
+#define PC_BACKLOG_WEAK __attribute__((weak))
+#endif
+void pcBacklogText(const void* window) PC_BACKLOG_WEAK;
 void pcBacklogLine(const void* window, const void* image, int stride, int x, int width, int line, int odd)
-    __attribute__((weak));
+    PC_BACKLOG_WEAK;
 /* A window of the port's own (the battle's Retry prompt, a versus battle's
  * prompt) whose text is not the game's: never kept. */
-void pcBacklogIgnore(const void* window) __attribute__((weak));
+void pcBacklogIgnore(const void* window) PC_BACKLOG_WEAK;
 #endif
 #endif

@@ -5,6 +5,7 @@ The state schema of a PC build, read from its DWARF, and a coverage report of wh
 could not yet identify:
 
     tools/state_schema.py BUILD [--json OUT] [--ship OUT] [--image IMAGE] [--dwarfdump TOOL] [--gcc GCC] [--quiet]
+    tools/state_schema.py BUILD --image IMAGE --part original|enhanced [--map MAP] [--comp-dir DIR] ...
     tools/state_schema.py --verify SHIPPED --image IMAGE [--stripped] [--portable]
     tools/state_schema.py --verify-apk APK [--portable]
 
@@ -39,6 +40,14 @@ convert to other builds (not "portable": false). --verify-apk does that for ever
 (lib/<abi>/libxenogears*.so, stripped as the APK packs it) with its schema, assets/schemas/<abi>/<library>.xgschema
 (tools/build_android.sh), and requires no other schema there.
 
+An executable with both engines (port/CMakeLists.txt XG_ENGINE=both) holds two games, each a part of the image
+with its own module sections (xgodata_<module>, xgedata_<module>: tools/engine_part.py), its own variables and its
+own copy of every name, and each engine has its own schema, as its own executable has: --part names the engine and
+BUILD is that engine's build folder (the both build's own for the Original, its enhanced/ for the Enhanced). The
+part's compile units are those compiled in that folder (DW_AT_comp_dir; --comp-dir when the debug information names
+it otherwise, as a build to hand out does), its symbols those the link map (--map, default IMAGE.map) places in the
+part's object. The image's identity and its read-only ranges are the whole image's, in both schemas.
+
 An image compiled by clang (Android) has no debug information for extern declarations, which the generated data's
 types come from: the game C is compiled once more with the host's GCC (--gcc) to read what they are called, and
 each is the image's own type of that name (clang_declared). Without GCC the schema says "portable": false.
@@ -46,12 +55,13 @@ each is the image's own type of that name (clang_declared). Without GCC the sche
 Exit status: 0 when the schema was built (the gate only reports in P0), 1 when it could not be."""
 from __future__ import annotations  # (deferred: the build runs this with the system's Python, 3.11 here)
 
-import argparse, contextlib, functools, gzip, io, json, os, re, shlex, shutil, struct, subprocess, sys
+import argparse, bisect, contextlib, functools, gzip, io, json, os, re, shlex, shutil, struct, subprocess, sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import engine_part  # noqa: E402 (part_ranges: one engine's half of an image with both)
 import statecheck as sc  # noqa: E402 (game_library)
 from statecanon import HEAP_ALIAS_SPECS, STATE_ALIAS_KINDS, state_hash  # noqa: E402
 KEEP_TAGS = {
@@ -64,8 +74,9 @@ KEEP_ATTRS = {
     "DW_AT_name", "DW_AT_byte_size", "DW_AT_type", "DW_AT_data_member_location", "DW_AT_location",
     "DW_AT_low_pc", "DW_AT_upper_bound", "DW_AT_count", "DW_AT_bit_size", "DW_AT_data_bit_offset",
     "DW_AT_specification", "DW_AT_abstract_origin", "DW_AT_decl_file", "DW_AT_declaration", "DW_AT_external",
-    "DW_AT_linkage_name", "DW_AT_encoding", "DW_AT_bit_offset", "DW_AT_producer",
+    "DW_AT_linkage_name", "DW_AT_encoding", "DW_AT_bit_offset", "DW_AT_producer", "DW_AT_comp_dir",
 }
+PART_TAGS = {"original": "o", "enhanced": "e"}  # tools/engine_part.py's, in a part's section names
 TAG_RE = re.compile(r"^0x([0-9a-f]+):(\s+)(DW_TAG_\w+|NULL)")
 ATTR_RE = re.compile(r"^\s+(DW_AT_\w+)\s+\((.*)\)\s*$")
 FIELD_TAG = re.compile(r"^m([0-9A-Fa-f]+)(?:_|$)")  # m1C_actor, and m15D8 (no name yet)
@@ -511,14 +522,16 @@ def parse_value(v: str):
     return v
 
 
-def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS) -> dict:
+def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS, comp_dir: str | None = None) -> dict:
     """offset -> {tag, attrs, children, parent}; only the tags (keep) and attributes a schema needs, and only
     the compile units of this repository (the game C, the port) and of the build (the generated sources, gen/,
-    in the build's folder, which need not be in the repository's: /mnt/Games/scratch/...)."""
+    in the build's folder, which need not be in the repository's: /mnt/Games/scratch/...). comp_dir: only the
+    compile units compiled in that folder (one engine's of an image with both: --part)."""
     dies: dict[int, dict] = {}
     stack: list[tuple[int, int]] = []  # (depth, offset)
     cur = None
     skip_cu = False
+    cu_off, cu_ours = None, True  # (comp_dir: the unit being read, and whether its folder was the one asked for)
     root, gen = str(ROOT), str(build)
     proc = subprocess.Popen([dwarfdump(), "--debug-info", str(exe)], stdout=subprocess.PIPE, text=True, bufsize=1 << 20)
     for line in proc.stdout:
@@ -532,9 +545,13 @@ def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS) -> dict:
                 cur = None
                 continue
             off = int(m.group(1), 16)
+            if not cu_ours and not skip_cu and cu_off is not None:  # the unit's attributes are read: not this part's
+                skip_cu = True
+                dies.pop(cu_off, None)
             if tag == "DW_TAG_compile_unit":
                 skip_cu = False
                 stack.clear()
+                cu_off, cu_ours = off, comp_dir is None
             if skip_cu or tag not in keep:
                 cur = None
                 stack.append((depth, -1))
@@ -562,6 +579,8 @@ def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS) -> dict:
                 # names its files by the link, and ROOT and the build are resolved
                 v = real_path(v)
             cur["attrs"][a.group(1)] = v
+            if cur["tag"] == "DW_TAG_compile_unit" and a.group(1) == "DW_AT_comp_dir" and comp_dir is not None:
+                cu_ours = (real_path(v) if isinstance(v, str) and v.startswith("/") else v) == comp_dir
             if cur["tag"] == "DW_TAG_compile_unit" and a.group(1) == "DW_AT_name":
                 name = cur["attrs"]["DW_AT_name"]
                 # LTO's partitions ("<artificial>") hold the definitions of what was optimised across files
@@ -570,6 +589,8 @@ def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS) -> dict:
                     skip_cu = True
                     del dies[next(o for o, d in reversed(list(dies.items())) if d is cur)]
                     cur = None
+    if not cu_ours and not skip_cu and cu_off is not None:  # (the last unit, with no entry after its own)
+        dies.pop(cu_off, None)
     if proc.wait() != 0:
         raise SystemExit(f"state_schema: {dwarfdump()} --debug-info {exe} failed")
     return dies
@@ -1322,6 +1343,11 @@ def main() -> int:
                     "states convert to other builds (a clang build's needs the host's GCC: portable_why)")
     ap.add_argument("--verify-apk", type=Path, metavar="APK", help="check each game library of an Android APK with "
                     "its schema in the APK's assets")
+    ap.add_argument("--part", choices=sorted(PART_TAGS), help="for an image with both engines (XG_ENGINE=both): the "
+                    "engine whose schema this is; BUILD is that engine's build folder")
+    ap.add_argument("--map", type=Path, help="with --part: the image's link map (default: IMAGE.map)")
+    ap.add_argument("--comp-dir", help="with --part: the engine's build folder as the debug information names it "
+                    "(default: BUILD; a build to hand out names it build or build/enhanced)")
     ap.add_argument("--top", type=int, default=12, help="examples listed per finding")
     ap.add_argument("--source", type=Path, action="append",
                     help="read the heap annotations (include/pc_state.h) from this folder instead of the build's game C "
@@ -1354,16 +1380,35 @@ def main() -> int:
         report.enter_context(contextlib.redirect_stdout(io.StringIO()))
 
     secs = sections(exe)
+    # (one engine's of an image with both: its part's sections carry its tag, xgodata_<module>)
+    tag = PART_TAGS[args.part] if args.part else ""
     modsec = []  # (lo, hi, module, kind)
     for n, (lo, hi) in secs.items():
-        m = re.match(r"xg(data|bss)_(\w+)$", n)
+        m = re.match(rf"xg{tag}(data|bss)_(\w+)$", n)
         if m:
             modsec.append((lo, hi, m.group(2), m.group(1)))
     modsec.sort()
     if not modsec:
-        print(f"state_schema: {exe} has no xgdata_/xgbss_ sections (a PE image without long section names?)",
+        both = not args.part and any(re.match(r"xg[oe](data|bss)_", n) for n in secs)
+        print(f"state_schema: {exe} has no xg{tag}data_/xg{tag}bss_ sections " +
+              ("(an image with both engines: name one with --part)" if both else
+               "(not that engine's image?)" if args.part else "(a PE image without long section names?)"),
               file=sys.stderr)
         return 1
+    comp_dir, ranges = None, None
+    if args.part:
+        comp_dir = args.comp_dir if args.comp_dir else str(build)
+        if comp_dir.startswith("/"):
+            comp_dir = real_path(comp_dir)
+        map_file = args.map or exe.with_name(exe.name + ".map")
+        if not map_file.is_file():
+            print(f"state_schema: --part needs the image's link map: no {map_file}", file=sys.stderr)
+            return 1
+        ranges = engine_part.part_ranges(map_file.read_text(errors="replace"), args.part)
+        if not ranges:
+            print(f"state_schema: {map_file}: no section of engine-{args.part}.o (not the link map of an image with "
+                  "both engines?)", file=sys.stderr)
+            return 1
 
     def module_of(addr):
         for lo, hi, mod, kind in modsec:
@@ -1371,7 +1416,11 @@ def main() -> int:
                 return mod, kind
         return None, None
 
-    dies = read_dies(exe, build)
+    dies = read_dies(exe, build, comp_dir=comp_dir)
+    if comp_dir is not None and not any(d["tag"] == "DW_TAG_compile_unit" for d in dies.values()):
+        print(f"state_schema: {exe}: no compile unit was compiled in {comp_dir} (--comp-dir: the {args.part} "
+              "engine's build folder as the debug information names it)", file=sys.stderr)
+        return 1
     # Clang writes no debug information for extern declarations (GCC does), and the generated sources'
     # data (gen/: u8 arrays) take their real types from them: without them a state's pointers there move
     # as bytes, and a conversion into another build crashes it (xg-htn.60.8). The host's GCC reads them
@@ -1846,6 +1895,14 @@ def main() -> int:
             part_files[pname] = io_decl[fn]
 
     syms = symbols(exe)
+    if ranges is not None:  # one engine's of an image with both: the names its part of the image defines
+        starts = [lo for lo, _ in ranges]
+
+        def in_part(addr):
+            i = bisect.bisect_right(starts, addr) - 1
+            return i >= 0 and addr < ranges[i][1]
+
+        syms = [row for row in syms if in_part(row[1])]
     if is_pe(exe):  # COFF symbols have no sizes: a variable's from DWARF, where name and address agree
         sized = {}
         for v in variables:

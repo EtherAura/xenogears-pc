@@ -3458,6 +3458,8 @@ void engineRow(int* engine, bool live) {
         if (exe == NULL) {
 #ifdef __ANDROID__
             warning("The %s engine is not part of this app.", tr(engineTitle(*engine)));
+#elif defined(XG_ENGINE_BOTH)
+            warning("Saved for the next launch."); // (both engines are in this file, which could not name itself to start again)
 #else
             warning("The %s engine's executable was not found beside this one (%s).", tr(engineTitle(*engine)),
                     *engine == ENGINE_ENHANCED ? "xenogears-enhanced" : "xenogears");
@@ -3976,8 +3978,13 @@ void aboutRows() {
         } else {
             wrappedText(tr("Release %s, %s"), releaseVersion(), tr(kindTitle[releaseKind()]));
         }
+#ifdef XG_ENGINE_BOTH // one executable with both engines (port/CMakeLists.txt XG_ENGINE=both)
+        wrappedText(tr("Engine: %s (%s)"), tr(engineTitle(engineThis())),
+                           engineThis() == ENGINE_ENHANCED ? "xenogears, engine/" : "xenogears, src/");
+#else
         wrappedText(tr("Engine: %s (%s)"), tr(engineTitle(engineThis())),
                            engineThis() == ENGINE_ENHANCED ? "xenogears-enhanced, engine/" : "xenogears, src/");
+#endif
 #if defined(__clang__)
         wrappedText(tr("Compiler: clang %s"), __clang_version__);
 #elif defined(__GNUC__)

@@ -21,17 +21,26 @@ updater reads (port/src/system/release.h): "version=<version>" and
 "kind=zip" in the .zip; setup.exe writes its own at install, "kind=setup",
 and its uninstaller deletes it.
 
-The stage is a folder `cmake --install` filled (the executables, the runtime
-DLLs, the licences, a README, each executable's state schema). It must hold
-xenogears.exe, SDL3.dll and COPYING.txt, and beside each executable of the game
-its state schema, <name>.xgschema in its packed form (port/CMakeLists.txt
-XG_STATE_SCHEMA: what lets a slot saved by one version load in another; the
-game reads it from beside itself); it is refused if it holds release.txt (each
+The stage is a folder `cmake --install` filled (the executable, the runtime
+DLLs, the licences, a README, the state schemas). It must hold xenogears.exe,
+SDL3.dll and COPYING.txt. xenogears.exe is the game's one executable and holds
+both engines (port/CMakeLists.txt XG_ENGINE=both), so beside it must be the
+state schema of each: xenogears.xgschema (the Original engine's) and
+xenogears-enhanced.xgschema (the Enhanced engine's), in their packed form
+(port/CMakeLists.txt XG_STATE_SCHEMA: what lets a slot saved by one version
+load in another; each engine reads its own from beside the executable). The
+stage is refused if it holds xenogears-enhanced.exe (earlier releases had an
+executable for each engine; a release holds no second one), release.txt (each
 asset's own), a symbolic link, an empty folder, a name
 Windows or NSIS cannot take as it is, two names that differ only in case, or
 anything that looks like the game's data or a player's files (disc images, PS-X
 EXE headers, CD sectors, memory cards, settings.ini). Nothing of the game is
 ever packaged: the port reads the player's own disc.
+
+setup.exe makes one Start menu shortcut for the game, "Xenogears"; the engine
+is chosen in the game. Installed over a copy of an earlier release, it removes
+that copy's xenogears-enhanced.exe and its shortcut (the template says how an
+update started by such a copy's game is taken).
 
 Each step is its own command so that a release can sign the executables in the
 stage before render and zip, and sign setup.exe before sha256. render writes the
@@ -81,8 +90,12 @@ TAG = re.compile(r"v(20\d\d)\.(0[1-9]|1[0-2])\.(0|[1-9]\d*)")
 NSIS_PART_MAX = 0xFFFF  # each part of VIProductVersion is a 16-bit number
 TEMPLATE = Path(__file__).resolve().parent / "xenogears-pc-installer.nsi.in"
 REQUIRED = ("xenogears.exe", "SDL3.dll", "COPYING.txt")
-# The game's executables, each with its state schema beside it (port/src/system/stateportable.c).
-SCHEMAS = {"xenogears.exe": "xenogears.xgschema", "xenogears-enhanced.exe": "xenogears-enhanced.xgschema"}
+# The state schemas beside xenogears.exe (port/src/system/stateportable.c): the one executable holds both engines,
+# and each engine reads its own, the Original's and the Enhanced's. Both are required.
+SCHEMAS = ("xenogears.xgschema", "xenogears-enhanced.xgschema")
+# The second executable of earlier releases, which had one for each engine: never in a stage. The template
+# removes it, and its Start menu shortcut, from a copy it is installed over.
+FORMER_EXECUTABLE = "xenogears-enhanced.exe"
 SCHEMA_MAGIC = b"XGSCHEMA"
 RELEASE_FILE = "release.txt"  # beside xenogears.exe: what the in-app updater reads (port/src/system/release.h)
 
@@ -91,7 +104,7 @@ def release_text(version: str, kind: str) -> bytes:
     """An asset's release.txt: the .zip's (kind zip); setup.exe writes the same with kind setup."""
     return f"version={version}\nkind={kind}\n".encode()
 LICENSE_FILE = "COPYING.txt"
-SHORTCUTS = (("xenogears.exe", "Xenogears"), ("xenogears-enhanced.exe", "Xenogears (Enhanced engine)"))
+SHORTCUTS = (("xenogears.exe", "Xenogears"),)  # the Start menu's: one, for the one executable
 PLACEHOLDERS = frozenset({"VERSION", "NSIS_VERSION", "SETUP_NAME", "LICENSE_FILE", "INSTALL_FILES",
                           "UNINSTALL_FILES", "UNINSTALL_DIRS", "SHORTCUTS", "UNSHORTCUTS", "ESTIMATED_SIZE_KB"})
 PLACEHOLDER = re.compile(r"@([A-Za-z0-9_]+)@")
@@ -183,18 +196,20 @@ def read_stage(stage: Path) -> list[dict]:
         raise ReleaseError("stage: uninstall.exe is the setup's own uninstaller's name")
     if RELEASE_FILE in {p.casefold() for p in present}:
         raise ReleaseError(f"stage: {RELEASE_FILE} is each asset's own (the .zip's and setup.exe's), never the stage's")
+    former = [f["rel"].as_posix() for f in files if f["rel"].name.casefold() == FORMER_EXECUTABLE]
+    if former:
+        raise ReleaseError(f"stage: {', '.join(former)} is the second executable of earlier releases, which had one for "
+                           "each engine; a release holds one executable, xenogears.exe, with both engines (a cmake "
+                           "--install of a build with -DXG_ENGINE=both)")
     missing = [n for n in REQUIRED if n not in present]
     if missing:
         raise ReleaseError(f"stage: no {', '.join(missing)} (not a cmake --install of the port)")
-    schemas = [schema for exe, schema in SCHEMAS.items() if exe in present and schema not in present]
+    schemas = [schema for schema in SCHEMAS if schema not in present]
     if schemas:
-        raise ReleaseError(f"stage: no {', '.join(schemas)} (the state schema beside its executable: a cmake --install "
-                           "of a build with -DXG_STATE_SCHEMA=ON)")
-    alone = [schema for exe, schema in SCHEMAS.items() if schema in present and exe not in present]
-    if alone:
-        raise ReleaseError(f"stage: {', '.join(alone)} without its executable")
+        raise ReleaseError(f"stage: no {', '.join(schemas)} (each engine's state schema beside xenogears.exe: a cmake "
+                           "--install of a build with -DXG_ENGINE=both and -DXG_STATE_SCHEMA=ON)")
     for f in files:
-        if f["rel"].as_posix() in SCHEMAS.values():
+        if f["rel"].as_posix() in SCHEMAS:
             with f["path"].open("rb") as stream:
                 if stream.read(8) != SCHEMA_MAGIC:
                     raise ReleaseError(f"stage: {f['rel']} is not a state schema in its packed form (XGSCHEMA)")

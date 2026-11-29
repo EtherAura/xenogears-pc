@@ -18,6 +18,7 @@
  * on the host side, the game stack free to be rewritten.
  */
 
+#define XG_STATE_DEFINE /* this file defines them: not weak here (savestate.h) */
 #include "engine.h"
 #include "savestate.h"
 

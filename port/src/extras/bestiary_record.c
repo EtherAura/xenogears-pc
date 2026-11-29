@@ -2,6 +2,7 @@
  * reports (pcBestiaryNote, include/pc_bestiary.h) into the running game's
  * record, a chosen record for the bestiary to show, and the carry-over. */
 
+#define PC_BESTIARY_DEFINE /* this file defines them: not weak here (include/pc_bestiary.h, system/gameid.h) */
 #include "bestiary_record.h"
 
 #include <stdio.h>

@@ -3,7 +3,7 @@
 
     python packaging/linux_release.py names   --tag v<YYYY>.<MM>.<N>
     python packaging/linux_release.py package --tag <tag> --stage <installed prefix> --out-dir <dir> \
-        --ver <us|jp> --build <original engine's build> [--enhanced-build <enhanced engine's build>]
+        --ver <us|jp> --build <the build of both engines>
 
 The version is the release tag without its v (CalVer vYYYY.MM.N, month 01-12,
 N a whole number from 0 without leading zeros), spelled as the tag spells it;
@@ -15,19 +15,22 @@ a tag of any other form is refused as given, never corrected. The assets are
 (the source tarball of the release is xenogears-pc-<version>.tar.gz, made by
 the release-source workflow; this is the built port, a different asset).
 
-The stage is the prefix a Linux Release build configured to hand out
-(-DXG_DIST=ON) installs into, by the install rules of port/cmake/deb.cmake:
+The stage is the prefix a Linux Release build of both engines
+(-DXG_ENGINE=both), configured to hand out (-DXG_DIST=ON), installs into, by
+the install rules of port/cmake/deb.cmake:
 
     cmake --install <build> --prefix <stage> --strip
 
-For both engines, install the original engine's build and then the enhanced
-engine's build (-DXG_ENGINE=enhanced) into the same prefix. The stage must hold
-exactly these files, and the folders they are in, nothing else:
+That build makes one executable, which holds both engines and starts the one
+the player's settings name, and one state schema per engine; no second build
+is installed over it. The stage must hold exactly these files, and the folders
+they are in, nothing else:
 
-  bin/xenogears                                    required, the original engine
-  bin/xenogears-enhanced                           optional, the enhanced engine
-  share/xenogears-pc/xenogears.xgschema            required, the original engine's state schema
-  share/xenogears-pc/xenogears-enhanced.xgschema   with bin/xenogears-enhanced, its state schema
+  bin/xenogears                                    required, the executable with both engines
+  share/applications/xenogears.desktop             required, its desktop entry
+  share/icons/hicolor/scalable/apps/xenogears.svg  required, its icon
+  share/xenogears-pc/xenogears.xgschema            required, the Original engine's state schema
+  share/xenogears-pc/xenogears-enhanced.xgschema   required, the Enhanced engine's state schema
   share/doc/xenogears-pc/COPYING                   required
   share/doc/xenogears-pc/LICENSE-Jukebox-font.txt  required
   share/doc/xenogears-pc/LICENSE-imgui.txt         required
@@ -35,37 +38,44 @@ exactly these files, and the folders they are in, nothing else:
   share/doc/xenogears-pc/LICENSE-dav1d.txt         optional (when linked)
   share/xenogears-pc/release.txt                   optional (the .deb's; never packaged as it is)
 
+A stage that holds bin/xenogears-enhanced or
+share/applications/xenogears-enhanced.desktop (an executable of the Enhanced
+engine alone, or a desktop entry for one) is refused: a release holds the one
+executable and no other.
+
 The tarball always holds its own share/xenogears-pc/release.txt, written here
 from the tag: "version=<version>" and "kind=tarball", what the in-app updater
 reads (port/src/system/release.h). The stage's, if it has one (the .deb's,
 kind=deb), must be such a file of the same version and is left out.
 
-Each executable must be an x86-64 ELF executable (not a shared library or an
-object) with its owner's execute bit set; each licence must be UTF-8 text.
-Each state schema (port/CMakeLists.txt XG_STATE_SCHEMA: what lets a slot saved
-by one version of the port load in another) must be in the packed form the
-game reads ("XGSCHEMA") and pass this checkout's tools/state_schema.py
---verify --stripped against its executable's bytes: read from that image (its
-identity), no path of the build machine in it, and the executable without
-debug information (the install's --strip). The
-install makes no symbolic links, so the stage may hold none (inside or out of
-it), nor any other kind of special file, nor anything that looks like the
-game's data or a player's files (disc images, PS-X EXE headers, CD sectors,
-memory cards, saves, settings.ini). Nothing of the game is ever packaged: the
-port reads the player's own disc.
+The executable must be an x86-64 ELF executable (not a shared library or an
+object) with its owner's execute bit set; each licence, the desktop entry and
+the icon must be UTF-8 text. Each of the two state schemas (port/CMakeLists.txt
+XG_STATE_SCHEMA: what lets a slot saved by one version of the port load in
+another; each engine reads its own, and both describe the one executable) must
+be in the packed form the game reads ("XGSCHEMA") and pass this checkout's
+tools/state_schema.py --verify --stripped against the executable's bytes, one
+run per schema: read from that image (its identity), no path of the build
+machine in it, and the executable without debug information (the install's
+--strip). The install makes no symbolic links, so the stage may hold none
+(inside or out of it), nor any other kind of special file, nor anything that
+looks like the game's data or a player's files (disc images, PS-X EXE headers,
+CD sectors, memory cards, saves, settings.ini). Nothing of the game is ever
+packaged: the port reads the player's own disc.
 
 The tarball holds one folder, xenogears-pc-<version>-linux-x86_64/, and under
 it the stage's layout: relative names only, folders and regular files only.
-Executables are mode 0755, licences 0644 and folders 0755; every owner is 0
-with no owner names, every time is 0, the entries are in a fixed order, and
-the gzip header has no name and no time, so the same stage content gives the
-same bytes (with the same Python zlib), whatever its files' times or owners.
+The executable is mode 0755, every other file 0644 and folders 0755; every
+owner is 0 with no owner names, every time is 0, the entries are in a fixed
+order, and the gzip header has no name and no time, so the same stage content
+gives the same bytes (with the same Python zlib), whatever its files' times or
+owners.
 
 The payload audit. package runs this checkout's tools/payloadcheck.py (the
 file next to packaging/ in the checkout this helper is in: never one found
-through the working folder, PATH or the environment) on every executable it is
-about to archive, and writes nothing, not even --out-dir, unless each one
-passes. There is no way to skip it. Per executable it runs, without a shell,
+through the working folder, PATH or the environment) on the executable it is
+about to archive, and writes nothing, not even --out-dir, unless it passes.
+There is no way to skip it. It runs it once, without a shell,
 
     <this python> -E -s -B <checkout>/tools/payloadcheck.py --exe <copy> --build <build> --ver <ver> --dist
 
@@ -77,17 +87,18 @@ builder's home); the auditor decides both, this helper only asks for them. <copy
 read from the stage, written read-only into a private temporary folder; the
 same bytes in memory go into the tarball, and the copy must still be those
 bytes after its audit. --build is the configured CMake build folder the
-original engine was linked in and --enhanced-build the enhanced engine's
-(required when the stage holds it, refused when it does not): the auditor
-reads their objects to say where a run of the game's bytes comes from. Their
-CMakeCache.txt must name --ver and the engine. An executable passes only when
+executable was linked in: the build of both engines, which builds the Enhanced
+engine in its enhanced/ folder. The auditor reads the objects of both to say
+where a run of the game's bytes comes from. Its CMakeCache.txt must name --ver
+and XG_ENGINE both, and enhanced/CMakeCache.txt in it --ver and XG_ENGINE
+enhanced; a build of one engine is refused. The executable passes only when
 the auditor exits 0 and prints exactly its two lines: the heading, naming this
-copy, the version and the number of module images it read, and one
-"payload ok" line with no run in a failing category, no path of the build
-machine and no "not a build to hand out". Every staged executable is audited
-before the verdict; any other exit, output, a time-out or a launch error is a
-refusal. The auditor's own lines are relayed without the bytes it found, the
-build machine's paths it found, the build folder or the checkout's folder.
+copy, the version, that it holds both engines and the number of module images
+it read, and one "payload ok" line with no run in a failing category, no path
+of the build machine and no "not a build to hand out". Any other exit, output,
+a time-out or a launch error is a refusal. The auditor's own lines are relayed
+without the bytes it found, the build machine's paths it found, the build
+folder or the checkout's folder.
 
 The module images are the player's own, extracted by tools/extract.py into the
 checkout's disc folder for <ver>; only the auditor reads them. The auditor
@@ -99,15 +110,15 @@ auditor does (its one-line {name: ...} entries; main is the .exe, the others
 auditor's heading to report that same number: a missing image, an empty list,
 a list with entries of another form (which the auditor would not read), or a
 count that differs is a refusal. The list is thus read twice, here and in the
-auditor, and the two must agree on every run. The auditor, its module, its
+auditor, and the two must agree on every run. The auditor, its modules, its
 allowance file, the list and the images must be the same bytes after the
-audits as before them.
+audit as before it.
 
 What the audit is not. It finds runs of 16 bytes or more of the module images
-(as the game loads them) in the executables: not shorter or transformed
+(as the game loads them) in the executable: not shorter or transformed
 copies, not the disc's other files, not the licences. The auditor counts bytes
 outside every ELF section as names, not payload. It does not prove that
---build is the build an executable came from, nor that a build of another
+--build is the build the executable came from, nor that a build of another
 version was not staged under --ver. Passing is the auditor's verdict on those
 bytes, not a clearance of every kind, and nothing here checks that the game
 is correct.
@@ -115,16 +126,16 @@ is correct.
 package refuses, before writing anything: a bad tag, a bad stage, a missing
 build, auditor, list or image, an --out-dir inside the stage or holding it, an
 --out-dir that is not a folder, an --out-dir already holding either asset's
-name (a dangling link too), and a failed audit: nothing there is ever
-overwritten or deleted. After the audits it checks the stage did not change,
-writes the tarball to a temporary
-file in --out-dir, checks the stage did not change meanwhile, links it in
-under its asset name as a new file, hashes the bytes of that file and writes
-the .sha256 the same way. The two are not written as one atomic step. If a
-step fails it exits 1, removes the temporary file and every asset and folder
-this run made (a sum never names a missing tarball), and says which it removed
-or could not remove. The stage's files are only read. A writer that changes a
-stage file and puts it back between the reads is not noticed.
+name (a dangling link too), a failed audit and a state schema that does not
+pass: nothing there is ever overwritten or deleted. After the audit and the
+schema checks it checks the stage did not change, writes the tarball to a
+temporary file in --out-dir, checks the stage did not change meanwhile, links
+it in under its asset name as a new file, hashes the bytes of that file and
+writes the .sha256 the same way. The two are not written as one atomic step.
+If a step fails it exits 1, removes the temporary file and every asset and
+folder this run made (a sum never names a missing tarball), and says which it
+removed or could not remove. The stage's files are only read. A writer that
+changes a stage file and puts it back between the reads is not noticed.
 
 This is the packaging step only. It does not compile the port, fetch its
 dependencies, sign anything, make the .deb or the Windows assets, write the
@@ -156,16 +167,18 @@ NAME_MAX = 255  # bytes in one file name
 
 DOC = "share/doc/xenogears-pc"
 ICON = "share/icons/hicolor/scalable/apps/xenogears.svg"
-DESKTOPS = {"share/applications/xenogears.desktop": "bin/xenogears",
-            "share/applications/xenogears-enhanced.desktop": "bin/xenogears-enhanced"}
-EXECUTABLES = {"bin/xenogears": True, "bin/xenogears-enhanced": False}  # name: required
+# The one executable, which holds both engines (port/CMakeLists.txt XG_ENGINE=both), and its desktop entry.
+EXECUTABLE = "bin/xenogears"
+DESKTOP = "share/applications/xenogears.desktop"
+# An executable of the Enhanced engine alone and a desktop entry for one: never in a release.
+ENGINE_ALONE = ("bin/xenogears-enhanced", "share/applications/xenogears-enhanced.desktop")
 LICENCES = {f"{DOC}/COPYING": True, f"{DOC}/LICENSE-Jukebox-font.txt": True, f"{DOC}/LICENSE-imgui.txt": True,
             f"{DOC}/LICENSE-glslang.txt": False, f"{DOC}/LICENSE-dav1d.txt": False}
 RELEASE = "share/xenogears-pc/release.txt"  # what the in-app updater reads (port/src/system/release.h)
-# Each executable's state schema (port/CMakeLists.txt XG_STATE_SCHEMA), where the installed game reads it
-# (port/src/system/stateportable.c: <prefix>/share/xenogears-pc/<executable>.xgschema).
-SCHEMAS = {"share/xenogears-pc/xenogears.xgschema": "bin/xenogears",
-           "share/xenogears-pc/xenogears-enhanced.xgschema": "bin/xenogears-enhanced"}
+# The executable's two state schemas (port/CMakeLists.txt XG_STATE_SCHEMA), the Original engine's and the Enhanced
+# engine's, where the installed game reads them (port/src/system/stateportable.c: each engine looks for its own
+# in <prefix>/share/xenogears-pc). Both are required and both describe the one executable.
+SCHEMAS = ("share/xenogears-pc/xenogears.xgschema", "share/xenogears-pc/xenogears-enhanced.xgschema")
 SCHEMA_MAGIC = b"XGSCHEMA"
 RELEASE_MAX = 4096  # bytes: the port reads no longer file
 FOLDERS = ("bin", "share", "share/applications", "share/doc", DOC, "share/icons", "share/icons/hicolor",
@@ -186,17 +199,22 @@ ELF_X86_64, ET_EXEC, ET_DYN, PT_INTERP = 62, 2, 3, 3
 CHECKOUT = Path(__file__).resolve().parent.parent  # packaging/ is in the checkout's root
 AUDITOR = CHECKOUT / "tools" / "payloadcheck.py"
 AUDITOR_FILES = (AUDITOR, CHECKOUT / "tools" / "payload_pe.py", CHECKOUT / "tools" / "payload_elf.py",
-                 CHECKOUT / "tools" / "payload_allow.txt")
+                 CHECKOUT / "tools" / "engine_part.py", CHECKOUT / "tools" / "payload_allow.txt")
 VERSIONS = ("us", "jp")
-ENGINES = {"bin/xenogears": "original", "bin/xenogears-enhanced": "enhanced"}  # the build's XG_ENGINE
-AUDIT_TIMEOUT = 3600  # seconds, each executable
-SCHEMA_TOOL = CHECKOUT / "tools" / "state_schema.py"  # its --verify (with statecheck.py and statecanon.py beside it)
-SCHEMA_TOOL_FILES = (SCHEMA_TOOL, CHECKOUT / "tools" / "statecheck.py", CHECKOUT / "tools" / "statecanon.py")
+ENGINE = "both"             # the build's XG_ENGINE: the one executable holds both engines
+ENGINE_INSIDE = "enhanced"  # and that of the build inside it, <build>/enhanced, which builds the Enhanced engine
+AUDIT_TIMEOUT = 3600  # seconds
+SCHEMA_TOOL = CHECKOUT / "tools" / "state_schema.py"  # its --verify (with the modules it imports beside it)
+SCHEMA_TOOL_FILES = (SCHEMA_TOOL, CHECKOUT / "tools" / "statecheck.py", CHECKOUT / "tools" / "statecanon.py",
+                     CHECKOUT / "tools" / "engine_part.py")
 SCHEMA_TIMEOUT = 600  # seconds, each schema
 AUDIT_MIN_RUN = 16    # the auditor's shortest run (its default; no other is asked for)
 IMAGE_ENTRY = re.compile(r"\{name:\s*(\w+),([^}]*)\}")  # a module of disc.yaml, as the auditor reads it
 NAME_KEY = re.compile(r"\bname\s*:")                    # a module entry of any form
-AUDIT_HEADING = re.compile(r"retail module data in (.+) \((US|JP)\): ([0-9]+) module images, runs of >= ([0-9]+) bytes")
+# (the auditor's heading says ", both engines" when it audits the executable as one that holds both: each engine's
+# half of the image with that engine's own objects)
+AUDIT_HEADING = re.compile(r"retail module data in (.+) \((US|JP)(, both engines)?\): ([0-9]+) module images, "
+                           r"runs of >= ([0-9]+) bytes")
 AUDIT_OK = re.compile(r"payload ok: generated 0 runs/0 bytes, port 0/0, other 0/0; library 0/0; "
                       r"allowed [0-9]+/[0-9]+, symbol names [0-9]+/[0-9]+, src \(game C's own data\) 0/0")
 HEX_RUN = re.compile(r"[0-9A-Fa-f]{16,}")
@@ -300,14 +318,17 @@ def read_stage(stage: Path) -> list[dict]:
                 continue
             if not stat.S_ISREG(mode):
                 raise ReleaseError(f"stage: {rel} is not a regular file")
-            if (rel not in EXECUTABLES and rel not in LICENCES and rel != RELEASE and rel not in SCHEMAS
-                    and rel != ICON and rel not in DESKTOPS):
-                raise ReleaseError(f"stage: {rel} is not a file the port's install makes (only {', '.join(EXECUTABLES)}, "
-                                   f"the licences in {DOC}, {ICON}, the desktop entries, {RELEASE} and the executables' "
+            if rel in ENGINE_ALONE:
+                raise ReleaseError(f"stage: {rel} belongs to an executable of the Enhanced engine alone; a release "
+                                   f"holds one executable, {EXECUTABLE}, with both engines in it (a build with "
+                                   "-DXG_ENGINE=both, installed into a new folder)")
+            if rel not in (EXECUTABLE, DESKTOP, ICON, RELEASE) and rel not in LICENCES and rel not in SCHEMAS:
+                raise ReleaseError(f"stage: {rel} is not a file the port's install makes (only {EXECUTABLE}, "
+                                   f"the licences in {DOC}, {ICON}, {DESKTOP}, {RELEASE} and the executable's two "
                                    "state schemas)")
             data = path.read_bytes()
             check_game_data(data, rel)
-            if rel in EXECUTABLES:
+            if rel == EXECUTABLE:
                 check_elf(data, rel)
                 if not mode & stat.S_IXUSR:
                     raise ReleaseError(f"stage: {rel} is not executable")
@@ -319,18 +340,14 @@ def read_stage(stage: Path) -> list[dict]:
             else:
                 check_licence(data, rel)
             files.append({"rel": rel, "data": data, "sha256": hashlib.sha256(data).hexdigest(),
-                          "mode": EXE_MODE if rel in EXECUTABLES else FILE_MODE})
+                          "mode": EXE_MODE if rel == EXECUTABLE else FILE_MODE})
     present = {f["rel"] for f in files}
-    missing = [n for n, need in {**EXECUTABLES, **LICENCES, ICON: True}.items() if need and n not in present]
-    missing += [schema for schema, exe in SCHEMAS.items() if exe in present and schema not in present]
-    missing += [desktop for desktop, exe in DESKTOPS.items() if exe in present and desktop not in present]
+    need = [EXECUTABLE, DESKTOP, ICON, *(n for n, required in LICENCES.items() if required), *SCHEMAS]
+    missing = [n for n in need if n not in present]
     if missing:
-        raise ReleaseError(f"stage: no {', '.join(missing)} (not a cmake --install of the port's Linux build"
-                           f"{' with its state schema' if any(n in SCHEMAS for n in missing) else ''})")
-    alone = [schema for schema, exe in SCHEMAS.items() if schema in present and exe not in present]
-    alone += [desktop for desktop, exe in DESKTOPS.items() if desktop in present and exe not in present]
-    if alone:
-        raise ReleaseError(f"stage: {', '.join(alone)} without its executable")
+        schemas = ", which installs the state schema of each engine" if any(n in SCHEMAS for n in missing) else ""
+        raise ReleaseError(f"stage: no {', '.join(missing)} (not a cmake --install of the port's Linux build of "
+                           f"both engines, -DXG_ENGINE=both{schemas})")
     return sorted(files, key=lambda f: f["rel"])
 
 
@@ -384,19 +401,28 @@ def fingerprint(paths: list[Path]) -> list[tuple[str, str]]:
     return out
 
 
-def audit_build(build: Path, ver: str, rel: str) -> Path:
-    """The configured CMake build folder of one staged executable, absolute; its cache names ver and the engine."""
+def audit_build(build: Path, ver: str) -> Path:
+    """The configured CMake build folder of the staged executable, absolute: a build of both engines. Its cache
+    names ver and XG_ENGINE both; the cache of the build inside it (enhanced/, the Enhanced engine's) names ver and
+    XG_ENGINE enhanced."""
     build = Path(os.path.abspath(build))
-    cache = build / "CMakeCache.txt"
-    if not cache.is_file() or not (build / "CMakeFiles").is_dir():
-        raise ReleaseError(f"the build of {rel}, {build}: not a configured CMake build folder "
-                           "(no CMakeCache.txt and CMakeFiles); nothing written")
-    text = cache.read_text(encoding="utf-8", errors="replace")
-    for key, want in (("XG_VERSION", ver), ("XG_ENGINE", ENGINES[rel])):
-        found = re.search(rf"^{key}:\w+=(\w+)\s*$", text, re.M)
-        if found is None or found.group(1).lower() != want:
-            raise ReleaseError(f"the build of {rel}, {build}: its CMakeCache.txt has {key} "
-                               f"{found.group(1) if found else 'unset'}, not {want}; nothing written")
+    for folder, engine, what in ((build, ENGINE, "its"), (build / "enhanced", ENGINE_INSIDE, "its enhanced/")):
+        cache = folder / "CMakeCache.txt"
+        if not cache.is_file() or not (folder / "CMakeFiles").is_dir():
+            if folder != build:
+                raise ReleaseError(f"the build of {EXECUTABLE}, {build}: no configured build of the Enhanced engine "
+                                   "in its enhanced/ folder (no CMakeCache.txt and CMakeFiles there): not a build "
+                                   "of both engines, -DXG_ENGINE=both, that was built; nothing written")
+            raise ReleaseError(f"the build of {EXECUTABLE}, {build}: not a configured CMake build folder "
+                               "(no CMakeCache.txt and CMakeFiles); nothing written")
+        text = cache.read_text(encoding="utf-8", errors="replace")
+        for key, want in (("XG_VERSION", ver), ("XG_ENGINE", engine)):
+            found = re.search(rf"^{key}:\w+=(\w+)\s*$", text, re.M)
+            if found is None or found.group(1).lower() != want:
+                one = (f" (a release's executable holds both engines: configure its build with -DXG_ENGINE={ENGINE})"
+                       if key == "XG_ENGINE" and folder == build else "")
+                raise ReleaseError(f"the build of {EXECUTABLE}, {build}: {what} CMakeCache.txt has {key} "
+                                   f"{found.group(1) if found else 'unset'}, not {want}{one}; nothing written")
     return build
 
 
@@ -421,7 +447,7 @@ def stop(proc: subprocess.Popen) -> None:
 
 
 def audit_executable(f: dict, build: Path, ver: str, images: int, scratch: Path) -> str:
-    """The auditor's verdict on one executable's bytes: its "payload ok" line, or ReleaseError."""
+    """The auditor's verdict on the executable's bytes: its "payload ok" line, or ReleaseError."""
     rel = f["rel"]
     copy = scratch / PurePosixPath(rel).name
     copy.write_bytes(f["data"])
@@ -453,10 +479,12 @@ def audit_executable(f: dict, build: Path, ver: str, images: int, scratch: Path)
         why = "the auditor's output has no heading"
     elif heading.group(1) != str(copy) or heading.group(2) != ver.upper():
         why = "the auditor's heading names another executable or version"
-    elif int(heading.group(3)) != images:
-        why = f"the auditor read {int(heading.group(3))} module images, not all {images}"
-    elif int(heading.group(4)) != AUDIT_MIN_RUN:
-        why = f"the auditor looked for runs of {int(heading.group(4))} bytes, not {AUDIT_MIN_RUN}"
+    elif heading.group(3) is None:
+        why = "the auditor did not audit it as an executable with both engines"
+    elif int(heading.group(4)) != images:
+        why = f"the auditor read {int(heading.group(4))} module images, not all {images}"
+    elif int(heading.group(5)) != AUDIT_MIN_RUN:
+        why = f"the auditor looked for runs of {int(heading.group(5))} bytes, not {AUDIT_MIN_RUN}"
     elif len(lines) != 2 or not AUDIT_OK.fullmatch(lines[1]):
         why = "the auditor's output is not its heading and one clean \"payload ok\" line"
     else:
@@ -466,21 +494,22 @@ def audit_executable(f: dict, build: Path, ver: str, images: int, scratch: Path)
 
 
 def check_schemas(files: list[dict]) -> list[str]:
-    """Every staged state schema against its executable's bytes (tools/state_schema.py --verify --stripped): its
-    verdict lines, or ReleaseError if any failed."""
+    """Each of the two staged state schemas against the executable's bytes (tools/state_schema.py --verify
+    --stripped), one run per schema, each on copies of its own: their verdict lines, or ReleaseError if any failed."""
     absent = [str(p) for p in SCHEMA_TOOL_FILES if not p.is_file()]
     if absent:
         raise ReleaseError(f"state schemas: no {', '.join(absent)}: run packaging/linux_release.py from a checkout "
                            "of the port; nothing written")
     by_rel = {f["rel"]: f for f in files}
     passed, failed = [], []
-    scratch = Path(tempfile.mkdtemp(prefix="xenogears-pc-schema-"))
-    try:
-        for schema, exe in SCHEMAS.items():
-            if schema not in by_rel:
-                continue
+    for schema in SCHEMAS:
+        if schema not in by_rel:
+            failed.append(f"state schema {schema}: not in the stage")
+            continue
+        scratch = Path(tempfile.mkdtemp(prefix="xenogears-pc-schema-"))
+        try:
             copies = []
-            for rel in (exe, schema):
+            for rel in (EXECUTABLE, schema):
                 copy = scratch / PurePosixPath(rel).name
                 copy.write_bytes(by_rel[rel]["data"])
                 os.chmod(copy, 0o400)
@@ -495,19 +524,19 @@ def check_schemas(files: list[dict]) -> list[str]:
                 continue
             said = (done.stdout + done.stderr).decode("utf-8", "replace").replace(str(scratch) + "/", "").strip()
             if done.returncode != 0 or any(hashlib.sha256(c.read_bytes()).hexdigest() != by_rel[r]["sha256"]
-                                           for c, r in zip(copies, (exe, schema))):
-                failed.append(f"state schema {schema} FAILED against {exe}: {said[-600:]}")
+                                           for c, r in zip(copies, (EXECUTABLE, schema))):
+                failed.append(f"state schema {schema} FAILED against {EXECUTABLE}: {said[-600:]}")
             else:
                 passed.append(f"{schema}: {said.splitlines()[-1] if said else 'verified'}")
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-    if failed:
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+    if failed or len(passed) != len(SCHEMAS):
         raise ReleaseError("\n".join(failed + ["the state schemas did not all pass; nothing written"]))
     return passed
 
 
-def audit(files: list[dict], builds: dict[str, Path], ver: str) -> list[str]:
-    """Every staged executable through this checkout's auditor; the verdicts, or ReleaseError if any failed."""
+def audit(files: list[dict], build: Path, ver: str) -> list[str]:
+    """The staged executable through this checkout's auditor, once; its verdict, or ReleaseError if it failed."""
     absent = [str(p) for p in AUDITOR_FILES if not p.is_file()]
     if absent:
         raise ReleaseError(f"payload audit: no {', '.join(absent)}: run packaging/linux_release.py from a checkout "
@@ -519,9 +548,9 @@ def audit(files: list[dict], builds: dict[str, Path], ver: str) -> list[str]:
     scratch = Path(tempfile.mkdtemp(prefix="xenogears-pc-audit-"))
     try:
         for f in files:
-            if f["rel"] in EXECUTABLES:
+            if f["rel"] == EXECUTABLE:
                 try:
-                    passed.append(audit_executable(f, builds[f["rel"]], ver, len(images), scratch))
+                    passed.append(audit_executable(f, build, ver, len(images), scratch))
                 except (ReleaseError, OSError) as error:
                     failed.append(str(error))
     finally:
@@ -531,8 +560,7 @@ def audit(files: list[dict], builds: dict[str, Path], ver: str) -> list[str]:
     if not failed and fingerprint(inputs) != before:
         failed.append("payload audit: the auditor, the module list or an image changed during the audit")
     if failed or not passed:
-        raise ReleaseError("\n".join(failed + [f"passed: {line}" for line in passed]
-                                     + ["the payload audit did not pass every executable; nothing written"]))
+        raise ReleaseError("\n".join(failed + ["the payload audit did not pass the executable; nothing written"]))
     return passed
 
 
@@ -611,21 +639,15 @@ def undo(written: list[Path], temps: list[Path], made: list[Path], out_dir: Path
     return "; ".join(notes) or f"no asset written in {out_dir}"
 
 
-def package(tag: str, stage: Path, out_dir: Path, ver: str, build: Path,
-            enhanced_build: Path | None = None) -> dict:
-    """The tarball of one stage and its .sha256, written into out_dir as new files once every executable passed."""
+def package(tag: str, stage: Path, out_dir: Path, ver: str, build: Path) -> dict:
+    """The tarball of one stage and its .sha256, written into out_dir as new files once the executable passed its
+    audit and both state schemas their check."""
     names = release_names(tag)
     files = read_stage(stage)
     packed = tarball_files(files, names["version"])
     if ver not in VERSIONS:
         raise ReleaseError(f"--ver {ver!r} is not one of {', '.join(VERSIONS)}; nothing written")
-    staged = [f["rel"] for f in files if f["rel"] in EXECUTABLES]
-    given = {"bin/xenogears": build, "bin/xenogears-enhanced": enhanced_build}
-    if "bin/xenogears-enhanced" in staged and enhanced_build is None:
-        raise ReleaseError("the stage holds bin/xenogears-enhanced: its audit needs --enhanced-build; nothing written")
-    if "bin/xenogears-enhanced" not in staged and enhanced_build is not None:
-        raise ReleaseError("--enhanced-build given, but the stage holds no bin/xenogears-enhanced; nothing written")
-    builds = {rel: audit_build(given[rel], ver, rel) for rel in staged}
+    build = audit_build(build, ver)
     stage_real, out_real = stage.resolve(), out_dir.resolve()
     if out_real.is_relative_to(stage_real):
         raise ReleaseError(f"--out-dir {out_dir} is inside the stage; nothing written")
@@ -638,7 +660,7 @@ def package(tag: str, stage: Path, out_dir: Path, ver: str, build: Path,
     if taken:
         raise ReleaseError(f"--out-dir {out_dir} already holds {', '.join(taken)}; nothing is overwritten "
                            "(move them, or choose another folder); nothing written")
-    audits = audit(files, builds, ver)
+    audits = audit(files, build, ver)
     schemas = check_schemas(files)
     try:
         unchanged(stage, files)
@@ -677,10 +699,10 @@ def package(tag: str, stage: Path, out_dir: Path, ver: str, build: Path,
 
 
 PACKAGE_SCOPE = ("the packaging step only: the Linux tarball and its .sha256 from a final installed stage, written "
-                 "only after this checkout's tools/payloadcheck.py passed every executable in it; not the port's "
+                 "only after this checkout's tools/payloadcheck.py passed the executable in it; not the port's "
                  "compilation, dependency fetching, signing, the .deb or Windows assets, the SBOM, an upload, or an "
                  "install and start. The stage checks and the payload audit have limits (runs of the module images "
-                 "in the executables, as that auditor finds them) and do not clear the assets for upload by "
+                 "in the executable, as that auditor finds them) and do not clear the assets for upload by "
                  "themselves")
 
 
@@ -691,9 +713,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N")
     p = sub.add_parser("package", help="the tarball and its .sha256 (" + PACKAGE_SCOPE + ")",
                        description="package: " + PACKAGE_SCOPE + ". The stage is what cmake --install --prefix "
-                       "<stage> writes for the port's Linux Release build: bin/xenogears (required), "
-                       "bin/xenogears-enhanced (optional), each executable's state schema in share/xenogears-pc "
-                       "and the licences in " + DOC + ". The two assets are "
+                       "<stage> writes for the port's Linux Release build of both engines (-DXG_ENGINE=both): the "
+                       "one executable, " + EXECUTABLE + ", its desktop entry and icon, the state schema of each "
+                       "engine in share/xenogears-pc and the licences in " + DOC + ". The two assets are "
                        "written into --out-dir as new files; it refuses a folder already holding either.")
     p.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N (N from 0)")
     p.add_argument("--stage", type=Path, required=True, help="the installed prefix, final (only read)")
@@ -701,17 +723,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ver", choices=VERSIONS, required=True,
                    help="the game version the engines were built for; its extracted module images are audited against")
     p.add_argument("--build", type=Path, required=True,
-                   help="the configured CMake build folder bin/xenogears was linked in, configured with "
-                        "-DXG_DIST=ON (only read)")
-    p.add_argument("--enhanced-build", type=Path,
-                   help="the same for bin/xenogears-enhanced: required when the stage holds it")
+                   help="the configured CMake build folder " + EXECUTABLE + " was linked in: the build of both "
+                        "engines (-DXG_ENGINE=both, the Enhanced engine built in its enhanced/ folder), configured "
+                        "with -DXG_DIST=ON (only read)")
     args = ap.parse_args(argv)
     try:
         if args.command == "names":
             for key, value in release_names(args.tag).items():
                 print(f"{key}={value}")
         else:
-            result = package(args.tag, args.stage, args.out_dir, args.ver, args.build, args.enhanced_build)
+            result = package(args.tag, args.stage, args.out_dir, args.ver, args.build)
             for key, value in result.items():
                 for item in value if isinstance(value, list) else [value]:
                     print(f"{key}={item}")

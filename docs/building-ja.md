@@ -53,11 +53,13 @@ build/pc/release/xenogears --setup
 
 ## 強化エンジン
 
-`-DXG_ENGINE=enhanced` を付けると、強化エンジンが `xenogears-enhanced` としてビルドされます。`build/pc/enhanced` にビルドするか `xenogears` と同じ場所に置けば、**F1 → システム（System） → Engine** で 2 つを切り替えられます。
+移植版には 2 つのエンジンがあります。PlayStation と同じ動作のオリジナルエンジンと、移植版独自の強化エンジンです。リリースのパッケージには、どれも両方のエンジンを含む 1 つの実行ファイル `xenogears` が入っています。エンジンは初回起動時のセットアップ画面か **F1 → システム（System） → Engine** で選びます。切り替えるとゲームが再起動します。
+
+`-DXG_ENGINE=both` を付けると、この実行ファイルがビルドされます。両方のエンジンをビルドするので、時間はおよそ 2 倍かかります。開発用には、`-DXG_ENGINE=original`（標準。上の手順で使っています）と `-DXG_ENGINE=enhanced` でエンジンを 1 つだけビルドでき、それぞれ `xenogears` と `xenogears-enhanced` になります。後者を `build/pc/enhanced` にビルドするか `xenogears` と同じ場所に置けば、**F1 → システム → Engine** で 2 つを切り替えられます。
 
 ## Windows
 
-上の手順のあと、`tools/build_windows.sh [--jp] [--debug] [OUTDIR]` を使うと MinGW-w64 で Windows 向けにクロスビルドできます。必要なのは `x86_64-w64-mingw32-gcc`、CMake、Ninja、`glslc` と、3 つのソースの tarball です。tarball は SDL 3 と、シェーダープリセットとムービーパックの AV1 動画に使う glslang と dav1d（Meson）です。それぞれのバージョン、URL、SHA-256 は `tools/deps.json` にあります。`python tools/deps.py fetch` はこれらを `tools/toolchain-src` にダウンロードし、SHA-256 が一致したファイルだけを残します。ビルドそのものは何もダウンロードしません。`--dist` を付けると配布用のビルドになり、実行ファイルにビルドしたマシンのパスもリンクした時刻も残りません。成果物は標準で `build/pc/dist/xenogears-us-windows-x86_64` に作られ、`xenogears.exe`、`xenogears-enhanced.exe`、`SDL3.dll` が入ります。リリースも同じ方法でビルドしますが、ホストの MinGW-w64 ではなく、バージョンを固定した Debian のビルド環境とその MinGW-w64 を使います（下記）。
+上の手順のあと、`tools/build_windows.sh [--jp] [--debug] [OUTDIR]` を使うと MinGW-w64 で Windows 向けにクロスビルドできます。必要なのは `x86_64-w64-mingw32-gcc`、CMake、Ninja、`glslc` と、3 つのソースの tarball です。tarball は SDL 3 と、シェーダープリセットとムービーパックの AV1 動画に使う glslang と dav1d（Meson）です。それぞれのバージョン、URL、SHA-256 は `tools/deps.json` にあります。`python tools/deps.py fetch` はこれらを `tools/toolchain-src` にダウンロードし、SHA-256 が一致したファイルだけを残します。ビルドそのものは何もダウンロードしません。`--dist` を付けると配布用のビルドになり、実行ファイルにビルドしたマシンのパスもリンクした時刻も残りません。成果物は標準で `build/pc/dist/xenogears-us-windows-x86_64` に作られ、両方のエンジンを含む `xenogears.exe` と `SDL3.dll` が入ります。リリースも同じ方法でビルドしますが、ホストの MinGW-w64 ではなく、バージョンを固定した Debian のビルド環境とその MinGW-w64 を使います（下記）。
 
 ## デスクトップ向けリリースパッケージ
 
@@ -68,13 +70,15 @@ bash build-release.sh --fetch-only --cache release-cache
 bash build-release.sh --discs bin --cache release-cache --version YYYY.MM.N --out release
 ```
 
-2 つ目のコマンドは北米版ディスク 1 のイメージを使い、オフラインでビルドします。中身の検査に通ると、Windows のインストーラーと ZIP、Linux の tarball、Ubuntu amd64 の `.deb` を書き出します。tarball と Windows のパッケージには両方のエンジンが、`.deb` にはオリジナルエンジンが入ります。
+2 つ目のコマンドは北米版ディスク 1 のイメージを使い、オフラインでビルドします。中身の検査に通ると、Windows のインストーラーと ZIP、Linux の tarball、Ubuntu amd64 の `.deb` を書き出します。どのパッケージにも、両方のエンジンを含む 1 つの実行ファイル `xenogears` が入ります。
 
 ## アップデート
 
 リリースのパッケージは、新しいリリースが出ているかを確認できます。確認するかどうかは初回起動時に尋ねます。答えは F1 > System > Updates で変えられ、`settings.ini` の `update_check=off` で確認を止められます。確認は 1 日に 1 回までで、GitHub のリリースから小さなファイルを 2 つ（アップデートの一覧とその署名）取得します。リクエストにはあなたやお使いのコピーについての情報を含みません。署名が検証できない一覧は使いません。Linux では確認にシステムの libcurl（`libcurl.so.4`）を使い、ない場合は確認しません。
 
 新しいリリースが出ると、F1 > System > Updates に表示されます。Windows のインストーラー版と ZIP 版、Linux の tarball、Android アプリは自分でインストールします（Install and restart）。`.deb`、Arch、Gentoo のパッケージは新しいリリースが出たことを知らせるだけなので、パッケージマネージャーで更新してください。アップデートを確認するリリースのセーブステートのスロットは、そうしたほかのリリースでも、古いものでも新しいものでも読み込めます。「This version only」と表示されるスロットは、作ったリリースでしか読み込めません。
+
+以前のリリースには強化エンジン用の 2 つ目の実行ファイルがあり、そのリリースのアップデートは新しいリリースの中にそれを探します。そうしたリリースを強化エンジンで遊んでいて Install and restart が失敗したときは、新しいリリースをダウンロードして、一度だけ手動でインストールしてください。
 
 ### APT リポジトリ
 
@@ -105,4 +109,4 @@ bash build-release.sh --tables xenogears-pc-VERSION-link-tables.tar.gz --out rel
 
 チェックアウトに `asm/` フォルダーがなく、表を `port/link-tables` に展開してあれば、通常の CMake のビルドも表からリンクします（`-DXG_LINK_FROM=tables` で指定できます）。表はビルド環境のコンパイラーに合わせてあるので、別のコンパイラーがオブジェクトのデータを違う並びに置いたところで、ビルドは古いソースデータ計画（stale plan）として止まります。
 
-ディスクがある場合は、`bash build-release.sh --discs bin --write-tables port/link-tables` で自分のチェックアウトに合った表を書き出せます。このコマンドは Linux 向けと Windows 向けのエンジンをビルドして検査するだけで、パッケージは作りません。
+ディスクがある場合は、`bash build-release.sh --discs bin --write-tables port/link-tables` で自分のチェックアウトに合った表を書き出せます。このコマンドは Linux 向けと Windows 向けの実行ファイルをビルドして検査するだけで、パッケージは作りません。

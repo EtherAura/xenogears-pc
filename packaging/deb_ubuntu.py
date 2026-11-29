@@ -46,9 +46,11 @@ The steps, each named in the failure message when it fails:
   tools         cmake, ninja, cpack, dpkg, dpkg-deb, dpkg-shlibdeps on PATH
   architecture  dpkg --print-architecture says amd64 (the first command run)
   configure     cmake -S <source>/port -B <build> -G Ninja
-                -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US -DXG_EXTRAS=ON
-                -DXG_PACKAGE_VERSION=<the tag without its v>: deb_build.py's
-                documented configuration, every other option at its default
+                -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US -DXG_ENGINE=both
+                -DXG_EXTRAS=ON -DXG_PACKAGE_VERSION=<the tag without its v>:
+                deb_build.py's documented configuration (the one executable
+                that holds both engines; its build step builds the Enhanced
+                engine in <build>/enhanced), every other option at its default
   package       python -I -B packaging/deb_build.py --build-dir <build> --tag
                 <tag> --out-dir <out> --audit-source <source>, without
                 --shlibdeps-private-dir: the build, cpack, the package's files,
@@ -230,7 +232,7 @@ def package(source: Path, build_arg: Path, tag: str, out_arg: Path) -> list[Path
         raise StepError("architecture", f"dpkg architecture is {result.stdout.strip()!r}, not {WANT_ARCH!r}")
 
     result = run("configure", [tools["cmake"], "-S", source.resolve() / "port", "-B", build, "-G", "Ninja",
-                               "-DCMAKE_BUILD_TYPE=Release", "-DXG_VERSION=US", "-DXG_EXTRAS=ON",
+                               "-DCMAKE_BUILD_TYPE=Release", "-DXG_VERSION=US", "-DXG_ENGINE=both", "-DXG_EXTRAS=ON",
                                f"-DXG_PACKAGE_VERSION={version}"], env)
     if result.returncode != 0:
         raise failed("configure", "cmake", result)

@@ -18,8 +18,11 @@
 3. The template agrees with the port's rules: the tarball name and prefix of
    the release-source workflow, the CMake requirements (SDL3, Vulkan with glslc,
    glslang, dav1d, Python, Ninja) as depends/makedepends, the Ubuntu package's
-   configure options, install rule and Vulkan loader dependency, makepkg's LTO
-   off (the game C's partial link), and the version accepted by deb.cmake.
+   configure options (both engines in one executable, -DXG_ENGINE=both, as
+   packaging/deb_ubuntu.py configures it; never one engine), install rules
+   (which install both engines' state schemas and one desktop entry) and
+   Vulkan loader dependency, makepkg's LTO off (the game C's partial link),
+   and the version accepted by deb.cmake.
 4. Refusals, exit 1 with nothing written (an earlier PKGBUILD left as it was):
    a missing, empty, malformed, multi-line or non-ASCII checksum, uppercase or
    short digests, a checksum of another tarball, a tarball whose name or bytes
@@ -250,6 +253,24 @@ def port_rules(text: str) -> None:
           "package() installs by the port's install rules into /usr, licences under /usr/share/licenses")
     check(re.search(r"^\s+-DXG_INSTALL_KIND=arch$", text, re.M) is not None,
           "build() names the package arch (release.txt's kind, port/cmake/deb.cmake)")
+    # Both engines in the one executable, as the Ubuntu release's own configure (packaging/deb_ubuntu.py): every
+    # package holds both, and the port's install rules then install each engine's state schema and one desktop entry.
+    ubuntu = (OVERLAY / "deb_ubuntu.py").read_text()
+    engines = re.findall(r"-DXG_ENGINE=(\w*)", text)  # (the header comment names it too)
+    check('"-DXG_ENGINE=both"' in ubuntu and set(engines) == {"both"}
+          and len(re.findall(r"^        -DXG_ENGINE=both \\$", text, re.M)) == 1,
+          f"build() configures both engines in one executable, -DXG_ENGINE=both, as the Ubuntu release does, and "
+          f"names no other engine ({engines})")
+    check('set_property(CACHE XG_ENGINE PROPERTY STRINGS original enhanced both)' in cmake
+          and 'set(XG_OTHER_STATE_SCHEMA_FILE "xenogears-enhanced.xgschema")' in cmake
+          and 'install(FILES "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}" DESTINATION share/xenogears-pc)' in deb
+          and 'install(FILES "${CMAKE_BINARY_DIR}/${XG_OTHER_STATE_SCHEMA_FILE}" DESTINATION share/xenogears-pc)' in deb,
+          "the port has that build, and its install rules put both engines' state schemas in share/xenogears-pc")
+    check("xenogears-enhanced.desktop" not in deb and deb.count("xenogears.desktop") == 1
+          and not (ROOT / "port/cmake/xenogears-enhanced.desktop").exists()
+          and "xenogears-enhanced" not in text.replace("xenogears-enhanced.xgschema", ""),
+          "one desktop entry, xenogears.desktop: the port has none for an executable of the Enhanced engine alone, and "
+          "the template names no such executable")
     check("pc_link links each module with ld -r" in cmake and "options=('!lto'" in text,
           "makepkg's LTO off: the game C's per-module partial link needs ordinary objects")
     check("python tools/pc_sources.py" in text and "XG_SOURCES_CMAKE" in cmake,
@@ -409,6 +430,17 @@ NOT_PACKAGED = {
 }
 
 
+# Lines of the port's CMake that name the compiler's flags and set none, and why: each must be there once, exactly
+# as shown, and what it reads must go where shown; every other line that names the flags fails the check.
+FLAG_READERS = {
+    # An executable with both engines (XG_ENGINE=both): each engine's part is linked on its own (the compiler
+    # driver's -r) with the flags the build type gives an executable's link, read here and passed on as they are.
+    "port/CMakeLists.txt": (
+        'separate_arguments(xg_part_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${xg_part_config}}")',
+        'COMMAND "${CMAKE_CXX_COMPILER}" ${xg_part_flags} '),
+}
+
+
 def port_flag_sources() -> None:
     """The port's CMake leaves the optimisation and NDEBUG to the build type (the fixture stands in for it)."""
     top = (ROOT / "port/CMakeLists.txt").read_text()
@@ -422,9 +454,16 @@ def port_flag_sources() -> None:
               f"({setters or 'none sets it'})")
     files = [p for p in [ROOT / "port/CMakeLists.txt", *sorted((ROOT / "port").rglob("*.cmake"))]
              if p.relative_to(ROOT).as_posix() not in NOT_PACKAGED]
+    for rel, (reader, use) in FLAG_READERS.items():
+        text = (ROOT / rel).read_text()
+        name = reader.split("(", 1)[1].split()[0]
+        check(text.count(reader) == 1 and text.count(use) == 1 and text.count(name) == 2,
+              f"{rel} reads the build type's own flags once ({name}) and only hands them to the link of an engine's "
+              f"part: it sets none")
     found = [f"{p.relative_to(ROOT)}:{n}" for p in files
              for n, line in enumerate(p.read_text().splitlines(), 1)
              if not line.lstrip().startswith("#") and "glslc" not in line  # glslc -O optimises shaders, not C
+             and line.strip() != FLAG_READERS.get(p.relative_to(ROOT).as_posix(), ("",))[0]
              and re.search(r"CMAKE_(C|CXX)_FLAGS|set\(\s*CMAKE_BUILD_TYPE|(?<![\w-])-O[0-3sgz]?\b|NDEBUG",
                            line)]
     check(not found, f"port CMake sets no optimisation, NDEBUG or build type of its own ({found or 'none'})")

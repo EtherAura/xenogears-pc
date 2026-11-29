@@ -26,12 +26,17 @@
    Python (not isolated) that imports a sibling module in the fixture source
    tree's tools/; dpkg answers --print-architecture from the fixture and
    passes everything else to the real dpkg; deb_build.py and deb_assets.py
-   run unchanged with the real dpkg-deb. Accepted: public and private
+   run unchanged with the real dpkg-deb. The stub configure writes the cache
+   its arguments give: XG_ENGINE both only when -DXG_ENGINE=both was passed
+   (the release's one executable with both engines), CMake's default
+   otherwise. Accepted: public and private
    layouts, an empty build folder, build and output inside the source tree's
    build/ (only the documented paths change, no __pycache__), metacharacter
    paths given relative to another working folder, and the variables that
    are not on the refused list. The fixture auditor checks that its input
-   is the executable from the synthetic package.
+   is the executable from the synthetic package, once, and the fixture schema
+   check that each of the package's two state schemas (one per engine) comes
+   to it with that same executable.
    Refused (exit 1, the step named, no success line, output bytes and times
    unchanged; before configure also the build folder unchanged and no command
    run): every non-empty build folder (contaminated caches, a compatible
@@ -39,7 +44,10 @@
    unsafe paths, missing inputs and helpers, bad tags, wrong OS, version,
    architecture, each refused variable, missing tools, configure failure and
    deb_build.py's own failures (build, cpack, inputs, package, payload, strict
-   Depends). Two failures injected by the harness after deb_build.py's real
+   Depends; among them a copy of deb_ubuntu.py that configures one engine, a
+   package with the Enhanced engine's own executable, one without that
+   engine's state schema and one whose schema fails its check). Two failures
+   injected by the harness after deb_build.py's real
    staging (its exit status changed; one staged file taken away): exit 1, no
    success line, the message names what the output folder holds, and nothing
    is deleted.
@@ -168,7 +176,9 @@ elif TOOL == "cmake" and "-S" in args:
     build = Path(args[args.index("-B") + 1])
     build.mkdir(parents=True, exist_ok=True)
     version = [a for a in args if a.startswith("-DXG_PACKAGE_VERSION=")][0].split("=", 1)[1]
-    cache = dict(mode["cache"], **{"XG_PACKAGE_VERSION:STRING": version})
+    # (XG_ENGINE as the configure gave it; CMake's default, the Original engine alone, when it gave none)
+    engine = ([a for a in args if a.startswith("-DXG_ENGINE=")] or ["-DXG_ENGINE=original"])[-1].split("=", 1)[1]
+    cache = dict(mode["cache"], **{"XG_PACKAGE_VERSION:STRING": version, "XG_ENGINE:STRING": engine})
     (build / "CMakeCache.txt").write_text("# fixture cache\\n" + "".join(f"{k}={v}\\n" for k, v in cache.items()))
     (build / "CPackConfig.cmake").write_text("# fixture\\n" + "".join(f'set({k} "{v}")\\n' for k, v in mode["cpack"].items()))
 elif TOOL == "cmake":
@@ -202,16 +212,20 @@ flag, ver_flag, ver, build_flag, build, exe_flag, exe = sys.argv[1:]
 if (flag, ver_flag, ver, build_flag, exe_flag) != ("--dist", "--ver", "us", "--build", "--exe") or \
         not (Path(build) / "CMakeCache.txt").is_file() or Path(exe).read_bytes() != {FIXTURE_ELF.encode()!r}:
     sys.exit(13)
-print(f"retail module data in {{exe}} (US): 1 module images, runs of >= 16 bytes")
+print(f"retail module data in {{exe}} (US, both engines): 1 module images, runs of >= 16 bytes")
 print("payload ok: fixture bytes supplied to the stub auditor")
 '''
+SCHEMA_REFUSED = "refused by the FIXTURE schema check"  # in a fixture schema: the stub below refuses it
 SCHEMA_STUB = f'''# FIXTURE schema check: checks only argv and the bytes of the packaged fixture.
 from pathlib import Path
 import sys
 verify, packed, image_flag, image, stripped = sys.argv[1:]
-if (verify, image_flag, stripped) != ("--verify", "--image", "--stripped") or \
+if (verify, image_flag, stripped) != ("--verify", "--image", "--stripped") or Path(image).name != "xenogears" or \
         Path(image).read_bytes() != {FIXTURE_ELF.encode()!r} or not Path(packed).read_bytes().startswith(b"XGSCHEMA"):
     sys.exit(14)
+if {SCHEMA_REFUSED.encode()!r} in Path(packed).read_bytes():
+    print(f"state_schema: {{Path(packed).name}}: it was read from another image (fixture)", file=sys.stderr)
+    sys.exit(1)
 print(f"state-schema: {{Path(packed).name}} describes {{Path(image).name}} (fixture), stripped")
 '''
 # Options that pick a CPU above baseline x86-64 (or name one: native, x86-64-v2..v4).
@@ -409,9 +423,15 @@ class Runner:
                   f"tree's tools/ with bytecode writing off; no __pycache__ in the tree ({lines}, {pycaches(abs_src) or 'none'})")
         rb = abs_build.resolve()
         check(entries[1][1] == ["-S", str(abs_src.resolve() / "port"), "-B", str(rb), "-G", "Ninja",
-                                "-DCMAKE_BUILD_TYPE=Release", "-DXG_VERSION=US", "-DXG_EXTRAS=ON",
+                                "-DCMAKE_BUILD_TYPE=Release", "-DXG_VERSION=US", "-DXG_ENGINE=both", "-DXG_EXTRAS=ON",
                                 f"-DXG_PACKAGE_VERSION={VERSION}"],
-              f"{what}: the shipping configure arguments, unsplit ({entries[1][1]})")
+              f"{what}: the shipping configure arguments (both engines in one executable), unsplit ({entries[1][1]})")
+        said = [line for line in result.stdout.splitlines() if " in the .deb: " in line]
+        check([line.split(" in the .deb: ")[0] for line in said]
+              == ["xenogears", *(Path(schema).name for schema in cdb.SCHEMAS)]
+              and said[0].split(": ", 1)[1].startswith("payload ok:") and all("describes xenogears" in s for s in said[1:]),
+              f"{what}: the packaged executable audited once, then each engine's state schema checked against it "
+              f"({said})")
         check(entries[2][1] == ["--build", str(rb), "--config", "Release"]
               and entries[3][1][:4] == ["-G", "DEB", "-C", "Release"]
               and not any("PRIVATE_DIRS" in a for a in entries[3][1]),
@@ -656,7 +676,7 @@ def check_fixtures(work: Path) -> None:
     port = str(src.resolve() / "port")
     compatible = {"CMAKE_HOME_DIRECTORY:INTERNAL": port, "CMAKE_GENERATOR:INTERNAL": "Ninja",
                   "CMAKE_BUILD_TYPE:STRING": "Release", "XG_VERSION:STRING": "US", "XG_EXTRAS:BOOL": "ON",
-                  "XG_ENGINE:STRING": "original", "XG_PACKAGE_VERSION:STRING": VERSION}
+                  "XG_ENGINE:STRING": "both", "XG_PACKAGE_VERSION:STRING": VERSION}
     contaminants = (("XG_MARCH=native", {"XG_MARCH:STRING": "native"}), ("XG_LTO OFF", {"XG_LTO:BOOL": "OFF"}),
                     ("XG_GLSLANG OFF", {"XG_GLSLANG:BOOL": "OFF"}), ("XG_DAV1D OFF", {"XG_DAV1D:BOOL": "OFF"}),
                     ("XG_PIE ON", {"XG_PIE:BOOL": "ON"}), ("XG_SHARED ON", {"XG_SHARED:BOOL": "ON"}),
@@ -780,6 +800,13 @@ def check_fixtures(work: Path) -> None:
     weak = cdb.fixture_deb(work, "depends-vulkan-only", audited_files, depends="libvulkan1")
     noexe = cdb.fixture_deb(work, "no-executable", cdb.good_files(usr__bin__xenogears=None))
     wrong = cdb.fixture_deb(work, "wrong-payload", cdb.good_files(usr__bin__xenogears=(FIXTURE_ELF + "added", 0o755)))
+    key = lambda path: path.replace("/", "__")
+    alone = cdb.fixture_deb(work, "engine-alone", dict(audited_files, **{cdb.ENGINE_ALONE[0]: (FIXTURE_ELF, 0o755)}))
+    one_schema = cdb.fixture_deb(work, "one-schema", cdb.good_files(**{"usr__bin__xenogears": (FIXTURE_ELF, 0o755),
+                                                                      key(cdb.SCHEMAS[1]): None}))
+    bad_schemas = {schema: cdb.fixture_deb(work, "bad-" + Path(schema).stem, cdb.good_files(**{
+        "usr__bin__xenogears": (FIXTURE_ELF, 0o755), key(schema): (f"XGSCHEMA fixture, {SCHEMA_REFUSED}\n", 0o644)}))
+        for schema in cdb.SCHEMAS}
     for what, bin_dir, step, expect, cmds in (
             ("the build fails", make_bin(work, "build-fail", good, build="fail"), "package/build",
              ("fixture: the build failed",), ["arch", "configure", "build"]),
@@ -789,12 +816,44 @@ def check_fixtures(work: Path) -> None:
              cpack={"CPACK_DEBIAN_PACKAGE_ARCHITECTURE": "arm64"}), "package/inputs", ("arm64",), ["arch", "configure"]),
             ("a package without the executable", make_bin(work, "no-exe", noexe), "package/package",
              ("missing usr/bin/xenogears",), ["arch", "configure", "build", "cpack"]),
+            ("a package with the Enhanced engine's own executable too", make_bin(work, "engine-alone", alone),
+             "package/package", (f"unexpected {cdb.ENGINE_ALONE[0]} (of an executable of the Enhanced engine alone",),
+             ["arch", "configure", "build", "cpack"]),
+            ("a package without the Enhanced engine's state schema", make_bin(work, "one-schema", one_schema),
+             "package/package", (f"missing {cdb.SCHEMAS[1]}",), ["arch", "configure", "build", "cpack"]),
+            *((f"the schema check refuses the packaged {Path(schema).name}",
+               make_bin(work, "bad-" + Path(schema).stem, bad), "package/payload",
+               (f"the packaged state schema {Path(schema).name} did not pass state_schema.py --verify --stripped",
+                "another image"), ["arch", "configure", "build", "cpack"]) for schema, bad in bad_schemas.items()),
             ("auditor rejects the packaged bytes", make_bin(work, "wrong-payload", wrong), "package/payload",
              ("did not pass payloadcheck", "exit 13"), ["arch", "configure", "build", "cpack"]),
             ("strict Depends: libvulkan1 alone (as this host's real package)", make_bin(work, "weak", weak),
              "package/companions", ("no mandatory libsdl3-0", "no mandatory libc6"),
              ["arch", "configure", "build", "cpack"])):
         r.refused(what, script, src, nb(), out_folder(work, "o"), step, expect, bin_dir=bin_dir, commands=cmds)
+
+    # One engine: a copy of deb_ubuntu.py whose configure names no engine (CMake's default, the Original alone),
+    # or the Enhanced engine alone, is refused by the unchanged deb_build.py before anything is built.
+    engine = '"-DXG_ENGINE=both", '
+    for label, new, said in (("no engine", "", "original"), ("the Enhanced engine alone", '"-DXG_ENGINE=enhanced", ', "enhanced")):
+        esrc, escript = make_source(work, "one-engine-" + slug(label))
+        text = escript.read_text()
+        check(text.count(engine) == 1, f"fixture deb_ubuntu.py configuring {label} (a labelled test change of a copy)")
+        escript.write_text(text.replace(engine, new))
+        r.refused(f"a copy of deb_ubuntu.py that configures {label}", escript, esrc, nb(), out_folder(work, "o"),
+                  "package/inputs", (f"XG_ENGINE is {said!r}, not 'both'", "the one executable with both engines"),
+                  bin_dir=full, commands=["arch", "configure"])
+
+    # An auditor whose heading does not say it audited the packaged executable as one that holds both engines
+    # (FIXTURE: the stub's heading changed in a labelled copy of the source tree): refused, whatever its verdict.
+    asrc, ascript = make_source(work, "one-engine-auditor")
+    stub = asrc / "tools/payloadcheck.py"
+    check(stub.read_text().count("(US, both engines)") == 1, "fixture auditor with a one-engine heading (a labelled "
+                                                             "test change of a copy)")
+    stub.write_text(stub.read_text().replace("(US, both engines)", "(US)"))
+    r.refused("the auditor audits the packaged executable as one engine's", ascript, asrc, nb(), out_folder(work, "o"),
+              "package/payload", ("did not pass payloadcheck --dist (exit 0)", "audited with both engines"),
+              bin_dir=full, commands=["arch", "configure", "build", "cpack"])
 
     left = {p.name: pycaches(p) for p in sorted((work / "sources").iterdir()) if pycaches(p)}
     check(not left, f"no fixture source tree holds a __pycache__ after all runs ({left or 'none'})")

@@ -16,6 +16,20 @@
  * starts the other executable with the same arguments and inherited streams,
  * waits for it and exits with its code.
  *
+ * One executable with both engines (port/CMakeLists.txt XG_ENGINE=both, the
+ * build that is handed out; XG_ENGINE_BOTH here): each engine is a part of the
+ * same file, with this platform layer compiled into each, and the file's own
+ * main (port/src/launcher/engines.c) calls one part's entry. It starts with
+ * the Original's, whose main returns ENGINE_PASS at once when the setting
+ * names the other engine (enginePass, before anything of the game has
+ * started), and main then calls the Enhanced's: no second process. A change
+ * of engine later (the setup screen, F1 > System > Engine's restart) starts
+ * this same file again with XG_ENGINE_PICK=original|enhanced, which main
+ * obeys without asking. The engine that runs sets it in its own process too,
+ * so what the game starts from there (netplay's child, an update's restart)
+ * runs the same engine. Read and set through the C library, not SDL's copy
+ * of the environment: main has no SDL.
+ *
  * Android (xg-mrj.3.21) has no executables: the app's loader picks the game
  * library of the engine the setting asks for (port/android/loader/xgloader.c:
  * libxenogears-<region>.so or libxenogears-enhanced-<region>.so) and says
@@ -39,6 +53,7 @@
 
 #include "engine.h"
 #include "android.h"
+#include "net.h"
 #include "settings.h"
 
 #ifndef XG_ENGINE_ENHANCED
@@ -71,8 +86,8 @@ int engineSetting(void) {
 }
 
 void engineSetSetting(int e) {
-    settingsDescribe("engine", "engine: original (the game as the PS1 ran it) or enhanced (the Enhanced engine, "
-                               "xenogears-enhanced); XG_ENGINE overrides for one run");
+    settingsDescribe("engine", "engine: original (the game as the PS1 ran it) or enhanced (the port's Enhanced "
+                               "engine); XG_ENGINE overrides for one run");
     settingsSet("engine", engineName(e));
 }
 
@@ -80,6 +95,25 @@ static int exists(const char* path) {
     SDL_PathInfo info;
     return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
 }
+
+#if defined(XG_ENGINE_BOTH) && !defined(__ANDROID__)
+/* This executable's own file: both engines are in it. By its real name where the system has one
+ * (Linux: /proc/self/exe's target; started as /proc/self/exe the process would be called "exe"). */
+static const char* selfExecutable(void) {
+    static char self[4096];
+    if (self[0] != '\0') return self;
+#if defined(__linux__)
+    ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (n > 0) {
+        self[n] = '\0';
+        if (exists(self)) return self;
+    }
+    self[0] = '\0';
+#endif
+    if (!netSelfPath(self, sizeof self)) self[0] = '\0';
+    return self[0] != '\0' ? self : NULL;
+}
+#endif
 
 const char* engineExecutable(int e) {
 #ifdef __ANDROID__
@@ -93,6 +127,10 @@ const char* engineExecutable(int e) {
 #endif
     return found;
 #endif
+#ifdef XG_ENGINE_BOTH
+    (void)e;
+    return selfExecutable(); /* either engine: this file */
+#else
     const char* name = e == ENGINE_ENHANCED ? "xenogears-enhanced" : "xenogears";
 #ifdef _WIN32
     const char* ext = ".exe";
@@ -115,6 +153,7 @@ const char* engineExecutable(int e) {
     if (exists(found)) return found;
 #endif
     return NULL;
+#endif
 }
 
 static int isDir(const char* path) {
@@ -131,6 +170,27 @@ char* enginePackDir(const char* name, char* out, unsigned long size) {
     const char* base = SDL_GetBasePath();
     snprintf(out, size, "%s%s", base != NULL ? base : "", name);
     if (isDir(out)) return out;
+#ifdef XG_ENGINE_BOTH
+#ifdef XG_ROOT
+    /* Run from the repository: where a build of this engine alone finds it, its own build
+     * directory, then the other engine's. */
+    for (int i = 0; i < 2; i++) {
+        int enhanced = (engineThis() == ENGINE_ENHANCED) != (i == 1);
+#ifdef VERSION_JP
+        const char* dir = enhanced ? "enhanced-jp" : "release-jp";
+#else
+        const char* dir = enhanced ? "enhanced" : "release";
+#endif
+        char candidate[4096];
+        snprintf(candidate, sizeof candidate, "%s/build/pc/%s/%s", XG_ROOT, dir, name);
+        if (isDir(candidate)) {
+            snprintf(out, size, "%s", candidate);
+            return out;
+        }
+    }
+#endif
+    return out;
+#else
     /* beside the other engine's executable */
     const char* other = engineExecutable(engineThis() == ENGINE_ENHANCED ? ENGINE_ORIGINAL : ENGINE_ENHANCED);
     if (other != NULL) {
@@ -150,6 +210,7 @@ char* enginePackDir(const char* name, char* out, unsigned long size) {
     }
     snprintf(out, size, "%s%s", base != NULL ? base : "", name);
     return out;
+#endif
 }
 
 void engineInit(int argc, char** argv) {
@@ -161,10 +222,13 @@ const char* engineNote(void) {
     return note;
 }
 
-/* Start the executable in this process's place. Returns only on failure. */
-static void handOver(const char* exe) {
+/* Start the executable in this process's place, as engine e. Returns only on failure. */
+static void handOver(const char* exe, int e) {
     fflush(stdout);
     fflush(stderr);
+#ifndef XG_ENGINE_BOTH
+    (void)e; /* the executable is the engine */
+#endif
 #ifdef __ANDROID__
     (void)exe;
     androidRestart(); /* the app again, in a new process: its loader picks the library */
@@ -180,6 +244,9 @@ static void handOver(const char* exe) {
         return;
     }
     SDL_SetEnvironmentVariable(env, "XG_ENGINE_LAUNCHED", "1", true);
+#ifdef XG_ENGINE_BOTH
+    SDL_SetEnvironmentVariable(env, "XG_ENGINE_PICK", engineName(e), true);
+#endif
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args);
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_INHERITED);
@@ -200,9 +267,43 @@ static void handOver(const char* exe) {
     args[0] = (char*)exe;
     for (int i = 1; i < argcSaved; i++) args[i] = argvSaved[i];
     setenv("XG_ENGINE_LAUNCHED", "1", 1);
+#ifdef XG_ENGINE_BOTH
+    char picked[32] = "";
+    const char* pick = getenv("XG_ENGINE_PICK");
+    if (pick != NULL) snprintf(picked, sizeof picked, "%s", pick);
+    setenv("XG_ENGINE_PICK", engineName(e), 1);
+#endif
     execv(exe, args);
+#ifdef XG_ENGINE_BOTH
+    if (picked[0] != '\0') setenv("XG_ENGINE_PICK", picked, 1);
+    else unsetenv("XG_ENGINE_PICK");
+#endif
     unsetenv("XG_ENGINE_LAUNCHED");
     free(args);
+#endif
+}
+
+int enginePass(void) {
+#if defined(XG_ENGINE_BOTH) && !defined(__ANDROID__)
+    int want = engineSetting();
+    /* Whoever picked this engine on purpose (XG_ENGINE_PICK: a restart into it, a game's child)
+     * is not passed on; engineRedirect then says why the setting's engine is not running. */
+    const char* pick = getenv("XG_ENGINE_PICK");
+    int picked = pick != NULL && SDL_strcasecmp(pick, engineName(engineThis())) == 0;
+    if (want < 0 || want == engineThis() || picked) {
+        if (!picked) { /* staying: what this game starts runs this engine too */
+#ifdef _WIN32
+            _putenv_s("XG_ENGINE_PICK", engineName(engineThis()));
+#else
+            setenv("XG_ENGINE_PICK", engineName(engineThis()), 1);
+#endif
+        }
+        return 0;
+    }
+    settingsAbandon(); /* the other engine's part reads and keeps the settings from here on */
+    return 1;
+#else
+    return 0;
 #endif
 }
 
@@ -287,6 +388,9 @@ void engineRedirect(void) {
     if (exe == NULL) {
 #ifdef __ANDROID__
         snprintf(note, sizeof note, "The %s engine is not part of this app", engineTitle(want));
+#elif defined(XG_ENGINE_BOTH)
+        snprintf(note, sizeof note, "This executable's own file was not found: it cannot start again as the %s engine",
+                 engineTitle(want));
 #else
         snprintf(note, sizeof note, "The %s engine's executable (%s) was not found beside this one",
                  engineTitle(want), want == ENGINE_ENHANCED ? "xenogears-enhanced" : "xenogears");
@@ -295,7 +399,7 @@ void engineRedirect(void) {
         return;
     }
     fprintf(stderr, "engine: starting the %s engine, %s\n", engineTitle(want), exe);
-    handOver(exe);
+    handOver(exe, want);
     snprintf(note, sizeof note, "Could not start %s", exe);
     fprintf(stderr, "engine: %s; running the %s engine\n", note, engineTitle(engineThis()));
 }
@@ -306,6 +410,6 @@ int engineRestart(int e) {
     engineSetSetting(e);
     settingsSave();
     fprintf(stderr, "engine: restarting into the %s engine, %s\n", engineTitle(e), exe);
-    handOver(exe);
+    handOver(exe, e);
     return 0;
 }

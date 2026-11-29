@@ -18,6 +18,7 @@
  * kept to fewer cores (taskset, a cgroup) when none of those is fast.
  */
 
+#define CORES_DEFINE /* this file defines them: not weak here (cores.h) */
 #define _GNU_SOURCE 1 /* sched_getaffinity, CPU_AND, CPU_COUNT */
 
 #include "cores.h"

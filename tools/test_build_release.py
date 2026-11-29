@@ -68,6 +68,88 @@ class ReleaseTests(unittest.TestCase):
             tool.parent.mkdir(parents=True)
             tool.touch()
 
+    @staticmethod
+    def installed(stage: Path, platform: str = "linux", exe: str = "one executable", extra: tuple = ()) -> Path:
+        """What the build of both engines installs into a stage: the one executable and each engine's state schema
+        (extra: more files, as a build of the Enhanced engine alone would leave)."""
+        name = release.EXECUTABLE[platform]
+        for rel in (name, *release.SCHEMAS[platform], *extra):
+            (stage / rel).parent.mkdir(parents=True, exist_ok=True)
+            (stage / rel).write_text(exe if rel == name else rel)
+        return stage
+
+    @staticmethod
+    def tables_of(folder: Path, region: str, platform: str, engine: str) -> Path:
+        """A build's own link tables, as port/CMakeLists.txt XG_WRITE_LINK_TABLES names them (config.txt)."""
+        (folder / "link-tables").mkdir(parents=True, exist_ok=True)
+        (folder / "link-tables/config.txt").write_text(
+            f"{region} {release.TABLES_CONFIG[platform].format(engine=engine)}\n")
+        return folder
+
+    def both_build(self, build: Path, region: str, platform: str) -> Path:
+        """A build of both engines with its tables written: the Original's in it, the Enhanced's in enhanced/."""
+        for engine, folder in release.engine_folders(build).items():
+            self.tables_of(folder, region, platform, engine)
+        return build
+
+    def test_one_executable_per_platform_and_tables_per_engine(self):
+        """The names every part of a release agrees on: one executable with both engines per platform, a state
+        schema per engine beside it, one build folder, the Enhanced engine's build inside it."""
+        self.assertEqual(release.EXECUTABLE, {"linux": "bin/xenogears", "windows": "xenogears.exe"})
+        self.assertEqual(release.SCHEMAS["linux"], ("share/xenogears-pc/xenogears.xgschema",
+                                                    "share/xenogears-pc/xenogears-enhanced.xgschema"))
+        self.assertEqual(release.SCHEMAS["windows"], ("xenogears.xgschema", "xenogears-enhanced.xgschema"))
+        self.assertEqual(release.ENGINE_ALONE["linux"], ("bin/xenogears-enhanced",
+                                                         "share/applications/xenogears-enhanced.desktop"))
+        self.assertEqual(release.ENGINE_ALONE["windows"], ("xenogears-enhanced.exe",))
+        self.assertEqual((release.LINUX_BUILD.format(region="jp"), release.WINDOWS_BUILD.format(region="jp")),
+                         ("jp-both", "win-jp-dist"))
+        self.assertEqual(release.engine_folders(Path("b")), {"original": Path("b"), "enhanced": Path("b/enhanced")})
+        self.assertEqual([release.TABLES_CONFIG[p].format(engine=e) for p in release.PLATFORMS for e in release.ENGINES],
+                         ["original-linux-x86_64", "enhanced-linux-x86_64", "original-windows-x86_64",
+                          "enhanced-windows-x86_64"])
+
+    def test_a_stage_holds_the_one_executable_and_both_schemas(self):
+        """staged_executable(): the executable with each engine's state schema, and nothing of an executable of
+        the Enhanced engine alone, not even a link of that name."""
+        for platform, who in (("linux", "the builder"), ("windows", "the Windows builder")):
+            exe, (original, enhanced) = release.EXECUTABLE[platform], release.SCHEMAS[platform]
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temp:
+                stage = self.installed(Path(temp) / "stage", platform)
+                self.assertEqual(release.staged_executable(stage, platform), stage / exe)
+                for alone in release.ENGINE_ALONE[platform]:
+                    (stage / alone).parent.mkdir(parents=True, exist_ok=True)
+                    for make in (lambda p: p.write_text("enhanced alone"), lambda p: p.symlink_to(Path(exe).name)):
+                        make(stage / alone)
+                        with self.assertRaisesRegex(release.ReleaseError, f"{who} left {alone}: a release holds one "
+                                                                          "executable with both engines"):
+                            release.staged_executable(stage, platform)
+                        (stage / alone).unlink()
+                self.assertEqual(release.staged_executable(stage, platform), stage / exe)
+                # Windows takes a name in any case for the same file; elsewhere another case is another name
+                other_case = stage / release.ENGINE_ALONE[platform][0].upper()
+                other_case.parent.mkdir(parents=True, exist_ok=True)
+                other_case.write_text("enhanced alone")
+                if platform == "windows":
+                    with self.assertRaisesRegex(release.ReleaseError, "left XENOGEARS-ENHANCED.EXE: a release holds one"):
+                        release.staged_executable(stage, platform)
+                else:
+                    self.assertEqual(release.staged_executable(stage, platform), stage / exe)
+                other_case.unlink()
+                for rel, spoil in ((enhanced, lambda p: p.unlink()), (enhanced, lambda p: p.write_text("")),
+                                   (original, lambda p: p.unlink()), (exe, lambda p: p.write_text("")),
+                                   (exe, lambda p: p.unlink())):
+                    kept = (stage / rel).read_bytes() if (stage / rel).exists() else None
+                    spoil(stage / rel)
+                    with self.assertRaisesRegex(release.ReleaseError, f"{who} left no {rel}$"):
+                        release.staged_executable(stage, platform)
+                    if kept:
+                        (stage / rel).write_bytes(kept)
+                (stage / enhanced).unlink()
+                (stage / enhanced).symlink_to(Path(original).name)  # a schema must be a file of its own
+                with self.assertRaisesRegex(release.ReleaseError, f"{who} left no {enhanced}$"):
+                    release.staged_executable(stage, platform)
+
     def test_windows_builder_recipe_is_pinned(self):
         """mingw_debian.Dockerfile: the base by digest, every package but ca-certificates from one archive snapshot
         read after expiry with errors fatal, no file copied in, the shared mount point, a final non-root user."""
@@ -197,21 +279,24 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.linux.call_args.args[0].region, "us")
 
     def test_write_linux_builds_and_packages_as_the_release_does(self):
-        """build_linux_tarball(): the region's split from its disc, both engines by build-linux-executables.sh,
-        linux_release.py package for that region in the builder; only the tarball and its .sha256 reach the folder."""
+        """build_linux_tarball(): the region's split from its disc, the executable with both engines by
+        build-linux-executables.sh, linux_release.py package for that region in the builder, given the one build of
+        both engines; only the tarball and its .sha256 reach the folder. A stage that still holds an executable of
+        the Enhanced engine alone, or lacks an engine's state schema, is refused before anything is packaged."""
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             python, ubuntu, dest = root / "python", root / "ubuntu", root / "local"
             self.tools(python, ubuntu, root / "mingw")
             tag, calls, hosts = "v2026.11.0", [], []
             names = release.linux_release.release_names(tag)
+            self.extra, self.lacks = (), None
 
             def builder(rootfs, tree, build, *command, out=None, writable=False):
                 calls.append(command)
                 if command[0] == "/bin/bash":
-                    for rel in release.ENGINES.values():
-                        (build / "jp-stage" / rel).parent.mkdir(parents=True, exist_ok=True)
-                        (build / "jp-stage" / rel).write_text(rel)
+                    self.installed(build / "jp-stage", extra=self.extra)
+                    if self.lacks:
+                        (build / "jp-stage" / self.lacks).unlink()
                 else:
                     (out / names["tarball"]).write_bytes(b"tarball")
                     (out / names["sha256"]).write_text(f"{hashlib.sha256(b'tarball').hexdigest()}  {names['tarball']}\n")
@@ -240,12 +325,31 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in dest.iterdir()), [names["tarball"], names["sha256"]])
             self.assertEqual(calls[0], ("/bin/bash", "/work/source/packaging/build-linux-executables.sh", "jp", tag))
             package = list(calls[1])
-            self.assertEqual(package[:5], ["python3", "-I", "-B", "/work/source/packaging/linux_release.py", "package"])
-            self.assertEqual(package[package.index("--ver") + 1], "jp")
-            self.assertEqual(package[package.index("--stage") + 1], "/work/build/jp-stage")
+            self.assertEqual(package, ["python3", "-I", "-B", "/work/source/packaging/linux_release.py", "package",
+                                       "--tag", tag, "--stage", "/work/build/jp-stage", "--out-dir", "/work/out",
+                                       "--ver", "jp", "--build", "/work/build/jp-both"])  # one build, no other given
             self.assertIn(["tools/extract.py", "jp", "--image", str(root / "jp.bin"), "--check-image"], hosts)
             self.assertIn(["-s", "-B", "tools/configure.py", "jp"], [h[-4:] for h in hosts])
             self.assertFalse(list(root.glob(".xenogears-release-*")))
+            # the stage is checked before the packaging: no second executable, both schemas
+            args.write_linux = root / "refused"
+            self.stray = False
+            for self.extra, self.lacks, message in (
+                    (("bin/xenogears-enhanced",), None, "the builder left bin/xenogears-enhanced"),
+                    (("share/applications/xenogears-enhanced.desktop",), None, "left share/applications/xenogears-en"),
+                    ((), "share/xenogears-pc/xenogears-enhanced.xgschema", "left no share/xenogears-pc/xenogears-en"),
+                    ((), "share/xenogears-pc/xenogears.xgschema", "left no share/xenogears-pc/xenogears.xgschema")):
+                calls.clear()
+                with self.subTest(message=message), \
+                     patch.object(release.release_inputs, "disc_image", return_value=root / "jp.bin"), \
+                     patch.object(release.release_inputs, "copy_tree"), \
+                     patch.object(release.release_inputs, "module_count", return_value=25), \
+                     patch.object(release, "run", side_effect=host), patch.object(release, "builder", side_effect=builder), \
+                     patch.object(release.shutil, "which", return_value="bwrap"), contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaisesRegex(release.ReleaseError, message):
+                        release.build_linux_tarball(args, root / "cache", python, ubuntu, tag)
+                    self.assertEqual([c[0] for c in calls], ["/bin/bash"])  # built, never packaged
+                    self.assertFalse(args.write_linux.exists())
 
     def test_tree_digest_names_the_sources_not_the_tables(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -267,24 +371,304 @@ class ReleaseTests(unittest.TestCase):
             self.assertNotIn(release.release_inputs.tree_digest(tree), (first, second))
 
     def stage(self, root: Path, digest: str, record=True):
-        stage, tables = root / "stage", root / "tables"
-        for engine, rel in release.ENGINES.items():
-            (stage / rel).parent.mkdir(parents=True, exist_ok=True)
-            (stage / rel).write_text(engine)
-            folder = tables / release.TABLES_CONFIG.format(engine=engine)
+        """A Linux stage and a region's tables: each engine's set records the one executable."""
+        stage, tables = self.installed(root / "stage"), root / "tables"
+        rel = release.EXECUTABLE["linux"]
+        for engine in release.ENGINES:
+            folder = tables / release.TABLES_CONFIG["linux"].format(engine=engine)
             folder.mkdir(parents=True)
             if record:
                 (folder / release.RECORD).write_text(release.json.dumps(
-                    {"version": 1, "file": rel, "sha256": hashlib.sha256(engine.encode()).hexdigest(), "sources": digest}))
+                    {"version": 1, "file": rel, "sha256": release.sha256(stage / rel), "sources": digest}))
         return stage, tables
 
     @staticmethod
-    def made(stage: Path) -> dict:
-        return {engine: release.sha256(exe) for engine, exe in release.staged_executables(stage).items()}
+    def made(stage: Path) -> str:
+        return release.sha256(release.staged_executable(stage))
+
+    def archive_of(self, path: Path, files: dict, links: dict | None = None) -> Path:
+        """A Linux tarball: one folder holding these files (and symbolic links)."""
+        import tarfile
+        with tarfile.open(path, "w:gz") as archive:
+            for rel, text in files.items():
+                info = tarfile.TarInfo(f"package/{rel}")
+                info.size = len(text.encode())
+                archive.addfile(info, io.BytesIO(text.encode()))
+            for rel, target in (links or {}).items():
+                info = tarfile.TarInfo(f"package/{rel}")
+                info.type, info.linkname = tarfile.SYMTYPE, target
+                archive.addfile(info)
+        return path
+
+    def test_a_package_holds_the_one_executable_and_both_schemas(self):
+        """packaged_executable() and packaged_windows(): the executable's SHA-256, from a package that holds each
+        engine's state schema and nothing of an executable of the Enhanced engine alone."""
+        import zipfile
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            exe, schemas = release.EXECUTABLE["linux"], release.SCHEMAS["linux"]
+            good = {exe: "one executable", **{rel: rel for rel in schemas}, "share/doc/xenogears-pc/COPYING": "gpl"}
+            tarball = self.archive_of(root / "linux.tar.gz", good)
+            self.assertEqual(release.packaged_executable(tarball), hashlib.sha256(b"one executable").hexdigest())
+            for label, files, links, message in (
+                    ("second executable", {**good, "bin/xenogears-enhanced": "enhanced alone"}, None,
+                     "linux.tar.gz holds bin/xenogears-enhanced: a release holds one executable with both engines"),
+                    ("a link of its name", good, {"bin/xenogears-enhanced": "xenogears"}, "holds bin/xenogears-enhanced"),
+                    ("its desktop entry", {**good, "share/applications/xenogears-enhanced.desktop": "entry"}, None,
+                     "holds share/applications/xenogears-enhanced.desktop"),
+                    ("no Enhanced schema", {k: v for k, v in good.items() if k != schemas[1]}, None,
+                     f"holds no {schemas[1]}$"),
+                    ("no Original schema", {k: v for k, v in good.items() if k != schemas[0]}, None,
+                     f"holds no {schemas[0]}$"),
+                    ("a schema that is a link", {k: v for k, v in good.items() if k != schemas[1]},
+                     {schemas[1]: "xenogears.xgschema"}, f"holds no {schemas[1]}$"),
+                    ("no executable", {k: v for k, v in good.items() if k != exe}, None, f"holds no {exe}$")):
+                with self.subTest(label), self.assertRaisesRegex(release.ReleaseError, message):
+                    release.packaged_executable(self.archive_of(root / "linux.tar.gz", files, links))
+            tag, top = "v2026.11.0", "xenogears-pc-2026.11.0-windows-x64"
+            exe, schemas = release.EXECUTABLE["windows"], release.SCHEMAS["windows"]
+            good = {exe: "one executable", **{rel: rel for rel in schemas}, "SDL3.dll": "sdl"}
+
+            def packed(files: dict) -> Path:
+                with zipfile.ZipFile(root / "windows.zip", "w") as archive:
+                    archive.writestr(f"{top}/", "")
+                    for rel, text in files.items():
+                        archive.writestr(f"{top}/{rel}", text)
+                return root / "windows.zip"
+
+            self.assertEqual(release.packaged_windows(packed(good), tag), hashlib.sha256(b"one executable").hexdigest())
+            for label, files, message in (
+                    ("second executable", {**good, "xenogears-enhanced.exe": "enhanced alone"},
+                     "windows.zip holds xenogears-enhanced.exe: a release holds one executable with both engines"),
+                    ("second executable in another case", {**good, "Xenogears-Enhanced.EXE": "enhanced alone"},
+                     "windows.zip holds Xenogears-Enhanced.EXE: a release holds one executable"),
+                    ("no Enhanced schema", {k: v for k, v in good.items() if k != schemas[1]}, f"holds no {schemas[1]}$"),
+                    ("no Original schema", {k: v for k, v in good.items() if k != schemas[0]}, f"holds no {schemas[0]}$"),
+                    ("no executable", {k: v for k, v in good.items() if k != exe}, f"holds no {exe}$")):
+                with self.subTest(label), self.assertRaisesRegex(release.ReleaseError, message):
+                    release.packaged_windows(packed(files), tag)
+
+    def audited(self, seen: list, verdict: str = "payload ok: generated 0 runs/0 bytes", count: int = 25,
+                what: str = "US, both engines"):
+        """A stand-in for the auditor's process (subprocess.run in audit()): its command line kept, its two lines
+        (tools/payloadcheck.py's heading says ", both engines" when it audits the executable as one with both)."""
+        def run(argv, **kwargs):
+            seen.append(argv)
+            return subprocess.CompletedProcess(argv, 0, f"retail module data in exe ({what}): {count} module images, "
+                                               f"runs of >= 16 bytes\n{verdict}\n", "")
+        return run
+
+    def test_linux_tables_are_one_audited_executable_recorded_with_both_engines_tables(self):
+        """linux_tables(): build-linux-executables.sh --write-tables once, the one executable audited once against
+        the build of both engines, recorded with the Original's and the Enhanced's tables, and that one build
+        folder handed on (tools/link_tables.py takes both sets from it)."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            calls, audits = [], []
+            self.without, self.extra = None, ()
+
+            def builder(rootfs, tree, build, *command, out=None, writable=False):
+                calls.append(command)
+                self.installed(build / "us-stage", extra=self.extra)
+                self.both_build(build / "us-both", "us", "linux")
+                if self.without:
+                    (build / self.without).unlink()
+
+            def tables(tarball=None, name="work"):
+                work = root / name
+                work.mkdir()
+                with patch.object(release.release_inputs, "module_count", return_value=25), \
+                     patch.object(release, "builder", side_effect=builder), \
+                     patch.object(release.subprocess, "run", side_effect=self.audited(audits)), \
+                     contextlib.redirect_stdout(io.StringIO()) as said:
+                    return work, release.linux_tables(work, root / "tree", root / "ubuntu", "v2026.11.0", "d1", tarball), \
+                        said.getvalue()
+
+            made = hashlib.sha256(b"one executable").hexdigest()
+            good = {"bin/xenogears": "one executable", **{rel: rel for rel in release.SCHEMAS["linux"]}}
+            work, builds, said = tables(self.archive_of(root / "release.tar.gz", good))
+            self.assertEqual(builds, [work / "tables/us-both"])
+            self.assertEqual(calls, [("/bin/bash", "/work/source/packaging/build-linux-executables.sh", "us", "v2026.11.0",
+                                      "--write-tables")])
+            self.assertEqual(len(audits), 1)  # one executable, one audit
+            self.assertEqual(audits[0][audits[0].index("python3"):], [
+                "python3", "-E", "-s", "-B", "/work/source/tools/payloadcheck.py", "--exe", "/work/build/us-stage/bin/xenogears",
+                "--build", "/work/build/us-both", "--ver", "us", "--dist"])
+            record = {"version": 1, "file": "bin/xenogears", "sha256": made, "sources": "d1"}
+            for folder in ("tables/us-both", "tables/us-both/enhanced"):
+                self.assertEqual(json.loads((work / folder / "link-tables" / release.RECORD).read_text()), record)
+            self.assertIn(f"Link tables: us linux {made} (25 module images; payload ok: ", said)
+            # the executable built for the tables must be the packaged one, from a package of one executable
+            for n, (files, message) in enumerate((
+                    ({**good, "bin/xenogears": "other bytes"}, "bin/xenogears is not the bytes packaged in release"),
+                    ({**good, "bin/xenogears-enhanced": "enhanced alone"}, "release.tar.gz holds bin/xenogears-enhanced"))):
+                with self.subTest(message=message), self.assertRaisesRegex(release.ReleaseError, message):
+                    tables(self.archive_of(root / "release.tar.gz", files), f"packaged{n}")
+                self.assertFalse(list((root / f"packaged{n}").rglob(release.RECORD)))
+            # both engines' tables, each its own, or no record at all
+            for n, (self.without, spoil, message) in enumerate((
+                    ("us-both/enhanced/link-tables/config.txt", None, "Linux build wrote no link tables of the enhanced"),
+                    ("us-both/link-tables/config.txt", None, "Linux build wrote no link tables of the original engine"),
+                    (None, "us original-linux-x86_64\n", "tables of the enhanced engine are 'us original-linux-x86_64'"),
+                    (None, "jp enhanced-linux-x86_64\n", "not 'us enhanced-linux-x86_64'"))):
+                def spoiled(rootfs, tree, build, *command, out=None, writable=False, spoil=spoil):
+                    builder(rootfs, tree, build, *command)
+                    if spoil:
+                        (build / "us-both/enhanced/link-tables/config.txt").write_text(spoil)
+                work = root / f"tables{n}"
+                work.mkdir()
+                with self.subTest(message=message), patch.object(release.release_inputs, "module_count", return_value=25), \
+                     patch.object(release, "builder", side_effect=spoiled), \
+                     patch.object(release.subprocess, "run", side_effect=self.audited(audits)), \
+                     contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(release.ReleaseError, message):
+                    release.linux_tables(work, root / "tree", root / "ubuntu", "v2026.11.0", "d1")
+                self.assertFalse(list(work.rglob(release.RECORD)))
+            # a stage with a second executable is refused before the audit; a failed audit records nothing
+            self.without, self.extra = None, ("bin/xenogears-enhanced",)
+            audits.clear()
+            with self.assertRaisesRegex(release.ReleaseError, "the builder left bin/xenogears-enhanced"):
+                tables(name="second")
+            self.assertEqual(audits, [])
+            self.extra = ()
+            for n, (what, auditor) in enumerate((
+                    ("a verdict that is not ok", self.audited(audits, "payload FAIL: 1 run")),
+                    ("audited as an executable of one engine", self.audited(audits, what="US")),
+                    ("another region's images", self.audited(audits, what="JP, both engines")),
+                    ("not every module image", self.audited(audits, count=24)))):
+                work = root / f"failed{n}"
+                work.mkdir()
+                with self.subTest(what=what), patch.object(release.release_inputs, "module_count", return_value=25), \
+                     patch.object(release, "builder", side_effect=builder), \
+                     patch.object(release.subprocess, "run", side_effect=auditor), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(release.ReleaseError, "payload audit of the us xenogears FAILED"):
+                    release.linux_tables(work, root / "tree", root / "ubuntu", "v2026.11.0", "d1")
+                self.assertFalse(list(work.rglob(release.RECORD)))
+
+    def test_windows_executable_is_one_build_of_both_engines(self):
+        """windows_executable(): tools/build_windows.sh --dist --engine both in the Windows builder, and a stage
+        with the one executable and both schemas; a stage that still holds the second executable is refused."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ran = []
+            self.extra = ()
+
+            def builder(mingw, work, cache, *command):
+                ran.append(command)
+                self.installed(work / "windows-stage", "windows", extra=self.extra)
+
+            with patch.object(release, "windows_builder", side_effect=builder):
+                stage = release.windows_executable(root, root / "mingw", root / "cache", "jp", audit=False, tables=False)
+                self.assertEqual(stage, root / "windows-stage")
+                self.assertEqual(ran[-1], ("bash", "/work/w/tree/tools/build_windows.sh", "--jp", "--dist", "--no-audit",
+                                           "--engine", "both", "/work/w/windows-stage"))
+                release.windows_executable(root, root / "mingw", root / "cache", "us", audit=True, tables=True)
+                self.assertEqual(ran[-1], ("bash", "/work/w/tree/tools/build_windows.sh", "--dist", "--write-tables",
+                                           "--engine", "both", "/work/w/windows-stage"))
+                self.extra = ("xenogears-enhanced.exe",)
+                with self.assertRaisesRegex(release.ReleaseError, "the Windows builder left xenogears-enhanced.exe"):
+                    release.windows_executable(root, root / "mingw", root / "cache", "us", audit=True, tables=True)
+                (root / "windows-stage/xenogears-enhanced.exe").unlink()
+                self.extra = ()
+                (root / "windows-stage/xenogears-enhanced.xgschema").unlink()
+                with patch.object(self, "installed"), \
+                     self.assertRaisesRegex(release.ReleaseError, "Windows builder left no xenogears-enhanced.xgschema"):
+                    release.windows_executable(root, root / "mingw", root / "cache", "us", audit=True, tables=True)
+
+    def test_write_tables_takes_both_sets_of_each_platforms_one_build(self):
+        """build_tables(): the Linux build of both engines and the Windows one (build/pc/win-<region>-dist of the
+        private tree, its Enhanced engine's tables in enhanced/), each recorded with its one executable and handed
+        to tools/link_tables.py as one build folder."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            python, ubuntu, mingw = root / "python", root / "ubuntu", root / "mingw"
+            self.tools(python, ubuntu, mingw)
+            seen = {}
+            self.half = True
+
+            def linux(work, tree, ubuntu_, tag, digest, region="us"):
+                seen["linux"] = region
+                return [work / "tables" / f"{region}-both"]
+
+            def windows(work, mingw_, cache, region, *, audit, tables):
+                seen["windows"] = (region, audit, tables)
+                build = self.both_build(work / "tree/build/pc" / f"win-{region}-dist", region, "windows")
+                if not self.half:
+                    shutil.rmtree(build / "enhanced")
+                return self.installed(work / "windows-stage", "windows")
+
+            def gather(work, tree, py, builds, region):
+                seen["builds"] = [str(b.relative_to(work)) for b in builds]
+                seen["region"] = region
+                seen["records"] = {str(p.parent.parent.relative_to(tree / "build/pc")): json.loads(p.read_text())
+                                   for p in sorted((tree / "build/pc").rglob(release.RECORD))}
+                return work / "link-tables"
+
+            args = argparse.Namespace(discs=root / "discs", write_tables=root / "out", scratch=root, region="jp")
+            for self.half in (True, False):
+                with patch.object(release.release_inputs, "disc_image", return_value=root / "jp.bin"), \
+                     patch.object(release.release_inputs, "copy_tree"), \
+                     patch.object(release.release_inputs, "tree_digest", return_value="d1"), \
+                     patch.object(release.shutil, "which", return_value="bwrap"), patch.object(release, "run"), \
+                     patch.object(release, "linux_tables", side_effect=linux), \
+                     patch.object(release, "windows_executable", side_effect=windows), \
+                     patch.object(release, "gather_tables", side_effect=gather), \
+                     patch.object(release, "install_tables") as install, contextlib.redirect_stdout(io.StringIO()):
+                    if self.half:
+                        release.build_tables(args, root / "cache", python, ubuntu, mingw, "v2026.11.0")
+                    else:
+                        seen.clear()
+                        with self.assertRaisesRegex(release.ReleaseError, "Windows build wrote no link tables of the "
+                                                                          "enhanced engine"):
+                            release.build_tables(args, root / "cache", python, ubuntu, mingw, "v2026.11.0")
+                        self.assertNotIn("builds", seen)  # nothing gathered
+                        install.assert_not_called()
+                        continue
+                self.assertEqual((seen["linux"], seen["windows"], seen["region"]), ("jp", ("jp", True, True), "jp"))
+                self.assertEqual(seen["builds"], ["tables/jp-both", "tree/build/pc/win-jp-dist"])
+                record = {"version": 1, "file": "xenogears.exe", "sources": "d1",
+                          "sha256": hashlib.sha256(b"one executable").hexdigest()}
+                self.assertEqual(seen["records"], {"win-jp-dist": record, "win-jp-dist/enhanced": record})
+                install.assert_called_once()
+
+    def test_gathered_tables_must_hold_both_engines_of_both_platforms(self):
+        """gather_tables(): tools/link_tables.py on the builds, then every configuration a release's executables
+        link from, each with its executable's record."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            configs = [release.TABLES_CONFIG[p].format(engine=e) for p in release.PLATFORMS for e in release.ENGINES]
+            self.gathered, ran = configs, []
+
+            def gathers(*argv, **kwargs):
+                ran.append([str(a) for a in argv])
+                dest = Path(argv[-1])
+                for config in self.gathered:
+                    (dest / "us" / config).mkdir(parents=True, exist_ok=True)
+                    (dest / "us" / config / "facts.json").write_text("{}")
+                    if config != self.unrecorded:
+                        (dest / "us" / config / release.RECORD).write_text("{}")
+
+            builds = [root / "tables/us-both", root / "windows/original", root / "windows/enhanced"]
+            self.unrecorded = None
+            with patch.object(release, "run", side_effect=gathers):
+                self.assertEqual(release.gather_tables(root, root / "tree", root / "python", builds, "us"),
+                                 root / "link-tables")
+                self.assertEqual(ran[0][-6:], [str(root / "tree/tools/link_tables.py"), *map(str, builds), "--dest",
+                                               str(root / "link-tables")])
+                for missing in configs:
+                    shutil.rmtree(root / "link-tables")
+                    self.gathered = [c for c in configs if c != missing]
+                    with self.subTest(missing=missing), \
+                         self.assertRaisesRegex(release.ReleaseError, f"hold no us {missing} with its executable's record"):
+                        release.gather_tables(root, root / "tree", root / "python", builds, "us")
+                shutil.rmtree(root / "link-tables")
+                self.gathered, self.unrecorded = configs, "enhanced-linux-x86_64"
+                with self.assertRaisesRegex(release.ReleaseError, "hold no us enhanced-linux-x86_64 with its executable"):
+                    release.gather_tables(root, root / "tree", root / "python", builds, "us")
 
     def test_release_packs_the_tables_its_own_builds_made(self):
         """build(): the Linux tables of a build that must be the packaged bytes and the Windows build's own tables,
-        whose recorded bytes must be the .zip's, gathered as one asset."""
+        a set per engine that both name the one executable, whose bytes must be the .zip's, gathered as one asset."""
         import zipfile
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -292,23 +676,30 @@ class ReleaseTests(unittest.TestCase):
             self.tools(python, ubuntu, mingw)
             tag, seen = "v2026.11.0", {}
             top = "xenogears-pc-2026.11.0-windows-x64"
+            exe = release.EXECUTABLE["windows"]
 
             def windows(work, tree, cache, py, builder, mingw_, discs, tag, pending, compiler, tables):
                 seen["builder"] = mingw_
                 with zipfile.ZipFile(pending / f"{top}.zip", "w") as packed:
-                    for name in release.WINDOWS.values():
-                        packed.writestr(f"{top}/{name}", self.zip_bytes.get(name, name))
-                for engine, name in release.WINDOWS.items():
-                    (tables / engine / "link-tables").mkdir(parents=True)
-                    (tables / engine / "link-tables/config.txt").write_text(f"us {engine}-windows-x86_64\n")
-                    (tables / engine / "installed.sha256").write_text(hashlib.sha256(name.encode()).hexdigest() + "\n")
+                    for name in (exe, *release.SCHEMAS["windows"], *self.zip_more):
+                        if name not in self.zip_less:
+                            packed.writestr(f"{top}/{name}", self.zip_bytes.get(name, name))
+                # packaging/build-windows-zip.sh --tables-out: <engine>/link-tables and <engine>/installed.sha256,
+                # the same SHA-256 in both
+                for engine in release.ENGINES:
+                    if engine not in self.no_tables:
+                        self.tables_of(tables / engine, "us", "windows", engine)
+                    (tables / engine).mkdir(exist_ok=True)
+                    (tables / engine / "installed.sha256").write_text(
+                        hashlib.sha256(self.installed_bytes.get(engine, exe).encode()).hexdigest() + "\n")
 
             def linux(work, tree, ubuntu_, tag, digest, tarball):
                 seen.update(digest=digest, tarball=tarball.name)
-                return [work / "tables/us-original", work / "tables/us-enhanced"]
+                return [work / "tables/us-both"]
 
-            def gather(work, tree, py, builds):
+            def gather(work, tree, py, builds, region):
                 seen["builds"] = [str(b.relative_to(work)) for b in builds]
+                seen["region"] = region
                 seen["records"] = {b.name: json.loads((b / "link-tables" / release.RECORD).read_text())
                                    for b in builds if (b / "link-tables" / release.RECORD).exists()}
                 (work / "link-tables/us").mkdir(parents=True)
@@ -316,7 +707,7 @@ class ReleaseTests(unittest.TestCase):
                 return work / "link-tables"
 
             args = argparse.Namespace(discs=root / "discs", out=out, scratch=root, makensis=None)
-            self.zip_bytes = {}
+            self.zip_bytes, self.zip_more, self.zip_less, self.no_tables, self.installed_bytes = {}, (), (), (), {}
             context = lambda: (patch.object(release.release_inputs, "disc_image", return_value=root / "d"),  # noqa: E731
                                patch.object(release.release_inputs, "copy_tree"),
                                patch.object(release.release_inputs, "tree_digest", return_value="d1"),
@@ -333,24 +724,40 @@ class ReleaseTests(unittest.TestCase):
                 release.build(args, root / "cache", python, ubuntu, mingw, tag)
             self.assertEqual(seen["builder"], mingw)
             self.assertEqual((seen["digest"], seen["tarball"]), ("d1", "xenogears-pc-2026.11.0-linux-x86_64.tar.gz"))
-            self.assertEqual([b.rsplit("/", 1)[-1] for b in seen["builds"]], ["us-original", "us-enhanced", "original",
-                                                                            "enhanced"])
-            self.assertEqual(seen["records"]["original"], {"version": 1, "file": "xenogears.exe", "sources": "d1",
-                                                           "sha256": hashlib.sha256(b"xenogears.exe").hexdigest()})
+            # the Linux build of both engines as one folder, the Windows tables as the two the .zip's script wrote
+            self.assertEqual(seen["builds"], ["tables/us-both", "windows-tables/original", "windows-tables/enhanced"])
+            self.assertEqual(seen["region"], "us")
+            record = {"version": 1, "file": "xenogears.exe", "sources": "d1",
+                      "sha256": hashlib.sha256(b"xenogears.exe").hexdigest()}
+            self.assertEqual(seen["records"], {"original": record, "enhanced": record})  # the one executable, twice
             names = promote.call_args.args[2]
             asset = "xenogears-pc-2026.11.0-link-tables.tar.gz"
             self.assertEqual(names[-2:], [asset, asset + ".sha256"])
             self.assertEqual(len(names), len(set(names)))
-            # the Windows tables must record the .zip's own bytes
-            self.zip_bytes = {"xenogears-enhanced.exe": "other bytes"}
-            with contextlib.ExitStack() as stack:
-                for cm in context():
-                    stack.enter_context(cm)
-                promote = stack.enter_context(patch.object(release, "promote"))
-                with self.assertRaisesRegex(release.ReleaseError, "xenogears-enhanced.exe is not the bytes packaged in "
-                                                                  f"{top}.zip"):
-                    release.build(args, root / "cache", python, ubuntu, mingw, tag)
-                promote.assert_not_called()
+            # the Windows tables must record the .zip's own bytes, both sets the same ones, and the .zip must hold
+            # the one executable with both schemas and no second executable
+            for label, change, message in (
+                    ("other bytes", dict(zip_bytes={exe: "other bytes"}), f"{exe} is not the bytes packaged in {top}.zip"),
+                    ("two executables named", dict(installed_bytes={"enhanced": "xenogears-enhanced.exe"}),
+                     "link tables name two executables .* both engines are in the one xenogears.exe"),
+                    ("a second executable packaged", dict(zip_more=("xenogears-enhanced.exe",)),
+                     f"{top}.zip holds xenogears-enhanced.exe: a release holds one executable with both engines"),
+                    ("no Enhanced schema packaged", dict(zip_less=("xenogears-enhanced.xgschema",)),
+                     f"{top}.zip holds no xenogears-enhanced.xgschema"),
+                    ("no Enhanced tables", dict(no_tables=("enhanced",)), "wrote no link tables of the enhanced engine"),
+                    ("no Original tables", dict(no_tables=("original",)), "wrote no link tables of the original engine")):
+                self.zip_bytes, self.zip_more, self.zip_less, self.no_tables, self.installed_bytes = {}, (), (), (), {}
+                for name, value in change.items():
+                    setattr(self, name, value)
+                seen.clear()
+                with self.subTest(label), contextlib.ExitStack() as stack:
+                    for cm in context():
+                        stack.enter_context(cm)
+                    promote = stack.enter_context(patch.object(release, "promote"))
+                    with self.assertRaisesRegex(release.ReleaseError, message):
+                        release.build(args, root / "cache", python, ubuntu, mingw, tag)
+                    promote.assert_not_called()
+                    self.assertNotIn("builds", seen)  # nothing gathered, nothing packed
 
     def packed(self, root: Path, files: dict) -> Path:
         staged, pending = root / "staged", root / "pending"
@@ -399,30 +806,60 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(release.ReleaseError, "not a link tables archive"):
                 release.unpack_tables(root / "junk", root / "tree")
 
-    def test_same_sources_must_give_the_recorded_executables(self):
+    def test_same_sources_must_give_the_recorded_executable(self):
+        """compare(): the one executable against the record with each engine's tables, since it links from both."""
         with tempfile.TemporaryDirectory() as temp:
             stage, tables = self.stage(Path(temp), "d1")
-            lines = release.compare(self.made(stage), tables, "d1", True, "not reproduced")
-            self.assertEqual(len(lines), 2)
-            self.assertTrue(all("payload audit passed there" in line for line in lines))
-            (stage / "bin/xenogears-enhanced").write_text("another compiler's")
-            with self.assertRaisesRegex(release.ReleaseError, "bin/xenogears-enhanced is .* not reproduced"):
+            made = self.made(stage)
+            lines = release.compare(made, tables, "d1", True, "not reproduced")
+            self.assertEqual(lines, [f"bin/xenogears {made}: the bytes of the disc-backed build the {engine} engine's "
+                                     "tables were made with (payload audit passed there)" for engine in release.ENGINES])
+            # one engine's tables recording other bytes is the executable not reproduced, whatever the other says
+            record = tables / "enhanced-linux-x86_64" / release.RECORD
+            kept = json.loads(record.read_text())
+            record.write_text(json.dumps({**kept, "sha256": "0" * 64}))
+            with self.assertRaisesRegex(release.ReleaseError, f"bin/xenogears is {made}, but the enhanced engine's tables "
+                                                              f"record {'0' * 64} for these same sources: not reproduced$"):
+                release.compare(made, tables, "d1", False, "not reproduced")
+            # tables that record an executable of the Enhanced engine alone are not this executable's
+            record.write_text(json.dumps({**kept, "file": "bin/xenogears-enhanced"}))
+            with self.assertRaisesRegex(release.ReleaseError, "the enhanced engine's tables record bin/xenogears-enhanced "
+                                                              "for these same sources, not bin/xenogears$"):
+                release.compare(made, tables, "d1", False, "not reproduced")
+            record.write_text(json.dumps(kept))
+            (stage / "bin/xenogears").write_text("another compiler's")
+            with self.assertRaisesRegex(release.ReleaseError, "bin/xenogears is .* the original engine's tables record "
+                                                              ".* not reproduced; bin/xenogears is .* the enhanced "
+                                                              "engine's tables record .* not reproduced$"):
                 release.compare(self.made(stage), tables, "d1", False, "not reproduced")
 
     def test_other_sources_are_not_compared(self):
         with tempfile.TemporaryDirectory() as temp:
             stage, tables = self.stage(Path(temp), "d1")
             lines = release.compare(self.made(stage), tables, "d2", False, "")
+            self.assertEqual(len(lines), 2)
             self.assertTrue(all("an executable of other sources" in line for line in lines))
-            with self.assertRaisesRegex(release.ReleaseError, "--reproduce"):
+            with self.assertRaisesRegex(release.ReleaseError, "--reproduce: the original engine's tables record no "
+                                                              "bin/xenogears built from these sources; --reproduce: the "
+                                                              "enhanced engine's tables record no bin/xenogears"):
+                release.compare(self.made(stage), tables, "d2", True, "")
+            # one engine's tables of these sources and the other's of others: --reproduce wants both
+            record = tables / "original-linux-x86_64" / release.RECORD
+            record.write_text(json.dumps({**json.loads(record.read_text()), "sources": "d2"}))
+            lines = release.compare(self.made(stage), tables, "d2", False, "")
+            self.assertIn("the original engine's tables were made with", lines[0])
+            self.assertIn("nothing to compare (the enhanced engine's tables record an executable of other sources)", lines[1])
+            with self.assertRaisesRegex(release.ReleaseError, "^--reproduce: the enhanced engine's tables record no "
+                                                              "bin/xenogears built from these sources$"):
                 release.compare(self.made(stage), tables, "d2", True, "")
         with tempfile.TemporaryDirectory() as temp:
             stage, tables = self.stage(Path(temp), "d1", record=False)
             lines = release.compare(self.made(stage), tables, "d1", False, "")
+            self.assertEqual(len(lines), 2)
             self.assertTrue(all("no executable" in line for line in lines))
             (stage / "bin/xenogears").unlink()
             with self.assertRaisesRegex(release.ReleaseError, "left no bin/xenogears"):
-                release.staged_executables(stage)
+                release.staged_executable(stage)
 
     def test_tables_replace_their_configurations_only(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -469,11 +906,17 @@ class ReleaseTests(unittest.TestCase):
             def builder(rootfs, tree, build, *command, out=None, writable=False):
                 calls.append((command[-2:] if "bash" in command[0] else command[-1:], writable))
                 if "bash" in command[0]:
-                    for engine, rel in release.ENGINES.items():
-                        (build / "us-stage" / rel).parent.mkdir(parents=True, exist_ok=True)
-                        (build / "us-stage" / rel).write_text(engine)
+                    self.installed(build / "us-stage", extra=self.extra)
 
+            self.extra = ("bin/xenogears-enhanced",)  # a build that still makes a second executable: nothing written
             args = argparse.Namespace(out=out, scratch=root, region="us", reproduce=False, tables=None, only="linux")
+            with patch.object(release, "ROOT", checkout), patch.object(release, "builder", side_effect=builder), \
+                 patch.object(release.shutil, "which", return_value="bwrap"), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(release.ReleaseError, "the builder left bin/xenogears-enhanced"):
+                    release.build_free(args, root / "cache", ubuntu, root / "mingw", "v2026.11.0")
+            self.assertFalse(out.exists())
+            self.extra = ()
+            calls.clear()
             with patch.object(release, "ROOT", checkout), patch.object(release, "builder", side_effect=builder), \
                  patch.object(release.shutil, "which", return_value="bwrap"), contextlib.redirect_stdout(io.StringIO()):
                 release.build_free(args, root / "cache", ubuntu, root / "mingw", "v2026.11.0")
@@ -502,8 +945,11 @@ class ReleaseTests(unittest.TestCase):
             self.assertFalse((checkout / "port/link-tables").exists())  # the checkout itself is not written to
             folder, sums = "xenogears-pc-2026.11.0-linux-x86_64", "xenogears-pc-2026.11.0-us-executables.sha256"
             self.assertEqual(sorted(p.name for p in out.iterdir()), [folder, sums])
-            self.assertEqual((out / sums).read_text(), "".join(
-                f"{hashlib.sha256(engine.encode()).hexdigest()}  {folder}/{rel}\n" for engine, rel in release.ENGINES.items()))
+            # one executable, and the folder holds it with each engine's state schema
+            self.assertEqual((out / sums).read_text(),
+                             f"{hashlib.sha256(b'one executable').hexdigest()}  {folder}/bin/xenogears\n")
+            self.assertEqual(sorted(str(p.relative_to(out / folder)) for p in (out / folder).rglob("*") if p.is_file()),
+                             sorted(["bin/xenogears", *release.SCHEMAS["linux"]]))
             self.assertFalse(list(root.glob(".xenogears-release-*")))
 
     def test_without_discs_builds_windows_in_its_builder_and_compares_it(self):
@@ -511,29 +957,28 @@ class ReleaseTests(unittest.TestCase):
             root = Path(temp)
             checkout, mingw, cache = root / "checkout", root / "mingw", root / "cache"
             cache.mkdir()
-            config = checkout / "port/link-tables/us/original-windows-x86_64"
-            config.mkdir(parents=True)
+            # both engines' Windows tables; the Original's set records the executable, the Enhanced's does not yet
+            config, enhanced = (checkout / "port/link-tables/us" / f"{engine}-windows-x86_64" for engine in release.ENGINES)
+            for folder in (config, enhanced):
+                folder.mkdir(parents=True)
+                (folder / "facts.json").write_text("{}")
             (checkout / "port/link-tables/us/asm-layout.json").write_text("{}")
-            (config / "facts.json").write_text("{}")
-            (config / release.RECORD).write_text(json.dumps({"version": 1, "file": "xenogears.exe", "sources": "d1",
-                                                             "sha256": hashlib.sha256(b"xenogears.exe").hexdigest()}))
+            record = json.dumps({"version": 1, "file": "xenogears.exe", "sources": "d1",
+                                 "sha256": hashlib.sha256(b"xenogears.exe").hexdigest()})
+            (config / release.RECORD).write_text(record)
             (mingw / release.MINGW_MARK).parent.mkdir(parents=True)
             (mingw / release.MINGW_MARK).touch()
             built = []
 
             def windows(work, mingw_, cache_, region, *, audit, tables):
                 built.append((mingw_, region, audit, tables))
-                stage = work / "windows-stage"
-                stage.mkdir()
-                for name in release.WINDOWS.values():
-                    (stage / name).write_text(self.bytes_.get(name, name))
-                return stage
+                return self.installed(work / "windows-stage", "windows", exe=self.bytes_.get("xenogears.exe", "xenogears.exe"))
 
             def run_once(out, reproduce=False):
                 args = argparse.Namespace(out=out, scratch=root, region="us", reproduce=reproduce, tables=None,
                                           only="windows")
                 with patch.object(release, "ROOT", checkout), patch.object(release, "run") as ran, \
-                     patch.object(release, "windows_executables", side_effect=windows), \
+                     patch.object(release, "windows_executable", side_effect=windows), \
                      patch.object(release, "builder") as linux, \
                      patch.object(release.release_inputs, "tree_digest", return_value="d1"), \
                      patch.object(release.shutil, "which", return_value="bwrap"), \
@@ -546,21 +991,32 @@ class ReleaseTests(unittest.TestCase):
             self.bytes_ = {}
             said = run_once(root / "out")
             self.assertEqual(built, [(mingw, "us", False, False)])  # no audit without the images; no tables written
-            self.assertIn("xenogears.exe " + hashlib.sha256(b"xenogears.exe").hexdigest() + ": the bytes of the "
-                          "disc-backed build", said)
-            self.assertIn("xenogears-enhanced.exe", said.split("nothing to compare")[0].rsplit("\n", 1)[-1])
-            folder = "xenogears-pc-2026.11.0-windows-x64"
-            self.assertEqual(sorted(p.name for p in (root / "out").iterdir()),
-                             sorted([folder, "xenogears-pc-2026.11.0-us-executables.sha256"]))
-            with self.assertRaisesRegex(release.ReleaseError, "--reproduce: the tables record no xenogears-enhanced.exe"):
+            made = hashlib.sha256(b"xenogears.exe").hexdigest()
+            self.assertIn(f"xenogears.exe {made}: the bytes of the disc-backed build the original engine's tables were "
+                          "made with", said)
+            self.assertIn(f"xenogears.exe {made}: nothing to compare (the enhanced engine's tables record no executable)",
+                          said)
+            folder, sums = "xenogears-pc-2026.11.0-windows-x64", "xenogears-pc-2026.11.0-us-executables.sha256"
+            self.assertEqual(sorted(p.name for p in (root / "out").iterdir()), sorted([folder, sums]))
+            self.assertEqual((root / "out" / sums).read_text(), f"{made}  {folder}/xenogears.exe\n")  # one executable
+            self.assertEqual(sorted(p.name for p in (root / "out" / folder).iterdir()),
+                             sorted(["xenogears.exe", *release.SCHEMAS["windows"]]))
+            with self.assertRaisesRegex(release.ReleaseError, "^--reproduce: the enhanced engine's tables record no "
+                                                              "xenogears.exe built from these sources$"):
                 run_once(root / "out2", reproduce=True)
+            (enhanced / release.RECORD).write_text(record)  # both sets record it: reproduced
+            said = run_once(root / "out2", reproduce=True)
+            self.assertEqual(said.count("(payload audit passed there)"), 2)
             self.bytes_ = {"xenogears.exe": "other bytes"}
             with self.assertRaisesRegex(release.ReleaseError, "xenogears.exe is .* not reproduced"):
                 run_once(root / "out3")
             self.assertFalse((root / "out3").exists())
-            (config / "facts.json").unlink()
-            with self.assertRaisesRegex(release.ReleaseError, "no Windows tables for us"):
-                run_once(root / "out4")
+            for n, folder in enumerate((enhanced, config)):  # a build of both engines links from both sets
+                (folder / "facts.json").unlink()
+                with self.subTest(without=folder.name), self.assertRaisesRegex(release.ReleaseError, "no Windows tables for us"):
+                    run_once(root / f"out{4 + n}")
+                (folder / "facts.json").write_text("{}")
+            self.assertEqual(len(built), 4)  # never built without both sets
 
 if __name__ == "__main__":
     unittest.main()

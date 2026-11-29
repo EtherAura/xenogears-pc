@@ -67,8 +67,12 @@ extern "C" {
 typedef struct XgState XgState;
 
 /* Weak where the files declare them: unit tests link single platform files
- * without savestate.c (their StateIo functions are never called there). */
-#if defined(__GNUC__)
+ * without savestate.c (their StateIo functions are never called there). Not
+ * in savestate.c itself (XG_STATE_DEFINE), where it would make the definitions
+ * weak too: a relocatable link with link-time optimisation loses a weak
+ * definition on Windows (an engine's part of the executable with both,
+ * port/CMakeLists.txt XG_ENGINE=both). */
+#if defined(__GNUC__) && !defined(XG_STATE_DEFINE)
 #define XG_STATE_WEAK __attribute__((weak))
 #else
 #define XG_STATE_WEAK

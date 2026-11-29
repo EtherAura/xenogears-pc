@@ -61,6 +61,88 @@ class Gather(unittest.TestCase):
     def files(self) -> list[str]:
         return sorted(str(p.relative_to(self.dest)) for p in self.dest.rglob("*") if p.is_file())
 
+    def both(self, name: str, ver: str, platform: str, own: dict, other: dict) -> Path:
+        """A build of the executable with both engines (port/CMakeLists.txt XG_ENGINE=both): the Original's
+        tables in it, the Enhanced's in the build of that engine inside it, each with its own CMake cache."""
+        build = self.build(name, ver, f"original-{platform}", own)
+        (build / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\nXG_ENGINE:STRING=both\n")
+        inside = self.build(f"{name}/enhanced", ver, f"enhanced-{platform}", other)
+        (inside / "CMakeCache.txt").write_text("XG_ENGINE:STRING=enhanced\nXG_ENGINE_PART:BOOL=ON\n")
+        return build
+
+    def test_a_build_of_both_engines_gives_both_of_its_sets(self):
+        """Given the one build folder: the Original's tables from it and the Enhanced's from enhanced/ inside it,
+        each as its own configuration, their answers in the region's one layout."""
+        linux = self.both("linux", "us", "linux-x86_64", layout("us", [(A, 8)], [(A + 0x20, 4)]),
+                          layout("us", [(A, 8), (A + 0x30, 4)], [(A + 0x24, 4)]))
+        for part in (linux, linux / "enhanced"):  # as packaging/build_release.py records the one executable in both
+            (part / "link-tables" / "executable.json").write_text('{"file": "bin/xenogears"}\n')
+        windows = self.both("windows", "us", "windows-x86_64", layout("us", [(A, 8)]), layout("us", [(A + 0x38, 4)]))
+        report = link_tables.gather([linux, windows], self.dest, False)
+        per = ["facts.json", "ps1-objects.json", "srcdata/main.json", "srcdata/ovl.json"]
+        configs = [f"{engine}-{platform}" for platform in ("linux-x86_64", "windows-x86_64")
+                   for engine in ("original", "enhanced")]
+        self.assertEqual(self.files(), sorted(
+            ["us/asm-layout.json"] + [f"us/{c}/{f}" for c in configs for f in per]
+            + [f"us/{engine}-linux-x86_64/executable.json" for engine in ("original", "enhanced")]))
+        main = json.loads((self.dest / "us" / "asm-layout.json").read_text())["modules"]["main"]
+        self.assertEqual(main["zero"], [[A, 8], [A + 0x30, 4], [A + 0x38, 4]])
+        self.assertEqual(main["nonzero"], [[A + 0x20, 4], [A + 0x24, 4]])
+        self.assertIn("us: asm-layout.json from 4 layouts, 5 answers", report)
+        for config in configs:
+            self.assertTrue(any(line.startswith(f"us {config}: facts, 2 source data plans") for line in report), config)
+
+    def test_a_build_of_one_engine_gives_its_one_set(self):
+        """Only a cache that says both asks for the build inside: a build of one engine with a folder named
+        enhanced, the Enhanced half of a build of both given by itself, and a folder of tables without a cache
+        (what packaging/build-windows-zip.sh --tables-out writes per engine) each give their own set."""
+        original = self.build("original", "us", "original-linux-x86_64", layout("us", [(A, 8)]))
+        (original / "CMakeCache.txt").write_text("XG_ENGINE:STRING=original\n")
+        self.build("original/enhanced", "us", "enhanced-linux-x86_64", layout("us", [(A + 0x30, 4)]))  # not this build's
+        link_tables.gather([original], self.dest, False)
+        self.assertEqual({f.split("/")[1] for f in self.files()}, {"asm-layout.json", "original-linux-x86_64"})
+        half = self.both("b", "us", "windows-x86_64", layout("us", [(A, 8)]), layout("us", [(A + 0x30, 4)])) / "enhanced"
+        link_tables.gather([half], self.dest, False)
+        self.assertEqual({f.split("/")[1] for f in self.files()},
+                         {"asm-layout.json", "original-linux-x86_64", "enhanced-windows-x86_64"})
+        bare = [self.build(f"out/{engine}", "jp", f"{engine}-windows-x86_64", layout("jp", [(A, 4)]))
+                for engine in ("original", "enhanced")]
+        link_tables.gather(bare, self.dest, False)
+        self.assertEqual({f.split("/")[1] for f in self.files() if f.startswith("jp/")},
+                         {"asm-layout.json", "original-windows-x86_64", "enhanced-windows-x86_64"})
+
+    def test_a_build_of_both_engines_without_both_sets_is_refused(self):
+        def both(name, ver="us", other_ver=None, own="original-linux-x86_64", other="enhanced-linux-x86_64"):
+            build = self.build(name, ver, own, layout(ver, [(A, 8)]))
+            (build / "CMakeCache.txt").write_text("XG_ENGINE:STRING=both\n")
+            self.build(f"{name}/enhanced", other_ver or ver, other, layout(other_ver or ver, [(A, 8)]))
+            return build
+
+        no_half = both("nohalf")
+        (no_half / "enhanced" / "link-tables" / "config.txt").unlink()
+        unlinked = both("unlinked")
+        (unlinked / "enhanced" / "link-tables" / "facts.json").unlink()
+        given_twice = both("twice")
+        cases = [
+            ("no Enhanced tables", [no_half], f"{no_half / 'enhanced'}: no link tables"),
+            ("the Enhanced half not linked", [unlinked], f"{unlinked / 'enhanced'}: facts.json is missing"),
+            ("the half of another platform", [both("platform", other="enhanced-windows-x86_64")],
+             "a build of both engines, but its tables are us original-linux-x86_64 and those of its enhanced/ us "
+             "enhanced-windows-x86_64"),
+            ("the half of another region", [both("region", other_ver="jp")], "those of its enhanced/ jp enhanced-linux"),
+            ("two Original sets", [both("same", other="original-linux-x86_64")], "those of its enhanced/ us original-"),
+            ("the Enhanced's where the Original's belong", [both("swapped", own="enhanced-linux-x86_64")],
+             "its tables are us enhanced-linux-x86_64"),
+            ("the build and its half both given", [given_twice, given_twice / "enhanced"],
+             f"{given_twice / 'enhanced'} and {given_twice / 'enhanced'} are both us enhanced-linux-x86_64"),
+        ]
+        for what, builds, message in cases:
+            with self.subTest(what=what), self.assertRaises(link_tables.TablesError) as cm:
+                link_tables.gather(builds, self.dest, False)
+            self.assertIn(message, str(cm.exception), what)
+            self.assertEqual(self.files(), [], what)
+            self.assertEqual([p.name for p in self.dest.parent.iterdir()], ["link-tables"], what)  # no scratch left
+
     def test_one_layout_per_region_and_each_builds_own_files(self):
         builds = [self.build("b1", "us", "original-linux-x86_64", layout("us", [(A, 8)], [(A + 0x20, 4)])),
                   self.build("b2", "us", "enhanced-linux-x86_64", layout("us", [(A, 8), (A + 0x30, 4)], [(A + 0x24, 4)])),

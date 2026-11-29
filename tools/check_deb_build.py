@@ -11,23 +11,27 @@
    adjacent string literals joined), and run from there with python -I.
 2. Fixture pipeline (FIXTURE evidence only: not an Ubuntu build or install):
    labelled CMake build folders (a CMakeCache.txt and a CPackConfig.cmake of
-   the release's settings), stub cmake and cpack on PATH that log their
+   the release's settings: a build of both engines, XG_ENGINE both), stub
+   cmake and cpack on PATH that log their
    arguments and, by the folder's stub-mode, fail or copy a labelled package
    made with the real dpkg-deb --build; the real dpkg-deb, dpkg and the
    unchanged deb_assets.py. The positive run must stage exactly the .deb, its
    .sha256 and its .cdx.json beside an existing folder's contents. Refused
    (exit 1, the failing step named, no success line, the output folder exactly
    as it was, no command run when the inputs are wrong): bad tags, a tag of
-   another version, incompatible caches and CPack settings, an output folder
+   another version, incompatible caches (a build of one engine among them:
+   original, enhanced or none named) and CPack settings, an output folder
    already holding the set, missing commands, a build failure, a cpack
    failure, no, wrong-named or stale package, a package without the executable,
-   a licence or the executable's state schema (or one not in its packed form),
-   with a wrong mode, an extra file or another version, strict
+   its desktop entry, a licence or either of the executable's two state
+   schemas (or one not in its packed form), with a wrong mode, an extra file
+   (the Enhanced engine's own executable or desktop entry among them, also in
+   the place of the one executable) or another version, strict
    Depends refusal (Depends libvulkan1 alone) and companion failures. Paths
    with spaces and shell metacharacters run inertly.
 3. The real build: this check's own build/pc/deb-build-<ver>/real-build,
-   configured here as tools/check_deb_package.py configures its build, with
-   XG_PACKAGE_VERSION of the test tag (so it needs no other check to have run,
+   configured here as tools/check_deb_package.py configures its build (both
+   engines, -DXG_ENGINE=both), with XG_PACKAGE_VERSION of the test tag (so it needs no other check to have run,
    and never reads build/pc/deb-<ver>, whose version is whatever that folder
    was last configured with: 0~dev when new, which is no release tag). The
    first run builds the port there. Its own Depends decides the
@@ -62,12 +66,15 @@ DOC = "usr/share/doc/xenogears-pc"
 ICON = "usr/share/icons/hicolor/scalable/apps/xenogears.svg"
 DESKTOP = "usr/share/applications/xenogears.desktop"
 RELEASE = "usr/share/xenogears-pc/release.txt"  # what the in-app updater reads (port/src/system/release.h)
-SCHEMA = "usr/share/xenogears-pc/xenogears.xgschema"  # the executable's state schema (port/cmake/deb.cmake)
+# The executable's two state schemas, the Original engine's and the Enhanced engine's (port/cmake/deb.cmake).
+SCHEMAS = ("usr/share/xenogears-pc/xenogears.xgschema", "usr/share/xenogears-pc/xenogears-enhanced.xgschema")
+# An executable of the Enhanced engine alone and a desktop entry for one: never in a release's package.
+ENGINE_ALONE = ("usr/bin/xenogears-enhanced", "usr/share/applications/xenogears-enhanced.desktop")
 FV = "1.0~fixture"  # fixture Depends versions: arbitrary, not any distribution's
 GOOD_DEPENDS = f"libc6 (>= {FV}), libsdl3-0 (>= {FV}), libvulkan1"
 REAL_TOOLS = ("dpkg-deb", "dpkg", "tar", "gtar", "xz", "zstd", "gzip")
 CACHE = {"CMAKE_BUILD_TYPE:STRING": "Release", "XG_VERSION:STRING": "US", "XG_EXTRAS:BOOL": "ON",
-         "XG_STATE_SCHEMA:BOOL": "ON", "XG_ENGINE:STRING": "original", "XG_PACKAGE_VERSION:STRING": VERSION,
+         "XG_STATE_SCHEMA:BOOL": "ON", "XG_ENGINE:STRING": "both", "XG_PACKAGE_VERSION:STRING": VERSION,
          "glslang_DIR:PATH": "glslang_DIR-NOTFOUND", "XG_DAV1D_LIBRARY:FILEPATH": "XG_DAV1D_LIBRARY-NOTFOUND"}
 CPACK = {"CPACK_GENERATOR": "DEB", "CPACK_PACKAGE_NAME": "xenogears-pc", "CPACK_DEBIAN_PACKAGE_VERSION": VERSION,
          "CPACK_DEBIAN_PACKAGE_ARCHITECTURE": "amd64", "CPACK_DEBIAN_FILE_NAME": DEB,
@@ -203,7 +210,8 @@ def good_files(**changes) -> dict[str, tuple[str, int]]:
     for name in ("COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt"):
         files[f"{DOC}/{name}"] = (f"fixture licence text ({name})\n", 0o644)
     files[RELEASE] = (f"version={VERSION}\nkind=deb\n", 0o644)
-    files[SCHEMA] = ("XGSCHEMA fixture: the packed form's magic, not a state schema\n", 0o644)
+    for schema in SCHEMAS:
+        files[schema] = (f"XGSCHEMA fixture: the packed form's magic, not a state schema ({Path(schema).name})\n", 0o644)
     for path, value in changes.items():
         path = path.replace("__", "/")
         if value is None:
@@ -349,6 +357,9 @@ def check_fixtures(work: Path) -> None:
             ("JP build", {"XG_VERSION:STRING": "JP"}, None, "XG_VERSION is 'JP'"),
             ("extras off", {"XG_EXTRAS:BOOL": "OFF"}, None, "XG_EXTRAS is 'OFF'"),
             ("no state schema", {"XG_STATE_SCHEMA:BOOL": "OFF"}, None, "XG_STATE_SCHEMA is 'OFF'"),
+            ("the Original engine alone", {"XG_ENGINE:STRING": "original"}, None, "XG_ENGINE is 'original', not 'both'"),
+            ("the Enhanced engine alone", {"XG_ENGINE:STRING": "enhanced"}, None, "XG_ENGINE is 'enhanced', not 'both'"),
+            ("no engine named", {"XG_ENGINE:STRING": None}, None, "XG_ENGINE is None, not 'both'"),
             ("cache of another version", {"XG_PACKAGE_VERSION:STRING": "0~dev"}, None, "XG_PACKAGE_VERSION is '0~dev'"),
             ("TGZ generator", None, {"CPACK_GENERATOR": "TGZ"}, "CPACK_GENERATOR is 'TGZ'"),
             ("CPack of another version", None, {"CPACK_DEBIAN_PACKAGE_VERSION": "2026.11.1"}, "CPACK_DEBIAN_PACKAGE_VERSION"),
@@ -358,7 +369,10 @@ def check_fixtures(work: Path) -> None:
             ("shlibdeps off", None, {"CPACK_DEBIAN_PACKAGE_SHLIBDEPS": "OFF"}, "SHLIBDEPS is 'OFF'"),
             ("no libvulkan1", None, {"CPACK_DEBIAN_PACKAGE_DEPENDS": ""}, "lacks libvulkan1")):
         b = make_build(work, "cache-" + re.sub(r"\W+", "-", label), deb=good, cache=cache, cpack=cpack)
-        refused(public, work, f"incompatible build: {label}", b, "inputs", (expect,), bin_dir=full, commands=[])
+        if expect.startswith("XG_ENGINE "):  # the refusal says what a release's package is
+            expect = (expect, "the one executable with both engines", "configure with -DXG_ENGINE=both")
+        refused(public, work, f"incompatible build: {label}", b, "inputs", (expect,) if isinstance(expect, str) else expect,
+                bin_dir=full, commands=[])
     for drop in ("CMakeCache.txt", "CPackConfig.cmake"):
         b = make_build(work, "drop-" + drop, deb=good, drop=drop)
         refused(public, work, f"a build folder without {drop}", b, "inputs", (f"no {drop}",), bin_dir=full, commands=[])
@@ -401,9 +415,25 @@ def check_fixtures(work: Path) -> None:
             ("no imgui licence", good_files(**{f"{DOC}/LICENSE-imgui.txt".replace("/", "__"): None}), VERSION,
              "missing usr/share/doc/xenogears-pc/LICENSE-imgui.txt"),
             ("no release file", good_files(**{RELEASE.replace("/", "__"): None}), VERSION, f"missing {RELEASE}"),
-            ("no state schema", good_files(**{SCHEMA.replace("/", "__"): None}), VERSION, f"missing {SCHEMA}"),
-            ("a state schema not in its packed form", good_files(**{SCHEMA.replace("/", "__"): (
-                '{"version": "us"}\n', 0o644)}), VERSION, "not a state schema in its packed form"),
+            ("no desktop entry", good_files(**{DESKTOP.replace("/", "__"): None}), VERSION, f"missing {DESKTOP}"),
+            *((f"no {Path(schema).name}", good_files(**{schema.replace("/", "__"): None}), VERSION, f"missing {schema}")
+              for schema in SCHEMAS),
+            ("neither state schema", good_files(**{schema.replace("/", "__"): None for schema in SCHEMAS}), VERSION,
+             tuple(f"missing {schema}" for schema in SCHEMAS)),
+            *((f"{Path(schema).name} not in its packed form", good_files(**{schema.replace("/", "__"): (
+                '{"version": "us"}\n', 0o644)}), VERSION, f"{schema} is not a state schema in its packed form")
+              for schema in SCHEMAS),
+            ("the Enhanced engine's own executable beside the one executable", good_files(**{
+                ENGINE_ALONE[0].replace("/", "__"): ("#!/bin/sh\necho fixture executable, not the game\n", 0o755)}),
+             VERSION, f"unexpected {ENGINE_ALONE[0]} (of an executable of the Enhanced engine alone"),
+            ("a desktop entry for the Enhanced engine's own executable", good_files(**{
+                ENGINE_ALONE[1].replace("/", "__"): ("[Desktop Entry]\nType=Application\nExec=xenogears-enhanced\n", 0o644)}),
+             VERSION, f"unexpected {ENGINE_ALONE[1]} (of an executable of the Enhanced engine alone"),
+            ("the files of a build of the Enhanced engine alone", good_files(**{
+                "usr__bin__xenogears": None, DESKTOP.replace("/", "__"): None, SCHEMAS[0].replace("/", "__"): None,
+                ENGINE_ALONE[0].replace("/", "__"): ("#!/bin/sh\necho fixture executable, not the game\n", 0o755)}),
+             VERSION, ("missing usr/bin/xenogears;", f"missing {DESKTOP};", f"missing {SCHEMAS[0]};",
+                       f"unexpected {ENGINE_ALONE[0]} (of an executable of the Enhanced engine alone")),
             ("a release file of the tarball", good_files(**{RELEASE.replace("/", "__"): (
                 f"version={VERSION}\nkind=tarball\n", 0o644)}), VERSION, f"{RELEASE} is b'version={VERSION}\\nkind=tarball"),
             ("a release file of another version", good_files(**{RELEASE.replace("/", "__"): (
@@ -414,14 +444,15 @@ def check_fixtures(work: Path) -> None:
             ("another Version", good_files(), "2026.11.1", "Version is '2026.11.1'")):
         deb = fixture_deb(work, "pkg-" + re.sub(r"\W+", "-", label), files, version=version)
         b = make_build(work, "pkg-" + re.sub(r"\W+", "-", label), deb=deb)
-        refused(public, work, f"package: {label}", b, "package", (expect,), bin_dir=full, commands=["cmake", "cpack"])
+        refused(public, work, f"package: {label}", b, "package", (expect,) if isinstance(expect, str) else expect,
+                bin_dir=full, commands=["cmake", "cpack"])
     b = make_build(work, "pkg-dav1d", deb=good, cache={"XG_DAV1D_LIBRARY:FILEPATH": "/usr/lib/libdav1d.so"})
     refused(public, work, "package without the dav1d licence of a build linking dav1d", b, "package",
             ("missing usr/share/doc/xenogears-pc/LICENSE-dav1d.txt",), bin_dir=full, commands=["cmake", "cpack"])
-    b = make_build(work, "pkg-enhanced", deb=good, cache={"XG_ENGINE:STRING": "enhanced"})
-    refused(public, work, "package of the original engine for an enhanced build", b, "package",
-            ("missing usr/bin/xenogears-enhanced", "unexpected usr/bin/xenogears",
-             "missing usr/share/xenogears-pc/xenogears-enhanced.xgschema"), bin_dir=full,
+    one = fixture_deb(work, "pkg-one-schema", good_files(**{SCHEMAS[1].replace("/", "__"): None}))
+    b = make_build(work, "pkg-one-schema", deb=one)
+    refused(public, work, "the package of a build of the Original engine alone (one schema) for a build of both", b,
+            "package", (f"missing {SCHEMAS[1]}", "the two engines' state schemas"), bin_dir=full,
             commands=["cmake", "cpack"])
 
     # Strict Depends and the companions.

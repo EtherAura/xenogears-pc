@@ -74,9 +74,17 @@ Settings, memory cards and save states are kept in
 
 ## Enhanced engine
 
-`-DXG_ENGINE=enhanced` builds the Enhanced engine as `xenogears-enhanced`.
-Build it into `build/pc/enhanced`, or put it beside `xenogears`, and F1 >
-System > Engine switches between the two.
+The port has two engines: Original, the game as the PlayStation ran it, and
+Enhanced, the port's own. Every release package holds one `xenogears` with
+both. Choose the engine on the first run's setup screen or in F1 > System >
+Engine; a change restarts the game.
+
+`-DXG_ENGINE=both` builds that executable. It builds both engines, so it
+takes about twice as long. For development, `-DXG_ENGINE=original` (the
+default, used in the steps above) and `-DXG_ENGINE=enhanced` each build one
+engine alone, as `xenogears` and `xenogears-enhanced`. Build the second into
+`build/pc/enhanced`, or put it beside `xenogears`, and F1 > System > Engine
+switches between the two.
 
 ## Windows
 
@@ -88,9 +96,9 @@ versions, URLs and SHA-256 sums are in `tools/deps.json`;
 `python tools/deps.py fetch` downloads them into `tools/toolchain-src` and
 keeps only files whose sum matches. The build itself downloads nothing.
 `--dist` makes a build to hand out, with no path of the build machine in its
-executables and no link time in their headers. The result, in
+executable and no link time in its header. The result, in
 `build/pc/dist/xenogears-us-windows-x86_64` by default, holds `xenogears.exe`,
-`xenogears-enhanced.exe` and `SDL3.dll`. Releases are built the same way inside
+which has both engines, and `SDL3.dll`. Releases are built the same way inside
 a pinned Debian build environment with its MinGW-w64 (below), not with the
 host's.
 
@@ -101,10 +109,10 @@ and run `sudo apt install ./FILE.deb`, substituting the downloaded filename.
 Ubuntu 26.04 LTS is the minimum supported Ubuntu release. The same package
 installed and reached the disc setup screen on Debian Forky (testing).
 
-On Windows x64, run the `setup.exe` download to install both engines. For a
-portable copy, extract the `.zip` and launch `xenogears.exe` or
-`xenogears-enhanced.exe` from the extracted folder. Both downloads include
-the SDL runtime and require a Vulkan 1.3 driver.
+On Windows x64, run the `setup.exe` download to install the port. For a
+portable copy, extract the `.zip` and launch `xenogears.exe` from the
+extracted folder. Both downloads include the SDL runtime and require a
+Vulkan 1.3 driver.
 
 On a Linux x86-64 host, the release command needs bubblewrap, Python 3 and
 Docker. Docker prepares two cached build environments once: Ubuntu's for the
@@ -120,8 +128,8 @@ bash build-release.sh --discs bin --cache release-cache --version YYYY.MM.N --ou
 
 The second command uses the US Disc 1 image and builds offline. It writes
 the Windows installer and ZIP, the Linux tarball and the Ubuntu amd64
-`.deb` once their payload audits pass. The tarball and Windows packages
-include both engines. The `.deb` includes Original.
+`.deb` once their payload audits pass. Every package holds one `xenogears`
+executable with both engines.
 
 ## Updates
 
@@ -140,6 +148,11 @@ say that it is out; update them with the package manager. Save state slots
 from a release that checks for updates load in the other such releases, older
 and newer; a slot marked "This version only" loads only in the release that
 made it.
+
+Older releases had a second executable for the Enhanced engine, and their
+update looks for it in the new release. If you play such a release with the
+Enhanced engine and Install and restart fails, download the new release and
+install it by hand once.
 
 ### APT repository
 
@@ -193,4 +206,4 @@ wherever that compiler lays an object's data out differently.
 
 With the disc, `bash build-release.sh --discs bin --write-tables port/link-tables`
 writes tables for your own checkout: it builds and audits the Linux and
-Windows engines and packages nothing.
+Windows executables and packages nothing.

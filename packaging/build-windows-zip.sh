@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The Windows .zip and optional NSIS installer of xenogears-pc, built offline
 # from this checkout, the player's own disc and the pinned dependency tarballs.
-# Both engines and SDL3 go through the payload audit before packaging.
+# The executable, which holds both engines, and SDL3 go through the payload
+# audit before packaging.
 #
 #   bash packaging/build-windows-zip.sh --discs DIR --cache DIR --version vYYYY.MM.N --out OUT \
 #       [--region us|jp] [--scratch DIR] [--installer [--makensis EXE]] [--builder ROOTFS] [--tables-out DIR]
@@ -32,9 +33,12 @@
 #           network, the work folder at /work/w and --cache at /work/cache.
 #           Without it they run on this machine with its own MinGW-w64.
 # --tables-out  also write each engine's link tables (port/CMakeLists.txt
-#           XG_WRITE_LINK_TABLES) into DIR/<engine>/link-tables, with the
-#           SHA-256 of its audited installed bytes, the ones the .zip holds, in
-#           DIR/<engine>/installed.sha256 (build-release.sh gathers them).
+#           XG_WRITE_LINK_TABLES: the Original's from the build, the Enhanced's
+#           from the build inside it) into DIR/<engine>/link-tables, with the
+#           SHA-256 of the executable's audited installed bytes, the ones the
+#           .zip holds, in DIR/<engine>/installed.sha256: the same in both,
+#           since one executable holds both engines (build-release.sh gathers
+#           them).
 #
 # Steps, each a refusal (exit 1, nothing new in OUT) when it fails:
 # 1. the tag's names, OUT free of those assets, and installer compiler preflight;
@@ -43,26 +47,36 @@
 #    .git, .venv or tools/toolchain*) with its own disc/<region>, extracted from
 #    the image by tools/extract.py --check-image: the module list of disc.yaml,
 #    every file, nothing else;
-# 4. tools/configure.py <region>, then tools/build_windows.sh --dist for both
-#    engines into a stage, with SOURCE_DATE_EPOCH=0 throughout (the linker's and
-#    strip's PE time stamps), so the install's strip can be reproduced. The
+# 4. tools/configure.py <region>, then tools/build_windows.sh --dist --engine
+#    both: one build, the executable with both engines (xenogears.exe),
+#    installed into a stage, with SOURCE_DATE_EPOCH=0 throughout (the linker's
+#    and strip's PE time stamps), so the install's strip can be reproduced. The
 #    libraries are built into the private copy from the checked cache;
-# 5. the stage: exactly the files the install makes (both engines, each with its
-#    state schema, SDL3.dll, the licences of every library, glslang's and
-#    dav1d's included), and no other executable;
-# 6. per engine and SDL3: its Release CMake build and the
-#    linked executable against the seal of its link map (<exe>.payload.json:
-#    the executable's and the map's SHA-256); tools/payloadcheck.py --dist on it;
-#    a private copy of that verified executable stripped by the command and
-#    arguments the build's cmake_install.cmake runs, which must equal the
-#    staged executable byte for byte; only then the verified map beside that
-#    copy, sealed for it by payloadcheck.py --record-map, and payloadcheck.py
-#    --dist on the copy: the installed bytes' audit. An audit passes only on
-#    exit 0, a heading naming the copy, the region and every module image, and
-#    one clean "payload ok" line; for an engine, its staged state schema
-#    against the installed bytes (tools/state_schema.py --verify --stripped:
-#    read from that image, no path of the build machine, no debug information
-#    left in the executable);
+# 5. the stage: exactly the files the install makes (the executable, the state
+#    schema of each engine in it, SDL3.dll, the licences of every library,
+#    glslang's and dav1d's included), and no other executable. A stage holding
+#    xenogears-enhanced.exe, the second executable of releases that had one for
+#    each engine, is refused;
+# 6. for the executable and SDL3: its Release CMake build (the executable's is
+#    the build of both engines, with the Enhanced engine's build inside it) and
+#    the linked executable against the seal of its link map (<exe>.payload.json:
+#    the executable's and the map's SHA-256, and for the game's executable the
+#    SHA-256 of each engine's part map, engine-<name>.o.map in its build, which
+#    the audit places that engine's objects by); tools/payloadcheck.py --dist
+#    on it, with that build as --build; a private copy of that verified
+#    executable stripped by the command and arguments the build's
+#    cmake_install.cmake runs, which must equal the staged executable byte for
+#    byte; only then the verified map beside that copy, sealed for it by
+#    payloadcheck.py --record-map, and payloadcheck.py --dist on the copy, with
+#    the same --build: the installed bytes' audit, after which the build's
+#    executable and maps must still be as sealed. An audit passes only on exit
+#    0, a heading naming the copy, the region and every module image (and, for
+#    the game's executable, saying it was read as both engines), and one clean
+#    "payload ok" line; for the executable, each engine's staged state schema
+#    against the installed bytes (tools/state_schema.py --verify --stripped,
+#    once for xenogears.xgschema and once for xenogears-enhanced.xgschema: read
+#    from that image, no path of the build machine, no debug information left
+#    in the executable);
 # 7. package the audited stage in the work folder. Check that the .zip holds
 #    the stage's files and its executables match the audited copies. Check the
 #    asset checksums and the installer compiler record when requested;
@@ -140,14 +154,22 @@ def release(root):
     import windows_release
     return windows_release
 
-AUDIT_TARGETS = {"original": "xenogears.exe", "enhanced": "xenogears-enhanced.exe", "sdl3": "SDL3.dll"}
-HEADING = re.compile(r"retail module data in (.+) \((US|JP)\): ([0-9]+) module images, runs of >= ([0-9]+) bytes")
+# What is audited: the game's one executable, which holds both engines, and SDL3.
+AUDIT_TARGETS = {"game": "xenogears.exe", "sdl3": "SDL3.dll"}
+# The link maps of the two engines' parts of that executable, in its build. Its seal names them beside its own map,
+# and the audit places each engine's objects by them (tools/payload_pe.py PART_MAPS).
+PART_MAPS = {"engine-original.o": "engine-original.o.map", "engine-enhanced.o": "enhanced/engine-enhanced.o.map"}
+# The auditor's heading; it says so when it read the executable as one with both engines.
+HEADING = re.compile(r"retail module data in (.+) \((US|JP)(, both engines)?\): ([0-9]+) module images, "
+                     r"runs of >= ([0-9]+) bytes")
 OK = re.compile(r"payload ok: generated 0 runs/0 bytes, port 0/0, other 0/0; library 0/0; "
                 r"allowed [0-9]+/[0-9]+, symbol names [0-9]+/[0-9]+, src \(game C's own data\) 0/0")
 STRIP = re.compile(r'execute_process\(COMMAND ("[^"]*"(?: "[^"]*")*)\)')
-STAGE_FILES = {"xenogears.exe", "xenogears-enhanced.exe", "SDL3.dll", "COPYING.txt", "README.txt",
+STAGE_FILES = {"xenogears.exe", "SDL3.dll", "COPYING.txt", "README.txt",
                "LICENSE-SDL3.txt", "LICENSE-imgui.txt", "LICENSE-Jukebox-font.txt", "LICENSE-glslang.txt",
                "LICENSE-dav1d.txt", "xenogears.xgschema", "xenogears-enhanced.xgschema"}
+# The second executable of releases that had one for each engine: never in a stage.
+FORMER = "xenogears-enhanced.exe"
 EXECUTABLES = set(AUDIT_TARGETS.values())
 
 def names(root, tag, installer):
@@ -220,29 +242,51 @@ def cache_value(text, key):
     m = re.search(rf"^{key}:\w+=(.*?)\s*$", text, re.M)
     return m.group(1) if m else None
 
+def configured(folder, what, expected):
+    try:
+        text = (folder / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        fail(f"{what}: no CMakeCache.txt in its build")
+    for key, want in expected.items():
+        if (cache_value(text, key) or "").upper() != want.upper():
+            fail(f"{what}: its build has {key}={cache_value(text, key)}, not {want}")
+
+def sealed_by(build, target):
+    """What a linked executable's seal must say (tools/payload_pe.py): its SHA-256 and its link map's, and for the
+    executable with both engines the SHA-256 of each engine's part map as well."""
+    name = AUDIT_TARGETS[target]
+    files = {"exe": build / name, "map": build / f"{name}.map"}
+    parts = {part: build / rel for part, rel in PART_MAPS.items()} if target == "game" else {}
+    for p in (*files.values(), *parts.values()):
+        if p.is_symlink() or not p.is_file():
+            fail(f"{target}: no {p.relative_to(build).as_posix()} in its build")
+    out = {"version": 1, **{key: sha(p) for key, p in files.items()}}
+    if parts:
+        out["parts"] = {part: sha(p) for part, p in parts.items()}
+    return out
+
 def linked(build, target, region):
     build = Path(build)
     name = AUDIT_TARGETS[target]
-    exe, mapping, seal = build / name, build / f"{name}.map", build / f"{name}.payload.json"
-    try:
-        text = (build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        fail(f"{target}: no CMakeCache.txt in its build")
-    expected = {"CMAKE_BUILD_TYPE": "Release"}
-    if target != "sdl3":
-        expected.update(XG_VERSION=region.upper(), XG_ENGINE=target, XG_DIST="ON")
-    for key, want in expected.items():
-        if (cache_value(text, key) or "").upper() != want.upper():
-            fail(f"{target}: its build has {key}={cache_value(text, key)}, not {want}")
-    for p in (exe, mapping, seal):
-        if p.is_symlink() or not p.is_file():
-            fail(f"{target}: no {p.name} in its build")
+    seal = build / f"{name}.payload.json"
+    if target == "sdl3":
+        configured(build, target, {"CMAKE_BUILD_TYPE": "Release"})
+    else:
+        # The build of both engines: the Original's objects are its own, the Enhanced's come from the build inside it.
+        game = {"CMAKE_BUILD_TYPE": "Release", "XG_VERSION": region.upper(), "XG_DIST": "ON"}
+        configured(build, target, dict(game, XG_ENGINE="both"))
+        configured(build / "enhanced", f"{target}, the Enhanced engine",
+                   dict(game, XG_ENGINE="enhanced", XG_ENGINE_PART="ON"))
+    want = sealed_by(build, target)
+    if seal.is_symlink() or not seal.is_file():
+        fail(f"{target}: no {seal.name} in its build")
     try:
         sealed = json.loads(seal.read_text())
     except ValueError:
         fail(f"{target}: {seal.name} is not a seal")
-    if sealed != {"version": 1, "exe": sha(exe), "map": sha(mapping)}:
-        fail(f"{target}: the linked {name} and its map do not match their seal {seal.name}")
+    if sealed != want:
+        maps = ", its map and each engine's part map" if "parts" in want else " and its map"
+        fail(f"{target}: the linked {name}{maps} do not match their seal {seal.name}")
     try:
         install = (build / "cmake_install.cmake").read_text(encoding="utf-8")
     except OSError:
@@ -255,7 +299,7 @@ def linked(build, target, region):
     argv = re.findall(r'"([^"]*)"', found[0][:-len(destination)])
     if not argv or "$" in "".join(argv) or not os.path.isabs(argv[0]):
         fail(f"{target}: the install's strip command is not plain")
-    print(json.dumps({"exe": sha(exe), "map": sha(mapping), "strip": argv}))
+    print(json.dumps(dict(want, strip=argv)))
 
 def strip_argv(sealed):
     print("\n".join(json.loads(sealed)["strip"]))
@@ -274,14 +318,18 @@ def audit(tree, exe, build, region, count):
         fail(f"payload audit of {exe}: {e}")
     lines = proc.stdout.splitlines()
     head = HEADING.fullmatch(lines[0]) if lines else None
+    both = exe.name == AUDIT_TARGETS["game"]  # the game's executable: audited as both engines, each with its own objects
     if sha(exe) != before:
         why = "the executable changed during its audit"
     elif proc.returncode != 0:
         why = f"the auditor exited {proc.returncode}"
     elif head is None or head.group(1) != str(exe) or head.group(2) != region.upper():
         why = "the auditor's heading does not name this executable and region"
-    elif int(head.group(3)) != int(count) or int(head.group(4)) != 16:
-        why = f"the auditor read {head.group(3)} module images (runs of {head.group(4)}), not all {count} (16)"
+    elif bool(head.group(3)) != both:
+        why = ("the auditor did not read it as the executable with both engines" if both
+               else "the auditor read it as an executable with both engines")
+    elif int(head.group(4)) != int(count) or int(head.group(5)) != 16:
+        why = f"the auditor read {head.group(4)} module images (runs of {head.group(5)}), not all {count} (16)"
     elif len(lines) != 2 or not OK.fullmatch(lines[1]):
         why = "the auditor's output is not its heading and one clean payload ok line"
     else:
@@ -307,11 +355,10 @@ def schema(tree, packed, exe):
     print(said.splitlines()[-1] if said else f"state schema {packed.name}: verified")
 
 def same_seal(build, target, want):
-    build = Path(build)
-    name = AUDIT_TARGETS[target]
     want = json.loads(want)
-    if sha(build / name) != want["exe"] or sha(build / f"{name}.map") != want["map"]:
-        fail(f"{target}: the linked executable or its map changed after its audit")
+    del want["strip"]
+    if sealed_by(Path(build), target) != want:
+        fail(f"{target}: the linked executable or a map of its build changed after its audit")
 
 def map_is(path, want):
     if sha(path) != json.loads(want)["map"]:
@@ -327,6 +374,9 @@ def stage(stage):
             p = Path(here) / n
             if p.is_symlink() or not p.is_file():
                 fail(f"stage: {n} is not a regular file")
+            if n.lower() == FORMER:
+                fail(f"stage: {n} is the second executable of releases that had one for each engine; "
+                     "a release holds one executable, xenogears.exe, with both engines")
             if n not in STAGE_FILES:
                 fail(f"stage: unexpected file {n}")
             with p.open("rb") as f:
@@ -335,7 +385,8 @@ def stage(stage):
             seen.add(n)
     missing = sorted(STAGE_FILES - seen)
     if missing:
-        fail(f"stage: no {', '.join(missing)} (both engines and every library are required)")
+        fail(f"stage: no {', '.join(missing)} (the executable, each engine's state schema and every library "
+             "are required)")
     for n in sorted(seen):
         print(f"stage: {n} {sha(stage / n)}")
 
@@ -505,24 +556,22 @@ log "$COUNT module images extracted"
 export SOURCE_DATE_EPOCH=0
 export XG_DEPS_CACHE="$CACHE"
 unset TARBALL SDL3_TARBALL || true
-BUILD_O="$TREE/build/pc/win-$REGION-dist"
-BUILD_E="$TREE/build/pc/win-$REGION-enhanced-dist"
+# One build: the executable with both engines. The Enhanced engine's build is inside it, in enhanced/.
+BUILD="$TREE/build/pc/win-$REGION-dist"
 regionflag=()
 [ "$REGION" = jp ] && regionflag=(--jp)
 tables=()
 [ -n "$TABLES_OUT" ] && tables=(--write-tables)
-log "Windows dist build of both engines (SOURCE_DATE_EPOCH=0)${BUILDER:+, in the builder}"
-inbuilder env XG_WIN_BUILD="$(inpath "$BUILD_O")" XG_WIN_BUILD_ENHANCED="$(inpath "$BUILD_E")" \
-    XG_DEPS_CACHE="$(inpath "$CACHE")" SOURCE_DATE_EPOCH=0 \
+log "Windows dist build of the executable with both engines (SOURCE_DATE_EPOCH=0)${BUILDER:+, in the builder}"
+inbuilder env XG_WIN_BUILD="$(inpath "$BUILD")" XG_DEPS_CACHE="$(inpath "$CACHE")" SOURCE_DATE_EPOCH=0 \
     bash "$(inpath "$TREE/tools/build_windows.sh")" "${regionflag[@]}" --dist "${tables[@]}" --engine both \
     "$(inpath "$STAGE")" || die "tools/build_windows.sh --dist failed"
 py stage "$STAGE"
 
 mkdir -p "$AUDIT/all"
-for target in original enhanced sdl3; do
+for target in game sdl3; do
     case "$target" in
-        original) build="$BUILD_O"; name=xenogears.exe ;;
-        enhanced) build="$BUILD_E"; name=xenogears-enhanced.exe ;;
+        game) build="$BUILD"; name=xenogears.exe ;;
         sdl3) build="$TREE/tools/toolchain-src/sdl3-mingw/build"; name=SDL3.dll ;;
     esac
     log "$target: the linked $name against its sealed map"
@@ -545,25 +594,39 @@ for target in original enhanced sdl3; do
     chmod a-w "$copy"
     log "$target: the installed bytes"
     bpy audit "$(inpath "$TREE")" "$(inpath "$copy")" "$(inpath "$build")" "$REGION" "$COUNT"
+    # That audit read the build too (for the game's executable, its map and each engine's part map): still as sealed.
+    py same-seal "$build" "$target" "$sealed"
     cmp "$copy" "$STAGE/$name" || die "$target: the staged $name changed after its audit"
-    if [ "$target" != sdl3 ]; then
-        log "$target: its state schema against the installed bytes"
-        py schema "$TREE" "$STAGE/${name%.exe}.xgschema" "$copy"
+    if [ "$target" = game ]; then
+        # Two schemas of the one executable: the Original engine's, then the Enhanced engine's.
+        for schema in xenogears.xgschema xenogears-enhanced.xgschema; do
+            log "$target: $schema against the installed bytes"
+            py schema "$TREE" "$STAGE/$schema" "$copy"
+        done
     fi
 done
 
 if [ -n "$TABLES_OUT" ]; then
-    for target in original enhanced; do
-        case "$target" in
-            original) build="$BUILD_O"; name=xenogears.exe ;;
-            enhanced) build="$BUILD_E"; name=xenogears-enhanced.exe ;;
+    # One set of tables for each engine: the build writes the Original's, the build inside it the Enhanced's.
+    # Each names its region and engine (config.txt); both are checked before either is copied.
+    tables_of() {
+        if [ "$1" = enhanced ]; then printf '%s' "$BUILD/enhanced/link-tables"; else printf '%s' "$BUILD/link-tables"; fi
+    }
+    for engine in original enhanced; do
+        from="$(tables_of "$engine")"
+        [ -f "$from/config.txt" ] || die "$engine: the build wrote no link tables for it"
+        case "$(cat "$from/config.txt")" in
+            "$REGION $engine-"*) ;;
+            *) die "$engine: its link tables are for $(cat "$from/config.txt"), not $REGION $engine" ;;
         esac
-        [ -f "$build/link-tables/config.txt" ] || die "$target: its build wrote no link tables"
-        mkdir "$TABLES_OUT/$target"
-        cp -R "$build/link-tables" "$TABLES_OUT/$target/link-tables"
+    done
+    for engine in original enhanced; do
+        from="$(tables_of "$engine")"
+        mkdir "$TABLES_OUT/$engine"
+        cp -R "$from" "$TABLES_OUT/$engine/link-tables"
         "$PY" -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' \
-            "$AUDIT/all/$name" > "$TABLES_OUT/$target/installed.sha256"
-        log "$target: link tables for $(cat "$build/link-tables/config.txt")"
+            "$AUDIT/all/xenogears.exe" > "$TABLES_OUT/$engine/installed.sha256"
+        log "$engine: link tables for $(cat "$from/config.txt")"
     done
 fi
 

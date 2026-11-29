@@ -1,6 +1,7 @@
 /* Bounded native observers. Storage is outside every game/sandbox module.
  * History copies only already printed pixels, including substitutions and
  * two-byte JP glyphs. It never decodes ahead or calls the text printer. */
+#define PC_OBSERVE_DEFINE /* this file defines them: not weak here (include/pc_observe.h) */
 #include "observe.h"
 #include "sandbox.h"
 #include "system/hw.h"

@@ -169,6 +169,12 @@ static void load(void) {
     atexit(saveAtExit);
 }
 
+void settingsAbandon(void) {
+    load();
+    st.dirty = 0;
+    st.none = 1;
+}
+
 static Line* find(const char* key) {
     for (int i = st.count - 1; i >= 0; i--) {
         if (st.lines[i].key != NULL && strcmp(st.lines[i].key, key) == 0) {

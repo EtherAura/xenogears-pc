@@ -41,6 +41,17 @@ An ELF build with static glslang can also carry a sealed link map. Only exact
 read-only archive slices, matched by location, member and section fingerprint,
 may use its ELF-only allowances. The seal also covers the installed strip.
 
+An executable with both engines (port/CMakeLists.txt -DXG_ENGINE=both: what is
+handed out) is two games in one image. --build is its build folder; each
+engine's half of the image (where the executable's link map puts that engine's
+part, engine-<name>.o) is attributed with that engine's own objects (the build's
+for the Original, its enhanced/ for the Enhanced) and counted against the
+allowances on its own, as that engine's own executable would be; a run in
+neither half (the main that picks, the C runtime) has no object of ours. A
+Windows image's parts are placed down to their objects by the parts' own link
+maps (engine-<name>.o.map beside each part, bound to the image by the same
+sidecar).
+
 A build to hand out (port/CMakeLists.txt, -DXG_DIST=ON: release packages, the
 Android APK) is also checked for the folders of the machine that made it: its
 build folder, its repository and the builder's home, as bytes and as UTF-16.
@@ -59,6 +70,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+import engine_part
 import payload_elf
 import payload_pe
 
@@ -323,41 +335,69 @@ def audit() -> int:
 
     # The build's objects: their symbols (to name what the executable's symbol at a run is) and
     # the retail windows each holds (for bytes outside any symbol: merged strings, constants).
+    def evidence(folder: Path, objs):
+        defined: dict[tuple[str, int], list[tuple[str, str]]] = {}
+        holder: dict[bytes, list[tuple[str, str]]] = {}
+        # A game module's objects bring into the executable what its linked object (modules/<m>.o)
+        # still holds: the module link zeroes their retail bytes (tools/pc_srcdata.py), so only the
+        # windows that object holds count for them.
+        linked: dict[str, set[bytes] | None] = {}
+        for cat, src, o, target in objs:
+            for _, size, name in symbols(o, exe):
+                defined.setdefault((name, size), []).append((cat, src))
+            keep = None
+            if target.startswith("game_"):
+                module = target[5:]
+                if module not in linked:
+                    mo = folder / "modules" / f"{module}.o"
+                    if mo.exists():
+                        blob = mo.read_bytes()
+                        linked[module] = {blob[i:i + n] for i in hits(blob, wanted, n)}
+                    else:
+                        linked[module] = None
+                keep = linked[module]
+            blob = o.read_bytes()
+            for i in hits(blob, wanted, n):
+                w = blob[i:i + n]
+                if keep is None or w in keep:
+                    holder.setdefault(w, []).append((cat, src))
+        return defined, holder
+
     objs = sdl3_objects(build) if a.sdl3 else objects(build)
     if a.sdl3 and not objs:
         raise ValueError("missing objects from the SDL3 shared build")
-    defined: dict[tuple[str, int], list[tuple[str, str]]] = {}
-    holder: dict[bytes, list[tuple[str, str]]] = {}
-    # A game module's objects bring into the executable what its linked object (modules/<m>.o)
-    # still holds: the module link zeroes their retail bytes (tools/pc_srcdata.py), so only the
-    # windows that object holds count for them.
-    linked: dict[str, set[bytes] | None] = {}
-    # SDL3 allowances require mapped bytes. Do not infer origins from symbols or windows.
-    for cat, src, o, target in ([] if a.sdl3 else objs):
-        for _, size, name in symbols(o, exe):
-            defined.setdefault((name, size), []).append((cat, src))
-        keep = None
-        if target.startswith("game_"):
-            module = target[5:]
-            if module not in linked:
-                mo = build / "modules" / f"{module}.o"
-                if mo.exists():
-                    blob = mo.read_bytes()
-                    linked[module] = {blob[i:i + n] for i in hits(blob, wanted, n)}
-                else:
-                    linked[module] = None
-            keep = linked[module]
-        blob = o.read_bytes()
-        for i in hits(blob, wanted, n):
-            w = blob[i:i + n]
-            if keep is None or w in keep:
-                holder.setdefault(w, []).append((cat, src))
+    # Whose objects explain a run: the build's. An executable with both engines has two halves, each explained by
+    # its own engine's objects (scopes: the engine's name, the address ranges of its part in the image, its
+    # evidence); a run in neither half is explained by none (NONE).
+    both = not a.sdl3 and cache_value(build, "XG_ENGINE") == "both"
+    NONE: tuple[dict, dict] = ({}, {})
+    scopes: list[tuple[str, list[tuple[int, int]] | None, tuple[dict, dict]]] = []
+    part_texts: dict[str, tuple[str, Path]] = {}
+    if both:
+        image_map = build / ("xenogears.exe.map" if pe else "xenogears.map")
+        if not image_map.is_file():
+            raise ValueError(f"no link map of the executable with both engines: {image_map}")
+        map_text = image_map.read_text(errors="replace")
+        for engine, folder in (("original", build), ("enhanced", build / "enhanced")):
+            ranges = engine_part.part_ranges(map_text, engine)
+            its = objs if folder == build else objects(folder)
+            if not ranges or not its:
+                raise ValueError(f"the {engine} engine's part is not in {image_map.name}, or its objects are not in {folder}")
+            if folder != build:
+                objs = objs + its
+            scopes.append((engine, ranges, evidence(folder, its)))
+            part_map = folder / f"engine-{engine}.o.map"
+            if pe:
+                part_texts[f"engine-{engine}.o"] = (part_map.read_text(errors="replace"), folder)
+    else:
+        # SDL3 allowances require mapped bytes. Do not infer origins from symbols or windows.
+        scopes.append(("", None, NONE if a.sdl3 else evidence(build, objs)))
     secs = sections(exe)
     if a.sdl3 and not secs:
         raise ValueError("SDL3.dll has no readable PE sections")
     ordinals = payload_pe.export_ordinals(data, secs) if a.sdl3 else None
     if pe:
-        origins = payload_pe.Origins(build, payload_pe.verified_map(exe), objs)
+        origins = payload_pe.Origins(build, payload_pe.verified_map(exe), objs, part_texts or None)
     elif mapped_elf:
         linked = build / ("xenogears-enhanced" if cache_value(build, "XG_ENGINE") == "enhanced" else "xenogears")
         origins = payload_elf.Origins(build, payload_elf.verified_map(linked, exe), objs)
@@ -385,12 +425,28 @@ def audit() -> int:
 
     rank = {"src": 0, "port": 1, "generated": 2}  # a run several objects hold goes to the first
 
+    def scope_at(start: int) -> int:
+        """Which scope a run at this file offset belongs to: its index, or -1 (an executable with both engines:
+        neither engine's half)."""
+        if not both:
+            return 0
+        for foff, size, vma, _, _ in secs:
+            if foff <= start < foff + size:
+                address = vma + start - foff
+                for index, (_, ranges, _) in enumerate(scopes):
+                    at = bisect.bisect_right(ranges, (address, float("inf"))) - 1
+                    if at >= 0 and address < ranges[at][1]:
+                        return index
+        return -1
+
     def attribute(start: int, end: int) -> dict[tuple[str, str, str], int]:
         """Bytes of an executable run by (category, source, symbol or '-'): the whole run to the
         object that defines the symbol covering most of it; else each byte to the best object
         holding a window over it ('other' when none does)."""
         if a.sdl3:
             return {("other", "no object holds these bytes", "-"): end - start}
+        which = scope_at(start)
+        defined, holder = scopes[which][2] if which >= 0 else NONE
         sec = next((x for x in secs if x[0] <= start < x[0] + x[1]), None)
         if sec is None:
             # Outside every section with contents: the symbol and string tables, which objdump -h
@@ -444,7 +500,9 @@ def audit() -> int:
     allow = load_allow("pe" if pe else "elf" if mapped_elf else "")
     if a.sdl3:
         allow = [entry for entry in allow if entry[3] and entry[0].startswith("library/")]
-    per: dict[tuple[str, str, str], list[tuple[int, int, int]]] = {}  # (start, end, bytes of the run here)
+    # by (scope, category, source, symbol): (start, end, bytes of the run here). The scope: 0, or in an executable
+    # with both engines the engine's (scope_at), each with allowances of its own
+    per: dict[tuple[int, str, str, str], list[tuple[int, int, int]]] = {}
     for start, end in found:
         sec = next((x for x in secs if x[0] <= start < x[0] + x[1]), None)
         pieces = [(0, end - start, None)]
@@ -461,8 +519,9 @@ def audit() -> int:
                 pieces = origins.pieces(address + start - offset, data[start:end])
         for lo, hi, key in pieces:
             attrs = {key: hi - lo} if key else attribute(start + lo, start + hi)
+            which = scope_at(start + lo)
             for k, nbytes in attrs.items():
-                per.setdefault(k, []).append((start + lo, start + hi, nbytes))
+                per.setdefault((which, *k), []).append((start + lo, start + hi, nbytes))
 
     def source_part(pat: str) -> str:
         return pat if pat.startswith("bytes:") else pat.split(":", 1)[0]
@@ -484,19 +543,24 @@ def audit() -> int:
         """A source's budget: every entry for it (its symbols' and its own)."""
         return sum(b for pat, b, _, strict in allow if not strict and fnmatch.fnmatchcase(src, source_part(pat)))
 
-    used: dict[str, int] = {}  # by source
-    strict_used: dict[str, tuple[int, int]] = {}
+    used: dict[tuple[int, str], int] = {}  # by scope and source
+    strict_used: dict[tuple[int, str], tuple[int, int]] = {}
     totals = {k: [0, 0] for k in ("generated", "src", "allowed", "port", "library", "other", "names")}
     report = []
     # Bytes no object explains, held by a "bytes:<hex>" entry: allowed under that entry.
     byte_entries = [(pat, budget, why) for pat, budget, why, strict in allow if pat.startswith("bytes:")]
-    other = per.pop(("other", "no object holds these bytes", "-"), [])
-    for s, e, nb in other:
-        run = data[s:e].strip(b"\0")
-        e_ = next((x for x in byte_entries if run in bytes.fromhex(x[0][6:])), None)
-        key = ("port", e_[0], "-") if e_ else ("other", "no object holds these bytes", "-")
-        per.setdefault(key, []).append((s, e, nb))
-    for (cat, src, sym), rs in sorted(per.items()):
+    for which in sorted({k[0] for k in per}):
+        for s, e, nb in per.pop((which, "other", "no object holds these bytes", "-"), []):
+            run = data[s:e].strip(b"\0")
+            e_ = next((x for x in byte_entries if run in bytes.fromhex(x[0][6:])), None)
+            key = (which, "port", e_[0], "-") if e_ else (which, "other", "no object holds these bytes", "-")
+            per.setdefault(key, []).append((s, e, nb))
+
+    def shown(which: int, src: str) -> str:
+        """A source as the report names it: with its engine in an executable with both."""
+        return f"{src} [{scopes[which][0] if which >= 0 else 'neither engine'}]" if both else src
+
+    for (which, cat, src, sym), rs in sorted(per.items()):
         nbytes = sum(b for _, _, b in rs)
         kind = cat
         note = ""
@@ -504,18 +568,21 @@ def audit() -> int:
             e = entry_for(src, sym)
             if e is not None:
                 if e[3]:
-                    previous = strict_used.get(e[0], (e[1], 0))[1]
-                    strict_used[e[0]] = e[1], previous + nbytes
+                    previous = strict_used.get((which, e[0]), (e[1], 0))[1]
+                    strict_used[which, e[0]] = e[1], previous + nbytes
                 else:
-                    used[src] = used.get(src, 0) + nbytes
+                    used[which, src] = used.get((which, src), 0) + nbytes
                 kind, note = "allowed", e[2]
         totals[kind][0] += len(rs)
         totals[kind][1] += nbytes
-        report.append((kind, src, sym, len(rs), nbytes, rs, note))
-    over = [(src, budget_for(src), got) for src, got in sorted(used.items()) if got > budget_for(src)]
-    over += [(pat, budget, got) for pat, (budget, got) in sorted(strict_used.items()) if got > budget]
+        report.append((kind, shown(which, src), sym, len(rs), nbytes, rs, note))
+    over = [(shown(which, src), budget_for(src), got) for (which, src), got in sorted(used.items())
+            if got > budget_for(src)]
+    over += [(shown(which, pat), budget, got) for (which, pat), (budget, got) in sorted(strict_used.items())
+             if got > budget]
 
-    print(f"retail module data in {exe} ({ver.upper()}): {len(images)} module images, runs of >= {n} bytes")
+    print(f"retail module data in {exe} ({ver.upper()}{', both engines' if both else ''}): {len(images)} module "
+          f"images, runs of >= {n} bytes")
     bad_kinds = ("generated", "src", "port", "library", "other")
     for kind, src, sym, count, nbytes, rs, note in report:
         if kind in bad_kinds or a.measure or a.verbose:
