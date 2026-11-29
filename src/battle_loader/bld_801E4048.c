@@ -169,6 +169,13 @@ void batteLoaderPhase1_1(void) {
     }
     for (i = 0; i < 3; i++) {
         if (battleVisualEntities[i].m2_characterId != 0x7F) {
+#ifdef PLATFORM_PC
+            /* The hidden story party must not reserve the roster's three foot positions. */
+            if (pcArenaRosterEnemyTeams()) {
+                battleVisualEntities[i].m1_indexInSlot = 0;
+                continue;
+            }
+#endif
             if (battleVisualEntities[i].m4_isGear == 0) {
                 battleVisualEntities[i].m1_indexInSlot = battleSlotLayout[battleVisualEntities[i].m0_positionSlot][0];
                 battleSlotLayout[battleVisualEntities[i].m0_positionSlot][1] |= characterIdToTargetBitmask(battleVisualEntities[i].m1_indexInSlot);
