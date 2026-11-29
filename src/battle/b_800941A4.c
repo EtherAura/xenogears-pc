@@ -321,15 +321,21 @@ void updatePlayerWithStatusC000And2(void) {
 #ifdef PLATFORM_PC
 int pcVersusMirrorSlot(int entity);
 
-/* A player Gear's armor is tuned against story enemies. In party Versus,
- * subtracting its full armor term can cancel another player's entire hit.
- * Use the same attack and armor terms as a ratio for opposing saved Gears. */
+/* Subtracting the entire armor term often reduces a Versus Gear hit to
+ * chip damage. Use the ratio for opposing Gears in saved-party and roster
+ * matches. */
 static s32 versusGearPhysicalDamage(s32 original, s32 attack, s32 armor) {
     u8 a = startBattleAttackAnimationVar2;
     u8 t = startBattleAttackAnimationVar4;
     if (!attack || !armor || (currentEntityBattleStats->mA_attackFlags & 0x100) ||
-        !(pBattleEntities->m0_entities[t].m15A_flags & 0x80) ||
-        !((a < 3 && pcVersusMirrorSlot(t)) || (t < 3 && pcVersusMirrorSlot(a)))) {
+        !(pBattleEntities->m0_entities[t].m15A_flags & 0x80)) {
+        return original;
+    }
+    int mirrored = (a < 3 && pcVersusMirrorSlot(t)) || (t < 3 && pcVersusMirrorSlot(a));
+    int opposingRosterGears = pcArenaRosterActive() &&
+        (pBattleEntities->m0_entities[a].m15A_flags & 0x80) &&
+        pcArenaRosterSide(a) != pcArenaRosterSide(t);
+    if (!mirrored && !opposingRosterGears) {
         return original;
     }
     return (s32)((unsigned long long)attack * attack / (attack + armor));
