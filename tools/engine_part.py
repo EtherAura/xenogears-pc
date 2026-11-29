@@ -30,6 +30,14 @@ this makes that object a part two of which link into one program:
     (beside the kept copy's definition, in the same object); a second relocatable link of the
     object alone (--ld) binds them to it, which must happen while the name is still global.
 
+  - an ELF object's call frame tables (.eh_frame) are made one run of records. A table may end in a
+    terminator, a record of length zero, and an object linked from others by GNU ld has one after
+    each of theirs (FreeBSD's game modules): in the part those sit in the middle, and LLVM's lld,
+    which reads a table up to its first terminator, then finds the relocations of everything after
+    it "not in any piece" and refuses the last link. Each terminator that has records after it
+    becomes four more bytes of the record before it (zero is that record's padding, DW_CFA_nop), so
+    no byte moves and no relocation changes.
+
 IN is not changed. Stops, with the names, if OUT then still defines a name other than its entry that
 another object could see, or still asks for a name it defines itself.
 """
@@ -91,7 +99,13 @@ def part_ranges(map_text: str, part: str) -> list[tuple[int, int]]:
     tells the two engines' halves of the image apart (tools/state_schema.py --part, tools/payloadcheck.py)."""
     from payload_pe import map_spans  # (GNU ld's map lines, ELF and PE alike)
     wanted = f"engine-{part}.o"
-    found = sorted((s.address, s.address + s.size) for s in map_spans(map_text) if Path(s.obj).name == wanted)
+    if re.match(r"\s*VMA\s+LMA\s+Size\s+Align\s+Out\s+In\s+Symbol", map_text):
+        # LLVM's lld (FreeBSD's linker): a table, an input section's line "VMA LMA Size Align file:(section)"
+        found = sorted((int(m[1], 16), int(m[1], 16) + int(m[2], 16)) for m in re.finditer(
+            r"^\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+\s+(\S.*):\(\S+\)\s*$", map_text, re.M)
+            if int(m[1], 16) and int(m[2], 16) and Path(m[3]).name == wanted)
+    else:
+        found = sorted((s.address, s.address + s.size) for s in map_spans(map_text) if Path(s.obj).name == wanted)
     merged: list[list[int]] = []
     for lo, hi in found:
         if merged and lo <= merged[-1][1]:
@@ -99,6 +113,51 @@ def part_ranges(map_text: str, part: str) -> list[tuple[int, int]]:
         else:
             merged.append([lo, hi])
     return [(lo, hi) for lo, hi in merged]
+
+
+def elf_whole_frame_tables(src: Path, out: Path) -> int | None:
+    """A copy of a 64-bit little-endian ELF object whose .eh_frame sections have no terminator before their last
+    record: how many were folded into the record before them (None: not such an object, nothing written)."""
+    blob = bytearray(src.read_bytes())
+    if len(blob) < 64 or blob[:6] != b"\x7fELF\x02\x01":
+        return None
+    shoff, = struct.unpack_from("<Q", blob, 0x28)
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", blob, 0x3A)
+    if shentsize != 64 or not shoff:
+        raise SystemExit(f"engine_part: {src}: no ELF section table")
+
+    def header(index: int):
+        return struct.unpack_from("<IIQQQQIIQQ", blob, shoff + 64 * index)
+
+    if shnum == 0:  # (more sections than the field holds: the count is the first header's size)
+        shnum = header(0)[5]
+    if shstrndx == 0xFFFF:
+        shstrndx = header(0)[6]
+    names_at, names_size = header(shstrndx)[4:6]
+    names = bytes(blob[names_at:names_at + names_size])
+    folded = 0
+    for index in range(1, shnum):
+        name, kind, _, _, at, size, *_ = header(index)
+        if names[name:names.find(b"\0", name)] != b".eh_frame" or kind == 8:  # (8: SHT_NOBITS)
+            continue
+        end, pos, last = at + size, at, None
+        while pos + 4 <= end:
+            length, = struct.unpack_from("<I", blob, pos)
+            if length == 0xFFFFFFFF:  # (a 64-bit record: its length follows)
+                last, pos = None, pos + 12 + struct.unpack_from("<Q", blob, pos + 4)[0]
+            elif length:
+                last, pos = pos, pos + 4 + length
+            elif any(blob[pos + 4:end]):  # a terminator with records after it
+                if last is None:
+                    raise SystemExit(f"engine_part: {src}: a call frame table's terminator at {pos - at:#x} has no "
+                                     "record before it to join")
+                struct.pack_into("<I", blob, last, struct.unpack_from("<I", blob, last)[0] + 4)
+                folded += 1
+                pos += 4
+            else:
+                break  # the table's own end
+    out.write_bytes(blob)
+    return folded
 
 
 def run(cmd: list[str]) -> None:
@@ -133,6 +192,10 @@ def part(objcopy: str, nm: str, ld: str | None, entry: str, tag: str, src: Path,
             run([ld, "-r", "-o", str(bound), str(ordinary)])
             src = bound
             syms = names(nm, src)
+        whole = Path(tmp) / "whole.o"
+        frames = elf_whole_frame_tables(src, whole)
+        if frames is not None:
+            src = whole
         table = Path(tmp) / "names"
         table.write_text("".join(f"{old} {new}\n" for old, new in sorted(renames.items())))
         named = Path(tmp) / "named.o"
@@ -146,16 +209,17 @@ def part(objcopy: str, nm: str, ld: str | None, entry: str, tag: str, src: Path,
         if left:
             raise SystemExit(f"engine_part: {out.name} would still define {len(left)} names besides {entry}: "
                              f"{', '.join(left[:8])}{' ...' if len(left) > 8 else ''}")
-        final = names(nm, local)
-        own = {name for kind, name in final if kind not in "UNn?-"}
-        asked = sorted({name for kind, name in final if kind == "U"} & own)
+        # (Among the names that were global: a file's own static of a name another file takes from a library,
+        # a static bind beside the C library's, is no such case.)
+        own = {name for kind, name in names(nm, named) if kind.isupper() and kind not in "UN"}
+        asked = sorted({name for kind, name in names(nm, local) if kind == "U"} & own)
         if asked:  # (they would find nothing at the last link: the definitions are local now)
             raise SystemExit(f"engine_part: {out.name} would ask for {len(asked)} names it defines itself: "
                              f"{', '.join(asked[:8])}{' ...' if len(asked) > 8 else ''}")
         local.replace(out)
     print(f"engine_part: {out.name}: entry {entry}, {len(sections)} module sections tagged xg{tag}, " +
           (f"{once} link-once sections made ordinary" if once is not None else
-           f"{sum(1 for k, _ in syms if k == 'u')} unique names renamed"))
+           f"{sum(1 for k, _ in syms if k == 'u')} unique names renamed, {frames} call frame terminators folded"))
     return 0
 
 

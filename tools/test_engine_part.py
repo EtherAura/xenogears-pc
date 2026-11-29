@@ -6,7 +6,10 @@ Two builds of the same sources, each in a folder of its own as an engine's build
 define as the engines differ by their trees: a module "testmod" with data and BSS in xgdata_testmod and
 xgbss_testmod, whose bounds the code reads by the names the linker gives them; a global of the same name in
 both; a variable only the second has; a C++ inline function's static (a name ELF keeps one of in a whole
-program whatever its binding). Each is linked into one relocatable object and made a part; a main calls
+program whatever its binding); a file's own static function of a name another file takes from the C library
+(getpid), which is no fault. Apart from those: an object whose call frame table has a terminator in its
+middle and one at its end, as a part linked from GNU ld's objects has, comes out with the first one part of the
+record before it and the last one left, no byte moved. Each is linked into one relocatable object and made a part; a main calls
 either part's entry. Checks: a part defines its entry and nothing else another object could see; the linked
 program runs each engine with its own data, its own module section's bounds (not both engines' joined) and
 its own copy of the inline function's static; each engine's state schema, read from the one image, has that
@@ -28,8 +31,10 @@ __attribute__((section("xgdata_testmod"), used)) int onlySecond = 22;
 extern char __start_xgdata_testmod[], __stop_xgdata_testmod[], __start_xgbss_testmod[], __stop_xgbss_testmod[];
 int shared = 100 * ENGINE;
 int bump(void);
+static int getpid(void) { return 7; } /* this file's own; inline.cpp calls the C library's */
 int ENTRY(int argc, char** argv) {
     (void)argc; (void)argv;
+    if (getpid() != 7) return 1;
     bump();
     printf("engine %d shared %d data %d bss %d bumps %d\n", D_80123456.m0_a, shared,
            (int)(__stop_xgdata_testmod - __start_xgdata_testmod), (int)(__stop_xgbss_testmod - __start_xgbss_testmod),
@@ -38,8 +43,9 @@ int ENTRY(int argc, char** argv) {
 }
 """
 INLINE = r"""
+#include <unistd.h>
 inline int& counter() { static int n; return n; }
-extern "C" int bump(void) { return ++counter(); }
+extern "C" int bump(void) { return getpid() > 0 ? ++counter() : 0; }
 """
 MAIN = r"""
 #include <string.h>
@@ -51,6 +57,16 @@ int main(int argc, char** argv) {
 }
 """
 ENGINES = (("original", "o", 1, "firstMain"), ("enhanced", "e", 2, "secondMain"))
+# A call frame table by hand: a 12-byte record, a terminator, another 12-byte record, the table's own terminator.
+FRAMES = r"""
+    .section .eh_frame,"a",@progbits
+    .long 12
+    .byte 1,2,3,4,5,6,7,8,9,10,11,12
+    .long 0
+    .long 12
+    .byte 21,22,23,24,25,26,27,28,29,30,31,32
+    .long 0
+"""
 
 
 def main() -> int:
@@ -68,6 +84,22 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         (d / "main.c").write_text(MAIN)
+        (d / "frames.s").write_text(FRAMES)
+        subprocess.run(["cc", "-c", str(d / "frames.s"), "-o", str(d / "frames.o")], check=True)
+        sys.path.insert(0, str(ROOT / "tools"))
+        import engine_part
+        folded = engine_part.elf_whole_frame_tables(d / "frames.o", d / "whole.o")
+        tables = []
+        for name in ("frames.o", "whole.o"):
+            subprocess.run(["objcopy", "-O", "binary", "--only-section=.eh_frame", str(d / name), str(d / "table.bin")], check=True)
+            tables.append((d / "table.bin").read_bytes())
+        before, after = tables
+        check(folded == 1 and len(after) == len(before) == 40 and after[:4] == (16).to_bytes(4, "little") and
+              after[4:] == before[4:] and after[16:20] == bytes(4) and after[20:24] == (12).to_bytes(4, "little") and
+              after[36:] == bytes(4),
+              f"a call frame table's middle terminator joins the record before it, the last one stays ({folded})")
+        check(engine_part.elf_whole_frame_tables(d / "main.c", d / "none.o") is None and not (d / "none.o").exists(),
+              "a file that is no ELF object is left alone")
         parts = []
         for name, tag, number, entry in ENGINES:
             b = d / ("build" if name == "original" else "build/enhanced")  # as an XG_ENGINE=both build's folders are
