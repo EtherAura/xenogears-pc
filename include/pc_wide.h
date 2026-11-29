@@ -137,6 +137,11 @@ extern int pcVerticalCull;
  * PC_WIDE_ONLY (a model only the widened object test keeps). */
 extern int pcWideOnlyScope;
 
+/* While nonzero, the shared model renderer is drawing a mirror image of a mesh
+ * (port/src/game/field/wide.c pcFieldWideMirror): its faces wind the other
+ * way round, so the face test is turned over. */
+extern int pcMirrorScope;
+
 /* What the game shows (the boot mode numbers, kernel.c gameModes). */
 #define PC_WIDE_KERNEL 0
 #define PC_WIDE_FIELD 1

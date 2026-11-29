@@ -303,6 +303,14 @@ int sceneParticleSize(void);     /* particle_size: 0 small (default), 1 medium, 
 void sceneSetParticleSize(int size);
 int sceneVignette(void);         /* vignette: 0 off (default) .. 3 strong */
 void sceneSetVignette(int level);
+int sceneContrastKeep(void);     /* contrast_keep: 0 off (default) .. 3 strong: the scene effects keep the game's range */
+void sceneSetContrastKeep(int level);
+int sceneBokeh(void);            /* bokeh: 0 off (default) .. 3 strong: highlights in the blur open into discs */
+void sceneSetBokeh(int level);
+int sceneMetalSheen(void);       /* metal_sheen: 0 off (default) .. 3 strong: a highlight on what the game lights itself */
+void sceneSetMetalSheen(int level);
+int sceneWaterGlints(void);      /* water_glints: 0 off (default) .. 3 strong: the sea and pools sparkle */
+void sceneSetWaterGlints(int level);
 int sceneTiltShift(void);        /* tilt_shift: 0 off (default) .. 3 strong (fields and the world map) */
 void sceneSetTiltShift(int level);
 int sceneLightShafts(void);      /* light_shafts: 0 off (default) .. 3 strong (fields and the world map) */

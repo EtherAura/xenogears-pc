@@ -70,8 +70,7 @@ int gtFontWide(const GtFont* f, int i) {
 
 /* ---- the bank of glyphs sources bring ---------------------------------------------------- */
 
-#define BANK_GLYPHS 2048 /* a font's slots; FF C0..FE xx code 63 x 240 */
-static GtFont bank[GT_BANK_FONTS];
+static GtFont bank[GT_BANK_FONTS]; /* any of a font's glyphs (737's Chinese font has 2991) */
 
 /* A queued string keeps its codes after the player changes its source.
  * Copy each distinct glyph and width once; encoded codes name these immutable
@@ -110,7 +109,7 @@ void gtBankSetFont(int slot, const GtFont* font) {
 }
 
 static int bankCode(int slot, int index, uint8_t out[3]) {
-    if (slot < 0 || slot >= GT_BANK_FONTS || index < 0 || index >= BANK_GLYPHS) return 0;
+    if (slot < 0 || slot >= GT_BANK_FONTS || index < 0) return 0;
     const GtFont* f = &bank[slot];
     if (f->data == NULL || index >= f->count) return 0;
     GlyphSnapshot glyph;

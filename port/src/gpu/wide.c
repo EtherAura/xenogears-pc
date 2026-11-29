@@ -82,6 +82,7 @@ int pcWideView;
 int pcWideCull;
 int pcVerticalCull;
 int pcWideOnlyScope;
+int pcMirrorScope; /* only ever nonzero inside pcFieldWideMirror's draw (port/src/game/field/wide.c) */
 int wideSlotsLive;
 
 typedef struct {

@@ -166,6 +166,35 @@ static const float fogDensity[] = {0, 0.8f, 1.1f, 1.4f};
 static const float gradeAmount[] = {0, 0.5f, 1.0f, 1.5f};
 /* The vignette: the corners' darkening per level (xg-rgcf.5.13). */
 static const float vignetteAmount[] = {0, 0.12f, 0.22f, 0.35f};
+/* Keep contrast (xg-rgcf.5.32: the effects were fixed at the source, and the
+ * range is restored after them). With every effect on the picture's
+ * darkest parts rise and its brightest fall. Each frame the lighting
+ * measures the darkest and brightest 2% of the picture, as the game drew it
+ * and as it is shown (light.comp pass 26); when the device is done with the
+ * frame they come back here (sceneRangeMeasured) and the next frames' light
+ * goes through one straight line that brings the shown ends this share of
+ * the way back to the game's (the dark end only ever down, the bright end
+ * only ever up), eased a sixth of the way per measured frame. The line
+ * starts over in a new room and after RANGE_GAP vblanks without a scene. */
+static const float keepShare[] = {0, 0.4f, 0.7f, 1.0f};
+/* Bokeh (xg-rgcf.5.27): how strongly the highlights' discs are added per
+ * level (dof.comp; Medium from the prototypes on in-game captures). */
+static const float bokehStrength[] = {0, 2.0f, 4.0f, 7.0f};
+/* Metal sheen's highlight (xg-rgcf.5.30) and water glints' brightness and
+ * how many (xg-rgcf.5.28) per level (light.comp; Medium from the prototypes
+ * on in-game captures). */
+static const float sheenStrength[] = {0, 0.22f, 0.42f, 0.7f};
+static const float glintStrength[] = {0, 0.6f, 1.0f, 1.5f};
+static const float glintDensity[] = {0, 0.6f, 1.0f, 1.6f};
+#define RANGE_EASE 6.0f
+#define RANGE_GAIN_MOST 2.5f /* a line never steeper than this */
+#define RANGE_LEAST 0.02f    /* (light) a picture with less range than this is left as it is */
+#define RANGE_GAP 30u
+/* A frame's measure moves the line RANGE_DELAY measured frames later, in frame
+ * order, whenever the device happened to finish it (it is waited for if it
+ * has not come by then): two runs then show the same pictures. */
+#define RANGE_DELAY 3
+#define RANGE_RING 8
 /* Light shafts: their strength per level (xg-rgcf.5.16; Medium was the
  * prototype that was chosen, light.comp's shares). Then half, as above, and then
  * 35% of that ("light shafts still too strong"; from captures at 60,
@@ -239,6 +268,18 @@ static struct {
     int lighting, glow, shadows, fog, grade; /* levels, 0 off */
     int particles, particleSize;             /* particles' level (0 off) and size (0 small .. 2 large) */
     int vignette;                            /* the vignette's level, 0 off */
+    int keep;                                /* keep contrast's level, 0 off */
+    int bokeh;                               /* bokeh's level, 0 off */
+    int sheen, glints;                       /* metal sheen's and water glints' levels, 0 off */
+    /* Keep contrast: the line at full strength (rangeValid: measured at least
+     * once since it started over), the room and place it belongs to, the
+     * vblank of its last scene, and its generation (measures of an older one
+     * are dropped). */
+    int rangeValid, rangeRoomId, rangePlace, rangeGen;
+    int rangeSeq, rangeApplied; /* the frames measured in this generation, and how many of their measures moved the line */
+    struct { int have; float ends[4], used[4]; } rangeRing[8]; /* RANGE_RING: measures waiting for their turn */
+    uint32_t rangeVblank;
+    float rangeFrom, rangeGain, rangeLo;
     int tiltShift;                           /* the tilt-shift's level, 0 off */
     int shafts;                              /* light shafts' level, 0 off */
     int clouds;                              /* cloud shadows' level, 0 off */
@@ -410,6 +451,19 @@ static void load(void) {
     settingsDescribe("vignette", "vignette: off (default), subtle, medium or strong: the frame's edges a little darker in "
                                  "fields, battles and on the world map (the Enhanced engine)");
     sc.vignette = levelOf("vignette");
+    settingsDescribe("contrast_keep", "contrast_keep: off (default), subtle, medium or strong: with scene effects on, "
+                                      "the picture keeps the game's own range from dark to bright (the Enhanced engine)");
+    sc.keep = levelOf("contrast_keep");
+    settingsDescribe("bokeh", "bokeh: off (default), subtle, medium or strong: with the depth of field or the "
+                              "tilt-shift on, lamps and sparks in the blurred parts of the picture open into soft "
+                              "discs (the Enhanced engine)");
+    sc.bokeh = levelOf("bokeh");
+    settingsDescribe("metal_sheen", "metal_sheen: off (default), subtle, medium or strong: a highlight from the room's "
+                                    "sun on what the game lights itself, Gears and ships (the Enhanced engine)");
+    sc.sheen = levelOf("metal_sheen");
+    settingsDescribe("water_glints", "water_glints: off (default), subtle, medium or strong: the open sea and pools "
+                                     "sparkle toward the room's sun (the Enhanced engine)");
+    sc.glints = levelOf("water_glints");
     settingsDescribe("tilt_shift", "tilt_shift: off (default), subtle, medium or strong: the picture blurred toward "
                                    "its edges, in fields and on the world map (the Enhanced engine)");
     sc.tiltShift = levelOf("tilt_shift");
@@ -582,6 +636,71 @@ int sceneVignette(void) {
 
 void sceneSetVignette(int level) { setLevel("vignette", &sc.vignette, level); }
 
+int sceneContrastKeep(void) {
+    load();
+    return engineThis() == ENGINE_ENHANCED ? sc.keep : 0;
+}
+
+void sceneSetContrastKeep(int level) { setLevel("contrast_keep", &sc.keep, level); }
+
+int sceneBokeh(void) {
+    load();
+    return engineThis() == ENGINE_ENHANCED ? sc.bokeh : 0;
+}
+
+void sceneSetBokeh(int level) { setLevel("bokeh", &sc.bokeh, level); }
+
+int sceneMetalSheen(void) {
+    load();
+    return engineThis() == ENGINE_ENHANCED ? sc.sheen : 0;
+}
+
+void sceneSetMetalSheen(int level) { setLevel("metal_sheen", &sc.sheen, level); }
+
+int sceneWaterGlints(void) {
+    load();
+    return engineThis() == ENGINE_ENHANCED ? sc.glints : 0;
+}
+
+void sceneSetWaterGlints(int level) { setLevel("water_glints", &sc.glints, level); }
+
+/* One frame's measure moves the line (called in frame order, rangeStep). */
+static void rangeApply(const float ends[4], const float used[4]) {
+    float lo0 = ends[0], hi0 = ends[1], lo1 = ends[2], hi1 = ends[3];
+    /* The shown ends before the line that frame was shown with. */
+    if (used[3] > 0 && used[1] > 0) {
+        lo1 = (lo1 - used[2]) / used[1] + used[0];
+        hi1 = (hi1 - used[2]) / used[1] + used[0];
+    }
+    float from = lo1, gain = 1.0f, lo = lo1;
+    if (hi0 - lo0 >= RANGE_LEAST && hi1 - lo1 >= RANGE_LEAST) {
+        float low = lo0 < lo1 ? lo0 : lo1, high = hi0 > hi1 ? hi0 : hi1;
+        gain = (high - low) / (hi1 - lo1);
+        gain = gain < 1.0f ? 1.0f : gain > RANGE_GAIN_MOST ? RANGE_GAIN_MOST : gain;
+        lo = low;
+    }
+    if (!sc.rangeValid) {
+        sc.rangeFrom = sc.rangeLo = from;
+        sc.rangeGain = 1.0f;
+        sc.rangeValid = 1;
+    }
+    sc.rangeFrom += (from - sc.rangeFrom) / RANGE_EASE;
+    sc.rangeGain += (gain - sc.rangeGain) / RANGE_EASE;
+    sc.rangeLo += (lo - sc.rangeLo) / RANGE_EASE;
+    if (sc.log)
+        gpuLog("scene: range game %.4f..%.4f shown %.4f..%.4f (measured %.4f..%.4f) line from %.4f gain %.3f lo %.4f",
+               lo0, hi0, lo1, hi1, ends[2], ends[3], sc.rangeFrom, sc.rangeGain, sc.rangeLo);
+}
+
+/* A frame's measure, whenever the device is done with it: kept until its turn. */
+void sceneRangeMeasured(const float ends[4], const float used[4], int gen, int seq) {
+    if (gen != sc.rangeGen) return; /* a frame of the room before, or from before the line started over */
+    if (seq <= sc.rangeApplied || seq > sc.rangeApplied + RANGE_RING) return;
+    memcpy(sc.rangeRing[seq % RANGE_RING].ends, ends, 4 * sizeof(float));
+    memcpy(sc.rangeRing[seq % RANGE_RING].used, used, 4 * sizeof(float));
+    sc.rangeRing[seq % RANGE_RING].have = 1;
+}
+
 int sceneTiltShift(void) {
     load();
     return engineThis() == ENGINE_ENHANCED ? sc.tiltShift : 0;
@@ -630,7 +749,7 @@ void sceneSetParticleSize(int size) {
 
 const char* sceneLightingStatus(void) {
     if (!sceneLighting() && !sceneGlow() && !sceneShadows() && !sceneFog() && !sceneGrade() && !sceneParticles() &&
-        !sceneVignette())
+        !sceneVignette() && !sceneMetalSheen() && !sceneWaterGlints())
         return NULL;
     return sc.status != NULL ? sc.status : sc.lightStatus;
 }
@@ -638,6 +757,7 @@ const char* sceneLightingStatus(void) {
 int sceneWantsCopy(void) {
     return sceneDof() != 0 || sceneLighting() != 0 || sceneGlow() != 0 || sceneShadows() != 0 || sceneFog() != 0 ||
            sceneGrade() != 0 || sceneParticles() != 0 || sceneVignette() != 0 || sceneTiltShift() != 0 ||
+           sceneMetalSheen() != 0 || sceneWaterGlints() != 0 ||
            sceneLightShafts() != 0 || sceneCloudShadows() != 0 || sceneSunGlare() != 0;
 }
 
@@ -734,6 +854,8 @@ static void params(SceneParams* p) {
      * display and drawing environments start at the same row). */
     int shown = gpuDisplay()->h;
     d->tiltHidden = shown > 0 && sc.frameRows > shown ? sc.frameRows - shown : 0;
+    /* Bokeh: where there is a blur for it. */
+    d->bokeh = d->radius > 0 || d->tilt > 0 ? bokehStrength[sceneBokeh()] : 0;
 
     LightParams* l = &p->light;
     memset(l, 0, sizeof(*l));
@@ -758,7 +880,12 @@ static void params(SceneParams* p) {
     if (sc.place == PC_SCENE_WORLDMAP || (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId))) firelight = 0;
     /* Sun glare: outdoors by day (the world map and the outdoor fields). */
     int glare = sc.place == PC_SCENE_WORLDMAP || (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId)) ? sceneSunGlare() : 0;
-    if (!lighting && !glow && !shadows && !fog && !grade && !particles && !vignette && !shafts && !clouds && !glare) return;
+    /* Metal sheen: wherever the game lights a model. Water glints: fields and the world map. */
+    int sheen = sceneMetalSheen();
+    int glints = sc.place == PC_SCENE_FIELD || sc.place == PC_SCENE_WORLDMAP ? sceneWaterGlints() : 0;
+    if (!lighting && !glow && !shadows && !fog && !grade && !particles && !vignette && !shafts && !clouds && !glare &&
+        !sheen && !glints)
+        return;
     if (!sc.viewArmed || sc.screenZ <= 0) {
         sc.lightStatus = "the game gave no view for this scene";
         return;
@@ -783,6 +910,43 @@ static void params(SceneParams* p) {
     l->grade = gradeAmount[grade] * gain;
     l->gradeArea = sc.gradeAreaPart ? gradeAmount[grade] * gain : 0;
     l->vignette = vignetteAmount[vignette];
+    l->sheen = sheenStrength[sheen];
+    l->glints = glintStrength[glints];
+    l->glintDensity = glintDensity[glints];
+    l->surfaceTime = (float)(hwVSyncCount() % 216000u) / 60.0f; /* seconds, over an hour that repeats */
+    if (glints) memcpy(l->roomTrans, sc.trans, sizeof(l->roomTrans)); /* the water's plane is fixed in the room */
+    /* Keep contrast: this frame is measured, and shown with the line so far. */
+    int keep = sceneContrastKeep();
+    uint32_t rangeNow = hwVSyncCount();
+    if (!keep || sc.rangeRoomId != sc.sunRoomId || sc.rangePlace != sc.place || rangeNow - sc.rangeVblank > RANGE_GAP) {
+        sc.rangeValid = 0;
+        sc.rangeGen++;
+        sc.rangeSeq = sc.rangeApplied = 0;
+        memset(sc.rangeRing, 0, sizeof(sc.rangeRing));
+    }
+    sc.rangeRoomId = sc.sunRoomId; sc.rangePlace = sc.place; sc.rangeVblank = rangeNow;
+    if (keep) {
+        l->rangeMeasure = 1;
+        l->rangeGen = sc.rangeGen;
+        l->rangeSeq = ++sc.rangeSeq;
+        /* The measures whose turn has come, in order. */
+        while (sc.rangeApplied < sc.rangeSeq - RANGE_DELAY) {
+            int turn = sc.rangeApplied + 1;
+            if (!sc.rangeRing[turn % RANGE_RING].have) gvkSceneRangeFetch(sc.rangeGen, turn);
+            sc.rangeApplied = turn; /* (after the fetch: a measure at or under it is refused as late) */
+            if (sc.rangeRing[turn % RANGE_RING].have) {
+                sc.rangeRing[turn % RANGE_RING].have = 0;
+                rangeApply(sc.rangeRing[turn % RANGE_RING].ends, sc.rangeRing[turn % RANGE_RING].used);
+            }
+        }
+        if (sc.rangeValid) {
+            float share = keepShare[keep];
+            l->rangeOn = 1;
+            l->rangeFrom = sc.rangeFrom;
+            l->rangeGain = 1.0f + share * (sc.rangeGain - 1.0f);
+            l->rangeLo = sc.rangeFrom + share * (sc.rangeLo - sc.rangeFrom);
+        }
+    }
     l->shafts = shaftAmount[shafts] * sc.shaftsTimes;
     l->shaftTime = (float)(hwVSyncCount() % 216000u) / 60.0f; /* seconds, over an hour that repeats */
     if (firelight) {

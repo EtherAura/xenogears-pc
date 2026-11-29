@@ -144,6 +144,129 @@ void pcFieldWideObject(sFieldEntitySub0* sub, MATRIX* proj, OTag* ot) {
     gteLoad(&gte);
 }
 
+/* Rooms whose wall stops short of where their floor does, so that the wide
+ * picture shows black past the wall's end as if a piece of the room were
+ * missing (xg-nvr4). The room's wall mesh is drawn a second time into the
+ * wide picture only, as its mirror image about the plane the wall ends at:
+ * real geometry with the room's own textures, joined exactly where the wall
+ * stops, its base on the floor as the wall's is.
+ *
+ * field: the room; mesh: which of the room's meshes (0: the first after the
+ * actors); axis and at: the mirror plane in the mesh's own coordinates
+ * (axis 0 x, 1 y, 2 z); axis2 and at2: a second plane the image is mirrored
+ * about as well, or -1, and scale2, the image's size along that axis in
+ * 4096ths; under: drawn into the room's second ordering table
+ * (the one its floor is in, drawn before the main one) instead of the
+ * mesh's own.
+ *
+ * Field 83 (Bart's Lair, the hangar floor): mesh 0 is the hangar's walls,
+ * the long one at x = 2160 from z = 72 to 792 in panels of 144; the floor
+ * (mesh 1) runs on from z = 792 to -504. Mirrored about z = 72 the wall
+ * covers z = -648 to 72: all the floor has. Past z = 72 the floor is a step
+ * lower (y = 85, down, where the wall's base is at y = 0), and the step's
+ * side is not modelled either: the same image mirrored about y = 0 as well,
+ * its 1296 of height pressed into those 85, hangs below the wall's base as
+ * a trim and closes the step, in the floor's own ordering table, where the
+ * floor, nearer, is drawn over it. Measured on the scene dump of
+ * the shot where the Gears face each other (vblank 900 from XG_FIELD=83):
+ * at 16:9, 76% of the added width right of the 4:3 picture had nothing drawn. */
+typedef struct {
+    s16 field;
+    s16 mesh;
+    s16 axis;
+    s16 at;
+    s16 axis2;
+    s16 at2;
+    s16 scale2;
+    s16 under;
+} WideMirror;
+
+static const WideMirror wideMirrors[] = {
+    { 83, 0, 2, 72, -1, 0, 4096, 0 },
+    { 83, 0, 2, 72, 1, 0, 85 * 4096 / 1296, 1 },
+};
+#define WIDE_MIRRORS ((s32)(sizeof(wideMirrors) / sizeof(wideMirrors[0])))
+
+/* The mirror image's primitives, by frame parity as the mesh's own: the
+ * renderer fills in the mesh's prepared primitives, and the mesh's own are
+ * linked for this frame already. */
+static u8 wideMirrorPrims[WIDE_MIRRORS][2][0x20000];
+
+extern s32 fieldMapNumber;
+
+void pcFieldWideMirror(sFieldEntitySub0* sub, MATRIX* proj, OTag* ot, OTag* under, s32 mesh) {
+    GteState gte;
+    MATRIX sphere;
+    MATRIX m;
+    const WideMirror* w;
+    u8* drawPrims;
+    OTag* otEntry;
+    u8* subBlocks;
+    u8* block18;
+    SVECTOR* normals;
+    SVECTOR* verts;
+    u8* prims;
+    s32 polys;
+    s32 polys2;
+    s32 size;
+    s32 i;
+    s32 k;
+
+    if (pcWideCull == 0) {
+        return;
+    }
+    size = sub->m4_pModelBlock->m34_primBufferSize;
+    for (k = 0; k < WIDE_MIRRORS; k++) {
+        w = &wideMirrors[k];
+        if (w->field != (fieldMapNumber & 0xFFF) || w->mesh != mesh || size <= 0 ||
+            size > (s32)sizeof(wideMirrorPrims[0][0])) {
+            continue;
+        }
+        gteSave(&gte);
+        sphere = occlusionTestMatrix;
+        drawPrims = currentModelInstanceDrawPrims;
+        otEntry = currentOTEntry;
+        subBlocks = g_currentModelBlockSubBlocks;
+        block18 = currentModeBlock18;
+        normals = currentModelBlockNormals;
+        verts = currentModelBlockVertices;
+        polys = fieldPolyCount;
+        polys2 = fieldPolyCount2;
+        /* A point p of the mesh mirrored is p with p[axis] = 2 * at - p[axis]:
+         * the matrix's column of that axis turned over, and what the plane's
+         * place adds carried into the translation. */
+        m = *proj;
+        for (i = 0; i < 3; i++) {
+            m.t[i] += (m.m[i][w->axis] * 2 * w->at) >> 12;
+            m.m[i][w->axis] = -m.m[i][w->axis];
+            if (w->axis2 >= 0) {
+                /* p[axis2] = at2 - (p[axis2] - at2) * scale2 */
+                m.t[i] += (m.m[i][w->axis2] * (w->at2 + ((w->at2 * w->scale2) >> 12))) >> 12;
+                m.m[i][w->axis2] = -((m.m[i][w->axis2] * w->scale2) >> 12);
+            }
+        }
+        prims = wideMirrorPrims[k][g_frameOddOrEven];
+        __builtin_memcpy(prims, sub->m8_primBuffers[g_frameOddOrEven], size);
+        gte_SetRotMatrix(&m);
+        gte_SetTransMatrix(&m);
+        pcWideOnlyScope = 1;
+        pcMirrorScope = w->axis2 < 0; /* mirrored once the faces wind the other way round; twice, as they did */
+        submitModelForRendering(sub->m4_pModelBlock, prims, w->under ? under : ot, sub->m12_renderMode);
+        pcMirrorScope = 0;
+        pcWideOnlyScope = 0;
+        currentModelInstanceDrawPrims = drawPrims;
+        currentOTEntry = otEntry;
+        g_currentModelBlockSubBlocks = subBlocks;
+        currentModeBlock18 = block18;
+        currentModelBlockNormals = normals;
+        currentModelBlockVertices = verts;
+        fieldPolyCount = polys;
+        fieldPolyCount2 = polys2;
+        occlusionTestMatrix = sphere;
+        gteLoad(&gte);
+    }
+}
+
 /* Gallery replays keep the native visibility test: this flag also controls
  * movement and script updates. Widening it advances actors that the scene
  * expects to remain paused off screen (field 35, story 37, actor 23).

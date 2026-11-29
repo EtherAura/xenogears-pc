@@ -16,7 +16,7 @@ s32 fieldPolyCount, fieldPolyCount2, screenClippingX, screenClippingY, gDepthDiv
 s32 objectClippingMask;
 u8* g_currentModelBlockSubBlocks;
 CVECTOR fogNearColor;
-int pcWideView, pcWideCull, pcVerticalCull, pcWideOnlyScope;
+int pcWideView, pcWideCull, pcVerticalCull, pcWideOnlyScope, pcMirrorScope;
 static int treatment, tagged, wideTagged, checks;
 int pcGeometryActive(void) { return gtePrecisionEnabled(); }
 void pcGeometryPrim(void* p, int t) { (void)p; treatment = t; tagged++; }

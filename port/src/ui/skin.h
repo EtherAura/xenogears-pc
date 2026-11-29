@@ -36,8 +36,10 @@ enum {
 
 // After ImGui's context exists, before its first frame: reads the assets
 // (once) and adds the game's font. False: the disc gave nothing, ImGui's own
-// look stays (with the game's colours where they can be).
-bool init();
+// look stays (with the game's colours where they can be). Again between two
+// frames once there is a disc to read: one in the drive, or image, the setup
+// screen's starting image before the first start (assets.h load).
+bool init(const char* image = nullptr);
 bool native();
 
 // A movie's caption (cd/regional.h) over the part of its picture that is

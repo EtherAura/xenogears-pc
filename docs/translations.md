@@ -39,6 +39,16 @@ those images under **Text images**, name the pair, and choose that name under
 **Language**. The port reads the German text and font from them. The movies
 stay the original video. [Helsionium's patch and instructions](https://xenogears.helsionium.eu/deutsch/)
 
+For **737's Chinese** (J2C 1.21, Simplified Chinese), apply its two PPF
+patches to copies of your **Japanese** discs: `SLPS_011.60` to Disc 1
+(SLPS-01160) and `SLPS_011.61` to Disc 2 (SLPS-01161). Start the game from
+your US discs as usual. Enter the patched Japanese images under **Text
+images**, name the pair, and choose that name under **Language**. The port
+reads the Chinese text and the patch's own font from them. The patch's
+start menu, encounter switch, overhead camera and fast-forward button are
+code, which the port does not run. Chinese needs a download newer than
+v2026.11.33. [The patch and its description](https://www.romhack.ing/database/content/entry/PtNv5JQBNs8FWu0CuHnL/xenogears-chinese-translation)
+
 To read Japanese game text in the US build, supply your Japanese discs and
 choose **Japanese** under **Language**. An installed text pack is listed by
 its name. A pack can supply its own movie captions. For image patches the
@@ -52,7 +62,9 @@ track. Japanese battle voices and movie audio have separate settings under
 The port reads the font from the selected text image along with its text.
 Helsionium's font supplies German letters such as **ä**, **ö**, **ü** and
 **ß**. The status screenshot below shows **Kämpferkappe** and
-**Ausrüstung**. Text packs can supply their own glyphs too. If the game
+**Ausrüstung**. 737's Chinese patch keeps its font in another place on the
+disc and packs its glyphs more tightly. The port reads that font and
+unpacks it. Text packs can supply their own glyphs too. If the game
 cannot draw a translated line with the available glyphs, it shows the
 original disc's line.
 
@@ -112,7 +124,8 @@ images and account for those slots themselves. [Direct-image result](img/transla
 
 These results use the **Original engine on Linux x86-64**. The German
 dialogue and battle captures use v2026.11.28. The German status screenshot
-uses a development build with the corrected header. The other results use
+uses a development build with the corrected header. The Chinese results use
+a development build newer than v2026.11.33. The other results use
 v2026.11.17. [v2026.11.28](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.28) · [v2026.11.17](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.17)
 
 | Translation | Observed result |
@@ -120,6 +133,7 @@ v2026.11.17. [v2026.11.28](https://github.com/EtherAura/xenogears-pc/releases/ta
 | Italian · SadNES cITy 1.2.1 | Both discs showed Italian dialogue and equipment text. The battle showed **Attacco** and **Tempo**. Some status labels stayed in English. [Patch and instructions](https://www.sadnescity.it/traduzioni/xeno/xeno.php) |
 | Spanish · Romhack Hispano v1 | The text-and-graphics edition showed Spanish dialogue, menu labels and equipment names on both discs. The battle command read **Atacar**. Some status labels stayed in English. [Patch and instructions](https://xenogears.romhackhispano.org/traduccion.html) |
 | German · Helsionium 1.03-final | Disc 1 (1.03-final-cd1fix) showed German dialogue, equipment names and the battle labels **Angriff** and **Zeit**. Disc 2 (1.03-final) showed German narration. Both discs were used directly as text images. [Patch and instructions](https://xenogears.helsionium.eu/deutsch/) |
+| Chinese · 737 J2C 1.21 | Patched Japanese images as text images in the US build. Both discs showed Chinese dialogue and narration. The battle command read **攻击**, and the status screen showed Chinese stat labels and equipment names. The battle gauges and the status menu's commands kept their US labels, as they also do with the Japanese discs' text. [Patch and description](https://www.romhack.ing/database/content/entry/PtNv5JQBNs8FWu0CuHnL/xenogears-chinese-translation) |
 | English · Perfect Works Build 0.11.4 | Use your own images patched with the **`story_mode_script`** preset for the tested text option. Revised English narration appeared on Disc 2. All six `all_*` presets failed verification on both discs. The `bug_fixes` and `story_mode` images passed verification, but their dialogue was untested. Selecting a text image leaves gameplay rules under the control of the PC engine. [Perfect Works release](https://github.com/PWBuild-Team/Perfect_Works_Build/releases/tag/0.11.4) |
 | French · Atelier Traduction 1.1 | The personal pack showed French dialogue and equipment text on both discs. With the updated helper, the Disc 1 battle wheel reads **Attaque** and the gauge reads **Temps**. [French setup](#french-with-atelier-traduction-11) |
 | Brazilian Portuguese · TransXeno | Compatibility with the team's translation is **unverified**. In a separate two-line Portuguese test pack, accented dialogue appeared when the pack supplied the missing glyphs. With the stock US font, both lines fell back to English. [TransXeno's translation screenshots](https://transxeno.blogspot.com/2010/06/novas-imagens-da-traducao.html) |
@@ -130,11 +144,11 @@ The PC screenshots show the same scenes across languages. The PS1 battle screens
 
 ### Disc 1 dialogue
 
-Fei says “Whew! That about does it...” in US retail and “Fiou ! Ça devrait suffire...” with the Atelier pack.
+Fei says “Whew! That about does it...” in US retail, “Fiou ! Ça devrait suffire...” with the Atelier pack and “呼～！就先画到这里……” in 737's Chinese.
 
-| US retail | Atelier Français 1.1 pack |
-|---|---|
-| ![US retail, Fei’s dialogue](img/translations/field14-us.png) | ![Fei says “Fiou ! Ça devrait suffire...” in French](img/translations/field14-fr-pack.png) |
+| US retail | Atelier Français 1.1 pack | 737 Chinese |
+|---|---|---|
+| ![US retail, Fei’s dialogue](img/translations/field14-us.png) | ![Fei says “Fiou ! Ça devrait suffire...” in French](img/translations/field14-fr-pack.png) | ![Fei says “呼～！就先画到这里……” in Chinese](img/translations/field14-zh.png) |
 
 | SadNES cITy Italian | Romhack Hispano Spanish | Helsionium German |
 |---|---|---|
@@ -142,7 +156,7 @@ Fei says “Whew! That about does it...” in US retail and “Fiou ! Ça devrai
 
 ### Battle and status
 
-On the Disc 1 battle wheel, the French command **Attaque** and the **Temps** gauge match Atelier’s patched Disc 1 running in Beetle PSX. The Italian command reads **Attacco** and the Spanish command reads **Atacar**.
+On the Disc 1 battle wheel, the French command **Attaque** and the **Temps** gauge match Atelier’s patched Disc 1 running in Beetle PSX. The Italian command reads **Attacco**, the Spanish command reads **Atacar** and the Chinese command reads **攻击**.
 
 | Atelier pack on PC v2026.11.17 | Atelier patched Disc 1 on PS1 |
 |---|---|
@@ -164,9 +178,13 @@ menus** and reopen the game menu to use the original US labels.
 |---|---|
 | ![French status screen with Force, Défense and Tenue de Kung Fu](img/translations/status-fr-pack.png) | ![German status screen showing Level, Erfahr. and Nächster Level above equipment names including Kämpferkappe](img/translations/status-de.png) |
 
+| Chinese battle commands | Chinese status screen |
+|---|---|
+| ![Chinese battle wheel with 攻击](img/translations/battle-zh.png) | ![Chinese status screen with the stat labels 攻击力 and 防御力 and the equipment names 武斗装 and 武斗帽子](img/translations/status-zh.png) |
+
 ### Disc 2 narration
 
-The same moment in the narration shows a wording change with the Perfect Works `story_mode_script` preset and translated lines in French, Italian, Spanish and German.
+The same moment in the narration shows a wording change with the Perfect Works `story_mode_script` preset and translated lines in French, Italian, Spanish, German and Chinese.
 
 | US retail | Atelier Français 1.1 pack | Perfect Works English |
 |---|---|---|
@@ -175,6 +193,10 @@ The same moment in the narration shows a wording change with the Perfect Works `
 | SadNES cITy Italian | Romhack Hispano Spanish | Helsionium German |
 |---|---|---|
 | ![SadNES cITy Italian, Disc 2 narration](img/translations/field618-it.png) | ![Romhack Hispano Spanish, Disc 2 narration](img/translations/field618-es.png) | ![German Disc 2 narration beginning “Ich war machtlos...”](img/translations/field618-de.png) |
+
+| 737 Chinese |
+|---|
+| ![Chinese Disc 2 narration beginning “我无能为力……”](img/translations/field618-zh.png) |
 
 ### Brazilian Portuguese font check
 
@@ -197,3 +219,8 @@ xenogears --verify-discs "/path/to/patched-disc-1.cue" "/path/to/patched-disc-2.
 
 A successful check confirms the images' identities and file tables. To
 confirm the translation, open a scene with a known wording change.
+
+The command refuses 737's Chinese images: they are Japanese discs, and the
+patch keeps code of its own in their file tables. Enter them under **Text
+images** instead. The game reads them only for their text, font and
+labels.

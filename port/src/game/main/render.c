@@ -138,7 +138,9 @@ static void wideRestore(Loop* l) {
  * GTE work before processing the next polygon. */
 static s32 frontFacing(Loop* l, s32 mac0) {
     double area;
+    if (pcMirrorScope) mac0 = -mac0; /* a mirror image winds the other way (pcFieldWideMirror) */
     if (pcGeometryActive() && gtePrecisionNclip(&area)) {
+        if (pcMirrorScope) area = -area;
         if (mac0 <= 0 && area > 1e-6) {
             if (!l->wideOnly) {
                 gteSave(&l->gte);
@@ -715,6 +717,7 @@ s32 prim0_1(u8* indices, s32 count) {
         gteMtc2(GTE_RGBC, c);
         gte_nccs();
         PRIM_RGBC(l.prim) = (c & 0xFF000000) | (gteMfc2(GTE_RGB2) & 0xFFFFFF);
+        gteLitRecord(&PRIM_RGBC(l.prim)); /* PC: a colour the game lit (metal sheen) */
         linkPrim(&l, z, l.prim, 4);
     }
     currentModeBlock18 = inst;
@@ -778,6 +781,7 @@ s32 FT3_FAKE(u8* indices, s32 count) {
         gteLwc2(1, inst - 4);
         gte_ncs();
         PRIM_RGBC(l.prim) = (PRIM_CODE(l.prim) << 24) | (gteMfc2(GTE_RGB2) & 0xFFFFFF);
+        gteLitRecord(&PRIM_RGBC(l.prim)); /* PC: a colour the game lit (metal sheen) */
         linkPrim(&l, z, l.prim, 7);
     }
     currentModeBlock18 = inst;
@@ -852,6 +856,7 @@ s32 GT3_FAKE(u8* indices, s32 count) {
         gteCommand(GTE_NCT);
         p = (POLY_GT3*)l.prim;
         PRIM_RGBC(p) = (PRIM_CODE(p) << 24) | (gteMfc2(GTE_RGB0) & 0xFFFFFF);
+        gteLitRecord(&PRIM_RGBC(p)); /* PC: a colour the game lit (metal sheen) */
         gteSwc2(GTE_RGB1, &p->r1);
         gteSwc2(GTE_RGB2, &p->r2);
         linkPrim(&l, z, l.prim, 9);
@@ -933,6 +938,7 @@ s32 prim2_1(u8* indices, s32 count) {
         gteCommand(GTE_NCCT);
         p = (POLY_G3*)l.prim;
         PRIM_RGBC(p) = (c & 0xFF000000) | (gteMfc2(GTE_RGB0) & 0xFFFFFF);
+        gteLitRecord(&PRIM_RGBC(p)); /* PC: a colour the game lit (metal sheen) */
         gteSwc2(GTE_RGB1, &p->r1);
         gteSwc2(GTE_RGB2, &p->r2);
         linkPrim(&l, z, l.prim, 6);
@@ -1012,6 +1018,7 @@ s32 prim8_1(u8* indices, s32 count) {
         storeXY(l.prim, &shapeF4, 2, &sxy[2]);
         storeXY(l.prim, &shapeF4, 3, &sxy[3]);
         PRIM_RGBC(l.prim) = (c & 0xFF000000) | (gteMfc2(GTE_RGB2) & 0xFFFFFF);
+        gteLitRecord(&PRIM_RGBC(l.prim)); /* PC: a colour the game lit (metal sheen) */
         linkPrim(&l, z, l.prim, 5);
     }
     currentModeBlock18 = inst;
@@ -1086,6 +1093,7 @@ s32 primD_1(u8* indices, s32 count) {
         storeXY(l.prim, &shapeFT4, 2, &sxy[2]);
         storeXY(l.prim, &shapeFT4, 3, &sxy[3]);
         PRIM_RGBC(l.prim) = (PRIM_CODE(l.prim) << 24) | (gteMfc2(GTE_RGB2) & 0xFFFFFF);
+        gteLitRecord(&PRIM_RGBC(l.prim)); /* PC: a colour the game lit (metal sheen) */
         linkPrim(&l, z, l.prim, 9);
     }
     currentModeBlock18 = inst;

@@ -150,6 +150,8 @@ layout(push_constant) uniform Light {
 const uint DEPTH_SHARP = 0u;
 const uint DEPTH_FAR = 0xFFFFFFFFu;
 const uint DEPTH_FIGURE = 0x40000000u;
+// hires.frag's marks (a primitive the game lights itself; a blended one over what is drawn), and the depth without any.
+const uint DEPTH_LIT = 0x20000000u, DEPTH_WET = 0x10000000u, DEPTH_VALUE = 0x0FFFFFFFu;
 const int DEBUG = 1, ALL = 2, CHARACTERS = 4; // CHARACTERS: the sprites take the lighting too (xg-rgcf.5.19)
 const int HDR_HIGHLIGHTS = 8;
 
@@ -288,6 +290,39 @@ const int DUST_MAX = 48;
 const float FLICKER_CELL = 160.0;
 const float CLOUD_SPREAD = 0.132, CLOUD_EDGE = 0.253, CLOUD_SOFT = 0.6, CLOUD_LOW_SUN = 0.2;
 const float FOG_FAR_FROM = 1.2, FOG_FAR_TO = 3.0;
+// The fog keeps the picture's dark end (xg-rgcf.5.32; measured: with every effect on it raised the darkest 2%
+// of a night plaza from 1% to 12% and of a city seen from afar from 12% to 21%, the washed-out look): a pixel
+// darker than the fog takes less of it (by the square of how dark), down to FOG_DARK_KEEP at black, and a room shown darker on the whole than
+// FOG_NIGHT_TO gets less, none under FOG_NIGHT_FROM.
+const float FOG_DARK_KEEP = 0.08, FOG_NIGHT_FROM = 0.06, FOG_NIGHT_TO = 0.22;
+// Cloud shadows keep the picture's mean (xg-rgcf.5.32; measured: they took 13 of the 61 points between a day
+// village's darkest and brightest 2%): the cover's mean and mean square over the cloud field (two million
+// points of cloudCover), from which what the clouds take of the light on average is given back to all they
+// can fall on, so the ground between the clouds is brighter than the game's and the whole is as bright.
+const float CLOUD_MEAN = 0.409, CLOUD_MEAN2 = 0.355;
+const float GLARE_DARK_KEEP = 0.25, GLARE_DARK_TO = 0.40;
+// The picture's range kept (xg-rgcf.5.32, 'Keep contrast'): after the footstep dust's puffs in the block, a vec4
+// the host sets (x: the light the line pivots on, y: its gain, z: the light that pivot is moved to, w: on) and a
+// vec4 pass 26 writes for it to read back: the darkest and brightest RANGE_TAIL of the picture as light, as the
+// game drew it (x, y) and as it is shown after the composite (z, w); all zero when too little was drawn.
+const int RANGE_SLOT = 8 + MAX_FIGURES + 1 + 2 * 48;
+const int RANGE_BINS = 16;
+// Metal sheen (xg-rgcf.5.30) and water glints (xg-rgcf.5.28): after the range's two in the block, x: the sheen's
+// strength (0: none), y: the glints' strength (0: none), z: how many, w: the frame's time in seconds.
+// Sheen: a pixel of a primitive the game lights itself (DEPTH_LIT: a Gear, a ship) takes a highlight from the
+// room's sun, (N.H)^SHEEN_SHINE from the depth image's normal there and the way to the eye, none on a face
+// turned from the sun, tinted half by the surface's own colour (metal), added as light and never past white.
+// Glints: water is the far backdrop below the horizon where it is blue (the open sea round a ship), or what the
+// game draws blended (DEPTH_WET) over level scenery where the result is blue or green-blue (a pool, a basin). It
+// is taken as a level plane, fixed in the room, cut into cells GLINT_CELL PS1 pixels wide at the focus; a cell
+// sparkles as a short dash when its own number is under the density there: GLINT_BASE, up to GLINT_MOST along
+// the sun's path on the water ((N.H)^GLINT_PATH), gathered on the waves' crests (long patches of noise that
+// drift), and each twinkles over about a second. Cells smaller than a pixel and a half fade out.
+const int SURFACE_SLOT = RANGE_SLOT + 2;
+const float SHEEN_SHINE = 18.0;
+const float GLINT_CELL = 2.6, GLINT_BASE = 0.14, GLINT_MOST = 0.75, GLINT_PATH = 10.0, GLINT_SEA = 0.45;
+const vec3 GLINT_COLOUR = vec3(1.0, 0.96, 0.85);
+const float RANGE_TAIL = 0.02;
 const vec3 FOG_NEUTRAL = vec3(0.66, 0.70, 0.76);
 // The vignette starts darkening this far from the middle (of the way to the corners).
 const float VIGNETTE_FROM = 0.45;
@@ -314,7 +349,7 @@ vec3 light(uint word) {
 
 float depthCode(uint raw) {
     if (raw == DEPTH_SHARP || raw == DEPTH_FAR) return 0.0;
-    float z = min(float(raw & ~DEPTH_FIGURE) / 16.0, DEPTH_LIMIT);
+    float z = min(float(raw & DEPTH_VALUE) / 16.0, DEPTH_LIMIT);
     return (raw & DEPTH_FIGURE) != 0u ? -z : z;
 }
 
@@ -1356,6 +1391,56 @@ vec3 areaLean(vec3 c, vec3 mean, float k) {
     return clamp(o, 0.0, 1.0);
 }
 
+// Water glints: how brightly the water at a pixel sparkles this frame (0: no water there, or no glint).
+float glintAt(vec2 at, uint raw, float code, uint word, int b) {
+    vec3 up = pc.view.xyz;
+    vec3 ray = normalize(vec3(at - pc.lens.xy, pc.view.w));
+    float down = -dot(ray, up); // above 0: below the horizon
+    vec3 own = sqrt(light(word));
+    float blue = clamp((max(own.b, 0.5 * (own.g + own.b)) - own.r - 0.04) / 0.10, 0.0, 1.0) *
+                 clamp(max(own.r, max(own.g, own.b)) / 0.08, 0.0, 1.0);
+    if (blue <= 0.0) return 0.0;
+    float water, t;
+    if (raw == DEPTH_FAR) {
+        // The open sea: a level plane a fixed height under the eye.
+        water = blue * clamp((down - 0.02) / 0.03, 0.0, 1.0);
+        t = GLINT_SEA * pc.lens.z / max(down, 1.0e-3);
+    } else {
+        // A pool: blended over level scenery, on that scenery's own plane.
+        if ((raw & DEPTH_WET) == 0u) return 0.0;
+        vec3 n = imageLoad(geo, inside(ivec2(at))).xyz;
+        water = blue * clamp((abs(dot(n, up)) - 0.6) / 0.2, 0.0, 1.0);
+        t = code / max(ray.z, 1.0e-3);
+    }
+    if (water <= 0.0) return 0.0;
+    // The plane's own axes, fixed in the room as the sun is (as the clouds').
+    vec3 sun = normalize(block[b].xyz);
+    vec3 along = sun - up * dot(sun, up);
+    if (dot(along, along) < 1.0e-6) along = cross(up, abs(up.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0));
+    along = normalize(along);
+    vec3 across = cross(up, along);
+    vec3 rel = ray * t - block[b + CLOUD_SLOT + 1].xyz;
+    float cell = GLINT_CELL * pc.lens.z / pc.view.w;
+    vec2 g = vec2(dot(rel, along), dot(rel, across)) / cell;
+    // Cells smaller than a pixel and a half of the copy fade out.
+    float seen = clamp((cell * pc.view.w / max(t, 1.0e-3) * float(pc.n) - 1.5) / 2.5, 0.0, 1.0);
+    if (seen <= 0.0) return 0.0;
+    float time = block[b + SURFACE_SLOT].w;
+    ivec2 k = ivec2(floor(g));
+    vec2 f = g - vec2(k);
+    float number = cloudHash(k, 41u);
+    vec2 middle = 0.25 + 0.5 * vec2(cloudHash(k, 42u), cloudHash(k, 43u));
+    float dash = exp(-((f.x - middle.x) * (f.x - middle.x) / 0.10 + (f.y - middle.y) * (f.y - middle.y) / 0.025));
+    float crest = 0.65 * cloudNoise(vec2(g.x / 9.0 + 0.15 * time, g.y / 3.5), 44u) +
+                  0.35 * cloudNoise(vec2(g.x / 3.0 + 0.4 * time, g.y / 1.5), 45u);
+    crest = clamp((crest - 0.52) / 0.16, 0.0, 1.0);
+    float path = pow(clamp(dot(normalize(sun - ray), up), 0.0, 1.0), GLINT_PATH);
+    float chance = min(block[b + SURFACE_SLOT].z * (GLINT_BASE + (GLINT_MOST - GLINT_BASE) * path), 0.9);
+    if (number >= chance * (0.06 + 0.94 * crest)) return 0.0;
+    float twinkle = smoothstep(0.35, 0.9, 0.5 + 0.5 * sin(6.2831853 * (1.1 * time + cloudHash(k, 46u))));
+    return dash * seen * water * (0.55 + 0.45 * path) * twinkle;
+}
+
 void composite(ivec2 l) {
     ivec2 p = pc.origin + l;
     uint word = imageLoad(color, p).r;
@@ -1470,6 +1555,18 @@ void composite(ivec2 l) {
         c *= s * s;
     }
     if (pc.strength.z > 0.0) c = brighten(c, 1.0 + pc.strength.z * pool);
+    // Metal sheen on what the game lights itself.
+    if (b >= 0 && code > 0.0 && (raw & DEPTH_LIT) != 0u && block[b + SURFACE_SLOT].x > 0.0) {
+        vec3 n = imageLoad(geo, inside(ivec2(at))).xyz;
+        vec3 eye = -normalize(place(at, code)), sun = normalize(block[b].xyz);
+        if (dot(n, n) > 0.25) {
+            n = normalize(n);
+            if (dot(n, eye) < 0.0) n = -n;
+            float shine = pow(max(dot(n, normalize(eye + sun)), 0.0), SHEEN_SHINE) * clamp(dot(n, sun) * 4.0, 0.0, 1.0);
+            vec3 tint = c / max(max(c.r, max(c.g, c.b)), 0.02);
+            c += block[b + SURFACE_SLOT].x * shine * SUN_COLOUR * (0.5 + 0.5 * tint) * (1.0 - clamp(c, 0.0, 1.0));
+        }
+    }
     if (code > 0.0 && pc.strength.y > 0.0) {
         float s = 1.0 - clamp(pc.strength.y * SHADE_GAIN * shade * (1.0 - painted), 0.0, SHADE_MOST);
         c *= s * s;
@@ -1486,6 +1583,11 @@ void composite(ivec2 l) {
         float s = 1.0 - clamp(sunOff, 0.0, SHADOW_MOST);
         c *= s * s;
     }
+    if (code != 0.0 && cloudDark > 0.0) {
+        float taken = 1.0 - 2.0 * cloudDark * CLOUD_MEAN + cloudDark * cloudDark * CLOUD_MEAN2;
+        float under = block[b + CLOUD_SLOT + 1].w > 0.0 ? backdropFade(abs(code)) : 1.0; // as cloudAt fades them
+        c = brighten(c, vec3(mix(1.0, 1.0 / taken, under)));
+    }
     if (pc.strength.w > 0.0) c += pc.strength.w * halo * (1.0 - clamp(c, 0.0, 1.0)); // never past white
     vec3 shown = clamp(sqrt(max(c, 0.0)), 0.0, 1.0);
     // Fog: thicker past the focus, never more than atmos.x; sprites by where
@@ -1494,7 +1596,7 @@ void composite(ivec2 l) {
     // A battle's black fill goes on as its backdrop (above).
     bool beyond = pc.atmos.w > 0.0 && raw == DEPTH_FAR && (word & 0xFFFFFFu) == 0u;
     if (pc.atmos.x > 0.0 && b >= 0 && ((raw != DEPTH_SHARP && raw != DEPTH_FAR) || beyond)) {
-        float past = beyond ? pc.atmos.w : max(float(raw & ~DEPTH_FIGURE) / 16.0 / max(pc.lens.z, 1.0) - 1.0, 0.0);
+        float past = beyond ? pc.atmos.w : max(float(raw & DEPTH_VALUE) / 16.0 / max(pc.lens.z, 1.0) - 1.0, 0.0);
         if (pc.atmos.w > 0.0) past = min(past, pc.atmos.w);
         float fog = pc.atmos.x * (1.0 - exp(-pc.atmos.y * past)) * (1.0 - painted);
         // What repeats the open sky's own colour is that sky (SKY_MOST above).
@@ -1503,12 +1605,27 @@ void composite(ivec2 l) {
             vec3 off = abs(ownColour(word) - sky);
             fog *= smoothstep(SKY_SAME, SKY_OTHER, max(off.r, max(off.g, off.b)));
         }
-        shown = mix(shown, block[b + FOG_SLOT].rgb, fog);
+        // The fog keeps the picture's dark end (FOG_DARK_KEEP above); a
+        // battle's black fill is its backdrop and takes the haze whole.
+        vec4 haze = block[b + FOG_SLOT];
+        if (!beyond) {
+            const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+            float under = clamp(dot(shown, LUMA) / max(dot(haze.rgb, LUMA), 1.0e-3), 0.0, 1.0);
+            fog *= mix(FOG_DARK_KEEP, 1.0, under * under) * smoothstep(FOG_NIGHT_FROM, FOG_NIGHT_TO, haze.w);
+        }
+        shown = mix(shown, haze.rgb, fog);
     }
     if (pc.atmos.z > 0.0) shown = grade(shown, pc.atmos.z);
     if (b >= 0 && block[b + AREA_SLOT].w > 0.0 && ((raw != DEPTH_SHARP && raw != DEPTH_FAR) || beyond))
         shown = areaLean(shown, block[b + AREA_SLOT].rgb, block[b + AREA_SLOT].w);
     if (b >= 0 && block[b + DUST_SLOT].x > 0.0) shown = dustOver(shown, at, code, b);
+    if (b >= 0 && block[b + SURFACE_SLOT].y > 0.0 && code >= 0.0 && raw != DEPTH_SHARP) {
+        float sparkle = glintAt(at, raw, code, word, b);
+        if (sparkle > 0.0) {
+            vec3 lit = shown * shown;
+            shown = sqrt(lit + block[b + SURFACE_SLOT].y * sparkle * GLINT_COLOUR * (1.0 - lit));
+        }
+    }
     vec3 shafts = vec3(0.0), glare = vec3(0.0);
     if (b >= 0 && block[b + SHAFT_SLOT].x > 0.0) {
         shafts = clamp(shaftLight(at, raw, b), 0.0, 1.0);
@@ -1516,6 +1633,9 @@ void composite(ivec2 l) {
     }
     if (b >= 0 && block[b + SHAFT_SLOT].z > 0.0 && block[b + SHAFT_SLOT].w > 0.0) {
         glare = clamp(glareLight(at, b), 0.0, 1.0);
+        // The glare keeps the dark end too (xg-rgcf.5.32; measured from above the world map: its wide tail
+        // raised the darkest 2% of the picture by 11 points): a dark pixel takes GLARE_DARK_KEEP of it.
+        glare *= mix(GLARE_DARK_KEEP, 1.0, clamp(dot(shown, vec3(0.2126, 0.7152, 0.0722)) / GLARE_DARK_TO, 0.0, 1.0));
         shown = 1.0 - (1.0 - shown) * (1.0 - glare);
     }
     float vignette = 1.0;
@@ -1527,6 +1647,11 @@ void composite(ivec2 l) {
         float far = clamp((length(off) / sqrt(2.0) - VIGNETTE_FROM) / (1.0 - VIGNETTE_FROM), 0.0, 1.0);
         vignette = 1.0 - float(pc.vignette) / 4096.0 * far * far * (3.0 - 2.0 * far);
         shown *= vignette;
+    }
+    // The picture's range kept: one straight line for every pixel's light, the host's (RANGE_SLOT).
+    if (b >= 0 && block[b + RANGE_SLOT].w > 0.0) {
+        vec4 range = block[b + RANGE_SLOT];
+        shown = clamp(sqrt(max((shown * shown - range.x) * range.y + range.z, 0.0)), 0.0, 1.0);
     }
     uint upper = word & 0xFF000000u;
     if ((pc.flags & HDR_HIGHLIGHTS) != 0) {
@@ -1558,7 +1683,7 @@ void composite(ivec2 l) {
 // their order, those nearer than what is drawn there. Nothing over a pixel
 // where nothing or a kept picture is drawn.
 const int PARTICLES_MAX = 2048, PARTICLE_EMBERS = 1536; // embers from this index on
-const int PART_SLOT = 8 + MAX_FIGURES + 1 + 2 * 48;   // after footstep dust's puffs (vk.c LIGHT_BLOCK_BYTES)
+const int PART_SLOT = 8 + MAX_FIGURES + 1 + 2 * 48 + 3;   // after footstep dust's puffs, the range's two and the surfaces' (vk.c LIGHT_BLOCK_BYTES)
 const int PART_REC = PART_SLOT + 5, PART_MASK = PART_REC + 3 * PARTICLES_MAX;
 const int PARTICLE_TILES = 64 * 16; // the masks' room (vk.c PARTICLE_TILES)
 
@@ -1806,6 +1931,56 @@ void particlesDraw(ivec2 l) {
     imageStore(color, p, uvec4(upper | o.r | o.g << 8 | o.b << 16));
 }
 
+// Pass 26, one group: the ends of the picture's range, for the host to keep them (scene.c sceneRangeMeasured).
+// Each PS1 pixel the game drew anything on counts once: its own mean light (base) and the light of the copy's
+// pixel at its middle after the composite, each into RANGE_BINS bins even in the square root of the 8-bit value
+// (finer toward black, where the haze shows). An end is where RANGE_TAIL of the pixels lie beyond it, taken
+// straight across its bin.
+shared float rangeHist[64][2 * RANGE_BINS];
+int rangeBin(float l) { return min(int(sqrt(sqrt(max(l, 0.0))) * float(RANGE_BINS)), RANGE_BINS - 1); }
+float rangeAt(int first, float want) {
+    float seen = 0.0;
+    for (int k = 0; k < RANGE_BINS; k++) {
+        float n = rangeHist[0][first + k];
+        if (n > 0.0 && seen + n >= want) {
+            float q = (float(k) + (want - seen) / n) / float(RANGE_BINS);
+            q *= q;
+            return q * q;
+        }
+        seen += n;
+    }
+    return 1.0;
+}
+void rangeEnds() {
+    uint i = gl_LocalInvocationIndex;
+    float h[2 * RANGE_BINS];
+    for (int k = 0; k < 2 * RANGE_BINS; k++) h[k] = 0.0;
+    for (int y = int(gl_LocalInvocationID.y); y < pc.work.y; y += 8)
+        for (int x = int(gl_LocalInvocationID.x); x < pc.work.x; x += 8) {
+            ivec2 t = ivec2(x, y);
+            float own = imageLoad(base, t).a;
+            if (own <= 0.0) continue; // nothing drawn there: not the picture
+            vec3 c = light(imageLoad(color, pc.origin + middle(t)).r);
+            h[rangeBin(own)] += 1.0;
+            h[RANGE_BINS + rangeBin(dot(c, vec3(0.2126, 0.7152, 0.0722)))] += 1.0;
+        }
+    rangeHist[i] = h;
+    barrier();
+    for (uint s = 32u; s > 0u; s >>= 1) {
+        if (i < s) for (int k = 0; k < 2 * RANGE_BINS; k++) rangeHist[i][k] += rangeHist[i + s][k];
+        barrier();
+    }
+    if (i != 0u || pc.lens.w < 0.0) return;
+    float total = 0.0;
+    for (int k = 0; k < RANGE_BINS; k++) total += rangeHist[0][k];
+    // Under a twentieth of the frame drawn (a fade from black, a title): nothing to keep.
+    vec4 ends = vec4(0.0);
+    if (total >= 0.05 * float(pc.work.x * pc.work.y))
+        ends = vec4(rangeAt(0, RANGE_TAIL * total), rangeAt(0, (1.0 - RANGE_TAIL) * total),
+                    rangeAt(RANGE_BINS, RANGE_TAIL * total), rangeAt(RANGE_BINS, (1.0 - RANGE_TAIL) * total));
+    block[int(pc.lens.w) + RANGE_SLOT + 1] = ends;
+}
+
 void main() {
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
     int pass = ONLY_PASS >= 0 ? ONLY_PASS : pc.pass;
@@ -1837,6 +2012,10 @@ void main() {
     }
     if (pass == 18 || pass == 25) {
         fogColour(pass == 25);
+        return;
+    }
+    if (pass == 26) {
+        rangeEnds();
         return;
     }
     if ((pass >= 1 && pass <= 3) || pass == 10 || pass == 11 || pass == 22 || pass == 23) {

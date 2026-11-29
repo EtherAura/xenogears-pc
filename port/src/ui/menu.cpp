@@ -99,6 +99,8 @@ struct State {
     float unit;          // window pixels per game pixel (ImGui works in window pixels; skin.h menuUnitFor)
     int fontScale;       // menu_font_scale applied in updateScale
     int setupSection;    // the setup screen's page to open at
+    char lookImage[4096]; // gameLookFrom's image (the last one asked for)
+    bool lookWanted;      // its look is to be read before the next frame
     int initialEntry = -1; // initial arc entry to focus (-1: st.section)
     bool preGameSettings; // true while browsing full Settings from the pre-game / setup screen
     bool extrasFailed;    // the Extras hub could not initialize this time
@@ -1939,6 +1941,15 @@ void frame() {
     if (extrasJukeboxTick) extrasJukeboxTick();
     for (ImDrawList* list : projectedLists) IM_DELETE(list);
     projectedLists.clear();
+    if (st.lookWanted) {
+        // The setup screen's image gives the game's look (gameLookFrom): here,
+        // between two frames, where the fonts and the style can change.
+        st.lookWanted = false;
+        if (!skin::native() && skin::init(st.lookImage)) {
+            st.unit = 0;   // its style (updateScale)
+            sfx::opened(); // and its sounds
+        }
+    }
     updateScale();
     ImGuiIO& io = ImGui::GetIO();
     const bool mouseEnabled = skin::menuMouse();
@@ -2530,6 +2541,14 @@ void showSetupSection(int section) {
     st.opened = true;
     st.resetScroll = true;
     st.enterContent = true;
+}
+
+void gameLookFrom(const char* image) {
+    if (skin::native() || image == nullptr || image[0] == '\0' || strcmp(image, st.lookImage) == 0) {
+        return;
+    }
+    snprintf(st.lookImage, sizeof st.lookImage, "%s", image);
+    st.lookWanted = true;
 }
 
 void openPreGameSettings() {

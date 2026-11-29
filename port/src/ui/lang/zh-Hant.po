@@ -11208,3 +11208,35 @@ msgstr "讀取"
 #: port/src/ui/states.cpp
 msgid "Save"
 msgstr "儲存"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Keep contrast"
+msgstr "保持對比度"
+
+#: port/src/ui/sections.cpp
+msgid "With the effects above on, the picture can lose some of its range: haze lifts the darkest parts and shade lowers the brightest. This measures both ends of each picture and brings them back toward the game's own, part of the way or all of it (Strong), easing as the scene changes. It does nothing with every effect off. Off by default."
+msgstr "開啟上面的效果後，畫面可能會損失一部分明暗範圍：霧氣會抬高最暗的部分，陰影會壓低最亮的部分。此選項會測量每幅畫面的明暗兩端，並將其部分或全部（強烈）拉回遊戲原本的範圍，場景變化時平滑過渡。所有效果關閉時不起作用。預設關閉。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Bokeh"
+msgstr "散景"
+
+#: port/src/ui/sections.cpp
+msgid "With the depth of field or the tilt-shift on, lamps, windows and sparks in the blurred parts of the picture open into soft discs. A bright wall or sky makes none, and neither do the characters. Off by default."
+msgstr "開啟景深或移軸後，畫面模糊部分中的燈、窗和火花會化開成柔和的光斑。明亮的牆壁、天空和角色不會產生光斑。預設關閉。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Metal sheen"
+msgstr "金屬光澤"
+
+#: port/src/ui/sections.cpp
+msgid "Gears, ships and the other models the game lights itself take a highlight from the room's sun, as metal does. Painted scenery and the characters are not touched. Off by default."
+msgstr "機甲、艦船等由遊戲自身打光的模型，會像金屬一樣帶上來自場景太陽的高光。繪製的背景和角色不受影響。預設關閉。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Water glints"
+msgstr "水面閃光"
+
+#: port/src/ui/sections.cpp
+msgid "The open sea round a ship and the pools in a room sparkle toward the room's sun: short glints that gather on the waves and twinkle. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "船周圍的海面和房間裡的水池會朝著場景的太陽閃爍：短促的光點聚在波浪上並不斷閃動。對話、頭像和HUD不受影響。預設關閉。"

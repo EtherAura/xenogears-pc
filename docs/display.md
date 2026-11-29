@@ -173,6 +173,43 @@ corners. Dialogue, portraits and the HUD are not touched. The Enhanced engine
 only (F1 > System > Engine). F1 > Display > Vignette (Off, Subtle, Medium,
 Strong).
 
+## Keep contrast
+
+With several of the effects above on, a picture can lose some of its range:
+haze lifts its darkest parts and shade lowers its brightest. Keep contrast
+measures the darkest and brightest parts of each picture, as the game drew it
+and as it is shown, and brings the shown ones back toward the game's own:
+part of the way (Subtle, Medium) or all of it (Strong), easing as the scene
+changes. With every effect off it does nothing. The Enhanced engine only (F1 >
+System > Engine). F1 > Display > Keep contrast (Off, Subtle, Medium, Strong).
+
+## Bokeh
+
+With the depth of field or the tilt-shift on, the lamps, windows and sparks
+in the blurred parts of the picture open into soft six-sided discs, as small
+lights do through a camera's lens. Only what stands out of its surroundings
+does: a bright wall or sky makes none, and neither do the characters. The
+Enhanced engine only (F1 > System > Engine). F1 > Display > Bokeh (Off,
+Subtle, Medium, Strong).
+
+## Metal sheen
+
+Gears, ships and the other models the game lights itself take a highlight
+from the room's sun, as metal does. Painted scenery and the characters are
+not touched. The Enhanced engine only (F1 > System > Engine). F1 > Display >
+Metal sheen (Off, Subtle, Medium, Strong).
+
+## Water glints
+
+The open sea round a ship and the pools in a room sparkle toward the room's
+sun: short glints that gather on the waves and twinkle. Water is found by
+what it is, not by a list of rooms: the far backdrop below the horizon where
+it is blue, and what the game draws see-through over level ground where the
+result is blue or green-blue. Dialogue, portraits and the HUD are not touched.
+With GPU ordering on (F1 > Display), only the sea sparkles. The Enhanced
+engine only (F1 > System > Engine). F1 > Display > Water glints (Off, Subtle,
+Medium, Strong).
+
 ## Light shafts
 
 In fields and on the world map, light spills in shafts from what is much
@@ -248,6 +285,10 @@ Frame, CPU, GPU and audio timings. F10; Shift+F10 writes them to a log.
 | Particle size | Small |
 | Footstep dust | On |
 | Vignette | Off |
+| Keep contrast | Off |
+| Bokeh | Off |
+| Metal sheen | Off |
+| Water glints | Off |
 | Light shafts | Off |
 | Sun glare | Off |
 | Cloud shadows | Off |

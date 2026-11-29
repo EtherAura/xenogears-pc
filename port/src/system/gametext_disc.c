@@ -85,6 +85,7 @@ const char* gtImagePath(const GtImage* im) { return im ? im->path : ""; }
 const char* gtImageRegion(const GtImage* im) { return im ? im->info.region : ""; }
 int gtImageDisc(const GtImage* im) { return im ? im->info.disc : 0; }
 int gtImageAtelierFrench(const GtImage* im) { return im && im->info.atelierFrench; }
+int gtImageJ2cChinese(const GtImage* im) { return im && im->info.j2cChinese; }
 
 /* File `file` (from 1) of directory `dir`, whole sectors (an LZSS stream may
  * run into the padding, as the game's loader reads it). */
@@ -163,7 +164,76 @@ uint8_t* gtFieldSection(GtImage* im, int field, int section, int* size) {
     return out;
 }
 
+/* 737's J2C font as the stock format: its glyphs are 13 bytes, which its printer (0x80018D70 in its 00/02)
+ * unpacks to the stock 22: three groups of a byte of high bits (two a row, lowest first) and then four, four
+ * and two row bytes give ten rows, each its byte and then the two high bits as bits 7-6 of the row's second
+ * byte; the eleventh row stays empty. The header's +6 (where the lead pages start) counts the same glyphs. */
+uint8_t* gtFontUnpackJ2c(const uint8_t* packed, int size, int* outSize) {
+    *outSize = 0;
+    if (packed == NULL || size < 14) return NULL;
+    int at = le16(packed + 2), lead = le16(packed + 4), first = le16(packed + 12);
+    if (at < 14 || at >= size || first < 0x10 || lead <= first || lead > 0xFF || le16(packed + 6) != (lead - first) * 13)
+        return NULL;
+    int count = (size - at) / 13;
+    uint8_t* out = malloc((size_t)at + (size_t)count * 22 + 16);
+    if (out == NULL) return NULL;
+    memcpy(out, packed, (size_t)at);
+    out[6] = (uint8_t)((lead - first) * 22);
+    out[7] = (uint8_t)((lead - first) * 22 >> 8);
+    for (int g = 0; g < count; g++) {
+        const uint8_t* src = packed + at + 13 * g;
+        uint8_t* row = out + at + 22 * g;
+        int k = 0, rows = 0;
+        for (int group = 0; group < 3; group++) {
+            int high = src[k++];
+            for (int r = 0; r < 4 && rows < 10; r++, rows++, high >>= 2) {
+                row[2 * rows] = src[k++];
+                row[2 * rows + 1] = (uint8_t)((high & 3) << 6);
+            }
+        }
+        row[20] = row[21] = 0;
+    }
+    memset(out + at + count * 22, 0, 16);
+    *outSize = at + count * 22;
+    return out;
+}
+
+/* 737's Chinese patch leaves 01/06 as it was: its executable keeps a copy of the file table's first entries
+ * (00/02 from +0x804, the game's discFileTable at 0x80010004), and there 01/06's entry names a font of its own,
+ * LZSS like the disc's, in the place of a file the game no longer reads (12/03 on Disc 1). */
+static uint8_t* j2cFont(GtImage* im, int* size) {
+    *size = 0;
+    unsigned base = le16(im->dirs + 2);
+    if (base == 0 || base == 0xFFFF) return NULL;
+    unsigned entry = base - 1 + 6 - 1;
+    int exeBytes;
+    uint8_t* exe = gtImageFile(im, 0, 2, &exeBytes);
+    if (exe == NULL || 0x804 + (entry + 1) * 7 > (unsigned)exeBytes) {
+        free(exe);
+        return NULL;
+    }
+    const uint8_t* e = exe + 0x804 + entry * 7;
+    unsigned lba = e[0] | e[1] << 8 | e[2] << 16;
+    int32_t bytes = (int32_t)le32(e + 3);
+    free(exe);
+    if (bytes <= 0 || bytes > FILE_MAX || lba >= (unsigned)im->info.sectors) return NULL;
+    int sectors = (bytes + USER_SIZE - 1) / USER_SIZE;
+    if ((unsigned)sectors > (unsigned)im->info.sectors - lba) return NULL;
+    uint8_t* raw = malloc((size_t)sectors * USER_SIZE);
+    if (raw == NULL || !readUser(im, (int)lba, sectors, raw)) {
+        free(raw);
+        return NULL;
+    }
+    int packedSize;
+    uint8_t* packed = gtLzss(raw, sectors * USER_SIZE, &packedSize);
+    free(raw);
+    uint8_t* out = gtFontUnpackJ2c(packed, packedSize, size);
+    free(packed);
+    return out;
+}
+
 uint8_t* gtImageFont(GtImage* im, int* size) {
+    if (im != NULL && im->info.j2cChinese) return j2cFont(im, size);
     int bytes;
     uint8_t* file = gtImageFile(im, 1, 6, &bytes);
     uint8_t* out = file ? gtLzss(file, bytes, size) : NULL;
@@ -175,24 +245,38 @@ uint8_t* gtImageFont(GtImage* im, int* size) {
 
 /* Entries: the header's u16 + 1 when the offsets hold that many, else as
  * many as fit before the first text. Offsets may repeat (an empty entry,
- * or one text for two) but never go back or out of the table. */
-int gtTableParse(const uint8_t* base, int size, GtTable* t) {
+ * or one text for two) but never go back or out of the table; with
+ * `anyOrder` they may go back, and the lowest bounds the offsets. */
+static int parseTable(const uint8_t* base, int size, GtTable* t, int anyOrder) {
     memset(t, 0, sizeof(*t));
     if (base == NULL || size < 7) return 0;
-    int first = le16(base + 4);
+    int first = le16(base + 4), count = le16(base) + 1;
     if (first < 6 || first >= size) return 0;
-    int fit = (first - 4) / 2, count = le16(base) + 1;
+    /* only the header's entries: a field's window sizes follow its offsets */
+    for (int i = 1; anyOrder && i < count && 4 + 2 * i < first; i++) {
+        int o = le16(base + 4 + 2 * i);
+        if (o >= 6 && o < first) first = o;
+    }
+    int fit = (first - 4) / 2;
     if (count > fit) count = fit;
     int prev = first;
     for (int i = 0; i < count; i++) {
         int o = le16(base + 4 + 2 * i);
-        if (o < prev || o >= size || o < first) return 0;
+        if ((o < prev && !anyOrder) || o >= size || o < first) return 0;
         prev = o;
     }
     t->base = base;
     t->size = size;
     t->count = count;
     return 1;
+}
+int gtTableParse(const uint8_t* base, int size, GtTable* t) { return parseTable(base, size, t, 0); }
+int gtTableParseAnyOrder(const uint8_t* base, int size, GtTable* t) { return parseTable(base, size, t, 1); }
+
+/* 737's Chinese patch shares and reorders its texts: offsets go back in 286 of Disc 1's fields (as the game's
+ * getDialogParamPointer reads them, any order works). Its tables are read in any order; other images' are not. */
+int gtImageTableParse(const GtImage* im, const uint8_t* base, int size, GtTable* t) {
+    return im != NULL && im->info.j2cChinese ? gtTableParseAnyOrder(base, size, t) : gtTableParse(base, size, t);
 }
 
 /* Entry `index`: from its offset to the table's end (4 KB at most); where
@@ -248,9 +332,29 @@ static const struct {
     [GT_KIND_WORLD] = {0x24, 0x2C, 0x0B, 17, 1, 0},
 };
 
+typedef struct {
+    GtVisit visit;
+    void* user;
+    GtKey key;
+} Rekeyed;
+static void visitRekeyed(void* user, const GtKey* key, const uint8_t* table, int size) {
+    (void)key;
+    Rekeyed* r = user;
+    r->visit(r->user, &r->key, table, size);
+}
+
+/* 737's Chinese patch prints every world map configuration's place names from the kernel bundle's 25th member
+ * (its hook at 0x80018100 in 00/02 swaps worldmapFile1Buffer_1C's table for it; the world files keep the Japanese),
+ * so that member is no kernel table there. */
+#define J2C_WORLD_MEMBER 25
+
 /* The file's tables: visit(user, key, table, size), each member's own copy. */
 static int fileTables(GtImage* im, int kind, int file, int onlyMember, GtVisit visit, void* user) {
     int bytes, visited = 0;
+    if (kind == GT_KIND_WORLD && im->info.j2cChinese) {
+        Rekeyed r = {visit, user, {kind, file, 0}};
+        return fileTables(im, GT_KIND_KERNEL, kinds[GT_KIND_KERNEL].first, J2C_WORLD_MEMBER, visitRekeyed, &r);
+    }
     uint8_t* raw = gtImageFile(im, kinds[kind].dir, file, &bytes);
     if (raw == NULL) return 0;
     uint8_t* data = raw;
@@ -268,6 +372,8 @@ static int fileTables(GtImage* im, int kind, int file, int onlyMember, GtVisit v
         if (n == 0 || n > 512 || 4 + 4 * n > (uint32_t)size) n = 0;
         for (uint32_t m = 1; m <= n; m++) {
             if (onlyMember && (int)m != onlyMember) continue;
+            if (kind == GT_KIND_KERNEL && m == J2C_WORLD_MEMBER && im->info.j2cChinese && visit != visitRekeyed)
+                continue;
             uint32_t at = le32(data + 4 * m);
             if (at >= (uint32_t)size) continue;
             uint32_t end = m < n ? le32(data + 4 * (m + 1)) : (uint32_t)size;
@@ -275,14 +381,14 @@ static int fileTables(GtImage* im, int kind, int file, int onlyMember, GtVisit v
             key.member = (int)m;
             if (kinds[kind].compressed) {
                 /* members of a decompressed bundle are the tables themselves */
-                if (gtTableParse(data + at, (int)(end - at), &t)) {
+                if (gtImageTableParse(im, data + at, (int)(end - at), &t)) {
                     visit(user, &key, data + at, (int)(end - at));
                     visited++;
                 }
             } else {
                 int n2;
                 uint8_t* member = gtLzss(data + at, size - (int)at, &n2);
-                if (member != NULL && gtTableParse(member, n2, &t)) {
+                if (member != NULL && gtImageTableParse(im, member, n2, &t)) {
                     visit(user, &key, member, n2);
                     visited++;
                 }
@@ -292,7 +398,7 @@ static int fileTables(GtImage* im, int kind, int file, int onlyMember, GtVisit v
     } else {
         uint32_t at = kind == GT_KIND_BATTLE_SET ? (size > 0x32 ? le16(data + 0x30) : 0)
                                                  : (size > 0x20 ? le32(data + 0x1C) : 0);
-        if (at > 0 && at < (uint32_t)size && gtTableParse(data + at, size - (int)at, &t)) {
+        if (at > 0 && at < (uint32_t)size && gtImageTableParse(im, data + at, size - (int)at, &t)) {
             visit(user, &key, data + at, size - (int)at);
             visited++;
         }

@@ -556,7 +556,7 @@ static void sourceTableSet(SourceTable* s, int src, GtImage* image, uint8_t* blo
     s->src = src;
     s->blob = blob;
     s->size = size;
-    if (blob == NULL || !gtTableParse(blob, size, &s->table)) {
+    if (blob == NULL || !gtImageTableParse(image, blob, size, &s->table)) {
         s->table.count = 0;
         return;
     }
@@ -564,6 +564,11 @@ static void sourceTableSet(SourceTable* s, int src, GtImage* image, uint8_t* blo
     s->id = fnv(s->id, blob, (size_t)size);
     if (gtImageAtelierFrench(image)) {
         s->layout = (GtLayout){1, fieldWindow ? GT_WINDOWS_GROW : GT_WINDOWS_NATIVE, 2, 4};
+        s->id = fnv(s->id, &s->layout, sizeof(s->layout));
+    } else if (gtImageJ2cChinese(image) && fieldWindow) {
+        /* Its scripts size the windows for its lines, and the running release's scripts stay: a field window grows
+         * to the line, printed in the game's own fixed widths (Disc 2's opening narration needs it). */
+        s->layout = (GtLayout){0, GT_WINDOWS_GROW, 0, 0};
         s->id = fnv(s->id, &s->layout, sizeof(s->layout));
     }
 }
@@ -1362,8 +1367,10 @@ u8* pcGameTextString(u8* table, s32 index) {
 }
 
 s32 pcGameTextWindowOverridesScript(u8* table, s32 index) {
-    if (cfg.source[GT_DIALOGUE] == GT_SOURCE_IMAGE)
-        return gtImageAtelierFrench(textImage(currentDisc())) && pcGameTextWindow(table, index, 0) >= 0;
+    if (cfg.source[GT_DIALOGUE] == GT_SOURCE_IMAGE) {
+        GtImage* im = textImage(currentDisc());
+        return (gtImageAtelierFrench(im) || gtImageJ2cChinese(im)) && pcGameTextWindow(table, index, 0) >= 0;
+    }
     if (cfg.source[GT_DIALOGUE] != GT_SOURCE_PACK) return 0;
     GtPack* pack = categoryPack(GT_DIALOGUE);
     if (pack == NULL) return 0;

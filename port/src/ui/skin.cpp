@@ -342,17 +342,18 @@ ImFontAtlasRectId checkboxRect(bool checked, bool hot) {
 
 } // namespace
 
-bool init() {
-    if (st.tried && (st.native || cdDiscSectorCount() == 0)) {
+bool init(const char* image) {
+    if (st.tried && (st.native || (cdDiscSectorCount() == 0 && image == nullptr))) {
         return st.native;
     }
-    // The first time; or again once a disc is in the drive when the first
-    // try had none (the setup screen before the first image): the game's look
-    // added then, over ImGui's own.
+    // The first time; or again once there is a disc to read when the first
+    // try had none (the setup screen before the first image: the image it has
+    // chosen since, or the drive's after the start): the game's look added
+    // then, over ImGui's own.
     bool again = st.tried;
     st.tried = true;
     ImGuiIO& io = ImGui::GetIO();
-    st.native = assets::load();
+    st.native = assets::load(image);
     if (st.native) {
         uint16_t body, outline;
         assets::fontColors(&body, &outline);

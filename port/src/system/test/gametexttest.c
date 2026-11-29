@@ -207,6 +207,43 @@ static void snapshotCapacity(void) {
     free(data);
 }
 
+/* 737's Chinese font (gtFontUnpackJ2c): 13-byte glyphs unpacked to the stock 22, and a glyph past 2048 in the
+ * bank (the font has 2991). */
+static void j2cFont(void) {
+    const int first = 0x10, lead = 0x12, count = 2100;
+    int size = 14 + 13 * count;
+    uint8_t* packed = calloc(1, (size_t)size);
+    uint16_t h[7] = {(uint16_t)count, 14, (uint16_t)lead, (uint16_t)((lead - first) * 13), 0, 0x44, (uint16_t)first};
+    memcpy(packed, h, sizeof(h));
+    for (int g = 0; g < count; g++)
+        for (int k = 0; k < 13; k++) packed[14 + 13 * g + k] = (uint8_t)(g * 7 + k * 29 + 1);
+    int n;
+    uint8_t* font = gtFontUnpackJ2c(packed, size, &n);
+    GtFont f;
+    CHECK(font != NULL && n == 14 + 22 * count && gtFontParse(font, n, &f) && f.two == 2 && f.count == count);
+    if (font != NULL) {
+        /* rows 0-3 from bytes 1-4 under byte 0's bits, 4-7 from 6-9 under 5's, 8-9 from 11-12 under 10's */
+        static const int at[10] = {1, 2, 3, 4, 6, 7, 8, 9, 11, 12}, hi[10] = {0, 0, 0, 0, 5, 5, 5, 5, 10, 10};
+        for (int g = 0; g < count; g += 999) {
+            const uint8_t* src = packed + 14 + 13 * g;
+            const uint8_t* row = font + 14 + 22 * g;
+            for (int r = 0; r < 10; r++)
+                CHECK(row[2 * r] == src[at[r]] && row[2 * r + 1] == (uint8_t)(((src[hi[r]] >> (2 * (r % 4))) & 3) << 6));
+            CHECK(row[20] == 0 && row[21] == 0);
+        }
+        uint8_t code[3];
+        CHECK(gtBankEncodeGlyph(GT_BANK_IMAGE, &f, count - 1, code) == 3);
+        uint16_t width = 0;
+        const u16* glyph = pcGameTextGlyph(code, &width);
+        CHECK(glyph != NULL && !memcmp(glyph, font + 14 + 22 * (count - 1), 22));
+        gtBankSetFont(GT_BANK_IMAGE, NULL);
+    }
+    packed[6] = 0; /* not this format's header */
+    CHECK(gtFontUnpackJ2c(packed, size, &n) == NULL && n == 0);
+    free(font);
+    free(packed);
+}
+
 static void tables(void) {
     /* count-1 = 3; offsets 12, 12 (an empty entry), 14, 17; texts */
     const uint8_t t[] = {3, 0, 0, 0, 12, 0, 12, 0, 14, 0, 17, 0, 0x20, 0, 0x21, 0x22, 0, 0x0F, 0x05, 0, 0};
@@ -218,6 +255,17 @@ static void tables(void) {
     CHECK(gtFingerprint(t, (int)sizeof(t)) == gtFingerprint(t, -1));
     const uint8_t back[] = {1, 0, 0, 0, 10, 0, 8, 0, 0, 0, 0x20, 0};
     CHECK(!gtTableParse(back, (int)sizeof(back), &tab)); /* an offset going back */
+    CHECK(!gtImageTableParse(NULL, back, (int)sizeof(back), &tab));
+    /* 737's Chinese images: any order, the lowest offset ending the offsets */
+    CHECK(gtTableParseAnyOrder(back, (int)sizeof(back), &tab) && tab.count == 2);
+    CHECK(gtTableEntry(&tab, 0, &len) == back + 10 && gtTableEntry(&tab, 1, &len) == back + 8);
+    CHECK(gtTableParseAnyOrder(t, (int)sizeof(t), &tab) && tab.count == 4);
+    const uint8_t outside[] = {1, 0, 0, 0, 10, 0, 4, 0, 0, 0, 0x20, 0};
+    CHECK(!gtTableParseAnyOrder(outside, (int)sizeof(outside), &tab)); /* into the offsets */
+    /* a field's table: 3 offsets (going back), then window sizes (8, 0 would read as offset 8), then texts */
+    const uint8_t field[] = {2, 0, 0, 0, 18, 0, 16, 0, 20, 0, 8, 0, 20, 3, 20, 3, 0x20, 0, 0x21, 0, 0x22, 0};
+    CHECK(gtTableParseAnyOrder(field, (int)sizeof(field), &tab) && tab.count == 3);
+    CHECK(gtTableEntry(&tab, 1, &len) == field + 16 && gtTableEntry(&tab, 2, &len) == field + 20);
 }
 
 static void findTestPack(void* found, const char* id, const char* name) {
@@ -573,6 +621,7 @@ int main(int argc, char** argv) {
     SDL_CreateDirectory(argv[1]);
     fonts();
     fontSnapshots();
+    j2cFont();
     tables();
     packs(argv[1]);
     ownFont(argv[1]);

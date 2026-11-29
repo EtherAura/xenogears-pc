@@ -271,6 +271,8 @@ void gteLwc2(int reg, const void* addr) {
     gteMtc2(reg, value);
 }
 
+static u8 rgbLit[3]; /* below, with the colour FIFO */
+
 void gteSwc2(int reg, void* addr) {
     u32 value = gteMfc2(reg);
     memcpy(addr, &value, 4);
@@ -279,6 +281,7 @@ void gteSwc2(int reg, void* addr) {
         gtePrecisionRecord(addr, &precise[reg == D_SXYP ? 2 : reg - D_SXY0]);
     } else {
         gtePrecisionForget(addr);
+        if (reg >= D_RGB0 && reg <= D_RGB2 && rgbLit[reg - D_RGB0]) gteLitRecord(addr);
     }
 }
 
@@ -496,8 +499,17 @@ static void rgbBytes(u32 rgb, s32 c[3]) {
 /* "Color FIFO = [MAC1/16,MAC2/16,MAC3/16,CODE]": each byte held to 00h..FFh
  * with FLAG 21-19, CODE from RGBC; the older entries move down (psx-spx GTE
  * Color Calculation Commands, "Notes"). Measured: /16 rounds down (SAR 4). */
+/* PC (metal sheen, xg-rgcf.5.30): which of the colour FIFO's entries a
+ * lighting command made (NCS to NCDT, CC, CDP), so that a primitive the game
+ * stores one into is known as one it lights itself (gteLitRecord). */
+static u8 rgbLit[3];
+static u8 lightingCommand;
+
 static void rgbFifoPush(void) {
     u32 rgb = dataRegs[D_RGBC] & 0xFF000000u;
+    rgbLit[0] = rgbLit[1];
+    rgbLit[1] = rgbLit[2];
+    rgbLit[2] = lightingCommand;
     for (int i = 0; i < 3; i++) {
         rgb |= (u32)clampFlag((s32)dataRegs[D_MAC1 + i] >> 4, 0, 0xFF, F_COLOR(i)) << (8 * i);
     }
@@ -707,6 +719,7 @@ enum {
 /* NCS, NCT, NCCS, NCCT, NCDS, NCDT: psx-spx "GTE Color Calculation
  * Commands", with V0 (and V1, V2 for the triple forms). */
 static void runNcx(int vertices, int finish) {
+    lightingCommand = 1;
     for (int k = 0; k < vertices; k++) {
         llmTimesV(k);
         bkPlusLcmTimesIr();
@@ -718,14 +731,17 @@ static void runNcx(int vertices, int finish) {
             rgbFinish(sums, finish == NCX_TINT_CUE);
         }
     }
+    lightingCommand = 0;
 }
 
 /* CC (towardFar 0) and CDP (1). */
 static void runCcCdp(int towardFar) {
     s64 sums[3];
+    lightingCommand = 1;
     bkPlusLcmTimesIr();
     rgbTimesIr(dataRegs[D_RGBC], sums);
     rgbFinish(sums, towardFar);
+    lightingCommand = 0;
 }
 
 /* DPCS and DPCT: [R,G,B] SHL 16 toward FC; DPCT takes R,G,B from RGB0 each

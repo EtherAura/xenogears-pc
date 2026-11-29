@@ -97,11 +97,13 @@ void gtImageClose(GtImage* image);
 const char* gtImagePath(const GtImage* image);
 const char* gtImageRegion(const GtImage* image); /* "US" or "JP" */
 int gtImageAtelierFrench(const GtImage* image);
+int gtImageJ2cChinese(const GtImage* image); /* 737's Chinese patch (cd/verify.c) */
 int gtImageDisc(const GtImage* image);           /* 1 or 2 */
 uint8_t* gtImageFile(GtImage* image, int dir, int file, int* size); /* malloc'd; NULL: none */
 uint8_t* gtLzss(const uint8_t* src, int size, int* outSize);       /* malloc'd; NULL: no stream */
 uint8_t* gtFieldSection(GtImage* image, int field, int section, int* size);
-uint8_t* gtImageFont(GtImage* image, int* size); /* 01/06, decompressed */
+uint8_t* gtImageFont(GtImage* image, int* size); /* 01/06, decompressed (737's Chinese patch: its own, unpacked) */
+uint8_t* gtFontUnpackJ2c(const uint8_t* packed, int size, int* outSize); /* 13-byte glyphs to 22; malloc'd */
 /* Member `member` (from 1) of an offset bundle file, as stored (malloc'd),
  * its size in *size; the GT_MEMBER_SLACK bytes after it in the file follow
  * (zeros past the file's end): an LZSS member may read into them. */
@@ -114,6 +116,8 @@ typedef struct {
     int size, count;
 } GtTable;
 int gtTableParse(const uint8_t* base, int size, GtTable* out); /* 1: a valid table */
+int gtTableParseAnyOrder(const uint8_t* base, int size, GtTable* out); /* offsets may go back */
+int gtImageTableParse(const GtImage* image, const uint8_t* base, int size, GtTable* out); /* the image's rule */
 const uint8_t* gtTableEntry(const GtTable* table, int index, int* length);
 /* Its fingerprint: the header and offsets (to 132 bytes) and the first
  * entry up to its end code (256 bytes at most). size < 0: unknown (a

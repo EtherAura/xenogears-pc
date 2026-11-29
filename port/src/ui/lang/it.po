@@ -12170,3 +12170,35 @@ msgstr "Carica"
 #: port/src/ui/states.cpp
 msgid "Save"
 msgstr "Salva"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Keep contrast"
+msgstr "Mantieni il contrasto"
+
+#: port/src/ui/sections.cpp
+msgid "With the effects above on, the picture can lose some of its range: haze lifts the darkest parts and shade lowers the brightest. This measures both ends of each picture and brings them back toward the game's own, part of the way or all of it (Strong), easing as the scene changes. It does nothing with every effect off. Off by default."
+msgstr "Con gli effetti qui sopra attivi, l'immagine può perdere parte della sua gamma: la foschia schiarisce le zone più scure e l'ombra scurisce le più chiare. Questa opzione misura i due estremi di ogni immagine e li riporta verso quelli del gioco, in parte o del tutto (Forte), con gradualità quando la scena cambia. Senza alcun effetto attivo non fa nulla. Disattivato per impostazione predefinita."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Bokeh"
+msgstr "Bokeh"
+
+#: port/src/ui/sections.cpp
+msgid "With the depth of field or the tilt-shift on, lamps, windows and sparks in the blurred parts of the picture open into soft discs. A bright wall or sky makes none, and neither do the characters. Off by default."
+msgstr "Con la profondità di campo o il tilt-shift attivi, lampade, finestre e scintille nelle zone sfocate si aprono in dischi morbidi. Un muro chiaro o il cielo non ne producono, e nemmeno i personaggi. Disattivato per impostazione predefinita."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Metal sheen"
+msgstr "Lucentezza metallica"
+
+#: port/src/ui/sections.cpp
+msgid "Gears, ships and the other models the game lights itself take a highlight from the room's sun, as metal does. Painted scenery and the characters are not touched. Off by default."
+msgstr "I Gear, le navi e gli altri modelli che il gioco illumina da sé ricevono un riflesso dal sole della stanza, come il metallo. Gli scenari dipinti e i personaggi non vengono toccati. Disattivato per impostazione predefinita."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Water glints"
+msgstr "Scintillii sull'acqua"
+
+#: port/src/ui/sections.cpp
+msgid "The open sea round a ship and the pools in a room sparkle toward the room's sun: short glints that gather on the waves and twinkle. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "Il mare attorno a una nave e le vasche di una stanza scintillano verso il sole della stanza: brevi bagliori che si raccolgono sulle onde e tremolano. Dialoghi, ritratti e HUD non vengono toccati. Disattivato per impostazione predefinita."

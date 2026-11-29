@@ -103,6 +103,23 @@ static int perfectWorksIndex(const CdImageInfo* info, const uint8_t* table, cons
     return 0;
 }
 
+/* 737's Chinese translation of the Japanese release (J2C 1.21: a PPF 2.0 patch a disc, made for SLPS-01160/01161)
+ * keeps code of its own in file-table entries 280 to 360, which the retail discs leave empty and which read as entries
+ * past the image's end. Measured on both patched images; identified whole, as Atelier's are. Booting them stays
+ * refused: they patch the game's code. Their font is not 01/06 (gametext_disc.c reads it). */
+static int j2cIndex(const CdImageInfo* info, const uint8_t* table, const uint8_t* dirs) {
+    static const struct { int disc, sectors; uint32_t fileCrc, dirCrc; } editions[] = {
+        {1, 305357, 0x915933a2, 0xcb8f1e5b}, {2, 310344, 0x225ad46b, 0x66a39725},
+    };
+    if (strcmp(info->region, "JP")) return 0;
+    for (size_t i = 0; i < SDL_arraysize(editions); i++) {
+        if (info->disc == editions[i].disc && info->sectors == editions[i].sectors &&
+            SDL_crc32(0, table, CD_FILE_TABLE_BYTES) == editions[i].fileCrc &&
+            SDL_crc32(0, dirs, CD_DIRECTORY_BYTES) == editions[i].dirCrc) return 1;
+    }
+    return 0;
+}
+
 int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table[CD_FILE_TABLE_BYTES],
                      uint8_t dirs[CD_DIRECTORY_BYTES], char* why, size_t size) {
     if (size)
@@ -150,6 +167,9 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
                     memset(e, 0, 7);
             }
             found.perfectWorks = 1;
+        } else if (textSource && j2cIndex(&found, table, dirs)) {
+            memset(table + 280 * 7, 0, 81 * 7);
+            found.j2cChinese = 1;
         }
         int count = 0;
         for (; count < CD_FILE_TABLE_BYTES / 7; count++) {

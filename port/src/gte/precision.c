@@ -102,6 +102,42 @@ int gtePrecisionLookup(const void* addr, u32 word, GtePrecise* out) {
     return 0;
 }
 
+/* Lit colours (metal sheen, xg-rgcf.5.30): the addresses the game stored a
+ * lighting command's colour at (gte.c gteSwc2) since the scene before last
+ * was drawn: a primitive's colour word among them is one the game lights
+ * itself, a Gear's or a ship's, where the room's scenery is painted. */
+#define LIT_SLOTS 16384
+#define LIT_PROBES 4
+static const void* litAddr[LIT_SLOTS];
+static u32 litWhen[LIT_SLOTS];
+static u32 litEpoch = 2;
+
+static unsigned litHash(const void* addr) {
+    uintptr_t word = (uintptr_t)addr >> 2;
+    return (unsigned)(word ^ (word >> 14)) & (LIT_SLOTS - 1);
+}
+
+void gteLitRecord(const void* addr) {
+    unsigned first = litHash(addr), slot = first;
+    for (unsigned i = 0; i < LIT_PROBES; i++) {
+        unsigned k = (first + i) & (LIT_SLOTS - 1);
+        if (litAddr[k] == addr || litWhen[k] + 1 < litEpoch) { slot = k; break; }
+    }
+    litAddr[slot] = addr;
+    litWhen[slot] = litEpoch;
+}
+
+int gteLitLookup(const void* addr) {
+    unsigned first = litHash(addr);
+    for (unsigned i = 0; i < LIT_PROBES; i++) {
+        unsigned k = (first + i) & (LIT_SLOTS - 1);
+        if (litAddr[k] == addr) return litWhen[k] + 1 >= litEpoch;
+    }
+    return 0;
+}
+
+void gteLitNewScene(void) { litEpoch++; }
+
 void gtePrecisionForget(const void* addr) {
     GtePrecise invalid = {0};
     gtePrecisionRecord((void*)addr, &invalid);

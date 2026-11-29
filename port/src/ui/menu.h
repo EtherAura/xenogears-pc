@@ -61,6 +61,10 @@ void drawSetupSection(int section, bool wizard); // inside the content pane
 void drawSetupModals();          // root-level setup modals (No BIOS)
 bool setupStart();               // Start: true when the images are valid and saved (and the BIOS settled)
 void openPreGameSettings();      // open full Settings from the setup wizard/menu
+// Before the first start nothing is in the drive and the menu has ImGui's
+// plain look: the game's own (its font, frames and sounds) is read from this
+// image at the next frame's start, tried once an image (skin.h init).
+void gameLookFrom(const char* image);
 bool discSetupNoDisc();          // true while no disc image is open yet
 bool discSetupCommand(const char* command, const char* argument);
 bool discSetupAccepted();

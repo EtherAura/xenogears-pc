@@ -88,6 +88,7 @@ s32 isObjectOcluded(sFieldEntitySub0* sub);
 #ifdef PLATFORM_PC
 extern s32 fieldMapNumber;
 void pcFieldWideObject(sFieldEntitySub0* sub, MATRIX* proj, OTag* ot);
+void pcFieldWideMirror(sFieldEntitySub0* sub, MATRIX* proj, OTag* ot, OTag* under, s32 mesh);
 s32 pcFieldNpcMargin(void);
 void pcFieldWideFrameStart(void);
 #endif
@@ -1220,6 +1221,14 @@ void renderObjects(void) {
                               !(e->m58_flags & 0x8000) ? pCurrentFieldRenderingContext->mCC_OT
                                                        : pCurrentFieldRenderingContext->m40D0_secondaryOT);
             pcInterpolationObject(0, 0);
+        }
+        if (pcWideCull != 0 && i >= g_totalActors) {
+            /* PC: a room whose wall stops short of its floor gets the wall's
+             * mirror image in the wide picture (port/src/game/field/wide.c). */
+            pcFieldWideMirror(sub, &proj,
+                              !(e->m58_flags & 0x8000) ? pCurrentFieldRenderingContext->mCC_OT
+                                                       : pCurrentFieldRenderingContext->m40D0_secondaryOT,
+                              pCurrentFieldRenderingContext->m40D0_secondaryOT, i - g_totalActors);
         }
 #endif
     }

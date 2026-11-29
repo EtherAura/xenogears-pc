@@ -276,6 +276,11 @@ std::vector<Spec>& table() {
         [](int, int v) { sceneSetFootstepDust(v); }, 1, offOn, 2);
     add("vignette", N_("Vignette"), [](int) { return sceneVignette(); }, [](int, int v) { sceneSetVignette(v); }, 0,
         dofLevels, 4);
+    add("contrast_keep", N_("Keep contrast"), [](int) { return sceneContrastKeep(); },
+        [](int, int v) { sceneSetContrastKeep(v); }, 0, dofLevels, 4);
+    add("bokeh", N_("Bokeh"), [](int) { return sceneBokeh(); }, [](int, int v) { sceneSetBokeh(v); }, 0, dofLevels, 4);
+    add("metal_sheen", N_("Metal sheen"), [](int) { return sceneMetalSheen(); }, [](int, int v) { sceneSetMetalSheen(v); }, 0, dofLevels, 4);
+    add("water_glints", N_("Water glints"), [](int) { return sceneWaterGlints(); }, [](int, int v) { sceneSetWaterGlints(v); }, 0, dofLevels, 4);
     add("light_shafts", N_("Light shafts"), [](int) { return sceneLightShafts(); },
         [](int, int v) { sceneSetLightShafts(v); }, 0, dofLevels, 4);
     add("cloud_shadows", N_("Cloud shadows"), [](int) { return sceneCloudShadows(); },
@@ -1458,6 +1463,10 @@ const std::vector<Preset>& presets() {
                   {"fog", 0, nullptr},
                   {"color_grade", 0, nullptr},
                   {"vignette", 0, nullptr},
+                  {"contrast_keep", 0, nullptr},
+                  {"bokeh", 0, nullptr},
+                  {"metal_sheen", 0, nullptr},
+                  {"water_glints", 0, nullptr},
                   {"particles", 0, nullptr}}});
     auto enhancedValues = [](bool hard, bool undub) -> std::vector<PresetValue> {
         int reward = hard ? 300 : 100;
@@ -1491,7 +1500,11 @@ const std::vector<Preset>& presets() {
                 {"particle_size", 0, nullptr},
                 {"sun_glare", 2, nullptr},
                 {"particles_footsteps", 1, nullptr},
-                {"vignette", 2, nullptr},
+                {"vignette", 1, nullptr},  // Subtle: Medium took 9 of a day village's 61 points of range (xg-rgcf.5.32)
+                {"contrast_keep", 2, nullptr},
+                {"bokeh", 2, nullptr},
+                {"metal_sheen", 2, nullptr},
+                {"water_glints", 2, nullptr},
                 {"light_shafts", 2, nullptr},
                 {"cloud_shadows", 2, nullptr},
                 {"present_filter", 0, nullptr},
@@ -1640,6 +1653,10 @@ const std::vector<Preset>& presets() {
                   {"fog", 0, nullptr},
                   {"color_grade", 0, nullptr},
                   {"vignette", 0, nullptr},
+                  {"contrast_keep", 0, nullptr},
+                  {"bokeh", 0, nullptr},
+                  {"metal_sheen", 0, nullptr},
+                  {"water_glints", 0, nullptr},
                   {"particles", 0, nullptr}}});
     p.push_back({N_("Enhanced 60 Hz"),
                  N_("The Enhanced engine with every 60 Hz mode on: fields (with their 20 and 15 fps rooms), the "
@@ -1670,6 +1687,10 @@ const std::vector<Preset>& presets() {
                   {"fog", 0, nullptr},
                   {"color_grade", 0, nullptr},
                   {"vignette", 0, nullptr},
+                  {"contrast_keep", 0, nullptr},
+                  {"bokeh", 0, nullptr},
+                  {"metal_sheen", 0, nullptr},
+                  {"water_glints", 0, nullptr},
                   {"particles", 0, nullptr}}});
     p.push_back({N_("Streaming"),
                  N_("More sound queued ahead (100 ms, growing up to 250 ms), so capture and streaming software "

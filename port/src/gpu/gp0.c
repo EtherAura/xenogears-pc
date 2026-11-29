@@ -125,6 +125,10 @@ static struct {
      * sceneZ, the depth of the ordering-table slot being drawn. */
     int sceneOn;
     int sceneRaster;
+    /* The marks the scene's primitives carry (SCENE_Z_LIT, SCENE_Z_WET): which
+     * are wanted this scene, and the one of the primitive being drawn (0: none). */
+    int sceneLitMarks, sceneWetMarks;
+    float primMark;
     int anisotropy, anisotropyScale;
     float sceneZ;
     /* What the scene's polygons span (scene.c): the nearest and farthest depth
@@ -1001,16 +1005,19 @@ static void sceneVertexZ(HiVertex* o, const PVertex* p) {
     float z = fabsf(o->z);
     if (gp.sceneNearest <= 0 || z < gp.sceneNearest) gp.sceneNearest = z;
     if (z > gp.sceneFarthest) gp.sceneFarthest = z;
-    if (!gp.wide || o->z < 0) return;
-    /* Top left, bottom right, top right, bottom left. */
-    float key[4] = {o->x + o->y, -(o->x + o->y), o->y - o->x, o->x - o->y};
-    for (int k = 0; k < 4; k++) {
-        if (gp.sceneCorners && key[k] >= gp.sceneCornerKey[k]) continue;
-        gp.sceneCornerKey[k] = key[k];
-        gp.sceneCorner[k][0] = o->x;
-        gp.sceneCorner[k][1] = o->y;
+    if (gp.wide && o->z >= 0) {
+        /* Top left, bottom right, top right, bottom left. */
+        float key[4] = {o->x + o->y, -(o->x + o->y), o->y - o->x, o->x - o->y};
+        for (int k = 0; k < 4; k++) {
+            if (gp.sceneCorners && key[k] >= gp.sceneCornerKey[k]) continue;
+            gp.sceneCornerKey[k] = key[k];
+            gp.sceneCorner[k][0] = o->x;
+            gp.sceneCorner[k][1] = o->y;
+        }
+        gp.sceneCorners = 1;
     }
-    gp.sceneCorners = 1;
+    /* The primitive's mark, last: the span above is of the depth itself. */
+    if (gp.primMark > 0) o->z *= gp.primMark;
 }
 
 static void hiSpriteCellUv(HiVertex* o, const PVertex* p) {
@@ -1026,7 +1033,11 @@ static void hiSpriteCellUv(HiVertex* o, const PVertex* p) {
 }
 
 void gp0SceneDepth(int on, float z) {
+    if (!on && gp.sceneOn) gteLitNewScene(); /* the colours lit for this scene are spent */
     if (on && !gp.sceneOn) { /* a scene's walk starts: nothing staged or measured yet */
+        gp.sceneLitMarks = sceneMetalSheen() != 0;
+        gp.sceneWetMarks = sceneWaterGlints() != 0;
+        gp.primMark = 0;
         gp.scratchOn = gp.stagedCount = 0;
         gp.sceneNearest = gp.sceneFarthest = 0;
         gp.sceneCorners = 0;
@@ -3374,6 +3385,9 @@ static void polygon(void) {
     PVertex v[4];
     uint32_t raw_[4];
     const uint32_t* addr[4];
+    /* A blended primitive marks what is under it; one the game stored a lit colour into is one it lights. */
+    gp.primMark = !gp.sceneOn ? 0 : semi ? (gp.sceneWetMarks ? SCENE_Z_WET : 0)
+                              : gp.sceneLitMarks && gteLitLookup(gp.cmdAddr[0]) ? SCENE_Z_LIT : 0;
     uint32_t tpage = 0, clut = 0;
     int i = 0;
     for (int k = 0; k < n; k++) {
@@ -3788,6 +3802,7 @@ static void rectCommand(void) {
     int textured = (op & 0x04) != 0;
     int semi = (op & 0x02) != 0;
     int raw = (op & 0x01) != 0;
+    gp.primMark = gp.sceneOn && semi && gp.sceneWetMarks ? SCENE_Z_WET : 0;
     PVertex c;
     decodeColor(&c, gp.cmd[0]);
     PVertex p;

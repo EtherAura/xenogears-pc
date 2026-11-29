@@ -321,6 +321,11 @@ static void defaultPath(int slot, char* out, size_t size) {
     SDL_free(pref);
 }
 
+/* The settings key of slot `slot`: card1 for 0, card2 otherwise. */
+static const char* slotKey(int slot) {
+    return slot == 0 ? "card1" : "card2";
+}
+
 /* Slot `slot` from a card1/card2 value ("none", "" for the default image, or
  * a path) into *c. 0 (and a message) when the file is there but no card. */
 static int loadSlot(int slot, const char* value, Card* c, char* err, size_t errSize) {
@@ -363,7 +368,7 @@ void cardImagesInit(void) {
                               "card1.mcd/card2.mcd in this folder)");
     for (int slot = 0; slot < 2; slot++) {
         char msg[1200];
-        int ok = loadSlot(slot, settingsGet(slot == 0 ? "card1" : "card2"), &cards[slot], msg, sizeof(msg));
+        int ok = loadSlot(slot, settingsGet(slotKey(slot)), &cards[slot], msg, sizeof(msg));
         if (!ok) {
             fprintf(stderr, "card: %s; slot left empty\n", msg);
         } else if (!cardQuiet) {
@@ -382,7 +387,7 @@ void cardImagesReload(void) {
             fprintf(stderr, "card: slot %d left as it is (in use, or not written back)\n", slot + 1);
             continue;
         }
-        if (!loadSlot(slot, settingsGet(slot == 0 ? "card1" : "card2"), &next, msg, sizeof(msg))) {
+        if (!loadSlot(slot, settingsGet(slotKey(slot)), &next, msg, sizeof(msg))) {
             fprintf(stderr, "card: %s; slot left empty\n", msg);
             memset(&cards[slot], 0, sizeof(cards[slot]));
             continue;
@@ -411,7 +416,7 @@ int cardSetSlot(int slot, const char* path, char* err, size_t errSize) {
         return 0;
     }
     cards[slot] = next;
-    settingsSet(slot == 0 ? "card1" : "card2", path);
+    settingsSet(slotKey(slot), path);
     settingsSave();
     fprintf(stderr, "card: %s (inserted from the settings menu)\n", err);
     return 1;

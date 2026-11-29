@@ -58,6 +58,11 @@ void gtePrecisionBeginDraw(void);
 void gtePrecisionEndDraw(void);
 void gtePrecisionRecord(void* addr, const GtePrecise* vertex);
 int gtePrecisionLookup(const void* addr, u32 word, GtePrecise* out);
+/* Lit colours (port/src/gte/precision.c): an address the game stored a
+ * lighting command's colour at; whether one was, lately; a scene was drawn. */
+void gteLitRecord(const void* addr);
+int gteLitLookup(const void* addr);
+void gteLitNewScene(void);
 void gtePrecisionForget(const void* addr);
 void gteCopyPrecision(void* dst, const void* src);
 void gteCopySxy(void* dst, const void* src);

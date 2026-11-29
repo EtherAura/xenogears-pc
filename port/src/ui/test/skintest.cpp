@@ -22,7 +22,7 @@ int padInputGlyph(int) { return PAD_GLYPH_NONE; }
 }
 
 namespace assets {
-bool load() { return false; }
+bool load(const char*) { return false; }
 const Image* sprite(int, bool) { return nullptr; }
 Image vramImage(int, int, int, int, int, int, int, int, int, bool) { return {}; }
 int fallbackFontCode(uint32_t) { return -1; }

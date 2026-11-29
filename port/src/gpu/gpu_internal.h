@@ -323,6 +323,15 @@ typedef struct {
 #define SCENE_Z_NONE 0.0f
 #define SCENE_Z_SHARP 1.0e30f
 #define SCENE_Z_IS_DEPTH(z) ((z) != SCENE_Z_NONE && (z) < 1.0e29f && (z) > -1.0e29f)
+/* Marks a primitive's pixels carry into the scene's depth image (hires.frag
+ * depthWord): its vertices' depth times one of these, which leaves the
+ * depth's place across the primitive as it was and is told apart by its size.
+ * LIT: a primitive the game lights itself (a Gear, a ship: metal sheen,
+ * xg-rgcf.5.30). WET: a blended primitive, which leaves the depth under it
+ * and only marks it (water over its bed: water glints, xg-rgcf.5.28). Only
+ * while those effects are on. */
+#define SCENE_Z_LIT 16777216.0f       /* 2^24 */
+#define SCENE_Z_WET 281474976710656.0f /* 2^48 */
 /* A projected triangle with its seam fringe (gp0.c hiSeal: strips along the perimeter edges the
  * mask names, filling only uncovered pixels), the fringe's scene depth carried on along the face's
  * plane when sceneDepth: out holds the triangle then the strips; returns their vertex count (3:
@@ -450,6 +459,7 @@ typedef struct {
      * the TV shows 216). */
     float tilt;
     int tiltHidden;
+    float bokeh; /* bokeh's strength (0: none; xg-rgcf.5.27) */
 } DofParams;
 /* The most actors' ground points a scene's shadows take (pcSceneFigure). */
 #define SCENE_FIGURES 32
@@ -475,6 +485,15 @@ typedef struct {
     float fogMost, fogDensity, grade;
     float fogCap;  /* the farthest past the focus the fog thickens to (relative depth; 0: no cap) */
     float vignette; /* how much darker the frame's corners are (0: no vignette, xg-rgcf.5.13) */
+    /* Keep contrast (xg-rgcf.5.32): the line the finished picture's light is
+     * put through (light = (light - rangeFrom) * rangeGain + rangeLo) when
+     * rangeOn; rangeMeasure: this frame's ends are measured (light.comp pass
+     * 26) and come back to sceneRangeMeasured with rangeGen. */
+    float rangeFrom, rangeGain, rangeLo;
+    int rangeOn, rangeMeasure, rangeGen, rangeSeq; /* rangeSeq: this measured frame's number in its generation, from 1 */
+    /* Metal sheen's strength (xg-rgcf.5.30) and water glints' strength and
+     * how many (xg-rgcf.5.28), 0: none; the frame's time for them, seconds. */
+    float sheen, glints, glintDensity, surfaceTime;
     /* Light shafts (xg-rgcf.5.16): their strength (0: none) and the time
      * their bands drift by (seconds). */
     float shafts, shaftTime;
@@ -564,6 +583,14 @@ void gvkSceneEnd(const SceneParams* effects);
 /* scene.c: the depth at a picture's centre, measured (vk.c reads it back a
  * few frames later, when the frame's buffers come round again). */
 void sceneFocusMeasured(float z);
+/* The ends of a frame's range as light.comp's pass 26 measured them (the
+ * darkest and brightest 2% of the picture as light: the game's own, then as
+ * shown), the line that frame was shown with (from, gain, lo, on) and the
+ * LightParams' rangeGen it was made with. */
+void sceneRangeMeasured(const float ends[4], const float used[4], int gen, int seq);
+/* The measure of frame `seq` of generation `gen`, if a frame context still
+ * holds it: waited for and handed to sceneRangeMeasured (vk.c). */
+void gvkSceneRangeFetch(int gen, int seq);
 int gvkSceneActive(void);
 /* interpolation.c: the scene of the snapshot being recorded ended here. */
 void interpolationSceneEnd(const SceneParams* effects);

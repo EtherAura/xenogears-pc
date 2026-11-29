@@ -518,7 +518,8 @@ static size_t frameVertexBytes = VERTEX_BYTES;
 #define LIGHT_COMPOSITE 19
 #define LIGHT_SHAFTS 22 /* and 23: light shafts, before the composite */
 #define LIGHT_FOG_PARTIAL 25
-#define LIGHT_PASS_COUNT 26
+#define LIGHT_RANGE 26 /* the ends of the picture's range, after the composite ('Keep contrast', xg-rgcf.5.32) */
+#define LIGHT_PASS_COUNT 27
 /* XG_GPU_TIMING=1: GPU time per kind of pass, from timestamp queries. */
 /* light.comp's working images: eight on the PS1's pixel grid, six on a quarter of it. */
 #define SCENE_LIGHT_GRID 8
@@ -531,9 +532,10 @@ static size_t frameVertexBytes = VERTEX_BYTES;
  * count, one vec4 per ground point, then the fog's colour, which light.comp's
  * fog pass writes there (FOG_SLOT), light shafts' settings (SHAFT_SLOT) and
  * the cloud shadows' (CLOUD_SLOT, two vec4s), the firelight's (FLICKER_SLOT) and
- * the area's colour (AREA_SLOT: the fog pass writes rgb), and footstep dust's
- * puffs (DUST_SLOT: their count, then two vec4s each). */
-#define LIGHT_BLOCK_BYTES ((8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST) * 16)
+ * the area's colour (AREA_SLOT: the fog pass writes rgb), footstep dust's
+ * puffs (DUST_SLOT: their count, then two vec4s each), and the range's two
+ * (RANGE_SLOT: the line that keeps it, then its ends, which pass 26 writes). */
+#define LIGHT_BLOCK_BYTES ((8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 3) * 16) /* ... and the surfaces' (SURFACE_SLOT: metal sheen, water glints) */
 /* With ambient particles (xg-rgcf.5.10), after it: the room's frame and the
  * particles' settings (5 vec4s), a record of 3 vec4s per particle (light.comp
  * pass 20 writes them), and a 2048-bit mask per 16x16 PS1-pixel tile of the
@@ -617,7 +619,7 @@ typedef struct {
     /* The scene's depth and blur (scene.c): this context's sets for each
      * target (SCENE_*), and the views last written into them. */
     VkDescriptorSet sceneDepthSet[3], sceneDofSet[3];
-    VkImageView sceneViews[3][7];
+    VkImageView sceneViews[3][8];
     /* The scene's lighting: the same for light.comp's set. */
     VkDescriptorSet sceneLightSet[3];
     VkImageView sceneLightViews[3][2 + SCENE_LIGHT_IMAGES];
@@ -626,6 +628,11 @@ typedef struct {
     HostBuffer focusRead;
     size_t focusBytes;
     int focusPending, focusN;
+    /* 'Keep contrast' (rangeHarvest): where in `spans` light.comp's pass 26
+     * wrote the ends of this frame's picture, and the line it was shown with. */
+    int rangePending, rangeGen, rangeSeq;
+    size_t rangeAt;
+    float rangeUsed[4];
 } FrameCtx;
 
 static struct {
@@ -737,7 +744,7 @@ static struct {
         VkImage plane[2]; VkDeviceMemory planeMemory[2]; VkImageView planeView[2];
         int planeW[2], planeH[2];
         int planes; /* this scene's batches draw their depth into the planes */
-        VkImage work[5]; VkDeviceMemory workMemory[5]; VkImageView workView[5];
+        VkImage work[6]; VkDeviceMemory workMemory[6]; VkImageView workView[6]; /* the blur's five, and bokeh's */
         int workW, workH;
         /* [wide][coarse][unordered] */
         VkPipeline draw[2][2][2];
@@ -2966,12 +2973,23 @@ static void focusHarvest(FrameCtx* f) {
         for (int i = 0; i < FOCUS_SPAN; i++) {
             uint32_t raw = t[(size_t)(j * n + n / 2) * side + i * n + n / 2];
             if (raw == 0u || raw == 0xFFFFFFFFu) continue; /* a flat picture, or nothing drawn (dof.comp) */
-            raw &= ~0x40000000u;                          /* a figure's mark */
+            raw &= 0x0FFFFFFFu;                           /* without a figure's mark and hires.frag's DEPTH_LIT, DEPTH_WET */
             int k = count++;
             for (; k > 0 && z[k - 1] > raw; k--) z[k] = z[k - 1];
             z[k] = raw;
         }
     if (count > 0) sceneFocusMeasured((float)z[count / 2] / 16.0f);
+}
+
+/* 'Keep contrast' (xg-rgcf.5.32): once the device is done with a frame, the
+ * ends of its picture's range (light.comp pass 26, in the frame's span buffer)
+ * go to the scene (sceneRangeMeasured) with the line that frame was shown with. */
+static void rangeHarvest(FrameCtx* f) {
+    if (!f->rangePending) return;
+    f->rangePending = 0;
+    float ends[4];
+    memcpy(ends, f->spans.map + f->rangeAt, sizeof(ends));
+    sceneRangeMeasured(ends, f->rangeUsed, f->rangeGen, f->rangeSeq);
 }
 
 static void waitFrame(FrameCtx* f) {
@@ -3001,6 +3019,18 @@ static void hiFrameDone(int frame) {
     }
 }
 
+/* The scene asks for a measure it is about to need (scene.c applies them in
+ * frame order, RANGE_DELAY frames on): a context that still holds it is
+ * waited for, unless it is the one being recorded. */
+void gvkSceneRangeFetch(int gen, int seq) {
+    for (int k = 0; k < FRAMES; k++) {
+        FrameCtx* f = &vk.frames[k];
+        if (!f->rangePending || f->rangeGen != gen || f->rangeSeq != seq || f->recording) continue;
+        waitFrame(f);
+        rangeHarvest(f);
+    }
+}
+
 static VkCommandBuffer recording(void) {
     FrameCtx* f = frame();
     if (!f->recording) {
@@ -3009,6 +3039,7 @@ static VkCommandBuffer recording(void) {
         gtHarvest(f);
         autoTimeHarvest(f);
         focusHarvest(f);
+        rangeHarvest(f);
         hiFrameDone((int)(f - vk.frames));
         VK_CHECK(vkResetFences(vk.device, 1, &f->fence));
         VK_CHECK(vkResetCommandBuffer(f->cmd, 0));
@@ -5381,6 +5412,7 @@ static int interpolationRender(const GpuDisplay* d, double vblank, PresentConsta
         int blurAt = -1;
         DofParams blur = f->fx.dof;
         LightParams lit = f->fx.light;
+        lit.rangeMeasure = 0; /* a picture between: shown with its frame's line, not measured again */
         if (f->sceneBlur || f->sceneLight) {
             int plain = !f->capture && vk.hiN != 0 && sceneEnd <= (uint32_t)count;
             for (uint32_t o = 0; plain && o < f->opCount; o++)
@@ -6327,6 +6359,7 @@ typedef struct {
      * pixel (dofScale) */
     int32_t color, tilt, ditherX, ditherY;
     int32_t scale;
+    float bokeh; /* bokeh's strength (0: none; xg-rgcf.5.27) */
 } DofConstants;
 
 /* light.comp's push constants. */
@@ -6380,7 +6413,7 @@ static void sceneDestroy(void) {
         vk.scene.planeW[t] = vk.scene.planeH[t] = 0;
     }
     vk.scene.planes = 0;
-    for (int i = 0; i < 5; i++) destroyImage(&vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i]);
+    for (int i = 0; i < 6; i++) destroyImage(&vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i]);
     vk.scene.workW = vk.scene.workH = 0;
     for (int k = 0; k < FRAMES; k++) {
         memset(vk.frames[k].sceneViews, 0, sizeof(vk.frames[k].sceneViews));
@@ -6428,7 +6461,9 @@ static void sceneCompile(ScenePipelines* p) {
      * The specialisation changes only which branch the driver compiles. */
     int separateLighting = envFlag("XG_EXPERIMENT_LIGHT_SPECIALIZE");
     for (int32_t pass = 0; pass < LIGHT_PASS_COUNT; pass++) {
-        if (!separateLighting && pass != LIGHT_FOG && pass != LIGHT_FOG_PARTIAL && pass != LIGHT_COMPOSITE && pass != 21) continue;
+        if (!separateLighting && pass != LIGHT_FOG && pass != LIGHT_FOG_PARTIAL && pass != LIGHT_COMPOSITE && pass != 21 &&
+            pass != LIGHT_RANGE)
+            continue;
         VkSpecializationMapEntry entry = {0, 0, sizeof(pass)};
         VkSpecializationInfo spec = {1, &entry, sizeof(pass), &pass};
         VkComputePipelineCreateInfo one = ci;
@@ -6519,12 +6554,12 @@ static int sceneMakeNow(int now) {
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     if (vkCreateSampler(vk.device, &si, NULL, &vk.scene.sampler) != VK_SUCCESS) goto fail;
-    VkDescriptorSetLayoutBinding b[9];
-    for (uint32_t i = 0; i < 9; i++)
-        b[i] = (VkDescriptorSetLayoutBinding){i, i < 7 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+    VkDescriptorSetLayoutBinding b[10];
+    for (uint32_t i = 0; i < 10; i++) /* 9: bokeh's image (dof.comp) */
+        b[i] = (VkDescriptorSetLayoutBinding){i, i < 7 || i == 9 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                               1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
     VkDescriptorSetLayoutCreateInfo li = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    li.bindingCount = 9; li.pBindings = b;
+    li.bindingCount = 10; li.pBindings = b;
     if (vkCreateDescriptorSetLayout(vk.device, &li, NULL, &vk.scene.dofSetLayout) != VK_SUCCESS) goto fail;
     VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(DofConstants)};
     VkPipelineLayoutCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -6544,7 +6579,7 @@ static int sceneMakeNow(int now) {
     range.size = sizeof(LightConstants);
     pi.pSetLayouts = &vk.scene.lightSetLayout;
     if (vkCreatePipelineLayout(vk.device, &pi, NULL, &vk.scene.lightLayout) != VK_SUCCESS) goto fail;
-    VkDescriptorPoolSize size[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, FRAMES * SCENE_TARGETS * (8 + 2 + SCENE_LIGHT_IMAGES)},
+    VkDescriptorPoolSize size[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, FRAMES * SCENE_TARGETS * (9 + 2 + SCENE_LIGHT_IMAGES)},
                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRAMES * SCENE_TARGETS * (2 + SCENE_LIGHT_FILTERED)},
                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, FRAMES * SCENE_TARGETS}};
     VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -6682,9 +6717,9 @@ static int sceneWorkImages(int w, int h) {
     w = w > vk.scene.workW ? w : vk.scene.workW;
     h = h > vk.scene.workH ? h : vk.scene.workH;
     idleDevice();
-    for (int i = 0; i < 5; i++) destroyImage(&vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i]);
+    for (int i = 0; i < 6; i++) destroyImage(&vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i]);
     vk.scene.workW = vk.scene.workH = 0;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ii.imageType = VK_IMAGE_TYPE_2D; ii.format = VK_FORMAT_R16G16B16A16_SFLOAT;
         ii.extent = (VkExtent3D){(uint32_t)w, (uint32_t)h, 1};
@@ -6729,7 +6764,7 @@ static int sceneWorkImages(int w, int h) {
     }
     /* A failed allocation can now release the entire partial set. Record
      * layout transitions only after all five images and views exist. */
-    for (int i = 0; i < 5; i++) toGeneral(recording(), vk.scene.work[i]);
+    for (int i = 0; i < 6; i++) toGeneral(recording(), vk.scene.work[i]);
     vk.scene.workW = w; vk.scene.workH = h;
     vk.needBarrier = 1;
     return 1;
@@ -6741,12 +6776,12 @@ static int sceneWorkImages(int w, int h) {
  * never rewritten under a command buffer that bound it. */
 static void sceneSets(FrameCtx* f, int t) {
     VkImageView color = t == SCENE_NARROW ? vk.hiVramView : t == SCENE_WIDE ? vk.hiWideView : vk.interpolationView[INTERP_FRAMES];
-    VkImageView want[7] = {color, vk.scene.depthView[t], vk.scene.workView[0], vk.scene.workView[1],
-                           vk.scene.workView[2], vk.scene.workView[3], vk.scene.workView[4]};
-    for (int i = 0; i < 7; i++) if (want[i] == VK_NULL_HANDLE) want[i] = vk.dummy32View;
+    VkImageView want[8] = {color, vk.scene.depthView[t], vk.scene.workView[0], vk.scene.workView[1],
+                           vk.scene.workView[2], vk.scene.workView[3], vk.scene.workView[4], vk.scene.workView[5]};
+    for (int i = 0; i < 8; i++) if (want[i] == VK_NULL_HANDLE) want[i] = vk.dummy32View;
     if (memcmp(want, f->sceneViews[t], sizeof(want)) == 0) return;
-    VkDescriptorImageInfo ii[10];
-    VkWriteDescriptorSet w[10];
+    VkDescriptorImageInfo ii[11];
+    VkWriteDescriptorSet w[11];
     for (int i = 0; i < 9; i++) {
         /* 7, 8: the far and near layers again, filtered (dof.comp's composite). */
         ii[i] = (VkDescriptorImageInfo){i < 7 ? VK_NULL_HANDLE : vk.scene.sampler, want[i < 7 ? i : i - 5], VK_IMAGE_LAYOUT_GENERAL};
@@ -6755,13 +6790,18 @@ static void sceneSets(FrameCtx* f, int t) {
         w[i].descriptorType = i < 7 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         w[i].pImageInfo = &ii[i];
     }
-    ii[9] = ii[1];
+    /* 9: bokeh's image. */
+    ii[9] = (VkDescriptorImageInfo){VK_NULL_HANDLE, want[7], VK_IMAGE_LAYOUT_GENERAL};
     w[9] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    w[9].dstSet = f->sceneDepthSet[t]; w[9].dstBinding = 0; w[9].descriptorCount = 1;
+    w[9].dstSet = f->sceneDofSet[t]; w[9].dstBinding = 9; w[9].descriptorCount = 1;
     w[9].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; w[9].pImageInfo = &ii[9];
+    ii[10] = ii[1];
+    w[10] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    w[10].dstSet = f->sceneDepthSet[t]; w[10].dstBinding = 0; w[10].descriptorCount = 1;
+    w[10].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; w[10].pImageInfo = &ii[10];
     /* Without the working images yet, only the depth set is used (the draws). */
     int have = vk.scene.workView[0] != VK_NULL_HANDLE;
-    vkUpdateDescriptorSets(vk.device, have ? 10 : 1, have ? w : &w[9], 0, NULL);
+    vkUpdateDescriptorSets(vk.device, have ? 11 : 1, have ? w : &w[10], 0, NULL);
     memcpy(f->sceneViews[t], want, sizeof(want));
 }
 
@@ -6940,7 +6980,12 @@ static void sceneBlurRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int
         int shown = h - p->tiltHidden;
         c.tilt = (int32_t)(p->tilt * 16.0f + 0.5f) | (shown < 1 ? h : shown) << 16;
     }
-    for (int pass = 0; pass < 6; pass++) {
+    c.bokeh = p->bokeh;
+    /* The layers (0-4), bokeh's discs from them when it is on (6, 7), then the composite (5). */
+    static const int order[] = {0, 1, 2, 3, 4, 6, 7, 5};
+    for (int k = 0; k < 8; k++) {
+        int pass = order[k];
+        if ((pass == 6 || pass == 7) && !(p->bokeh > 0)) continue;
         c.pass = pass;
         vkCmdPushConstants(cmd, vk.scene.dofLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
         int gw = pass == 5 ? w * n : w * s, gh = pass == 5 ? h * n : h * s;
@@ -7001,6 +7046,11 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p) {
         q[0] = p->dust[k][0]; q[1] = p->dust[k][1]; q[2] = p->dust[k][2]; q[3] = p->dust[k][3];
         q[4] = p->dust[k][4]; q[5] = p->dust[k][5]; q[6] = q[7] = 0;
     }
+    /* The picture's range (light.comp RANGE_SLOT): the line that keeps it; its ends are pass 26's to write. */
+    float* rg = b + 4 * (8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST);
+    rg[0] = p->rangeFrom; rg[1] = p->rangeGain; rg[2] = p->rangeLo; rg[3] = p->rangeOn ? 1.0f : 0.0f;
+    rg[4] = rg[5] = rg[6] = rg[7] = 0;
+    rg[8] = p->sheen; rg[9] = p->glints; rg[10] = p->glintDensity; rg[11] = p->surfaceTime; /* SURFACE_SLOT */
     for (int k = 0; k < count; k++) {
         b[8 + 4 * k] = p->figure[k][0]; b[9 + 4 * k] = p->figure[k][1]; b[10 + 4 * k] = p->figure[k][2]; b[11 + 4 * k] = 0;
     }
@@ -7072,8 +7122,10 @@ static int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary,
     int shadows = p->all || p->shadow > 0, fog = p->all || p->fogMost > 0, particles = p->particles > 0;
     int shafts = p->shafts > 0, clouds = p->clouds > 0, figures = p->figureLight != 0, flicker = p->flicker > 0;
     int area = p->gradeArea > 0 && p->grade > 0, dust = p->dustCount > 0, glare = p->glare > 0;
-    int32_t block = shadows || fog || particles || shafts || clouds || figures || flicker || area || dust || glare ? lightBlock(ctx, p) : -1;
-    if (block < 0) shadows = fog = particles = shafts = clouds = figures = dust = glare = 0; /* no room for the block: none of these here */
+    int range = p->rangeOn || p->rangeMeasure;
+    int surfaces = p->sheen > 0 || p->glints > 0; /* metal sheen, water glints */
+    int32_t block = shadows || fog || particles || shafts || clouds || figures || flicker || area || dust || glare || range || surfaces ? lightBlock(ctx, p) : -1;
+    if (block < 0) shadows = fog = particles = shafts = clouds = figures = dust = glare = range = surfaces = 0; /* no room for the block: none of these here */
     LightConstants c = {0, n, n < 3 ? n : 3, (p->debug ? 1 : 0) | (p->all ? 2 : 0) | (figures ? 4 : 0), x * n, y * n, w * n,
                         h * n, w, h, 0, 0, {p->up[0], p->up[1], p->up[2]}, p->screenZ, centerX, centerY, p->focus,
                         (float)block, p->top, p->shade, p->bounce, p->glow};
@@ -7089,7 +7141,7 @@ static int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary,
     int surface = shade || p->top > 0;
     /* With particles alone the composite would change nothing: not run. */
     int composite = p->all || surface || glow || bounce || shadows || fog || p->grade > 0 || p->vignette > 0 || shafts ||
-                    clouds || dust || glare;
+                    clouds || dust || glare || (range && p->rangeOn) || surfaces;
     for (int pass = 0; pass <= LIGHT_COMPOSITE; pass++) {
         int needed = pass == 0 || (pass == LIGHT_COMPOSITE && composite) ||
                      (pass >= 1 && pass <= 3 && (glow || bounce || particles)) || /* the surroundings (the particles' light too), the glow's wide spreads */
@@ -7147,6 +7199,26 @@ static int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary,
         int gh = pass == LIGHT_COMPOSITE ? h * n : quarter ? (h + 3) / 4 : h;
         vkCmdDispatch(cmd, (uint32_t)(gw + 7) / 8, (uint32_t)(gh + 7) / 8, 1);
         lightingPassBarrier(cmd);
+    }
+    if (range && composite && p->rangeMeasure) {
+        /* 'Keep contrast': the ends of the picture as shown, for the host to read when this context comes round. */
+        c.pass = LIGHT_RANGE;
+        lightPipeline(cmd, LIGHT_RANGE, &bound);
+        vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+        vkCmdDispatch(cmd, 1, 1, 1);
+        VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                               .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                               .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                               .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
+                               .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT};
+        VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
+        vkCmdPipelineBarrier2(cmd, &di);
+        ctx->rangePending = 1;
+        ctx->rangeAt = ((size_t)block + 8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 1) * 16;
+        ctx->rangeUsed[0] = p->rangeFrom; ctx->rangeUsed[1] = p->rangeGain; ctx->rangeUsed[2] = p->rangeLo;
+        ctx->rangeUsed[3] = p->rangeOn ? 1.0f : 0.0f;
+        ctx->rangeGen = p->rangeGen;
+        ctx->rangeSeq = p->rangeSeq;
     }
     if (second >= 0 && sw > 0 && sh > 0 && composite) {
         lightPipeline(cmd, LIGHT_COMPOSITE, &bound);

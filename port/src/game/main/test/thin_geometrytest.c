@@ -29,7 +29,7 @@ void pcInterpolationKeyType(const void* o, const void* r, unsigned part, void* p
 u8 battlingBufferIndex;
 POLY_FT3* battlingGroundPolys[2];
 u32* battlingHeightMap;
-int pcWideView, pcWideCull, pcVerticalCull, pcWideOnlyScope;
+int pcWideView, pcWideCull, pcVerticalCull, pcWideOnlyScope, pcMirrorScope;
 u8* shapeTransfertTableCurrentEntry;
 u8* shapeTransfertTableEnd;
 DR_TPAGE customPolyTPage;

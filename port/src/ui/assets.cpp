@@ -7,6 +7,7 @@
 #include <string.h>
 #include <algorithm>
 #include <filesystem>
+#include <string>
 #include <vector>
 
 #include "japanese_codes.h"
@@ -17,6 +18,7 @@ extern "C" {
 #include "system/gametext.h"
 #include "cd/cd_internal.h"
 #include "cd/verify.h"
+#include "system/gamedata.h"
 #include "system/settings.h"
 void uiGameFontColors(uint16_t* body, uint16_t* outline); // port/src/system/uidata.c
 }
@@ -29,6 +31,10 @@ namespace {
 #define USER_SIZE 2048
 
 // ---- the disc ------------------------------------------------------------------------------
+
+// The image read while no disc is in the drive (load's image): the setup
+// screen's starting image before the first start.
+std::string sourceImage;
 
 bool readUser(int lba, uint8_t* out, int size, CdDisc* image = nullptr) {
     uint8_t raw[CD_RAW_SECTOR];
@@ -48,6 +54,13 @@ bool readUser(int lba, uint8_t* out, int size, CdDisc* image = nullptr) {
 uint8_t* readFile(int dir, int file, int* size, CdDisc* image = nullptr) {
     static uint8_t table[16 * USER_SIZE];
     static uint16_t dirs[USER_SIZE / 2];
+    if (image == nullptr && cdDiscSectorCount() == 0 && !sourceImage.empty()) {
+        CdDisc* source = discOpen(sourceImage.c_str());
+        if (source == nullptr) return nullptr;
+        uint8_t* data = readFile(dir, file, size, source);
+        discClose(source);
+        return data;
+    }
     if (dir < 0 || dir >= 0x3c || file < 1 ||
         !readUser(0x18, table, sizeof(table), image) || !readUser(0x28, (uint8_t*)dirs, sizeof(dirs), image)) {
         return nullptr;
@@ -298,6 +311,7 @@ void loadJapaneseFont() {
     // Sorting keeps discovery deterministic; errors and unrelated images are
     // ignored. Independent handles leave CD playback and the mounted pair alone.
     const char* current = cdSwapPath(0);
+    if ((!current || !current[0]) && !sourceImage.empty()) current = sourceImage.c_str();
     if (!current || !current[0]) return;
     namespace fs = std::filesystem;
     fs::path folder = fromUtf8(current).parent_path();
@@ -385,11 +399,23 @@ uint32_t rgba(uint16_t c, bool semi) {
     return r | g << 8 | b << 16 | a << 24;
 }
 
-bool load() {
+bool load(const char* image) {
     // Again after a failure: the first opening may have had no disc in the
     // drive (the setup screen before the first image, main.c).
     if (ok) {
         return true;
+    }
+    if (image != nullptr && image[0] != '\0' && cdDiscSectorCount() == 0) {
+        // The setup screen's image, before the drive has one. The text's
+        // colours are main's data (fontColors), zero until the modules' data
+        // is filled from a disc: from this image now, and by main.c again
+        // from the image the game starts with.
+        char why[512];
+        if (!portDataLoad(image, why, sizeof why)) {
+            fprintf(stderr, "ui: the menu's look is not read from %s: %s\n", image, why);
+            return false;
+        }
+        sourceImage = image;
     }
     done = true;
     bool menu = loadMenuFile();

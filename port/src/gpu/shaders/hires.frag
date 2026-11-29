@@ -148,10 +148,24 @@ layout(location = 14) noperspective in float vInvZ;
 const uint DEPTH_SHARP = 0u;
 const uint DEPTH_FAR = 0xFFFFFFFFu;
 const uint DEPTH_FIGURE = 0x40000000u;
+// Marks (gpu_internal.h SCENE_Z_LIT, SCENE_Z_WET): a primitive the game lights itself gives its pixels DEPTH_LIT; a
+// blended one leaves the depth under it and gives it DEPTH_WET. The vertices' depth came multiplied by 2^24 or
+// 2^48, so its inverse is smaller than any real depth's (under 2^-23, under 2^-47).
+const uint DEPTH_LIT = 0x20000000u, DEPTH_WET = 0x10000000u;
+const float MARK_LIT_UNDER = 1.1920929e-7, MARK_WET_UNDER = 7.1054274e-15;
+bool depthWets() { return vInvZ != 0.0 && abs(vInvZ) < MARK_WET_UNDER; }
 // The depth a fragment that replaces its pixel gives it.
 uint depthWord() {
-    return vInvZ > 1.5 ? DEPTH_SHARP
-                       : uint(clamp(16.0 / abs(vInvZ) + 0.5, 1.0, 1.0e9)) | (vInvZ < 0.0 ? DEPTH_FIGURE : 0u);
+    if (vInvZ > 1.5) return DEPTH_SHARP;
+    float inverse = abs(vInvZ);
+    uint mark = 0u;
+    if (inverse < MARK_WET_UNDER) inverse *= 281474976710656.0; // its own opaque texels: no mark
+    else if (inverse < MARK_LIT_UNDER) { inverse *= 16777216.0; mark = DEPTH_LIT; }
+    return uint(clamp(16.0 / inverse + 0.5, 1.0, 2.6e8)) | mark | (vInvZ < 0.0 ? DEPTH_FIGURE : 0u);
+}
+// What a blended fragment leaves of the depth d under it.
+uint depthUnder(uint d, bool blended) {
+    return blended && depthWets() && d != DEPTH_FAR && d != DEPTH_SHARP ? d | DEPTH_WET : d;
 }
 #endif
 
@@ -801,7 +815,7 @@ void main() {
                    (semi || textCover < 1.0 ? colorAttachmentReadEXT(tilePixel).r : 0u);
         outPixel = hiPixel(dst, p, q, mode, resolved, fill, raw, semi, semiMode, dithered, front8, front5, maskOut, emission);
 #ifdef DEPTH
-        outDepth = vInvZ != 0.0 && !semi && textCover >= 1.0 ? depthWord() : colorAttachmentReadEXT(tileDepth).r;
+        outDepth = vInvZ != 0.0 && !semi && textCover >= 1.0 ? depthWord() : depthUnder(colorAttachmentReadEXT(tileDepth).r, semi);
 #endif
     } else {
         discard;
@@ -871,6 +885,9 @@ void main() {
         if (ownsDepth && vInvZ != 0.0 && !semi && textCover >= 1.0 &&
             all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.depthSize))) {
             imageStore(sceneDepth, dp, uvec4(depthWord()));
+        } else if (ownsDepth && semi && depthWets() &&
+                   all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.depthSize))) {
+            imageStore(sceneDepth, dp, uvec4(depthUnder(imageLoad(sceneDepth, dp).r, true)));
         }
 #endif
     }

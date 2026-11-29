@@ -9,7 +9,9 @@
 //     game prints with an outline, 8 or 12 pixels apart (src/main/dialog.c).
 //
 // The disc is read through the drive's image (cd.h cdReadRawSector) with its
-// own file tables, so the other disc in the drive works the same.
+// own file tables, so the other disc in the drive works the same. Before the
+// first start nothing is in the drive: the setup screen names the image it
+// chose (load's image), read by a handle of its own.
 
 #ifndef PORT_UI_ASSETS_H
 #define PORT_UI_ASSETS_H
@@ -26,8 +28,11 @@ struct Image {
     uint32_t* rgba = nullptr;
 };
 
-// Reads everything once; true when the disc gave it all.
-bool load();
+// Reads everything once; true when the disc gave it all. image: the image to
+// read while no disc is in the drive (the setup screen's verified starting
+// image; nullptr: the drive's only). The text colours are main's data, filled
+// from that image first (system/gamedata.h), as main.c fills it at the start.
+bool load(const char* image = nullptr);
 bool loaded();
 
 // Sprite `id` of the menu sprite table as one picture (its pieces placed as
@@ -56,8 +61,9 @@ void fontColors(uint16_t* body, uint16_t* outline);
 // The game's 15-bit colour as RGBA (alpha as for Image).
 uint32_t rgba(uint16_t c, bool semi);
 
-// File `file` (from 1) of directory `dir` of the disc in the drive, whole
-// sectors; nullptr if there is none. Freed with free().
+// File `file` (from 1) of directory `dir` of the disc in the drive (with none
+// in it: of load's image), whole sectors; nullptr if there is none. Freed
+// with free().
 uint8_t* readDiscFile(int dir, int file, int* size);
 
 } // namespace assets

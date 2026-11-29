@@ -204,12 +204,16 @@ int main(int argc, char** argv) {
     CHECK(cdFindImageBeside(game, "US", 1, found, sizeof found) && !strcmp(found, game));
     CHECK(!cdFindImageBeside(game, "US", 2, found, sizeof found));
     CHECK(!cdFindImageBeside("", "JP", 1, found, sizeof found) && !cdFindImageBeside(NULL, "JP", 1, found, sizeof found));
-    /* Optional compatibility check with player-provided Atelier 1.1 images, and Perfect Works 0.11.4 full presets
-     * given as pw:<path> (xg-g0ra.7): read as text sources, refused as game discs. */
+    /* Optional compatibility check with player-provided Atelier 1.1 images, Perfect Works 0.11.4 full presets
+     * given as pw:<path> (xg-g0ra.7) and 737's Chinese J2C 1.21 images as j2c:<path>: read as text sources,
+     * refused as game discs. */
     for (int i = 2; i < argc; i++) {
-        int pw = !strncmp(argv[i], "pw:", 3);
-        const char* path = argv[i] + (pw ? 3 : 0);
-        CHECK(textIndex(path, &info[0], why, sizeof why) && (pw ? info[0].perfectWorks && !info[0].atelierFrench : info[0].atelierFrench));
+        int pw = !strncmp(argv[i], "pw:", 3), j2c = !strncmp(argv[i], "j2c:", 4);
+        const char* path = argv[i] + (pw ? 3 : j2c ? 4 : 0);
+        CHECK(textIndex(path, &info[0], why, sizeof why) &&
+              (pw    ? info[0].perfectWorks && !info[0].atelierFrench
+               : j2c ? info[0].j2cChinese && !info[0].perfectWorks && !info[0].atelierFrench
+                     : info[0].atelierFrench));
         CHECK(!cdVerifyImage(path, &info[0], why, sizeof why) && strstr(why, "beyond"));
     }
     printf("Disc verification: %d checks passed\n", checks);

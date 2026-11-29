@@ -1533,6 +1533,51 @@ void effectsSection() {
                  "middle. Dialogue, portraits and the HUD are not touched. Off by default.");
             overrideNote("vignette");
         }
+        // Keep contrast (xg-rgcf.5.32): the finished picture's range brought back toward the game's own.
+        if (row("Keep contrast", "contrast_keep", opt::ENHANCED)) {
+            ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED);
+            int level = sceneContrastKeep();
+            int chosen = choice("##contrast_keep", levels, IM_COUNTOF(levels), level);
+            ImGui::EndDisabled();
+            if (chosen != level) sceneSetContrastKeep(chosen);
+            hint("With the effects above on, the picture can lose some of its range: haze lifts the darkest parts and "
+                 "shade lowers the brightest. This measures both ends of each picture and brings them back toward the "
+                 "game's own, part of the way or all of it (Strong), easing as the scene changes. It does nothing "
+                 "with every effect off. Off by default.");
+            overrideNote("contrast_keep");
+        }
+        if (row("Bokeh", "bokeh", opt::ENHANCED)) {
+            ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED);
+            int level = sceneBokeh();
+            int chosen = choice("##bokeh", levels, IM_COUNTOF(levels), level);
+            ImGui::EndDisabled();
+            if (chosen != level) sceneSetBokeh(chosen);
+            hint("With the depth of field or the tilt-shift on, lamps, windows and sparks in the blurred parts "
+                 "of the picture open into soft discs. A bright wall or sky makes none, and neither do the "
+                 "characters. Off by default.");
+            overrideNote("bokeh");
+        }
+        if (row("Metal sheen", "metal_sheen", opt::ENHANCED)) {
+            ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED);
+            int level = sceneMetalSheen();
+            int chosen = choice("##metal_sheen", levels, IM_COUNTOF(levels), level);
+            ImGui::EndDisabled();
+            if (chosen != level) sceneSetMetalSheen(chosen);
+            hint("Gears, ships and the other models the game lights itself take a highlight from the room's "
+                 "sun, as metal does. Painted scenery and the characters are not touched. Off by default.");
+            overrideNote("metal_sheen");
+        }
+        if (row("Water glints", "water_glints", opt::ENHANCED)) {
+            ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED);
+            int level = sceneWaterGlints();
+            int chosen = choice("##water_glints", levels, IM_COUNTOF(levels), level);
+            ImGui::EndDisabled();
+            if (chosen != level) sceneSetWaterGlints(chosen);
+            hint("The open sea round a ship and the pools in a room sparkle toward the room's sun: short "
+                 "glints that gather on the waves and twinkle. Dialogue, portraits and the HUD are not "
+                 "touched. Off by default.");
+            overrideNote("water_glints");
+        }
         if (row("Particles", "particles", opt::ENHANCED)) {
             ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED);
             int level = sceneParticles();
@@ -4366,6 +4411,14 @@ void setupBios() {
 }
 
 void drawSetupSection(int section, bool wizard) {
+    // Before the first start the menu has ImGui's plain look: nothing is in
+    // the drive to read the game's from. Once the images check out and the
+    // BIOS is settled (one found in the folder chosen, or the choice to go on
+    // without), the game's own look is read from the starting image (menu.h
+    // gameLookFrom; user: after the BIOS folder is selected).
+    if (setup.noDisc && setup.valid && (setup.biosOk || setup.withoutBios)) {
+        gameLookFrom(setup.first);
+    }
     if (wizard) {
         if (section == 0) setupWizardStep1();
         else setupWizardStep2();
