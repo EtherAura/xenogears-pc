@@ -35,6 +35,9 @@ int shaderChainActive(void);
 /* Choose the chain for this frame's picture (movie: a 24-bit one) for the
  * calls below: 1 when one is in use for it. */
 int shaderChainUse(int movie);
+/* That chain's preset takes the picture at the PS1's resolution
+ * (present_shader_native): vk.c averages the display copy down to it. */
+int shaderChainWantsNative(void);
 /* This frame's picture (picW x picH) for a window rectangle of vpW x vpH:
  * the image view (R8G8B8A8_UNORM, GENERAL layout) to draw the picture into. */
 VkImageView shaderChainBegin(VkCommandBuffer cmd, int picW, int picH, int vpW, int vpH);

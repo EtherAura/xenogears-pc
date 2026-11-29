@@ -605,16 +605,53 @@ int stateFileWrite(const char* path, const StateHeader* h, const uint8_t* thumb,
 
 int stateFileWritePortable(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
                            const StatePortable* portable, char* why, size_t whySize) {
+    return stateFileWriteExact(path, h, thumb, body, portable, NULL, NULL, why, whySize);
+}
+
+/* ---- the exact moment of a slot saved between safe points ------------------------ */
+
+#define EXACT_MAGIC "XGEXACT"
+#define EXACT_VERSION 1u
+#define EXACT_HEAD 24 /* magic, version, 0, the size of the state that follows */
+#define EXACT_FOOT 8  /* the section's whole size: a reader finds its start from the body's */
+
+/* The section's bytes, malloc'd: a state file's image without a thumbnail. */
+static uint8_t* exactPack(const StateHeader* h, const uint8_t* body, size_t* size) {
+    size_t bound = statePackBound((size_t)h->bodySize);
+    uint8_t* out = malloc(EXACT_HEAD + HEADER_SIZE + bound + EXACT_FOOT);
+    if (out == NULL) {
+        return NULL;
+    }
+    size_t bp = statePack(body, (size_t)h->bodySize, out + EXACT_HEAD + HEADER_SIZE);
+    StateHeader copy = *h;
+    copy.thumbW = copy.thumbH = 0;
+    copy.flags &= ~(STATE_FLAG_PORTABLE | STATE_FLAG_EXACT);
+    headerPack(&copy, 0, bp, out + EXACT_HEAD);
+    size_t n = EXACT_HEAD + HEADER_SIZE + bp + EXACT_FOOT;
+    memcpy(out, EXACT_MAGIC, 8);
+    put32(out + 8, EXACT_VERSION);
+    put32(out + 12, 0);
+    put64(out + 16, HEADER_SIZE + bp);
+    put64(out + n - EXACT_FOOT, n);
+    *size = n;
+    return out;
+}
+
+int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
+                        const StatePortable* portable, const StateHeader* exact, const uint8_t* exactBody, char* why,
+                        size_t whySize) {
     size_t thumbRaw = thumb != NULL ? (size_t)h->thumbW * h->thumbH * 3 : 0;
     uint8_t* packedThumb = malloc(statePackBound(thumbRaw));
     uint8_t* packedBody = malloc(statePackBound((size_t)h->bodySize));
-    size_t trailerSize = 0;
+    size_t trailerSize = 0, exactSize = 0;
     uint8_t* trailer = portable != NULL ? trailerPack(portable, &trailerSize) : NULL;
+    uint8_t* section = exact != NULL ? exactPack(exact, exactBody, &exactSize) : NULL;
     char tmp[1100];
     int ok = 0;
 
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    if (packedThumb != NULL && packedBody != NULL && (portable == NULL || trailer != NULL)) {
+    if (packedThumb != NULL && packedBody != NULL && (portable == NULL || trailer != NULL) &&
+        (exact == NULL || section != NULL)) {
         size_t tp = thumbRaw ? statePack(thumb, thumbRaw, packedThumb) : 0;
         size_t bp = statePack(body, (size_t)h->bodySize, packedBody);
         StateHeader copy = *h;
@@ -622,10 +659,14 @@ int stateFileWritePortable(const char* path, const StateHeader* h, const uint8_t
             copy.thumbW = copy.thumbH = 0;
         }
         copy.flags = portable != NULL ? copy.flags | STATE_FLAG_PORTABLE : copy.flags & ~STATE_FLAG_PORTABLE;
+        copy.flags = exact != NULL ? copy.flags | STATE_FLAG_EXACT : copy.flags & ~STATE_FLAG_EXACT;
         uint8_t head[HEADER_SIZE];
-        headerPack(&copy, (uint32_t)tp, bp, head);
+        /* The section lies in what the header calls the packed thumbnail: a reader that knows
+         * nothing of it skips it on its way to the body. */
+        headerPack(&copy, (uint32_t)(tp + exactSize), bp, head);
         FILE* f = fopen(tmp, "wb");
         ok = f != NULL && fwrite(head, 1, HEADER_SIZE, f) == HEADER_SIZE && fwrite(packedThumb, 1, tp, f) == tp &&
+             (section == NULL || fwrite(section, 1, exactSize, f) == exactSize) &&
              fwrite(packedBody, 1, bp, f) == bp &&
              (trailer == NULL || fwrite(trailer, 1, trailerSize, f) == trailerSize);
         if (f != NULL && fclose(f) != 0) {
@@ -646,6 +687,7 @@ int stateFileWritePortable(const char* path, const StateHeader* h, const uint8_t
     free(packedThumb);
     free(packedBody);
     free(trailer);
+    free(section);
     return ok;
 }
 
@@ -662,6 +704,30 @@ static FILE* openHeader(const char* path, StateHeader* h, uint32_t* thumbPacked,
     return f;
 }
 
+/* A file's exact section (its header says it has one): where its state begins, and the
+ * thumbnail's own packed size, which the header's holds the section on top of. 0 with the
+ * header's size when there is none or it is damaged. */
+static int exactPlace(FILE* f, const StateHeader* h, uint32_t tp, long* at, uint32_t* thumbOwn) {
+    uint8_t b[EXACT_HEAD];
+    *thumbOwn = tp;
+    if (!(h->flags & STATE_FLAG_EXACT) || tp < EXACT_HEAD + HEADER_SIZE + EXACT_FOOT ||
+        fseek(f, (long)(HEADER_SIZE + tp - EXACT_FOOT), SEEK_SET) != 0 || fread(b, 1, EXACT_FOOT, f) != EXACT_FOOT) {
+        return 0;
+    }
+    uint64_t n = get64(b);
+    if (n < EXACT_HEAD + HEADER_SIZE + EXACT_FOOT || n > tp) {
+        return 0;
+    }
+    long start = (long)(HEADER_SIZE + tp - n);
+    if (fseek(f, start, SEEK_SET) != 0 || fread(b, 1, EXACT_HEAD, f) != EXACT_HEAD || memcmp(b, EXACT_MAGIC, 8) != 0 ||
+        get32(b + 8) != EXACT_VERSION || get64(b + 16) != n - EXACT_HEAD - EXACT_FOOT) {
+        return 0;
+    }
+    *at = start + EXACT_HEAD;
+    *thumbOwn = (uint32_t)(tp - n);
+    return 1;
+}
+
 int stateFileReadHeader(const char* path, StateHeader* h, uint8_t** thumb) {
     uint32_t tp;
     uint64_t bp;
@@ -670,10 +736,13 @@ int stateFileReadHeader(const char* path, StateHeader* h, uint8_t** thumb) {
         return 0;
     }
     if (thumb != NULL) {
+        long at;
+        exactPlace(f, h, tp, &at, &tp);
         size_t raw = (size_t)h->thumbW * h->thumbH * 3;
         uint8_t* packed = malloc(tp ? tp : 1);
         *thumb = raw ? malloc(raw) : NULL;
-        if (*thumb != NULL && (packed == NULL || fread(packed, 1, tp, f) != tp || !stateUnpack(packed, tp, *thumb, raw))) {
+        if (*thumb != NULL && (packed == NULL || fseek(f, HEADER_SIZE, SEEK_SET) != 0 || fread(packed, 1, tp, f) != tp ||
+                               !stateUnpack(packed, tp, *thumb, raw))) {
             free(*thumb);
             *thumb = NULL;
         }
@@ -683,23 +752,13 @@ int stateFileReadHeader(const char* path, StateHeader* h, uint8_t** thumb) {
     return 1;
 }
 
-int stateFileRead(const char* path, StateHeader* h, uint8_t** body, char* why, size_t whySize) {
-    uint32_t tp;
-    uint64_t bp;
-    FILE* f = openHeader(path, h, &tp, &bp);
-    *body = NULL;
-    if (f == NULL) {
-        FILE* any = fopen(path, "rb");
-        snprintf(why, whySize, any != NULL ? "it is no save state of this format" : "there is no such file");
-        if (any != NULL) {
-            fclose(any);
-        }
-        return 0;
-    }
+/* A state's body, bp packed bytes at `at`, checked against its header; closes f. stored: as it
+ * is in the file (a wide snapshot's older chunks left in). */
+static int readBody(FILE* f, long at, uint64_t bp, StateHeader* h, uint8_t** body, int stored, char* why,
+                    size_t whySize) {
     uint8_t* packed = malloc(bp ? (size_t)bp : 1);
     uint8_t* raw = malloc(h->bodySize ? (size_t)h->bodySize : 1);
-    int ok = packed != NULL && raw != NULL && fseek(f, (long)(HEADER_SIZE + tp), SEEK_SET) == 0 &&
-             fread(packed, 1, (size_t)bp, f) == bp;
+    int ok = packed != NULL && raw != NULL && fseek(f, at, SEEK_SET) == 0 && fread(packed, 1, (size_t)bp, f) == bp;
     fclose(f);
     if (!ok) {
         snprintf(why, whySize, "the file is cut short");
@@ -707,7 +766,7 @@ int stateFileRead(const char* path, StateHeader* h, uint8_t** body, char* why, s
                stateHash(raw, (size_t)h->bodySize, 0) != h->bodyHash) {
         snprintf(why, whySize, "the file is damaged");
         ok = 0;
-    } else if (h->flags & STATE_FLAG_WIDE_FULL) {
+    } else if ((h->flags & STATE_FLAG_WIDE_FULL) && !stored) {
         size_t size = stateUnwrapWideBody(raw, (size_t)h->bodySize);
         if (size == 0) {
             snprintf(why, whySize, "its widescreen snapshot is damaged");
@@ -724,6 +783,74 @@ int stateFileRead(const char* path, StateHeader* h, uint8_t** body, char* why, s
     }
     *body = raw;
     return 1;
+}
+
+static int readMain(const char* path, StateHeader* h, uint8_t** body, int stored, char* why, size_t whySize) {
+    uint32_t tp;
+    uint64_t bp;
+    FILE* f = openHeader(path, h, &tp, &bp);
+    *body = NULL;
+    if (f == NULL) {
+        FILE* any = fopen(path, "rb");
+        snprintf(why, whySize, any != NULL ? "it is no save state of this format" : "there is no such file");
+        if (any != NULL) {
+            fclose(any);
+        }
+        return 0;
+    }
+    return readBody(f, (long)(HEADER_SIZE + tp), bp, h, body, stored, why, whySize);
+}
+
+int stateFileRead(const char* path, StateHeader* h, uint8_t** body, char* why, size_t whySize) {
+    return readMain(path, h, body, 0, why, whySize);
+}
+
+int stateFileReadStored(const char* path, StateHeader* h, uint8_t** body, char* why, size_t whySize) {
+    return readMain(path, h, body, 1, why, whySize);
+}
+
+/* The exact section's own header, f left open at its body; NULL when the file has none. */
+static FILE* openExact(const char* path, StateHeader* exact, long* bodyAt, uint64_t* bp) {
+    StateHeader h;
+    uint32_t tp, own, tp2;
+    uint64_t mainPacked;
+    uint8_t head[HEADER_SIZE];
+    long at;
+    FILE* f = openHeader(path, &h, &tp, &mainPacked);
+    if (f == NULL) {
+        return NULL;
+    }
+    if (!exactPlace(f, &h, tp, &at, &own) || fseek(f, at, SEEK_SET) != 0 ||
+        fread(head, 1, HEADER_SIZE, f) != HEADER_SIZE || !headerUnpack(head, exact, &tp2, bp) ||
+        (uint64_t)at + HEADER_SIZE + tp2 + *bp + EXACT_FOOT != (uint64_t)HEADER_SIZE + tp) {
+        fclose(f);
+        return NULL;
+    }
+    *bodyAt = at + HEADER_SIZE + (long)tp2;
+    return f;
+}
+
+int stateFileReadExactHeader(const char* path, StateHeader* exact) {
+    long at;
+    uint64_t bp;
+    FILE* f = openExact(path, exact, &at, &bp);
+    if (f == NULL) {
+        return 0;
+    }
+    fclose(f);
+    return 1;
+}
+
+int stateFileReadExact(const char* path, StateHeader* exact, uint8_t** body, char* why, size_t whySize) {
+    long at;
+    uint64_t bp;
+    FILE* f = openExact(path, exact, &at, &bp);
+    *body = NULL;
+    if (f == NULL) {
+        snprintf(why, whySize, "it has no exact moment");
+        return 0;
+    }
+    return readBody(f, at, bp, exact, body, 0, why, whySize);
 }
 
 int stateFileReadPortable(const char* path, StatePortable* out, char* why, size_t whySize) {

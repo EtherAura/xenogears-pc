@@ -466,6 +466,7 @@ system/hw.c delivering state
 system/hw.c deliveringFrame state
 system/hw.c dotClocks state
 system/hw.c heartbeat host real-time clock and host side
+system/hw.c idleNs host real time waited so far (hwIdleSeconds): a counter differences are taken of
 system/hw.c inWorld host real-time clock and host side
 system/hw.c interlacedVideo state
 system/hw.c lastBeatNs host real-time clock and host side
@@ -583,6 +584,7 @@ system/spu.c transferCallback state
 system/spu.c transferMode state
 system/stall.c * host the stall watchdog
 system/statefile.c * host save state files
+system/statepad.c * host save states' gamepad chords: the setting and the player's hands (never in a state)
 system/stateportable.c * host portable slots: this build's state schema, read once and kept (never in a state)
 system/release.c * host which release this copy is and how it was installed (its release.txt, read once at start)
 update/update_check.c * host the update check (XG_UPDATER): its setting's state, the check thread and what it found

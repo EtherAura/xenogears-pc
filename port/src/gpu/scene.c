@@ -62,9 +62,11 @@
  *                             largest blur radius, 1.25, 2.5 or 4 PS1 pixels
  *   depth_of_field_focus=normal  how deep the sharp range around the focus
  *                             is: narrow, normal or wide
- *   depth_of_field_sprites=sharp  sharp (default): sprites stay in focus;
- *                             depth: a sprite blurs by where it stands, as
- *                             the scenery does (settings.ini only)
+ *   depth_of_field_sprites=depth  depth (default): a sprite blurs by where
+ *                             it stands, as the scenery does, but stays
+ *                             sharp in a scripted shot while nobody speaks;
+ *                             always: by where it stands there too; sharp:
+ *                             sprites stay in focus (settings.ini only)
  *   lighting=off              off (default), subtle, medium or strong: the
  *                             top light, the shade and the bounce light
  *   glow=off                  off (default), subtle, medium or strong
@@ -90,7 +92,8 @@
  * range, and the tilt-shift's radius at the edges (when it is on), for
  * comparing looks; XG_LIGHTING_GAIN=<x>, XG_GLOW_GAIN=<x>, XG_SHAFTS_GAIN=<x>:
  * the lighting's top light, shade and bounce, the glow, the light shafts
- * times x (comparing looks); XG_DOF_LOG=1: a line per scene; XG_LIGHT_GAIN=<x>: every lighting
+ * times x (comparing looks); XG_DOF_LOG=1: a line per scene; XG_DOF_LOOKAT=1: the focus
+ * stays the look-at point's where nothing is drawn that near (focusOnNearest); XG_LIGHT_GAIN=<x>: every lighting
  * strength times x (0: the lighting's whole path runs and must change
  * nothing); XG_LIGHT_DEBUG=1: the lighting's parts as colours (red shade,
  * green top light, blue glow and bounce); XG_SCENE_TEST_FAIL=1 and
@@ -133,6 +136,13 @@ static const float focusBand[] = {0.18f, 0.36f, 0.65f};
  * DIALOGUE_EASE vblanks (half a second) each way. */
 #define DIALOGUE_BAND 0.5f
 #define DIALOGUE_EASE 30.0f
+/* Scripted shots (xg-htn.35.165): while the script holds the scene the focus
+ * is where it aims the camera, so the characters it shows stand out of focus
+ * and their blur reads as a glow round them (bright sprites on the burning
+ * Lahan's dark ground). There the sprites stay sharp, easing over
+ * SCRIPTED_EASE vblanks each way; while someone speaks they blur by where
+ * they stand again, as in play (the dialogue focus is then on the speaker). */
+#define SCRIPTED_EASE 30.0f
 /* The tilt-shift's radius at the frame's edges per level (PS1 pixels; the
  * blur's sigma is half of it): Medium, from the prototypes
  * (xg-rgcf.5.14; its shape: tilt_shift.glsl), then, testing at 9x ("blur
@@ -208,7 +218,12 @@ static const float glareAmount[] = {0, 0.5f, 1.0f, 1.6f};
 static struct {
     int loaded;
     int level, focus;
-    int figures; /* sprites stay in focus */
+    int figures; /* depth_of_field_sprites: 0 depth (sharp in scripted shots), 1 sharp, 2 always by depth */
+    /* Scripted shots: given for the next scene, the scene's, and how far the
+     * sprites are held sharp for it (0 to 1; eased as the speaker's blend). */
+    int scriptedGiven, scripted;
+    float scriptedBlend;
+    uint32_t scriptedVblank;
     int dialogue; /* dialogue focus on (depth_of_field_dialogue) */
     /* The speaker's depth given for the next scene, the scene's, the last
      * one seen (for the ease back), how far the focus is eased toward it
@@ -280,6 +295,15 @@ static struct {
     int zPerSlot;
     const OTag* uiTag;
     int focusZ;
+    int focusRaised; /* the look-at point's depth when the focus is the nearest thing drawn instead (0: it is not) */
+    int lookAtOnly;  /* XG_DOF_LOOKAT=1: the focus stays the look-at point's */
+    int lookAtZ;     /* the look-at point's depth in this scene */
+    /* The scene's frame: its draw area in VRAM and, when drawn wide, in the
+     * wide target, with the 4:3 picture's place in that. */
+    int frameWide, frameInset;
+    VRect frameNarrow, frameWideRect;
+    float cover; /* the scale a painted view is shown at (0: as it is; 1 or more on a frame wider than 16:9) */
+    int painting; /* the last scene was a painted view (coverPainting) */
     int pictureSlot;
 
     int drawing;         /* the device took the scene: depth writes are on */
@@ -317,9 +341,10 @@ static void load(void) {
     for (int i = 0; s != NULL && i < 3; i++) if (strcmp(s, focusNames[i]) == 0) sc.focus = i;
     /* Sprites blur by where they stand by default (xg-rgcf.5.18). */
     settingsDescribe("depth_of_field_sprites", "depth_of_field_sprites: depth (default): a sprite blurs by where it "
-                                               "stands; sharp: sprites stay in focus");
+                                               "stands, and stays sharp in a scripted shot while nobody speaks; always: "
+                                               "by where it stands there too; sharp: sprites stay in focus");
     s = settingsGet("depth_of_field_sprites");
-    sc.figures = s != NULL && strcmp(s, "sharp") == 0;
+    sc.figures = s == NULL ? 0 : strcmp(s, "sharp") == 0 ? 1 : strcmp(s, "always") == 0 ? 2 : 0;
     settingsDescribe("depth_of_field_dialogue", "depth_of_field_dialogue: on (default) or off: while someone speaks, "
                                                 "the depth of field focuses on the speaker and softens the room a little more");
     s = settingsGet("depth_of_field_dialogue");
@@ -337,6 +362,8 @@ static void load(void) {
     sc.radiusOverride = e != NULL && e[0] != '\0' ? (float)atof(e) : -1.0f;
     e = getenv("XG_DOF_GAIN");
     sc.gainOverride = e != NULL && e[0] != '\0' ? (float)atof(e) : -1.0f;
+    e = getenv("XG_DOF_LOOKAT");
+    sc.lookAtOnly = e != NULL && e[0] == '1';
     e = getenv("XG_TILT_RADIUS");
     sc.tiltOverride = e != NULL && e[0] != '\0' ? (float)atof(e) : -1.0f;
     e = getenv("XG_LIGHTING_GAIN");
@@ -696,7 +723,10 @@ static void params(SceneParams* p) {
     d->gain = sc.gainOverride >= 0 ? sc.gainOverride : DOF_GAIN;
     d->radius = sceneDof() ? (sc.radiusOverride >= 0 ? sc.radiusOverride : levelRadius[sc.level]) : 0;
     d->debug = sceneDof() ? sc.debug : 0;
-    d->figures = sc.figures;
+    /* The sprites' share of sharpness, in 256ths: all of it when they stay in
+     * focus; in a scripted shot as far as it has eased in. */
+    float held = sc.scriptedBlend * sc.scriptedBlend * (3.0f - 2.0f * sc.scriptedBlend);
+    d->figures = sc.figures == 1 ? 256 : sc.figures == 2 ? 0 : (int)(held * 256.0f + 0.5f);
     /* The tilt-shift: fields and the world map (xg-rgcf.5.14). */
     d->tilt = sc.place == PC_SCENE_FIELD || sc.place == PC_SCENE_WORLDMAP ? tiltRadius[sceneTiltShift()] : 0;
     if (d->tilt > 0 && sc.tiltOverride >= 0) d->tilt = sc.tiltOverride;
@@ -869,6 +899,21 @@ static void speakerEase(void) {
     if (sc.speakerLast <= 0) sc.speakerBlend = 0;
 }
 
+void pcSceneScripted(int scripted) { sc.scriptedGiven = scripted != 0; }
+
+/* The sprites' hold in a scripted shot, measured once per scene: toward 1
+ * while the script holds a field's scene and nobody speaks, back toward 0
+ * otherwise, by the vblanks passed. */
+static void scriptedEase(void) {
+    uint32_t now = hwVSyncCount();
+    float passed = (float)(now - sc.scriptedVblank);
+    sc.scriptedVblank = now;
+    if (passed > SCRIPTED_EASE || passed < 0) passed = SCRIPTED_EASE; /* a scene after a pause starts settled */
+    int on = sc.scripted && sc.speakerZ <= 0 && sc.place == PC_SCENE_FIELD;
+    float step = passed / SCRIPTED_EASE;
+    sc.scriptedBlend = on ? fminf(sc.scriptedBlend + step, 1.0f) : fmaxf(sc.scriptedBlend - step, 0.0f);
+}
+
 /* The longest a frame takes, in vblanks (a 15 Hz room): older points are stale. */
 #define FIGURE_STALE 4u
 
@@ -943,6 +988,8 @@ void pcSceneDepth(const void* mainOt, int mainCount, const void* groundOt, int g
     sc.placeGiven = PC_SCENE_FIELD;
     sc.speakerZ = sc.speakerGiven; /* for this scene only too */
     sc.speakerGiven = 0;
+    sc.scripted = sc.scriptedGiven;
+    sc.scriptedGiven = 0;
     if (sceneFootstepDust() && sceneParticles()) dustStep();
     /* The view is for this scene only: a scene registered without one is not lit. */
     sc.viewArmed = sc.viewGiven;
@@ -967,6 +1014,7 @@ void pcSceneDepth(const void* mainOt, int mainCount, const void* groundOt, int g
     sc.uiTag = uiTag;
     sc.focusZ = focusZ;
     speakerEase();
+    scriptedEase();
     sc.pictureSlot = pictureSlot;
     sc.armed = 1;
     sceneWalkOn = 1;
@@ -1009,6 +1057,12 @@ static void walkStart(void) {
         int inset[2] = {0, 0};
         int rects = gp0SceneRects(&narrow, &wide, inset);
         sc.frameRows = rects ? narrow.y1 - narrow.y0 + 1 : 0;
+        sc.frameWide = rects == 2;
+        if (rects) sc.frameNarrow = narrow;
+        if (rects == 2) {
+            sc.frameWideRect = wide;
+            sc.frameInset = inset[0];
+        }
         if (rects == 0) {
             sc.status = "no frame";
         } else {
@@ -1030,12 +1084,113 @@ static void walkStart(void) {
     gp0SceneDepth(1, SCENE_Z_NONE);
 }
 
+/* A view with nothing at its look-at point (xg-8eua): Lahan's painted
+ * overview (field 4) is one flat picture well past the point the script
+ * aims the camera at, so by the look-at point's depth all of it was out of
+ * focus and in the fog, a blurred grey rectangle on the black around it
+ * (whose own fade to black along its lower edge then showed as an edge).
+ * When everything a field draws lies beyond the look-at point, the focus is
+ * the nearest of it: a flat picture is then sharp and clear all over, and a
+ * view past a ledge focuses on the ledge. Rooms with anything at or before
+ * the point (the floor under the camera's target, in every walked room) are
+ * as before, and the two meet without a step. */
+static void focusOnNearest(const SceneSpan* span) {
+    sc.focusRaised = 0;
+    sc.lookAtZ = sc.focusZ;
+    if (sc.place != PC_SCENE_FIELD || sc.focusCentre || sc.focusZ <= 0 || sc.lookAtOnly) return;
+    sc.focusRaised = span->nearest > (float)sc.focusZ ? sc.focusZ : 0;
+    if (sc.focusRaised) sc.focusZ = (int)(span->nearest + 0.5f);
+}
+
+/* A painted view narrower than the wide frame (xg-omkz): as its shot starts,
+ * Lahan's overview covers the PS1's picture from side to side but not the
+ * wide one (a twentieth of a 16:9 frame's width is black on each side, with
+ * a hard edge, until the camera has zoomed in). Such a frame is shown scaled
+ * up about the frame's centre until what it shows from side to side fills
+ * the frame, its top and bottom cut by the frame: never past the painting's
+ * side edges, so no black is beside it, and never less than the 4:3 picture.
+ *
+ * On a frame wider than 16:9 (xg-y112) a painted view is the 16:9 picture,
+ * whole, in the middle of the frame, for all of its shot: the painting was
+ * made for a 4:3 picture and ends not far beyond a 16:9 one (a 32:9 frame it
+ * never covers), and scaled to a wider frame's width the frame would cut
+ * the narration's lines. Its scale is then the one a 16:9 frame has, 1 once
+ * the painting covers that; the present pass keeps the frame's sides beyond
+ * the 16:9 picture black (wideViewCover: a scale of 1 or more there).
+ *
+ * A painted view is a scripted field shot with nothing at the look-at point
+ * (focusOnNearest) whose polygons lie within PAINTING_FLAT of one depth.
+ * Once it is one it stays one while the shot is scripted and its polygons
+ * lie within PAINTING_HELD: the fires that light up on Lahan's painting are
+ * drawn a tenth of the way toward the camera, nearer than the look-at
+ * point; the room's number is already the next room's for the painting's
+ * last second; and the shot cut to (the village itself) spans more than
+ * three times its nearest depth. Its
+ * side edges run between the corners gp0 found; over the frame's rows, the
+ * point of each farthest in is as far as it reaches, less COVER_MARGIN
+ * pixels (a picture between two frames moves a fraction of one). */
+#define PAINTING_FLAT 1.15f
+#define PAINTING_HELD 1.5f
+#define COVER_MARGIN 1.0f
+
+/* Where the edge from a to b lies within rows y0..y1, at the end farther
+ * along `inward` (+1 right, -1 left); 0 when it crosses none of them. */
+static int edgeWithin(const float* a, const float* b, float y0, float y1, float inward, float* x) {
+    if (a[1] > b[1]) {
+        const float* t = a;
+        a = b;
+        b = t;
+    }
+    float from = fmaxf(a[1], y0), to = fminf(b[1], y1);
+    if (from > to || b[1] - a[1] <= 0) return 0;
+    float xa = a[0] + (b[0] - a[0]) * (from - a[1]) / (b[1] - a[1]);
+    float xb = a[0] + (b[0] - a[0]) * (to - a[1]) / (b[1] - a[1]);
+    *x = (xa - xb) * inward > 0 ? xa : xb;
+    return 1;
+}
+
+static void coverPainting(const SceneSpan* span) {
+    sc.cover = 0;
+    if (!sc.frameWide) return;
+    float left, right;
+    float x0 = (float)sc.frameWideRect.x0, x1 = (float)sc.frameWideRect.x1 + 1.0f;
+    float y0 = (float)sc.frameWideRect.y0, y1 = (float)sc.frameWideRect.y1 + 1.0f;
+    float inner0 = x0 + (float)sc.frameInset, inner1 = inner0 + (float)(sc.frameNarrow.x1 - sc.frameNarrow.x0 + 1);
+    int aw = 0, ah = 0;
+    int shot = sc.place == PC_SCENE_FIELD && sc.scripted && !sc.focusCentre && sc.lookAtZ > 0 && span->corners;
+    int found = shot && span->nearest > (float)sc.lookAtZ && span->farthest <= span->nearest * PAINTING_FLAT;
+    int held = shot && sc.painting && span->farthest <= span->nearest * PAINTING_HELD;
+    sc.painting = found || held;
+    if (sc.painting && presentAspect(&aw, &ah) == PRESENT_ASPECT_WIDE &&
+        edgeWithin(span->corner[0], span->corner[3], y0, y1, 1.0f, &left) &&
+        edgeWithin(span->corner[2], span->corner[1], y0, y1, -1.0f, &right) && left <= inner0 && right >= inner1) {
+        /* Half widths about the frame's centre, in the frame's pixels: the
+         * frame (what was drawn, when the margin is capped short of it), a
+         * 16:9 frame, the 4:3 picture, and the painting. */
+        float centre = 0.5f * (x0 + x1), drawn = 0.5f * (x1 - x0), narrow = 0.5f * (inner1 - inner0);
+        float frame = wideFrameHalf(aw, ah), wide169 = wideFrameHalf(16, 9);
+        if (frame <= 0 || frame > drawn) frame = drawn;
+        float reach = fminf(centre - left, right - centre) - COVER_MARGIN;
+        int middle = wide169 > 0 && frame > wide169 + 0.5f; /* wider than 16:9: the 16:9 picture in the middle */
+        float fill = middle ? wide169 : frame, show = fill;
+        if (show > reach) show = reach;
+        if (show < narrow) show = narrow;
+        sc.cover = fill / show;
+        if (sc.cover <= 1.0005f) sc.cover = middle ? 1.0f : 0;
+    }
+    wideSceneCover(sc.frameNarrow.x0, sc.frameNarrow.y0, sc.cover);
+}
+
 static void finish(int reached) {
     if (!sc.drawing) return;
     sc.drawing = 0;
     sceneWalkOn = 0;
     gp0Flush(); /* the scene's last batch writes its depth before the blur reads it */
     gp0SceneDepth(0, SCENE_Z_NONE);
+    SceneSpan span;
+    gp0SceneSpan(&span);
+    focusOnNearest(&span);
+    coverPainting(&span);
     SceneParams p;
     params(&p);
     p.measureFocus = sc.focusCentre;
@@ -1048,8 +1203,17 @@ static void finish(int reached) {
     if (sc.log) {
         gpuLog("scene: %u focus %d%s band %.3f radius %.2f%s", sc.scenes, sc.focusZ, sc.focusCentre ? " (centre)" : "",
                p.dof.band, p.dof.radius, reached ? "" : " (no UI tag: not blurred)");
+        if (sc.focusRaised) gpuLog("scene: %u focus on the nearest drawn (the look-at point is at %d)", sc.scenes, sc.focusRaised);
+        if (span.corners)
+            gpuLog("scene: %u depths %.0f to %.0f, corners %.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f in %d..%d x %d..%d, shown at %.4f",
+                   sc.scenes, span.nearest, span.farthest, span.corner[0][0], span.corner[0][1], span.corner[2][0], span.corner[2][1],
+                   span.corner[3][0], span.corner[3][1], span.corner[1][0], span.corner[1][1], sc.frameWideRect.x0, sc.frameWideRect.x1,
+                   sc.frameWideRect.y0, sc.frameWideRect.y1, sc.cover > 0 ? sc.cover : 1.0f);
         if (sc.speakerBlend > 0)
             gpuLog("scene: %u speaker %d blend %.2f focus %.0f", sc.scenes, sc.speakerLast, sc.speakerBlend, p.dof.focus);
+        if (sc.scripted || sc.scriptedBlend > 0)
+            gpuLog("scene: %u scripted %d blend %.2f sprites sharp %d/256 (vblank %u)", sc.scenes, sc.scripted, sc.scriptedBlend,
+                   p.dof.figures, hwVSyncCount());
         if (p.dof.tilt > 0) gpuLog("scene: %u tilt-shift %.1f, %d rows not shown", sc.scenes, p.dof.tilt, p.dof.tiltHidden);
         if (p.light.on)
             gpuLog("scene: %u light top %.2f shade %.2f bounce %.2f glow %.2f fog %.2f grade %.2f up %.3f %.3f %.3f screen %.0f figures %d",

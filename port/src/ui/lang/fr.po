@@ -11648,7 +11648,7 @@ msgstr "Masquer"
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Slot %d"
-msgstr "Fente %d"
+msgstr "Emplacement %d"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -11737,7 +11737,7 @@ msgstr "Slot sélectionné"
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Save to slot %d"
-msgstr "Enregistrer dans la fente %d"
+msgstr "Sauvegarder dans l'emplacement %d"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -11746,7 +11746,7 @@ msgstr "Charger la fente %d"
 
 #: port/src/ui/states.cpp
 msgid "Undo the last load"
-msgstr "Annuler la dernière charge"
+msgstr "Annuler le dernier chargement"
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -11833,7 +11833,7 @@ msgstr ""
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Delete the state in slot %d?"
-msgstr "Supprimer l'état dans la fente %d ?"
+msgstr "Supprimer l'état de l'emplacement %d ?"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -11843,7 +11843,7 @@ msgstr "%d est supprimé."
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Slot %d deleted."
-msgstr "Fente %d supprimée."
+msgstr "Emplacement %d supprimé."
 
 #: port/src/ui/updates.cpp
 msgid "Ask at the next start"
@@ -12150,3 +12150,179 @@ msgid ""
 msgstr ""
 "Vérifiez maintenant à la fois, chaque fois que la dernière vérification a "
 "été. Seulement pendant que les vérifications sont en cours."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "On the section list"
+msgstr "Sur la liste des sections"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Where it was left"
+msgstr "Là où il a été fermé"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Menu opens"
+msgstr "Le menu s'ouvre"
+
+#: port/src/ui/options.cpp port/src/ui/states.cpp
+msgid "Save state buttons"
+msgstr "Boutons d'états de sauvegarde"
+
+#: port/src/ui/sections.cpp
+msgid "save a state to the selected slot"
+msgstr "sauvegarder un état dans l'emplacement sélectionné"
+
+#: port/src/ui/sections.cpp
+msgid "undo the last save over a slot"
+msgstr "annuler la dernière sauvegarde sur un emplacement"
+
+#: port/src/ui/sections.cpp
+msgid "load the selected slot's state"
+msgstr "charger l'état de l'emplacement sélectionné"
+
+#: port/src/ui/sections.cpp
+msgid "undo the last load"
+msgstr "annuler le dernier chargement"
+
+#: port/src/ui/sections.cpp
+msgid "the next and the previous save state slot"
+msgstr "l'emplacement d'état suivant et le précédent"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"save a state to the selected slot, and load it (Save states > Save state "
+"buttons on)"
+msgstr ""
+"sauvegarder dans l'emplacement sélectionné, et le charger (États de "
+"sauvegarde > Boutons d'états de sauvegarde activé)"
+
+#: port/src/ui/sections.cpp
+msgid "held: rewind (Save states > Rewind on)"
+msgstr ""
+"maintenu : remonter le temps (États de sauvegarde > Remonter activé)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Where it was left: F1 opens on the section and the row it was closed on, "
+"until the game is quit. On the section list: it always opens on the list of "
+"sections."
+msgstr ""
+"Là où il a été fermé : F1 ouvre la section et la ligne où le menu a été "
+"fermé, jusqu'à ce que le jeu soit quitté. Sur la liste des sections : il "
+"s'ouvre toujours sur la liste des sections."
+
+#: port/src/ui/states.cpp
+msgid "New save"
+msgstr "Nouvelle sauvegarde"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Every slot is full: this saves over the oldest state, in slot %d. Undo the "
+"last save brings that one back."
+msgstr ""
+"Tous les emplacements sont pleins : ceci écrase l'état le plus ancien, dans "
+"l'emplacement %d. « Annuler la dernière sauvegarde » le ramène."
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Saves to the first empty slot, slot %d, and makes it the selected slot."
+msgstr ""
+"Sauvegarde dans le premier emplacement vide, l'emplacement %d, et le "
+"sélectionne."
+
+#: port/src/ui/states.cpp
+msgid ""
+"F7 saves to the selected slot and F8 loads it; F9 and Shift+F9 choose the "
+"slot. Shift+F7 undoes the last save over a slot, Shift+F8 the last load."
+msgstr ""
+"F7 sauvegarde dans l'emplacement sélectionné et F8 le charge ; F9 et "
+"Shift+F9 choisissent l'emplacement. Shift+F7 annule la dernière sauvegarde "
+"sur un emplacement, Shift+F8 le dernier chargement."
+
+#: port/src/ui/states.cpp
+msgid ""
+"Choose a slot to load it, save to it or delete it. The framed slot is the "
+"selected one, which F7 saves to and F8 loads; the gold corner marks the "
+"newest state."
+msgstr ""
+"Choisissez un emplacement pour le charger, y sauvegarder ou le supprimer. "
+"L'emplacement encadré est celui sélectionné : F7 y sauvegarde et F8 le "
+"charge ; le coin doré marque l'état le plus récent."
+
+#: port/src/ui/states.cpp
+msgid "Last load"
+msgstr "Dernier chargement"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Back to the game as it was when a state was last loaded (%s, %s). Shift+F8."
+msgstr ""
+"Retour au jeu tel qu'il était lors du dernier chargement d'un état (%s, "
+"%s). Shift+F8."
+
+#: port/src/ui/states.cpp
+msgid ""
+"Loading a state keeps the game as it was just before; this goes back to it. "
+"Shift+F8."
+msgstr ""
+"Charger un état conserve le jeu tel qu'il était juste avant ; ceci y "
+"retourne. Shift+F8."
+
+#: port/src/ui/states.cpp
+msgid "Last save"
+msgstr "Dernière sauvegarde"
+
+#: port/src/ui/states.cpp
+msgid "Undo the last save"
+msgstr "Annuler la dernière sauvegarde"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d is as it was before the last save over it."
+msgstr "L'emplacement %d est tel qu'il était avant la dernière sauvegarde."
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d has its newer state again."
+msgstr "L'emplacement %d a retrouvé son état le plus récent."
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Puts back the state that the last save over slot %d replaced (%s, %s). The "
+"same again brings the newer state back. Shift+F7."
+msgstr ""
+"Ramène l'état que la dernière sauvegarde sur l'emplacement %d a remplacé "
+"(%s, %s). Une seconde fois ramène l'état plus récent. Shift+F7."
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save over a slot keeps the state it replaces, until the next such save. "
+"This puts that state back in its slot. Shift+F7."
+msgstr ""
+"Une sauvegarde sur un emplacement conserve l'état remplacé, jusqu'à la "
+"prochaine du même genre. Ceci le remet dans son emplacement. Shift+F7."
+
+#: port/src/ui/states.cpp
+msgid ""
+"On a gamepad: Select+R1 saves to the selected slot and Select+L1 loads it. "
+"While this is on, Select alone reaches the game when you let go of it, not "
+"when you press it."
+msgstr ""
+"À la manette : Select+R1 sauvegarde dans l'emplacement sélectionné et "
+"Select+L1 le charge. Tant que c'est activé, Select seul parvient au jeu au "
+"relâchement, pas à l'appui."
+
+#: port/src/ui/states.cpp
+msgid "Other versions' states"
+msgstr "États d'autres versions"
+
+#: port/src/ui/states.cpp
+msgid "Load"
+msgstr "Charger"
+
+#: port/src/ui/states.cpp
+msgid "Save"
+msgstr "Sauvegarder"

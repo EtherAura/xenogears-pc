@@ -162,6 +162,162 @@ msgid ""
 msgstr ""
 "マイ進行: 出会った敵は名前、絵、出現場所を、倒した敵は数値、弱点、ドロップ、攻撃を表示します。バトルはどちらのモードでも記録されます。"
 
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "On the section list"
+msgstr "セクションの一覧"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Where it was left"
+msgstr "閉じたところ"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Menu opens"
+msgstr "メニューを開く場所"
+
+#: port/src/ui/options.cpp port/src/ui/states.cpp
+msgid "Save state buttons"
+msgstr "ステートセーブのボタン"
+
+#: port/src/ui/sections.cpp
+msgid "save a state to the selected slot"
+msgstr "選んだスロットにステートをセーブ"
+
+#: port/src/ui/sections.cpp
+msgid "undo the last save over a slot"
+msgstr "スロットへの最後の上書きを取り消す"
+
+#: port/src/ui/sections.cpp
+msgid "load the selected slot's state"
+msgstr "選んだスロットのステートをロード"
+
+#: port/src/ui/sections.cpp
+msgid "undo the last load"
+msgstr "最後のロードを取り消す"
+
+#: port/src/ui/sections.cpp
+msgid "the next and the previous save state slot"
+msgstr "次と前のスロット"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"save a state to the selected slot, and load it (Save states > Save state "
+"buttons on)"
+msgstr "選んだスロットにセーブ、ロード(ステートセーブ > ステートセーブのボタン がオン)"
+
+#: port/src/ui/sections.cpp
+msgid "held: rewind (Save states > Rewind on)"
+msgstr "押し続けると巻きもどし(ステートセーブ > 巻きもどし がオン)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Where it was left: F1 opens on the section and the row it was closed on, "
+"until the game is quit. On the section list: it always opens on the list of "
+"sections."
+msgstr ""
+"閉じたところ: ゲームを終えるまで、F1 は閉じたときのセクションと行で開きます。セクションの一覧: いつもセクションの一覧で開きます。"
+
+#: port/src/ui/states.cpp
+msgid "New save"
+msgstr "新しくセーブ"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Every slot is full: this saves over the oldest state, in slot %d. Undo the "
+"last save brings that one back."
+msgstr "空きスロットがありません。いちばん古いステート(スロット %d)に上書きします。「最後のセーブを取り消す」でもとにもどせます。"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Saves to the first empty slot, slot %d, and makes it the selected slot."
+msgstr "最初の空きスロット(スロット %d)にセーブし、そのスロットを選びます。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"F7 saves to the selected slot and F8 loads it; F9 and Shift+F9 choose the "
+"slot. Shift+F7 undoes the last save over a slot, Shift+F8 the last load."
+msgstr ""
+"F7 で選んだスロットにセーブ、F8 でロード、F9 と Shift+F9 でスロットを選びます。Shift+F7 "
+"でスロットへの最後の上書きを、Shift+F8 で最後のロードを取り消します。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"Choose a slot to load it, save to it or delete it. The framed slot is the "
+"selected one, which F7 saves to and F8 loads; the gold corner marks the "
+"newest state."
+msgstr ""
+"スロットを選ぶと、ロード、セーブ、削除ができます。わくのあるスロットが選んだスロットで、F7 でセーブ、F8 "
+"でロードします。金色の角は最新のステートです。"
+
+#: port/src/ui/states.cpp
+msgid "Last load"
+msgstr "最後のロード"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Back to the game as it was when a state was last loaded (%s, %s). Shift+F8."
+msgstr "最後にステートをロードしたときのゲームにもどります(%s、%s)。Shift+F8。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"Loading a state keeps the game as it was just before; this goes back to it. "
+"Shift+F8."
+msgstr "ステートをロードすると、その前のゲームを残します。これでそこにもどります。Shift+F8。"
+
+#: port/src/ui/states.cpp
+msgid "Last save"
+msgstr "最後のセーブ"
+
+#: port/src/ui/states.cpp
+msgid "Undo the last save"
+msgstr "最後のセーブを取り消す"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d is as it was before the last save over it."
+msgstr "スロット %d を最後の上書きの前にもどしました。"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d has its newer state again."
+msgstr "スロット %d を新しいステートにもどしました。"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Puts back the state that the last save over slot %d replaced (%s, %s). The "
+"same again brings the newer state back. Shift+F7."
+msgstr "スロット %d への最後の上書きで消えたステート(%s、%s)をもどします。もう一度で新しいステートにもどります。Shift+F7。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save over a slot keeps the state it replaces, until the next such save. "
+"This puts that state back in its slot. Shift+F7."
+msgstr "スロットに上書きすると、次の上書きまで前のステートを残します。これでそのステートをスロットにもどします。Shift+F7。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"On a gamepad: Select+R1 saves to the selected slot and Select+L1 loads it. "
+"While this is on, Select alone reaches the game when you let go of it, not "
+"when you press it."
+msgstr ""
+"ゲームパッド: Select+R1 で選んだスロットにセーブ、Select+L1 でロード。オンの間、Select "
+"だけを押したときは、はなしたときにゲームにとどきます。"
+
+#: port/src/ui/states.cpp
+msgid "Other versions' states"
+msgstr "ほかのバージョンのステート"
+
+#: port/src/ui/states.cpp
+msgid "Load"
+msgstr "ロード"
+
+#: port/src/ui/states.cpp
+msgid "Save"
+msgstr "セーブ"
+
 #~ msgid ""
 #~ "Marks as met every enemy whose estimated first appearance is no later than "
 #~ "the save's story."

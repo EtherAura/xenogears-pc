@@ -673,6 +673,30 @@ void texturePackSetRoot(const char* s) {
 static uint32_t be32(const uint8_t* p) {
     return (uint32_t)p[0]<<24 | (uint32_t)p[1]<<16 | (uint32_t)p[2]<<8 | p[3];
 }
+/* Whether every chunk a PNG declares fits in its file, from the signature up to IEND (bytes after IEND
+ * stay allowed; a file that ends before IEND without a chunk running past its end too): SDL_LoadPNG_IO
+ * allocates a chunk's declared length before reading it, so a few hundred bytes declaring an IDAT of
+ * 0x2000001D asked SDL for 512 MiB (xg-jr5). Lengths over 2^31 - 1 are invalid PNG. `at` reads the
+ * 8 bytes of a chunk's length and type at a file offset. */
+typedef int (*ChunkHead)(void* src, uint64_t at, uint8_t head[8]);
+static int pngChunksFit(ChunkHead at, void* src, uint64_t size) {
+    for (uint64_t pos=8; pos<size && size-pos>=8;) {
+        uint8_t head[8];
+        if (!at(src,pos,head)) return 0;
+        uint32_t len=be32(head);
+        if (len>0x7FFFFFFFu || len>size-pos-8) return 0;
+        if (!memcmp(head+4,"IEND",4)) return 1;
+        pos+=12+(uint64_t)len;
+    }
+    return 1;
+}
+typedef struct { const uint8_t* p; size_t n; } MemFile;
+static int memChunkHead(void* src, uint64_t at, uint8_t head[8]) {
+    const MemFile* m=src; memcpy(head,m->p+at,8); return 1;
+}
+static int ioChunkHead(void* src, uint64_t at, uint8_t head[8]) {
+    return SDL_SeekIO(src,(Sint64)at,SDL_IO_SEEK_SET)>=0 && SDL_ReadIO(src,head,8)==8;
+}
 /* Reject unreasonable sizes before the PNG decoder allocates anything. A
  * replacement has the same aspect ratio and an integer 1..8 scale. */
 SDL_Surface* texturePackReadPng(const char* path, int w, int h, int* scale, int* found) {
@@ -693,7 +717,10 @@ SDL_Surface* texturePackReadPng(const char* path, int w, int h, int* scale, int*
         size_t n=0; uint8_t* file=SDL_LoadFile_IO(io,&n,false);
         int other=0, sw=0, sh=0;
         uint8_t* px=file?pngDecodeStored(file,n,&sw,&sh,2048,PNG_PIXELS,&other):NULL;
+        MemFile mem={file,n};
+        int fits=file && pngChunksFit(memChunkHead,&mem,n);
         SDL_free(file);
+        if (!px && !fits) { SDL_CloseIO(io); return NULL; }
         if (px) {
             SDL_CloseIO(io);
             if (sw!=(int)pw || sh!=(int)ph) { free(px); return NULL; }
@@ -794,7 +821,9 @@ static int decodeBeetle(const char* path, int w, int h, Decoded* out, int* found
     int bits=ok?head[24]:0;
     int scale=w>0 && pw%(unsigned)w==0 ? (int)(pw/(unsigned)w) : 0;
     ok=ok && bits<=8 && scale>=1 && scale<=16 && !(scale&(scale-1)) && ph==(uint32_t)h*(uint32_t)scale;
-    if (!ok || SDL_SeekIO(io,0,SDL_IO_SEEK_SET)<0) {
+    Sint64 bytes=ok?SDL_GetIOSize(io):-1;
+    int fits=bytes>=0 && pngChunksFit(ioChunkHead,io,(uint64_t)bytes);
+    if (!ok || !fits || SDL_SeekIO(io,0,SDL_IO_SEEK_SET)<0) {
         SDL_CloseIO(io);
         if (ok==0 && pw) fprintf(stderr,"beetle pack: %s: %ux%u is not the upload's %dx%d times 1, 2, 4, 8 or 16 (or not 8 bits)\n",path,pw,ph,w,h);
         return 0;

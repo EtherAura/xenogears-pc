@@ -78,6 +78,10 @@ range narrows a little, so the room around them softens; it eases in and
 back out over half a second. F1 > Display > Dialogue focus (On by default)
 turns it off.
 
+In a scripted shot, where the game holds the camera and nobody is
+speaking, the characters stay sharp and only the scenery softens: the
+focus is then where the script aims the camera, not on them.
+
 ## Tilt-shift
 
 In fields and on the world map, the picture blurs toward its edges,

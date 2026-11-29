@@ -16,7 +16,8 @@ struct ImGuiWindow;
 
 namespace menu {
 
-// The sections on the commands' arc (Search finds a row in any of them).
+// The sections (Search finds a row in any of them). The commands' arc lists them in this order
+// before a game runs; in one, Save states and Memory cards come first (menu.cpp arcOrder).
 enum Section {
     DISPLAY,
     EFFECTS,
@@ -39,7 +40,9 @@ enum Section {
 extern const char* const sectionNames[SECTION_COUNT];
 
 // sections.cpp
-void sectionsOpened();           // the menu opened: read what may have changed since
+// The menu opened: read what may have changed since. keepPlace: it opens where it was left
+// (menu_reopen), the section's open submenu too.
+void sectionsOpened(bool keepPlace = false);
 void drawSection(int section);   // inside the content pane
 enum class ArenaPart { Battling, Versus };
 void arenaSection(ArenaPart part, void (*resumeGame)());
@@ -73,6 +76,12 @@ void touchpadDraw(ImDrawList* d, float w, float h);
 void markBlock();                // an option's block starts here (at the cursor): scrolling shows it whole
 SDL_Window* window();
 void closeMenu();                // leave the menu at the end of this frame
+// This frame the cursor was put on the section's first control (the section just opened from the
+// arc, or stepped to): a page may put it on a control of its own instead.
+bool enteredSection();
+// menu_reopen: the menu opens where it was left earlier in this run (else on the commands' arc).
+bool menuReopen();
+void setMenuReopen(bool on);
 bool padHeld(const char* button); // a PS1 button ("select", "square", "confirm"...) held: its keys, gamepads, touch pad
 // The dialogue backlog (backlog.cpp; system/backlog.h): the menu opened as
 // it (uiRequestBacklog), and each of its frames: true to close.

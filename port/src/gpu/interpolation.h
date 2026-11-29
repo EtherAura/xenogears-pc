@@ -13,6 +13,7 @@ void interpolationShutdown(void);
 void interpolationPacket(const void* packet);
 int interpolationGeometryPacket(void);
 int interpolationWavePacket(void);
+int interpolationTransitionPacket(void); /* a piece of a transition drawn from its frozen capture */
 int interpolationWaveFrame(void);
 int interpolationCaptureSample(void);
 void interpolationPacketsDone(void);

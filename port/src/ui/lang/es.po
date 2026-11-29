@@ -11794,7 +11794,7 @@ msgstr ""
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Delete the state in slot %d?"
-msgstr "Eliminar el estado en la ranura %d ?"
+msgstr "¿Borrar el estado de la ranura %d?"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -12113,3 +12113,177 @@ msgid ""
 msgstr ""
 "Mira ahora mira a la vez, cuando fue el último cheque, sólo mientras los "
 "cheques están encendidos."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "On the section list"
+msgstr "En la lista de secciones"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Where it was left"
+msgstr "Donde se cerró"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Menu opens"
+msgstr "El menú se abre"
+
+#: port/src/ui/options.cpp port/src/ui/states.cpp
+msgid "Save state buttons"
+msgstr "Botones de estados guardados"
+
+#: port/src/ui/sections.cpp
+msgid "save a state to the selected slot"
+msgstr "guardar un estado en la ranura seleccionada"
+
+#: port/src/ui/sections.cpp
+msgid "undo the last save over a slot"
+msgstr "deshacer el último guardado sobre una ranura"
+
+#: port/src/ui/sections.cpp
+msgid "load the selected slot's state"
+msgstr "cargar el estado de la ranura seleccionada"
+
+#: port/src/ui/sections.cpp
+msgid "undo the last load"
+msgstr "deshacer la última carga"
+
+#: port/src/ui/sections.cpp
+msgid "the next and the previous save state slot"
+msgstr "la ranura de estado siguiente y la anterior"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"save a state to the selected slot, and load it (Save states > Save state "
+"buttons on)"
+msgstr ""
+"guardar en la ranura seleccionada y cargarla (Estados guardados > Botones "
+"de estados guardados activado)"
+
+#: port/src/ui/sections.cpp
+msgid "held: rewind (Save states > Rewind on)"
+msgstr "mantenido: rebobinar (Estados guardados > Rebobinar activado)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Where it was left: F1 opens on the section and the row it was closed on, "
+"until the game is quit. On the section list: it always opens on the list of "
+"sections."
+msgstr ""
+"Donde se cerró: F1 abre la sección y la fila en que se cerró el menú, hasta "
+"que se sale del juego. En la lista de secciones: siempre se abre en la "
+"lista de secciones."
+
+#: port/src/ui/states.cpp
+msgid "New save"
+msgstr "Nuevo guardado"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Every slot is full: this saves over the oldest state, in slot %d. Undo the "
+"last save brings that one back."
+msgstr ""
+"Todas las ranuras están llenas: esto guarda sobre el estado más antiguo, en "
+"la ranura %d. «Deshacer el último guardado» lo recupera."
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Saves to the first empty slot, slot %d, and makes it the selected slot."
+msgstr ""
+"Guarda en la primera ranura vacía, la ranura %d, y la deja seleccionada."
+
+#: port/src/ui/states.cpp
+msgid ""
+"F7 saves to the selected slot and F8 loads it; F9 and Shift+F9 choose the "
+"slot. Shift+F7 undoes the last save over a slot, Shift+F8 the last load."
+msgstr ""
+"F7 guarda en la ranura seleccionada y F8 la carga; F9 y Shift+F9 eligen la "
+"ranura. Shift+F7 deshace el último guardado sobre una ranura, Shift+F8 la "
+"última carga."
+
+#: port/src/ui/states.cpp
+msgid ""
+"Choose a slot to load it, save to it or delete it. The framed slot is the "
+"selected one, which F7 saves to and F8 loads; the gold corner marks the "
+"newest state."
+msgstr ""
+"Elige una ranura para cargarla, guardar en ella o borrarla. La ranura con "
+"marco es la seleccionada: F7 guarda en ella y F8 la carga; la esquina "
+"dorada marca el estado más reciente."
+
+#: port/src/ui/states.cpp
+msgid "Last load"
+msgstr "Última carga"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Back to the game as it was when a state was last loaded (%s, %s). Shift+F8."
+msgstr ""
+"Vuelve al juego tal como estaba cuando se cargó un estado por última vez "
+"(%s, %s). Shift+F8."
+
+#: port/src/ui/states.cpp
+msgid ""
+"Loading a state keeps the game as it was just before; this goes back to it. "
+"Shift+F8."
+msgstr ""
+"Al cargar un estado se conserva el juego tal como estaba justo antes; esto "
+"vuelve a él. Shift+F8."
+
+#: port/src/ui/states.cpp
+msgid "Last save"
+msgstr "Último guardado"
+
+#: port/src/ui/states.cpp
+msgid "Undo the last save"
+msgstr "Deshacer el último guardado"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d is as it was before the last save over it."
+msgstr "La ranura %d está como antes del último guardado sobre ella."
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d has its newer state again."
+msgstr "La ranura %d vuelve a tener su estado más nuevo."
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Puts back the state that the last save over slot %d replaced (%s, %s). The "
+"same again brings the newer state back. Shift+F7."
+msgstr ""
+"Recupera el estado que reemplazó el último guardado sobre la ranura %d (%s, "
+"%s). Otra vez devuelve el estado más nuevo. Shift+F7."
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save over a slot keeps the state it replaces, until the next such save. "
+"This puts that state back in its slot. Shift+F7."
+msgstr ""
+"Al guardar sobre una ranura se conserva el estado reemplazado, hasta el "
+"siguiente guardado de ese tipo. Esto lo devuelve a su ranura. Shift+F7."
+
+#: port/src/ui/states.cpp
+msgid ""
+"On a gamepad: Select+R1 saves to the selected slot and Select+L1 loads it. "
+"While this is on, Select alone reaches the game when you let go of it, not "
+"when you press it."
+msgstr ""
+"En un mando: Select+R1 guarda en la ranura seleccionada y Select+L1 la "
+"carga. Mientras esté activado, Select solo llega al juego al soltarlo, no "
+"al pulsarlo."
+
+#: port/src/ui/states.cpp
+msgid "Other versions' states"
+msgstr "Estados de otras versiones"
+
+#: port/src/ui/states.cpp
+msgid "Load"
+msgstr "Cargar"
+
+#: port/src/ui/states.cpp
+msgid "Save"
+msgstr "Guardar"

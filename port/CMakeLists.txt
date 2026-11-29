@@ -366,7 +366,10 @@ add_executable(stallwatchtest EXCLUDE_FROM_ALL src/system/test/stallwatchtest.c 
 # The dialogue backlog's capture (backlog.c, xg-htn.57): the printer's calls
 # as dialog.c makes them, the screens, captions, its controls.
 add_executable(backlogtest EXCLUDE_FROM_ALL src/system/test/backlogtest.c src/system/backlog.c src/system/settings.c)
-foreach(tool rewindpacktest statefiletest releasetest updatemanifesttest updatechecktest updateinstalltest seamreusetest spansteptest battlepacingtest hostpolltest gameidtest battlespeedtest backuptest stallwatchtest backlogtest)
+# Save states from the gamepad (statepad.c, xg-dv76): Select+R1 and Select+L1 with the setting on,
+# and Select kept from the game as a chord's (includes statepad.c and selectchord.c whole).
+add_executable(statepadtest EXCLUDE_FROM_ALL src/system/test/statepadtest.c src/system/settings.c)
+foreach(tool rewindpacktest statefiletest releasetest updatemanifesttest updatechecktest updateinstalltest seamreusetest spansteptest battlepacingtest hostpolltest gameidtest battlespeedtest backuptest stallwatchtest backlogtest statepadtest)
     target_include_directories(${tool} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
     target_compile_definitions(${tool} PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
     target_compile_options(${tool} PRIVATE -fno-strict-aliasing)

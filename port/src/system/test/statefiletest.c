@@ -5,7 +5,11 @@
  * magic and one of another format refused. A portable slot's trailer
  * (StatePortable): written after the body with its flag, read back, unseen by
  * the plain reader, refused when damaged or cut; its strings table sorted and
- * served by address; a schema filed in the "XGSCHEMA" form and read back. */
+ * served by address; a schema filed in the "XGSCHEMA" form and read back. A
+ * slot saved between safe points (STATE_FLAG_EXACT): the portable state and
+ * the moment of the save both read back, the file still an ordinary portable
+ * slot to a reader that skips the header's thumbnail size, a damaged section
+ * costing the moment and the picture only. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,6 +68,93 @@ static void wideSnapshotChecks(const char* path, const StateHeader* h, const Sta
     CHECK(stateFileWritePortable(path, &header, NULL, body, portable, why, sizeof why));
     CHECK(!stateFileRead(path, &read, &loaded, why, sizeof why) && strstr(why, "widescreen snapshot"));
     CHECK(loaded == NULL);
+}
+
+static uint32_t le32(const uint8_t* p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* A slot saved between safe points: h, thumb, body and portable are the safe point's state, as
+ * the portable slot before; the moment of the save is another body under another header. */
+static void exactChecks(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
+                        const StatePortable* portable) {
+    enum { MOMENT_SIZE = 50000 };
+    static uint8_t moment[MOMENT_SIZE];
+    for (size_t i = 0; i < sizeof moment; i++) moment[i] = (uint8_t)(i % 251 < 40 ? i * 13 : 0);
+    StateHeader m = *h, r;
+    m.vblank = h->vblank + 217;
+    m.playTime = h->playTime + 4;
+    snprintf(m.label, sizeof m.label, "the moment of the save");
+    m.flags = STATE_FLAG_STEPPED | STATE_FLAG_PORTABLE | STATE_FLAG_EXACT; /* (neither is the moment's own) */
+    m.bodySize = MOMENT_SIZE;
+    m.bodyHash = stateHash(moment, MOMENT_SIZE, 0);
+    char why[256] = "";
+    CHECK(stateFileWriteExact(path, h, thumb, body, portable, &m, moment, why, sizeof why));
+
+    /* The file's own state: the header with both flags, the picture, the body, the trailer. */
+    uint8_t* thumbBack = NULL;
+    uint8_t* back = NULL;
+    CHECK(stateFileReadHeader(path, &r, &thumbBack));
+    CHECK((r.flags & STATE_FLAG_PORTABLE) && (r.flags & STATE_FLAG_EXACT) && r.vblank == h->vblank);
+    CHECK(thumbBack != NULL && memcmp(thumbBack, thumb, (size_t)h->thumbW * h->thumbH * 3) == 0);
+    free(thumbBack);
+    CHECK(stateFileRead(path, &r, &back, why, sizeof why));
+    CHECK(back != NULL && r.bodySize == h->bodySize && memcmp(back, body, (size_t)h->bodySize) == 0);
+    free(back);
+    back = NULL;
+    CHECK(stateFileReadStored(path, &r, &back, why, sizeof why));
+    CHECK(back != NULL && r.bodySize == h->bodySize && r.bodyHash == h->bodyHash &&
+          memcmp(back, body, (size_t)h->bodySize) == 0);
+    free(back);
+    StatePortable trailer;
+    CHECK(stateFileReadPortable(path, &trailer, why, sizeof why));
+    CHECK(trailer.schemaHash == portable->schemaHash && trailer.stringCount == portable->stringCount);
+    statePortableFree(&trailer);
+
+    /* The moment: its own header (no picture, neither flag) and body. */
+    StateHeader e;
+    CHECK(stateFileReadExactHeader(path, &e));
+    CHECK(e.vblank == m.vblank && e.playTime == m.playTime && strcmp(e.label, m.label) == 0);
+    CHECK(e.flags == STATE_FLAG_STEPPED && e.thumbW == 0 && e.thumbH == 0 && memcmp(e.buildId, h->buildId, 16) == 0);
+    back = NULL;
+    CHECK(stateFileReadExact(path, &e, &back, why, sizeof why));
+    CHECK(back != NULL && e.bodySize == MOMENT_SIZE && memcmp(back, moment, MOMENT_SIZE) == 0);
+    free(back);
+
+    /* A reader from before the section: the body after what the header calls the packed
+     * thumbnail (byte 216), the trailer from there to the file's end. */
+    size_t size = 0;
+    uint8_t* file = SDL_LoadFile(path, &size);
+    CHECK(file != NULL && size > 256);
+    if (file != NULL && size > 256) {
+        size_t tp = le32(file + 216), bp = le32(file + 224);
+        static uint8_t old[BODY_SIZE];
+        CHECK(256 + tp + bp < size && stateUnpack(file + 256 + tp, bp, old, BODY_SIZE));
+        CHECK(memcmp(old, body, BODY_SIZE) == 0);
+        CHECK(memcmp(file + 256 + tp + bp, "XGCANON", 8) == 0);
+        CHECK(memcmp(file + 256 + tp - 8 - (le32(file + 256 + tp - 8)) + 8, "XGEXACT", 8) == 0);
+
+        /* The section's size damaged: no moment and no picture, the safe point's state as before. */
+        file[256 + tp - 8] ^= 0x40;
+        put(path, file, size);
+        CHECK(!stateFileReadExactHeader(path, &e));
+        back = (uint8_t*)1;
+        CHECK(!stateFileReadExact(path, &e, &back, why, sizeof why) && back == NULL);
+        thumbBack = (uint8_t*)1;
+        CHECK(stateFileReadHeader(path, &r, &thumbBack) && thumbBack == NULL);
+        back = NULL;
+        CHECK(stateFileRead(path, &r, &back, why, sizeof why));
+        CHECK(back != NULL && memcmp(back, body, (size_t)h->bodySize) == 0);
+        free(back);
+        CHECK(stateFileReadPortable(path, &trailer, why, sizeof why));
+        statePortableFree(&trailer);
+    }
+    SDL_free(file);
+
+    /* A slot without one. */
+    CHECK(stateFileWritePortable(path, h, thumb, body, portable, why, sizeof why));
+    CHECK(stateFileReadHeader(path, &r, NULL) && !(r.flags & STATE_FLAG_EXACT));
+    CHECK(!stateFileReadExactHeader(path, &e));
 }
 
 /* A copy of the good file with 4 bytes at `at` replaced: refused by both readers. */
@@ -266,6 +357,7 @@ int main(int argc, char** argv) {
         }
         SDL_free(portFile);
     }
+    exactChecks(portPath, &h, thumb, body, &port);
     wideSnapshotChecks(portPath, &h, &port);
     CHECK(SDL_RemovePath(portPath));
     statePortableFree(&port);
@@ -309,6 +401,6 @@ int main(int argc, char** argv) {
     }
     printf("statefiletest: ok (header fields, engine byte 220, the load bias, thumbnail, body; bad magic and format "
            "refused; the image id; a portable trailer and its strings, unseen by the plain reader, damaged ones "
-           "refused; a filed schema)\n");
+           "refused; a slot saved between safe points; a filed schema)\n");
     return 0;
 }

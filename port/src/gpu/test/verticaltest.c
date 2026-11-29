@@ -350,6 +350,30 @@ int main(int argc, char **argv) {
     }
     CHECK(pcWideCaptureReadFrame(&worldGrab, captured, 2048 * 256, &grabMargin, &grabTop, &grabBottom));
     CHECK(grabTop == 10 && grabBottom == 14);
+    /* A field's 224-row grab of the world map's 216-row screen (the way into
+     * a town) holds the map's own lines below row 215, not the top of the
+     * map's other buffer, which is what VRAM has there. */
+    presentSetAspectText("16:9");
+    pcWideSetMode(PC_WIDE_WORLDMAP);
+    display(0, 216);
+    scene(216, 216, 1);
+    display(216, 216);
+    scene(0, 216, 0);
+    display(0, 216);
+    front = wideCurrentView();
+    int mapWidth = front->w, mapMargin = front->m;
+    CHECK(front->wide && mapMargin > 0 && front->top == 10 && front->bottom == 14 && front->h == 240);
+    gvkReadWide(picture, front->x, front->y, mapWidth, 240);
+    gpuReadVram(native);
+    CHECK(native[216 * 1024 + 100] != picture[226 * mapWidth + mapMargin + 100]);
+    RECT townGrab = {0, 0, 320, 224};
+    MoveImage(&townGrab, 704, 256);
+    DrawSync(0);
+    townGrab.x = 704;
+    townGrab.y = 256;
+    CHECK(pcWideCaptureReadFrame(&townGrab, captured, 2048 * 256, &grabMargin, &grabTop, &grabBottom));
+    CHECK(grabMargin == mapMargin && grabTop == 10 && grabBottom == 6);
+    CHECK(memcmp(picture, captured, mapWidth * 240 * 2) == 0);
     presentSetExpandedVertical(1);
     pcWideSetMode(PC_WIDE_FIELD);
     presentSetAspectText("16:9");

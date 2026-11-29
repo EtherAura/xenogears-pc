@@ -778,6 +778,8 @@ extern unsigned selectChordFilter(unsigned live) __attribute__((weak));
 /* backlog.c: the dialogue backlog's key (H) and pad chord (Select+Square). */
 extern int backlogKey(int scancode, int mod) __attribute__((weak));
 extern void backlogPad(unsigned buttons) __attribute__((weak));
+/* statepad.c: save states' chords (Select+R1 saves, Select+L1 loads). */
+extern void statePad(unsigned buttons) __attribute__((weak));
 
 static int keyBound(SDL_Scancode key);
 static void keyDown(SDL_Scancode key, SDL_Keymod mod) {
@@ -829,9 +831,12 @@ static void keyDown(SDL_Scancode key, SDL_Keymod mod) {
         presentCycleFill();
         break;
     case SDL_SCANCODE_F7:
-        /* Save states (savestate.h): F7 save, F8 load (Shift: undo the last
-         * load), F9 / Shift+F9 the next / previous slot. */
-        if (stateRequestSave != NULL) {
+        /* Save states (savestate.h): F7 save (Shift: undo the last save over a
+         * slot), F8 load (Shift: undo the last load), F9 / Shift+F9 the next /
+         * previous slot. */
+        if ((mod & SDL_KMOD_SHIFT) && stateUndoSave != NULL) {
+            stateUndoSave();
+        } else if (!(mod & SDL_KMOD_SHIFT) && stateRequestSave != NULL) {
             stateRequestSave(stateSelectedSlot());
         }
         break;
@@ -1459,6 +1464,9 @@ void padVBlank(void) {
     }
     if (backlogPad != NULL) {
         backlogPad((unsigned)(port1 | live1)); /* the dialogue backlog's (backlog.c) */
+    }
+    if (statePad != NULL) {
+        statePad((unsigned)(port1 | live1)); /* save states' (statepad.c) */
     }
     if (!scripted && selectChordFilter != NULL) {
         live1 = (u16)selectChordFilter(live1); /* ... and Select in one is not the game's (selectchord.h) */

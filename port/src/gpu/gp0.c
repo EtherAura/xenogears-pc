@@ -127,6 +127,13 @@ static struct {
     int sceneRaster;
     int anisotropy, anisotropyScale;
     float sceneZ;
+    /* What the scene's polygons span (scene.c): the nearest and farthest depth
+     * a vertex carried (0: none yet), and of the scenery's vertices in the wide
+     * pass the four farthest out along the diagonals (wide target pixels): a
+     * flat picture's corners. */
+    float sceneNearest, sceneFarthest;
+    int sceneCorners;
+    float sceneCorner[4][2], sceneCornerKey[4];
     /* Complete face canvas for the current polygon, before raster clipping.
      * Upload history is bounded and can forget an otherwise unchanged face. */
     TextureRequest portraitSource;
@@ -989,8 +996,21 @@ static void hiVertex(HiVertex* o, float x, float y, float u, float v, float r, f
 
 /* The vertex's own view depth in place of its slot's, where the GTE gave one. */
 static void sceneVertexZ(HiVertex* o, const PVertex* p) {
-    if (!SCENE_Z_IS_DEPTH(o->z) || p->depth <= 0) return;
-    o->z = o->z < 0 ? -p->depth : p->depth;
+    if (!SCENE_Z_IS_DEPTH(o->z)) return;
+    if (p->depth > 0) o->z = o->z < 0 ? -p->depth : p->depth;
+    float z = fabsf(o->z);
+    if (gp.sceneNearest <= 0 || z < gp.sceneNearest) gp.sceneNearest = z;
+    if (z > gp.sceneFarthest) gp.sceneFarthest = z;
+    if (!gp.wide || o->z < 0) return;
+    /* Top left, bottom right, top right, bottom left. */
+    float key[4] = {o->x + o->y, -(o->x + o->y), o->y - o->x, o->x - o->y};
+    for (int k = 0; k < 4; k++) {
+        if (gp.sceneCorners && key[k] >= gp.sceneCornerKey[k]) continue;
+        gp.sceneCornerKey[k] = key[k];
+        gp.sceneCorner[k][0] = o->x;
+        gp.sceneCorner[k][1] = o->y;
+    }
+    gp.sceneCorners = 1;
 }
 
 static void hiSpriteCellUv(HiVertex* o, const PVertex* p) {
@@ -1006,9 +1026,20 @@ static void hiSpriteCellUv(HiVertex* o, const PVertex* p) {
 }
 
 void gp0SceneDepth(int on, float z) {
-    if (on && !gp.sceneOn) gp.scratchOn = gp.stagedCount = 0; /* a scene's walk starts: nothing staged yet */
+    if (on && !gp.sceneOn) { /* a scene's walk starts: nothing staged or measured yet */
+        gp.scratchOn = gp.stagedCount = 0;
+        gp.sceneNearest = gp.sceneFarthest = 0;
+        gp.sceneCorners = 0;
+    }
     gp.sceneOn = on;
     gp.sceneZ = on ? z : SCENE_Z_NONE;
+}
+
+void gp0SceneSpan(SceneSpan* out) {
+    out->nearest = gp.sceneNearest;
+    out->farthest = gp.sceneFarthest;
+    out->corners = gp.sceneCorners;
+    memcpy(out->corner, gp.sceneCorner, sizeof(out->corner));
 }
 
 int gp0SceneOn(void) { return gp.sceneOn; }
@@ -2746,6 +2777,14 @@ static void triangle(const PVertex* a, const PVertex* b, const PVertex* c, uint3
         if (interpolationWavePacket() || (hi&&interpolationCaptureSample()&&a->precise&&b->precise&&c->precise)) {
             int uv[4];triangleReads(NULL,a,b,c,tpage,clut,uv);
             recordCapturedTriangle(a,b,c,mode,tpage|clut<<16,uvWord(uv[0],uv[2]),uvWord(uv[1],uv[3]),perimeter,hi);
+        } else if (interpolationTransitionPacket()) {
+            /* A transition's piece wholly outside the draw area is recorded
+             * too (interpolationDrawPolygons). No walk gives its texels: the
+             * vertices' range without the last texel each way, which a walk
+             * never reaches and which lies past the capture at its edge. */
+            int uv[4];triangleReads(NULL,a,b,c,tpage,clut,uv);
+            recordCapturedTriangle(a,b,c,mode,tpage|clut<<16,uvWord(uv[0],uv[2]),
+                                   uvWord(uv[1]>uv[0]?uv[1]-1:uv[1],uv[3]>uv[2]?uv[3]-1:uv[3]),perimeter,hi);
         }
         if (hi) {
             hiSliver(a, b, c, mode, tpage, clut, perimeter);
@@ -3255,6 +3294,59 @@ static GtePrecise packetProjection[4];
 /* GP0 walks the packet for VRAM, the wide copy and motion capture. An
  * address/word match is the same in each, even though their clip and
  * offsets differ. Check only the vertices this particular draw needs. */
+/*
+ * The size limit in the wide picture. The PS1 does not draw a polygon with an
+ * edge of 1024 pixels across or 512 down (edgeTooLong), and a scene is built
+ * so that this never shows in the 4:3 picture: a wall beside a close-up fills
+ * no pixel of it, or is hidden behind what the close-up shows. Beside the
+ * picture nothing hides it (field 14: the camera on Fei's painting, the
+ * room's walls in the margins, each a quad more than 512 lines high). So the
+ * wide pass draws the triangles the limit took where only it draws: in the
+ * margins and in the extra rows above and below, never in the 4:3 picture's
+ * own pixels, which stay the PS1's.
+ *
+ * Only projected scene surfaces whose vertices are where the GTE put them: a
+ * vertex at the GTE's limit (-1024 or 1023, psx-spx "GTE Saturation") is a
+ * clamped one and the triangle's shape is not known; a polygon textured from
+ * a screen capture (a transition's shards) or moved for the wide picture
+ * keeps the PS1's rule.
+ */
+static int wideOversizedWanted(const PVertex* v, int n) {
+    if (!gp.wide || gp.wideTex) return 0;
+    if (gp.clipX0 >= gp.wd.edgeX0 && gp.clipX1 <= gp.wd.edgeX1 && gp.clipY0 >= gp.wd.edgeY0 &&
+        gp.clipY1 <= gp.wd.edgeY1) return 0; /* no margin, no extra rows */
+    int kind = gp.pkt && gp.pkt->classified ? gp.pkt->texClass : PC_TEX_3D;
+    if (!projectedSurface(kind) || (gp.pkt != NULL && gp.pkt->dx != 0)) return 0;
+    for (int k = 0; k < n; k++) {
+        if (v[k].x <= -1024 || v[k].x >= 1023 || v[k].y <= -1024 || v[k].y >= 1023) return 0;
+    }
+    return 1;
+}
+
+static void wideOversized(const PVertex* v, int quad, int firstInvalid, int secondInvalid, uint32_t mode,
+                          uint32_t tpage, uint32_t clut, const GtePrecise* projected) {
+    const VRect all = {gp.clipX0, gp.clipY0, gp.clipX1, gp.clipY1};
+    int cx0 = all.x0 > gp.wd.edgeX0 ? all.x0 : gp.wd.edgeX0;
+    int cx1 = all.x1 < gp.wd.edgeX1 ? all.x1 : gp.wd.edgeX1;
+    /* Left and right of the 4:3 picture at every row, then above and below it. */
+    const VRect part[4] = {
+        {all.x0, all.y0, all.x1 < gp.wd.edgeX0 - 1 ? all.x1 : gp.wd.edgeX0 - 1, all.y1},
+        {all.x0 > gp.wd.edgeX1 + 1 ? all.x0 : gp.wd.edgeX1 + 1, all.y0, all.x1, all.y1},
+        {cx0, all.y0, cx1, all.y1 < gp.wd.edgeY0 - 1 ? all.y1 : gp.wd.edgeY0 - 1},
+        {cx0, all.y0 > gp.wd.edgeY1 + 1 ? all.y0 : gp.wd.edgeY1 + 1, cx1, all.y1}};
+    int first = firstInvalid ? 0 : 1;
+    int count = firstInvalid && secondInvalid ? 4 : 3;
+    for (int k = 0; k < 4; k++) {
+        if (part[k].x0 > part[k].x1 || part[k].y0 > part[k].y1) continue;
+        gp.clipX0 = part[k].x0; gp.clipY0 = part[k].y0; gp.clipX1 = part[k].x1; gp.clipY1 = part[k].y1;
+        /* Pieces 9..12: widePolygonSides and verticalPolygonBands use 1..8. */
+        recordPolygon(v + first, count, mode, tpage | clut << 16, projected, 9 + (unsigned)k);
+        if (firstInvalid) triangle(&v[0], &v[1], &v[2], mode, tpage, clut, quad ? 5 : 7);
+        if (secondInvalid) triangle(&v[1], &v[2], &v[3], mode, tpage, clut, 6);
+    }
+    gp.clipX0 = all.x0; gp.clipY0 = all.y0; gp.clipX1 = all.x1; gp.clipY1 = all.y1;
+}
+
 static const GtePrecise* polygonProjection(const uint32_t* const* addresses, const uint32_t* words,
                                            int first, int count) {
     for (int i = first; i < first + count; i++) {
@@ -3371,7 +3463,9 @@ static void polygon(void) {
     int firstInvalid = edgeTooLong(&v[0], &v[1]) || edgeTooLong(&v[1], &v[2]) || edgeTooLong(&v[2], &v[0]);
     int secondInvalid = quad && (edgeTooLong(&v[1], &v[2]) || edgeTooLong(&v[1], &v[3]) ||
                                  edgeTooLong(&v[3], &v[2]));
-    if (firstInvalid && (!quad || secondInvalid)) return;
+    int allInvalid = firstInvalid && (!quad || secondInvalid);
+    int oversized = (firstInvalid || secondInvalid) && wideOversizedWanted(v, n);
+    if (allInvalid && !oversized) return;
     for (int k = 0; k < n; k++) {
         decodeXY(&v[k], raw_[k]);
         v[k].precise = 0;
@@ -3423,7 +3517,7 @@ static void polygon(void) {
         if (!gp.texWindow && (int16_t)hi-u == extent-1 && (int16_t)(hi >> 16)-vv == extent-1)
             gp.portraitSource = (TextureRequest){(uint16_t)tpage,(uint16_t)clut,0,u,vv,extent,extent,0,0};
     }
-    if (gp.wide && wideExtends(textured)) {
+    if (gp.wide && wideExtends(textured) && !allInvalid) {
         verticalPolygonBands(v, n, textured, mode, tpage, clut);
         widePolygonSides(v, n, textured, mode, tpage, clut, 0);
     }
@@ -3452,17 +3546,27 @@ static void polygon(void) {
     }
     /* Retail skips only the oversized half of a quad. Capture the other
      * triangle too. A topology change holds just this face in replay. */
-    int first = firstInvalid ? 1 : 0;
-    int visible = firstInvalid || secondInvalid ? 3 : n;
-    const GtePrecise* projected = interpolationGeometryPacket() ?
-        polygonProjection(addr, raw_, first, visible) : NULL;
-    recordPolygon(v + first, visible, mode, tpage | clut << 16, projected, 0);
-    /* psx-spx "GPU Render Polygon Commands / Notes": a quad is the triangle
-     * (v0, v1, v2), then (v1, v2, v3), each in packet order (which matters
-     * for buildSpans' reference vertex). */
-    if (!firstInvalid) triangle(&v[0], &v[1], &v[2], mode, tpage, clut, quad ? 5 : 7);
-    if (quad && !secondInvalid) {
-        triangle(&v[1], &v[2], &v[3], mode, tpage, clut, 6);
+    if (!allInvalid) {
+        int first = firstInvalid ? 1 : 0;
+        int visible = firstInvalid || secondInvalid ? 3 : n;
+        const GtePrecise* projected = interpolationGeometryPacket() ?
+            polygonProjection(addr, raw_, first, visible) : NULL;
+        recordPolygon(v + first, visible, mode, tpage | clut << 16, projected, 0);
+        /* psx-spx "GPU Render Polygon Commands / Notes": a quad is the triangle
+         * (v0, v1, v2), then (v1, v2, v3), each in packet order (which matters
+         * for buildSpans' reference vertex). */
+        if (!firstInvalid) triangle(&v[0], &v[1], &v[2], mode, tpage, clut, quad ? 5 : 7);
+        if (quad && !secondInvalid) {
+            triangle(&v[1], &v[2], &v[3], mode, tpage, clut, 6);
+        }
+    }
+    if (oversized) {
+        /* The halves the size limit took, beside the 4:3 picture (wideOversized). */
+        int first = firstInvalid ? 0 : 1;
+        int count = firstInvalid && secondInvalid ? 4 : 3;
+        const GtePrecise* projected = interpolationGeometryPacket() ?
+            polygonProjection(addr, raw_, first, count) : NULL;
+        wideOversized(v, quad, firstInvalid, secondInvalid, mode, tpage, clut, projected);
     }
     gp.flatUvValid = 0;
     gp.spriteCellQuad = NULL;

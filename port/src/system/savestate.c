@@ -103,8 +103,10 @@ struct XgState {
     const char* part;
     int failed;
     char why[256];
-    int late; /* LIST: device reads may be queued (xgStateLate) */
+    int late; /* LIST, or a SAVE into the anchor: device reads may be queued (xgStateLate) */
     int wideFull; /* SAVE: include a compatible wide snapshot for older readers */
+    int nested; /* SAVE: a part saved aside first, then one chunk of the body (walk's wide.full) */
+    size_t lastData; /* SAVE: where the last chunk's bytes are in out */
 };
 
 int xgStateLoading(const XgState* s) {
@@ -187,7 +189,8 @@ typedef struct {
     int w, h, pitch;
     uint16_t* dst;
     size_t off;
-    int bound; /* 0: unbound, 1: dst, 2: listing.out + off, 3: complete chunk at index off */
+    int bound; /* 0: unbound, 1: dst, 2: listing.out + off, 3: complete chunk at index off,
+                * 4: lateBody + off (a body: the anchor's), 5: the same in a part saved aside */
 } LateRead;
 
 static LateRead* lates;
@@ -200,8 +203,12 @@ static struct {
     size_t cap;
 } listingSpare;
 
+/* The body the late reads of a save go into (bound 4): the anchor being taken (anchorTake). */
+static uint8_t* lateBody;
+static void lateBodyDone(void);
+
 int xgStateLate(XgState* s, int wide, int x, int y, int w, int h, uint16_t* dst, int pitch) {
-    if (s->mode != MODE_LIST || !s->late) {
+    if ((s->mode != MODE_LIST && s->mode != MODE_SAVE) || !s->late) {
         return 0;
     }
     ptrdiff_t at = gvkLateRead(wide, (VRect){x, y, x + w - 1, y + h - 1});
@@ -249,6 +256,30 @@ static int lateBind(const void* p, size_t n, int keep, size_t off, int entry, in
     return any;
 }
 
+/* A chunk of a body saved from p, its bytes at `off`: the late reads whose pixels lie in it
+ * go into the body (a body is packed bytes: no alignment, so they are copied as bytes). */
+static void lateBindBody(const XgState* s, const void* p, size_t n, size_t off) {
+    for (int i = 0; i < lateCount; i++) {
+        LateRead* l = &lates[i];
+        uintptr_t start = (uintptr_t)p, d = (uintptr_t)l->dst;
+        size_t span = ((size_t)(l->h - 1) * (size_t)l->pitch + (size_t)l->w) * 2;
+        if (!l->bound && d >= start && d - start <= n && span <= n - (d - start)) {
+            l->bound = s->nested ? 5 : 4;
+            l->off = off + (size_t)(d - start);
+        }
+    }
+}
+
+/* A part saved aside is now the chunk at `off` of the body: its late reads follow it there. */
+static void lateBindNested(size_t off) {
+    for (int i = 0; i < lateCount; i++) {
+        if (lates[i].bound == 5) {
+            lates[i].bound = 4;
+            lates[i].off += off;
+        }
+    }
+}
+
 static StateChunkRef* listed;
 
 void stateLateFinish(void) {
@@ -258,7 +289,14 @@ void stateLateFinish(void) {
     const uint16_t* px = gvkLateWait();
     for (int i = 0; px != NULL && i < lateCount; i++) {
         const LateRead* l = &lates[i];
-        if (l->bound == 0) {
+        if (l->bound == 0 || l->bound == 5) {
+            continue;
+        }
+        if (l->bound == 4) {
+            for (int y = 0; lateBody != NULL && y < l->h; y++) {
+                memcpy(lateBody + l->off + (size_t)y * (size_t)l->pitch * 2, px + l->at + (ptrdiff_t)y * l->w,
+                       (size_t)l->w * 2);
+            }
             continue;
         }
         if (l->bound == 3) {
@@ -276,6 +314,7 @@ void stateLateFinish(void) {
         }
     }
     lateCount = 0;
+    lateBodyDone();
 }
 
 void xgStateIoAside(XgState* s, const char* name, void* p, size_t n) {
@@ -329,6 +368,10 @@ void xgStateIo(XgState* s, const char* name, void* p, size_t n) {
         }
         if (n > 0) {
             memcpy(s->out + s->size, p, n);
+        }
+        s->lastData = s->size;
+        if (s->late && lateCount > 0) {
+            lateBindBody(s, p, n, s->size);
         }
         s->size += n;
         return;
@@ -527,10 +570,11 @@ static void walk(XgState* s) {
     for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]) && !s->failed; i++) {
         s->part = parts[i].name;
         if (s->wideFull && parts[i].io == wideStateIo) {
-            XgState exact = {.mode = MODE_SAVE, .part = s->part};
+            XgState exact = {.mode = MODE_SAVE, .part = s->part, .late = s->late, .nested = 1};
             wideStateIo(&exact);
             wideStateIoFallback(s);
             xgStateIo(s, STATE_WIDE_FULL_CHUNK, exact.out, exact.size);
+            lateBindNested(s->lastData);
             free(exact.out);
         } else {
             parts[i].io(s);
@@ -572,6 +616,7 @@ static const char* serialOf(int disc) {
 #endif
 }
 
+/* body NULL: its hash is left for later (the anchor's, hashed when a save writes it). */
 static void fillHeader(StateHeader* h, size_t bodySize, const uint8_t* body) {
     memset(h, 0, sizeof(*h));
     memcpy(h->buildId, stateBuildId(), 16);
@@ -598,7 +643,7 @@ static void fillHeader(StateHeader* h, size_t bodySize, const uint8_t* body) {
     h->thumbW = STATE_THUMB_W;
     h->thumbH = STATE_THUMB_H;
     h->bodySize = bodySize;
-    h->bodyHash = stateHash(body, bodySize, 0);
+    h->bodyHash = body != NULL ? stateHash(body, bodySize, 0) : 0;
 }
 
 static uint8_t expand5(unsigned v) {
@@ -675,7 +720,21 @@ typedef struct {
     uint8_t* thumb;
     uint8_t* body;
     int portable; /* require a portable trailer (stateportable.h) */
+    int slot;     /* a slot's save (1..STATE_SLOTS): the state it replaces is kept (replacedPath); else 0 */
+    uint8_t* exact; /* a slot saved between safe points: the moment itself (body: the anchor, the safe point before) */
+    StateHeader exactHeader;
 } Job;
+
+/* The anchor: the last safe point's state, kept in memory so that a slot can be saved at once
+ * between safe points and still load in other builds ("the anchor" below has the whole of it). */
+typedef struct {
+    uint8_t* body; /* as a portable save takes it */
+    size_t size, cap;
+    StateHeader header; /* without the body's hash: the save that writes it hashes its copy */
+    uint32_t flags;     /* STATE_FLAG_PORTABLE, and STATE_FLAG_WIDE_FULL as taken */
+    int valid;
+    int owed; /* device pixels still on their way into body (stateLateFinish) */
+} Anchor;
 
 static SDL_AtomicInt serial; /* stateSerial */
 static SDL_Thread* worker;
@@ -683,16 +742,72 @@ static Job* job;
 static SDL_AtomicInt jobDone;
 static char jobNote[400];
 
+/* The state the last save over a slot replaced ("before the last save", STATE_REPLACED): one
+ * file, slot<n>.replaced.xgs, its name saying the slot it was in. */
+static int replacedName(int slot, char* out, size_t size) {
+    const char* dir = stateDir();
+    if (dir == NULL) {
+        return 0;
+    }
+    snprintf(out, size, "%s/slot%d.replaced.xgs", dir, slot);
+    return 1;
+}
+
+/* The slot the kept state was in, with its path; 0 when none is kept. */
+static int replacedPath(char* out, size_t size) {
+    for (int slot = 1; slot <= STATE_SLOTS; slot++) {
+        if (replacedName(slot, out, size) && SDL_GetPathInfo(out, NULL)) {
+            return slot;
+        }
+    }
+    return 0;
+}
+
+/* A slot's file, or the kept state's (STATE_REPLACED). */
+static int slotFile(int slot, char* out, size_t size) {
+    if (slot == STATE_REPLACED) {
+        return replacedPath(out, size) != 0;
+    }
+    return stateSlotPath(slot, out, size);
+}
+
+/* Before a save over a slot's state: that state becomes the kept one (the one kept before goes). */
+static int keepReplaced(const Job* j, char* kept, size_t size) {
+    char old[1100];
+    if (j->slot < 1 || !SDL_GetPathInfo(j->path, NULL) || !replacedName(j->slot, kept, size)) {
+        return 0;
+    }
+    for (int slot = replacedPath(old, sizeof old); slot != 0; slot = replacedPath(old, sizeof old)) {
+        if (!SDL_RemovePath(old)) {
+            return 0;
+        }
+    }
+    return SDL_RenamePath(j->path, kept);
+}
+
 static int workerMain(void* arg) {
     Job* j = arg;
-    char why[300];
+    char why[300], kept[1100];
     StatePortable portable;
+    if (j->exact != NULL) {
+        j->header.bodyHash = stateHash(j->body, (size_t)j->header.bodySize, 0); /* the anchor's, left for here */
+    }
     int carried = j->portable && statePortableMake(j->body, (size_t)j->header.bodySize, &portable, why, sizeof why);
+    int replaced = (!j->portable || carried) && keepReplaced(j, kept, sizeof kept);
     if ((!j->portable || carried) &&
-        stateFileWritePortable(j->path, &j->header, j->thumb, j->body, carried ? &portable : NULL, why, sizeof why)) {
-        snprintf(jobNote, sizeof jobNote, "State saved (%s)", j->what);
+        stateFileWriteExact(j->path, &j->header, j->thumb, j->body, carried ? &portable : NULL,
+                            j->exact != NULL ? &j->exactHeader : NULL, j->exact, why, sizeof why)) {
+        if (j->exact != NULL) {
+            snprintf(jobNote, sizeof jobNote, "State saved (%s). Other versions load it from %d s earlier", j->what,
+                     (int)((j->exactHeader.vblank - j->header.vblank + 59) / 60));
+        } else {
+            snprintf(jobNote, sizeof jobNote, "State saved (%s)", j->what);
+        }
     } else {
         snprintf(jobNote, sizeof jobNote, "State not saved (%s): %s", j->what, why);
+        if (replaced && !SDL_GetPathInfo(j->path, NULL)) {
+            SDL_RenamePath(kept, j->path); /* nothing was written: the slot as it was */
+        }
     }
     if (carried) {
         statePortableFree(&portable);
@@ -719,6 +834,7 @@ static void finishJob(int wait) {
     if (job != NULL) {
         free(job->thumb);
         free(job->body);
+        free(job->exact);
         free(job);
         job = NULL;
     }
@@ -729,8 +845,8 @@ static void finishAtExit(void) {
     finishJob(1);
 }
 
-/* Writes in the background (sync: here, before going on). Takes the body. */
-static void writeState(const char* path, const char* what, uint8_t* body, size_t size, int sync, uint32_t flags) {
+/* A write's job, the one before finished first; NULL when out of memory. */
+static Job* newJob(const char* path, const char* what) {
     static int registered;
     finishJob(1);
     if (!registered) {
@@ -738,19 +854,35 @@ static void writeState(const char* path, const char* what, uint8_t* body, size_t
         atexit(finishAtExit);
     }
     Job* j = calloc(1, sizeof(Job));
+    if (j != NULL) {
+        snprintf(j->path, sizeof j->path, "%s", path);
+        snprintf(j->what, sizeof j->what, "%s", what);
+    }
+    return j;
+}
+
+static void startJob(Job* j, int sync);
+
+/* Writes in the background (sync: here, before going on). Takes the body. */
+static void writeState(const char* path, const char* what, uint8_t* body, size_t size, int sync, uint32_t flags,
+                       int slot) {
+    Job* j = newJob(path, what);
     if (j == NULL) {
         free(body);
         return;
     }
-    snprintf(j->path, sizeof j->path, "%s", path);
-    snprintf(j->what, sizeof j->what, "%s", what);
     fillHeader(&j->header, size, body);
     j->thumb = thumbnail();
     j->body = body;
     j->portable = (flags & STATE_FLAG_PORTABLE) != 0;
+    j->slot = slot;
     j->header.flags |= flags;
     fprintf(stderr, "state: saving %s at vblank %u (audio dump frame %llu)\n", path, j->header.vblank,
             (unsigned long long)j->header.dumpFrames);
+    startJob(j, sync);
+}
+
+static void startJob(Job* j, int sync) {
     job = j;
     if (sync) {
         workerMain(j);
@@ -773,11 +905,183 @@ static uint8_t* capture(size_t* size, uint32_t flags) {
     s.mode = MODE_SAVE;
     s.wideFull = (flags & STATE_FLAG_WIDE_FULL) != 0;
     CPU_TIME_BEGIN(CPU_STATE);
+    stateLateFinish(); /* an anchor's pixels still on their way: this one reads the device itself */
     gp0StateFlush(); /* the batch ended: what the device drew can be read back */
     walk(&s);
     CPU_TIME_END(CPU_STATE);
     *size = s.size;
     return s.out;
+}
+
+/* ---- the anchor ------------------------------------------------------------------------ */
+
+/*
+ * A slot must load in other builds, and another build can only take a state up at a safe point
+ * (it has no use for this build's stack). Between safe points (a movie, a battle event, a
+ * prompt: seconds to minutes) a save would have to wait for the next one. Instead the game
+ * keeps the state of the last safe point it passed, the anchor, and a slot saved between safe
+ * points is written at once as two states (statefile.h STATE_FLAG_EXACT): the anchor, portable
+ * as any slot, and the moment of the save, which this build loads. Another build loads the
+ * anchor: a little earlier, never later than the save, so nothing the player did after asking
+ * is in it.
+ *
+ * The anchor is taken at a safe point (stateSafePark) about once a second, as a rewind
+ * capture is: the game parked for a copy of its memory, the pixels only the device has copied
+ * behind the frame (xgStateLate) and in place by the next one, the clock going on. It costs a
+ * few milliseconds of the game thread, so it is taken only after a frame that had that much
+ * idle time (hwIdleSeconds), and at the latest every ANCHOR_LATEST vblanks. A load takes the
+ * loaded slot's own (the game may be put back between safe points); a rewind keeps it while
+ * it is still in the past; a restart drops it. Without one (before the first safe point of a
+ * run) a slot save waits for a safe point as it always did. XG_STATE_ANCHOR=0 turns it off.
+ */
+#define ANCHOR_EVERY 60   /* vblanks between two */
+#define ANCHOR_LATEST 600 /* ... at most, when no frame has had the room */
+#define SAFE_NEAR 6       /* a safe point within this many vblanks: a save waits for the next one */
+
+static struct {
+    Anchor ready; /* whole */
+    Anchor next;  /* the latest, perhaps still owed its device pixels; then ready (anchorSettle) */
+    int any;      /* one was taken or tried at vblank `tried` */
+    uint32_t tried;
+    int safeSeen; /* a safe point was passed at vblank lastSafe, in the timeline the game is in */
+    uint32_t lastSafe;
+    double idleAt; /* hwIdleSeconds at the last safe point */
+    double cost;   /* taking one, seconds of the game thread (a running mean) */
+    int on;        /* 0 unknown, 1 on, -1 off */
+} anchor = {.cost = 0.003};
+
+static void lateBodyDone(void) {
+    anchor.next.owed = 0;
+}
+
+static int anchorOn(void) {
+#ifdef XG_PORTABLE_SLOTS_OFF
+    return 0;
+#else
+    if (anchor.on == 0) {
+        const char* e = getenv("XG_STATE_ANCHOR");
+        anchor.on = (e != NULL && e[0] != '\0' && atoi(e) == 0) || getenv("XG_SLOWDOWN") != NULL || !statePortableOn()
+                        ? -1 : 1;
+    }
+    return anchor.on > 0;
+#endif
+}
+
+/* The latest anchor made whole. */
+static void anchorSettle(void) {
+    if (anchor.next.valid && !anchor.next.owed) {
+        Anchor was = anchor.ready;
+        anchor.ready = anchor.next;
+        anchor.next = was; /* its buffer, for the next one */
+        anchor.next.valid = 0;
+    }
+}
+
+/* The game is on another timeline (a restart, a load): its anchors are not this one's past. */
+static void anchorDrop(void) {
+    anchor.ready.valid = anchor.next.valid = 0;
+    anchor.any = 0;
+    anchor.safeSeen = 0;
+}
+
+/* The game went back to vblank `now` (a rewind): the anchors taken after it are its future. */
+static void anchorRewound(uint32_t now) {
+    if (anchor.next.valid && (int32_t)(now - anchor.next.header.vblank) < 0) {
+        anchor.next.valid = 0;
+    }
+    if (anchor.ready.valid && (int32_t)(now - anchor.ready.header.vblank) < 0) {
+        anchor.ready.valid = 0;
+    }
+    anchor.any = 0;
+    anchor.safeSeen = 0; /* (the game may be between safe points there) */
+}
+
+/* Whether a slot can be saved now, between safe points: an anchor is there. */
+static int anchorHeld(void) {
+    return anchorOn() && (anchor.ready.valid || anchor.next.valid);
+}
+
+int stateAvailable(const char** why);
+
+/* At a safe point: whether to take the anchor now. */
+static int anchorDue(void) {
+    double idle = hwIdleSeconds();
+    double had = idle - anchor.idleAt; /* the frame before's idle time */
+    anchor.idleAt = idle;
+    if (!anchorOn() || !stateAvailable(NULL)) {
+        return 0;
+    }
+    if (anchor.any) {
+        int32_t since = (int32_t)(hwVSyncCount() - anchor.tried);
+        if (since >= 0 && since < ANCHOR_EVERY) {
+            return 0;
+        }
+        if (since >= 0 && since < ANCHOR_LATEST && had < 2 * anchor.cost + 0.001) {
+            return 0; /* a frame with no room for it: a later one */
+        }
+    }
+    return 1;
+}
+
+/* On the host side of a park at a safe point: the anchor taken. */
+static void anchorTake(void) {
+    uint64_t t0 = SDL_GetTicksNS();
+    rewindSettle();    /* rewind's worker off its last capture's pixels: the device's copies go by turns */
+    stateLateFinish(); /* the anchor before's */
+    anchorSettle();
+    Anchor* a = &anchor.next;
+    XgState s;
+    memset(&s, 0, sizeof s);
+    s.mode = MODE_SAVE;
+    s.out = a->body;
+    s.cap = a->cap;
+    s.late = 1;
+    s.wideFull = wideStateNeedsFallback() != 0;
+    CPU_TIME_BEGIN(CPU_STATE);
+    gp0StateFlush();
+    walk(&s);
+    gvkLateSubmit(); /* the device's copies start now, not with the frame's drawing */
+    CPU_TIME_END(CPU_STATE);
+    a->body = s.out;
+    a->cap = s.cap;
+    a->size = s.size;
+    fillHeader(&a->header, s.size, NULL);
+    a->flags = STATE_FLAG_PORTABLE | (s.wideFull ? STATE_FLAG_WIDE_FULL : 0);
+    a->valid = 1;
+    a->owed = lateCount > 0;
+    lateBody = a->body;
+    anchor.any = 1;
+    anchor.tried = a->header.vblank;
+    double took = (double)(SDL_GetTicksNS() - t0) * 1e-9;
+    anchor.cost += (took - anchor.cost) / 8.0;
+    if (logOn()) {
+        fprintf(stderr, "state: anchor at vblank %u: %zu bytes in %.2f ms%s\n", a->header.vblank, a->size, took * 1e3,
+                a->owed ? " (device pixels to come)" : "");
+    }
+}
+
+/* After a load: the loaded file's own safe-point state is the anchor (a slot saved between
+ * safe points puts the game back there, and a save may follow before any safe point). */
+static void anchorFromFile(const char* path, int exact) {
+    StateHeader h;
+    uint8_t* body = NULL;
+    char why[200];
+    anchorDrop();
+    if (!anchorOn() || !stateFileReadHeader(path, &h, NULL) || !(h.flags & STATE_FLAG_PORTABLE) ||
+        memcmp(h.buildId, stateBuildId(), 16) != 0 || !stateFileReadStored(path, &h, &body, why, sizeof why)) {
+        return;
+    }
+    free(anchor.ready.body);
+    memset(&anchor.ready, 0, sizeof anchor.ready);
+    anchor.ready.body = body;
+    anchor.ready.size = anchor.ready.cap = (size_t)h.bodySize;
+    anchor.ready.header = h;
+    anchor.ready.flags = h.flags & (STATE_FLAG_PORTABLE | STATE_FLAG_WIDE_FULL);
+    anchor.ready.valid = 1;
+    if (!exact) {
+        anchor.safeSeen = 1; /* the game is at that safe point */
+        anchor.lastSafe = h.vblank;
+    }
 }
 
 static void loadedHooks(uint64_t dumpFrames) {
@@ -943,6 +1247,8 @@ int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_
 
 static void restore(const StateHeader* h, const uint8_t* body) {
     XgState s;
+    stateLateFinish();
+    anchorDrop(); /* (a slot's load takes the slot's own: serveLoad) */
     memset(&s, 0, sizeof s);
     s.mode = MODE_LOAD;
     s.in = body;
@@ -993,7 +1299,7 @@ void stateRestoreBoot(void) {
 
 /* ---- requests ----------------------------------------------------------------------------- */
 
-enum { REQ_NONE, REQ_SAVE, REQ_LOAD, REQ_REWIND, REQ_RESTART, REQ_RETURN };
+enum { REQ_NONE, REQ_SAVE, REQ_LOAD, REQ_REWIND, REQ_RESTART, REQ_RETURN, REQ_ANCHOR };
 
 static struct {
     int kind;
@@ -1002,6 +1308,7 @@ static struct {
     int sync;            /* write before going on (the harness) */
     int rewind;          /* REQ_REWIND: REWIND_CAPTURE or REWIND_BACK */
     int safe;            /* REQ_SAVE: only at a safe point (stateSafePark: a canonical state's) */
+    int exact;           /* ... a slot's, taken now between safe points with the anchor (stateVBlankPoint) */
     uint32_t notifyAt;   /* tell the player if a slot is still waiting at this vblank; 0: no note */
     int keep;            /* REQ_RESTART: the game kept in memory first (stateimage.h) */
     void (*entry)(void); /* REQ_RESTART: where the game starts again */
@@ -1109,6 +1416,7 @@ static void serveRestart(void) {
         fprintf(stderr, "state: the game kept in memory (%zu bytes) at vblank %u\n", size, kept.header.vblank);
     }
     rewindReset(); /* the history is the timeline left behind */
+    anchorDrop();
     gameStackRestart(req.entry); /* the game's frames are dropped: it starts at entry when the host switches back */
 }
 
@@ -1136,6 +1444,7 @@ static void request(int kind, int slot, const char* path) {
     req.slot = slot;
     req.sync = 0;
     req.safe = 0;
+    req.exact = 0;
     req.notifyAt = 0;
     if (path != NULL) {
         snprintf(req.path, sizeof req.path, "%s", path);
@@ -1234,13 +1543,24 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
     char path[1100];
     StateHeader h;
     memset(out, 0, sizeof(*out));
-    if (!stateSlotPath(slot, path, sizeof path) || !stateFileReadHeader(path, &h, &out->thumb)) {
+    if (!slotFile(slot, path, sizeof path) || !stateFileReadHeader(path, &h, &out->thumb)) {
         return 0;
     }
     out->exists = 1;
     out->usable = usable(&h, NULL, path, out->why, sizeof out->why) != LOADS_NOT;
     out->otherBuild = memcmp(h.buildId, stateBuildId(), 16) != 0;
     out->portable = (h.flags & STATE_FLAG_PORTABLE) != 0;
+    StateHeader moment;
+    if ((h.flags & STATE_FLAG_EXACT) && stateFileReadExactHeader(path, &moment)) {
+        /* Saved between safe points: this build loads the moment itself, another the safe point before. */
+        out->earlier = (int)((moment.vblank - h.vblank + 59) / 60);
+        if (!out->otherBuild && memcmp(moment.buildId, stateBuildId(), 16) == 0) {
+            out->exact = 1;
+            h.vblank = moment.vblank;
+            h.playTime = moment.playTime;
+            memcpy(h.label, moment.label, sizeof h.label);
+        }
+    }
     snprintf(out->appVersion, sizeof out->appVersion, "%s", h.appVersion);
     out->savedAt = h.savedAt;
     out->disc = (int)h.disc;
@@ -1259,7 +1579,7 @@ void stateInfoFree(XgStateInfo* info) {
 
 int stateDeleteSlot(int slot) {
     char path[1100];
-    if (!stateSlotPath(slot, path, sizeof path)) {
+    if (!slotFile(slot, path, sizeof path)) {
         return 0;
     }
     if (req.kind == REQ_SAVE && req.slot == slot) {
@@ -1271,6 +1591,52 @@ int stateDeleteSlot(int slot) {
     int ok = SDL_RemovePath(path);
     SDL_AddAtomicInt(&serial, 1);
     return ok;
+}
+
+int stateReplacedSlot(void) {
+    char path[1100];
+    return replacedPath(path, sizeof path);
+}
+
+int stateUndoSave(void) {
+    static int undone; /* this run's presses: which of the two is in the slot, when their times do not say */
+    char kept[1100], path[1100], aside[1108];
+    finishJob(1);
+    int slot = replacedPath(kept, sizeof kept);
+    if (slot == 0 || !stateSlotPath(slot, path, sizeof path)) {
+        note("No save to undo");
+        return 0;
+    }
+    /* The two change places, so the same again puts the newer state back. */
+    snprintf(aside, sizeof aside, "%s.aside", kept);
+    int both = SDL_GetPathInfo(path, NULL);
+    int ok = (!both || SDL_RenamePath(path, aside)) && SDL_RenamePath(kept, path) &&
+             (!both || SDL_RenamePath(aside, kept));
+    SDL_AddAtomicInt(&serial, 1);
+    if (!ok) {
+        note("Cannot undo the save to slot %d: %s", slot, SDL_GetError());
+        return 0;
+    }
+    StateHeader now, other;
+    undone = !undone;
+    int older = undone;
+    if (!both) {
+        older = 1;
+    } else if (stateFileReadHeader(path, &now, NULL) && stateFileReadHeader(kept, &other, NULL) &&
+               now.savedAt != other.savedAt) {
+        older = now.savedAt < other.savedAt;
+    }
+    undone = older && both;
+    if (!older) {
+        note("Slot %d has its newer state again (Shift+F7 again: the one before)", slot);
+        return -slot;
+    }
+    if (both) {
+        note("Slot %d is as it was before the last save over it (Shift+F7 again: the newer state)", slot);
+    } else {
+        note("Slot %d is as it was before the last save over it", slot);
+    }
+    return slot;
 }
 
 /* ---- the harness ---------------------------------------------------------------------- */
@@ -1414,6 +1780,16 @@ void stateVBlankPoint(void) {
     finishJob(0);
     harnessCheck(hwVSyncCount());
     if (req.kind == REQ_SAVE && req.safe) {
+        /* A slot, and no safe point lately: the game is between safe points (a movie, an event, a
+         * prompt). Saved now, with the last safe point's state for other builds (the anchor). */
+        if (req.slot > 0 && anchorHeld() &&
+            (!anchor.safeSeen || (int32_t)(hwVSyncCount() - anchor.lastSafe) > SAFE_NEAR)) {
+            if (parkAllowed()) {
+                req.exact = 1;
+                gameStackPark();
+            }
+            return;
+        }
         if (req.notifyAt != 0 && (int32_t)(hwVSyncCount() - req.notifyAt) >= 0) {
             note("Slot %d is waiting for a safe point to save", req.slot);
             req.notifyAt = 0;
@@ -1439,8 +1815,9 @@ static int parkAllowed(void) {
     if (hwWorldCurrent() != NULL || !gameStackActive()) {
         return 0; /* not the game's own world: later */
     }
+    int quiet = req.kind == REQ_REWIND || req.kind == REQ_ANCHOR; /* nothing the player asked for */
     if (getenv("XG_SLOWDOWN") != NULL || portOverlayCd() || (netplayActive != NULL && netplayActive())) {
-        if (req.kind != REQ_REWIND) {
+        if (!quiet) {
             note("Save states are off during the slowdown replay, XG_OVERLAY_CD and online sessions");
         }
         req.kind = REQ_NONE;
@@ -1452,7 +1829,7 @@ static int parkAllowed(void) {
      * would be undone by that put-back (xg-9mlq). Later, as for a card access. */
     if (cardBusy(0) || cardBusy(1) || portSavedModuleOnHeap() ||
         (vramBookkeepingHeld != NULL && vramBookkeepingHeld())) {
-        if (req.kind == REQ_REWIND) {
+        if (quiet) {
             req.kind = REQ_NONE; /* no capture now (the next park tries again) */
         }
         return 0; /* a memory card access or file in progress, or a picture between: at its end */
@@ -1462,12 +1839,69 @@ static int parkAllowed(void) {
 
 void stateSafePark(void) {
     safeAuditSafePoint();
-    if (req.kind == REQ_SAVE && req.safe && parkAllowed()) {
-        gameStackPark();
+    anchor.safeSeen = 1;
+    anchor.lastSafe = hwVSyncCount();
+    int due = anchorDue();
+    if (req.kind == REQ_SAVE && req.safe) {
+        if (parkAllowed()) {
+            gameStackPark();
+        }
+    } else if (req.kind == REQ_NONE && due) {
+        req.kind = REQ_ANCHOR;
+        if (parkAllowed()) {
+            gameStackPark();
+        }
+        if (req.kind == REQ_ANCHOR) {
+            req.kind = REQ_NONE; /* (not now: the next safe point) */
+        }
     }
 }
 
-static void serveSave(void) {
+/* A slot saved between safe points: the anchor and the game as it is now, in one file. 0 when
+ * the anchor is gone after all (the save goes on waiting for a safe point). */
+static int serveSaveExact(void) {
+    uint64_t t0 = SDL_GetTicksNS();
+    stateLateFinish();
+    anchorSettle();
+    const Anchor* a = &anchor.ready;
+    if (!a->valid || (int32_t)(hwVSyncCount() - a->header.vblank) < 0) {
+        return 0;
+    }
+    char what[64];
+    snprintf(what, sizeof what, "slot %d", req.slot);
+    uint8_t* copy = malloc(a->size ? a->size : 1); /* the anchor stays: the next save may need it too */
+    Job* j = copy != NULL ? newJob(req.path, what) : NULL;
+    if (j == NULL) {
+        free(copy);
+        note("State not saved (%s): out of memory", what);
+        return 1;
+    }
+    memcpy(copy, a->body, a->size);
+    size_t size;
+    j->exact = capture(&size, 0);
+    fillHeader(&j->exactHeader, size, j->exact);
+    j->thumb = thumbnail(); /* the picture at the save */
+    j->header = a->header;
+    j->header.flags |= a->flags;
+    j->header.savedAt = j->exactHeader.savedAt;
+    j->header.bodySize = a->size;
+    j->body = copy;
+    j->portable = 1;
+    j->slot = req.slot;
+    fprintf(stderr, "state: saving %s at vblank %u (audio dump frame %llu), with the safe point of vblank %u\n",
+            req.path, j->exactHeader.vblank, (unsigned long long)j->exactHeader.dumpFrames, j->header.vblank);
+    if (logOn()) {
+        fprintf(stderr, "state: captured %zu bytes in %.2f ms\n", size, (double)(SDL_GetTicksNS() - t0) * 1e-6);
+    }
+    startJob(j, req.sync);
+    return 1;
+}
+
+static int serveSave(void) {
+    if (req.exact) {
+        req.exact = 0;
+        return serveSaveExact();
+    }
     size_t size;
     uint64_t t0 = SDL_GetTicksNS();
     uint32_t flags = req.safe && req.slot > 0 ? STATE_FLAG_PORTABLE : 0;
@@ -1483,7 +1917,8 @@ static void serveSave(void) {
     if (logOn()) {
         fprintf(stderr, "state: captured %zu bytes in %.2f ms\n", size, (double)(SDL_GetTicksNS() - t0) * 1e-6);
     }
-    writeState(req.path, what, body, size, req.sync, flags);
+    writeState(req.path, what, body, size, req.sync, flags, req.slot > 0 ? req.slot : 0);
+    return 1;
 }
 
 static void serveLoad(void) {
@@ -1498,7 +1933,27 @@ static void serveLoad(void) {
         snprintf(name, sizeof name, "slot %d", req.slot);
         what = name;
     }
-    if (!stateFileRead(req.path, &h, &body, why, sizeof why)) {
+    /* A slot saved between safe points: this build's own loads the moment of the save, any
+     * other build the safe point before it (the file's state). */
+    StateHeader moment;
+    int exact = 0, earlier = -1;
+    if (stateFileReadExactHeader(req.path, &moment)) {
+        StateHeader file;
+        if (stateFileReadHeader(req.path, &file, NULL)) {
+            earlier = (int)((moment.vblank - file.vblank + 59) / 60);
+        }
+        if (memcmp(moment.buildId, stateBuildId(), 16) == 0 &&
+            stateFileReadExact(req.path, &moment, &body, why, sizeof why)) {
+            if (usable(&moment, body, req.path, why, sizeof why) == LOADS_RAW) {
+                h = moment;
+                exact = 1;
+            } else {
+                free(body);
+                body = NULL;
+            }
+        }
+    }
+    if (!exact && !stateFileRead(req.path, &h, &body, why, sizeof why)) {
         if (req.slot > 0 && strcmp(why, "there is no such file") == 0) {
             note("Slot %d is empty", req.slot);
         } else if (req.slot == STATE_UNDO && strcmp(why, "there is no such file") == 0) {
@@ -1549,7 +2004,7 @@ static void serveLoad(void) {
         now = capture(&nowSize, 0);
     }
     if (keepUndo && now != NULL) {
-        writeState(undo, "undo", now, nowSize, req.sync, 0);
+        writeState(undo, "undo", now, nowSize, req.sync, 0, 0);
     } else {
         free(now);
     }
@@ -1561,16 +2016,23 @@ static void serveLoad(void) {
         stackless = 0;
     }
     rewindReset(); /* the history belongs to the timeline left behind */
+    if (how == LOADS_RAW) {
+        anchorFromFile(req.path, exact);
+    }
     int64_t dropped = 0; /* values the converter left zero or could not place in this build */
     for (int32_t i = 0; i < conv.decodeWarningCount; i++) {
         dropped += conv.decodeWarnings[i].count;
     }
     stateConvertResultFree(&conv);
+    char from[64] = "";
+    if (how == LOADS_CONVERTED && earlier >= 0) {
+        snprintf(from, sizeof from, ", %d s before it was saved", earlier);
+    }
     if (req.slot > 0 && how == LOADS_CONVERTED && dropped > 0) {
-        note("Loaded slot %d (%s), converted from %s: %lld values not carried (the log lists them)", req.slot,
-             h.label, writer, (long long)dropped);
+        note("Loaded slot %d (%s), converted from %s%s: %lld values not carried (the log lists them)", req.slot,
+             h.label, writer, from, (long long)dropped);
     } else if (req.slot > 0 && how == LOADS_CONVERTED) {
-        note("Loaded slot %d (%s), converted from %s", req.slot, h.label, writer);
+        note("Loaded slot %d (%s), converted from %s%s", req.slot, h.label, writer, from);
     } else if (req.slot > 0) {
         note("Loaded slot %d (%s)", req.slot, h.label);
     } else if (req.slot == STATE_UNDO) {
@@ -1588,6 +2050,11 @@ void stateServe(void) {
     if (req.kind == REQ_NONE) {
         return;
     }
+    if (req.kind == REQ_ANCHOR) {
+        anchorTake(); /* as a rewind capture: in the frame's idle time, the clock going on */
+        req.kind = REQ_NONE;
+        return;
+    }
     if (req.kind == REQ_REWIND && req.rewind == REWIND_CAPTURE) {
         /* About a millisecond, in the frame's idle time: the clock goes on
          * (paused, every capture would put the game that much behind). */
@@ -1598,7 +2065,9 @@ void stateServe(void) {
     hwPause(1);
     hwPausedFrame();
     if (req.kind == REQ_REWIND) {
+        stateLateFinish(); /* (an anchor's pixels: not into a game put back) */
         rewindServe(req.rewind);
+        anchorRewound(hwVSyncCount());
     } else if (req.kind == REQ_RESTART) {
         rewindSettle();
         serveRestart();
@@ -1607,7 +2076,11 @@ void stateServe(void) {
         serveReturn();
     } else if (req.kind == REQ_SAVE) {
         rewindSettle(); /* a capture's late pixels first: they land where a save's snapshot goes */
-        serveSave();
+        if (!serveSave()) {
+            hwPausedFrame(); /* (the anchor went meanwhile: the save waits on for a safe point) */
+            hwPause(0);
+            return;
+        }
         const char* again = getenv("XG_STATE_RELOAD");
         if (req.sync && again != NULL && atoi(again) != 0) {
             serveLoad(); /* the harness: put back what was just saved (a load must change nothing) */

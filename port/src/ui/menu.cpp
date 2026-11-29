@@ -121,6 +121,13 @@ struct State {
     bool inContent;     // last frame the cursor was in the section (Esc and B leave it first)
     bool opened;        // a section is open: its pane across the panel, the commands' arc gone (user; Back brings it back)
     bool jumpFocus;     // a search result (or Ctrl+F) opened the section: the cursor goes where the row asks (options.h)
+    bool entered;       // this frame the cursor was put on the section's first control (enteredSection)
+    struct {
+        bool valid;     // the menu was open in this run
+        int section;
+        bool opened;    // a section's pane was open (else the commands' arc)
+        int arcTop;
+    } left;             // where the menu was when it last closed (menu_reopen: it opens there again)
     bool squarePressed; // the PS1 Square button pressed this frame (its key or gamepad input): reset the row
     ImGuiID contentId;  // the section pane, as an item of the menu window
     bool escapeFree;    // last frame nothing in the menu would take Esc or B
@@ -1212,6 +1219,20 @@ void settingsClickRestore(ImGuiWindow* content) {
     st.restoreContent = false;
 }
 
+// The commands' arc in a running game: the two sections used while playing first (Save states,
+// Memory cards), then the others as the enum has them. Before a game (the setup screen's
+// Settings) the enum's own order: there is nothing to save or load yet.
+void arcOrder(bool game, int* order) {
+    int n = 0;
+    if (game) {
+        order[n++] = STATES;
+        order[n++] = CARDS;
+    }
+    for (int i = 0; i < SECTION_COUNT; i++) {
+        if (!game || (i != STATES && i != CARDS)) order[n++] = i;
+    }
+}
+
 void drawFrame() {
     ImGuiIO& io = ImGui::GetIO();
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -1227,6 +1248,13 @@ void drawFrame() {
     const int extras = inSetup ? 3 : (st.preGameSettings ? 1 : 3);
     const int entries = sections + extras;
     st.section = std::clamp(st.section, 0, sections - 1);
+    // The arc's entries in order, and where each section is on it (the setup screen's own pages: as they are).
+    int order[SECTION_COUNT], place[SECTION_COUNT];
+    arcOrder(!st.setup, order);
+    for (int i = 0; i < SECTION_COUNT; i++) {
+        if (inSetup) order[i] = i;
+        place[order[i]] = i;
+    }
     auto leaveOrReturn = [&]() {
         if (st.preGameSettings) {
             st.preGameSettings = false;
@@ -1309,7 +1337,7 @@ void drawFrame() {
     // L1/R1: the previous and next section (at root, not inside a submenu screen or wizard).
     auto changeSection = [&](int step) {
         if (!inSetup) opt::clearSubmenu(st.section);
-        st.section = (st.section + step + sections) % sections;
+        st.section = order[(place[st.section] + step + sections) % sections];
         if (st.opened || st.inContent) {
             st.enterContent = true;
         } else {
@@ -1346,7 +1374,7 @@ void drawFrame() {
     // scoring can otherwise jump into the sheet beside them.
     int commandFocus = -1;
     if (st.focusSections) {
-        commandFocus = st.initialEntry >= 0 ? st.initialEntry : st.section;
+        commandFocus = st.initialEntry >= 0 ? st.initialEntry : place[st.section];
         st.initialEntry = -1;
     }
     if (g.NavWindow && g.NavWindow->ID == st.listWindow && st.arrowEntry >= 0 &&
@@ -1356,9 +1384,9 @@ void drawFrame() {
         if (step) {
             ImGui::NavMoveRequestCancel();
             commandFocus = (st.arrowEntry + step + entries) % entries;
-            if (commandFocus < sections && commandFocus != st.section) {
+            if (commandFocus < sections && order[commandFocus] != st.section) {
                 if (!inSetup) opt::clearSubmenu(st.section);
-                st.section = commandFocus;
+                st.section = order[commandFocus];
             }
             st.focusSections = true;
         } else if (g.NavMoveDir == ImGuiDir_Left || g.NavMoveDir == ImGuiDir_Right) {
@@ -1460,7 +1488,7 @@ void drawFrame() {
             else if (i == sections + 1) name = tr("Start");
             else name = tr("Quit");
         } else if (i < sections) {
-            name = tr(listNames[i]);
+            name = tr(listNames[order[i]]);
         } else if (st.preGameSettings) {
             name = tr("Back to start"); // i == sections
         } else if (i == sections) {
@@ -1495,9 +1523,9 @@ void drawFrame() {
                     st.quitAsk = true; // Quit: confirm first
                 }
             }
-        } else if (listEntry(i, name, st.section == i, L.command(slot), st.inContent, &focused)) {
-            if (st.section != i && !inSetup) opt::clearSubmenu(st.section);
-            st.section = i;
+        } else if (listEntry(i, name, st.section == order[i], L.command(slot), st.inContent, &focused)) {
+            if (st.section != order[i] && !inSetup) opt::clearSubmenu(st.section);
+            st.section = order[i];
             st.enterContent = true;
             st.opened = true;
             sfx::play(sfx::CHOOSE);
@@ -1512,8 +1540,8 @@ void drawFrame() {
             continue;
         }
         if (focused && !st.focusSections && !st.enterContent && !st.jumpFocus) {
-            if (st.section != i && !inSetup) opt::clearSubmenu(st.section);
-            st.section = i; // the section follows the cursor
+            if (st.section != order[i] && !inSetup) opt::clearSubmenu(st.section);
+            st.section = order[i]; // the section follows the cursor
         }
     }
     // The arrow where the cursor was when this frame began (a move shows
@@ -1638,6 +1666,7 @@ void drawFrame() {
         st.jumpFocus = false;
         st.enterContent = false;
     }
+    st.entered = st.enterContent;
     if (st.enterContent) {
         // The cursor on the section's first control (not choosing it).
         ImGui::FocusWindow(ImGui::GetCurrentWindow());
@@ -2125,7 +2154,9 @@ void run() {
     st.resetWanted = st.quitWanted = false;
     st.resetAsk = st.quitAsk = false;
     st.resetScroll = false;
-    st.section = st.setup ? st.setupSection : 0;
+    int first[SECTION_COUNT];
+    arcOrder(true, first);
+    st.section = st.setup ? st.setupSection : first[0];
     st.shownSection = -1;
     st.arrowEntry = -1;
     st.arcTop = 0; // the cursor starts on the first section
@@ -2133,6 +2164,19 @@ void run() {
     st.enterContent = st.wizard;
     st.inContent = false;
     st.opened = st.wizard;
+    st.jumpFocus = false;
+    // Where it was left (menu_reopen): the section, and with its pane open the pane as it was,
+    // its scroll and its cursor (ImGui still has them: nothing ran while the menu was closed).
+    // Not into the Extras, which would start at once: the cursor on their entry.
+    const bool resume = !st.setup && !st.backlog && !st.ask && st.left.valid && menuReopen();
+    if (resume) {
+        st.section = st.left.section;
+        st.arcTop = st.left.arcTop;
+        st.opened = st.left.opened && st.section != EXTRAS;
+        st.focusSections = !st.opened;
+        st.jumpFocus = st.opened;
+        if (st.opened) st.shownSection = st.section;
+    }
     st.escapeFree = false;
     st.padQuiet = true;
     st.emulatedMouse = false;
@@ -2159,7 +2203,7 @@ void run() {
     // ImGui's keys are as they were (uiEvent passes it the releases made while
     // closed), so a key held from the game is no press in the menu.
     ImGui::SetNavCursorVisible(!st.backlog);
-    if (!st.backlog) sectionsOpened();
+    if (!st.backlog) sectionsOpened(resume && st.opened);
     uint64_t next = SDL_GetTicksNS();
     while (true) {
         if (netplayMenuPoll()) break;
@@ -2231,6 +2275,9 @@ void run() {
     else SDL_HideCursor();
     ImGui::GetIO().ConfigFlags &= ~(ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange);
     st.open = false;
+    if (!st.setup && !st.backlog && !st.ask) {
+        st.left = {true, st.section, st.opened || opt::inSubmenu(st.section), st.arcTop};
+    }
     settingsSave();
     if (extrasJukeboxEnd) extrasJukeboxEnd();
     spuOutputPause(0);
@@ -2455,6 +2502,26 @@ void closeMenu() {
 
 bool padHeld(const char* button) {
     return buttonHeld(padButton(button), ImGui::GetIO().WantTextInput);
+}
+
+bool enteredSection() {
+    return st.entered;
+}
+
+bool menuReopen() {
+    static bool described;
+    if (!described) {
+        described = true;
+        settingsDescribe("menu_reopen", "menu_reopen: 1 (default) opens the F1 menu where it was left earlier in "
+                                        "this run (its section and its cursor); 0 always on the section list");
+    }
+    return settingsBool("menu_reopen", 1) != 0;
+}
+
+void setMenuReopen(bool on) {
+    menuReopen(); // (described)
+    settingsSetInt("menu_reopen", on ? 1 : 0);
+    settingsSave();
 }
 
 void showSetupSection(int section) {

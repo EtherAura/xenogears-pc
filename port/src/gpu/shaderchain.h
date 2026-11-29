@@ -6,7 +6,9 @@
  *
  * The setting present_shader names a .slangp preset or a single .slang
  * shader; empty, the default, is the ordinary picture. present_shader_params
- * keeps the parameters the player changed ("name=value;...").
+ * keeps the parameters the player changed ("name=value;..."), and
+ * present_shader_native the presets that take the picture at the PS1's
+ * resolution instead of the upscaled one ("path|path...").
  */
 #ifndef PORT_GPU_SHADERCHAIN_H
 #define PORT_GPU_SHADERCHAIN_H
@@ -94,6 +96,12 @@ const char* shaderChainError(void);
 /* Use this preset ("" or NULL: none); saved in the settings. Loading and
  * compiling happen at once; 1 when it is in use. */
 int shaderChainSetPath(const char* path);
+/* Which picture its preset takes: 0 the upscaled one (the display copy's, the
+ * default), 1 the PS1's resolution, the upscaled picture averaged down to it
+ * (what a RetroArch core gives: CRT presets count scanlines by it). Kept per
+ * preset in the settings; the picture's chain only (movies are 1x). */
+int shaderChainNative(void);
+void shaderChainSetNative(int on);
 /* Its passes (0: none in use), its parameters. */
 int shaderChainPasses(void);
 int shaderChainParamCount(void);

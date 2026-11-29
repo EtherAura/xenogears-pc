@@ -20,17 +20,24 @@
  *
  * Keys (pad.c): F7 save to the selected slot, F8 load it, F9 / Shift+F9 the
  * next / previous slot, Shift+F8 undo the last load (the game as it was
- * before it). F1 > Save states lists the slots. `xenogears --state FILE`
+ * before it), Shift+F7 undo the last save over a slot (the state it replaced
+ * is kept until the next such save). With state_buttons on (statepad.h),
+ * Select+R1 saves and Select+L1 loads on a gamepad. F1 > Save states shows
+ * the slots. `xenogears --state FILE`
  * starts from a state. Rewind (rewind.h, off by default) keeps the last
  * seconds as captures of the same kind: hold R or Select+L2 to go back. Linux x86-64 only for now (Windows: the game stack
  * and Battling's fibers need their own switch first).
  *
  * Portable slots (stateportable.h): in a build with a state schema, a slot
- * save waits for the next safe point (include/pc_state.h), normally the next
- * frame, and its file carries what another build needs to convert it at the
- * load; if none comes within 2 seconds (a movie, a prompt, the card's
- * directory scan) it is saved as before, for this build only. Rewind, the
- * undo slot and netplay keep raw states.
+ * is saved at a safe point (include/pc_state.h), normally the next frame, and
+ * its file carries what another build needs to convert it at the load. With
+ * no safe point near (a movie, a battle event, a prompt) it is saved at once
+ * all the same, as two states in one file: the last safe point the game
+ * passed, which it keeps a copy of (savestate.c "the anchor"), portable as
+ * any slot, and the moment of the save for this build (statefile.h
+ * STATE_FLAG_EXACT). Another build loads the safe point, a little earlier.
+ * Only before a run's first safe point does a slot save wait for one. Rewind,
+ * the undo slot and netplay keep raw states.
  *
  * Harness (headless tests, tools/statecheck.py):
  *   XG_STATE_SAVE=<vblank>:<file>[,<vblank>:<file>...]  save at the first
@@ -41,7 +48,8 @@
  *   XG_STATE_RELOAD=1      load each harness save right back (in the same run)
  *   XG_STATE_LOG=1         a line per park served
  *   XG_STATE_SLOT_SAVE=<vblank>:<slot>[,...]  from that vblank, save to the
- *                     slot as F7 does (a safe point's, else after 2 s as it is)
+ *                     slot as F7 does (at a safe point, or at once with the anchor)
+ *   XG_STATE_ANCHOR=0      no anchor: a slot save waits for a safe point
  *   XG_STATE_SLOT_LOAD=[<vblank>:]<slot>  load the slot as F8 does (another
  *                     build's converted), at the first park from that vblank
  *   XG_STATE_SCHEMA=<file>|none  this build's schema (stateportable.h)
@@ -156,6 +164,9 @@ void stateServe(void);
 
 #define STATE_SLOTS 10
 #define STATE_UNDO 0 /* the slot "Before the last load" */
+/* "Before the last save": the state the last save over a slot replaced, kept until the next
+ * one. Known to stateSlotInfo and stateDeleteSlot; never saved to or loaded from. */
+#define STATE_REPLACED (STATE_SLOTS + 1)
 
 void stateRequestSave(int slot) XG_STATE_WEAK;         /* 1..STATE_SLOTS */
 void stateRequestLoad(int slot) XG_STATE_WEAK;         /* 1..STATE_SLOTS, or STATE_UNDO */
@@ -183,10 +194,18 @@ typedef struct {
     int otherBuild;        /* saved by another build (an update, a rebuild): loads here only by converting */
     char appVersion[16];   /* the app's version that saved it, "" if unknown */
     int portable;          /* saved at a safe point: other builds convert it (else this build only) */
+    int exact;             /* saved between safe points by this build: it loads that very moment */
+    int earlier;           /* ... and another build the safe point before it: this many seconds earlier (else 0) */
 } XgStateInfo;
 int stateSlotInfo(int slot, XgStateInfo* out); /* 1 if a file is there */
 void stateInfoFree(XgStateInfo* info);
 int stateDeleteSlot(int slot);
+/* The slot the kept state (STATE_REPLACED) was in; 0 when none is kept. */
+int stateReplacedSlot(void);
+/* Undo the last save over a slot (Shift+F7): the kept state and the slot's change places, so the
+ * same again puts the newer one back. The slot when it now holds the earlier state, minus the
+ * slot when the newer one is back, or 0 with a note when nothing is kept. */
+int stateUndoSave(void) XG_STATE_WEAK;
 /* Changes whenever a slot's file changed (the menu reads the slots again). */
 int stateSerial(void);
 /* Whether this build saves portable slots (it has a state schema: stateportable.h). */

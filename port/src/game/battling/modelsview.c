@@ -113,6 +113,8 @@ void modelsBattlingState(void* root, s32 animation, XgVmState* state) {
     state->stopped = a == NULL || a->m0_data == NULL ||
                      (p->native && animation < 36 ? p->gear.mD0_status.bits.b11_animEnd
                                                   : a->m12_frame >= a->m0_data->m0_frameCount);
+    /* A looping type (battlingGearAnimInfo type 1) asks for its own restart as it ends. */
+    state->gameLoops = state->stopped && p->native && animation < 36 && (p->gear.mD0_status.flags & 0x10000000) != 0;
     state->eventFrame = a != NULL ? a->m12_frame : -1;
     state->tracks = a != NULL && a->m0_data != NULL && !state->stopped ? a->m0_data->m6_trackCount : 0;
 }

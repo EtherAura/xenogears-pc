@@ -25,12 +25,23 @@ and test them.
     statecheck.py inventory BUILD      every writable static of the platform
                                        objects is in
                                        port/src/system/savestate_inventory.txt
+    statecheck.py exact FILE OUT       the moment a slot saved between safe
+                                       points was saved at, as a state file
+                                       of its own (exit 1: FILE has none)
+    statecheck.py anchor FILE OUT      such a slot without that moment: the
+                                       safe point before it, the portable
+                                       slot every build reads
 
 The format: "XGSTATE\\0", u32 version, u32 header size, a 256-byte header at
 fixed offsets, the packed thumbnail, the packed body (statecodec.h: blocks
 of u32 raw size, u32 packed size, LZ77 sequences); a portable slot (flag 2)
 then has a trailer (statefile.h: "XGCANON\\0", the writer's schema hash, its
-safe point, the strings its pointers reach), read by read_trailer.
+safe point, the strings its pointers reach), read by read_trailer. A slot
+saved between safe points (flag 8) is the last safe point's portable state
+and holds the moment of the save for its own build after the packed
+thumbnail, inside the size the header gives for it (statefile.h: "XGEXACT\0",
+u32 1, u32 0, u64 size, a state file's header and packed body, u64 the
+section's size), read by exact_section.
 """
 
 from __future__ import annotations
@@ -50,6 +61,7 @@ ROOT = next((p for p in Path(__file__).absolute().parents if (p / "config" / "us
 HEADER_SIZE = 256
 FLAG_PORTABLE = 2  # statefile.h STATE_FLAG_PORTABLE
 FLAG_WIDE_FULL = 4  # statefile.h STATE_FLAG_WIDE_FULL
+FLAG_EXACT = 8  # statefile.h STATE_FLAG_EXACT
 
 
 # ---- the format ---------------------------------------------------------------------------
@@ -216,6 +228,38 @@ def _unwrap_wide_body(body: bytes) -> bytes:
     raise ValueError("damaged widescreen snapshot")
 
 
+def exact_section(data: bytes) -> tuple[int, int] | None:
+    """Where a state file's exact section is (statefile.h STATE_FLAG_EXACT): its start and end in the file;
+    None when the file has none. ValueError when it is damaged."""
+    if data[:8] != b"XGSTATE\0" or not struct.unpack_from("<I", data, 180)[0] & FLAG_EXACT:
+        return None
+    end = HEADER_SIZE + struct.unpack_from("<I", data, 216)[0]
+    n = struct.unpack_from("<Q", data, end - 8)[0] if end <= len(data) else 0
+    start = end - n
+    if n < 24 + HEADER_SIZE + 8 or start < HEADER_SIZE or data[start:start + 8] != b"XGEXACT\0" or \
+            struct.unpack_from("<II", data, start + 8) != (1, 0) or \
+            struct.unpack_from("<Q", data, start + 16)[0] != n - 32:
+        raise ValueError("a damaged exact section")
+    return start, end
+
+
+def exact_state(data: bytes) -> bytes | None:
+    """The moment of the save as a state file's bytes (a header, no thumbnail, the packed body)."""
+    at = exact_section(data)
+    return None if at is None else data[at[0] + 24:at[1] - 8]
+
+
+def without_exact(data: bytes) -> bytes:
+    """The file without its exact section: the portable slot of the safe point before."""
+    at = exact_section(data)
+    if at is None:
+        return data
+    head = bytearray(data[:HEADER_SIZE])
+    struct.pack_into("<I", head, 180, struct.unpack_from("<I", head, 180)[0] & ~FLAG_EXACT)
+    struct.pack_into("<I", head, 216, at[0] - HEADER_SIZE)
+    return bytes(head) + data[HEADER_SIZE:at[0]] + data[at[1]:]
+
+
 def read_state(path: Path) -> tuple[dict, bytes]:
     data = path.read_bytes()
     if data[:8] != b"XGSTATE\0":
@@ -301,6 +345,25 @@ def cmd_info(args) -> int:
     if t is not None:
         print(f"{'portable':11} schema {t['schemaHash']}, safe point {t['safePoint']:#x}, {len(t['strings'])} strings "
               f"({sum(len(v) for v in t['strings'].values())} bytes)")
+    moment = exact_state(Path(args.file).read_bytes())
+    if moment is not None:
+        build, vblank = moment[16:32].hex(), struct.unpack_from("<I", moment, 60)[0]
+        print(f"{'exact':11} vblank {vblank} ({vblank - h['vblank']} after the safe point), build {build}, "
+              f"{struct.unpack_from('<Q', moment, 200)[0]} bytes")
+    return 0
+
+
+def cmd_exact(args) -> int:
+    moment = exact_state(Path(args.file).read_bytes())
+    if moment is None:
+        print(f"{args.file}: no exact section", file=sys.stderr)
+        return 1
+    Path(args.out).write_bytes(moment)
+    return 0
+
+
+def cmd_anchor(args) -> int:
+    Path(args.out).write_bytes(without_exact(Path(args.file).read_bytes()))
     return 0
 
 
@@ -1008,6 +1071,11 @@ def main() -> int:
     p = sub.add_parser("chunks")
     p.add_argument("file")
     p.set_defaults(fn=cmd_chunks)
+    for name, fn in (("exact", cmd_exact), ("anchor", cmd_anchor)):
+        p = sub.add_parser(name)
+        p.add_argument("file")
+        p.add_argument("out")
+        p.set_defaults(fn=fn)
     p = sub.add_parser("diff")
     p.add_argument("a")
     p.add_argument("b")

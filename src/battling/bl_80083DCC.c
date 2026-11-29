@@ -502,6 +502,8 @@ void updateBattlingGearGlowLights(BattlingScene* scene, BattlingGear* gear, s32 
 
 #ifdef PLATFORM_PC
 static const void* pcBattlingUiTag;
+void pcBattleShatterMenu(void); /* include/pc_arena.h (battle) */
+int pcArenaBattlingSongChosen(void); /* include/pc_arena.h: the players' own song plays */
 #endif
 
 /* Battle scene draw: camera, gears, lights, ring wall, radar, backdrop. */
@@ -1134,7 +1136,8 @@ top:
     if (battlingFireFade != 0) {
         battlingFireAnimating = 1;
 #ifdef PLATFORM_PC
-        if (battlingMusic != NULL) /* none when started from the kernel menu: the PS1 writes low RAM */
+        /* none when started from the kernel menu (the PS1 writes low RAM); the players' chosen song keeps its tempo */
+        if (battlingMusic != NULL && !pcArenaBattlingSongChosen())
 #endif
         setMusicInstanceTempo(battlingMusic, 0x158, 0);
         battlingSpeedScale = 0x200;
@@ -2416,6 +2419,7 @@ void battlingMain(void) {
         task = pcBattlingRestart(&prev);
         goto loop;
     }
+    pcBattleShatterMenu(); /* a Battle arena match from the menu: its picture shatters first (include/pc_arena.h) */
 #endif
     initBattlingSystem();
     task = createBattlingThread(battlingMainTaskTable[battlingMainTaskIndex], 0, (void*)0x801FE000, 0x400);

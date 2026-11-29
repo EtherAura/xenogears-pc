@@ -1452,6 +1452,7 @@ void battlingBlock(void (*resumeGame)()) {
         ImGui::BeginDisabled(!available);
         if (ImGui::Button(tr("Go to the arena"))) {
             if (pcArenaMatchStart(ARENA_MATCH_BATTLING, 0, 0, nullptr, 0)) {
+                needsArenaPicture = true; // the menu shatters into Battling (system/arena.c)
                 sfx::play(sfx::CHOOSE);
                 resumeGame();
             } else {

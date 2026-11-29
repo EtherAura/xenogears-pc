@@ -29,7 +29,9 @@
  *   - Battling: kernel mode 4, Battling's main menu (BONUS BATTLING >
  *     PLAYER1 VS PLAYER2), with the kept game's story progress (field
  *     variable 0: the Gear list) and Battling's records and bonus settings
- *     (gameState + 0x2344); Every Gear as in a field's session;
+ *     (gameState + 0x2344); Every Gear as in a field's session; no boot
+ *     logo, and asked from the menu its first start shatters the menu's
+ *     picture as a battle's start does (pcBattleShatterMenu, src/battle);
  *   - a versus battle: field 22 at the story's start (field variable 0 = 0),
  *     the party chosen, the formation asked for at once, as XG_VERSUS asks:
  *     the battle starts when the field first lets the party walk (on disc 1
@@ -564,6 +566,7 @@ static struct {
     uint32_t askedAt; /* the vblank asked at */
     XgPartyRecord records[2]; /* party vs party: player 1's and player 2's parties (checked) */
     int stage;        /* mirror match, party vs party: the stage as arena_stage gives it (0 the match's own) */
+    int intro;        /* Battling: its first start, which shatters the menu's picture (pcArenaHoldBattleIntro) */
 } M;
 /* The checked online match records, reapplied on every session boot. */
 static struct {
@@ -641,17 +644,25 @@ int pcArenaUploadMenuShatter(void) {
     return margin;
 }
 
-/* Hold the settings page on screen until the new battle can draw its shatter. */
+/* kernelMain, where the boot logo would show: 1 when this boot is an arena
+ * match's (it shows none: the match opens on its own start). Hold the settings
+ * page on screen until the new mode can draw its shatter: a versus battle's
+ * own start, or Battling's first start from the menu (pcBattleShatterMenu, the
+ * menu's picture captured as the menu closed); a Battling rematch or reset
+ * goes straight back in. */
 int pcArenaHoldBattleIntro(void) {
     const char* versus = getenv("XG_VERSUS");
-    int wantsIntro = (M.armed && M.kind != ARENA_MATCH_BATTLING) || pcGauntletMenuIntroActive() ||
+    int battling = M.armed && M.kind == ARENA_MATCH_BATTLING;
+    int battlingIntro = battling && M.intro && haveMenuPicture;
+    int wantsIntro = (M.armed && M.kind != ARENA_MATCH_BATTLING) || battlingIntro || pcGauntletMenuIntroActive() ||
                      (matchOnline() && (S.kind || (versus != NULL && *versus != '\0')));
+    if (battling) M.intro = 0;
     /* The first draw fills only the back buffer. Keep the staging field
      * hidden until the shatter has drawn into both buffers. */
     holdMenuIntro = wantsIntro ? 2 : 0;
     if (holdMenuIntro && !haveMenuPicture && matchOnline()) readMenuPicture();
-    if (holdMenuIntro) pcArenaLog("arena intro: holding the picture during battle setup");
-    return wantsIntro;
+    if (holdMenuIntro) pcArenaLog("arena intro: holding the picture during %s setup", battling ? "Battling's" : "battle");
+    return wantsIntro || battling;
 }
 
 int pcArenaBattleIntroHidden(void) {
@@ -729,6 +740,8 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
     M.rematch = 0;
     M.seen = 0;
     M.armed = 1;
+    M.intro = kind == ARENA_MATCH_BATTLING;
+    if (kind == ARENA_MATCH_BATTLING) haveMenuPicture = 0; /* only the menu's, captured after this ask */
     M.askedAt = hwVSyncCount();
     M.phase = MATCH_ASKED;
     __builtin_memcpy(&keptState, &gameState, sizeof keptState);

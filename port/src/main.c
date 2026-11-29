@@ -75,6 +75,9 @@ void portStartPrepare(void); /* system/options.c: a start the extras asked for *
 
 static jmp_buf kernelEntry;
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <sys/prctl.h>
+#endif
 #if defined(XG_PIE) && defined(__linux__) && !defined(__ANDROID__)
 #include <sys/personality.h>
 #include <unistd.h>
@@ -235,6 +238,18 @@ int main(int argc, char** argv) {
      * takes over here, with these arguments, when it is wanted and found. */
     engineInit(argc, argv);
     engineRedirect();
+#if defined(__linux__) && !defined(__ANDROID__)
+    /* debug_attach=1 (XG_DEBUG_ATTACH=1 for one run; default off): a debugger
+     * started by any program of the same user may attach to this process.
+     * Most desktops let only a process's own ancestors attach (Yama's
+     * ptrace_scope 1), so a fault that shows after hours of play could not be
+     * looked at in the running game. */
+    settingsDescribe("debug_attach", "debug_attach: 1 lets a debugger of the same user attach to the running game "
+                                     "(Linux; default 0)");
+    if (settingsBool("debug_attach", 0)) {
+        prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
+    }
+#endif
     const char* savedDisc = settingsGet("disc");
     setup |= argc == 1 && (savedDisc == NULL || savedDisc[0] == 0) && cdSetupInteractive();
     const char* disc = argc > 1 ? argv[1] : defaultDisc();

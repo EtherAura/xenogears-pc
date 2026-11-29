@@ -8,9 +8,10 @@
 
 A corpus is the portable slots one release saves, each with what a later or earlier release needs to load it
 and to tell whether it went on as it should: per region (us, jp) and engine (original, enhanced), a
-"configuration", every case below, saved as a player saves (XG_STATE_SLOT_SAVE: F7, which waits for the next
-safe point) in a save folder of the case's own, so the slot carries its trailer and the folder its writer's
-schema (schemas/<hash>.xgschema).
+"configuration", every case below, saved as a player saves (XG_STATE_SLOT_SAVE: F7, which saves at the next
+safe point, or at once with the last safe point's state when none is near: statefile.h STATE_FLAG_EXACT) in a
+save folder of the case's own, so the slot carries its trailer and the folder its writer's schema
+(schemas/<hash>.xgschema).
 
 BUILD is one configuration: a CMake build folder of the port (its xenogears or xenogears-enhanced and its
 state_schema.json), an installed prefix or an unpacked release tarball (bin/ and share/xenogears-pc/: both
@@ -20,8 +21,9 @@ before canonical states, XG_PORTABLE_SLOTS off) writes none, and its corpus is r
 
 Each case: the game runs from power-on to the case's moment through the existing scene machinery
 (tools/statecheck.py SCENES, tools/engine_diff.py's ad-hoc fields and selector battles, the stepped clock
-and a scripted pad), the slot save is asked at a vblank and lands at the next safe point V, and the run goes
-on to V + RUN (600) vblanks. Kept per case: the slot (slot1.xgs), the pad script (a reader replays it from
+and a scripted pad), the slot save is asked at a vblank and lands at the next safe point V (a case saved
+between safe points: at once, V the vblank asked, its file's state the safe point before; a reader of another
+build starts there and is held to the writer from V on), and the run goes on to V + RUN (600) vblanks. Kept per case: the slot (slot1.xgs), the pad script (a reader replays it from
 V on: the pad is indexed by the restored vblank count), and the writer's own continuation, its invariant log
 (port/src/system/invariants.c) and sweep log (port/src/game/*/sweep.c) lines of vblanks V+1..V+RUN: the
 reference every reader is held to (state_compat.py, check_load below). With verification (the default), the
@@ -138,6 +140,7 @@ class Case:
     why: str
     region: str = ""  # "": both; "us" or "jp": that region's variant of the case
     save_window: int = 2 * WAIT  # how long the harness runs before the continuation
+    exact: bool = False  # asked between safe points: saved at once, the file's state the safe point before (`safe`)
 
     def boot_env(self) -> dict:
         return dict(self.env)
@@ -178,6 +181,9 @@ SCENE_CASES = [
     scene_case("opening", 1550, 1, "the title screen's field 490 after the opening movie (statecheck's opening)"),
     Case("opening-wait", "scene", "1", (), 700, 1, ("scene", "opening"),
          "a slot requested during the opening movie and saved at the first field safe point", save_window=1200),
+    Case("battle-event", "scene", "1", (("XG_BOOT_MODE", "2"),), 2500, 2, ("scene", "battle"),
+         "a slot saved at once in a battle event, far from a safe point: the moment for its own build, the battle's "
+         "last safe point for every other", exact=True),
     scene_case("battling", 1300, 4, "the Battling arena (statecheck's battling)"),
     scene_case("disc2", 700, 1, "disc 2's field 616 (statecheck's disc2)"),
     scene_case("speedup", 1100, 2, "a battle with Speedup on (statecheck's speedup; its data load runs to about 1000)"),
@@ -585,6 +591,12 @@ def make_case(build: Build, case: Case, work: Path, discs: Path | None, verify: 
     v = int(saved.group(1))
     if v + RUN >= quit_at:
         raise CorpusError(f"{where}: saved at {v}, too late for {RUN} vblanks of continuation (asked at {case.asked})")
+    moment = sc.exact_section(slot.read_bytes())
+    if case.exact and moment is None:
+        raise CorpusError(f"{where}: saved at vblank {v} at a safe point, not between two (asked at {case.asked}): "
+                          "the case holds no moment of its own")
+    if case.exact and v - case.asked > 8:
+        raise CorpusError(f"{where}: asked at {case.asked} between safe points and saved only at {v}")
     trailer = sc.read_trailer(slot)
     if trailer is None:
         why = re.search(r"state: [^\n]*(this version only|not canonical)[^\n]*", log)
@@ -620,6 +632,8 @@ def make_case(build: Build, case: Case, work: Path, discs: Path | None, verify: 
         "region": build.region, "engine": build.engine, "disc": case.disc,
         "boot_env": case.boot_env(), "reader_env": case.reader_env(), "pad_kind": list(case.pad),
         "asked": case.asked, "vblank": v, "run": RUN, "safe_point": safe, "safe_point_hex": f"{safe:#x}",
+        # saved between safe points: the file's state is the safe point of vblank `anchor`, before `vblank`
+        **({"exact": True, "anchor": header["vblank"]} if moment is not None else {}),
         "mode": header["mode"], "place": header["place"], "label": header["label"], "build": header["build"],
         "schema": trailer["schemaHash"], "strings": len(trailer["strings"]),
         "strings_bytes": sum(len(s) for s in trailer["strings"].values()),

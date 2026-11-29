@@ -443,7 +443,7 @@ typedef struct {
     float band, gain;
     float radius; /* the largest blur radius, in PS1 pixels */
     int debug;    /* 1: the blur amounts as colours instead, 2: inverted (XG_DOF_DEBUG) */
-    int figures;  /* 1: figures (sprites) stay in focus wherever they stand */
+    int figures;  /* how sharp figures (sprites) are held wherever they stand, in 256ths: 256 in focus, 0 blurred by their depth */
     /* The tilt-shift (xg-rgcf.5.14): the radius at the edges of what the
      * display shows (PS1 pixels; 0: none), and the rows at the
      * bottom of the scene's frame that it does not show (a field draws 224,
@@ -537,6 +537,17 @@ void hiresPrecisionTable(void);
 /* gp0.c: the depth of the packets that follow (SCENE_Z_*), while `on`. */
 void gp0SceneDepth(int on, float z);
 int gp0SceneOn(void);
+/* What the scene's polygons spanned since its walk started: the nearest and
+ * farthest view depth a vertex carried (figures too; 0 when none did), and,
+ * when `corners`, the scenery's four vertices farthest out along the
+ * diagonals in the wide pass (top left, bottom right, top right, bottom
+ * left; wide target pixels): the corners of a flat picture. */
+typedef struct {
+    float nearest, farthest;
+    int corners;
+    float corner[4][2];
+} SceneSpan;
+void gp0SceneSpan(SceneSpan* out);
 /* The draw area as a 1x rectangle of VRAM, and of the wide target when the
  * frame is drawn wide (returns 2; inset: where VRAM's rectangle lies inside
  * the wide one), else 1; 0 when there is none. */
@@ -690,6 +701,17 @@ typedef struct {
     const char* none; /* !has, aspect wide: why the display has no wide picture */
 } WideView;
 const WideView* wideCurrentView(void);
+/* scene.c: the frame being drawn in the frame buffer at VRAM (x, y) is a
+ * painted view narrower than the frame, shown scaled up by `zoom` about the
+ * frame's centre so it reaches the frame's sides (0: as it is). On a frame
+ * wider than 16:9 a painted view is the 16:9 picture in the middle of the
+ * frame, and its zoom is 1 or more, the 16:9 picture's. The present pass
+ * asks for the scale of the frame the display shows (0: none). */
+void wideSceneCover(int x, int y, float zoom);
+/* Half the width of a w:h TV frame in the display's pixels (the 4:3 frame's
+ * is half the display's width at 320), 0 before any display. */
+float wideFrameHalf(int w, int h);
+float wideViewCover(void);
 /* Read-only bounds of an already drawn framebuffer's expanded image.
  * 1 ready, 0 original/unavailable, -1 unsafe wide contents. */
 int wideFrameView(VRect native, WideView* view);

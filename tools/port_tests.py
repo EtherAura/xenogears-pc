@@ -350,7 +350,7 @@ PLAIN = [
     "gametext_spritetest",
     "cpueffecttest", "textureedgetest", "texturefiltertest", "texturetest", "ui_l10ntest", "ui_motiontest", "ui_skintest", "ui_textwraptest", "verticaltest",
     "state_codectest", "stateschematest", "stateconverttest", "rewindpacktest", "statefiletest", "releasetest", "updatemanifesttest", "updatechecktest", "updateinstalltest", "seamreusetest", "spansteptest", "battlepacingtest", "spu_outputtest",
-    "hostpolltest", "battlespeedtest", "backuptest", "stallwatchtest", "backlogtest",
+    "hostpolltest", "battlespeedtest", "backuptest", "stallwatchtest", "backlogtest", "statepadtest",
 ]
 
 # Settings tests: DIR check, then DIR write and DIR read in a fresh DIR.

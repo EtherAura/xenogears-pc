@@ -56,6 +56,14 @@ void pcSceneFigure(int x, int y, int z);
  * without it has none. */
 void pcSceneSpeaker(int focusZ);
 
+/* Whether the script holds the scene (a scripted shot: the player has no
+ * control of the field). There the depth of field keeps the character
+ * sprites sharp while nobody speaks (pcSceneSpeaker): its focus is where the
+ * script aims the camera, not on them (xg-htn.35.165). Call it before
+ * pcSceneDepth, each frame the scene is drawn; a scene registered without it
+ * is not scripted. */
+void pcSceneScripted(int scripted);
+
 #endif /* PLATFORM_PC */
 
 #endif /* PC_SCENE_H */

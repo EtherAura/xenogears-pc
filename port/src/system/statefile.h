@@ -18,6 +18,16 @@
  *   u64 stateHash of the trailer before it, from its magic on.
  * A portable slot with STATE_FLAG_WIDE_FULL has older readers' wide chunks
  * followed by wide.full, an exact widescreen snapshot in the same chunk format.
+ *
+ * A slot saved between safe points (STATE_FLAG_EXACT) is the portable state
+ * of the last safe point before it, as above, and holds the moment of the
+ * save itself for the build that wrote it, between the packed thumbnail and
+ * the body, inside what the header gives as the packed thumbnail's size (a
+ * reader that knows nothing of it skips it on its way to the body, and shows
+ * the slot without a picture):
+ *   "XGEXACT\0", u32 version (1), u32 0, u64 the size of the state that
+ *   follows: a state file's own header and packed body, no thumbnail;
+ *   u64 the section's size from its magic to here.
  */
 
 #include <stddef.h>
@@ -57,6 +67,7 @@ typedef struct {
 #define STATE_FLAG_STEPPED 1u  /* saved with XG_CLOCK=step */
 #define STATE_FLAG_PORTABLE 2u /* a trailer follows the body (StatePortable): another build converts it */
 #define STATE_FLAG_WIDE_FULL 4u /* wide chunks for older readers followed by their exact replacement */
+#define STATE_FLAG_EXACT 8u /* the moment of the save follows the thumbnail (the body is the safe point before) */
 
 /* One string of a trailer's table: the text at addr in the writer's read-only data, to its NUL. */
 typedef struct {
@@ -129,6 +140,17 @@ int stateFileWrite(const char* path, const StateHeader* h, const uint8_t* thumb,
  * header's STATE_FLAG_PORTABLE says which, whatever h->flags holds. */
 int stateFileWritePortable(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
                            const StatePortable* portable, char* why, size_t whySize);
+/* The same for a slot saved between safe points: the file's state (h, body, portable) is the
+ * last safe point's, and exact, exactBody the moment of the save, kept for this build (NULL:
+ * none). The header's STATE_FLAG_EXACT says which. */
+int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
+                        const StatePortable* portable, const StateHeader* exact, const uint8_t* exactBody, char* why,
+                        size_t whySize);
+/* The moment a slot was saved at, when its file holds one (STATE_FLAG_EXACT): its header
+ * alone, or the whole state as stateFileRead gives one. 0 (with why) when it has none or it
+ * is damaged. */
+int stateFileReadExactHeader(const char* path, StateHeader* exact);
+int stateFileReadExact(const char* path, StateHeader* exact, uint8_t** body, char* why, size_t whySize);
 /* A state's trailer, sorted, into *out (statePortableFree); 0 with why when
  * the file has none (no STATE_FLAG_PORTABLE) or it is damaged. */
 int stateFileReadPortable(const char* path, StatePortable* out, char* why, size_t whySize);
@@ -140,10 +162,15 @@ int stateFileReadHeader(const char* path, StateHeader* h, uint8_t** thumb);
  * bodyHash describe the returned bytes. 0 with why on failure. */
 int stateFileRead(const char* path, StateHeader* h, uint8_t** body, char* why, size_t whySize);
 
+/* The same with the body as the file holds it (a wide snapshot's older chunks left in, the
+ * header's size and hash the file's): what a save writes again as it was. */
+int stateFileReadStored(const char* path, StateHeader* h, uint8_t** body, char* why, size_t whySize);
+
 /* The slots' folder (XG_STATE_DIR, else beside settings.ini: states/<US|JP>),
  * created on first use; NULL with XG_SETTINGS=none and no XG_STATE_DIR. */
 const char* stateDir(void);
-/* A slot's file: slot1.xgs..slot10.xgs, undo.xgs (STATE_UNDO). */
+/* A slot's file: slot1.xgs..slot10.xgs, undo.xgs (STATE_UNDO). (savestate.c keeps the state a
+ * save replaced beside them: slot<n>.replaced.xgs.) */
 int stateSlotPath(int slot, char* out, size_t size);
 
 /* The schemas portable slots were saved with, one per build, filed in the

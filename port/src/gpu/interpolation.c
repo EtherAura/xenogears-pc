@@ -554,6 +554,7 @@ int interpolationCaptureSample(void) {
 }
 int interpolationWaveFrame(void) { return ip.waveFrame; }
 int interpolationWavePacket(void) { return ip.packet && ip.packet->kind == PC_INTERP_WAVE && ip.packet->capture; }
+int interpolationTransitionPacket(void) { return ip.packet && ip.packet->frozen; }
 int interpolationGearPacket(void) { return ip.packet && ip.packet->gear && ip.packet->gear != INTERP_GEAR_HOLD; }
 int interpolationGeometryPacket(void) { return ip.packet && ip.packet->object != 0; }
 void interpolationPacketsDone(void) {
@@ -990,7 +991,13 @@ void interpolationDrawPolygons(const HiVertex* vertices, int count, int kind,
     int limitH = capture ? VRAM_H-f->viewY : f->viewH;
     /* Authored stash packets occupy the private atlas beside the view. */
     if (wide != f->wide) return;
-    if (!interpolationWavePacket() && (xmax < f->viewX || xmin >= f->viewX + limitW ||
+    /* A transition's piece is kept outside the view too: while the picture
+     * zooms, the pieces that carry its extra lines leave the view a frame
+     * before or after the strips beside them reach its edge. Unrecorded
+     * there, the frame between had nothing to move them towards and drew
+     * them where the frame before had them, over the strips that had moved:
+     * a line of the picture added twice. */
+    if (!interpolationWavePacket() && !frozen && (xmax < f->viewX || xmin >= f->viewX + limitW ||
         ymax < f->viewY || ymin >= f->viewY + f->viewH)) return;
     if (!capture && !frozen && v[0].wideTex) { interpFrameReject(f, "texture-feedback"); return; }
     /* Untagged projected geometry is not safely identifiable. Screen-aligned

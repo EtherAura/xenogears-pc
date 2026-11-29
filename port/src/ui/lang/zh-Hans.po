@@ -10614,7 +10614,7 @@ msgstr "隐藏"
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Slot %d"
-msgstr "%d号房"
+msgstr "存档位 %d"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -10688,7 +10688,7 @@ msgstr "选中位置"
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Save to slot %d"
-msgstr "保存到空档 %d"
+msgstr "保存到存档位 %d"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -10697,7 +10697,7 @@ msgstr "装机位%d"
 
 #: port/src/ui/states.cpp
 msgid "Undo the last load"
-msgstr "撤消最后的负载"
+msgstr "撤消上一次读档"
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -10768,7 +10768,7 @@ msgstr "删除所制作的应用程序的每个状态其它版本吗? 此版本�
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Delete the state in slot %d?"
-msgstr "在%d号机位中删除状态?"
+msgstr "删除存档位 %d 的存档?"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -10778,7 +10778,7 @@ msgstr "%d表示删除."
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Slot %d deleted."
-msgstr "%d号机房已删除。"
+msgstr "存档位 %d 已删除。"
 
 #: port/src/ui/updates.cpp
 msgid "Ask at the next start"
@@ -11049,3 +11049,154 @@ msgid ""
 "Check now looks at once, whenever the last check was. Only while checks are "
 "on."
 msgstr "现在检查一次, 只要上次检查是。 只有在检查时才进行 。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "On the section list"
+msgstr "分类列表"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Where it was left"
+msgstr "上次关闭的位置"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Menu opens"
+msgstr "菜单打开位置"
+
+#: port/src/ui/options.cpp port/src/ui/states.cpp
+msgid "Save state buttons"
+msgstr "即时存档按键"
+
+#: port/src/ui/sections.cpp
+msgid "save a state to the selected slot"
+msgstr "保存即时存档到所选存档位"
+
+#: port/src/ui/sections.cpp
+msgid "undo the last save over a slot"
+msgstr "撤消上一次覆盖存档"
+
+#: port/src/ui/sections.cpp
+msgid "load the selected slot's state"
+msgstr "读取所选存档位的即时存档"
+
+#: port/src/ui/sections.cpp
+msgid "undo the last load"
+msgstr "撤消上一次读档"
+
+#: port/src/ui/sections.cpp
+msgid "the next and the previous save state slot"
+msgstr "下一个和上一个存档位"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"save a state to the selected slot, and load it (Save states > Save state "
+"buttons on)"
+msgstr "保存到所选存档位，以及读取它（即时存档 > 即时存档按键 开启）"
+
+#: port/src/ui/sections.cpp
+msgid "held: rewind (Save states > Rewind on)"
+msgstr "按住：倒带（即时存档 > 倒带 开启）"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Where it was left: F1 opens on the section and the row it was closed on, "
+"until the game is quit. On the section list: it always opens on the list of "
+"sections."
+msgstr "上次关闭的位置：在退出游戏之前，F1 会打开上次关闭菜单时所在的分类和行。分类列表：始终打开分类列表。"
+
+#: port/src/ui/states.cpp
+msgid "New save"
+msgstr "新建存档"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Every slot is full: this saves over the oldest state, in slot %d. Undo the "
+"last save brings that one back."
+msgstr "所有存档位已满：这会覆盖最旧的存档（存档位 %d）。「撤消上一次存档」可以把它找回来。"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Saves to the first empty slot, slot %d, and makes it the selected slot."
+msgstr "保存到第一个空存档位（存档位 %d），并将其设为所选存档位。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"F7 saves to the selected slot and F8 loads it; F9 and Shift+F9 choose the "
+"slot. Shift+F7 undoes the last save over a slot, Shift+F8 the last load."
+msgstr ""
+"F7 保存到所选存档位，F8 读取它；F9 和 Shift+F9 选择存档位。Shift+F7 撤消上一次覆盖存档，Shift+F8 撤消上一次读档。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"Choose a slot to load it, save to it or delete it. The framed slot is the "
+"selected one, which F7 saves to and F8 loads; the gold corner marks the "
+"newest state."
+msgstr "选择一个存档位来读取、保存或删除。带边框的是所选存档位：F7 保存到它，F8 读取它；金色角标表示最新的存档。"
+
+#: port/src/ui/states.cpp
+msgid "Last load"
+msgstr "上一次读档"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Back to the game as it was when a state was last loaded (%s, %s). Shift+F8."
+msgstr "回到上一次读档前的游戏（%s，%s）。Shift+F8。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"Loading a state keeps the game as it was just before; this goes back to it. "
+"Shift+F8."
+msgstr "读档时会保留读档前的游戏；用这个可以回到那里。Shift+F8。"
+
+#: port/src/ui/states.cpp
+msgid "Last save"
+msgstr "上一次存档"
+
+#: port/src/ui/states.cpp
+msgid "Undo the last save"
+msgstr "撤消上一次存档"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d is as it was before the last save over it."
+msgstr "存档位 %d 已恢复到上一次覆盖之前。"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d has its newer state again."
+msgstr "存档位 %d 已换回较新的存档。"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Puts back the state that the last save over slot %d replaced (%s, %s). The "
+"same again brings the newer state back. Shift+F7."
+msgstr "找回上一次覆盖存档位 %d 时被替换的存档（%s，%s）。再按一次换回较新的存档。Shift+F7。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save over a slot keeps the state it replaces, until the next such save. "
+"This puts that state back in its slot. Shift+F7."
+msgstr "覆盖存档位时会保留被替换的存档，直到下一次覆盖。用这个可以把它放回原来的存档位。Shift+F7。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"On a gamepad: Select+R1 saves to the selected slot and Select+L1 loads it. "
+"While this is on, Select alone reaches the game when you let go of it, not "
+"when you press it."
+msgstr ""
+"手柄：Select+R1 保存到所选存档位，Select+L1 读取它。开启时，单独按 Select 会在松开时才传给游戏，而不是按下时。"
+
+#: port/src/ui/states.cpp
+msgid "Other versions' states"
+msgstr "其他版本的存档"
+
+#: port/src/ui/states.cpp
+msgid "Load"
+msgstr "读取"
+
+#: port/src/ui/states.cpp
+msgid "Save"
+msgstr "保存"

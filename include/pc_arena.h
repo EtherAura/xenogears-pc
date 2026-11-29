@@ -76,9 +76,12 @@ enum {
 
 /* Platform, for the game. */
 void pcArenaLog(const char* fmt, ...); /* XG_ARENA_LOG=1 */
-int pcArenaHoldBattleIntro(void);
+int pcArenaHoldBattleIntro(void); /* kernelMain: 1 for an arena match's boot (no boot logo) */
 void pcArenaGlassShatterStarted(void);
 int pcArenaUploadMenuShatter(void); /* texture at 0x2c0,0x100 and its wide margin, or -1 */
+/* Battle (src/battle/b_800B6F0C.c), for battlingMain: a Battling match from the
+ * menu starts with the menu's picture shattered, as a battle starts. */
+void pcBattleShatterMenu(void);
 int pcArenaPending(void);       /* asked (or XG_ARENA), not taken yet */
 void pcArenaTaken(void);        /* the field takes it now */
 void pcArenaKeyboard(int arena); /* 1 in Battling: player 2's keyboard, if chosen */
@@ -227,8 +230,12 @@ int pcArenaMusic(int def);
 int pcArenaMusicSelector(int id, int* wave, int* flags);
 /*   battling (port/src/game/battling/arena.c): a match's Battling starts
  *   from the kernel, without the field that loads its song: the song then,
- *   as the field loads it (thread.c, before battlingMainTask takes pMusic). */
+ *   as the field loads it (thread.c, before battlingMainTask takes pMusic).
+ *   pcArenaBattlingSongChosen: 1 while the players' chosen song plays, not
+ *   Battling's own theme (a match or a field's session): Battling then leaves
+ *   out its own theme's speed-up while the Gears load (bl_80083DCC.c). */
 void pcArenaBattlingMusic(void);
+int pcArenaBattlingSongChosen(void);
 
 /* Matches (xg-htn.35.144, .142): started from anywhere, from their canonical
  * start, and ended by Rematch / Leave (port/src/system/arena.c has the

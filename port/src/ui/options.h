@@ -106,8 +106,9 @@ void searchPage(void (*drawPage)(int section), int sections);
 // The Search page's box takes the keyboard when it is opened from a key
 // (Ctrl+F, /): menu.cpp asks for it.
 void focusSearch();
-// The menu opened (the index is made again when a search needs it).
-void opened();
+// The menu opened (the index is made again when a search needs it). keepSubmenus: each section's
+// open submenu stays open (the menu opens where it was left).
+void opened(bool keepSubmenus = false);
 
 // Settings the menu knows (options.cpp's table): changed from the default?
 bool changed(const char* key);

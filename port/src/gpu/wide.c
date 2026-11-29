@@ -102,7 +102,13 @@ typedef struct {
     const char* why;
     int hasDirty; /* VRAM drawn by commands the wide target did not get */
     VRect dirty;
+    /* A painted view narrower than the frame (wideSceneCover): this frame is
+     * shown scaled up by this much (0: as it is). In what was the structure's
+     * tail padding where pointers are 8 bytes, so that wd's saved head keeps
+     * its size and the states saved before it still load (theirs is 0). */
+    float cover;
 } WideFb;
+_Static_assert(sizeof(void*) != 8 || sizeof(WideFb) == 616, "WideFb is part of the saved wide state: keep its size");
 
 typedef struct {
     int used;
@@ -524,6 +530,7 @@ void wideSceneClip(const WideDraw* d, int* x0, int* y0, int* x1, int* y1) {
  * back in step with VRAM. */
 static void begin(WideFb* f) {
     sceneBox[f - wd.fb].any = 0;
+    f->cover = 0;
     int w = fbWidth(f), h = f->r.y1 - f->r.y0 + 1;
     int m = wd.m, top, bottom, dy;
     frameLines(f, &top, &bottom, &dy);
@@ -834,12 +841,13 @@ static void capture(WideFb* f, VRect src, VRect dst) {
     if (w + 2 * sm > WIDE_W - WIDE_SLOT_X) {
         return;
     }
-    int top = 0, bottom = 0;
+    int top = 0, bottom = 0, lines = 0;
     if (full && f->vertical && src.y0 == f->r.y0 && h >= 192) {
         top = f->top;
         bottom = f->r.y1 + f->bottom - src.y1;
         if (bottom < 0) bottom = 0;
-        if (h + top + bottom > WIDE_SLOT_H) top = bottom = 0;
+        lines = h + top + bottom <= WIDE_SLOT_H;
+        if (!lines) top = bottom = 0;
     }
     int k = slotFor(sm > 0 || top || bottom);
     WideSlot* s = &wd.slot[k];
@@ -863,8 +871,12 @@ static void capture(WideFb* f, VRect src, VRect dst) {
     }
     /* Rows of the capture below its frame buffer, and the slot's rows below
      * the capture (texels a stretched triangle's interpolation reaches): what
-     * VRAM has there, as the PS1 reads them. */
-    int below = wideSrc && f->r.y1 < src.y1 ? f->r.y1 + 1 - src.y0 : h;
+     * VRAM has there, as the PS1 reads them. A frame with extra scene lines
+     * has its own picture in the first of those rows (the field's 224-line
+     * grab of the world map's 216-line screen: VRAM has the other buffer's
+     * sky there, which the PS1 never shows and the taller picture would). */
+    int own = wideSrc ? f->r.y1 + (lines ? f->bottom : 0) : src.y1;
+    int below = own < src.y1 ? own + 1 - src.y0 : h;
     if (below < h) {
         gvkCopy(0, src.x0, src.y0 + below, 1, WIDE_SLOT_X + sm, s->row + below, w, h - below);
     }
@@ -1276,8 +1288,12 @@ void wideMove(VRect src, VRect dst) {
     }
     WideFb* from = findFb(src, 0);
     WideFb* to = findFb(dst, 0);
-    if (to == NULL && from != NULL && candidate(dst)) {
-        /* A picture copied to where the next screen's buffers go. */
+    if (to == NULL && (from != NULL || keep.used) && candidate(dst)) {
+        /* A picture copied to where the next screen's buffers go: another
+         * frame buffer's, or a capture's (the menu's first frame puts the
+         * world map's 216-row capture back into its own 224-row buffer before
+         * it has drawn there; as a picture from VRAM that frame had black
+         * margins, no extra lines, and VRAM's leftovers in rows 216-223). */
         to = findFb(dst, 1);
         from = findFb(src, 0);
     }
@@ -1540,6 +1556,40 @@ void wideVBlank(const GpuDisplay* d) {
 
 const WideView* wideCurrentView(void) {
     return &wd.view;
+}
+
+/* The frame buffer that holds VRAM (x, y), the last of them as wideVBlank takes it. */
+static WideFb* fbAt(int x, int y) {
+    WideFb* f = NULL;
+    for (int i = 0; i < MAX_FBS; i++) {
+        if (wd.fb[i].used && wd.fb[i].r.x0 <= x && x <= wd.fb[i].r.x1 && wd.fb[i].r.y0 <= y && y <= wd.fb[i].r.y1) {
+            f = &wd.fb[i];
+        }
+    }
+    return f;
+}
+
+float wideFrameHalf(int w, int h) {
+    return wd.disp.clocks > 0 && w > 0 && h > 0 ? (float)(1920.0 * w / h / wd.disp.clocks / 2.0) : 0;
+}
+
+void wideSceneCover(int x, int y, float zoom) {
+    WideFb* f = fbAt(x, y);
+    if (f != NULL) {
+        f->cover = zoom;
+    }
+}
+
+float wideViewCover(void) {
+    const WideView* v = &wd.view;
+    if (!v->has || !v->wide || v->m <= 0 || presentAspect(NULL, NULL) != PRESENT_ASPECT_WIDE) {
+        return 0;
+    }
+    const WideFb* f = fbAt(wd.disp.x, wd.disp.y);
+    /* Never more than the 4:3 picture filling the frame would be (a state
+     * from before the scale has whatever its padding held). */
+    float most = wd.disp.w > 0 ? (float)(wd.disp.w + 2 * v->m) / (float)wd.disp.w : 0;
+    return f != NULL && f->cover >= 1.0f && f->cover <= most + 0.001f ? f->cover : 0;
 }
 
 int wideFrameView(VRect native, WideView* view) {

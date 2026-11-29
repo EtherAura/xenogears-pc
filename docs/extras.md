@@ -42,7 +42,9 @@ Models: Gears, enemies, arenas, field and world map models, with glTF export.
 
 ![A Gear's animation programs](img/extras-animations.png)
 
-Animations: Gear programs, Battling clips and field MIMe targets.
+Animations: Gear programs, Battling clips and field MIMe targets. A clip
+that ends holds its last pose for about a second before it plays again; the
+ones the game loops go round without a pause.
 
 ![Battle effects](img/extras-battlefx.webp)
 

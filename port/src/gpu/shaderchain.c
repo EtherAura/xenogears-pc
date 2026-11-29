@@ -200,6 +200,7 @@ typedef struct {
     VkDeviceMemory vmem;
     VkSampler samplers[2][4][2]; /* [linear][wrap][mipmap] */
     int picW, picH, vpW, vpH;
+    int native; /* its preset is in present_shader_native: it takes the picture at the PS1's resolution */
     int unknownLogged;
     uint8_t finalPush[256]; /* the last pass's constants, drawn in shaderChainFinal */
     int finalCtx;
@@ -907,6 +908,32 @@ static void waitDevice(void) {
     else vkDeviceWaitIdle(sc.dev.device);
 }
 
+/* present_shader_native: the presets that take the picture at the PS1's
+ * resolution (vk.c averages the display copy down to it, as a RetroArch core
+ * gives its own picture), their paths separated by '|'. The others take the
+ * display copy's picture as it is. */
+#define NATIVE_KEY "present_shader_native"
+
+/* path's entry in the list, or NULL. */
+static const char* nativeEntry(const char* list, const char* path) {
+    size_t n = strlen(path);
+    if (list == NULL || n == 0) {
+        return NULL;
+    }
+    for (const char* p = list; *p != '\0';) {
+        const char* end = strchr(p, '|');
+        size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+        if (len == n && memcmp(p, path, n) == 0) {
+            return p;
+        }
+        if (end == NULL) {
+            break;
+        }
+        p = end + 1;
+    }
+    return NULL;
+}
+
 static void unload(void) {
     if (sc.dev.device == VK_NULL_HANDLE) {
         return;
@@ -938,6 +965,7 @@ static void unload(void) {
 static int load(VkCommandBuffer cmd) {
     unload();
     sc.error[0] = '\0';
+    sc.native = nativeEntry(settingsGet(NATIVE_KEY), sc.path) != NULL;
     if (sc.path[0] == '\0') {
         return 0;
     }
@@ -1068,6 +1096,9 @@ void shaderChainVulkanReady(const ShaderChainDevice* dev) {
     settingsDescribe("present_movie_shader", "present_movie_shader: for the movies (24-bit pictures): same (as "
                                              "present_shader), none, or a preset of their own");
     settingsDescribe("present_movie_shader_params", "present_movie_shader_params: its parameters you changed");
+    settingsDescribe(NATIVE_KEY, NATIVE_KEY ": the presets that take the picture at the PS1's resolution (the "
+                                 "upscaled picture averaged down to it), paths separated by |; the others take "
+                                 "the upscaled picture");
     static const char* const keys[2][2] = {{"present_shader", "present_shader_params"},
                                            {"present_movie_shader", "present_movie_shader_params"}};
     for (int i = 0; i < 2; i++) {
@@ -1145,6 +1176,10 @@ int shaderChainUse(int movie) {
 
 int shaderChainActive(void) {
     return sc.ready && sc.loaded;
+}
+
+int shaderChainWantsNative(void) {
+    return sc.native;
 }
 
 static void outputSize(int i, int srcW, int srcH, int* w, int* h) {
@@ -1524,6 +1559,44 @@ int shaderChainSetPath(const char* path) {
     }
     cur = saved;
     return ok;
+}
+
+int shaderChainNative(void) {
+    return sc.native;
+}
+
+void shaderChainSetNative(int on) {
+    on = on != 0;
+    /* a path holding the list's separator cannot be listed: it keeps the upscaled picture */
+    if (sc.path[0] == '\0' || strchr(sc.path, '|') != NULL) {
+        return;
+    }
+    const char* list = settingsGet(NATIVE_KEY);
+    const char* at = nativeEntry(list, sc.path);
+    if ((at != NULL) != on) {
+        size_t have = list != NULL ? strlen(list) : 0, n = strlen(sc.path);
+        char* text = malloc(have + n + 2);
+        if (text == NULL) {
+            return;
+        }
+        if (on) {
+            snprintf(text, have + n + 2, "%s%s%s", have ? list : "", have ? "|" : "", sc.path);
+        } else {
+            /* the list without the entry and the separator beside it */
+            size_t before = (size_t)(at - list);
+            const char* after = at + n;
+            if (*after == '|') {
+                after++;
+            } else if (before > 0) {
+                before--;
+            }
+            memcpy(text, list, before);
+            snprintf(text + before, have + n + 2 - before, "%s", after);
+        }
+        settingsSet(NATIVE_KEY, text);
+        free(text);
+    }
+    sc.native = on;
 }
 
 int shaderChainPasses(void) {

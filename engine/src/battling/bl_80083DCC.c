@@ -489,6 +489,8 @@ void updateBattlingGearGlowLights(BattlingScene* scene, BattlingGear* gear, s32 
 void pcBattling60RenderHook(BattlingScene* scene, int demo);
 void pcBattling60Wait(void);
 void pcBattling60WaitDone(void);
+void pcBattleShatterMenu(void); /* include/pc_arena.h (battle) */
+int pcArenaBattlingSongChosen(void); /* include/pc_arena.h: the players' own song plays */
 /* Enhanced (xg-rgcf.5.3): the arena drawn this frame, for the display copy's
  * effects (port/src/game/battling/between.c pcBattlingSceneDepth); NULL when
  * the frame drew none (pause, menus, the victory turntable). */
@@ -1081,7 +1083,8 @@ top:
     setBattlingArenaClearTiles();
     if (battlingFireFade != 0) {
         battlingFireAnimating = 1;
-        if (battlingMusic != NULL) /* none when started from the kernel menu: the PS1 writes low RAM */
+        /* none when started from the kernel menu (the PS1 writes low RAM); the players' chosen song keeps its tempo */
+        if (battlingMusic != NULL && !pcArenaBattlingSongChosen())
         setMusicInstanceTempo(battlingMusic, 0x158, 0);
         battlingSpeedScale = 0x200;
     }
@@ -2323,6 +2326,7 @@ void battlingMain(void) {
         task = pcBattlingRestart(&prev);
         goto loop;
     }
+    pcBattleShatterMenu(); /* a Battle arena match from the menu: its picture shatters first (include/pc_arena.h) */
     initBattlingSystem();
     task = createBattlingThread(battlingMainTaskTable[battlingMainTaskIndex], 0, (void*)0x801FE000, 0x400);
     g_playTimeInVsync; /* dead volatile read: retail loads it into v0 here */

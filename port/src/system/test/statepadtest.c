@@ -1,0 +1,96 @@
+/* Save states from the gamepad (system/statepad.c), disc-free: with the
+ * setting off the chords do nothing and Select is the game's; on, Select+R1
+ * asks for a save to the selected slot and Select+L1 for its load, once a
+ * press, in either order of the two buttons; not inside the game's soft
+ * reset (Start+Select+L1+R1), not with both shoulders; and Select is then
+ * kept from the game as a chord's (selectchord.c): alone it arrives as the
+ * player lets go, in a chord neither it nor the shoulder does. */
+#include <stdio.h>
+
+#include <SDL3/SDL.h>
+
+#include "../selectchord.c"
+#include "../statepad.c"
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+#define L1 PAD_L1
+#define R1 PAD_R1
+#define SEL PAD_SELECT
+#define START PAD_START
+
+/* savestate.c's side. */
+static int saves, loads, lastSlot, available = 1;
+void stateRequestSave(int slot) { saves++; lastSlot = slot; }
+void stateRequestLoad(int slot) { loads++; lastSlot = slot; }
+int stateSelectedSlot(void) { return 7; }
+int stateAvailable(const char** why) {
+    if (why != NULL) *why = NULL;
+    return available;
+}
+
+static void feed(unsigned buttons, int vblanks) {
+    for (int i = 0; i < vblanks; i++) statePad(buttons);
+}
+
+int main(void) {
+    SDL_setenv_unsafe("XG_SETTINGS", "none", 1);
+    SDL_unsetenv_unsafe("XG_STATE_BUTTONS");
+
+    /* Off (the default): nothing asked for, Select the game's at once. */
+    CHECK(!stateButtonsOn() && !statePadHoldsSelect());
+    feed(SEL, 2); feed(SEL | R1, 2); feed(SEL | L1, 2); feed(0, 1);
+    CHECK(saves == 0 && loads == 0);
+    CHECK(selectChordFilter(SEL) == SEL && selectChordFilter(0) == 0);
+
+    stateButtonsSet(1);
+    CHECK(stateButtonsOn() && statePadHoldsSelect());
+
+    /* Select, then R1: one save to the selected slot, however long they are held. */
+    feed(SEL, 3); feed(SEL | R1, 5);
+    CHECK(saves == 1 && loads == 0 && lastSlot == 7);
+    feed(SEL, 2); feed(0, 2);
+    CHECK(saves == 1 && loads == 0);
+    /* R1 first, then Select: a save too. */
+    feed(R1, 3); feed(R1 | SEL, 3); feed(0, 1);
+    CHECK(saves == 2 && loads == 0);
+    /* Select+L1: the load. */
+    feed(SEL, 1); feed(SEL | L1, 4); feed(0, 1);
+    CHECK(saves == 2 && loads == 1 && lastSlot == 7);
+    /* Both down in one vblank. */
+    feed(SEL | L1, 2); feed(0, 1);
+    CHECK(loads == 2);
+    /* The game's soft reset, and both shoulders: neither. */
+    feed(START | SEL | L1 | R1, 3); feed(0, 1);
+    feed(SEL, 1); feed(SEL | L1 | R1, 3); feed(0, 1);
+    feed(START | SEL, 1); feed(START | SEL | R1, 3); feed(0, 1);
+    CHECK(saves == 2 && loads == 2);
+    /* A shoulder alone, Select alone: neither. */
+    feed(R1, 3); feed(0, 1); feed(L1, 3); feed(0, 1); feed(SEL, 3); feed(0, 1);
+    CHECK(saves == 2 && loads == 2);
+
+    /* What the game is handed meanwhile: a lone Select as it is let go, a chord not at all. */
+    CHECK(selectChordFilter(0) == 0);
+    CHECK(selectChordFilter(SEL) == 0 && selectChordFilter(SEL) == 0);
+    for (int i = 0; i < SELECT_TAP; i++) CHECK(selectChordFilter(0) == SEL);
+    CHECK(selectChordFilter(0) == 0);
+    CHECK(selectChordFilter(SEL) == 0 && selectChordFilter(SEL | R1) == 0 && selectChordFilter(R1) == 0);
+    CHECK(selectChordFilter(0) == 0 && selectChordFilter(0) == 0);
+    /* R1 held first is the game's; Select joining it is not. */
+    CHECK(selectChordFilter(R1) == R1 && selectChordFilter(R1 | SEL) == R1 && selectChordFilter(0) == 0);
+
+    /* States unavailable (an online session, a suspended game): Select is the game's again. */
+    available = 0;
+    CHECK(!statePadHoldsSelect());
+    CHECK(selectChordFilter(SEL) == SEL && selectChordFilter(0) == 0);
+    available = 1;
+
+    stateButtonsSet(0);
+    CHECK(!stateButtonsOn() && !statePadHoldsSelect());
+    feed(SEL, 1); feed(SEL | R1, 2); feed(0, 1);
+    CHECK(saves == 2 && loads == 2);
+
+    printf(failures ? "statepadtest: %d FAILED\n" : "statepadtest: ok\n", failures);
+    return failures != 0;
+}

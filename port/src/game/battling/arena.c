@@ -75,13 +75,29 @@ void softReboot(void); /* src/main/kernel.c */
 #define ARENA_SONG 0x0B /* Battling's own (the reception loads it before op 0xBF) */
 int pcStartIsolatedMusic(s32 id, s32 wave, s32 flags);
 
+/* The players chose a song other than Battling's own: Battling's speed-up of
+ * its music while the Gears load (tempo 0x158 behind the fire, back to 0x100
+ * at READY: bl_80083DCC.c) is its theme's, and is left out for another song
+ * (user). Set where the music starts, reset with the module at
+ * each Battling boot (a story fight: 0, its own theme). */
+static s32 chosenSong;
+
+int pcArenaBattlingSongChosen(void) {
+    return chosenSong;
+}
+
 void pcArenaBattlingMusic(void) {
     s32 wave, flags;
+    s32 session = pcArenaSession() != PC_ARENA_IDLE;
 
-    if (pcArenaMatchOn() == 0 || pcArenaSession() != PC_ARENA_IDLE) {
-        return; /* no match, or a field's session: the field loaded the song */
+    if (pcArenaMatchOn() == 0 && !session) {
+        return; /* no match: Battling's own theme, as the reception loads it */
     }
-    s32 id = pcArenaMusic(ARENA_SONG);
+    s32 id = pcArenaMusic(ARENA_SONG); /* a field's session: the song the field loaded (arena_field.c) */
+    chosenSong = id != ARENA_SONG;
+    if (session) {
+        return;
+    }
     if (pcArenaMusicSelector(id, &wave, &flags) && pcStartIsolatedMusic(id, wave, flags)) {
         pcArenaLog("Battling's music: %d (sample bank %d, flags %d)", id, wave, flags);
     }

@@ -141,6 +141,12 @@ uint32_t hwWaitVSyncSince(uint32_t previous);
 
 /* Number of vertical blanks since startup. */
 uint32_t hwVSyncCount(void);
+/* Seconds the game thread has waited for events so far, in real time: the
+ * difference between two readings is the idle time the frames between them
+ * had (savestate.c takes its copy of a safe point only in a frame that had
+ * room for it). On the stepped clock and in a world, the virtual time: there
+ * computing takes none. */
+double hwIdleSeconds(void);
 
 /* Slowdown replay (slowdown.c, XG_SLOWDOWN): the drive reports each read
  * command (ReadN/ReadS, the Setloc sector or -1), asks when a data sector due

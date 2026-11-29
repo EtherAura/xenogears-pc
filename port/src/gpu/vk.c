@@ -6931,7 +6931,7 @@ static void sceneBlurRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int
     /* The layers' pixels per PS1 pixel, and the prefilter's samples per layer
      * pixel each way: all of the copy's under it, at most three. */
     int s = dofScale(n), per = (n + s - 1) / s;
-    DofConstants c = {0, n, per < 3 ? per : 3, (p->debug ? 1 : 0) | (p->figures ? 2 : 0) | (p->debug == 2 ? 4 : 0), x * n, y * n, w * n, h * n, w * s, h * s, 0, 0,
+    DofConstants c = {0, n, per < 3 ? per : 3, (p->debug ? 1 : 0) | (p->figures >= 256 ? 2 : 0) | (p->debug == 2 ? 4 : 0) | ((p->figures < 0 ? 0 : p->figures > 256 ? 256 : p->figures) << 8), x * n, y * n, w * n, h * n, w * s, h * s, 0, 0,
                       p->focus * 16.0f, p->band, p->gain, p->radius};
     c.scale = s;
     c.color = vk.hiColor;
@@ -6975,7 +6975,7 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p) {
     float* b = (float*)(ctx->spans.map + at);
     int count = p->figures < 0 ? 0 : p->figures > SCENE_FIGURES ? SCENE_FIGURES : p->figures;
     b[0] = p->sun[0]; b[1] = p->sun[1]; b[2] = p->sun[2]; b[3] = p->shadow;
-    b[4] = (float)count; b[5] = b[6] = b[7] = 0;
+    b[4] = (float)count; b[5] = b[6] = b[7] = -1.0f; /* yzw: the open sky's colour (the fog pass writes it; < 0: none) */
     /* Light shafts' settings (light.comp SHAFT_SLOT: the block's last vec4). */
     b[4 * (3 + SCENE_FIGURES)] = p->shafts; b[4 * (3 + SCENE_FIGURES) + 1] = p->shaftTime;
     b[4 * (3 + SCENE_FIGURES) + 2] = p->glare; /* sun glare (xg-rgcf.5.24); +3: how open, written by the fog pass */
@@ -7038,7 +7038,7 @@ static void lightPipeline(VkCommandBuffer cmd, int pass, VkPipeline* bound) {
  * Both passes use this frame's span buffer. A full buffer can still use the
  * single-group calculation without interrupting a recorded scene. */
 static void recordFog(VkCommandBuffer cmd, FrameCtx* ctx, LightConstants c, VkPipeline* bound) {
-    enum { groups = 8, bytes = groups * groups * 3 * 16 };
+    enum { groups = 8, bytes = groups * groups * 4 * 16 }; /* four vec4s a group: light.comp fogColour */
     size_t at = (ctx->spanUsed + 15) & ~(size_t)15;
     c.layerX = 0;
     if (at > 0 && at + bytes <= SPAN_BYTES) {
@@ -9626,9 +9626,19 @@ static void destroyPicturePrepass(void) {
 }
 
 /* The shader chain's input: the picture as present.frag shows it, 1:1 at its
- * own size (the hi-res copy's, the wide picture's), no filter, no note. */
-static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc) {
+ * own size (the hi-res copy's, the wide picture's), no filter, no note. A
+ * preset set to the PS1's resolution (present_shader_native, xg-6hu2) takes
+ * the same picture averaged down to nativeW x nativeH, the size it has at 1x:
+ * what a RetroArch core hands its presets, which CRT presets count their
+ * scanlines and detect interlacing by. Movies are not reduced. */
+static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, int nativeW, int nativeH) {
     int pw = pc->disp[2], ph = pc->disp[3];
+    int reduce = shaderChainWantsNative() && !pc->rgb24 && pc->src != 4 && nativeW > 0 && nativeH > 0 &&
+                 (pw > nativeW || ph > nativeH);
+    if (reduce) {
+        pw = nativeW;
+        ph = nativeH;
+    }
     VkImageView view = shaderChainBegin(cmd, pw, ph, pc->dest[2], pc->dest[3]);
     if (view == VK_NULL_HANDLE) {
         return 0;
@@ -9642,7 +9652,7 @@ static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc) {
     q.dest[2] = q.clip[2] = pw;
     q.dest[3] = q.clip[3] = ph;
     q.osd[2] = 0;
-    q.filterMode = PRESENT_FILTER_NEAREST;
+    q.filterMode = reduce ? PRESENT_FILTER_SHARP : PRESENT_FILTER_NEAREST; /* sharp: each pixel the average of what it covers */
     q.fill = 0;
     q.picture = q.codes = -1;
     int timing = gtStart(cmd, GT_PRESENT); /* XG_GPU_TIMING: the chain's passes count as the present's */
@@ -9843,6 +9853,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     PresentConstants pc;
     uint32_t bits[OSD_WORDS];
     int words = presentConstants(d, w, h, &pc, bits, OSD_WORDS);
+    int nativeW = pc.disp[2], nativeH = pc.disp[3]; /* the picture's size at 1x (recordChainPicture) */
     if (interpolated) {
         memcpy(pc.disp, interpolatedPc.disp, sizeof(pc.disp));
         pc.src = interpolatedPc.src; pc.rgb24 = 0;
@@ -9868,7 +9879,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     }
 
     barrierIfNeeded(cmd);
-    int chain = shaderChainUse(pc.rgb24) && recordChainPicture(cmd, &pc);
+    int chain = shaderChainUse(pc.rgb24) && recordChainPicture(cmd, &pc, nativeW, nativeH);
     if (!chain) {
         recordPicturePrepass(cmd, f, &pc);
     }

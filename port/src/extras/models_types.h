@@ -11,6 +11,7 @@ typedef struct {
     int loops;      /* m42 */
     int tracks;     /* animation tracks running in the pool */
     int stopped;    /* at an end op (0x00) with no track running */
+    int gameLoops;  /* a Battling clip at its end: the game starts it again itself (a looping type: idles, walks) */
     int eventFrame; /* the keyframe's event stream frame, -1 none */
     int visibleBones;
     int missingKeyframes; /* the program names keyframes its file lacks (one the game never runs there) */

@@ -202,6 +202,30 @@ const int SHADOW_STEPS = 24, MAX_FIGURES = 32;
 // which scenery counts as far for that colour, and where wholly; the
 // neutral the colour is taken half way to.
 const int FOG_SLOT = 2 + MAX_FIGURES;
+// An open sky (xg-quub): where nothing is drawn the game's own fill shows,
+// and takes no fog. A far backdrop drawn over it (a cloud's quad) whose
+// texels repeat that fill would be fogged over its whole rectangle and show
+// as a paler patch on the sky. Pass 18 finds the fill: the one colour most
+// of the pixels where nothing is drawn have (a majority vote over the pixels
+// it reads the depth of: what else is drawn without a depth, the compass
+// say, is outvoted). It counts as a sky when the vote leaves it at least
+// SKY_MOST of those pixels to spare, they are SKY_SHARE of the pixels read,
+// and it is not the black around a room (its brightest channel over
+// SKY_DARK); its colour goes into the count's vec4 (yzw; y < 0: no sky). A
+// drawn pixel then takes no fog while its own colour is the sky's (within
+// SKY_SAME on every channel), and all of it from SKY_OTHER away.
+const float SKY_MOST = 0.4, SKY_DARK = 0.0625, SKY_SHARE = 0.01;
+const float SKY_SAME = 0.012, SKY_OTHER = 0.10;
+// A battle's fill: its flat backdrop is drawn in the arena's farthest slot,
+// and where the backdrop ends (above it, or beside it in a wide picture) the
+// battle's black fill shows, on the PS1 as more of a night backdrop's black
+// sky. The backdrop takes the fog (at its cap, atmos.w) and the grade's lean,
+// so its black came out a paler rectangle on the fill's. In a battle the
+// black where nothing was drawn takes both as the backdrop does.
+// A pixel's own colour as it is shown (8-bit values, 0..1).
+vec3 ownColour(uint word) {
+    return vec3(float(word & 255u), float((word >> 8) & 255u), float((word >> 16) & 255u)) / 255.0;
+}
 // Light shafts (xg-rgcf.5.16, the streaked beams with sunbeams
 // from the prototypes): their settings' place in
 // the block (x: their strength, 0 none; y: the frame's time in seconds; vk.c
@@ -909,13 +933,25 @@ vec3 brighten(vec3 c, vec3 factor) {
 vec2 glarePoint(int b);
 
 shared vec4 fogFar[64], fogAll[64];
+shared vec3 fillVote[64];
 shared vec2 glareSum[64];
+// Two majority votes joined (x: the colour ahead, as its 24-bit word; y: by
+// how many; z: how many voted): the same colour adds up, another cancels one
+// for one. What is ahead by y has at least y votes of its own.
+vec3 joinVotes(vec3 a, vec3 b) {
+    float n = a.z + b.z;
+    if (a.x == b.x) return vec3(a.x, a.y + b.y, n);
+    return a.y >= b.y ? vec3(a.x, a.y - b.y, n) : vec3(b.x, b.y - a.y, n);
+}
+
 void fogColour(bool partial) {
     uint i = gl_LocalInvocationIndex;
     vec4 far = vec4(0.0), every = vec4(0.0);
+    vec3 fill = vec3(0.0); // the vote on the fill's colour, where nothing is drawn (joinVotes)
     vec2 open = vec2(0.0);
     int b = int(pc.lens.w);
     bool glare = b >= 0 && block[b + SHAFT_SLOT].z > 0.0;
+    bool asked = pc.atmos.x > 0.0; // the fog alone asks what the fill is
     vec2 sunAt = glare ? glarePoint(b) : vec2(0.0);
     // A run of FOG_RUN of the invocation's pixels along the row is read at
     // once, then summed in the order they lie (one group alone does the whole
@@ -924,19 +960,21 @@ void fogColour(bool partial) {
     ivec2 group = ivec2(gl_WorkGroupID.xy);
     int stride = partial ? 64 : 8;
     if (!partial && pc.layer.x != 0) {
-        int at = pc.layer.x + 3 * int(i);
+        int at = pc.layer.x + 4 * int(i);
         far = block[at];
         every = block[at + 1];
         open = block[at + 2].xy;
+        fill = block[at + 3].xyz;
     } else for (int y = group.y * 8 + int(gl_LocalInvocationID.y); y < pc.work.y; y += stride)
         for (int x0 = group.x * (8 * FOG_RUN) + int(gl_LocalInvocationID.x); x0 < pc.work.x; x0 += stride * FOG_RUN) {
             vec4 geoRun[FOG_RUN], baseRun[FOG_RUN];
-            uint depthRun[FOG_RUN];
+            uint depthRun[FOG_RUN], ownRun[FOG_RUN];
             for (int k = 0; k < FOG_RUN; k++) {
                 ivec2 t = ivec2(min(x0 + 8 * k, pc.work.x - 1), y);
                 geoRun[k] = imageLoad(geo, t);
                 baseRun[k] = imageLoad(base, t);
-                depthRun[k] = glare ? imageLoad(depth, middle(t)).r : 0u;
+                depthRun[k] = glare || asked ? imageLoad(depth, middle(t)).r : 0u;
+                ownRun[k] = asked ? imageLoad(color, pc.origin + middle(t)).r : 0u;
             }
             for (int k = 0; k < FOG_RUN && x0 + 8 * k < pc.work.x; k++) {
                 ivec2 t = ivec2(x0 + 8 * k, y);
@@ -947,6 +985,7 @@ void fogColour(bool partial) {
                     bool distant = depthRun[k] == DEPTH_FAR || code > 2.0 * pc.lens.z;
                     open += vec2(distant ? w : 0.0, w);
                 }
+                if (asked && depthRun[k] == DEPTH_FAR) fill = joinVotes(fill, vec3(float(ownRun[k] & 0xFFFFFFu), 1.0, 1.0));
                 if (code <= 0.0) continue;
                 vec3 shown = sqrt(max(baseRun[k].rgb, 0.0));
                 float w = smoothstep(FOG_FAR_FROM, FOG_FAR_TO, code / max(pc.lens.z, 1.0));
@@ -956,18 +995,23 @@ void fogColour(bool partial) {
         }
     fogFar[i] = far;
     fogAll[i] = every;
+    fillVote[i] = fill;
     glareSum[i] = open;
     barrier();
     for (uint s = 32u; s > 0u; s >>= 1) {
-        if (i < s) { fogFar[i] += fogFar[i + s]; fogAll[i] += fogAll[i + s]; glareSum[i] += glareSum[i + s]; }
+        if (i < s) {
+            fogFar[i] += fogFar[i + s]; fogAll[i] += fogAll[i + s]; glareSum[i] += glareSum[i + s];
+            fillVote[i] = joinVotes(fillVote[i], fillVote[i + s]);
+        }
         barrier();
     }
     if (partial) {
         if (i == 0u) {
-            int at = pc.layer.x + 3 * (group.y * 8 + group.x);
+            int at = pc.layer.x + 4 * (group.y * 8 + group.x);
             block[at] = fogFar[0];
             block[at + 1] = fogAll[0];
             block[at + 2] = vec4(glareSum[0], 0.0, 0.0);
+            block[at + 3] = vec4(fillVote[0], 0.0);
         }
         return;
     }
@@ -983,6 +1027,15 @@ void fogColour(bool partial) {
                                                dot(every, vec3(0.2126, 0.7152, 0.0722)));
         // The room's own colour, for the colour grade adapting to the area.
         block[int(pc.lens.w) + AREA_SLOT].rgb = every;
+        // The open sky's colour, or none (SKY_MOST above). Its share is of
+        // the fill's pixels and the scenery's together (a.w).
+        vec3 vote = fillVote[0];
+        vec3 sky = vec3(-1.0);
+        if (vote.z > 0.0 && vote.z >= SKY_SHARE * (vote.z + a.w) && vote.y >= SKY_MOST * vote.z) {
+            vec3 colour = ownColour(uint(vote.x));
+            if (max(colour.r, max(colour.g, colour.b)) > SKY_DARK) sky = colour;
+        }
+        block[int(pc.lens.w) + 1].yzw = sky;
     }
 }
 
@@ -1436,14 +1489,24 @@ void composite(ivec2 l) {
     if (pc.strength.w > 0.0) c += pc.strength.w * halo * (1.0 - clamp(c, 0.0, 1.0)); // never past white
     vec3 shown = clamp(sqrt(max(c, 0.0)), 0.0, 1.0);
     // Fog: thicker past the focus, never more than atmos.x; sprites by where
-    // they stand, nothing on a kept picture or where nothing was drawn.
-    if (pc.atmos.x > 0.0 && b >= 0 && raw != DEPTH_SHARP && raw != DEPTH_FAR) {
-        float past = max(float(raw & ~DEPTH_FIGURE) / 16.0 / max(pc.lens.z, 1.0) - 1.0, 0.0);
+    // they stand, nothing on a kept picture, where nothing was drawn (but a
+    // battle's fill), or on a backdrop that repeats an open sky's colour.
+    // A battle's black fill goes on as its backdrop (above).
+    bool beyond = pc.atmos.w > 0.0 && raw == DEPTH_FAR && (word & 0xFFFFFFu) == 0u;
+    if (pc.atmos.x > 0.0 && b >= 0 && ((raw != DEPTH_SHARP && raw != DEPTH_FAR) || beyond)) {
+        float past = beyond ? pc.atmos.w : max(float(raw & ~DEPTH_FIGURE) / 16.0 / max(pc.lens.z, 1.0) - 1.0, 0.0);
         if (pc.atmos.w > 0.0) past = min(past, pc.atmos.w);
-        shown = mix(shown, block[b + FOG_SLOT].rgb, pc.atmos.x * (1.0 - exp(-pc.atmos.y * past)) * (1.0 - painted));
+        float fog = pc.atmos.x * (1.0 - exp(-pc.atmos.y * past)) * (1.0 - painted);
+        // What repeats the open sky's own colour is that sky (SKY_MOST above).
+        vec3 sky = block[b + 1].yzw;
+        if (sky.x >= 0.0) {
+            vec3 off = abs(ownColour(word) - sky);
+            fog *= smoothstep(SKY_SAME, SKY_OTHER, max(off.r, max(off.g, off.b)));
+        }
+        shown = mix(shown, block[b + FOG_SLOT].rgb, fog);
     }
     if (pc.atmos.z > 0.0) shown = grade(shown, pc.atmos.z);
-    if (b >= 0 && block[b + AREA_SLOT].w > 0.0 && raw != DEPTH_SHARP && raw != DEPTH_FAR)
+    if (b >= 0 && block[b + AREA_SLOT].w > 0.0 && ((raw != DEPTH_SHARP && raw != DEPTH_FAR) || beyond))
         shown = areaLean(shown, block[b + AREA_SLOT].rgb, block[b + AREA_SLOT].w);
     if (b >= 0 && block[b + DUST_SLOT].x > 0.0) shown = dustOver(shown, at, code, b);
     vec3 shafts = vec3(0.0), glare = vec3(0.0);

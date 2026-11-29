@@ -358,10 +358,16 @@ static void wideTransitionStrips(s32 transform) {
                 if (q == NULL) break;
                 *q = *src;
                 if (transform) {
+                    /* The piece below reaches one vertex step (two lines)
+                     * further down with the same texels: the zoom's first
+                     * step puts the strips' lower edge at 223, a line above
+                     * its place at rest, and a piece ending with the lines
+                     * left the picture's last line black for that step. */
+                    s32 vy1 = (y1 - 112) / 2 + side;
                     setVector(&v[0], (x - 160) / 2, (y0 - 112) / 2, 0);
                     setVector(&v[1], (x1 - 160) / 2, (y0 - 112) / 2, 0);
-                    setVector(&v[2], (x - 160) / 2, (y1 - 112) / 2, 0);
-                    setVector(&v[3], (x1 - 160) / 2, (y1 - 112) / 2, 0);
+                    setVector(&v[2], (x - 160) / 2, vy1, 0);
+                    setVector(&v[3], (x1 - 160) / 2, vy1, 0);
                     pcWideRotAverage4(&v[0], &v[1], &v[2], &v[3], &q->x0, &q->x1, &q->x2, &q->x3, &flag);
                 } else {
                     setXYWH(q, x, y0, x1 - x, y1 - y0);

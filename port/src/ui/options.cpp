@@ -38,6 +38,7 @@ extern "C" {
 #include "system/ps1time.h"
 #include "system/pad.h"
 #include "system/rewind.h"
+#include "system/statepad.h"
 #include "system/rumble.h"
 #include "system/settings.h"
 #include "system/speedup.h"
@@ -365,6 +366,9 @@ std::vector<Spec>& table() {
         [](int, int v) { skin::setDarkWindows(v != 0); }, 0);
     add("menu_desc_autoscroll", N_("Auto-scroll descriptions"), [](int) { return skin::descAutoScroll() ? 1 : 0; },
         [](int, int v) { skin::setDescAutoScroll(v != 0); }, 1);
+    static const char* const reopenNames[] = {N_("On the section list"), N_("Where it was left")};
+    add("menu_reopen", N_("Menu opens"), [](int) { return menuReopen() ? 1 : 0; },
+        [](int, int v) { setMenuReopen(v != 0); }, 1, reopenNames, 2);
     add("menu_on_startup", N_("Show menu on startup"), [](int) { return settingsBool("menu_on_startup", 0) != 0 ? 1 : 0; },
         [](int, int v) {
             settingsDescribe("menu_on_startup",
@@ -613,6 +617,8 @@ std::vector<Spec>& table() {
     add("text_auto_advance", N_("Auto-advance text"), [](int) { return pcGameplayTextAutoAdvance(); },
         [](int, int v) { pcGameplaySetTextAutoAdvance(v); }, 0, autoNames, 6, autoValues);
     // Saves
+    add("state_buttons", N_("Save state buttons"), [](int) { return stateButtonsOn() != 0 ? 1 : 0; },
+        [](int, int v) { stateButtonsSet(v); }, 0);
     add("rewind", N_("Rewind"),
         [](int) {
             RewindStats s;
@@ -743,6 +749,7 @@ struct RowRecord {
     float y;
     float labelX; // where the label starts: the cursor's pointer goes left of it
     std::vector<const Spec*> specs;
+    bool plain = false; // not a row: a plain() block's start (no label to point at)
 };
 std::vector<RowRecord> rowsNow;
 int currentRow = -1; // the row the cursor (or the mouse) was on last frame
@@ -1219,7 +1226,12 @@ bool row(const char* label, const char* keys, int flags) {
 bool plain() {
     emitTail();
     closeTable();
-    return mode == MODE_NORMAL && !hiddenBySubmenu() && pg.groupOpen;
+    bool shown = mode == MODE_NORMAL && !hiddenBySubmenu() && pg.groupOpen;
+    if (shown) {
+        // The cursor in it is on no setting's row: the row above is not the one it highlights or resets.
+        rowsNow.push_back({ImGui::GetCursorScreenPos().y, ImGui::GetCursorScreenPos().x, {}, true});
+    }
+    return shown;
 }
 
 void noteHint(const char* text) {
@@ -1238,7 +1250,7 @@ bool finishPage(float cursorY, bool resetWanted) {
     currentRow = -1;
     for (int i = 0; cursorY != -FLT_MAX && i < (int)rowsNow.size() && rowsNow[i].y <= cursorY; i++) currentRow = i;
     currentChanged = currentRow >= 0 && anyChanged(rowsNow[currentRow].specs);
-    if (currentRow >= 0) {
+    if (currentRow >= 0 && !rowsNow[currentRow].plain) {
         // The cursor's pointer left of the row's label, not of its control.
         float y0 = rowsNow[currentRow].y;
         float y1 = currentRow + 1 < (int)rowsNow.size() ? rowsNow[currentRow + 1].y : y0 + skin::rowHeight();
@@ -1279,12 +1291,14 @@ bool takeJump(int* section) {
 
 void focusSearch() { searchFocus = true; }
 
-void opened() {
+void opened(bool keepSubmenus) {
     indexReady = false;
     rowsNow.clear();
-    sectionSubmenu.clear();
-    sectionSubmenuLabel.clear();
-    returnSubmenu.clear();
+    if (!keepSubmenus) {
+        sectionSubmenu.clear();
+        sectionSubmenuLabel.clear();
+        returnSubmenu.clear();
+    }
     submenuEntered = false;
     rowWidths.clear();
     rowColAvail.clear();
@@ -1782,9 +1796,22 @@ void presetRows(bool compact, const char* startingImage) {
     bool haveMine = settingsGet(MINE_KEY) != nullptr && settingsGet(MINE_KEY)[0] != '\0';
     int total = count + (haveMine ? 1 : 0);
     auto presetName = [count](int i) { return i < count ? presets()[i].name : N_("My setup"); };
+    // One preset is the active one: of those whose every setting holds now, the one that names
+    // the most. A preset that names a few of them (Enhanced 60 Hz inside an Enhanced setup)
+    // holds too; it shows its change count, 0, instead of a second Active.
+    std::vector<int> diffs(total);
+    int active = -1;
+    size_t activeNames = 0;
+    for (int i = 0; i < total; i++) {
+        diffs[i] = (int)changesOf(i).size();
+        size_t names = i < count ? presets()[i].values.size() : mine().size();
+        if (diffs[i] == 0 && (active < 0 || names > activeNames)) {
+            active = i;
+            activeNames = names;
+        }
+    }
     if (compact && row("Preset")) {
-        int current = 0;
-        while (current < total && !changesOf(current).empty()) ++current;
+        int current = active >= 0 ? active : total;
         const char* preview = current < total ? tr(presetName(current)) : tr("Current settings");
         if (skin::beginCombo("##preset", preview)) {
             for (int i = 0; i < total; i++) {
@@ -1801,7 +1828,6 @@ void presetRows(bool compact, const char* startingImage) {
         const char* name = presetName(i);
         const char* about = i < count ? presets()[i].about
                                       : "Your saved setup (preset_mine): restores every setting as saved.";
-        int diffs = (int)changesOf(i).size();
         if (pg.active) {
             if (hiddenBySubmenu()) continue;
             if (mode == MODE_INDEX || mode == MODE_FILTER) {
@@ -1814,10 +1840,10 @@ void presetRows(bool compact, const char* startingImage) {
             markBlock();
         }
         ImGui::PushID(i);
-        bool chosen = ImGui::Selectable(tr(name), diffs == 0, 0, ImGui::CalcTextSize(tr(name)));
+        bool chosen = ImGui::Selectable(tr(name), i == active, 0, ImGui::CalcTextSize(tr(name)));
         ImGui::PopID();
         if (chosen) askPreset(i);
-        if (diffs == 0) {
+        if (i == active) {
             ImGui::SameLine(0, 10 * scale());
             ImGui::PushStyleColor(ImGuiCol_Text, skin::textGood);
             ImGui::TextUnformatted(tr("Active"));
@@ -1825,7 +1851,7 @@ void presetRows(bool compact, const char* startingImage) {
         } else {
             ImGui::SameLine(0, 10 * scale());
             ImGui::PushStyleColor(ImGuiCol_Text, skin::textHint);
-            ImGui::Text(tr("(%d change%s)"), diffs, diffs == 1 ? "" : "s");
+            ImGui::Text(tr("(%d change%s)"), diffs[i], diffs[i] == 1 ? "" : "s");
             ImGui::PopStyleColor();
         }
         hint("%s", tr(about));

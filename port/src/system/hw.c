@@ -316,7 +316,18 @@ static double spinMargin(void) {
  * spun, so the vblank is delivered on time rather than when the host's timer
  * wakes the thread; the spin stops early for an event another thread queues
  * before it. */
+static void waitRealFor(double until, int host);
+
+/* Real time the game thread has spent waiting for events (hwIdleSeconds). */
+static uint64_t idleNs;
+
 static void waitReal(double until, int host) {
+    uint64_t t0 = SDL_GetTicksNS();
+    waitRealFor(until, host);
+    idleNs += SDL_GetTicksNS() - t0;
+}
+
+static void waitRealFor(double until, int host) {
     double now = hwNow();
     int beforeVBlank = until >= nextVBlank;
     if (host && !inWorld && !pausedAt && gpuHostDeadline) {
@@ -751,6 +762,10 @@ double hwVBlankNow(void) {
     double period = hwVSyncPeriod();
     double frac = 1.0 - (nextVBlank - hwNow()) / period;
     return vblankCount + (frac < 0 ? 0 : frac > 0.999 ? 0.999 : frac);
+}
+
+double hwIdleSeconds(void) {
+    return stepClock || inWorld ? hwNow() : (double)idleNs * 1e-9;
 }
 
 double hwVBlankToTime(double vblank) {

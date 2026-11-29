@@ -10,9 +10,10 @@
 
 #include <stddef.h>
 
-/* battlespeed.c and backlog.c (weak: tests link this file without them). */
+/* battlespeed.c, backlog.c and statepad.c (weak: tests link this file without them). */
 extern int speedControlHoldsSelect(void) __attribute__((weak));
 extern int backlogHoldsSelect(void) __attribute__((weak));
+extern int statePadHoldsSelect(void) __attribute__((weak));
 
 #define PAD_L2 0x0001u
 #define PAD_R2 0x0002u
@@ -21,8 +22,8 @@ extern int backlogHoldsSelect(void) __attribute__((weak));
 #define PAD_SQUARE 0x0080u
 #define PAD_SELECT 0x0100u
 #define PAD_START 0x0800u
-/* What Select makes a chord with: the shoulders (the speed controls, rewind)
- * and Square (the dialogue backlog). */
+/* What Select makes a chord with: the shoulders (the speed controls, rewind,
+ * save states) and Square (the dialogue backlog). */
 #define PARTNERS (PAD_L1 | PAD_R1 | PAD_L2 | PAD_R2 | PAD_SQUARE)
 /* A Select let go on its own: the vblanks the game is handed it. The field
  * reads the pad once a frame of its own, two to four vblanks. */
@@ -38,7 +39,8 @@ static struct {
 
 static int holding(void) {
     return (speedControlHoldsSelect != NULL && speedControlHoldsSelect()) ||
-           (backlogHoldsSelect != NULL && backlogHoldsSelect());
+           (backlogHoldsSelect != NULL && backlogHoldsSelect()) ||
+           (statePadHoldsSelect != NULL && statePadHoldsSelect());
 }
 
 unsigned selectChordFilter(unsigned live) {

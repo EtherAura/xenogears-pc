@@ -152,6 +152,7 @@ struct State {
     std::vector<int> lengths; // each program's, as measured (-1 not yet)
     bool playing = true, loop = true;
     double clock = 0;
+    int held = 0;      // ticks the ended program's last pose has been held before it plays again
     int scrub = 0;
     // texture pages
     int tab = 0, wantTab = -1;
@@ -1241,6 +1242,21 @@ void sceneView(ImVec2 size) {
 }
 
 // Playback: game ticks at the game's rate as time passes.
+// A program that ends (a guard, a hit, a step, an attack: most of them, many
+// under a quarter second) holds its last pose about a second before it plays
+// again: restarted at once it strobes, which the game never shows (it goes on
+// to another program). What the game loops goes round as it is: a Gear
+// program that never ends, a Battling clip of a looping type, which the fight
+// starts again as it ends (xg-htn.35.167).
+int holdTicks() {
+    if (xgSceneBattling(S->scene)) {
+        XgVmState vm;
+        xgSceneVm(S->scene, &vm);
+        if (vm.gameLoops) return 0;
+    }
+    return (int)(stepRate(S->shownSrc) + 0.5);
+}
+
 bool animationEnded() {
     if (xgSceneBattling(S->scene)) {
         XgVmState vm;
@@ -1277,6 +1293,11 @@ void advance(double seconds) {
                 S->clock = 0;
                 break;
             }
+            if (S->held < holdTicks()) {
+                S->held++;
+                continue;
+            }
+            S->held = 0;
             if (xgSceneBattling(S->scene)) {
                 xgSceneRepeatBattling(S->scene);
             } else {
@@ -1286,6 +1307,7 @@ void advance(double seconds) {
             }
             S->playing = true;
         }
+        S->held = 0; // a seek or another program in between: the next end is held in full
         xgSceneTick(S->scene, 1);
         if (!S->loop && animationEnded()) {
             S->playing = false;

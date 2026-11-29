@@ -54,7 +54,7 @@ if another tool expects it). US builds use US saves (`BASLUS-00664...`) and
 Japanese builds use Japanese saves (`BISLPS-01160...`).
 
 Default cards are `card1.mcd` and `card2.mcd` in `~/.local/share/xenogears/`
-(Windows: `%APPDATA%\xenogears\`). F1 > Saves > Memory cards swaps the image in
+(Windows: `%APPDATA%\xenogears\`). F1 > Memory cards swaps the image in
 either slot while the game is paused, lists saves on the card, imports and
 exports single saves (`.mcs`, plus import of 54-byte header saves such as
 Xploder/Action Replay), and restores from the last ten automatic backups kept
@@ -78,11 +78,17 @@ variables, set the card paths.
 
 ## Save states and rewind
 
-![F1 > Saves > Save states](img/gameplay-states.png)
+![F1 > Save states](img/gameplay-states.png)
 
 Ten slots with a picture of each. F7 saves, F8 loads, F9 and Shift+F9 choose
-the slot, Shift+F8 undoes the last load. Memory cards are never changed by a
-state. F1 > Saves.
+the slot. Shift+F8 undoes the last load, and Shift+F7 undoes the last save
+over a slot: the state it replaced is kept until the next such save. Memory
+cards are never changed by a state.
+
+F1 > Save states shows the ten pictures at once. Choose one to load it, save
+to it or delete it; New save takes the first empty slot, or the oldest when
+all are full. On a gamepad, with Save state buttons on there, Select+R1 saves
+to the selected slot and Select+L1 loads it.
 
 To move a portable slot between devices, copy the slot's `.xgs` file and its
 save folder's `schemas/` directory. Use the same disc region and engine in
@@ -92,7 +98,7 @@ build. Ordinary memory card saves travel as a single `.mcd` or `.mcr` image.
 ![Rewind](img/clip-rewind.webp)
 
 Rewind keeps the last 30 seconds: hold R, or Select + L2, to go back; let go
-to play on. F1 > Saves > Rewind (Off by default).
+to play on. F1 > Save states > Rewind (Off by default).
 
 ## Gauntlet
 

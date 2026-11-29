@@ -11489,7 +11489,7 @@ msgstr "прятаться"
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Slot %d"
-msgstr "Игровой автомат %d"
+msgstr "Слот %d"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -11575,7 +11575,7 @@ msgstr "Выбранный слот"
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Save to slot %d"
-msgstr "Скачать игру %d"
+msgstr "Сохранить в слот %d"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -11584,7 +11584,7 @@ msgstr "Загрузочный слот %d"
 
 #: port/src/ui/states.cpp
 msgid "Undo the last load"
-msgstr "Отменить последнюю нагрузку"
+msgstr "Отменить последнюю загрузку"
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -11671,7 +11671,7 @@ msgstr ""
 #: port/src/ui/states.cpp
 #, c-format
 msgid "Delete the state in slot %d?"
-msgstr "Удалить состояние в слоте %d?"
+msgstr "Удалить сохранение в слоте %d?"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -11984,3 +11984,177 @@ msgid ""
 "Check now looks at once, whenever the last check was. Only while checks are "
 "on."
 msgstr "Проверка теперь смотрит сразу, когда последний чек был."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "On the section list"
+msgstr "На списке разделов"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Where it was left"
+msgstr "Там, где было закрыто"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Menu opens"
+msgstr "Меню открывается"
+
+#: port/src/ui/options.cpp port/src/ui/states.cpp
+msgid "Save state buttons"
+msgstr "Кнопки быстрых сохранений"
+
+#: port/src/ui/sections.cpp
+msgid "save a state to the selected slot"
+msgstr "сохранить в выбранный слот"
+
+#: port/src/ui/sections.cpp
+msgid "undo the last save over a slot"
+msgstr "отменить последнее сохранение поверх слота"
+
+#: port/src/ui/sections.cpp
+msgid "load the selected slot's state"
+msgstr "загрузить сохранение из выбранного слота"
+
+#: port/src/ui/sections.cpp
+msgid "undo the last load"
+msgstr "отменить последнюю загрузку"
+
+#: port/src/ui/sections.cpp
+msgid "the next and the previous save state slot"
+msgstr "следующий и предыдущий слот сохранения"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"save a state to the selected slot, and load it (Save states > Save state "
+"buttons on)"
+msgstr ""
+"сохранить в выбранный слот и загрузить его (Быстрые сохранения > Кнопки "
+"быстрых сохранений: вкл.)"
+
+#: port/src/ui/sections.cpp
+msgid "held: rewind (Save states > Rewind on)"
+msgstr "удерживать: перемотка назад (Быстрые сохранения > перемотка: вкл.)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Where it was left: F1 opens on the section and the row it was closed on, "
+"until the game is quit. On the section list: it always opens on the list of "
+"sections."
+msgstr ""
+"Там, где было закрыто: F1 открывает раздел и строку, на которых меню было "
+"закрыто, пока игра не завершена. На списке разделов: меню всегда "
+"открывается на списке разделов."
+
+#: port/src/ui/states.cpp
+msgid "New save"
+msgstr "Новое сохранение"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Every slot is full: this saves over the oldest state, in slot %d. Undo the "
+"last save brings that one back."
+msgstr ""
+"Все слоты заняты: сохранение запишется поверх самого старого, в слоте %d. "
+"«Отменить последнее сохранение» вернёт его."
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Saves to the first empty slot, slot %d, and makes it the selected slot."
+msgstr "Сохраняет в первый пустой слот, слот %d, и делает его выбранным."
+
+#: port/src/ui/states.cpp
+msgid ""
+"F7 saves to the selected slot and F8 loads it; F9 and Shift+F9 choose the "
+"slot. Shift+F7 undoes the last save over a slot, Shift+F8 the last load."
+msgstr ""
+"F7 сохраняет в выбранный слот, F8 загружает его; F9 и Shift+F9 выбирают "
+"слот. Shift+F7 отменяет последнее сохранение поверх слота, Shift+F8 "
+"отменяет последнюю загрузку."
+
+#: port/src/ui/states.cpp
+msgid ""
+"Choose a slot to load it, save to it or delete it. The framed slot is the "
+"selected one, which F7 saves to and F8 loads; the gold corner marks the "
+"newest state."
+msgstr ""
+"Выберите слот, чтобы загрузить его, сохранить в него или удалить. Слот в "
+"рамке выбран: F7 сохраняет в него, F8 загружает его; золотой уголок "
+"отмечает самое новое сохранение."
+
+#: port/src/ui/states.cpp
+msgid "Last load"
+msgstr "Последняя загрузка"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Back to the game as it was when a state was last loaded (%s, %s). Shift+F8."
+msgstr ""
+"Возврат к игре, какой она была перед последней загрузкой сохранения (%s, "
+"%s). Shift+F8."
+
+#: port/src/ui/states.cpp
+msgid ""
+"Loading a state keeps the game as it was just before; this goes back to it. "
+"Shift+F8."
+msgstr ""
+"При загрузке сохранения игра, какой она была прямо перед этим, остаётся; "
+"так можно вернуться к ней. Shift+F8."
+
+#: port/src/ui/states.cpp
+msgid "Last save"
+msgstr "Последнее сохранение"
+
+#: port/src/ui/states.cpp
+msgid "Undo the last save"
+msgstr "Отменить последнее сохранение"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d is as it was before the last save over it."
+msgstr ""
+"Слот %d снова такой, каким был до последнего сохранения поверх него."
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d has its newer state again."
+msgstr "В слоте %d снова более новое сохранение."
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Puts back the state that the last save over slot %d replaced (%s, %s). The "
+"same again brings the newer state back. Shift+F7."
+msgstr ""
+"Возвращает сохранение, которое заменила последняя запись поверх слота %d "
+"(%s, %s). Ещё раз, и вернётся более новое. Shift+F7."
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save over a slot keeps the state it replaces, until the next such save. "
+"This puts that state back in its slot. Shift+F7."
+msgstr ""
+"При сохранении поверх слота заменённое сохранение остаётся до следующей "
+"такой записи. Так оно возвращается в свой слот. Shift+F7."
+
+#: port/src/ui/states.cpp
+msgid ""
+"On a gamepad: Select+R1 saves to the selected slot and Select+L1 loads it. "
+"While this is on, Select alone reaches the game when you let go of it, not "
+"when you press it."
+msgstr ""
+"На геймпаде: Select+R1 сохраняет в выбранный слот, Select+L1 загружает его. "
+"Пока это включено, одиночное нажатие Select доходит до игры при отпускании, "
+"а не при нажатии."
+
+#: port/src/ui/states.cpp
+msgid "Other versions' states"
+msgstr "Сохранения других версий"
+
+#: port/src/ui/states.cpp
+msgid "Load"
+msgstr "Загрузить"
+
+#: port/src/ui/states.cpp
+msgid "Save"
+msgstr "Сохранить"

@@ -2673,6 +2673,13 @@ void hotkeysSection() {
             {"Shift+F4", N_("resolution: exact 1x, or back to the upscaled choice (auto at first)")},
             {"F5", N_("filter: nearest, linear, sharp, bicubic, xbr")},
             {"F6", N_("wide fill: bars, zoom, blur")},
+            {"F7", N_("save a state to the selected slot")},
+            {"Shift+F7", N_("undo the last save over a slot")},
+            {"F8", N_("load the selected slot's state")},
+            {"Shift+F8", N_("undo the last load")},
+            {"F9, Shift+F9", N_("the next and the previous save state slot")},
+            {"Select+R1, Select+L1", N_("save a state to the selected slot, and load it (Save states > Save state buttons on)")},
+            {"R, Select+L2", N_("held: rewind (Save states > Rewind on)")},
             {"F10", N_("performance overlay (perf_overlay_key)")},
             {"Shift+F10", N_("start or stop the performance log (perf_log_key)")},
             {"F12", N_("replacements A/B: the original art shown in place (replacements_ab_key)")},
@@ -3701,6 +3708,18 @@ void menuLookRows() {
              "first-run setup (--menu opens it for one run).");
         overrideNote("menu_on_startup");
     }
+
+    if (row("Menu opens", "menu_reopen")) {
+        static const char* const places[] = {N_("On the section list"), N_("Where it was left")};
+        int now = menuReopen() ? 1 : 0;
+        int v = choice("menureopen", places, 2, now);
+        if (v != now) {
+            setMenuReopen(v != 0);
+        }
+        hint("Where it was left: F1 opens on the section and the row it was closed on, until the game is quit. On "
+             "the section list: it always opens on the list of sections.");
+        overrideNote("menu_reopen");
+    }
 }
 
 void aboutRows(); // System's About group (below)
@@ -4022,8 +4041,8 @@ void aboutRows() {
 
 // ---- menu.h ---------------------------------------------------------------------------------
 
-void sectionsOpened() {
-    opt::opened();
+void sectionsOpened(bool keepPlace) {
+    opt::opened(keepPlace);
     setup.noDisc = cdDiscSectorCount() == 0;
     readWindowSize();
     cap.active = false;

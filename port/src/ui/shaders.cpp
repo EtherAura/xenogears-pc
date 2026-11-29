@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "imgui.h"
+#include "l10n.h"
 #include "menu.h"
 #include "options.h"
 #include "skin.h"
@@ -85,7 +86,33 @@ const char* pathRow(int which, const char* offLabel) {
     return use ? f->path : NULL;
 }
 
-// The state of chain `which` (shaderChainEdit chosen), and its parameters' row.
+// Which picture the picture's preset is given (xg-6hu2), kept for each preset
+// (present_shader_native): the upscaled one, or the PS1's resolution.
+void pictureRow() {
+    shaderChainEdit(0);
+    if (shaderChainPasses() == 0 || !opt::row("Shader picture", "present_shader_native")) {
+        return;
+    }
+    ImGui::PushID("shaderpicture");
+    static const char* const pictures[2] = {N_("Upscaled"), N_("PS1 resolution")};
+    int native = shaderChainNative();
+    for (int i = 0; i < 2; i++) {
+        if (i > 0) {
+            ImGui::SameLine();
+        }
+        if (ImGui::RadioButton(tr(pictures[i]), native == i) && native != i) {
+            shaderChainEdit(0);
+            shaderChainSetNative(i);
+        }
+    }
+    hint("What this preset is given: the picture at the Resolution setting, or that picture averaged down to "
+         "the PlayStation's own resolution, as RetroArch gives it. CRT presets draw a scanline for each of its "
+         "lines; scalers and sharpeners usually suit the upscaled picture. Kept for each preset.");
+    ImGui::PopID();
+}
+
+// The state of chain `which` (shaderChainEdit chosen), the picture's choice of
+// input (pictureRow) and the chain's parameters' row.
 void stateAndParams(int which, bool rowShown) {
     shaderChainEdit(which);
     if (!rowShown) {
@@ -98,6 +125,10 @@ void stateAndParams(int which, bool rowShown) {
         hint("%d pass%s. RetroArch .slangp presets and .slang shaders (not .glslp or .cgp).", shaderChainPasses(),
              shaderChainPasses() == 1 ? "" : "es");
     }
+    if (which == 0) {
+        pictureRow();
+        shaderChainEdit(which);
+    }
     int n = shaderChainParamCount();
     if (n == 0) {
         return;
@@ -105,6 +136,7 @@ void stateAndParams(int which, bool rowShown) {
     if (!opt::row(which ? "Movie parameters" : "Parameters", which ? "present_movie_shader_params" : "present_shader_params")) {
         return;
     }
+    hint("The preset's own parameters, as its author named them. Defaults puts them all back.");
     ImGui::PushID(which ? "movieparams" : "shaderparams");
     for (int i = 0; i < n; i++) {
         const SlangParam* p = shaderChainParam(i);

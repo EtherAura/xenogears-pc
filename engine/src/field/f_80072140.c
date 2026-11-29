@@ -2227,6 +2227,7 @@ static s32 pcDialogSpeakerDepth(MATRIX* m) {
 }
 
 static void pcFieldSceneDepth(int looking) {
+    extern s32 playerCanRun;
     MATRIX* m = &fieldSceneState.m1E4_projectionMatrix;
     s32 x = fieldSceneState.m10_cameraAt.vx >> 16;
     s32 y = fieldSceneState.m10_cameraAt.vy >> 16;
@@ -2245,6 +2246,9 @@ static void pcFieldSceneDepth(int looking) {
      * scene (SetGeomOffset(0xA0, 0x70), SetGeomScreen(sceneSCRZ)). */
     /* The speaker's depth in the game's view (an eye-level look keeps its own focus). */
     pcSceneSpeaker(looking ? 0 : pcDialogSpeakerDepth(m));
+    /* A scripted shot (xg-htn.35.165): the script tick gave the player no control
+     * (OP_UPDATE_CHARACTER sets playerCanRun each tick it does). */
+    pcSceneScripted(!looking && playerCanRun == 0);
     if (looking || pcFieldDrawPrecise) m = &pcEyeProjection; /* the picture's own view, not the game's restored one */
     pcSceneView(m->m, m->t, fieldSceneState.m178_sceneSCRZ, 0xA0, 0x70, fieldMapNumber & 0xFFF);
     pcSceneDepth(pCurrentFieldRenderingContext->mCC_OT, 0x1000,
