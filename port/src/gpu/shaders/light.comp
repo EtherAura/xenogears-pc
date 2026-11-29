@@ -752,7 +752,8 @@ void glowDown(ivec2 t) {
 // than a thickness) is in shadow, darker the nearer the caster. Figures cast
 // only through their silhouettes (below); everything drawn receives.
 void shadowMarch(ivec2 t) {
-    float code = imageLoad(geo, t).a;
+    vec4 receiver = imageLoad(geo, t);
+    float code = receiver.a;
     float occ = 0.0;
     int b = int(pc.lens.w);
     if (code != 0.0 && b >= 0) {
@@ -768,10 +769,17 @@ void shadowMarch(ivec2 t) {
         for (int i = 0; i < SHADOW_STEPS; i++) {
             vec3 q = p + sun * ((float(i) + 0.5 + noise) / float(SHADOW_STEPS) * reach);
             if (q.z <= 1.0) break;
-            ivec2 l = ivec2((q.xy * pc.view.w / q.z + pc.lens.xy) * float(pc.n));
+            ivec2 l = ivec2(floor((q.xy * pc.view.w / q.z + pc.lens.xy) * float(pc.n)));
             if (l.x < 0 || l.y < 0 || l.x >= pc.size.x || l.y >= pc.size.y) break;
             float cq = depthCode(imageLoad(depth, l).r);
             if (cq > 0.0 && cq < q.z - 0.004 * q.z && q.z - cq < thick) {
+                // A depth sample on the receiver's own plane is not a caster.
+                // Grazing rays can otherwise hit that plane through quantisation.
+                vec3 n = receiver.xyz;
+                if (code > 0.0 && dot(n, n) > 0.5) {
+                    vec3 hit = place((vec2(l) + 0.5) / float(pc.n), cq);
+                    if (abs(dot(n, hit - p)) <= 0.004 * z) continue;
+                }
                 occ = sqrt(1.0 - float(i) / float(SHADOW_STEPS));
                 break;
             }
@@ -1195,8 +1203,10 @@ vec3 grade(vec3 c, float k) {
     float low = clamp(1.0 - l / 0.35, 0.0, 1.0), high = clamp((l - 0.55) / 0.45, 0.0, 1.0);
     vec3 o = c * (1.0 + k * low * (vec3(0.93, 0.98, 1.07) - 1.0)) * (1.0 + k * high * (vec3(1.06, 1.0, 0.91) - 1.0));
     o = l + (o - l) * (1.0 + 0.12 * k);
-    o = 0.5 + (o - 0.5) * (1.0 + 0.06 * k);
-    return clamp(o, 0.0, 1.0);
+    // Keep the midtone contrast and roll it off at black and white.
+    o = clamp(o, 0.0, 1.0);
+    vec3 contrast = smoothstep(vec3(0.0), vec3(0.25), min(o, 1.0 - o));
+    return o + (o - 0.5) * (0.06 * k) * contrast;
 }
 
 // Footstep dust (lingering clouds, a step paler than the ground
