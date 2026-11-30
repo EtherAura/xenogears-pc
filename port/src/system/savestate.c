@@ -447,7 +447,7 @@ static const Part parts[] = {
     {"card", cardStateIo},       {"cardimage", cardImageStateIo}, {"spu", spuStateIo},
     {"spucore", spuCoreStateIo}, {"spucd", spuCdStateIo},     {"drive", driveStateIo},
     {"libcd", libcdStateIo},     {"stream", streamStateIo},   {"swap", swapStateIo},
-    {"xa", xaStateIo},           {"boot", bootStateIo},       {"regional", regionalStateIo},
+    {"xa", xaStateIo},           {"boot", bootStateIo},       {"regional", regionalStateIo}, {"movievideo", movieVideoStateIo},
     {"press", pressStateIo},     {"mdec", mdecStateIo},       {"vlc", vlcStateIo},
     {"gpu", gpuStateIo},         {"vram", vramStateIo},       {"gp0", gp0StateIo},
     {"wide", wideStateIo},       {"prim", primStateIo},       {"quitat", quitAtStateIo},

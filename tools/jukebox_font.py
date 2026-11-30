@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Build/embed the OFL pixel fallback used for Japanese OST titles and the
-interface translations (port/src/ui/lang/*.po).
+"""Build/embed the OFL pixel fallback used for Japanese OST titles, the
+interface translations (port/src/ui/lang/*.po) and the translated movie
+captions (port/src/cd/subtitles_translated.inc).
 
 Regenerate once using fontTools (not needed for normal builds):
   python tools/jukebox_font.py subset SOURCE.ttc OUTPUT.otf
@@ -12,6 +13,7 @@ Normal CMake builds use only Python's standard library:
 The native disc font supplies available glyphs; this covers missing ones.
 """
 import pathlib
+import re
 import sys
 import struct
 
@@ -23,12 +25,16 @@ def proportional(code):
 
 
 def characters(root):
-    """The OST titles' characters and every translated interface string's."""
+    """The OST titles' characters, every translated interface string's, and the translated movie captions'
+    (port/src/cd/subtitles_translated.inc, where the checkout has it)."""
     text = (root / 'port/src/extras/jukebox_titles.cpp').read_text(encoding='utf-8')
     sys.path.insert(0, str(root / 'tools'))
     import l10n
     for po in sorted((root / 'port/src/ui/lang').glob('*.po')):
         text += ''.join(e.msgstr for e in l10n.read_po(po) if l10n.usable(e) is None)
+    captions = root / 'port/src/cd/subtitles_translated.inc'
+    if captions.exists():
+        text += ''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', captions.read_text(encoding='utf-8')))
     return sorted({c for c in text if ord(c) > 127})
 
 

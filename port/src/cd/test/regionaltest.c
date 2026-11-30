@@ -21,8 +21,36 @@ void cdSwapBytes(void* a, void* b, size_t n) { uint8_t* x=a; uint8_t* y=b; while
 void spuCdSubmit(const int16_t* lr, int frames, int rate) { (void)lr; (void)frames; (void)rate; } /* xa.c's output */
 typedef struct { unsigned char disc, clip; unsigned short start, end; const char* text; } Caption;
 #if __has_include("../subtitles.inc")
-#define XG_CAPTIONS 1 /* the local transcription (regional.c) */
+#define XG_CAPTIONS 1 /* the captions (regional.c) */
 #include "../subtitles.inc"
+#endif
+#if defined(XG_CAPTIONS) && __has_include("../subtitles_translated.inc")
+#define XG_CAPTIONS_TRANSLATED 1 /* the Japanese track in the interface's languages */
+#include "../subtitles_translated.inc"
+/* Each translated track: the Japanese track's cues and timing, each a
+ * non-empty line of well-formed UTF-8 (the fallback glyphs draw them). */
+static int utf8(const unsigned char* p) {
+ while (*p) {
+  int n=*p<0x80?0:(*p&0xE0)==0xC0?1:(*p&0xF0)==0xE0?2:(*p&0xF8)==0xF0?3:-1;
+  if (n<0 || (n==0 && *p<32)) return 0;
+  for (int i=1;i<=n;i++) if ((p[i]&0xC0)!=0x80) return 0;
+  p+=n+1;
+ }
+ return 1;
+}
+static int translatedCheck(void) {
+ const size_t n=sizeof captionsJapanese/sizeof captionsJapanese[0];
+ for (size_t l=0;l<sizeof captionsJapaneseLanguages/sizeof captionsJapaneseLanguages[0];l++) {
+  const Caption* t=captionsJapaneseLanguages[l].cues;
+  CHECK(captionsJapaneseLanguages[l].count==n);
+  for (size_t i=0;i<n;i++) {
+   CHECK(t[i].disc==captionsJapanese[i].disc && t[i].clip==captionsJapanese[i].clip);
+   CHECK(t[i].start==captionsJapanese[i].start && t[i].end==captionsJapanese[i].end);
+   CHECK(t[i].text && t[i].text[0] && utf8((const unsigned char*)t[i].text));
+  }
+ }
+ return 0;
+}
 #endif
 /* Cue boundaries are half-open. A rounded overlap silently hides the next
  * line because the runtime selects the first active cue. */
@@ -140,6 +168,12 @@ int main(int argc, char** argv) {
  TABLE_CHECK(captionsLyrics);TABLE_CHECK(captionsLyricsReel);
 #undef TABLE_CHECK
 #endif
+#ifdef XG_CAPTIONS_TRANSLATED
+ CHECK(translatedCheck()==0);
+ CHECK(regionalCaptionLanguageCount()==(int)(sizeof captionsJapaneseLanguages/sizeof captionsJapaneseLanguages[0]));
+#else
+ CHECK(regionalCaptionLanguageCount()==0);
+#endif
  CHECK(regionalBattleEnabled()==battleOn && regionalMovieEnabled()==movieOn);
  regionalSetMovie(!movieOn); CHECK(regionalMovieEnabled()!=movieOn && regionalBattleEnabled()==battleOn); regionalSetMovie(movieOn);
  regionalSetBattle(!battleOn); CHECK(regionalBattleEnabled()==battleOn); /* allocation snapshot */
@@ -231,6 +265,22 @@ int main(int argc, char** argv) {
     CHECK(discRead(jp,lbaAt(j,jd[0x19]+6)+sourceOffset,old));
     CHECK(!memcmp(raw+24,old+24,2304));
    }
+#ifdef XG_CAPTIONS_TRANSLATED
+   /* The Japanese track in a chosen language, English for "en" and for
+    * "auto" with no interface language (this test links no l10n). */
+   if (disc==1 && clip==2) {
+    const Caption* de=NULL;
+    for (size_t l=0;l<sizeof captionsJapaneseLanguages/sizeof captionsJapaneseLanguages[0];l++)
+     if (!strcmp(captionsJapaneseLanguages[l].code,"de")) de=captionsJapaneseLanguages[l].cues;
+    size_t i=0; while (captionsJapanese[i].disc!=1 || captionsJapanese[i].clip!=2) i++;
+    CHECK(de);
+    regionalMovieEnd(); regionalMovieBegin(begin); regionalMovieFrame(captionsJapanese[i].start);
+    regionalSetCaptionLanguage("de"); CHECK(regionalCaption(2) && !strcmp(regionalCaption(2),de[i].text));
+    regionalSetCaptionLanguage("en"); CHECK(regionalCaption(2) && !strcmp(regionalCaption(2),captionsJapanese[i].text));
+    regionalSetCaptionLanguage("auto"); CHECK(regionalCaption(2) && !strcmp(regionalCaption(2),captionsJapanese[i].text));
+    CHECK(!strcmp(regionalCaptionLanguage(),"auto"));
+   }
+#endif
 #ifdef XG_CAPTIONS
 #include "subtitles_test.inc"
 #endif

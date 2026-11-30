@@ -130,6 +130,11 @@ void shaderPresetRows();
 void moviePackRows();
 // gametext.cpp: System's game text sources.
 void gameTextRows();
+// gametext.cpp: the movies' Subtitles row (the port's caption tracks, a text
+// pack's, or a saved translation's movies whose subtitles are in the picture:
+// cd/movievideo.h) and the Japanese translation track's caption language.
+void subtitleTrackRow();
+void captionLanguageRow();
 // updates.cpp (a build with the updater, XG_UPDATER): System's Updates group, and
 // the question before the game (ui.h uiAskUpdates): its opening, and each of its
 // frames (true to close).

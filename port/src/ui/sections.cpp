@@ -3396,22 +3396,8 @@ void translationReloadRow();
 
 void subtitleRows() {
     bool captionText = regionalCaptionsAvailable() != 0;
-    if (row("Subtitles", "cutscene_subtitles")) {
-        bool packText = gameTextPackHasMovies() != 0;
-        const char* subtitleTracks[] = {"Off", "US dialogue", "Japanese translation", "Text pack"};
-        int captions = regionalSubtitlesEnabled();
-        if (!captionText) subtitleTracks[1] = "Text pack";
-        int shown = !captionText && captions == REGIONAL_PACK_SUBTITLES ? 1 : captions;
-        ImGui::BeginDisabled(!captionText && !packText && !captions);
-        int count = captionText ? (packText ? 4 : 3) : (packText ? 2 : 1);
-        int picked = choice("subtitles", subtitleTracks, count, shown);
-        ImGui::EndDisabled();
-        if (picked != shown) regionalSetSubtitles(!captionText && picked == 1 ? REGIONAL_PACK_SUBTITLES : picked);
-        if (packText) hint("Text pack uses the movie captions supplied by the active dialogue pack.");
-        else if (captionText) hint("Independent of audio language. Uses the in-game dialogue font.");
-        else hint("Choose a text pack with movie captions to subtitle cutscenes in this build.");
-        overrideNote("cutscene_subtitles");
-    }
+    subtitleTrackRow(); // gametext.cpp: the caption tracks and the saved translations' movies
+    captionLanguageRow();
     if (captionText && row("Sound captions", "cutscene_sound_captions")) {
         const char* levels[] = {"Off", "Voices", "All sounds"};
         int level = regionalSoundCaptions();

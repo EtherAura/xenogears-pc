@@ -12929,3 +12929,31 @@ msgstr "Ovest"
 msgctxt "pad"
 msgid "North"
 msgstr "Nord"
+
+#: port/src/ui/gametext.cpp
+msgid "The movies play from these images, with the subtitles the patch put in the picture."
+msgstr "I filmati vengono riprodotti da queste immagini, con i sottotitoli che la patch ha inserito nell'immagine."
+
+#: port/src/ui/gametext.cpp
+msgid " (in the picture)"
+msgstr " (nell'immagine)"
+
+#: port/src/ui/gametext.cpp
+msgid "The movies play from this translation's patched images: its subtitles are in the picture."
+msgstr "I filmati vengono riprodotti dalle immagini patchate di questa traduzione: i suoi sottotitoli sono nell'immagine."
+
+#: port/src/ui/gametext.cpp
+msgid "With Japanese cutscene audio, subtitles timed to the English voices can come a little early or late; a patch made for the Japanese audio matches it."
+msgstr "Con l'audio giapponese delle cutscene, i sottotitoli sincronizzati con le voci inglesi possono comparire un po' prima o un po' dopo; una patch fatta per l'audio giapponese è in sincrono."
+
+#: port/src/ui/gametext.cpp
+msgid "Checking the saved translations' movies for subtitles..."
+msgstr "Controllo dei sottotitoli nei filmati delle traduzioni salvate..."
+
+#: port/src/ui/gametext.cpp
+msgid "Caption language"
+msgstr "Lingua delle didascalie"
+
+#: port/src/ui/gametext.cpp
+msgid "The Japanese translation track's language. Interface language follows F1's language, English where there is no translated track."
+msgstr "La lingua della traccia Traduzione dal giapponese. Lingua dell'interfaccia segue la lingua di F1, l'inglese dove non c'è una traccia tradotta."

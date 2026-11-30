@@ -91,6 +91,12 @@ cd/libcd.c status state
 cd/libcd.c status1 state
 cd/libcd.c syncIntr state
 cd/libcd.c syncResult state
+cd/movievideo.c done host its settings described once
+cd/movievideo.c mv state the movie streamed from another image: its two clips and the read run
+cd/movievideo.c probeCount host with probes
+cd/movievideo.c probes host the menu's background compares of images' movies (files on disk)
+cd/movievideo.c sources host the source images, reopened from the settings
+cd/movievideo.c viewerTrack host the extras' movie viewer's caption track while it is open
 cd/regional.c battle host voice bundles' files and settings
 cd/regional.c both derived a caption's joined lines, written again at each call
 cd/regional.c cache derived merged voice files, rebuilt as needed

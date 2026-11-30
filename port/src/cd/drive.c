@@ -36,6 +36,9 @@
 #include "cd_internal.h"
 /* Weak: CD tests may link without the regional layer. */
 extern void regionalMovieSector(int lba, unsigned char raw[2352]) __attribute__((weak));
+/* movievideo.c: a movie's sectors from the chosen image (weak, as above). */
+extern void movieVideoSeek(int lba) __attribute__((weak));
+extern void movieVideoSector(int lba, unsigned char raw[2352]) __attribute__((weak));
 #include "system/hw.h"
 #include "../system/savestate.h"
 #include "../system/speedup.h"
@@ -403,6 +406,7 @@ static void seeked(const Event* e) {
     switch (afterSeek) {
     case AFTER_SEEK_READ:
         activity = READING;
+        if (movieVideoSeek) movieVideoSeek(seekTarget);
         addEvent(e->at + READ_START_PERIODS * sectorTime(), EV_SECTOR);
         break;
     case AFTER_SEEK_PLAY:
@@ -450,6 +454,7 @@ static void readSector(const Event* e) {
         cdInterrupt(CDI_DISKERROR, r, 2);
         return;
     }
+    if (movieVideoSector) movieVideoSector(lba, raw);
     /* A sector the replay held back keeps its place on the drive's clock, up
      * to half a period before its delivery (the PS1's own lateness: Beetle
      * PSX logs deliver a sector up to about 0.15 vblank late). A drive more

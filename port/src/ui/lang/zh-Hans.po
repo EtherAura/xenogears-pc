@@ -11752,3 +11752,31 @@ msgstr "西"
 msgctxt "pad"
 msgid "North"
 msgstr "北"
+
+#: port/src/ui/gametext.cpp
+msgid "The movies play from these images, with the subtitles the patch put in the picture."
+msgstr "影片从这些镜像播放，显示补丁嵌入画面中的字幕。"
+
+#: port/src/ui/gametext.cpp
+msgid " (in the picture)"
+msgstr "（画面内）"
+
+#: port/src/ui/gametext.cpp
+msgid "The movies play from this translation's patched images: its subtitles are in the picture."
+msgstr "影片从此翻译的补丁镜像播放：字幕在画面中。"
+
+#: port/src/ui/gametext.cpp
+msgid "With Japanese cutscene audio, subtitles timed to the English voices can come a little early or late; a patch made for the Japanese audio matches it."
+msgstr "使用日语过场音频时，按英语配音对时的字幕可能稍早或稍晚出现；为日语音频制作的补丁则与之同步。"
+
+#: port/src/ui/gametext.cpp
+msgid "Checking the saved translations' movies for subtitles..."
+msgstr "正在检查已保存翻译的影片是否带有字幕……"
+
+#: port/src/ui/gametext.cpp
+msgid "Caption language"
+msgstr "说明字幕语言"
+
+#: port/src/ui/gametext.cpp
+msgid "The Japanese translation track's language. Interface language follows F1's language, English where there is no translated track."
+msgstr "“日语翻译”字幕轨的语言。“界面语言”跟随 F1 的语言，没有翻译字幕轨时使用英语。"

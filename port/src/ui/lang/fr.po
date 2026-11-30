@@ -12957,3 +12957,31 @@ msgstr "Ouest"
 msgctxt "pad"
 msgid "North"
 msgstr "Nord"
+
+#: port/src/ui/gametext.cpp
+msgid "The movies play from these images, with the subtitles the patch put in the picture."
+msgstr "Les vidéos sont lues depuis ces images, avec les sous-titres que le patch a incrustés dans l'image."
+
+#: port/src/ui/gametext.cpp
+msgid " (in the picture)"
+msgstr " (dans l'image)"
+
+#: port/src/ui/gametext.cpp
+msgid "The movies play from this translation's patched images: its subtitles are in the picture."
+msgstr "Les vidéos sont lues depuis les images patchées de cette traduction : ses sous-titres sont dans l'image."
+
+#: port/src/ui/gametext.cpp
+msgid "With Japanese cutscene audio, subtitles timed to the English voices can come a little early or late; a patch made for the Japanese audio matches it."
+msgstr "Avec l'audio japonais des cinématiques, des sous-titres calés sur les voix anglaises peuvent arriver un peu tôt ou un peu tard ; un patch fait pour l'audio japonais le suit."
+
+#: port/src/ui/gametext.cpp
+msgid "Checking the saved translations' movies for subtitles..."
+msgstr "Recherche de sous-titres dans les vidéos des traductions enregistrées..."
+
+#: port/src/ui/gametext.cpp
+msgid "Caption language"
+msgstr "Langue des légendes"
+
+#: port/src/ui/gametext.cpp
+msgid "The Japanese translation track's language. Interface language follows F1's language, English where there is no translated track."
+msgstr "La langue de la piste Traduction du japonais. Langue de l'interface suit la langue de F1, l'anglais là où il n'y a pas de piste traduite."

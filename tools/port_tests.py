@@ -893,6 +893,14 @@ class Runner:
                 self.run(name, b / "regional_audiotest", *discs, mode, target="regional_audiotest")
             else:
                 self.skip(name, "needs all four US and JP disc images in bin/")
+        # The movies' video from another image (cd/movievideo.c): each US disc as its own source, every
+        # sector unchanged. The translation patches' copies are private: work/ notes of xg-ga3x.
+        for n in (1, 2):
+            name = f"movievideotest-us{n}"
+            if disc("USA", n).exists() or self.listing:
+                self.run(name, b / "movievideotest", disc("USA", n), disc("USA", n), target="movievideotest")
+            else:
+                self.skip(name, f"needs US Disc {n} in bin/")
         if all(x.exists() for x in discs) or self.listing:
             self.run("mdectest-retail", b / "mdectest", *discs, target="mdectest")
         else:
@@ -1000,6 +1008,7 @@ def targets(build: Path) -> list[str]:
         "texturepackgputest", "portraitgputest", "gputest", "card_biostest", "card_historytest", "card_speeduptest",
         "presenttest", "promptgputest", "gameplay_portraittest",
         "regional_audiotest", "slangtest", "moviepacktest", "gametexttest", "presentfiltertest",
+        "movievideotest",
     }
     help_ = subprocess.run(["cmake", "--build", str(build), "--target", "help"],
                            capture_output=True, text=True).stdout

@@ -17,6 +17,7 @@ struct CdWorld {
     void* stream;
     void* xa;
     void* regional;
+    void* movievideo;
 };
 
 void cdSwapBytes(void* a, void* b, size_t n) {
@@ -46,14 +47,17 @@ CdWorld* cdWorldCreate(const char* discPath) {
         w->stream = malloc(streamPartSize());
         w->xa = malloc(xaPartSize());
         w->regional = malloc(regionalPartSize());
+        w->movievideo = malloc(movieVideoPartSize());
     }
-    if (w == NULL || w->drive == NULL || w->libcd == NULL || w->stream == NULL || w->xa == NULL || w->regional == NULL) {
+    if (w == NULL || w->drive == NULL || w->libcd == NULL || w->stream == NULL || w->xa == NULL || w->regional == NULL ||
+        w->movievideo == NULL) {
         if (w != NULL) {
             free(w->drive);
             free(w->libcd);
             free(w->stream);
             free(w->xa);
             free(w->regional);
+            free(w->movievideo);
             free(w);
         }
         discClose(d);
@@ -64,6 +68,7 @@ CdWorld* cdWorldCreate(const char* discPath) {
     streamPartInit(w->stream);
     xaPartInit(w->xa);
     regionalPartInit(w->regional);
+    movieVideoPartInit(w->movievideo);
     return w;
 }
 
@@ -77,6 +82,7 @@ void cdWorldDestroy(CdWorld* w) {
     free(w->stream);
     free(w->xa);
     free(w->regional);
+    free(w->movievideo);
     free(w);
 }
 
@@ -86,4 +92,5 @@ void cdWorldSwap(CdWorld* w) {
     streamPartSwap(w->stream);
     xaPartSwap(w->xa);
     regionalPartSwap(w->regional);
+    movieVideoPartSwap(w->movievideo);
 }

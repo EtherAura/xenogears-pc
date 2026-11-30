@@ -51,8 +51,8 @@ int pcRegionalFieldMovieMusic(int field, int stream);
  *                               (the Japanese track)
  * The extras' movie viewer chooses its own track and sounds; lyrics and the
  * invented language follow these settings. */
-/* The build carries the caption text (the local subtitles.inc: it
- * transcribes the game's dialogue, so public builds leave it out). */
+/* The build carries the caption text (subtitles.inc: the movies' dialogue
+ * as the English script has it and translated from the Japanese). */
 int regionalCaptionsAvailable(void);
 enum { REGIONAL_PACK_SUBTITLES = 3 };
 typedef const char* (*RegionalPackCaption)(int japanese, int disc, int clip, int frame);
@@ -63,6 +63,14 @@ int regionalSoundCaptions(void);
 void regionalSetSoundCaptions(int level);
 int regionalLyrics(void);
 void regionalSetLyrics(int on);
+/* The Japanese translation track's language (cutscene_caption_language):
+ * "auto" (the interface's), "en", or one of the translated tracks' codes
+ * (regionalCaptionLanguageCode, 0..Count-1: none in a build without the
+ * local caption text). */
+const char* regionalCaptionLanguage(void);
+void regionalSetCaptionLanguage(const char* code);
+int regionalCaptionLanguageCount(void);
+const char* regionalCaptionLanguageCode(int i);
 int regionalInventedSpoken(void);
 void regionalSetInventedSpoken(int on);
 /* The caption at the current movie's frame for the settings; NULL: none. */

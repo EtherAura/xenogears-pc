@@ -36,8 +36,8 @@ text, font and battle wheel directly from them. [Atelier’s patch and instructi
 For **Helsionium's German**, apply the xdelta to copies of both US discs.
 Disc 1 is version 1.03-final-cd1fix. Disc 2 is version 1.03-final. Enter
 those images under **Text images**, name the pair, and choose that name under
-**Language**. The port reads the German text and font from them. The movies
-stay the original video. [Helsionium's patch and instructions](https://xenogears.helsionium.eu/deutsch/)
+**Language**. The port reads the German text and font from them, and plays
+the movies the patch subtitled from them too. [Helsionium's patch and instructions](https://xenogears.helsionium.eu/deutsch/)
 
 For **737's Chinese** (J2C 1.21, Simplified Chinese), apply its two PPF
 patches to copies of your **Japanese** discs: `SLPS_011.60` to Disc 1
@@ -51,10 +51,9 @@ v2026.11.33. [The patch and its description](https://www.romhack.ing/database/co
 
 To read Japanese game text in the US build, supply your Japanese discs and
 choose **Japanese** under **Language**. An installed text pack is listed by
-its name. A pack can supply its own movie captions. For image patches the
-port keeps the original movie video, including any text already in that
-video. The selector turns separate subtitles off when the source has no
-track. Japanese battle voices and movie audio have separate settings under
+its name. A pack can supply its own movie captions. A patch that subtitled
+the movies shows them from its images: see [Translated movies](#translated-movies).
+The selector turns separate subtitles off when the source has no track. Japanese battle voices and movie audio have separate settings under
 **F1 → Audio**. [Audio settings](gameplay.md#controls-and-audio)
 
 ### Accented letters in game text
@@ -67,6 +66,44 @@ disc and packs its glyphs more tightly. The port reads that font and
 unpacks it. Text packs can supply their own glyphs too. If the game
 cannot draw a translated line with the available glyphs, it shows the
 original disc's line.
+
+## Translated movies
+
+Some translations also put subtitles into the movies' picture. When such a
+pair of images is chosen under **Language**, the movies play from those
+images, with the patch's subtitles. The game itself still runs from your
+original discs. This needs a download newer than v2026.11.39.
+
+| Patch | Movies with translated text |
+|---|---|
+| Italian · SadNES cITy video patches | 11 movies. The video patches are separate downloads, one per disc, with the English voices or with the Japanese voices ("audio giapponese"). Apply the video patch to the same copies as the text patch, the video patch first. [Patches and instructions](https://www.sadnescity.it/traduzioni/xeno/xeno.php) |
+| Spanish · Romhack Hispano v1, "con videos" | The same 11 movies. The "sin videos" edition leaves them in English. [Patches and instructions](https://xenogears.romhackhispano.org/traduccion.html) |
+| German · Helsionium 1.03-final | 11 movies, the opening's text included. [Patch and instructions](https://xenogears.helsionium.eu/deutsch/) |
+| French · Atelier Traduction 1.1 | The opening's text. [Patch and instructions](https://ateliertraduction.forumgaming.fr/t51-mise-a-jour-de-xenogears-en-v1-1) |
+| Chinese · 737 J2C 1.21 | None: the movies are the discs' own. |
+
+**F1 → System → Language and text → Subtitles** lists every saved
+translation whose movies have subtitles, marked **(in the picture)**. Choose
+one to watch its movies with another game text language, or **Off** for the
+original movies. A separate subtitle track plays over the original movies,
+so the two never show at once.
+
+With **Japanese cutscene audio** on, subtitles made for the English voices
+can come a little early or late. SadNES cITy's video patches with the
+Japanese voices are timed for them. The pictures show the same moment with
+the Japanese voices both ways: SadNES cITy's subtitle in the picture, and the
+port's own Italian caption track over the original movie, in the game's
+font. **Subtitles → Japanese translation** is the port's own track for the
+Japanese voices; **Caption language** shows it in the interface's language
+(Italian, Spanish, German, French, Portuguese, Russian, Japanese or Chinese)
+or in English. Both need a download newer than v2026.11.39.
+
+| SadNES cITy, Japanese voices: subtitle in the picture | Original movie, Japanese voices: the port's Italian caption |
+|---|---|
+| ![Grahf in Disc 1's second movie with SadNES cITy's subtitle “Non te lo lascerò mai avere...” in the picture](img/translations/movie-it-burned.png) | ![The same frame of the original movie with the port's Italian caption “Lui non te lo consegnerò.” in the game's font](img/translations/movie-it-captions.png) |
+
+These results use a development build newer than v2026.11.39 (Original
+engine, Linux x86-64).
 
 ## Downloads before v2026.11.20
 

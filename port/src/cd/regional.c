@@ -9,6 +9,13 @@
 /* system/backlog.c (weak: programs that link this file without it). */
 extern void backlogCaption(const char* utf8) __attribute__((weak));
 extern int netplayActive(void) __attribute__((weak));
+/* ui/l10n.cpp (weak, as above): the interface's language, for the caption
+ * language's default. */
+extern int l10nLanguage(void) __attribute__((weak));
+extern const char* l10nLanguageCode(int i) __attribute__((weak));
+/* movievideo.c (weak: the regional test links without it). */
+extern void movieVideoBegin(int disc, int clip, int lba, int sectors, int clips) __attribute__((weak));
+extern void movieVideoEnd(void) __attribute__((weak));
 #include "common.h"
 #include "main/filesystem.h"
 #include <SDL3/SDL.h>
@@ -71,6 +78,7 @@ static void describe(void) {
     settingsDescribe("cutscene_subtitles","cutscene_subtitles: 0 off, 1 US dialogue, 2 Japanese translation, 5 active text pack");
     settingsDescribe("cutscene_sound_captions","cutscene_sound_captions: with subtitles, 0 no sounds, 1 voices ([screams]), 2 all sounds ([explosion] too)");
     settingsDescribe("cutscene_lyrics","cutscene_lyrics: with subtitles, 1 shows the songs' lyrics");
+    settingsDescribe("cutscene_caption_language","cutscene_caption_language: the Japanese translation track's language: auto (the interface's), en, or a translated track's code (de, es, fr, it, ja, pt, pt-BR, ru, zh-Hans, zh-Hant)");
     settingsDescribe("cutscene_invented_language","cutscene_invented_language: lines in the game's invented language, 0 as the English script spells them, 1 as spoken (Japanese track)");
     settingsDescribe("japanese_disc1","japanese_disc1: your Japanese Disc 1 .cue or raw .bin (read-only); empty: the one beside the game's discs");
     settingsDescribe("japanese_disc2","japanese_disc2: your Japanese Disc 2 .cue or raw .bin (read-only); empty: the one beside the game's discs");
@@ -310,6 +318,7 @@ void regionalMovieBegin(int lba) {
         }
 #endif
         fprintf(stderr,"regional: disc %d cutscene %d (%s audio)\n",movie.disc,clip,movie.audio?"Japanese":"original");
+        if (movieVideoBegin) movieVideoBegin(movie.disc,clip,begin,sectors,count);
         break;
     }
 }
@@ -384,7 +393,7 @@ int pcRegionalFieldMovieSound(int field, int stream) {
 int pcRegionalFieldMovieMusic(int field, int stream) {
     return fieldMovieRoute(field,stream,1);
 }
-void regionalMovieEnd(void) { memset(&movie,0,sizeof movie); }
+void regionalMovieEnd(void) { memset(&movie,0,sizeof movie); if (movieVideoEnd) movieVideoEnd(); }
 void regionalMovieFrame(int frame) {
     if (!movie.active) return;
     movie.frame=frame;
@@ -430,13 +439,39 @@ typedef struct { unsigned char disc, clip; unsigned short start, end; const char
 typedef struct { const Caption* cues; size_t count; } Track;
 #define TRACK(t) ((Track){t,sizeof t/sizeof t[0]})
 #if __has_include("subtitles.inc")
-/* The captions are a transcription of the game's movie dialogue, so they
- * stay out of the public repository; a build without them has none. */
+/* The captions: the movies' dialogue as the English script has it and
+ * translated from the Japanese (subtitles.inc); a build without the file has
+ * none. */
 #include "subtitles.inc"
 #define TABLE(t) TRACK(t)
 #else
 #define TABLE(t) ((Track){NULL,0})
 #endif
+#if __has_include("subtitles.inc") && __has_include("subtitles_translated.inc")
+/* The Japanese track in the interface's languages. */
+#include "subtitles_translated.inc"
+#define LANGUAGES ((int)(sizeof captionsJapaneseLanguages/sizeof captionsJapaneseLanguages[0]))
+#else
+static const struct { const char* code; const Caption* cues; size_t count; } captionsJapaneseLanguages[1];
+#define LANGUAGES 0
+#endif
+int regionalCaptionLanguageCount(void) { return LANGUAGES; }
+const char* regionalCaptionLanguageCode(int i) { return i>=0 && i<LANGUAGES ? captionsJapaneseLanguages[i].code : NULL; }
+const char* regionalCaptionLanguage(void) {
+    const char* v=settingsGet("cutscene_caption_language");
+    return v && *v ? v : "auto";
+}
+void regionalSetCaptionLanguage(const char* code) {
+    describe(); settingsSet("cutscene_caption_language",code && *code ? code : "auto"); settingsSave();
+}
+/* The Japanese track's table for the caption language: a translated one, or
+ * NULL for the English (captionsJapanese). */
+static int captionLanguageIndex(void) {
+    const char* code=regionalCaptionLanguage();
+    if (!strcmp(code,"auto")) code=l10nLanguage && l10nLanguageCode ? l10nLanguageCode(l10nLanguage()) : NULL;
+    for (int i=0;code && i<LANGUAGES;i++) if (!strcmp(code,captionsJapaneseLanguages[i].code)) return i;
+    return -1;
+}
 enum { T_US, T_JP, T_JP_SPOKEN, T_VOICES, T_SOUNDS, T_LYRICS, T_LYRICS_REEL, T_COUNT };
 static Track table(int which) {
     switch (which) {
@@ -480,7 +515,15 @@ const char* regionalCaptionWith(int track, int sounds) {
         else clip=0;
     }
     const char* line=NULL;
-    if (track==2 && regionalInventedSpoken()) line=cueAt(T_JP_SPOKEN,movie.disc,clip,frame);
+    int language=track==2 ? captionLanguageIndex() : -1;
+    /* Japanese captions write the invented language as heard already. */
+    int japanese=language>=0 && !strcmp(captionsJapaneseLanguages[language].code,"ja");
+    if (track==2 && regionalInventedSpoken() && !japanese) line=cueAt(T_JP_SPOKEN,movie.disc,clip,frame);
+    if (!line && language>=0) {
+        const Caption* c=captionsJapaneseLanguages[language].cues;
+        for (size_t i=0;i<captionsJapaneseLanguages[language].count && !line;i++)
+            if (c[i].disc==movie.disc && c[i].clip==clip && frame>=c[i].start && frame<c[i].end) line=c[i].text;
+    }
     if (!line) line=cueAt(track==2 ? T_JP : T_US,movie.disc,clip,frame);
     /* Sound captions (one table each for both tracks, in video frames):
      * voices ([screams]) from level 1, other sounds from level 2. */

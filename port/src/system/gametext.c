@@ -201,6 +201,9 @@ int gameTextPackHasMovies(void) {
     return gtPackHasMovies(gtCategoryPack(GT_DIALOGUE), !strcmp(OTHER_REGION, "US"));
 }
 
+/* cd/movievideo.c (weak: the text tests link without it). */
+extern void movieVideoSetMode(int mode) __attribute__((weak));
+
 static int languageTrack(int source) {
     if (source == GT_SOURCE_PACK && gameTextPackHasMovies()) return REGIONAL_PACK_SUBTITLES;
     if (source == GT_SOURCE_OTHER && regionalCaptionsAvailable()) return !strcmp(OTHER_REGION, "JP") ? 2 : 1;
@@ -215,6 +218,9 @@ void gameTextSetLanguage(int source, const char* pack) {
         if (gameTextHasPictures(c)) setPictures(c, source != GT_SOURCE_DISC);
     }
     updateOn();
+    /* The movies follow the language again: a translation's own movies when
+     * its images subtitled them (cd/movievideo.h MOVIE_VIDEO_LANGUAGE). */
+    if (movieVideoSetMode) movieVideoSetMode(0);
     regionalSetSubtitles(languageTrack(source)); /* saves the whole selection together */
 }
 

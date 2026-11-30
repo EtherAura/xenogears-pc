@@ -12742,3 +12742,31 @@ msgstr "Запад"
 msgctxt "pad"
 msgid "North"
 msgstr "Север"
+
+#: port/src/ui/gametext.cpp
+msgid "The movies play from these images, with the subtitles the patch put in the picture."
+msgstr "Ролики воспроизводятся с этих образов, с субтитрами, которые патч встроил в изображение."
+
+#: port/src/ui/gametext.cpp
+msgid " (in the picture)"
+msgstr " (в изображении)"
+
+#: port/src/ui/gametext.cpp
+msgid "The movies play from this translation's patched images: its subtitles are in the picture."
+msgstr "Ролики воспроизводятся с пропатченных образов этого перевода: его субтитры встроены в изображение."
+
+#: port/src/ui/gametext.cpp
+msgid "With Japanese cutscene audio, subtitles timed to the English voices can come a little early or late; a patch made for the Japanese audio matches it."
+msgstr "С японским звуком кат-сцен субтитры, рассчитанные на английские голоса, могут появляться чуть раньше или позже; патч, сделанный под японский звук, совпадает с ним."
+
+#: port/src/ui/gametext.cpp
+msgid "Checking the saved translations' movies for subtitles..."
+msgstr "Проверка роликов сохранённых переводов на наличие субтитров..."
+
+#: port/src/ui/gametext.cpp
+msgid "Caption language"
+msgstr "Язык подписей"
+
+#: port/src/ui/gametext.cpp
+msgid "The Japanese translation track's language. Interface language follows F1's language, English where there is no translated track."
+msgstr "Язык дорожки «Японский перевод». «Язык интерфейса» следует языку F1, а где переведённой дорожки нет, используется английский."

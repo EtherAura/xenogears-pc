@@ -275,6 +275,14 @@ target_include_directories(regional_audiotest PRIVATE "${CMAKE_CURRENT_SOURCE_DI
 target_compile_definitions(regional_audiotest PRIVATE PLATFORM_PC VERSION_US)
 target_link_libraries(regional_audiotest PRIVATE SDL3::SDL3)
 
+# The movies' video from another image (xg-ga3x.1), using the player's discs
+# and a translation's patched copies: movievideotest <running> <source>.
+add_executable(movievideotest EXCLUDE_FROM_ALL src/cd/test/movievideotest.c
+    src/cd/movievideo.c src/cd/disc.c src/cd/verify.c src/system/settings.c)
+target_include_directories(movievideotest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
+target_compile_definitions(movievideotest PRIVATE PLATFORM_PC VERSION_US)
+target_link_libraries(movievideotest PRIVATE SDL3::SDL3)
+
 # The CD drive's timing model on a synthetic disc and a stepped clock.
 add_executable(cd_drivetest EXCLUDE_FROM_ALL src/cd/test/drivetest.c src/cd/drive.c src/cd/disc.c
     src/system/settings.c src/system/speedup.c)

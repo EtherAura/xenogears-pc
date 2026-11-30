@@ -58,6 +58,7 @@
 
 extern "C" {
 #include "cd/cd.h"
+#include "cd/movievideo.h"
 #include "cd/regional.h"
 #include "system/gametext.h"
 #include "system/gamestack.h"
@@ -428,6 +429,8 @@ void stopMovie() {
     S->paused = false;
 }
 
+int subtitleTrack(); // below: the viewer's caption track
+
 bool playMovie(int i, int frame, int last = 0) {
     if (S->hasMedia && S->media.kind != XG_MEDIA_MOVIE) S->hasMedia = false;
     if (S->hasMedia && frame < S->media.first) return false;
@@ -456,6 +459,7 @@ bool playMovie(int i, int frame, int last = 0) {
         }
     }
     xgMovieAudioStop();
+    movieVideoCaptionTrack(subtitleTrack()); // the viewer's track decides whose video (cd/movievideo.h)
     if (!xgMovieStart(S->player, m->stream, offset, first, last ? last : m->frames, m->width, m->height)) {
         error("Movie %s: the player did not start", movieName(i).c_str());
         S->playing = -1;
@@ -611,6 +615,7 @@ int soundLevel() {
 
 void setSubtitleTrack(int track) {
     S->subtitles = track;
+    movieVideoCaptionTrack(track); // a caption track plays the clean video (cd/movievideo.h)
     logEvent("gallery: subtitles %s", subtitleNames[track]);
 }
 
@@ -1274,6 +1279,7 @@ void opened() {
 void closed() {
     stopMovie();
     xgMovieDestroy(S->player);
+    movieVideoCaptionTrack(-1); // the game's movies follow the settings again
     kept.scanned = S->scanned;
     delete S; // the discs and the scan are kept's
     S = nullptr;

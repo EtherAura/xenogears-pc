@@ -123,6 +123,7 @@ void swapStateIo(XgState* s);
 void xaStateIo(XgState* s);
 void bootStateIo(XgState* s);
 void regionalStateIo(XgState* s);
+void movieVideoStateIo(XgState* s);
 void pressStateIo(XgState* s);
 void mdecStateIo(XgState* s);
 void vlcStateIo(XgState* s);

@@ -11215,3 +11215,31 @@ msgstr "左のボタン"
 msgctxt "pad"
 msgid "North"
 msgstr "上のボタン"
+
+#: port/src/ui/gametext.cpp
+msgid "The movies play from these images, with the subtitles the patch put in the picture."
+msgstr "ムービーはこれらのイメージから再生され、パッチが画面に入れた字幕が表示されます。"
+
+#: port/src/ui/gametext.cpp
+msgid " (in the picture)"
+msgstr "（映像内）"
+
+#: port/src/ui/gametext.cpp
+msgid "The movies play from this translation's patched images: its subtitles are in the picture."
+msgstr "ムービーはこの翻訳のパッチ済みイメージから再生されます。字幕は映像の中にあります。"
+
+#: port/src/ui/gametext.cpp
+msgid "With Japanese cutscene audio, subtitles timed to the English voices can come a little early or late; a patch made for the Japanese audio matches it."
+msgstr "日本語のカットシーン音声では、英語の音声に合わせた字幕が少し早く、または遅く出ることがあります。日本語音声用に作られたパッチなら合います。"
+
+#: port/src/ui/gametext.cpp
+msgid "Checking the saved translations' movies for subtitles..."
+msgstr "保存した翻訳のムービーに字幕があるか確認しています…"
+
+#: port/src/ui/gametext.cpp
+msgid "Caption language"
+msgstr "字幕の言語"
+
+#: port/src/ui/gametext.cpp
+msgid "The Japanese translation track's language. Interface language follows F1's language, English where there is no translated track."
+msgstr "「日本語の訳」トラックの言語です。「設定画面の言語」はF1の言語に従い、訳がない言語では英語になります。"

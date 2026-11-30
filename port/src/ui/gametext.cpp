@@ -18,6 +18,7 @@
 #include "skin.h"
 
 extern "C" {
+#include "cd/movievideo.h"
 #include "cd/regional.h"
 #include "system/gametext.h"
 #include "system/settings.h"
@@ -189,13 +190,127 @@ void languageSelector() {
         skin::endCombo();
     }
     hint("Changes dialogue, menus, names, battle labels and movie subtitles together. Reopen the game menu or enter a new battle to refresh its labels.");
-    if (source >= 0 && source != GT_SOURCE_DISC && !regionalSubtitlesEnabled())
+    if (source == GT_SOURCE_IMAGE && movieVideoSource(gtCurrentDisc()) != nullptr &&
+        (movieVideoProbe(current.paths[0].c_str()) == 1 || movieVideoProbe(current.paths[1].c_str()) == 1))
+        hint("The movies play from these images, with the subtitles the patch put in the picture.");
+    else if (source >= 0 && source != GT_SOURCE_DISC && !regionalSubtitlesEnabled())
         hint("This source has no separate movie subtitle track.");
     if (source == GT_SOURCE_OTHER && regionalSubtitlesEnabled() == 2)
         hint("Movie subtitles use the English translation of the Japanese dialogue.");
 }
 
+// A saved translation's movies against the release's: 1 subtitled (they
+// differ), 0 the same, -1 still being compared (cd/movievideo.h).
+int pairMovies(const ImagePair& pair) {
+    int a = movieVideoProbe(pair.paths[0].c_str()), b = movieVideoProbe(pair.paths[1].c_str());
+    return a == 1 || b == 1 ? 1 : a < 0 || b < 0 ? -1 : 0;
+}
+
+// The movies' video comes from `pair`: whose paths the setting names.
+bool moviesFrom(const ImagePair& pair) {
+    for (int d = 1; d <= 2; d++) {
+        const char* p = movieVideoSource(d);
+        if (p != nullptr && pair.paths[d - 1] == p) return true;
+    }
+    return false;
+}
+
 } // namespace
+
+void subtitleTrackRow() {
+    if (!opt::row("Subtitles", "cutscene_subtitles movie_video movie_image1 movie_image2")) return;
+    const bool captionText = regionalCaptionsAvailable() != 0;
+    const bool packText = gameTextPackHasMovies() != 0;
+    if (!imagesRead && !opt::indexing()) readImages();
+    struct Item { std::string label; int track, pair; };
+    std::vector<Item> items{{tr("Off"), 0, -1}};
+    if (captionText) {
+        items.push_back({tr("US dialogue"), 1, -1});
+        items.push_back({tr("Japanese translation"), 2, -1});
+    }
+    if (packText) items.push_back({tr("Text pack"), REGIONAL_PACK_SUBTITLES, -1});
+    bool checking = false;
+    for (size_t i = 0; i < images.size() && !opt::indexing(); ++i) {
+        if (!images[i].mask) continue;
+        int movies = pairMovies(images[i]);
+        if (movies < 0) checking = true;
+        if (movies == 1) items.push_back({images[i].name + tr(" (in the picture)"), 0, (int)i});
+    }
+    const int captions = regionalSubtitlesEnabled();
+    size_t shown = 0;
+    for (size_t k = 0; k < items.size(); ++k) {
+        const Item& it = items[k];
+        if (captions ? it.pair < 0 && it.track == captions : it.pair >= 0 && moviesFrom(images[it.pair])) shown = k;
+    }
+    ImGui::BeginDisabled(items.size() < 2 && !captions);
+    if (skin::beginCombo("##subtitles", items[shown].label.c_str())) {
+        for (size_t k = 0; k < items.size(); ++k) {
+            ImGui::PushID((int)k);
+            if (skin::comboItem(items[k].label.c_str(), k == shown) && k != shown) {
+                const Item& it = items[k];
+                if (it.pair < 0) {
+                    // A caption track plays over the original video; Off
+                    // after a translation's movies: the original, unsubtitled.
+                    if (it.track == 0 && items[shown].pair >= 0) movieVideoSetMode(MOVIE_VIDEO_ORIGINAL);
+                    regionalSetSubtitles(it.track);
+                } else {
+                    const ImagePair& p = images[it.pair];
+                    regionalSetSubtitles(0);
+                    if (gameTextSource(GT_DIALOGUE) == GT_SOURCE_IMAGE && samePaths(p, currentPair()))
+                        movieVideoSetMode(MOVIE_VIDEO_LANGUAGE);
+                    else
+                        movieVideoSetImages(p.paths[0].c_str(), p.paths[1].c_str());
+                }
+            }
+            if (k == shown) ImGui::SetItemDefaultFocus();
+            ImGui::PopID();
+        }
+        skin::endCombo();
+    }
+    ImGui::EndDisabled();
+    if (items[shown].pair >= 0) {
+        hint("The movies play from this translation's patched images: its subtitles are in the picture.");
+        if (regionalMovieEnabled())
+            hint("With Japanese cutscene audio, subtitles timed to the English voices can come a little early or late; "
+                 "a patch made for the Japanese audio matches it.");
+    } else if (packText) {
+        hint("Text pack uses the movie captions supplied by the active dialogue pack.");
+    } else if (captionText) {
+        hint("Independent of audio language. Uses the in-game dialogue font.");
+    } else if (items.size() < 2) {
+        hint("Choose a text pack with movie captions to subtitle cutscenes in this build.");
+    }
+    if (checking) hint("Checking the saved translations' movies for subtitles...");
+    overrideNote("cutscene_subtitles");
+}
+
+void captionLanguageRow() {
+    const int count = regionalCaptionLanguageCount();
+    if (count == 0 || !opt::row("Caption language", "cutscene_caption_language")) return;
+    // The translated tracks by their names in the interface's catalogs.
+    auto name = [](const char* code) -> std::string {
+        if (!strcmp(code, "en")) return "English";
+        for (int i = 0; i < l10nLanguageCount(); i++)
+            if (!strcmp(l10nLanguageCode(i), code)) return l10nLanguageName(i);
+        return code;
+    };
+    const char* now = regionalCaptionLanguage();
+    std::string preview = !strcmp(now, "auto") ? tr("Interface language") : name(now);
+    if (skin::beginCombo("##captionlanguage", preview.c_str())) {
+        if (skin::comboItem(tr("Interface language"), !strcmp(now, "auto"))) regionalSetCaptionLanguage("auto");
+        if (skin::comboItem("English", !strcmp(now, "en"))) regionalSetCaptionLanguage("en");
+        for (int i = 0; i < count; i++) {
+            const char* code = regionalCaptionLanguageCode(i);
+            ImGui::PushID(i);
+            if (skin::comboItem(name(code).c_str(), !strcmp(now, code))) regionalSetCaptionLanguage(code);
+            ImGui::PopID();
+        }
+        skin::endCombo();
+    }
+    hint("The Japanese translation track's language. Interface language follows F1's language, English where "
+         "there is no translated track.");
+    overrideNote("cutscene_caption_language");
+}
 
 void gameTextRows() {
     static const char* const labels[GT_CATEGORIES] = {N_("Dialogue"), N_("Battle text"), N_("Game menus"),
