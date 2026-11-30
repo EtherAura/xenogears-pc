@@ -52,6 +52,26 @@ void pcGameplaySetDisableBattleFlashes(int enabled) {
     settingsSave();
 }
 
+/* Auto-run (port/src/game/field/autorun.c). Off online: a session runs a
+ * field in lockstep, and this is not among the settings its two sides agree
+ * on (netplay.c logicList). Weak: the tests link without netplay.c. */
+int netplayActive(void) __attribute__((weak));
+
+int pcGameplayAutoRunSetting(void) {
+    return settingsBool("auto_run", 0);
+}
+
+int pcGameplayAutoRun(void) {
+    return pcGameplayAutoRunSetting() && !(netplayActive != NULL && netplayActive());
+}
+
+void pcGameplaySetAutoRun(int enabled) {
+    settingsDescribe("auto_run", "auto_run: 1: on the field the party, on foot or in a Gear, runs without the run "
+                                 "button and walks while it is held; 0 (default): the original, hold it to run");
+    settingsSetInt("auto_run", enabled != 0);
+    settingsSave();
+}
+
 int pcGameplayDeusCameraFix(void) {
     return settingsBool("deus_camera_fix", 1);
 }

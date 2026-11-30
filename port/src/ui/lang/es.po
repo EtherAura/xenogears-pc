@@ -12319,3 +12319,20 @@ msgstr "Destellos en el agua"
 #: port/src/ui/sections.cpp
 msgid "The open sea round a ship and the pools in a room sparkle toward the room's sun: short glints that gather on the waves and twinkle. Dialogue, portraits and the HUD are not touched. Off by default."
 msgstr "El mar alrededor de una nave y los estanques de una sala centellean hacia el sol de la sala: destellos breves que se reúnen sobre las olas y parpadean. Los diálogos, los retratos y el HUD no cambian. Desactivado por defecto."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Auto-run"
+msgstr "Correr automáticamente"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The party runs in fields without a button held, on foot or in a Gear. Hold "
+"the run button (Cancel) to walk, and to make the shorter jump. Rooms where "
+"the game allows no running stay as they are, and online play uses the "
+"original. Off: the original, hold the button to run."
+msgstr ""
+"El grupo corre en los campos sin mantener pulsado ningún botón, a pie o en "
+"un Gear. Mantén pulsado el botón de correr (Cancelar) para caminar y para "
+"hacer el salto más corto. Las salas donde el juego no permite correr quedan "
+"como están, y el juego en línea usa el original. Desactivado: el original, "
+"mantén pulsado el botón para correr."

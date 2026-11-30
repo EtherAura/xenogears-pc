@@ -12190,3 +12190,20 @@ msgstr "Блики на воде"
 #: port/src/ui/sections.cpp
 msgid "The open sea round a ship and the pools in a room sparkle toward the room's sun: short glints that gather on the waves and twinkle. Dialogue, portraits and the HUD are not touched. Off by default."
 msgstr "Море вокруг корабля и бассейны в комнатах искрятся в сторону солнца комнаты: короткие блики собираются на волнах и мерцают. Диалоги, портреты и HUD не меняются. По умолчанию выключено."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Auto-run"
+msgstr "Автобег"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The party runs in fields without a button held, on foot or in a Gear. Hold "
+"the run button (Cancel) to walk, and to make the shorter jump. Rooms where "
+"the game allows no running stay as they are, and online play uses the "
+"original. Off: the original, hold the button to run."
+msgstr ""
+"Отряд бегает на локациях без удержания кнопки, пешком или в Gear. "
+"Удерживайте кнопку бега (Отмена), чтобы идти шагом и прыгать на меньшее "
+"расстояние. Комнаты, где игра не разрешает бегать, остаются как есть, а в "
+"онлайн-игре действует оригинал. Выкл.: оригинал, для бега удерживайте "
+"кнопку."

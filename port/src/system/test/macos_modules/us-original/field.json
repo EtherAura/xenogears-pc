@@ -28,6 +28,7 @@
 {"name":"src/field/f_800A47D4.c.o","sections":[{"copies":[],"name":"__TEXT,__cstring","relocs":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sha256":"698360dfc3abdc9de1915bb53f6cd789528cdcf249d64bef2286a6098b0ccf4c","size":17,"symbol":null},{"copies":[],"name":"__DATA,__data","relocs":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sha256":"9d908ecfb6b256def8b49a7c504e6c889c4b0e41fe6ce3e01863dd7b61a20aa0","size":24,"symbol":null}]},
 {"name":"src/field/f_800ACE24.c.o","sections":[]},
 {"name":"src/game/field/arena_field.c.o","sections":[]},
+{"name":"src/game/field/autorun.c.o","sections":[]},
 {"name":"src/game/field/battlejump.c.o","sections":[{"copies":[],"name":"__DATA,__data","relocs":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sha256":"df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119","size":4,"symbol":null}]},
 {"name":"src/game/field/bss.c.o","sections":[{"copies":[],"name":"__DATA,__data","relocs":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sha256":"98e65df56dfb221b5c23450fc965a09d5eb6b3ba00b8647fb2a1c2a696a53c0a","size":136536,"symbol":null}]},
 {"name":"src/game/field/gauntlet_field.c.o","sections":[]},

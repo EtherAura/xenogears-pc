@@ -11240,3 +11240,18 @@ msgstr "水面閃光"
 #: port/src/ui/sections.cpp
 msgid "The open sea round a ship and the pools in a room sparkle toward the room's sun: short glints that gather on the waves and twinkle. Dialogue, portraits and the HUD are not touched. Off by default."
 msgstr "船周圍的海面和房間裡的水池會朝著場景的太陽閃爍：短促的光點聚在波浪上並不斷閃動。對話、頭像和HUD不受影響。預設關閉。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Auto-run"
+msgstr "自動奔跑"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The party runs in fields without a button held, on foot or in a Gear. Hold "
+"the run button (Cancel) to walk, and to make the shorter jump. Rooms where "
+"the game allows no running stay as they are, and online play uses the "
+"original. Off: the original, hold the button to run."
+msgstr ""
+"在場景中不必按住按鍵, 隊伍就會奔跑, 步行或駕駛Gear時都一樣。按住奔跑鍵(取消)可"
+"以步行, 跳躍距離也會變短。遊戲本身不允許奔跑的房間保持原樣, 線上遊戲使用原版設定。關"
+"閉: 原版, 按住按鍵才會奔跑。"

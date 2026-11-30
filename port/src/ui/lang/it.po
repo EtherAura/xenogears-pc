@@ -12202,3 +12202,20 @@ msgstr "Scintillii sull'acqua"
 #: port/src/ui/sections.cpp
 msgid "The open sea round a ship and the pools in a room sparkle toward the room's sun: short glints that gather on the waves and twinkle. Dialogue, portraits and the HUD are not touched. Off by default."
 msgstr "Il mare attorno a una nave e le vasche di una stanza scintillano verso il sole della stanza: brevi bagliori che si raccolgono sulle onde e tremolano. Dialoghi, ritratti e HUD non vengono toccati. Disattivato per impostazione predefinita."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Auto-run"
+msgstr "Corsa automatica"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The party runs in fields without a button held, on foot or in a Gear. Hold "
+"the run button (Cancel) to walk, and to make the shorter jump. Rooms where "
+"the game allows no running stay as they are, and online play uses the "
+"original. Off: the original, hold the button to run."
+msgstr ""
+"Il gruppo corre nelle aree di gioco senza tenere premuto alcun tasto, a "
+"piedi o su un Gear. Tieni premuto il tasto della corsa (Annulla) per "
+"camminare e per fare il salto più corto. Le stanze in cui il gioco non "
+"permette di correre restano come sono, e il gioco online usa l'originale. "
+"Disattivo: l'originale, tieni premuto il tasto per correre."

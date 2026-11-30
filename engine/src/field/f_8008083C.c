@@ -1255,7 +1255,8 @@ void updateEntityEventCode3(s32 index, sFieldEntity* pEntity, sFieldScriptEntity
         return;
     }
     walk = 1;
-    if ((pScript->m0_fieldScriptFlags & 0x4000) && (padButtonForScripts & 0x40) && playerCanRun == 1) {
+    /* Auto-run (port/src/game/field/autorun.c): the run button as the setting reads it. */
+    if ((pScript->m0_fieldScriptFlags & 0x4000) && pcFieldRunHeld() && playerCanRun == 1) {
         walk = 2;
     }
     if ((pScript->m0_fieldScriptFlags & 0x1800) && pScript->mE8_currentAnimationId != walk) {

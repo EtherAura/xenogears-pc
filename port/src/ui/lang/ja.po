@@ -10535,3 +10535,19 @@ msgstr "水面のきらめき"
 #: port/src/ui/sections.cpp
 msgid "The open sea round a ship and the pools in a room sparkle toward the room's sun: short glints that gather on the waves and twinkle. Dialogue, portraits and the HUD are not touched. Off by default."
 msgstr "船のまわりの海や部屋の水面が、その場の太陽に向かってきらめきます。短い光が波に集まり、またたきます。会話、顔グラフィック、HUDは変わりません。初期設定はオフです。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Auto-run"
+msgstr "オートダッシュ"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The party runs in fields without a button held, on foot or in a Gear. Hold "
+"the run button (Cancel) to walk, and to make the shorter jump. Rooms where "
+"the game allows no running stay as they are, and online play uses the "
+"original. Off: the original, hold the button to run."
+msgstr ""
+"フィールドでは、ボタンを押さなくてもパーティが走ります。徒歩でもギアでも同じです。走るボ"
+"タン(キャンセル)を押している間は歩き、ジャンプも短くなります。ゲームが走れなくしている"
+"部屋はそのままで、オンライン対戦では原作どおりです。オフで原作どおり、ボタンを押している"
+"間だけ走ります。"

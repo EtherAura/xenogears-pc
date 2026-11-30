@@ -66,6 +66,12 @@ int pcGameplayUninterruptedCombos(void);
  * white flash when the screen shatters at the start of a battle (b_800B6F0C.c)
  * and additive full-screen flashes during battle attacks (b_800B15D8.c). */
 int pcGameplayDisableBattleFlashes(void);
+/* Auto-run (F1 > Controls, default off; port/src/game/field/autorun.c): on
+ * the field the player's character runs unless the run button is held, where
+ * the game listens to that button. updateEntityEventCode3 (f_8008083C.c) asks
+ * pcFieldRunHeld whether the character runs this frame. */
+int pcGameplayAutoRun(void);
+int pcFieldRunHeld(void);
 /* A field channel's looping sound effect, which a menu's sounds cut, starts
  * again after the menu (port/src/game/field/sfxkeep.c): OP_C4SubSub1 notes
  * each start; openFieldMenu takes the mask before the menu, restores after. */

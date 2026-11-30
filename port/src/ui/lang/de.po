@@ -12298,3 +12298,20 @@ msgstr "Wasserglitzern"
 #: port/src/ui/sections.cpp
 msgid "The open sea round a ship and the pools in a room sparkle toward the room's sun: short glints that gather on the waves and twinkle. Dialogue, portraits and the HUD are not touched. Off by default."
 msgstr "Das offene Meer um ein Schiff und die Becken in einem Raum glitzern zur Sonne des Raums hin: kurze Lichter, die sich auf den Wellen sammeln und funkeln. Dialoge, Porträts und das HUD bleiben unberührt. Standardmäßig aus."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Auto-run"
+msgstr "Automatisch rennen"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The party runs in fields without a button held, on foot or in a Gear. Hold "
+"the run button (Cancel) to walk, and to make the shorter jump. Rooms where "
+"the game allows no running stay as they are, and online play uses the "
+"original. Off: the original, hold the button to run."
+msgstr ""
+"Die Gruppe rennt in Feldern, ohne dass eine Taste gehalten wird, zu Fuß oder"
+" im Gear. Halte die Renntaste (Abbrechen), um zu gehen und den kürzeren "
+"Sprung zu machen. Räume, in denen das Spiel kein Rennen erlaubt, bleiben, "
+"wie sie sind, und im Online-Spiel gilt das Original. Aus: das Original, zum "
+"Rennen die Taste halten."

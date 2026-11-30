@@ -445,6 +445,8 @@ std::vector<Spec>& table() {
         [](int, int v) { padSetRegionalControls(0, v); }, 0);
     add("us_controls_jp", N_("US controls in the Japanese version"), [](int) { return padRegionalControls(1); },
         [](int, int v) { padSetRegionalControls(1, v); }, 0);
+    add("auto_run", N_("Auto-run"), [](int) { return pcGameplayAutoRunSetting(); },
+        [](int, int v) { pcGameplaySetAutoRun(v); }, 0);
     add("pad_background", N_("Controller works when the window is not focused"),
         [](int) { return padBackgroundInput(); }, [](int, int v) { padSetBackgroundInput(v); }, 0);
     add("pad_stick_dpad", N_("Left stick drives the D-pad"), [](int) { return padStickDpad(); },
@@ -1549,6 +1551,7 @@ const std::vector<Preset>& presets() {
                 {"cutscene_invented_language", 0, nullptr},
                 {"jp_controls_us", 1, nullptr},
                 {"us_controls_jp", 0, nullptr},
+                {"auto_run", 0, nullptr},
                 {"pad_background", 0, nullptr},
                 {"pad_stick_dpad", 1, nullptr},
                 {"pad_stick_deadzone", 50, nullptr},

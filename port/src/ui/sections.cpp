@@ -2364,6 +2364,14 @@ void controlsSection() {
         hint("Cross confirms, Circle cancels. Your keyboard and controller bindings stay independent.");
         overrideNote("us_controls_jp");
     }
+    if (row("Auto-run", "auto_run")) {
+        bool autoRun = pcGameplayAutoRunSetting() != 0;
+        if (offOnList("##auto_run", &autoRun)) pcGameplaySetAutoRun(autoRun);
+        hint("The party runs in fields without a button held, on foot or in a Gear. Hold the run button (Cancel) "
+             "to walk, and to make the shorter jump. Rooms where the game allows no running stay as they are, and "
+             "online play uses the original. Off: the original, hold the button to run.");
+        overrideNote("auto_run");
+    }
     if (row("Controller profile")) {
         int profile = padProfilePort();
         const char* preview = profile < 0 ? tr(padProfileName(profile)) : padProfileName(profile);

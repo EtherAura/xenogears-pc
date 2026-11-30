@@ -73,6 +73,11 @@ void pcGameplaySetUninterruptedCombos(int enabled);
 /* Disable battle flashes (default off; b_800B6F0C.c, b_800B15D8.c). */
 int pcGameplayDisableBattleFlashes(void);
 void pcGameplaySetDisableBattleFlashes(int enabled);
+/* Auto-run (default off; port/src/game/field/autorun.c): the stored setting,
+ * and what the game goes by (off in an online session). */
+int pcGameplayAutoRunSetting(void);
+int pcGameplayAutoRun(void);
+void pcGameplaySetAutoRun(int enabled);
 /* The Enhanced engine's 60 Hz field (default on there; the Original never asks). */
 int pcGameplayField60(void);
 void pcGameplaySetField60(int on);

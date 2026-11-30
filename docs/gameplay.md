@@ -123,6 +123,11 @@ Japanese controls in the US version (Circle confirms) or US controls in the
 Japanese version, key and gamepad bindings, mouse.
 F1 > Controls.
 
+**Auto-run**, on the same page: the party runs in fields without a button held,
+on foot or in a Gear. Hold the run button (the game's Cancel) to walk, and to
+make the shorter jump. Rooms where the game allows no running stay as they are.
+It starts off: hold the button to run, as on the PlayStation.
+
 ![The touch pad over the game](img/gameplay-touch.webp)
 
 The touch pad draws a PlayStation pad over the game, for touch screens.
