@@ -61,7 +61,7 @@ xBR (edges). F1 > Display > Filter (also F5).
 
 Movies can have a filter and a shader of their own. Smooth (built in)
 softens the movies' block edges. F1 > Display > Movies, Movie shader.
-Shader takes a RetroArch `.slangp` or `.slang` preset for the whole picture.
+Shader takes a `.slangp` or `.slang` preset for the whole picture.
 
 ## Depth of field
 

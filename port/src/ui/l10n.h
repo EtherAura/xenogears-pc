@@ -7,7 +7,8 @@
  * "Display" itself when the language has none, so nothing is ever blank and
  * English needs no table. An ImGui id suffix ("Back##help", "###id") is not
  * part of the lookup: the translation keeps the source's suffix, so ids stay
- * unique. printf formats are looked up before formatting:
+ * unique. A word with several senses names the sense with NC_() (below).
+ * printf formats are looked up before formatting:
  * hint(tr("Found %d images"), n); format_arg keeps the compiler's checks on
  * the English literal, and a translation whose conversions differ from it is
  * never used (it could crash the formatting).
@@ -45,9 +46,28 @@ extern "C" {
  * result stays valid for the rest of the run. */
 const char* l10nText(const char* english) L10N_FORMAT_ARG;
 
+/* A string that arrives at run time (a table of port C the catalogs cannot
+ * see) in the sense `context`: the entry with that msgctxt, else the word's
+ * own, else the English. No "##" id. */
+const char* l10nTextIn(const char* context, const char* english);
+
+/* The English text of a string: an NC_() string without its context (for what
+ * is written in English: an export, a log), any other string as it is. */
+const char* l10nPlain(const char* english);
+
 /* Marks a string for extraction where it is not translated at once (a
  * table of names translated where they are shown). */
 #define N_(s) s
+
+/* A word with more than one sense in the interface ("Sleep" the status and
+ * "Sleep" the way of waiting): NC_("status", "Sleep") names the sense. The
+ * result is one string, "status\004Sleep", for tr() and for every table and
+ * helper that takes an N_() string: l10nText() never shows the context, looks
+ * the pair up first (a PO entry with msgctxt "status") and falls back to the
+ * word alone. Give the context to the rarer sense and leave the common one
+ * plain. */
+#define L10N_CONTEXT_END "\004"
+#define NC_(context, s) context L10N_CONTEXT_END s
 
 /* The languages: 0 is English; then the built-in ones, then the player's. */
 int l10nLanguageCount(void);
@@ -68,6 +88,11 @@ void l10nReload(void);                /* read the player's catalogs again (the c
 inline const char* tr(const char* english) L10N_FORMAT_ARG;
 inline const char* tr(const char* english) {
     return l10nText(english);
+}
+
+/* tr() for a run-time string in a sense: trc("pad", padButtonLabel(b)). */
+inline const char* trc(const char* context, const char* english) {
+    return l10nTextIn(context, english);
 }
 #endif
 

@@ -1496,7 +1496,7 @@ void drawFrame() {
         } else if (i == sections) {
             name = tr("Back");
         } else if (i == sections + 1) {
-            name = tr("Reset");
+            name = tr(NC_("the game", "Reset"));
         } else {
             name = tr("Quit");
         }
@@ -1782,7 +1782,7 @@ void drawFrame() {
     if (resetOpen) {
         skin::frameWindow(true);
         textLines(tr("Reset the game now? It starts over from the beginning, and progress since your last save is lost."));
-        if (ImGui::Button(tr("Reset"))) {
+        if (ImGui::Button(tr(NC_("the game", "Reset")))) {
             st.resetWanted = true;
             st.closing = true;
             sfx::play(sfx::CHOOSE);

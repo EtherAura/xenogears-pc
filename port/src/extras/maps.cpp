@@ -99,7 +99,7 @@ const unsigned mapLibraries = XG_REPLACE_PACK | XG_REPLACE_CELS;
 
 enum Tab { TAB_VIEW, TAB_ACTORS, TAB_WALKMESH, TAB_EXITS, TAB_START, TAB_ASSETS, TAB_EXPORT, TAB_COUNT };
 const char* const tabIds[TAB_COUNT] = {"view", "actors", "walkmesh", "exits", "start", "assets", "export"};
-const char* const tabNames[TAB_COUNT] = {N_("View"), N_("Actors"), N_("Walkmesh"), N_("Exits"), N_("Start"), N_("Assets"),
+const char* const tabNames[TAB_COUNT] = {N_("View"), N_("Actors"), N_("Walkmesh"), N_("Exits"), NC_("map tab", "Start"), N_("Assets"),
                                           N_("Export")}; /* tr() where shown */
 
 enum StartFrom { START_INITIAL, START_GAME, START_VALUE };
@@ -952,7 +952,7 @@ bool exportScene() {
 }
 
 void exportTab() {
-    if (ImGui::Button(tr("Bookmark"))) bookmarkSelection();
+    if (ImGui::Button(tr(NC_("action", "Bookmark")))) bookmarkSelection();
     float u = unit();
     wrappedText(tr("Exports go to %s"), exportDir());
     ImGui::SeparatorText(tr("Pictures (PNG)"));
@@ -1448,7 +1448,7 @@ void worldDetailPane(ImVec2 min, ImVec2 max) {
             }
             if (ImGui::BeginTabItem(tr("Export"))) {
                 ImGui::BeginChild("##tab", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
-                if (ImGui::Button(tr("Bookmark"))) bookmarkSelection();
+                if (ImGui::Button(tr(NC_("action", "Bookmark")))) bookmarkSelection();
                 wrappedText(tr("Exports go to %s"), exportDir());
                 ImGui::SetNextItemWidth(100 * u);
                 ImGui::SliderInt(tr("Pixels a chunk"), &S->worldPx, 32, 512);

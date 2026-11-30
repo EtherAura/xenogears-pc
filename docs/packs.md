@@ -93,7 +93,7 @@ go in `movies/d<disc>s<stream>/<frame>.png`, or an AV1 `d<disc>s<stream>.webm`.
 
 ## Beetle PSX HW packs
 
-Packs made for RetroArch's Beetle PSX HW core work as well. Choose the core's
+Packs made for Beetle PSX HW work as well. Choose the pack's
 `<game>-texture-replacements` folder in F1 > Packs > Beetle PSX pack. It is
 drawn wherever Textures and art is set to Texture pack (portraits: their
 Texture pack choice). Where both packs have a picture, ours is drawn first;

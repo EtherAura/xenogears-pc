@@ -16,6 +16,12 @@ import sys
 import struct
 
 
+def proportional(code):
+    """Letters and marks that take their own width beside the game's Latin letters; the same test as
+    port/src/ui/assets.cpp fontGlyph (the rest fill the 12-pixel cell)."""
+    return (code < 0x0530 or 0x2010 <= code <= 0x2022 or code in (0x2039, 0x203A) or 0x20A0 <= code <= 0x20BF)
+
+
 def characters(root):
     """The OST titles' characters and every translated interface string's."""
     text = (root / 'port/src/extras/jukebox_titles.cpp').read_text(encoding='utf-8')
@@ -46,21 +52,65 @@ def main():
         from PIL import Image, ImageDraw, ImageFont
         root = pathlib.Path(__file__).resolve().parent.parent
         chars = characters(root)
-        font = ImageFont.truetype(str(source), 11)
-        cyrillic_font = ImageFont.truetype(str(source), 10)
+        order = [7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12]
+        fonts = {size: ImageFont.truetype(str(source), size) for size in (10, 11, 12, 13)}
+        MARGIN = 6  # rows and columns drawn around the cell, to see what would fall outside it
+
+        def ink(c, size, baseline):
+            """The character at `size` with its baseline under row `baseline - 1`: the set of (x, y) lit, cell coordinates."""
+            image = Image.new('L', (12 + 2 * MARGIN, 11 + 2 * MARGIN))
+            left = fonts[size].getbbox(c, anchor='ls')[0]
+            ImageDraw.Draw(image).text((MARGIN - min(left, 0), MARGIN + baseline), c, font=fonts[size], fill=255, anchor='ls')
+            return {(x - MARGIN, y - MARGIN) for y in range(image.height) for x in range(image.width)
+                    if image.getpixel((x, y)) >= 96}
+
+        def cell(c):
+            code = ord(c)
+            if 0x0400 <= code <= 0x052F:
+                # Cyrillic, a size smaller: its baseline one row up where the accent and descender fit.
+                _, top, _, bottom = fonts[10].getbbox(c, anchor='ls')
+                return ink(c, 10, max(-top, min(9, 11 - bottom)))
+            if code >= 0x2E80:
+                # CJK (kana, ideographs, their punctuation, full-width forms): the font's own square,
+                # which at this size is the cell's 11 rows. Every glyph keeps its place in it, so a
+                # full stop sits at the foot of the line and a long-vowel bar in its middle.
+                return ink(c, 11, 10)
+            # Latin, Greek, punctuation and symbols stand on the game font's baseline (its letters end
+            # on row 9, capitals start on row 1, small letters on row 3): the largest size that fits,
+            # so an accented small letter is as tall as the game's own beside it (13: 7 rows).
+            for size in (13, 12, 11, 10):
+                lit = ink(c, size, 10)
+                over = -min((y for _, y in lit), default=0)
+                if over > 0:
+                    # An accent that rises above the cell: it comes down toward its letter while a
+                    # row stays clear between them, and what is still above the cell is drawn in
+                    # its first row (a three-row acute becomes a two-row one).
+                    rows = {y for _, y in lit}
+                    gap = next((y for y in range(min(rows), 11) if y not in rows), None)  # the clear row under the accent
+                    body = next((y for y in range(gap, 11) if y in rows), None) if gap is not None else None
+                    if body is not None:
+                        down = min(over, body - gap - 1)
+                        lit = {(x, y + down if y < gap else y) for x, y in lit}
+                        gap, over = gap + down, over - down
+                        if 0 < over <= 2 and gap >= 1:
+                            lit = {(x, max(y, 0) if y < gap else y) for x, y in lit}
+                            over = 0
+                if over <= 0 and all(x < 12 for x, _ in lit):
+                    break
+            # A tail below the last row (a cedilla) is folded into it, as the game's own g and y are.
+            lit = {(x, min(y, 10)) for x, y in lit if y >= 0}
+            if proportional(code) and lit:
+                # Drawn from its first column, as the game's letters are; a narrow one (an i, a
+                # quotation mark) in the middle of their five columns (assets.cpp gives it their advance).
+                left = min(x for x, _ in lit)
+                width = max(x for x, _ in lit) - left + 1
+                lit = {(x - left + max(0, (5 - width) // 2), y) for x, y in lit}
+            return lit
+
         data = bytearray()
         for c in chars:
-            image = Image.new('L', (12, 11))
-            draw = ImageDraw.Draw(image)
-            if 0x0400 <= ord(c) <= 0x052F:
-                _, top, _, bottom = cyrillic_font.getbbox(c, anchor='ls')
-                # Preserve the shared baseline where the accent and descender fit.
-                baseline = max(-top, min(9, 11 - bottom))
-                draw.text((0, baseline), c, font=cyrillic_font, fill=255, anchor='ls')
-            else:
-                draw.text((0, -font.getbbox(c)[1]), c, font=font, fill=255)
-            rows = [sum(1 << bit for x, bit in enumerate([7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12])
-                        if image.getpixel((x, y)) >= 96) for y in range(11)]
+            lit = cell(c)
+            rows = [sum(1 << order[x] for x in range(12) if (x, y) in lit) for y in range(11)]
             data.extend(struct.pack('<I11H', ord(c), *rows))
         output.write_bytes(data)
     elif mode == 'subset':

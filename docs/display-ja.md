@@ -48,7 +48,7 @@ F1 で設定メニューが開きます（ゲームパッドでは Guide ボタ�
 
 ![ムービーのシェーダー なしと Smooth](img/display-movie-shader.png)
 
-ムービーには専用のフィルターとシェーダーを設定できます。Smooth (built in) は、ムービーのブロックの境目をなめらかにします。**F1 → 画面 → ムービー（Movies）、ムービーのシェーダー（Movie shader）**。シェーダー（Shader）には、画面全体にかける RetroArch の `.slangp` か `.slang` のプリセットを指定します。
+ムービーには専用のフィルターとシェーダーを設定できます。Smooth (built in) は、ムービーのブロックの境目をなめらかにします。**F1 → 画面 → ムービー（Movies）、ムービーのシェーダー（Movie shader）**。シェーダー（Shader）には、画面全体にかける `.slangp` か `.slang` のプリセットを指定します。
 
 ## ピントの奥行き（被写界深度）
 

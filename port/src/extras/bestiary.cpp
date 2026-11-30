@@ -705,9 +705,9 @@ void weaknesses(const XgBeast& b) {
     // Status immunities: m7C[1] guards m7C[0]'s, m7C[3] m7C[2]'s (b_800941A4.c).
     const uint8_t* r = b.raw;
     int g1 = r[0x7E] | r[0x7F] << 8, g3 = r[0x82] | r[0x83] << 8;
-    struct { int word, bit; const char* name; } st[] = {{1, 0x2000, N_("Stop")},  {1, 0x1000, N_("Slow")},      {1, 0x800, N_("Poison")},
+    struct { int word, bit; const char* name; } st[] = {{1, 0x2000, NC_("status", "Stop")},  {1, 0x1000, N_("Slow")},      {1, 0x800, N_("Poison")},
                                                        {1, 0x400, N_("Accuracy down")}, {1, 0x200, N_("Attack down")},
-                                                       {3, 0x2000, N_("Confusion")}, {3, 0x1000, N_("Sleep")}, {3, 0x800, N_("Forget")},
+                                                       {3, 0x2000, N_("Confusion")}, {3, 0x1000, NC_("status", "Sleep")}, {3, 0x800, NC_("status", "Forget")},
                                                        {3, 0x400, N_("Ether down")}};
     std::string imm;
     for (auto& s : st)
@@ -755,7 +755,7 @@ void attacksList(const Entry& e) {
         std::string extra;
         if (a.kind == 1) {
             std::string el = elementList(a.elements & 0x3F);
-            extra = (a.flags & 0x100) ? tr("Ether") : tr("physical");
+            extra = (a.flags & 0x100) ? tr(NC_("attack kind", "Ether")) : tr("physical");
             if (a.power) extra += tr(", power ") + std::to_string(a.power);
             if (!el.empty()) extra += ", " + el;
         } else if (a.kind == 13 && a.value >= 0) {

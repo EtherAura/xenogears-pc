@@ -780,7 +780,7 @@ void modelTab() {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(110 * u);
     ImGui::SliderInt(tr("Pitch"), &S->pitch, -1024, 1024);
-    skin::checkbox(tr("Turn"), &S->spin);
+    skin::checkbox(tr(NC_("keep turning", "Turn")), &S->spin);
     ImGui::SameLine();
     skin::checkbox(tr("Textures"), &S->textures);
     ImGui::SameLine();
@@ -881,7 +881,7 @@ void soundTab() {
     }
     for (int i = 0; i < count; i++) {
         char label[32];
-        snprintf(label, sizeof(label), "%s %d", b.kind == XG_KIND_WDS ? tr("Preset") : tr("Effect"), i);
+        snprintf(label, sizeof(label), "%s %d", b.kind == XG_KIND_WDS ? tr(NC_("instrument", "Preset")) : tr(NC_("sound", "Effect")), i);
         ImGui::PushID(i);
         if (listItem(label, S->sound == i)) {
             play(i);
@@ -1037,7 +1037,7 @@ void detailPane(ImVec2 min, ImVec2 max, bool focused = false) {
                 exportRaw();
             }
             ImGui::SameLine();
-            if (ImGui::SmallButton(tr("Bookmark"))) bookmarkSelection();
+            if (ImGui::SmallButton(tr(NC_("action", "Bookmark")))) bookmarkSelection();
             ImGui::SameLine();
         }
         ImGui::TextColored(skin::textHint, tr("%s, %d bytes"), kindName(S->stack.back()), S->stack.back().size);
@@ -1166,7 +1166,7 @@ void focusedView(const Area& a) {
     if (S->tab == TAB_PICTURE && S->picture) focusLook(browserLibraries, lookCovered(S->picture.get(), browserLibraries));
     if (S->tab == TAB_MODEL && S->modelView) focusLook(XG_REPLACE_PACK, lookCovered(S->modelView.get(), XG_REPLACE_PACK), N_("No texture pack installed"));
     if (focusButton("Export raw")) exportRaw();
-    if (focusButton("Bookmark")) bookmarkSelection();
+    if (focusButton(NC_("action", "Bookmark"))) bookmarkSelection();
     endFocusBar();
 }
 

@@ -1,8 +1,8 @@
 // The interface's languages (l10n.h): the built-in Japanese catalog, a
 // player's catalogs (one overriding the built-in, one a new language), the
 // entries a catalog may not use (printf conversions that differ, fuzzy, an
-// ImGui id), id suffixes, the English fallback without the game's font, and
-// locale selection and the missing-string log. Runs in the current directory (l10ntest/).
+// ImGui id), id suffixes, a word's senses (NC_), the English fallback without
+// the game's font, and locale selection and the missing-string log. Runs in the current directory (l10ntest/).
 
 #include "ui/l10n.h"
 
@@ -57,6 +57,9 @@ int main() {
           "msgid \"Cancel\"\nmsgstr \"Annulla##x\"\n\n"
           "#, c-format\nmsgid \"%d save%s, %d free block%s\"\nmsgstr \"%d salvataggi%.0s, %d blocchi liberi%.0s\"\n\n"
           "msgid \"Two \"\n\"lines\"\nmsgstr \"Due \"\n\"righe\"\n\n"
+          "msgctxt \"status\"\nmsgid \"Sleep\"\nmsgstr \"Sonno\"\n\n"
+          "msgid \"Sleep\"\nmsgstr \"Attesa\"\n\n"
+          "msgid \"Stop\"\nmsgstr \"Ferma\"\n\n"
           "#~ msgid \"Old\"\n#~ msgstr \"Vecchio\"\n");
     std::remove("l10ntest/missing.txt");
     SDL_setenv_unsafe("XG_LANG_DIR", "l10ntest", 1);
@@ -77,7 +80,7 @@ int main() {
     EXPECT(!std::strcmp(tr("Audio"), "サウンド"));
     EXPECT(!std::strcmp(tr("Speedup"), "高速化"));
     EXPECT(!std::strcmp(tr("Reduces card/loading waits and field/battle stalls, and enables smooth field motion at 60 Hz by default. Gameplay, animation events, movies and audio stay at normal speed. Off keeps original timing and frame cadence."),
-                       "カード・読み込み・フィールド・戦闘の待ち時間を減らし、標準で60 Hzのなめらかなフィールド表示を有効にします。ゲーム進行・アニメのイベント・ムービー・音声の速度は変わりません。オフで原作のタイミングとフレーム周期に戻ります。"));
+                       "カード・読み込み・フィールド・戦闘の待ち時間を減らし、標準で 60 Hz のなめらかなフィールド表示を有効にします。ゲーム進行・アニメのイベント・ムービー・音声の速度は変わりません。オフで原作のタイミングとフレーム周期に戻ります。"));
     EXPECT(!std::strcmp(tr("Display"), "表示"));
     EXPECT(!std::strcmp(tr("Back##help"), "もどる##help"));
     EXPECT(!std::strcmp(tr("Back###stable"), "もどる###stable"));
@@ -114,6 +117,24 @@ int main() {
     EXPECT(!std::strcmp(tr("Cancel"), "Cancel"));           // an id in the translation
     EXPECT(!std::strcmp(tr("Old"), "Old"));                 // obsolete
     EXPECT(!std::strcmp(tr("Two lines"), "Due righe"));
+    // A word's senses: the sense's own entry (msgctxt), else the word's, else
+    // the English, and the context is never shown.
+    EXPECT(!std::strcmp(tr(NC_("status", "Sleep")), "Sonno"));
+    EXPECT(!std::strcmp(tr("Sleep"), "Attesa"));
+    EXPECT(!std::strcmp(tr(NC_("status", "Stop")), "Ferma"));
+    EXPECT(!std::strcmp(tr(NC_("button", "Sleep##x")), "Attesa##x"));
+    EXPECT(!std::strcmp(tr(NC_("status", "Sleep##y")), "Sonno##y"));
+    EXPECT(!std::strcmp(tr(NC_("status", "No such word##id")), "No such word##id"));
+    // A run-time string in a sense (trc): the same three steps.
+    EXPECT(!std::strcmp(trc("status", "Sleep"), "Sonno"));
+    EXPECT(!std::strcmp(trc("pad", "Sleep"), "Attesa"));
+    const char* runtime = "No such run-time word";
+    EXPECT(trc("pad", runtime) == runtime);
+    l10nSetLanguage(0);
+    EXPECT(trc("status", "Sleep")[0] == 'S' && !std::strcmp(trc("status", "Sleep"), "Sleep"));
+    EXPECT(!std::strcmp(tr(NC_("status", "Sleep")), "Sleep"));
+    EXPECT(!std::strcmp(tr(NC_("button", "Set##size")), "Set##size"));
+    l10nSetLanguage(it);
     std::snprintf(buf, sizeof buf, tr("%d save%s, %d free block%s"), 2, "s", 13, "s");
     EXPECT(!std::strcmp(buf, "2 salvataggi, 13 blocchi liberi"));
     gameFont = false;

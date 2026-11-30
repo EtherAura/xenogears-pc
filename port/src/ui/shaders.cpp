@@ -1,5 +1,5 @@
 // F1 > Display > Shader and Movie shader (port/src/gpu/shaderchain.h,
-// xg-htn.35.28 and 35.10): a RetroArch .slangp preset or .slang shader over
+// xg-htn.35.28 and 35.10): a .slangp preset or .slang shader over
 // the picture, and one for the movies (the picture's, none, or their own),
 // each typed or picked, its state or error, and its parameters' sliders.
 
@@ -44,10 +44,10 @@ void SDLCALL onPick(void* user, const char* const* files, int filter) {
     SDL_UnlockMutex(pickLock);
 }
 
-const SDL_DialogFileFilter shaderFilters[] = {{"RetroArch shader presets", "slangp;slang"}, {"All files", "*"}};
+const SDL_DialogFileFilter shaderFilters[] = {{"Shader presets (.slangp, .slang)", "slangp;slang"}, {"All files", "*"}};
 
-// The path, Browse..., Use and (off) buttons of chain `which`; the path to
-// use when one was chosen (NULL: none).
+// The path, Browse..., Use and (off) buttons of chain `which` (offLabel: an
+// N_() text); the path to use when one was chosen (NULL: none).
 const char* pathRow(int which, const char* offLabel) {
     PathField* f = &fields[which];
     shaderChainEdit(which);
@@ -56,7 +56,10 @@ const char* pathRow(int which, const char* offLabel) {
         snprintf(f->path, sizeof(f->path), "%s", p);
         f->read = true;
     }
-    float buttons = ImGui::CalcTextSize("Browse...").x + ImGui::CalcTextSize("Use").x +
+    const char* browseLabel = tr("Browse...");
+    const char* useLabel = tr("Use");
+    offLabel = tr(offLabel);
+    float buttons = ImGui::CalcTextSize(browseLabel).x + ImGui::CalcTextSize(useLabel).x +
                     ImGui::CalcTextSize(offLabel).x + ImGui::GetStyle().FramePadding.x * 6 +
                     ImGui::GetStyle().ItemSpacing.x * 3;
     ImGui::SetNextItemWidth(-buttons);
@@ -71,13 +74,13 @@ const char* pathRow(int which, const char* offLabel) {
     }
     SDL_UnlockMutex(pickLock);
     ImGui::BeginDisabled(open);
-    if (ImGui::Button("Browse...")) {
+    if (ImGui::Button(browseLabel)) {
         f->dialogOpen = true;
         SDL_ShowOpenFileDialog(onPick, f, window(), shaderFilters, 2, f->path[0] != '\0' ? f->path : NULL, false);
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    use |= ImGui::Button("Use");
+    use |= ImGui::Button(useLabel);
     ImGui::SameLine();
     if (ImGui::Button(offLabel)) {
         f->path[0] = '\0';
@@ -106,8 +109,8 @@ void pictureRow() {
         }
     }
     hint("What this preset is given: the picture at the Resolution setting, or that picture averaged down to "
-         "the PlayStation's own resolution, as RetroArch gives it. CRT presets draw a scanline for each of its "
-         "lines; scalers and sharpeners usually suit the upscaled picture. Kept for each preset.");
+         "the PlayStation's own resolution. CRT presets draw a scanline for each of its lines; scalers and "
+         "sharpeners usually suit the upscaled picture. Kept for each preset.");
     ImGui::PopID();
 }
 
@@ -122,7 +125,7 @@ void stateAndParams(int which, bool rowShown) {
         textLines(shaderChainError());
         ImGui::PopStyleColor();
     } else if (shaderChainPasses() > 0) {
-        hint("%d pass%s. RetroArch .slangp presets and .slang shaders (not .glslp or .cgp).", shaderChainPasses(),
+        hint("%d pass%s. Takes .slangp presets and .slang shaders (not .glslp or .cgp).", shaderChainPasses(),
              shaderChainPasses() == 1 ? "" : "es");
     }
     if (which == 0) {
@@ -141,7 +144,7 @@ void stateAndParams(int which, bool rowShown) {
     for (int i = 0; i < n; i++) {
         const SlangParam* p = shaderChainParam(i);
         if (p == NULL || p->min >= p->max) {
-            continue; /* a heading: RetroArch presets use 0-range ones as labels */
+            continue; /* a heading: presets use 0-range ones as labels */
         }
         ImGui::PushID(i);
         float v = p->value;
@@ -157,7 +160,7 @@ void stateAndParams(int which, bool rowShown) {
         }
         ImGui::PopID();
     }
-    if (ImGui::Button("Defaults")) {
+    if (ImGui::Button(tr("Defaults"))) {
         shaderChainResetParams();
     }
     ImGui::PopID();
@@ -176,7 +179,7 @@ void shaderPresetRows() {
     if (shaderShown) {
     ImGui::PushID("shader");
     ImGui::BeginDisabled(!available);
-    const char* chosen = pathRow(0, "Off");
+    const char* chosen = pathRow(0, N_("Off"));
     if (chosen != NULL) {
         shaderChainEdit(0);
         shaderChainSetPath(chosen);
@@ -187,8 +190,8 @@ void shaderPresetRows() {
     } else {
         shaderChainEdit(0);
         if (shaderChainPasses() == 0 && shaderChainError()[0] == '\0') {
-            hint("A RetroArch .slangp preset or .slang shader over the picture (CRT, scalers, sharpening). Off: the "
-                 "picture as it is.");
+            hint("A .slangp preset or .slang shader over the picture (CRT, scalers, sharpening). Off: the picture "
+                 "as it is.");
         }
     }
     ImGui::PopID();
@@ -208,14 +211,14 @@ void shaderPresetRows() {
     int mode = shaderChainMovieMode();
     bool smooth = mode == 2 && strcmp(shaderChainPath(), builtin) == 0;
     shown = smooth ? 3 : mode == 2 || ownChosen ? 2 : mode;
-    static const char* const modes[4] = {"As the picture", "None", "Its own", "Smooth (built in)"};
+    static const char* const modes[4] = {N_("As the picture"), NC_("movie shader", "None"), N_("Its own"), N_("Smooth (built in)")};
     static const int order[4] = {0, 1, 3, 2};
     for (int k = 0; k < 4; k++) {
         int i = order[k];
         if (k > 0) {
             ImGui::SameLine();
         }
-        if (ImGui::RadioButton(modes[i], shown == i) && shown != i) {
+        if (ImGui::RadioButton(tr(modes[i]), shown == i) && shown != i) {
             shaderChainEdit(1);
             ownChosen = i == 2;
             if (i < 2) {
@@ -232,7 +235,7 @@ void shaderPresetRows() {
         }
     }
     if (shown == 2) {
-        const char* movie = pathRow(1, "Clear");
+        const char* movie = pathRow(1, N_("Clear"));
         if (movie != NULL) {
             shaderChainEdit(1);
             shaderChainSetPath(movie[0] != '\0' ? movie : "none");

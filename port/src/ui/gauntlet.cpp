@@ -105,12 +105,29 @@ int pick(const char* label, const char* id, const char* const* names, int count,
 
 /* gauntlet.c's preset labels, for the catalogs */
 const char* const presetLabels[PC_GAUNTLET_PRESETS] = {N_("Every boss, story order"), N_("Character bosses"),
-                                                       N_("Gear bosses"), N_("Custom")};
+                                                       N_("Gear bosses"), NC_("gauntlet", "Custom")};
 
 const char* label(const char* gauntlet) {
     if (strcmp(gauntlet, "saved-story") == 0) return tr("Bosses through the save");
     int preset = pcGauntletPresetOf(gauntlet);
     return preset >= 0 ? tr(presetLabels[preset]) : gauntlet;
+}
+
+/* gauntlet.c's recovery labels, for the catalogs and where they are shown */
+const char* const recoveryLabels[PC_GAUNTLET_RECOVERIES] = {N_("Full"), NC_("recovery", "None"), N_("25%"), N_("50%"),
+                                                           N_("Revive only")};
+
+// A record keeps its recovery and its difficulty by the settings' names (gauntlet.c): here as the menu names them.
+const char* recoveryText(const char* name) {
+    for (int i = 0; i < PC_GAUNTLET_RECOVERIES; i++) {
+        if (strcmp(pcGauntletRecoveryName(i), name) == 0) return tr(recoveryLabels[i]);
+    }
+    return name;
+}
+
+const char* difficultyText(const char* name) {
+    return strcmp(name, "normal") == 0 ? tr("Normal") : strcmp(name, "hard") == 0 ? tr("Hard")
+         : strcmp(name, "custom") == 0 ? tr("Custom") : name;
 }
 
 // The records of the cleared runs.
@@ -124,8 +141,8 @@ void records() {
             char line[256];
             snprintf(line, sizeof line, tr("%s: %d fights in %s, %d retries, recovery %s, %s (%s)"),
                      label(list[i].gauntlet), list[i].fights,
-                     timeText(list[i].vblanks).c_str(), list[i].retries, list[i].recovery, list[i].difficulty,
-                     list[i].when);
+                     timeText(list[i].vblanks).c_str(), list[i].retries, recoveryText(list[i].recovery),
+                     difficultyText(list[i].difficulty), list[i].when);
             ImGui::Bullet();
             textLines(line);
         }
@@ -196,10 +213,8 @@ void gauntletSection(void (*resumeGame)()) {
         else if (fights == 0) hint("No bosses are available at this save's story progress.");
     }
 
-    static const char* recoveryNames[PC_GAUNTLET_RECOVERIES] = {N_("Full"), N_("None"), N_("25%"), N_("50%"),
-                                                               N_("Revive only")}; /* as gauntlet.c's */
     int recovery = pcGauntletRecoverySetting();
-    int recoveryPicked = pick("Recovery", "##gauntlet_recovery", recoveryNames, PC_GAUNTLET_RECOVERIES, recovery);
+    int recoveryPicked = pick(N_("Recovery"), "##gauntlet_recovery", recoveryLabels, PC_GAUNTLET_RECOVERIES, recovery);
     if (recoveryPicked != recovery) pcGauntletSetRecovery(recovery = recoveryPicked);
     const char* why = nullptr;
     bool available = pcGauntletLaunchAvailable(&why) != 0;

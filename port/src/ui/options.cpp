@@ -129,7 +129,7 @@ const char* const movieFilterNames[] = {N_("Same as the filter"), N_("Nearest"),
 const char* const colourNames[] = {N_("True colour"), N_("15-bit"), N_("15-bit fine"), N_("Raw 8-bit")};
 const char* const rateNames[] = {N_("Native (59.8 Hz)"), N_("60 Hz"), N_("120 Hz"), N_("144 Hz"), N_("240 Hz")};
 const int rateValues[] = {0, 60, 120, 144, 240};
-const char* const speedNames[] = {N_("Original"), "2x", "3x", "4x", "8x", N_("Instant")};
+const char* const speedNames[] = {NC_("speed", "Original"), "2x", "3x", "4x", "8x", N_("Instant")};
 const int speedValues[] = {1, 2, 3, 4, 8, 0};
 const char* const autoNames[] = {N_("Off"), "1 s", "2 s", "3 s", "5 s", "8 s"};
 const int autoValues[] = {0, 1, 2, 3, 5, 8};
@@ -267,7 +267,7 @@ std::vector<Spec>& table() {
         [](int, int v) { sceneSetGradeArea(v); }, 1, offOn, 2);
     add("particles", N_("Particles"), [](int) { return sceneParticles(); }, [](int, int v) { sceneSetParticles(v); }, 0,
         dofLevels, 4);
-    static const char* const particleSizes[] = {N_("Small"), N_("Medium"), N_("Large")};
+    static const char* const particleSizes[] = {N_("Small"), NC_("size", "Medium"), N_("Large")};
     add("particle_size", N_("Particle size"), [](int) { return sceneParticleSize(); },
         [](int, int v) { sceneSetParticleSize(v); }, 0, particleSizes, 3);
     add("sun_glare", N_("Sun glare"), [](int) { return sceneSunGlare(); }, [](int, int v) { sceneSetSunGlare(v); }, 0,
@@ -537,7 +537,7 @@ std::vector<Spec>& table() {
         },
         20, nullptr)
         .unit = "%";
-    static const char* const vibration[] = {N_("Off"), N_("The game's"), N_("Enhanced")};
+    static const char* const vibration[] = {N_("Off"), N_("The game's"), NC_("vibration", "Enhanced")};
     add("vibration", N_("Vibration"), [](int) { return rumbleMode(); },
         [](int, int v) {
             rumbleSetMode(v);

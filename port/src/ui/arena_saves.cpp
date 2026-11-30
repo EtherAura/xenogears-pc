@@ -262,7 +262,7 @@ static const uint8_t* saveBlockPicker(int browser) {
         skin::endCombo();
     }
     ImGui::EndDisabled();
-    if (B->saves.empty()) hint("No saves of this game on the memory cards (F1 > Saves > Memory cards).");
+    if (B->saves.empty()) hint("No saves of this game on the memory cards (F1 > Memory cards).");
     return B->selected < 0 ? nullptr : B->saves[B->selected].block.data();
 }
 
@@ -315,7 +315,7 @@ bool arenaSavesPanel(int player, XgPartyRecord* out) {
     bool chosenByNav = false;
     saveList(&chosenByNav);
     if (B->saves.empty()) {
-        hint("No saves of this game on the memory cards (F1 > Saves > Memory cards).");
+        hint("No saves of this game on the memory cards (F1 > Memory cards).");
     }
     bool ok = false;
     if (B->selected < 0 || B->selected >= (int)B->saves.size()) {

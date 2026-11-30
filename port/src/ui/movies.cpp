@@ -47,7 +47,7 @@ void moviePackRows() {
             moviePackSetEnabled(on);
         }
         if (s.disc > 0) {
-            hint("Last movie: %s%s", s.message, s.active && s.w > 0 ? "" : ".");
+            hint(s.active && s.w > 0 ? "Last movie: %s" : "Last movie: %s.", s.message);
             if (s.active && s.w > 0) {
                 hint("%s, %dx%d: %llu shown, %llu frames without one, %llu read late (the original or the last picture "
                      "showed); %.1f ms a picture to read, worst %.1f",

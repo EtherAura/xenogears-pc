@@ -1143,7 +1143,7 @@ void drawFooter(ImVec2 min, ImVec2 max) {
         float left = x;
         const char* glyph = skin::native() ? skin::actionGlyph(button) : padActionLabel(button);
         if (!glyph) glyph=button;
-        else if (!skin::native()) glyph = tr(glyph); // pad.c's label in the menu's language (a runtime entry)
+        else if (!skin::native()) glyph = trc("pad", glyph); // pad.c's label in the menu's language
         dl->AddText(ImVec2(x,y),ImGui::GetColorU32(ImGuiCol_Text),glyph);
         x += ImGui::CalcTextSize(glyph).x + 4*u;
         label = tr(label);
@@ -1158,7 +1158,7 @@ void drawFooter(ImVec2 min, ImVec2 max) {
     };
     // A focused view (viewer.h): Back returns to its list; in a list,
     // confirm opens the asset there.
-    if (!focusShown()) action(padConfirmButton(), assetBrowser() ? N_("View") : N_("Choose"));
+    if (!focusShown()) action(padConfirmButton(), assetBrowser() ? NC_("action", "View") : N_("Choose"));
     action(padCancelButton(), focusShown() ? N_("List") : N_("Back"), st.viewer == nullptr);
     if (st.viewer && !strcmp(st.viewer->id, "visuals") && *visualFamily()) {
         const char* family = visualFamily();

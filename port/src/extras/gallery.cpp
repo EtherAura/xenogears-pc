@@ -728,7 +728,7 @@ void moviePane(ImVec2 min, ImVec2 max) {
             exportAudio();
         }
         // The seek bar: a drag (or a click) plays from the frame let go at.
-        if (ImGui::Button(tr("Bookmark"))) bookmarkSelection();
+        if (ImGui::Button(tr(NC_("action", "Bookmark")))) bookmarkSelection();
         subtitleCombo(false);
         ImGui::SetNextItemWidth(-1);
         int f = frame;
@@ -949,7 +949,7 @@ void picturePane(ImVec2 min, ImVec2 max) {
             exportKind();
         }
         if(!portrait) ImGui::SameLine();
-        if (ImGui::Button(tr("Bookmark"))) bookmarkSelection();
+        if (ImGui::Button(tr(NC_("action", "Bookmark")))) bookmarkSelection();
         if (clut != S->clut || zero != S->zeroClear || S->shown != 1) {
             S->clut = clut;
             S->zeroClear = zero;
@@ -990,7 +990,7 @@ void picturePane(ImVec2 min, ImVec2 max) {
             if(ImGui::BeginTable("##portrait_compare",2,ImGuiTableFlags_SizingStretchSame)) {
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(tr("Original"));
                 drawPortrait(ImVec2((avail.x-16*u)/2,avail.y-ImGui::GetTextLineHeightWithSpacing()),false);
-                ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(S->portraitSize?"Upscaled":"Original (fallback)"));
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(S->portraitSize?NC_("portrait", "Upscaled"):"Original (fallback)"));
                 drawPortrait(ImVec2((avail.x-16*u)/2,avail.y-ImGui::GetTextLineHeightWithSpacing()),true);
                 ImGui::EndTable();
             }

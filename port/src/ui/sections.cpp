@@ -733,7 +733,7 @@ void displaySection() {
     opt::beginPage("display", DISPLAY);
 
     // ---- what the picture is: its shape, scale, the window
-    opt::group(N_("Picture"));
+    opt::group(NC_("display", "Picture"));
     const char* now = presentAspectText();
     int current = ASPECT_COUNT; // custom
     for (int i = 0; i < ASPECT_COUNT; i++) {
@@ -922,7 +922,7 @@ void displaySection() {
         windowW = windowW < 320 ? 320 : windowW > 16384 ? 16384 : windowW;
         windowH = windowH < 240 ? 240 : windowH > 16384 ? 16384 : windowH;
         ImGui::SameLine();
-        if (ImGui::Button(tr("Set##size"))) {
+        if (ImGui::Button(tr(NC_("button", "Set##size")))) {
             presentSetWindowSize(windowW, windowH);
         }
         ImGui::EndDisabled();
@@ -1104,7 +1104,7 @@ void displaySection() {
         if (row("Text edges", "text_smooth")) {
             bool smoothText = textureGlyphSmooth() != 0;
             ImGui::BeginDisabled(textureAppearance(PC_TEX_TEXT) != 6);
-            if (offOnList("##text_smooth", &smoothText, N_("Hard"), N_("Smooth"))) textureSetGlyphSmooth(smoothText);
+            if (offOnList("##text_smooth", &smoothText, NC_("text edges", "Hard"), N_("Smooth"))) textureSetGlyphSmooth(smoothText);
             ImGui::EndDisabled();
             hint("With Text -> Enhanced text: the letters' edges blend into the picture and their outline meets the face softly. Hard keeps the crisp edges of the 8x glyphs.");
             overrideNote("text_smooth");
@@ -1113,7 +1113,7 @@ void displaySection() {
     }
 
     if (opt::beginSubmenu("shaders", N_("Shaders"), nullptr,
-                          N_("RetroArch .slangp / .slang post-processing shaders for the game and movies."))) {
+                          N_("Post-processing shaders (.slangp / .slang) for the game and movies."))) {
         opt::group(N_("Shaders"));
         shaderPresetRows(); // shaders.cpp: Shader, Movie shader and their parameters
         opt::endSubmenu();
@@ -1293,19 +1293,23 @@ void effectsSection() {
     // Quick preset row at the top of Effects so players can switch the whole HD-2D stack in one click.
     opt::group(N_("HD-2D preset"));
     if (row("All effects", nullptr, opt::ENHANCED)) {
-        int core[] = {sceneDof(), sceneLighting(), sceneGlow(), sceneShadows(), sceneCloudShadows(),
-                      sceneLightShafts(), sceneSunGlare(), sceneFog(), sceneGrade(), sceneParticles()};
+        // Every effect with an Off/Subtle/Medium/Strong level below; the vignette is set one step
+        // lighter at Medium and Strong.
+        int core[] = {sceneDof(), sceneTiltShift(), sceneLighting(), sceneGlow(), sceneShadows(),
+                      sceneCloudShadows(), sceneLightShafts(), sceneSunGlare(), sceneFog(), sceneGrade(),
+                      sceneContrastKeep(), sceneBokeh(), sceneMetalSheen(), sceneWaterGlints(), sceneParticles()};
+        auto vignetteFor = [](int level) { return level == 0 ? 0 : level == 3 ? 2 : 1; };
         int matched = core[0];
         for (int v : core) {
             if (v != matched) { matched = -1; break; }
         }
-        if (matched == 0 && (sceneTiltShift() != 0 || sceneVignette() != 0)) matched = -1;
+        if (matched >= 0 && sceneVignette() != vignetteFor(matched)) matched = -1;
         ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED);
         int chosen = choice("##all_effects", levels, IM_COUNTOF(levels), matched);
         ImGui::EndDisabled();
         if (chosen >= 0 && chosen != matched) {
             sceneSetDof(chosen);
-            if (chosen == 0) sceneSetTiltShift(0);
+            sceneSetTiltShift(chosen);
             sceneSetLighting(chosen);
             sceneSetGlow(chosen);
             sceneSetShadows(chosen);
@@ -1314,12 +1318,17 @@ void effectsSection() {
             sceneSetSunGlare(chosen);
             sceneSetFog(chosen);
             sceneSetGrade(chosen);
-            sceneSetVignette(chosen == 0 ? 0 : chosen == 3 ? 2 : 1);
+            sceneSetVignette(vignetteFor(chosen));
+            sceneSetContrastKeep(chosen);
+            sceneSetBokeh(chosen);
+            sceneSetMetalSheen(chosen);
+            sceneSetWaterGlints(chosen);
             sceneSetParticles(chosen);
             settingsSave();
         }
-        hint("Sets every HD-2D effect together (depth of field, lighting, glow, shadows, shafts, sun glare, fog, "
-             "colour grade, vignette and particles). Open a category below to tune individual effects.");
+        hint("Sets every HD-2D effect together (depth of field, tilt-shift, lighting, glow, shadows, cloud shadows, "
+             "light shafts, sun glare, fog, colour grade, vignette, keep contrast, bokeh, metal sheen, water glints "
+             "and particles). Open a category below to tune individual effects.");
     }
 
     opt::group(N_("Categories"));
@@ -1337,7 +1346,8 @@ void effectsSection() {
         else snprintf(lightSummary, sizeof lightSummary, tr("%d on"), n);
     }
     {
-        int n = (sceneFog() != 0) + (sceneGrade() != 0) + (sceneVignette() != 0) + (sceneParticles() != 0);
+        int n = (sceneFog() != 0) + (sceneGrade() != 0) + (sceneVignette() != 0) + (sceneContrastKeep() != 0) +
+                (sceneBokeh() != 0) + (sceneMetalSheen() != 0) + (sceneWaterGlints() != 0) + (sceneParticles() != 0);
         if (n == 0) snprintf(atmoSummary, sizeof atmoSummary, "%s", tr("Off"));
         else snprintf(atmoSummary, sizeof atmoSummary, tr("%d on"), n);
     }
@@ -1612,7 +1622,7 @@ void effectsSection() {
             overrideNote("particles");
         }
         if (row("Particle size", "particle_size", opt::ENHANCED)) {
-            static const char* const sizes[] = {N_("Small"), N_("Medium"), N_("Large")};
+            static const char* const sizes[] = {N_("Small"), NC_("size", "Medium"), N_("Large")};
             ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED || sceneParticles() == 0);
             int size = sceneParticleSize();
             int chosen = choice("##particle_size", sizes, IM_COUNTOF(sizes), size);
@@ -1861,7 +1871,7 @@ void packsSection() {
         hint("%s",beetle.message);
         if (beetle.enabled) hint("%llu PNG loads, %llu missing, %llu invalid files since the last reload",
             (unsigned long long)beetle.loads,(unsigned long long)beetle.misses,(unsigned long long)beetle.invalid);
-        hint("A RetroArch Beetle PSX HW replacement folder (<game>-texture-replacements, its <upload>-<palette>.png files). It applies where Display > Textures and art uses the texture pack (portraits: their Texture pack choice). Textures already in VRAM when it is chosen show it once the game loads them again.");
+        hint("A Beetle PSX HW replacement folder (<game>-texture-replacements, its <upload>-<palette>.png files). It applies where Display > Textures and art uses the texture pack (portraits: their Texture pack choice). Textures already in VRAM when it is chosen show it once the game loads them again.");
         overrideNote("beetle_pack");
         overrideNote("beetle_pack_order");
     }
@@ -2131,12 +2141,28 @@ const char* keyLabel(SDL_Scancode key) {
     return name != NULL && name[0] != '\0' ? name : "?";
 }
 
-// A pad input's name in the menu's language (pad.c's English labels are
-// "#. runtime" entries of the catalogs: pad.c compares them as they are).
+/* pad.c's labels, for the catalogs: the pad's buttons (padButtonLabel) and a
+ * gamepad's inputs as its kind names them (padInputLabel), shown with
+ * trc("pad", ...). A label that is only letters of the pad (L1, LB, ZR, A) has
+ * no entry. */
+[[maybe_unused]] const char* const padLabels[] = {
+    NC_("pad", "Up"),           NC_("pad", "Down"),          NC_("pad", "Left"),            NC_("pad", "Right"),
+    NC_("pad", "Cross"),        NC_("pad", "Circle"),        NC_("pad", "Square"),          NC_("pad", "Triangle"),
+    NC_("pad", "Start"),        NC_("pad", "Select"),        NC_("pad", "Left trigger"),    NC_("pad", "Right trigger"),
+    NC_("pad", "Left shoulder"), NC_("pad", "Right shoulder"), NC_("pad", "Left stick click"), NC_("pad", "Right stick click"),
+    NC_("pad", "Back"),         NC_("pad", "View"),          NC_("pad", "Menu"),            NC_("pad", "Options"),
+    NC_("pad", "Create"),       NC_("pad", "Share"),         NC_("pad", "Capture"),         NC_("pad", "Microphone"),
+    NC_("pad", "Minus"),        NC_("pad", "Plus"),          NC_("pad", "Guide"),           NC_("pad", "Touchpad"),
+    NC_("pad", "Misc 1"),       NC_("pad", "D-pad up"),      NC_("pad", "D-pad down"),      NC_("pad", "D-pad left"),
+    NC_("pad", "D-pad right"),  NC_("pad", "South"),         NC_("pad", "East"),            NC_("pad", "West"),
+    NC_("pad", "North")};
+
+// A pad input's name in the menu's language (pad.c's English labels, in the
+// sense "pad": padLabels above).
 const char* inputLabel(int input) {
     static char label[128];
-    if (!skin::native()) return tr(padInputLabel(input));
-    snprintf(label,sizeof(label),"%s %s",skin::inputGlyph(input),tr(padInputLabel(input)));
+    if (!skin::native()) return trc("pad", padInputLabel(input));
+    snprintf(label,sizeof(label),"%s %s",skin::inputGlyph(input),trc("pad", padInputLabel(input)));
     return label;
 }
 
@@ -2172,7 +2198,7 @@ void capturePopup() {
             ImGui::EndPopup();
             return;
         }
-        wrappedText(tr("Press a gamepad button or pull a trigger for %s."), tr(padButtonLabel(cap.button)));
+        wrappedText(tr("Press a gamepad button or pull a trigger for %s."), trc("pad", padButtonLabel(cap.button)));
         int count = 0;
         SDL_free(SDL_GetGamepads(&count));
         if (count == 0) {
@@ -2181,7 +2207,7 @@ void capturePopup() {
         hint("Esc cancels (or wait %d s). Guide opens the menu: it cannot be bound.",
              (int)(CAPTURE_TIMEOUT_NS / 1000000000ull));
     } else {
-        wrappedText(tr("Press a key for %s (%s)."), tr(padButtonLabel(cap.button)), cap.slot == 0 ? tr("first key") : tr("second key"));
+        wrappedText(tr("Press a key for %s (%s)."), trc("pad", padButtonLabel(cap.button)), cap.slot == 0 ? tr("first key") : tr("second key"));
         hint("Esc or any gamepad button cancels (or wait %d s), Delete clears. F1 to F12 are the hotkeys: they "
              "cannot be bound.",
              (int)(CAPTURE_TIMEOUT_NS / 1000000000ull));
@@ -2214,7 +2240,7 @@ void bindingTable(const char* id, bool keys, bool gamepad) {
         for (int b = 0; b < PAD_BUTTONS; b++) {
             ImGui::PushID(b);
             markBlock();
-            wrappedText("%s %s", skin::psButtonGlyph(padButtonName(b)), tr(padButtonLabel(b)));
+            wrappedText("%s %s", skin::psButtonGlyph(padButtonName(b)), trc("pad", padButtonLabel(b)));
             for (int k = 0; keys && k < PAD_KEYS; k++) {
                 ImGui::PushID(k);
                 if (k) sameLineFor(keyLabel(padKey(b,k)));
@@ -2252,7 +2278,7 @@ void bindingTable(const char* id, bool keys, bool gamepad) {
         ImGui::TableSetColumnIndex(0);
         markBlock();
         ImGui::AlignTextToFramePadding();
-        ImGui::Text("%s %s", skin::psButtonGlyph(padButtonName(b)), tr(padButtonLabel(b)));
+        ImGui::Text("%s %s", skin::psButtonGlyph(padButtonName(b)), trc("pad", padButtonLabel(b)));
         for (int k = 0; keys && k < PAD_KEYS; k++) {
             ImGui::TableSetColumnIndex(1 + k);
             ImGui::PushID(k);
@@ -2462,7 +2488,7 @@ void controlsSection() {
     opt::group(N_("Vibration"));
     int rumbleNow = rumbleMode();
     if (row("Vibration", "vibration")) {
-        static const char* const modes[] = {"Off", "The game's", "Enhanced"};
+        static const char* const modes[] = {N_("Off"), N_("The game's"), NC_("vibration", "Enhanced")};
         static const char* const about[] = {
             "No controller vibration.",
             "As on a DualShock. Xenogears itself vibrates only in the gear battling arena, with the arena's "
@@ -2622,7 +2648,7 @@ void controlsSection() {
 
 void cameraSection() {
     opt::beginPage("camera", CAMERA);
-    opt::group(N_("View"));
+    opt::group(NC_("camera", "View"));
     if (row("Free camera", "free_camera", opt::ENHANCED)) {
         bool on = pcFreeCameraEnabled() != 0;
         if (offOnList("##free_camera", &on)) pcFreeCameraSet(on);
@@ -3423,7 +3449,7 @@ void languageSection() {
 
     opt::group(N_("Text"));
     if (row("Text speed", "text_speed")) {
-        static const char* const speedNames[] = {"Original", "2x", "3x", "4x", "8x", "Instant"};
+        static const char* const speedNames[] = {NC_("speed", "Original"), N_("2x"), N_("3x"), N_("4x"), N_("8x"), N_("Instant")};
         static const int speeds[] = {1, 2, 3, 4, 8, 0};
         int textSpeed = pcGameplayTextSpeed();
         int speedChoice = -1;
@@ -4230,7 +4256,7 @@ void setupStartingDisc() {
     if (setup.valid) {
         snprintf(value, sizeof value, tr("%s Disc %d"), setup.info[0].region, setup.info[0].disc);
     } else {
-        snprintf(value, sizeof value, "%s", setup.searched ? tr("Not found") : tr("None"));
+        snprintf(value, sizeof value, "%s", setup.searched ? tr(NC_("starting disc", "Not found")) : tr(NC_("starting disc", "None")));
     }
     if (setup.foundCount == 0) {
         ImGui::AlignTextToFramePadding();
@@ -4294,7 +4320,7 @@ void setupWizardStep1() {
     if (row("BIOS")) {
         ImGui::AlignTextToFramePadding();
         if (setup.biosOk) wrappedText("%s", setupFileName(setup.bios));
-        else ImGui::TextDisabled("%s", setup.biosMessage.text[0] ? tr("Not found") : tr("None"));
+        else ImGui::TextDisabled("%s", setup.biosMessage.text[0] ? tr(NC_("BIOS", "Not found")) : tr(NC_("BIOS", "None")));
     }
     startupMenuRow("##setup_wizard_menu_on_startup", true);
     opt::endPage();
@@ -4302,7 +4328,7 @@ void setupWizardStep1() {
     ImGui::Spacing();
     markBlock();
     ImGui::BeginDisabled(!setup.valid);
-    if (wizardButton(N_("Next"))) {
+    if (wizardButton(NC_("setup wizard", "Next"))) {
         if (!setup.biosOk) setup.withoutBios = true;
         sfx::play(sfx::CHOOSE);
         showSetupSection(1);
@@ -4346,12 +4372,12 @@ void setupPresets() {
 void setupDiscs() {
     opt::beginPage("setup-discs", -1, true);
     row("Image folder");
-    if (folderField("setup-folder", setup.imageDir, sizeof setup.imageDir, 42, "Search", true)) searchImages();
+    if (folderField("setup-folder", setup.imageDir, sizeof setup.imageDir, 42, NC_("button", "Search"), true)) searchImages();
     hint("The folder your Xenogears images are in: it and the folders directly in it are searched (a folder for "
          "each disc is fine). Browse lists folders here; Search finds the images.");
     if (setup.searched) {
         row("Found");
-        if (setup.foundCount == 0) ImGui::TextDisabled(tr("None"));
+        if (setup.foundCount == 0) ImGui::TextDisabled(tr(NC_("found images", "None")));
         for (int i = 0; i < setup.foundCount; i++) {
             const CdSetupImage& f = setup.found[i];
             const char* name = strrchr(f.path, '/');
@@ -4404,7 +4430,7 @@ void setupDiscs() {
 void setupBios() {
     opt::beginPage("setup-bios", -1, true);
     row("BIOS folder");
-    if (folderField("setup-biosdir", setup.biosDir, sizeof setup.biosDir, 43, "Search", true)) searchBios();
+    if (folderField("setup-biosdir", setup.biosDir, sizeof setup.biosDir, 43, NC_("button", "Search"), true)) searchBios();
     hint("A folder with your PS1 BIOS image (scph5501.bin, scph1001.bin and the like: 512 KB). It is read where it "
          "is and never copied.");
     row("BIOS image");

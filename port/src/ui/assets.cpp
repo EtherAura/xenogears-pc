@@ -597,7 +597,7 @@ int fontCode(uint32_t c) {
 bool fontGlyph(int code, uint8_t px[13][14], int* advance) {
     memset(px, 0, 13 * 14);
     bool bits[11][12] = {};
-    bool proportionalFallback = false;
+    bool proportionalFallback = false, latinFallback = false;
     int inkWidth = 0;
     int count = (int)(sizeof(extra) / sizeof(extra[0]));
     if (code >= 0x100 && code < 0x100 + count && font != nullptr) {
@@ -616,7 +616,11 @@ bool fontGlyph(int code, uint8_t px[13][14], int* advance) {
             code - FALLBACK_FONT_BASE < (int)(sizeof(japaneseFallback) / sizeof(japaneseFallback[0]))) {
             const auto& glyph = japaneseFallback[code - FALLBACK_FONT_BASE];
             fallback = glyph.rows;
-            proportionalFallback = glyph.unicode < 0x0250 || (glyph.unicode >= 0x0400 && glyph.unicode <= 0x052F);
+            // Letters and marks that sit beside the game's Latin letters (tools/jukebox_font.py proportional).
+            uint32_t u = glyph.unicode;
+            proportionalFallback = u < 0x0530 || (u >= 0x2010 && u <= 0x2022) || u == 0x2039 || u == 0x203A ||
+                                   (u >= 0x20A0 && u <= 0x20BF);
+            latinFallback = proportionalFallback && !(u >= 0x0400 && u <= 0x052F);
             *advance = 12;
         } else if (code >= 0x20000 && code < 0x40000) {
             // A glyph of the JP font (0x20000 + n) or the US font (0x30000 + n).
@@ -662,7 +666,9 @@ bool fontGlyph(int code, uint8_t px[13][14], int* advance) {
             }
         }
     }
-    if (proportionalFallback && inkWidth > 0) *advance = inkWidth + 2;
+    // Its own width; a Latin letter or mark never less than the game's own letters' (8), so an
+    // accented i keeps the place of an i.
+    if (proportionalFallback && inkWidth > 0) *advance = latinFallback && inkWidth < 6 ? 8 : inkWidth + 2;
     // Each pixel is drawn one right and one down of its place, with the
     // outline in the eight around it.
     for (int r = 0; r < 11; r++) {

@@ -21,6 +21,9 @@ the helpers that translate their own text (KEYWORDS: the settings menu's
 row(), hint(), textLines(), warning(), checkbox(), beginModal(), a Message's
 set(failed, fmt)...). An ImGui id suffix ("##id", "###id") is not part of the
 msgid: tr() keeps the source's suffix. Strings with no letter are skipped.
+NC_("context", "text") (a word with several senses, l10n.h) is the entry with
+msgctxt "context" and msgid "text"; here, as in the port, its key is
+"context\x04text".
 
 check reports, per catalog: entries whose msgid the sources no longer have
 (stale), printf conversions that differ, translations that are empty, and
@@ -62,6 +65,7 @@ KEYWORDS = {
     "set": (2,),
     "pathText": (2,),
     "folderField": (5,),
+    "libraryRow": (1, 4, 5),  # a pack library's row: its name, its default and its hint (sections.cpp)
     "pathField": (8,),
     "mouseOption": (2, 4),
     "choice": (2,),
@@ -88,6 +92,8 @@ KEYWORDS = {
 INITIALIZERS = {
     "Viewer": (2, 3),
 }
+
+CONTEXT_END = "\x04"  # l10n.h L10N_CONTEXT_END: "context\x04text" is the key of an NC_() string
 
 FORMAT = re.compile(r"%(?:%|[-+#0]*(?:\*|\d+)?(?:\.(?:\*|\d+))?(?:hh|h|ll|l|L|z|j|t)?[diouxXeEfFgGaAcspn])")
 
@@ -181,6 +187,31 @@ def tokens(text: str):
             i += 1
 
 
+def fold_contexts(toks: list) -> list:
+    """NC_("context", "text") as N_() of the one literal it is in C: "context\x04text"."""
+    out, k = [], 0
+    while k < len(toks):
+        if toks[k] == ("id", "NC_") and k + 1 < len(toks) and toks[k + 1] == ("p", "("):
+            j, parts, cur = k + 2, [], None
+            while j < len(toks) and toks[j] != ("p", ")"):
+                if toks[j][0] == "str":
+                    cur = toks[j][1] if cur is None else cur + toks[j][1]
+                elif toks[j] == ("p", ","):
+                    parts.append(cur)
+                    cur = None
+                else:
+                    break
+                j += 1
+            parts.append(cur)
+            if j < len(toks) and toks[j] == ("p", ")") and len(parts) == 2 and None not in parts:
+                out += [("id", "N_"), ("p", "("), ("str", parts[0] + CONTEXT_END + parts[1]), ("p", ")")]
+                k = j + 1
+                continue
+        out.append(toks[k])
+        k += 1
+    return out
+
+
 def strip_id(s: str) -> str:
     """The visible part of an ImGui label (before "##" or "###")."""
     k = s.find("##")
@@ -250,7 +281,7 @@ def extract(files: list[Path] | None = None) -> dict[str, list[str]]:
         files = sorted({p for pat in SOURCES for p in ROOT.glob(pat)})
     for path in files:
         text = path.read_text(encoding="utf-8")
-        toks = list(tokens(text))
+        toks = fold_contexts(list(tokens(text)))
         tables = arrays(toks)
         rel = path.relative_to(ROOT).as_posix()
 
@@ -353,6 +384,18 @@ class Entry:
         self.fuzzy = False
         self.obsolete = False
         self.line = 0
+
+    @property
+    def key(self) -> str:
+        """What the sources and the port know the entry by: its msgid, after its context if it has one."""
+        return self.msgid if self.msgctxt is None else self.msgctxt + CONTEXT_END + self.msgid
+
+    @key.setter
+    def key(self, key: str) -> None:
+        if CONTEXT_END in key:
+            self.msgctxt, self.msgid = key.split(CONTEXT_END, 1)
+        else:
+            self.msgctxt, self.msgid = None, key
 
 
 def read_po(path: Path) -> list[Entry]:
@@ -486,14 +529,14 @@ def cmd_extract(args) -> int:
         e.comments = ["#: " + " ".join(sorted(set(where)))]
         if conversions(msgid):
             e.comments.append("#, c-format")
-        e.msgid = msgid
+        e.key = msgid
         entries.append(e)
     if args.out:
         write_po(Path(args.out), entries)
         print(f"l10n: {len(found)} msgids -> {args.out}")
     else:
         for msgid in found:
-            print(msgid.replace("\n", "\\n"))
+            print(msgid.replace("\n", "\\n").replace(CONTEXT_END, " | "))
     return 0
 
 
@@ -514,10 +557,10 @@ def cmd_check(args) -> int:
         for e in entries:
             if e.msgid == "" or e.obsolete:
                 continue
-            if e.msgid in seen:
+            if e.key in seen:
                 print(f"{path}:{e.line}: duplicate msgid")
                 errors += 1
-            seen.add(e.msgid)
+            seen.add(e.key)
             why = usable(e)
             if why == "untranslated" or why == "fuzzy":
                 untranslated += 1
@@ -526,7 +569,7 @@ def cmd_check(args) -> int:
                 errors += 1
             else:
                 used += 1
-            if e.msgid not in found and not any(c.startswith("#. runtime") for c in e.comments):
+            if e.key not in found and not any(c.startswith("#. runtime") for c in e.comments):
                 stale += 1
                 if args.verbose:
                     print(f"{path}:{e.line}: stale (not in the sources): {e.msgid[:60]!r}")
@@ -547,13 +590,13 @@ def cmd_update(args) -> int:
     path = Path(args.po)
     entries = read_po(path)
     found = extract()
-    by_id = {e.msgid: e for e in entries if e.msgid != ""}
+    by_id = {e.key: e for e in entries if e.msgid != ""}
     out = [e for e in entries if e.msgid == ""]
     for msgid, where in found.items():
         e = by_id.pop(msgid, None)
         if e is None:
             e = Entry()
-            e.msgid = msgid
+            e.key = msgid
         e.obsolete = False
         e.comments = [c for c in e.comments if not c.startswith("#:")]
         e.comments.insert(0, "#: " + " ".join(sorted(set(where))))
@@ -572,10 +615,10 @@ def cmd_update(args) -> int:
 
 def cmd_missing(args) -> int:
     entries = read_po(Path(args.po))
-    done = {e.msgid for e in entries if usable(e) is None}
+    done = {e.key for e in entries if usable(e) is None}
     for msgid in extract():
         if msgid not in done:
-            print(msgid.replace("\n", "\\n"))
+            print(msgid.replace("\n", "\\n").replace(CONTEXT_END, " | "))
     return 0
 
 
@@ -616,7 +659,7 @@ def cmd_embed(args) -> int:
         head = header_fields(entries)
         code = head.get("Language", path.stem)
         name = head.get("X-Language-Name", code)
-        pairs = [(e.msgid, e.msgstr) for e in entries if e.msgid and usable(e) is None]
+        pairs = [(e.key, e.msgstr) for e in entries if e.msgid and usable(e) is None]
         ident = "l10n_" + re.sub(r"\W", "_", code)
         lines.append(f"static const L10nPair {ident}[] = {{")
         for k, v in pairs:

@@ -1668,7 +1668,7 @@ void modelOptions() {
     if (options) {
         if (ImGui::Button(tr("Close"))) ImGui::CloseCurrentPopup();
         if (shownOrHint()) {
-            if (ImGui::Button(tr("Bookmark"))) bookmarkSelection();
+            if (ImGui::Button(tr(NC_("action", "Bookmark")))) bookmarkSelection();
             wrappedText("%s", S->shown.title.c_str());
             ImGui::Text(tr("%s disc %d"), xgDiscRegion(disc()), xgDiscNumber(disc()));
             wrappedText(tr("%d parts, %d polygons, %d bones, %d animations"), S->info.parts, S->info.polygons, std::max(0, S->info.bones - 1), S->info.animations);

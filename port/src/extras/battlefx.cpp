@@ -480,7 +480,7 @@ void draw(const Area& a) {
 // The Options window (its button opens "fxoptions" in the current window).
 void fxOptions() {
     if (commandPopup("fxoptions")) {
-        if (ImGui::Button(tr("Bookmark"))) bookmarkSelection();
+        if (ImGui::Button(tr(NC_("action", "Bookmark")))) bookmarkSelection();
         skin::checkbox(tr("Follow effect bounds"), &S->followBounds);
         lookOptions(battleLibraries, lookCovered(S->view.get(), battleLibraries));
         if (ImGui::Button(tr("Export PNG"))) exportPng();

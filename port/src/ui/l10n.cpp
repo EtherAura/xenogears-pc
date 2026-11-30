@@ -161,7 +161,7 @@ int readPo(const std::string& path, Language& lang, std::string* code, std::stri
         (unsigned char)data[2] == 0xBF) data.erase(0, 3);
 
     int used = 0, refused = 0, lineNo = 0;
-    std::string msgid, msgstr, *field = nullptr;
+    std::string msgctxt, msgid, msgstr, *field = nullptr;
     bool fuzzy = false, have = false, obsolete = false;
     auto flush = [&]() {
         if (have && !obsolete) {
@@ -183,7 +183,8 @@ int readPo(const std::string& path, Language& lang, std::string* code, std::stri
             } else if (!fuzzy) {
                 const char* why = refuse(msgid.c_str(), msgstr.c_str());
                 if (why == nullptr) {
-                    st.store.push_back(msgid);
+                    // an entry with a context is kept under "context\004msgid" (l10n.h NC_)
+                    st.store.push_back(msgctxt.empty() ? msgid : msgctxt + L10N_CONTEXT_END + msgid);
                     std::string_view key = st.store.back();
                     st.store.push_back(msgstr);
                     lang.text[key] = st.store.back().c_str();
@@ -195,6 +196,7 @@ int readPo(const std::string& path, Language& lang, std::string* code, std::stri
                 }
             }
         }
+        msgctxt.clear();
         msgid.clear();
         msgstr.clear();
         field = nullptr;
@@ -222,14 +224,9 @@ int readPo(const std::string& path, Language& lang, std::string* code, std::stri
         const char* p = line.c_str() + first;
         std::string* next = nullptr;
         if (!strncmp(p, "msgctxt", 7) && (p[7] == ' ' || p[7] == '\t')) {
-            next = nullptr; // contexts are not used by the port: the entry is read for its msgid
             if (have && field == &msgstr) flush();
-            have = true;
-            obsolete = obsolete || old;
-            std::string ignored;
-            if (!unquote(p + 7, ignored)) goto bad;
-            field = nullptr;
-            continue;
+            next = &msgctxt; // the sense of a word with several (l10n.h NC_)
+            p += 7;
         } else if (!strncmp(p, "msgid", 5) && (p[5] == ' ' || p[5] == '\t')) {
             if (have && field == &msgstr) flush();
             next = &msgid;
@@ -240,8 +237,6 @@ int readPo(const std::string& path, Language& lang, std::string* code, std::stri
         } else if (*p == '"' && field != nullptr) {
             if (!unquote(p, *field)) goto bad;
             continue;
-        } else if (*p == '"') {
-            continue; // a msgctxt's continuation
         } else {
             goto bad;
         }
@@ -405,15 +400,40 @@ void init() {
 
 } // namespace
 
+extern "C" const char* l10nPlain(const char* english) {
+    const char* end = english != nullptr ? strchr(english, L10N_CONTEXT_END[0]) : nullptr;
+    return end != nullptr ? end + 1 : english;
+}
+
+extern "C" const char* l10nTextIn(const char* context, const char* english) {
+    if (english == nullptr || english[0] == '\0' || context == nullptr || context[0] == '\0') return l10nText(english);
+    init();
+    if (st.chosen != 0) {
+        const Language& lang = st.languages[(size_t)st.chosen];
+        if (!(lang.gameFont && !skin::native())) {
+            auto it = lang.text.find(std::string(context) + L10N_CONTEXT_END + english);
+            if (it != lang.text.end()) return it->second;
+        }
+    }
+    return l10nText(english);
+}
+
 extern "C" const char* l10nText(const char* english) {
     if (english == nullptr || english[0] == '\0') return english;
+    // "context\004text" (NC_): the context names the sense and is never shown.
+    const char* context = english;
+    if (const char* end = strchr(english, L10N_CONTEXT_END[0])) english = end + 1;
     init();
     if (st.chosen == 0) return english;
     const Language& lang = st.languages[(size_t)st.chosen];
     if (lang.gameFont && !skin::native()) return english;
     const char* id = strstr(english, "##");
-    std::string_view key = id ? std::string_view(english, (size_t)(id - english)) : std::string_view(english);
-    auto it = lang.text.find(key);
+    size_t length = id ? (size_t)(id - english) : strlen(english);
+    // The sense's own translation, else the word's (a catalog need not tell them apart).
+    auto it = context != english ? lang.text.find(std::string_view(context, (size_t)(english - context) + length))
+                                 : lang.text.end();
+    std::string_view key(english, length);
+    if (it == lang.text.end()) it = lang.text.find(key);
     if (it == lang.text.end()) {
         if (st.missingLog != nullptr && !key.empty()) {
             std::lock_guard<std::mutex> guard(st.lock);

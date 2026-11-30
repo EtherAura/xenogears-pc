@@ -651,7 +651,7 @@ void draw(const Area &a) {
 // The Options window ("battleoptions", opened in the current window) and its disc picker.
 void battleOptions() {
     if (commandPopup("battleoptions")) {
-        if (ImGui::Button(tr("Bookmark"))) bookmarkSelection();
+        if (ImGui::Button(tr(NC_("action", "Bookmark")))) bookmarkSelection();
         if (skin::checkbox(tr("Include all ability banks"), &S->allAbilities))
             catalog();
         if (skin::checkbox(tr("Battle audio"), &S->audio))
@@ -661,7 +661,7 @@ void battleOptions() {
             openPicker("battledisc", "Open a disc image", "", ".cue;.bin", false);
         if (ImGui::Button(tr("Export PNG")))
             exportPng();
-        wrappedText(tr("L2/R2: previous/next arena. X: play/pause. Y: one frame. R3: fit."));
+        wrappedText(tr("L2/R2: previous/next arena. Square: play/pause. Triangle: one frame. R3: fit."));
         ImGui::EndPopup();
     }
     std::string chosen;

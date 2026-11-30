@@ -1678,7 +1678,7 @@ void detailPane(ImVec2 min, ImVec2 max) {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", xgDiscPath(source));
             songDetail(i);
             songExport(i);
-            if (ImGui::Button(tr("Bookmark"))) bookmarkSelection();
+            if (ImGui::Button(tr(NC_("action", "Bookmark")))) bookmarkSelection();
         }
     }
     endPane();

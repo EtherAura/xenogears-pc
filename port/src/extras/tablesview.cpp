@@ -164,7 +164,7 @@ Table buildMusic() {
 
 Table buildSounds() {
     Table t;
-    t.head = {N_("Sound id"), N_("Name"), N_("SEDS"), N_("Effect")};
+    t.head = {N_("Sound id"), N_("Name"), N_("SEDS"), NC_("sound", "Effect")};
     t.shown = 2;
     int seds, effect;
     const char* name;
@@ -376,7 +376,7 @@ bool exportPage(int page) {
         return false;
     }
     for (size_t i = 0; i < t.head.size(); i++) {
-        fprintf(f, "%s%s", i ? "\t" : "", t.head[i].c_str());
+        fprintf(f, "%s%s", i ? "\t" : "", l10nPlain(t.head[i].c_str())); // in English, as the rows are
     }
     fprintf(f, "\n");
     for (const Row& r : t.rows) {

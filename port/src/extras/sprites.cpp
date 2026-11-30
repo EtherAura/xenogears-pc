@@ -1616,7 +1616,7 @@ void spriteOptions() {
     if (options) {
         if (ImGui::Button(tr("Close"))) ImGui::CloseCurrentPopup();
         if (S->sprite) {
-            if (ImGui::Button(tr("Bookmark"))) bookmarkSelection();
+            if (ImGui::Button(tr(NC_("action", "Bookmark")))) bookmarkSelection();
             wrappedText("%s", S->entry.title.c_str());
             if (S->entry.kind == K_NPC && S->entry.npcGroup >= 0) {
                 const auto& locations = S->cats[K_NPC].entries[S->entry.npcGroup].locations;
