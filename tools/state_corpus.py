@@ -217,7 +217,13 @@ SCENE_CASES = [
          "a slot requested during the opening movie and saved at the first field safe point", save_window=1200),
     Case("battle-event", "scene", "1", (("XG_BOOT_MODE", "2"),), 2500, 2, ("scene", "battle"),
          "a slot saved at once in a battle event, far from a safe point: the moment for its own build, the battle's "
-         "last safe point for every other", exact=True),
+         "last safe point for every other", exact=True, region="us"),
+    # The battle's input confirms with Cross, which the JP game takes as cancel: with its own layout it never
+    # leaves the command menu (a safe point) and the case would hold no moment of its own. JP plays it with the
+    # US layout (us_controls_jp), which every release since the setting came in reads the same way.
+    Case("battle-event", "scene", "1", (("XG_BOOT_MODE", "2"), ("XG_US_CONTROLS_JP", "1")), 2500, 2,
+         ("scene", "battle"), "a slot saved at once in a battle event, far from a safe point, as the US case "
+         "(the JP game played with the US button layout)", exact=True, region="jp"),
     scene_case("battling", 1300, 4, "the Battling arena (statecheck's battling)"),
     scene_case("disc2", 700, 1, "disc 2's field 616 (statecheck's disc2)"),
     scene_case("speedup", 1100, 2, "a battle with Speedup on (statecheck's speedup; its data load runs to about 1000)"),
