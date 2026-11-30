@@ -183,8 +183,8 @@ __attribute__((visibility("default"))) int xenogearsMain(int argc, char** argv);
 int xenogearsMain(int argc, char** argv) {
 #elif defined(XG_ENGINE_ENTRY)
 /* One engine of an executable with both (port/CMakeLists.txt XG_ENGINE=both): the executable's
- * main (port/src/launcher/engines.c) calls this, the only name its engine's part keeps. Kept by
- * name: the part is optimised as a whole program, which would drop a function nothing in it calls. */
+ * main (port/src/launcher/engines.c) calls this, the only name its engine's part keeps. Marked as
+ * used from outside: nothing in the part calls it, and link-time optimisation of the part must keep it. */
 #if defined(__GNUC__) && !defined(__clang__)
 __attribute__((externally_visible, used))
 #else

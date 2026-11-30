@@ -378,8 +378,9 @@ def audit() -> int:
         if not image_map.is_file():
             raise ValueError(f"no link map of the executable with both engines: {image_map}")
         map_text = image_map.read_text(errors="replace")
+        loaded = sorted((vma, vma + size) for _, size, vma, _, is_loaded in sections(exe) if is_loaded and vma)
         for engine, folder in (("original", build), ("enhanced", build / "enhanced")):
-            ranges = engine_part.part_ranges(map_text, engine)
+            ranges = engine_part.part_ranges(map_text, engine, loaded)
             its = objs if folder == build else objects(folder)
             if not ranges or not its:
                 raise ValueError(f"the {engine} engine's part is not in {image_map.name}, or its objects are not in {folder}")

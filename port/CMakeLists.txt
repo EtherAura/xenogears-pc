@@ -1258,19 +1258,20 @@ if(XG_ENGINE_PART)
     # The part: every object the engine's own executable links, in one relocatable object
     # (the compiler driver's -r, with the options an executable's link has), then
     # tools/engine_part.py: every name local but the entry, the module sections tagged.
-    # Link-time optimisation runs in this link, not the executable's, and sees its whole
-    # program here as it does there (-fwhole-program: what no ordinary object of the link
-    # uses becomes local, so it inlines and drops as in an executable's link; without it
-    # a relocatable link keeps every function for a later link that has none to offer).
+    # Link-time optimisation runs in this link, not the executable's. Not as a whole program
+    # (-fwhole-program would let it drop what an executable's link drops, about 1.5% of the
+    # code): it renames what it makes local (stateServe.lto_priv.0), and a save state names
+    # functions, the game looks two up to know its schema is its own (stateportable.c), and
+    # another release's game finds a state's functions by the names they had there.
     string(TOUPPER "${CMAKE_BUILD_TYPE}" xg_part_config)
     separate_arguments(xg_part_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${xg_part_config}}")
     get_directory_property(xg_part_link_options LINK_OPTIONS)
     set(xg_part_lto)
     if(XG_LTO AND XG_IPO)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-            set(xg_part_lto ${CMAKE_CXX_COMPILE_OPTIONS_IPO} -flinker-output=nolto-rel -fwhole-program)
+            set(xg_part_lto ${CMAKE_CXX_COMPILE_OPTIONS_IPO} -flinker-output=nolto-rel)
         else()
-            # Clang (FreeBSD): no such switches. Its relocatable link takes the objects' own code.
+            # Clang (FreeBSD): no such switch. Its relocatable link takes the objects' own code.
             set(xg_part_lto ${CMAKE_CXX_COMPILE_OPTIONS_IPO})
         endif()
     endif()

@@ -93,19 +93,35 @@ def coff_ordinary_sections(src: Path, out: Path) -> int | None:
     return were
 
 
-def part_ranges(map_text: str, part: str) -> list[tuple[int, int]]:
+# What a link map lists of a part and is no part of the loaded image: an ELF object's debugging information and
+# notes. GNU ld gives each a place in its section counted from 0, which for the second part of an executable is a
+# number as large as an address of the image (the first part's debugging information is that long).
+NOT_LOADED = re.compile(r"\.(debug|zdebug|comment|stab|gnu\.debuglto|gnu\.lto|note\.GNU-stack|symtab|strtab|shstrtab)")
+
+
+def part_ranges(map_text: str, part: str, loaded: list[tuple[int, int]] | None = None) -> list[tuple[int, int]]:
     """Where the last link put one engine's part of an executable with both: the [start, end) address ranges
-    of the input sections of engine-<part>.o in the executable's GNU ld link map, merged and in order. What
-    tells the two engines' halves of the image apart (tools/state_schema.py --part, tools/payloadcheck.py)."""
+    of the input sections of engine-<part>.o in the executable's link map, merged and in order. What tells the
+    two engines' halves of the image apart (tools/state_schema.py --part, tools/payloadcheck.py). Only what is
+    loaded: no section of debugging information (NOT_LOADED), and with `loaded`, the image's own loaded sections'
+    ranges, nothing outside those."""
     from payload_pe import map_spans  # (GNU ld's map lines, ELF and PE alike)
     wanted = f"engine-{part}.o"
     if re.match(r"\s*VMA\s+LMA\s+Size\s+Align\s+Out\s+In\s+Symbol", map_text):
         # LLVM's lld (FreeBSD's linker): a table, an input section's line "VMA LMA Size Align file:(section)"
         found = sorted((int(m[1], 16), int(m[1], 16) + int(m[2], 16)) for m in re.finditer(
-            r"^\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+\s+(\S.*):\(\S+\)\s*$", map_text, re.M)
-            if int(m[1], 16) and int(m[2], 16) and Path(m[3]).name == wanted)
+            r"^\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+\s+(\S.*):\((\S+)\)\s*$", map_text, re.M)
+            if int(m[1], 16) and int(m[2], 16) and Path(m[3]).name == wanted and not NOT_LOADED.match(m[4]))
     else:
-        found = sorted((s.address, s.address + s.size) for s in map_spans(map_text) if Path(s.obj).name == wanted)
+        found = sorted((s.address, s.address + s.size) for s in map_spans(map_text)
+                       if Path(s.obj).name == wanted and not NOT_LOADED.match(s.section))
+    if loaded is not None:
+        inside = []
+        for lo, hi in found:
+            for a, b in loaded:
+                if lo < b and a < hi:
+                    inside.append((max(lo, a), min(hi, b)))
+        found = sorted(inside)
     merged: list[list[int]] = []
     for lo, hi in found:
         if merged and lo <= merged[-1][1]:

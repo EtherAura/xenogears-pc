@@ -1029,6 +1029,20 @@ def symbols(exe: Path) -> list[list]:
     return rows
 
 
+def loaded_ranges(exe: Path) -> list[tuple[int, int]]:
+    """The [start, end) address ranges of the image's sections that are loaded: ELF's allocated ones, a PE's
+    without those the loader discards (debugging information)."""
+    if is_pe(exe):
+        return sorted((sec["lo"], sec["lo"] + sec["vsize"]) for sec in PeImage(exe).sections
+                      if sec["vsize"] and not sec["flags"] & PeImage.DISCARDABLE)
+    out = []
+    for line in subprocess.run(["readelf", "-SW", str(exe)], capture_output=True, text=True).stdout.splitlines():
+        m = re.match(r"\s*\[\s*\d+\]\s+(\S+)\s+\S+\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\S+\s+(\S*)", line)
+        if m and "A" in m.group(4) and int(m.group(2), 16) and int(m.group(3), 16):
+            out.append((int(m.group(2), 16), int(m.group(2), 16) + int(m.group(3), 16)))
+    return sorted(out)
+
+
 def read_only(exe: Path) -> list[list[int]]:
     """The file-backed data that does not change: [start, end, file offset] of .rodata and the writable
     .data sections that hold the game's string tables (allocated PROGBITS, not code). PE: the sections of
@@ -1404,7 +1418,7 @@ def main() -> int:
         if not map_file.is_file():
             print(f"state_schema: --part needs the image's link map: no {map_file}", file=sys.stderr)
             return 1
-        ranges = engine_part.part_ranges(map_file.read_text(errors="replace"), args.part)
+        ranges = engine_part.part_ranges(map_file.read_text(errors="replace"), args.part, loaded_ranges(exe))
         if not ranges:
             print(f"state_schema: {map_file}: no section of engine-{args.part}.o (not the link map of an image with "
                   "both engines?)", file=sys.stderr)

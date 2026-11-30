@@ -9,7 +9,9 @@ both; a variable only the second has; a C++ inline function's static (a name ELF
 program whatever its binding); a file's own static function of a name another file takes from the C library
 (getpid), which is no fault. Apart from those: an object whose call frame table has a terminator in its
 middle and one at its end, as a part linked from GNU ld's objects has, comes out with the first one part of the
-record before it and the last one left, no byte moved. Each is linked into one relocatable object and made a part; a main calls
+record before it and the last one left, no byte moved. And a link map as GNU ld writes it for two parts, where the
+second part's debugging information sits at offsets as large as the image's addresses: a part's ranges are its
+loaded sections only. Each is linked into one relocatable object and made a part; a main calls
 either part's entry. Checks: a part defines its entry and nothing else another object could see; the linked
 program runs each engine with its own data, its own module section's bounds (not both engines' joined) and
 its own copy of the inline function's static; each engine's state schema, read from the one image, has that
@@ -57,6 +59,23 @@ int main(int argc, char** argv) {
 }
 """
 ENGINES = (("original", "o", 1, "firstMain"), ("enhanced", "e", 2, "secondMain"))
+# GNU ld's map of two parts in small: the second part's .debug_info is listed at its offset in that section,
+# which here is an address inside the first part's code.
+LINK_MAP = """
+Linker script and memory map
+
+.text           0x0000000000401000     0x3000
+ .text          0x0000000000401000     0x1000 engine-original.o
+ .text          0x0000000000402000     0x2000 enhanced/engine-enhanced.o
+.data           0x0000000000500000      0x200
+ .data          0x0000000000500000      0x100 engine-original.o
+ .data          0x0000000000500100      0x100 enhanced/engine-enhanced.o
+.debug_info     0x0000000000000000   0x800000
+ .debug_info    0x0000000000000000   0x400800 engine-original.o
+ .debug_info    0x0000000000400800   0x3ff800 enhanced/engine-enhanced.o
+.comment        0x0000000000000000       0x40
+ .comment       0x0000000000000020       0x20 enhanced/engine-enhanced.o
+"""
 # A call frame table by hand: a 12-byte record, a terminator, another 12-byte record, the table's own terminator.
 FRAMES = r"""
     .section .eh_frame,"a",@progbits
@@ -88,6 +107,11 @@ def main() -> int:
         subprocess.run(["cc", "-c", str(d / "frames.s"), "-o", str(d / "frames.o")], check=True)
         sys.path.insert(0, str(ROOT / "tools"))
         import engine_part
+        check(engine_part.part_ranges(LINK_MAP, "original") == [(0x401000, 0x402000), (0x500000, 0x500100)] and
+              engine_part.part_ranges(LINK_MAP, "enhanced") == [(0x402000, 0x404000), (0x500100, 0x500200)],
+              f"a part's ranges leave its debugging information's offsets out ({engine_part.part_ranges(LINK_MAP, 'enhanced')})")
+        check(engine_part.part_ranges(LINK_MAP, "enhanced", [(0x401000, 0x403000)]) == [(0x402000, 0x403000)],
+              "and stay inside the image's loaded sections when those are given")
         folded = engine_part.elf_whole_frame_tables(d / "frames.o", d / "whole.o")
         tables = []
         for name in ("frames.o", "whole.o"):
