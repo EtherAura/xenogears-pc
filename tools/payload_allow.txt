@@ -24,6 +24,7 @@ port/src/cd/libcd.c                     160  # LIBCD's debug messages and comman
 port/src/gte/libgte.c                   120  # LIBGTE's matrix stack messages
 port/src/spu/tables.c                    64  # the SPU's Gaussian interpolation table (hardware values): a slowly rising run that a game table repeats
 port/src/gpu/*                           96  # deflate's length and distance tables (dump.c), "%d %d %d %d" formats: coincidence
+port/src/gpu/vk.c                        16  # MinGW builds with link-time optimisation: vk.c's constants hold the 32-bit words 0, 1, 2, ... 15 twice (a count the compiler lays down), each 53 bytes of a game table that counts 1, 2, 3, ...: coincidence. With port/src/gpu/*'s 96, room for the two
 port/src/system/pad.c                    32  # a button index table (11, 12, 13, 14, 9, 10): coincidence
 port/src/system/gametext_pack.c          21  # gametext_fonts.h's measured glyph-to-Unicode map: consecutive UTF-16 A..K code points, coincidence; no retail font pixels or text
 port/src/game/worldmap/start.c           32  # clang builds: the vectoriser's lane-index constants (8, 9, 10, 11, 4, 5, 6, 7 as u32) that a menu table also holds: coincidence

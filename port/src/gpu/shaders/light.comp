@@ -1658,14 +1658,14 @@ void composite(ivec2 l) {
             vec3 off = abs(ownColour(word) - sky);
             fog *= smoothstep(SKY_SAME, SKY_OTHER, max(off.r, max(off.g, off.b)));
         }
-        // The fog keeps the picture's dark end (FOG_DARK_KEEP above); a
-        // battle's black fill is its backdrop and takes the haze whole.
+        // The fog keeps the picture's dark end (FOG_DARK_KEEP above), and a
+        // battle's black fill with it: the fill is its backdrop's black going
+        // on to the frame's edges, so it must come out as that black does, or
+        // it shows as a paler frame around the backdrop.
         vec4 haze = block[b + FOG_SLOT];
-        if (!beyond) {
-            const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-            float under = clamp(dot(shown, LUMA) / max(dot(haze.rgb, LUMA), 1.0e-3), 0.0, 1.0);
-            fog *= mix(FOG_DARK_KEEP, 1.0, under * under) * smoothstep(FOG_NIGHT_FROM, FOG_NIGHT_TO, haze.w);
-        }
+        const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+        float under = clamp(dot(shown, LUMA) / max(dot(haze.rgb, LUMA), 1.0e-3), 0.0, 1.0);
+        fog *= mix(FOG_DARK_KEEP, 1.0, under * under) * smoothstep(FOG_NIGHT_FROM, FOG_NIGHT_TO, haze.w);
         shown = mix(shown, haze.rgb, fog);
     }
     if (pc.atmos.z > 0.0) shown = grade(shown, pc.atmos.z);
