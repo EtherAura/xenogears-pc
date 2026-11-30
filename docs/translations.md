@@ -49,6 +49,17 @@ start menu, encounter switch, overhead camera and fast-forward button are
 code, which the port does not run. Chinese needs a download newer than
 v2026.11.33. [The patch and its description](https://www.romhack.ing/database/content/entry/PtNv5JQBNs8FWu0CuHnL/xenogears-chinese-translation)
 
+**RGR Studio's Russian**, in Megera's edition, has no patch to apply. It
+comes as a pair of discs made from the US release. The Russian translation
+database RGdb catalogues it as RUS-01632, edition B, with the CRC-32
+checksums `B7BBB193` (Disc 1) and `75885C20` (Disc 2) of the tested images.
+Start the game from your US discs as usual. Enter copies of the two images
+under **Text images**, name the pair, and choose that name under
+**Language**. The port reads the Russian text and the edition's Cyrillic
+font from them. These discs also change the game's code, so they cannot
+start the game. Russian needs a download newer than v2026.11.39.
+[RGdb's entry for the translation](https://rgdb.info/base/rus-01632)
+
 To read Japanese game text in the US build, supply your Japanese discs and
 choose **Japanese** under **Language**. An installed text pack is listed by
 its name. A pack can supply its own movie captions. A patch that subtitled
@@ -63,7 +74,10 @@ Helsionium's font supplies German letters such as **ä**, **ö**, **ü** and
 **ß**. The status screenshot below shows **Kämpferkappe** and
 **Ausrüstung**. 737's Chinese patch keeps its font in another place on the
 disc and packs its glyphs more tightly. The port reads that font and
-unpacks it. Text packs can supply their own glyphs too. If the game
+unpacks it. RGR Studio's font puts Cyrillic letters in the places of the
+English ones, and the edition's code prints the lower-case letters narrower
+than the capitals. The port prints them the same way. Text packs can supply
+their own glyphs too. If the game
 cannot draw a translated line with the available glyphs, it shows the
 original disc's line.
 
@@ -81,6 +95,7 @@ original discs. This needs a download newer than v2026.11.39.
 | German · Helsionium 1.03-final | 11 movies, the opening's text included. [Patch and instructions](https://xenogears.helsionium.eu/deutsch/) |
 | French · Atelier Traduction 1.1 | The opening's text. [Patch and instructions](https://ateliertraduction.forumgaming.fr/t51-mise-a-jour-de-xenogears-en-v1-1) |
 | Chinese · 737 J2C 1.21 | None: the movies are the discs' own. |
+| Russian · RGR Studio, Megera's edition | None: the movies are the discs' own. [RGdb's entry](https://rgdb.info/base/rus-01632) |
 
 **F1 → System → Language and text → Subtitles** lists every saved
 translation whose movies have subtitles, marked **(in the picture)**. Choose
@@ -175,7 +190,8 @@ images and account for those slots themselves. [Direct-image result](img/transla
 These results use the **Original engine on Linux x86-64**. The German
 dialogue and battle captures use v2026.11.28. The German status screenshot
 uses a development build with the corrected header. The Chinese results use
-a development build newer than v2026.11.33. The other results use
+a development build newer than v2026.11.33. The Russian results use a
+development build newer than v2026.11.39. The other results use
 v2026.11.17. [v2026.11.28](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.28) · [v2026.11.17](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.17)
 
 | Translation | Observed result |
@@ -184,6 +200,7 @@ v2026.11.17. [v2026.11.28](https://github.com/EtherAura/xenogears-pc/releases/ta
 | Spanish · Romhack Hispano v1 | The text-and-graphics edition showed Spanish dialogue, menu labels and equipment names on both discs. The battle command read **Atacar**. Some status labels stayed in English. [Patch and instructions](https://xenogears.romhackhispano.org/traduccion.html) |
 | German · Helsionium 1.03-final | Disc 1 (1.03-final-cd1fix) showed German dialogue, equipment names and the battle labels **Angriff** and **Zeit**. Disc 2 (1.03-final) showed German narration. Both discs were used directly as text images. [Patch and instructions](https://xenogears.helsionium.eu/deutsch/) |
 | Chinese · 737 J2C 1.21 | Patched Japanese images as text images in the US build. Both discs showed Chinese dialogue and narration. The battle command read **攻击**, and the status screen showed Chinese stat labels and equipment names. The battle gauges and the status menu's commands kept their US labels, as they also do with the Japanese discs' text. [Patch and description](https://www.romhack.ing/database/content/entry/PtNv5JQBNs8FWu0CuHnL/xenogears-chinese-translation) |
+| Russian · RGR Studio, Megera's edition | The edition's own discs, made from the US release, as text images in the US build. Both discs showed Russian dialogue and narration, and the status screen showed Russian labels such as **Оружие** and **Аксессуары**. The equipment names and the battle wheel stayed in English, as the discs leave them. The edition keeps the game's menu code, which leaves room for four letters before the Gear's name, so **Робот** runs into **Weltall**. [RGdb's entry](https://rgdb.info/base/rus-01632) |
 | English · Perfect Works Build 0.11.4 | Use your own images patched with the **`story_mode_script`** preset for the tested text option. Revised English narration appeared on Disc 2. All six `all_*` presets failed verification on both discs. The `bug_fixes` and `story_mode` images passed verification, but their dialogue was untested. Selecting a text image leaves gameplay rules under the control of the PC engine. [Perfect Works release](https://github.com/PWBuild-Team/Perfect_Works_Build/releases/tag/0.11.4) |
 | French · Atelier Traduction 1.1 | The personal pack showed French dialogue and equipment text on both discs. With the updated helper, the Disc 1 battle wheel reads **Attaque** and the gauge reads **Temps**. [French setup](#french-with-atelier-traduction-11) |
 | Brazilian Portuguese · TransXeno | Compatibility with the team's translation is **unverified**. In a separate two-line Portuguese test pack, accented dialogue appeared when the pack supplied the missing glyphs. With the stock US font, both lines fell back to English. [TransXeno's translation screenshots](https://transxeno.blogspot.com/2010/06/novas-imagens-da-traducao.html) |
@@ -194,7 +211,7 @@ The PC screenshots show the same scenes across languages. The PS1 battle screens
 
 ### Disc 1 dialogue
 
-Fei says “Whew! That about does it...” in US retail, “Fiou ! Ça devrait suffire...” with the Atelier pack and “呼～！就先画到这里……” in 737's Chinese.
+Fei says “Whew! That about does it...” in US retail, “Fiou ! Ça devrait suffire...” with the Atelier pack, “呼～！就先画到这里……” in 737's Chinese and “Фью! Вот и все...” in RGR Studio's Russian.
 
 | US retail | Atelier Français 1.1 pack | 737 Chinese |
 |---|---|---|
@@ -203,6 +220,10 @@ Fei says “Whew! That about does it...” in US retail, “Fiou ! Ça devrait s
 | SadNES cITy Italian | Romhack Hispano Spanish | Helsionium German |
 |---|---|---|
 | ![SadNES cITy Italian, Fei’s dialogue](img/translations/field14-it.png) | ![Romhack Hispano Spanish, Fei’s dialogue](img/translations/field14-es.png) | ![Fei’s German dialogue reading “Hui! Das sollte reichen...”](img/translations/field14-de.png) |
+
+| RGR Studio Russian (Megera) |
+|---|
+| ![Fei says “Фью! Вот и все...” in Russian](img/translations/field14-ru.png) |
 
 ### Battle and status
 
@@ -232,9 +253,13 @@ menus** and reopen the game menu to use the original US labels.
 |---|---|
 | ![Chinese battle wheel with 攻击](img/translations/battle-zh.png) | ![Chinese status screen with the stat labels 攻击力 and 防御力 and the equipment names 武斗装 and 武斗帽子](img/translations/status-zh.png) |
 
+| Russian status screen |
+|---|
+| ![Russian status screen with the labels Оружие, Аксессуары and Робот beside English equipment names](img/translations/status-ru.png) |
+
 ### Disc 2 narration
 
-The same moment in the narration shows a wording change with the Perfect Works `story_mode_script` preset and translated lines in French, Italian, Spanish, German and Chinese.
+The same moment in the narration shows a wording change with the Perfect Works `story_mode_script` preset and translated lines in French, Italian, Spanish, German, Chinese and Russian.
 
 | US retail | Atelier Français 1.1 pack | Perfect Works English |
 |---|---|---|
@@ -244,9 +269,9 @@ The same moment in the narration shows a wording change with the Perfect Works `
 |---|---|---|
 | ![SadNES cITy Italian, Disc 2 narration](img/translations/field618-it.png) | ![Romhack Hispano Spanish, Disc 2 narration](img/translations/field618-es.png) | ![German Disc 2 narration beginning “Ich war machtlos...”](img/translations/field618-de.png) |
 
-| 737 Chinese |
-|---|
-| ![Chinese Disc 2 narration beginning “我无能为力……”](img/translations/field618-zh.png) |
+| 737 Chinese | RGR Studio Russian (Megera) |
+|---|---|
+| ![Chinese Disc 2 narration beginning “我无能为力……”](img/translations/field618-zh.png) | ![Russian Disc 2 narration beginning “Я был бессилен...”](img/translations/field618-ru.png) |
 
 ### Brazilian Portuguese font check
 
@@ -271,6 +296,8 @@ A successful check confirms the images' identities and file tables. To
 confirm the translation, open a scene with a known wording change.
 
 The command refuses 737's Chinese images: they are Japanese discs, and the
-patch keeps code of its own in their file tables. Enter them under **Text
-images** instead. The game reads them only for their text, font and
+patch keeps code of its own in their file tables. It refuses the
+Russian discs of RGR Studio's translation too, since they start a program
+of their own. Enter either
+pair under **Text images** instead. The game reads them only for their text, font and
 labels.

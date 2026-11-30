@@ -98,6 +98,7 @@ const char* gtImagePath(const GtImage* image);
 const char* gtImageRegion(const GtImage* image); /* "US" or "JP" */
 int gtImageAtelierFrench(const GtImage* image);
 int gtImageJ2cChinese(const GtImage* image); /* 737's Chinese patch (cd/verify.c) */
+int gtImageMegeraRussian(const GtImage* image); /* Megera's Russian discs (cd/verify.c) */
 int gtImageDisc(const GtImage* image);           /* 1 or 2 */
 uint8_t* gtImageFile(GtImage* image, int dir, int file, int* size); /* malloc'd; NULL: none */
 uint8_t* gtLzss(const uint8_t* src, int size, int* outSize);       /* malloc'd; NULL: no stream */
@@ -140,12 +141,15 @@ typedef struct {
     const uint8_t* data;
     int size;
     int lead, first, narrow, narrow2, two, count; /* header +4, +12, +8, +10, +6/22; glyphs */
+    int narrowFrom, narrowTo;                     /* first-page glyphs [from, to) narrow too (an image's code) */
     const uint8_t* bits;                          /* the glyphs, 22 bytes each */
 } GtFont;
 int gtFontParse(const uint8_t* data, int size, GtFont* out);
 int gtFontDecode(const GtFont* font, const uint8_t* s, int* length); /* glyph index; -1 not a glyph */
 int gtFontEncode(const GtFont* font, int index, uint8_t out[2]);     /* the code's length */
 int gtFontWide(const GtFont* font, int index);
+/* The widths the image's own code gives its font's glyphs, set in `font` (parsed from gtImageFont). */
+void gtImageFontWidths(const GtImage* image, GtFont* font);
 
 /* Source font slots: 0 the other release's, 1 a text image's, 2.. packs'.
  * Encoded text keeps immutable glyph snapshots across slot changes. */

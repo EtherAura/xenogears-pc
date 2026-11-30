@@ -743,7 +743,7 @@ s32 isGearComboAttackAvailable(s32 cmd, u8 entity) {
         if (battleEntities.m5F24_gearTurn.m28_mode == 4) {
             idx = cmd + 12;
         }
-        if (bitmaskCharacterCheckReverse(gameState.m16C0_abilities[battleCharacters[entity]].m0_unlockedAbilitiesBitField[2], gearDeathblowAbilityIds[(u8)idx]) == 0) {
+        if (bitmaskCharacterCheckReverse(gameState.m16C0_abilities[BATTLE_CHARACTER(entity)].m0_unlockedAbilitiesBitField[2], gearDeathblowAbilityIds[(u8)idx]) == 0) {
             result = 0;
         } else if (battleVar2->m2CC_comboInput[0] != 0xFF && battleEntities.m5F24_gearTurn.m28_mode != 4 && battleEntities.m5F24_gearTurn.m28_mode < battleVar2->m2CC_comboInput[0] + 1) {
             result = 0;
@@ -879,7 +879,7 @@ u8 updateGearDeathblowComboInput(u8 cmd, u8 entity) {
             }
         }
         id = sel;
-        if (bitmaskCharacterCheckReverse(gameState.m16C0_abilities[battleCharacters[entity]].m0_unlockedAbilitiesBitField[2], gearDeathblowAbilityIds[id])) {
+        if (bitmaskCharacterCheckReverse(gameState.m16C0_abilities[BATTLE_CHARACTER(entity)].m0_unlockedAbilitiesBitField[2], gearDeathblowAbilityIds[id])) {
             if (battleVar2->m2E4_deathblowCompleted == 0) {
                 if (battleVar2->m0_entityMenus[entity].m1C_isCommandEnabled[0] == 0) {
                     pBattleRenderStruct2->m5D70_count[0x11] += battleSetupStringInPolyFT4Large(8, &pBattleRenderStruct2->m5640_comboInputIcons[pBattleRenderStruct2->m5D70_count[0x11] * 2], i * 16 + 0x80, 0xD0 - n * 16);
@@ -919,7 +919,7 @@ u8 updateGearDeathblowComboInput(u8 cmd, u8 entity) {
         } else {
             id = 0xD;
         }
-        if (bitmaskCharacterCheckReverse(gameState.m16C0_abilities[battleCharacters[entity]].m0_unlockedAbilitiesBitField[2], gearDeathblowAbilityIds[id]) &&
+        if (bitmaskCharacterCheckReverse(gameState.m16C0_abilities[BATTLE_CHARACTER(entity)].m0_unlockedAbilitiesBitField[2], gearDeathblowAbilityIds[id]) &&
             battleVar2->m0_entityMenus[entity].m1C_isCommandEnabled[1] == 0) {
             pBattleRenderStruct2->m5D70_count[0x11] += battleSetupStringInPolyFT4Large(9, &pBattleRenderStruct2->m5640_comboInputIcons[pBattleRenderStruct2->m5D70_count[0x11] * 2], i * 16 + 0x84, 0xD0 - n * 16);
             n = addGearDeathblowNamePoly(entity, n, i, id, &NAME_IMAGES[n / 2]);
@@ -930,7 +930,7 @@ u8 updateGearDeathblowComboInput(u8 cmd, u8 entity) {
         } else {
             id = 0xE;
         }
-        if (bitmaskCharacterCheckReverse(gameState.m16C0_abilities[battleCharacters[entity]].m0_unlockedAbilitiesBitField[2], gearDeathblowAbilityIds[id]) &&
+        if (bitmaskCharacterCheckReverse(gameState.m16C0_abilities[BATTLE_CHARACTER(entity)].m0_unlockedAbilitiesBitField[2], gearDeathblowAbilityIds[id]) &&
             battleVar2->m0_entityMenus[entity].m1C_isCommandEnabled[2] == 0) {
             pBattleRenderStruct2->m5D70_count[0x11] += battleSetupStringInPolyFT4Large(7, &pBattleRenderStruct2->m5640_comboInputIcons[pBattleRenderStruct2->m5D70_count[0x11] * 2], i * 16 + 0x88, 0xD0 - n * 16);
             addGearDeathblowNamePoly(entity, n, i, id, &NAME_IMAGES[n / 2]);

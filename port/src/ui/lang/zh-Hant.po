@@ -274,9 +274,10 @@ msgstr "符合視窗"
 msgid "Frame %d"
 msgstr "影格 %d"
 
-#: port/src/extras/battle.cpp port/src/extras/battlefx.cpp port/src/extras/browser.cpp port/src/extras/gallery.cpp port/src/extras/jukebox.cpp port/src/extras/maps.cpp port/src/extras/models.cpp port/src/extras/shell.cpp port/src/extras/sprites.cpp
+#: port/src/extras/battle.cpp port/src/extras/battlefx.cpp port/src/extras/browser.cpp port/src/extras/gallery.cpp port/src/extras/jukebox.cpp port/src/extras/maps.cpp port/src/extras/models.cpp port/src/extras/sprites.cpp
+msgctxt "action"
 msgid "Bookmark"
-msgstr "書籤"
+msgstr "加入書籤"
 
 #: port/src/extras/battle.cpp
 msgid "Include all ability banks"
@@ -297,6 +298,12 @@ msgstr "開啟光碟映像檔"
 #: port/src/extras/battle.cpp port/src/extras/battlefx.cpp port/src/extras/browser.cpp port/src/extras/gallery.cpp port/src/extras/models.cpp
 msgid "Export PNG"
 msgstr "匯出 PNG"
+
+#: port/src/extras/battle.cpp
+msgid ""
+"L2/R2: previous/next arena. Square: play/pause. Triangle: one frame. R3: "
+"fit."
+msgstr "L2/R2：上一個/下一個場地。□：播放/暫停。△：前進一格。R3：符合視窗。"
 
 #: port/src/extras/battle.cpp port/src/extras/battlefx.cpp port/src/extras/gallery.cpp port/src/extras/models.cpp port/src/extras/shell.cpp port/src/extras/sprites.cpp
 msgid "Options"
@@ -490,7 +497,7 @@ msgstr "無法開啟「戰鬥場面」"
 msgid "Previous"
 msgstr "上一個"
 
-#: port/src/extras/bestiary.cpp port/src/extras/browser.cpp port/src/extras/gallery.cpp port/src/extras/jukebox.cpp port/src/extras/sprites.cpp port/src/extras/tablesview.cpp port/src/ui/sections.cpp
+#: port/src/extras/bestiary.cpp port/src/extras/browser.cpp port/src/extras/gallery.cpp port/src/extras/jukebox.cpp port/src/extras/sprites.cpp port/src/extras/tablesview.cpp
 msgid "Next"
 msgstr "下一個"
 
@@ -605,7 +612,8 @@ msgstr "以太攻擊會使其回復。"
 msgid "Non-elemental Ether attacks heal it."
 msgstr "無屬性以太攻擊會使其回復。"
 
-#: port/src/extras/bestiary.cpp port/src/extras/browser.cpp port/src/extras/gallery.cpp port/src/extras/jukebox.cpp
+#: port/src/extras/bestiary.cpp
+msgctxt "status"
 msgid "Stop"
 msgstr "停止"
 
@@ -629,11 +637,13 @@ msgstr "攻擊下降"
 msgid "Confusion"
 msgstr "混亂"
 
-#: port/src/extras/bestiary.cpp port/src/ui/sections.cpp
+#: port/src/extras/bestiary.cpp
+msgctxt "status"
 msgid "Sleep"
-msgstr "休眠"
+msgstr "睡眠"
 
 #: port/src/extras/bestiary.cpp
+msgctxt "status"
 msgid "Forget"
 msgstr "遺忘"
 
@@ -700,6 +710,11 @@ msgid "Ability effect"
 msgstr "技能效果"
 
 #: port/src/extras/bestiary.cpp
+msgctxt "attack kind"
+msgid "Ether"
+msgstr "以太"
+
+#: port/src/extras/bestiary.cpp
 msgid "physical"
 msgstr "物理"
 
@@ -753,6 +768,11 @@ msgid "World map %d, area %d"
 msgstr "世界地圖 %d，區域 %d"
 
 #: port/src/extras/bestiary.cpp
+#, c-format
+msgid "Random battles from story %d on: %d in %d%s"
+msgstr "自劇情 %d 起的隨機戰鬥：%d/%d%s"
+
+#: port/src/extras/bestiary.cpp
 msgid "The Map viewer could not be opened"
 msgstr "無法開啟「地圖檢視器」"
 
@@ -772,6 +792,13 @@ msgstr "劇情戰鬥（含其戰鬥事件）"
 #: port/src/extras/bestiary.cpp
 msgid "a story battle"
 msgstr "劇情戰鬥"
+
+#: port/src/extras/bestiary.cpp
+#, c-format
+msgid ""
+"First met around \"%s\" (story %d), estimated from the story values the "
+"scripts of its places set."
+msgstr "約在「%s」前後首次遭遇（劇情 %d），依其出沒地點的腳本所設定的劇情值推估。"
 
 #: port/src/extras/bestiary.cpp
 msgid "Bestiary"
@@ -908,6 +935,10 @@ msgstr "遺忘此紀錄"
 #: port/src/extras/bestiary.cpp
 msgid "Forget every enemy met and defeated in the record shown?"
 msgstr "要遺忘顯示中紀錄內所有已遭遇與已擊敗的敵人嗎？"
+
+#: port/src/extras/bestiary.cpp
+msgid "Forget"
+msgstr "遺忘"
 
 #: port/src/extras/bestiary.cpp
 msgid "Bestiary progress forgotten"
@@ -1254,9 +1285,10 @@ msgstr "偏航"
 msgid "Pitch"
 msgstr "俯仰"
 
-#: port/src/extras/browser.cpp port/src/extras/sprites.cpp
+#: port/src/extras/browser.cpp
+msgctxt "keep turning"
 msgid "Turn"
-msgstr "轉向"
+msgstr "自動旋轉"
 
 #: port/src/extras/browser.cpp port/src/extras/models.cpp
 msgid "Textures"
@@ -1305,17 +1337,23 @@ msgstr "每個音效皆依遊戲聲音驅動程式的方式播放，使用取樣
 msgid "Not a sample bank or a sound effect bank."
 msgstr "不是取樣庫，也不是音效庫。"
 
+#: port/src/extras/browser.cpp port/src/extras/gallery.cpp port/src/extras/jukebox.cpp
+msgid "Stop"
+msgstr "停止"
+
 #: port/src/extras/browser.cpp port/src/extras/jukebox.cpp
 msgid "Export WAV"
 msgstr "匯出 WAV"
 
-#: port/src/extras/browser.cpp port/src/ui/options.cpp
+#: port/src/extras/browser.cpp
+msgctxt "instrument"
 msgid "Preset"
-msgstr "預設組"
+msgstr "音色"
 
 #: port/src/extras/browser.cpp port/src/extras/tablesview.cpp
+msgctxt "sound"
 msgid "Effect"
-msgstr "特效"
+msgstr "音效"
 
 #: port/src/extras/browser.cpp
 msgid "Image..."
@@ -1400,7 +1438,7 @@ msgstr "十六進位"
 msgid "Members"
 msgstr "成員"
 
-#: port/src/extras/browser.cpp port/src/extras/gallery.cpp port/src/extras/shell.cpp port/src/ui/sections.cpp
+#: port/src/extras/browser.cpp port/src/extras/gallery.cpp port/src/extras/shell.cpp
 msgid "Picture"
 msgstr "圖片"
 
@@ -1544,19 +1582,19 @@ msgstr "戰鬥事件 %d"
 msgid "the opening"
 msgstr "開場"
 
-#: port/src/extras/gallery.cpp port/src/ui/diagnostics.cpp port/src/ui/gametext.cpp port/src/ui/movies.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
+#: port/src/extras/gallery.cpp port/src/ui/diagnostics.cpp port/src/ui/gametext.cpp port/src/ui/movies.cpp port/src/ui/options.cpp port/src/ui/sections.cpp port/src/ui/shaders.cpp
 msgid "Off"
 msgstr "關閉"
 
-#: port/src/extras/gallery.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
+#: port/src/extras/gallery.cpp port/src/ui/gametext.cpp port/src/ui/options.cpp
 msgid "US dialogue"
 msgstr "美版對白"
 
-#: port/src/extras/gallery.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
+#: port/src/extras/gallery.cpp port/src/ui/gametext.cpp port/src/ui/options.cpp
 msgid "Japanese translation"
 msgstr "日文翻譯"
 
-#: port/src/extras/gallery.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
+#: port/src/extras/gallery.cpp port/src/ui/gametext.cpp port/src/ui/options.cpp
 msgid "Text pack"
 msgstr "文字包"
 
@@ -1568,7 +1606,7 @@ msgstr "語音"
 msgid "All sounds"
 msgstr "所有聲音"
 
-#: port/src/extras/gallery.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
+#: port/src/extras/gallery.cpp port/src/ui/gametext.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Subtitles"
 msgstr "字幕"
 
@@ -1670,7 +1708,7 @@ msgstr "全部匯出"
 msgid "Original"
 msgstr "原版"
 
-#: port/src/extras/gallery.cpp port/src/ui/sections.cpp
+#: port/src/extras/gallery.cpp
 msgid "Set"
 msgstr "套組"
 
@@ -1678,11 +1716,11 @@ msgstr "套組"
 msgid "Reload"
 msgstr "重新載入"
 
-#: port/src/extras/gallery.cpp port/src/extras/maps.cpp port/src/extras/shell.cpp port/src/ui/sections.cpp
+#: port/src/extras/gallery.cpp port/src/extras/maps.cpp
 msgid "View"
 msgstr "檢視"
 
-#: port/src/extras/gallery.cpp
+#: port/src/extras/gallery.cpp port/src/ui/shaders.cpp
 msgid "Upscaled"
 msgstr "放大後"
 
@@ -1703,6 +1741,11 @@ msgid ""
 "Add sets in F1, Display, Portrait packs. Dialogue replacements require "
 "enhanced resolution or subpixel geometry."
 msgstr "可在 F1、顯示、頭像包中新增套組。對話中的替換圖需要提高解析度或開啟次像素幾何。"
+
+#: port/src/extras/gallery.cpp
+msgctxt "portrait"
+msgid "Upscaled"
+msgstr "放大後"
 
 #: port/src/extras/gallery.cpp
 msgid "Original (fallback)"
@@ -1920,7 +1963,7 @@ msgstr "遊戲會從該處重新開始：尚未存檔的進度將會遺失。"
 msgid "The game starts there."
 msgstr "遊戲會從該處開始。"
 
-#: port/src/extras/gallery.cpp port/src/extras/maps.cpp port/src/ui/gauntlet.cpp port/src/ui/menu.cpp port/src/ui/sections.cpp
+#: port/src/extras/gallery.cpp port/src/ui/gauntlet.cpp port/src/ui/menu.cpp port/src/ui/sections.cpp
 msgid "Start"
 msgstr "開始"
 
@@ -2053,6 +2096,11 @@ msgstr "無法讀取 %s"
 #, c-format
 msgid "Effect bank %s: a sample bank it uses is not on the discs"
 msgstr "音效庫 %s：它使用的取樣庫不在光碟上"
+
+#: port/src/extras/jukebox.cpp
+#, c-format
+msgid "Effect %d of %s: the driver did not play it"
+msgstr "音效 %d（%s）：驅動程式未播放"
 
 #: port/src/extras/jukebox.cpp
 #, c-format
@@ -2396,6 +2444,11 @@ msgid "Exits"
 msgstr "出口"
 
 #: port/src/extras/maps.cpp
+msgctxt "map tab"
+msgid "Start"
+msgstr "起始狀態"
+
+#: port/src/extras/maps.cpp
 msgid "Assets"
 msgstr "資源"
 
@@ -2444,15 +2497,6 @@ msgstr "遊戲鏡頭"
 #: port/src/extras/maps.cpp port/src/ui/sections.cpp
 msgid "Free camera"
 msgstr "自由鏡頭"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Wall transparency"
-msgstr "牆壁透明化"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Fade walls and scenery that hide the character while using the free camera."
-msgstr "使用自由鏡頭時，讓遮住角色的牆壁與景物淡出。"
 
 #: port/src/extras/maps.cpp
 msgid "Animate"
@@ -3233,8 +3277,8 @@ msgid "Battle arena"
 msgstr "戰鬥競技場"
 
 #: port/src/extras/modes.cpp
-msgid "Two-player Gear Battling, local or online."
-msgstr "雙人機甲格鬥，可本機或線上遊玩。"
+msgid "Gear Battling against a player or the COM, local or online."
+msgstr "與玩家或 COM 進行機甲格鬥，可本機或線上遊玩。"
 
 #: port/src/extras/modes.cpp
 msgid "Versus battle"
@@ -3427,7 +3471,7 @@ msgstr "遊戲最近顯示的 %d 筆對話。僅保留已顯示的文字，包�
 msgid "Entry"
 msgstr "項目"
 
-#: port/src/extras/scripts.cpp
+#: port/src/extras/scripts.cpp port/src/ui/states.cpp
 msgid "Newest"
 msgstr "最新"
 
@@ -3641,6 +3685,10 @@ msgstr "來源：%s"
 msgid "Bookmark source updated"
 msgstr "已更新書籤來源"
 
+#: port/src/extras/shell.cpp
+msgid "Bookmark"
+msgstr "書籤"
+
 #: port/src/extras/shell.cpp port/src/ui/states.cpp
 msgid "Delete"
 msgstr "刪除"
@@ -3673,7 +3721,7 @@ msgstr "匯出資料夾"
 msgid "Default"
 msgstr "預設值"
 
-#: port/src/extras/shell.cpp port/src/ui/menu.cpp port/src/ui/sections.cpp
+#: port/src/extras/shell.cpp port/src/ui/sections.cpp
 msgid "Reset"
 msgstr "重設"
 
@@ -3690,6 +3738,11 @@ msgid "Choose where exported files are saved."
 msgstr "選擇匯出檔案的儲存位置。"
 
 #: port/src/extras/shell.cpp
+msgctxt "action"
+msgid "View"
+msgstr "檢視"
+
+#: port/src/extras/shell.cpp
 msgid "Choose"
 msgstr "選擇"
 
@@ -3697,7 +3750,7 @@ msgstr "選擇"
 msgid "List"
 msgstr "清單"
 
-#: port/src/extras/shell.cpp port/src/ui/menu.cpp
+#: port/src/extras/shell.cpp port/src/ui/menu.cpp port/src/ui/states.cpp
 msgid "Back"
 msgstr "返回"
 
@@ -4055,6 +4108,10 @@ msgid ""
 msgstr "場景精靈圖依場景的方式產生：NPC 的圖集與調色盤位於場景放進 VRAM 的位置，隊伍的各個部分則每個影格送入 VRAM。"
 
 #: port/src/extras/sprites.cpp
+msgid "Turn"
+msgstr "轉向"
+
+#: port/src/extras/sprites.cpp
 #, c-format
 msgid "Ability %d is unavailable"
 msgstr "技能 %d 無法使用"
@@ -4196,6 +4253,10 @@ msgstr "聲音 ID"
 #: port/src/extras/tablesview.cpp
 msgid "SEDS"
 msgstr "SEDS"
+
+#: port/src/extras/tablesview.cpp
+msgid "Effect"
+msgstr "特效"
 
 #: port/src/extras/tablesview.cpp port/src/ui/sections.cpp
 msgid "File"
@@ -5033,6 +5094,56 @@ msgstr "已受理：一旦你能在場景中自由走動，戰鬥就會開始。
 msgid "In a versus battle."
 msgstr "對戰中。"
 
+#: port/src/ui/arena.cpp port/src/ui/gauntlet.cpp
+msgid "Easy"
+msgstr "容易"
+
+#: port/src/ui/arena.cpp port/src/ui/gauntlet.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Normal"
+msgstr "標準"
+
+#: port/src/ui/arena.cpp port/src/ui/gauntlet.cpp port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Hard"
+msgstr "困難"
+
+#: port/src/ui/arena.cpp port/src/ui/gauntlet.cpp
+msgid "COM level"
+msgstr "COM 難度"
+
+#: port/src/ui/arena.cpp
+msgid "How well the COM fights."
+msgstr "COM 的戰鬥水準。"
+
+#: port/src/ui/arena.cpp port/src/ui/gauntlet.cpp
+msgid "COM"
+msgstr "COM"
+
+#: port/src/ui/arena.cpp
+msgid "Side 1 fights by"
+msgstr "第 1 方操控者"
+
+#: port/src/ui/arena.cpp
+msgid "Side 2 fights by"
+msgstr "第 2 方操控者"
+
+#: port/src/ui/arena.cpp
+msgid "Who commands the first side: Player 1, or the COM."
+msgstr "第 1 方由誰指揮：玩家 1 或 COM。"
+
+#: port/src/ui/arena.cpp
+msgid "Who commands the second side: Player 2, or the COM."
+msgstr "第 2 方由誰指揮：玩家 2 或 COM。"
+
+#: port/src/ui/arena.cpp
+msgid "Show COM turns"
+msgstr "顯示 COM 的回合"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"On, a COM fighter opens its command ring and makes its choices at a "
+"player's pace. Off, it acts at once."
+msgstr "開啟時，COM 的戰鬥者會開啟指令環，並依玩家的步調做出選擇。關閉時，則立即行動。"
+
 #: port/src/ui/arena.cpp
 msgid "Let the party call its Gears in formations that support them."
 msgstr "在支援的編隊中，讓隊伍可以呼叫機甲。"
@@ -5236,6 +5347,13 @@ msgid ""
 "At the end of a match, choose Rematch or Leave. EXIT in Battling closes the "
 "session."
 msgstr "對戰結束時，請選擇再戰或離開。在機甲格鬥中選擇 EXIT 會結束連線。"
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid ""
+"Waiting for player 2 on UDP port %s. They join with your address, this port "
+"and the code."
+msgstr "正在 UDP 連接埠 %s 等待玩家 2。對方需使用你的位址、此連接埠與連線代碼加入。"
 
 #: port/src/ui/arena.cpp
 #, c-format
@@ -5451,14 +5569,58 @@ msgid "Online play"
 msgstr "線上遊玩"
 
 #: port/src/ui/arena.cpp
+msgid "Battling's menu"
+msgstr "機甲格鬥的選單"
+
+#: port/src/ui/arena.cpp
+msgid "Player 1 vs COM"
+msgstr "玩家 1 對 COM"
+
+#: port/src/ui/arena.cpp
+msgid "Player 1 vs Player 2"
+msgstr "玩家 1 對玩家 2"
+
+#: port/src/ui/arena.cpp
+msgid "COM vs COM"
+msgstr "COM 對 COM"
+
+#: port/src/ui/arena.cpp
+msgid "Match"
+msgstr "對戰類型"
+
+#: port/src/ui/arena.cpp
+msgid "You fight the COM. Choose your Gear, then the COM's."
+msgstr "你與 COM 對戰。請先選擇你的機甲，再選擇 COM 的機甲。"
+
+#: port/src/ui/arena.cpp
+msgid "Two players on this device. Each chooses a Gear."
+msgstr "兩位玩家在這台裝置上對戰。各自選擇一台機甲。"
+
+#: port/src/ui/arena.cpp
+msgid "Watch two COM Gears fight. Choose both Gears."
+msgstr "觀看兩台 COM 機甲對戰。兩台機甲都由你選擇。"
+
+#: port/src/ui/arena.cpp
+msgid "Battling's own main menu: Bonus Battling, Practice and Tutorial."
+msgstr "機甲格鬥本身的主選單：Bonus Battling、Practice 與 Tutorial。"
+
+#: port/src/ui/arena.cpp
 msgid "Go to the arena"
 msgstr "前往競技場"
 
 #: port/src/ui/arena.cpp
 msgid ""
-"Choose Player 1 vs Player 2 in Battling. Both players can rematch or leave "
-"after a bout."
-msgstr "在機甲格鬥中選擇 Player 1 vs Player 2。每場結束後，雙方玩家都可以再戰或離開。"
+"Choose a mode in Battling's Bonus Battling. After a bout, choose Rematch or "
+"Leave."
+msgstr "請在機甲格鬥的 Bonus Battling 中選擇模式。每場結束後，請選擇再戰或離開。"
+
+#: port/src/ui/arena.cpp
+msgid "Both players can rematch or leave after a bout."
+msgstr "每場結束後，雙方玩家都可以再戰或離開。"
+
+#: port/src/ui/arena.cpp
+msgid "After a bout, choose Rematch or Leave."
+msgstr "每場結束後，請選擇再戰或離開。"
 
 #: port/src/ui/arena.cpp
 msgid "Asked: it opens as soon as you are free to walk around in a field."
@@ -5477,8 +5639,8 @@ msgid "Play mode"
 msgstr "遊玩模式"
 
 #: port/src/ui/arena.cpp
-msgid "Two-player Gear Battling on this device."
-msgstr "在這台裝置上進行雙人機甲格鬥。"
+msgid "Gear Battling on this device: against a player or the COM."
+msgstr "在這台裝置上進行機甲格鬥：對手為玩家或 COM。"
 
 #: port/src/ui/arena_saves.cpp
 msgid "This save is not complete any more: read the memory cards again."
@@ -5599,6 +5761,10 @@ msgid "In this order: %s."
 msgstr "順序如下：%s。"
 
 #: port/src/ui/arena_saves.cpp
+msgid "No saves of this game on the memory cards (F1 > Memory cards)."
+msgstr "記憶卡上沒有此遊戲的存檔（F1 > 記憶卡）。"
+
+#: port/src/ui/arena_saves.cpp
 msgid "Memory card save"
 msgstr "記憶卡存檔"
 
@@ -5677,6 +5843,11 @@ msgstr "音訊佇列"
 #: port/src/ui/diagnostics.cpp
 msgid "No sound output yet."
 msgstr "尚無聲音輸出。"
+
+#: port/src/ui/diagnostics.cpp
+#, c-format
+msgid "%d frames now, %.1f ms on average%s; ceiling %.0f ms."
+msgstr "目前 %d 個音框，平均 %.1f 毫秒%s；上限 %.0f 毫秒。"
 
 #: port/src/ui/diagnostics.cpp
 msgid "Audio target"
@@ -5814,7 +5985,7 @@ msgstr "對話"
 msgid "Menu"
 msgstr "選單"
 
-#: port/src/ui/diagnostics.cpp port/src/ui/gametext.cpp port/src/ui/sections.cpp
+#: port/src/ui/diagnostics.cpp port/src/ui/gametext.cpp port/src/ui/sections.cpp port/src/ui/shaders.cpp
 msgid "Use"
 msgstr "使用"
 
@@ -5874,12 +6045,69 @@ msgid ""
 msgstr "同時變更對話、選單、名稱、戰鬥標籤與影片字幕。請重新開啟遊戲選單或進入新的戰鬥，以更新其標籤。"
 
 #: port/src/ui/gametext.cpp
+msgid ""
+"The movies play from these images, with the subtitles the patch put in the "
+"picture."
+msgstr "影片從這些映像檔播放，顯示補丁嵌入畫面中的字幕。"
+
+#: port/src/ui/gametext.cpp
 msgid "This source has no separate movie subtitle track."
 msgstr "此來源沒有獨立的影片字幕軌。"
 
 #: port/src/ui/gametext.cpp
-msgid "Movie subtitles use the translation of the Japanese dialogue, in the caption language."
+msgid ""
+"Movie subtitles use the translation of the Japanese dialogue, in the "
+"caption language."
 msgstr "影片字幕使用日文對白的翻譯，以說明字幕語言顯示。"
+
+#: port/src/ui/gametext.cpp
+msgid " (in the picture)"
+msgstr "（畫面內）"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The movies play from this translation's patched images: its subtitles are "
+"in the picture."
+msgstr "影片從此翻譯的補丁映像檔播放：字幕在畫面中。"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"With Japanese cutscene audio, subtitles timed to the English voices can "
+"come a little early or late; a patch made for the Japanese audio matches it."
+msgstr "使用日文過場動畫音訊時，依英文配音對時的字幕可能稍早或稍晚出現；為日文音訊製作的補丁則與之同步。"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Text pack uses the movie captions supplied by the active dialogue pack."
+msgstr "「文字包」會使用目前啟用的對話文字包所提供的影片字幕。"
+
+#: port/src/ui/gametext.cpp
+msgid "Independent of audio language. Uses the in-game dialogue font."
+msgstr "與音訊語言無關。使用遊戲內的對話字型。"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Choose a text pack with movie captions to subtitle cutscenes in this build."
+msgstr "請選擇含有影片字幕的文字包，才能在此組建中為過場動畫加上字幕。"
+
+#: port/src/ui/gametext.cpp
+msgid "Checking the saved translations' movies for subtitles..."
+msgstr "正在檢查已儲存翻譯的影片是否帶有字幕……"
+
+#: port/src/ui/gametext.cpp port/src/ui/options.cpp
+msgid "Caption language"
+msgstr "說明字幕語言"
+
+#: port/src/ui/gametext.cpp port/src/ui/sections.cpp
+msgid "Interface language"
+msgstr "介面語言"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The Japanese translation track's language, its sound captions and song "
+"lyrics included. Interface language follows F1's language, English where "
+"there is no translated track."
+msgstr "「日文翻譯」字幕軌的語言，包括聲音字幕和歌詞。「介面語言」跟隨 F1 的語言，沒有翻譯字幕軌時使用英文。"
 
 #: port/src/ui/gametext.cpp
 msgid "Battle text"
@@ -6044,8 +6272,26 @@ msgid "Gear bosses"
 msgstr "機甲頭目"
 
 #: port/src/ui/gauntlet.cpp
+msgctxt "gauntlet"
+msgid "Custom"
+msgstr "自選頭目"
+
+#: port/src/ui/gauntlet.cpp
 msgid "Bosses through the save"
 msgstr "存檔進度內的頭目"
+
+#: port/src/ui/gauntlet.cpp
+msgid "Full"
+msgstr "完全恢復"
+
+#: port/src/ui/gauntlet.cpp
+msgctxt "recovery"
+msgid "None"
+msgstr "不恢復"
+
+#: port/src/ui/gauntlet.cpp
+msgid "Revive only"
+msgstr "僅復活"
 
 #: port/src/ui/gauntlet.cpp
 msgid "Cleared"
@@ -6131,21 +6377,39 @@ msgid "No bosses are available at this save's story progress."
 msgstr "此存檔的劇情進度內沒有可挑戰的頭目。"
 
 #: port/src/ui/gauntlet.cpp
-msgid "Full"
-msgstr "完全恢復"
-
-#: port/src/ui/gauntlet.cpp port/src/ui/sections.cpp
-msgid "None"
-msgstr "無"
+msgid "Recovery"
+msgstr "恢復"
 
 #: port/src/ui/gauntlet.cpp
-msgid "Revive only"
-msgstr "僅復活"
+msgid "Player"
+msgstr "玩家"
+
+#: port/src/ui/gauntlet.cpp
+msgid "Act at once"
+msgstr "立即行動"
+
+#: port/src/ui/gauntlet.cpp
+msgid "Show its choices"
+msgstr "顯示選擇過程"
+
+#: port/src/ui/gauntlet.cpp
+msgid "Party fights by"
+msgstr "隊伍操控者"
+
+#: port/src/ui/gauntlet.cpp
+msgid "COM turns"
+msgstr "COM 的回合"
 
 #: port/src/ui/gauntlet.cpp
 #, c-format
 msgid "Only disc %d is configured. The boss list uses that disc."
 msgstr "只設定了光碟 %d。頭目清單使用該光碟。"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"The COM fights with your party while you watch. Its clears are not kept as "
+"records."
+msgstr "由 COM 操控你的隊伍戰鬥，你在一旁觀看。其通關不會列入紀錄。"
 
 #: port/src/ui/gauntlet.cpp
 msgid "When you leave the gauntlet, play resumes where you were."
@@ -6224,7 +6488,7 @@ msgstr "系統"
 msgid "Extras"
 msgstr "額外內容"
 
-#: port/src/ui/menu.cpp port/src/ui/sections.cpp
+#: port/src/ui/menu.cpp
 msgid "Search"
 msgstr "搜尋"
 
@@ -6259,6 +6523,11 @@ msgstr "結束"
 #: port/src/ui/menu.cpp
 msgid "Back to start"
 msgstr "返回開始畫面"
+
+#: port/src/ui/menu.cpp
+msgctxt "the game"
+msgid "Reset"
+msgstr "重置遊戲"
 
 #: port/src/ui/menu.cpp
 msgid "Choose a section to open it."
@@ -6341,6 +6610,16 @@ msgstr "確定"
 #: port/src/ui/movies.cpp port/src/ui/options.cpp
 msgid "Pack movies"
 msgstr "資源包影片"
+
+#: port/src/ui/movies.cpp
+#, c-format
+msgid "Last movie: %s"
+msgstr "上一部影片：%s"
+
+#: port/src/ui/movies.cpp
+#, c-format
+msgid "Last movie: %s."
+msgstr "上一部影片：%s。"
 
 #: port/src/ui/movies.cpp
 #, c-format
@@ -6512,6 +6791,11 @@ msgid "240 Hz"
 msgstr "240 Hz"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgctxt "speed"
+msgid "Original"
+msgstr "原速"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Instant"
 msgstr "瞬間"
 
@@ -6648,10 +6932,6 @@ msgid "Narrow"
 msgstr "窄"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Normal"
-msgstr "標準"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Wide"
 msgstr "寬"
 
@@ -6708,6 +6988,11 @@ msgid "Small"
 msgstr "小"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgctxt "size"
+msgid "Medium"
+msgstr "中"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Large"
 msgstr "大"
 
@@ -6726,6 +7011,30 @@ msgstr "腳步揚塵"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Vignette"
 msgstr "暗角"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Keep contrast"
+msgstr "保持對比"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Matte"
+msgstr "霧面質感"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Film grain"
+msgstr "底片顆粒"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Bokeh"
+msgstr "散景"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Metal sheen"
+msgstr "金屬光澤"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Water glints"
+msgstr "水面波光"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Light shafts"
@@ -6819,6 +7128,10 @@ msgstr "文字邊緣"
 msgid "Shader"
 msgstr "著色器"
 
+#: port/src/ui/options.cpp port/src/ui/shaders.cpp
+msgid "Movie shader"
+msgstr "影片著色器"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Menu size"
 msgstr "選單大小"
@@ -6834,6 +7147,18 @@ msgstr "深色模式"
 #: port/src/ui/options.cpp
 msgid "Auto-scroll descriptions"
 msgstr "自動捲動說明"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "On the section list"
+msgstr "在分類清單"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Where it was left"
+msgstr "上次離開的位置"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Menu opens"
+msgstr "選單開啟位置"
 
 #: port/src/ui/options.cpp
 msgid "Show menu on startup"
@@ -6894,6 +7219,10 @@ msgstr "在美版使用日版操作"
 #: port/src/ui/options.cpp
 msgid "US controls in the Japanese version"
 msgstr "在日版使用美版操作"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Auto-run"
+msgstr "自動奔跑"
 
 #: port/src/ui/options.cpp
 msgid "Controller works when the window is not focused"
@@ -6964,6 +7293,10 @@ msgid "Free camera in fields"
 msgstr "場景自由鏡頭"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Wall transparency"
+msgstr "牆壁透明化"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "First-person look"
 msgstr "第一人稱視角"
 
@@ -6994,6 +7327,11 @@ msgstr "右搖桿死區"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "The game's"
 msgstr "遊戲原有"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgctxt "vibration"
+msgid "Enhanced"
+msgstr "強化"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Vibration"
@@ -7066,10 +7404,6 @@ msgstr "連續技不中斷"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Disable battle flashes"
 msgstr "停用戰鬥閃光"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Hard"
-msgstr "困難"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Difficulty"
@@ -7150,6 +7484,10 @@ msgstr "按住顯示文字"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto-advance text"
 msgstr "自動推進文字"
+
+#: port/src/ui/options.cpp port/src/ui/states.cpp
+msgid "Save state buttons"
+msgstr "即時存檔按鈕"
 
 #: port/src/ui/options.cpp port/src/ui/states.cpp
 msgid "Rewind"
@@ -7384,6 +7722,10 @@ msgid "My setup"
 msgstr "我的設定"
 
 #: port/src/ui/options.cpp
+msgid "Preset"
+msgstr "預設組"
+
+#: port/src/ui/options.cpp
 msgid "Current settings"
 msgstr "目前設定"
 
@@ -7559,7 +7901,7 @@ msgstr "這裡沒有資料夾。"
 msgid "System dialog..."
 msgstr "系統對話方塊..."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/sections.cpp port/src/ui/shaders.cpp
 msgid "Browse..."
 msgstr "瀏覽..."
 
@@ -7645,6 +7987,11 @@ msgid ""
 "Auto: as many times as the window's height holds PS1 lines (4x in a "
 "1868x965 window, 9x at 4K)."
 msgstr "自動：視窗高度可容納幾倍的 PS1 掃描線數就用幾倍（1868x965 的視窗為 4x，4K 為 9x）。"
+
+#: port/src/ui/sections.cpp
+msgctxt "display"
+msgid "Picture"
+msgstr "畫面"
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -7754,6 +8101,11 @@ msgstr "自訂大小"
 #: port/src/ui/sections.cpp
 msgid "x"
 msgstr "x"
+
+#: port/src/ui/sections.cpp
+msgctxt "button"
+msgid "Set"
+msgstr "設定"
 
 #: port/src/ui/sections.cpp
 msgid "Enter width and height in window coordinates, then choose Set."
@@ -7886,6 +8238,11 @@ msgid ""
 msgstr "為遊戲內選單中帶材質的美術圖進行平滑處理。需搭配放大或次像素幾何才會套用。"
 
 #: port/src/ui/sections.cpp
+msgctxt "text edges"
+msgid "Hard"
+msgstr "銳利"
+
+#: port/src/ui/sections.cpp
 msgid "Smooth"
 msgstr "平滑"
 
@@ -7999,6 +8356,10 @@ msgid ""
 "about 24 MiB of GPU memory."
 msgstr ""
 "硬體排序一律優先。在其他 GPU 上，「自動」會優先使用加速的圖塊讀取，其次是有序運算。有序備援約使用 24 MiB 的 GPU 記憶體。"
+
+#: port/src/ui/sections.cpp
+msgid "Sleep"
+msgstr "休眠"
 
 #: port/src/ui/sections.cpp
 msgid "Spin"
@@ -8188,6 +8549,16 @@ msgid "Firelight"
 msgstr "火光"
 
 #: port/src/ui/sections.cpp
+msgid ""
+"Indoors, at night and in battles, fires, torches and lamps flicker: the "
+"light they throw on what is around them and their glow rise and fall, each "
+"fire in its own rhythm, and they keep their painted brightness under the "
+"lighting's shade. Windows, the sky and white or blue lights stay steady. On "
+"by default, with Lighting or Glow."
+msgstr ""
+"在室內、夜晚與戰鬥中，火焰、火把與燈會搖曳：它們投在周圍的光與自身的光暈會忽明忽暗，每處火光各有自己的節奏，並在光照的陰暗處保有原本繪製的亮度。窗戶、天空以及白色或藍色的光則保持穩定。預設為開啟，需搭配「光照」或「光暈」。"
+
+#: port/src/ui/sections.cpp
 msgid "Character light"
 msgstr "角色光照"
 
@@ -8284,6 +8655,58 @@ msgstr "在場景、戰鬥與世界地圖中，畫面邊緣會稍微變暗，將
 
 #: port/src/ui/sections.cpp
 msgid ""
+"With the effects above on, the picture can lose some of its range: haze "
+"lifts the darkest parts and shade lowers the brightest. This measures both "
+"ends of each picture and brings them back toward the game's own, part of "
+"the way or all of it (Strong), easing as the scene changes. It does nothing "
+"with every effect off. Off by default."
+msgstr ""
+"開啟上方的特效後，畫面的明暗範圍可能縮小：霧氣會提亮最暗的部分，陰影則會壓低最亮的部分。此功能會測量每個畫面的兩端，並將它們部分或完全（強烈）拉回遊戲原本的範圍，且隨著場面變化平順過渡。所有特效皆關閉時不會有任何作用。預設為關閉。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A matte finish on the picture in fields, battles and on the world map, "
+"characters included: the deepest shadows lifted a little and cooled, the "
+"highlights rolled off softly, the middle as it is. Dialogue, portraits and "
+"the HUD are not touched. Off by default."
+msgstr ""
+"在場景、戰鬥與世界地圖中，為畫面（包括角色）加上霧面質感：最暗的陰影略微提亮並偏冷，亮部柔和地收斂，中間調維持不變。對話、頭像與 HUD "
+"不受影響。預設為關閉。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A fine film grain on the picture in fields, battles and on the world map, "
+"characters included. The grain holds still: one pattern fixed to the "
+"screen, so it does not crawl or flicker. Dialogue, portraits and the HUD "
+"are not touched. Off by default."
+msgstr ""
+"在場景、戰鬥與世界地圖中，為畫面（包括角色）加上細緻的底片顆粒。顆粒保持靜止：它是固定在螢幕上的同一圖案，不會游移或閃爍。對話、頭像與 HUD "
+"不受影響。預設為關閉。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"With the depth of field or the tilt-shift on, lamps, windows and sparks in "
+"the blurred parts of the picture open into soft discs. A bright wall or sky "
+"makes none, and neither do the characters. Off by default."
+msgstr "開啟「景深」或「移軸」時，畫面模糊部分中的燈、窗戶與火花會擴散成柔和的光斑。明亮的牆壁或天空不會產生光斑，角色也不會。預設為關閉。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Gears, ships and the other models the game lights itself take a highlight "
+"from the room's sun, as metal does. Painted scenery and the characters are "
+"not touched. Off by default."
+msgstr "機甲、船艦與其他由遊戲本身打光的模型，會像金屬一樣映出房間太陽的反光。繪製的景物與角色不受影響。預設為關閉。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The open sea round a ship and the pools in a room sparkle toward the room's "
+"sun: short glints that gather on the waves and twinkle. Dialogue, portraits "
+"and the HUD are not touched. Off by default."
+msgstr ""
+"船隻周圍的開闊海面與房間中的水池會朝著房間太陽的方向閃爍：短暫的波光聚集在波浪上並閃閃發亮。對話、頭像與 HUD 不受影響。預設為關閉。"
+
+#: port/src/ui/sections.cpp
+msgid ""
 "In fields, battles and on the world map, fine dust drifting where the place "
 "is lit, and warm embers where it is dark. Dialogue, portraits and the HUD "
 "are not touched. Off by default."
@@ -8299,6 +8722,10 @@ msgid ""
 "floor, more when they run, a step paler than the ground, lingering a "
 "moment. On by default, with Particles."
 msgstr "角色走在沙地、泥土或積塵的地板上時會揚起些許塵土，奔跑時更多；塵土的顏色比地面淺一階，並會停留片刻。預設為開啟，需搭配「粒子」。"
+
+#: port/src/ui/sections.cpp
+msgid "None"
+msgstr "無"
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -8531,6 +8958,39 @@ msgstr ""
 "%llu，戰鬥 %llu / %llu"
 
 #: port/src/ui/sections.cpp
+msgid "Sprite packs"
+msgstr "精靈圖包"
+
+#: port/src/ui/sections.cpp
+msgid "sprite-packs beside the executable"
+msgstr "執行檔旁的 sprite-packs"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The field sprite cel library (Display > Textures and art > Sprites -> Cel "
+"8x): a folder holding a version folder (SLUS-00664 or SLPS-01160). None "
+"keeps the game's sprites. Read again at once."
+msgstr ""
+"場景精靈圖的賽璐珞素材庫（顯示 > 材質與美術 > 精靈圖 -> 賽璐珞 8x）：內含版本資料夾（SLUS-00664 或 "
+"SLPS-01160）的資料夾。選擇「無」會保留遊戲的精靈圖。會立即重新讀取。"
+
+#: port/src/ui/sections.cpp
+msgid "Glyph packs"
+msgstr "字符包"
+
+#: port/src/ui/sections.cpp
+msgid "glyph-packs beside the executable"
+msgstr "執行檔旁的 glyph-packs"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The HD lettering library (Display > Textures and art > Text -> Enhanced "
+"text): a folder holding a version folder. None keeps the game's own "
+"letters. Read again at once."
+msgstr ""
+"HD 文字字形素材庫（顯示 > 材質與美術 > 文字 -> 強化文字）：內含版本資料夾的資料夾。選擇「無」會保留遊戲原本的文字。會立即重新讀取。"
+
+#: port/src/ui/sections.cpp
 msgid "At their first draw"
 msgstr "首次繪製時"
 
@@ -8715,6 +9175,191 @@ msgid ""
 msgstr "遊戲播放聲音所使用的系統聲音驅動程式（可用 SDL_AUDIO_DRIVER 選擇其他驅動程式）。"
 
 #: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Up"
+msgstr "上"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Down"
+msgstr "下"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Left"
+msgstr "左"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Right"
+msgstr "右"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Cross"
+msgstr "×"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Circle"
+msgstr "○"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Square"
+msgstr "□"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Triangle"
+msgstr "△"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Start"
+msgstr "Start"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Select"
+msgstr "Select"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Left trigger"
+msgstr "左扳機"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Right trigger"
+msgstr "右扳機"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Left shoulder"
+msgstr "左肩鍵"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Right shoulder"
+msgstr "右肩鍵"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Left stick click"
+msgstr "按下左搖桿"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Right stick click"
+msgstr "按下右搖桿"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Back"
+msgstr "Back"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "View"
+msgstr "檢視"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Menu"
+msgstr "選單"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Options"
+msgstr "Options"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Create"
+msgstr "Create"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Share"
+msgstr "Share"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Capture"
+msgstr "擷取"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Microphone"
+msgstr "麥克風"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Minus"
+msgstr "減號"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Plus"
+msgstr "加號"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Guide"
+msgstr "Guide"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Touchpad"
+msgstr "觸控板"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "Misc 1"
+msgstr "Misc 1"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "D-pad up"
+msgstr "十字鍵上"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "D-pad down"
+msgstr "十字鍵下"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "D-pad left"
+msgstr "十字鍵左"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "D-pad right"
+msgstr "十字鍵右"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "South"
+msgstr "南"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "East"
+msgstr "東"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "West"
+msgstr "西"
+
+#: port/src/ui/sections.cpp
+msgctxt "pad"
+msgid "North"
+msgstr "北"
+
+#: port/src/ui/sections.cpp
 #, c-format
 msgid "Press a gamepad button or pull a trigger for %s."
 msgstr "請為 %s 按下手把按鈕或扣下扳機鍵。"
@@ -8745,7 +9390,7 @@ msgid ""
 "are the hotkeys: they cannot be bound."
 msgstr "Esc 或任何手把按鈕可取消（或等待 %d 秒），Delete 可清除。F1 到 F12 為快速鍵：無法指派。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/sections.cpp port/src/ui/shaders.cpp
 msgid "Clear"
 msgstr "清除"
 
@@ -8829,6 +9474,15 @@ msgid ""
 "Cross confirms, Circle cancels. Your keyboard and controller bindings stay "
 "independent."
 msgstr "× 確認，○ 取消。你的鍵盤與手把按鍵對應各自獨立。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The party runs in fields without a button held, on foot or in a Gear. Hold "
+"the run button (Cancel) to walk, and to make the shorter jump. Rooms where "
+"the game allows no running stay as they are, and online play uses the "
+"original. Off: the original, hold the button to run."
+msgstr ""
+"隊伍在場景中不需按住按鈕就會奔跑，徒步或搭乘機甲時皆然。按住奔跑按鈕（取消）則改為步行，並做出較短的跳躍。遊戲不允許奔跑的房間維持不變，線上遊玩則使用原版的操作。關閉：原版的操作，按住按鈕才會奔跑。"
 
 #: port/src/ui/sections.cpp
 msgid "Controller profile"
@@ -9016,6 +9670,11 @@ msgid "On-screen touch pad visibility, layout, opacity and size."
 msgstr "螢幕觸控手把的顯示、配置、不透明度與大小。"
 
 #: port/src/ui/sections.cpp
+msgctxt "camera"
+msgid "View"
+msgstr "視角"
+
+#: port/src/ui/sections.cpp
 msgid ""
 "Enhanced engine. Turn and tilt the camera around the party with the right "
 "stick; hold L2 and move the stick up or down to zoom (keyboard: J/L turn, "
@@ -9030,6 +9689,11 @@ msgid ""
 "By touch: the touch pad's Buttons and sticks layout (Controls > Touch pad); "
 "its right stick is the camera's."
 msgstr "觸控操作：使用觸控手把的「按鈕與搖桿」配置（操作 > 觸控手把）；其右搖桿用來控制鏡頭。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Fade walls and scenery that hide the character while using the free camera."
+msgstr "使用自由鏡頭時，讓遮住角色的牆壁與景物淡出。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9179,6 +9843,36 @@ msgstr "濾鏡：最近鄰、線性、銳利、雙立方、xBR"
 #: port/src/ui/sections.cpp
 msgid "wide fill: bars, zoom, blur"
 msgstr "寬螢幕填充：黑邊、放大、模糊"
+
+#: port/src/ui/sections.cpp
+msgid "save a state to the selected slot"
+msgstr "將即時存檔儲存至所選的欄位"
+
+#: port/src/ui/sections.cpp
+msgid "undo the last save over a slot"
+msgstr "復原上次覆蓋欄位的儲存"
+
+#: port/src/ui/sections.cpp
+msgid "load the selected slot's state"
+msgstr "載入所選欄位的即時存檔"
+
+#: port/src/ui/sections.cpp
+msgid "undo the last load"
+msgstr "復原上次載入"
+
+#: port/src/ui/sections.cpp
+msgid "the next and the previous save state slot"
+msgstr "下一個與上一個即時存檔欄位"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"save a state to the selected slot, and load it (Save states > Save state "
+"buttons on)"
+msgstr "將即時存檔儲存至所選的欄位，以及載入它（「即時存檔 > 即時存檔按鈕」開啟時）"
+
+#: port/src/ui/sections.cpp
+msgid "held: rewind (Save states > Rewind on)"
+msgstr "按住：倒帶（「即時存檔 > 倒帶」開啟時）"
 
 #: port/src/ui/sections.cpp
 msgid "performance overlay (perf_overlay_key)"
@@ -9536,6 +10230,12 @@ msgstr ""
 "影格的場景維持不變。立即生效。"
 
 #: port/src/ui/sections.cpp
+msgid ""
+"The Original engine runs fields as the PlayStation did, at 30 frames per "
+"second."
+msgstr "原版引擎以 PlayStation 的方式執行場景，每秒 30 影格。"
+
+#: port/src/ui/sections.cpp
 msgid "Authored rate"
 msgstr "原設計頻率"
 
@@ -9557,6 +10257,12 @@ msgid ""
 msgstr ""
 "世界地圖在每個 vblank 繪製：隊伍、載具、鏡頭、雲與塵土在每個影格移動，而遊戲本身（輸入、隨機遇敵與其餘部分）依原設計的節奏進行，與 "
 "PlayStation 上完全相同。世界地圖上的劇情場面維持每秒 30 影格。立即生效。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The Original engine runs the world map as the PlayStation did, at 30 frames "
+"per second."
+msgstr "原版引擎以 PlayStation 的方式執行世界地圖，每秒 30 影格。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9738,20 +10444,6 @@ msgstr "所有獎勵倍率皆為 100%%。"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Text pack uses the movie captions supplied by the active dialogue pack."
-msgstr "「文字包」會使用目前啟用的對話文字包所提供的影片字幕。"
-
-#: port/src/ui/sections.cpp
-msgid "Independent of audio language. Uses the in-game dialogue font."
-msgstr "與音訊語言無關。使用遊戲內的對話字型。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Choose a text pack with movie captions to subtitle cutscenes in this build."
-msgstr "請選擇含有影片字幕的文字包，才能在此組建中為過場動畫加上字幕。"
-
-#: port/src/ui/sections.cpp
-msgid ""
 "With subtitles on, also captions sounds, for players who can't hear them: "
 "Voices such as [screams], or all sounds such as [explosion] too."
 msgstr "開啟字幕時，也會為聲音加上說明字幕，供聽不到聲音的玩家使用：「語音」如 [尖叫]，「所有聲音」則再加上 [爆炸] 等。"
@@ -9920,10 +10612,6 @@ msgid "Starting with these images; settings could not be saved."
 msgstr "正在以這些映像檔啟動；無法儲存設定。"
 
 #: port/src/ui/sections.cpp
-msgid "Interface language"
-msgstr "介面語言"
-
-#: port/src/ui/sections.cpp
 #, c-format
 msgid "Automatic (%s)"
 msgstr "自動（%s）"
@@ -9990,6 +10678,22 @@ msgstr "下方訊息框中較長的說明會在短暫停頓後自行緩緩捲動
 #: port/src/ui/sections.cpp
 msgid "Startup menu"
 msgstr "啟動選單"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"On: opens the pre-game menu (Presets, Settings, Discs, BIOS, Start) before "
+"booting the game, so engine and restart-only settings apply immediately. "
+"Off (default): starts straight into the game after first-run setup (--menu "
+"opens it for one run)."
+msgstr ""
+"開啟：啟動遊戲前先開啟遊戲前選單（預設組、設定、光碟、BIOS、開始），讓引擎與需要重新啟動的設定立即生效。關閉（預設值）：首次設定完成後直接進入遊戲（--menu 可在單次執行時開啟此選單）。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Where it was left: F1 opens on the section and the row it was closed on, "
+"until the game is quit. On the section list: it always opens on the list of "
+"sections."
+msgstr "上次離開的位置：F1 會開啟在關閉時所在的分類與列，直到結束遊戲為止。在分類清單：一律開啟在分類清單。"
 
 #: port/src/ui/sections.cpp
 msgid "More system"
@@ -10272,6 +10976,17 @@ msgid "Licences"
 msgstr "授權"
 
 #: port/src/ui/sections.cpp
+msgid ""
+"Xenogears PC port. Copyright (C) 2026 carl. This program is free software "
+"under the GNU General Public License, version 3 or any later version, and "
+"comes with ABSOLUTELY NO WARRANTY; see the licence below. The licence does "
+"not cover Xenogears itself: the game's data comes from your own discs."
+msgstr ""
+"Xenogears PC 移植版。Copyright (C) 2026 carl。本程式為自由軟體，採用 GNU General Public "
+"License 第 3 版或任何後續版本授權，且完全不提供任何擔保；詳見下方的授權條款。此授權不涵蓋 Xenogears "
+"本身：遊戲的資料來自你自己的光碟。"
+
+#: port/src/ui/sections.cpp
 msgid "Xenogears PC port (GNU GPL v3 or later)"
 msgstr "Xenogears PC 移植版（GNU GPL v3 或更新版本）"
 
@@ -10354,6 +11069,16 @@ msgid "%s Disc %d"
 msgstr "%s 光碟 %d"
 
 #: port/src/ui/sections.cpp
+msgctxt "starting disc"
+msgid "Not found"
+msgstr "找不到"
+
+#: port/src/ui/sections.cpp
+msgctxt "starting disc"
+msgid "None"
+msgstr "未選擇"
+
+#: port/src/ui/sections.cpp
 #, c-format
 msgid "%s Disc %d: %s"
 msgstr "%s 光碟 %d：%s"
@@ -10388,8 +11113,61 @@ msgid "BIOS"
 msgstr "BIOS"
 
 #: port/src/ui/sections.cpp
+msgctxt "BIOS"
+msgid "Not found"
+msgstr "找不到"
+
+#: port/src/ui/sections.cpp
+msgctxt "BIOS"
+msgid "None"
+msgstr "未選擇"
+
+#: port/src/ui/sections.cpp
+msgctxt "setup wizard"
+msgid "Next"
+msgstr "下一步"
+
+#: port/src/ui/sections.cpp
 msgid "Choose a preset or start with your current settings."
 msgstr "選擇預設組，或以目前的設定開始。"
+
+#: port/src/ui/sections.cpp
+msgid "Movie language"
+msgstr "影片語言"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Japanese voices, subtitles: %s"
+msgstr "日語配音，字幕：%s"
+
+#: port/src/ui/sections.cpp
+msgid "English voices"
+msgstr "英語配音"
+
+#: port/src/ui/sections.cpp
+msgid "English voices, English subtitles"
+msgstr "英語配音，英文字幕"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese voices"
+msgstr "日語配音"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The movies' voices and subtitles. Subtitles with the Japanese voices are in "
+"this menu's language."
+msgstr "影片的配音與字幕。日語配音的字幕以本選單的語言顯示。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Japanese voices need your Japanese discs: none was found beside your discs. "
+"Put them in the disc folder, or add them later under F1 > Audio > Japanese "
+"audio."
+msgstr "日語配音需要你的日版光碟：在你的光碟旁邊沒有找到。請把它們放進光碟資料夾，或稍後在 F1 > 音訊 > 日語音訊 中新增。"
+
+#: port/src/ui/sections.cpp
+msgid "Your Japanese discs were found."
+msgstr "已找到你的日版光碟。"
 
 #: port/src/ui/sections.cpp
 msgid "Configure"
@@ -10416,6 +11194,11 @@ msgid "Image folder"
 msgstr "映像檔資料夾"
 
 #: port/src/ui/sections.cpp
+msgctxt "button"
+msgid "Search"
+msgstr "搜尋"
+
+#: port/src/ui/sections.cpp
 msgid ""
 "The folder your Xenogears images are in: it and the folders directly in it "
 "are searched (a folder for each disc is fine). Browse lists folders here; "
@@ -10427,6 +11210,11 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Found"
 msgstr "已找到"
+
+#: port/src/ui/sections.cpp
+msgctxt "found images"
+msgid "None"
+msgstr "無"
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -10559,6 +11347,24 @@ msgid "Extras become available once a disc image is selected."
 msgstr "選擇光碟映像檔後即可使用額外內容。"
 
 #: port/src/ui/shaders.cpp
+msgid "Shader picture"
+msgstr "著色器畫面"
+
+#: port/src/ui/shaders.cpp
+msgid "PS1 resolution"
+msgstr "PS1 解析度"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"What this preset is given: the picture at the Resolution setting, or that "
+"picture averaged down to the PlayStation's own resolution. CRT presets draw "
+"a scanline for each of its lines; scalers and sharpeners usually suit the "
+"upscaled picture. Kept for each preset."
+msgstr ""
+"提供給此預設組的內容：依「解析度」設定繪製的畫面，或將該畫面平均縮小至 PlayStation 本身解析度後的畫面。CRT "
+"預設組會為其每一條線繪製一條掃描線；縮放與銳化類的著色器通常適合放大後的畫面。每個預設組會各自記住此設定。"
+
+#: port/src/ui/shaders.cpp
 #, c-format
 msgid ""
 "%d pass%s. Takes .slangp presets and .slang shaders (not .glslp or .cgp)."
@@ -10574,6 +11380,16 @@ msgstr "參數"
 
 #: port/src/ui/shaders.cpp
 msgid ""
+"The preset's own parameters, as its author named them. Defaults puts them "
+"all back."
+msgstr "預設組本身的參數，名稱由其作者所取。「預設值」會將它們全部還原。"
+
+#: port/src/ui/shaders.cpp
+msgid "Defaults"
+msgstr "預設值"
+
+#: port/src/ui/shaders.cpp
+msgid ""
 "This build has no shader compiler (Khronos glslang): presets cannot be used."
 msgstr "此組建沒有著色器編譯器（Khronos glslang）：無法使用預設組。"
 
@@ -10584,8 +11400,21 @@ msgid ""
 msgstr "套用在畫面上的 .slangp 預設組或 .slang 著色器（CRT、縮放、銳化）。關閉：畫面維持原樣。"
 
 #: port/src/ui/shaders.cpp
-msgid "Movie shader"
-msgstr "影片著色器"
+msgid "As the picture"
+msgstr "與畫面相同"
+
+#: port/src/ui/shaders.cpp
+msgctxt "movie shader"
+msgid "None"
+msgstr "無"
+
+#: port/src/ui/shaders.cpp
+msgid "Its own"
+msgstr "專用"
+
+#: port/src/ui/shaders.cpp
+msgid "Smooth (built in)"
+msgstr "平滑（內建）"
 
 #: port/src/ui/shaders.cpp
 msgid ""
@@ -10616,10 +11445,6 @@ msgid "Play time %u:%02u:%02u"
 msgstr "遊玩時間 %u:%02u:%02u"
 
 #: port/src/ui/states.cpp
-msgid "This version only"
-msgstr "僅限此版本"
-
-#: port/src/ui/states.cpp
 #, c-format
 msgid "Version %s's"
 msgstr "版本 %s 所建立"
@@ -10627,6 +11452,20 @@ msgstr "版本 %s 所建立"
 #: port/src/ui/states.cpp
 msgid "Another build's"
 msgstr "其他組建所建立"
+
+#: port/src/ui/states.cpp
+msgid "This version only"
+msgstr "僅限此版本"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Loads from %d s earlier"
+msgstr "從 %d 秒前載入"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d cannot be loaded: %s."
+msgstr "無法載入欄位 %d：%s。"
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -10671,9 +11510,67 @@ msgid ""
 msgstr "擷取時用來比對遊戲記憶體的執行緒數（遊戲本身的執行緒算其中之一）：在有多餘核心的 CPU 上，數量越多擷取時間越短。預設為 4。"
 
 #: port/src/ui/states.cpp
+msgid "New save"
+msgstr "新增即時存檔"
+
+#: port/src/ui/states.cpp
 #, c-format
 msgid "Save to slot %d"
 msgstr "儲存至欄位 %d"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Every slot is full: this saves over the oldest state, in slot %d. Undo the "
+"last save brings that one back."
+msgstr "所有欄位都已滿：這會覆蓋欄位 %d 中最舊的即時存檔。「復原上次儲存」可將它救回。"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Saves to the first empty slot, slot %d, and makes it the selected slot."
+msgstr "儲存至第一個空欄位（欄位 %d），並將其設為所選的欄位。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"F7 saves to the selected slot and F8 loads it; F9 and Shift+F9 choose the "
+"slot. Shift+F7 undoes the last save over a slot, Shift+F8 the last load."
+msgstr ""
+"F7 儲存至所選的欄位，F8 載入該欄位；F9 與 Shift+F9 選擇欄位。Shift+F7 復原上次覆蓋欄位的儲存，Shift+F8 "
+"復原上次載入。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"Choose a slot to load it, save to it or delete it. The framed slot is the "
+"selected one, which F7 saves to and F8 loads; the gold corner marks the "
+"newest state."
+msgstr "選擇欄位即可載入、儲存或刪除。有外框的欄位是目前所選的欄位，F7 會儲存至此、F8 會從此載入；金色的角標示最新的即時存檔。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save state is the whole game at a moment: loading it goes back there "
+"exactly. Loading never changes the memory cards: saves made since stay on "
+"them, and the game reads the cards again. A slot saves at once, anywhere, "
+"and loads exactly in this version. Other compatible versions resume it from "
+"the last point they can, a little earlier (in a movie or a long scene: from "
+"before it). Older saves marked \"This version only\" load in the build that "
+"saved them. Keep long-term progress on memory cards."
+msgstr ""
+"即時存檔是遊戲在某一刻的完整狀態：載入後會精確地回到那一刻。載入絕不會變更記憶卡：之後所做的存檔仍留在卡上，遊戲也會重新讀取記憶卡。欄位可隨時隨地立即儲存，並在此版本中精確載入。其他相容的版本則會從它們所能接續的最後一個時間點繼續，會稍早一些（在影片或較長的場面中：從其開始之前）。標示為「僅限此版本」的較舊即時存檔只能在儲存它的組建中載入。長期的進度請保存在記憶卡上。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save state is the whole game at a moment: loading it goes back there "
+"exactly. Loading never changes the memory cards: saves made since stay on "
+"them, and the game reads the cards again. States load only in the build of "
+"the port that saved them: after the port is updated or rebuilt, older "
+"states are refused. Keep long-term progress on memory cards."
+msgstr ""
+"即時存檔是遊戲在某一刻的完整狀態：載入後會精確地回到那一刻。載入絕不會變更記憶卡：之後所做的存檔仍留在卡上，遊戲也會重新讀取記憶卡。即時存檔只能在儲存它的移植版組建中載入：移植版更新或重新組建後，舊的即時存檔會被拒絕。長期的進度請保存在記憶卡上。"
+
+#: port/src/ui/states.cpp
+msgid "Last load"
+msgstr "上次載入"
 
 #: port/src/ui/states.cpp
 msgid "Undo the last load"
@@ -10681,8 +11578,58 @@ msgstr "復原上次載入"
 
 #: port/src/ui/states.cpp
 #, c-format
-msgid "Slot %d cannot be loaded: %s."
-msgstr "無法載入欄位 %d：%s。"
+msgid ""
+"Back to the game as it was when a state was last loaded (%s, %s). Shift+F8."
+msgstr "回到上次載入即時存檔當時的遊戲狀態（%s，%s）。Shift+F8。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"Loading a state keeps the game as it was just before; this goes back to it. "
+"Shift+F8."
+msgstr "載入即時存檔時會保留載入前一刻的遊戲狀態；此功能可回到該狀態。Shift+F8。"
+
+#: port/src/ui/states.cpp
+msgid "Last save"
+msgstr "上次儲存"
+
+#: port/src/ui/states.cpp
+msgid "Undo the last save"
+msgstr "復原上次儲存"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d is as it was before the last save over it."
+msgstr "欄位 %d 已恢復為上次被覆蓋之前的內容。"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Slot %d has its newer state again."
+msgstr "欄位 %d 已恢復為較新的即時存檔。"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"Puts back the state that the last save over slot %d replaced (%s, %s). The "
+"same again brings the newer state back. Shift+F7."
+msgstr "將上次儲存至欄位 %d 時被取代的即時存檔放回（%s，%s）。再執行一次則換回較新的即時存檔。Shift+F7。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save over a slot keeps the state it replaces, until the next such save. "
+"This puts that state back in its slot. Shift+F7."
+msgstr "覆蓋欄位的儲存會保留被取代的即時存檔，直到下一次這類儲存為止。此功能會將該即時存檔放回其欄位。Shift+F7。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"On a gamepad: Select+R1 saves to the selected slot and Select+L1 loads it. "
+"While this is on, Select alone reaches the game when you let go of it, not "
+"when you press it."
+msgstr ""
+"在手把上：Select+R1 儲存至所選的欄位，Select+L1 載入該欄位。此功能開啟時，單獨按 Select 會在放開時（而非按下時）才傳給遊戲。"
+
+#: port/src/ui/states.cpp
+msgid "Other versions' states"
+msgstr "其他版本的即時存檔"
 
 #: port/src/ui/states.cpp
 msgid "Delete the state another version made"
@@ -10701,14 +11648,12 @@ msgid ""
 msgstr "App 更新前建立的即時存檔無法由此版本載入：即時存檔保存的是程式本身的記憶體，而更新會改變其配置。記憶卡存檔則可沿用。"
 
 #: port/src/ui/states.cpp
-msgid ""
-"A save state is the whole game at a moment: loading it goes back there "
-"exactly. Loading never changes the memory cards: saves made since stay on "
-"them, and the game reads the cards again. States load only in the build of "
-"the port that saved them: after the port is updated or rebuilt, older "
-"states are refused. Keep long-term progress on memory cards."
-msgstr ""
-"即時存檔是遊戲在某一刻的完整狀態：載入後會精確地回到那一刻。載入絕不會變更記憶卡：之後所做的存檔仍留在卡上，遊戲也會重新讀取記憶卡。即時存檔只能在儲存它的移植版組建中載入：移植版更新或重新組建後，舊的即時存檔會被拒絕。長期的進度請保存在記憶卡上。"
+msgid "Load"
+msgstr "載入"
+
+#: port/src/ui/states.cpp
+msgid "Save"
+msgstr "儲存"
 
 #: port/src/ui/states.cpp
 msgid ""
@@ -10825,17 +11770,14 @@ msgstr ""
 "嗎？遊戲會下載並檢查新版本，以它取代這份複本的檔案，然後重新啟動。上次存檔之後的進度將會遺失；設定、記憶卡與即時存檔會保留。"
 
 #: port/src/ui/updates.cpp
-msgid "Look for a new version of the port once a day?"
-msgstr "要每天檢查一次移植版是否有新版本嗎？"
+msgid ""
+"Allow installs from this app in the settings Android opened, then choose "
+"Install and restart again."
+msgstr "請在 Android 開啟的設定中允許此 App 安裝應用程式，然後再次選擇「安裝並重新啟動」。"
 
 #: port/src/ui/updates.cpp
-msgid ""
-"The game would ask GitHub for the latest release's small signed file; "
-"nothing about you is sent. A new version shows in a corner note and in F1, "
-"System, Updates, where this can be changed."
-msgstr ""
-"遊戲會向 GitHub 取得最新發行版的小型簽署檔；不會傳送任何與你有關的資訊。有新版本時會顯示在角落的通知以及「F1 > 系統 > "
-"更新」中，也可在該處變更此設定。"
+msgid "Look for a new version of the port once a day?"
+msgstr "要每天檢查一次移植版是否有新版本嗎？"
 
 #: port/src/ui/updates.cpp
 msgid "Cancel: ask again at the next start."
@@ -10905,16 +11847,6 @@ msgstr "由你的套件管理員安裝：其發行頁面提供新的套件。略
 #: port/src/ui/updates.cpp
 msgid "Check for updates"
 msgstr "檢查更新"
-
-#: port/src/ui/updates.cpp
-msgid ""
-"Once a day at most, the game asks GitHub for the latest release's update "
-"file and its signature (two small files); nothing about you is sent. A new "
-"version shows here and in a corner note. Ask: the question before the game, "
-"at the next start."
-msgstr ""
-"遊戲每天最多一次向 GitHub "
-"取得最新發行版的更新檔及其簽章（兩個小檔案）；不會傳送任何與你有關的資訊。有新版本時會顯示在這裡與角落的通知中。「下次啟動時詢問」：下次啟動時，在進入遊戲前提出這個問題。"
 
 #: port/src/ui/updates.cpp
 msgid "This is a development build: it never checks."
@@ -11002,824 +11934,35 @@ msgid ""
 "on."
 msgstr "「立即檢查」會馬上檢查，不論上次檢查是何時。僅在已開啟檢查時可用。"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "On the section list"
-msgstr "在分類清單"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Where it was left"
-msgstr "上次離開的位置"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Menu opens"
-msgstr "選單開啟位置"
-
-#: port/src/ui/options.cpp port/src/ui/states.cpp
-msgid "Save state buttons"
-msgstr "即時存檔按鈕"
-
-#: port/src/ui/sections.cpp
-msgid "save a state to the selected slot"
-msgstr "將即時存檔儲存至所選的欄位"
-
-#: port/src/ui/sections.cpp
-msgid "undo the last save over a slot"
-msgstr "復原上次覆蓋欄位的儲存"
-
-#: port/src/ui/sections.cpp
-msgid "load the selected slot's state"
-msgstr "載入所選欄位的即時存檔"
-
-#: port/src/ui/sections.cpp
-msgid "undo the last load"
-msgstr "復原上次載入"
-
-#: port/src/ui/sections.cpp
-msgid "the next and the previous save state slot"
-msgstr "下一個與上一個即時存檔欄位"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"save a state to the selected slot, and load it (Save states > Save state "
-"buttons on)"
-msgstr "將即時存檔儲存至所選的欄位，以及載入它（「即時存檔 > 即時存檔按鈕」開啟時）"
-
-#: port/src/ui/sections.cpp
-msgid "held: rewind (Save states > Rewind on)"
-msgstr "按住：倒帶（「即時存檔 > 倒帶」開啟時）"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Where it was left: F1 opens on the section and the row it was closed on, "
-"until the game is quit. On the section list: it always opens on the list of "
-"sections."
-msgstr "上次離開的位置：F1 會開啟在關閉時所在的分類與列，直到結束遊戲為止。在分類清單：一律開啟在分類清單。"
-
-#: port/src/ui/states.cpp
-msgid "New save"
-msgstr "新增即時存檔"
-
-#: port/src/ui/states.cpp
-#, c-format
-msgid ""
-"Every slot is full: this saves over the oldest state, in slot %d. Undo the "
-"last save brings that one back."
-msgstr "所有欄位都已滿：這會覆蓋欄位 %d 中最舊的即時存檔。「復原上次儲存」可將它救回。"
-
-#: port/src/ui/states.cpp
-#, c-format
-msgid ""
-"Saves to the first empty slot, slot %d, and makes it the selected slot."
-msgstr "儲存至第一個空欄位（欄位 %d），並將其設為所選的欄位。"
-
-#: port/src/ui/states.cpp
-msgid ""
-"F7 saves to the selected slot and F8 loads it; F9 and Shift+F9 choose the "
-"slot. Shift+F7 undoes the last save over a slot, Shift+F8 the last load."
-msgstr ""
-"F7 儲存至所選的欄位，F8 載入該欄位；F9 與 Shift+F9 選擇欄位。Shift+F7 復原上次覆蓋欄位的儲存，Shift+F8 "
-"復原上次載入。"
-
-#: port/src/ui/states.cpp
-msgid ""
-"Choose a slot to load it, save to it or delete it. The framed slot is the "
-"selected one, which F7 saves to and F8 loads; the gold corner marks the "
-"newest state."
-msgstr "選擇欄位即可載入、儲存或刪除。有外框的欄位是目前所選的欄位，F7 會儲存至此、F8 會從此載入；金色的角標示最新的即時存檔。"
-
-#: port/src/ui/states.cpp
-msgid "Last load"
-msgstr "上次載入"
-
-#: port/src/ui/states.cpp
-#, c-format
-msgid ""
-"Back to the game as it was when a state was last loaded (%s, %s). Shift+F8."
-msgstr "回到上次載入即時存檔當時的遊戲狀態（%s，%s）。Shift+F8。"
-
-#: port/src/ui/states.cpp
-msgid ""
-"Loading a state keeps the game as it was just before; this goes back to it. "
-"Shift+F8."
-msgstr "載入即時存檔時會保留載入前一刻的遊戲狀態；此功能可回到該狀態。Shift+F8。"
-
-#: port/src/ui/states.cpp
-msgid "Last save"
-msgstr "上次儲存"
-
-#: port/src/ui/states.cpp
-msgid "Undo the last save"
-msgstr "復原上次儲存"
-
-#: port/src/ui/states.cpp
-#, c-format
-msgid "Slot %d is as it was before the last save over it."
-msgstr "欄位 %d 已恢復為上次被覆蓋之前的內容。"
-
-#: port/src/ui/states.cpp
-#, c-format
-msgid "Slot %d has its newer state again."
-msgstr "欄位 %d 已恢復為較新的即時存檔。"
-
-#: port/src/ui/states.cpp
-#, c-format
-msgid ""
-"Puts back the state that the last save over slot %d replaced (%s, %s). The "
-"same again brings the newer state back. Shift+F7."
-msgstr "將上次儲存至欄位 %d 時被取代的即時存檔放回（%s，%s）。再執行一次則換回較新的即時存檔。Shift+F7。"
-
-#: port/src/ui/states.cpp
-msgid ""
-"A save over a slot keeps the state it replaces, until the next such save. "
-"This puts that state back in its slot. Shift+F7."
-msgstr "覆蓋欄位的儲存會保留被取代的即時存檔，直到下一次這類儲存為止。此功能會將該即時存檔放回其欄位。Shift+F7。"
-
-#: port/src/ui/states.cpp
-msgid ""
-"On a gamepad: Select+R1 saves to the selected slot and Select+L1 loads it. "
-"While this is on, Select alone reaches the game when you let go of it, not "
-"when you press it."
-msgstr ""
-"在手把上：Select+R1 儲存至所選的欄位，Select+L1 載入該欄位。此功能開啟時，單獨按 Select 會在放開時（而非按下時）才傳給遊戲。"
-
-#: port/src/ui/states.cpp
-msgid "Other versions' states"
-msgstr "其他版本的即時存檔"
-
-#: port/src/ui/states.cpp
-msgid "Load"
-msgstr "載入"
-
-#: port/src/ui/states.cpp
-msgid "Save"
-msgstr "儲存"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Keep contrast"
-msgstr "保持對比"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"With the effects above on, the picture can lose some of its range: haze "
-"lifts the darkest parts and shade lowers the brightest. This measures both "
-"ends of each picture and brings them back toward the game's own, part of "
-"the way or all of it (Strong), easing as the scene changes. It does nothing "
-"with every effect off. Off by default."
-msgstr ""
-"開啟上方的特效後，畫面的明暗範圍可能縮小：霧氣會提亮最暗的部分，陰影則會壓低最亮的部分。此功能會測量每個畫面的兩端，並將它們部分或完全（強烈）拉回遊戲原本的範圍，且隨著場面變化平順過渡。所有特效皆關閉時不會有任何作用。預設為關閉。"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Bokeh"
-msgstr "散景"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"With the depth of field or the tilt-shift on, lamps, windows and sparks in "
-"the blurred parts of the picture open into soft discs. A bright wall or sky "
-"makes none, and neither do the characters. Off by default."
-msgstr "開啟「景深」或「移軸」時，畫面模糊部分中的燈、窗戶與火花會擴散成柔和的光斑。明亮的牆壁或天空不會產生光斑，角色也不會。預設為關閉。"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Metal sheen"
-msgstr "金屬光澤"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Gears, ships and the other models the game lights itself take a highlight "
-"from the room's sun, as metal does. Painted scenery and the characters are "
-"not touched. Off by default."
-msgstr "機甲、船艦與其他由遊戲本身打光的模型，會像金屬一樣映出房間太陽的反光。繪製的景物與角色不受影響。預設為關閉。"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Water glints"
-msgstr "水面波光"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The open sea round a ship and the pools in a room sparkle toward the room's "
-"sun: short glints that gather on the waves and twinkle. Dialogue, portraits "
-"and the HUD are not touched. Off by default."
-msgstr ""
-"船隻周圍的開闊海面與房間中的水池會朝著房間太陽的方向閃爍：短暫的波光聚集在波浪上並閃閃發亮。對話、頭像與 HUD 不受影響。預設為關閉。"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Auto-run"
-msgstr "自動奔跑"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The party runs in fields without a button held, on foot or in a Gear. Hold "
-"the run button (Cancel) to walk, and to make the shorter jump. Rooms where "
-"the game allows no running stay as they are, and online play uses the "
-"original. Off: the original, hold the button to run."
-msgstr ""
-"隊伍在場景中不需按住按鈕就會奔跑，徒步或搭乘機甲時皆然。按住奔跑按鈕（取消）則改為步行，並做出較短的跳躍。遊戲不允許奔跑的房間維持不變，線上遊玩則使用原版的操作。關閉：原版的操作，按住按鈕才會奔跑。"
-
-#: port/src/ui/shaders.cpp
-msgid "Shader picture"
-msgstr "著色器畫面"
-
-#: port/src/ui/shaders.cpp
-msgid "PS1 resolution"
-msgstr "PS1 解析度"
-
-#: port/src/ui/shaders.cpp
-msgid ""
-"What this preset is given: the picture at the Resolution setting, or that "
-"picture averaged down to the PlayStation's own resolution. CRT presets draw "
-"a scanline for each of its lines; scalers and sharpeners usually suit the "
-"upscaled picture. Kept for each preset."
-msgstr ""
-"提供給此預設組的內容：依「解析度」設定繪製的畫面，或將該畫面平均縮小至 PlayStation 本身解析度後的畫面。CRT "
-"預設組會為其每一條線繪製一條掃描線；縮放與銳化類的著色器通常適合放大後的畫面。每個預設組會各自記住此設定。"
-
-#: port/src/ui/shaders.cpp
-msgid ""
-"The preset's own parameters, as its author named them. Defaults puts them "
-"all back."
-msgstr "預設組本身的參數，名稱由其作者所取。「預設值」會將它們全部還原。"
-
-#: port/src/ui/shaders.cpp
-msgid "Defaults"
-msgstr "預設值"
-
-#: port/src/ui/shaders.cpp
-msgid "As the picture"
-msgstr "與畫面相同"
-
-#: port/src/ui/shaders.cpp
-msgid "Its own"
-msgstr "專用"
-
-#: port/src/ui/shaders.cpp
-msgid "Smooth (built in)"
-msgstr "平滑（內建）"
-
-#: port/src/ui/states.cpp
-#, c-format
-msgid "Loads from %d s earlier"
-msgstr "從 %d 秒前載入"
-
-#: port/src/extras/battle.cpp
-msgid ""
-"L2/R2: previous/next arena. Square: play/pause. Triangle: one frame. R3: "
-"fit."
-msgstr "L2/R2：上一個/下一個場地。□：播放/暫停。△：前進一格。R3：符合視窗。"
-
-#: port/src/extras/bestiary.cpp
-msgctxt "status"
-msgid "Stop"
-msgstr "停止"
-
-#: port/src/extras/bestiary.cpp
-msgctxt "status"
-msgid "Sleep"
-msgstr "睡眠"
-
-#: port/src/extras/bestiary.cpp
-msgctxt "status"
-msgid "Forget"
-msgstr "遺忘"
-
-#: port/src/extras/maps.cpp
-msgctxt "map tab"
-msgid "Start"
-msgstr "起始狀態"
-
-#: port/src/extras/shell.cpp
-msgctxt "action"
-msgid "View"
-msgstr "檢視"
-
-#: port/src/ui/arena_saves.cpp port/src/ui/arena_saves.cpp
-msgid "No saves of this game on the memory cards (F1 > Memory cards)."
-msgstr "記憶卡上沒有此遊戲的存檔（F1 > 記憶卡）。"
-
-#: port/src/ui/menu.cpp port/src/ui/menu.cpp port/src/ui/menu.cpp port/src/ui/menu.cpp
-msgctxt "the game"
-msgid "Reset"
-msgstr "重置遊戲"
-
-#: port/src/ui/sections.cpp port/src/ui/sections.cpp
-msgctxt "button"
-msgid "Set"
-msgstr "設定"
-
-#: port/src/ui/sections.cpp
-msgctxt "text edges"
-msgid "Hard"
-msgstr "銳利"
-
-#: port/src/ui/sections.cpp
-msgid "Sprite packs"
-msgstr "精靈圖包"
-
-#: port/src/ui/sections.cpp
-msgid "sprite-packs beside the executable"
-msgstr "執行檔旁的 sprite-packs"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The field sprite cel library (Display > Textures and art > Sprites -> Cel "
-"8x): a folder holding a version folder (SLUS-00664 or SLPS-01160). None "
-"keeps the game's sprites. Read again at once."
-msgstr ""
-"場景精靈圖的賽璐珞素材庫（顯示 > 材質與美術 > 精靈圖 -> 賽璐珞 8x）：內含版本資料夾（SLUS-00664 或 "
-"SLPS-01160）的資料夾。選擇「無」會保留遊戲的精靈圖。會立即重新讀取。"
-
-#: port/src/ui/sections.cpp
-msgid "Glyph packs"
-msgstr "字符包"
-
-#: port/src/ui/sections.cpp
-msgid "glyph-packs beside the executable"
-msgstr "執行檔旁的 glyph-packs"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The HD lettering library (Display > Textures and art > Text -> Enhanced "
-"text): a folder holding a version folder. None keeps the game's own "
-"letters. Read again at once."
-msgstr ""
-"HD 文字字形素材庫（顯示 > 材質與美術 > 文字 -> 強化文字）：內含版本資料夾的資料夾。選擇「無」會保留遊戲原本的文字。會立即重新讀取。"
-
-#: port/src/extras/bestiary.cpp
-#, c-format
-msgid "Random battles from story %d on: %d in %d%s"
-msgstr "自劇情 %d 起的隨機戰鬥：%d/%d%s"
-
-#: port/src/extras/bestiary.cpp
-#, c-format
-msgid ""
-"First met around \"%s\" (story %d), estimated from the story values the "
-"scripts of its places set."
-msgstr "約在「%s」前後首次遭遇（劇情 %d），依其出沒地點的腳本所設定的劇情值推估。"
-
-#: port/src/extras/jukebox.cpp
-#, c-format
-msgid "Effect %d of %s: the driver did not play it"
-msgstr "音效 %d（%s）：驅動程式未播放"
-
-#: port/src/ui/arena.cpp
-#, c-format
-msgid ""
-"Waiting for player 2 on UDP port %s. They join with your address, this port "
-"and the code."
-msgstr "正在 UDP 連接埠 %s 等待玩家 2。對方需使用你的位址、此連接埠與連線代碼加入。"
-
-#: port/src/ui/diagnostics.cpp
-#, c-format
-msgid "%d frames now, %.1f ms on average%s; ceiling %.0f ms."
-msgstr "目前 %d 個音框，平均 %.1f 毫秒%s；上限 %.0f 毫秒。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Indoors, at night and in battles, fires, torches and lamps flicker: the "
-"light they throw on what is around them and their glow rise and fall, each "
-"fire in its own rhythm, and they keep their painted brightness under the "
-"lighting's shade. Windows, the sky and white or blue lights stay steady. On "
-"by default, with Lighting or Glow."
-msgstr ""
-"在室內、夜晚與戰鬥中，火焰、火把與燈會搖曳：它們投在周圍的光與自身的光暈會忽明忽暗，每處火光各有自己的節奏，並在光照的陰暗處保有原本繪製的亮度。窗戶、天空以及白色或藍色的光則保持穩定。預設為開啟，需搭配「光照」或「光暈」。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The Original engine runs fields as the PlayStation did, at 30 frames per "
-"second."
-msgstr "原版引擎以 PlayStation 的方式執行場景，每秒 30 影格。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The Original engine runs the world map as the PlayStation did, at 30 frames "
-"per second."
-msgstr "原版引擎以 PlayStation 的方式執行世界地圖，每秒 30 影格。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"On: opens the pre-game menu (Presets, Settings, Discs, BIOS, Start) before "
-"booting the game, so engine and restart-only settings apply immediately. "
-"Off (default): starts straight into the game after first-run setup (--menu "
-"opens it for one run)."
-msgstr ""
-"開啟：啟動遊戲前先開啟遊戲前選單（預設組、設定、光碟、BIOS、開始），讓引擎與需要重新啟動的設定立即生效。關閉（預設值）：首次設定完成後直接進入遊戲（--menu 可在單次執行時開啟此選單）。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Xenogears PC port. Copyright (C) 2026 carl. This program is free software "
-"under the GNU General Public License, version 3 or any later version, and "
-"comes with ABSOLUTELY NO WARRANTY; see the licence below. The licence does "
-"not cover Xenogears itself: the game's data comes from your own discs."
-msgstr ""
-"Xenogears PC 移植版。Copyright (C) 2026 carl。本程式為自由軟體，採用 GNU General Public "
-"License 第 3 版或任何後續版本授權，且完全不提供任何擔保；詳見下方的授權條款。此授權不涵蓋 Xenogears "
-"本身：遊戲的資料來自你自己的光碟。"
-
-#: port/src/ui/states.cpp
-msgid ""
-"A save state is the whole game at a moment: loading it goes back there "
-"exactly. Loading never changes the memory cards: saves made since stay on "
-"them, and the game reads the cards again. A slot saves at once, anywhere, "
-"and loads exactly in this version. Other compatible versions resume it from "
-"the last point they can, a little earlier (in a movie or a long scene: from "
-"before it). Older saves marked \"This version only\" load in the build that "
-"saved them. Keep long-term progress on memory cards."
-msgstr ""
-"即時存檔是遊戲在某一刻的完整狀態：載入後會精確地回到那一刻。載入絕不會變更記憶卡：之後所做的存檔仍留在卡上，遊戲也會重新讀取記憶卡。欄位可隨時隨地立即儲存，並在此版本中精確載入。其他相容的版本則會從它們所能接續的最後一個時間點繼續，會稍早一些（在影片或較長的場面中：從其開始之前）。標示為「僅限此版本」的較舊即時存檔只能在儲存它的組建中載入。長期的進度請保存在記憶卡上。"
+#~ msgid "Two-player Gear Battling, local or online."
+#~ msgstr "雙人機甲格鬥，可本機或線上遊玩。"
+
+#~ msgid ""
+#~ "Choose Player 1 vs Player 2 in Battling. Both players can rematch or leave "
+#~ "after a bout."
+#~ msgstr "在機甲格鬥中選擇 Player 1 vs Player 2。每場結束後，雙方玩家都可以再戰或離開。"
+
+#~ msgid "Two-player Gear Battling on this device."
+#~ msgstr "在這台裝置上進行雙人機甲格鬥。"
 
 #: port/src/ui/updates.cpp
 msgid ""
-"Allow installs from this app in the settings Android opened, then choose "
-"Install and restart again."
-msgstr "請在 Android 開啟的設定中允許此 App 安裝應用程式，然後再次選擇「安裝並重新啟動」。"
-
-#: port/src/ui/gauntlet.cpp
-msgctxt "recovery"
-msgid "None"
-msgstr "不恢復"
-
-#: port/src/ui/gauntlet.cpp
-msgid "Recovery"
-msgstr "恢復"
-
-#: port/src/ui/sections.cpp port/src/ui/sections.cpp
-msgctxt "starting disc"
-msgid "Not found"
-msgstr "找不到"
-
-#: port/src/ui/sections.cpp port/src/ui/sections.cpp
-msgctxt "starting disc"
-msgid "None"
-msgstr "未選擇"
-
-#: port/src/ui/sections.cpp port/src/ui/sections.cpp
-msgctxt "BIOS"
-msgid "Not found"
-msgstr "找不到"
-
-#: port/src/ui/sections.cpp port/src/ui/sections.cpp
-msgctxt "BIOS"
-msgid "None"
-msgstr "未選擇"
-
-#: port/src/ui/sections.cpp
-msgctxt "setup wizard"
-msgid "Next"
-msgstr "下一步"
-
-#: port/src/ui/sections.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp
-msgctxt "button"
-msgid "Search"
-msgstr "搜尋"
-
-#: port/src/ui/sections.cpp port/src/ui/sections.cpp
-msgctxt "found images"
-msgid "None"
-msgstr "無"
-
-#: port/src/ui/shaders.cpp
-msgctxt "movie shader"
-msgid "None"
-msgstr "無"
-
-#: port/src/extras/battle.cpp port/src/extras/battle.cpp port/src/extras/battlefx.cpp port/src/extras/battlefx.cpp port/src/extras/browser.cpp port/src/extras/browser.cpp port/src/extras/browser.cpp port/src/extras/browser.cpp port/src/extras/gallery.cpp port/src/extras/gallery.cpp port/src/extras/gallery.cpp port/src/extras/gallery.cpp port/src/extras/jukebox.cpp port/src/extras/jukebox.cpp port/src/extras/maps.cpp port/src/extras/maps.cpp port/src/extras/maps.cpp port/src/extras/maps.cpp port/src/extras/models.cpp port/src/extras/models.cpp port/src/extras/sprites.cpp port/src/extras/sprites.cpp
-msgctxt "action"
-msgid "Bookmark"
-msgstr "加入書籤"
-
-#: port/src/extras/gallery.cpp port/src/extras/gallery.cpp
-msgctxt "portrait"
-msgid "Upscaled"
-msgstr "放大後"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgctxt "vibration"
-msgid "Enhanced"
-msgstr "強化"
-
-#: port/src/extras/bestiary.cpp port/src/extras/bestiary.cpp
-msgctxt "attack kind"
-msgid "Ether"
-msgstr "以太"
-
-#: port/src/extras/browser.cpp port/src/extras/browser.cpp port/src/extras/browser.cpp
-msgctxt "keep turning"
-msgid "Turn"
-msgstr "自動旋轉"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgctxt "size"
-msgid "Medium"
-msgstr "中"
-
-#: port/src/extras/browser.cpp port/src/extras/browser.cpp
-msgctxt "instrument"
-msgid "Preset"
-msgstr "音色"
-
-#: port/src/extras/browser.cpp port/src/extras/browser.cpp port/src/extras/tablesview.cpp
-msgctxt "sound"
-msgid "Effect"
-msgstr "音效"
-
-#: port/src/ui/sections.cpp
-msgctxt "display"
-msgid "Picture"
-msgstr "畫面"
-
-#: port/src/ui/sections.cpp
-msgctxt "camera"
-msgid "View"
-msgstr "視角"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgctxt "speed"
-msgid "Original"
-msgstr "原速"
-
-#: port/src/ui/gauntlet.cpp
-msgctxt "gauntlet"
-msgid "Custom"
-msgstr "自選頭目"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Matte"
-msgstr "霧面質感"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Film grain"
-msgstr "底片顆粒"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"A matte finish on the picture in fields, battles and on the world map, "
-"characters included: the deepest shadows lifted a little and cooled, the "
-"highlights rolled off softly, the middle as it is. Dialogue, portraits and "
-"the HUD are not touched. Off by default."
+"The game would ask GitHub for the latest release's small signed file, or "
+"the project's site (exodus.agartha.digital) if GitHub does not answer; "
+"nothing about you is sent. A new version shows in a corner note and in F1, "
+"System, Updates, where this can be changed."
 msgstr ""
-"在場景、戰鬥與世界地圖中，為畫面（包括角色）加上霧面質感：最暗的陰影略微提亮並偏冷，亮部柔和地收斂，中間調維持不變。對話、頭像與 HUD "
-"不受影響。預設為關閉。"
+"遊戲會向 GitHub 取得最新發行版的小型簽署檔，GitHub "
+"無法連線時則改向專案網站（exodus.agartha.digital）取得；不會傳送任何與你有關的資訊。有新版本時會顯示在角落的通知以及「F1 > "
+"系統 > 更新」中，也可在該處變更此設定。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/updates.cpp
 msgid ""
-"A fine film grain on the picture in fields, battles and on the world map, "
-"characters included. The grain holds still: one pattern fixed to the "
-"screen, so it does not crawl or flicker. Dialogue, portraits and the HUD "
-"are not touched. Off by default."
+"Once a day at most, the game asks GitHub for the latest release's update "
+"file and its signature (two small files), or the project's site "
+"(exodus.agartha.digital) if GitHub does not answer; nothing about you is "
+"sent. A new version shows here and in a corner note. Ask: the question "
+"before the game, at the next start."
 msgstr ""
-"在場景、戰鬥與世界地圖中，為畫面（包括角色）加上細緻的底片顆粒。顆粒保持靜止：它是固定在螢幕上的同一圖案，不會游移或閃爍。對話、頭像與 HUD "
-"不受影響。預設為關閉。"
-
-#: port/src/ui/movies.cpp
-#, c-format
-msgid "Last movie: %s"
-msgstr "上一部影片：%s"
-
-#: port/src/ui/movies.cpp
-#, c-format
-msgid "Last movie: %s."
-msgstr "上一部影片：%s。"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Up"
-msgstr "上"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Down"
-msgstr "下"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Left"
-msgstr "左"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Right"
-msgstr "右"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Cross"
-msgstr "×"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Circle"
-msgstr "○"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Square"
-msgstr "□"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Triangle"
-msgstr "△"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Start"
-msgstr "Start"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Select"
-msgstr "Select"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Left trigger"
-msgstr "左扳機"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Right trigger"
-msgstr "右扳機"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Left shoulder"
-msgstr "左肩鍵"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Right shoulder"
-msgstr "右肩鍵"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Left stick click"
-msgstr "按下左搖桿"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Right stick click"
-msgstr "按下右搖桿"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Back"
-msgstr "Back"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "View"
-msgstr "檢視"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Menu"
-msgstr "選單"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Options"
-msgstr "Options"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Create"
-msgstr "Create"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Share"
-msgstr "Share"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Capture"
-msgstr "擷取"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Microphone"
-msgstr "麥克風"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Minus"
-msgstr "減號"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Plus"
-msgstr "加號"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Guide"
-msgstr "Guide"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Touchpad"
-msgstr "觸控板"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "Misc 1"
-msgstr "Misc 1"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "D-pad up"
-msgstr "十字鍵上"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "D-pad down"
-msgstr "十字鍵下"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "D-pad left"
-msgstr "十字鍵左"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "D-pad right"
-msgstr "十字鍵右"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "South"
-msgstr "南"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "East"
-msgstr "東"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "West"
-msgstr "西"
-
-#: port/src/ui/sections.cpp
-msgctxt "pad"
-msgid "North"
-msgstr "北"
-
-#: port/src/ui/gametext.cpp
-msgid "The movies play from these images, with the subtitles the patch put in the picture."
-msgstr "影片從這些映像檔播放，顯示補丁嵌入畫面中的字幕。"
-
-#: port/src/ui/gametext.cpp
-msgid " (in the picture)"
-msgstr "（畫面內）"
-
-#: port/src/ui/gametext.cpp
-msgid "The movies play from this translation's patched images: its subtitles are in the picture."
-msgstr "影片從此翻譯的補丁映像檔播放：字幕在畫面中。"
-
-#: port/src/ui/gametext.cpp
-msgid "With Japanese cutscene audio, subtitles timed to the English voices can come a little early or late; a patch made for the Japanese audio matches it."
-msgstr "使用日文過場動畫音訊時，依英文配音對時的字幕可能稍早或稍晚出現；為日文音訊製作的補丁則與之同步。"
-
-#: port/src/ui/gametext.cpp
-msgid "Checking the saved translations' movies for subtitles..."
-msgstr "正在檢查已儲存翻譯的影片是否帶有字幕……"
-
-#: port/src/ui/gametext.cpp
-msgid "Caption language"
-msgstr "說明字幕語言"
-
-#: port/src/ui/gametext.cpp
-msgid "The Japanese translation track's language, its sound captions and song lyrics included. Interface language follows F1's language, English where there is no translated track."
-msgstr "「日文翻譯」字幕軌的語言，包括聲音字幕和歌詞。「介面語言」跟隨 F1 的語言，沒有翻譯字幕軌時使用英文。"
-
-#: port/src/ui/sections.cpp
-msgid "Movie language"
-msgstr "影片語言"
-
-#: port/src/ui/sections.cpp
-msgid "English voices"
-msgstr "英語配音"
-
-#: port/src/ui/sections.cpp
-msgid "English voices, English subtitles"
-msgstr "英語配音，英文字幕"
-
-#: port/src/ui/sections.cpp
-msgid "Japanese voices"
-msgstr "日語配音"
-
-#: port/src/ui/sections.cpp
-msgid "Japanese voices, subtitles: %s"
-msgstr "日語配音，字幕：%s"
-
-#: port/src/ui/sections.cpp
-msgid "The movies' voices and subtitles. Subtitles with the Japanese voices are in this menu's language."
-msgstr "影片的配音與字幕。日語配音的字幕以本選單的語言顯示。"
-
-#: port/src/ui/sections.cpp
-msgid "Japanese voices need your Japanese discs: none was found beside your discs. Put them in the disc folder, or add them later under F1 > Audio > Japanese audio."
-msgstr "日語配音需要你的日版光碟：在你的光碟旁邊沒有找到。請把它們放進光碟資料夾，或稍後在 F1 > 音訊 > 日語音訊 中新增。"
-
-#: port/src/ui/sections.cpp
-msgid "Your Japanese discs were found."
-msgstr "已找到你的日版光碟。"
+"遊戲每天最多一次向 GitHub 取得最新發行版的更新檔及其簽章（兩個小檔案），GitHub "
+"無法連線時則改向專案網站（exodus.agartha.digital）取得；不會傳送任何與你有關的資訊。有新版本時會顯示在這裡與角落的通知中。「下次啟動時詢問」：下次啟動時，在進入遊戲前提出這個問題。"

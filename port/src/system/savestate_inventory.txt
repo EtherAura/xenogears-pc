@@ -353,6 +353,8 @@ spu/output.c * host audio output and dump (flushed on load: spuOutputStateLoaded
 system/arena.c M host the Battle arena's match from anywhere: it outlives the kept game's return (savestate.c keeps the game)
 system/arena.c S host an online party vs party's two records (netplay.c, at its handshake): the session's terms, never a state's (states are off in a session)
 system/arena.c at host environment (XG_ARENA_MATCH)
+system/arena.c battlingLevelAsked host a Battling match's COM level for its first start, taken with battlingModeAsked
+system/arena.c battlingModeAsked host a Battling match's mode for its first start, taken once as Battling boots (states are off in a match)
 system/arena.c directAsked host environment (XG_ARENA=2,...: the oracle's direct match), taken once
 system/arena.c directParams host environment (XG_ARENA=2,...)
 system/arena.c envRead host environment and settings

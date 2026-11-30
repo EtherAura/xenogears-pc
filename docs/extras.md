@@ -132,6 +132,19 @@ information window (Select). **Battle music** plays any of the jukebox's
 songs, and **Battle stage** sets where a mirror match or party vs party is
 fought, from 17 places in the game.
 
+Either side of a versus battle can be the COM's: set **Side 1 fights by** or
+**Side 2 fights by** to COM for a player against the COM, or the COM against
+the COM. Enemies on a COM side take their own turns as in the game. Party
+members attack with the Deathblows they have learned, heal and revive with
+their Ethers and items, spend stored AP on combos, and call their Gears where
+the battle allows it; in a Gear they follow attacks with Deathblows, cast
+Ethers, switch the Booster on and charge. **COM level** is Easy, Normal or Hard.
+With **Show COM turns** on, a COM fighter opens its command ring and makes its
+choices at a player's pace; off, it acts at once. Online the host's choices
+hold for both players, so each can bring a save and watch the two parties
+fight. In the Battle arena, **Match** starts Battling at Player 1 vs COM,
+Player 1 vs Player 2 or COM vs COM.
+
 Online play supports Gear Battling, versus battles against an enemy formation,
 party vs party, and custom enemy teams. One player hosts and the other joins with the same
 session word (UDP port 7461 by default). In party vs party each player brings a

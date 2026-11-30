@@ -128,6 +128,29 @@ int pcVersusAttackNameRowsAfter(int label);
 void pcVersusFitAttackNames(void);
 int pcVersusRandom(int lo, int hi, int* out);
 
+/* COM sides (xg-9rjj): a side of a versus battle, or the party of an Auto
+ * boss gauntlet, fights by itself. Its enemies take their own turns (their
+ * scripts); its party-style fighters are com.c's.
+ *   platform (port/src/system/arena.c): the running battle's side (0 player
+ *   1's, 1 player 2's) is the COM's; the COM's level (0 Easy, 1 Normal, 2
+ *   Hard); its turns are shown (the ring, the lists and the cursor at a
+ *   player's pace) or not (it simply acts). The settings arena_p1_com,
+ *   arena_p2_com, arena_com_level and arena_com_show (online the host's);
+ *   gauntlet_auto for a gauntlet's party. */
+int pcComSide(int side);
+int pcComLevel(void);
+int pcComShow(void);
+/*   battle (port/src/game/battle/com.c): a party-style fighter's command
+ *   loop begins (setupTurnRenderLoop, mirror.c's turnLoop) and ends; while a
+ *   COM's runs, battleHandleInput takes the frame's button from it; its
+ *   selection is hidden when its turns are not shown */
+void pcComTurnBegin(int entity);
+void pcComTurnEnd(void);
+int pcComTurnOn(void);
+int pcComTurnHidden(void);
+int pcComEntity(int entity);
+unsigned char pcComBattleButton(unsigned char button);
+
 /* Mirror match (xg-htn.35.143): a versus battle where player 2 commands a copy
  * of player 1's party (its members in enemy slots 3-5, on foot), with the
  * party's own commands, in the mirror's stage (VERSUS_MIRROR_TABLE/CONFIG);
@@ -249,7 +272,7 @@ void pcArenaMatchLeave(void);   /* a player chose Leave: the platform takes the 
  *   own pad (both pads' bytes: online, the exchanged ones) */
 enum { PC_PROMPT_WAIT, PC_PROMPT_REMATCH, PC_PROMPT_LEAVE };
 enum { PC_PROMPT_SOUND_NONE, PC_PROMPT_SOUND_MOVE, PC_PROMPT_SOUND_CONFIRM, PC_PROMPT_SOUND_CANCEL };
-void pcArenaPromptBegin(void);
+void pcArenaPromptBegin(int solo); /* solo: one player decides alone, on either pad (a side was the COM's) */
 int pcArenaPromptActive(void);
 int pcArenaPromptStep(int* sound); /* each frame: PC_PROMPT_*, once; the sound to play */
 /* The prompt as it is now: 0 none, 1 choosing, 2 Leave decided, 3 Rematch
@@ -260,6 +283,12 @@ int pcArenaPromptStep(int* sound); /* each frame: PC_PROMPT_*, once; the sound t
 int pcArenaPromptState(int* pick, int* ready, int* players);
 /*   battling (port/src/game/battling/arena.c): updateBattlingVictoryScreen */
 int pcArenaBattlingVictory(void); /* 1: the prompt holds the screen (its confirm ends nothing) */
+/*   battling: battlingMainTask at its main menu's entry: a match asked for one
+ *   of BONUS BATTLING's modes opens that mode's Gear select (xg-9rjj.1) */
+void pcArenaBattlingOpenMode(void);
+/*   platform: that mode (1 PLAYER1 VS COM, 2 PLAYER1 VS PLAYER2, 3 COM VS
+ *   COM) and its COM level (0..2), once per match start; 0 none (the menu) */
+int pcArenaBattlingModeAsked(int* comLevel);
 
 #ifdef __cplusplus
 }

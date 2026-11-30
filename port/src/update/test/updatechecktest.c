@@ -128,6 +128,8 @@ static struct {
     int textStatus, sigStatus; /* 0: served; -1: a failure; -2: not found */
     char badSigs;              /* signatures served wrong before the right one (a release between) */
     char wrongSig[512];
+    const char* down;          /* a folder (URL prefix) that answers downStatus for both files */
+    int downStatus;
 } F;
 
 static long fake(const char* url, char* buf, size_t max, char* why, size_t whySize) {
@@ -135,6 +137,7 @@ static long fake(const char* url, char* buf, size_t max, char* why, size_t whySi
     F.calls++;
     int isSig = strlen(url) > 4 && strcmp(url + strlen(url) - 4, ".sig") == 0;
     int status = isSig ? F.sigStatus : F.textStatus;
+    if (F.down != NULL && strncmp(url, F.down, strlen(F.down)) == 0) status = F.downStatus;
     if (status != 0) {
         snprintf(why, whySize, status == -2 ? "HTTP 404" : "Could not resolve host: example.invalid");
         return status;
@@ -305,6 +308,49 @@ int main(int argc, char** argv) {
     CHECK(updateCheckWith(fake, base, trusted, 1, "2026.11.27", NULL, &st) == UPDATE_UNTRUSTED && F.calls == 4);
     CHECK(updateCheckWith(NULL, base, trusted, 1, "2026.11.27", NULL, &st) == UPDATE_NO_FETCHER);
 
+    /* The backup address: asked only when the first folder has no answer (a failure, no manifest). */
+    const char* backup = "https://backup.invalid/update/";
+    serve("2026.12.3", 1);
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_NEWER);
+    CHECK(F.calls == 2 && strstr(st.why, "backup") == NULL); /* the first answered */
+    serve("2026.12.3", 1);
+    F.down = base;
+    F.downStatus = -1;
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_NEWER);
+    CHECK(F.calls == 3 && strcmp(F.urls[1], "https://backup.invalid/update/xenogears-pc-update.txt") == 0);
+    CHECK(strcmp(F.urls[2], "https://backup.invalid/update/xenogears-pc-update.txt.sig") == 0);
+    CHECK(strstr(st.why, "(from the backup address)") != NULL && strcmp(st.version, "2026.12.3") == 0);
+    serve("2026.12.3", 1);
+    F.down = base;
+    F.downStatus = -2; /* the folder there, the manifest not: the repository's releases gone */
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_NEWER);
+    CHECK(F.calls == 3);
+    serve("2026.12.3", 1);
+    F.textStatus = -1; /* no answer anywhere: the first folder's outcome, both reasons */
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_FAILED);
+    CHECK(F.calls == 2 && strstr(st.why, "latest/xenogears-pc-update.txt") != NULL);
+    CHECK(strstr(st.why, "; the backup address: https://backup.invalid/") != NULL);
+    serve("2026.12.3", 1);
+    F.textStatus = -2;
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_NO_MANIFEST);
+    CHECK(F.calls == 2);
+    serve("2026.12.3", 1);
+    F.down = base;
+    F.downStatus = -1;
+    F.badSigs = 2; /* the backup's answer is untrusted: that is its outcome */
+    sign("another release's manifest", secretKey, publicKey, F.wrongSig, sizeof F.wrongSig);
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_UNTRUSTED);
+    CHECK(F.calls == 5);
+    serve("2026.12.3", 1);
+    F.badSigs = 2; /* the first's answer untrusted: an answer, the backup not asked */
+    sign("another release's manifest", secretKey, publicKey, F.wrongSig, sizeof F.wrongSig);
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_UNTRUSTED);
+    CHECK(F.calls == 4);
+    serve("2026.12.3", 1);
+    F.textStatus = -1;
+    CHECK(updateCheckFrom(fake, base, NULL, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_FAILED);
+    CHECK(F.calls == 1); /* no backup address */
+
     /* The rules, in a release (a tarball). */
     const char* path = "updatechecktest-release.txt";
     useRelease(path, "version=2026.11.27\nkind=tarball\n");
@@ -366,7 +412,8 @@ int main(int argc, char** argv) {
     F.textStatus = -2;
     CHECK(updateStart(1));
     s = finish();
-    CHECK(s->outcome == UPDATE_NO_MANIFEST && F.calls == 1);
+    CHECK(s->outcome == UPDATE_NO_MANIFEST && F.calls == 2); /* the latest release's, then the backup address */
+    CHECK(strncmp(F.urls[1], UPDATE_FALLBACK_URL, strlen(UPDATE_FALLBACK_URL)) == 0);
 
     /* The background check finding a version, with the fixture key trusted: kept for the next start
      * (update_available, update_page); a later check that finds this copy the latest, the switch off
@@ -379,6 +426,13 @@ int main(int argc, char** argv) {
     CHECK(strcmp(s->availablePage, "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.3") == 0);
     CHECK(strcmp(settingsGet("update_available"), "2026.12.3") == 0);
     CHECK(strcmp(settingsGet("update_page"), s->availablePage) == 0);
+    serve("2026.12.3", 1);
+    F.down = UPDATE_DEFAULT_URL; /* GitHub with no answer: the backup address's manifest, trusted the same way */
+    F.downStatus = -1;
+    CHECK(updateStart(1));
+    s = finish();
+    CHECK(s->outcome == UPDATE_NEWER && F.calls == 3 && strstr(s->why, "backup address") != NULL);
+    CHECK(strncmp(F.urls[1], UPDATE_FALLBACK_URL, strlen(UPDATE_FALLBACK_URL)) == 0);
     serve("2026.11.27", 1);
     CHECK(updateStart(1));
     s = finish();
@@ -431,12 +485,16 @@ int main(int argc, char** argv) {
     updateReset();
     CHECK(strcmp(updateBaseUrl(), UPDATE_DEFAULT_URL) == 0);
     CHECK(strcmp(UPDATE_DEFAULT_URL, "https://github.com/EtherAura/xenogears-pc/releases/latest/download/") == 0);
+    CHECK(strcmp(updateFallbackUrl(), UPDATE_FALLBACK_URL) == 0);
+    CHECK(strcmp(UPDATE_FALLBACK_URL, "https://exodus.agartha.digital/update/") == 0);
     setVar("XG_UPDATE_URL", "https://example.invalid/u");
     updateReset();
     CHECK(strcmp(updateBaseUrl(), "https://example.invalid/u/") == 0);
+    CHECK(updateFallbackUrl() == NULL); /* a folder of one's own: that one only */
     setVar("XG_UPDATE_URL", "http://example.invalid/u/");
     updateReset();
     CHECK(strcmp(updateBaseUrl(), UPDATE_DEFAULT_URL) == 0);
+    CHECK(strcmp(updateFallbackUrl(), UPDATE_FALLBACK_URL) == 0);
     setVar("XG_UPDATE_URL", NULL);
 
     /* The process ending with a check under way (quit.c): stopped and waited for, or let go. */

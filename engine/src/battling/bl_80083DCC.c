@@ -491,6 +491,7 @@ void pcBattling60Wait(void);
 void pcBattling60WaitDone(void);
 void pcBattleShatterMenu(void); /* include/pc_arena.h (battle) */
 int pcArenaBattlingSongChosen(void); /* include/pc_arena.h: the players' own song plays */
+void pcArenaBattlingOpenMode(void); /* include/pc_arena.h: a match's mode, at its Gear select */
 /* Enhanced (xg-rgcf.5.3): the arena drawn this frame, for the display copy's
  * effects (port/src/game/battling/between.c pcBattlingSceneDepth); NULL when
  * the frame drew none (pause, menus, the victory turntable). */
@@ -958,6 +959,7 @@ top:
     if (battlingEntryParams == 1) {
         battlingVsyncInterval = 0;
         state = 0;
+        pcArenaBattlingOpenMode(); /* a match asked for one mode: its Gear select (port/src/game/battling/arena.c) */
     } else {
         if (battlingEntryParams == 2) {
             battlingEventFight = 1;
@@ -991,11 +993,14 @@ top:
             battlingGameMode = 5;
             initBattlingTutorial();
             break;
-        case 3: /* a Battle arena rematch (include/pc_arena.h, port/src/game/battling/arena.c): PLAYER1 VS
-                 * PLAYER2 with the two Gears given, as the menu starts it */
-            battlingSettings.m6_p2Com = 0;
+        case 3: /* a Battle arena rematch (include/pc_arena.h, port/src/game/battling/arena.c) with the two
+                 * Gears given, as the menu starts it: PLAYER1 VS PLAYER2, */
+        case 4: /* PLAYER1 VS COM */
+        case 5: /* or COM VS COM */
+            battlingSettings.m5_p1Com = battlingEntryMatchType == 5;
+            battlingSettings.m6_p2Com = battlingEntryMatchType != 3;
             setBattlingSceneMode(1);
-            battlingGameMode = 2;
+            battlingGameMode = battlingEntryMatchType == 3 ? 2 : battlingEntryMatchType == 4 ? 1 : 3;
             loadBattlingPortraitPair(battlingStoryGear1, battlingStoryGear2);
             break;
         }

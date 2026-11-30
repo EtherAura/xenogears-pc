@@ -3049,7 +3049,9 @@ void startGearAttackAnimation(void) {
 void postComputeGearAttackDone(void) {
     s32 chance;
 
-    if (startBattleAttackAnimationVar2 < 3) {
+    /* a mirror match's player 2 (entities 3-5, port/src/game/battle/mirror.c) is a party Gear too: its
+     * attack level rises as the party's does, so its Deathblows can follow (xg-9rjj) */
+    if (startBattleAttackAnimationVar2 < 3 || pcVersusMirrorSlot(startBattleAttackAnimationVar2)) {
         if (pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index < 3) {
             if (++(*pAttackerGearMode) > pAttackerGearMode[1]) {
                 (*pAttackerGearMode)--;

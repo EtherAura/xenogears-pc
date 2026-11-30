@@ -26,6 +26,23 @@
  *                           the game's own, n the game's music ID n - 1
  *                           (1..ARENA_MUSIC_IDS; the menu lists the
  *                           jukebox's songs by title)
+ *   arena_battling_mode     the match Go to the arena starts: 0 (default)
+ *                           Battling's main menu, 1 PLAYER1 VS COM, 2
+ *                           PLAYER1 VS PLAYER2, 3 COM VS COM (BONUS
+ *                           BATTLING's modes, at their Gear select)
+ *   arena_com_level         the COM's level in the battle modes: 0 Easy,
+ *                           1 (default) Normal, 2 Hard (Battling's COM
+ *                           LEVEL)
+ *   arena_p1_com, arena_p2_com
+ *                           1: that side of a versus battle is the COM's
+ *                           (its enemies by their own scripts, its party
+ *                           fighters by port/src/game/battle/com.c); 0
+ *                           (default) the player's (online the host's)
+ *   arena_com_show          1: a COM's turns show its command ring, lists
+ *                           and cursor at a player's pace; 0 (default) it
+ *                           simply acts (online the host's)
+ *   gauntlet_auto           1: the COM fights a boss gauntlet with the
+ *                           party; 0 (default) the player does
  *   arena_opponent_hp       1: in a versus battle the Enemy info window
  *                           (Select) lists the opponent's HP and EP, whatever
  *                           the Enemy info setting; 0 (default): no window
@@ -70,6 +87,25 @@ int pcArenaPlayer2Keyboard(void);
 void pcArenaSetPlayer2Keyboard(int on);
 int pcArenaAllGearsSetting(void); /* every Gear in the arena's Gear select */
 void pcArenaSetAllGears(int on);
+/* Battling's match (arena_battling_mode, xg-9rjj.1): ARENA_BATTLING_MENU, or
+ * one of BONUS BATTLING's modes, started at its Gear select. */
+enum {
+    ARENA_BATTLING_MENU = 0,
+    ARENA_BATTLING_PVC = 1, /* PLAYER1 VS COM */
+    ARENA_BATTLING_PVP = 2, /* PLAYER1 VS PLAYER2 */
+    ARENA_BATTLING_CVC = 3, /* COM VS COM */
+};
+int pcArenaBattlingModeSetting(void);
+void pcArenaSetBattlingMode(int mode);
+int pcArenaComLevelSetting(void); /* arena_com_level: 0 Easy, 1 Normal, 2 Hard */
+void pcArenaSetComLevel(int level);
+/* COM sides (xg-9rjj; include/pc_arena.h): a versus battle's side (0 player
+ * 1's, 1 player 2's) is the COM's; a COM's turns are shown. (A boss
+ * gauntlet's party: gauntlet.h pcGauntletAutoSetting.) */
+int pcVersusComSetting(int side);
+void pcVersusSetCom(int side, int on);
+int pcArenaComShowSetting(void);
+void pcArenaSetComShow(int on);
 #define ARENA_MUSIC_IDS 74 /* the game's music IDs 0..73 (the field's music selector, US and JP) */
 int pcArenaMusicSetting(void); /* arena_music: 0 the game's own, else music ID + 1 */
 void pcArenaSetMusic(int value);
@@ -105,7 +141,9 @@ int pcVersusPhase(int* table, int* config);
 
 /* Matches from anywhere (xg-htn.35.144; system/arena.c has the story): the
  * game kept in memory, the match from its canonical start, then back.
- * pcArenaMatchStart: Battling (table, config, party unused) or a versus
+ * pcArenaMatchStart: Battling (table: ARENA_BATTLING_*, its menu or the
+ * mode whose Gear select it starts at; config: the COM level 0..2; party
+ * unused) or a versus
  * battle (the formation; the party's character ids 0..10, 255 none, the
  * first someone; fromSave: the members as the save has them, else as a new
  * game makes them; ignored before a game is loaded). pcArenaMatchPhase:

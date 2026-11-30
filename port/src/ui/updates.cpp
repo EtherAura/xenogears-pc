@@ -222,8 +222,9 @@ bool drawUpdateQuestion() {
     skin::frameWindow(true);
     textLines("Look for a new version of the port once a day?");
     ImGui::Spacing();
-    textLines("The game would ask GitHub for the latest release's small signed file; nothing about you is sent. A "
-              "new version shows in a corner note and in F1, System, Updates, where this can be changed.");
+    textLines("The game would ask GitHub for the latest release's small signed file, or the project's site "
+              "(exodus.agartha.digital) if GitHub does not answer; nothing about you is sent. A new version shows in "
+              "a corner note and in F1, System, Updates, where this can be changed.");
     ImGui::Spacing();
     if (ImGui::Button(tr("Once a day"))) {
         updateSetSetting(UPDATE_ON);
@@ -300,8 +301,9 @@ void updatesRows() {
             if (setting == UPDATE_ON) updateStart(0); // due at once when never checked (or a day ago)
         }
         hint("Once a day at most, the game asks GitHub for the latest release's update file and its signature "
-             "(two small files); nothing about you is sent. A new version shows here and in a corner note. Ask: "
-             "the question before the game, at the next start.");
+             "(two small files), or the project's site (exodus.agartha.digital) if GitHub does not answer; nothing "
+             "about you is sent. A new version shows here and in a corner note. Ask: the question before the game, "
+             "at the next start.");
         if (blocked != nullptr) {
             colouredText(skin::textWarning, tr(releaseKind() == RELEASE_DEV
                                                    ? "This is a development build: it never checks."

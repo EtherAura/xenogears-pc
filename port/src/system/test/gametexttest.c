@@ -80,6 +80,12 @@ static void fonts(void) {
     int len;
     CHECK(gtFontDecode(&a, box, &len) == -1);
     CHECK(gtFontWide(&a, 1) == 0 && gtFontWide(&a, 2) == 1 && gtFontWide(&b, 2) == 0 && gtFontWide(&b, 3) == 1);
+    { /* a further narrow run on the first page (Megera's Russian sets one from its code); the lead pages keep theirs */
+        GtFont r = a;
+        r.narrowFrom = 3;
+        r.narrowTo = 10;
+        CHECK(gtFontWide(&r, 1) == 0 && gtFontWide(&r, 2) == 1 && gtFontWide(&r, 3) == 0 && gtFontWide(&r, 4) == 1);
+    }
 
     /* B's glyphs in A: 1 (pattern 3, wide) = A 2 (wide); 3 (5) = A 4; 5 (9) = A 8; the blank (a narrow
      * space) has no blank of its width in A. */

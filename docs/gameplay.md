@@ -106,7 +106,8 @@ to play on. F1 > Save states > Rewind (Off by default).
 
 The story's bosses one after another, with the party you pick for each fight.
 Afterwards the game is put back as it was. Choose Boss gauntlet from Battle
-modes in F1 > Extras.
+modes in F1 > Extras. Set **Party fights by** to COM to watch the COM fight
+with your party; its clears are not kept as records.
 
 ![A Gear gauntlet's first fight](img/gameplay-gauntlet-fight.webp)
 

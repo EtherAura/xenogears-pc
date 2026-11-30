@@ -318,6 +318,7 @@ static struct {
     char manifest[2048], sig[256];
     Buf asset;
     int slow; /* the download in small pieces, a pause between */
+    char down[128]; /* a folder (URL prefix) whose requests fail */
 } S;
 
 static void serve(const char* version, const char* kind, const char* platform, const char* name, Buf asset) {
@@ -340,7 +341,10 @@ static void serve(const char* version, const char* kind, const char* platform, c
 }
 
 static long fakeFetch(const char* url, char* buf, size_t max, char* why, size_t whySize) {
-    (void)why, (void)whySize;
+    if (S.down[0] != '\0' && strncmp(url, S.down, strlen(S.down)) == 0) {
+        snprintf(why, whySize, "Could not resolve host");
+        return -1;
+    }
     const char* body = strstr(url, ".sig") != NULL ? S.sig : S.manifest;
     size_t n = strlen(body);
     if (n > max) return -1;
@@ -491,6 +495,15 @@ static void installTests(void) {
     CHECK(!there("copy/bin/xenogears.old") && !there("copy/share/doc/xenogears-pc/COPYING.old"));
     CHECK(!there("pref/update/files.txt") && !there("pref/update/" TARBALL_NAME));
     CHECK(textIs("copy/bin/xenogears", "new game"));
+
+    /* The latest release's folder with no answer: the manifest from the backup address. */
+    tarballCopy(&p);
+    serve("2026.12.3", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    snprintf(S.down, sizeof S.down, "%s", p.base);
+    CHECK(!updateInstallPrepare(&p, &st) && st.stage == INSTALL_FAILED && unchanged()); /* none set */
+    snprintf(p.fallback, sizeof p.fallback, "https://backup.invalid/update/");
+    CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY && strcmp(st.version, "2026.12.3") == 0);
+    S.down[0] = '\0'; /* the next test starts from a fresh copy (tarballCopy) */
 
     /* Refused, and nothing changed. */
     tarballCopy(&p);

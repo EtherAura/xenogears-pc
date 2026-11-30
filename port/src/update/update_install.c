@@ -197,6 +197,7 @@ int updateInstallPlace(UpdateInstallPlace* p, char* why, size_t whySize) {
     snprintf(p->version, sizeof p->version, "%s", releaseVersion());
     snprintf(p->platform, sizeof p->platform, "%s", updatePlatform());
     snprintf(p->base, sizeof p->base, "%s", updateBaseUrl());
+    snprintf(p->fallback, sizeof p->fallback, "%s", updateFallbackUrl() != NULL ? updateFallbackUrl() : "");
     p->fetch = updatePlatformFetch(NULL);
     p->download = updatePlatformDownload();
     if (p->fetch == NULL || p->download == NULL) {
@@ -360,7 +361,8 @@ int updateInstallPrepare(const UpdateInstallPlace* p, UpdateInstallStatus* st) {
     UpdateStatus check;
     memset(&check, 0, sizeof check);
     static UpdateManifest m; /* the one install thread's */
-    UpdateOutcome o = updateCheckManifest(p->fetch, p->base, p->keys, p->keyCount, p->version, NULL, &check, &m);
+    UpdateOutcome o = updateCheckFrom(p->fetch, p->base, p->fallback[0] ? p->fallback : NULL, p->keys, p->keyCount,
+                                      p->version, NULL, &check, &m);
     if (o != UPDATE_NEWER) {
         return fail(st, "%s", o == UPDATE_LATEST        ? "this copy is the latest release"
                               : o == UPDATE_NOT_OFFERED ? "the latest release offers no updates yet"

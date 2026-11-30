@@ -925,6 +925,61 @@ bool versusStatus(void (*resumeGame)()) {
     return false;
 }
 
+// The COM's level (arena_com_level; Battling's COM LEVEL), for every battle
+// mode where a COM fights.
+void comLevelOption() {
+    static const char* const levels[] = {N_("Easy"), N_("Normal"), N_("Hard")};
+    int level = pcArenaComLevelSetting();
+    opt::row(N_("COM level"));
+    if (skin::beginCombo("##com-level", tr(levels[level]))) {
+        for (int i = 0; i < 3; i++) {
+            if (skin::comboItem(tr(levels[i]), level == i) && level != i) {
+                pcArenaSetComLevel(i);
+                sfx::play(sfx::CHOOSE);
+            }
+            if (level == i) ImGui::SetItemDefaultFocus();
+        }
+        skin::endCombo();
+    }
+    hint("How well the COM fights.");
+}
+
+// COM sides (xg-9rjj.2; system/arena.h): each side of a versus battle a
+// player's or the COM's, the COM's level, and whether its turns show its
+// choices. Online they are the host's.
+void comSideOptions() {
+    static const char* const who[2][2] = {{N_("Player 1"), N_("COM")}, {N_("Player 2"), N_("COM")}};
+    static const char* const rows[2] = {N_("Side 1 fights by"), N_("Side 2 fights by")};
+    static const char* const ids[2] = {"##side1-com", "##side2-com"};
+    bool any = false;
+    for (int side = 0; side < 2; side++) {
+        int com = pcVersusComSetting(side) != 0;
+        opt::row(rows[side]);
+        if (skin::beginCombo(ids[side], tr(who[side][com]))) {
+            for (int i = 0; i < 2; i++) {
+                if (skin::comboItem(tr(who[side][i]), com == i) && com != i) {
+                    pcVersusSetCom(side, i);
+                    sfx::play(sfx::CHOOSE);
+                }
+                if (com == i) ImGui::SetItemDefaultFocus();
+            }
+            skin::endCombo();
+        }
+        hint(side == 0 ? "Who commands the first side: Player 1, or the COM."
+                       : "Who commands the second side: Player 2, or the COM.");
+        any |= pcVersusComSetting(side) != 0;
+    }
+    if (!any) return;
+    comLevelOption();
+    opt::row(N_("Show COM turns"));
+    bool show = pcArenaComShowSetting() != 0;
+    if (skin::checkbox("##com-show", &show)) {
+        sfx::play(sfx::CHOOSE);
+        pcArenaSetComShow(show);
+    }
+    hint("On, a COM fighter opens its command ring and makes its choices at a player's pace. Off, it acts at once.");
+}
+
 void versusGearOptions() {
     opt::row(N_("Start in Gear"));
     bool startsInGear = pcVersusGearsSetting() != 0;
@@ -952,6 +1007,7 @@ void versusGearOptions() {
 }
 
 void versusFormation(void (*resumeGame)()) {
+    comSideOptions();
     musicPicker();
     opponentHpOption();
     const XgVersusFormation* formation = formationPicker(formations.local);
@@ -999,6 +1055,7 @@ void versusBlock(void (*resumeGame)()) {
                           N_("Fight preset enemy formations or build custom teams for two players."))) {
         static bool custom = false;
         if (customEnemyTeams(custom)) {
+            comSideOptions();
             musicPicker();
             rosterBlock(false, resumeGame);
         } else {
@@ -1008,6 +1065,7 @@ void versusBlock(void (*resumeGame)()) {
     }
     if (opt::beginSubmenu("mirror", N_("Mirror match"), nullptr,
                           N_("Player 2 commands a copy of your party, with its own command ring and copy of your items."))) {
+        comSideOptions();
         musicPicker();
         opponentHpOption();
         stagePicker();
@@ -1017,6 +1075,7 @@ void versusBlock(void (*resumeGame)()) {
     }
     if (opt::beginSubmenu("local-party", N_("Party vs party"), nullptr,
                           N_("Each player controls a party from a memory-card save."))) {
+        comSideOptions();
         musicPicker();
         opponentHpOption();
         stagePicker();
@@ -1026,6 +1085,7 @@ void versusBlock(void (*resumeGame)()) {
     }
     if (opt::beginSubmenu("local-mixed", N_("Mixed teams"), nullptr,
                           N_("Fight on foot with saved characters and enemies on either team."))) {
+        comSideOptions();
         musicPicker();
         rosterBlock(false, resumeGame, true);
         opt::endSubmenu();
@@ -1291,6 +1351,7 @@ void onlineBlock(OnlineMatch mode) {
         hint("A name or an IPv4 address, then the port (192.168.1.20:7461); an IPv6 address goes in brackets "
              "([2001:db8::20]:7461).");
     }
+    if (O.host && mode != OnlineBattling) comSideOptions(); /* the session's, as the host sets them */
     const bool mixed = mode == OnlineMixed;
     const bool custom = mode == OnlineCustom || mixed;
     const bool bringing = mode == OnlineParty || mixed || (mode == OnlineVersus && O.host);
@@ -1430,8 +1491,36 @@ void versusMenu(void (*resumeGame)()) {
     onlineMenu();
 }
 
+// Battling's match (xg-9rjj.1; arena_battling_mode): its main menu, or one of
+// BONUS BATTLING's modes, started at that mode's Gear select.
+int battlingMatchOption() {
+    static const char* const modes[] = {N_("Battling's menu"), N_("Player 1 vs COM"), N_("Player 1 vs Player 2"),
+                                        N_("COM vs COM")};
+    int mode = pcArenaBattlingModeSetting();
+    opt::row(N_("Match"));
+    if (skin::beginCombo("##battling-mode", tr(modes[mode]))) {
+        for (int i = 0; i < 4; i++) {
+            if (skin::comboItem(tr(modes[i]), mode == i) && mode != i) {
+                pcArenaSetBattlingMode(i);
+                sfx::play(sfx::CHOOSE);
+            }
+            if (mode == i) ImGui::SetItemDefaultFocus();
+        }
+        skin::endCombo();
+    }
+    switch (mode) {
+    case ARENA_BATTLING_PVC: hint("You fight the COM. Choose your Gear, then the COM's."); break;
+    case ARENA_BATTLING_PVP: hint("Two players on this device. Each chooses a Gear."); break;
+    case ARENA_BATTLING_CVC: hint("Watch two COM Gears fight. Choose both Gears."); break;
+    default: hint("Battling's own main menu: Bonus Battling, Practice and Tutorial."); break;
+    }
+    return pcArenaBattlingModeSetting();
+}
+
 void battlingBlock(void (*resumeGame)()) {
-    players();
+    int mode = battlingMatchOption();
+    if (mode == ARENA_BATTLING_PVC || mode == ARENA_BATTLING_CVC) comLevelOption();
+    if (mode == ARENA_BATTLING_MENU || mode == ARENA_BATTLING_PVP) players();
     allGearsOption();
     musicPicker();
     opt::plain();
@@ -1451,7 +1540,7 @@ void battlingBlock(void (*resumeGame)()) {
         bool available = pcArenaMatchAvailable(&why) != 0;
         ImGui::BeginDisabled(!available);
         if (ImGui::Button(tr("Go to the arena"))) {
-            if (pcArenaMatchStart(ARENA_MATCH_BATTLING, 0, 0, nullptr, 0)) {
+            if (pcArenaMatchStart(ARENA_MATCH_BATTLING, mode, pcArenaComLevelSetting(), nullptr, 0)) {
                 needsArenaPicture = true; // the menu shatters into Battling (system/arena.c)
                 sfx::play(sfx::CHOOSE);
                 resumeGame();
@@ -1461,7 +1550,12 @@ void battlingBlock(void (*resumeGame)()) {
         }
         ImGui::EndDisabled();
         availability(available, why);
-        if (available) hint("Choose Player 1 vs Player 2 in Battling. Both players can rematch or leave after a bout.");
+        if (available && mode == ARENA_BATTLING_MENU) {
+            hint("Choose a mode in Battling's Bonus Battling. After a bout, choose Rematch or Leave.");
+        } else if (available) {
+            hint(mode == ARENA_BATTLING_PVP ? "Both players can rematch or leave after a bout."
+                                            : "After a bout, choose Rematch or Leave.");
+        }
         break;
     }
     case ARENA_PHASE_PENDING:
@@ -1496,7 +1590,7 @@ void battleArena(void (*resumeGame)()) {
         }
         skin::endCombo();
     }
-    hint(online ? "Two-player Gear Battling online." : "Two-player Gear Battling on this device.");
+    hint(online ? "Two-player Gear Battling online." : "Gear Battling on this device: against a player or the COM.");
     if (online) onlineBlock(OnlineBattling);
     else battlingBlock(resumeGame);
 }

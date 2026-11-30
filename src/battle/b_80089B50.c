@@ -65,6 +65,8 @@ extern u16 newPadButtonForField;                        /* pad 0 pressed with au
 extern u16 newPadButtonForDialogs2; /* pad 1 newly pressed */
 extern u16 newPadButtonForField2;   /* pad 1 pressed with auto-repeat */
 int pcVersusMirrorPad2(void);       /* port/src/game/battle/mirror.c */
+int pcComTurnOn(void);              /* port/src/game/battle/com.c: a COM's command loop runs, */
+u8 pcComBattleButton(u8 button);    /* and its button for this frame */
 int pcVersusEnemyItemPad2(void);    /* port/src/game/battle/versus.c */
 #endif
 extern u8 battleIsPaused;
@@ -289,6 +291,11 @@ void battleHandleInput(u8 arg0) {
                     newPadButtonForField = newPadButtonForField2;
                     newPadButtonForDialogs = newPadButtonForDialogs2;
                 }
+                if (pcComTurnOn()) {
+                    /* A COM owns it (port/src/game/battle/com.c): the pads keep Start, the pause. */
+                    newPadButtonForField = 0;
+                    newPadButtonForDialogs &= 0x800;
+                }
 #endif
                 if (battleRunningVar1[0] != 0 || battleVar2->m2DB_turnEnded != 0) {
                     button = 0xFF;
@@ -422,6 +429,9 @@ void battleHandleInput(u8 arg0) {
         }
 #endif
     } while (battleIsPaused != 0);
+#ifdef PLATFORM_PC
+    button = pcComBattleButton(button); /* a COM's turn: its press (port/src/game/battle/com.c) */
+#endif
     battleInputButton = button;
 }
 

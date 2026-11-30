@@ -225,7 +225,9 @@ void pcVersusAbort(void) {
  * match or an online session (pcArenaMatchOn), both players choose: each on
  * their own pad, a direction switches between Rematch and Leave, confirm
  * says ready, cancel takes it back. Either ready on Leave: Leave; both ready
- * on Rematch: Rematch (player 1 alone without a second pad, locally). The
+ * on Rematch: Rematch (player 1 alone without a second pad, locally, or
+ * where a side was the COM's: pcArenaPromptBegin's solo, the one player on
+ * either pad; an online session's two players both choose as ever). The
  * game draws it where the match ended, in its own look (xg-htn.35.150):
  * the battle's dialogue window (versus.c), Battling's text (battling/
  * arena.c), from pcArenaPromptState.
@@ -249,16 +251,18 @@ u32 hwVSyncCount(void);              /* port/src/system: the log's vblank */
 static s32 prompt;        /* 0 none, 1 choosing, 2 Leave decided, 3 Rematch decided */
 static s32 promptFrames;
 static s32 promptPlayers;
+static s32 promptSolo;    /* the one player decides alone, on either pad */
 static u8 promptPick[2];  /* 0 Rematch, 1 Leave */
 static u8 promptReady[2];
 static u16 promptHeld[2];
 
-void pcArenaPromptBegin(void) {
+void pcArenaPromptBegin(int solo) {
     s32 p;
 
     prompt = 1;
     promptFrames = 0;
-    promptPlayers = pcArenaMatchOn() == 2 || isControllerConnected(1) ? 2 : 1;
+    promptSolo = solo && pcArenaMatchOn() != 2;
+    promptPlayers = pcArenaMatchOn() == 2 || (!solo && isControllerConnected(1)) ? 2 : 1;
     for (p = 0; p < 2; p++) {
         promptPick[p] = 0;
         promptReady[p] = 0;
@@ -284,6 +288,9 @@ int pcArenaPromptStep(int* sound) {
     }
     for (p = 0; p < promptPlayers; p++) {
         held = pcPadHeldRemappedPort(p);
+        if (promptSolo && isControllerConnected(1)) {
+            held |= pcPadHeldRemappedPort(1); /* whoever holds a pad (a COM's side has no player) */
+        }
         pressed = held & ~promptHeld[p];
         promptHeld[p] = (u16)held;
         if (promptFrames < PROMPT_WAIT) {

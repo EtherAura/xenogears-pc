@@ -55,6 +55,7 @@ typedef struct {
     char version[16];
     char platform[32];
     char base[512];       /* the manifest's folder (updateBaseUrl) */
+    char fallback[512];   /* asked when base has no answer (updateFallbackUrl); "": none */
     UpdateFetch fetch;
     UpdateDownload download;
     const uint8_t (*keys)[32]; /* NULL: the build's own */

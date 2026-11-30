@@ -305,6 +305,7 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
     s32 wideWantX;
     s32 wideWidth;
     s32 pcPackWindow;
+    s32 pcTallWindow;
 #endif
 
     fieldExectuteMaxCycles += 0x20;
@@ -346,6 +347,8 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
     height = ((s32 (*)(u8*, s32))getDialogParam1)(rawFieldDialogBundle, dialogIndex);
 #ifdef PLATFORM_PC
     pcPackWindow = pcGameTextOn && pcGameTextWindowOverridesScript(rawFieldDialogBundle, dialogIndex);
+    /* Megera's Russian keeps a taller text's height where the game forces 4 lines (its field code: 4 at least) */
+    pcTallWindow = pcPackWindow && pcGameTextTallWindows();
 #endif
 #if !VERSION_JP
     /* US only: the script's window size overrides the text size here too */
@@ -406,6 +409,9 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
                 projX = 0xA0;
             }
             if (pCurrentFieldScriptActor->m80_dialogPortrait != 0xFF && !(flagFromScript & 2)) {
+#ifdef PLATFORM_PC
+                if (!pcTallWindow || height < 4)
+#endif
                 height = 4;
                 if (width < 0x18) {
                     width = 0x18;
@@ -416,6 +422,9 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
             break;
         }
         width = 0x48;
+#ifdef PLATFORM_PC
+        if (!pcTallWindow || height < 4)
+#endif
         height = 4;
         boxY = 0x10;
         projX = 0xA0;
@@ -436,12 +445,18 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
                     width = 0x18;
                 }
                 width += 0x11;
+#ifdef PLATFORM_PC
+                if (!pcTallWindow || height < 4)
+#endif
                 height = 4;
                 boxY = 0x94;
             }
             break;
         }
         width = 0x48;
+#ifdef PLATFORM_PC
+        if (!pcTallWindow || height < 4)
+#endif
         height = 4;
         projX = 0xA0;
         break;
@@ -490,6 +505,9 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
         }
 #endif
         if (p->m80_dialogPortrait != 0xFF && !(flagFromScript & 2)) {
+#ifdef PLATFORM_PC
+            if (!pcTallWindow || height < 4)
+#endif
             height = 4;
         }
     }

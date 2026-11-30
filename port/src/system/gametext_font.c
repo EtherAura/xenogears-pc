@@ -64,7 +64,7 @@ int gtFontEncode(const GtFont* f, int i, uint8_t out[2]) {
 }
 
 int gtFontWide(const GtFont* f, int i) {
-    if (i < f->two) return i >= f->narrow;
+    if (i < f->two) return i >= f->narrow && !(i >= f->narrowFrom && i < f->narrowTo);
     return !(i - f->two < 256 && i - f->two < f->narrow2);
 }
 

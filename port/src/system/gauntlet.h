@@ -92,6 +92,8 @@ int pcGauntletPreset(void);
 void pcGauntletSetPreset(int preset);
 int pcGauntletRecoverySetting(void);
 void pcGauntletSetRecovery(int recovery);
+int pcGauntletAutoSetting(void); /* gauntlet_auto: the COM fights with the party (xg-9rjj.3) */
+void pcGauntletSetAuto(int on);
 /* The preset's bosses (indexes into bosses), the custom one from
  * gauntlet_custom; returns the count (at most max). */
 int pcGauntletSelect(int preset, const PcGauntletBoss* bosses, int count, int* out, int max);

@@ -27,7 +27,10 @@
  * and starts again by a soft reset into the match's canonical start, the one
  * an online session boots into (netplay.c):
  *   - Battling: kernel mode 4, Battling's main menu (BONUS BATTLING >
- *     PLAYER1 VS PLAYER2), with the kept game's story progress (field
+ *     PLAYER1 VS PLAYER2), or the Gear select of the BONUS BATTLING mode
+ *     the menu chose (PLAYER1 VS COM, PLAYER1 VS PLAYER2, COM VS COM; its
+ *     COM level; pcArenaBattlingModeAsked, xg-9rjj.1), with the kept game's
+ *     story progress (field
  *     variable 0: the Gear list) and Battling's records and bonus settings
  *     (gameState + 0x2344); Every Gear as in a field's session; no boot
  *     logo, and asked from the menu its first start shatters the menu's
@@ -42,16 +45,18 @@
  *     before a game was loaded (the title).
  * Each soft reset while the match runs (a Rematch, the player's own
  * Start+Select+L1+R1) starts it again the same way; for a rematch Battling
- * goes straight into the same two Gears' PLAYER1 VS PLAYER2 (its entry bytes,
+ * goes straight into the same two Gears in the same mode (its entry bytes,
  * port/src/game/battling/arena.c). Leave at the match's end (the game's side:
  * port/src/game/main/arena.c), EXIT in Battling's menu, a versus battle
  * that ends without the prompt, or Leave the match in the menu: the kept
  * game is put back at the next vblank, exactly as it was. Save states (and
  * rewind) are off meanwhile (savestate.c stateAvailable). For online matches
  * netplay.c owns the kept game and the negotiated start.
- * XG_ARENA_MATCH=<vblank>:battling | <vblank>:versus,<table>,<config>[,current|new|a.b.c]
+ * XG_ARENA_MATCH=<vblank>:battling[,<mode>[,<level>]] | <vblank>:versus,<table>,<config>[,current|new|a.b.c]
  * | <vblank>:mirror[,current|new|a.b.c] | <vblank>:party,<save>,<save> asks for
- * a match as the menu does, at that vblank (headless runs). A party vs party
+ * a match as the menu does, at that vblank (headless runs). Battling's
+ * <mode> is 1 PLAYER1 VS COM, 2 PLAYER1 VS PLAYER2, 3 COM VS COM (0, the
+ * default: its main menu), <level> the COM level 0..2. A party vs party
  * <save> is <card>.<number>[.<id>[.<id>[.<id>]]]: card 1 or 2, the save's
  * number (No.12 in its title), then the members' character ids in order (the
  * save's own party without them), player 1's first: party,2.12.0.2.4,1.2
@@ -273,6 +278,78 @@ int pcArenaMusicSetting(void) {
 void pcArenaSetMusic(int value) {
     settingsSetInt("arena_music", value >= 0 && value <= ARENA_MUSIC_IDS ? value : 0);
     settingsSave();
+}
+
+int pcArenaBattlingModeSetting(void) {
+    settingsDescribe("arena_battling_mode", "Battle arena: the match Battling starts at, 0 its main menu, 1 Player 1 "
+                                            "vs COM, 2 Player 1 vs Player 2, 3 COM vs COM (their Gear select)");
+    int v = settingsInt("arena_battling_mode", 0);
+    return v >= 0 && v <= 3 ? v : 0;
+}
+
+void pcArenaSetBattlingMode(int mode) {
+    settingsSetInt("arena_battling_mode", mode >= 0 && mode <= 3 ? mode : 0);
+    settingsSave();
+}
+
+int pcArenaComLevelSetting(void) {
+    settingsDescribe("arena_com_level", "Battle modes: the COM's level, 0 Easy, 1 Normal, 2 Hard");
+    int v = settingsInt("arena_com_level", 1);
+    return v >= 0 && v <= 2 ? v : 1;
+}
+
+void pcArenaSetComLevel(int level) {
+    settingsSetInt("arena_com_level", level >= 0 && level <= 2 ? level : 1);
+    settingsSave();
+}
+
+/* ---- COM sides (xg-9rjj; include/pc_arena.h) ----
+ *
+ * Each side of a versus battle is a player's or the COM's (arena_p1_com,
+ * arena_p2_com); an Auto boss gauntlet's party is the COM's (gauntlet_auto).
+ * The game asks while the battle runs (port/src/game/battle/com.c, versus.c):
+ * online the settings are the host's, held for the session (netplay.c's
+ * list), so both games give the same answers. */
+static const char* comKey(int side) {
+    return side ? "arena_p2_com" : "arena_p1_com";
+}
+
+int pcVersusComSetting(int side) {
+    settingsDescribe("arena_p1_com", "Versus battles: player 1's side is the COM's (0/1)");
+    settingsDescribe("arena_p2_com", "Versus battles: player 2's side is the COM's (0/1)");
+    return settingsBool(comKey(side != 0), 0);
+}
+
+void pcVersusSetCom(int side, int on) {
+    settingsSetInt(comKey(side != 0), on != 0);
+    settingsSave();
+}
+
+int pcArenaComShowSetting(void) {
+    settingsDescribe("arena_com_show", "Battle modes: a COM's turns show its command ring, lists and cursor at a "
+                                       "player's pace (1), or it simply acts (0)");
+    return settingsBool("arena_com_show", 0);
+}
+
+void pcArenaSetComShow(int on) {
+    settingsSetInt("arena_com_show", on != 0);
+    settingsSave();
+}
+
+int pcGauntletState(void); /* gauntlet.c (include/pc_gameplay.h) */
+
+int pcComSide(int side) {
+    if (side < 0 || side > 1) return 0;
+    if (pcVersusSession() == PC_VERSUS_IN) return pcVersusComSetting(side);
+    return side == 0 && pcGauntletState() == PC_GAUNTLET_RUNNING && pcGauntletAutoSetting();
+}
+
+int pcComLevel(void) {
+    return pcArenaComLevelSetting();
+}
+
+int pcComShow(void) {
+    return pcArenaComShowSetting();
 }
 
 int pcArenaMusic(int def) {
@@ -556,7 +633,7 @@ void pcVersusApplySavedGears(const XgPartyRecord* party);
 static struct {
     int phase;        /* MATCH_* */
     int kind;         /* ARENA_MATCH_BATTLING, ARENA_MATCH_VERSUS, ARENA_MATCH_MIRROR or ARENA_MATCH_PARTY */
-    int table, config; /* versus: the formation */
+    int table, config; /* versus: the formation; Battling: the mode (0 its menu, 1..3 BONUS BATTLING's) and COM level */
     int party[3];     /* versus: character ids, 255 none */
     int fromSave;     /* versus: the members as the kept game has them */
     int hasRecord;    /* versus: an explicitly selected memory-card party */
@@ -717,6 +794,9 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
     if (kind == ARENA_MATCH_MIRROR || kind == ARENA_MATCH_PARTY) {
         table = VERSUS_MIRROR_TABLE;
         config = VERSUS_MIRROR_CONFIG;
+    }
+    if (kind == ARENA_MATCH_BATTLING && (table < 0 || table > 3 || config < 0 || config > 2)) {
+        return 0;
     }
     if (kind != ARENA_MATCH_BATTLING) {
         int members = 0;
@@ -1029,6 +1109,17 @@ static void versusStart(int kind, const int party[3], int table, int config, int
                config, VERSUS_FIELD, party[0], party[1], party[2]);
 }
 
+/* A Battling match's mode for its first start (pcArenaStartState): taken once,
+ * by battlingMainTask at its main menu's entry (include/pc_arena.h). */
+static int battlingModeAsked, battlingLevelAsked;
+
+int pcArenaBattlingModeAsked(int* comLevel) {
+    int mode = battlingModeAsked;
+    *comLevel = battlingLevelAsked;
+    battlingModeAsked = 0;
+    return mode;
+}
+
 /* options.c portStartState: the match's start, applied to the fresh game. */
 int pcArenaStartState(void) {
     if (S.kind && matchOnline()) {
@@ -1044,10 +1135,12 @@ int pcArenaStartState(void) {
             battlingEntryParams = 1; /* Battling's main menu, as the field's op 0xBF asks */
             battlingEntryMatchType = battlingEntryGear1 = battlingEntryGear2 = 0;
             battlingEntryWinsNeeded = battlingEntryComLevel = 0;
+            battlingModeAsked = M.table; /* and from it the mode's Gear select (battling/arena.c) */
+            battlingLevelAsked = M.config;
         }
-        pcArenaLog("match start: Battling%s (entry %d: match type %d, Gears %d and %d, wins %d)",
+        pcArenaLog("match start: Battling%s (entry %d: match type %d, Gears %d and %d, wins %d; mode %d, COM level %d)",
                    M.rematch ? ", a rematch" : "", battlingEntryParams, battlingEntryMatchType, battlingEntryGear1,
-                   battlingEntryGear2, battlingEntryWinsNeeded);
+                   battlingEntryGear2, battlingEntryWinsNeeded, M.rematch ? 0 : M.table, M.config);
         M.rematch = 0;
     } else {
         versusStart(M.kind, M.party, M.table, M.config, M.hasRecord || M.kind == ARENA_MATCH_PARTY, M.fromSave);
@@ -1186,7 +1279,11 @@ static void envMatch(void) {
     if (strncmp(what, "roster,", 7) == 0) {
         envRoster(what + 7, stage - 1);
     } else if (strncmp(what, "battling", 8) == 0) {
-        pcArenaMatchStart(ARENA_MATCH_BATTLING, 0, 0, NULL, 0);
+        int mode = 0, level = 1;
+        if (what[8] == ',') sscanf(what + 9, "%d,%d", &mode, &level);
+        if (!pcArenaMatchStart(ARENA_MATCH_BATTLING, mode, level, NULL, 0)) {
+            fprintf(stderr, "arena: XG_ARENA_MATCH: battling,<mode 0..3>,<COM level 0..2>\n");
+        }
     } else if (strncmp(what, "party,", 6) == 0) {
         static XgPartyRecord envSides[2];
         XgPartyRecord* sides = envSides;

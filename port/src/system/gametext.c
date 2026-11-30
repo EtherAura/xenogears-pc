@@ -448,6 +448,7 @@ static int sourceFontReady(int src) {
             fonts.src[src].data = NULL;
             return 0;
         }
+        gtImageFontWidths(im, &fonts.src[src].font);
         fonts.src[src].fingerprint = fnv(FNV_START, fonts.src[src].data, (size_t)fonts.src[src].size);
         gtBankSetFont(src == SRC_IMAGE ? GT_BANK_IMAGE : GT_BANK_OTHER, &fonts.src[src].font);
     }
@@ -571,9 +572,9 @@ static void sourceTableSet(SourceTable* s, int src, GtImage* image, uint8_t* blo
     if (gtImageAtelierFrench(image)) {
         s->layout = (GtLayout){1, fieldWindow ? GT_WINDOWS_GROW : GT_WINDOWS_NATIVE, 2, 4};
         s->id = fnv(s->id, &s->layout, sizeof(s->layout));
-    } else if (gtImageJ2cChinese(image) && fieldWindow) {
+    } else if ((gtImageJ2cChinese(image) || gtImageMegeraRussian(image)) && fieldWindow) {
         /* Its scripts size the windows for its lines, and the running release's scripts stay: a field window grows
-         * to the line, printed in the game's own fixed widths (Disc 2's opening narration needs it). */
+         * to the line, printed in the game's own fixed widths (737's Disc 2 opening narration needs it). */
         s->layout = (GtLayout){0, GT_WINDOWS_GROW, 0, 0};
         s->id = fnv(s->id, &s->layout, sizeof(s->layout));
     }
@@ -1375,7 +1376,8 @@ u8* pcGameTextString(u8* table, s32 index) {
 s32 pcGameTextWindowOverridesScript(u8* table, s32 index) {
     if (cfg.source[GT_DIALOGUE] == GT_SOURCE_IMAGE) {
         GtImage* im = textImage(currentDisc());
-        return (gtImageAtelierFrench(im) || gtImageJ2cChinese(im)) && pcGameTextWindow(table, index, 0) >= 0;
+        return (gtImageAtelierFrench(im) || gtImageJ2cChinese(im) || gtImageMegeraRussian(im)) &&
+               pcGameTextWindow(table, index, 0) >= 0;
     }
     if (cfg.source[GT_DIALOGUE] != GT_SOURCE_PACK) return 0;
     GtPack* pack = categoryPack(GT_DIALOGUE);
@@ -1384,6 +1386,10 @@ s32 pcGameTextWindowOverridesScript(u8* table, s32 index) {
     gtPackLayout(pack, &layout);
     return (layout.windows == GT_WINDOWS_PACK || layout.windows == GT_WINDOWS_GROW) &&
            pcGameTextWindow(table, index, 0) >= 0;
+}
+
+s32 pcGameTextTallWindows(void) {
+    return cfg.source[GT_DIALOGUE] == GT_SOURCE_IMAGE && gtImageMegeraRussian(textImage(currentDisc()));
 }
 
 s32 pcGameTextWindow(u8* table, s32 index, s32 which) {

@@ -30,7 +30,7 @@ static struct {
     SDL_Thread* thread;
     SDL_AtomicInt done;
     UpdateFetch fetch;
-    char base[512], current[16], skip[16];
+    char base[512], fallback[512], current[16], skip[16];
     unsigned look; /* vblanks until the daily rule is looked at again */
     char url[512];
 } U;
@@ -56,8 +56,8 @@ UpdateSetting updateSetting(void) {
 void updateSetSetting(UpdateSetting s) {
     static const char* const WORDS[] = {"ask", "on", "off"};
     settingsDescribe("update_check", "update_check: on checks for a new version of the port once a day (two small "
-                                     "files from GitHub, nothing about you sent), off never, ask (default) asks "
-                                     "before the game starts");
+                                     "files from GitHub, or from the project's site when GitHub has no answer; "
+                                     "nothing about you sent), off never, ask (default) asks before the game starts");
     settingsSet("update_check", WORDS[s]);
     settingsSave();
 }
@@ -178,6 +178,31 @@ UpdateOutcome updateCheckWith(UpdateFetch fetch, const char* base, const uint8_t
     return updateCheckManifest(fetch, base, keys, keyCount, current, skip, st, NULL);
 }
 
+/* No answer from a folder: the request failed, or the manifest is not there. An untrusted or unreadable
+ * manifest is an answer, and the backup address is not asked. */
+static int unanswered(UpdateOutcome o) {
+    return o == UPDATE_FAILED || o == UPDATE_NO_MANIFEST;
+}
+
+UpdateOutcome updateCheckFrom(UpdateFetch fetch, const char* base, const char* fallback, const uint8_t (*keys)[32],
+                              int keyCount, const char* current, const char* skip, UpdateStatus* st,
+                              UpdateManifest* out) {
+    UpdateOutcome o = updateCheckManifest(fetch, base, keys, keyCount, current, skip, st, out);
+    if (fallback == NULL || fallback[0] == '\0' || !unanswered(o)) return o;
+    UpdateStatus first = *st;
+    char why[sizeof st->why];
+    o = updateCheckManifest(fetch, fallback, keys, keyCount, current, skip, st, out);
+    if (!unanswered(o)) {
+        snprintf(why, sizeof why, "%.200s (from the backup address)", st->why);
+        copy(st->why, sizeof st->why, why);
+        return o;
+    }
+    snprintf(why, sizeof why, "%.130s; the backup address: %.100s", first.why, st->why);
+    *st = first;
+    copy(st->why, sizeof st->why, why);
+    return st->outcome;
+}
+
 /* ---- the rules -------------------------------------------------------------------------------- */
 
 const char* updateBlocked(void) {
@@ -215,6 +240,10 @@ const char* updateBaseUrl(void) {
         snprintf(U.url, sizeof U.url, "%s", UPDATE_DEFAULT_URL);
     }
     return U.url;
+}
+
+const char* updateFallbackUrl(void) {
+    return strcmp(updateBaseUrl(), UPDATE_DEFAULT_URL) == 0 ? UPDATE_FALLBACK_URL : NULL;
 }
 
 /* ---- the state -------------------------------------------------------------------------------- */
@@ -320,7 +349,8 @@ static void take(void) {
 
 static int SDLCALL checkThread(void* unused) {
     (void)unused;
-    updateCheckWith(U.fetch, U.base, T.keys, T.keyCount, U.current, U.skip[0] ? U.skip : NULL, &U.pending);
+    updateCheckFrom(U.fetch, U.base, U.fallback[0] ? U.fallback : NULL, T.keys, T.keyCount, U.current,
+                    U.skip[0] ? U.skip : NULL, &U.pending, NULL);
     SDL_SetAtomicInt(&U.done, 1);
     return 0;
 }
@@ -349,6 +379,7 @@ int updateStart(int force) {
         return 0;
     }
     copy(U.base, sizeof U.base, updateBaseUrl());
+    copy(U.fallback, sizeof U.fallback, updateFallbackUrl());
     copy(U.current, sizeof U.current, releaseVersion());
     copy(U.skip, sizeof U.skip, settingsGet("update_skip"));
     fprintf(stderr, "update: checking %s%s (%s)\n", U.base, UPDATE_MANIFEST_NAME, name);

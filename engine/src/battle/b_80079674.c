@@ -2242,6 +2242,7 @@ void setupTurnRenderLoop(u8 entity) {
         pcResumeDone(); /* a stackless load: the command loop goes on (include/pc_state.h) */
         goto commandLoop;
     }
+    pcComTurnBegin(entity); /* a COM's fighter takes the turn itself (port/src/game/battle/com.c) */
     battleVar2->m2EA_notDefending = 1;
     battleVar2->m2E9_targetConfirmed = 0;
     battleVar2->m2DE_actionDone = 0;
@@ -2427,5 +2428,6 @@ void setupTurnRenderLoop(u8 entity) {
     battleBssBlock.mA78_startPlayingAttackAnimationVar0 = 0;
 #ifdef PLATFORM_PC
     pcVersusPartySelection(0);
+    pcComTurnEnd();
 #endif
 }

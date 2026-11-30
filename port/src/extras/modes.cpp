@@ -45,7 +45,7 @@ void drawGauntlet(const Area& area) {
 }
 
 const Viewer arena = {
-    "battle-arena", N_("Battle arena"), N_("Two-player Gear Battling, local or online."), 1,
+    "battle-arena", N_("Battle arena"), N_("Gear Battling against a player or the COM, local or online."), 1,
     openArenaMode, closeArena, drawArenaMode<menu::ArenaPart::Battling>, backArenaMode, nullptr,
     nullptr, nullptr, nullptr, nullptr, nullptr, true, true,
 };

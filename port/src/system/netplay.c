@@ -325,6 +325,12 @@ static void logicList(NpSession* s) {
     logicAdd(s, "arena_opponent_hp", 0, 1, K_BOOL, pcVersusOpponentHpSetting() != 0);
     /* the stage of party vs party: one of the list's (the joiner checks it is) */
     logicAdd(s, "arena_stage", 1, STAGE_VALUES, K_STAGE, pcArenaStageSetting());
+    /* COM sides (xg-9rjj): whose each side is, how well the COM fights and whether its turns
+     * take a player's time are all the game's course */
+    logicAdd(s, "arena_p1_com", 0, 1, K_BOOL, pcVersusComSetting(0) != 0);
+    logicAdd(s, "arena_p2_com", 0, 1, K_BOOL, pcVersusComSetting(1) != 0);
+    logicAdd(s, "arena_com_level", 0, 2, K_INT, pcArenaComLevelSetting());
+    logicAdd(s, "arena_com_show", 0, 1, K_BOOL, pcArenaComShowSetting() != 0);
 }
 
 /* A stage setting's value is one of this game's list (system/arena.c). */

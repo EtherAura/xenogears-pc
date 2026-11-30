@@ -86,6 +86,15 @@ const char* gtImageRegion(const GtImage* im) { return im ? im->info.region : "";
 int gtImageDisc(const GtImage* im) { return im ? im->info.disc : 0; }
 int gtImageAtelierFrench(const GtImage* im) { return im && im->info.atelierFrench; }
 int gtImageJ2cChinese(const GtImage* im) { return im && im->info.j2cChinese; }
+int gtImageMegeraRussian(const GtImage* im) { return im && im->info.megeraRussian; }
+
+/* Megera's executable gives its Cyrillic lower case (codes 93 to B6) the narrow width: its getDialogFontCharacterWidth
+ * jumps to a check of its own at 0x800180FC, after the game's (codes below the header's narrow count). */
+void gtImageFontWidths(const GtImage* im, GtFont* f) {
+    if (!gtImageMegeraRussian(im) || f == NULL) return;
+    f->narrowFrom = 0x93 - f->first;
+    f->narrowTo = 0xB7 - f->first;
+}
 
 /* File `file` (from 1) of directory `dir`, whole sectors (an LZSS stream may
  * run into the padding, as the game's loader reads it). */

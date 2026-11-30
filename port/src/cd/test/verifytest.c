@@ -205,9 +205,15 @@ int main(int argc, char** argv) {
     CHECK(!cdFindImageBeside(game, "US", 2, found, sizeof found));
     CHECK(!cdFindImageBeside("", "JP", 1, found, sizeof found) && !cdFindImageBeside(NULL, "JP", 1, found, sizeof found));
     /* Optional compatibility check with player-provided Atelier 1.1 images, Perfect Works 0.11.4 full presets
-     * given as pw:<path> (xg-g0ra.7) and 737's Chinese J2C 1.21 images as j2c:<path>: read as text sources,
-     * refused as game discs. */
+     * given as pw:<path> (xg-g0ra.7), 737's Chinese J2C 1.21 images as j2c:<path> and Megera's Russian discs as
+     * ru:<path>: read as text sources, refused as game discs. */
     for (int i = 2; i < argc; i++) {
+        if (!strncmp(argv[i], "ru:", 3)) {
+            CHECK(textIndex(argv[i] + 3, &info[0], why, sizeof why) && info[0].megeraRussian &&
+                  !strcmp(info[0].region, "US") && !info[0].atelierFrench && !info[0].perfectWorks);
+            CHECK(!cdVerifyImage(argv[i] + 3, &info[0], why, sizeof why) && strstr(why, "boot executable"));
+            continue;
+        }
         int pw = !strncmp(argv[i], "pw:", 3), j2c = !strncmp(argv[i], "j2c:", 4);
         const char* path = argv[i] + (pw ? 3 : j2c ? 4 : 0);
         CHECK(textIndex(path, &info[0], why, sizeof why) &&

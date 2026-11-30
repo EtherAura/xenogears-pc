@@ -404,9 +404,21 @@ static const char* difficulty(void) {
     return "normal";
 }
 
+/* Auto (xg-9rjj.3): the COM fights with the party (include/pc_arena.h pcComSide). */
+int pcGauntletAutoSetting(void) {
+    settingsDescribe("gauntlet_auto", "Boss gauntlet: the COM fights with the party (0/1)");
+    return settingsBool("gauntlet_auto", 0);
+}
+
+void pcGauntletSetAuto(int on) {
+    settingsSetInt("gauntlet_auto", on != 0);
+    settingsSave();
+}
+
 static void writeRecord(uint32_t vblanks) {
     const char* path = pcGauntletRecordsPath();
     if (path == NULL) return;
+    if (pcGauntletAutoSetting()) return; /* the records are the player's own clears */
     char when[24];
     time_t t = time(NULL);
     struct tm* tm = localtime(&t);

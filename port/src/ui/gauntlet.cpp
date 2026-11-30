@@ -18,6 +18,7 @@
 #include "skin.h"
 
 extern "C" {
+#include "system/arena.h"
 #include "system/gauntlet.h"
 #include "cd/cd.h"
 }
@@ -216,6 +217,22 @@ void gauntletSection(void (*resumeGame)()) {
     int recovery = pcGauntletRecoverySetting();
     int recoveryPicked = pick(N_("Recovery"), "##gauntlet_recovery", recoveryLabels, PC_GAUNTLET_RECOVERIES, recovery);
     if (recoveryPicked != recovery) pcGauntletSetRecovery(recovery = recoveryPicked);
+    // Auto (xg-9rjj.3): the COM fights with the party (port/src/game/battle/com.c); its level and
+    // whether its turns show are the battle modes' own settings.
+    static const char* const fighters[2] = {N_("Player"), N_("COM")};
+    static const char* const levels[3] = {N_("Easy"), N_("Normal"), N_("Hard")};
+    static const char* const turns[2] = {N_("Act at once"), N_("Show its choices")};
+    int com = pcGauntletAutoSetting() != 0;
+    int comPicked = pick(N_("Party fights by"), "##gauntlet_auto", fighters, 2, com);
+    if (comPicked != com) pcGauntletSetAuto(com = comPicked);
+    if (com) {
+        int level = pcArenaComLevelSetting();
+        int levelPicked = pick(N_("COM level"), "##gauntlet_com_level", levels, 3, level);
+        if (levelPicked != level) pcArenaSetComLevel(levelPicked);
+        int show = pcArenaComShowSetting() != 0;
+        int showPicked = pick(N_("COM turns"), "##gauntlet_com_show", turns, 2, show);
+        if (showPicked != show) pcArenaSetComShow(showPicked);
+    }
     const char* why = nullptr;
     bool available = pcGauntletLaunchAvailable(&why) != 0;
     ImGui::BeginDisabled(!available || fights <= 0);
@@ -232,6 +249,7 @@ void gauntletSection(void (*resumeGame)()) {
     if (G.scanned && G.discs != 0 && G.discs != 3) {
         hint("Only disc %d is configured. The boss list uses that disc.", G.discs == 1 ? 1 : 2);
     }
+    if (com) hint("The COM fights with your party while you watch. Its clears are not kept as records.");
     hint("When you leave the gauntlet, play resumes where you were.");
     hint("Between fights: Full restores HP, EP, Gear HP and fuel; None keeps them as the fight left them; "
          "25%% or 50%% of each maximum; Revive only brings a knocked-out member back at 10%% HP. Items used "

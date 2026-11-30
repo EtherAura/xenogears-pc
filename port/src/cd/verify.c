@@ -3,6 +3,7 @@
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 
@@ -120,6 +121,36 @@ static int j2cIndex(const CdImageInfo* info, const uint8_t* table, const uint8_t
     return 0;
 }
 
+/* RGR Studio's Russian translation of the US release, in Megera's edition (RGdb RUS-01632, edition B: its own discs,
+ * booting XENOGEAR.EXE), moved 3214 files and wrote where they went in its executable's copy of the file table only
+ * (00/02 from +0x804, the game's discFileTable at 0x80010004); the table at sector 24 is still the retail one.
+ * Measured on both of its images:
+ * the retail table and directories, its executable whole. The executable's table becomes the image's. Booting them
+ * stays refused: they change the game's code. */
+static int megeraIndex(CdDisc* d, const CdImageInfo* info, uint8_t* table, const uint8_t* dirs) {
+    static const struct { int disc; uint32_t fileCrc, dirCrc, exeCrc; } editions[] = {
+        {1, 0x0bf6d113, 0xcb8f1e5b, 0x12da4727}, {2, 0x582759d6, 0xcc6fd9e9, 0x877754d6},
+    };
+    enum { EXE_BYTES = 303104, EXE_TABLE = 0x804 };
+    size_t k = 0;
+    while (k < SDL_arraysize(editions) &&
+           (info->disc != editions[k].disc || SDL_crc32(0, table, CD_FILE_TABLE_BYTES) != editions[k].fileCrc ||
+            SDL_crc32(0, dirs, CD_DIRECTORY_BYTES) != editions[k].dirCrc))
+        k++;
+    if (k == SDL_arraysize(editions)) return 0;
+    unsigned entry = u16(dirs) - 1 + 2 - 1; /* 00/02 */
+    const uint8_t* e = table + entry * 7;
+    unsigned lba = e[0] | (unsigned)e[1] << 8 | (unsigned)e[2] << 16;
+    if (u32(e + 3) != EXE_BYTES) return 0;
+    uint8_t* exe = malloc(EXE_BYTES);
+    int ok = exe != NULL;
+    for (unsigned i = 0; ok && i < EXE_BYTES / 2048; i++) ok = user(d, (int)(lba + i), exe + 2048 * i);
+    ok = ok && SDL_crc32(0, exe, EXE_BYTES) == editions[k].exeCrc;
+    if (ok) memcpy(table, exe + EXE_TABLE, CD_FILE_TABLE_BYTES);
+    free(exe);
+    return ok;
+}
+
 int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table[CD_FILE_TABLE_BYTES],
                      uint8_t dirs[CD_DIRECTORY_BYTES], char* why, size_t size) {
     if (size)
@@ -128,6 +159,7 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
     CdImageInfo found = {0};
     uint8_t id[2048];
     const char* problem = NULL;
+    int megera = 0; /* boots XENOGEAR.EXE: Megera's, if its executable says so */
     found.sectors = discSectorCount(d);
     if (!user(d, 23, id) || memcmp(id, "DS0", 3) || (id[3] != '1' && id[3] != '2') || memcmp(id + 4, "_XENOGEARS", 10))
         problem = "No Xenogears disc identity at sector 23. Choose a complete raw disc image.";
@@ -142,7 +174,10 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
                 strcpy(found.region, "US");
             else if (!strcmp(found.boot, expectedJP))
                 strcpy(found.region, "JP");
-            else
+            else if (textSource && !strcmp(found.boot, "XENOGEAR.EXE")) {
+                strcpy(found.region, "US");
+                megera = 1;
+            } else
                 problem = "The boot executable does not match a supported US/JP Xenogears disc identity.";
         }
     }
@@ -151,6 +186,12 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
             problem = "Cannot read the complete Xenogears file table.";
     if (!problem && !user(d, 40, dirs))
         problem = "Cannot read the Xenogears directory table.";
+    if (!problem && megera) {
+        if (megeraIndex(d, &found, table, dirs))
+            found.megeraRussian = 1;
+        else
+            problem = "The boot executable does not match a supported US/JP Xenogears disc identity.";
+    }
     if (!problem) {
         if (textSource && atelierIndex(&found, table, dirs)) {
             /* The patch occupies retail-empty entries 280 through 381. */

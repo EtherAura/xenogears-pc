@@ -237,6 +237,7 @@ static int rosterTargetPool(const sBattleScriptContext* strike) {
 
 static void resolveRosterTargets(u8 entity) {
     u16 present = 0;
+    u16 allies = 0; /* the acting enemy's own team, itself too */
     u16 candidates[TARGET_POOLS][11];
     int counts[TARGET_POOLS] = {0};
     int i;
@@ -249,6 +250,7 @@ static void resolveRosterTargets(u8 entity) {
         if (!isBattleSlotFilled.m0_isBattleSlotFilled[i] || battleVisualEntities[i].m3_hidden) continue;
         bit = characterIdToTargetBitmask(i);
         present |= bit;
+        if (pcArenaRosterSide(i) == pcArenaRosterSide(entity)) allies |= bit;
         ko = (apConfigArray[i].m1_gearState ? target->mA4_gear.m7C_statusFlags : target->m0_base.m7C_statusFlags[0]) & 0x8000;
         pool = pcArenaRosterSide(i) == pcArenaRosterSide(entity) ? (ko ? FALLEN_ALLY : LIVING_ALLY) : OPPONENT;
         if (pool != FALLEN_ALLY && (ko || isEntityReadyForBattle[i] == 0xFF)) continue;
@@ -258,17 +260,21 @@ static void resolveRosterTargets(u8 entity) {
         sBattleScriptContext* c = &battleScriptContext[i];
         const sBattleScriptContext* strike = c;
         int pool;
+        u16 allowed = present;
         if (c->m0_attackType != 1 && c->m0_attackType != 2) continue;
-        c->m6_mask &= present;
-        if (c->m6_mask) continue;
         if (c->m0_attackType == 2 && i + 1 < 32 && c[1].m0_attackType == 1) {
             strike = &c[1];
-            if (strike->m6_mask & present) {
-                c->m6_mask = strike->m6_mask & present;
-                continue;
-            }
         }
         pool = rosterTargetPool(strike);
+        /* a heal, a cure or a revive stays on the enemy's own team: the fixed slot its story
+         * script names can hold an opponent here (xg-9rjj) */
+        if (pool != OPPONENT) allowed &= allies;
+        c->m6_mask &= allowed;
+        if (c->m6_mask) continue;
+        if (strike != c && (strike->m6_mask & allowed)) {
+            c->m6_mask = strike->m6_mask & allowed;
+            continue;
+        }
         if (c->m0_attackType == 1 && i > 0 && c[-1].m0_attackType == 2) {
             int j;
             for (j = 0; j < counts[pool]; j++) c->m6_mask |= c[-1].m6_mask & candidates[pool][j];
@@ -1020,6 +1026,10 @@ int pcVersusEnemyItemPad2(void) {
 int pcVersusPrivateSelection(void) {
     int player = choosing ? choosingPort + 1 : partySelection;
     int viewer = pcVersusPerspective();
+    if (pcComTurnOn()) {
+        /* a COM's turn (com.c): shown to both players or to neither, as the match's setting says */
+        return pcComTurnHidden();
+    }
     return viewer != 0 && player != 0 && player != viewer;
 }
 
@@ -1913,7 +1923,9 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
         for (i = 0; i < ARENA_ROSTER_ITEMS; i++) hasItems |= inventory[i] != 0;
     }
     if (pcVersusSession() == PC_VERSUS_IN) clearEntityFlag15A_1(entity);
-    if (pcVersusSession() != PC_VERSUS_IN || isControllerConnected(choosingPort) == 0 ||
+    /* the game's own turn: no versus battle, no pad to choose with, the enemy's side the COM's
+     * (xg-9rjj.2), or a status that takes the choice away */
+    if (pcVersusSession() != PC_VERSUS_IN || isControllerConnected(choosingPort) == 0 || pcComSide(choosingPort) ||
         (actor->m0_base.m7C_statusFlags[0] & 0x2080) || (actor->m0_base.m7C_statusFlags[2] & 0x3000)) {
         executeMonsterScript(entity, status);
         resolveRosterTargets(entity);
@@ -2403,7 +2415,7 @@ static void matchPrompt(const u8* result) {
     s32 sound;
     s32 d;
 
-    pcArenaPromptBegin();
+    pcArenaPromptBegin(pcComSide(0) || pcComSide(1)); /* a COM's side: the one player decides (both, online) */
     promptShownPick[0] = promptShownPick[1] = -1; /* printed at once */
     for (;;) {
         promptUpdate(result);
@@ -2449,7 +2461,8 @@ void pcVersusBattleOver(void) {
                                                      !battleVar1->mB8_isDialogWindowInitialized2[WINDOW] ? "free" : "busy");
     if (pcArenaMatchOn()) {
         /* the window for the prompt's lines too (matchPrompt); a whole line a step */
-        opened = openWindowSized(line, 1 + (pcArenaMatchOn() == 2 || isControllerConnected(1) ? 2 : 1), PROMPT_UNITS, -1, -1);
+        opened = openWindowSized(line, 1 + (pcArenaMatchOn() == 2 || (isControllerConnected(1) && !pcComSide(0) && !pcComSide(1)) ? 2 : 1),
+                                 PROMPT_UNITS, -1, -1);
         if (opened) {
             window.m68_charsPerStep = 0xFF;
         }

@@ -38,12 +38,18 @@
  * level, from the match's start: the game's soft reset into Battling, its
  * entry bytes (battlingEntryParams and the five after it, main's data, which
  * a soft reset keeps, as on the PS1; on the PC each is an object of its own,
- * so each is written by its name) asking for the PC's own entry 3, PLAYER1
- * VS PLAYER2 without the menus (src/battling/bl_80083DCC.c battlingMainTask,
- * match type 3).
+ * so each is written by its name) asking for the PC's own entry 3, the
+ * bout's mode without the menus (src/battling/bl_80083DCC.c battlingMainTask,
+ * match type 3 PLAYER1 VS PLAYER2, 4 PLAYER1 VS COM, 5 COM VS COM).
  * Leave: the platform takes the game back (the kept game, or the session's
- * end). Without a match, or another mode than PLAYER1 VS PLAYER2, nothing
- * changes.
+ * end). Against the COM, or COM against COM, player 1 decides alone. Without
+ * a match, or in another mode than BONUS BATTLING's three, nothing changes.
+ *
+ * The mode (xg-9rjj.1): a match the menu asked for one of BONUS BATTLING's
+ * modes (PLAYER1 VS COM, PLAYER1 VS PLAYER2, COM VS COM) starts at that
+ * mode's Gear select, as BONUS BATTLING opens it, with the COM level the menu
+ * chose; cancelling it goes back to BONUS BATTLING, on that mode. Otherwise
+ * Battling starts at its main menu, as the reception starts it.
  */
 #include "common.h"
 #include "pc_retail_heap.h"
@@ -56,6 +62,13 @@
 
 #define ENTRY_REMATCH 3 /* battlingEntryParams[0]: neither the menu (1) nor a story fight (2, 0 once taken) */
 #define MATCH_PVP 3     /* battlingEntryParams[1]: PLAYER1 VS PLAYER2 (the PC's) */
+#define MATCH_PVC 4     /* PLAYER1 VS COM (the PC's) */
+#define MATCH_CVC 5     /* COM VS COM (the PC's) */
+#define MODE_PVC 1      /* battlingGameMode: BONUS BATTLING's PLAYER1 VS COM, */
+#define MODE_PVP 2      /* PLAYER1 VS PLAYER2 */
+#define MODE_CVC 3      /* and COM VS COM */
+#define MENU_MAIN 3     /* battlingMenus: the main menu, */
+#define MENU_BONUS 4    /* BONUS BATTLING (its first item; its modes 1-3 in order) */
 
 extern u8 battlingEntryParams;     /* the entry's kind */
 extern u8 battlingEntryMatchType;  /* battlingEntryParams[1] on the PS1 */
@@ -67,8 +80,11 @@ extern s32 battlingGameMode;
 extern BattlingGear battlingGear1;
 extern BattlingGear battlingGear2;
 extern BattlingSettings battlingSettings;
+extern BattlingMenu battlingMenus[8];
 void playBattlingSfx(s32 id);
+void startBattlingGearSelect(s32 mode); /* src/battling/bl_8007E528.c */
 void softReboot(void); /* src/main/kernel.c */
+int pcArenaBattlingModeAsked(int* comLevel); /* platform (system/arena.c) */
 
 /* ---- the music ---- */
 
@@ -198,15 +214,30 @@ static void promptDraw(void) {
     battlingTextB = b;
 }
 
+/* battlingMainTask, at the main menu's entry: the match's mode, once. */
+void pcArenaBattlingOpenMode(void) {
+    int level = 0;
+    int mode = pcArenaBattlingModeAsked(&level);
+
+    if (mode < MODE_PVC || mode > MODE_CVC) {
+        return;
+    }
+    battlingSettings.m0_comLevel = (u8)level;
+    battlingMenus[MENU_MAIN].m12_selected = 0;           /* BONUS BATTLING */
+    battlingMenus[MENU_BONUS].m12_selected = mode - 1;   /* on this mode, back from its Gear select */
+    startBattlingGearSelect(mode);
+    pcArenaLog("Battling: the match's mode %d at its Gear select, COM level %d", mode, level);
+}
+
 int pcArenaBattlingVictory(void) {
     int sound;
     int d;
 
-    if (battlingGameMode != 2 || !pcArenaMatchOn()) {
+    if (battlingGameMode < MODE_PVC || battlingGameMode > MODE_CVC || !pcArenaMatchOn()) {
         return 0;
     }
     if (!pcArenaPromptActive()) {
-        pcArenaPromptBegin();
+        pcArenaPromptBegin(battlingGameMode != MODE_PVP); /* against the COM: player 1 alone */
     }
     d = pcArenaPromptStep(&sound);
     if (sound == PC_PROMPT_SOUND_MOVE) {
@@ -218,13 +249,13 @@ int pcArenaBattlingVictory(void) {
     }
     if (d == PC_PROMPT_REMATCH) {
         battlingEntryParams = ENTRY_REMATCH;
-        battlingEntryMatchType = MATCH_PVP;
+        battlingEntryMatchType = battlingGameMode == MODE_PVP ? MATCH_PVP : battlingGameMode == MODE_PVC ? MATCH_PVC : MATCH_CVC;
         battlingEntryGear1 = battlingGear1.m909_gearId;
         battlingEntryGear2 = battlingGear2.m909_gearId;
         battlingEntryWinsNeeded = battlingSettings.m7_winsNeeded;
         battlingEntryComLevel = battlingSettings.m0_comLevel;
-        pcArenaLog("rematch: Gears %d and %d, %d wins needed", battlingEntryGear1, battlingEntryGear2,
-                   battlingEntryWinsNeeded);
+        pcArenaLog("rematch: mode %d, Gears %d and %d, %d wins needed, COM level %d", battlingGameMode,
+                   battlingEntryGear1, battlingEntryGear2, battlingEntryWinsNeeded, battlingEntryComLevel);
         pcArenaMatchRematch();
         softReboot();
     } else if (d == PC_PROMPT_LEAVE) {

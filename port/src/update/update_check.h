@@ -22,11 +22,21 @@
  *                     release page
  *   update_skip       a version the player skipped: no note and no notice for it
  * XG_UPDATE_URL=https://.../  where the two files are fetched from (a folder,
- *                     its trailing / added) instead of the latest release's
+ *                     its trailing / added) instead of the latest release's;
+ *                     no backup address then
  * XG_UPDATE_SHOW=<version>  the notice as if a check had found that version
  *                     (the menu's screenshots); it makes no request
  * XG_UPDATE_ASK=1    the question even where it is never asked (a development
  *                     build, a headless run: its screenshots); the answer is kept
+ *
+ * The backup address (xg-wkzu.1): when the latest release's folder has no
+ * answer (a failed request, or no manifest there: GitHub unreachable, or the
+ * repository gone), the same two files are asked of UPDATE_FALLBACK_URL, the
+ * project's own site, before the check gives up. Only a release made before
+ * such a day can know where to look, so every release carries it; the site
+ * serves nothing there until it is needed. The signature is what is trusted,
+ * not the host: a manifest from either must verify with a key this build
+ * trusts, and its download= names where its files are.
  *
  * Never in a development build (release.h: RELEASE_DEV), a headless run
  * (XG_HEADLESS) or a netplay session. Network errors are written to the log
@@ -49,6 +59,7 @@ extern "C" {
 #endif
 
 #define UPDATE_DEFAULT_URL "https://github.com/EtherAura/xenogears-pc/releases/latest/download/"
+#define UPDATE_FALLBACK_URL "https://exodus.agartha.digital/update/"
 #define UPDATE_DAY (24 * 60 * 60)
 
 typedef enum { UPDATE_ASK, UPDATE_ON, UPDATE_OFF } UpdateSetting;
@@ -115,6 +126,13 @@ UpdateOutcome updateCheckWith(UpdateFetch fetch, const char* base, const uint8_t
  * LATEST, SKIPPED, NOT_OFFERED): what an install downloads (update_install.c). */
 UpdateOutcome updateCheckManifest(UpdateFetch fetch, const char* base, const uint8_t (*keys)[32], int keyCount,
                                   const char* current, const char* skip, UpdateStatus* st, UpdateManifest* out);
+/* updateCheckManifest from base, then, when base had no answer (FAILED or
+ * NO_MANIFEST) and fallback is not NULL, from fallback: its outcome when it
+ * answered (the why says it came from the backup address), else base's
+ * outcome with both reasons. */
+UpdateOutcome updateCheckFrom(UpdateFetch fetch, const char* base, const char* fallback, const uint8_t (*keys)[32],
+                              int keyCount, const char* current, const char* skip, UpdateStatus* st,
+                              UpdateManifest* out);
 
 /* Why no check may run in this process, or NULL: a development build, a
  * headless run, a netplay session (the setting is not looked at). */
@@ -153,6 +171,9 @@ int updateFetchAbort(void);
 
 /* The base URL in use (XG_UPDATE_URL or the latest release's). */
 const char* updateBaseUrl(void);
+/* The backup address asked when the base has no answer: UPDATE_FALLBACK_URL
+ * while the base is the latest release's, NULL under XG_UPDATE_URL. */
+const char* updateFallbackUrl(void);
 
 /* For the tests: the process's state as at its start (no check, nothing taken
  * in), and the fetcher and keys updateStart's check uses instead of the
