@@ -20,7 +20,7 @@ Part of **-Project Exodus-**.
 
 ## Start your full Xenogears playthrough on PC
 
-Both discs are supported on Linux and Windows. We expect the main story to be playable from New Game through the credits, and the current release fixes a known late-game freeze by default.
+Both discs are supported on Linux and Windows. The main story is playable from New Game through the credits, and the current release fixes a known late-game freeze by default.
 
 Bring your own US or Japanese PlayStation disc images. If you reach the credits, we’d love to hear which platform and disc region you played.
 
