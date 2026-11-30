@@ -57,7 +57,7 @@
 //   15     the characters' shadows, laid on the ground;
 //   16, 17 the shadows smoothed along surfaces;
 //   24     with the sprites in the light (CHARACTERS), after 9: each sprite
-//          pixel's sun, rim and shade at its feet, into `terms`;
+//          pixel's sun and shade at its feet, into `terms`;
 //   18     the fog's colour: one group sums the grid into the frame's block;
 //   22, 23 light shafts, on the quarter grid: their sources, then each
 //          quarter pixel gathers them back toward the sun;
@@ -346,17 +346,17 @@ const vec3 FOG_NEUTRAL = vec3(0.66, 0.70, 0.76);
 const float VIGNETTE_FROM = 0.45;
 const float FIGURE_HEIGHT = 96.0, FIGURE_WIDTH = 32.0, FIGURE_DEPTH = 0.15, GROUND_DEPTH = 0.05;
 const float FIGURE_FADE = 0.8 * FIGURE_HEIGHT, FIGURE_FADE_TO = 0.15;
-// The sprites in the lighting (xg-rgcf.5.19, "rounded + rim" from
-// the prototypes): each row of a sprite lit by the
+// The sprites in the lighting (xg-rgcf.5.19, "rounded" from the
+// prototypes): each row of a sprite lit by the
 // sun as a cylinder facing the camera, with a soft wrap, relative to the row's
-// mean (FIGURE_ROUND at Medium); a thin edge toward the sun (FIGURE_RIM steps
-// of a PS1 pixel, FIGURE_RIM_GAIN of the sprite's own colour in the sun's);
-// the scenery's shade at the sprite's feet, fading up it as the shadows do
-// (FIGURE_SHADE of it, at most FIGURE_SHADE_MOST); the farthest a row is
-// scanned each way (PS1 pixels); the glow from what is near white only, at a
-// share of the scenery's.
-const float FIGURE_WRAP = 0.6, FIGURE_ROUND = 0.55, FIGURE_RIM_GAIN = 0.9, FIGURE_SHADE = 0.6, FIGURE_SHADE_MOST = 0.6;
-const int FIGURE_RIM = 2, FIGURE_SCAN = 24;
+// mean (FIGURE_ROUND at Medium); the scenery's shade at the sprite's feet,
+// fading up it as the shadows do (FIGURE_SHADE of it, at most
+// FIGURE_SHADE_MOST); the farthest a row is scanned each way (PS1 pixels); the
+// glow from what is near white only, at a share of the scenery's. No rim: a
+// thin edge lit toward the sun lit the dark edge texels around black hair as a
+// glowing outline on every character (xg-pcbh, the night in Lahan).
+const float FIGURE_WRAP = 0.6, FIGURE_ROUND = 0.55, FIGURE_SHADE = 0.6, FIGURE_SHADE_MOST = 0.6;
+const int FIGURE_SCAN = 24;
 const float FIGURE_GLOW_FROM = 0.86, FIGURE_GLOW = 0.5;
 const float TOP_MEDIUM = 0.45; // scene.c lightTop[2]: the sprites' light is scaled by the top light's strength over it
 
@@ -665,8 +665,7 @@ void shadeBlur(ivec2 t, ivec2 axis, bool second) {
 // Pass 24, after the shade is smoothed: a sprite pixel's part of the light, in
 // `terms` (scenery leaves sprite pixels empty there): r, the sun's term (its
 // row lit as a cylinder, less the row's mean); g, the scenery's shade at the
-// sprite's feet, faded by the height above them; b, its depth code; a, the
-// rim toward the sun.
+// sprite's feet, faded by the height above them; b, its depth code.
 bool sameFigure(ivec2 s, float z) {
     if (s.x < 0 || s.y < 0 || s.x >= pc.work.x || s.y >= pc.work.y) return false;
     float c = imageLoad(geo, s).a;
@@ -693,12 +692,6 @@ void figureLight(ivec2 t) {
     float mean = 0.0;
     for (int k = 0; k < 8; k++) mean += cylinder((float(k) + 0.5) / 4.0 - 1.0, sun);
     float sunTerm = cylinder(nx, sun) - mean / 8.0;
-    // The rim: this sprite ends within FIGURE_RIM PS1 pixels toward the sun.
-    vec2 way = length(sun.xy) > 1.0e-3 ? normalize(sun.xy) : vec2(0.0, -1.0);
-    float rim = 0.0;
-    for (int k = 1; k <= FIGURE_RIM; k++) {
-        if (!sameFigure(t + ivec2(round(way * float(k))), z)) { rim = 1.0 - float(k - 1) / float(FIGURE_RIM); break; }
-    }
     // The scenery's shade at the feet: the first scenery pixel below in the column.
     float shade = 0.0, tall = FIGURE_HEIGHT * pc.view.w / z; // a character's height here, PS1 pixels
     for (int k = 1; k <= int(tall) + 2 && t.y + k < pc.work.y; k++) {
@@ -706,7 +699,7 @@ void figureLight(ivec2 t) {
         if (v.b > 0.0) { shade = v.g * exp(-float(k) / (0.8 * tall)); break; }
         if (v.b == 0.0) break; // nothing drawn below: no ground to take it from
     }
-    imageStore(terms, t, vec4(sunTerm, shade, code, rim));
+    imageStore(terms, t, vec4(sunTerm, shade, code, 0.0));
 }
 
 // The sources of 4x4 PS1 pixels as one: their light summed, at the depth
@@ -1544,7 +1537,7 @@ void composite(ivec2 l) {
             if (v.b >= 0.0) continue;
             float weight = (o.x == 1 ? w.x : 1.0 - w.x) * (o.y == 1 ? w.y : 1.0 - w.y);
             weight = (weight + 0.02) * exp(-abs(-v.b - z) / (0.02 * z));
-            figureTerms += vec4(v.r, v.g, 0.0, v.a) * weight;
+            figureTerms += vec4(v.r, v.g, 0.0, 0.0) * weight;
             total += weight;
         }
         figureTerms = total > 1.0e-5 ? figureTerms / total : vec4(0.0);
@@ -1604,7 +1597,6 @@ void composite(ivec2 l) {
         // The sprites in the light, by the top light's strength (Medium's: 1).
         float k = pc.strength.x / TOP_MEDIUM;
         c *= max(1.0 + FIGURE_ROUND * k * figureTerms.r, 0.0);
-        c *= 1.0 + FIGURE_RIM_GAIN * k * figureTerms.a * SUN_COLOUR;
         float s = 1.0 - clamp(FIGURE_SHADE * pc.strength.y * SHADE_GAIN * figureTerms.g, 0.0, FIGURE_SHADE_MOST);
         c *= s * s;
     }
