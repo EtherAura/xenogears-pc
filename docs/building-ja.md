@@ -15,6 +15,10 @@
 
 root 権限は不要です。`tools/setup.sh` が PS1 のツールチェーンを `tools/toolchain` に、Python のパッケージを `.venv` に入れます。
 
+### FreeBSD amd64
+
+FreeBSD 15.1 でのビルドには、Clang と、`binutils`、`cmake-core`、`ninja`、`sdl3`、`shaderc`、`vulkan-headers`、`vulkan-loader` のパッケージを使います。バージョンを固定した PS1 のコンパイラーと Python のツールは、マッチングビルド（製品版と 1 バイト単位で一致するビルド）の FreeBSD 向けセットアップに従って用意してください。CMake には新しいビルドフォルダーを指定してください。そうすると、再配置可能なゲームモジュールに使う GNU の `ld.bfd` と `objcopy` を CMake が見つけられます。下の通常のビルドターゲットは、照合済みの同じ製品版の入力で動きます。
+
 ## 手順
 
 ```bash
@@ -63,6 +67,10 @@ build/pc/release/xenogears --setup
 
 ## デスクトップ向けリリースパッケージ
 
+[リリースのページ](https://github.com/EtherAura/xenogears-pc/releases/latest)から amd64 の `.deb` をダウンロードし、`sudo apt install ./FILE.deb` を実行します。ファイル名は、ダウンロードしたファイルの名前に置き換えてください。対応する Ubuntu は 26.04 LTS 以降です。同じパッケージを Debian Forky（testing）でもインストールし、ディスクのセットアップ画面まで進むことを確認しました。
+
+Windows x64 では、ダウンロードした `setup.exe` を実行して移植版をインストールします。ポータブル版として使うには、`.zip` を展開し、展開したフォルダーの `xenogears.exe` を起動します。どちらのダウンロードにも SDL のランタイムが入っていて、Vulkan 1.3 に対応したドライバーが必要です。
+
 Linux x86-64 のホストでは、リリースを作るコマンドに bubblewrap、Python 3、Docker が必要です。Docker は、キャッシュする 2 つのビルド環境を一度だけ準備します。Linux 向けビルドと NSIS コンパイラーに使う Ubuntu の環境と、Windows 向けビルドに使う Debian の MinGW-w64 の環境です（`packaging/deb_ubuntu.Dockerfile` と `packaging/mingw_debian.Dockerfile`。どちらもイメージのダイジェストとアーカイブのスナップショットで固定してあるので、誰がビルドしても同じコンパイラーになります）。ビルドはその中で、オフラインで行います。
 
 ```bash
@@ -72,6 +80,7 @@ bash build-release.sh --discs bin --cache release-cache --version YYYY.MM.N --ou
 
 2 つ目のコマンドは北米版ディスク 1 のイメージを使い、オフラインでビルドします。中身の検査に通ると、Windows のインストーラーと ZIP、Linux の tarball、Ubuntu amd64 の `.deb` を書き出します。どのパッケージにも、両方のエンジンを含む 1 つの実行ファイル `xenogears` が入ります。
 
+<a id="updates"></a>
 ## アップデート
 
 リリースのパッケージは、新しいリリースが出ているかを確認できます。確認するかどうかは初回起動時に尋ねます。答えは F1 > System > Updates で変えられ、`settings.ini` の `update_check=off` で確認を止められます。確認は 1 日に 1 回までで、GitHub のリリースから小さなファイルを 2 つ（アップデートの一覧とその署名）取得します。リクエストにはあなたやお使いのコピーについての情報を含みません。署名が検証できない一覧は使いません。Linux では確認にシステムの libcurl（`libcurl.so.4`）を使い、ない場合は確認しません。
