@@ -82,7 +82,7 @@ typedef struct {
     /* A registered scene (scene.c) ended after `sceneEnd` vertices and was
      * lit and blurred by `fx`: a picture between does the same at that
      * point. */
-    int sceneBlur, sceneLight;
+    int sceneBlur, sceneLight, sceneFilm; /* sceneFilm: the matte and the grain (xg-rgcf.5.41) */
     uint32_t sceneEnd;
     SceneParams fx;
 } InterpFrame;

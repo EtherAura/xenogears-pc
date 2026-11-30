@@ -11247,3 +11247,19 @@ msgstr ""
 "在场景中无需按住按键, 队伍就会奔跑, 步行或驾驶Gear时都一样。按住奔跑键(取消)可"
 "以步行, 跳跃距离也会变短。游戏本身不允许奔跑的房间保持原样, 在线游戏使用原版设定。关"
 "闭: 原版, 按住按键才会奔跑。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Matte"
+msgstr "哑光质感"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Film grain"
+msgstr "胶片颗粒"
+
+#: port/src/ui/sections.cpp
+msgid "A matte finish on the picture in fields, battles and on the world map, characters included: the deepest shadows lifted a little and cooled, the highlights rolled off softly, the middle as it is. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "在场景、战斗和世界地图中为画面（包括角色）加上哑光质感：最暗的阴影略微提亮并偏冷，高光柔和地收住，中间调保持不变。对话、头像和HUD不受影响。默认关闭。"
+
+#: port/src/ui/sections.cpp
+msgid "A fine film grain on the picture in fields, battles and on the world map, characters included. The grain holds still: one pattern fixed to the screen, so it does not crawl or flicker. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "在场景、战斗和世界地图中为画面（包括角色）加上细腻的胶片颗粒。颗粒保持静止：它是固定在屏幕上的同一图案，不会游动或闪烁。对话、头像和HUD不受影响。默认关闭。"

@@ -58,6 +58,9 @@
 //   16, 17 the shadows smoothed along surfaces;
 //   24     with the sprites in the light (CHARACTERS), after 9: each sprite
 //          pixel's sun and shade at its feet, into `terms`;
+//   27     film (the matte and the grain), the scene's very last step:
+//          after the depth of field, the tilt-shift and the particles
+//          (vk.c sceneFilm, xg-rgcf.5.41);
 //   18     the fog's colour: one group sums the grid into the frame's block;
 //   22, 23 light shafts, on the quarter grid: their sources, then each
 //          quarter pixel gathers them back toward the sun;
@@ -315,15 +318,17 @@ const float FOG_DARK_KEEP = 0.08, FOG_NIGHT_FROM = 0.06, FOG_NIGHT_TO = 0.22;
 const float CLOUD_GIVE_MOST = 2.0;
 const float GLARE_DARK_KEEP = 0.25, GLARE_DARK_TO = 0.40;
 // The picture's range kept (xg-rgcf.5.32, 'Keep contrast'): after the footstep dust's puffs in the block, a vec4
-// the host sets (x: the light the line pivots on, the picture's middle as shown; y: its gain below that, z: above
-// it; w: on) and a vec4 pass 26 writes for it to read back: the darkest and brightest RANGE_TAIL of the picture as
-// light, as the game drew it (x, y) and as it is shown after the composite (z, w); all zero when too little was
-// drawn. Pass 26 also writes the shown picture's middle (its median light) into KEEP_SLOT's z. A line through the
-// dark end (its first form) brought the brightest back by brightening everything: from above Shevat, where the
-// light kept had dimmed the brightest scenery from 0.96 to 0.73, the whole picture by a third (xg-whvu).
+// the host sets (x: the light the line pivots on, the picture's middle as shown before it; y: its gain below that,
+// z: above it; w: the light that middle is moved to, toward the game's own middle; off where y is 0), and two
+// vec4s pass 26 writes for it to read back: the darkest and brightest RANGE_TAIL of the picture as light, as the
+// game drew it (x, y) and as it is shown after the composite (z, w); then the picture's middle (its median light)
+// as the game drew it (x) and as shown (y); all zero when too little was drawn. A line through the dark end (its
+// first form) brought the brightest back by brightening everything: from above Shevat, where the light kept had
+// dimmed the brightest scenery from 0.96 to 0.73, the whole picture by a third (xg-whvu). One that only kept the
+// shown middle left the places the effects darken darker than the game: Dazil's middle 46 of 100 against 58.
 const int RANGE_SLOT = 8 + MAX_FIGURES + 1 + 2 * 48;
 const int RANGE_BINS = 16;
-// Metal sheen (xg-rgcf.5.30) and water glints (xg-rgcf.5.28): after the range's two in the block, x: the sheen's
+// Metal sheen (xg-rgcf.5.30) and water glints (xg-rgcf.5.28): after the range's three in the block, x: the sheen's
 // strength (0: none), y: the glints' strength (0: none), z: how many, w: the frame's time in seconds.
 // Sheen: a pixel of a primitive the game lights itself (DEPTH_LIT: a Gear, a ship) takes a highlight from the
 // room's sun, (N.H)^SHEEN_SHINE from the depth image's normal there and the way to the eye, none on a face
@@ -335,7 +340,7 @@ const int RANGE_BINS = 16;
 // sparkles as a short dash when its own number is under the density there: GLINT_BASE, up to GLINT_MOST along
 // the sun's path on the water ((N.H)^GLINT_PATH), gathered on the waves' crests (long patches of noise that
 // drift), and each twinkles over about a second. Cells smaller than a pixel and a half fade out.
-const int SURFACE_SLOT = RANGE_SLOT + 2;
+const int SURFACE_SLOT = RANGE_SLOT + 3;
 const float SHEEN_SHINE = 18.0;
 const float GLINT_CELL = 2.6, GLINT_BASE = 0.14, GLINT_MOST = 0.75, GLINT_PATH = 10.0, GLINT_SEA = 0.45;
 const vec3 GLINT_COLOUR = vec3(1.0, 0.96, 0.85);
@@ -345,8 +350,7 @@ const vec3 GLINT_COLOUR = vec3(1.0, 0.96, 0.85);
 // in view, weighted by that light, which every pixel's top light is divided by: up-facing scenery is lit and
 // the rest darkened about the picture's own brightness, instead of a view that mostly faces up (a village
 // seen from above, its ground) brightening on the whole (4 points of 100 in its middle at Medium). Kept within
-// TOP_MEAN_MOST either way. z: the picture's middle as shown, which pass 26 writes for Keep contrast (RANGE_SLOT).
-// w: 1 where nothing drawn below the horizon may be the open sea (the host: the world map, a field outdoors whose
+// TOP_MEAN_MOST either way. z: 0. w: 1 where nothing drawn below the horizon may be the open sea (the host: the world map, a field outdoors whose
 // fill is a sea), for water glints.
 const int KEEP_SLOT = SURFACE_SLOT + 1;
 const vec2 TOP_MEAN_MOST = vec2(0.8, 1.3);
@@ -1745,13 +1749,13 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
         vignette = 1.0 - float(pc.vignette) / 4096.0 * far * far * (3.0 - 2.0 * far);
         shown *= vignette;
     }
-    // The picture's range kept: every pixel's light through the host's line (RANGE_SLOT), which keeps the picture's
-    // middle where it is shown and stretches the light below and above it back to the game's ends. Not where
-    // nothing is drawn (but a battle's fill, as its backdrop): the measure leaves the fill out.
-    if (b >= 0 && block[b + RANGE_SLOT].w > 0.0 && (raw != DEPTH_FAR || beyond)) {
+    // The picture's range kept: every pixel's light through the host's line (RANGE_SLOT), which moves the picture's
+    // middle to the game's and stretches the light below and above it to the game's ends. Not where nothing is
+    // drawn (but a battle's fill, as its backdrop): the measure leaves the fill out.
+    if (b >= 0 && block[b + RANGE_SLOT].y > 0.0 && (raw != DEPTH_FAR || beyond)) {
         vec4 range = block[b + RANGE_SLOT];
         vec3 lit = shown * shown;
-        lit = range.x + (lit - range.x) * mix(vec3(range.y), vec3(range.z), step(vec3(range.x), lit));
+        lit = range.w + (lit - range.x) * mix(vec3(range.y), vec3(range.z), step(vec3(range.x), lit));
         shown = clamp(sqrt(max(lit, 0.0)), 0.0, 1.0);
     }
     return shown;
@@ -1770,7 +1774,7 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
 // their order, those nearer than what is drawn there. Nothing over a pixel
 // where nothing or a kept picture is drawn.
 const int PARTICLES_MAX = 2048, PARTICLE_EMBERS = 1536; // embers from this index on
-const int PART_SLOT = 8 + MAX_FIGURES + 1 + 2 * 48 + 4;   // after footstep dust's puffs, the range's two, the surfaces' and the light kept (vk.c LIGHT_BLOCK_BYTES)
+const int PART_SLOT = 8 + MAX_FIGURES + 1 + 2 * 48 + 5;   // after footstep dust's puffs, the range's three, the surfaces' and the light kept (vk.c LIGHT_BLOCK_BYTES)
 const int PART_REC = PART_SLOT + 5, PART_MASK = PART_REC + 3 * PARTICLES_MAX;
 const int PARTICLE_TILES = 64 * 16; // the masks' room (vk.c PARTICLE_TILES)
 
@@ -2061,20 +2065,101 @@ void rangeEnds() {
     float total = 0.0;
     for (int k = 0; k < RANGE_BINS; k++) total += rangeHist[0][k];
     // Under a twentieth of the frame drawn (a fade from black, a title): nothing to keep.
-    vec4 ends = vec4(0.0);
-    float middle = 0.0;
+    vec4 ends = vec4(0.0), middles = vec4(0.0);
     if (total >= 0.05 * float(pc.work.x * pc.work.y)) {
         ends = vec4(rangeAt(0, RANGE_TAIL * total), rangeAt(0, (1.0 - RANGE_TAIL) * total),
                     rangeAt(RANGE_BINS, RANGE_TAIL * total), rangeAt(RANGE_BINS, (1.0 - RANGE_TAIL) * total));
-        middle = rangeAt(RANGE_BINS, 0.5 * total);
+        middles.xy = vec2(rangeAt(0, 0.5 * total), rangeAt(RANGE_BINS, 0.5 * total));
     }
     block[int(pc.lens.w) + RANGE_SLOT + 1] = ends;
-    block[int(pc.lens.w) + KEEP_SLOT].z = middle;
+    block[int(pc.lens.w) + RANGE_SLOT + 2] = middles;
+}
+
+// Film (xg-rgcf.5.41), pass 27: a matte finish and a film grain over the whole scene, characters too, as the
+// scene's last step (vk.c sceneFilm): after the depth of field, the tilt-shift and the particles, so the grain stays
+// sharp where the picture is soft, and after Keep contrast measured the picture (pass 26), so it does not take the
+// matte's lift back. The interface is drawn after the scene, so it takes neither; the game's fades are drawn there
+// too, so a fade still ends on black. Its two numbers come in pc.strength, the lighting's strengths, which this
+// pass does not read: x the matte (1: Medium), y the grain's amount.
+// The matte, on the shown colour (the agreed look, 'light'): the deepest shadows
+// lifted a little and a touch cool, none above FILM_LIFT_TO; a gentle S about FILM_S_AT so the middle keeps its
+// punch; the highlights rolled off from FILM_KNEE toward 1 - FILM_TOP_GIVE.
+// The grain ('film'): one pattern fixed to the frame (not animated, as agreed), on a lattice of FILM_CELL PS1 pixels of
+// the frame, so it is the same at every resolution of the copy and in the pictures between frames (they are laid
+// out as the frame is: pc.layer). Each lattice point holds four roughly normal values (each the sum of two bytes of
+// an integer hash), eased between points (smoothstep): one for the light and three for a little colour (FILM_CHROMA).
+// Most of it in the middle tones, a fifth of that in the deepest shadows, none at white.
+const float FILM_LIFT = 0.035, FILM_LIFT_TO = 0.30, FILM_S = 0.12, FILM_S_AT = 0.42, FILM_S_WIDTH = 0.30;
+const vec3 FILM_LIFT_TINT = vec3(0.92, 0.98, 1.10);
+const float FILM_KNEE = 0.70, FILM_TOP_GIVE = 0.05;
+const float FILM_CELL = 0.4, FILM_CHROMA = 0.12;
+// The smoothstep easing between lattice points narrows the values' spread (its mean variance per axis is 26/35):
+// this gives it back, so the grain's amount is its spread.
+const float FILM_NORM = 35.0 / 26.0;
+
+vec3 filmMatte(vec3 c, float m) {
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    vec3 o = c + m * FILM_LIFT * (1.0 - smoothstep(0.0, FILM_LIFT_TO, l)) * FILM_LIFT_TINT * (1.0 - c);
+    vec3 d = (o - FILM_S_AT) / FILM_S_WIDTH;
+    o = clamp(o + m * FILM_S * (o - FILM_S_AT) * exp(-d * d), 0.0, 1.0);
+    // The shoulder: above the knee, a curve with the same slope there that reaches top at 1.
+    float span = 1.0 - FILM_KNEE, room = 1.0 - m * FILM_TOP_GIVE - FILM_KNEE;
+    vec3 x = clamp((o - FILM_KNEE) / span, 0.0, 1.0);
+    vec3 rolled = FILM_KNEE + room * (1.0 - pow(1.0 - x, vec3(span / room)));
+    return mix(o, rolled, greaterThan(o, vec3(FILM_KNEE)));
+}
+
+uint filmHash(uvec2 i) {
+    uint h = (i.x * 0x8DA6B343u) ^ (i.y * 0xD8163841u);
+    h ^= h >> 16u; h *= 0x7FEB352Du;
+    h ^= h >> 15u; h *= 0x846CA68Bu;
+    h ^= h >> 16u;
+    return h;
+}
+
+vec4 filmLattice(ivec2 i) {
+    uvec4 a = uvec4(filmHash(uvec2(i))), b = uvec4(filmHash(uvec2(i) + uvec2(0x9E37u, 0x79B9u)));
+    uvec4 shift = uvec4(0u, 8u, 16u, 24u);
+    vec4 v = vec4((a >> shift) & 255u) + vec4((b >> shift) & 255u);
+    return (v / 510.0 - 0.5) / 0.2041; // the sum of two bytes: a spread of 0.2041 of its range
+}
+
+vec3 filmNoise(vec2 q) {
+    ivec2 i = ivec2(floor(q));
+    vec2 u = fract(q);
+    u = u * u * (3.0 - 2.0 * u);
+    vec4 v = mix(mix(filmLattice(i), filmLattice(i + ivec2(1, 0)), u.x),
+                 mix(filmLattice(i + ivec2(0, 1)), filmLattice(i + ivec2(1, 1)), u.x), u.y) * FILM_NORM;
+    return (v.x * (1.0 - FILM_CHROMA) + v.yzw * FILM_CHROMA) / length(vec2(1.0 - FILM_CHROMA, FILM_CHROMA));
+}
+
+void film(ivec2 l) {
+    ivec2 p = pc.origin + l;
+    uint word = imageLoad(color, p).r;
+    vec3 shown = vec3(float(word & 255u), float((word >> 8) & 255u), float((word >> 16) & 255u)) / 255.0;
+    if (pc.strength.x > 0.0) shown = filmMatte(shown, pc.strength.x);
+    if (pc.strength.y > 0.0) {
+        float lum = dot(shown, vec3(0.2126, 0.7152, 0.0722));
+        float weight = smoothstep(0.0, 0.18, lum) * (1.0 - smoothstep(0.75, 1.0, lum)) * 0.8 +
+                       0.2 * (1.0 - smoothstep(0.85, 1.0, lum));
+        vec2 q = ((vec2(l) + 0.5) / float(pc.n) + vec2(pc.layer)) / FILM_CELL;
+        shown = clamp(shown + pc.strength.y * weight * filmNoise(q), 0.0, 1.0);
+    }
+    uint upper = word & 0xFF000000u; // the mask, the coverage and an HDR highlight's strength stay as they are
+    uvec3 o = uvec3(shown * 255.0 + 0.5);
+    uint packed = o.r | o.g << 8 | o.b << 16;
+    if (packed == (word & 0xFFFFFFu)) return;
+    o = sceneColorMode(o, p, pc.n, pc.color, pc.ditherOrigin);
+    imageStore(color, p, uvec4(upper | o.r | o.g << 8 | o.b << 16));
 }
 
 void main() {
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
     int pass = ONLY_PASS >= 0 ? ONLY_PASS : pc.pass;
+    if (pass == 27) {
+        if (t.x < pc.size.x && t.y < pc.size.y) film(t);
+        return;
+    }
     if (pass == 20) {
         int i = int(gl_WorkGroupID.x) * 64 + int(gl_LocalInvocationIndex); // groups of 8x8: 64 particles each
         if (i < PARTICLES_MAX) particleRecord(i);

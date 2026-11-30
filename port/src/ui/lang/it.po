@@ -12219,3 +12219,19 @@ msgstr ""
 "camminare e per fare il salto più corto. Le stanze in cui il gioco non "
 "permette di correre restano come sono, e il gioco online usa l'originale. "
 "Disattivo: l'originale, tieni premuto il tasto per correre."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Matte"
+msgstr "Finitura opaca"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Film grain"
+msgstr "Grana della pellicola"
+
+#: port/src/ui/sections.cpp
+msgid "A matte finish on the picture in fields, battles and on the world map, characters included: the deepest shadows lifted a little and cooled, the highlights rolled off softly, the middle as it is. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "Una finitura opaca sull'immagine nelle aree, nelle battaglie e sulla mappa del mondo, personaggi compresi: le ombre più profonde un po' schiarite e più fredde, le luci smorzate dolcemente, i toni medi invariati. Dialoghi, ritratti e HUD non cambiano. Disattivato per impostazione predefinita."
+
+#: port/src/ui/sections.cpp
+msgid "A fine film grain on the picture in fields, battles and on the world map, characters included. The grain holds still: one pattern fixed to the screen, so it does not crawl or flicker. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "Una grana della pellicola fine sull'immagine nelle aree, nelle battaglie e sulla mappa del mondo, personaggi compresi. La grana resta ferma: un unico motivo fissato allo schermo, che non scorre e non sfarfalla. Dialoghi, ritratti e HUD non cambiano. Disattivato per impostazione predefinita."

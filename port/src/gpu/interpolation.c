@@ -353,6 +353,7 @@ void interpolationSceneEnd(const SceneParams* effects) {
     f->sceneEnd = f->vertexCount;
     f->sceneBlur = effects != NULL && (effects->dof.radius > 0 || effects->dof.debug || effects->dof.tilt > 0);
     f->sceneLight = effects != NULL && effects->light.on;
+    f->sceneFilm = effects != NULL && (effects->light.matte > 0 || effects->light.grain > 0);
     if (effects != NULL) f->fx = *effects;
 }
 void pcInterpolationFrameEnd(void) {

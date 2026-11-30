@@ -1546,6 +1546,29 @@ void effectsSection() {
                  "with every effect off. Off by default.");
             overrideNote("contrast_keep");
         }
+        // Film (xg-rgcf.5.41): a matte finish and a still grain, the scene's last step.
+        if (row("Matte", "matte", opt::ENHANCED)) {
+            ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED);
+            int level = sceneMatte();
+            int chosen = choice("##matte", levels, IM_COUNTOF(levels), level);
+            ImGui::EndDisabled();
+            if (chosen != level) sceneSetMatte(chosen);
+            hint("A matte finish on the picture in fields, battles and on the world map, characters included: the "
+                 "deepest shadows lifted a little and cooled, the highlights rolled off softly, the middle as it is. "
+                 "Dialogue, portraits and the HUD are not touched. Off by default.");
+            overrideNote("matte");
+        }
+        if (row("Film grain", "film_grain", opt::ENHANCED)) {
+            ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED);
+            int level = sceneFilmGrain();
+            int chosen = choice("##film_grain", levels, IM_COUNTOF(levels), level);
+            ImGui::EndDisabled();
+            if (chosen != level) sceneSetFilmGrain(chosen);
+            hint("A fine film grain on the picture in fields, battles and on the world map, characters included. The "
+                 "grain holds still: one pattern fixed to the screen, so it does not crawl or flicker. Dialogue, "
+                 "portraits and the HUD are not touched. Off by default.");
+            overrideNote("film_grain");
+        }
         if (row("Bokeh", "bokeh", opt::ENHANCED)) {
             ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED);
             int level = sceneBokeh();

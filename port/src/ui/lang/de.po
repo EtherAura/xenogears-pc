@@ -12315,3 +12315,19 @@ msgstr ""
 "Sprung zu machen. Räume, in denen das Spiel kein Rennen erlaubt, bleiben, "
 "wie sie sind, und im Online-Spiel gilt das Original. Aus: das Original, zum "
 "Rennen die Taste halten."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Matte"
+msgstr "Matt-Finish"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Film grain"
+msgstr "Filmkorn"
+
+#: port/src/ui/sections.cpp
+msgid "A matte finish on the picture in fields, battles and on the world map, characters included: the deepest shadows lifted a little and cooled, the highlights rolled off softly, the middle as it is. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "Ein mattes Finish für das Bild in Feldern, Kämpfen und auf der Weltkarte, Figuren eingeschlossen: die tiefsten Schatten etwas angehoben und kühler, die Lichter weich abgerundet, die Mitte bleibt, wie sie ist. Dialoge, Porträts und das HUD bleiben unberührt. Standardmäßig aus."
+
+#: port/src/ui/sections.cpp
+msgid "A fine film grain on the picture in fields, battles and on the world map, characters included. The grain holds still: one pattern fixed to the screen, so it does not crawl or flicker. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "Ein feines Filmkorn auf dem Bild in Feldern, Kämpfen und auf der Weltkarte, Figuren eingeschlossen. Das Korn steht still: ein fest auf dem Bildschirm liegendes Muster, das weder wandert noch flimmert. Dialoge, Porträts und das HUD bleiben unberührt. Standardmäßig aus."

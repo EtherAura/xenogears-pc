@@ -183,6 +183,18 @@ part of the way (Subtle, Medium) or all of it (Strong), easing as the scene
 changes. With every effect off it does nothing. The Enhanced engine only (F1 >
 System > Engine). F1 > Display > Keep contrast (Off, Subtle, Medium, Strong).
 
+## Matte and film grain
+
+The picture's last touch, in fields, battles and on the world map, the
+characters included. Matte lifts the deepest shadows a little and cools them,
+rolls the highlights off softly and leaves the middle as it is. Film grain
+lays a fine grain over the picture that holds still: one pattern fixed to the
+screen, so it does not crawl or flicker, the same at every resolution. Both
+come after everything above, so the grain stays sharp where the picture is
+soft, and Keep contrast does not take the matte back. Dialogue, portraits and
+the HUD are not touched. The Enhanced engine only (F1 > System > Engine).
+F1 > Display > Matte and Film grain (each Off, Subtle, Medium, Strong).
+
 ## Bokeh
 
 With the depth of field or the tilt-shift on, the lamps, windows and sparks
@@ -286,6 +298,8 @@ Frame, CPU, GPU and audio timings. F10; Shift+F10 writes them to a log.
 | Footstep dust | On |
 | Vignette | Off |
 | Keep contrast | Off |
+| Matte | Off |
+| Film grain | Off |
 | Bokeh | Off |
 | Metal sheen | Off |
 | Water glints | Off |

@@ -485,12 +485,16 @@ typedef struct {
     float fogMost, fogDensity, grade;
     float fogCap;  /* the farthest past the focus the fog thickens to (relative depth; 0: no cap) */
     float vignette; /* how much darker the frame's corners are (0: no vignette, xg-rgcf.5.13) */
+    /* Film (xg-rgcf.5.41): the matte (1: Medium) and the grain's amount, laid on
+     * by light.comp's pass 27 after everything else in the scene (vk.c
+     * sceneFilm), with or without the lighting (on). 0: none. */
+    float matte, grain;
     /* Keep contrast (xg-rgcf.5.32): the line the finished picture's light is
-     * put through when rangeOn: light = rangeMiddle + (light - rangeMiddle)
+     * put through when rangeOn: light = rangeTarget + (light - rangeMiddle)
      * times rangeDark below the middle, rangeBright above it; rangeMeasure:
-     * this frame's ends and middle are measured (light.comp pass 26) and come
+     * this frame's ends and middles are measured (light.comp pass 26) and come
      * back to sceneRangeMeasured with rangeGen. */
-    float rangeMiddle, rangeDark, rangeBright;
+    float rangeMiddle, rangeTarget, rangeDark, rangeBright;
     int rangeOn, rangeMeasure, rangeGen, rangeSeq; /* rangeSeq: this measured frame's number in its generation, from 1 */
     /* Metal sheen's strength (xg-rgcf.5.30) and water glints' strength and
      * how many (xg-rgcf.5.28), 0: none; the frame's time for them, seconds. */
@@ -589,10 +593,10 @@ void gvkSceneEnd(const SceneParams* effects);
 void sceneFocusMeasured(float z);
 /* The ends of a frame's range as light.comp's pass 26 measured them (the
  * darkest and brightest 2% of the picture as light: the game's own, then as
- * shown) and the shown picture's middle (its median light), the line that
- * frame was shown with (middle, dark gain, bright gain, on) and the
- * LightParams' rangeGen it was made with. */
-void sceneRangeMeasured(const float ends[5], const float used[4], int gen, int seq);
+ * shown) and its middles (median light: the game's, then as shown), the line
+ * that frame was shown with (middle, dark gain (0: none), bright gain,
+ * target) and the LightParams' rangeGen it was made with. */
+void sceneRangeMeasured(const float ends[6], const float used[4], int gen, int seq);
 /* The measure of frame `seq` of generation `gen`, if a frame context still
  * holds it: waited for and handed to sceneRangeMeasured (vk.c). */
 void gvkSceneRangeFetch(int gen, int seq);

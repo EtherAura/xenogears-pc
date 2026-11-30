@@ -168,6 +168,11 @@ static const float fogDensity[] = {0, 0.8f, 1.1f, 1.4f};
 static const float gradeAmount[] = {0, 0.5f, 1.0f, 1.5f};
 /* The vignette: the corners' darkening per level (xg-rgcf.5.13). */
 static const float vignetteAmount[] = {0, 0.12f, 0.22f, 0.35f};
+/* Film (xg-rgcf.5.41): the matte per level (1: the agreed look, light.comp
+ * filmMatte) and the grain's amount (its spread in the shown 0..1 colour:
+ * Medium is the agreed 'film' grain). */
+static const float matteAmount[] = {0, 0.5f, 1.0f, 1.5f};
+static const float grainAmount[] = {0, 0.014f, 0.024f, 0.036f};
 /* Keep contrast (xg-rgcf.5.32: the effects were fixed at the source, and the
  * range is restored after them). With every effect on the picture's
  * darkest parts rise and its brightest fall. Each frame the lighting
@@ -175,14 +180,16 @@ static const float vignetteAmount[] = {0, 0.12f, 0.22f, 0.35f};
  * and as it is shown, and the shown picture's middle (its median light;
  * light.comp pass 26); when the device is done with the frame they come back
  * here (sceneRangeMeasured) and the next frames' light goes through a line
- * that keeps that middle where it is and brings the shown ends this share of
- * the way back to the game's (the dark end only ever down, the bright end
- * only ever up), a gain below the middle and one above it, eased a sixth of
- * the way per measured frame. The line starts over in a new room and after
- * RANGE_GAP vblanks without a scene. Its first form, one straight line from
- * the dark end, brought the bright end back by brightening the whole picture
- * (from above Shevat a third: the light kept had dimmed the brightest
- * scenery, and the line lifted everything to bring it back: xg-whvu). */
+ * that brings the shown middle and ends this share of the way back to the
+ * game's (the dark end only ever down, the bright end only ever up): the
+ * middle moved, a gain below it and one above, eased a sixth of the way per
+ * measured frame. The line starts over in a new room and after RANGE_GAP
+ * vblanks without a scene. Its first form, one straight line from the dark
+ * end, brought the bright end back by brightening the whole picture (from
+ * above Shevat a third: the light kept had dimmed the brightest scenery, and
+ * the line lifted everything to bring it back: xg-whvu); a second kept the
+ * shown middle where it was, and the places the effects darken stayed darker
+ * than the game (Dazil 46 of 100 against 58). The game's middle is the aim. */
 static const float keepShare[] = {0, 0.4f, 0.7f, 1.0f};
 /* Bokeh (xg-rgcf.5.27): how strongly the highlights' discs are added per
  * level (dof.comp; Medium from the prototypes on in-game captures). */
@@ -195,6 +202,7 @@ static const float glintStrength[] = {0, 0.6f, 1.0f, 1.5f};
 static const float glintDensity[] = {0, 0.6f, 1.0f, 1.6f};
 #define RANGE_EASE 6.0f
 #define RANGE_GAIN_MOST 2.5f /* a line never steeper than this */
+#define RANGE_GAIN_LEAST 0.5f /* nor flatter than this */
 #define RANGE_LEAST 0.02f    /* (light) a picture with less range than this is left as it is */
 #define RANGE_GAP 30u
 /* A frame's measure moves the line RANGE_DELAY measured frames later, in frame
@@ -276,6 +284,7 @@ static struct {
     int particles, particleSize;             /* particles' level (0 off) and size (0 small .. 2 large) */
     int vignette;                            /* the vignette's level, 0 off */
     int keep;                                /* keep contrast's level, 0 off */
+    int matte, grain;                        /* the film's matte and grain levels, 0 off */
     int bokeh;                               /* bokeh's level, 0 off */
     int sheen, glints;                       /* metal sheen's and water glints' levels, 0 off */
     /* Keep contrast: the line at full strength (rangeValid: measured at least
@@ -284,9 +293,9 @@ static struct {
      * are dropped). */
     int rangeValid, rangeRoomId, rangePlace, rangeGen;
     int rangeSeq, rangeApplied; /* the frames measured in this generation, and how many of their measures moved the line */
-    struct { int have; float ends[5], used[4]; } rangeRing[8]; /* RANGE_RING: measures waiting for their turn */
+    struct { int have; float ends[6], used[4]; } rangeRing[8]; /* RANGE_RING: measures waiting for their turn */
     uint32_t rangeVblank;
-    float rangeMiddle, rangeDark, rangeBright; /* the line: its middle, its gains below and above it */
+    float rangeMiddle, rangeTarget, rangeDark, rangeBright; /* the line: its middle, where it goes, the gains below and above */
     int tiltShift;                           /* the tilt-shift's level, 0 off */
     int shafts;                              /* light shafts' level, 0 off */
     int clouds;                              /* cloud shadows' level, 0 off */
@@ -461,6 +470,13 @@ static void load(void) {
     settingsDescribe("contrast_keep", "contrast_keep: off (default), subtle, medium or strong: with scene effects on, "
                                       "the picture keeps the game's own range from dark to bright (the Enhanced engine)");
     sc.keep = levelOf("contrast_keep");
+    settingsDescribe("matte", "matte: off (default), subtle, medium or strong: a matte finish on the picture in fields, "
+                              "battles and on the world map, characters too: the deepest shadows lifted a little, the "
+                              "highlights rolled off (the Enhanced engine)");
+    sc.matte = levelOf("matte");
+    settingsDescribe("film_grain", "film_grain: off (default), subtle, medium or strong: a fine film grain fixed to the "
+                                   "picture in fields, battles and on the world map, characters too (the Enhanced engine)");
+    sc.grain = levelOf("film_grain");
     settingsDescribe("bokeh", "bokeh: off (default), subtle, medium or strong: with the depth of field or the "
                               "tilt-shift on, lamps and sparks in the blurred parts of the picture open into soft "
                               "discs (the Enhanced engine)");
@@ -650,6 +666,20 @@ int sceneContrastKeep(void) {
 
 void sceneSetContrastKeep(int level) { setLevel("contrast_keep", &sc.keep, level); }
 
+int sceneMatte(void) {
+    load();
+    return engineThis() == ENGINE_ENHANCED ? sc.matte : 0;
+}
+
+void sceneSetMatte(int level) { setLevel("matte", &sc.matte, level); }
+
+int sceneFilmGrain(void) {
+    load();
+    return engineThis() == ENGINE_ENHANCED ? sc.grain : 0;
+}
+
+void sceneSetFilmGrain(int level) { setLevel("film_grain", &sc.grain, level); }
+
 int sceneBokeh(void) {
     load();
     return engineThis() == ENGINE_ENHANCED ? sc.bokeh : 0;
@@ -671,44 +701,49 @@ int sceneWaterGlints(void) {
 
 void sceneSetWaterGlints(int level) { setLevel("water_glints", &sc.glints, level); }
 
-/* A light as it was before the line (middle, dark gain, bright gain, on) it was shown through. */
+/* A light as it was before the line (middle, dark gain (0: none), bright gain, target) it was shown through. */
 static float rangeUndo(float light, const float used[4]) {
-    if (used[3] <= 0 || used[1] <= 0 || used[2] <= 0) return light;
-    return light < used[0] ? used[0] - (used[0] - light) / used[1] : used[0] + (light - used[0]) / used[2];
+    if (used[1] <= 0 || used[2] <= 0) return light;
+    return light < used[3] ? used[0] - (used[3] - light) / used[1] : used[0] + (light - used[3]) / used[2];
 }
 
-static float rangeGainClamp(float gain) { return gain < 1.0f ? 1.0f : gain > RANGE_GAIN_MOST ? RANGE_GAIN_MOST : gain; }
+static float rangeGainClamp(float gain) {
+    return gain < RANGE_GAIN_LEAST ? RANGE_GAIN_LEAST : gain > RANGE_GAIN_MOST ? RANGE_GAIN_MOST : gain;
+}
 
 /* One frame's measure moves the line (called in frame order, rangeStep). */
-static void rangeApply(const float ends[5], const float used[4]) {
-    float lo0 = ends[0], hi0 = ends[1];
+static void rangeApply(const float ends[6], const float used[4]) {
+    float lo0 = ends[0], hi0 = ends[1], mid0 = ends[4];
     /* The shown ends and middle before the line that frame was shown with. */
-    float lo1 = rangeUndo(ends[2], used), hi1 = rangeUndo(ends[3], used), mid = rangeUndo(ends[4], used);
-    float dark = 1.0f, bright = 1.0f;
-    if (hi0 - lo0 >= RANGE_LEAST && hi1 - lo1 >= RANGE_LEAST && mid > lo1 && mid < hi1) {
+    float lo1 = rangeUndo(ends[2], used), hi1 = rangeUndo(ends[3], used), mid1 = rangeUndo(ends[5], used);
+    float target = mid1, dark = 1.0f, bright = 1.0f;
+    if (hi0 - lo0 >= RANGE_LEAST && hi1 - lo1 >= RANGE_LEAST && mid1 > lo1 && mid1 < hi1) {
         float low = lo0 < lo1 ? lo0 : lo1, high = hi0 > hi1 ? hi0 : hi1;
-        dark = rangeGainClamp((mid - low) / (mid - lo1));
-        bright = rangeGainClamp((high - mid) / (hi1 - mid));
+        target = mid0 > low && mid0 < high ? mid0 : mid1;
+        dark = rangeGainClamp((target - low) / (mid1 - lo1));
+        bright = rangeGainClamp((high - target) / (hi1 - mid1));
     }
     if (!sc.rangeValid) {
-        sc.rangeMiddle = mid;
+        sc.rangeMiddle = sc.rangeTarget = mid1;
         sc.rangeDark = sc.rangeBright = 1.0f;
         sc.rangeValid = 1;
     }
-    sc.rangeMiddle += (mid - sc.rangeMiddle) / RANGE_EASE;
+    sc.rangeMiddle += (mid1 - sc.rangeMiddle) / RANGE_EASE;
+    sc.rangeTarget += (target - sc.rangeTarget) / RANGE_EASE;
     sc.rangeDark += (dark - sc.rangeDark) / RANGE_EASE;
     sc.rangeBright += (bright - sc.rangeBright) / RANGE_EASE;
     if (sc.log)
-        gpuLog("scene: range game %.4f..%.4f shown %.4f..%.4f middle %.4f (measured %.4f..%.4f, %.4f) "
-               "line middle %.4f gains %.3f below, %.3f above",
-               lo0, hi0, lo1, hi1, mid, ends[2], ends[3], ends[4], sc.rangeMiddle, sc.rangeDark, sc.rangeBright);
+        gpuLog("scene: range game %.4f..%.4f middle %.4f shown %.4f..%.4f middle %.4f (measured %.4f..%.4f, %.4f) "
+               "line middle %.4f to %.4f gains %.3f below, %.3f above",
+               lo0, hi0, mid0, lo1, hi1, mid1, ends[2], ends[3], ends[5], sc.rangeMiddle, sc.rangeTarget,
+               sc.rangeDark, sc.rangeBright);
 }
 
 /* A frame's measure, whenever the device is done with it: kept until its turn. */
-void sceneRangeMeasured(const float ends[5], const float used[4], int gen, int seq) {
+void sceneRangeMeasured(const float ends[6], const float used[4], int gen, int seq) {
     if (gen != sc.rangeGen) return; /* a frame of the room before, or from before the line started over */
     if (seq <= sc.rangeApplied || seq > sc.rangeApplied + RANGE_RING) return;
-    memcpy(sc.rangeRing[seq % RANGE_RING].ends, ends, 5 * sizeof(float));
+    memcpy(sc.rangeRing[seq % RANGE_RING].ends, ends, 6 * sizeof(float));
     memcpy(sc.rangeRing[seq % RANGE_RING].used, used, 4 * sizeof(float));
     sc.rangeRing[seq % RANGE_RING].have = 1;
 }
@@ -770,7 +805,8 @@ int sceneWantsCopy(void) {
     return sceneDof() != 0 || sceneLighting() != 0 || sceneGlow() != 0 || sceneShadows() != 0 || sceneFog() != 0 ||
            sceneGrade() != 0 || sceneParticles() != 0 || sceneVignette() != 0 || sceneTiltShift() != 0 ||
            sceneMetalSheen() != 0 || sceneWaterGlints() != 0 ||
-           sceneLightShafts() != 0 || sceneCloudShadows() != 0 || sceneSunGlare() != 0;
+           sceneLightShafts() != 0 || sceneCloudShadows() != 0 || sceneSunGlare() != 0 ||
+           sceneMatte() != 0 || sceneFilmGrain() != 0;
 }
 
 static void normalize3(float v[3]) {
@@ -871,6 +907,10 @@ static void params(SceneParams* p) {
 
     LightParams* l = &p->light;
     memset(l, 0, sizeof(*l));
+    /* Film (xg-rgcf.5.41): everywhere a scene is, with or without the lighting
+     * (vk.c sceneFilm needs no view). */
+    l->matte = matteAmount[sceneMatte()];
+    l->grain = grainAmount[sceneFilmGrain()];
     int lighting = sceneLighting(), glow = sceneGlow(), shadows = sceneShadows(), fog = sceneFog(), grade = sceneGrade();
     int vignette = sceneVignette();
     /* Particles: fields, battles and the world map (xg-rgcf.5.11), not Battling. */
@@ -961,6 +1001,7 @@ static void params(SceneParams* p) {
             float share = keepShare[keep];
             l->rangeOn = 1;
             l->rangeMiddle = sc.rangeMiddle;
+            l->rangeTarget = sc.rangeMiddle + share * (sc.rangeTarget - sc.rangeMiddle);
             l->rangeDark = 1.0f + share * (sc.rangeDark - 1.0f);
             l->rangeBright = 1.0f + share * (sc.rangeBright - 1.0f);
         }
@@ -1402,6 +1443,8 @@ static void finish(int reached) {
                    sc.scenes, p.light.top, p.light.shade, p.light.bounce, p.light.glow, p.light.fogMost, p.light.grade,
                    p.light.up[0], p.light.up[1], p.light.up[2], p.light.screenZ, p.light.figures);
         if (p.light.shafts > 0) gpuLog("scene: %u light shafts %.2f time %.2f", sc.scenes, p.light.shafts, p.light.shaftTime);
+        if (p.light.matte > 0 || p.light.grain > 0)
+            gpuLog("scene: %u film matte %.2f grain %.3f", sc.scenes, p.light.matte, p.light.grain);
         if (sceneFootstepDust() && sceneParticles())
             gpuLog("scene: %u footstep dust %d puffs, %d feet, fastest %.4f, first %.0f %.0f %.0f, scale %.2f", sc.scenes,
                    p.light.dustCount, dust.count, dust.fastest, dust.count ? dust.foot[0][0] : 0.0, dust.count ? dust.foot[0][1] : 0.0,

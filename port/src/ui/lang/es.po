@@ -12336,3 +12336,19 @@ msgstr ""
 "hacer el salto más corto. Las salas donde el juego no permite correr quedan "
 "como están, y el juego en línea usa el original. Desactivado: el original, "
 "mantén pulsado el botón para correr."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Matte"
+msgstr "Acabado mate"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Film grain"
+msgstr "Grano de película"
+
+#: port/src/ui/sections.cpp
+msgid "A matte finish on the picture in fields, battles and on the world map, characters included: the deepest shadows lifted a little and cooled, the highlights rolled off softly, the middle as it is. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "Un acabado mate en la imagen en los campos, las batallas y el mapa del mundo, personajes incluidos: las sombras más profundas un poco más claras y frías, las luces suavizadas, los tonos medios intactos. Los diálogos, los retratos y el HUD no cambian. Desactivado por defecto."
+
+#: port/src/ui/sections.cpp
+msgid "A fine film grain on the picture in fields, battles and on the world map, characters included. The grain holds still: one pattern fixed to the screen, so it does not crawl or flicker. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "Un grano de película fino en la imagen en los campos, las batallas y el mapa del mundo, personajes incluidos. El grano se queda quieto: un solo patrón fijo en la pantalla, que no se desplaza ni parpadea. Los diálogos, los retratos y el HUD no cambian. Desactivado por defecto."

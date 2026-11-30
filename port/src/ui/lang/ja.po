@@ -10551,3 +10551,19 @@ msgstr ""
 "タン(キャンセル)を押している間は歩き、ジャンプも短くなります。ゲームが走れなくしている"
 "部屋はそのままで、オンライン対戦では原作どおりです。オフで原作どおり、ボタンを押している"
 "間だけ走ります。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Matte"
+msgstr "マット仕上げ"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Film grain"
+msgstr "フィルムグレイン"
+
+#: port/src/ui/sections.cpp
+msgid "A matte finish on the picture in fields, battles and on the world map, characters included: the deepest shadows lifted a little and cooled, the highlights rolled off softly, the middle as it is. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "フィールド、戦闘、ワールドマップで、キャラクターも含めた画面をマットな仕上がりにします。いちばん暗い部分を少し持ち上げて青みを加え、明るい部分をやわらかく丸め、中間はそのままにします。会話、顔グラフィック、HUDは変わりません。初期設定はオフです。"
+
+#: port/src/ui/sections.cpp
+msgid "A fine film grain on the picture in fields, battles and on the world map, characters included. The grain holds still: one pattern fixed to the screen, so it does not crawl or flicker. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "フィールド、戦闘、ワールドマップで、キャラクターも含めた画面に細かなフィルムの粒子を重ねます。粒子は動きません。画面に固定された一つの模様なので、流れたりちらついたりしません。会話、顔グラフィック、HUDは変わりません。初期設定はオフです。"

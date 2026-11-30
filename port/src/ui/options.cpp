@@ -278,6 +278,9 @@ std::vector<Spec>& table() {
         dofLevels, 4);
     add("contrast_keep", N_("Keep contrast"), [](int) { return sceneContrastKeep(); },
         [](int, int v) { sceneSetContrastKeep(v); }, 0, dofLevels, 4);
+    add("matte", N_("Matte"), [](int) { return sceneMatte(); }, [](int, int v) { sceneSetMatte(v); }, 0, dofLevels, 4);
+    add("film_grain", N_("Film grain"), [](int) { return sceneFilmGrain(); }, [](int, int v) { sceneSetFilmGrain(v); }, 0,
+        dofLevels, 4);
     add("bokeh", N_("Bokeh"), [](int) { return sceneBokeh(); }, [](int, int v) { sceneSetBokeh(v); }, 0, dofLevels, 4);
     add("metal_sheen", N_("Metal sheen"), [](int) { return sceneMetalSheen(); }, [](int, int v) { sceneSetMetalSheen(v); }, 0, dofLevels, 4);
     add("water_glints", N_("Water glints"), [](int) { return sceneWaterGlints(); }, [](int, int v) { sceneSetWaterGlints(v); }, 0, dofLevels, 4);
@@ -1469,6 +1472,8 @@ const std::vector<Preset>& presets() {
                   {"bokeh", 0, nullptr},
                   {"metal_sheen", 0, nullptr},
                   {"water_glints", 0, nullptr},
+                  {"matte", 0, nullptr},
+                  {"film_grain", 0, nullptr},
                   {"particles", 0, nullptr}}});
     auto enhancedValues = [](bool hard, bool undub) -> std::vector<PresetValue> {
         int reward = hard ? 300 : 100;
@@ -1660,6 +1665,8 @@ const std::vector<Preset>& presets() {
                   {"bokeh", 0, nullptr},
                   {"metal_sheen", 0, nullptr},
                   {"water_glints", 0, nullptr},
+                  {"matte", 0, nullptr},
+                  {"film_grain", 0, nullptr},
                   {"particles", 0, nullptr}}});
     p.push_back({N_("Enhanced 60 Hz"),
                  N_("The Enhanced engine with every 60 Hz mode on: fields (with their 20 and 15 fps rooms), the "
@@ -1694,6 +1701,8 @@ const std::vector<Preset>& presets() {
                   {"bokeh", 0, nullptr},
                   {"metal_sheen", 0, nullptr},
                   {"water_glints", 0, nullptr},
+                  {"matte", 0, nullptr},
+                  {"film_grain", 0, nullptr},
                   {"particles", 0, nullptr}}});
     p.push_back({N_("Streaming"),
                  N_("More sound queued ahead (100 ms, growing up to 250 ms), so capture and streaming software "

@@ -305,6 +305,10 @@ int sceneVignette(void);         /* vignette: 0 off (default) .. 3 strong */
 void sceneSetVignette(int level);
 int sceneContrastKeep(void);     /* contrast_keep: 0 off (default) .. 3 strong: the scene effects keep the game's range */
 void sceneSetContrastKeep(int level);
+int sceneMatte(void);            /* matte: 0 off (default) .. 3 strong: a matte finish on the scene, characters too */
+void sceneSetMatte(int level);
+int sceneFilmGrain(void);        /* film_grain: 0 off (default) .. 3 strong: a still film grain on the scene */
+void sceneSetFilmGrain(int level);
 int sceneBokeh(void);            /* bokeh: 0 off (default) .. 3 strong: highlights in the blur open into discs */
 void sceneSetBokeh(int level);
 int sceneMetalSheen(void);       /* metal_sheen: 0 off (default) .. 3 strong: a highlight on what the game lights itself */

@@ -160,6 +160,7 @@ void interpFrameClear(InterpFrame* f) {
     f->rejection = NULL;
     f->sceneBlur = 0;
     f->sceneLight = 0;
+    f->sceneFilm = 0;
     f->sceneEnd = 0;
 }
 

@@ -12375,3 +12375,19 @@ msgstr ""
 "plus court. Les salles où le jeu n'autorise pas la course restent telles "
 "quelles, et le jeu en ligne utilise l'original. Désactivé : l'original, "
 "maintenez le bouton pour courir."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Matte"
+msgstr "Finition mate"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Film grain"
+msgstr "Grain de film"
+
+#: port/src/ui/sections.cpp
+msgid "A matte finish on the picture in fields, battles and on the world map, characters included: the deepest shadows lifted a little and cooled, the highlights rolled off softly, the middle as it is. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "Une finition mate sur l'image dans les zones, les combats et sur la carte du monde, personnages compris : les ombres les plus profondes un peu relevées et refroidies, les hautes lumières adoucies, les tons moyens inchangés. Les dialogues, les portraits et le HUD ne sont pas touchés. Désactivé par défaut."
+
+#: port/src/ui/sections.cpp
+msgid "A fine film grain on the picture in fields, battles and on the world map, characters included. The grain holds still: one pattern fixed to the screen, so it does not crawl or flicker. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "Un grain de film fin sur l'image dans les zones, les combats et sur la carte du monde, personnages compris. Le grain reste immobile : un seul motif fixé à l'écran, qui ne glisse pas et ne scintille pas. Les dialogues, les portraits et le HUD ne sont pas touchés. Désactivé par défaut."

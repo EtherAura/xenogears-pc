@@ -519,7 +519,8 @@ static size_t frameVertexBytes = VERTEX_BYTES;
 #define LIGHT_SHAFTS 22 /* and 23: light shafts, before the composite */
 #define LIGHT_FOG_PARTIAL 25
 #define LIGHT_RANGE 26 /* the ends of the picture's range, after the composite ('Keep contrast', xg-rgcf.5.32) */
-#define LIGHT_PASS_COUNT 27
+#define LIGHT_FILM 27 /* the matte and the grain, the scene's last step (xg-rgcf.5.41) */
+#define LIGHT_PASS_COUNT 28
 /* XG_GPU_TIMING=1: GPU time per kind of pass, from timestamp queries. */
 /* light.comp's working images: eight on the PS1's pixel grid, six on a quarter of it. */
 #define SCENE_LIGHT_GRID 8
@@ -533,12 +534,12 @@ static size_t frameVertexBytes = VERTEX_BYTES;
  * fog pass writes there (FOG_SLOT), light shafts' settings (SHAFT_SLOT) and
  * the cloud shadows' (CLOUD_SLOT, two vec4s), the firelight's (FLICKER_SLOT) and
  * the area's colour (AREA_SLOT: the fog pass writes rgb), footstep dust's
- * puffs (DUST_SLOT: their count, then two vec4s each), and the range's two
- * (RANGE_SLOT: the line that keeps it, then its ends, which pass 26 writes). */
-#define LIGHT_BLOCK_BYTES ((8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 4) * 16) /* ... the surfaces' (SURFACE_SLOT: metal sheen, water glints) and the light kept (KEEP_SLOT) */
-/* Pass 26 writes the shown picture's middle into the light kept's z (light.comp KEEP_SLOT), two vec4s and two
- * floats after the range's ends. */
-#define RANGE_MIDDLE_AFTER (2 * 16 + 2 * 4)
+ * puffs (DUST_SLOT: their count, then two vec4s each), and the range's three
+ * (RANGE_SLOT: the line that keeps it, then its ends and its middles, which
+ * pass 26 writes). */
+#define LIGHT_BLOCK_BYTES ((8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 5) * 16) /* ... the surfaces' (SURFACE_SLOT: metal sheen, water glints) and the light kept (KEEP_SLOT) */
+/* Pass 26's middles (the game's, the shown picture's) follow its ends (light.comp RANGE_SLOT + 2). */
+#define RANGE_MIDDLE_AFTER 16
 /* With ambient particles (xg-rgcf.5.10), after it: the room's frame and the
  * particles' settings (5 vec4s), a record of 3 vec4s per particle (light.comp
  * pass 20 writes them), and a 2048-bit mask per 16x16 PS1-pixel tile of the
@@ -553,7 +554,7 @@ static size_t frameVertexBytes = VERTEX_BYTES;
  * 3.9 with the HD-2D effects on, xg-mrj.3.30); GT_ROTATE the pre-rotation's
  * turn, GT_PREPASS the picture prepass. */
 enum { GT_DRAW, GT_WIDE, GT_HIRES, GT_HIWIDE, GT_HIUTIL, GT_COPY, GT_PRESENT, GT_DOF, GT_LIGHT, GT_PREPASS, GT_ROTATE,
-       GT_COMPOSITE, GT_PLACE, GT_PARTICLES, GT_LP0, GT_REPLAY = GT_LP0 + 25, GT_KINDS };
+       GT_COMPOSITE, GT_PLACE, GT_PARTICLES, GT_FILM, GT_LP0, GT_REPLAY = GT_LP0 + 25, GT_KINDS };
 #define GT_QUERIES 4096
 
 typedef struct {
@@ -1198,12 +1199,13 @@ static void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from,
  * uploads (copy), motion replay draws (replay) and the present pass (present);
  * the effects: depth of field (dof), the lighting's passes on the PS1's grid (light), its
  * composite over the copy (composite), the particles' placing (place) and
- * drawing over the copy (particles). With XG_GPU_TIMING_PASSES, each of the
+ * drawing over the copy (particles), the matte and the grain (film). With
+ * XG_GPU_TIMING_PASSES, each of the
  * lighting's passes on its own (lp<n>, light.comp's pass numbers). At exit,
  * the run's mean and worst vblank. XG_GPU_TIMING=summary: only that. */
 
 static const char* const gtNames[GT_KINDS] = {"draw", "wide", "hires", "hiwide", "hiutil", "copy", "present", "dof", "light",
-                                                "prepass", "rotate", "composite", "place", "particles",
+                                                "prepass", "rotate", "composite", "place", "particles", "film",
     "lp0", "lp1", "lp2", "lp3", "lp4", "lp5", "lp6", "lp7", "lp8", "lp9", "lp10", "lp11", "lp12", "lp13", "lp14", "lp15", "lp16",
     "lp17", "lp18", "lp19", "lp20", "lp21", "lp22", "lp23", "lp24", "replay"};
 
@@ -2990,9 +2992,9 @@ static void focusHarvest(FrameCtx* f) {
 static void rangeHarvest(FrameCtx* f) {
     if (!f->rangePending) return;
     f->rangePending = 0;
-    float ends[5];
+    float ends[6];
     memcpy(ends, f->spans.map + f->rangeAt, 4 * sizeof(float));
-    memcpy(ends + 4, f->spans.map + f->rangeAt + RANGE_MIDDLE_AFTER, sizeof(float));
+    memcpy(ends + 4, f->spans.map + f->rangeAt + RANGE_MIDDLE_AFTER, 2 * sizeof(float));
     sceneRangeMeasured(ends, f->rangeUsed, f->rangeGen, f->rangeSeq);
 }
 
@@ -4737,6 +4739,8 @@ static int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary,
 static void sceneParticlesRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int y, int w, int h, int second,
                                  int sx, int sy, int sw, int sh, int layerX, int layerY, int n, const LightParams* p,
                                  float centerX, float centerY, int32_t block, int brightness);
+static void sceneFilmRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int y, int w, int h, int second,
+                            int sx, int sy, int sw, int sh, int layerX, int layerY, int n, const LightParams* p);
 static size_t lightBlockBytes(const LightParams* p);
 /* A picture between's scene draws (interpolationRender): the depth builds'
  * set 1, the replay canvas's depth image; VK_NULL_HANDLE otherwise. */
@@ -5417,7 +5421,7 @@ static int interpolationRender(const GpuDisplay* d, double vblank, PresentConsta
         DofParams blur = f->fx.dof;
         LightParams lit = f->fx.light;
         lit.rangeMeasure = 0; /* a picture between: shown with its frame's line, not measured again */
-        if (f->sceneBlur || f->sceneLight) {
+        if (f->sceneBlur || f->sceneLight || f->sceneFilm) {
             int plain = !f->capture && vk.hiN != 0 && sceneEnd <= (uint32_t)count;
             for (uint32_t o = 0; plain && o < f->opCount; o++)
                 if (f->ops[o].kind != INTERP_OP_FROZEN || f->ops[o].vertex < f->sceneEnd) plain = 0;
@@ -5426,7 +5430,7 @@ static int interpolationRender(const GpuDisplay* d, double vblank, PresentConsta
             if (!plain || !sceneMake() ||
                 !sceneDepthImage(SCENE_REPLAY, vk.interpolationCanvasW * vk.interpolationN, vk.interpolationCanvasH * vk.interpolationN) ||
                 (f->sceneBlur && !sceneWorkImages(f->viewW * dofScale(vk.interpolationN), f->viewH * dofScale(vk.interpolationN))) ||
-                (f->sceneLight && !sceneLightImages(f->viewW, f->viewH))) {
+                ((f->sceneLight || f->sceneFilm) && !sceneLightImages(f->viewW, f->viewH))) {
                 interpolationReport("native", f->sceneBlur ? "depth-of-field-replay" : "scene-lighting-replay", vblank, alpha); return 0;
             }
             blurAt = (int)sceneEnd;
@@ -5574,7 +5578,7 @@ static int interpolationRender(const GpuDisplay* d, double vblank, PresentConsta
             VkClearColorValue nothing = {.uint32 = {0xFFFFFFFFu, 0, 0, 0}}; /* dof.comp DEPTH_FAR */
             vkCmdClearColorImage(cmd, vk.scene.depth[SCENE_REPLAY], VK_IMAGE_LAYOUT_GENERAL, &nothing, 1, &colorRange);
             sceneSets(ctx, SCENE_REPLAY);
-            if (f->sceneLight) sceneLightSets(ctx, SCENE_REPLAY);
+            if (f->sceneLight || f->sceneFilm) sceneLightSets(ctx, SCENE_REPLAY);
         }
         interpolationBarrier(cmd);
         vkCmdBindVertexBuffers(cmd,0,1,&ctx->vertices.buffer,&offset);
@@ -5756,6 +5760,9 @@ static int interpolationRender(const GpuDisplay* d, double vblank, PresentConsta
                         sceneBlurRecord(cmd, ctx, SCENE_REPLAY, 0, 0, f->viewW, f->viewH, -1, 0, 0, 0, 0, 0, 0, vk.interpolationN, &blur);
                     sceneParticlesRecord(cmd, ctx, SCENE_REPLAY, 0, 0, f->viewW, f->viewH, -1, 0, 0, 0, 0, 0, 0, vk.interpolationN, &lit,
                                          lit.centerX + (float)f->originX, lit.centerY + (float)f->originY, particleBlock, 0);
+                    /* The film last, its grain where the frame's is (the canvas is laid out as the frame). */
+                    if (f->sceneFilm)
+                        sceneFilmRecord(cmd, ctx, SCENE_REPLAY, 0, 0, f->viewW, f->viewH, -1, 0, 0, 0, 0, 0, 0, vk.interpolationN, &lit);
                     vk.scene.ditherX = vk.scene.ditherY = 0;
                     interpolationBarrier(cmd);
                     vkCmdBindVertexBuffers(cmd,0,1,&ctx->vertices.buffer,&offset);
@@ -6457,7 +6464,8 @@ static void sceneCompile(ScenePipelines* p) {
      * pipeline of their own (ONLY_PASS, constant 0; measured at 9x on an RTX
      * 3070 Ti, xg-rgcf.5.26): the fog's colour (18), the composite (19) and
      * the particles over the copy (21). The others ran no faster so (0, 7,
-     * 11, 14 tried). Without one of those, the general one. */
+     * 11, 14 tried). Without one of those, the general one. The film (27),
+     * a pass over every pixel of the copy as the composite, has one too. */
     ci.stage.module = shaderModule(lightCompSpv, sizeof(lightCompSpv));
     ci.layout = vk.scene.lightLayout;
     if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &p->light) != VK_SUCCESS) p->light = VK_NULL_HANDLE;
@@ -6466,7 +6474,7 @@ static void sceneCompile(ScenePipelines* p) {
     int separateLighting = envFlag("XG_EXPERIMENT_LIGHT_SPECIALIZE");
     for (int32_t pass = 0; pass < LIGHT_PASS_COUNT; pass++) {
         if (!separateLighting && pass != LIGHT_FOG && pass != LIGHT_FOG_PARTIAL && pass != LIGHT_COMPOSITE && pass != 21 &&
-            pass != LIGHT_RANGE)
+            pass != LIGHT_RANGE && pass != LIGHT_FILM)
             continue;
         VkSpecializationMapEntry entry = {0, 0, sizeof(pass)};
         VkSpecializationInfo spec = {1, &entry, sizeof(pass), &pass};
@@ -7050,15 +7058,17 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p) {
         q[0] = p->dust[k][0]; q[1] = p->dust[k][1]; q[2] = p->dust[k][2]; q[3] = p->dust[k][3];
         q[4] = p->dust[k][4]; q[5] = p->dust[k][5]; q[6] = q[7] = 0;
     }
-    /* The picture's range (light.comp RANGE_SLOT): the line that keeps it; its ends are pass 26's to write. */
+    /* The picture's range (light.comp RANGE_SLOT): the line that keeps it (a dark gain of 0: none); its ends and
+     * middles are pass 26's to write. */
     float* rg = b + 4 * (8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST);
-    rg[0] = p->rangeMiddle; rg[1] = p->rangeDark; rg[2] = p->rangeBright; rg[3] = p->rangeOn ? 1.0f : 0.0f;
-    rg[4] = rg[5] = rg[6] = rg[7] = 0;
-    rg[8] = p->sheen; rg[9] = p->glints; rg[10] = p->glintDensity; rg[11] = p->surfaceTime; /* SURFACE_SLOT */
+    rg[0] = p->rangeOn ? p->rangeMiddle : 0; rg[1] = p->rangeOn ? p->rangeDark : 0;
+    rg[2] = p->rangeOn ? p->rangeBright : 0; rg[3] = p->rangeOn ? p->rangeTarget : 0;
+    for (int k = 4; k < 12; k++) rg[k] = 0;
+    rg[12] = p->sheen; rg[13] = p->glints; rg[14] = p->glintDensity; rg[15] = p->surfaceTime; /* SURFACE_SLOT */
     /* The light kept (light.comp KEEP_SLOT, xg-rgcf.5.33): the clouds' give-back and the top light's mean, which
      * the fog pass measures; 1: nothing changed. */
-    rg[12] = rg[13] = 1.0f; rg[14] = 0;
-    rg[15] = p->glintSea ? 1.0f : 0; /* KEEP_SLOT w: the open sea may be where nothing is drawn (water glints) */
+    rg[16] = rg[17] = 1.0f; rg[18] = 0;
+    rg[19] = p->glintSea ? 1.0f : 0; /* KEEP_SLOT w: the open sea may be where nothing is drawn (water glints) */
     for (int k = 0; k < count; k++) {
         b[8 + 4 * k] = p->figure[k][0]; b[9 + 4 * k] = p->figure[k][1]; b[10 + 4 * k] = p->figure[k][2]; b[11 + 4 * k] = 0;
     }
@@ -7225,8 +7235,8 @@ static int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary,
         vkCmdPipelineBarrier2(cmd, &di);
         ctx->rangePending = 1;
         ctx->rangeAt = ((size_t)block + 8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 1) * 16;
-        ctx->rangeUsed[0] = p->rangeMiddle; ctx->rangeUsed[1] = p->rangeDark; ctx->rangeUsed[2] = p->rangeBright;
-        ctx->rangeUsed[3] = p->rangeOn ? 1.0f : 0.0f;
+        ctx->rangeUsed[0] = p->rangeMiddle; ctx->rangeUsed[1] = p->rangeOn ? p->rangeDark : 0;
+        ctx->rangeUsed[2] = p->rangeBright; ctx->rangeUsed[3] = p->rangeTarget;
         ctx->rangeGen = p->rangeGen;
         ctx->rangeSeq = p->rangeSeq;
     }
@@ -7343,6 +7353,53 @@ static void sceneParticlesDraw(int primary, int x, int y, int w, int h, int seco
                          centerY, block, moved);
 }
 
+/* The film (xg-rgcf.5.41): light.comp's pass 27, the matte and the grain over
+ * every pixel of the frame, the scene's last step (after the lighting, the
+ * blur and the particles, so the grain stays sharp in the blurred parts). It
+ * reads only the copy, so it runs with or without the lighting; its two
+ * numbers ride in the lighting's strengths, which it does not read. The
+ * second target's pixels sit at `layer` in the primary's frame (as the
+ * composite's), so the grain's pattern falls on the same places of both. */
+static void sceneFilmRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int y, int w, int h, int second,
+                            int sx, int sy, int sw, int sh, int layerX, int layerY, int n, const LightParams* p) {
+    if (p->matte <= 0 && p->grain <= 0) return;
+    rasterBarrier(cmd);
+    vk.needBarrier = 0;
+    int q = gtStart(cmd, GT_FILM);
+    VkPipeline bound = VK_NULL_HANDLE;
+    lightPipeline(cmd, LIGHT_FILM, &bound);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[primary], 0, NULL);
+    LightConstants c = {LIGHT_FILM, n, 1, 0, x * n, y * n, w * n, h * n, w, h, 0, 0, {0, 0, 0}, 0, 0, 0, 0, -1.0f,
+                        p->matte, p->grain, 0, 0};
+    c.color = vk.hiColor;
+    c.ditherX = vk.scene.ditherX; c.ditherY = vk.scene.ditherY;
+    vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+    vkCmdDispatch(cmd, (uint32_t)(w * n + 7) / 8, (uint32_t)(h * n + 7) / 8, 1);
+    if (second >= 0 && sw > 0 && sh > 0) {
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[second], 0, NULL);
+        c.originX = sx * n; c.originY = sy * n; c.sizeW = sw * n; c.sizeH = sh * n;
+        c.layerX = layerX; c.layerY = layerY;
+        vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+        vkCmdDispatch(cmd, (uint32_t)(sw * n + 7) / 8, (uint32_t)(sh * n + 7) / 8, 1);
+    }
+    rasterBarrier(cmd);
+    gtStop(cmd, q);
+    vk.needBarrier = 1;
+}
+
+/* The film for a frame of the copy (sceneBlur's arguments). */
+static void sceneFilm(int primary, int x, int y, int w, int h, int second, int sx, int sy, int sw, int sh,
+                      int layerX, int layerY, int n, const LightParams* p) {
+    if ((p->matte <= 0 && p->grain <= 0) || w <= 0 || h <= 0 || n <= 0 || vk.hiN != n) return;
+    if (!sceneLightImages(w, h)) return; /* (its set holds the lighting's layers too) */
+    cpuResolveFlush();
+    endBatch();
+    FrameCtx* ctx = frame();
+    sceneLightSets(ctx, primary);
+    if (second >= 0) sceneLightSets(ctx, second);
+    sceneFilmRecord(recording(), ctx, primary, x, y, w, h, second, sx, sy, sw, sh, layerX, layerY, n, p);
+}
+
 /* The copy of VRAM's depth round (cx, cy), PS1 pixels from its frame's
  * corner, into this context's focusRead (focusHarvest). */
 static void sceneFocusRead(float cx, float cy, int frameW, int frameH) {
@@ -7383,7 +7440,8 @@ void gvkSceneEnd(const SceneParams* p) {
     vk.scene.active = 0;
     if (p == NULL || vk.hiN == 0) return;
     int blur = p->dof.radius > 0 || p->dof.debug || p->dof.tilt > 0, light = p->light.on;
-    if (!blur && !light) return;
+    int film = p->light.matte > 0 || p->light.grain > 0;
+    if (!blur && !light && !film) return;
     VRect a = vk.scene.rect[SCENE_NARROW];
     int aw = a.x1 - a.x0 + 1, ah = a.y1 - a.y0 + 1;
     if (blur && p->measureFocus) sceneFocusRead(p->centreX, p->centreY, aw, ah);
@@ -7406,6 +7464,9 @@ void gvkSceneEnd(const SceneParams* p) {
                 sceneBlur(SCENE_WIDE, r.x0, r.y0, w, h, SCENE_NARROW, a.x0, a.y0, aw, ah, vk.scene.insetX, vk.scene.insetY, vk.hiN, &p->dof);
             sceneParticlesDraw(SCENE_WIDE, r.x0, r.y0, w, h, SCENE_NARROW, a.x0, a.y0, aw, ah, vk.scene.insetX, vk.scene.insetY, vk.hiN,
                            &p->light, cx, cy, block);
+            if (film)
+                sceneFilm(SCENE_WIDE, r.x0, r.y0, w, h, SCENE_NARROW, a.x0, a.y0, aw, ah, vk.scene.insetX, vk.scene.insetY, vk.hiN,
+                          &p->light);
             return;
         }
     }
@@ -7416,6 +7477,7 @@ void gvkSceneEnd(const SceneParams* p) {
     if (blur) sceneBlur(SCENE_NARROW, a.x0, a.y0, aw, ah, -1, 0, 0, 0, 0, 0, 0, vk.hiN, &p->dof);
     sceneParticlesDraw(SCENE_NARROW, a.x0, a.y0, aw, ah, -1, 0, 0, 0, 0, 0, 0, vk.hiN, &p->light, p->light.centerX, p->light.centerY,
                    block);
+    if (film) sceneFilm(SCENE_NARROW, a.x0, a.y0, aw, ah, -1, 0, 0, 0, 0, 0, 0, vk.hiN, &p->light);
 }
 
 void gvkHiEffectReset(void) { vk.hiEffectValid = 0; }

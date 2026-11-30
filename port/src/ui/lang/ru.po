@@ -12207,3 +12207,19 @@ msgstr ""
 "расстояние. Комнаты, где игра не разрешает бегать, остаются как есть, а в "
 "онлайн-игре действует оригинал. Выкл.: оригинал, для бега удерживайте "
 "кнопку."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Matte"
+msgstr "Матовая отделка"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Film grain"
+msgstr "Плёночное зерно"
+
+#: port/src/ui/sections.cpp
+msgid "A matte finish on the picture in fields, battles and on the world map, characters included: the deepest shadows lifted a little and cooled, the highlights rolled off softly, the middle as it is. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "Матовая отделка картинки в локациях, битвах и на карте мира, вместе с персонажами: самые глубокие тени немного приподняты и холоднее, светлые места мягко скруглены, средние тона без изменений. Диалоги, портреты и HUD не меняются. По умолчанию выключено."
+
+#: port/src/ui/sections.cpp
+msgid "A fine film grain on the picture in fields, battles and on the world map, characters included. The grain holds still: one pattern fixed to the screen, so it does not crawl or flicker. Dialogue, portraits and the HUD are not touched. Off by default."
+msgstr "Мелкое плёночное зерно на картинке в локациях, битвах и на карте мира, вместе с персонажами. Зерно неподвижно: один узор, закреплённый на экране, поэтому оно не ползёт и не мерцает. Диалоги, портреты и HUD не меняются. По умолчанию выключено."
