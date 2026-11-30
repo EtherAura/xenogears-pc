@@ -1503,7 +1503,7 @@ const std::vector<Preset>& presets() {
                 {"vignette", 2, nullptr},
                 {"contrast_keep", 3, nullptr},
                 {"bokeh", 2, nullptr},
-                {"metal_sheen", 1, nullptr},
+                {"metal_sheen", 0, nullptr},
                 {"water_glints", 1, nullptr},
                 {"light_shafts", 2, nullptr},
                 {"cloud_shadows", 2, nullptr},
