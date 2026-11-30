@@ -205,19 +205,23 @@ const int SHADOW_STEPS = 24, MAX_FIGURES = 32;
 // neutral the colour is taken half way to.
 const int FOG_SLOT = 2 + MAX_FIGURES;
 // An open sky (xg-quub): where nothing is drawn the game's own fill shows,
-// and takes no fog. A far backdrop drawn over it (a cloud's quad) whose
-// texels repeat that fill would be fogged over its whole rectangle and show
-// as a paler patch on the sky. Pass 18 finds the fill: the one colour most
-// of the pixels where nothing is drawn have (a majority vote over the pixels
-// it reads the depth of: what else is drawn without a depth, the compass
-// say, is outvoted). It counts as a sky when the vote leaves it at least
-// SKY_MOST of those pixels to spare, they are SKY_SHARE of the pixels read,
-// and it is not the black around a room (its brightest channel over
+// and takes no lighting, fog or lean. A far backdrop drawn over it (a cloud's
+// quad) whose texels repeat that fill would take them over its whole
+// rectangle and show as a box on the sky. Pass 18 finds the fill: the one
+// colour most of the pixels where nothing is drawn have (a majority vote over
+// the pixels it reads the depth of: what else is drawn without a depth, the
+// compass say, is outvoted). It counts as a sky when the vote leaves it at
+// least SKY_MOST of those pixels to spare, they are SKY_SHARE of the pixels
+// read, and it is not the black around a room (its brightest channel over
 // SKY_DARK); its colour goes into the count's vec4 (yzw; y < 0: no sky). A
-// drawn pixel then takes no fog while its own colour is the sky's (within
-// SKY_SAME on every channel), and all of it from SKY_OTHER away.
+// drawn pixel then comes out as the sky while its own colour is the sky's
+// (within SKY_SAME on every channel), as itself from SKY_OTHER away, and
+// between the two mixed (the composite). SKY_SAME takes in one 15-bit step
+// (8 levels of 255): a cloud's faint fringe on its quad is a step or two off
+// the sky's colour, and at 0.012..0.10 it took most of what the effects did
+// to the scenery, up to 17 levels apart from the sky beside it (Shevat).
 const float SKY_MOST = 0.4, SKY_DARK = 0.0625, SKY_SHARE = 0.01;
-const float SKY_SAME = 0.012, SKY_OTHER = 0.10;
+const float SKY_SAME = 0.04, SKY_OTHER = 0.12;
 // A battle's fill: its flat backdrop is drawn in the arena's farthest slot,
 // and where the backdrop ends (above it, or beside it in a wide picture) the
 // battle's black fill shows, on the PS1 as more of a night backdrop's black
@@ -311,9 +315,12 @@ const float FOG_DARK_KEEP = 0.08, FOG_NIGHT_FROM = 0.06, FOG_NIGHT_TO = 0.22;
 const float CLOUD_GIVE_MOST = 2.0;
 const float GLARE_DARK_KEEP = 0.25, GLARE_DARK_TO = 0.40;
 // The picture's range kept (xg-rgcf.5.32, 'Keep contrast'): after the footstep dust's puffs in the block, a vec4
-// the host sets (x: the light the line pivots on, y: its gain, z: the light that pivot is moved to, w: on) and a
-// vec4 pass 26 writes for it to read back: the darkest and brightest RANGE_TAIL of the picture as light, as the
-// game drew it (x, y) and as it is shown after the composite (z, w); all zero when too little was drawn.
+// the host sets (x: the light the line pivots on, the picture's middle as shown; y: its gain below that, z: above
+// it; w: on) and a vec4 pass 26 writes for it to read back: the darkest and brightest RANGE_TAIL of the picture as
+// light, as the game drew it (x, y) and as it is shown after the composite (z, w); all zero when too little was
+// drawn. Pass 26 also writes the shown picture's middle (its median light) into KEEP_SLOT's z. A line through the
+// dark end (its first form) brought the brightest back by brightening everything: from above Shevat, where the
+// light kept had dimmed the brightest scenery from 0.96 to 0.73, the whole picture by a third (xg-whvu).
 const int RANGE_SLOT = 8 + MAX_FIGURES + 1 + 2 * 48;
 const int RANGE_BINS = 16;
 // Metal sheen (xg-rgcf.5.30) and water glints (xg-rgcf.5.28): after the range's two in the block, x: the sheen's
@@ -337,7 +344,7 @@ const vec3 GLINT_COLOUR = vec3(1.0, 0.96, 0.85);
 // in view, weighted by that light, which every pixel's top light is divided by: up-facing scenery is lit and
 // the rest darkened about the picture's own brightness, instead of a view that mostly faces up (a village
 // seen from above, its ground) brightening on the whole (4 points of 100 in its middle at Medium). Kept within
-// TOP_MEAN_MOST either way.
+// TOP_MEAN_MOST either way. z: the picture's middle as shown, which pass 26 writes for Keep contrast (RANGE_SLOT).
 const int KEEP_SLOT = SURFACE_SLOT + 1;
 const vec2 TOP_MEAN_MOST = vec2(0.8, 1.3);
 const float RANGE_TAIL = 0.02;
@@ -1005,7 +1012,7 @@ void fogColour(bool partial) {
     bool glare = b >= 0 && block[b + SHAFT_SLOT].z > 0.0;
     float cloudDark = b >= 0 ? block[b + CLOUD_SLOT].x : 0.0;
     bool cloudFar = b >= 0 && block[b + CLOUD_SLOT + 1].w > 0.0;
-    bool asked = pc.atmos.x > 0.0; // the fog alone asks what the fill is
+    const bool asked = true; // what the fill is (every effect that tells the scenery from it asks)
     vec2 sunAt = glare ? glarePoint(b) : vec2(0.0);
     // A run of FOG_RUN of the invocation's pixels along the row is read at
     // once, then summed in the order they lie (one group alone does the whole
@@ -1487,6 +1494,9 @@ float glintAt(vec2 at, uint raw, float code, uint word, int b) {
     return dash * seen * water * (0.55 + 0.45 * path) * twinkle;
 }
 
+vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float painted, int b,
+            out vec3 shafts, out vec3 glare, out float vignette);
+
 void composite(ivec2 l) {
     ivec2 p = pc.origin + l;
     uint word = imageLoad(color, p).r;
@@ -1633,23 +1643,59 @@ void composite(ivec2 l) {
         float under = block[b + CLOUD_SLOT + 1].w > 0.0 ? backdropFade(abs(code)) : 1.0; // as cloudAt fades them
         c = brighten(c, vec3(mix(1.0, block[b + KEEP_SLOT].x, under)));
     }
+    vec3 shafts, glare;
+    float vignette;
+    vec3 shown = finish(c, raw, code, word, at, halo, painted, b, shafts, glare, vignette);
+    // A drawn pixel that repeats the open sky's own colour is that sky (SKY_MOST above): a far quad's texels round
+    // its cloud. It comes out as the sky where nothing is drawn does, as the game drew it with only what every
+    // pixel takes (the glow, the grade, the glare, the vignette): no lighting, cloud shadows, fog, lean, sunbeams or
+    // range. Each of those once took the quad's whole rectangle and left the sky round it alone, so each cloud was
+    // a box on the sky (xg-quub: the fog's, a paler one; xg-whvu: the top light's, a darker one, the light kept
+    // dividing all the scenery in a view from above by up to 1.3).
+    if (b >= 0 && code > 0.0 && block[b + 1].y >= 0.0) {
+        vec3 off = abs(ownColour(word) - block[b + 1].yzw);
+        float open = 1.0 - smoothstep(SKY_SAME, SKY_OTHER, max(off.r, max(off.g, off.b)));
+        if (open > 0.0) {
+            vec3 skyShafts, skyGlare;
+            float skyVignette;
+            vec3 sky = finish(light(word), DEPTH_FAR, 0.0, word, at, halo, painted, b, skyShafts, skyGlare, skyVignette);
+            shown = mix(shown, sky, open);
+            shafts = mix(shafts, skyShafts, open);
+            glare = mix(glare, skyGlare, open);
+        }
+    }
+    uint upper = word & 0xFF000000u;
+    if ((pc.flags & HDR_HIGHLIGHTS) != 0) {
+        uint emission = hdrEmission(2.0 * hdrPeak(max(shafts, glare)) * vignette);
+        upper = (upper & ~HDR_MASK) | max(upper & HDR_MASK, emission);
+    }
+    uvec3 o = uvec3(shown * 255.0 + 0.5);
+    uint packed = o.r | o.g << 8 | o.b << 16;
+    // A pixel nothing changed is not written: it stays bit for bit what was drawn.
+    if ((packed | upper) == word) return;
+    if (packed == (word & 0xFFFFFFu)) {
+        imageStore(color, p, uvec4(packed | upper));
+        return;
+    }
+    o = sceneColorMode(o, p, pc.n, pc.color, pc.ditherOrigin);
+    imageStore(color, p, uvec4(upper | o.r | o.g << 8 | o.b << 16));
+}
+
+// The composite's last steps, on a pixel's light c taken as drawn at depth `raw` (its code `code`): the glow, then
+// on the shown colour the fog, the grade and its lean, footstep dust, water glints, light shafts, the sun glare,
+// the vignette and the range kept. shafts and glare: what those two added; vignette: its factor (HDR highlights).
+vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float painted, int b,
+            out vec3 shafts, out vec3 glare, out float vignette) {
     if (pc.strength.w > 0.0) c += pc.strength.w * halo * (1.0 - clamp(c, 0.0, 1.0)); // never past white
     vec3 shown = clamp(sqrt(max(c, 0.0)), 0.0, 1.0);
     // Fog: thicker past the focus, never more than atmos.x; sprites by where
-    // they stand, nothing on a kept picture, where nothing was drawn (but a
-    // battle's fill), or on a backdrop that repeats an open sky's colour.
-    // A battle's black fill goes on as its backdrop (above).
+    // they stand, nothing on a kept picture or where nothing was drawn (but a
+    // battle's fill). A battle's black fill goes on as its backdrop (above).
     bool beyond = pc.atmos.w > 0.0 && raw == DEPTH_FAR && (word & 0xFFFFFFu) == 0u;
     if (pc.atmos.x > 0.0 && b >= 0 && ((raw != DEPTH_SHARP && raw != DEPTH_FAR) || beyond)) {
         float past = beyond ? pc.atmos.w : max(float(raw & DEPTH_VALUE) / 16.0 / max(pc.lens.z, 1.0) - 1.0, 0.0);
         if (pc.atmos.w > 0.0) past = min(past, pc.atmos.w);
         float fog = pc.atmos.x * (1.0 - exp(-pc.atmos.y * past)) * (1.0 - painted);
-        // What repeats the open sky's own colour is that sky (SKY_MOST above).
-        vec3 sky = block[b + 1].yzw;
-        if (sky.x >= 0.0) {
-            vec3 off = abs(ownColour(word) - sky);
-            fog *= smoothstep(SKY_SAME, SKY_OTHER, max(off.r, max(off.g, off.b)));
-        }
         // The fog keeps the picture's dark end (FOG_DARK_KEEP above), and a
         // battle's black fill with it: the fill is its backdrop's black going
         // on to the frame's edges, so it must come out as that black does, or
@@ -1671,7 +1717,8 @@ void composite(ivec2 l) {
             shown = sqrt(lit + block[b + SURFACE_SLOT].y * sparkle * GLINT_COLOUR * (1.0 - lit));
         }
     }
-    vec3 shafts = vec3(0.0), glare = vec3(0.0);
+    shafts = vec3(0.0);
+    glare = vec3(0.0);
     if (b >= 0 && block[b + SHAFT_SLOT].x > 0.0) {
         shafts = clamp(shaftLight(at, raw, b), 0.0, 1.0);
         shown = 1.0 - (1.0 - shown) * (1.0 - shafts);
@@ -1683,7 +1730,7 @@ void composite(ivec2 l) {
         glare *= mix(GLARE_DARK_KEEP, 1.0, clamp(dot(shown, vec3(0.2126, 0.7152, 0.0722)) / GLARE_DARK_TO, 0.0, 1.0));
         shown = 1.0 - (1.0 - shown) * (1.0 - glare);
     }
-    float vignette = 1.0;
+    vignette = 1.0;
     if (pc.vignette > 0) {
         // The vignette: the edges darker by a smooth falloff from the frame's
         // middle (an ellipse, its aspect kept), from 0.45 of the way to the
@@ -1693,26 +1740,16 @@ void composite(ivec2 l) {
         vignette = 1.0 - float(pc.vignette) / 4096.0 * far * far * (3.0 - 2.0 * far);
         shown *= vignette;
     }
-    // The picture's range kept: one straight line for every pixel's light, the host's (RANGE_SLOT).
-    if (b >= 0 && block[b + RANGE_SLOT].w > 0.0) {
+    // The picture's range kept: every pixel's light through the host's line (RANGE_SLOT), which keeps the picture's
+    // middle where it is shown and stretches the light below and above it back to the game's ends. Not where
+    // nothing is drawn (but a battle's fill, as its backdrop): the measure leaves the fill out.
+    if (b >= 0 && block[b + RANGE_SLOT].w > 0.0 && (raw != DEPTH_FAR || beyond)) {
         vec4 range = block[b + RANGE_SLOT];
-        shown = clamp(sqrt(max((shown * shown - range.x) * range.y + range.z, 0.0)), 0.0, 1.0);
+        vec3 lit = shown * shown;
+        lit = range.x + (lit - range.x) * mix(vec3(range.y), vec3(range.z), step(vec3(range.x), lit));
+        shown = clamp(sqrt(max(lit, 0.0)), 0.0, 1.0);
     }
-    uint upper = word & 0xFF000000u;
-    if ((pc.flags & HDR_HIGHLIGHTS) != 0) {
-        uint emission = hdrEmission(2.0 * hdrPeak(max(shafts, glare)) * vignette);
-        upper = (upper & ~HDR_MASK) | max(upper & HDR_MASK, emission);
-    }
-    uvec3 o = uvec3(shown * 255.0 + 0.5);
-    uint packed = o.r | o.g << 8 | o.b << 16;
-    // A pixel nothing changed is not written: it stays bit for bit what was drawn.
-    if ((packed | upper) == word) return;
-    if (packed == (word & 0xFFFFFFu)) {
-        imageStore(color, p, uvec4(packed | upper));
-        return;
-    }
-    o = sceneColorMode(o, p, pc.n, pc.color, pc.ditherOrigin);
-    imageStore(color, p, uvec4(upper | o.r | o.g << 8 | o.b << 16));
+    return shown;
 }
 
 // Ambient particles (xg-rgcf.5.10), after the blur: dust where the place is
@@ -2020,10 +2057,14 @@ void rangeEnds() {
     for (int k = 0; k < RANGE_BINS; k++) total += rangeHist[0][k];
     // Under a twentieth of the frame drawn (a fade from black, a title): nothing to keep.
     vec4 ends = vec4(0.0);
-    if (total >= 0.05 * float(pc.work.x * pc.work.y))
+    float middle = 0.0;
+    if (total >= 0.05 * float(pc.work.x * pc.work.y)) {
         ends = vec4(rangeAt(0, RANGE_TAIL * total), rangeAt(0, (1.0 - RANGE_TAIL) * total),
                     rangeAt(RANGE_BINS, RANGE_TAIL * total), rangeAt(RANGE_BINS, (1.0 - RANGE_TAIL) * total));
+        middle = rangeAt(RANGE_BINS, 0.5 * total);
+    }
     block[int(pc.lens.w) + RANGE_SLOT + 1] = ends;
+    block[int(pc.lens.w) + KEEP_SLOT].z = middle;
 }
 
 void main() {

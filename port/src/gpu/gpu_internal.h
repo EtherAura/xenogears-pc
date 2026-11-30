@@ -486,10 +486,11 @@ typedef struct {
     float fogCap;  /* the farthest past the focus the fog thickens to (relative depth; 0: no cap) */
     float vignette; /* how much darker the frame's corners are (0: no vignette, xg-rgcf.5.13) */
     /* Keep contrast (xg-rgcf.5.32): the line the finished picture's light is
-     * put through (light = (light - rangeFrom) * rangeGain + rangeLo) when
-     * rangeOn; rangeMeasure: this frame's ends are measured (light.comp pass
-     * 26) and come back to sceneRangeMeasured with rangeGen. */
-    float rangeFrom, rangeGain, rangeLo;
+     * put through when rangeOn: light = rangeMiddle + (light - rangeMiddle)
+     * times rangeDark below the middle, rangeBright above it; rangeMeasure:
+     * this frame's ends and middle are measured (light.comp pass 26) and come
+     * back to sceneRangeMeasured with rangeGen. */
+    float rangeMiddle, rangeDark, rangeBright;
     int rangeOn, rangeMeasure, rangeGen, rangeSeq; /* rangeSeq: this measured frame's number in its generation, from 1 */
     /* Metal sheen's strength (xg-rgcf.5.30) and water glints' strength and
      * how many (xg-rgcf.5.28), 0: none; the frame's time for them, seconds. */
@@ -585,9 +586,10 @@ void gvkSceneEnd(const SceneParams* effects);
 void sceneFocusMeasured(float z);
 /* The ends of a frame's range as light.comp's pass 26 measured them (the
  * darkest and brightest 2% of the picture as light: the game's own, then as
- * shown), the line that frame was shown with (from, gain, lo, on) and the
+ * shown) and the shown picture's middle (its median light), the line that
+ * frame was shown with (middle, dark gain, bright gain, on) and the
  * LightParams' rangeGen it was made with. */
-void sceneRangeMeasured(const float ends[4], const float used[4], int gen, int seq);
+void sceneRangeMeasured(const float ends[5], const float used[4], int gen, int seq);
 /* The measure of frame `seq` of generation `gen`, if a frame context still
  * holds it: waited for and handed to sceneRangeMeasured (vk.c). */
 void gvkSceneRangeFetch(int gen, int seq);

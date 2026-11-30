@@ -121,7 +121,10 @@ ivec2 inside(ivec2 t) { return clamp(t, ivec2(0), pc.work - 1); }
 // Bokeh highlights (xg-rgcf.5.27, from the prototypes on in-game captures: Medium). Where the picture is blurred
 // BOKEH_LEAST PS1 pixels or more, scenery (no sprites) whose brightest channel is from BOKEH_FROM to white and
 // stands out of its surroundings BOKEH_AROUND PS1 pixels away (by BOKEH_OVER, wholly by BOKEH_CLEAR more) is a
-// source: a lamp, a window, a spark, not a bright wall or sky. Each source is spread as a flat six-sided disc of
+// source: a lamp, a window, a spark, not a bright wall or sky. It must stand out all round: it is measured
+// against the brighter half of eight points round it, so the edge of a bright sky or wall, as bright as half of
+// what is round it, is none (against all eight, every pixel of Shevat's open sky beside an island was a source,
+// and the discs drew a white outline round each island and tree: xg-whvu). Each source is spread as a flat six-sided disc of
 // BOKEH_DISC radii of its blur and added as light over the blurred picture (never past white), where the
 // picture is itself blurred. The disc is made in two passes on the layers' grid: every source summed along one
 // side of the hexagon, then those sums along the other two (three rhombi make the hexagon; a source's light is
@@ -213,13 +216,22 @@ void prefilter(ivec2 t) {
     if (pc.bokeh > 0.0) {
         vec4 lit = vec4(0.0);
         if (sourceWeight > 0.0) {
-            // Its surroundings: eight points of the copy round the layer pixel.
+            // Its surroundings: eight points of the copy round the layer pixel, the brighter half of them.
             ivec2 middle = (t * 2 + 1) * pc.n / (2 * pc.scale);
-            float around = 0.0;
+            float ring[8];
             for (int k = 0; k < 8; k++) {
                 vec2 d = vec2(cos(float(k) * 0.785398), sin(float(k) * 0.785398)) * BOKEH_AROUND * float(pc.n);
                 vec3 c = light(imageLoad(color, pc.origin + clamp(middle + ivec2(d), ivec2(0), pc.size - 1)).r);
-                around += sqrt(max(c.r, max(c.g, c.b))) / 8.0;
+                ring[k] = sqrt(max(c.r, max(c.g, c.b)));
+            }
+            float around = 0.0;
+            for (int j = 0; j < 4; j++) {
+                int top = j;
+                for (int k = j + 1; k < 8; k++) top = ring[k] > ring[top] ? k : top;
+                float swap = ring[j];
+                ring[j] = ring[top];
+                ring[top] = swap;
+                around += ring[j] / 4.0;
             }
             float out_ = clamp((sourcePeak - around - BOKEH_OVER) / BOKEH_CLEAR, 0.0, 1.0);
             float r = min(BOKEH_DISC * sourceRadius / sourceWeight, float(BOKEH_TAPS));

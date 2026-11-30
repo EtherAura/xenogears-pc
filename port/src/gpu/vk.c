@@ -536,6 +536,9 @@ static size_t frameVertexBytes = VERTEX_BYTES;
  * puffs (DUST_SLOT: their count, then two vec4s each), and the range's two
  * (RANGE_SLOT: the line that keeps it, then its ends, which pass 26 writes). */
 #define LIGHT_BLOCK_BYTES ((8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 4) * 16) /* ... the surfaces' (SURFACE_SLOT: metal sheen, water glints) and the light kept (KEEP_SLOT) */
+/* Pass 26 writes the shown picture's middle into the light kept's z (light.comp KEEP_SLOT), two vec4s and two
+ * floats after the range's ends. */
+#define RANGE_MIDDLE_AFTER (2 * 16 + 2 * 4)
 /* With ambient particles (xg-rgcf.5.10), after it: the room's frame and the
  * particles' settings (5 vec4s), a record of 3 vec4s per particle (light.comp
  * pass 20 writes them), and a 2048-bit mask per 16x16 PS1-pixel tile of the
@@ -2987,8 +2990,9 @@ static void focusHarvest(FrameCtx* f) {
 static void rangeHarvest(FrameCtx* f) {
     if (!f->rangePending) return;
     f->rangePending = 0;
-    float ends[4];
-    memcpy(ends, f->spans.map + f->rangeAt, sizeof(ends));
+    float ends[5];
+    memcpy(ends, f->spans.map + f->rangeAt, 4 * sizeof(float));
+    memcpy(ends + 4, f->spans.map + f->rangeAt + RANGE_MIDDLE_AFTER, sizeof(float));
     sceneRangeMeasured(ends, f->rangeUsed, f->rangeGen, f->rangeSeq);
 }
 
@@ -7048,7 +7052,7 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p) {
     }
     /* The picture's range (light.comp RANGE_SLOT): the line that keeps it; its ends are pass 26's to write. */
     float* rg = b + 4 * (8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST);
-    rg[0] = p->rangeFrom; rg[1] = p->rangeGain; rg[2] = p->rangeLo; rg[3] = p->rangeOn ? 1.0f : 0.0f;
+    rg[0] = p->rangeMiddle; rg[1] = p->rangeDark; rg[2] = p->rangeBright; rg[3] = p->rangeOn ? 1.0f : 0.0f;
     rg[4] = rg[5] = rg[6] = rg[7] = 0;
     rg[8] = p->sheen; rg[9] = p->glints; rg[10] = p->glintDensity; rg[11] = p->surfaceTime; /* SURFACE_SLOT */
     /* The light kept (light.comp KEEP_SLOT, xg-rgcf.5.33): the clouds' give-back and the top light's mean, which
@@ -7220,7 +7224,7 @@ static int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary,
         vkCmdPipelineBarrier2(cmd, &di);
         ctx->rangePending = 1;
         ctx->rangeAt = ((size_t)block + 8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 1) * 16;
-        ctx->rangeUsed[0] = p->rangeFrom; ctx->rangeUsed[1] = p->rangeGain; ctx->rangeUsed[2] = p->rangeLo;
+        ctx->rangeUsed[0] = p->rangeMiddle; ctx->rangeUsed[1] = p->rangeDark; ctx->rangeUsed[2] = p->rangeBright;
         ctx->rangeUsed[3] = p->rangeOn ? 1.0f : 0.0f;
         ctx->rangeGen = p->rangeGen;
         ctx->rangeSeq = p->rangeSeq;
