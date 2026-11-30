@@ -373,6 +373,11 @@ int pcVersusHudSide(void) {
     return viewShown() == 2 ? 1 : 0;
 }
 
+int pcVersusRosterOpponentHud(void) {
+    return pcArenaRosterActive() && !pcArenaRosterEnemyTeams() &&
+           !pcArenaRosterMixed() && pcVersusHudSide() == 1;
+}
+
 /* BATTLE_CHARACTER (include/battle/battle.h): the party's code asks for a
  * slot's character id. A mirror match's copy: its member's; anything else
  * the same read as before the hook (the array, past its end too, as the
@@ -1150,7 +1155,7 @@ void pcVersusMirrorGearHud(int slot, int inGear) {
         p2Hud0.m835C_apFuelLabels[slot - 3].m1E1_barMode = inGear && mirrorChar[slot - 3] != 7 ? 2 : 1;
 }
 
-static void drawMixedTurnGauge(void) {
+static void drawRosterTurnGauge(void) {
     int i;
     if (pcVersusPrivateSelection()) return;
     battleRenderPolyArray(battleVar0->m2E08_timeBars[3][0], battleVar1->m74_timeBarsLengths[3],
@@ -1164,9 +1169,14 @@ int pcVersusViewBar(void) {
     HudScratch scratch;
     s32 shows2;
 
-    if (!mirrorOn || battleVar0 == NULL || battleVar1 == NULL) {
+    if (battleVar0 == NULL || battleVar1 == NULL) {
         return 0;
     }
+    if (pcVersusRosterOpponentHud()) {
+        drawRosterTurnGauge();
+        return 1;
+    }
+    if (!mirrorOn) return 0;
     shows2 = viewShown() == 2;
     hwClockHold(1);
     hudReady();
@@ -1188,10 +1198,10 @@ int pcVersusViewBar(void) {
         battleRenderPortraitSelection();
         battleRenderPlayerPortraits();
     }
-    if (shows2 && mixed) drawMixedTurnGauge();
+    if (shows2 && mixed) drawRosterTurnGauge();
     hudOut();
     scratchLoad(&scratch);
-    if (!shows2 && mixed) drawMixedTurnGauge();
+    if (!shows2 && mixed) drawRosterTurnGauge();
     if ((shows2 || mixed) && battleVar1->mAF_drawApCounter && (!mixed || !pcVersusPrivateSelection())) {
         /* the turn's AP counter, which battleRenderPlayerPortraits draws with the party's bar */
         battleRenderPolyArray(battleVar0->m9C8_APCounterDisplayPolys[0], battleVar1->m7B_apCounterLength,
@@ -1260,10 +1270,12 @@ void pcVersusViewHpShown(void) {
 
 /* battleTickMain: entity's turn begins. */
 void pcVersusViewTurn(u8 entity) {
-    if (pcArenaRosterEnemyTeams() || pcArenaRosterMixed()) {
+    if (pcArenaRosterActive()) {
         viewSide = pcArenaRosterSide(entity) + 1;
         /* Use the native pulse clock and let battleTickMain clear it at turn end. */
-        battleVar0->m6415_drawHighlight = 1;
+        if (pcArenaRosterEnemyTeams() || pcArenaRosterMixed() || pcVersusRosterOpponentHud()) {
+            battleVar0->m6415_drawHighlight = 1;
+        }
         return;
     }
     if (!mirrorOn) {

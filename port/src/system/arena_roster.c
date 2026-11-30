@@ -340,9 +340,7 @@ static int prepare(RosterAssets* a, const ArenaLoadout* loadout, const char* pat
             a->ids[a->count++] = id;
         }
     }
-    if (a->split != 0 || loadout->mixed) {
-        for (int i = 0; i < a->typeCount; i++) loadPortrait(disc, &a->types[i]);
-    }
+    for (int i = 0; i < a->typeCount; i++) loadPortrait(disc, &a->types[i]);
     xgDiscClose(disc);
     return packVisuals(a, why);
 }

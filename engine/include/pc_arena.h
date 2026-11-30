@@ -31,6 +31,7 @@ void pcArenaRosterClear(void);
 int pcArenaRosterSide(int entity);
 int pcArenaRosterEnemyTeams(void);
 int pcArenaRosterMixed(void);
+int pcVersusRosterOpponentHud(void);
 int pcArenaRosterFirstEnemy(void);
 void pcVersusRosterSpaceTeams(void);
 void pcVersusPartySelection(int player); /* 0 outside the party's command loop */

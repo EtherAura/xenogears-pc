@@ -666,7 +666,7 @@ static void drawRosterPortrait(const RosterHud* hud, s32 index, s32 slot, s32 x,
         pcWidePrim(pulse, hud->wideX, 0);
     }
 
-    if (pcArenaRosterMixed()) {
+    if (pcArenaRosterMixed() || pcVersusRosterOpponentHud()) {
         drawMixedPortrait(hud, index, slot, x, y, rim);
     } else if (rosterPortraitSlot[index] == slot) {
         POLY_FT4* p = &rosterPortraitDraw[index][hud->odd];
@@ -806,7 +806,8 @@ void pcBattleRosterHud(void) {
     RosterHud hud;
 
     s32 mixed = pcArenaRosterMixed();
-    if ((!mixed && !pcArenaRosterEnemyTeams()) || battleVar0 == NULL || battleVar1 == NULL || battleVar2 == NULL ||
+    if ((!mixed && !pcArenaRosterEnemyTeams() && !pcVersusRosterOpponentHud()) ||
+        battleVar0 == NULL || battleVar1 == NULL || battleVar2 == NULL ||
         battleFont == NULL || currentBattleSpecificStrings == NULL) {
         return;
     }
@@ -817,7 +818,7 @@ void pcBattleRosterHud(void) {
     }
     if (count == 0) return;
     captureRosterPortraits();
-    if (!mixed) prepareRosterPortraits(slots, count);
+    if (pcArenaRosterEnemyTeams()) prepareRosterPortraits(slots, count);
     columns = count <= 3 ? count : pcWideView >= 24 ? 4 : 3;
     hud = (RosterHud){D_800CCB04.m0_pCurrentBattleOT + 1, D_800CCB04.m30_battleOddOrEven, 0};
     for (i = 0; i < count; i++) {
