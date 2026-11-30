@@ -11,7 +11,21 @@ import subprocess
 
 from pc_link import (SEPARATE, Image, ProbeError, alias_declarations, coresident, copy_runs, data_residues,
                      export_platform_symbols, fnv1a64, overlapping_storage, pointers_outside, probe_flags,
-                     probe_sizes, relayout, short_tails)
+                     probe_sizes, relayout, shadowing_stubs, short_tails)
+
+
+class LibraryNames(unittest.TestCase):
+    """A stub named as a C library function would replace it for the whole executable (a game
+    module that called getenv made every XG_ option read unset): the link stops instead."""
+
+    def test_a_library_name_is_refused_with_its_callers(self):
+        undefined = {"battling": {"getenv": ["between.c.o"], "func_80071D08": ["a.o"]}, "field": {"func_80071D08": ["b.o"]},
+                     "battle": {"getenv": ["x.o"]}}
+        self.assertEqual(shadowing_stubs(["func_80071D08", "getenv"], undefined),
+                         ["getenv (called from battle, battling)"])
+
+    def test_game_names_pass(self):
+        self.assertEqual(shadowing_stubs(["func_80071D08", "func_802811EC", "battlingMainNotThere"], {}), [])
 
 
 class PlatformExports(unittest.TestCase):

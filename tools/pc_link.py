@@ -187,6 +187,44 @@ LAYOUTS = {"pc": ["-m64"], "ps1": ["-m32", "-DXG_PS1_LAYOUT"]}
 HOST_LIBC = {"abs", "memcpy", "memmove", "memset", "memchr", "memcmp", "strlen", "strcpy", "strcat", "strcmp",
              "strncmp", "strncpy", "strchr", "strrchr", "sprintf", "printf", "puts", "putchar", "toupper",
              "tolower", "bzero", "bcopy", "atoi", "abort"}
+# C library functions a game module must not reach by name unless they are in HOST_LIBC: a
+# function the game references and nothing defines gets a stub (gen/stubs.c), and a stub of one of
+# these names is the whole executable's: the port's own C and C++ then call the stub, not the
+# library (a game module called getenv, and every XG_ option read through getenv came back unset
+# while the build linked and ran). host_library_has() asks the C library this tool runs on; these
+# are the ones to refuse wherever it runs.
+HOST_SHADOW = {"getenv", "setenv", "putenv", "malloc", "calloc", "realloc", "free", "exit", "atexit", "system",
+               "qsort", "bsearch", "rand", "srand", "strtol", "strtoul", "strtod", "atof", "atol",
+               "fopen", "fclose", "fread", "fwrite", "fseek", "ftell", "fflush", "fgets", "fputs", "fprintf",
+               "snprintf", "vsnprintf", "vsprintf", "vprintf", "sscanf", "scanf", "getchar", "perror",
+               "strstr", "strtok", "strdup", "strerror", "strncat", "strspn", "strcspn", "strpbrk",
+               "time", "clock", "localtime", "gmtime", "mktime", "strftime", "signal", "raise", "longjmp",
+               "setjmp", "open", "close", "read", "write", "lseek", "unlink", "stat", "sleep", "usleep"}
+_host_library = None
+
+
+def host_library_has(name: str) -> bool:
+    """Whether the C library this tool runs on has a symbol of this name (no answer on a host whose
+    library cannot be asked: HOST_SHADOW's names still count)."""
+    global _host_library
+    if name in HOST_SHADOW:
+        return True
+    if _host_library is None:
+        try:
+            import ctypes
+            _host_library = ctypes.CDLL(None)
+        except Exception:  # no such handle on this host
+            _host_library = False
+    return bool(_host_library) and hasattr(_host_library, name)
+
+
+def shadowing_stubs(stubbed, undefined) -> list[str]:
+    """The stubs that would take a C library function's name, each with the modules whose objects
+    reference it (`undefined`: per module, the names its objects leave undefined)."""
+    return [f"{n} (called from {', '.join(sorted(m for m, names in undefined.items() if n in names)) or 'no module'})"
+            for n in stubbed if host_library_has(n)]
+
+
 DATA_LINE = re.compile(r"^\s+/\* (?P<rom>[0-9A-F]+) (?P<vram>[0-9A-F]{8})(?: (?P<raw>[0-9A-F]+))? \*/ "
                        r"\.(?P<dir>word|short|byte|asciz|space) (?P<arg>.*?)\s*$")
 LABEL = re.compile(r"^(?:dlabel|glabel|jlabel) (\w+)")
@@ -2253,6 +2291,14 @@ def link() -> int:
     if detached:
         raise SystemExit("pc_link: stubs for functions the port implements under their old names "
                          "(rename the definition and its callers):\n  " + "\n  ".join(sorted(set(detached))))
+    # And a stub named as a C library function would take that function's place for every caller
+    # (HOST_SHADOW above): stop the link and say who asked for it.
+    shadowed = shadowing_stubs(stubbed, undefined)
+    if shadowed:
+        raise SystemExit("pc_link: game modules call C library functions the port does not give them; a stub "
+                         "would replace the library's for the whole program. Call a port function instead "
+                         "(portOption for an XG_ option), or add the name to HOST_LIBC if the game itself "
+                         "calls it:\n  " + "\n  ".join(shadowed))
     out_stubs += [f'long {n}() {{ portStub("{n}"); return 0; }}' for n in stubbed]
 
     overlays = list(modules)  # main first: its BSS is cleared by the soft reset

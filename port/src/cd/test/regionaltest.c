@@ -49,6 +49,20 @@ static int translatedCheck(void) {
    CHECK(t[i].text && t[i].text[0] && utf8((const unsigned char*)t[i].text));
   }
  }
+ /* The sound captions and the songs' lines: every one of the four tables
+  * has a phrase, and each language a line for it that keeps its marks
+  * (square brackets, tildes). */
+ const size_t phrases=sizeof captionPhrasesEnglish/sizeof captionPhrasesEnglish[0];
+#define COVERED(t) for (size_t i=0;i<sizeof t/sizeof t[0];i++) { \
+  size_t k=0; while (k<phrases && strcmp(captionPhrasesEnglish[k],t[i].text)) k++; CHECK(k<phrases); }
+ COVERED(captionsVoices) COVERED(captionsSounds) COVERED(captionsLyrics) COVERED(captionsLyricsReel)
+#undef COVERED
+ for (size_t l=0;l<sizeof captionsJapaneseLanguages/sizeof captionsJapaneseLanguages[0];l++)
+  for (size_t k=0;k<phrases;k++) {
+   const char* t=captionsJapaneseLanguages[l].phrases[k]; const char* e=captionPhrasesEnglish[k];
+   CHECK(t && t[0]==e[0] && t[1] && utf8((const unsigned char*)t));
+   CHECK(t[strlen(t)-1]==e[strlen(e)-1]);
+  }
  return 0;
 }
 #endif
@@ -279,6 +293,15 @@ int main(int argc, char** argv) {
     regionalSetCaptionLanguage("en"); CHECK(regionalCaption(2) && !strcmp(regionalCaption(2),captionsJapanese[i].text));
     regionalSetCaptionLanguage("auto"); CHECK(regionalCaption(2) && !strcmp(regionalCaption(2),captionsJapanese[i].text));
     CHECK(!strcmp(regionalCaptionLanguage(),"auto"));
+    /* Between the movie's first two lines only the rain is captioned: in
+     * the language with the Japanese track, in English with the US one. */
+    regionalMovieFrame(55);
+    CHECK(regionalCaptionWith(2,2) && !strcmp(regionalCaptionWith(2,2),"[rain]"));
+    regionalSetCaptionLanguage("de");
+    CHECK(regionalCaptionWith(2,2) && !strcmp(regionalCaptionWith(2,2),"[Regen]"));
+    CHECK(regionalCaptionWith(1,2) && !strncmp(regionalCaptionWith(1,2),"[rain]\n",7)); /* and the US line under it */
+    CHECK(regionalCaptionWith(2,1)==NULL);
+    regionalSetCaptionLanguage("auto");
    }
 #endif
 #ifdef XG_CAPTIONS

@@ -434,6 +434,8 @@ std::vector<Spec>& table() {
     static const char* const subtitles[] = {N_("Off"), N_("US dialogue"), N_("Japanese translation"), N_("Text pack")};
     add("cutscene_subtitles", N_("Subtitles"), [](int) { return regionalSubtitlesEnabled(); },
         [](int, int v) { regionalSetSubtitles(v); }, 0, subtitles, 4);
+    addText("cutscene_caption_language", N_("Caption language"), [] { return regionalCaptionLanguage(); },
+            [](const char* v) { regionalSetCaptionLanguage(v); }, "auto");
     static const char* const soundCaptions[] = {N_("Off"), N_("Voices"), N_("All sounds")};
     add("cutscene_sound_captions", N_("Sound captions"), [](int) { return regionalSoundCaptions(); },
         [](int, int v) { regionalSetSoundCaptions(v); }, 0, soundCaptions, 3);
@@ -1551,6 +1553,7 @@ const std::vector<Preset>& presets() {
                 {"japanese_battle_voices", undub ? 1 : 0, nullptr},
                 {"japanese_cutscene_audio", undub ? 1 : 0, nullptr},
                 {"cutscene_subtitles", undub ? 2 : 0, nullptr},
+                {"cutscene_caption_language", 0, "auto"}, // the Japanese translation track in the interface's language
                 {"cutscene_sound_captions", 0, nullptr},
                 {"cutscene_lyrics", 0, nullptr},
                 {"cutscene_invented_language", 0, nullptr},

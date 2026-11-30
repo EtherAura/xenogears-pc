@@ -5884,9 +5884,8 @@ msgid "This source has no separate movie subtitle track."
 msgstr "此来源没有独立的影片字幕轨。"
 
 #: port/src/ui/gametext.cpp
-msgid ""
-"Movie subtitles use the English translation of the Japanese dialogue."
-msgstr "影片字幕使用日语对白的英语译文。"
+msgid "Movie subtitles use the translation of the Japanese dialogue, in the caption language."
+msgstr "影片字幕使用日语对白的译文，以说明字幕语言显示。"
 
 #: port/src/ui/gametext.cpp
 msgid "Battle text"
@@ -11778,5 +11777,37 @@ msgid "Caption language"
 msgstr "说明字幕语言"
 
 #: port/src/ui/gametext.cpp
-msgid "The Japanese translation track's language. Interface language follows F1's language, English where there is no translated track."
-msgstr "“日语翻译”字幕轨的语言。“界面语言”跟随 F1 的语言，没有翻译字幕轨时使用英语。"
+msgid "The Japanese translation track's language, its sound captions and song lyrics included. Interface language follows F1's language, English where there is no translated track."
+msgstr "“日语翻译”字幕轨的语言，包括声音字幕和歌词。“界面语言”跟随 F1 的语言，没有翻译字幕轨时使用英语。"
+
+#: port/src/ui/sections.cpp
+msgid "Movie language"
+msgstr "影片语言"
+
+#: port/src/ui/sections.cpp
+msgid "English voices"
+msgstr "英语配音"
+
+#: port/src/ui/sections.cpp
+msgid "English voices, English subtitles"
+msgstr "英语配音，英语字幕"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese voices"
+msgstr "日语配音"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese voices, subtitles: %s"
+msgstr "日语配音，字幕：%s"
+
+#: port/src/ui/sections.cpp
+msgid "The movies' voices and subtitles. Subtitles with the Japanese voices are in this menu's language."
+msgstr "影片的配音和字幕。日语配音的字幕以本菜单的语言显示。"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese voices need your Japanese discs: none was found beside your discs. Put them in the disc folder, or add them later under F1 > Audio > Japanese audio."
+msgstr "日语配音需要你的日版光盘：在你的光盘旁边没有找到。请把它们放进光盘文件夹，或稍后在 F1 > 音频 > 日语音频 中添加。"
+
+#: port/src/ui/sections.cpp
+msgid "Your Japanese discs were found."
+msgstr "已找到你的日版光盘。"

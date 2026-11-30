@@ -451,9 +451,12 @@ typedef struct { const Caption* cues; size_t count; } Track;
 /* The Japanese track in the interface's languages. */
 #include "subtitles_translated.inc"
 #define LANGUAGES ((int)(sizeof captionsJapaneseLanguages/sizeof captionsJapaneseLanguages[0]))
+#define PHRASES (sizeof captionPhrasesEnglish/sizeof captionPhrasesEnglish[0])
 #else
-static const struct { const char* code; const Caption* cues; size_t count; } captionsJapaneseLanguages[1];
+static const struct { const char* code; const Caption* cues; size_t count; const char* const* phrases; } captionsJapaneseLanguages[1];
+static const char* const captionPhrasesEnglish[1];
 #define LANGUAGES 0
+#define PHRASES 0
 #endif
 int regionalCaptionLanguageCount(void) { return LANGUAGES; }
 const char* regionalCaptionLanguageCode(int i) { return i>=0 && i<LANGUAGES ? captionsJapaneseLanguages[i].code : NULL; }
@@ -464,8 +467,15 @@ const char* regionalCaptionLanguage(void) {
 void regionalSetCaptionLanguage(const char* code) {
     describe(); settingsSet("cutscene_caption_language",code && *code ? code : "auto"); settingsSave();
 }
+/* A sound caption or a song's line (the tables' English text) in the
+ * language: its line at the phrase's index, the English where it has none. */
+static const char* phraseIn(int language, const char* english) {
+    for (size_t i=0;english && language>=0 && i<PHRASES;i++)
+        if (!strcmp(captionPhrasesEnglish[i],english)) return captionsJapaneseLanguages[language].phrases[i];
+    return english;
+}
 /* The Japanese track's table for the caption language: a translated one, or
- * NULL for the English (captionsJapanese). */
+ * -1 for the English (captionsJapanese). */
 static int captionLanguageIndex(void) {
     const char* code=regionalCaptionLanguage();
     if (!strcmp(code,"auto")) code=l10nLanguage && l10nLanguageCode ? l10nLanguageCode(l10nLanguage()) : NULL;
@@ -529,6 +539,8 @@ const char* regionalCaptionWith(int track, int sounds) {
      * voices ([screams]) from level 1, other sounds from level 2. */
     const char* voice=sounds>=1 ? cueAt(T_VOICES,movie.disc,clip,frame) : NULL;
     const char* sound=sounds>=2 ? cueAt(T_SOUNDS,movie.disc,clip,frame) : NULL;
+    /* With the Japanese track in another language, its sounds and songs too. */
+    voice=phraseIn(language,voice); sound=phraseIn(language,sound); lyric=phraseIn(language,lyric);
     const char* parts[4]={voice,sound,lyric,line};
     const char* only=NULL; int n=0;
     for (int i=0;i<4;i++) if (parts[i]) { only=parts[i]; n++; }

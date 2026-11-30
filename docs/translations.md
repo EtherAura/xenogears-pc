@@ -102,6 +102,19 @@ or in English. Both need a download newer than v2026.11.39.
 |---|---|
 | ![Grahf in Disc 1's second movie with SadNES cITy's subtitle “Non te lo lascerò mai avere...” in the picture](img/translations/movie-it-burned.png) | ![The same frame of the original movie with the port's Italian caption “Lui non te lo consegnerò.” in the game's font](img/translations/movie-it-captions.png) |
 
+The caption track covers the movies' dialogue. With **Sound captions** and
+**Song lyrics** on, it also shows the sounds and the songs' words, all in the
+caption language. 737's Chinese patch has no movie subtitles of its own, so
+Chinese players get theirs this way: the Japanese voices with Chinese
+captions.
+
+The first-launch setup offers this on its second page. **Movie language**
+has the English voices, with or without English subtitles, and the Japanese
+voices, with or without subtitles in the setup's language. The Japanese
+voices come from your own Japanese discs, so those choices open once the
+discs are found in the disc folder. A patched copy of a Japanese disc does
+not count: keep the unpatched discs there too.
+
 These results use a development build newer than v2026.11.39 (Original
 engine, Linux x86-64).
 

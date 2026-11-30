@@ -6191,9 +6191,8 @@ msgid "This source has no separate movie subtitle track."
 msgstr "У этого источника нет отдельной дорожки субтитров для роликов."
 
 #: port/src/ui/gametext.cpp
-msgid ""
-"Movie subtitles use the English translation of the Japanese dialogue."
-msgstr "Субтитры роликов используют английский перевод японских диалогов."
+msgid "Movie subtitles use the translation of the Japanese dialogue, in the caption language."
+msgstr "Субтитры роликов используют перевод японских диалогов на языке подписей."
 
 #: port/src/ui/gametext.cpp
 msgid "Battle text"
@@ -12768,5 +12767,37 @@ msgid "Caption language"
 msgstr "Язык подписей"
 
 #: port/src/ui/gametext.cpp
-msgid "The Japanese translation track's language. Interface language follows F1's language, English where there is no translated track."
-msgstr "Язык дорожки «Японский перевод». «Язык интерфейса» следует языку F1, а где переведённой дорожки нет, используется английский."
+msgid "The Japanese translation track's language, its sound captions and song lyrics included. Interface language follows F1's language, English where there is no translated track."
+msgstr "Язык дорожки «Японский перевод», включая субтитры звуков и текст песен. «Язык интерфейса» следует языку F1, а где переведённой дорожки нет, используется английский."
+
+#: port/src/ui/sections.cpp
+msgid "Movie language"
+msgstr "Язык роликов"
+
+#: port/src/ui/sections.cpp
+msgid "English voices"
+msgstr "Английская озвучка"
+
+#: port/src/ui/sections.cpp
+msgid "English voices, English subtitles"
+msgstr "Английская озвучка, английские субтитры"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese voices"
+msgstr "Японская озвучка"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese voices, subtitles: %s"
+msgstr "Японская озвучка, субтитры: %s"
+
+#: port/src/ui/sections.cpp
+msgid "The movies' voices and subtitles. Subtitles with the Japanese voices are in this menu's language."
+msgstr "Озвучка и субтитры роликов. Субтитры к японской озвучке показываются на языке этого меню."
+
+#: port/src/ui/sections.cpp
+msgid "Japanese voices need your Japanese discs: none was found beside your discs. Put them in the disc folder, or add them later under F1 > Audio > Japanese audio."
+msgstr "Для японской озвучки нужны ваши японские диски: рядом с вашими дисками они не найдены. Положите их в папку с дисками или добавьте позже в F1 > Звук > Японская озвучка."
+
+#: port/src/ui/sections.cpp
+msgid "Your Japanese discs were found."
+msgstr "Ваши японские диски найдены."

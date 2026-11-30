@@ -196,7 +196,7 @@ void languageSelector() {
     else if (source >= 0 && source != GT_SOURCE_DISC && !regionalSubtitlesEnabled())
         hint("This source has no separate movie subtitle track.");
     if (source == GT_SOURCE_OTHER && regionalSubtitlesEnabled() == 2)
-        hint("Movie subtitles use the English translation of the Japanese dialogue.");
+        hint("Movie subtitles use the translation of the Japanese dialogue, in the caption language.");
 }
 
 // A saved translation's movies against the release's: 1 subtitled (they
@@ -307,8 +307,8 @@ void captionLanguageRow() {
         }
         skin::endCombo();
     }
-    hint("The Japanese translation track's language. Interface language follows F1's language, English where "
-         "there is no translated track.");
+    hint("The Japanese translation track's language, its sound captions and song lyrics included. Interface "
+         "language follows F1's language, English where there is no translated track.");
     overrideNote("cutscene_caption_language");
 }
 

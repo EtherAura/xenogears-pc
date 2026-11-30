@@ -4323,9 +4323,83 @@ void setupWizardStep1() {
     hint("Choose a preset or start with your current settings.");
 }
 
+// The movies' language at the first setup, so nobody has to hunt for it in F1 afterwards (the same
+// settings as Audio > Japanese audio > Cutscene audio and Language and text > Subtitles): the voices,
+// and the port's captions with them. In the US version the Japanese voices are read from the player's
+// Japanese discs (cd/regional.h), so those choices are a check: offered once a Japanese disc is found,
+// configured or beside the starting disc, and a disc still missing is named. The search reads folders
+// and images, so its answer is kept until the starting disc or a setting changes.
+void movieLanguageRow(const char* startingImage) {
+    if (!row("Movie language")) return;
+    const bool us = !strcmp(gameTextOtherRegion(), "JP"); // the US discs run: Japanese voices are the other release's
+    const bool captions = regionalCaptionsAvailable() != 0;
+    static std::string checkedImage;
+    static unsigned checkedRevision = ~0u;
+    static bool japanese[2];
+    if (us && (checkedRevision != settingsRevision() || checkedImage != startingImage)) {
+        checkedRevision = settingsRevision();
+        checkedImage = startingImage;
+        for (int disc = 1; disc <= 2; ++disc) japanese[disc - 1] = regionalSourceFoundBeside(disc, startingImage) != 0;
+    }
+    const bool discs = !us || japanese[0] || japanese[1];
+    // The Japanese translation track's language is this menu's, where it has that track.
+    const char* language = "English";
+    const char* code = l10nLanguageCode(l10nLanguage());
+    for (int i = 0; i < regionalCaptionLanguageCount(); ++i)
+        if (!strcmp(regionalCaptionLanguageCode(i), code)) language = l10nLanguageName(l10nLanguage());
+    char translated[160];
+    snprintf(translated, sizeof translated, tr("Japanese voices, subtitles: %s"), language);
+    struct Choice { const char* label; int voices, track; bool needsDiscs; };
+    std::vector<Choice> choices;
+    if (us) {
+        choices.push_back({tr("English voices"), 0, 0, false});
+        if (captions) choices.push_back({tr("English voices, English subtitles"), 0, 1, false});
+        choices.push_back({tr("Japanese voices"), 1, 0, true});
+        if (captions) choices.push_back({translated, 1, 2, true});
+    } else {
+        choices.push_back({tr("Japanese voices"), 0, 0, false});
+        if (captions) choices.push_back({translated, 0, 2, false});
+    }
+    const int voices = us && regionalMovieEnabled() ? 1 : 0, track = regionalSubtitlesEnabled();
+    int now = -1;
+    for (size_t i = 0; i < choices.size(); ++i)
+        if (choices[i].voices == voices && choices[i].track == track) now = (int)i;
+    if (skin::beginCombo("##movie-language", now >= 0 ? choices[now].label : tr("Custom"))) {
+        for (size_t i = 0; i < choices.size(); ++i) {
+            const Choice& c = choices[i];
+            ImGui::PushID((int)i);
+            ImGui::BeginDisabled(c.needsDiscs && !discs);
+            if (skin::comboItem(c.label, (int)i == now) && (int)i != now) {
+                if (us) regionalSetMovie(c.voices);
+                regionalSetSubtitles(c.track);
+                if (c.track == 2) regionalSetCaptionLanguage("auto");
+            }
+            ImGui::EndDisabled();
+            if ((int)i == now) ImGui::SetItemDefaultFocus();
+            ImGui::PopID();
+        }
+        skin::endCombo();
+    }
+    hint("The movies' voices and subtitles. Subtitles with the Japanese voices are in this menu's language.");
+    if (!us) return;
+    if (!discs) {
+        warning("Japanese voices need your Japanese discs: none was found beside your discs. Put them in the disc "
+                "folder, or add them later under F1 > Audio > Japanese audio.");
+    } else if (!japanese[0] || !japanese[1]) {
+        // One disc of the two: said plainly, and as a warning once the Japanese voices are chosen.
+        const char* missing = !japanese[0] ? "No Japanese Disc 1 image: Disc 1 keeps the US audio."
+                                           : "No Japanese Disc 2 image: Disc 2 keeps the US audio.";
+        if (voices) warning("%s", tr(missing));
+        else hint("%s", tr(missing));
+    } else {
+        hint("Your Japanese discs were found.");
+    }
+}
+
 void setupWizardStep2() {
     opt::beginPage("setup-wiz-2", -1);
     opt::presetRows(true, setup.first);
+    movieLanguageRow(setup.first);
     fullscreenRow(window(), true);
     resolutionRow(true);
     if (row("Settings")) {
