@@ -895,6 +895,11 @@ static void params(SceneParams* p) {
     /* Metal sheen: wherever the game lights a model. Water glints: fields and the world map. */
     int sheen = sceneMetalSheen();
     int glints = sc.place == PC_SCENE_FIELD || sc.place == PC_SCENE_WORLDMAP ? sceneWaterGlints() : 0;
+    /* The open sea: where nothing is drawn below the horizon, but only on the
+     * world map and in a field outdoors whose fill is a sea. Below Shevat's
+     * walkways the fill is the sky, as blue as a sea (xg-hya0). */
+    int glintSea = sc.place == PC_SCENE_WORLDMAP ||
+                   (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId) && !fieldNoSea(sc.sunRoomId));
     if (!lighting && !glow && !shadows && !fog && !grade && !particles && !vignette && !shafts && !clouds && !glare &&
         !sheen && !glints)
         return;
@@ -924,6 +929,7 @@ static void params(SceneParams* p) {
     l->vignette = vignetteAmount[vignette];
     l->sheen = sheenStrength[sheen];
     l->glints = glintStrength[glints];
+    l->glintSea = glintSea;
     l->glintDensity = glintDensity[glints];
     l->surfaceTime = (float)(hwVSyncCount() % 216000u) / 60.0f; /* seconds, over an hour that repeats */
     if (glints) memcpy(l->roomTrans, sc.trans, sizeof(l->roomTrans)); /* the water's plane is fixed in the room */

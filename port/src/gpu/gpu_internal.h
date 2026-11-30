@@ -495,6 +495,9 @@ typedef struct {
     /* Metal sheen's strength (xg-rgcf.5.30) and water glints' strength and
      * how many (xg-rgcf.5.28), 0: none; the frame's time for them, seconds. */
     float sheen, glints, glintDensity, surfaceTime;
+    /* The open sea may be where nothing is drawn below the horizon (glints
+     * there): a field outdoors whose fill is a sea, or the world map. */
+    int glintSea;
     /* Light shafts (xg-rgcf.5.16): their strength (0: none) and the time
      * their bands drift by (seconds). */
     float shafts, shaftTime;

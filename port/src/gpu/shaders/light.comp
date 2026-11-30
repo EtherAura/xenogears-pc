@@ -328,7 +328,8 @@ const int RANGE_BINS = 16;
 // Sheen: a pixel of a primitive the game lights itself (DEPTH_LIT: a Gear, a ship) takes a highlight from the
 // room's sun, (N.H)^SHEEN_SHINE from the depth image's normal there and the way to the eye, none on a face
 // turned from the sun, tinted half by the surface's own colour (metal), added as light and never past white.
-// Glints: water is the far backdrop below the horizon where it is blue (the open sea round a ship), or what the
+// Glints: water is the far backdrop below the horizon where it is blue (the open sea round a ship; on the world map
+// and in fields outdoors whose fill is a sea, KEEP_SLOT w), or what the
 // game draws blended (DEPTH_WET) over level scenery where the result is blue or green-blue (a pool, a basin). It
 // is taken as a level plane, fixed in the room, cut into cells GLINT_CELL PS1 pixels wide at the focus; a cell
 // sparkles as a short dash when its own number is under the density there: GLINT_BASE, up to GLINT_MOST along
@@ -345,6 +346,8 @@ const vec3 GLINT_COLOUR = vec3(1.0, 0.96, 0.85);
 // the rest darkened about the picture's own brightness, instead of a view that mostly faces up (a village
 // seen from above, its ground) brightening on the whole (4 points of 100 in its middle at Medium). Kept within
 // TOP_MEAN_MOST either way. z: the picture's middle as shown, which pass 26 writes for Keep contrast (RANGE_SLOT).
+// w: 1 where nothing drawn below the horizon may be the open sea (the host: the world map, a field outdoors whose
+// fill is a sea), for water glints.
 const int KEEP_SLOT = SURFACE_SLOT + 1;
 const vec2 TOP_MEAN_MOST = vec2(0.8, 1.3);
 const float RANGE_TAIL = 0.02;
@@ -1455,7 +1458,9 @@ float glintAt(vec2 at, uint raw, float code, uint word, int b) {
     if (blue <= 0.0) return 0.0;
     float water, t;
     if (raw == DEPTH_FAR) {
-        // The open sea: a level plane a fixed height under the eye.
+        // The open sea: a level plane a fixed height under the eye. Not where the fill below the horizon is a sky
+        // (KEEP_SLOT w: Shevat's, under its walkways, sparkled all over).
+        if (block[b + KEEP_SLOT].w <= 0.0) return 0.0;
         water = blue * clamp((down - 0.02) / 0.03, 0.0, 1.0);
         t = GLINT_SEA * pc.lens.z / max(down, 1.0e-3);
     } else {

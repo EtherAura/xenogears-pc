@@ -36,4 +36,22 @@ static int fieldOutdoors(int field) {
     return 0;
 }
 
+/* Of the outdoor fields, those whose fill below the horizon (where nothing is
+ * drawn) is no sea: no sea glints there (xg-hya0). Found the same way: every
+ * outdoor field started with water glints Strong and with them off, judged by
+ * eye where they fell on the fill. Up in the sky: Shevat's 423, 424, 456 and
+ * 473 sparkled, and 421 is its tower above the clouds. 681, the misty field
+ * of Lacan's memories, is no water either. The seas they fell on (297, 308,
+ * 311, 319, 333, 335) keep them. */
+static const unsigned short noSeaFields[] = {
+    421, 423, 424, 456, 473, 681,
+};
+
+/* Whether field `field`'s fill below the horizon is no sea (a search of the list). */
+static int fieldNoSea(int field) {
+    for (int i = 0; i < (int)(sizeof(noSeaFields) / sizeof(noSeaFields[0])); i++)
+        if (noSeaFields[i] == field) return 1;
+    return 0;
+}
+
 #endif
