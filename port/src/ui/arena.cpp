@@ -249,6 +249,7 @@ struct {
 } formations;
 
 char rosterCode[ARENA_LOADOUT_CODE] = "";
+bool mixedEnemiesOnly[2]; // Mixed teams: a player who brings no save, only enemies (not both)
 
 void allGearsOption() {
     opt::row(N_("Every Gear"));
@@ -451,8 +452,9 @@ bool showRosterReview(const char* code, const XgPartyRecord& record, const XgPar
     for (int side = 0; side < 2; side++) {
         ImGui::SeparatorText(tr(side == 0 ? "Player 1" : "Player 2"));
         const ArenaEnemyTeam& team = loadout.side[side];
-        if (loadout.mixed || team.count == 0) {
-            const XgPartyRecord& saved = side == 0 ? record : second;
+        const XgPartyRecord& saved = side == 0 ? record : second;
+        bool enemiesOnly = loadout.mixed && !saved.m3_count; // a mixed match's side that brought no save
+        if ((loadout.mixed || team.count == 0) && !enemiesOnly) {
             ImGui::TextUnformatted(tr("Character party"));
             if (!saved.m3_count && !loadout.mixed) ImGui::TextUnformatted(tr("Player 1 chooses their own save."));
             XgPartyMember member;
@@ -509,6 +511,9 @@ void confirmLocalRoster(ArenaLoadoutReview& review, bool canApprove, SDL_Joystic
         if (pressed && !held[player] && canApprove)
             pcArenaLoadoutApprove(&review, player, !(review.ready & (1 << player)));
         held[player] = pressed;
+        // A COM's side (xg-9rjj) has no player to confirm: it is ready with the loadout as it stands.
+        if (pcVersusComSetting(player) && canApprove && !(review.ready & (1 << player)))
+            pcArenaLoadoutApprove(&review, player, 1);
     }
     const char* why = nullptr;
     bool available = pcArenaMatchAvailable(&why);
@@ -632,8 +637,21 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
         partyOk = arenaSavesPanel(0, &record);
         if (ownRecord) *ownRecord = record;
     } else if (mixed) {
-        partyOk = arenaSavesPanel(1, &record);
-        bool secondOk = arenaSavesPanel(2, &second);
+        // One player may bring no save: that side is then its enemies only, with items of its own
+        // (system/arena_roster.c pcArenaRosterCheckMixed; a local match's: online each player brings a
+        // save). Not both: two teams of enemies are the Custom teams page's.
+        for (int player = 0; player < 2; player++) {
+            opt::row(player == 0 ? N_("Player 1: enemies only") : N_("Player 2: enemies only"));
+            if (skin::checkbox(player == 0 ? "##p1-enemies-only" : "##p2-enemies-only", &mixedEnemiesOnly[player])) {
+                sfx::play(sfx::CHOOSE);
+                if (mixedEnemiesOnly[player]) mixedEnemiesOnly[!player] = false;
+                changed = true;
+            }
+            hint("This player brings no saved party: that side is the enemies added below, with the items "
+                 "chosen for it.");
+        }
+        partyOk = mixedEnemiesOnly[0] || arenaSavesPanel(1, &record);
+        bool secondOk = mixedEnemiesOnly[1] || arenaSavesPanel(2, &second);
         partyOk = partyOk && secondOk;
     } else {
         partyOk = both || online || arenaSavesPanel(1, &record);
@@ -666,8 +684,9 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
         ImGui::PushID(side);
         opt::group(side == 0 ? N_("Player 1 enemies") : N_("Player 2 enemies"));
         opt::row(N_("Enemy"));
-        if (skin::beginCombo("##enemy", selected[side] < 0 ? tr("Choose an enemy") : beasts[selected[side]].name,
-                             ImGuiComboFlags_HeightLarge)) {
+        const char* chosen = selected[side] < 0 ? tr("Choose an enemy")
+                             : beasts[selected[side]].name[0] ? beasts[selected[side]].name : tr("Enemy");
+        if (skin::beginCombo("##enemy", chosen, ImGuiComboFlags_HeightLarge)) {
             for (int i = 0; i < (int)beasts.size(); i++) {
                 const auto& b = beasts[i];
                 std::string name = b.name;
@@ -692,10 +711,6 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
         ImGui::EndDisabled();
         hint("Number of copies to add. This team can have up to %d enemies.", cap);
         opt::plain();
-        if (mixed) {
-            ImGui::PopID();
-            continue;
-        }
         markBlock();
         ImGui::BeginDisabled(selected[side] < 0 || team.count + quantities[side] > cap);
         if (ImGui::Button(tr("Add"))) {
@@ -714,7 +729,8 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
                 return b.set == id.bank && b.type == id.type;
             });
             char name[110];
-            snprintf(name, sizeof name, "%d. %s", i + 1, found != beasts.end() ? found->name : tr("Enemy"));
+            snprintf(name, sizeof name, "%d. %s", i + 1,
+                     found != beasts.end() && found->name[0] ? found->name : tr("Enemy"));
             opt::row(name);
             ImGui::PushID(i);
             bool remove = ImGui::SmallButton(tr("Remove"));
@@ -790,6 +806,15 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
             }
             ImGui::PopID();
         }
+        if (mixed && !mixedEnemiesOnly[side]) { // its items are its saved party's own (pcArenaRosterCheckMixed)
+            if (memchr(team.items, 0, sizeof team.items) != team.items ||
+                memcmp(team.items, team.items + 1, sizeof team.items - 1) != 0) {
+                memset(team.items, 0, sizeof team.items); // left from the Custom teams page, or the box unticked
+                changed = true;
+            }
+            ImGui::PopID();
+            continue;
+        }
         opt::plain();
         markBlock();
         bool showItems = ImGui::CollapsingHeader(tr("Use items from a save"));
@@ -821,7 +846,9 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
         pcArenaLoadoutChanged(&review);
         error = nullptr;
     }
-    bool canApprove = partyOk && (mixed ? online || loadout.side[0].count + loadout.side[1].count != 0
+    bool canApprove = partyOk && (mixed ? online || (loadout.side[0].count + loadout.side[1].count != 0 &&
+                                                      (record.m3_count != 0 || loadout.side[0].count != 0) &&
+                                                      (second.m3_count != 0 || loadout.side[1].count != 0))
                                       : loadout.side[1].count != 0 && (!both || loadout.side[0].count != 0));
     if (online) {
         rosterCode[0] = '\0';

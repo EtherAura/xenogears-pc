@@ -41,6 +41,7 @@ typedef struct {
     unsigned char split, count, activeGears, online;
     unsigned char extraSheetRow;
     XgPartyRecord secondParty;
+    unsigned char noFirstParty; /* a mixed match whose player 1 brought no saved party */
     unsigned short sheetX[ARENA_ROSTER_SLOTS], sheetY[ARENA_ROSTER_SLOTS];
     unsigned char items[2][ARENA_ROSTER_ITEMS];
 } RosterAssets;
@@ -381,7 +382,8 @@ static int validLoadout(const ArenaLoadout* loadout, const int party[3]) {
         const ArenaEnemyTeam* team = &loadout->side[side];
         if (team->gearSlots >= (1u << team->count) || (loadout->mixed && team->gearSlots)) return 0;
         for (int i = 0; i < ARENA_ROSTER_ITEMS; i++) {
-            if (team->items[i] > 99 || ((team->count == 0 || loadout->mixed) && team->items[i] != 0)) return 0;
+            /* a mixed side with a saved party has that party's own items: pcArenaRosterCheckMixed */
+            if (team->items[i] > 99 || (team->count == 0 && team->items[i] != 0)) return 0;
         }
         for (int i = 0; i < team->count; i++) {
             if (!validStats(team->multiplier[i])) return 0;
@@ -573,13 +575,28 @@ int pcArenaRosterOnline(const ArenaLoadout* loadout, const char* disc, const cha
     return 1;
 }
 
+/* One side of a mixed match may bring no saved party, only enemies (xg-9rjj.8): its record is then all zeros
+ * (no members) and its team has an enemy at least. The other side has its saved characters: with none on
+ * either side the match is the Custom teams page's. Player 1's side without characters has the story party
+ * hidden, as an enemy-teams match has it (pcArenaRosterEnemyTeams). */
+static int noParty(const XgPartyRecord* record) {
+    static const XgPartyRecord none;
+    return memcmp(record, &none, sizeof none) == 0;
+}
+
 int pcArenaRosterCheckMixed(const ArenaLoadout* loadout, const XgPartyRecord* first, const XgPartyRecord* second,
                            const unsigned char* codes) {
     if (!loadout->mixed || first == NULL || second == NULL) return 0;
-    int ids[3] = {first->m4_members[0], first->m4_members[1], first->m4_members[2]};
-    return validLoadout(loadout, ids) &&
-           xgPartyCheck(first, codes, NULL) == XG_PARTY_OK &&
-           xgPartyCheck(second, codes, NULL) == XG_PARTY_OK &&
+    int none1 = noParty(first), none2 = noParty(second);
+    int ids[3] = {none1 ? 0 : first->m4_members[0], none1 ? 2 : first->m4_members[1],
+                  none1 ? 255 : first->m4_members[2]}; /* none: the hidden story party, as arena.cpp gives it */
+    /* a side's own item list is for a side without a saved party: the others use their save's */
+    for (int i = 0; i < ARENA_ROSTER_ITEMS; i++) {
+        if ((!none1 && loadout->side[0].items[i] != 0) || (!none2 && loadout->side[1].items[i] != 0)) return 0;
+    }
+    return validLoadout(loadout, ids) && !(none1 && none2) &&
+           (none1 ? loadout->side[0].count != 0 : xgPartyCheck(first, codes, NULL) == XG_PARTY_OK) &&
+           (none2 ? loadout->side[1].count != 0 : xgPartyCheck(second, codes, NULL) == XG_PARTY_OK) &&
            first->m3_count + loadout->side[0].count <= 3 &&
            second->m3_count + loadout->side[1].count <= 5 &&
            loadout->side[0].count + loadout->side[1].count != 0;
@@ -588,7 +605,9 @@ int pcArenaRosterCheckMixed(const ArenaLoadout* loadout, const XgPartyRecord* fi
 int pcArenaRosterMixedOnline(const ArenaLoadout* loadout, const XgPartyRecord* first, const XgPartyRecord* second,
                             const char* disc, const char** why) {
     uint8_t codes[XG_PARTY_CODE_TABLE];
-    if (!xgPartyImageCodes(disc, codes) || !pcArenaRosterCheckMixed(loadout, first, second, codes))
+    /* online each player brings a save: a side of enemies only is a local match's */
+    if (first == NULL || first->m3_count == 0 || second == NULL || second->m3_count == 0 ||
+        !xgPartyImageCodes(disc, codes) || !pcArenaRosterCheckMixed(loadout, first, second, codes))
         return refused(why, "The mixed teams need valid saved parties and must fit their battle slots.");
     RosterAssets next = {0};
     if (!prepare(&next, loadout, disc, why)) {
@@ -613,6 +632,7 @@ int pcArenaRosterStart(const ArenaLoadoutReview* review, const char** why) {
             !pcArenaRosterCheckMixed(&chosen->loadout, &chosen->record, &chosen->secondRecord, codes))
             return refused(why, "The mixed teams need valid saved parties and must fit their battle slots.");
         next.secondParty = chosen->secondRecord;
+        next.noFirstParty = chosen->record.m3_count == 0;
     }
     if (!prepare(&next, &chosen->loadout, cdSwapPath(0), why)) {
         freeAssets(&next);
@@ -645,11 +665,20 @@ int pcArenaRosterMixed(void) { return pcArenaRosterActive() && roster.loadout.mi
 
 int pcArenaRosterFirstEnemy(void) { return 3 + (pcArenaRosterMixed() ? roster.secondParty.m3_count : 0); }
 
+/* A mixed match's side that brought no saved party: its fighters are its enemies, its items the team's own. */
+int pcArenaRosterNoParty(int side) {
+    return pcArenaRosterMixed() && (side == 0 ? roster.noFirstParty : roster.secondParty.m3_count == 0);
+}
+
 const XgPartyRecord* pcArenaRosterSecondParty(void) {
     return pcArenaRosterMixed() ? &roster.secondParty : NULL;
 }
 
-int pcArenaRosterEnemyTeams(void) { return pcArenaRosterActive() && !roster.loadout.mixed && roster.split != 0; }
+/* Player 1's side is enemies only, the story party hidden: an enemy-teams match, or a mixed one whose player 1
+ * brought no saved party. */
+int pcArenaRosterEnemyTeams(void) {
+    return pcArenaRosterActive() && roster.split != 0 && (!roster.loadout.mixed || roster.noFirstParty);
+}
 
 int pcArenaRosterConfig(unsigned char* config) {
     if (!pcArenaRosterActive()) return 0;

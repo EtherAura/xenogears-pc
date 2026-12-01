@@ -818,7 +818,7 @@ void pcBattleRosterHud(void) {
     }
     if (count == 0) return;
     captureRosterPortraits();
-    if (pcArenaRosterEnemyTeams()) prepareRosterPortraits(slots, count);
+    if (!mixed && pcArenaRosterEnemyTeams()) prepareRosterPortraits(slots, count);
     columns = count <= 3 ? count : pcWideView >= 24 ? 4 : 3;
     hud = (RosterHud){D_800CCB04.m0_pCurrentBattleOT + 1, D_800CCB04.m30_battleOddOrEven, 0};
     for (i = 0; i < count; i++) {
@@ -991,7 +991,7 @@ void pcBattleEnemyInfo(void) {
         nameId = versus ? (u8)pcVersusInfoName(slot) : battleMonsterMapping[slot];
         if (t->nameId != nameId) {
             t->nameId = nameId;
-            u8* name = (pcArenaRosterEnemyTeams() || (pcArenaRosterMixed() && slot >= pcArenaRosterFirstEnemy()))
+            u8* name = (pcArenaRosterMixed() ? slot >= pcArenaRosterFirstEnemy() : pcArenaRosterEnemyTeams())
                            ? pcVersusEnemyText(slot, -1)
                            : getDialogParamPointer(currentBattleSpecificStrings, t->nameId);
             t->nameWidth = renderLine(name, t->nameImage);

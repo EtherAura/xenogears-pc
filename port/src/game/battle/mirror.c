@@ -496,7 +496,7 @@ void pcVersusMirrorSetup(void) {
         if (r != NULL) {
             __builtin_memcpy(p2Record, r, sizeof(p2Record));
             p2Count = p2Record[PC_PARTY_COUNT];
-            p2Layout = p2Count - 1;
+            p2Layout = p2Count ? p2Count - 1 : 0; /* none: mixed teams, player 2's side enemies only */
             partyOn = 1;
             partyRecordRows();
         } else {

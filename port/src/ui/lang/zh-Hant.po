@@ -4956,6 +4956,20 @@ msgid "Use Call Gear again to return to fighting on foot."
 msgstr "再次使用「Call Gear」即可回到徒步戰鬥。"
 
 #: port/src/ui/arena.cpp
+msgid "Player 1: enemies only"
+msgstr "玩家 1 僅用敵人"
+
+#: port/src/ui/arena.cpp
+msgid "Player 2: enemies only"
+msgstr "玩家 2 僅用敵人"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"This player brings no saved party: that side is the enemies added below, "
+"with the items chosen for it."
+msgstr "該玩家不帶存檔隊伍：該方只有下面加入的敵人，以及為其選擇的道具。"
+
+#: port/src/ui/arena.cpp
 msgid "Filter by enemy"
 msgstr "依敵人篩選"
 
@@ -11780,6 +11794,17 @@ msgid "Look for a new version of the port once a day?"
 msgstr "要每天檢查一次移植版是否有新版本嗎？"
 
 #: port/src/ui/updates.cpp
+msgid ""
+"The game would ask GitHub for the latest release's small signed file, or "
+"the project's site (exodus.agartha.digital) if GitHub does not answer; "
+"nothing about you is sent. A new version shows in a corner note and in F1, "
+"System, Updates, where this can be changed."
+msgstr ""
+"遊戲會向 GitHub 取得最新發行版的小型簽署檔，GitHub "
+"無法連線時則改向專案網站（exodus.agartha.digital）取得；不會傳送任何與你有關的資訊。有新版本時會顯示在角落的通知以及「F1 > "
+"系統 > 更新」中，也可在該處變更此設定。"
+
+#: port/src/ui/updates.cpp
 msgid "Cancel: ask again at the next start."
 msgstr "取消：下次啟動時再詢問。"
 
@@ -11847,6 +11872,17 @@ msgstr "由你的套件管理員安裝：其發行頁面提供新的套件。略
 #: port/src/ui/updates.cpp
 msgid "Check for updates"
 msgstr "檢查更新"
+
+#: port/src/ui/updates.cpp
+msgid ""
+"Once a day at most, the game asks GitHub for the latest release's update "
+"file and its signature (two small files), or the project's site "
+"(exodus.agartha.digital) if GitHub does not answer; nothing about you is "
+"sent. A new version shows here and in a corner note. Ask: the question "
+"before the game, at the next start."
+msgstr ""
+"遊戲每天最多一次向 GitHub 取得最新發行版的更新檔及其簽章（兩個小檔案），GitHub "
+"無法連線時則改向專案網站（exodus.agartha.digital）取得；不會傳送任何與你有關的資訊。有新版本時會顯示在這裡與角落的通知中。「下次啟動時詢問」：下次啟動時，在進入遊戲前提出這個問題。"
 
 #: port/src/ui/updates.cpp
 msgid "This is a development build: it never checks."
@@ -11934,6 +11970,11 @@ msgid ""
 "on."
 msgstr "「立即檢查」會馬上檢查，不論上次檢查是何時。僅在已開啟檢查時可用。"
 
+#~ msgid ""
+#~ "Player 2 brings no saved party: that side is the enemies added below, one "
+#~ "to five of them."
+#~ msgstr "玩家 2 不帶存檔隊伍：該方只有下面加入的敵人，1 至 5 個。"
+
 #~ msgid "Two-player Gear Battling, local or online."
 #~ msgstr "雙人機甲格鬥，可本機或線上遊玩。"
 
@@ -11944,25 +11985,3 @@ msgstr "「立即檢查」會馬上檢查，不論上次檢查是何時。僅在
 
 #~ msgid "Two-player Gear Battling on this device."
 #~ msgstr "在這台裝置上進行雙人機甲格鬥。"
-
-#: port/src/ui/updates.cpp
-msgid ""
-"The game would ask GitHub for the latest release's small signed file, or "
-"the project's site (exodus.agartha.digital) if GitHub does not answer; "
-"nothing about you is sent. A new version shows in a corner note and in F1, "
-"System, Updates, where this can be changed."
-msgstr ""
-"遊戲會向 GitHub 取得最新發行版的小型簽署檔，GitHub "
-"無法連線時則改向專案網站（exodus.agartha.digital）取得；不會傳送任何與你有關的資訊。有新版本時會顯示在角落的通知以及「F1 > "
-"系統 > 更新」中，也可在該處變更此設定。"
-
-#: port/src/ui/updates.cpp
-msgid ""
-"Once a day at most, the game asks GitHub for the latest release's update "
-"file and its signature (two small files), or the project's site "
-"(exodus.agartha.digital) if GitHub does not answer; nothing about you is "
-"sent. A new version shows here and in a corner note. Ask: the question "
-"before the game, at the next start."
-msgstr ""
-"遊戲每天最多一次向 GitHub 取得最新發行版的更新檔及其簽章（兩個小檔案），GitHub "
-"無法連線時則改向專案網站（exodus.agartha.digital）取得；不會傳送任何與你有關的資訊。有新版本時會顯示在這裡與角落的通知中。「下次啟動時詢問」：下次啟動時，在進入遊戲前提出這個問題。"

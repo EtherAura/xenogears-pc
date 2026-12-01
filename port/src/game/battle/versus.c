@@ -37,6 +37,19 @@
  * side window of techniques, and Item opens the game's inventory screen.
  * The native battle cursor selects a target in either flow.
  *
+ * An enemy whose side is the COM's (include/pc_arena.h pcComSide) takes the
+ * game's own turn, its script with the game's draws. Where the COM's turns
+ * are shown (pcComShow) it makes that same kind of choice in view: the
+ * script is run once more as a probe, each drawing op's first draw the
+ * game's own random number (PLAN_SAMPLE), which gives what the AI does this
+ * turn; the outcome among the probed ones with that action list and those
+ * targets is then chosen as a player chooses it, the COM pressing for it at
+ * a player's pace (the ring's Attack, the technique in the side window, the
+ * target under the cursor), shown to both players, and played from that
+ * outcome's draws. An AI choice that is none of the outcomes, a window that
+ * does not open or a choice that takes too many presses leaves the turn to
+ * the game as before. It uses no item and calls no Gear.
+ *
  * The end: whoever wins, a line in the same window says so ("Player 1 wins",
  * "Player 2 wins"); in a match (one started from the menu, which kept the
  * game it came from, or an online session: include/pc_arena.h) both players
@@ -145,7 +158,7 @@ extern u8 battleInputButton;
  * wrapping: a random target op that draws again until it finds a target it
  * has not tried yet (selectRandomPC...) then tries them from the plan's on,
  * and ends. */
-enum { PLAN_OFF, PLAN_PROBE, PLAN_PLAY };
+enum { PLAN_OFF, PLAN_PROBE, PLAN_PLAY, PLAN_SAMPLE };
 static s32 planMode;
 static u16 plan[MAX_DRAWS];
 static s32 planLen;
@@ -175,7 +188,15 @@ int pcVersusRandom(int lo, int hi, int* out) {
             drawLo[k] = lo;
             drawHi[k] = hi;
         }
-        v = k < planLen ? plan[k] : lo;
+        if (planMode == PLAN_SAMPLE) {
+            /* the AI's own draw (randomInRange's), kept as the plan's value */
+            v = hi - lo >= 0xFFFF ? (rand() & 0xFFFF) : lo + (rand() & 0xFFFF) % (hi - lo + 1);
+            if (k < MAX_DRAWS) {
+                plan[k] = v;
+            }
+        } else {
+            v = k < planLen ? plan[k] : lo;
+        }
         opBase = v < lo ? lo : v > hi ? hi : v;
         v = opBase;
     } else {
@@ -963,6 +984,34 @@ static int sameAction(const sBattleScriptContext* a, const sBattleScriptContext*
     return 1;
 }
 
+/* What the enemy's AI does this turn, as one of probeTurn's outcomes (the
+ * header): the script probed once more with the game's own draws; the
+ * outcome with its actions and its targets, -1 when none has them. */
+static s32 comEnemyPick(u8 entity) {
+    sBattleScriptContext own[32];
+    u8 m = entity - 3;
+    s32 i;
+
+    planMode = PLAN_SAMPLE;
+    planLen = 0;
+    probeRun(m);
+    planMode = PLAN_OFF;
+    monstersScriptsEntities[m] = probeVars;
+    __builtin_memcpy(own, battleScriptContext, sizeof(own));
+    __builtin_memset(battleScriptContext, 0, sizeof(battleScriptContext));
+    for (i = 0; i < outcomeCount; i++) {
+        if (!outcomes[i].technique && __builtin_memcmp(outcomes[i].ctx, own, sizeof(own)) == 0) {
+            return i;
+        }
+    }
+    for (i = 0; i < outcomeCount; i++) {
+        if (!outcomes[i].technique && sameAction(outcomes[i].ctx, own) && targetMask(outcomes[i].ctx) == targetMask(own)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 /* Labels that read the same get numbers (" 1", " 2"...): two attacks the
  * battle's strings do not name. */
 static void numberSame(u8 (*l)[LABEL], s32 count) {
@@ -1007,6 +1056,38 @@ static s32 choosingPort;
 static s32 partySelection;
 static u8 text[(PAGE + 2) * (LABEL + 1) + 2];
 
+/* A COM enemy's shown choice (the header): the COM presses in the choice
+ * loops below, in place of the pad, towards the outcome it picked. */
+#define COM_PACE_FIRST 40 /* vblanks before the first press (com.c's shown pace), */
+#define COM_PACE_MOVE 18  /* after a move, */
+#define COM_PACE_PRESS 30 /* after a confirm, */
+#define COM_PACE_READ 45  /* and once a window is up, to read it */
+#define COM_PRESSES 80    /* a choice that takes more is given up */
+static struct {
+    u8 on;
+    u8 abort;   /* given up: the game's own turn */
+    s16 presses;
+    s16 wait;
+    s16 want;   /* the line to choose in the window now */
+    s16 action; /* its action among the choices */
+    s16 pick;   /* its outcome */
+    u16 mask;   /* and that outcome's targets */
+} com;
+
+/* The COM's press for this frame: `buttons`, once its wait is over. */
+static s32 comPress(s32 buttons) {
+    if (com.wait > 0) {
+        com.wait--;
+        return 0;
+    }
+    if (++com.presses > COM_PRESSES) {
+        com.abort = 1;
+        return 0;
+    }
+    com.wait = buttons & (BUTTON_RIGHT | BUTTON_DOWN | BUTTON_LEFT | BUTTON_UP) ? COM_PACE_MOVE : COM_PACE_PRESS;
+    return buttons;
+}
+
 void pcVersusPartySelection(int player) {
     partySelection = player;
 }
@@ -1026,6 +1107,9 @@ int pcVersusEnemyItemPad2(void) {
 int pcVersusPrivateSelection(void) {
     int player = choosing ? choosingPort + 1 : partySelection;
     int viewer = pcVersusPerspective();
+    if (com.on) {
+        return 0; /* a COM enemy's shown choice: both players see it */
+    }
     if (pcComTurnOn()) {
         /* a COM's turn (com.c): shown to both players or to neither, as the match's setting says */
         return pcComTurnHidden();
@@ -1123,6 +1207,7 @@ static s32 choose(const u8* title, u8 (*labels)[LABEL], s32 count, s32 canCancel
         if (width > units) units = width;
     }
 
+    com.wait = COM_PACE_READ;
     for (;;) {
         if (choice < first || choice >= first + PAGE || first < 0) {
             /* (re)build the page that holds the choice */
@@ -1156,6 +1241,13 @@ static s32 choose(const u8* title, u8 (*labels)[LABEL], s32 count, s32 canCancel
         previous = held;
         if (!(window.m10_flags & 8)) {
             continue; /* still printing */
+        }
+        if (com.on) {
+            pressed = comPress(choice == com.want || com.want < 0 || com.want >= count ? BUTTON_CONFIRM : BUTTON_DOWN);
+            if (com.abort) {
+                closeWindow();
+                return -2;
+            }
         }
         if (pressed & (BUTTON_UP | BUTTON_DOWN)) {
             choice = (choice + (pressed & BUTTON_UP ? count - 1 : 1)) % count;
@@ -1215,7 +1307,9 @@ extern u16 party1C_InitialValues[16];
 extern u16 battleMechaTextureSlotsUsed;
 
 static int partyGearRulesActive(void) {
-    return pcVersusSession() == PC_VERSUS_IN && !pcArenaRosterEnemyTeams();
+    /* wherever a side has characters: not the two teams of enemies; a mixed match whose player 1 brought
+     * enemies only still has player 2's members */
+    return pcVersusSession() == PC_VERSUS_IN && (pcArenaRosterMixed() || !pcArenaRosterEnemyTeams());
 }
 
 int pcVersusPartyGearTextureSlot(int slot) {
@@ -1594,6 +1688,39 @@ static s32 stepTarget(s32 cur, s32 d, const u8* focus, s32 count, s32 spatial) {
     return count < 2 ? cur : (cur + (d == 0 || d == 1 ? 1 : count - 1)) % count;
 }
 
+/* The COM's move of the target cursor from `cur` towards `want`: the first
+ * direction of the shortest way by the cursor's own steps (the next in a
+ * row). */
+static s32 comTargetStep(s32 cur, s32 want, const u8* focus, s32 count, s32 spatial) {
+    s8 first[MAX_CHOICES];
+    s32 queue[MAX_CHOICES];
+    s32 head;
+    s32 tail;
+    s32 d;
+    s32 n;
+
+    if (!spatial) {
+        return 0;
+    }
+    __builtin_memset(first, -1, sizeof(first));
+    first[cur] = 4;
+    queue[0] = cur;
+    for (head = 0, tail = 1; head < tail; head++) {
+        for (d = 0; d < 4; d++) {
+            n = stepTarget(queue[head], d, focus, count, 1);
+            if (first[n] >= 0) {
+                continue;
+            }
+            first[n] = queue[head] == cur ? d : first[queue[head]];
+            if (n == want) {
+                return first[n];
+            }
+            queue[tail++] = n;
+        }
+    }
+    return 0;
+}
+
 /* Player 2 picks one of `count` outcomes (targetOf, their targets maskOf):
  * the outcome, or -1 for cancel. */
 static s32 pickTarget(u8 entity, const s32* targetOf, const u16* maskOf, s32 count, s32 preferred) {
@@ -1658,6 +1785,7 @@ static s32 pickTarget(u8 entity, const s32* targetOf, const u16* maskOf, s32 cou
     pcArenaLog("  targets: %d, %s", count, spatial ? "by direction" : "in a row");
     initBattleG3Array(); /* the arrows (mC6_isTargetSelectionCursorVisible) */
     battleVar2->m2E9_targetConfirmed = 0;
+    com.wait = COM_PACE_MOVE;
     for (;;) {
         if (cur != shown) {
             updateCharacterBlinkingTask(maskOf[cur]);
@@ -1668,6 +1796,23 @@ static s32 pickTarget(u8 entity, const s32* targetOf, const u16* maskOf, s32 cou
         }
         battleRenderDebugAndMain();
         pressed = padPressed(&previous);
+        if (com.on) {
+            s32 want = cur;
+            for (i = 0; i < count && targetOf[i] != com.pick; i++) {
+            }
+            if (i == count) {
+                for (i = 0; i < count && maskOf[i] != com.mask; i++) {
+                }
+            }
+            if (i < count) {
+                want = i;
+            }
+            pressed = comPress(want == cur ? BUTTON_CONFIRM : directionBits[comTargetStep(cur, want, focus, count, spatial)]);
+            if (com.abort) {
+                removeTargetSelectionCursors();
+                return -1;
+            }
+        }
         d = pressedDirection(pressed);
         if (d < 4) {
             battleSoundEffect(0x4C);
@@ -1700,13 +1845,16 @@ static s32 chooseCommand(u8 entity, int canAttack, int hasItems, int canCallGear
     /* Use the usual Attack, Item and Defend glyphs. The top slot is the PvP command. */
     u8* const names = onGear ? menu->m8_extraCommandsMapping : menu->m0_circleMenuBattleCommandsMapping;
     __builtin_memcpy(names, battleCommandsSetups[0], 3);
-    names[RING_UTILITY] = gear ? battleCommandsSetups[0][7] : 0xFF;
+    /* the top slot: its Gear command, else Escape (the on-foot ring's second page has it on the left): the
+     * enemy's side gives the match up, as a party member's Escape does */
+    names[RING_UTILITY] = gear ? battleCommandsSetups[0][7] : battleCommandsSetups[0][6];
     menu->m1C_isCommandEnabled[9] = !canAttack;
     menu->m1C_isCommandEnabled[11] = !hasItems;
 
     enemyRingShown = 1;
 
     pcArenaLog("  command ring for player %d (vblank %u)", choosingPort + 1, hwVSyncCount());
+    com.wait = COM_PACE_FIRST;
     for (;;) {
         if (choice != shownChoice) {
             battleVar1->mA3_641COddOrEven = updateBattleMenuSpriteForMenu(entity, (onGear ? 16 : 1) + choice, 0);
@@ -1715,13 +1863,20 @@ static s32 chooseCommand(u8 entity, int canAttack, int hasItems, int canCallGear
         }
         battleRenderDebugAndMain();
         s32 pressed = padPressed(&previous);
+        if (com.on) {
+            pressed = comPress(choice == RING_ATTACK ? BUTTON_CONFIRM : BUTTON_RIGHT);
+            if (com.abort) {
+                choice = RING_ABORT;
+                break;
+            }
+        }
         if (pressed & (BUTTON_RIGHT | BUTTON_DOWN | BUTTON_LEFT | BUTTON_UP)) {
             if (pressed & BUTTON_RIGHT) choice = RING_ATTACK;
             else if (pressed & BUTTON_DOWN) choice = RING_ITEM;
             else if (pressed & BUTTON_LEFT) choice = RING_DEFEND;
-            else if (gear) choice = RING_UTILITY;
+            else choice = RING_UTILITY;
             battleSoundEffect(0x4C);
-        } else if (battleInputButton == 0xFF || !isControllerConnected(choosingPort)) {
+        } else if (battleInputButton == 0xFF || (!com.on && !isControllerConnected(choosingPort))) {
             choice = RING_ABORT;
             break;
         } else if (pressed & BUTTON_EXECUTE) {
@@ -1886,7 +2041,7 @@ static s32 chooseEnemyItem(u8 entity, const u8* inventory) {
     }
     battleEffectBF = saved;
     if (consumed) {
-        if (pcArenaRosterMixed()) pcVersusMixedUseItem(choosingPort, item);
+        if (pcArenaRosterMixed() && !pcArenaRosterNoParty(choosingPort)) pcVersusMixedUseItem(choosingPort, item);
         else pcArenaRosterUseItem(choosingPort, item);
     }
     selectedItemRow = savedRow;
@@ -1914,8 +2069,8 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
     choosingPort = pcArenaRosterSide(entity);
     const u8* inventory = pcArenaRosterItemCounts(choosingPort);
     u8 sharedItems[ARENA_ROSTER_ITEMS];
-    if (pcArenaRosterMixed()) {
-        pcVersusMixedItems(choosingPort, sharedItems);
+    if (pcArenaRosterMixed() && !pcArenaRosterNoParty(choosingPort)) {
+        pcVersusMixedItems(choosingPort, sharedItems); /* its saved party's; without one, the team's own */
         inventory = sharedItems;
     }
     int hasItems = 0;
@@ -1923,10 +2078,16 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
         for (i = 0; i < ARENA_ROSTER_ITEMS; i++) hasItems |= inventory[i] != 0;
     }
     if (pcVersusSession() == PC_VERSUS_IN) clearEntityFlag15A_1(entity);
+    com.on = 0;
     /* the game's own turn: no versus battle, no pad to choose with, the enemy's side the COM's
-     * (xg-9rjj.2), or a status that takes the choice away */
-    if (pcVersusSession() != PC_VERSUS_IN || isControllerConnected(choosingPort) == 0 || pcComSide(choosingPort) ||
+     * with its turns not shown (xg-9rjj.2), or a status that takes the choice away */
+    if (pcVersusSession() != PC_VERSUS_IN ||
+        (pcComSide(choosingPort) ? !pcComShow() : isControllerConnected(choosingPort) == 0) ||
         (actor->m0_base.m7C_statusFlags[0] & 0x2080) || (actor->m0_base.m7C_statusFlags[2] & 0x3000)) {
+        if (pcVersusSession() == PC_VERSUS_IN) {
+            pcArenaLog("enemy %d's turn: the game's own (side %d: COM %d, shown %d; status %x %x)", entity, choosingPort + 1,
+                       pcComSide(choosingPort), pcComShow(), actor->m0_base.m7C_statusFlags[0], actor->m0_base.m7C_statusFlags[2]);
+        }
         executeMonsterScript(entity, status);
         resolveRosterTargets(entity);
         return;
@@ -1963,11 +2124,38 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
                    outcomes[i].ctx[1].m1_operand, outcomes[i].ctx[1].m2_animationId, outcomes[i].ctx[1].m3_nameIndex,
                    outcomes[i].ctx[1].m6_mask, outcomes[i].planLen);
     }
+    if (pcComSide(choosingPort)) {
+        /* the COM's shown turn (the header): the AI's own choice, made in view */
+        s32 pick = comEnemyPick(entity);
+        s32 want = -1;
+        for (j = 0; pick >= 0 && j < actions; j++) {
+            if (sameAction(outcomes[actionOf[j]].ctx, outcomes[pick].ctx)) {
+                want = j;
+                break;
+            }
+        }
+        if (want < 0) {
+            pcArenaLog("  COM: the AI's choice is none of the outcomes: the game's own turn");
+            executeMonsterScript(entity, status);
+            resolveRosterTargets(entity);
+            return;
+        }
+        com.on = 1;
+        com.abort = 0;
+        com.presses = 0;
+        com.pick = (s16)pick;
+        com.action = (s16)want;
+        com.mask = targetMask(outcomes[pick].ctx);
+        hasItems = 0;
+        canCallGear = canExitGear = 0;
+        pcArenaLog("  COM: the AI's choice is outcome %d (action %d, targets %x)", pick, want, com.mask);
+    }
     choosing = 1;
     while (chosen < 0) {
         updateCharacterBlinkingTask(characterIdToTargetBitmask(entity));
         s32 command = chooseCommand(entity, actions != 0, hasItems, canCallGear, canExitGear);
         if (command == RING_DEFEND) {
+            com.on = 0;
             updateCharacterBlinkingTask(0);
             choosing = 0;
             characterPerformDefendAction(entity);
@@ -1976,10 +2164,29 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
             return;
         }
         if (command == RING_ITEM) {
-            if (chooseEnemyItem(entity, inventory)) return;
+            if (chooseEnemyItem(entity, inventory)) {
+                com.on = 0;
+                return;
+            }
             continue;
         }
+        if (command == RING_UTILITY && !canCallGear && !canExitGear) {
+            /* Escape: this enemy's side gives up. Player 2's: player 1 wins (a member's forfeit, mirror.c);
+             * player 1's: the battle ends as the party's escape does. A player's choice only: a COM presses
+             * towards Attack alone (chooseCommand) and fights to the end. */
+            if (com.on) continue;
+            com.on = 0;
+            updateCharacterBlinkingTask(0);
+            choosing = 0;
+            pcArenaLog("  player %d's enemy %d escaped: the side gives up (vblank %u)", choosingPort + 1, entity,
+                       hwVSyncCount());
+            performAttackSub3_var0.m2_battleRunningVar1 = choosingPort == 1 ? 1 : 0x40;
+            battleVar2->m2DE_actionDone = 1;
+            enemyTurnResolved = 1;
+            return;
+        }
         if (command == RING_UTILITY && (canCallGear || canExitGear)) {
+            com.on = 0;
             updateCharacterBlinkingTask(0);
             choosing = 0;
             if (canCallGear) mountEnemyGear(entity);
@@ -1995,6 +2202,7 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
         }
         numberSame(labels, actions);
         pcArenaLog("  attack selector: %d actions (vblank %u)", actions, hwVSyncCount());
+        com.want = com.action;
         a = choose(NULL, labels, actions, 1);
         if (a == -2) break;
         if (a < 0) continue;
@@ -2022,6 +2230,8 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
             continue;
         }
         numberSame(labels, targets);
+        for (com.want = 0; com.want < targets && targetOf[com.want] != com.pick && masks[com.want] != com.mask; com.want++) {
+        }
         t = targets > 1 ? choose(title, labels, targets, 1) : 0;
         if (t == -2) {
             break;
@@ -2032,6 +2242,7 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
     }
     updateCharacterBlinkingTask(0);
     choosing = 0;
+    com.on = 0;
     if (chosen < 0) {
         pcArenaLog("  the game's own draws");
         executeMonsterScript(entity, status);

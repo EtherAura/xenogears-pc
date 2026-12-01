@@ -40,7 +40,7 @@ int main(void) {
     r.entry--;
     r.variableCount = 1; r.variables[0] = (PortStartVariable){225, -1};
     CHECK(!xgScenePresetMatches(p, &r));
-    r.disc = 2; r.party[1] = 255;
+    r.disc = 2; r.party[1] = 255; r.entry = 5; /* not the preset's 0: the request's entrance must reach the game */
     CHECK(portRequestStart(&r) && portStartPending() && portBootMode() == 1);
     CHECK(!portSceneReplayActive()); /* a request has not started playback */
     r.progress = 99; r.variables[0].value = 123; /* request owns a copy */
@@ -62,7 +62,7 @@ int main(void) {
     portStartState();
     CHECK(portSceneReplayActive());
     CHECK(!portStartPending() && portBootMode() == 1);
-    CHECK(gameState.m231A_fieldID == 14 && gameState.m2320_worldmapMode == 1);
+    CHECK(gameState.m231A_fieldID == 14 && gameState.m2320_worldmapMode == 5);
     CHECK(gameState.m1930_fieldVarsBackup[0] == 3 && gameState.m1930_fieldVarsBackup[82] == 1);
     CHECK(gameState.m1930_fieldVarsBackup[225] == 65535);
     CHECK(gameState.m1D30_partyMemberBitField == 1 && gameState.m1D34_currentParty[0] == 0 &&

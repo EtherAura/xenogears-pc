@@ -66,6 +66,20 @@
  * the setting arena_stage's: 800:mirror,0.2.4,arena=23 and
  * 800:party,2.12.0.2.4,1.2,arena=23 are fought on stage 23 (the Zeboim
  * ruins); a stage not in the list is refused (the match not asked).
+ * <vblank>:roster,<team>,<team> asks for custom enemy teams, each
+ * BANK.TYPE[+BANK.TYPE...] (an enemy set and its type; "party" or
+ * "party=a.b.c" for player 1's is a character party against the other team),
+ * and <vblank>:roster,mixed,<save>[+BANK.TYPE...],<save>[+BANK.TYPE...] for
+ * mixed teams: each side a save's party, as party vs party's, with its
+ * enemies (at least one enemy in all; player 1's side holds three fighters,
+ * player 2's five): 600:roster,mixed,2.11.0.1+1.0,2.10.0.2+1.1+1.1 is
+ * card 2's No.11 with Fei, Elly and a Jackal against No.10's Fei, Citan and
+ * two Hobgobs. One side's <save> may be "none": that side is its enemies
+ * only (600:roster,mixed,2.12.7+47.0+8.0,none+45.1+45.2), and may end with
+ * /<card>.<number> for its items, that save's. An enemy's stat
+ * percentages follow its type, BANK.TYPE*HP.ATTACK.ETHER.DEFENCE.ETHERDEFENCE.AGILITY
+ * (the Review enemy stats page's rows, 25 to 400): 47.0*100.300.100.100.100.100
+ * is Big Joe with three times his physical attack.
  *
  * Mirror matches (xg-htn.35.143; the battle's side: port/src/game/battle/
  * mirror.c): a versus battle where player 2 commands a copy of player 1's
@@ -1197,9 +1211,97 @@ static int envParty(const char* spec, XgPartyRecord* out) {
     return pcArenaPackSave(spec, xgPartyGameCodes(codes) ? codes : NULL, out);
 }
 
+/* An enemy's stat percentages after its BANK.TYPE, *HP.ATTACK.ETHER.DEFENCE.ETHERDEFENCE.AGILITY (the Review
+ * enemy stats page's six rows, 25 to 400 each; pcArenaRosterStart refuses others); without them 100 each. */
+static int envStats(const char** text, unsigned short stats[ARENA_ROSTER_STATS]) {
+    int v[ARENA_ROSTER_STATS], end = 0;
+    for (int i = 0; i < ARENA_ROSTER_STATS; i++) stats[i] = 100;
+    if (**text != '*') return 1;
+    if (sscanf(*text + 1, "%d.%d.%d.%d.%d.%d%n", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &end) != 6) return 0;
+    for (int i = 0; i < ARENA_ROSTER_STATS; i++) {
+        if (v[i] < 0 || v[i] > 0xFFFF) return 0;
+        stats[i] = (unsigned short)v[i];
+    }
+    *text += 1 + end;
+    return 1;
+}
+
+/* One enemy of a roster field at *text, BANK.TYPE[*stats], into the team; *text past it. */
+static int envEnemy(const char** text, ArenaEnemyTeam* team) {
+    int bank, type, end = 0;
+    if (sscanf(*text, "%d.%d%n", &bank, &type, &end) != 2 || bank < 0 || bank > 255 || type < 0 || type >= 8 ||
+        team->count == ARENA_ROSTER_SLOTS) return 0;
+    int slot = team->count++;
+    team->enemy[slot] = (ArenaEnemy){bank, type};
+    *text += end;
+    return envStats(text, team->multiplier[slot]);
+}
+
+/* A team's items for a side without a saved party, /<card>.<number>: that save's battle items, as the
+ * menu's "Use this save's items" takes them; *end past the number. */
+static int envItems(const char* text, unsigned char items[ARENA_ROSTER_ITEMS], int* end) {
+    static CardGameSave saves[2 * 15];
+    int card, number;
+    if (sscanf(text, "%d.%d%n", &card, &number, end) != 2) return 0;
+    int count = cardGameSaves(saves, (int)(sizeof saves / sizeof saves[0]), cardGameRegion());
+    for (int i = 0; i < count; i++) {
+        if (saves[i].card != card - 1 || saves[i].number != number) continue;
+        const uint8_t* block = cardGameSaveBlock(&saves[i]);
+        return block != NULL && xgPartyReadItems(block, items);
+    }
+    return 0;
+}
+
+/* roster,mixed,<save>[+BANK.TYPE...],<save>[+BANK.TYPE...]: mixed teams as the menu's Mixed teams
+ * page builds them, each side a save's party (as party vs party takes one) and its enemies. */
+static int envMixed(const char* text, int stage) {
+    ArenaLoadoutReview review = {0};
+    const char* why = "Expected roster,mixed,<save>[+bank.type...],<save>[+bank.type...].";
+    review.current.loadout.mixed = 1;
+    review.current.loadout.stage = stage;
+    for (int side = 0; side < 2; side++) {
+        char save[32];
+        size_t n = strcspn(text, "+,");
+        if (n == 0 || n >= sizeof save) goto refused;
+        memcpy(save, text, n);
+        save[n] = '\0';
+        if (strcmp(save, "none") == 0) {
+            /* this side brings enemies only: no saved party (arena_roster.c pcArenaRosterCheckMixed) */
+        } else if (!envParty(save, side == 0 ? &review.current.record : &review.current.secondRecord)) {
+            return 0;
+        }
+        text += n;
+        while (*text == '+') {
+            text++;
+            if (!envEnemy(&text, &review.current.loadout.side[side])) goto refused;
+        }
+        if (*text == '/') { /* the team's items, a save's: /<card>.<number> */
+            int end = 0;
+            if (!envItems(text + 1, review.current.loadout.side[side].items, &end)) goto refused;
+            text += 1 + end;
+        }
+        if (*text != (side == 0 ? ',' : 0)) goto refused;
+        if (side == 0) text++;
+    }
+    for (int i = 0; i < 3; i++) review.current.party[i] = review.current.record.m4_members[i];
+    if (review.current.record.m3_count == 0) { /* player 1's side enemies only: the hidden story party */
+        review.current.party[0] = 0;
+        review.current.party[1] = 2;
+        review.current.party[2] = 255;
+    }
+    pcArenaLoadoutApprove(&review, 0, 1);
+    pcArenaLoadoutApprove(&review, 1, 1);
+    if (pcArenaRosterStart(&review, &why)) return 1;
+refused:
+    fprintf(stderr, "arena: XG_ARENA_MATCH roster: %s\n", why);
+    return 0;
+}
+
 /* arena replay form: roster,BANK.TYPE[+BANK.TYPE...],BANK.TYPE[+...].
- * "party" or "party=0.9.3" in the first field selects Player 1's party. */
+ * "party" or "party=0.9.3" in the first field selects Player 1's party;
+ * roster,mixed,... is envMixed's. */
 static int envRoster(const char* text, int stage) {
+    if (strncmp(text, "mixed,", 6) == 0) return envMixed(text + 6, stage);
     ArenaLoadoutReview review = {0};
     int* party = review.current.party;
     const char* why = "Expected two enemy teams in bank.type notation.";
@@ -1224,9 +1326,9 @@ static int envRoster(const char* text, int stage) {
             if (sscanf(text, "%d.%d%n", &bank, &type, &end) != 2 || bank < 0 || bank > 255 ||
                 type < 0 || type >= 8 || team->count == ARENA_ROSTER_SLOTS) goto refused;
             int slot = team->count++;
-            for (int i = 0; i < ARENA_ROSTER_STATS; i++) team->multiplier[slot][i] = 100;
             team->enemy[slot] = (ArenaEnemy){bank, type};
             text += end;
+            if (!envStats(&text, team->multiplier[slot])) goto refused;
             if (*text == '@') {
                 if (sscanf(text + 1, "%d.%d%n", &bank, &type, &end) != 2 || bank < 0 ||
                     bank > 255 || type < 0 || type >= 8) goto refused;

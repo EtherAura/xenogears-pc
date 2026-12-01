@@ -5249,6 +5249,20 @@ msgid "Use Call Gear again to return to fighting on foot."
 msgstr "Utilisez de nouveau Call Gear pour revenir au combat à pied."
 
 #: port/src/ui/arena.cpp
+msgid "Player 1: enemies only"
+msgstr "Joueur 1 sans équipe"
+
+#: port/src/ui/arena.cpp
+msgid "Player 2: enemies only"
+msgstr "Joueur 2 sans équipe"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"This player brings no saved party: that side is the enemies added below, "
+"with the items chosen for it."
+msgstr "Ce joueur n'amène pas d'équipe sauvegardée : son camp se compose des ennemis ajoutés ci-dessous, avec les objets choisis pour lui."
+
+#: port/src/ui/arena.cpp
 msgid "Filter by enemy"
 msgstr "Filtrer par ennemi"
 
@@ -12973,6 +12987,19 @@ msgid "Look for a new version of the port once a day?"
 msgstr "Rechercher une nouvelle version du portage une fois par jour ?"
 
 #: port/src/ui/updates.cpp
+msgid ""
+"The game would ask GitHub for the latest release's small signed file, or "
+"the project's site (exodus.agartha.digital) if GitHub does not answer; "
+"nothing about you is sent. A new version shows in a corner note and in F1, "
+"System, Updates, where this can be changed."
+msgstr ""
+"Le jeu demanderait à GitHub le petit fichier signé de la dernière version, "
+"ou au site du projet (exodus.agartha.digital) si GitHub ne répond pas ; "
+"rien qui vous concerne n'est envoyé. Une nouvelle version est signalée par "
+"une note dans un coin et dans F1, Système, Mises à jour, où ce choix peut "
+"être modifié."
+
+#: port/src/ui/updates.cpp
 msgid "Cancel: ask again at the next start."
 msgstr "Annuler : redemander au prochain démarrage."
 
@@ -13052,6 +13079,21 @@ msgstr ""
 #: port/src/ui/updates.cpp
 msgid "Check for updates"
 msgstr "Vérification auto"
+
+#: port/src/ui/updates.cpp
+msgid ""
+"Once a day at most, the game asks GitHub for the latest release's update "
+"file and its signature (two small files), or the project's site "
+"(exodus.agartha.digital) if GitHub does not answer; nothing about you is "
+"sent. A new version shows here and in a corner note. Ask: the question "
+"before the game, at the next start."
+msgstr ""
+"Une fois par jour au plus, le jeu demande à GitHub le fichier de mise à "
+"jour de la dernière version et sa signature (deux petits fichiers), ou au "
+"site du projet (exodus.agartha.digital) si GitHub ne répond pas ; rien qui "
+"vous concerne n'est envoyé. Une nouvelle version est signalée ici et par "
+"une note dans un coin. Demander au prochain démarrage : la question est "
+"posée avant le jeu, au prochain démarrage."
 
 #: port/src/ui/updates.cpp
 msgid "This is a development build: it never checks."
@@ -13144,6 +13186,13 @@ msgstr ""
 "Vérifier maintenant lance une vérification immédiate, quelle que soit la "
 "date de la dernière. Uniquement quand les vérifications sont activées."
 
+#~ msgid ""
+#~ "Player 2 brings no saved party: that side is the enemies added below, one "
+#~ "to five of them."
+#~ msgstr ""
+#~ "Le Joueur 2 n'amène pas d'équipe sauvegardée : son camp se compose des "
+#~ "ennemis ajoutés ci-dessous, de un à cinq."
+
 #~ msgid "Two-player Gear Battling, local or online."
 #~ msgstr "Battling de Gears à deux joueurs, en local ou en ligne."
 
@@ -13156,31 +13205,3 @@ msgstr ""
 
 #~ msgid "Two-player Gear Battling on this device."
 #~ msgstr "Battling de Gears à deux joueurs sur cet appareil."
-
-#: port/src/ui/updates.cpp
-msgid ""
-"The game would ask GitHub for the latest release's small signed file, or "
-"the project's site (exodus.agartha.digital) if GitHub does not answer; "
-"nothing about you is sent. A new version shows in a corner note and in F1, "
-"System, Updates, where this can be changed."
-msgstr ""
-"Le jeu demanderait à GitHub le petit fichier signé de la dernière version, "
-"ou au site du projet (exodus.agartha.digital) si GitHub ne répond pas ; "
-"rien qui vous concerne n'est envoyé. Une nouvelle version est signalée par "
-"une note dans un coin et dans F1, Système, Mises à jour, où ce choix peut "
-"être modifié."
-
-#: port/src/ui/updates.cpp
-msgid ""
-"Once a day at most, the game asks GitHub for the latest release's update "
-"file and its signature (two small files), or the project's site "
-"(exodus.agartha.digital) if GitHub does not answer; nothing about you is "
-"sent. A new version shows here and in a corner note. Ask: the question "
-"before the game, at the next start."
-msgstr ""
-"Une fois par jour au plus, le jeu demande à GitHub le fichier de mise à "
-"jour de la dernière version et sa signature (deux petits fichiers), ou au "
-"site du projet (exodus.agartha.digital) si GitHub ne répond pas ; rien qui "
-"vous concerne n'est envoyé. Une nouvelle version est signalée ici et par "
-"une note dans un coin. Demander au prochain démarrage : la question est "
-"posée avant le jeu, au prochain démarrage."

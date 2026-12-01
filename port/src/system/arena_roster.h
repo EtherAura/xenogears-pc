@@ -61,6 +61,7 @@ int pcArenaRosterOnline(const ArenaLoadout* loadout, const char* disc, const cha
 int pcArenaRosterMixedOnline(const ArenaLoadout* loadout, const XgPartyRecord* first, const XgPartyRecord* second,
                             const char* disc, const char** why);
 const XgPartyRecord* pcArenaRosterSecondParty(void);
+int pcArenaRosterNoParty(int side);
 int pcArenaRosterCheckMixed(const ArenaLoadout* loadout, const XgPartyRecord* first, const XgPartyRecord* second,
                            const unsigned char* codes);
 int pcArenaRosterStart(const ArenaLoadoutReview* review, const char** why);

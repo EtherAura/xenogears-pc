@@ -4,7 +4,8 @@
  * itself.
  *
  * An enemy on a COM side takes its turn as the game's enemies do: its own
- * script (versus.c pcVersusMonsterTurn leaves the turn to the game). This
+ * script (versus.c pcVersusMonsterTurn leaves the turn to the game, or with
+ * shown turns picks what the script picks and chooses it in view). This
  * file is the other kind of fighter, the party's: player 1's party, a mirror
  * match's copy, a saved party, a saved character of a mixed team. The game
  * has no AI for those but the confused turn (performAutoPartyMemberTurn: a
@@ -195,6 +196,9 @@ static struct {
     u8 pressCount;
     u8 pressAt;
     u8 strung;
+    u8 pending;   /* an attack button was pressed and its AP are not yet seen spent */
+    u8 apBefore;  /* the AP left when it was pressed */
+    s16 retry;    /* frames it has gone unanswered */
     u8 read;      /* the list has been up for a while (shown turns) */
     u8 tries;     /* moves of the ring made, */
     u8 confirms;  /* and confirms on it */
@@ -424,7 +428,8 @@ static int allyInNeed(int e, int fallen, int percent) {
             }
             share = a->mA4_gear.m60_hp * 100 / a->mA4_gear.m64_maxHp;
         } else if (fallen) {
-            if (a->m0_base.m7C_statusFlags[0] & FALLEN) {
+            /* a fallen fighter of the party's kind: a team's fallen enemy (mixed teams) does not come back */
+            if ((a->m0_base.m7C_statusFlags[0] & FALLEN) && (i < 3 || pcVersusMirrorSlot(i))) {
                 return i;
             }
             continue;
@@ -946,8 +951,25 @@ static u8 stepAttack(int e) {
     if (!T.strung) {
         makeString(e);
     }
+    /* A hit counts once its AP are spent: the battle takes no input while it is busy inside a
+     * frame of its own (Billy's ammo window opening, the jump to the target), and a press made
+     * then is lost. The same button again until it is taken. */
+    if (T.pending) {
+        if (battleVar2->m2D4_remainingAP < T.apBefore) {
+            T.pending = 0;
+            T.retry = 0;
+            T.pressAt++;
+        } else if (++T.retry > 120) {
+            pcArenaLog("COM: entity %d: attack button %d was not taken", e, T.presses[T.pressAt]);
+            T.pending = 0;
+            T.bail = 1;
+            return B_NONE;
+        }
+    }
     if (T.pressAt < T.pressCount) {
-        return press(T.presses[T.pressAt++]);
+        T.pending = 1;
+        T.apBefore = battleVar2->m2D4_remainingAP;
+        return press(T.presses[T.pressAt]);
     }
     return press(B_CANCEL); /* the AP left are kept */
 }
@@ -1109,7 +1131,9 @@ static u8 stepDefend(int e) {
 /* A plan given up: cancel until the ring listens again, then Defend. */
 static u8 stepBail(int e) {
     if (T.bail == 1) {
-        if (!battleVar1->mCB_drawCommandRing) {
+        int menu = battleVar2->m2DD_currentActiveBattleMenu;
+        /* out of a list, and out of an attack's target (which ends an attack begun) */
+        if (!battleVar1->mCB_drawCommandRing || menu == M_TARGET || menu == 100 || menu == M_GEAR_TARGET || menu == 0x65) {
             return press(B_CANCEL);
         }
         T.bail = 2;

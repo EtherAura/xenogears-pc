@@ -11,7 +11,13 @@
 static const XgScenePreset presets[] = {
     {3, {4, 0, 0, 1, {0, 2, 255}, 0, {{0, 0}}},
      "The intro runs automatically. Advance dialogue and continue prompts with Circle; this sequence takes several minutes."},
-    {6, {14, 1, 3, 1, {0, 2, 255}, 0, {{0, 0}}},
+    /* xg-4vy1.14. Field 14 entrance 0, not the scanner's entrance 1 (which is
+     * where field 14's own exit leads, in field 13): the intro's battle in
+     * field 2 leads to field 14 entrance 0, and there the scene opens on the
+     * painting with Fei at his easel, as a new game shows it. At entrance 1
+     * the same lines played with Fei and Alice standing in the doorway and
+     * nobody at the easel. */
+    {6, {14, 0, 3, 1, {0, 2, 255}, 0, {{0, 0}}},
      "The sequence starts automatically. Advance dialogue with the confirm button."},
     /* xg-55m. Field 14's exit leads to entrance 1, with Fei alone after
      * story 6. Field 13 actor 10 waits for trigger 1 before the conversation;

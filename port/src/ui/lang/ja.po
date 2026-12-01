@@ -4984,6 +4984,20 @@ msgid "Use Call Gear again to return to fighting on foot."
 msgstr "「ギアを呼ぶ」をもう一度選ぶと、ギアから降りて生身で戦えます。"
 
 #: port/src/ui/arena.cpp
+msgid "Player 1: enemies only"
+msgstr "プレイヤー 1 は敵のみ"
+
+#: port/src/ui/arena.cpp
+msgid "Player 2: enemies only"
+msgstr "プレイヤー 2 は敵のみ"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"This player brings no saved party: that side is the enemies added below, "
+"with the items chosen for it."
+msgstr "このプレイヤーはセーブしたパーティを使いません。下で追加した敵と、そのチーム用に選んだアイテムだけで戦います。"
+
+#: port/src/ui/arena.cpp
 msgid "Filter by enemy"
 msgstr "敵で探す"
 
@@ -11904,6 +11918,17 @@ msgid "Look for a new version of the port once a day?"
 msgstr "移植版の新しいバージョンを 1 日 1 回確認しますか?"
 
 #: port/src/ui/updates.cpp
+msgid ""
+"The game would ask GitHub for the latest release's small signed file, or "
+"the project's site (exodus.agartha.digital) if GitHub does not answer; "
+"nothing about you is sent. A new version shows in a corner note and in F1, "
+"System, Updates, where this can be changed."
+msgstr ""
+"最新リリースの署名付きの小さなファイルを GitHub から取得します。GitHub から取得できないときは、プロジェクトのサイト "
+"(exodus.agartha.digital) から取得します。あなたについての情報は何も送りません。新しいバージョンは画面のすみのおしらせと F1 "
+"のシステム > アップデートに表示されます。この設定はそこで変えられます。"
+
+#: port/src/ui/updates.cpp
 msgid "Cancel: ask again at the next start."
 msgstr "キャンセル: 次の起動時にもう一度たずねます。"
 
@@ -11973,6 +11998,19 @@ msgstr ""
 #: port/src/ui/updates.cpp
 msgid "Check for updates"
 msgstr "アップデート確認"
+
+#: port/src/ui/updates.cpp
+msgid ""
+"Once a day at most, the game asks GitHub for the latest release's update "
+"file and its signature (two small files), or the project's site "
+"(exodus.agartha.digital) if GitHub does not answer; nothing about you is "
+"sent. A new version shows here and in a corner note. Ask: the question "
+"before the game, at the next start."
+msgstr ""
+"多くても 1 日 1 回、最新リリースのアップデートファイルとその署名(小さなファイル 2 つ)を GitHub から取得します。GitHub "
+"から取得できないときは、プロジェクトのサイト (exodus.agartha.digital) "
+"から取得します。あなたについての情報は何も送りません。新しいバージョンはここと画面のすみのおしらせに表示します。たずねる: "
+"次の起動時、ゲームの前にたずねます。"
 
 #: port/src/ui/updates.cpp
 msgid "This is a development build: it never checks."
@@ -12060,6 +12098,11 @@ msgid ""
 "on."
 msgstr "「今すぐ確認」は最後の確認がいつでも、すぐに確認します。確認がオンのときだけ使えます。"
 
+#~ msgid ""
+#~ "Player 2 brings no saved party: that side is the enemies added below, one "
+#~ "to five of them."
+#~ msgstr "プレイヤー 2 はセーブしたパーティを使いません。下で追加した敵 1 体から 5 体だけがそのチームになります。"
+
 #~ msgid "Two-player Gear Battling, local or online."
 #~ msgstr "ギアのバトリングの 2 人対戦。ローカルでもオンラインでも遊べます。"
 
@@ -12070,27 +12113,3 @@ msgstr "「今すぐ確認」は最後の確認がいつでも、すぐに確認
 #~ "Choose Player 1 vs Player 2 in Battling. Both players can rematch or leave "
 #~ "after a bout."
 #~ msgstr "バトリングで Player 1 vs Player 2 を選びます。試合後は再戦するか抜けるかを選べます。"
-
-#: port/src/ui/updates.cpp
-msgid ""
-"The game would ask GitHub for the latest release's small signed file, or "
-"the project's site (exodus.agartha.digital) if GitHub does not answer; "
-"nothing about you is sent. A new version shows in a corner note and in F1, "
-"System, Updates, where this can be changed."
-msgstr ""
-"最新リリースの署名付きの小さなファイルを GitHub から取得します。GitHub から取得できないときは、プロジェクトのサイト "
-"(exodus.agartha.digital) から取得します。あなたについての情報は何も送りません。新しいバージョンは画面のすみのおしらせと F1 "
-"のシステム > アップデートに表示されます。この設定はそこで変えられます。"
-
-#: port/src/ui/updates.cpp
-msgid ""
-"Once a day at most, the game asks GitHub for the latest release's update "
-"file and its signature (two small files), or the project's site "
-"(exodus.agartha.digital) if GitHub does not answer; nothing about you is "
-"sent. A new version shows here and in a corner note. Ask: the question "
-"before the game, at the next start."
-msgstr ""
-"多くても 1 日 1 回、最新リリースのアップデートファイルとその署名(小さなファイル 2 つ)を GitHub から取得します。GitHub "
-"から取得できないときは、プロジェクトのサイト (exodus.agartha.digital) "
-"から取得します。あなたについての情報は何も送りません。新しいバージョンはここと画面のすみのおしらせに表示します。たずねる: "
-"次の起動時、ゲームの前にたずねます。"
