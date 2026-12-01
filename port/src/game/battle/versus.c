@@ -1829,7 +1829,7 @@ static s32 pickTarget(u8 entity, const s32* targetOf, const u16* maskOf, s32 cou
     }
 }
 
-enum { RING_ATTACK, RING_ITEM, RING_DEFEND, RING_UTILITY, RING_ABORT };
+enum { RING_ATTACK, RING_ITEM, RING_DEFEND, RING_UTILITY, RING_ESCAPE, RING_ABORT };
 
 static s32 chooseCommand(u8 entity, int canAttack, int hasItems, int canCallGear, int canExitGear) {
     const int gear = canCallGear || canExitGear;
@@ -1845,9 +1845,14 @@ static s32 chooseCommand(u8 entity, int canAttack, int hasItems, int canCallGear
     /* Use the usual Attack, Item and Defend glyphs. The top slot is the PvP command. */
     u8* const names = onGear ? menu->m8_extraCommandsMapping : menu->m0_circleMenuBattleCommandsMapping;
     __builtin_memcpy(names, battleCommandsSetups[0], 3);
-    /* the top slot: its Gear command, else Escape (the on-foot ring's second page has it on the left): the
-     * enemy's side gives the match up, as a party member's Escape does */
-    names[RING_UTILITY] = gear ? battleCommandsSetups[0][7] : battleCommandsSetups[0][6];
+    names[RING_UTILITY] = gear ? battleCommandsSetups[0][7] : 0xFF;
+    /* The ring's other page, where the game's own ring has Escape: on the left, reached by Left again from
+     * Defend (and Left once more is Defend again). The enemy's side gives the match up, as a party member's
+     * Escape does in a versus battle. Nothing else is on that page. */
+    u8* const page2 = onGear ? menu->mC_extraCommandsMapping2 : menu->m0_circleMenuBattleCommandsMapping + 4;
+    page2[0] = page2[1] = page2[3] = 0xFF;
+    page2[2] = onGear ? battleCommandsSetups[17][2] : battleCommandsSetups[0][6];
+    __builtin_memset(menu->m1C_isCommandEnabled, 0, sizeof menu->m1C_isCommandEnabled);
     menu->m1C_isCommandEnabled[9] = !canAttack;
     menu->m1C_isCommandEnabled[11] = !hasItems;
 
@@ -1857,7 +1862,9 @@ static s32 chooseCommand(u8 entity, int canAttack, int hasItems, int canCallGear
     com.wait = COM_PACE_FIRST;
     for (;;) {
         if (choice != shownChoice) {
-            battleVar1->mA3_641COddOrEven = updateBattleMenuSpriteForMenu(entity, (onGear ? 16 : 1) + choice, 0);
+            /* the ring's sets: 1-4 on foot and 0x10-0x13 in a Gear; Escape's are the other page's left, 9 and 0x17 */
+            battleVar1->mA3_641COddOrEven = updateBattleMenuSpriteForMenu(
+                entity, choice == RING_ESCAPE ? (onGear ? 0x17 : 9) : (onGear ? 16 : 1) + choice, 0);
             battleVar1->mCB_drawCommandRing = 1;
             shownChoice = choice;
         }
@@ -1873,8 +1880,8 @@ static s32 chooseCommand(u8 entity, int canAttack, int hasItems, int canCallGear
         if (pressed & (BUTTON_RIGHT | BUTTON_DOWN | BUTTON_LEFT | BUTTON_UP)) {
             if (pressed & BUTTON_RIGHT) choice = RING_ATTACK;
             else if (pressed & BUTTON_DOWN) choice = RING_ITEM;
-            else if (pressed & BUTTON_LEFT) choice = RING_DEFEND;
-            else choice = RING_UTILITY;
+            else if (pressed & BUTTON_LEFT) choice = choice == RING_DEFEND ? RING_ESCAPE : RING_DEFEND;
+            else if (gear) choice = RING_UTILITY;
             battleSoundEffect(0x4C);
         } else if (battleInputButton == 0xFF || (!com.on && !isControllerConnected(choosingPort))) {
             choice = RING_ABORT;
@@ -2170,7 +2177,7 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
             }
             continue;
         }
-        if (command == RING_UTILITY && !canCallGear && !canExitGear) {
+        if (command == RING_ESCAPE) {
             /* Escape: this enemy's side gives up. Player 2's: player 1 wins (a member's forfeit, mirror.c);
              * player 1's: the battle ends as the party's escape does. A player's choice only: a COM presses
              * towards Attack alone (chooseCommand) and fights to the end. */
