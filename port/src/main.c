@@ -58,6 +58,7 @@ void hwGameStart(void);
 int cdOpenDisc(const char* cuePath);
 int gpuInit(SDL_Window* window);
 SDL_Window* presentCreateWindow(const char* title);
+void presentShowNote(const char* text);
 void gpuPrepareSceneMsaa(void);
 void gpuShutdown(void);
 void portSoftReset(void);
@@ -174,6 +175,30 @@ static int loadGameData(SDL_Window* window, const char* image, int extras) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Xenogears", message, window);
     }
     return 0;
+}
+
+/* A modified disc (system/gamedata.h portDataReport, xg-mrj.4.9): what of the mod plays here. In the log and a
+ * corner note at every start; in a message box once per mod (settings.ini modified_disc_seen, a hash of the text),
+ * when someone is there to read it. */
+static void noticeModifiedDisc(SDL_Window* window) {
+    char text[700], note[64], key[16];
+    if (!portDataNotice(text, sizeof text)) {
+        return;
+    }
+    fprintf(stderr, "xenogears: %s\n", text);
+    const PortDataReport* r = portDataReport();
+    snprintf(note, sizeof note, "%s", r->mod[0] ? r->mod : "A modified disc");
+    presentShowNote(note);
+    uint32_t h = 2166136261u;
+    for (const char* p = text; *p; p++) {
+        h = (h ^ (uint8_t)*p) * 16777619u;
+    }
+    snprintf(key, sizeof key, "%08x", (unsigned)h);
+    const char* seen = settingsGet("modified_disc_seen");
+    if (SDL_getenv("XG_HEADLESS") == NULL && (seen == NULL || SDL_strcmp(seen, key) != 0)) {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Xenogears", text, window);
+        settingsSet("modified_disc_seen", key);
+    }
 }
 
 #ifdef XG_SHARED_LIBRARY
@@ -346,6 +371,7 @@ int main(int argc, char** argv) {
         SDL_Quit();
         return 1;
     }
+    noticeModifiedDisc(window);
     regionalInit();
     portModulesInit();
     kromInit(selected); /* the BIOS image's kanji font (system/krom.c, XG_BIOS) */

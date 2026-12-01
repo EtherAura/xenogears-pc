@@ -87,9 +87,10 @@ static int atelierIndex(const CdImageInfo* info, const uint8_t* table, const uin
 
 /* Perfect Works 0.11.4's full presets (all_*: its script with its gameplay and graphics options; xg-g0ra.7) keep
  * code of their own in file-table slots the retail disc leaves empty (283 to 4463), which read as entries past the
- * image's end. Measured on all twelve: two tables a disc (the normal-text presets', and the fast-text and no-graphics
- * ones'), the retail directory tables. Identified whole, as Atelier's are, a text source reads them with those
- * entries masked; booting them stays refused, since they patch the game's code as well. */
+ * image's end (its loader jumps there: they are code, not files). Measured on all twelve: two tables a disc (the
+ * normal-text presets', and the fast-text and no-graphics ones'), the retail directory tables. Identified whole, as
+ * Atelier's are, and read with those entries masked: as a text source, or as a game disc whose data plays on the
+ * port's code (its code changes do not apply). */
 static int perfectWorksIndex(const CdImageInfo* info, const uint8_t* table, const uint8_t* dirs) {
     static const struct { int disc, sectors; uint32_t fileCrc, dirCrc; } editions[] = {
         {1, 305561, 0x1fbab9ec, 0xcb8f1e5b}, {1, 305561, 0xde3d7305, 0xcb8f1e5b},
@@ -106,8 +107,8 @@ static int perfectWorksIndex(const CdImageInfo* info, const uint8_t* table, cons
 
 /* 737's Chinese translation of the Japanese release (J2C 1.21: a PPF 2.0 patch a disc, made for SLPS-01160/01161)
  * keeps code of its own in file-table entries 280 to 360, which the retail discs leave empty and which read as entries
- * past the image's end. Measured on both patched images; identified whole, as Atelier's are. Booting them stays
- * refused: they patch the game's code. Their font is not 01/06 (gametext_disc.c reads it). */
+ * past the image's end. Measured on both patched images; identified whole, as Atelier's are. As a game disc their data
+ * plays on the port's code (their code changes do not apply). Their font is not 01/06 (gametext_disc.c reads it). */
 static int j2cIndex(const CdImageInfo* info, const uint8_t* table, const uint8_t* dirs) {
     static const struct { int disc, sectors; uint32_t fileCrc, dirCrc; } editions[] = {
         {1, 305357, 0x915933a2, 0xcb8f1e5b}, {2, 310344, 0x225ad46b, 0x66a39725},
@@ -125,8 +126,8 @@ static int j2cIndex(const CdImageInfo* info, const uint8_t* table, const uint8_t
  * booting XENOGEAR.EXE), moved 3214 files and wrote where they went in its executable's copy of the file table only
  * (00/02 from +0x804, the game's discFileTable at 0x80010004); the table at sector 24 is still the retail one.
  * Measured on both of its images:
- * the retail table and directories, its executable whole. The executable's table becomes the image's. Booting them
- * stays refused: they change the game's code. */
+ * the retail table and directories, its executable whole. The executable's table becomes the image's. As a game disc
+ * they stay refused (the boot name is not the release's; not tried as a game disc, xg-mrj.4.9). */
 static int megeraIndex(CdDisc* d, const CdImageInfo* info, uint8_t* table, const uint8_t* dirs) {
     static const struct { int disc; uint32_t fileCrc, dirCrc, exeCrc; } editions[] = {
         {1, 0x0bf6d113, 0xcb8f1e5b, 0x12da4727}, {2, 0x582759d6, 0xcc6fd9e9, 0x877754d6},
@@ -187,17 +188,23 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
     if (!problem && !user(d, 40, dirs))
         problem = "Cannot read the Xenogears directory table.";
     if (!problem && megera) {
-        if (megeraIndex(d, &found, table, dirs))
+        if (megeraIndex(d, &found, table, dirs)) {
             found.megeraRussian = 1;
+            found.mod = "RGR Studio's Russian translation (Megera)";
+        }
         else
             problem = "The boot executable does not match a supported US/JP Xenogears disc identity.";
     }
     if (!problem) {
-        if (textSource && atelierIndex(&found, table, dirs)) {
+        /* A known mod's edition is named, and its code in retail-empty slots masked, for a text source and a
+         * game disc alike: a game disc plays the mod's data on the port's code (gamedata.c, xg-mrj.4.9), and
+         * the game never reads those slots. */
+        if (atelierIndex(&found, table, dirs)) {
             /* The patch occupies retail-empty entries 280 through 381. */
             memset(table + 280 * 7, 0, 102 * 7);
             found.atelierFrench = 1;
-        } else if (textSource && perfectWorksIndex(&found, table, dirs)) {
+            found.mod = "Atelier Traduction's French translation 1.1";
+        } else if (perfectWorksIndex(&found, table, dirs)) {
             for (int i = 0; i < CD_FILE_TABLE_BYTES / 7; i++) {
                 uint8_t* e = table + i * 7;
                 unsigned sector = e[0] | (unsigned)e[1] << 8 | (unsigned)e[2] << 16;
@@ -208,9 +215,11 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
                     memset(e, 0, 7);
             }
             found.perfectWorks = 1;
-        } else if (textSource && j2cIndex(&found, table, dirs)) {
+            found.mod = "Perfect Works Build 0.11.4";
+        } else if (j2cIndex(&found, table, dirs)) {
             memset(table + 280 * 7, 0, 81 * 7);
             found.j2cChinese = 1;
+            found.mod = "737's Chinese translation (J2C 1.21)";
         }
         int count = 0;
         for (; count < CD_FILE_TABLE_BYTES / 7; count++) {
@@ -316,6 +325,12 @@ int cdFindImageBeside(const char* image, const char* region, int disc, char* out
             else if (snprintf(where, sizeof where, "%s/%s", roots[r], sub[k]) >= (int)sizeof where) continue;
             int files = 0;
             char** list = SDL_GlobDirectory(where, "*.cue", SDL_GLOB_CASEINSENSITIVE, &files);
+            if (list == NULL || files == 0) {
+                /* A folder without sheets: its raw images (as the setup's search, setup.c imagesIn). */
+                SDL_free(list);
+                files = 0;
+                list = SDL_GlobDirectory(where, "*.bin", SDL_GLOB_CASEINSENSITIVE, &files);
+            }
             if (list) SDL_qsort(list, (size_t)files, sizeof *list, byName);
             for (int f = 0; f < files; f++) {
                 char path[4096], why[64];

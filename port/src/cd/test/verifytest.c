@@ -23,8 +23,7 @@ double hwNow(void) {
 }
 void hwScheduleAt(double when, void (*callback)(void*), void* arg) {
     (void)when;
-    (void)callback;
-    (void)arg;
+    callback(arg); /* the next safe point: at once */
 }
 static uint8_t image[80 * 2352];
 static uint8_t* sector(int i) {
@@ -163,19 +162,68 @@ int main(int argc, char** argv) {
     CHECK(!cdSwapSetOther(paths[0]) && !strcmp(cdSwapPath(1), paths[1]));
     CHECK(!cdSwapSetOther(paths[3]) && !strcmp(cdSwapPath(1), paths[1]));
     CHECK(settingsOverride("disc2") != NULL); /* rejection did not change settings */
-    char automatic[2][1024];
-    snprintf(automatic[0], sizeof automatic[0], "%s/Disc 1.bin", dir);
-    snprintf(automatic[1], sizeof automatic[1], "%s/Disc 2.bin", dir);
+    /* The other disc by what is on it, whatever its name: the image's folder, the one above and the
+     * folders in that; a folder without sheets offers its raw images; another release's is passed over. */
+    char named[2][1100], first[1200], second[1200], other[1200];
+    snprintf(named[0], sizeof named[0], "%s/named/one", dir);
+    snprintf(named[1], sizeof named[1], "%s/named/two", dir);
+    CHECK(SDL_CreateDirectory(named[0]) && SDL_CreateDirectory(named[1]));
+    snprintf(first, sizeof first, "%s/Xenogears CD1.bin", named[0]);
+    fixture(1, 0);
+    CHECK(save(first));
+    snprintf(first, sizeof first, "%s/Xenogears CD1.cue", named[0]);
+    f = fopen(first, "wb");
+    CHECK(f != NULL);
+    fprintf(f, "FILE \"Xenogears CD1.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n");
+    CHECK(fclose(f) == 0);
+    snprintf(other, sizeof other, "%s/SLPS_011.61.bin", named[1]); /* first in name order: Japanese */
+    fixture(2, 1);
+    CHECK(save(other));
+    snprintf(second, sizeof second, "%s/SLUS_006.69.bin", named[1]);
+    fixture(2, 0);
+    CHECK(save(second));
+    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_DISC2", "", true);
+    cdSwapInit(first);
+    CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), second) && cdSwapOtherNumber() == 2);
+    /* The game waits for it (a Stop, then Getstat polls): in at the 4th poll, the drive's disc 1 then the other. */
+    cdSwapNoteCommand(CDC_STOP);
+    for (int i = 0; i < 3; i++) cdSwapNoteCommand(CDC_NOP);
+    CHECK(cdSwapWanted() && driveCalls == 0);
+    cdSwapNoteCommand(CDC_NOP);
+    CHECK(driveCalls == 1 && !strcmp(cdSwapPath(0), second) && !strcmp(cdSwapPath(1), first));
+    CHECK(cdSwapOtherNumber() == 1 && !cdSwapTakeMissing() && !cdSwapWanted());
+    /* No other disc: an image named as its pair but of another release is not it, nor one-disc use's
+     * blocker; the game's wait asks the player, once; one chosen then goes in at the next poll. */
+    char automatic[2][1100];
+    snprintf(automatic[0], sizeof automatic[0], "%s/alone/x/Disc 1.bin", dir);
+    snprintf(automatic[1], sizeof automatic[1], "%s/alone/x/Disc 2.bin", dir);
+    snprintf(other, sizeof other, "%s/alone/x", dir);
+    CHECK(SDL_CreateDirectory(other));
     fixture(1, 0);
     CHECK(save(automatic[0]));
     fixture(2, 1);
     CHECK(save(automatic[1]));
-    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_DISC2", "", true);
+    driveCalls = 0;
     cdSwapInit(automatic[0]);
     CHECK(cdSwapPath(1) == NULL);
     CHECK(cdSwapSetOther("")); /* invalid automatically found images do not block one-disc use */
-    CHECK(cdSwapPath(1) == NULL);
-    CHECK(driveCalls == 0);
+    CHECK(cdSwapPath(1) == NULL && cdSwapOtherNumber() == 2);
+    cdSwapNoteCommand(CDC_STOP);
+    for (int i = 0; i < 3; i++) cdSwapNoteCommand(CDC_NOP);
+    CHECK(!cdSwapTakeMissing());
+    cdSwapNoteCommand(CDC_NOP);
+    CHECK(cdSwapTakeMissing() && !cdSwapTakeMissing());
+    for (int i = 0; i < 8; i++) cdSwapNoteCommand(CDC_NOP); /* asked once a wait */
+    CHECK(!cdSwapTakeMissing() && driveCalls == 0);
+    CHECK(!cdSwapSetOther(automatic[1]) && cdSwapPath(1) == NULL);
+    CHECK(cdSwapSetOther(paths[1]) && driveCalls == 0);
+    cdSwapNoteCommand(CDC_NOP);
+    CHECK(driveCalls == 1 && !strcmp(cdSwapPath(0), paths[1]) && !strcmp(cdSwapPath(1), automatic[0]));
+    /* A new wait with the disc wrong again: the other one goes in again (no question). */
+    cdSwapNoteCommand(CDC_STOP);
+    for (int i = 0; i < 4; i++) cdSwapNoteCommand(CDC_NOP);
+    CHECK(driveCalls == 2 && !strcmp(cdSwapPath(0), automatic[0]) && !cdSwapTakeMissing());
+    driveCalls = 0;
     /* The other release's discs beside the game's (cd/regional.c's Japanese
      * audio, system/gametext.c): the image's folder, the one above and the
      * folders in that, whatever the build tree. */
@@ -206,7 +254,8 @@ int main(int argc, char** argv) {
     CHECK(!cdFindImageBeside("", "JP", 1, found, sizeof found) && !cdFindImageBeside(NULL, "JP", 1, found, sizeof found));
     /* Optional compatibility check with player-provided Atelier 1.1 images, Perfect Works 0.11.4 full presets
      * given as pw:<path> (xg-g0ra.7), 737's Chinese J2C 1.21 images as j2c:<path> and Megera's Russian discs as
-     * ru:<path>: read as text sources, refused as game discs. */
+     * ru:<path>: read as text sources and named; the first three are game discs too, whose data plays on the
+     * port's code (xg-mrj.4.9); Megera's stay refused as game discs. */
     for (int i = 2; i < argc; i++) {
         if (!strncmp(argv[i], "ru:", 3)) {
             CHECK(textIndex(argv[i] + 3, &info[0], why, sizeof why) && info[0].megeraRussian &&
@@ -220,7 +269,9 @@ int main(int argc, char** argv) {
               (pw    ? info[0].perfectWorks && !info[0].atelierFrench
                : j2c ? info[0].j2cChinese && !info[0].perfectWorks && !info[0].atelierFrench
                      : info[0].atelierFrench));
-        CHECK(!cdVerifyImage(path, &info[0], why, sizeof why) && strstr(why, "beyond"));
+        CHECK(info[0].mod != NULL);
+        CHECK(cdVerifyImage(path, &info[0], why, sizeof why) && info[0].mod != NULL &&
+              (pw ? info[0].perfectWorks : j2c ? info[0].j2cChinese : info[0].atelierFrench));
     }
     printf("Disc verification: %d checks passed\n", checks);
     return 0;

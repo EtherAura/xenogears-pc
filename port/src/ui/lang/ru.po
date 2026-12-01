@@ -13092,6 +13092,80 @@ msgstr ""
 "подпапкой. «Посмотреть изображение»: меню убирается с изображения, там ← и "
 "→ делают то же самое, а %s возвращает меню."
 
+#: port/src/ui/sections.cpp
+msgid ""
+"The other disc is found beside the first one whatever its file name; if "
+"none is, the game asks you to choose it."
+msgstr ""
+"Другой диск ищется рядом с первым, как бы ни назывался его файл; если его "
+"нет, игра попросит вас выбрать его."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "%s cannot be read."
+msgstr "Не удалось прочитать %s."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Could not put %s in the drive."
+msgstr "Не удалось вставить %s в привод."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "No Disc %d of this release in %s or the folders in it."
+msgstr "Диска %d этой версии нет ни в %s, ни во вложенных папках."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "The game asks for Disc %d."
+msgstr "Игра просит диск %d."
+
+#: port/src/ui/sections.cpp
+msgid "The game asks for the other disc."
+msgstr "Игра просит другой диск."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"It is not in your disc folder. Put its image there, or choose a folder that "
+"holds both discs, then start the game again: it finds the disc then."
+msgstr ""
+"Его нет в вашей папке с дисками. Положите туда его образ или выберите "
+"папку, в которой есть оба диска, и запустите игру заново: тогда она найдёт "
+"диск."
+
+#: port/src/ui/sections.cpp port/src/ui/sections.cpp
+msgid "Not now"
+msgstr "Не сейчас"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "No image of it was found beside %s."
+msgstr "Рядом с %s его образ не найден."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose its image (.cue or .bin), or a folder to search. It goes in at once "
+"and is used again at the next starts."
+msgstr ""
+"Выберите его образ (.cue или .bin) или папку для поиска. Он сразу "
+"вставляется в привод и используется и при следующих запусках."
+
+#: port/src/ui/sections.cpp
+msgid "Choose its image..."
+msgstr "Выбрать образ..."
+
+#: port/src/ui/sections.cpp
+msgid "Search a folder..."
+msgstr "Искать в папке..."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Not now: the game waits on its screen. F1, System, Discs and BIOS sets the "
+"image later; it goes in then."
+msgstr ""
+"Не сейчас: игра ждёт на своём экране. Образ можно указать позже в F1, "
+"«Система», «Диски и BIOS» — тогда он и вставится."
+
 #: port/src/ui/shaders.cpp
 msgid ""
 "This folder is too big to read to its end: choose the one that holds the "

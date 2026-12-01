@@ -14,8 +14,9 @@
  *                 XA-ADPCM) always run at the real rate. Speedup raises the
  *                 ordinary data-load multiplier to at least 8.
  *   XG_CD_LOG     1: log commands and interrupts to stderr; 2: sectors too.
- *   XG_DISC2      the second disc's image (default: beside the first, swap.c);
- *                 settings.ini disc2, which the settings menu sets
+ *   XG_DISC2      the second disc's image (default: the other disc found
+ *                 beside the first, whatever its name: swap.c); settings.ini
+ *                 disc2, which the settings menu sets
  *   XG_DISC_SWAP  auto (default): swap discs when the game asks; manual: F2
  *                 (or the menu) only; settings.ini disc_swap
  */
@@ -33,13 +34,19 @@ int cdOpenDisc(const char* cuePath);
 int cdChangeDisc(const char* cuePath);
 
 /* swap.c: the game's second disc. cdOpenDisc records the first disc and
- * finds the other one (XG_DISC2, or the "Disc 2" image beside it); the game
- * gets it when it waits for the shell to open (XG_DISC_SWAP=auto, default),
- * or cdSwapDisc puts it in at any time (the F2 key). */
+ * finds the other one (XG_DISC2, else the other disc's image beside it,
+ * found by what is on it); the game gets it when it waits for the shell to
+ * open (XG_DISC_SWAP=auto, default), or cdSwapDisc puts it in at any time. */
 void cdSwapInit(const char* firstDisc);
 int cdSwapDisc(void);                  /* open the shell, put in the other disc; 1 on success */
 int cdSwapWanted(void);                /* the game waits for a disc: it stopped the drive and polls the shell */
 int cdSwapRequest(void);               /* F2 and the menu: cdSwapDisc only while wanted; -1 when not wanted */
+/* The settings menu's question (port/src/ui): 1 once per wait when the game
+ * waits for the other disc, swaps are automatic and no image of it was found
+ * even after a new search; the player chooses one (cdSwapSetOther, then
+ * cdSwapRequest), or the wait goes on. */
+int cdSwapTakeMissing(void);
+int cdSwapOtherNumber(void);           /* the disc not in the drive: 1, 2; 0 if the one in it is unknown */
 /* The other disc put in for a reset (the extras' cutscene replay starts the
  * game on the disc its scene wants: system/options.c portStartPrepare): no
  * shell event, as if swapped while the console was off (cdInsertDisc). */
@@ -47,9 +54,10 @@ int cdSwapForReset(void);
 int cdInsertDisc(const char* cuePath);
 void cdSwapNoteCommand(uint8_t com);   /* drive.c: each controller command, for the automatic swap */
 /* The settings menu (port/src/ui): the image in the drive (0) and the other
- * one (1, NULL if none); another other disc ("" for the default beside the
- * first; 0 if unreadable or an incompatible disc pair), kept as disc2;
- * a rejected selection leaves the existing path/settings intact.
+ * one (1, NULL if none); another other disc ("" for the default found beside
+ * the first; 0 if unreadable or an incompatible disc pair), kept as disc2;
+ * a rejected selection leaves the existing path/settings intact; one set
+ * while the game waits goes in at its next poll (automatic swaps).
  * Automatic swaps on or off. */
 const char* cdSwapPath(int which);
 int cdSwapSetOther(const char* path);

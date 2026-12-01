@@ -3945,6 +3945,8 @@ void systemSection() {
                 cdSwapSetAutomatic(automatic);
             }
             hint("Swap automatically when the game asks for the other disc.");
+            hint("The other disc is found beside the first one whatever its file name; if none is, the game asks you "
+                 "to choose it.");
             overrideNote("disc_swap");
         }
         opt::endSubmenu();
@@ -4137,9 +4139,130 @@ void aboutRows() {
     }
 }
 
+// ---- the missing disc's question (menu.h drawDiscQuestion; cd.h cdSwapTakeMissing) -------------
+
+bool discAskFocus;
+#ifndef __ANDROID__ // (Android: the loader finds the discs in the disc folder; the question says so)
+Message discAskMsg;
+enum { DISC_ASK_IMAGE = 960, DISC_ASK_FOLDER = 961 }; // the browser's answers (browsed)
+
+// The image chosen as the other disc, and in it goes (the game waits for it): true when it went in.
+bool discAskUse(const char* chosen) {
+    char path[4096];
+    if (!cdSetupPath(chosen, path, sizeof path)) {
+        discAskMsg.set(true, "Cannot resolve the image path. Use a complete path within 4095 bytes.");
+        return false;
+    }
+    if (!cdSwapSetOther(path)) {
+        CdImageInfo info[2];
+        char why[1024];
+        if (cdVerifyPair(cdSwapPath(0), path, NULL, info, why, sizeof why)) discAskMsg.set(true, "%s cannot be read.", path);
+        else discAskMsg.set(true, "%s", why);
+        return false;
+    }
+    int disc = cdSwapOtherNumber();
+    if (cdSwapRequest() <= 0) {
+        discAskMsg.set(true, "Could not put %s in the drive.", shownPath(path));
+        return false;
+    }
+    fprintf(stderr, "ui: disc question: %s went in\n", path);
+    presentShowNote(disc == 2 ? "Disc 2 is in" : disc == 1 ? "Disc 1 is in" : "The other disc is in");
+    return true;
+}
+
+// A folder searched for the disc the game waits for (as the setup's search: the folder and the
+// folders directly in it), and in it goes: true when it went in.
+bool discAskSearch(const char* chosen) {
+    char dir[4096], why[256];
+    if (!cdSetupPath(chosen, dir, sizeof dir)) dir[0] = '\0';
+    static CdSetupImage found[16];
+    int count = cdSetupFindImages(dir, found, (int)IM_COUNTOF(found));
+    int want = cdSwapOtherNumber();
+    CdImageInfo drive;
+    if (cdSwapPath(0) != NULL && cdVerifyImage(cdSwapPath(0), &drive, why, sizeof why)) {
+        for (int i = 0; i < count; i++) {
+            if (!strcmp(found[i].info.region, drive.region) && found[i].info.disc == want) return discAskUse(found[i].path);
+        }
+    }
+    discAskMsg.set(true, "No Disc %d of this release in %s or the folders in it.", want, dir[0] ? dir : tr("that folder"));
+    return false;
+}
+#endif
+
 } // namespace
 
 // ---- menu.h ---------------------------------------------------------------------------------
+
+void discQuestionOpened() {
+    discAskFocus = true;
+#ifndef __ANDROID__
+    discAskMsg.text[0] = '\0';
+#endif
+}
+
+// A window of its own placed as the game's message box, as the update question's (updates.cpp).
+bool drawDiscQuestion() {
+    if (discAskFocus) {
+        ImGui::SetNextWindowFocus(); // the cursor on its first button
+        discAskFocus = false;
+    }
+    bool done = false, later = false;
+    int want = cdSwapOtherNumber();
+    nextModal();
+    ImGui::Begin("##disc-question", nullptr,
+                 ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
+    modalStyleEnd();
+    skin::frameWindow(true);
+    if (want == 1 || want == 2) {
+        char line[160];
+        snprintf(line, sizeof line, tr("The game asks for Disc %d."), want);
+        textLines(line);
+    } else {
+        textLines("The game asks for the other disc.");
+    }
+    ImGui::Spacing();
+#ifdef __ANDROID__
+    textLines("It is not in your disc folder. Put its image there, or choose a folder that holds both discs, then "
+              "start the game again: it finds the disc then.");
+    ImGui::Spacing();
+    if (ImGui::Button(tr("Choose the disc folder"))) androidActivityAction("chooseDiscFolder");
+    sameLineFor("Not now");
+    later = ImGui::Button(tr("Not now"));
+#else
+    wrappedText(tr("No image of it was found beside %s."), shownPath(cdSwapPath(0)));
+    textLines("Choose its image (.cue or .bin), or a folder to search. It goes in at once and is used again at the "
+              "next starts.");
+    ImGui::Spacing();
+    ImGui::BeginDisabled(dialogOpen());
+    if (ImGui::Button(tr("Choose its image..."))) browse(DISC_ASK_IMAGE, false, discFilters, 2, cdSwapPath(0));
+    sameLineFor("Search a folder...");
+    if (ImGui::Button(tr("Search a folder..."))) browseFolder(DISC_ASK_FOLDER, cdSwapPath(0));
+    sameLineFor("Not now");
+    later = ImGui::Button(tr("Not now"));
+    ImGui::EndDisabled();
+    char chosen[4096];
+    if (browsed(DISC_ASK_IMAGE, chosen, sizeof chosen) && discAskUse(chosen)) done = true;
+    if (!done && browsed(DISC_ASK_FOLDER, chosen, sizeof chosen) && discAskSearch(chosen)) done = true;
+    discAskMsg.draw();
+#endif
+    // Esc and the cancel button belong to the browser while it is open.
+    if (!done && !dialogOpen() &&
+        (later || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) {
+        fprintf(stderr, "ui: disc question: not now (the game waits)\n");
+        if (!later) sfx::play(sfx::BACK);
+        done = true;
+    }
+#ifndef __ANDROID__
+    ImGui::PushStyleColor(ImGuiCol_Text, skin::textDimmed);
+    textLines("Not now: the game waits on its screen. F1, System, Discs and BIOS sets the image later; it goes in "
+              "then.");
+    ImGui::PopStyleColor();
+    drawBrowser();
+#endif
+    ImGui::End();
+    return done;
+}
 
 void sectionsOpened(bool keepPlace) {
     opt::opened(keepPlace);

@@ -12,16 +12,39 @@
 #include <stdint.h>
 
 /* Read every module's file from the image (.cue or raw .bin), check that it is
- * this build's release (region, file sizes, a hash of the bytes used) and fill
- * the modules' data. Nothing is written unless every module checks out. 1 on
- * success; otherwise 0 and *why says what is wrong. Before portModulesInit:
- * the overlay resets, the soft reset and the extras' sandbox keep what this
- * leaves. */
+ * this build's region and that each module holds its data where the release
+ * does, and fill the modules' data from it. A modified disc's data is its own;
+ * what it changes is in portDataReport. Nothing is written unless every module
+ * checks out. 1 on success; otherwise 0 and *why says what is wrong. Before
+ * portModulesInit: the overlay resets, the soft reset and the extras' sandbox
+ * keep what this leaves. */
 int portDataLoad(const char* image, char* why, size_t size);
 
-/* The same checks without filling anything: 1 if the image holds this build's
- * data. */
+/* The same checks without filling anything: 1 if the port can play the image. */
 int portDataCheck(const char* image, char* why, size_t size);
+
+/* A module the last loaded image changes (xg-mrj.4.9). */
+typedef struct {
+    const char* name; /* the module (config/<ver>/disc.yaml) */
+    int data;         /* its copied data differs from the release's: the disc's is used */
+    int code;         /* its code blocks (system/modsig.h) not the release's, whose changes do not apply;
+                       * -1 when not compared */
+    unsigned grown;   /* bytes past the release's end of the file (not applied) */
+} PortDataChange;
+
+#define PORT_DATA_CHANGES 32
+typedef struct {
+    char mod[64]; /* a mod the disc check knows (cd/verify.h CdImageInfo.mod), else "" */
+    int changes;  /* 0: the release */
+    PortDataChange change[PORT_DATA_CHANGES];
+} PortDataReport;
+
+/* What the image portDataLoad last filled from differs in from the release. */
+const PortDataReport* portDataReport(void);
+
+/* A sentence for the player about that image when it is modified: 1 and the text,
+ * or 0 and "" for the release. */
+int portDataNotice(char* out, size_t size);
 
 /* "US" or "JP": the release whose data this build lays out. */
 const char* portDataRegionName(void);

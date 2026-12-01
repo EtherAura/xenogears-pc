@@ -14,6 +14,7 @@ system/backup.c * host the menu's saves backup: its status and its worker (files
 system/invariants.c * host the XG_INVARIANT_LOG file (tools/engine_diff.py): never in a state
 
 system/gamedata.c retailHeapStarts host original boot-header boundaries from the current disc image
+system/gamedata.c report host what the disc in use changes from the release (the start notice, xg-mrj.4.9)
 
 gpu/interpolation.c * host immutable presentation snapshots and lifetime identities, reset on timeline changes
 
@@ -123,10 +124,12 @@ cd/stream.c typeBits state
 cd/stream.c writeSlot state
 cd/swap.c afterStop state
 cd/swap.c manualOnly host image paths, settings
+cd/swap.c missing host the menu's question for a missing disc (a load during a wait looks and asks again)
+cd/swap.c numbers host image paths' disc numbers
 cd/swap.c paths host image paths, settings
 cd/swap.c pending state
 cd/swap.c polls state
-cd/swap.c warned host image paths, settings
+cd/swap.c settled host the wait's search for a missing disc done (a load during a wait looks and asks again)
 cd/xa.c history state
 cd/xa.c logLevel host logging
 cd/xa.c lr derived scratch (one sector)
@@ -558,6 +561,8 @@ system/pad.c chordHeld host the first-person look chord's edge (Enhanced builds;
 system/pad.c padLog host the pad log file
 system/pad.c padLogChecked host the pad log file
 system/pad.c padLogLast host the pad log file
+system/pad.c padOwner host which process's window owns the gamepads now (focus and release handoff): live, never loaded
+system/pad.c sessionWindowOpen host whether a separate session window is open now (padSessionWindow): live, never loaded
 system/quit.c * host quitting
 system/quit_at.c * host XG_QUIT_AT (its event handled by quitAtStateIo)
 system/rewind.c * host rewind's history: captures of the game kept by the host, never in a state

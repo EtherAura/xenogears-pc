@@ -12213,6 +12213,74 @@ msgstr ""
 "← と → で、フォルダの前と次のプリセットに、サブフォルダの順に切り替えます。「絵を見る」: メニューがよけて絵が見えます。そこでも ← と → "
 "で切り替え、%s でメニューにもどります。"
 
+#: port/src/ui/sections.cpp
+msgid ""
+"The other disc is found beside the first one whatever its file name; if "
+"none is, the game asks you to choose it."
+msgstr "もう一方のディスクは、ファイル名にかかわらず 1 枚目の隣から探します。見つからないときは、ゲームが選ぶよう求めます。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "%s cannot be read."
+msgstr "%s を読めません。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Could not put %s in the drive."
+msgstr "%s をドライブに入れられませんでした。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "No Disc %d of this release in %s or the folders in it."
+msgstr "このバージョンのディスク %d が %s とその中のフォルダにありません。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "The game asks for Disc %d."
+msgstr "ゲームがディスク %d を求めています。"
+
+#: port/src/ui/sections.cpp
+msgid "The game asks for the other disc."
+msgstr "ゲームがもう一方のディスクを求めています。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"It is not in your disc folder. Put its image there, or choose a folder that "
+"holds both discs, then start the game again: it finds the disc then."
+msgstr ""
+"ディスクのフォルダにありません。そこにイメージを置くか、両方のディスクがあるフォルダを選んでから、ゲームを起動しなおしてください。そのときにディスクが見つかります。"
+
+#: port/src/ui/sections.cpp port/src/ui/sections.cpp
+msgid "Not now"
+msgstr "あとで"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "No image of it was found beside %s."
+msgstr "%s の隣にイメージが見つかりませんでした。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose its image (.cue or .bin), or a folder to search. It goes in at once "
+"and is used again at the next starts."
+msgstr "イメージ (.cue か .bin) を選ぶか、探すフォルダを選んでください。すぐにドライブに入り、次からの起動でも使われます。"
+
+#: port/src/ui/sections.cpp
+msgid "Choose its image..."
+msgstr "イメージを選ぶ..."
+
+#: port/src/ui/sections.cpp
+msgid "Search a folder..."
+msgstr "フォルダから探す..."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Not now: the game waits on its screen. F1, System, Discs and BIOS sets the "
+"image later; it goes in then."
+msgstr ""
+"「あとで」を選ぶと、ゲームはこの画面のまま待ちます。あとから F1 のシステム > ディスクと BIOS "
+"でイメージを設定でき、そのときにドライブに入ります。"
+
 #: port/src/ui/shaders.cpp
 msgid ""
 "This folder is too big to read to its end: choose the one that holds the "

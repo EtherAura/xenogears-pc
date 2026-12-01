@@ -11,12 +11,22 @@
  * The other disc: disc2 (settings.ini, XG_DISC2 overrides; when the run did
  * not start on it), else the image beside the first one with "Disc 1" and
  * "Disc 2" exchanged in its path (bin/Xenogears (USA) (Disc 2)/Xenogears
- * (USA) (Disc 2).cue).
+ * (USA) (Disc 2).cue), else any image of the same release and the other disc
+ * number near it, whatever its name (verify.h cdFindImageBeside: its folder,
+ * the folder above and the folders in that). Each candidate must verify as
+ * the pair of the disc in the drive (verify.h cdVerifyPair). Not on Android,
+ * where the discs are descriptors (/proc/self/fd/N) the loader picked from
+ * the player's disc folder by what is on them.
  *
  * When the swap happens:
  *   - automatically (disc_swap=auto in settings.ini or XG_DISC_SWAP, the
- *     default) when the game waits for the shell to open: a Stop, then only
- *     Getstat polls, AUTO_POLLS of them;
+ *     default) while the game waits for the shell to open: a Stop, then only
+ *     Getstat polls, from the AUTO_POLLS-th on. With no other disc then, it
+ *     is looked for once more (the player may have put it there since); still
+ *     none, and the wait is the player's to settle: cdSwapTakeMissing tells
+ *     the settings menu (port/src/ui), which asks for the image. Another disc
+ *     chosen during the wait (that question, the menu, cdSwapSetOther) goes in
+ *     at the game's next poll;
  *   - with the swap key (F2, pad.c) or the settings menu (port/src/ui), but
  *     only while the game waits for a disc (cdSwapRequest). Any other time a
  *     new disc under the running game makes its next read come from the
@@ -41,12 +51,17 @@
 #define AUTO_POLLS 4 /* the game polls every 1 to 3 vblanks: 4 polls are 70-200 ms */
 #define MAX_PATH_LEN 4096
 
+/* gpu/present.c: the corner note (weak: the cd tests link this file without it). */
+void presentShowNote(const char* text) __attribute__((weak));
+
 static char paths[2][MAX_PATH_LEN]; /* [0] the disc in the drive, [1] the other one ("" if none) */
+static int numbers[2]; /* their disc numbers (1, 2; 0 unknown) */
 static int manualOnly;
 static int afterStop;  /* the last command other than Getstat was Stop */
 static int polls;      /* Getstat polls since */
 static int pending;
-static int warned;
+static int settled;    /* this wait: no other disc even after a new search; nothing more until one is set */
+static int missing;    /* that, for the menu's question (cdSwapTakeMissing) */
 
 static int readable(const char* path) {
     FILE* f = fopen(path, "rb");
@@ -57,8 +72,45 @@ static int readable(const char* path) {
     return 1;
 }
 
+/* `other` as the other disc, if it is the pair of the disc in the drive (the
+ * reason on stderr if not); `what` names where it came from. */
+static int takeOther(const char* other, const char* what) {
+    CdImageInfo info[2];
+    char why[1024];
+    if (!cdVerifyPair(paths[0], other, NULL, info, why, sizeof why)) {
+        fprintf(stderr, "cd: %s %s ignored: %s\n", what, other, why);
+        return 0;
+    }
+    snprintf(paths[1], sizeof paths[1], "%s", other);
+    numbers[0] = info[0].disc;
+    numbers[1] = info[1].disc;
+    return 1;
+}
+
+/* The other disc found where it usually is (the name with its disc number
+ * exchanged, else by what is on the images near the one in the drive). */
+static int findOther(void) {
+    char found[MAX_PATH_LEN];
+    paths[1][0] = '\0';
+    numbers[1] = 0;
+    if (cdImageSibling(paths[0], found, sizeof found) && readable(found) && takeOther(found, "the image")) {
+        return 1;
+    }
+#ifndef __ANDROID__
+    CdImageInfo me;
+    char why[256];
+    if (cdVerifyImage(paths[0], &me, why, sizeof why) && (me.disc == 1 || me.disc == 2)) {
+        numbers[0] = me.disc;
+        if (cdFindImageBeside(paths[0], me.region, 3 - me.disc, found, sizeof found) && takeOther(found, "the image")) {
+            return 1;
+        }
+    }
+#endif
+    return 0;
+}
+
 void cdSwapInit(const char* firstDisc) {
-    settingsDescribe("disc2", "disc2: the other disc's image (empty: the Disc 2 image beside the first one)");
+    settingsDescribe("disc2", "disc2: the other disc's image (empty: the image of the other disc found beside the first one)");
     settingsDescribe("disc_swap", "disc_swap: auto (swap discs when the game asks) or manual (F2 or the menu only)");
     const char* env = settingsGet("disc2");
     const char* how = settingsGet("disc_swap");
@@ -66,17 +118,13 @@ void cdSwapInit(const char* firstDisc) {
     manualOnly = how != NULL && strcmp(how, "manual") == 0;
     snprintf(paths[0], sizeof paths[0], "%s", firstDisc);
     paths[1][0] = '\0';
-    if (env != NULL && env[0] != '\0' && strcmp(env, firstDisc) != 0) {
-        snprintf(paths[1], sizeof paths[1], "%s", env);
-    } else if (!cdImageSibling(firstDisc, paths[1], sizeof paths[1]) || !readable(paths[1])) {
-        paths[1][0] = '\0';
+    numbers[0] = numbers[1] = 0;
+    settled = missing = 0;
+    if (env == NULL || env[0] == '\0' || strcmp(env, firstDisc) == 0 || !takeOther(env, "disc2")) {
+        findOther();
     }
-    if (paths[1][0]) {
-        CdImageInfo info[2]; char why[1024];
-        if (!cdVerifyPair(paths[0], paths[1], NULL, info, why, sizeof why)) {
-            fprintf(stderr, "cd: other disc ignored: %s\n", why);
-            paths[1][0] = 0;
-        }
+    if (paths[1][0] != '\0') {
+        fprintf(stderr, "cd: the other disc: %s\n", paths[1]);
     }
 }
 
@@ -84,27 +132,26 @@ const char* cdSwapPath(int which) {
     return paths[which != 0][0] != '\0' ? paths[which != 0] : NULL;
 }
 
+int cdSwapOtherNumber(void) {
+    if (numbers[0] == 0 && paths[0][0] != '\0') {
+        CdImageInfo me;
+        char why[256];
+        if (cdVerifyImage(paths[0], &me, why, sizeof why)) numbers[0] = me.disc;
+    }
+    return numbers[0] == 1 || numbers[0] == 2 ? 3 - numbers[0] : 0;
+}
+
 int cdSwapSetOther(const char* path) {
-    char found[MAX_PATH_LEN];
     if (path[0] == '\0') {
-        /* The default: the other disc's image beside the one in the drive. */
-        if (!cdImageSibling(paths[0], found, sizeof found) || !readable(found)) {
-            found[0] = '\0';
-        }
-    } else if (!readable(path)) {
-        return 0;
-    } else {
-        snprintf(found, sizeof found, "%s", path);
+        /* The default: the other disc found beside the one in the drive
+         * (optional: none found is no error). */
+        findOther();
+    } else if (!readable(path) || !takeOther(path, "the image")) {
+        return 0; /* refused: the other disc as it was */
     }
-    if (found[0]) {
-        CdImageInfo info[2]; char why[1024];
-        if (!cdVerifyPair(paths[0], found, NULL, info, why, sizeof why)) {
-            fprintf(stderr, "cd: other disc refused: %s\n", why);
-            if (path[0]) return 0;
-            found[0] = 0; /* automatic discovery is optional */
-        }
+    if (paths[1][0] != '\0') {
+        settled = missing = 0; /* a wait goes on with it: in at the game's next poll */
     }
-    snprintf(paths[1], sizeof paths[1], "%s", found);
     settingsSet("disc2", path);
     settingsSave();
     return 1;
@@ -124,7 +171,7 @@ int cdSwapDisc(void) {
     char next[MAX_PATH_LEN];
 
     if (paths[1][0] == '\0') {
-        fprintf(stderr, "cd: no other disc to swap to (set XG_DISC2)\n");
+        fprintf(stderr, "cd: no other disc to swap to (set disc2: F1, System, Discs and BIOS)\n");
         return 0;
     }
     snprintf(next, sizeof next, "%s", paths[1]);
@@ -134,7 +181,11 @@ int cdSwapDisc(void) {
     }
     snprintf(paths[1], sizeof paths[1], "%s", paths[0]);
     snprintf(paths[0], sizeof paths[0], "%s", next);
+    int n = numbers[0];
+    numbers[0] = numbers[1];
+    numbers[1] = n;
     afterStop = 0;
+    settled = missing = 0;
     return 1;
 }
 
@@ -150,8 +201,12 @@ int cdSwapForReset(void) {
     }
     snprintf(paths[1], sizeof paths[1], "%s", paths[0]);
     snprintf(paths[0], sizeof paths[0], "%s", next);
+    int n = numbers[0];
+    numbers[0] = numbers[1];
+    numbers[1] = n;
     afterStop = 0;
     polls = 0;
+    settled = missing = 0;
     return 1;
 }
 
@@ -166,31 +221,48 @@ int cdSwapRequest(void) {
     return cdSwapDisc();
 }
 
+int cdSwapTakeMissing(void) {
+    int was = missing && cdSwapWanted();
+    missing = 0;
+    return was;
+}
+
 static void swapEvent(void* arg) {
     (void)arg;
     pending = 0;
-    if (paths[1][0] == '\0') {
-        if (!warned) {
-            warned = 1;
-            fprintf(stderr, "cd: the game waits for the other disc; set XG_DISC2 (or press F2 after setting it)\n");
-        }
+    if (!cdSwapWanted() || manualOnly) {
+        return; /* the wait ended, or swaps were made manual, meanwhile */
+    }
+    if (paths[1][0] == '\0' && !findOther()) {
+        settled = missing = 1;
+        fprintf(stderr, "cd: the game asks for disc %d; no image of it beside %s (choose it: F1, System, Discs and BIOS)\n",
+                cdSwapOtherNumber(), paths[0]);
         return;
     }
-    fprintf(stderr, "cd: the game asks for the other disc\n");
-    cdSwapDisc();
+    fprintf(stderr, "cd: the game asks for the other disc: %s\n", paths[1]);
+    if (!cdSwapDisc()) {
+        paths[1][0] = '\0'; /* gone since: the player is asked for it */
+        numbers[1] = 0;
+        settled = missing = 1;
+        return;
+    }
+    if (presentShowNote != NULL) {
+        presentShowNote(numbers[0] == 2 ? "Disc 2 is in" : numbers[0] == 1 ? "Disc 1 is in" : "The other disc is in");
+    }
 }
 
 void cdSwapNoteCommand(uint8_t com) {
     if (com == CDC_STOP) {
         afterStop = 1;
         polls = 0;
+        settled = 0; /* a new wait (or the next round of one: the disc was wrong) */
         return;
     }
     if (com != CDC_NOP) {
         afterStop = 0;
         return;
     }
-    if (afterStop && ++polls == AUTO_POLLS && !manualOnly && !pending) {
+    if (afterStop && ++polls >= AUTO_POLLS && !manualOnly && !pending && !settled) {
         /* After this command is done: the shell opens at the next safe point. */
         pending = 1;
         hwScheduleAt(hwNow(), swapEvent, NULL);
@@ -200,7 +272,8 @@ void cdSwapNoteCommand(uint8_t com) {
 /* ---- save states (system/savestate.h) ---- */
 
 /* The automatic swap's watch of the game (a swapEvent may be queued). The
- * images' paths are this process's. */
+ * images' paths are this process's, and so is whether the player was asked
+ * for a missing disc (a load during a wait looks again and asks again). */
 void swapStateIo(XgState* s) {
     XG_STATE_VAR(s, afterStop);
     XG_STATE_VAR(s, polls);

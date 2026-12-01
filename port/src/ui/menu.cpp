@@ -31,7 +31,9 @@
 
 extern "C" {
 #include "gpu/gpu.h"
+#include "cd/cd.h"
 #include "cd/regional.h"
+#include "cd/setup.h"
 #include "spu/output.h"
 #include "system/arena.h"
 #include "system/mouse.h"
@@ -86,7 +88,8 @@ struct State {
     bool want;       // asked to open (F1, Guide, L3+R3)
     bool wantBacklog; // asked to open as the dialogue backlog (H, Select+Square: system/backlog.h)
     bool backlog;    // open as the dialogue backlog (backlog.cpp), not the settings
-    bool ask;        // open as the update check's question (updates.cpp; ui.h uiAskUpdates)
+    bool ask;        // open as a question: the update check's (updates.cpp; ui.h uiAskUpdates), or
+    bool askDisc;    // the missing disc's (sections.cpp drawDiscQuestion; cd.h cdSwapTakeMissing)
     bool open;
     bool closing;    // asked to close: the loop ends after this frame
     bool ready;      // ImGui context and the SDL backend
@@ -165,6 +168,11 @@ struct State {
 };
 
 State st;
+
+// What the screen is open as (the log).
+const char* openedAs() {
+    return st.backlog ? "dialogue backlog" : !st.ask ? "settings menu" : st.askDisc ? "disc question" : "update question";
+}
 
 bool canOpenExtras() {
     return (!st.setup || st.preGameSettings) && !discSetupNoDisc() && !netplayActive() &&
@@ -2022,6 +2030,8 @@ void frame() {
     skin::beginFrame();
     if (st.backlog) {
         if (drawBacklog()) st.closing = true;
+    } else if (st.ask && st.askDisc) {
+        if (drawDiscQuestion()) st.closing = true;
 #ifdef XG_UPDATER
     } else if (st.ask) {
         if (drawUpdateQuestion()) st.closing = true;
@@ -2166,9 +2176,8 @@ void run() {
         int lw = 0, lh = 0, pw = 0, ph = 0;
         SDL_GetWindowSize(presentWindow(), &lw, &lh);
         SDL_GetWindowSizeInPixels(presentWindow(), &pw, &ph);
-        fprintf(stderr, "ui: %s open (vblank %u, window %dx%d, %dx%d pixels); the game is paused\n",
-                st.backlog ? "dialogue backlog" : st.ask ? "update question" : "settings menu", hwVSyncCount(), lw,
-                lh, pw, ph);
+        fprintf(stderr, "ui: %s open (vblank %u, window %dx%d, %dx%d pixels); the game is paused\n", openedAs(),
+                hwVSyncCount(), lw, lh, pw, ph);
     }
     st.open = true;
     st.closing = false;
@@ -2211,6 +2220,8 @@ void run() {
     sfx::opened();
     if (st.backlog) {
         backlogOpened();
+    } else if (st.ask && st.askDisc) {
+        discQuestionOpened(); // as the update question's box (no sound)
 #ifdef XG_UPDATER
     } else if (st.ask) {
         updateQuestionOpened(); // the question's box opens as the game's message boxes (no sound)
@@ -2307,8 +2318,7 @@ void run() {
     if (extrasJukeboxEnd) extrasJukeboxEnd();
     spuOutputPause(0);
     hwPause(0);
-    fprintf(stderr, "ui: %s closed; the game goes on\n",
-            st.backlog ? "dialogue backlog" : st.ask ? "update question" : "settings menu");
+    fprintf(stderr, "ui: %s closed; the game goes on\n", openedAs());
     // A Reset or Quit chosen and confirmed on the commands' arc: the game is
     // un-paused and the menu is closed, so it is safe to hand over. The reset
     // is only requested here: the game's checkSoftReboot does it at its own
@@ -2838,6 +2848,15 @@ extern "C" int uiVBlank(void) {
             st.resumeLog--;
         }
         st.lastVBlankNs = now;
+    }
+    // The game waits for the other disc and none was found (cd/swap.c): the question, once a
+    // wait. Not in a run nobody watches, nor online (the other player's game would wait too).
+    if (!st.want && !st.wantBacklog && cdSwapTakeMissing() && cdSetupInteractive() && !netplayActive() && begin()) {
+        st.ask = st.askDisc = true;
+        run();
+        st.ask = st.askDisc = false;
+        st.want = false;
+        return 1;
     }
     if (!st.want && !st.wantBacklog) {
         return 0;

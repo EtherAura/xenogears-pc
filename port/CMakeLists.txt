@@ -262,6 +262,13 @@ add_executable(disc_verifytest EXCLUDE_FROM_ALL src/cd/test/verifytest.c src/cd/
 target_include_directories(disc_verifytest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
 target_link_libraries(disc_verifytest PRIVATE SDL3::SDL3)
 
+# The game's data from a modified disc (system/gamedata.c, xg-mrj.4.9) on synthetic images: what loads, what is
+# reported, what is refused.
+add_executable(gamedatatest EXCLUDE_FROM_ALL src/system/test/gamedatatest.c src/system/gamedata.c src/cd/verify.c
+    src/cd/disc.c src/system/settings.c)
+target_include_directories(gamedatatest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
+target_link_libraries(gamedatatest PRIVATE SDL3::SDL3)
+
 # The setup screen's discovery (images and BIOS in folders) on synthetic images.
 add_executable(disc_setuptest EXCLUDE_FROM_ALL src/cd/test/setuptest.c src/cd/setup.c src/cd/verify.c
     src/cd/disc.c src/system/settings.c)

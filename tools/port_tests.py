@@ -767,6 +767,7 @@ class Runner:
 
         for t in PLAIN:
             self.run(t, b / t)
+        self.run("gamedatatest", b / "gamedatatest", self.scratch("gamedata", "gamedatatest"))
 
         self.run("rewindpack-sync", b / "rewindpacktest", "sync", target="rewindpacktest")
 

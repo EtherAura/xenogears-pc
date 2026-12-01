@@ -21,11 +21,19 @@
  * (tables and strings as C initialisers) are zeroed in the module's object
  * when it is linked (tools/pc_srcdata.py) and put back from the same file
  * (portSrcData, with a hash of its own). The image must be the build's
- * release: the region (SYSTEM.CNF), every file's size and the hashes must
- * match, or nothing is written. Main's
- * embedded file and directory tables are each disc's own (cd/boot.c): they
- * are copied from the disc read and left out of the hash, so either disc of
- * the release can start the game.
+ * region (SYSTEM.CNF). Main's embedded file and directory tables are each
+ * disc's own (cd/boot.c): they are copied from the disc read and left out of
+ * the hash, so either disc of the release can start the game.
+ *
+ * A modified disc (a mod, or a translation patch) plays too (xg-mrj.4.9): its
+ * modules' data is copied from it as the PS1 would read it, whatever the mod
+ * changed there. Its changes to the game's code cannot apply, since the port
+ * runs its own C: each module's code is compared with the release's
+ * fingerprints (modsig.h) and the changes are reported (portDataReport), not
+ * refused. A module the port copies data from is refused only when its data
+ * can no longer be where the release has it: the file is shorter than the
+ * release's, or its copied data differs while most of its code does too (the
+ * mod laid it out anew). Nothing is written unless every module checks out.
  */
 
 #include "gamedata.h"
@@ -38,6 +46,7 @@
 
 #include "cd/cd_internal.h"
 #include "cd/verify.h"
+#include "modsig.h"
 
 /* build/.../gen/modules.c (tools/pc_link.py): the same structs there. */
 typedef struct {
@@ -216,7 +225,7 @@ static uint64_t fnv1a64(uint64_t h, const uint8_t* p, size_t n) {
 
 /* Module i's file as the game loads it; malloc'd, NULL with *why on failure. */
 static uint8_t* readModule(CdDisc* d, const CdImageInfo* info, const uint8_t* table, const uint8_t* dirs,
-                           const PortModuleData* m, char* why, size_t size) {
+                           const PortModuleData* m, uint32_t* loaded, char* why, size_t size) {
     int lba;
     uint32_t bytes, got;
     if (m->dir < 0) {
@@ -256,13 +265,110 @@ static uint8_t* readModule(CdDisc* d, const CdImageInfo* info, const uint8_t* ta
         file = image;
         bytes = outSize;
     }
-    if (bytes != m->size) {
-        free(file);
-        fail(why, size, "The disc's %s is %u bytes, this build's is %u: a different release or a modified image.",
-             m->name, (unsigned)bytes, m->size);
-        return NULL;
-    }
+    *loaded = bytes;
     return file;
+}
+
+static const ModSig* sigOf(const char* name) {
+    for (int i = 0; i < modSigCount; i++) {
+        if (strcmp(modSig[i].name, name) == 0) {
+            return &modSig[i];
+        }
+    }
+    return NULL;
+}
+
+/* How many of the release's code blocks (modsig.h) the module's file does not
+ * hold; -1 when it cannot say (no fingerprints, or a file shorter than the
+ * release's code). */
+static int changedCode(const ModSig* s, const uint8_t* file, uint32_t bytes) {
+    if (s == NULL || s->blockCount == 0) {
+        return -1;
+    }
+    int k = 0, changed = 0;
+    for (int r = 0; r < s->rangeCount; r++) {
+        const ModSigRange* g = &s->ranges[r];
+        if (g->end > bytes) {
+            return -1;
+        }
+        for (uint32_t a = g->start; a < g->end; a += MODSIG_BLOCK, k++) {
+            uint32_t n = g->end - a < MODSIG_BLOCK ? g->end - a : MODSIG_BLOCK;
+            if (k >= s->blockCount) {
+                return -1;
+            }
+            if ((uint32_t)fnv1a64(0xCBF29CE484222325ull, file + a, n) != s->blocks[k]) {
+                changed++;
+            }
+        }
+    }
+    return k == s->blockCount ? changed : -1;
+}
+
+/* What the image last loaded differs in from the release (portDataReport). */
+static PortDataReport report;
+
+const PortDataReport* portDataReport(void) {
+    return &report;
+}
+
+/* The player's word for where a module's code runs. */
+static const char* partName(const char* module) {
+    static const struct {
+        const char* prefix;
+        const char* part;
+    } parts[] = {
+        {"main", "the main program"}, {"battling", "Battling"},   {"battle_event", "battle dialogue"},
+        {"battle", "battles"},        {"field", "fields"},        {"worldmap", "the world map"},
+        {"menu", "menus"},            {"movie", "movies"},        {"video_player", "movies"},
+    };
+    for (size_t i = 0; i < sizeof parts / sizeof parts[0]; i++) {
+        if (strncmp(module, parts[i].prefix, strlen(parts[i].prefix)) == 0) {
+            return parts[i].part;
+        }
+    }
+    return module;
+}
+
+int portDataNotice(char* out, size_t size) {
+    if (size > 0) {
+        out[0] = '\0';
+    }
+    if (report.changes == 0) {
+        return 0;
+    }
+    char parts[256] = "";
+    const char* seen[PORT_DATA_CHANGES];
+    int count = 0;
+    for (int i = 0; i < report.changes; i++) {
+        const PortDataChange* c = &report.change[i];
+        if (c->code == 0 && c->grown == 0) {
+            continue;
+        }
+        const char* part = partName(c->name);
+        int again = 0;
+        for (int k = 0; k < count; k++) {
+            again |= strcmp(seen[k], part) == 0;
+        }
+        if (again) {
+            continue;
+        }
+        seen[count++] = part;
+    }
+    for (int k = 0; k < count; k++) {
+        size_t at = strlen(parts);
+        snprintf(parts + at, sizeof parts - at, "%s%s", k == 0 ? "" : k == count - 1 ? " and " : ", ", seen[k]);
+    }
+    const char* who = report.mod[0] ? report.mod : "This disc";
+    if (count == 0) {
+        snprintf(out, size, "%s is modified. The port plays its changes, all of them data, as the mod made them.",
+                 who);
+    } else {
+        snprintf(out, size,
+                 "%s is modified. The port plays its data (text, places, enemies, items) as the mod made it. "
+                 "The mod's changes to the program code of %s do not apply: the port runs its own code.",
+                 who, parts);
+    }
+    return 1;
 }
 
 /* gameModes in both retail boot headers (matched boot_header.rodata.s).
@@ -296,15 +402,52 @@ static int load(const char* image, int apply, char* why, size_t size) {
         fail(why, size, "Cannot read the disc's file table.");
     }
     size_t total = 0;
+    PortDataReport found;
+    memset(&found, 0, sizeof found);
+    if (info.mod != NULL) {
+        snprintf(found.mod, sizeof found.mod, "%s", info.mod);
+    }
     for (int i = 0; ok && i < portModuleCount; i++) {
         const PortModuleData* m = &portModuleData[i];
         const PortSrcData* src = &portSrcData[i];
-        if (m->count == 0 && *src->count == 0) {
+        const ModSig* sig = sigOf(m->name);
+        int copied = m->count != 0 || *src->count != 0;
+        if (!copied && sig == NULL) {
             continue;
         }
-        files[i] = readModule(d, &info, table, dirs, m, why, size);
+        uint32_t bytes = 0;
+        files[i] = readModule(d, &info, table, dirs, m, &bytes, why, size);
+        if (files[i] == NULL && !copied) {
+            /* A module the port takes nothing from: only compared, when it can be read. */
+            if (size > 0) {
+                why[0] = '\0';
+            }
+            continue;
+        }
         if (files[i] == NULL) {
             ok = 0;
+            break;
+        }
+        int code = changedCode(sig, files[i], bytes);
+        unsigned grown = bytes > m->size ? (unsigned)(bytes - m->size) : 0;
+        if (!copied) {
+            if (bytes < m->size) {
+                code = -1; /* shorter than the release's: not compared */
+            }
+            if (code != 0 || bytes != m->size) {
+                if (found.changes < PORT_DATA_CHANGES) {
+                    found.change[found.changes++] = (PortDataChange){m->name, 0, code, grown};
+                }
+            }
+            free(files[i]);
+            files[i] = NULL;
+            continue;
+        }
+        if (bytes < m->size) {
+            ok = fail(why, size,
+                      "The disc's %s is %u bytes, the release's %u: it was laid out anew (a mod or another "
+                      "release), and the port cannot find the data it reads from it.",
+                      m->name, (unsigned)bytes, m->size);
             break;
         }
         uint64_t h = 0xCBF29CE484222325ull;
@@ -330,11 +473,15 @@ static int load(const char* image, int apply, char* why, size_t size) {
             hs = fnv1a64(hs, files[i] + c->src, c->size);
             total += c->size;
         }
-        if (ok && (h != m->hash || hs != *src->hash)) {
+        int data = h != m->hash || hs != *src->hash;
+        if (ok && data && sig != NULL && (code < 0 || code * 2 > sig->blockCount)) {
             ok = fail(why, size,
-                      "The disc's %s data differs from what this build expects: a different release, revision "
-                      "or a modified image.",
+                      "The disc's %s has most of its code changed and its data elsewhere: it was laid out anew "
+                      "(a mod or another release), and the port cannot find the data it reads from it.",
                       m->name);
+        }
+        if (ok && (data || code != 0 || grown != 0) && found.changes < PORT_DATA_CHANGES) {
+            found.change[found.changes++] = (PortDataChange){m->name, data, code, grown};
         }
     }
     if (ok && apply) {
@@ -359,6 +506,25 @@ static int load(const char* image, int apply, char* why, size_t size) {
         }
         fprintf(stderr, "gamedata: %zu bytes of module data from %s Disc %d (%s)\n", total, info.region, info.disc,
                 info.boot);
+        report = found;
+        if (found.changes > 0) {
+            fprintf(stderr, "gamedata: a modified disc%s%s:\n", found.mod[0] ? ", " : "", found.mod);
+        }
+        for (int i = 0; i < found.changes; i++) {
+            const PortDataChange* c = &found.change[i];
+            const ModSig* sig = sigOf(c->name);
+            char code[96] = "";
+            if (c->code < 0) {
+                snprintf(code, sizeof code, "; its code not compared");
+            } else if (c->code > 0) {
+                snprintf(code, sizeof code, "; code changed in %d of %d blocks (not applied)", c->code,
+                         sig ? sig->blockCount : 0);
+            }
+            char line[256];
+            snprintf(line, sizeof line, "%s%s%s", c->data ? "; data changed (the disc's is used)" : "", code,
+                     c->grown ? "; bytes added at its end (not applied)" : "");
+            fprintf(stderr, "gamedata:   %s: %s\n", c->name, line + 2);
+        }
     }
     for (int i = 0; files != NULL && i < portModuleCount; i++) {
         free(files[i]);

@@ -12083,6 +12083,71 @@ msgid ""
 msgstr ""
 "← 與 → 會依子資料夾順序切換到資料夾中的上一個與下一個預設組。「檢視畫面」：選單會讓開以顯示畫面，此時 ← 與 → 同樣可以切換，%s 則回到選單。"
 
+#: port/src/ui/sections.cpp
+msgid ""
+"The other disc is found beside the first one whatever its file name; if "
+"none is, the game asks you to choose it."
+msgstr "無論檔名為何，都會在第一片光碟旁尋找另一片光碟；若找不到，遊戲會請你選擇。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "%s cannot be read."
+msgstr "無法讀取 %s。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Could not put %s in the drive."
+msgstr "無法將 %s 放入光碟機。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "No Disc %d of this release in %s or the folders in it."
+msgstr "此版本的光碟 %d 不在 %s 及其下的資料夾中。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "The game asks for Disc %d."
+msgstr "遊戲要求放入光碟 %d。"
+
+#: port/src/ui/sections.cpp
+msgid "The game asks for the other disc."
+msgstr "遊戲要求放入另一片光碟。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"It is not in your disc folder. Put its image there, or choose a folder that "
+"holds both discs, then start the game again: it finds the disc then."
+msgstr "它不在你的光碟資料夾中。請將它的映像檔放到那裡，或選擇一個同時包含兩片光碟的資料夾，然後重新啟動遊戲：之後就會找到這片光碟。"
+
+#: port/src/ui/sections.cpp port/src/ui/sections.cpp
+msgid "Not now"
+msgstr "稍後再說"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "No image of it was found beside %s."
+msgstr "在 %s 旁找不到它的映像檔。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose its image (.cue or .bin), or a folder to search. It goes in at once "
+"and is used again at the next starts."
+msgstr "請選擇它的映像檔（.cue 或 .bin），或選擇要搜尋的資料夾。選好後會立即放入光碟機，之後啟動時也會使用。"
+
+#: port/src/ui/sections.cpp
+msgid "Choose its image..."
+msgstr "選擇映像檔..."
+
+#: port/src/ui/sections.cpp
+msgid "Search a folder..."
+msgstr "搜尋資料夾..."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Not now: the game waits on its screen. F1, System, Discs and BIOS sets the "
+"image later; it goes in then."
+msgstr "稍後再說：遊戲會停在此畫面等待。之後可在「F1 > 系統 > 光碟與 BIOS」中設定映像檔，設定後就會放入光碟機。"
+
 #: port/src/ui/shaders.cpp
 msgid ""
 "This folder is too big to read to its end: choose the one that holds the "

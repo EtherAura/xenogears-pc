@@ -276,7 +276,9 @@ int cdVerifyCommand(int argc, char** argv, const char* region) {
         return 1;
     }
     for (int i = 0; i < argc; i++)
-        printf("%s: %s Disc %d, %s, %d sectors, %d file entries; identity and file-table checks passed\n", argv[i],
-               info[i].region, info[i].disc, info[i].boot, info[i].sectors, info[i].entries);
+        printf("%s: %s Disc %d, %s, %d sectors, %d file entries; identity and file-table checks passed%s%s%s\n",
+               argv[i], info[i].region, info[i].disc, info[i].boot, info[i].sectors, info[i].entries,
+               info[i].mod ? "; " : "", info[i].mod ? info[i].mod : "",
+               info[i].mod ? " (a modified disc: its data plays on the port's code)" : "");
     return 0;
 }

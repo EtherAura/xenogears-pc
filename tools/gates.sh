@@ -242,6 +242,11 @@ done
 # there makes them stale, and only that run would see it.
 gate darwin-plans "$PY" tools/darwin_plans.py check
 gate darwin-link "$PY" tools/darwin_link.py
+# The release's code fingerprints a modified disc is compared with (port/src/system/modsig.c, xg-mrj.4.9):
+# what the extracted modules give, where they are.
+if [ -f disc/us/main.exe ] && [ -f disc/jp/main.exe ]; then
+    gate modsig "$PY" tools/modsig.py --check
+fi
 
 # The default test build is the gates' own (the tests build the executable
 # too, and build/pc/release is the user's launcher).

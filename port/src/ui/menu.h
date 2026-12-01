@@ -152,6 +152,10 @@ void captionLanguageRow();
 void updatesRows();
 void updateQuestionOpened();
 bool drawUpdateQuestion();
+// sections.cpp: the question when the game waits for the other disc and no image of it was
+// found (cd.h cdSwapTakeMissing): its opening, and each of its frames (true to close).
+void discQuestionOpened();
+bool drawDiscQuestion();
 // states.cpp: the Saves section's save states group (system/savestate.h).
 void statesSection();
 // A modal popup on the game's message box (game mode) or in the middle:

@@ -12071,6 +12071,71 @@ msgid ""
 msgstr ""
 "← 和 → 按子文件夹顺序切换到文件夹中的上一个和下一个预设。“查看画面”：菜单让开，露出画面，此时 ← 和 → 同样可以切换，%s 返回菜单。"
 
+#: port/src/ui/sections.cpp
+msgid ""
+"The other disc is found beside the first one whatever its file name; if "
+"none is, the game asks you to choose it."
+msgstr "无论文件名是什么，都会在第一张光盘旁查找另一张光盘；若找不到，游戏会请你选择。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "%s cannot be read."
+msgstr "无法读取 %s。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Could not put %s in the drive."
+msgstr "无法将 %s 放入光驱。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "No Disc %d of this release in %s or the folders in it."
+msgstr "此发行版的光盘 %d 不在 %s 及其子文件夹中。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "The game asks for Disc %d."
+msgstr "游戏要求放入光盘 %d。"
+
+#: port/src/ui/sections.cpp
+msgid "The game asks for the other disc."
+msgstr "游戏要求放入另一张光盘。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"It is not in your disc folder. Put its image there, or choose a folder that "
+"holds both discs, then start the game again: it finds the disc then."
+msgstr "它不在你的光盘文件夹中。请把它的镜像放到那里，或选择一个包含两张光盘的文件夹，然后重新启动游戏：届时就能找到这张光盘。"
+
+#: port/src/ui/sections.cpp port/src/ui/sections.cpp
+msgid "Not now"
+msgstr "以后再说"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "No image of it was found beside %s."
+msgstr "在 %s 旁没有找到它的镜像。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose its image (.cue or .bin), or a folder to search. It goes in at once "
+"and is used again at the next starts."
+msgstr "请选择它的镜像（.cue 或 .bin），或选择一个文件夹进行搜索。选择后会立即放入光驱，之后启动时也会使用。"
+
+#: port/src/ui/sections.cpp
+msgid "Choose its image..."
+msgstr "选择镜像..."
+
+#: port/src/ui/sections.cpp
+msgid "Search a folder..."
+msgstr "搜索文件夹..."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Not now: the game waits on its screen. F1, System, Discs and BIOS sets the "
+"image later; it goes in then."
+msgstr "以后再说：游戏会停在此画面等待。之后可在 F1、系统、光盘与 BIOS 中设置镜像，设置后即放入光驱。"
+
 #: port/src/ui/shaders.cpp
 msgid ""
 "This folder is too big to read to its end: choose the one that holds the "
