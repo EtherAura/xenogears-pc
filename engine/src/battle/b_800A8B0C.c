@@ -18,6 +18,8 @@
 #endif
 #include "pc_convert.h"
 #include "pc_retail_heap.h"
+#include "pc_perfectworks.h"
+#include "pc_pwbattle.h"
 void modelsBattleRigCreated(s32 slot);
 
 /* Noah: sBackgroundPoly (main/background.c view; 0x34C bytes) */
@@ -2064,6 +2066,10 @@ skip:
         }
         case 0x3F:
             createAllDamageDisplaysIfAnimating();
+            /* Perfect Works: the Deus freeze fix (docs/pwb/battle-attacks-gears.md 18) */
+            if (pcPerfectWorks(PW_DEUS_FIX)) {
+                pwbDeusClear();
+            }
             break;
         case 0x40: {
             s16 x;
@@ -2504,6 +2510,11 @@ skip:
             s32 dx;
             s32 dz;
 
+            /* Perfect Works: the Deus freeze fix: a flagged camera release is skipped once
+             * (docs/pwb/battle-attacks-gears.md 18) */
+            if (pcPerfectWorks(PW_DEUS_FIX) && pwbDeusSkip()) {
+                break;
+            }
             dx = battleCameraAt.vx - battleCameraEye.vx;
             dz = battleCameraAt.vz - battleCameraEye.vz;
             releaseMechaEventAnimTracks(tracks);

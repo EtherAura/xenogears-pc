@@ -84,6 +84,7 @@ const uint DRAW_SURFACE = 0x800u;
 const uint DRAW_FRINGE = 0x1000u;
 const uint DRAW_HDR_EMISSION = 0x10000u;
 const uint DRAW_NATIVE_TEXEL = 0x100000u;
+const uint DRAW_SPRITE_SEAM = 0x200000u;
 
 const uint MASK = 0x1000000u; // the hi-res pixel's mask (STP) bit
 // Display-only coverage, independent of the PS1 mask bit. Original faces
@@ -227,6 +228,35 @@ uint word15(uint c) {
 
 ivec2 floorDiv(ivec2 a, int b) {
     return ivec2(a.x >= 0 ? a.x / b : -((-a.x + b - 1) / b), a.y >= 0 ? a.y / b : -((-a.y + b - 1) / b));
+}
+
+// A 4- or 8-bit texel's palette word at texture position `at`, inside the
+// face's texels lo..hi, as main() picks one.
+uint paletteTexel(vec2 at, ivec2 lo, ivec2 hi, int n, ivec2 page, ivec2 clutAt, uint depth, ivec2 twMask,
+                  ivec2 twOffset) {
+    ivec2 h = clamp(ivec2(floor(at * float(n))), lo * n, hi * n + (n - 1));
+    ivec2 uv = floorDiv(h, n) & 0xFF;
+    uv = (uv & ~twMask) | (twOffset & twMask);
+    uint w = fetch(page.x + (uv.x >> (depth == 0u ? 2 : 1)), page.y + uv.y);
+    int index = depth == 0u ? int((w >> ((uv.x & 3) * 4)) & 0xFu) : int((w >> ((uv.x & 1) * 8)) & 0xFFu);
+    return fetch(clutAt.x + index, clutAt.y);
+}
+
+// A sprite cell's seam guard (gp0.c hiSpriteCellUv, DRAW_SPRITE_SEAM): a
+// clear texel takes an opaque one of the same cell that lies within a short
+// reach on screen, so a neighbouring cell that ends a fraction of a pixel
+// short leaves no line of ground. The reach is 1.25 copy pixels (an outline
+// grows by at most one) and at most 0.2 of a 1x pixel at low scales. `px` is
+// the fragment's size in copy pixels.
+uint spriteSeamTexel(vec2 at, vec2 dx, vec2 dy, float px, ivec2 lo, ivec2 hi, int n, ivec2 page, ivec2 clutAt,
+                     uint depth, ivec2 twMask, ivec2 twOffset) {
+    float reach = min(1.25, 0.2 * float(n)) / px;
+    vec2 steps[4] = vec2[4](dx * reach, -dx * reach, dy * reach, -dy * reach);
+    for (int i = 0; i < 4; i++) {
+        uint c = paletteTexel(at + steps[i], lo, hi, n, page, clutAt, depth, twMask, twOffset);
+        if (c != 0u) return c;
+    }
+    return 0u;
 }
 
 uvec3 blend5(uint mode, ivec3 b, ivec3 f) {
@@ -742,14 +772,14 @@ void main() {
                 uint c = promptTexel(clut,uint(uv.x),uint(uv.y));
                 clear = c == 0u;
                 word = word15(c);
-            } else if (depth == 0u) {
-                uint w = fetch(tx + (uv.x >> 2), ty + uv.y);
-                uint c = fetch(cx + int((w >> ((uv.x & 3) * 4)) & 0xFu), cy);
-                clear = c == 0u;
-                word = word15(c);
-            } else if (depth == 1u) {
-                uint w = fetch(tx + (uv.x >> 1), ty + uv.y);
-                uint c = fetch(cx + int((w >> ((uv.x & 1) * 8)) & 0xFFu), cy);
+            } else if (depth <= 1u) {
+                uint w = fetch(tx + (uv.x >> (depth == 0u ? 2 : 1)), ty + uv.y);
+                int index = depth == 0u ? int((w >> ((uv.x & 3) * 4)) & 0xFu) : int((w >> ((uv.x & 1) * 8)) & 0xFFu);
+                uint c = fetch(cx + index, cy);
+                if (c == 0u && (mode & DRAW_SPRITE_SEAM) != 0u) {
+                    c = spriteSeamTexel(uvAt, uvDx, uvDy, step, lo, hi, n, ivec2(tx, ty), ivec2(cx, cy), depth, twMask,
+                                        twOffset);
+                }
                 clear = c == 0u;
                 word = word15(c);
             } else {

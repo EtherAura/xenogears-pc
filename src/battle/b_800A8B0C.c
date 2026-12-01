@@ -19,6 +19,8 @@
 #include "pc_convert.h"
 #include "pc_retail_heap.h"
 #ifdef PLATFORM_PC
+#include "pc_perfectworks.h"
+#include "pc_pwbattle.h"
 void modelsBattleRigCreated(s32 slot);
 #endif
 
@@ -2152,6 +2154,12 @@ skip:
         }
         case 0x3F:
             createAllDamageDisplaysIfAnimating();
+#ifdef PLATFORM_PC
+            /* Perfect Works: the Deus freeze fix (docs/pwb/battle-attacks-gears.md 18) */
+            if (pcPerfectWorks(PW_DEUS_FIX)) {
+                pwbDeusClear();
+            }
+#endif
             break;
         case 0x40: {
             s16 x;
@@ -2596,6 +2604,13 @@ skip:
             s32 dx;
             s32 dz;
 
+#ifdef PLATFORM_PC
+            /* Perfect Works: the Deus freeze fix: a flagged camera release is skipped once
+             * (docs/pwb/battle-attacks-gears.md 18) */
+            if (pcPerfectWorks(PW_DEUS_FIX) && pwbDeusSkip()) {
+                break;
+            }
+#endif
             dx = battleCameraAt.vx - battleCameraEye.vx;
             dz = battleCameraAt.vz - battleCameraEye.vz;
             releaseMechaEventAnimTracks(tracks);

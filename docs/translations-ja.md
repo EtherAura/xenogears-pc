@@ -34,6 +34,10 @@
 
 オンライン対戦は、どちらの方法の翻訳でも遊べます。それぞれのプレイヤーには自分のテキストが表示され、違う翻訳どうしでも対戦できます。Perfect Works のようにゲームそのものを変える MOD は、同じディスクイメージどうしでしか対戦できません。
 
+### Perfect Works Build
+
+お手持ちのディスクからチームのパッチャーで作った Perfect Works Build 0.11.4 のディスクは、Perfect Works の機能付きで遊べます。バトルのルール、Basic アリーナ、メニュー、エンカウントの設定、高速テキスト、日本版の操作、ムービーの字幕で、どれも移植版自身のコードで動きます。**F1 → ゲームプレイ → Perfect Works** でオフにできます。その場合、ディスクのデータは元のゲームのルールで動きます。**Perfect Works の修正** をオンにすると、プログラムが説明と違う数か所を説明どおりに動かします。Perfect Works は [Perfect Works Build のチーム](https://github.com/PWBuild-Team/Perfect_Works_Build)の作品です。この移植版はそのチームとは関係がなく、テキストやコードを一切含んでいません。
+
 <a id="translated-movies"></a>
 ## 翻訳されたムービー
 

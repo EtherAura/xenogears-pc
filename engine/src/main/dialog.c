@@ -64,6 +64,7 @@ void SetDrawMode(DR_MODE* p, s32 dfe, s32 dtd, s32 tpage, RECT* tw);
 extern u8 dpadButtonMapping[]; /* button-name index table for the 0x0F 0x0F escape (pad.c) */
 #include "pc_pad.h"
 #include "pc_gameplay.h"
+#include "pc_perfectworks.h"
 s32 pcPadHeldRemapped(void); /* pad.c: pad 0 held now, remapped (0x20 confirms a dialogue) */
 /* The glyph a text source brought, from updateDialogTextImage to the two
  * glyph functions below (pc_gametext.h). */
@@ -1025,6 +1026,10 @@ void updateAndRenderTextForDialogWindow(DialogWindow18* w, void* ot, s32 buf) {
     }
     if (w->m10_flags & 0x100) {
         w->m69_charsThisStep = w->m68_charsPerStep * 3;
+    } else if (pcPerfectWorks(PW_FAST_TEXT)) {
+        /* Perfect Works' fast text: five characters a printer step, whatever the text's own speed (a speed
+         * escape lasts the frame it is read in); the 0x100 windows keep three times theirs. */
+        w->m69_charsThisStep = 5;
     } else {
         w->m69_charsThisStep = w->m68_charsPerStep;
     }

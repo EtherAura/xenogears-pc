@@ -1,5 +1,5 @@
 /* Beetle PSX HW replacement packs: the community's HD packs (made for
- * RetroArch's Beetle PSX HW core, texture replacement on) drawn through the
+ * the Beetle PSX HW core, texture replacement on) drawn through the
  * texture pack path (texture_pack.c finds and decodes the files).
  *
  * The naming scheme was measured black-box (no emulator

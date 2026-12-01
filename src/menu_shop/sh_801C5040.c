@@ -544,8 +544,11 @@ void computeMenuBorders(void) {
  * (menu cursorPosYTable, and the shop's submenu rows 3..6 here: JP minus 4)
  * but not the shop's Buy/Sell/Exit rows 0..2, still at the JP heights, so
  * the arrow covered the top of "Buy"/"Sell"/"Exit". Original-game bug fixes:
- * raise them 4 pixels like the rest. */
-#define SHOP_CURSOR_Y(idx) (shopCursorPosYTable[idx] - (((idx) < 3 && pcGameplayOriginalBugFixes()) ? 4 : 0))
+ * raise them 4 pixels like the rest. Only from the release's heights (row 0
+ * at 205): a disc whose table has them raised already (Perfect Works Build's
+ * 201, 181, 162) is not raised twice. */
+#define SHOP_CURSOR_Y(idx) \
+    (shopCursorPosYTable[idx] - (((idx) < 3 && pcGameplayOriginalBugFixes() && shopCursorPosYTable[0] == 205) ? 4 : 0))
 #else
 #define SHOP_CURSOR_Y(idx) shopCursorPosYTable[idx]
 #endif

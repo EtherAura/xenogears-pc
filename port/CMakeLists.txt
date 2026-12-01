@@ -265,7 +265,7 @@ target_link_libraries(disc_verifytest PRIVATE SDL3::SDL3)
 # The game's data from a modified disc (system/gamedata.c, xg-mrj.4.9) on synthetic images: what loads, what is
 # reported, what is refused.
 add_executable(gamedatatest EXCLUDE_FROM_ALL src/system/test/gamedatatest.c src/system/gamedata.c src/cd/verify.c
-    src/cd/disc.c src/system/settings.c)
+    src/cd/disc.c src/system/settings.c src/system/perfectworks.c src/system/pwsig.c)
 target_include_directories(gamedatatest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
 target_link_libraries(gamedatatest PRIVATE SDL3::SDL3)
 
@@ -498,13 +498,22 @@ endfunction()
 
 # The field/world-map encounter countdowns.
 xg_gameplay_code(gameplay_encounter_code "${XG_GAME_ROOT}/src/field/f_80078B5C.c" "${XG_GAME_ROOT}/src/worldmap/w_800736DC.c")
-xg_gameplay_test(gameplay_encountertest SOURCES src/system/test/gameplaytest.c GAME gameplay_encounter_code)
+# The world map's encounter timer asks for Perfect Works' half encounters and story mode (system/perfectworks.c).
+xg_gameplay_test(gameplay_encountertest SOURCES src/system/test/gameplaytest.c src/system/perfectworks.c
+    src/system/pwsig.c GAME gameplay_encounter_code)
+
+# Perfect Works Build's battle rules (port/src/game/battle/pwb_*.c): the battle's C calls them, so the tests that
+# link the battle's C link them and the switchboard too (port/src/system/perfectworks.c).
+xg_gameplay_code(gameplay_pwb_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/pwb_rules.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/pwb_battle.c")
+set(XG_PW_TEST_SOURCES src/system/perfectworks.c src/system/pwsig.c)
 
 # Enemy stats at battle load and their native HP damage/healing paths.
 xg_gameplay_code(gameplay_combat_code "${XG_GAME_ROOT}/src/battle_loader/bld_801E4048.c"
     "${XG_GAME_ROOT}/src/battle/b_80085350.c" "${XG_GAME_ROOT}/src/battle/b_80089B50.c"
     "${XG_GAME_ROOT}/src/battle/b_80079674.c" "${XG_GAME_ROOT}/src/battle/b_800769E8.c")
-xg_gameplay_test(gameplay_combattest SOURCES src/system/test/combattest.c GAME gameplay_combat_code)
+xg_gameplay_test(gameplay_combattest SOURCES src/system/test/combattest.c ${XG_PW_TEST_SOURCES}
+    GAME gameplay_combat_code gameplay_pwb_code)
 
 # EXP and gold on the result screen.
 xg_gameplay_code(gameplay_reward_code "${XG_GAME_ROOT}/src/battle_result/br_801DE5C4.c")
@@ -512,7 +521,16 @@ xg_gameplay_test(gameplay_rewardtest SOURCES src/system/test/rewardtest.c GAME g
 
 # Deathblow practice in the native attack resolution.
 xg_gameplay_code(gameplay_deathblow_code "${XG_GAME_ROOT}/src/battle/b_800941A4.c")
-xg_gameplay_test(gameplay_deathblowtest SOURCES src/system/test/deathblowtest.c GAME gameplay_deathblow_code)
+xg_gameplay_test(gameplay_deathblowtest SOURCES src/system/test/deathblowtest.c ${XG_PW_TEST_SOURCES}
+    GAME gameplay_deathblow_code gameplay_pwb_code)
+
+# Perfect Works Build's battle rules: the arithmetic alone, and the battle's C with them, each feature on and off
+# (the test switches the features itself).
+add_executable(pwbrulestest EXCLUDE_FROM_ALL src/game/battle/test/pwbrulestest.c src/game/battle/pwb_rules.c)
+target_include_directories(pwbrulestest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
+target_compile_definitions(pwbrulestest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
+xg_gameplay_test(gameplay_pwbattletest SOURCES src/game/battle/test/pwbattletest.c
+    GAME gameplay_deathblow_code gameplay_pwb_code)
 
 # Uninterrupted combos: the setting and its decisions for the battle sprite VM.
 xg_gameplay_code(gameplay_uninterrupted_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/combo.c")
@@ -576,9 +594,10 @@ foreach(helper computeMenuBorders disableDraw428 draw380 drawMenu2_sub drawMenu2
 endforeach()
 # The field-script corrections (the test stubs the variables and music calls).
 xg_gameplay_code(gameplay_bugfix_field_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/field/scriptfix.c")
-xg_gameplay_test(gameplay_bugfixtest SOURCES src/system/test/bugfixtest.c
+xg_gameplay_test(gameplay_bugfixtest SOURCES src/system/test/bugfixtest.c ${XG_PW_TEST_SOURCES} src/system/pwmenu.c
     GAME gameplay_bugfix_code gameplay_bugfix_save_code gameplay_bugfix_battle_code gameplay_bugfix_equip_code
-    gameplay_bugfix_shop_code gameplay_bugfix_party_code gameplay_bugfix_field_code HOST src/gpu/prim.c)
+    gameplay_bugfix_shop_code gameplay_bugfix_party_code gameplay_bugfix_field_code gameplay_pwb_code
+    HOST src/gpu/prim.c)
 target_compile_options(gameplay_bugfixtest PRIVATE -ffunction-sections -fdata-sections)
 
 # Dialogue portraits.
@@ -658,7 +677,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(platform PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 target_link_libraries(platform PRIVATE SDL3::SDL3)
-# RetroArch .slang/.slangp shader presets (port/src/gpu/shaderchain.c) are
+# Slang shader presets, .slang/.slangp (port/src/gpu/shaderchain.c), are
 # compiled at run time by Khronos glslang, an optional component: off
 # (-DXG_GLSLANG=OFF) or not found, a preset is refused with a note.
 option(XG_GLSLANG "Shader presets: link Khronos glslang" ON)

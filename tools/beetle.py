@@ -8,7 +8,7 @@ exported main RAM, retro_serialize). The frontend is built on demand into
 ~/.cache/xg-beetle with the host cc (or `python tools/beetle.py build`,
 `tools/setup.sh --beetle`). The core comes from --core / $XG_BEETLE_CORE
 (default work/clean-room/bin/mednafen_psx_libretro.so); the BIOS images stay
-in the user's directory (--sysdir / $XG_BEETLE_SYSDIR, default RetroArch's
+in the user's directory (--sysdir / $XG_BEETLE_SYSDIR, default the frontend's
 system folder; the core picks scph5501.bin for US, scph5500.bin for JP) and
 are never copied.
 
@@ -35,7 +35,7 @@ copies the reference's after the run). Core options:
 CD speed, real BIOS, no overscan crop); each capture's options.log has every
 key the core declared and asked for.
 
---hw runs the Beetle PSX HW core (--core, $XG_BEETLE_HW_CORE, else RetroArch's
+--hw runs the Beetle PSX HW core (--core, $XG_BEETLE_HW_CORE, else the frontend's
 mednafen_psx_hw_libretro.so) with its Vulkan renderer, in a headless context
 beetle_front.c makes (the GPU by $XG_BEETLE_VK_DEVICE, a part of its name,
 default Intel); pictures are read back as with the software core.
@@ -2125,7 +2125,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="a start option (XG_BOOT_MODE, XG_FIELD, XG_PRESET, XG_PARTY, XG_GAMESTATE)")
     c.add_argument("--option", action="append", default=[], metavar="KEY=VALUE", help="override a core option")
     c.add_argument("--hw", action="store_true",
-                   help="the Beetle PSX HW core (--core, $XG_BEETLE_HW_CORE or RetroArch's) with its Vulkan renderer "
+                   help="the Beetle PSX HW core (--core, $XG_BEETLE_HW_CORE or the frontend's) with its Vulkan renderer "
                         "(a headless context; $XG_BEETLE_VK_DEVICE picks the GPU by name, default Intel)")
     c.add_argument("--texture-dump", action="store_true",
                    help="--hw with the core's texture tracking and dumping: the dump in OUT/textures")

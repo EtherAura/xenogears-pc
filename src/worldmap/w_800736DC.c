@@ -17,6 +17,9 @@
 #include "worldmap/worldmap.h"
 #include "field_mecha/mecha.h"
 #include "pc_gameplay.h"
+#ifdef PLATFORM_PC
+#include "pc_perfectworks.h"
+#endif
 
 extern s32 continueWorldmapLoop;
 extern s32 exitWorldMapMode;
@@ -782,8 +785,20 @@ void initWorldmapEncounterTimers(void) {
     if (gameState.m1834_vehicleMode & 0x4000) {
         worldmapEncounterPeriod = 0x300;
     } else {
+#ifdef PLATFORM_PC
+        /* Perfect Works' half encounters: on foot and in a Gear the vehicles' period too, half the battles. */
+        if (pcPerfectWorks(PW_HALF_ENCOUNTERS)) {
+            worldmapEncounterPeriod = 0x300;
+        } else
+#endif
         worldmapEncounterPeriod = 0x180;
     }
+#ifdef PLATFORM_PC
+    /* Perfect Works' story mode: no countdown is drawn, so no random battle on the world map. */
+    if (pcPerfectWorks(PW_STORY_MODE)) {
+        worldmapEncounterTimerCount = 0;
+    } else
+#endif
     worldmapEncounterTimerCount = 1;
     worldmapEncounterTriggered = 0;
 }

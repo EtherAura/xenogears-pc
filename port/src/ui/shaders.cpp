@@ -8,10 +8,10 @@
 // menu stepped aside for the picture ("See the picture"), or with the hotkeys
 // while the game runs. Each preset keeps its own parameters and picture
 // (shaderchain.c). Settings (settings.ini):
-//   present_shader_dir       the folder; unset, RetroArch's own when one is found
+//   present_shader_dir       the folder; unset, an installed shaders_slang when one is found
 //   present_shader_next_key  the next preset in it (default Shift+F5)
 //   present_shader_prev_key  the previous one (default Ctrl+F5)
-// Nothing of RetroArch's ships with the port: the presets are the player's.
+// No preset ships with the port: the presets are the player's.
 
 #include <SDL3/SDL.h>
 #include <ctype.h>
@@ -73,7 +73,7 @@ const SDL_DialogFileFilter shaderFilters[] = {{"Shader presets (.slangp, .slang)
 const char DIR_KEY[] = "present_shader_dir";
 const char NEXT_KEY[] = "present_shader_next_key";
 const char PREV_KEY[] = "present_shader_prev_key";
-constexpr int MAX_PRESETS = 20000; // RetroArch's shaders_slang has some 1,800
+constexpr int MAX_PRESETS = 20000; // a full shaders_slang has some 1,800
 constexpr int MAX_DEPTH = 12;      // its deepest is 7 folders down (a linked folder looping stops here)
 constexpr int MAX_VISITS = 25000;  // files and folders looked at (the whole shaders_slang is some 4,400): a home folder chosen is not read to its end
 constexpr int FOLDER_TAG = 910;    // folderPicker's tag (sections.cpp's fields use 21-908)
@@ -110,8 +110,8 @@ void describe() {
     static bool done;
     if (done) return;
     done = true;
-    settingsDescribe(DIR_KEY, "present_shader_dir: a folder of .slangp presets (RetroArch's shaders_slang or your own), "
-                              "listed in F1 > Display > Shaders; unset: RetroArch's own folder when one is found");
+    settingsDescribe(DIR_KEY, "present_shader_dir: a folder of .slangp presets (a shaders_slang collection or your own), "
+                              "listed in F1 > Display > Shaders; unset: an installed shaders_slang folder when one is found");
     settingsDescribe(NEXT_KEY, "present_shader_next_key: the next preset in the shader folder (default Shift+F5; "
                                "Shift+, Ctrl+, Alt+ or none)");
     settingsDescribe(PREV_KEY, "present_shader_prev_key: the previous preset in the shader folder (default Ctrl+F5)");
@@ -129,8 +129,8 @@ bool isDirectory(const std::string& path) {
     return !path.empty() && SDL_GetPathInfo(path.c_str(), &info) && info.type == SDL_PATHTYPE_DIRECTORY;
 }
 
-// RetroArch's slang shaders where its installs keep them: the folder while
-// present_shader_dir is unset. Looked for once.
+// An installed shaders_slang folder, where the usual installs keep one: the folder
+// while present_shader_dir is unset. Looked for once.
 const std::string& foundFolder() {
     static bool looked;
     static std::string found;
@@ -344,12 +344,12 @@ void folderRows(bool available) {
             readFolder(true);
         }
         ImGui::EndDisabled();
-        hint("A folder of .slangp presets, RetroArch's shaders_slang or your own: Shader preset lists every one "
+        hint("A folder of .slangp presets, a shaders_slang collection or your own: Shader preset lists every one "
              "under it, by subfolder.");
         if (set.empty() && !lib.folder.empty()) {
-            hint("Not set: RetroArch's folder found at %s is used.", lib.folder.c_str());
+            hint("Not set: the shader folder found at %s is used.", lib.folder.c_str());
         } else if (lib.folder.empty()) {
-            hint("Not set, and no RetroArch shader folder was found.");
+            hint("Not set, and no installed shader folder was found.");
         }
         if (!lib.folder.empty()) {
             if (lib.presets.empty()) hint("No .slangp presets under this folder.");
@@ -684,28 +684,37 @@ void shaderPresetRows() {
     int mode = shaderChainMovieMode();
     bool smooth = mode == 2 && strcmp(shaderChainPath(), builtin) == 0;
     shown = smooth ? 3 : mode == 2 || ownChosen ? 2 : mode;
-    static const char* const modes[4] = {N_("As the picture"), NC_("movie shader", "None"), N_("Its own"), N_("Smooth (built in)")};
-    static const int order[4] = {0, 1, 3, 2};
+    // A drop-down, as every setting's choices are (four on one line run off a 960-wide window)
+    static const char* const modes[4] = {N_("As the picture"), NC_("movie shader", "None"),
+                                         N_("Smooth (built in)"), N_("Its own")};
+    static const int modeOf[4] = {0, 1, 3, 2}; // `shown` for each, in the list's order
+    int at = 0;
     for (int k = 0; k < 4; k++) {
-        int i = order[k];
-        if (k > 0) {
-            ImGui::SameLine();
+        at = modeOf[k] == shown ? k : at;
+    }
+    int picked = at;
+    if (skin::beginCombo("##movie_shader", tr(modes[at]))) {
+        for (int k = 0; k < 4; k++) {
+            if (skin::comboItem(tr(modes[k]), k == at)) picked = k;
+            if (k == at) ImGui::SetItemDefaultFocus();
         }
-        if (ImGui::RadioButton(tr(modes[i]), shown == i) && shown != i) {
-            shaderChainEdit(1);
-            ownChosen = i == 2;
-            if (i < 2) {
-                shaderChainSetPath(i == 0 ? "same" : "none");
-            } else if (i == 3) {
-                shaderChainSetPath(builtin);
-            } else if (fields[1].path[0] != '\0' && strcmp(fields[1].path, builtin) != 0) {
-                shaderChainSetPath(fields[1].path);
-            } else {
-                fields[1].path[0] = '\0';
-                fields[1].read = true;
-            }
-            shown = i;
+        skin::endCombo();
+    }
+    if (picked != at) {
+        int i = modeOf[picked];
+        shaderChainEdit(1);
+        ownChosen = i == 2;
+        if (i < 2) {
+            shaderChainSetPath(i == 0 ? "same" : "none");
+        } else if (i == 3) {
+            shaderChainSetPath(builtin);
+        } else if (fields[1].path[0] != '\0' && strcmp(fields[1].path, builtin) != 0) {
+            shaderChainSetPath(fields[1].path);
+        } else {
+            fields[1].path[0] = '\0';
+            fields[1].read = true;
         }
+        shown = i;
     }
     if (shown == 2) {
         const char* movie = pathRow(1, N_("Clear"));

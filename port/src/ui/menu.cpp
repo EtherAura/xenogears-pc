@@ -1849,7 +1849,10 @@ void drawFrame() {
             snprintf(p.text, sizeof(p.text), "%s%s", keysText, last ? "" : "  ");
         }
     };
-    Part variants[3][5];
+    // Widest first; the first that fits is drawn. Without room for the reset
+    // keys the help box still names them ("Z or Delete resets it").
+    enum { VARIANTS = 5 };
+    Part variants[VARIANTS][5] = {};
     // On a changed setting the reset keys join the legend (no Reset button on the row).
     const char* reset = !inSetup && st.inContent && opt::cursorRowChanged() ? resetText() : "";
     const char* section = inWizard ? "" : keys.section;
@@ -1862,11 +1865,12 @@ void drawFrame() {
     part(variants[1][1], keys.back, tr("back"));
     part(variants[1][2], keys.move, tr("move"), reset[0] == '\0');
     part(variants[1][3], reset, tr("reset"), true);
-    variants[1][4].text[0] = '\0';
     part(variants[2][0], keys.choose, tr("choose"));
     part(variants[2][1], keys.back, tr("back"), reset[0] == '\0');
     part(variants[2][2], reset, tr("reset"), true);
-    variants[2][3].text[0] = variants[2][4].text[0] = '\0';
+    part(variants[3][0], keys.choose, tr("choose"));
+    part(variants[3][1], keys.back, tr("back"), true);
+    part(variants[4][0], keys.choose, tr("choose"), true);
     auto partWidth = [&](const Part& p) {
         return ImGui::CalcTextSize(p.text).x;
     };
@@ -1874,8 +1878,8 @@ void drawFrame() {
     snprintf(helpLabel, sizeof(helpLabel), "%s%s", keys.help, keys.help[0] != '\0' ? tr(": help") : "");
     float helpWidth = ImGui::CalcTextSize(helpLabel).x;
     float room = foot.GetWidth() - helpWidth - 16 * u;
-    int pick = 2;
-    for (int v = 0; v < 3; v++) {
+    int pick = VARIANTS - 1;
+    for (int v = 0; v < VARIANTS; v++) {
         float w = 0;
         for (int i = 0; i < 5; i++) {
             w += partWidth(variants[v][i]);
@@ -1894,12 +1898,16 @@ void drawFrame() {
         return size.x > 0 && !popupOpen() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
                ImRect(at, ImVec2(at.x + size.x, at.y + size.y + 2 * u)).Contains(io.MousePos);
     };
+    // Even the narrowest may not fit (a large interface scale, a long
+    // translation): it is cut short of the help part, never drawn over it.
+    fl->PushClipRect(foot.Min, ImVec2(foot.Max.x - helpWidth - 12 * u, foot.Max.y), true);
     for (int i = 0; i < 5; i++) {
         const Part& p = variants[pick][i];
         fl->AddText(ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), p.text);
         if (i == 1 && clicked(ImVec2(x, y), p.text)) st.backWanted = true;
         x += ImGui::CalcTextSize(p.text).x;
     }
+    fl->PopClipRect();
     fl->AddText(ImVec2(foot.Max.x - helpWidth - 4*u, y), ImGui::GetColorU32(ImGuiCol_Text), helpLabel);
     if (clicked(ImVec2(foot.Max.x - helpWidth - 4 * u, y), helpLabel)) st.helpWanted = true;
     (void)style;
@@ -3017,10 +3025,12 @@ static void drawNetplayNotice(ImDrawList* dl, int w, int h) {
 extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture) {
     const bool notice = !netplayNotice.empty() && (netplayNoticeModal || SDL_GetTicks() < netplayNoticeUntil);
     if (!st.open || notice) {
-        // Over the game: a movie's captions, the touch pad (touchpad.cpp).
+        // Over the game: a movie's captions, Perfect Works' movie subtitles (pwsubs.cpp), the touch pad
+        // (touchpad.cpp).
         const char* text = picture ? regionalSubtitle() : nullptr;
         bool pad = touchShown() != 0;
-        if ((!text && !pad && !notice) || !begin()) return;
+        bool pwSubs = pwSubsShown(picture);
+        if ((!text && !pad && !notice && !pwSubs) || !begin()) return;
         if (!skin::native()) text = nullptr;
         // Zoom may put the movie's edges outside the presentation target.
         // Captions belong to the visible picture, including after a resize.
@@ -3032,7 +3042,7 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
             visibleWidth=visibleMax.x-visibleMin.x, visibleHeight=visibleMax.y-visibleMin.y;
             if (visibleWidth<16 || visibleHeight<24) text = nullptr;
         }
-        if (!text && !pad && !notice) return;
+        if (!text && !pad && !notice && !pwSubs) return;
         ImGui_ImplVulkan_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGuiIO& io = ImGui::GetIO();
@@ -3040,6 +3050,7 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
         io.DisplayFramebufferScale = ImVec2(1, 1);
         ImGui::NewFrame();
         ImDrawList* overlay=ImGui::GetForegroundDrawList();
+        if (pwSubs) pwSubsDraw(overlay, picture);
         if (text) skin::caption(overlay, text, visibleMin, visibleMax);
         if (pad) touchpadDraw(overlay, float(w), float(h));
         if (notice) drawNetplayNotice(overlay, w, h);

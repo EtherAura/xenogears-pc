@@ -106,6 +106,9 @@
 #include "touch.h"
 #include "ui/ui.h"
 #include "gpu/shaders/prompt.glsl"
+#include "pc_perfectworks.h"
+/* perfectworks.c (weak: the pad test links this file without it) */
+extern int pcPerfectWorks(int feature) __attribute__((weak));
 
 #define BTN_L2 0x0001
 #define BTN_R2 0x0002
@@ -1038,12 +1041,15 @@ void padSetRegionalControls(int japaneseGame, int on) {
     heldAfterMenu = 1;
 }
 
-/* Whether this build's buttons are swapped to the other region's layout. */
+/* Whether this build's buttons are swapped to the other region's layout. A Perfect Works Build disc patched
+ * with its JPN controls (pc_perfectworks.h PW_JP_CONTROLS) plays with the Japanese buttons as PW ships them:
+ * the same two swaps, Circle/Cross and Triangle/Square, so Circle also skips the movies; PW's own prompt
+ * pictures (its font and icons) show the swapped buttons as the prompts below do. */
 static int regionalSwap(void) {
 #if VERSION_JP
     return padRegionalControls(1);
 #else
-    return padRegionalControls(0);
+    return padRegionalControls(0) || (pcPerfectWorks != NULL && pcPerfectWorks(PW_JP_CONTROLS));
 #endif
 }
 

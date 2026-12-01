@@ -572,7 +572,10 @@ class CheckLoadTest(TestCase):
     """check_load's verdicts, the game replaced by a fake that writes what a reader would."""
 
     def run_load(self, log: str, code: int = 0, inv: str | None = None, reader_id: str = "bb" * 16,
-                 writer_image_id: str | None = None):
+                 writer_image_id: str | None = None, runs: list[tuple[str, int, str]] | None = None):
+        """runs: the game's (port log, exit code, sweep log) for each run in turn, instead of log and code."""
+        runs = list(runs) if runs is not None else [(log, code, "F 1001 0\n")]
+        self.runs = 0
         with TemporaryDirectory() as t:
             root = Path(t)
             corpus = write_corpus(root, "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
@@ -585,18 +588,25 @@ class CheckLoadTest(TestCase):
                 self.assertEqual(env["XG_STATE_SLOT_LOAD"], "1")
                 self.assertTrue((Path(env["XG_STATE_DIR"]) / "slot1.xgs").is_file())
                 self.assertTrue((Path(env["XG_STATE_DIR"]) / "schemas" / f"{'11' * 8}.xgschema").is_file())
+                self.assertFalse((out / "port.log").exists(), "a run again starts from a clean folder")
+                run_log, run_code, sweep = runs[min(self.runs, len(runs) - 1)]
+                self.runs += 1
                 out.mkdir(parents=True, exist_ok=True)
-                (out / "port.log").write_text(log)
+                (out / "port.log").write_text(run_log)
                 (out / "invariants.log").write_text(inv if inv is not None else
                                                     "c 0 0 63 aa\nv 3 m 0\nv 1001 m 1 gs 1\nv 1002 m 1 gs 2\n")
-                (out / "sweep.log").write_text("F 1001 0\n")
-                return code
+                (out / "sweep.log").write_text(sweep)
+                return run_code
 
             with patch.object(cs, "run_game", side_effect=fake), patch.object(cs, "image_id", return_value=reader_id):
                 reader = cs.Build("us", "original", Path("/x/xenogears"), None)
                 return cs.check_load(reader, corpus, rec, root / "w")
 
     LOADED = "state: converting ...\nstate: Loaded slot 1 (Field 8), converted from another build of the port\n"
+    # the quit watchdog's forced exit after XG_QUIT_AT (port/src/system/quit.c), as a starved run on a busy host
+    # logs it (xg-er34): the sweep log's last buffered line is lost with it
+    FORCED = LOADED + ("quit at: vblank 1601 (XG_QUIT_AT)\nxenogears: quit\n"
+                       "xenogears: quit did not finish in time (stuck in: GPU shutdown), exiting now\n")
 
     def test_pass(self):
         got = self.run_load(self.LOADED)
@@ -624,6 +634,29 @@ class CheckLoadTest(TestCase):
 
     def test_timeout(self):
         self.assertTrue(any("timed out" in p for p in self.run_load(self.LOADED, code=124).problems))
+
+    def test_forced_out_at_quit_runs_again(self):
+        got = self.run_load("", runs=[(self.FORCED, 1, "F 10"), (self.LOADED, 0, "F 1001 0\n")])
+        self.assertTrue(got.ok, got.problems)
+        self.assertEqual(self.runs, 2)
+        self.assertEqual(got.notes, ["run twice: the first was forced out at its quit (stuck in: GPU shutdown)"])
+
+    def test_forced_out_at_quit_twice_fails(self):
+        got = self.run_load("", runs=[(self.FORCED, 1, "F 10")] * 2)
+        self.assertFalse(got.ok)
+        self.assertEqual(self.runs, 2)
+        self.assertIn("exit 1", got.problems)
+        self.assertTrue(any(p.startswith("sweep: ") for p in got.problems))
+
+    def test_stuck_before_its_quit_is_not_run_again(self):
+        # the watchdog's forced exit without "quit at": the run never reached its end (a stop asked by a signal,
+        # a game that hung): a fault of the run itself
+        stuck = self.LOADED + "xenogears: quit did not finish in time (stuck in: the game thread reaching a safe point), exiting now\n"
+        got = self.run_load("", runs=[(stuck, 130, "F 10")])
+        self.assertFalse(got.ok)
+        self.assertEqual(self.runs, 1)
+        self.assertEqual(cs.forced_at_quit(stuck), None)
+        self.assertEqual(cs.forced_at_quit(self.FORCED), "GPU shutdown")
 
     def test_invariants_differ(self):
         got = self.run_load(self.LOADED, inv="v 1001 m 1 gs 1\nv 1002 m 1 gs 9\n")

@@ -6,6 +6,8 @@
  */
 #ifdef PLATFORM_PC
 #include "pc_arena.h"
+#include "pc_perfectworks.h"
+#include "pc_pwbattle.h"
 #endif
 #include "common.h"
 #include "pc_gameplay.h"
@@ -545,6 +547,12 @@ u8 monsterBattleOpcode_queueLanguageError(sBattleScriptExecutionContext* ctx, sB
 u8 monsterBattleOpcode_writeContextByte(sBattleScriptExecutionContext* ctx, sBattleScriptContext* contexts, u8 index) {
     u8 result = index;
     ((u8*)contexts)[index * 8 + ctx->m0_scriptPtr[1]] = ctx->m0_scriptPtr[2];
+#ifdef PLATFORM_PC
+    /* Perfect Works: the Deus freeze fix's flag (docs/pwb/battle-attacks-gears.md 18) */
+    if (pcPerfectWorks(PW_DEUS_FIX)) {
+        pwbDeusFlagSet(ctx->m0_scriptPtr);
+    }
+#endif
     if (ctx->m0_scriptPtr[1] == 0) {
         result = index + 1;
     }

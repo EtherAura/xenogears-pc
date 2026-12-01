@@ -13004,20 +13004,20 @@ msgstr ""
 
 #: port/src/ui/shaders.cpp
 msgid ""
-"A folder of .slangp presets, RetroArch's shaders_slang or your own: Shader "
+"A folder of .slangp presets, a shaders_slang collection or your own: Shader "
 "preset lists every one under it, by subfolder."
 msgstr ""
-"Папка с пресетами .slangp — shaders_slang из RetroArch или ваша "
-"собственная: «Пресет шейдера» перечисляет все пресеты в ней по подпапкам."
+"Папка с пресетами .slangp — коллекция shaders_slang или ваша собственная: "
+"«Пресет шейдера» перечисляет все пресеты в ней по подпапкам."
 
 #: port/src/ui/shaders.cpp
 #, c-format
-msgid "Not set: RetroArch's folder found at %s is used."
-msgstr "Не задана: используется найденная папка RetroArch %s."
+msgid "Not set: the shader folder found at %s is used."
+msgstr "Не задана: используется найденная папка шейдеров %s."
 
 #: port/src/ui/shaders.cpp
-msgid "Not set, and no RetroArch shader folder was found."
-msgstr "Не задана, и папка шейдеров RetroArch не найдена."
+msgid "Not set, and no installed shader folder was found."
+msgstr "Не задана, и установленная папка шейдеров не найдена."
 
 #: port/src/ui/shaders.cpp
 msgid "No .slangp presets under this folder."
@@ -13212,8 +13212,8 @@ msgstr ""
 "вставляется в привод и используется и при следующих запусках."
 
 #: port/src/ui/arena.cpp
-msgid "A disc with a mod that changes the game (Perfect Works) plays only against the same disc image; translations play against anyone."
-msgstr "Диск с модом, меняющим игру (Perfect Works), играет только против такого же образа диска; переводы играют с кем угодно."
+msgid "A disc with a mod that changes the game plays only against the same disc image; translations play against anyone."
+msgstr "Диск с модом, меняющим игру, играет только против такого же образа диска; переводы играют с кем угодно."
 
 #: port/src/ui/arena.cpp
 msgid "Your disc is modified: if its mod changes the game, the other player needs the same disc image."
@@ -13240,3 +13240,80 @@ msgstr "Его данные работают так, как их сделал м
 #: port/src/ui/sections.cpp
 msgid "Its changes are data and play as the mod made them."
 msgstr "Его изменения — это данные, и они работают так, как их сделал мод."
+
+#: port/src/ui/sections.cpp
+msgid "Perfect Works"
+msgstr "Perfect Works"
+
+#: port/src/ui/sections.cpp
+msgid "Perfect Works fixes"
+msgstr "Исправления Perfect Works"
+
+#: port/src/ui/sections.cpp
+msgid "bug fixes"
+msgstr "исправления ошибок"
+
+#: port/src/ui/sections.cpp
+msgid "battle rules"
+msgstr "правила боя"
+
+#: port/src/ui/sections.cpp
+msgid "no battle flashes"
+msgstr "без вспышек в бою"
+
+#: port/src/ui/sections.cpp
+msgid "Basic arena"
+msgstr "арена Basic"
+
+#: port/src/ui/sections.cpp
+msgid "arena names"
+msgstr "имена арены"
+
+#: port/src/ui/sections.cpp
+msgid "fast text"
+msgstr "быстрый текст"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese controls"
+msgstr "японское управление"
+
+#: port/src/ui/sections.cpp
+msgid "movie subtitles"
+msgstr "субтитры видео"
+
+#: port/src/ui/sections.cpp
+msgid "half encounters"
+msgstr "вдвое меньше стычек"
+
+#: port/src/ui/sections.cpp
+msgid "story mode"
+msgstr "режим сюжета"
+
+#: port/src/ui/sections.cpp
+msgid "Gear parts"
+msgstr "детали Гиров"
+
+#: port/src/ui/sections.cpp
+msgid "Gear shop Ether amp"
+msgstr "усилитель эфира в магазине Гиров"
+
+#: port/src/ui/sections.cpp
+msgid "names' final s"
+msgstr "последняя s в именах"
+
+#: port/src/ui/sections.cpp
+msgid "battle dialogue"
+msgstr "диалоги в бою"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Plays this Perfect Works Build disc as Perfect Works, its features as the port's own code. On this disc: %s. Off: the disc's data on the original game's rules."
+msgstr "Играет этот диск Perfect Works Build как Perfect Works, его возможности — собственным кодом порта. На этом диске: %s. Выкл.: данные диска по правилам оригинальной игры."
+
+#: port/src/ui/sections.cpp
+msgid "Where Perfect Works' own program does not do what its documents describe, plays it as they describe. Off: as Perfect Works ships."
+msgstr "Там, где программа Perfect Works не делает того, что описано в его документах, играет так, как они описывают. Выкл.: как Perfect Works поставляется."
+
+#: port/src/ui/sections.cpp
+msgid "It plays as Perfect Works: its data, and its features as the port's own code."
+msgstr "Играет как Perfect Works: его данные, а его возможности — собственным кодом порта."

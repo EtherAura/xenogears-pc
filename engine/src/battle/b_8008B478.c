@@ -10,6 +10,8 @@
 #include "main/memory.h"
 #include "main/dialog.h"
 #include "main/game_state.h"
+#include "pc_perfectworks.h"
+#include "pc_pwbattle.h"
 
 extern void battleRenderDebugAndMain(void);
 #ifdef PLATFORM_PC
@@ -914,6 +916,11 @@ s32 updateBattleMenuSpriteForMenu(u8 entity, u8 set, u8 dimOnly) {
     if (dimOnly != 0) {
         makeAllBattleCommandsDisabled();
         return battleVar1->mA3_641COddOrEven;
+    }
+    /* Perfect Works' Japanese controls play through the port's regional option: the release's attack-ring
+     * pages (docs/pwb/battle-attacks-gears.md 20) */
+    if (pcPerfectWorks(PW_JP_CONTROLS)) {
+        pwbRingLayouts();
     }
     for (i = 0; i < 2; i++) {
         page[i] = battleMenuGraphicConfigs[set]->m0_page[i];

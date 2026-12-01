@@ -7,8 +7,8 @@
  * window's destination rectangle (present.c's layout), where the menu and the
  * note follow as usual. Off (no preset), the present pass is unchanged.
  *
- * The RetroArch slang format, as libretro documents it, written here without
- * RetroArch's code:
+ * The slang shader format, as libretro documents it, written here without
+ * any frontend's code:
  *   - passes with scale_type source / viewport / absolute / original, scale,
  *     filter_linear, wrap_mode, mipmap_input, float_framebuffer,
  *     srgb_framebuffer, frame_count_mod, alias (and #pragma name, #pragma
@@ -703,7 +703,7 @@ static VkPipeline makePipeline(Pass* p, VkFormat format) {
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = p->fs;
     stages[1].pName = "main";
-    /* RetroArch's vertex layout: vec4 Position (location 0), vec2 TexCoord (1). */
+    /* The slang format's vertex layout: vec4 Position (location 0), vec2 TexCoord (1). */
     VkVertexInputBindingDescription binding = {0, 6 * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
     VkVertexInputAttributeDescription attrs[2] = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0},
                                                   {1, 0, VK_FORMAT_R32G32_SFLOAT, 4 * sizeof(float)}};
@@ -919,7 +919,7 @@ static void waitDevice(void) {
 }
 
 /* present_shader_native: the presets that take the picture at the PS1's
- * resolution (vk.c averages the display copy down to it, as a RetroArch core
+ * resolution (vk.c averages the display copy down to it, as an emulator core
  * gives its own picture), their paths separated by '|'. The others take the
  * display copy's picture as it is. */
 #define NATIVE_KEY "present_shader_native"
@@ -1105,7 +1105,7 @@ void shaderChainVulkanReady(const ShaderChainDevice* dev) {
     name = (PFN_##name)gdpa(dev->device, #name);                         \
     if (name == NULL) name = (PFN_##name)gipa(dev->instance, #name);
     SC_FUNCS(SC_LOAD)
-    settingsDescribe("present_shader", "present_shader: a RetroArch .slangp preset or .slang shader drawn over the "
+    settingsDescribe("present_shader", "present_shader: a .slangp preset or .slang shader drawn over the "
                                        "picture (empty: none)");
     settingsDescribe("present_shader_params", "present_shader_params: the preset's parameters you changed, "
                                               "name=value;...");

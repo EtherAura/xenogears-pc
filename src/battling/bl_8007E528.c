@@ -971,7 +971,11 @@ void selectBattlingGear1(void) {
         same = battlingSelectedGear1 == battlingSelectedGear2;
         do {
             battlingSelectedGear1 = adjustBattlingMenuValue(battlingSelectedGear1, battlingGearListCount - 1, 3);
+#ifdef PLATFORM_PC
+        } while (battlingSelectedGear1 == battlingSelectedGear2 && !(battlingMenuPadHeld & 1) && !same && !pcPwArena());
+#else
         } while (battlingSelectedGear1 == battlingSelectedGear2 && !(battlingMenuPadHeld & 1) && !same);
+#endif
         if (battlingMenuPad == 0 && (newPadButtonForDialogs & 0x20)) {
             battlingGearSelectDone |= 1;
             playBattlingSfx(0x21);
@@ -996,7 +1000,11 @@ void selectBattlingGear2(void) {
         same = battlingSelectedGear1 == battlingSelectedGear2;
         do {
             battlingSelectedGear2 = adjustBattlingMenuValue(battlingSelectedGear2, battlingGearListCount - 1, 3);
+#ifdef PLATFORM_PC
+        } while (battlingSelectedGear1 == battlingSelectedGear2 && !(battlingMenuPadHeld & 1) && !same && !pcPwArena());
+#else
         } while (battlingSelectedGear1 == battlingSelectedGear2 && !(battlingMenuPadHeld & 1) && !same);
+#endif
         if (battlingMenuPadPressed & 0x20) {
             battlingGearSelectDone |= 2;
             playBattlingSfx(0x21);
@@ -1125,6 +1133,9 @@ void enterBattlingMainMenu(void) {
     battlingCurrentMenu = NULL;
     openBattlingMenu(3);
     battlingMenus[3].m12_selected = 0;
+#ifdef PLATFORM_PC
+    if (!pcPwArena()) /* Perfect Works: BONUS BATTLING keeps its place */
+#endif
     battlingMenus[4].m12_selected = 0;
     battlingGameMode = 0;
     battlingPauseMenuShown = 0;

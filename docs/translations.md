@@ -97,6 +97,19 @@ text, and players with different translations play together. A mod that
 changes the game itself, such as Perfect Works, plays online only against the
 same disc image.
 
+### Perfect Works Build
+
+A disc patched with Perfect Works Build 0.11.4, made from your own copy with
+the team's patcher, plays with Perfect Works' features: its battle rules, its
+Basic arena, its menus, its encounter options, fast text, Japanese controls
+and its movie subtitles, written in the port's own code. **F1 → Gameplay →
+Perfect Works** turns them off; the disc's data then plays on the original
+game's rules. **Perfect Works fixes** plays the few places where its program
+differs from its documents as the documents describe. Perfect Works is the
+[Perfect Works Build team's](https://github.com/PWBuild-Team/Perfect_Works_Build)
+work. This port is not affiliated with it and includes none of its text or
+code.
+
 ## Translated movies
 
 Some translations also put subtitles into the movies' picture. When such a

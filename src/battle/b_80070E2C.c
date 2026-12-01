@@ -5,6 +5,8 @@
  */
 #ifdef PLATFORM_PC
 #include "pc_arena.h"
+#include "pc_perfectworks.h"
+#include "pc_pwbattle.h"
 #endif
 #include "common.h"
 #include "psyq.h"
@@ -568,7 +570,13 @@ void battleTimeProgress(void) {
         for (i = 0; i < 11; i++) {
             if (isBattleSlotFilled.m0_isBattleSlotFilled[i] && !isEntityReadyForBattle[i]) {
                 s32 speed = 1;
+#ifdef PLATFORM_PC
+                /* Perfect Works: the Booster (gear.m82) doubles the ATB (docs/pwb/battle-attacks-gears.md 15) */
+                if (pcPerfectWorks(PW_BOOSTER) ? pwbAtbHasted(i)
+                                               : (battleEntities.m0_entities[i].m0_base.m84_statusFlags2[0] | battleEntities.m0_entities[i].m0_base.m84_statusFlags2[1]) & 0x8000) {
+#else
                 if ((battleEntities.m0_entities[i].m0_base.m84_statusFlags2[0] | battleEntities.m0_entities[i].m0_base.m84_statusFlags2[1]) & 0x8000) {
+#endif
                     speed = 2;
                 }
                 if (!(battleEntities.m0_entities[i].m0_base.m7C_statusFlags[0] & 0x1000) || !(battleSlotStatusVar0.m2C_battleSlotHalfSpeedToggle[i] ^= 1)) {

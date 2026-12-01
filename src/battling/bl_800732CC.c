@@ -539,6 +539,11 @@ s32 addBattlingGearGauge(BattlingGear* gear, s32 amount, s32 mode) {
     }
     gear->mB6_gauge += amount;
     if (gear->mB6_gauge > 0x1000) {
+#ifdef PLATFORM_PC
+        if (pcPwArena()) {
+            cost = pcPwArenaOverheatCost(gear->mB6_gauge - 0x1000); /* Perfect Works: 37.5%, rounded up */
+        } else
+#endif
         cost = (gear->mB6_gauge - 0x1000) / 20;
         if (cost >= gear->mB4_hp) {
             gear->mB6_gauge -= amount;

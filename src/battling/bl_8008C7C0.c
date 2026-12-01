@@ -1528,6 +1528,11 @@ s32 canBattlingGearUseEther(BattlingGear* gear, s32 arg1) {
 }
 
 s32 getBattlingEtherGaugeLimit(BattlingGear* gear, BattlingAiState* ai) {
+#ifdef PLATFORM_PC
+    if (pcPwArena()) {
+        return pcPwArenaAiGaugeLimit(gear); /* Perfect Works: half a shot short of the cap */
+    }
+#endif
     return 0x1000 - gear->mBE_gaugeCost;
 }
 
@@ -1535,7 +1540,11 @@ s32 getBattlingAiGaugeRoom(BattlingGear* gear) {
     s32 v;
 
     v = gear->m15FC_ai->m24_gaugeLimit;
+#ifdef PLATFORM_PC
+    if (v - pcPwArenaAiGaugeMargin() >= gear->mB6_gauge) {
+#else
     if (v - 0x200 >= gear->mB6_gauge) {
+#endif
         return 2;
     }
     return !(v < gear->mB6_gauge);
@@ -1693,6 +1702,11 @@ void enterBattlingAiWait(BattlingGear* gear) {
     ai = gear->m15FC_ai;
     ai->m20_waitStep = 0;
     ai->m8_state = 0;
+#ifdef PLATFORM_PC
+    if (pcPwArena()) {
+        pcPwArenaAiWait(ai); /* Perfect Works: shorter */
+    } else
+#endif
     ai->m4_timer = (2 - ai->mF_comLevel) * 30 + 90;
     rollBattlingAiDecisions(ai);
 }
@@ -1771,6 +1785,11 @@ void startBattlingAiAttack(BattlingGear* gear, BattlingAiState* st) {
         }
     } else {
         queueBattlingAiRandomAttack(gear);
+#ifdef PLATFORM_PC
+        if (pcPwArena()) {
+            pcPwArenaAiAttack(st, (s16)(rand() % 20 + 1)); /* Perfect Works: shorter */
+        } else
+#endif
         st->m4_timer = (2 - st->mF_comLevel) * 20 + (s16)(rand() % 20 + 1);
     }
     rollBattlingAiDecisions(st);

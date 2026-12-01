@@ -1034,6 +1034,11 @@ static void hiSpriteCellUv(HiVertex* o, const PVertex* p) {
     o->u = (corner & 1) ? (int16_t)o->uvMax - 0.5f : (int16_t)o->uvMin - 0.5f;
     o->v = (corner & 2) ? (int16_t)(o->uvMax >> 16) - 0.5f : (int16_t)(o->uvMin >> 16) - 0.5f;
     o->mode |= DRAW_PRECISE;
+    /* The PS1 puts every cell on whole pixels, and the art counts on how it
+     * then samples: a cell's transparent columns can lie under its
+     * neighbour's last pixel. At subpixel positions that neighbour can end a
+     * fraction of a pixel short, and ground shows through (xg-n27c). */
+    if (p->precise && hiresSeamGuard()) o->mode |= DRAW_SPRITE_SEAM;
 }
 
 void gp0SceneDepth(int on, float z) {

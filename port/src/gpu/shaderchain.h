@@ -1,6 +1,6 @@
 /*
- * Shader presets after the game picture (xg-htn.35.28): RetroArch's .slang
- * shaders and .slangp presets, compiled at run time with Khronos glslang
+ * Shader presets after the game picture (xg-htn.35.28): .slang shaders
+ * and .slangp presets, compiled at run time with Khronos glslang
  * (an optional build component: XG_GLSLANG), drawn by the present pass in
  * place of its own scaling (shaderchain.c has the supported subset).
  *
@@ -23,7 +23,7 @@ extern "C" {
 
 /* ---- the preset (slangp.c: files only, no device) -------------------------- */
 
-#define SLANG_MAX_PASSES 64 /* as RetroArch (Mega Bezel presets have up to 51) */
+#define SLANG_MAX_PASSES 64 /* the format's own limit (Mega Bezel presets have up to 51) */
 #define SLANG_MAX_TEXTURES 64
 #define SLANG_MAX_PARAMS 1024
 #define SLANG_NAME 64
@@ -102,7 +102,7 @@ const char* shaderChainError(void);
 int shaderChainSetPath(const char* path);
 /* Which picture its preset takes: 0 the upscaled one (the display copy's, the
  * default), 1 the PS1's resolution, the upscaled picture averaged down to it
- * (what a RetroArch core gives: CRT presets count scanlines by it). Kept per
+ * (what an emulator core gives: CRT presets count scanlines by it). Kept per
  * preset in the settings; the picture's chain only (movies are 1x). */
 int shaderChainNative(void);
 void shaderChainSetNative(int on);

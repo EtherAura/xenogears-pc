@@ -77,6 +77,10 @@ void sectionsVulkan(void* physical, void* getInstanceProcAddr, void* instance); 
 float scale();                   // window pixels per game pixel (sizes are in game pixels times this)
 // touchpad.cpp: the touch pad (system/touch.h) over the game, w x h the target in pixels.
 void touchpadDraw(ImDrawList* d, float w, float h);
+// pwsubs.cpp: Perfect Works Build's movie subtitles (cd/pwsubs.h) over the movie's picture (its display area
+// in the target: x, y, width, height); whether one shows now.
+bool pwSubsShown(const int* picture);
+void pwSubsDraw(ImDrawList* d, const int* picture);
 void markBlock();                // an option's block starts here (at the cursor): scrolling shows it whole
 SDL_Window* window();
 void closeMenu();                // leave the menu at the end of this frame

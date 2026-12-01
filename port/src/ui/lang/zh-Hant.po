@@ -11999,20 +11999,19 @@ msgstr ""
 
 #: port/src/ui/shaders.cpp
 msgid ""
-"A folder of .slangp presets, RetroArch's shaders_slang or your own: Shader "
+"A folder of .slangp presets, a shaders_slang collection or your own: Shader "
 "preset lists every one under it, by subfolder."
 msgstr ""
-"存放 .slangp 預設組的資料夾，可以是 RetroArch 的 shaders_slang "
-"或你自己的：「著色器預設組」會依子資料夾列出其中所有預設組。"
+"存放 .slangp 預設組的資料夾，可以是 shaders_slang 合集或你自己的：「著色器預設組」會依子資料夾列出其中所有預設組。"
 
 #: port/src/ui/shaders.cpp
 #, c-format
-msgid "Not set: RetroArch's folder found at %s is used."
-msgstr "未設定：使用找到的 RetroArch 資料夾 %s。"
+msgid "Not set: the shader folder found at %s is used."
+msgstr "未設定：使用找到的著色器資料夾 %s。"
 
 #: port/src/ui/shaders.cpp
-msgid "Not set, and no RetroArch shader folder was found."
-msgstr "未設定，也沒有找到 RetroArch 著色器資料夾。"
+msgid "Not set, and no installed shader folder was found."
+msgstr "未設定，也沒有找到已安裝的著色器資料夾。"
 
 #: port/src/ui/shaders.cpp
 msgid "No .slangp presets under this folder."
@@ -12184,8 +12183,8 @@ msgid ""
 msgstr "它不在你的光碟資料夾中。請選擇它的映像檔（.bin 檔案）：選好後會立即放入光碟機，之後啟動時也會使用。"
 
 #: port/src/ui/arena.cpp
-msgid "A disc with a mod that changes the game (Perfect Works) plays only against the same disc image; translations play against anyone."
-msgstr "帶有改變遊戲內容的模組(Perfect Works)的光碟只能與相同的光碟映像對戰;翻譯版可與任何人對戰。"
+msgid "A disc with a mod that changes the game plays only against the same disc image; translations play against anyone."
+msgstr "帶有改變遊戲內容的模組的光碟只能與相同的光碟映像對戰;翻譯版可與任何人對戰。"
 
 #: port/src/ui/arena.cpp
 msgid "Your disc is modified: if its mod changes the game, the other player needs the same disc image."
@@ -12212,3 +12211,80 @@ msgstr "其資料按模組的修改執行;模組對遊戲程式碼的更改在�
 #: port/src/ui/sections.cpp
 msgid "Its changes are data and play as the mod made them."
 msgstr "其更改均為資料,按模組的修改執行。"
+
+#: port/src/ui/sections.cpp
+msgid "Perfect Works"
+msgstr "Perfect Works"
+
+#: port/src/ui/sections.cpp
+msgid "Perfect Works fixes"
+msgstr "Perfect Works 修正"
+
+#: port/src/ui/sections.cpp
+msgid "bug fixes"
+msgstr "錯誤修正"
+
+#: port/src/ui/sections.cpp
+msgid "battle rules"
+msgstr "戰鬥機制"
+
+#: port/src/ui/sections.cpp
+msgid "no battle flashes"
+msgstr "無戰鬥閃光"
+
+#: port/src/ui/sections.cpp
+msgid "Basic arena"
+msgstr "Basic 競技場"
+
+#: port/src/ui/sections.cpp
+msgid "arena names"
+msgstr "競技場名稱"
+
+#: port/src/ui/sections.cpp
+msgid "fast text"
+msgstr "快速文字"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese controls"
+msgstr "日版操作"
+
+#: port/src/ui/sections.cpp
+msgid "movie subtitles"
+msgstr "影片字幕"
+
+#: port/src/ui/sections.cpp
+msgid "half encounters"
+msgstr "遇敵減半"
+
+#: port/src/ui/sections.cpp
+msgid "story mode"
+msgstr "劇情模式"
+
+#: port/src/ui/sections.cpp
+msgid "Gear parts"
+msgstr "機甲零件"
+
+#: port/src/ui/sections.cpp
+msgid "Gear shop Ether amp"
+msgstr "機甲商店的以太增幅"
+
+#: port/src/ui/sections.cpp
+msgid "names' final s"
+msgstr "名字末尾的 s"
+
+#: port/src/ui/sections.cpp
+msgid "battle dialogue"
+msgstr "戰鬥對話"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Plays this Perfect Works Build disc as Perfect Works, its features as the port's own code. On this disc: %s. Off: the disc's data on the original game's rules."
+msgstr "將這張 Perfect Works Build 光碟作為 Perfect Works 遊玩,其功能由移植版自己的程式碼實現。此光碟包含:%s。關閉:以原版遊戲的機制執行光碟的資料。"
+
+#: port/src/ui/sections.cpp
+msgid "Where Perfect Works' own program does not do what its documents describe, plays it as they describe. Off: as Perfect Works ships."
+msgstr "當 Perfect Works 自身的程式與其文件描述不符時,按文件描述執行。關閉:按 Perfect Works 發布時的樣子執行。"
+
+#: port/src/ui/sections.cpp
+msgid "It plays as Perfect Works: its data, and its features as the port's own code."
+msgstr "按 Perfect Works 執行:其資料,以及由移植版自己的程式碼實現的功能。"

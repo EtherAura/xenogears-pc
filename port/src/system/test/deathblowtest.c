@@ -22,6 +22,7 @@ static void learning(int percent) {
 GameState gameState;
 BattleBss_800CCCE8 battleEntities;
 BattleBss_800CCCE8* pBattleEntities = &battleEntities;
+BattleBss_800C3EB0 battleBssBlock; /* the Combo flag Perfect Works' effects read (pwb_battle.c) */
 u8 startBattleAttackAnimation(void);
 /* The battle overlay's state the attack resolution reads (b_800941A4.c). */
 u8 startBattleAttackAnimationVar0, startBattleAttackAnimationVar1, startBattleAttackAnimationVar2;

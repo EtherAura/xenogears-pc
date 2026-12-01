@@ -1,14 +1,14 @@
 /*
- * RetroArch shader presets (.slangp) and shaders (.slang), read from their
+ * Slang shader presets (.slangp) and shaders (.slang), read from their
  * files (shaderchain.h): no device here, so the parsing is tested on its own
  * (test/slangptest.c). Written from the format as libretro documents it
- * ("Slang shader specification" and the preset keys); RetroArch's code is
- * not used.
+ * ("Slang shader specification" and the preset keys); no frontend's code
+ * is used.
  *
  * A preset is "key = value" lines (values may be quoted, # starts a comment);
  * #reference "other.slangp" reads another preset first, whose keys this
  * file's then override. Paths are relative to the file that names them.
- * A shader is GLSL 4.50 with RetroArch's lines: #include "file" (expanded
+ * A shader is GLSL 4.50 with the format's own lines: #include "file" (expanded
  * here), #pragma stage vertex|fragment (the lines before the first stage go
  * to both), #pragma name, #pragma format and
  * #pragma parameter NAME "description" initial minimum maximum [step].
@@ -367,9 +367,9 @@ static int loadShader(SlangPreset* p, SlangPass* pass) {
         return 0;
     }
     if (all.data == NULL || strstr(all.data, "#version") == NULL) {
-        /* RetroArch's .slang shaders are GLSL, #version 450 first; a .slang
+        /* .slang shaders are GLSL, #version 450 first; a .slang
          * file without one is taken for the Slang shading language. */
-        fail(p, "%s: no #version: a Slang-language shader? This build reads RetroArch's GLSL .slang shaders only "
+        fail(p, "%s: no #version: a Slang-language shader? This build reads GLSL .slang shaders only "
                 "(no Slang compiler)", pass->path);
         free(all.data);
         return 0;

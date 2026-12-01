@@ -136,6 +136,57 @@ static int spriteCellSideJoin(int mirrored) {
     return 0;
 }
 
+/* Lahan's Fei at frame 1200, 99.9 pixels to the left: two mirrored cells
+ * of one actor. Cell 1's first texels on screen (17 and 18) are transparent
+ * art; on the PS1 cell 0's last pixel lies over them. At these subpixel
+ * positions cell 0 ends at 49.4164 and cell 1's first opaque texel starts
+ * at 49.5289: the copy pixel sampled at 49.5 (4x) shows the clear colour
+ * unless the seam guard closes it. */
+static int spriteCellSeam(int guard) {
+    uint16_t texels[8 * 16] = {0};
+    uint16_t palette[16] = {0, 31, 31 << 5};
+    RECT tex = {704, 48, 8, 16}, clut = {800, 0, 16, 1};
+    for (int y = 0; y < 16; y++) {
+        for (int t = 4; t < (y < 8 ? 15 : 17); t++) {   /* cell 0: u 4-14 opaque; cell 1: u 4-16, then 17-19 clear */
+            texels[y * 8 + t / 4] |= (uint16_t)((y < 8 ? 1 : 2) << (t % 4 * 4));
+        }
+    }
+    LoadImage(&tex, (u32*)texels);
+    LoadImage(&clut, (u32*)palette);
+    static const struct { int left, right, width; double dLeft, dRight; } cell[2] = {
+        {39, 49, 12, .1586, .4164}, {47, 61, 16, .7055, .3812}};
+    POLY_FT4 cells[2];
+    OTag table;
+    ClearOTagR(&table, 1);
+    for (int i = 1; i >= 0; i--) {
+        POLY_FT4* p = &cells[i];
+        SetPolyFT4(p); SetShadeTex(p, 1);
+        p->tpage = GetTPage(0, 0, 704, 0); p->clut = GetClut(800, 0);
+        p->x0 = p->x2 = cell[i].right; p->x1 = p->x3 = cell[i].left;   /* mirrored */
+        p->y0 = p->y1 = 100; p->y2 = p->y3 = 108;
+        p->u0 = p->u2 = 3; p->u1 = p->u3 = 3 + cell[i].width - 1;
+        p->v0 = p->v1 = 48 + i * 8; p->v2 = p->v3 = 55 + i * 8;
+        tag(&p->x0, cell[i].dRight, 0, 1000); tag(&p->x2, cell[i].dRight, 0, 1000);
+        tag(&p->x1, cell[i].dLeft, 0, 1000); tag(&p->x3, cell[i].dLeft, 0, 1000);
+        pcTextureClass(p, PC_TEX_SPRITE);
+        pcSpritePosePart(cells, p, &p->x0, &p->x1, &p->x2, p->tpage, p->clut, 4, 48 + i * 8, cell[i].width, 8);
+        AddPrim(&table, p);
+    }
+    hiresSetSeamGuard(guard);
+    clear(); DrawOTag(&table); DrawSync(0);
+    uint16_t native[22];
+    RECT row = {39, 104, 22, 1};
+    StoreImage(&row, (u32*)native);
+    for (int x = 0; x < 22; x++) CHECK(native[x] != (31 | 31 << 10));   /* the PS1 shows no gap */
+    if (!guard) {
+        CHECK(hiPixel(198, 416) == 0xff00ff);   /* the copy without the guard: the clear colour at 49.5 */
+    } else {
+        for (int x = 157; x < 245; x++) CHECK(hiPixel(x, 416) != 0xff00ff);
+        CHECK(hiPixel(198, 416) == 0x00ff00);   /* cell 1's texel 16 */
+    }
+    return 0;
+}
+
 /* Menu borders join interface-only quads with exclusive UV endpoints.
  * The 1x rasterizer stops before those endpoints in the transparent gutter. */
 static int interfaceTileJoin(void) {
@@ -240,7 +291,8 @@ int main(void) {
     CHECK(memcmp(exact, again, sizeof(exact)) == 0);
     hiresSetPerspective(1);
     if (spriteCellJoin(0) || spriteCellJoin(1) || spriteCellSideJoin(0) || spriteCellSideJoin(1) ||
-        interfaceTileJoin()) return 1;
+        spriteCellSeam(0) || spriteCellSeam(1) || interfaceTileJoin()) return 1;
+    hiresSetSeamGuard(0);
 
     /* A clipped affine walker starts at u=15 here. Projective sampling at
      * that same edge needs u=6, inside the vertex patch but outside the

@@ -15,6 +15,7 @@ system/invariants.c * host the XG_INVARIANT_LOG file (tools/engine_diff.py): nev
 
 system/gamedata.c retailHeapStarts host original boot-header boundaries from the current disc image
 system/gamedata.c report host what the disc in use changes from the release (the start notice, xg-mrj.4.9)
+system/perfectworks.c * host Perfect Works Build's parts on the disc in use and the cached settings (xg-mrj.4)
 
 gpu/interpolation.c * host immutable presentation snapshots and lifetime identities, reset on timeline changes
 
@@ -98,6 +99,7 @@ cd/movievideo.c probeCount host with probes
 cd/movievideo.c probes host the menu's background compares of images' movies (files on disk)
 cd/movievideo.c sources host the source images, reopened from the settings
 cd/movievideo.c viewerTrack host the extras' movie viewer's caption track while it is open
+cd/pwsubs.c * derived Perfect Works' movie subtitles: the subtitle file read from the disc and the last two frames' events, rebuilt at each movie frame (xg-mrj.4)
 cd/regional.c battle host voice bundles' files and settings
 cd/regional.c both derived a caption's joined lines, written again at each call
 cd/regional.c cache derived merged voice files, rebuilt as needed

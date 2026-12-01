@@ -15,6 +15,7 @@
 #include "main/memory.h"
 #include "main/filesystem.h"
 #include "battle/battle.h"
+#include "pc_perfectworks.h"
 
 extern u8 sizePerBytecodeTable[];
 extern s32 spritesCallback2Delay;
@@ -129,7 +130,9 @@ loop:
         } else {
             x = getBattleFaderAbe();
         }
-        battleCreateFader(q[3] >> 1, x, q[0], q[1], q[2]);
+        /* Perfect Works' No battle flashes: the fade lasts the colour's red value, so a bright flash only
+         * starts (docs/pwb/battle-attacks-gears.md 19) */
+        battleCreateFader((pcPerfectWorks(PW_NO_BATTLE_FLASHES) ? q[0] : q[3]) >> 1, x, q[0], q[1], q[2]);
         break;
     }
     case 0xCB: {

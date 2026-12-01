@@ -7,6 +7,8 @@
 #include "battle/battle.h"
 #ifdef PLATFORM_PC
 #include "pc_arena.h"
+#include "pc_perfectworks.h"
+#include "pc_pwbattle.h"
 #endif
 #ifdef PLATFORM_PC
 #include "pc_wide.h"
@@ -931,7 +933,13 @@ void renderGearHP(void) {
                    ((battleVar0->mA234_glyphTextures[0].m10_tpage_X & 0x3F) << 1) + fill[i] * 2, battleVar0->mA234_glyphTextures[0].m14_tpage_Y,
                    (battleVar0->mA234_glyphTextures[0].m10_tpage_X & 0x3F) << 1, battleVar0->mA234_glyphTextures[0].m14_tpage_Y + 4,
                    ((battleVar0->mA234_glyphTextures[0].m10_tpage_X & 0x3F) << 1) + fill[i] * 2, battleVar0->mA234_glyphTextures[0].m14_tpage_Y + 4);
+#ifdef PLATFORM_PC
+            /* Perfect Works: a Gear's Booster shows hasted too (docs/pwb/battle-attacks-gears.md 15) */
+            if (pcPerfectWorks(PW_BOOSTER) ? pwbBoosterLook(HUD_SLOT(i))
+                                           : (battleEntities.m0_entities[HUD_SLOT(i)].m0_base.m84_statusFlags2[0] | battleEntities.m0_entities[HUD_SLOT(i)].m0_base.m84_statusFlags2[1]) & 0x8000) {
+#else
             if ((battleEntities.m0_entities[HUD_SLOT(i)].m0_base.m84_statusFlags2[0] | battleEntities.m0_entities[HUD_SLOT(i)].m0_base.m84_statusFlags2[1]) & 0x8000) {
+#endif
                 clut = battleVar0->mA2B2_hasteTimeBarClut;
             } else if (battleEntities.m0_entities[HUD_SLOT(i)].m0_base.m7C_statusFlags[0] & 0x1000) {
                 clut = battleVar0->mA2B0_slowTimeBarClut;

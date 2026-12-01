@@ -10,6 +10,8 @@
 #include "pc_gameplay.h"
 #ifdef PLATFORM_PC
 #include "pc_arena.h"
+#include "pc_perfectworks.h"
+#include "pc_pwbattle.h"
 #endif
 
 /* Battle data block at 0x800CCCE8; retail reaches it both through the
@@ -134,6 +136,12 @@ u8 startBattleAttackAnimation(void) {
     }
     if (battleGetSlotStatusSub_currentBattleEntity->m0_base.m56_battleCommandLoadout == 4
         && (u8)(pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index - 4) < 2) {
+#ifdef PLATFORM_PC
+        /* Perfect Works: the element of the ammo now in that gun (docs/pwb/battle-attacks-gears.md 1) */
+        if (pcPerfectWorks(PW_BILLY_AMMO)) {
+            pwbBillyAmmoElement();
+        }
+#endif
         currentEntityBattleStats->m22_elementFlags = battleGetSlotStatusSub_currentBattleEntity->m0_base.m4_weaponSlots[pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index - 3].m0_weaponPower;
     }
     if ((battleGetSlotStatusSub_currentBattleEntity->m0_base.m7C_statusFlags[2] & 0x20) && (battleEntities.m5FAC_entitiesHitInCurrentAttackBF & 7)
@@ -153,9 +161,21 @@ u8 startBattleAttackAnimation(void) {
             if (startBattleAttackAnimationVar4 < 3) {
                 onPlayerAttackedByEnemy();
             }
+#ifdef PLATFORM_PC
+            /* Perfect Works: effect handler 2 is PW's status on hit, and after the hit the weapon's status
+             * and the row's own effect both roll (docs/pwb/battle-statuses.md 3) */
+            if (pcPerfectWorks(PW_EFFECT_SEPARATION) && currentEntityBattleStats->m16_effectType == 2) {
+                pwbStatusOnHit(0);
+            } else
+#endif
             startBattleAttackAnimationVar8[currentEntityBattleStats->m16_effectType]();
             postComputeAttachDone();
             if (pBattleEntities->m5FA0_initBattleAttackStatusArray0[startBattleAttackAnimationVar4] == 0) {
+#ifdef PLATFORM_PC
+                if (pcPerfectWorks(PW_EFFECT_SEPARATION)) {
+                    pwbEffectDispatch();
+                } else {
+#endif
                 flags = currentEntityBattleStats->mA_attackFlags;
                 if (flags & 0x800) {
                     rollWeaponStatusEffect();
@@ -164,6 +184,9 @@ u8 startBattleAttackAnimation(void) {
                 } else if (flags & 4) {
                     rollStatusClearOnHit();
                 }
+#ifdef PLATFORM_PC
+                }
+#endif
             }
             if (currentEntityBattleStats->mA_attackFlags & 1) {
                 pBattleEntities->m5FB0_performAttack_type = currentEntityBattleStats->m2_attackType;
@@ -378,6 +401,12 @@ void startBattleAttackAnimationVar8_0(void) {
     if ((battleGetSlotStatusSub_currentBattleEntity->m0_base.m84_statusFlags2[2] | battleGetSlotStatusSub_currentBattleEntity->m0_base.m84_statusFlags2[3]) & 1) {
         attack -= attack / 10;
     }
+#ifdef PLATFORM_PC
+    /* Perfect Works: the 10% defence statuses are bits of their own (docs/pwb/battle-attacks-gears.md 4) */
+    if (pcPerfectWorks(PW_ATK_DEF_MODS)) {
+        defence = pwbFootDefenceMods(defence, startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[2] | startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[3]);
+    } else {
+#endif
     if ((startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[2] | startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[3]) & 4) {
         defence += defence / 5;
     }
@@ -390,6 +419,9 @@ void startBattleAttackAnimationVar8_0(void) {
     if ((startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[2] | startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[3]) & 2) {
         defence -= defence / 10;
     }
+#ifdef PLATFORM_PC
+    }
+#endif
     if (currentEntityBattleStats->m22_elementFlags & 0x10) {
         if (!(startBattleAttackAnimationVar5->m0_base.m7C_statusFlags[3] & 0x40)) {
             startBattleAttackAnimationVar5->m0_base.m7C_statusFlags[2] |= 0x40;
@@ -406,6 +438,12 @@ void startBattleAttackAnimationVar8_0(void) {
     if ((currentEntityBattleStats->m22_elementFlags & 0x20) && !(startBattleAttackAnimationVar5->m0_base.m7C_statusFlags[3] & 0x80)) {
         startBattleAttackAnimationVar5->m0_base.m7C_statusFlags[2] |= 0x80;
     }
+#ifdef PLATFORM_PC
+    /* Perfect Works: Wither and Weaken, lasting versions too (docs/pwb/battle-statuses.md 6.2) */
+    if (pcPerfectWorks(PW_WITHER_WEAKEN)) {
+        pwbWitherWeaken(&attack, &defence);
+    } else {
+#endif
     if (startBattleAttackAnimationVar5->m0_base.m7C_statusFlags[2] & 0x40) {
         defence -= defence >> 2;
         startBattleAttackAnimationVar5->m0_base.m7C_statusFlags[2] &= ~0x40;
@@ -414,10 +452,28 @@ void startBattleAttackAnimationVar8_0(void) {
         attack -= attack >> 2;
         battleGetSlotStatusSub_currentBattleEntity->m0_base.m7C_statusFlags[2] &= ~0x80;
     }
+#ifdef PLATFORM_PC
+    }
+    /* Perfect Works: Pierce; Deathblows keep their power (docs/pwb/battle-statuses.md 6.3) */
+    if (pcPerfectWorks(PW_PIERCE)) {
+        pwbPierce(&defence, &power);
+    } else
+#endif
     if (currentEntityBattleStats->mA_attackFlags & 0x400) {
         power = 20;
     }
     computeBattleDamageSub3(&attack, &defence, &result);
+#ifdef PLATFORM_PC
+    /* Perfect Works: 4 attack - attack / 4 + power - 3 defence (docs/pwb/battle-attacks-gears.md 5.1) */
+    if (pcPerfectWorks(PW_DAMAGE_FORMULA)) {
+        pwbFootTerms(attack, defence, power, currentEntityBattleStats->mA_attackFlags & 0x100, pcPerfectWorksFixes(),
+                     &atkMul, &defMul);
+        damage = versusGearPhysicalDamage(atkMul - defMul, atkMul, defMul);
+        if (currentEntityBattleStats->m1A_attackFormula < 2) {
+            damage = (power * damage) / 20;
+        }
+    } else {
+#endif
     if (currentEntityBattleStats->mA_attackFlags & 0x100) {
         atkMul = 5;
         defMul = 4;
@@ -441,6 +497,9 @@ void startBattleAttackAnimationVar8_0(void) {
     case 2:
         break;
     }
+#ifdef PLATFORM_PC
+    }
+#endif
     if (damage <= 0) {
         damage = 0;
     } else if (damage < 10) {
@@ -473,8 +532,18 @@ void startBattleAttackAnimationVar8_0(void) {
         break;
     }
     if (startBattleAttackAnimationVar3 && (currentEntityBattleStats->mA_attackFlags & 0x100) && damage != 0) {
+#ifdef PLATFORM_PC
+        /* Perfect Works: Elly's roll is a critical hit (docs/pwb/battle-statuses.md 5) */
+        if (pcPerfectWorks(PW_ELLY_ETHER)) {
+            damage *= 2;
+        } else
+#endif
         damage /= 3;
     }
+#ifdef PLATFORM_PC
+    /* Perfect Works: no damage cap (docs/pwb/battle-attacks-gears.md 8) */
+    if (!pcPerfectWorks(PW_NO_DAMAGE_CAP))
+#endif
     if (damage > 9999) {
         damage = 9999;
     }
@@ -824,6 +893,13 @@ void computeBattleDamageSub3(u16* attack, u16* defence, s8* result) {
         }
     }
     shifted = targetElements << 8;
+#ifdef PLATFORM_PC
+    /* Perfect Works: Resist Up / Down, and Bart's Weak to (docs/pwb/battle-statuses.md 7) */
+    if (pcPerfectWorks(PW_RESIST_WEAK)) {
+        attackMul += pwbWeakPoint(elements, shifted | (pcPerfectWorksFixes() ? (tb & 0xF0) : 0));
+        defenceMul += pwbResistDefence(elements, targetIsGear);
+    } else {
+#endif
     switch (elements) {
     case 8:
         if (shifted & 0x400) attackMul += 3;
@@ -838,6 +914,9 @@ void computeBattleDamageSub3(u16* attack, u16* defence, s8* result) {
         if (shifted & 0x100) attackMul += 3;
         break;
     }
+#ifdef PLATFORM_PC
+    }
+#endif
     if (attackMul <= 0) {
         attackMul = 1;
     }
@@ -858,7 +937,12 @@ void computeBattleDamageSub3(u16* attack, u16* defence, s8* result) {
 void rollEtherAttackMiss(void) {
     s32 chance = battleGetSlotStatusSub_currentBattleEntity->m0_base.m5B_ether + currentEntityBattleStats->m14_etherHitBonus;
 
+#ifdef PLATFORM_PC
+    /* Perfect Works: the chance is a critical hit's (docs/pwb/battle-statuses.md 5) */
+    if (pcPerfectWorks(PW_ELLY_ETHER) ? rand() % 100 < chance : rand() % 100 >= chance) {
+#else
     if (rand() % 100 >= chance) {
+#endif
         pBattleEntities->m5FC7_battleTickMain_var1 = 0x38;
         startBattleAttackAnimationVar3 = 1;
     }
@@ -1006,6 +1090,9 @@ s16 computeBattleDamageSub1(void) {
     u8 flags10;
     u8 mul;
     u8 i;
+#ifdef PLATFORM_PC
+    u32 pcEtherProduct = 0; /* the Ether step's ether * mul (Perfect Works' formula 2, as it ships) */
+#endif
 
     if (pBattleEntities->m0_entities[startBattleAttackAnimationVar2].m15A_flags & 0x80) {
         for (i = 0; i < 3; i++) {
@@ -1050,6 +1137,9 @@ s16 computeBattleDamageSub1(void) {
         if (battleGetSlotStatusSub_currentBattleEntity->m0_base.m7C_statusFlags[2] & 0x400) {
             mul--;
         }
+#ifdef PLATFORM_PC
+        pcEtherProduct = ether * mul;
+#endif
         ether = (ether * mul) / 4;
         if ((battleGetSlotStatusSub_currentBattleEntity->m0_base.m84_statusFlags2[2] | battleGetSlotStatusSub_currentBattleEntity->m0_base.m84_statusFlags2[3]) & 0x2000) {
             ether *= 2;
@@ -1083,6 +1173,23 @@ s16 computeBattleDamageSub1(void) {
         if (battleGetSlotStatusSub_currentBattleEntity->m0_base.m56_battleCommandLoadout == 4) {
             sum = (sum * 6) / 10;
         }
+#ifdef PLATFORM_PC
+        /* Perfect Works: about (stat + attack) * power / 20 + power / 8, the Ether stat in place of the weapons
+         * for rows with 0x2000; an Ether row's eighth adds, as PW ships it, a leftover of the Ether step
+         * (docs/pwb/battle-attacks-gears.md 5.3) */
+        if (pcPerfectWorks(PW_DAMAGE_FORMULA)) {
+            if (flags & 0x100) {
+                damage = pwbDeathblowValue(ether * currentEntityBattleStats->m11_power,
+                                           pcPerfectWorksFixes() ? currentEntityBattleStats->m11_power
+                                           : battleGetSlotStatusSub_currentBattleEntity->m0_base.m56_battleCommandLoadout == 4 ? 0x66666667
+                                                                                                                               : pcEtherProduct);
+            } else {
+                u32 stat = (flags & 0x2000) ? battleGetSlotStatusSub_currentBattleEntity->m0_base.m5B_ether : sum;
+                damage = pwbDeathblowValue((stat + attack) * currentEntityBattleStats->m11_power, currentEntityBattleStats->m11_power);
+            }
+            break;
+        }
+#endif
         if (flags & 0x100) {
             damage = (ether * currentEntityBattleStats->m11_power) / 20;
         } else {
@@ -1134,12 +1241,24 @@ s16 computeBattleDamageSub2(void) {
 
     if (pBattleEntities->m0_entities[startBattleAttackAnimationVar4].m15A_flags & 0x80) {
         base = startBattleAttackAnimationVar6->m70_defence;
+#ifdef PLATFORM_PC
+        /* Perfect Works: Gear Wither (docs/pwb/battle-statuses.md 1.2) */
+        if (pcPerfectWorks(PW_DEFENCE_STATUS)) {
+            base = pwbGearTargetBase(base);
+        }
+#endif
     } else {
         defence = startBattleAttackAnimationVar5->m0_base.m59_defence;
         base = startBattleAttackAnimationVar5->m0_base.m2D_accessoryDefence;
     }
     ether = startBattleAttackAnimationVar5->m0_base.m5C_etherDefence;
     if (currentEntityBattleStats->mA_attackFlags & 0x100) {
+#ifdef PLATFORM_PC
+        /* Perfect Works: Eth Def UP / Down (docs/pwb/battle-statuses.md 1.2) */
+        if (pcPerfectWorks(PW_DEFENCE_STATUS)) {
+            ether = pwbEtherDefence(ether);
+        } else
+#endif
         if ((startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[2] | startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[3]) & 0x4000) {
             ether = (ether * 3) / 2;
         }
@@ -1148,13 +1267,18 @@ s16 computeBattleDamageSub2(void) {
             goto noDefence;
         }
 #ifdef PLATFORM_PC
+        /* Perfect Works: Def UP and Def Down (docs/pwb/battle-statuses.md 1.2) */
+        if (pcPerfectWorks(PW_DEFENCE_STATUS)) {
+            defence = pwbFootDefence(defence);
+        }
         /* Def UP is m84[0] bit 0x4000 (setStatusEffectMessage type 5, the
          * buff timers in updateBattleEntityStatus), but this tests 0x100 (a
          * target with 0x100 has already dodged: computeBattleDamageSub0), so
          * Def UP never raised defence; Eth Def UP (m84[2] 0x4000) does raise
-         * ether defence above. Original-game bug fixes: test Def UP too. */
+         * ether defence above. Original-game bug fixes: test Def UP too;
+         * Perfect Works' own fix or rule first (pwbDefUpMask). */
         if ((startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[0] | startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[1]) &
-            (pcGameplayOriginalBugFixes() ? 0x4100 : 0x100)) {
+            pwbDefUpMask()) {
 #else
         if ((startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[0] | startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[1]) & 0x100) {
 #endif
@@ -1350,6 +1474,13 @@ void initPartyBattleStats(void) {
         battleGetSlotStatusSub_currentBattleEntity->m0_base.m5C_etherDefence += battleGetSlotStatusSub_currentBattleEntity->m0_base.m2C_etherDefenceBonus;
         battleGetSlotStatusSub_currentBattleEntity->m0_base.m5E_hitPercentage += battleGetSlotStatusSub_currentBattleEntity->m0_base.m2E_hitBonus;
         battleGetSlotStatusSub_currentBattleEntity->m0_base.m5F_evadePercentage += battleGetSlotStatusSub_currentBattleEntity->m0_base.m2F_evadeBonus;
+#ifdef PLATFORM_PC
+        /* Perfect Works: a second stat bonus, and as PW ships it no agility cap (docs/pwb/battle-attacks-gears.md 11) */
+        if (pcPerfectWorks(PW_DRIVE_BONUS)) {
+            pwbDriveBonus(i);
+        }
+        if (!pcPerfectWorks(PW_DRIVE_BONUS) || pcPerfectWorksFixes())
+#endif
         if (battleGetSlotStatusSub_currentBattleEntity->m0_base.m5A_agility > 16) {
             battleGetSlotStatusSub_currentBattleEntity->m0_base.m5A_agility = 16;
         }
@@ -1489,6 +1620,13 @@ void battleStartPartyFixups(void) {
     if (gameState.m1930_fieldVarsBackup[0] < 0xBB) {
         gameState.m978_gears[0].m74_baseAttackMultiplier = 10;
         gameState.m978_gears[1].m74_baseAttackMultiplier = 10;
+#ifdef PLATFORM_PC
+        /* Perfect Works: Weltall's attack is not halved (docs/pwb/battle-attacks-gears.md 12) */
+        if (pcPerfectWorks(PW_WELTALL_ATTACK)) {
+            gameState.m978_gears[0].m74_baseAttackMultiplier = 21;
+            gameState.m978_gears[1].m74_baseAttackMultiplier = 21;
+        }
+#endif
         gameState.m978_gears[11].m74_baseAttackMultiplier = 9;
         gameState.m978_gears[12].m74_baseAttackMultiplier = 9;
         gameState.m978_gears[13].m74_baseAttackMultiplier = 8;
@@ -1786,6 +1924,12 @@ void startBattleAttackAnimationVar8_2Sub1(u8 entity, u8 type, u16 flag, u8 durat
         duration *= 2;
     }
     e = &battleEntities.m0_entities[entity];
+#ifdef PLATFORM_PC
+    /* Perfect Works: Def UP lasts, element masks get their timers (docs/pwb/battle-statuses.md 2) */
+    if (pcPerfectWorks(PW_STATUS_TIMERS)) {
+        slot = pwbStatusSlot(type, flag, pcPerfectWorksFixes());
+    } else {
+#endif
     if (type == 0) {
         switch (flag) {
         case 0x2000:
@@ -1848,6 +1992,9 @@ void startBattleAttackAnimationVar8_2Sub1(u8 entity, u8 type, u16 flag, u8 durat
             break;
         }
     }
+#ifdef PLATFORM_PC
+    }
+#endif
     if (slot != 0xF) {
         switch (type) {
         case 5:
@@ -2178,6 +2325,13 @@ void setupGearTurnState(u8 idx) {
         stats++;
     }
     if (gear->m55_accessoryBonuses[2] != 0) {
+#ifdef PLATFORM_PC
+        /* Perfect Works: a generator's refuel is its value x10, whatever the Gear's first command costs
+         * (docs/pwb/battle-attacks-gears.md 16) */
+        if (pcPerfectWorks(PW_CHARGE_REFUEL)) {
+            t->m26_refuel = gear->m55_accessoryBonuses[2] * 10;
+        } else
+#endif
         t->m26_refuel = gear->m55_accessoryBonuses[2] * t->m0_fuelCosts[0];
     } else {
         t->m26_refuel = 30;
@@ -2243,10 +2397,25 @@ void setupGearTurnState(u8 idx) {
         t->m24_statusFlags &= ~0x800;
     }
     if (gear->m38_fuel == 0) {
+#ifdef PLATFORM_PC
+        /* Perfect Works: the Booster is gear.m82 0x8000 (docs/pwb/battle-attacks-gears.md 15) */
+        if (pcPerfectWorks(PW_BOOSTER)) {
+            gear->m82_statusFlags3 &= 0x7FFF;
+        } else {
+#endif
         gear->m80_statusFlags2 &= 0x7FFF;
         e->m0_base.m84_statusFlags2[0] &= 0x7FFF;
+#ifdef PLATFORM_PC
+        }
+#endif
     }
+#ifdef PLATFORM_PC
+    /* Perfect Works: the HUD's Booster label reads PW's Booster with the fixes (PW 0.11.4 left it on gear.m80) */
+    if ((gear->m80_statusFlags2 & 0x8000) ||
+        (pcPerfectWorks(PW_BOOSTER) && pcPerfectWorksFixes() && (gear->m82_statusFlags3 & 0x8000))) {
+#else
     if (gear->m80_statusFlags2 & 0x8000) {
+#endif
         t->m2C_boosterActive = 1;
     } else {
         t->m2C_boosterActive = 0;
@@ -2368,6 +2537,13 @@ void setEtherAbilitiesTargetAll(u8 idx) {
     sBattle800CDD40Sub* s;
     sBattle800CDD40Sub* p;
 
+#ifdef PLATFORM_PC
+    /* Perfect Works: Divvy Up (docs/pwb/battle-statuses.md 8) */
+    if (pcPerfectWorks(PW_DIVVY_UP)) {
+        pwbDivvyUpFlag(idx);
+        return;
+    }
+#endif
     if (pBattleEntities->m0_entities[idx].m15A_flags & 0x80) {
         v = pBattleEntities->m0_entities[idx].mA4_gear.m80_statusFlags2 & 0x2000;
     } else {
@@ -2412,6 +2588,13 @@ void startBattleAttackAnimationSub0(u8 idx, u8 arg1) {
     if (currentEntityBattleStats->mA_attackFlags & 0x100) {
 #else
     if (arg1 == 0 || (currentEntityBattleStats->mA_attackFlags & 0x100)) {
+#endif
+#ifdef PLATFORM_PC
+        /* Perfect Works: Divvy Up (docs/pwb/battle-statuses.md 8) */
+        if (pcPerfectWorks(PW_DIVVY_UP)) {
+            pwbDivvyUpReset(idx);
+            return;
+        }
 #endif
         if (pBattleEntities->m0_entities[idx].m15A_flags & 0x80) {
             v = pBattleEntities->m0_entities[idx].mA4_gear.m80_statusFlags2 & 0x2000;
@@ -2478,6 +2661,14 @@ u8 hasPassiveModifierEndOfTurn(u8 idx, s32* out) {
         r = 1;
         *out = (u16)(e->mA4_gear.m3A_maxFuel / 50);
     }
+#ifdef PLATFORM_PC
+    /* Perfect Works: the Booster's fuel and the generators' saving (docs/pwb/battle-attacks-gears.md 15) */
+    if (pcPerfectWorks(PW_BOOSTER)) {
+        if (pwbBoosterFuel(idx, out)) {
+            r = 1;
+        }
+    } else
+#endif
     if (e->mA4_gear.m80_statusFlags2 & 0x8000) {
         r = 1;
         *out += (u16)(e->mA4_gear.m3A_maxFuel / 50);
@@ -2705,6 +2896,12 @@ void applyPinchAndCriticalBonus(u16* damage) {
         *damage += count * (*damage >> 1);
     }
     chance = 10;
+#ifdef PLATFORM_PC
+    /* Perfect Works: Chu-Chu crits 25% of the time, always with the Bart Jr Doll (docs/pwb/battle-attacks-gears.md 10) */
+    if (pcPerfectWorks(PW_CHUCHU_CRIT)) {
+        chance = 25;
+    }
+#endif
     mul = 3;
     bits = battleGetSlotStatusSub_currentBattleEntity->m0_base.m32_accessoryFlags;
     if (bits & 0x400) {
@@ -2712,6 +2909,11 @@ void applyPinchAndCriticalBonus(u16* damage) {
     }
     if (bits & 0x200) {
         chance = 60;
+#ifdef PLATFORM_PC
+        if (pcPerfectWorks(PW_CHUCHU_CRIT)) {
+            chance = 100;
+        }
+#endif
     }
     if (rand() % 100 < chance) {
         *damage = (mul * *damage) >> 1;
@@ -2720,6 +2922,15 @@ void applyPinchAndCriticalBonus(u16* damage) {
 
 /* status-effect message (battleTickMain_var1) for a status type / flag */
 void setStatusEffectMessage(u8 type, u16 flag) {
+#ifdef PLATFORM_PC
+    /* Perfect Works: Def Down's message; Can't use Eth Ability's (docs/pwb/battle-statuses.md 4) */
+    s32 pcMessage = pcPerfectWorks(PW_STATUS_MESSAGES) ? pwbStatusMessage(type, flag, pcPerfectWorksFixes()) : -1;
+
+    if (pcMessage >= 0) {
+        pBattleEntities->m5FC7_battleTickMain_var1 = pcMessage;
+        return;
+    }
+#endif
     switch (type) {
     case 0:
         switch (flag) {
@@ -3056,6 +3267,12 @@ void startGearAttackAnimation(void) {
             selectGearAttackStatsForTarget();
             startGearAttackAnimationVar8[currentEntityBattleStats->m16_effectType]();
             if (pBattleEntities->m5FA0_initBattleAttackStatusArray0[startBattleAttackAnimationVar4] == 0) {
+#ifdef PLATFORM_PC
+                /* Perfect Works: the row's own effect before the weapon's (docs/pwb/battle-attacks-gears.md 3) */
+                if (pcPerfectWorks(PW_GEAR_EFFECT_ORDER) && (currentEntityBattleStats->mA_attackFlags & 0x4000)) {
+                    rollGearStatusEffect(0);
+                } else
+#endif
                 if (currentEntityBattleStats->mA_attackFlags & 0x800) {
                     rollGearStatusEffect(1);
                 } else if (currentEntityBattleStats->mA_attackFlags & 0x4000) {
@@ -3104,6 +3321,12 @@ void postComputeGearAttackDone(void) {
         }
         if (pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index >= 3
             && pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index < 12) {
+#ifdef PLATFORM_PC
+            /* Perfect Works: more Hyper Mode points per Deathblow (docs/pwb/battle-attacks-gears.md 13) */
+            if (pcPerfectWorks(PW_HYPER_POINTS)) {
+                battleGetSlotStatusSub_currentBattleEntity->m0_base.m54_infinityCharge += pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index * 2;
+            } else
+#endif
             battleGetSlotStatusSub_currentBattleEntity->m0_base.m54_infinityCharge += pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index / 3;
         }
         if (pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index == 5) {
@@ -3199,6 +3422,13 @@ void startGearAttackAnimationVar8_0(void) {
     atk = computeGearBattleDamageSub1();
     def = computeGearBattleDamageSub2();
     computeBattleDamageSub3(&atk, &def, &hit);
+#ifdef PLATFORM_PC
+    /* Perfect Works: A+/A-/D+/D- read gear.m80 alone, with their own 10% bits (docs/pwb/battle-attacks-gears.md 4) */
+    if (pcPerfectWorks(PW_ATK_DEF_MODS)) {
+        atk = pwbGearAttackMods(atk, battleGetSlotStatusSub_currentBattleEntityGear->m80_statusFlags2);
+        def = pwbGearDefenceMods(def, startBattleAttackAnimationVar6->m80_statusFlags2);
+    } else {
+#endif
     if ((battleGetSlotStatusSub_currentBattleEntityGear->m80_statusFlags2 | battleGetSlotStatusSub_currentBattleEntityGear->m82_statusFlags3) & 8) {
         atk += atk / 5;
     }
@@ -3223,6 +3453,9 @@ void startGearAttackAnimationVar8_0(void) {
     if ((startBattleAttackAnimationVar6->m80_statusFlags2 | startBattleAttackAnimationVar6->m82_statusFlags3) & 2) {
         def -= def / 10;
     }
+#ifdef PLATFORM_PC
+    }
+#endif
     if (currentEntityBattleStats->m22_elementFlags & 0x10) {
         if (!(startBattleAttackAnimationVar5->m0_base.m7C_statusFlags[3] & 0x40)) {
             startBattleAttackAnimationVar5->m0_base.m7C_statusFlags[2] |= 0x40;
@@ -3250,6 +3483,17 @@ void startGearAttackAnimationVar8_0(void) {
     if (currentEntityBattleStats->mA_attackFlags & 0x400) {
         mul = 20;
     }
+#ifdef PLATFORM_PC
+    /* Perfect Works: attack - attack / 8 + the row's power (docs/pwb/battle-attacks-gears.md 5.2) */
+    if (pcPerfectWorks(PW_DAMAGE_FORMULA)) {
+        pwbGearTerms(atk, def, currentEntityBattleStats->m11_power, currentEntityBattleStats->mA_attackFlags & 0x100,
+                     &atkMul, &defMul);
+        damage = versusGearPhysicalDamage(atkMul - defMul, atkMul, defMul);
+        if (currentEntityBattleStats->m1A_attackFormula < 2) {
+            damage = mul * damage / 20;
+        }
+    } else {
+#endif
     if (currentEntityBattleStats->mA_attackFlags & 0x100) {
         atkMul = 5;
         defMul = 4;
@@ -3273,6 +3517,9 @@ void startGearAttackAnimationVar8_0(void) {
     case 2:
         break;
     }
+#ifdef PLATFORM_PC
+    }
+#endif
     if (damage <= 0) {
         damage = 0;
     } else if (damage < 15) {
@@ -3306,8 +3553,18 @@ void startGearAttackAnimationVar8_0(void) {
         break;
     }
     if (startBattleAttackAnimationVar3 && (currentEntityBattleStats->mA_attackFlags & 0x100) && damage != 0) {
+#ifdef PLATFORM_PC
+        /* Perfect Works: Elly's (Vierge's) roll is a critical hit (docs/pwb/battle-attacks-gears.md 9) */
+        if (pcPerfectWorks(PW_ELLY_ETHER)) {
+            damage *= 2;
+        } else
+#endif
         damage /= 3;
     }
+#ifdef PLATFORM_PC
+    /* Perfect Works: no damage cap (docs/pwb/battle-attacks-gears.md 8) */
+    if (!pcPerfectWorks(PW_NO_DAMAGE_CAP))
+#endif
     if (damage >= 10000) {
         damage = 9999;
     }
@@ -3441,6 +3698,12 @@ u16 computeGearBattleDamageSub1(void) {
     v = computeBattleDamageSub1();
     if (currentEntityBattleStats->mA_attackFlags & 0x100) {
         mul = battleGetSlotStatusSub_currentBattleEntityGear->m9E_etherAmp;
+#ifdef PLATFORM_PC
+        /* Perfect Works: ETH Down halves the amp (docs/pwb/battle-attacks-gears.md 14) */
+        if (pcPerfectWorks(PW_GEAR_ETHER_AMP)) {
+            mul = pwbGearEtherAmp(mul, battleGetSlotStatusSub_currentBattleEntityGear->m7C_statusFlags & 0x100);
+        } else
+#endif
         if ((battleGetSlotStatusSub_currentBattleEntityGear->m7C_statusFlags & 0x100) || mul == 0) {
             mul = 4;
         }
@@ -3467,7 +3730,13 @@ u16 computeGearBattleDamageSub2(void) {
         if (pBattleEntities->m0_entities[startBattleAttackAnimationVar4].m15A_flags & 0x80) {
             v += extra;
         }
+#ifdef PLATFORM_PC
+        /* Perfect Works: Ether Shield's bit (0x80); 0x20 is Gear D- (docs/pwb/battle-attacks-gears.md 4) */
+        if ((startBattleAttackAnimationVar6->m80_statusFlags2 | startBattleAttackAnimationVar6->m82_statusFlags3) &
+            (pcPerfectWorks(PW_ATK_DEF_MODS) ? 0x80 : 0x20)) {
+#else
         if ((startBattleAttackAnimationVar6->m80_statusFlags2 | startBattleAttackAnimationVar6->m82_statusFlags3) & 0x20) {
+#endif
             v += v >> 1;
         }
     } else {

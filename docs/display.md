@@ -65,8 +65,8 @@ movies get that instead. F1 > Display > Movies, Movie shader.
 Shader takes a `.slangp` or `.slang` preset for the whole picture.
 
 With a shader folder set (F1 > Display > Shaders > Shader folder:
-RetroArch's `shaders_slang` or your own; an installed RetroArch's is found
-by itself), Shader preset lists every preset in it by subfolder. ← and →
+a `shaders_slang` collection or your own; an installed one is found by
+itself), Shader preset lists every preset in it by subfolder. ← and →
 step through them, See the picture moves the menu out of the way while you
 do, and Shift+F5 and Ctrl+F5 step to the next and the previous while you
 play. Each preset keeps its own parameters.

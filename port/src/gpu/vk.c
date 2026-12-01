@@ -9773,7 +9773,7 @@ static void destroyPicturePrepass(void) {
  * own size (the hi-res copy's, the wide picture's), no filter, no note. A
  * preset set to the PS1's resolution (present_shader_native, xg-6hu2) takes
  * the same picture averaged down to nativeW x nativeH, the size it has at 1x:
- * what a RetroArch core hands its presets, which CRT presets count their
+ * what an emulator core hands its presets, which CRT presets count their
  * scanlines and detect interlacing by. Movies are not reduced. */
 static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, int nativeW, int nativeH) {
     int pw = pc->disp[2], ph = pc->disp[3];

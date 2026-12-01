@@ -491,7 +491,8 @@ typedef struct BattlingGearDef {
     /* 0x06 */ u8 m6_ai[4];             /* copied to BattlingAiState m10/m14/m18/m1C */
     /* 0x0A */ u8 mA_moves[14];         /* per move (move 1..14 at [move - 1]); 0: move/part absent */
     /* 0x18 */ u8 m18_etherPower;
-    /* 0x19 */ u8 m19[7];
+    /* 0x19 */ u8 m19[7];               /* 0 in the release; Perfect Works' Basic arena: 0x1B dash heat, 0x1C accel,
+                                         * 0x1D decel, 0x1E Ether frames, 0x1F combo-stun limit (m0 speed, m2 HP) */
 } BattlingGearDef; /* 0x20 */
 
 /* gear->m9CC_replay[256] (0xC bytes): input/position record per frame;
@@ -651,9 +652,10 @@ typedef struct BattlingGear {
     /* 0x0094 */ s32 m94_inputDown;
     /* 0x0098 */ s32 m98_accel;
     /* 0x009C */ s32 m9C_decel;
-    /* 0x00A0 */ u8 mA0_pad[0x8];
+    /* 0x00A0 */ s16 mA0_pwSpeed;       /* PC: Perfect Works' movement speed (its def's 0x00); padding in the release */
+    /* 0x00A2 */ u8 mA2_pad[0x6];
     /* 0x00A8 */ s32 mA8;
-    /* 0x00AC */ u8 mAC_pad[0x4];
+    /* 0x00AC */ s32 mAC_pwDashHeat;    /* PC: Perfect Works' heat per dashing frame (its def's 0x1B); padding in the release */
     /* 0x00B0 */ s32 mB0_groundY;
     /* 0x00B4 */ s16 mB4_hp;
     /* 0x00B6 */ s16 mB6_gauge;          /* capped at 0x1000; the overflow / 20 costs hp; HUD bar >> 6 */
@@ -686,7 +688,8 @@ typedef struct BattlingGear {
     /* 0x00D8 */ struct BattlingGear* mD8_opponent;
     /* 0x00DC */ u8 mDC_pad[0xC];
     /* 0x00E8 */ s32 mE8_stun;
-    /* 0x00EC */ u8 mEC_pad[0x4];
+    /* 0x00EC */ u8 mEC_pwMeleeHit;     /* PC: Perfect Works: a melee hit since the last hit-count test; padding in the release */
+    /* 0x00ED */ u8 mED_pad[0x3];
     /* 0x00F0 */ s16 mF0_comboHits;
     /* 0x00F2 */ s16 mF2_wins;           /* rounds won (0..3 markers) */
     /* 0x00F4 */ s32 mF4;
@@ -1145,6 +1148,28 @@ void pcWideBattlingDemo(OTag* ot);
 void pcWideBattlingHud(OTag* ot);
 void pcWideBattlingGlyphs(s32 first, s32 count, s32 side);
 void pcWideBattlingCursor(void* prim, s32 x, s32 y);
+
+/* ---- Perfect Works Build's Basic arena (port/src/game/battling/pwb_arena.c, docs/pwb/battling.md) -- */
+void pcPwArenaStart(void);
+s32 pcPwArena(void);
+void pcPwArenaInitGear(BattlingGear* gear);
+s32 pcPwArenaMoveDamage(BattlingGear* g);
+s32 pcPwArenaMoveSpeed(BattlingGear* g);
+s32 pcPwArenaDashHeat(BattlingGear* g);
+s32 pcPwArenaBlankButtons(void);
+void pcPwArenaStunCap(BattlingGear* g);
+void pcPwArenaStaggerDrain(BattlingGear* g, s32 stun0);
+void pcPwArenaCool(BattlingGear* g);
+s32 pcPwArenaOverheatCost(s32 over);
+s32 pcPwArenaProjectileHit(BattlingGear* g, BattlingProjectile* h, VECTOR* hit, s32* type);
+s32 pcPwArenaMeleeHit(BattlingGear* g, BattlingGearShape* s);
+void pcPwArenaMeleeTimer(BattlingGear* g);
+s32 pcPwArenaReact(BattlingGear* g, s32 angle);
+s32 pcPwArenaAiGaugeLimit(BattlingGear* gear);
+s32 pcPwArenaAiGaugeMargin(void);
+void pcPwArenaAiWait(BattlingAiState* ai);
+void pcPwArenaAiAttack(BattlingAiState* st, s32 roll);
+const char* pcPwArenaKoBanner(void);
 #endif
 
 #endif /* BATTLING_BATTLING_H */

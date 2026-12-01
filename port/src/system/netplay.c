@@ -192,6 +192,7 @@
 #include "netplay.h"
 #include "netplay_core.h"
 #include "gamedata.h"
+#include "perfectworks.h"
 #include "settings.h"
 #include "speedup.h"
 #include "stateimage.h"
@@ -310,6 +311,9 @@ static void logicList(NpSession* s) {
     logicAdd(s, "original_bug_fixes", 0, 1, K_BOOL, pcGameplayOriginalBugFixes() != 0);
     logicAdd(s, "deus_camera_fix", 0, 1, K_BOOL, pcGameplayDeusCameraFix());
     logicAdd(s, "uninterrupted_combos", 0, 1, K_BOOL, pcGameplayUninterruptedCombos() != 0);
+    /* Perfect Works' rules (system/perfectworks.h; both sides have the same PW disc, discHash) */
+    logicAdd(s, "perfect_works", 0, 1, K_BOOL, perfectWorksSetting() != 0);
+    logicAdd(s, "perfect_works_fixes", 0, 1, K_BOOL, perfectWorksFixesSetting() != 0);
     logicAdd(s, "difficulty", 0, 1, K_DIFFICULTY, pcGameplayHardMode() != 0);
     for (int i = 0; i < GAMEPLAY_ENEMY_STAT_COUNT; i++) {
         logicAdd(s, pcGameplayEnemyKey(i), 25, 400, K_INT, pcGameplayEnemyMultiplier(i));

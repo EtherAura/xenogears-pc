@@ -15,7 +15,7 @@ is what these cases print.
     python tools/beetle_texmeasure.py replace   # scales, PNG kinds, alpha classes, names, per-texel owners
     python tools/beetle_texmeasure.py all
 
-Needs the HW core (--core, $XG_BEETLE_HW_CORE or RetroArch's
+Needs the HW core (--core, $XG_BEETLE_HW_CORE or the frontend's
 mednafen_psx_hw_libretro.so), a BIOS in the system folder ($XG_BEETLE_SYSDIR)
 and a Vulkan driver ($XG_BEETLE_VK_DEVICE picks the GPU, default Intel).
 Scratch goes to --out (default ~/.cache/xg-beetle/texmeasure). Exit status:

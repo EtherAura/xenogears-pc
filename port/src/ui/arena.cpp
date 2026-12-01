@@ -1171,8 +1171,8 @@ void endText(const char* d, char* out, size_t size) {
             if (strcmp(e.word, "disc") == 0) {
                 size_t n = strlen(out);
                 snprintf(out + n, size - n, " %s",
-                         tr("A disc with a mod that changes the game (Perfect Works) plays only against the same "
-                            "disc image; translations play against anyone."));
+                         tr("A disc with a mod that changes the game plays only against the same disc image; "
+                            "translations play against anyone."));
             }
             return;
         }

@@ -295,9 +295,6 @@ int cdImageSibling(const char* path, char* out, size_t size) {
     }
     return changed;
 }
-static int byName(const void* a, const void* b) {
-    return SDL_strcmp(*(char* const*)a, *(char* const*)b);
-}
 /* The folder `path` is in, cut at its last separator; 0 when it has none. */
 static int folderOf(char* path) {
     char* cut = strrchr(path, '/');
@@ -309,35 +306,69 @@ static int folderOf(char* path) {
     *cut = '\0';
     return 1;
 }
+/* One folder's names, that folder only (at most 1024, sorted, no hidden ones). Not
+ * SDL_GlobDirectory, which walks the whole tree under it: every file in the home folder
+ * for an image in ~/Downloads, and without end for Android's picked images
+ * (/proc/self/fd/N: /proc/self/root is /), xg-upqh. */
+typedef struct {
+    char names[1024][256];
+    int count;
+} Names;
+static SDL_EnumerationResult SDLCALL nameOne(void* user, const char* dirname, const char* fname) {
+    (void)dirname;
+    Names* l = (Names*)user;
+    if (fname[0] != '.' && l->count < 1024 && strlen(fname) < 256) snprintf(l->names[l->count++], 256, "%s", fname);
+    return SDL_ENUM_CONTINUE;
+}
+static int byListedName(const void* a, const void* b) {
+    return SDL_strcmp((const char*)a, (const char*)b);
+}
+static Names* namesIn(const char* dir) {
+    Names* l = (Names*)SDL_calloc(1, sizeof *l);
+    if (l == NULL) return NULL;
+    if (!SDL_EnumerateDirectory(dir, nameOne, l)) l->count = 0;
+    SDL_qsort(l->names, (size_t)l->count, sizeof l->names[0], byListedName);
+    return l;
+}
+static int pathIs(const char* path, SDL_PathType type) {
+    SDL_PathInfo info;
+    return SDL_GetPathInfo(path, &info) && info.type == type;
+}
+static int endsWith(const char* name, const char* ext) {
+    size_t n = strlen(name), e = strlen(ext);
+    return n > e && SDL_strcasecmp(name + n - e, ext) == 0;
+}
 int cdFindImageBeside(const char* image, const char* region, int disc, char* out, size_t size) {
     char dir[4096], parent[4096];
-    if (image == NULL || image[0] == '\0' || snprintf(dir, sizeof dir, "%s", image) >= (int)sizeof dir || !folderOf(dir))
+    /* An image given as an open file (Android's picker: /proc/self/fd/N) is in no folder to look in. */
+    if (image == NULL || image[0] == '\0' || SDL_strncmp(image, "/proc/", 6) == 0 ||
+        snprintf(dir, sizeof dir, "%s", image) >= (int)sizeof dir || !folderOf(dir))
         return 0;
     snprintf(parent, sizeof parent, "%s", dir);
     const char* roots[2] = {dir, parent};
     int rootCount = folderOf(parent) && parent[0] ? 2 : 1;
     for (int r = 0; r < rootCount; r++) {
-        int folders = 0;
-        char** sub = SDL_GlobDirectory(roots[r], NULL, 0, &folders);
-        if (sub) SDL_qsort(sub, (size_t)folders, sizeof *sub, byName);
+        Names* sub = namesIn(roots[r]);
+        int folders = sub != NULL ? sub->count : 0;
         for (int k = -1; k < folders; k++) {
             char where[4096];
             if (k < 0) snprintf(where, sizeof where, "%s", roots[r]);
-            else if (snprintf(where, sizeof where, "%s/%s", roots[r], sub[k]) >= (int)sizeof where) continue;
-            int files = 0;
-            char** list = SDL_GlobDirectory(where, "*.cue", SDL_GLOB_CASEINSENSITIVE, &files);
-            if (list == NULL || files == 0) {
-                /* A folder without sheets: its raw images (as the setup's search, setup.c imagesIn). */
-                SDL_free(list);
-                files = 0;
-                list = SDL_GlobDirectory(where, "*.bin", SDL_GLOB_CASEINSENSITIVE, &files);
-            }
-            if (list) SDL_qsort(list, (size_t)files, sizeof *list, byName);
-            for (int f = 0; f < files; f++) {
+            else if (snprintf(where, sizeof where, "%s/%s", roots[r], sub->names[k]) >= (int)sizeof where ||
+                     !pathIs(where, SDL_PATHTYPE_DIRECTORY))
+                continue;
+            Names* list = namesIn(where);
+            if (list == NULL) continue;
+            /* A folder without sheets: its raw images (as the setup's search, setup.c imagesIn). */
+            int cues = 0;
+            for (int f = 0; f < list->count; f++) cues += endsWith(list->names[f], ".cue");
+            for (int f = 0; f < list->count; f++) {
                 char path[4096], why[64];
                 CdImageInfo info;
-                if (snprintf(path, sizeof path, "%s/%s", where, list[f]) >= (int)sizeof path) continue;
-                if (cdVerifyImage(path, &info, why, sizeof why) && !strcmp(info.region, region) && info.disc == disc) {
+                if (!endsWith(list->names[f], cues ? ".cue" : ".bin") ||
+                    snprintf(path, sizeof path, "%s/%s", where, list->names[f]) >= (int)sizeof path)
+                    continue;
+                if (pathIs(path, SDL_PATHTYPE_FILE) && cdVerifyImage(path, &info, why, sizeof why) &&
+                    !strcmp(info.region, region) && info.disc == disc) {
                     snprintf(out, size, "%s", path);
                     SDL_free(list);
                     SDL_free(sub);

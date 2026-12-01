@@ -1,4 +1,4 @@
-// A shader in the Slang shading language (not RetroArch's GLSL .slang):
+// A shader in the Slang shading language (not the GLSL .slang format):
 // slangtest checks that it is told apart and refused with a note.
 struct VOut {
     float4 position : SV_Position;

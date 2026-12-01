@@ -324,10 +324,12 @@ void func_8008BB1C(uptr* saved) {
 
 /* The PC's entry first tells a Battle arena session that it is in Battling
  * (port/src/game/main/arena.c), and starts a match's music, which no field
- * loaded (port/src/game/battling/arena.c); nothing happens without one. */
+ * loaded (port/src/game/battling/arena.c); nothing happens without one. Then
+ * a Perfect Works disc's arena rules and Gear names (pwb_arena.c). */
 static void pcBattlingMainTask(void) {
     pcArenaBattlingStart();
     pcArenaBattlingMusic();
+    pcPwArenaStart();
     battlingMainTask();
 }
 

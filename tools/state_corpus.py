@@ -604,6 +604,17 @@ class Loaded:
     lines: tuple = (0, 0)
 
 
+def forced_at_quit(log: str) -> str | None:
+    """What a run was stuck in when the quit watchdog (port/src/system/quit.c, QUIT_GRACE_MS) forced it out after
+    it had reached its XG_QUIT_AT ("quit at: vblank N", then "quit did not finish in time (stuck in: STEP)"); None
+    for any other run. Its game ran to the end, but its shutdown took longer than the grace (a starved run on a
+    loaded host: GPU shutdown, xg-er34), and the forced exit lost the logs' last buffered line. Every release since
+    the first canonical one prints both lines."""
+    at = log.find("quit at: vblank ")
+    m = re.search(r"quit did not finish in time \(stuck in: ([^)\n]*)\)", log[at:]) if at >= 0 else None
+    return m.group(1) if m else None
+
+
 def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path | None = None,
                tolerate: int = 0, logs: tuple = ("invariants", "sweep"), keep: bool = False) -> Loaded:
     """Load one corpus case in a reader and hold it to the writer's continuation. The definition of "the
@@ -615,7 +626,9 @@ def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path |
                   "version X" when both builds carry a release version and they differ, else "another build
                   of the port"; stateportable.c statePortableWriter), the writer's own build loads it raw;
       no crash    the run exits 0 at XG_QUIT_AT = V + 600 (V: the vblank the slot was saved at; the count a
-                  load restores), within the time limit;
+                  load restores), within the time limit; a run the quit watchdog forced out after XG_QUIT_AT
+                  (forced_at_quit: its shutdown slower than the grace, the host too busy) runs once more,
+                  and that run is held to all of this (a note says so);
       invariants  the reader's invariant log (invariants.c: per vblank the screen kind, a hash of gameState,
                   of the field variables and the leader's position, the world map's entries; every memory
                   card frame written) and its sweep log (the field's and the battle's per-frame state: the
@@ -628,24 +641,32 @@ def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path |
     engine above all); the game's state may not change."""
     case_dir = corpus / rec["dir"]
     v, end = rec["vblank"], rec["vblank"] + rec["run"]
-    shutil.rmtree(work, ignore_errors=True)
     states = work / "states"
-    (states / "schemas").mkdir(parents=True)
-    shutil.copyfile(case_dir / "slot1.xgs", states / "slot1.xgs")
     schema = corpus / rec["config"] / "schemas" / f"{rec['schema']}.xgschema"
-    if schema.is_file():
-        shutil.copyfile(schema, states / "schemas" / schema.name)
     region, disc = rec["region"], rec["disc"]
     env = {**rec["reader_env"], "XG_PAD_SCRIPT": str(case_dir / "pad.txt"), "XG_INVARIANT_LOG": "invariants.log",
            "XG_SWEEP_LOG": "sweep.log", "XG_STATE_DIR": str(states), "XG_STATE_SLOT_LOAD": "1",
            "XG_DISC2": str(disc_path(region, "2" if disc == "1" else "1", discs))}
-    t0 = time.monotonic()
-    # Quit one vblank later: XG_QUIT_AT ends the run right after that vblank's handlers, before its park
-    # writes the vblank's log lines.
-    code = reader.play(work, disc_path(region, disc, discs), end + 1, env)
-    seconds = time.monotonic() - t0
-    log = (work / "port.log").read_text(errors="replace") if (work / "port.log").exists() else ""
+    forced = None  # what the first run was stuck in, when the quit watchdog forced it out
+    for attempt in (1, 2):
+        shutil.rmtree(work, ignore_errors=True)
+        (states / "schemas").mkdir(parents=True)
+        shutil.copyfile(case_dir / "slot1.xgs", states / "slot1.xgs")
+        if schema.is_file():
+            shutil.copyfile(schema, states / "schemas" / schema.name)
+        t0 = time.monotonic()
+        # Quit one vblank later: XG_QUIT_AT ends the run right after that vblank's handlers, before its park
+        # writes the vblank's log lines.
+        code = reader.play(work, disc_path(region, disc, discs), end + 1, env)
+        seconds = time.monotonic() - t0
+        log = (work / "port.log").read_text(errors="replace") if (work / "port.log").exists() else ""
+        stuck = forced_at_quit(log) if code != 0 else None
+        if stuck is None or attempt == 2:
+            break
+        forced = stuck
     problems, notes = [], []
+    if forced is not None:
+        notes.append(f"run twice: the first was forced out at its quit (stuck in: {forced})")
     refused = re.search(r"state: Cannot load slot 1: [^\n]*", log)
     loaded = re.search(r"state: Loaded slot 1[^\n]*", log)
     how = ""

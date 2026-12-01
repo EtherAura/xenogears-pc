@@ -52,6 +52,7 @@ extern "C" {
 #include "spu/output.h"
 #include "system/engine.h"
 #include "system/gamedata.h"
+#include "system/perfectworks.h"
 #include "system/pad.h"
 #include "system/release.h"
 #include "system/settings.h"
@@ -3196,6 +3197,37 @@ void gameplaySection() {
              "pressed just as a random battle comes (the battle then starts when you land).");
         overrideNote("original_bug_fixes");
     }
+    // Perfect Works Build on the disc (system/perfectworks.h, xg-mrj.4): its features as the port's own code.
+    if (perfectWorksOnDisc()) {
+        if (row("Perfect Works", "perfect_works")) {
+            bool pw = perfectWorksSetting() != 0;
+            if (offOnList("##perfect_works", &pw)) perfectWorksSetSetting(pw);
+            // The parts in system/perfectworks_internal.h's order.
+            static const char* const partNames[] = {
+                N_("bug fixes"),         N_("battle rules"), N_("no battle flashes"), N_("Basic arena"),
+                N_("arena names"),       N_("fast text"),    N_("Japanese controls"), N_("movie subtitles"),
+                N_("half encounters"),   N_("story mode"),   N_("Drives"),            N_("Gear parts"),
+                N_("Gear shop Ether amp"), N_("names' final s"), N_("battle dialogue"),
+            };
+            std::string parts;
+            for (int p = 0; p < perfectWorksParts() && p < (int)IM_ARRAYSIZE(partNames); p++) {
+                if (!perfectWorksPartOnDisc(p)) continue;
+                if (!parts.empty()) parts += ", ";
+                parts += tr(partNames[p]);
+            }
+            hint("Plays this Perfect Works Build disc as Perfect Works, its features as the port's own code. On "
+                 "this disc: %s. Off: the disc's data on the original game's rules.",
+                 parts.c_str());
+            overrideNote("perfect_works");
+        }
+        if (row("Perfect Works fixes", "perfect_works_fixes")) {
+            bool fixes = perfectWorksFixesSetting() != 0;
+            if (offOnList("##perfect_works_fixes", &fixes)) perfectWorksSetFixes(fixes);
+            hint("Where Perfect Works' own program does not do what its documents describe, plays it as they "
+                 "describe. Off: as Perfect Works ships.");
+            overrideNote("perfect_works_fixes");
+        }
+    }
     if (row("Boss camera fix", "deus_camera_fix")) {
         bool cameraFix = pcGameplayDeusCameraFix() != 0;
         if (offOnList("##deus_camera_fix", &cameraFix)) pcGameplaySetDeusCameraFix(cameraFix);
@@ -3955,9 +3987,11 @@ void systemSection() {
                 else snprintf(line, sizeof line, "%s", tr("Modified disc."));
                 size_t n = strlen(line);
                 snprintf(line + n, sizeof line - n, " %s",
-                         code ? tr("Its data plays as the mod made it; its changes to the game's program code do not "
-                                   "apply here.")
-                              : tr("Its changes are data and play as the mod made them."));
+                         perfectWorksOnDisc() && perfectWorksSetting()
+                             ? tr("It plays as Perfect Works: its data, and its features as the port's own code.")
+                         : code ? tr("Its data plays as the mod made it; its changes to the game's program code do not "
+                                     "apply here.")
+                                : tr("Its changes are data and play as the mod made them."));
                 warning("%s", line);
             }
         }

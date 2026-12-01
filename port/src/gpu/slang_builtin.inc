@@ -1,6 +1,6 @@
 /*
  * The shader presets built into the port (slangp.c reads "builtin:<name>"),
- * our own, in the RetroArch slang format: movie-smooth.slangp, the movies
+ * our own, in the slang shader format: movie-smooth.slangp, the movies
  * (xg-htn.35.10) with the MDEC's block edges softened and a Catmull-Rom
  * upscale to the window with a light sharpening. Kept as text: they are
  * compiled like any preset (glslang).

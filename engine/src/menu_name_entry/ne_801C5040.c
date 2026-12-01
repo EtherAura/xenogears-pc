@@ -16,6 +16,7 @@
 #include "main/memory.h"
 #include "main/filesystem.h"
 #include "menu/shop.h"
+#include "pc_perfectworks.h"
 
 /* --- MF5 additions --- */
 #include "menu/shop.h"
@@ -1843,8 +1844,9 @@ void runNameEntryMenu(void) {
             /* Trailing blanks are trimmed. 0x4F is the JP font's blank (the
              * code table's unused-slot glyph), kept by the US version, where
              * 0x4F is 's' (its slots decode to 0 and its space is 0x10): a
-             * name's final 's' was cut. Original-game bug fixes: the US blank. */
-            if (text[j] != (pcGameplayOriginalBugFixes() ? 0x10 : 0x4F)) {
+             * name's final 's' was cut. Original-game bug fixes, and Perfect
+             * Works' fix of the same: the US blank. */
+            if (text[j] != (pcGameplayOriginalBugFixes() || pcPerfectWorks(PW_NAME_TRAILING_S) ? 0x10 : 0x4F)) {
 #else
             if (text[j] != 0x4F) {
 #endif

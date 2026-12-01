@@ -12,6 +12,8 @@
 #include "main/game_state.h"
 #include "pc_gameplay.h"
 #include "main/dialog.h"
+#include "pc_perfectworks.h"
+#include "pc_pwrules.h"
 
 extern u16 gearShopMenu2Bitmask[];
 extern u32 gearShopMenu2Bitmask32[];
@@ -993,6 +995,18 @@ void computeGearShopStatChange(s32* diffs, u8* gains, u8 itemId, u8 kind, u8 slo
                     minIdx = i;
                 }
             }
+            /* Perfect Works' fixes: the lowest Def as its parts store it (16 bits; the byte above reads its
+             * high half, 0 under 256) */
+            if (pcPerfectWorks(PW_GEAR_PARTS) && pcPerfectWorksFixes()) {
+                s32 lowest = 0x10000;
+                for (i = 0; i < 3; i++) {
+                    p = &gMenuContext->m330_itemData->m14_gearAccessories[backup[5 + i]];
+                    if (lowest >= pcPwGearArmour(p, 0)) {
+                        lowest = pcPwGearArmour(p, 0);
+                        minIdx = i;
+                    }
+                }
+            }
             gameState.m978_gears[gearId].m9_accessorySlots[minIdx] = itemId;
         }
         break;
@@ -1929,7 +1943,12 @@ void applyGearAccessoryBonuses(MenuContext_330* ctx, u8 gearId) {
     for (j = 0; j < 3; j++) {
         gear->m55_accessoryBonuses[j] = 0;
     }
-    gear->m54_accessoryEtherAmp = 0;
+    /* Perfect Works' fix of the Ether amp the Parts menu lost: the amp stays as the main menu last computed
+     * it. The original-game fix computes it here again instead (below), so its clear stays: never both, or
+     * each recompute would add the amp once more. */
+    if (!pcPerfectWorks(PW_GEAR_SHOP_ETHER_AMP) || pcGameplayOriginalBugFixes()) {
+        gear->m54_accessoryEtherAmp = 0;
+    }
     gear->m7E_statusFlags1 = 0;
     gear->m82_statusFlags3 = 0;
     gear->m86_statusFlags5 &= 0xF000;
@@ -1937,8 +1956,16 @@ void applyGearAccessoryBonuses(MenuContext_330* ctx, u8 gearId) {
     for (i = 0; i < 3; i++) {
         acc = ctx->m14_gearAccessories;
         acc += gear->m9_accessorySlots[i];
-        gear->m40_accessoryDefence += acc->mD_defence;
-        gear->m42_accessoryEtherDefence += acc->mE_etherDefence;
+        /* Perfect Works' parts store Def and EthDef in 16 bits, which its own shop still reads as the
+         * release's bytes (Def under 256 counts 0 here until the main menu recomputes the Gear). With its
+         * fixes the shop reads them as the main menu does. */
+        if (pcPerfectWorks(PW_GEAR_PARTS) && pcPerfectWorksFixes()) {
+            gear->m40_accessoryDefence += pcPwGearArmour(acc, 0);
+            gear->m42_accessoryEtherDefence += pcPwGearArmour(acc, 1);
+        } else {
+            gear->m40_accessoryDefence += acc->mD_defence;
+            gear->m42_accessoryEtherDefence += acc->mE_etherDefence;
+        }
         gear->m44_accessoryWeight += acc->m6_weight;
         gear->m4C += acc->m18;
         gear->m4D_accessoryResponse += acc->m14_response;
@@ -1948,6 +1975,11 @@ void applyGearAccessoryBonuses(MenuContext_330* ctx, u8 gearId) {
         for (j = 0; j < 4; j++) {
             gear->m50_terrainAgility[j] += acc->m10_terrainAgility[j];
         }
+        /* Perfect Works' Deathblower parts, which its shop leaves to the release's handlers (type 6 only for
+         * Deathblower2, 3 and X until the main menu recomputes): with its fixes, the main menu's handler. */
+        if (pcPerfectWorks(PW_GEAR_PARTS) && pcPerfectWorksFixes() && acc->m15_type >= 6 && acc->m15_type <= 8) {
+            pcPwDeathblowerPart(gear, abilities, acc);
+        } else
         switch (acc->m15_type) {
         case 1:
             gear->m7E_statusFlags1 |= acc->m16_value;

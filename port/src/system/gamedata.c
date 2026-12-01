@@ -47,6 +47,7 @@
 #include "cd/cd_internal.h"
 #include "cd/verify.h"
 #include "modsig.h"
+#include "perfectworks.h"
 
 /* build/.../gen/modules.c (tools/pc_link.py): the same structs there. */
 typedef struct {
@@ -376,6 +377,14 @@ int portDataNotice(char* out, size_t size) {
         snprintf(parts + at, sizeof parts - at, "%s%s", k == 0 ? "" : k == count - 1 ? " and " : ", ", seen[k]);
     }
     const char* who = report.mod[0] ? report.mod : "This disc";
+    if (perfectWorksOnDisc() && perfectWorksSetting()) {
+        /* xg-mrj.4: Perfect Works' features are the port's own code (include/pc_perfectworks.h). */
+        snprintf(out, size,
+                 "%s plays as Perfect Works: its data from the disc, and its features as the port's own code "
+                 "(F1 > Gameplay > Perfect Works).",
+                 who);
+        return 1;
+    }
     if (count == 0) {
         snprintf(out, size, "%s is modified. The port plays its changes, all of them data, as the mod made them.",
                  who);
@@ -393,6 +402,49 @@ int portDataNotice(char* out, size_t size) {
 static uint32_t retailHeapStarts[7];
 uint32_t portRetailHeapStart(int mode) {
     return mode >= 0 && mode < 7 ? retailHeapStarts[mode] : 0;
+}
+
+/* perfectworks.h PwModuleBytes over a disc being loaded: its modules' files, and one copy of a module read on
+ * demand (the field menu's 10/05). */
+typedef struct {
+    CdDisc* d;
+    const CdImageInfo* info;
+    const uint8_t* table;
+    const uint8_t* dirs;
+    uint8_t** files;
+    const uint32_t* sizes;
+    uint8_t* copy;
+    uint32_t copySize;
+    int copyDir, copyFile;
+} PwLookup;
+
+static const unsigned char* pwModuleBytes(const char* module, int dir, int file, unsigned* size, void* ctx) {
+    PwLookup* l = ctx;
+    if (dir < 0) {
+        for (int i = 0; i < portModuleCount; i++) {
+            if (l->files[i] != NULL && strcmp(portModuleData[i].name, module) == 0) {
+                *size = l->sizes[i];
+                return l->files[i];
+            }
+        }
+        return NULL;
+    }
+    if (l->copy == NULL || l->copyDir != dir || l->copyFile != file) {
+        PortModuleData copy = {module, dir, file, 0, 0, 0, NULL, 0};
+        char why[256];
+        free(l->copy);
+        l->copySize = 0;
+        l->copy = readModule(l->d, l->info, l->table, l->dirs, &copy, &l->copySize, why, sizeof why);
+        l->copyDir = dir;
+        l->copyFile = file;
+    }
+    *size = l->copySize;
+    return l->copy;
+}
+
+static const unsigned char* noModuleBytes(const char* module, int dir, int file, unsigned* size, void* ctx) {
+    (void)module, (void)dir, (void)file, (void)size, (void)ctx;
+    return NULL;
 }
 
 static int load(const char* image, int apply, char* why, size_t size) {
@@ -414,7 +466,8 @@ static int load(const char* image, int apply, char* why, size_t size) {
     uint8_t* table = readUser(d, TABLE_LBA, TABLE_SIZE, &got);
     uint8_t* dirs = readUser(d, DIRS_LBA, USER_SIZE, &got);
     uint8_t** files = calloc((size_t)portModuleCount, sizeof(*files));
-    int ok = table != NULL && dirs != NULL && files != NULL;
+    uint32_t* sizes = calloc((size_t)portModuleCount, sizeof(*sizes));
+    int ok = table != NULL && dirs != NULL && files != NULL && sizes != NULL;
     if (!ok) {
         fail(why, size, "Cannot read the disc's file table.");
     }
@@ -447,6 +500,7 @@ static int load(const char* image, int apply, char* why, size_t size) {
             ok = 0;
             break;
         }
+        sizes[i] = bytes;
         print = modulePrint(print, m, files[i], bytes);
         int code = changedCode(sig, files[i], bytes);
         unsigned grown = bytes > m->size ? (unsigned)(bytes - m->size) : 0;
@@ -526,6 +580,17 @@ static int load(const char* image, int apply, char* why, size_t size) {
         }
         fprintf(stderr, "gamedata: %zu bytes of module data from %s Disc %d (%s)\n", total, info.region, info.disc,
                 info.boot);
+        /* Perfect Works Build's parts on the disc (perfectworks.h): a PW disc is named and plays differently,
+         * whichever options its patcher was given. */
+        PwLookup look = {d, &info, table, dirs, files, sizes, NULL, 0, -1, -1};
+        perfectWorksDetect(found.changes > 0 ? pwModuleBytes : noModuleBytes, &look);
+        free(look.copy);
+        if (perfectWorksOnDisc()) {
+            if (found.mod[0] == '\0') {
+                snprintf(found.mod, sizeof found.mod, "Perfect Works Build");
+            }
+            found.modPlays |= perfectWorksPlaysDifferently();
+        }
         found.fingerprint = print;
         report = found;
         fprintf(stderr, "gamedata: the disc's modules: %016llx\n", (unsigned long long)print);
@@ -552,6 +617,7 @@ static int load(const char* image, int apply, char* why, size_t size) {
         free(files[i]);
     }
     free(files);
+    free(sizes);
     free(table);
     free(dirs);
     discClose(d);

@@ -13,6 +13,8 @@
 #include "main/dialog.h"
 #include "main/debug_font.h"
 #include "battle/battle.h"
+#include "pc_perfectworks.h"
+#include "pc_pwbattle.h"
 
 extern sBattle800cdd40 partyBattleStats[3] PORT_ALIAS;
 extern sBattle800CEF10 mechaBattleStats[3];
@@ -417,6 +419,10 @@ void drawCircleMenuDefend(s32 arg0) {
     case 4:
     case 6:
     case 7:
+        /* Perfect Works: a Defend turn banks its AP (docs/pwb/battle-statuses.md 10) */
+        if (pcPerfectWorks(PW_DEFEND_AP)) {
+            battleVar2->m2E3_hasAttacked = 1;
+        }
         characterPerformDefendAction(arg0);
         battleVar2->m2EA_notDefending = 0;
         battleVar2->m2DE_actionDone = 1;
@@ -1162,7 +1168,10 @@ void drawGearCircleMenuBooster(s32 arg0) {
     case 7: {
         u8 idx = arg0;
         u16 v = battleEntities.m0_entities[idx].mA4_gear.m80_statusFlags2;
-        if (v & 0x8000) {
+        /* Perfect Works: the Booster is gear.m82 0x8000 (docs/pwb/battle-attacks-gears.md 15) */
+        if (pcPerfectWorks(PW_BOOSTER)) {
+            pwbBoosterToggle(idx);
+        } else if (v & 0x8000) {
             battleEntities.m0_entities[idx].mA4_gear.m80_statusFlags2 = v & 0x7FFF;
             battleEntities.m0_entities[idx].m0_base.m84_statusFlags2[0] &= 0x7FFF;
         } else {

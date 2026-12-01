@@ -16,6 +16,8 @@ extern const char* l10nLanguageCode(int i) __attribute__((weak));
 /* movievideo.c (weak: the regional test links without it). */
 extern void movieVideoBegin(int disc, int clip, int lba, int sectors, int clips) __attribute__((weak));
 extern void movieVideoEnd(void) __attribute__((weak));
+/* pwsubs.c (weak, as above): a movie with Perfect Works' own subtitles, which the captions leave alone. */
+extern int pwSubsMovie(void) __attribute__((weak));
 #include "common.h"
 #include "main/filesystem.h"
 #include <SDL3/SDL.h>
@@ -504,7 +506,10 @@ static const char* cueAt(int which, int disc, int clip, int frame) {
 int regionalCaptionsAvailable(void) { return table(T_US).count>0; }
 static RegionalPackCaption packCaption;
 void regionalSetPackCaptionReader(RegionalPackCaption reader) { packCaption = reader; }
-const char* regionalSubtitle(void) { return regionalCaptionWith(regionalSubtitlesEnabled(),regionalSoundCaptions()); }
+const char* regionalSubtitle(void) {
+    if (pwSubsMovie && pwSubsMovie()) return NULL; /* not two subtitle tracks */
+    return regionalCaptionWith(regionalSubtitlesEnabled(),regionalSoundCaptions());
+}
 const char* regionalCaption(int track) { return regionalCaptionWith(track,0); }
 const char* regionalCaptionWith(int track, int sounds) {
     if (!movie.active) return NULL;

@@ -13220,21 +13220,20 @@ msgstr ""
 
 #: port/src/ui/shaders.cpp
 msgid ""
-"A folder of .slangp presets, RetroArch's shaders_slang or your own: Shader "
+"A folder of .slangp presets, a shaders_slang collection or your own: Shader "
 "preset lists every one under it, by subfolder."
 msgstr ""
-"Un dossier de préréglages .slangp, le shaders_slang de RetroArch ou le "
-"vôtre : Préréglage de shader les liste tous, par sous-dossier."
+"Un dossier de préréglages .slangp, une collection shaders_slang ou le vôtre "
+": Préréglage de shader les liste tous, par sous-dossier."
 
 #: port/src/ui/shaders.cpp
 #, c-format
-msgid "Not set: RetroArch's folder found at %s is used."
-msgstr "Non défini : le dossier de RetroArch trouvé dans %s est utilisé."
+msgid "Not set: the shader folder found at %s is used."
+msgstr "Non défini : le dossier de shaders trouvé dans %s est utilisé."
 
 #: port/src/ui/shaders.cpp
-msgid "Not set, and no RetroArch shader folder was found."
-msgstr ""
-"Non défini, et aucun dossier de shaders de RetroArch n'a été trouvé."
+msgid "Not set, and no installed shader folder was found."
+msgstr "Non défini, et aucun dossier de shaders installé n'a été trouvé."
 
 #: port/src/ui/shaders.cpp
 msgid "No .slangp presets under this folder."
@@ -13433,8 +13432,8 @@ msgstr ""
 "démarrages."
 
 #: port/src/ui/arena.cpp
-msgid "A disc with a mod that changes the game (Perfect Works) plays only against the same disc image; translations play against anyone."
-msgstr "Un disque avec un mod qui change le jeu (Perfect Works) ne joue que contre la même image disque ; les traductions jouent contre tout le monde."
+msgid "A disc with a mod that changes the game plays only against the same disc image; translations play against anyone."
+msgstr "Un disque avec un mod qui change le jeu ne joue que contre la même image disque ; les traductions jouent contre tout le monde."
 
 #: port/src/ui/arena.cpp
 msgid "Your disc is modified: if its mod changes the game, the other player needs the same disc image."
@@ -13461,3 +13460,80 @@ msgstr "Ses données sont jouées telles que le mod les a faites ; ses changemen
 #: port/src/ui/sections.cpp
 msgid "Its changes are data and play as the mod made them."
 msgstr "Ses changements sont des données et sont joués tels que le mod les a faits."
+
+#: port/src/ui/sections.cpp
+msgid "Perfect Works"
+msgstr "Perfect Works"
+
+#: port/src/ui/sections.cpp
+msgid "Perfect Works fixes"
+msgstr "Corrections de Perfect Works"
+
+#: port/src/ui/sections.cpp
+msgid "bug fixes"
+msgstr "corrections de bogues"
+
+#: port/src/ui/sections.cpp
+msgid "battle rules"
+msgstr "règles de combat"
+
+#: port/src/ui/sections.cpp
+msgid "no battle flashes"
+msgstr "sans flashs en combat"
+
+#: port/src/ui/sections.cpp
+msgid "Basic arena"
+msgstr "arène Basic"
+
+#: port/src/ui/sections.cpp
+msgid "arena names"
+msgstr "noms de l'arène"
+
+#: port/src/ui/sections.cpp
+msgid "fast text"
+msgstr "texte rapide"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese controls"
+msgstr "commandes japonaises"
+
+#: port/src/ui/sections.cpp
+msgid "movie subtitles"
+msgstr "sous-titres des films"
+
+#: port/src/ui/sections.cpp
+msgid "half encounters"
+msgstr "moitié moins de combats"
+
+#: port/src/ui/sections.cpp
+msgid "story mode"
+msgstr "mode histoire"
+
+#: port/src/ui/sections.cpp
+msgid "Gear parts"
+msgstr "pièces de Gear"
+
+#: port/src/ui/sections.cpp
+msgid "Gear shop Ether amp"
+msgstr "ampli d'Éther de la boutique de Gears"
+
+#: port/src/ui/sections.cpp
+msgid "names' final s"
+msgstr "le s final des noms"
+
+#: port/src/ui/sections.cpp
+msgid "battle dialogue"
+msgstr "dialogues de combat"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Plays this Perfect Works Build disc as Perfect Works, its features as the port's own code. On this disc: %s. Off: the disc's data on the original game's rules."
+msgstr "Joue ce disque Perfect Works Build comme Perfect Works, ses fonctions écrites dans le code du portage. Sur ce disque : %s. Désactivé : les données du disque avec les règles du jeu original."
+
+#: port/src/ui/sections.cpp
+msgid "Where Perfect Works' own program does not do what its documents describe, plays it as they describe. Off: as Perfect Works ships."
+msgstr "Là où le programme de Perfect Works ne fait pas ce que décrivent ses documents, joue comme ils le décrivent. Désactivé : tel que Perfect Works est publié."
+
+#: port/src/ui/sections.cpp
+msgid "It plays as Perfect Works: its data, and its features as the port's own code."
+msgstr "Il est joué comme Perfect Works : ses données, et ses fonctions dans le code du portage."

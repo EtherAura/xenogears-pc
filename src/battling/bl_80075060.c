@@ -350,6 +350,11 @@ void updateBattlingRound(BattlingGear* a, BattlingGear* b) {
         if (battlingRoundWinner == 2) {
             printBattlingTextCentered("DRAW GAME");
         } else {
+#ifdef PLATFORM_PC
+            if (pcPwArena()) {
+                printBattlingTextCentered(pcPwArenaKoBanner()); /* Perfect Works' banner */
+            } else
+#endif
             printBattlingTextCentered("KNOCK OUT!!");
         }
     } else if (a->mD0_status.flags & 0x800000) {
@@ -579,6 +584,12 @@ s32 checkBattlingGearHits(BattlingGear* g) {
         if (found) {
             g->m918_glow = 0xFF;
             g->mD4_cues.flags |= 0x20;
+#ifdef PLATFORM_PC
+            if (pcPwArena()) {
+                t = pcPwArenaProjectileHit(g, h, &hit, &type); /* back hits, guard, a downed Gear (pwb_arena.c) */
+                goto done;
+            }
+#endif
             t = (s16)h->m3C_damage;
             if ((u32)(((ratan2(h->m20_velocity.vx, h->m20_velocity.vz) - g->m54_rotY) & 0xFFF) - 0x601) >= 0x3FF) {
                 if (g->mD0_status.flags & 4) {
@@ -640,7 +651,11 @@ s32 checkBattlingGearHits(BattlingGear* g) {
             g->mD8_opponent->mD0_status.flags &= ~0x4000000;
             hit.vx = battlingHitPointX;
             hit.vz = battlingHitPointZ;
+#ifdef PLATFORM_PC
+            if (!pcPwArenaMeleeHit(g, s) && (g->mD0_status.flags & 4)) { /* Perfect Works: a downed Gear does not guard */
+#else
             if (g->mD0_status.flags & 4) {
+#endif
                 playBattlingGearHitSound(g, 15, &hit, 1);
                 t = s->m44_hit.b.m47_damage >> 1;
                 battlingHitSparkPos = hit;
@@ -659,6 +674,9 @@ s32 checkBattlingGearHits(BattlingGear* g) {
             g->mC8_comboTimer = t;
             g->mE8_stun += t * 6 / 5;
             g->m916_stagger += t * 6 / 5;
+#ifdef PLATFORM_PC
+            pcPwArenaMeleeTimer(g); /* Perfect Works: the timer is the new stun */
+#endif
             g->m91C_lastHitPoint = hit;
             if (t != 0) {
                 hits++;
@@ -736,6 +754,11 @@ void beginBattlingGearFrame(BattlingGear* g) {
     setBattlingTextPos(!g->mD0_status.bits.b27_side ? 0x28 : 0xF0, 0x28);
     if (g->m9C3_move != 0) {
         battlingSideStates[g->mD0_status.bits.b27_side].m0_text = battlingMoveNames[g->m9C3_move];
+#ifdef PLATFORM_PC
+        if (pcPwArena()) {
+            battlingSideStates[g->mD0_status.bits.b27_side].m4_strength = pcPwArenaMoveDamage(g);
+        } else
+#endif
         battlingSideStates[g->mD0_status.bits.b27_side].m4_strength = g->m1600_def->mA_moves[g->m9C3_move - 1] * g->m1600_def->m0_power / 100;
     }
 }
@@ -847,12 +870,19 @@ s32 readBattlingGearPadInput(BattlingGear* g) {
     if (held & 0x40) {
         g->mD0_status.flags |= 0x8000;
     }
+#ifdef PLATFORM_PC
+    if (pressed & pcPwArenaBlankButtons()) {
+#else
     if (pressed & 0x40) {
+#endif
         clearBattlingGearInput(g);
     }
     decel = g->m9C_decel;
     if (held & 4) {
         g->mD0_status.flags |= 2;
+#ifdef PLATFORM_PC
+        if (!pcPwArena()) /* Perfect Works: a guarding Gear keeps its queue (attacks, back dashes) */
+#endif
         clearBattlingGearInput(g);
         decel *= 4;
         g->mD0_status.flags |= 0x100;
@@ -1108,6 +1138,9 @@ s32 readBattlingGearPadInput(BattlingGear* g) {
 }
 
 s32 updateBattlingGearHealth(BattlingGear* g) {
+#ifdef PLATFORM_PC
+    s32 pcStun0;
+#endif
 
     if (g->mC2_flash != 0) {
         g->mC2_flash -= 16;
@@ -1115,6 +1148,10 @@ s32 updateBattlingGearHealth(BattlingGear* g) {
     if (g->mC4_moveState == 5) {
         IMPLICIT_RETURN(0);
     }
+#ifdef PLATFORM_PC
+    pcStun0 = g->mE8_stun;
+    pcPwArenaStunCap(g); /* Perfect Works: 15 while guarding */
+#endif
     if (g->mE8_stun > 20) {
         g->mE8_stun = 20;
     }
@@ -1123,6 +1160,11 @@ s32 updateBattlingGearHealth(BattlingGear* g) {
     } else {
         g->mD0_status.flags &= ~0x1000;
     }
+#ifdef PLATFORM_PC
+    if (pcPwArena()) {
+        pcPwArenaStaggerDrain(g, pcStun0); /* held while stunned, then 2 a frame */
+    } else
+#endif
     if (g->m916_stagger != 0) {
         g->m916_stagger--;
     }
@@ -1144,6 +1186,11 @@ s32 updateBattlingGearHealth(BattlingGear* g) {
     if (g->mCA_downTimer != 0) {
         g->mCA_downTimer--;
     }
+#ifdef PLATFORM_PC
+    if (pcPwArena()) {
+        pcPwArenaCool(g); /* terrain standing or moving, 6 moving */
+    } else
+#endif
     if (g->mB6_gauge != 0) {
         if (g->mC4_moveState & 1) {
             if ((g->mD0_status.flags & 0x60000000) == 0x60000000) {
@@ -1270,6 +1317,11 @@ void knockBattlingGearDown(BattlingGear* g, s32 angle, s32 shift, s32 dy) {
     g->m4E_lastAnimation = 0xFF;
     g->mCA_downTimer = 0x3C;
     g->m916_stagger = 0x28;
+#ifdef PLATFORM_PC
+    if (pcPwArena()) {
+        g->m916_stagger = 0; /* Perfect Works: the combo stun starts again */
+    }
+#endif
     g->mE8_stun = 0x28;
     g->mC4_moveState = 4;
     g->mC5_action = 0;
@@ -1339,6 +1391,12 @@ s32 reactBattlingGearToHit(BattlingGear* g) {
     if (getBattlingDistanceXZ(&g->m0_position, &g->mD8_opponent->m0_position) < getBattlingDistanceXZ(&g->m974_hitPoint, &g->mD8_opponent->m0_position)) {
         angle += 0x800;
     }
+#ifdef PLATFORM_PC
+    if (pcPwArena()) {
+        rumble = pcPwArenaReact(g, angle); /* the attacker's combo-stun limit, 5 melee hits */
+        goto end;
+    }
+#endif
     k = 1;
     switch ((g->m100_hitType - 1) & 7) {
     case 2:
@@ -1434,8 +1492,18 @@ s32 updateBattlingGearActions(BattlingGear* g) {
                 g->mD0_status.flags |= 1;
                 g->mC5_action = 2;
                 g->m84_move = cmd;
+#ifdef PLATFORM_PC
+                if (pcPwArena()) {
+                    g->m644_moveDamage = pcPwArenaMoveDamage(g); /* Perfect Works: no damage percent */
+                } else
+#endif
                 g->m644_moveDamage = g->m1600_def->mA_moves[g->m9C3_move - 1] * g->m1600_def->m0_power / 100;
             } else {
+#ifdef PLATFORM_PC
+                if (pcPwArena()) {
+                    g->m914_inputLock = 0; /* Perfect Works: no lockout */
+                } else
+#endif
                 g->m914_inputLock = 15;
                 clearBattlingGearInput(g);
             }
@@ -1545,13 +1613,22 @@ s32 updateBattlingGearActions(BattlingGear* g) {
         g->m48_speed = 0;
         break;
     }
+#ifdef PLATFORM_PC
+    if (pcPwArena()) {
+        g->m40_moveSpeed = pcPwArenaMoveSpeed(g); /* Perfect Works: the Gear's own speed */
+    } else
+#endif
     g->m40_moveSpeed = (g->m48_speed * g->m15F0_moveScale * g->m15F2_speedScale) >> 16;
     if (!(g->mD0_status.flags & 0x8000)) {
         g->mD4_cues.flags &= ~0x40;
     }
     if ((g->mD0_status.flags & 0x8000) && g->mC5_action == 0 && !(g->mD4_cues.flags & 0x40) && g->m40_moveSpeed > 0x30
         && g->mC4_moveState != 2 && g->mC4_moveState != 3) {
+#ifdef PLATFORM_PC
+        if (addBattlingGearGauge(g, pcPwArenaDashHeat(g), 2)) {
+#else
         if (addBattlingGearGauge(g, 0x20, 2)) {
+#endif
             g->m40_moveSpeed *= 2;
             g->m52_moveAnimSpeed *= 2;
         } else {
@@ -1879,6 +1956,9 @@ void initBattlingGear(BattlingGear* gear) {
     gear->m910_damageSfxTimer = 0;
     gear->mC0_hpBar = 0x7F;
     gear->mC1_bar = 0x7F;
+#ifdef PLATFORM_PC
+    pcPwArenaInitGear(gear); /* Perfect Works: each Gear's HP, Ether cost, mobility (before initBattlingAi) */
+#endif
     gear->m970_hitDamage = 0;
     gear->m9C3_move = 0;
     gear->mE8_stun = 0;

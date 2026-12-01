@@ -11,6 +11,8 @@
 #include "main/memory.h"
 #include "pc_gameplay.h"
 #include "pc_glyph.h"
+#include "pc_perfectworks.h"
+#include "pc_pwrules.h"
 
 void debugGiveAllItems(void);
 void debugUnlockAllAbilities(void);
@@ -144,7 +146,10 @@ s32 applyItemToCharacter(MenuContext_330* ctx, u8 charId, u8 itemId) {
     if (c->m50_MP > c->m52_MaxMP) {
         c->m50_MP = c->m52_MaxMP;
     }
-    if (item->mA_flags & 4) {
+    /* Perfect Works' Drives: each boosted stat capped on its own, two stats more (agility, learning rate). */
+    if ((item->mA_flags & 4) && pcPerfectWorks(PW_DRIVES)) {
+        pcPwStatItem(c, item->m8_amount, item->mC_flags);
+    } else if (item->mA_flags & 4) {
         if (item->mC_flags & 0x8000) {
             c->m58_attack += item->m8_amount;
         }
@@ -393,7 +398,8 @@ void setupStatusMenuForCharacter2(MenuContext_330* ctx, u8 charId) {
         ctx->mB8_computedStats[5] = 250;
     }
     if (ctx->mB8_computedStats[6] > 20) {
-        ctx->mB8_computedStats[6] = 16;
+        /* Perfect Works shows 20 there (its SPD Drives), the release 16 */
+        ctx->mB8_computedStats[6] = pcPerfectWorks(PW_DRIVES) ? 20 : 16;
     }
 }
 
@@ -586,8 +592,14 @@ void applyGearAccessoryBonuses(MenuContext_330* ctx, u8 gearId) {
     for (i = 0; i < 3; i++) {
         acc = ctx->m14_gearAccessories;
         acc += gear->m9_accessorySlots[i];
-        gear->m40_accessoryDefence += acc->mD_defence;
-        gear->m42_accessoryEtherDefence += acc->mE_etherDefence;
+        /* Perfect Works' parts: Def and EthDef in 16 bits (its Extra Ar DX gives 800) */
+        if (pcPerfectWorks(PW_GEAR_PARTS)) {
+            gear->m40_accessoryDefence += pcPwGearArmour(acc, 0);
+            gear->m42_accessoryEtherDefence += pcPwGearArmour(acc, 1);
+        } else {
+            gear->m40_accessoryDefence += acc->mD_defence;
+            gear->m42_accessoryEtherDefence += acc->mE_etherDefence;
+        }
         gear->m44_accessoryWeight += acc->m6_weight;
         gear->m4C += acc->m18;
         gear->m4D_accessoryResponse += acc->m14_response;
@@ -595,6 +607,11 @@ void applyGearAccessoryBonuses(MenuContext_330* ctx, u8 gearId) {
         for (j = 0; j < 4; j++) {
             gear->m50_terrainAgility[j] += acc->m10_terrainAgility[j];
         }
+        /* Perfect Works' Deathblower parts: one handler for types 6 to 8, the combos their value names, an
+         * attack bonus besides */
+        if (pcPerfectWorks(PW_GEAR_PARTS) && acc->m15_type >= 6 && acc->m15_type <= 8) {
+            pcPwDeathblowerPart(gear, abilities, acc);
+        } else
         switch (acc->m15_type) {
         case 1:
             gear->m7E_statusFlags1 |= acc->m16_value;

@@ -12127,20 +12127,20 @@ msgstr ""
 
 #: port/src/ui/shaders.cpp
 msgid ""
-"A folder of .slangp presets, RetroArch's shaders_slang or your own: Shader "
+"A folder of .slangp presets, a shaders_slang collection or your own: Shader "
 "preset lists every one under it, by subfolder."
 msgstr ""
-"RetroArch の shaders_slang か自分で用意した、.slangp "
+"shaders_slang のコレクションか自分で用意した、.slangp "
 "プリセットのフォルダ。「シェーダーのプリセット」に、その中のすべてがサブフォルダごとに出ます。"
 
 #: port/src/ui/shaders.cpp
 #, c-format
-msgid "Not set: RetroArch's folder found at %s is used."
-msgstr "未設定: 見つかった RetroArch のフォルダ %s を使います。"
+msgid "Not set: the shader folder found at %s is used."
+msgstr "未設定: 見つかったシェーダーのフォルダ %s を使います。"
 
 #: port/src/ui/shaders.cpp
-msgid "Not set, and no RetroArch shader folder was found."
-msgstr "未設定で、RetroArch のシェーダーのフォルダも見つかりません。"
+msgid "Not set, and no installed shader folder was found."
+msgstr "未設定で、インストール済みのシェーダーのフォルダも見つかりません。"
 
 #: port/src/ui/shaders.cpp
 msgid "No .slangp presets under this folder."
@@ -12318,8 +12318,8 @@ msgstr ""
 "ディスクのフォルダにありません。そのイメージ (.bin ファイル) を選んでください。すぐにドライブに入り、次からの起動でも使われます。"
 
 #: port/src/ui/arena.cpp
-msgid "A disc with a mod that changes the game (Perfect Works) plays only against the same disc image; translations play against anyone."
-msgstr "ゲームを変えるMOD(Perfect Works)入りのディスクは、同じディスクイメージとしか対戦できません。翻訳はどれとでも対戦できます。"
+msgid "A disc with a mod that changes the game plays only against the same disc image; translations play against anyone."
+msgstr "ゲームを変えるMOD入りのディスクは、同じディスクイメージとしか対戦できません。翻訳はどれとでも対戦できます。"
 
 #: port/src/ui/arena.cpp
 msgid "Your disc is modified: if its mod changes the game, the other player needs the same disc image."
@@ -12346,3 +12346,80 @@ msgstr "データはMODのとおりに動きますが、ゲームのプログラ
 #: port/src/ui/sections.cpp
 msgid "Its changes are data and play as the mod made them."
 msgstr "変更はすべてデータで、MODのとおりに動きます。"
+
+#: port/src/ui/sections.cpp
+msgid "Perfect Works"
+msgstr "Perfect Works"
+
+#: port/src/ui/sections.cpp
+msgid "Perfect Works fixes"
+msgstr "Perfect Works の修正"
+
+#: port/src/ui/sections.cpp
+msgid "bug fixes"
+msgstr "バグ修正"
+
+#: port/src/ui/sections.cpp
+msgid "battle rules"
+msgstr "バトルのルール"
+
+#: port/src/ui/sections.cpp
+msgid "no battle flashes"
+msgstr "バトルの点滅なし"
+
+#: port/src/ui/sections.cpp
+msgid "Basic arena"
+msgstr "Basic アリーナ"
+
+#: port/src/ui/sections.cpp
+msgid "arena names"
+msgstr "アリーナの名前"
+
+#: port/src/ui/sections.cpp
+msgid "fast text"
+msgstr "高速テキスト"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese controls"
+msgstr "日本版の操作"
+
+#: port/src/ui/sections.cpp
+msgid "movie subtitles"
+msgstr "ムービーの字幕"
+
+#: port/src/ui/sections.cpp
+msgid "half encounters"
+msgstr "エンカウント半減"
+
+#: port/src/ui/sections.cpp
+msgid "story mode"
+msgstr "ストーリーモード"
+
+#: port/src/ui/sections.cpp
+msgid "Gear parts"
+msgstr "ギアのパーツ"
+
+#: port/src/ui/sections.cpp
+msgid "Gear shop Ether amp"
+msgstr "ギアショップのエーテル増幅"
+
+#: port/src/ui/sections.cpp
+msgid "names' final s"
+msgstr "名前の最後の s"
+
+#: port/src/ui/sections.cpp
+msgid "battle dialogue"
+msgstr "バトル中の会話"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Plays this Perfect Works Build disc as Perfect Works, its features as the port's own code. On this disc: %s. Off: the disc's data on the original game's rules."
+msgstr "この Perfect Works Build のディスクを Perfect Works として遊びます。その機能は移植版自身のコードで動きます。このディスクにあるもの: %s。オフ: ディスクのデータを元のゲームのルールで遊びます。"
+
+#: port/src/ui/sections.cpp
+msgid "Where Perfect Works' own program does not do what its documents describe, plays it as they describe. Off: as Perfect Works ships."
+msgstr "Perfect Works 自体のプログラムが説明書どおりに動かないところを、説明どおりに動かします。オフ: Perfect Works の配布版のとおりに動きます。"
+
+#: port/src/ui/sections.cpp
+msgid "It plays as Perfect Works: its data, and its features as the port's own code."
+msgstr "Perfect Works として動きます。データはディスクから、機能は移植版自身のコードで動きます。"

@@ -252,6 +252,9 @@ int main(int argc, char** argv) {
     CHECK(cdFindImageBeside(game, "US", 1, found, sizeof found) && !strcmp(found, game));
     CHECK(!cdFindImageBeside(game, "US", 2, found, sizeof found));
     CHECK(!cdFindImageBeside("", "JP", 1, found, sizeof found) && !cdFindImageBeside(NULL, "JP", 1, found, sizeof found));
+    /* An image picked as an open file (Android: /proc/self/fd/N) has no folder to search: walking
+     * /proc/self (its root is /) never ended (xg-upqh). */
+    CHECK(!cdFindImageBeside("/proc/self/fd/0", "JP", 1, found, sizeof found));
     /* Optional compatibility check with player-provided Atelier 1.1 images, Perfect Works 0.11.4 full presets
      * given as pw:<path> (xg-g0ra.7), 737's Chinese J2C 1.21 images as j2c:<path> and Megera's Russian discs as
      * ru:<path>: read as text sources and named; the first three are game discs too, whose data plays on the

@@ -15,6 +15,11 @@ void moviePackFrame(int frame, int x0, int y0, int x1, int y1, int rgb24);
 void moviePackSlice(int frame, int x0, int y0, int x1, int y1, int fx0, int fy0, int fx1, int fy1, int rgb24);
 void moviePackEnd(void);
 s32 getCurrentDiscNumber(void);
+#include "pc_pwrules.h"
+/* the movie's file and directory (startStrPlayback), for Perfect Works' subtitles */
+extern u16 strFileIndex;
+extern s32 strDirectory;
+extern s32 strDirectoryOffset;
 #include "video_player/video_player.h"
 
 void setCdVolume(s32 vol, s32 time);
@@ -90,6 +95,10 @@ void uploadStrSliceToVram(void) {
     strDecEnv.m30_slice[strDecEnv.m2C_sliceId].h = h;
     strDecEnv.mC_imgId = 1 - strDecEnv.mC_imgId;
     if (strDecEnv.m30_slice[strDecEnv.m2C_sliceId].x >= strDecEnv.m1C_rect[strDecEnv.m2C_sliceId].w) {
+        pcPwSubsFrame(strFileIndex, strDirectory + strDirectoryOffset, strDecodingFrame,
+                      strDecEnv.m1C_rect[strDecEnv.m2C_sliceId].x, strDecEnv.m1C_rect[strDecEnv.m2C_sliceId].y,
+                      strDecEnv.m1C_rect[strDecEnv.m2C_sliceId].w, strDecEnv.m1C_rect[strDecEnv.m2C_sliceId].h,
+                      strColorMode & 1, strSingleSliceMode);
         regionalMovieFrame(strDecodingFrame);
         moviePackFrame(strDecodingFrame, strDecEnv.m1C_rect[strDecEnv.m2C_sliceId].x,
                        strDecEnv.m1C_rect[strDecEnv.m2C_sliceId].y, strDecEnv.m1C_rect[strDecEnv.m2C_sliceId].w,
@@ -449,6 +458,7 @@ void startStrStreamRead(s32 fileIndex, s32 offset, s32 count, s32 mode, CdlLOC* 
 void stopStrPlayback(void) {
     regionalMovieEnd();
     moviePackEnd();
+    pcPwSubsStop();
     setCdVolume(0, 0);
     stopCdRead(0);
     DecDCToutCallback(0);
