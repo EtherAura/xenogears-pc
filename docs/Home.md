@@ -23,7 +23,7 @@ like the PlayStation version.
 | [Display](display.md) | Widescreen, higher resolutions and filters, smoothed motion, the performance overlay |
 | [Gameplay](gameplay.md) | Battle speed, battles, memory cards, save states and rewind, controls and audio |
 | [Bug fixes](bugfixes.md) | The original game's bugs that the Original-game bug fixes option corrects |
-| [Translations](translations.md) | How to select translated game text and which fan patches worked on each disc |
+| [Translations and mods](translations.md) | How to select translated game text, which fan patches worked on each disc, and how a disc patched with Perfect Works Build plays |
 | [Packs](packs.md) | Replacement textures, sprites, text and portraits: choosing, installing and making them |
 | [Extras](extras.md) | Jukebox, bestiary, gallery, model and map viewers |
 

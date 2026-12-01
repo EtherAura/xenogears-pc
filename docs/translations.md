@@ -1,10 +1,12 @@
 English | [日本語](translations-ja.md)
 
-# Playing with translated text
+# Translations and mods
 
 The US download plays in English. Start the game from your original US
 discs and select the patched copies as a source for translated text, fonts
 and labels. In v2026.11.20 and later, choose the translation under **Language**.
+A disc patched with Perfect Works Build plays too: see
+[Perfect Works Build](#perfect-works-build).
 
 ## Choose a translation
 
@@ -97,7 +99,7 @@ text, and players with different translations play together. A mod that
 changes the game itself, such as Perfect Works, plays online only against the
 same disc image.
 
-### Perfect Works Build
+## Perfect Works Build
 
 A disc patched with Perfect Works Build 0.11.4, made from your own copy with
 the team's patcher, plays with Perfect Works' features: its battle rules, its
