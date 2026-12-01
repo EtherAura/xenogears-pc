@@ -32,6 +32,7 @@ extern "C" {
 #include "extras/bestiary_data.h"
 #include "system/arena_roster.h"
 #include "system/arena.h"
+#include "system/gamedata.h"
 #include "system/netplay.h"
 #include "system/pad.h"
 #include "system/settings.h"
@@ -1167,6 +1168,12 @@ void endText(const char* d, char* out, size_t size) {
     for (const auto& e : ends) {
         if (strncmp(d, e.word, strlen(e.word)) == 0 && (d[strlen(e.word)] == '\0' || d[strlen(e.word)] == ' ')) {
             snprintf(out, size, "%s", tr(e.text));
+            if (strcmp(e.word, "disc") == 0) {
+                size_t n = strlen(out);
+                snprintf(out + n, size - n, " %s",
+                         tr("A disc with a mod that changes the game (Perfect Works) plays only against the same "
+                            "disc image; translations play against anyone."));
+            }
             return;
         }
     }
@@ -1190,6 +1197,12 @@ void endText(const char* d, char* out, size_t size) {
     }
     if (strncmp(d, "desync ", 7) == 0) {
         snprintf(out, size, tr("The two games went apart at vblank %s, so the session stopped."), rest);
+        if (portDataReport()->changes > 0) {
+            size_t n = strlen(out);
+            snprintf(out + n, size - n, " %s",
+                     tr("Your disc is modified: if its mod changes the game, the other player needs the same disc "
+                        "image."));
+        }
     } else if (strncmp(d, "exit ", 5) == 0) {
         snprintf(out, size, tr("The session's window closed (exit code %s)."), rest);
     } else if (strncmp(d, "start ", 6) == 0) {
@@ -1356,6 +1369,21 @@ void onlineBlock(OnlineMatch mode) {
         skin::endCombo();
     }
     hint("Use the same game version, disc and session code.");
+    // A modified disc (system/gamedata.h, xg-mrj.4.10): the other player needs that very image.
+    const PortDataReport* disc = portDataReport();
+    if (disc->changes > 0) {
+        char line[256];
+        if (disc->modPlays) {
+            snprintf(line, sizeof line, tr("Your disc is %s: the other player needs the same disc image."), disc->mod);
+        } else {
+            snprintf(line, sizeof line, "%s",
+                     tr("Your disc is modified: if its mod changes the game, the other player needs the same disc "
+                        "image."));
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, skin::textWarning); // in the game's gold, as the menu's warnings
+        ImGui::TextWrapped("%s", line);
+        ImGui::PopStyleColor();
+    }
     if (mode == OnlineBattling) hint("After connecting, choose BONUS BATTLING, then Player 1 vs Player 2.");
     opt::row(N_("Session code"));
     ImGui::SetNextItemWidth(-1);

@@ -151,7 +151,10 @@ session word (UDP port 7461 by default). In party vs party each player brings a
 party from a save on their own machine; the other player's party is not
 verified, only kept within the game's ranges, and the host's battle music,
 battle stage and Opponent's HP and EP hold for both. The mirror match is on one
-machine for now.
+machine for now. Each player keeps their own text language, and players with
+different translations play together, patched discs included; loading from the
+disc is faster in a session. A mod that changes the game itself, such as
+Perfect Works, needs the same disc image on both sides.
 
 ![Battling from the battle arena](img/extras-battling.webp)
 

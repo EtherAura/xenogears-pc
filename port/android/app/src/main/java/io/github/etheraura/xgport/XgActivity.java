@@ -17,6 +17,12 @@
 // (port/src/system/android.c androidBiosAsk). A choice made while the game
 // runs is opened here and taken by the game (takeBios).
 //
+// The other disc, when the folder lacks it (xg-ve5y), is a file the player
+// chooses when the game asks for it (or in the menu): opened here and taken
+// by the game (takeDisc), which reads what is on it; once the game has it as
+// the other disc it is kept (keepDisc, the grant too) and passed with the
+// folder's images at every start.
+//
 // Packs (texture-packs/, ui-packs/... : port/src/system/engine.c) are read
 // from the app's own folder (Android/data/<package>/files). The player
 // copies one in from a folder picked in the menu (Packs > Copy in a pack:
@@ -24,7 +30,8 @@
 //
 // The game's menu calls chooseDiscFolder, discFolder, copyPack, packCopyStatus,
 // cancelPackCopy, chooseBiosFile, useFolderBios, useNoBios, biosAskOff,
-// takeBios and biosName (port/src/system/android.c); a new disc folder applies at
+// takeBios, biosName, chooseDiscImage, takeDisc and keepDisc
+// (port/src/system/android.c); a new disc folder applies at
 // the next start. The update check (a build with the updater: port/src/update)
 // fetches with updateFetch. The game itself starts before the picker returns (SDL starts
 // it as soon as the surface first comes up), so when a folder arrives while the
@@ -42,6 +49,9 @@
 //   --ez discs-picker true   asks for the disc folder again
 //   --es discs-dir PATH      images from a folder the app can read directly (its own
 //                            storage: tests), passed the same way, without the picker
+//   --es disc-pick PATH      the file chooseDiscImage gives, one the app reads directly
+//                            (its own storage: tests), without the picker; a debuggable
+//                            build only (testBuild)
 //   --es pack-dir PATH --es pack-kind texture
 //                            copies a pack in from a folder the app reads directly (its
 //                            own storage: tests), as Packs > Copy in a pack does from a
@@ -57,6 +67,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.UriPermission;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.database.Cursor;
 import android.graphics.Rect;
 import android.net.Uri;
@@ -91,7 +102,10 @@ public class XgActivity extends SDLActivity {
     private static final int PICK_DISC_FOLDER = 0x5847;
     private static final int PICK_PACK = 0x5848;
     private static final int PICK_BIOS = 0x5849;
+    private static final int PICK_DISC = 0x584A;
     private static final String PREFS = "xgport";
+    private static final String DISC_DOC = "discDoc"; // the other disc chosen in the game: its URI (or a test's path)
+    private static final String DISC_NAME = "discName";
     private static final String DISC_TREE = "discTree";
     private static final String BIOS_DOC = "biosDoc"; // the chosen file's URI, or BIOS_NONE
     private static final String BIOS_NAME = "biosName";
@@ -104,6 +118,10 @@ public class XgActivity extends SDLActivity {
     // "error|nopicker|", "cancel|", or "" while nothing is owed.
     private static volatile String biosShown = "";
     private final AtomicReference<String> biosAnswer = new AtomicReference<>("");
+    // The other disc's answer to take (takeDisc): "ok|FD|NAME", "error|open|NAME", "error|nopicker|",
+    // "cancel|", or "" while nothing is owed; and the file given, until the game keeps it (keepDisc).
+    private final AtomicReference<String> discAnswer = new AtomicReference<>("");
+    private volatile String discGiven, discGivenName;
     private String packKind = "texture";
     // The game started with no disc image from the chosen folder (getArguments, on SDL's thread).
     private volatile boolean startedWithoutDisc;
@@ -252,6 +270,9 @@ public class XgActivity extends SDLActivity {
             scan(getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), "", 0, args, found);
         }
         startedWithoutDisc = dir == null && !args.contains("--image");
+        if (args.contains("--image")) {
+            chosenDiscArgument(args);
+        }
         biosArguments(args, found, dir == null && tree != null);
         return args.toArray(new String[0]);
     }
@@ -333,12 +354,17 @@ public class XgActivity extends SDLActivity {
             return null;
         }
         Uri doc = Uri.parse(saved);
+        return granted(doc) ? doc : null;
+    }
+
+    /** A file's read grant is still held (kept with takePersistableUriPermission). */
+    private boolean granted(Uri doc) {
         for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
             if (p.getUri().equals(doc) && p.isReadPermission()) {
-                return doc;
+                return true;
             }
         }
-        return null;
+        return false;
     }
 
     private int openDoc(Uri doc) {
@@ -346,7 +372,16 @@ public class XgActivity extends SDLActivity {
             ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(doc, "r");
             return pfd != null ? pfd.detachFd() : -1;
         } catch (Exception e) {
-            Log.w(TAG, "bios: " + doc + ": " + e);
+            Log.w(TAG, "open: " + doc + ": " + e);
+            return -1;
+        }
+    }
+
+    private static int openFile(File f) {
+        try {
+            return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).detachFd();
+        } catch (Exception e) {
+            Log.w(TAG, "open: " + f + ": " + e);
             return -1;
         }
     }
@@ -447,6 +482,92 @@ public class XgActivity extends SDLActivity {
         answerBios("ok|" + fd + "|" + name);
     }
 
+    // ---- the other disc -----------------------------------------------------------
+
+    /** The other disc chosen in the game, after the folder's images: the loader keeps the first
+     *  image of each disc, so one put in the folder since wins. */
+    private void chosenDiscArgument(ArrayList<String> args) {
+        String saved = prefs().getString(DISC_DOC, null);
+        if (saved == null) {
+            return;
+        }
+        int fd = -1;
+        if (saved.startsWith("/")) {
+            if (testBuild()) fd = openFile(new File(saved)); // a test's (disc-pick)
+        } else if (granted(Uri.parse(saved))) {
+            fd = openDoc(Uri.parse(saved));
+        }
+        if (fd < 0) {
+            Log.w(TAG, "discs: the chosen other disc cannot be opened (" + prefs().getString(DISC_NAME, saved) + ")");
+            return;
+        }
+        args.add("--image");
+        args.add(fd + ":" + prefs().getString(DISC_NAME, "disc"));
+    }
+
+    /** An answer for the game; one it did not take is dropped (its descriptor closed). */
+    private void answerDisc(String text) {
+        String old = discAnswer.getAndSet(text);
+        if (old.startsWith("ok|")) {
+            try {
+                ParcelFileDescriptor.adoptFd(Integer.parseInt(old.split("\\|", 3)[1])).close();
+            } catch (Exception e) {
+                Log.w(TAG, "discs: " + e);
+            }
+        }
+    }
+
+    private void pickDisc() {
+        String test = testBuild() ? getIntent().getStringExtra("disc-pick") : null;
+        if (test != null) {
+            File f = new File(test);
+            discGiven(test, f.getName(), openFile(f));
+            return;
+        }
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("*/*");
+        pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        Uri tree = discTree(); // the picker opens in the disc folder
+        if (tree != null) {
+            pick.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                          DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)));
+        }
+        try {
+            startActivityForResult(pick, PICK_DISC);
+        } catch (Exception e) {
+            Log.w(TAG, "no file picker: " + e);
+            answerDisc("error|nopicker|");
+        }
+    }
+
+    /** The picker's file, opened and handed to the game, which reads what is on it. */
+    private void discPicked(Uri doc) {
+        if (doc == null) {
+            answerDisc("cancel|");
+            return;
+        }
+        String name = "disc";
+        String[] columns = {OpenableColumns.DISPLAY_NAME};
+        try (Cursor c = getContentResolver().query(doc, columns, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
+        } catch (Exception e) {
+            Log.w(TAG, "discs: " + e);
+        }
+        discGiven(doc.toString(), name, openDoc(doc));
+    }
+
+    private void discGiven(String doc, String name, int fd) {
+        if (fd < 0) {
+            answerDisc("error|open|" + name);
+            return;
+        }
+        discGiven = doc;
+        discGivenName = name;
+        Log.i(TAG, "discs: " + name + " given to the game");
+        answerDisc("ok|" + fd + "|" + name);
+    }
+
     // ---- the disc folder ----------------------------------------------------------
 
     private void pickDiscFolder() {
@@ -545,6 +666,51 @@ public class XgActivity extends SDLActivity {
     /** The BIOS image the game has as the player knows it ("" for none). */
     public String biosName() {
         return biosShown;
+    }
+
+    /** A debuggable build (a test's): only there does disc-pick, a path any app could pass in
+     *  the intent, stand in for the picker. */
+    private boolean testBuild() {
+        return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
+    /** The other disc's image from the system's picker (answered by takeDisc). */
+    public void chooseDiscImage() {
+        runOnUiThread(this::pickDisc);
+    }
+
+    /** The answer to chooseDiscImage, once ("" while there is none). */
+    public String takeDisc() {
+        return discAnswer.getAndSet("");
+    }
+
+    /** The game has the file it was last given as its other disc: kept, with its grant, for the
+     *  next starts (the one kept before given back). */
+    public void keepDisc() {
+        runOnUiThread(() -> {
+            String doc = discGiven;
+            if (doc == null) {
+                return;
+            }
+            String before = prefs().getString(DISC_DOC, null);
+            if (before != null && !before.equals(doc) && !before.startsWith("/") && granted(Uri.parse(before))) {
+                try {
+                    getContentResolver().releasePersistableUriPermission(Uri.parse(before),
+                                                                         Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (SecurityException e) {
+                    Log.w(TAG, "discs: " + e);
+                }
+            }
+            if (!doc.startsWith("/")) {
+                try {
+                    getContentResolver().takePersistableUriPermission(Uri.parse(doc), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (SecurityException e) {
+                    Log.w(TAG, "discs: the grant cannot be kept: " + e);
+                }
+            }
+            prefs().edit().putString(DISC_DOC, doc).putString(DISC_NAME, discGivenName).commit();
+            Log.i(TAG, "discs: " + discGivenName + " kept as the other disc");
+        });
     }
 
     /** The disc folder as the player knows it ("" when none is chosen). */
@@ -814,6 +980,10 @@ public class XgActivity extends SDLActivity {
         }
         if (requestCode == PICK_BIOS) {
             biosPicked(resultCode == RESULT_OK && data != null ? data.getData() : null);
+            return;
+        }
+        if (requestCode == PICK_DISC) {
+            discPicked(resultCode == RESULT_OK && data != null ? data.getData() : null);
             return;
         }
         if (requestCode != PICK_DISC_FOLDER) {

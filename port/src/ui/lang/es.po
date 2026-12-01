@@ -13348,3 +13348,62 @@ msgid ""
 msgstr ""
 "«Suave» cede ante el shader de la imagen mientras haya uno en uso: entonces "
 "los vídeos también lo reciben."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "%s is a cue sheet: choose the .bin file it names."
+msgstr "%s es una hoja cue: elige el archivo .bin que nombra."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A file chosen here is read where it is and used again at the next starts; "
+"one in the disc folder comes first."
+msgstr ""
+"Un archivo elegido aquí se lee donde está y se vuelve a usar en los "
+"próximos inicios; uno que esté en la carpeta de discos tiene prioridad."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The other disc is found in the disc folder whatever its file name; if it is "
+"not there, the game asks you to choose it."
+msgstr ""
+"El otro disco se busca en la carpeta de discos, se llame como se llame su "
+"archivo; si no está allí, el juego te pide que lo elijas."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"It is not in your disc folder. Choose its image (the .bin file): it goes in "
+"at once and is used again at the next starts."
+msgstr ""
+"No está en tu carpeta de discos. Elige su imagen (el archivo .bin): se "
+"introduce al momento y se vuelve a usar en los próximos inicios."
+
+#: port/src/ui/arena.cpp
+msgid "A disc with a mod that changes the game (Perfect Works) plays only against the same disc image; translations play against anyone."
+msgstr "Un disco con un mod que cambia el juego (Perfect Works) solo juega contra la misma imagen de disco; las traducciones juegan contra cualquiera."
+
+#: port/src/ui/arena.cpp
+msgid "Your disc is modified: if its mod changes the game, the other player needs the same disc image."
+msgstr "Tu disco está modificado: si su mod cambia el juego, el otro jugador necesita la misma imagen de disco."
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid "Your disc is %s: the other player needs the same disc image."
+msgstr "Tu disco es %s: el otro jugador necesita la misma imagen de disco."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Modified disc: %s."
+msgstr "Disco modificado: %s."
+
+#: port/src/ui/sections.cpp
+msgid "Modified disc."
+msgstr "Disco modificado."
+
+#: port/src/ui/sections.cpp
+msgid "Its data plays as the mod made it; its changes to the game's program code do not apply here."
+msgstr "Sus datos se juegan tal como los hizo el mod; sus cambios en el código del programa del juego no se aplican aquí."
+
+#: port/src/ui/sections.cpp
+msgid "Its changes are data and play as the mod made them."
+msgstr "Sus cambios son datos y se juegan tal como los hizo el mod."

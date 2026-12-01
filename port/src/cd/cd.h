@@ -55,7 +55,8 @@ int cdInsertDisc(const char* cuePath);
 void cdSwapNoteCommand(uint8_t com);   /* drive.c: each controller command, for the automatic swap */
 /* The settings menu (port/src/ui): the image in the drive (0) and the other
  * one (1, NULL if none); another other disc ("" for the default found beside
- * the first; 0 if unreadable or an incompatible disc pair), kept as disc2;
+ * the first; 0 if unreadable or an incompatible disc pair), kept as disc2
+ * (not a descriptor's /proc/self/fd path: the Android activity keeps that one);
  * a rejected selection leaves the existing path/settings intact; one set
  * while the game waits goes in at its next poll (automatic swaps).
  * Automatic swaps on or off. */

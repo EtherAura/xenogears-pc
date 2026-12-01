@@ -51,6 +51,7 @@ extern "C" {
 #include "pc_wide.h"
 #include "spu/output.h"
 #include "system/engine.h"
+#include "system/gamedata.h"
 #include "system/pad.h"
 #include "system/release.h"
 #include "system/settings.h"
@@ -147,6 +148,17 @@ void sameLineFor(const char* label, float extra = 0) {
     if (ImGui::GetContentRegionAvail().x < w) {
         ImGui::NewLine();
     }
+}
+
+// Buttons that are one choice (N_() labels): true when they all fit side by side on the line
+// left; else each goes on a line of its own (no row of two with the third alone below it).
+bool buttonsFitOneRow(std::initializer_list<const char*> labels) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    float w = 0;
+    for (const char* label : labels) {
+        w += ImGui::CalcTextSize(tr(label), NULL, true).x + style.FramePadding.x * 2 + style.ItemSpacing.x;
+    }
+    return w - style.ItemSpacing.x <= ImGui::GetContentRegionAvail().x;
 }
 
 // A wrapped line in the game's gold.
@@ -3534,11 +3546,38 @@ void engineRow(int* engine, bool live) {
 const SDL_DialogFileFilter biosFilters[] = {{"BIOS images", "bin;rom"}, {"All files", "*"}};
 const SDL_DialogFileFilter discFilters[] = {{"Disc images", "cue;bin"}, {"All files", "*"}};
 
-#ifndef __ANDROID__ // there the activity picks the file (androidBiosChoose)
+#ifndef __ANDROID__ // there the activity picks the files (androidBiosChoose, androidDiscChoose)
 char biosPath[1024];
-#endif
 char disc2Path[1024];
+#endif
 Message biosMsg, discMsg;
+
+// Why cdSwapSetOther refused `path` as the other disc, in `msg`.
+void otherDiscRefused(Message& msg, const char* path) {
+    CdImageInfo info[2];
+    char why[1024];
+    if (cdVerifyPair(cdSwapPath(0), path, NULL, info, why, sizeof why)) msg.set(true, "%s cannot be read.", shownPath(path));
+    else msg.set(true, "%s", why);
+}
+
+#ifdef __ANDROID__
+// The activity's answer to androidDiscChoose (the system's file picker; system/android.h), for the
+// disc question or the Other disc row: true with `path` the file opened, which the caller offers to
+// cdSwapSetOther and then hands to androidDiscDone; a refusal or failure is told in `msg`.
+bool androidDiscTaken(Message& msg, char* path, size_t size) {
+    char taken[1200];
+    int answer = androidDiscTake(path, size, taken, sizeof taken);
+    if (answer == -1) {
+        char* arg = strchr(taken, '|');
+        if (arg != NULL) *arg++ = '\0';
+        else arg = taken + strlen(taken); // ""
+        if (!strcmp(taken, "cue")) msg.set(true, "%s is a cue sheet: choose the .bin file it names.", arg);
+        else if (!strcmp(taken, "open")) msg.set(true, "%s cannot be opened", arg);
+        else msg.set(true, "The system has no file picker");
+    }
+    return answer == 1;
+}
+#endif
 
 // The setup screen (ui.h uiDiscSetup): its two pages and what they hold.
 struct DiscSetup {
@@ -3906,16 +3945,40 @@ void systemSection() {
         if (row("Current disc")) {
             pathText(cdSwapPath(0), "-");
             hint("The disc image in the drive now.");
+            // A modified disc (system/gamedata.h, xg-mrj.4.11): what of its mod plays here.
+            const PortDataReport* disc = portDataReport();
+            if (disc->changes > 0) {
+                bool code = false;
+                for (int i = 0; i < disc->changes; i++) code |= disc->change[i].code != 0 || disc->change[i].grown != 0;
+                char line[512];
+                if (disc->mod[0]) snprintf(line, sizeof line, tr("Modified disc: %s."), disc->mod);
+                else snprintf(line, sizeof line, "%s", tr("Modified disc."));
+                size_t n = strlen(line);
+                snprintf(line + n, sizeof line - n, " %s",
+                         code ? tr("Its data plays as the mod made it; its changes to the game's program code do not "
+                                   "apply here.")
+                              : tr("Its changes are data and play as the mod made them."));
+                warning("%s", line);
+            }
         }
         if (row("Other disc", "disc2 disc_swap")) {
             pathText(cdSwapPath(1), "None found: set the other disc's image");
+#ifdef __ANDROID__
+            // The activity opens the file (the folder's images come from the loader; there is no
+            // image "beside" a descriptor, so no Default here).
+            if (ImGui::Button(tr("Choose its image..."))) androidDiscChoose();
+            char chosen[64];
+            if (androidDiscTaken(discMsg, chosen, sizeof chosen)) {
+                if (cdSwapSetOther(chosen)) discMsg.set(false, "Other disc: %s", shownPath(chosen));
+                else otherDiscRefused(discMsg, chosen);
+                androidDiscDone(chosen); // kept for the next starts, or closed
+            }
+#else
             if (pathField("disc2", disc2Path, sizeof(disc2Path), 31, false, discFilters, 2, "Use")) {
                 if (cdSwapSetOther(disc2Path)) {
                     discMsg.set(false, "Other disc: %s", disc2Path);
                 } else {
-                    CdImageInfo info[2]; char why[1024];
-                    cdVerifyPair(cdSwapPath(0), disc2Path, NULL, info, why, sizeof why);
-                    discMsg.set(true, "%s", why);
+                    otherDiscRefused(discMsg, disc2Path);
                 }
             }
             if (ImGui::Button(tr("Default##disc2"))) {
@@ -3923,6 +3986,7 @@ void systemSection() {
                 discMsg.set(false, cdSwapPath(1) != NULL ? "Other disc: the image beside the first one"
                                                          : "No image beside the first one");
             }
+#endif
             sameLineFor("Swap discs now");
             ImGui::BeginDisabled(cdSwapPath(1) == NULL || !cdSwapWanted());
             if (ImGui::Button(tr("Swap discs now"))) {
@@ -3937,6 +4001,10 @@ void systemSection() {
             hint("Swapping works while the game asks for a disc (\"insert disc\"); F2 does the same. The game asks for disc 2 "
                  "at the end of disc 1, and for the other disc when a save from it is loaded. A swap at any other time would "
                  "break the game, as opening the lid mid-game does on a PS1.");
+#ifdef __ANDROID__
+            hint("A file chosen here is read where it is and used again at the next starts; one in the disc folder "
+                 "comes first.");
+#endif
             overrideNote("disc2");
         }
         if (row("Automatic disc swap", "disc_swap")) {
@@ -3945,8 +4013,13 @@ void systemSection() {
                 cdSwapSetAutomatic(automatic);
             }
             hint("Swap automatically when the game asks for the other disc.");
+#ifdef __ANDROID__
+            hint("The other disc is found in the disc folder whatever its file name; if it is not there, the game asks "
+                 "you to choose it.");
+#else
             hint("The other disc is found beside the first one whatever its file name; if none is, the game asks you "
                  "to choose it.");
+#endif
             overrideNote("disc_swap");
         }
         opt::endSubmenu();
@@ -4142,22 +4215,12 @@ void aboutRows() {
 // ---- the missing disc's question (menu.h drawDiscQuestion; cd.h cdSwapTakeMissing) -------------
 
 bool discAskFocus;
-#ifndef __ANDROID__ // (Android: the loader finds the discs in the disc folder; the question says so)
 Message discAskMsg;
-enum { DISC_ASK_IMAGE = 960, DISC_ASK_FOLDER = 961 }; // the browser's answers (browsed)
 
 // The image chosen as the other disc, and in it goes (the game waits for it): true when it went in.
-bool discAskUse(const char* chosen) {
-    char path[4096];
-    if (!cdSetupPath(chosen, path, sizeof path)) {
-        discAskMsg.set(true, "Cannot resolve the image path. Use a complete path within 4095 bytes.");
-        return false;
-    }
+bool discAskPut(const char* path) {
     if (!cdSwapSetOther(path)) {
-        CdImageInfo info[2];
-        char why[1024];
-        if (cdVerifyPair(cdSwapPath(0), path, NULL, info, why, sizeof why)) discAskMsg.set(true, "%s cannot be read.", path);
-        else discAskMsg.set(true, "%s", why);
+        otherDiscRefused(discAskMsg, path);
         return false;
     }
     int disc = cdSwapOtherNumber();
@@ -4165,9 +4228,22 @@ bool discAskUse(const char* chosen) {
         discAskMsg.set(true, "Could not put %s in the drive.", shownPath(path));
         return false;
     }
-    fprintf(stderr, "ui: disc question: %s went in\n", path);
+    fprintf(stderr, "ui: disc question: %s went in\n", shownPath(path));
     presentShowNote(disc == 2 ? "Disc 2 is in" : disc == 1 ? "Disc 1 is in" : "The other disc is in");
     return true;
+}
+
+#ifndef __ANDROID__
+enum { DISC_ASK_IMAGE = 960, DISC_ASK_FOLDER = 961 }; // the browser's answers (browsed)
+
+// The image chosen in the browser as the other disc, and in it goes: true when it went in.
+bool discAskUse(const char* chosen) {
+    char path[4096];
+    if (!cdSetupPath(chosen, path, sizeof path)) {
+        discAskMsg.set(true, "Cannot resolve the image path. Use a complete path within 4095 bytes.");
+        return false;
+    }
+    return discAskPut(path);
 }
 
 // A folder searched for the disc the game waits for (as the setup's search: the folder and the
@@ -4195,9 +4271,7 @@ bool discAskSearch(const char* chosen) {
 
 void discQuestionOpened() {
     discAskFocus = true;
-#ifndef __ANDROID__
     discAskMsg.text[0] = '\0';
-#endif
 }
 
 // A window of its own placed as the game's message box, as the update question's (updates.cpp).
@@ -4223,22 +4297,29 @@ bool drawDiscQuestion() {
     }
     ImGui::Spacing();
 #ifdef __ANDROID__
-    textLines("It is not in your disc folder. Put its image there, or choose a folder that holds both discs, then "
-              "start the game again: it finds the disc then.");
+    textLines("It is not in your disc folder. Choose its image (the .bin file): it goes in at once and is used "
+              "again at the next starts.");
     ImGui::Spacing();
-    if (ImGui::Button(tr("Choose the disc folder"))) androidActivityAction("chooseDiscFolder");
+    if (ImGui::Button(tr("Choose its image..."))) androidDiscChoose();
     sameLineFor("Not now");
     later = ImGui::Button(tr("Not now"));
+    char chosen[64];
+    if (androidDiscTaken(discAskMsg, chosen, sizeof chosen)) {
+        done = discAskPut(chosen);
+        androidDiscDone(chosen); // kept for the next starts, or closed
+    }
+    discAskMsg.draw();
 #else
     wrappedText(tr("No image of it was found beside %s."), shownPath(cdSwapPath(0)));
     textLines("Choose its image (.cue or .bin), or a folder to search. It goes in at once and is used again at the "
               "next starts.");
     ImGui::Spacing();
     ImGui::BeginDisabled(dialogOpen());
+    bool row = buttonsFitOneRow({"Choose its image...", "Search a folder...", "Not now"});
     if (ImGui::Button(tr("Choose its image..."))) browse(DISC_ASK_IMAGE, false, discFilters, 2, cdSwapPath(0));
-    sameLineFor("Search a folder...");
+    if (row) ImGui::SameLine();
     if (ImGui::Button(tr("Search a folder..."))) browseFolder(DISC_ASK_FOLDER, cdSwapPath(0));
-    sameLineFor("Not now");
+    if (row) ImGui::SameLine();
     later = ImGui::Button(tr("Not now"));
     ImGui::EndDisabled();
     char chosen[4096];
@@ -4253,11 +4334,11 @@ bool drawDiscQuestion() {
         if (!later) sfx::play(sfx::BACK);
         done = true;
     }
-#ifndef __ANDROID__
     ImGui::PushStyleColor(ImGuiCol_Text, skin::textDimmed);
     textLines("Not now: the game waits on its screen. F1, System, Discs and BIOS sets the image later; it goes in "
               "then.");
     ImGui::PopStyleColor();
+#ifndef __ANDROID__
     drawBrowser();
 #endif
     ImGui::End();
@@ -4664,11 +4745,11 @@ void setupBios() {
 
 void drawSetupSection(int section, bool wizard) {
     // Before the first start the menu has ImGui's plain look: nothing is in
-    // the drive to read the game's from. Once the images check out and the
-    // BIOS is settled (one found in the folder chosen, or the choice to go on
-    // without), the game's own look is read from the starting image (menu.h
-    // gameLookFrom; user: after the BIOS folder is selected).
-    if (setup.noDisc && setup.valid && (setup.biosOk || setup.withoutBios)) {
+    // the drive to read the game's from. Once the images check out, the
+    // game's own look is read from the starting image (menu.h gameLookFrom).
+    // The BIOS plays no part in it (its font is only the save titles' and the
+    // scrolling scene text's), so it is not waited for (user).
+    if (setup.noDisc && setup.valid) {
         gameLookFrom(setup.first);
     }
     if (wizard) {

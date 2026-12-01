@@ -399,10 +399,12 @@ int pcVersusMirrorForfeit(void) {
 
 /* Online party vs party (netplay.c's state hash, every vblank of a battle):
  * player 2's side as this file keeps it outside its turns, which gameState
- * and the battle entities do not hold: its record, rows, names, items,
- * rounds and attack rows, the copies' ids and the turn's state. Game state
- * only (the same on both machines): not the HUD, the portraits, the label or
- * the sprites' pointers (display). FNV-1a, 32 bits. */
+ * and the battle entities do not hold: its record, rows, items, rounds and
+ * attack rows, the copies' ids and the turn's state. Game state only (the
+ * same on both machines): not the HUD, the portraits, the label or the
+ * sprites' pointers (display), nor the names, each player's own text (a
+ * translation patched in names them in its language; xg-mrj.4.10). FNV-1a,
+ * 32 bits. */
 static u32 hashBytes(u32 h, const void* p, s32 n) {
     const u8* b = p;
     s32 i;
@@ -415,6 +417,7 @@ static u32 hashBytes(u32 h, const void* p, s32 n) {
 
 u32 pcVersusPartyHash(void) {
     u32 h = 2166136261u;
+    s32 i;
 
     if (!mirrorOn || !partyOn) {
         return 0;
@@ -422,9 +425,12 @@ u32 pcVersusPartyHash(void) {
     h = hashBytes(h, p2Record, sizeof(p2Record));
     h = hashBytes(h, p2Party, sizeof(p2Party));
     h = hashBytes(h, p2Abilities, sizeof(p2Abilities));
-    h = hashBytes(h, p2Names, sizeof(p2Names));
     h = hashBytes(h, p2Rows, sizeof(p2Rows));
-    h = hashBytes(h, p2GearRows, sizeof(p2GearRows));
+    for (i = 0; i < 3; i++) {
+        /* A Gear's file holds 41 rows (1640 bytes) and then its text (the attack names: a translation's are its
+         * own, and so are the few bytes of them the copy takes into the 42nd row). */
+        h = hashBytes(h, p2GearRows[i], 41 * sizeof(p2GearRows[i][0]));
+    }
     h = hashBytes(h, p2Items, sizeof(p2Items));
     h = hashBytes(h, p2AmmoItems, sizeof(p2AmmoItems));
     h = hashBytes(h, p2Ammo, sizeof(p2Ammo));

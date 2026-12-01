@@ -33,10 +33,12 @@
 #include "main/game_state.h"
 #include "../card/card.h"
 #include "../cd/cd.h"
+#include "../cd/cd_internal.h"
 #include "../cd/verify.h"
 #include "../gpu/gpu.h"
 #include "../gpu/gpu_internal.h"
 #include "cputime.h"
+#include "gamedata.h"
 #include "gamestack.h"
 #include "statecodec.h"
 #include "statefile.h"
@@ -617,6 +619,49 @@ static const char* serialOf(int disc) {
 #endif
 }
 
+/* The disc a state is made on (StateHeader.discId, xg-mrj.4.10): FNV-1a 64 of the disc's file and directory
+ * tables (16 sectors at LBA 0x18, one at 0x28: the same on every copy of one release's disc, another wherever a mod
+ * moved or resized a file) and the session's module fingerprint (gamedata.h: a mod that changed a module in place).
+ * path NULL: the disc in the drive. 0 when it cannot be read. Kept per disc in the drive and per path: a slot list
+ * asks for each slot, and the anchor at each safe point. */
+static uint64_t discIdentity(const char* path) {
+    static struct {
+        int disc, sectors;
+        uint64_t id;
+    } drive;
+    static char lastPath[1024];
+    static uint64_t lastId;
+    uint64_t print = portDataReport()->fingerprint;
+    if (path == NULL) {
+        int disc = cdBootDiscNumber(), sectors = cdDiscSectorCount();
+        if (drive.id != 0 && drive.disc == disc && drive.sectors == sectors) return drive.id ^ print;
+        uint8_t raw[CD_RAW_SECTOR];
+        uint64_t h = 0xCBF29CE484222325ull;
+        for (int lba = 0x18; lba <= 0x28; lba++) {
+            if (!cdReadRawSector(lba, raw)) return 0;
+            for (int i = 0; i < 2048; i++) h = (h ^ raw[24 + i]) * 0x100000001B3ull;
+        }
+        drive.disc = disc;
+        drive.sectors = sectors;
+        drive.id = h;
+        return h ^ print;
+    }
+    if (lastId != 0 && strcmp(lastPath, path) == 0) return lastId ^ print;
+    CdDisc* d = discOpen(path);
+    if (d == NULL) return 0;
+    uint8_t raw[CD_RAW_SECTOR];
+    uint64_t h = 0xCBF29CE484222325ull;
+    for (int lba = 0x18; lba <= 0x28 && h != 0; lba++) {
+        if (!discRead(d, lba, raw)) h = 0;
+        for (int i = 0; h != 0 && i < 2048; i++) h = (h ^ raw[24 + i]) * 0x100000001B3ull;
+    }
+    discClose(d);
+    if (h == 0) return 0;
+    snprintf(lastPath, sizeof lastPath, "%s", path);
+    lastId = h;
+    return h ^ print;
+}
+
 /* body NULL: its hash is left for later (the anchor's, hashed when a save writes it). */
 static void fillHeader(StateHeader* h, size_t bodySize, const uint8_t* body) {
     memset(h, 0, sizeof(*h));
@@ -634,10 +679,12 @@ static void fillHeader(StateHeader* h, size_t bodySize, const uint8_t* body) {
     h->place = h->mode == 1 ? (int32_t)gameState.m231A_fieldID : -1;
     const char* mode = h->mode >= 0 && h->mode < 7 ? modeNames[h->mode] : "Starting";
     if (h->place >= 0) {
-        snprintf(h->label, sizeof h->label, "%s %d", mode, h->place);
+        snprintf(h->label, STATE_LABEL_SHOWN + 1, "%s %d", mode, h->place);
     } else {
-        snprintf(h->label, sizeof h->label, "%s", mode);
+        snprintf(h->label, STATE_LABEL_SHOWN + 1, "%s", mode);
     }
+    h->discId = discIdentity(NULL);
+    snprintf(h->discName, sizeof h->discName, "%s", portDataDiscName());
     const char* clock = getenv("XG_CLOCK");
     h->flags = clock != NULL && strcmp(clock, "step") == 0 ? STATE_FLAG_STEPPED : 0;
     h->dumpFrames = spuOutputDumpFrames();
@@ -1157,6 +1204,16 @@ static int usable(const StateHeader* h, const uint8_t* body, const char* path, c
     if (!discAvailable((int)h->disc)) {
         snprintf(why, size, "it is on Disc %u: choose that disc's image in F1 > System", h->disc);
         return LOADS_NOT;
+    }
+    /* Made on another disc image (a mod's, or the release's while a mod plays): its modules' data and its files
+     * are another game's (user: refused, naming it). States from before the record load as before. */
+    if (h->discId != 0) {
+        uint64_t here = discIdentity(cdBootDiscNumber() == (int)h->disc ? NULL : cdSwapPath(1));
+        if (here != 0 && here != h->discId) {
+            snprintf(why, size, "it was made on another disc image (%s): start the game from that one to load it",
+                     h->discName[0] ? h->discName : "unnamed");
+            return LOADS_NOT;
+        }
     }
     if (memcmp(h->buildId, stateBuildId(), 16) != 0) {
         return statePortableCanLoad(h, path, why, size) ? LOADS_CONVERTED : LOADS_NOT;

@@ -57,7 +57,8 @@ If none is there, a box over the game's insert-disc screen asks for it:
 looks through a folder. The disc goes in at once and is used again at the next
 start. **Not now** leaves the game waiting: F1 > System > Discs and BIOS sets
 the image later, and F2 swaps discs while the game asks for one. On Android,
-keep both discs in the disc folder.
+the other disc is found in the disc folder; if it is not there, **Choose its
+image...** opens the system's file picker: choose the disc's `.bin`.
 
 ## Memory cards
 

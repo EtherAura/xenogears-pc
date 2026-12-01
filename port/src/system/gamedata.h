@@ -35,8 +35,13 @@ typedef struct {
 #define PORT_DATA_CHANGES 32
 typedef struct {
     char mod[64]; /* a mod the disc check knows (cd/verify.h CdImageInfo.mod), else "" */
+    int modPlays; /* that mod changes how the game plays (CdImageInfo.modPlays): netplay needs the same disc */
     int changes;  /* 0: the release */
     PortDataChange change[PORT_DATA_CHANGES];
+    /* What the disc's modules hold where the port looks (each module's copied data, its code blocks and any bytes
+     * past the release's end), as one FNV-1a 64: the same for both discs of one release or one mod, another for
+     * another mod (save states and netplay compare it, xg-mrj.4.10). */
+    unsigned long long fingerprint;
 } PortDataReport;
 
 /* What the image portDataLoad last filled from differs in from the release. */
@@ -45,6 +50,9 @@ const PortDataReport* portDataReport(void);
 /* A sentence for the player about that image when it is modified: 1 and the text,
  * or 0 and "" for the release. */
 int portDataNotice(char* out, size_t size);
+
+/* That image's name for messages: the known mod's, "a modified disc", or "the release". */
+const char* portDataDiscName(void);
 
 /* "US" or "JP": the release whose data this build lays out. */
 const char* portDataRegionName(void);

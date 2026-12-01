@@ -12292,3 +12292,57 @@ msgid ""
 "Smooth gives way to the picture's shader while one is in use: the movies "
 "then get it too."
 msgstr "画面にシェーダーをかけている間は「なめらか」は使われず、ムービーにもそのシェーダーがかかります。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "%s is a cue sheet: choose the .bin file it names."
+msgstr "%s は cue シートです。そこに書かれた .bin ファイルを選んでください。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A file chosen here is read where it is and used again at the next starts; "
+"one in the disc folder comes first."
+msgstr "ここで選んだファイルはその場所のまま読み、次からの起動でも使います。ディスクのフォルダにあるものが先に使われます。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The other disc is found in the disc folder whatever its file name; if it is "
+"not there, the game asks you to choose it."
+msgstr "もう一方のディスクは、ファイル名にかかわらずディスクのフォルダから探します。そこにないときは、ゲームが選ぶよう求めます。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"It is not in your disc folder. Choose its image (the .bin file): it goes in "
+"at once and is used again at the next starts."
+msgstr ""
+"ディスクのフォルダにありません。そのイメージ (.bin ファイル) を選んでください。すぐにドライブに入り、次からの起動でも使われます。"
+
+#: port/src/ui/arena.cpp
+msgid "A disc with a mod that changes the game (Perfect Works) plays only against the same disc image; translations play against anyone."
+msgstr "ゲームを変えるMOD(Perfect Works)入りのディスクは、同じディスクイメージとしか対戦できません。翻訳はどれとでも対戦できます。"
+
+#: port/src/ui/arena.cpp
+msgid "Your disc is modified: if its mod changes the game, the other player needs the same disc image."
+msgstr "このディスクは改変されています。そのMODがゲームを変えるものなら、相手も同じディスクイメージが必要です。"
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid "Your disc is %s: the other player needs the same disc image."
+msgstr "このディスクは %s です。相手も同じディスクイメージが必要です。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Modified disc: %s."
+msgstr "改変されたディスク: %s。"
+
+#: port/src/ui/sections.cpp
+msgid "Modified disc."
+msgstr "改変されたディスクです。"
+
+#: port/src/ui/sections.cpp
+msgid "Its data plays as the mod made it; its changes to the game's program code do not apply here."
+msgstr "データはMODのとおりに動きますが、ゲームのプログラムコードへの変更はここでは適用されません。"
+
+#: port/src/ui/sections.cpp
+msgid "Its changes are data and play as the mod made them."
+msgstr "変更はすべてデータで、MODのとおりに動きます。"

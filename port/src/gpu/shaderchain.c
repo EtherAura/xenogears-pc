@@ -620,9 +620,19 @@ static void memberSemantic(Member* m, const char* name, int self) {
             m->sem = SEM_TEX_SIZE;
             return;
         }
-        /* a size of a later pass's output is known too (sizes are set before drawing) */
-        int k;
-        if (numberAfter(base, "PassOutput", &k) && k < sc.preset.passes) {
+        /* the size of this or a later pass's output is known too (sizes are set before drawing),
+           by number or alias: crt-geom-deluxe's passes share one block with internal1Size in it,
+           pass 0's own alias */
+        int k = -1;
+        if (!numberAfter(base, "PassOutput", &k)) {
+            for (int i = 0; i < sc.preset.passes; i++) {
+                if (sc.preset.pass[i].alias[0] != '\0' && strcmp(base, sc.preset.pass[i].alias) == 0) {
+                    k = i;
+                    break;
+                }
+            }
+        }
+        if (k >= 0 && k < sc.preset.passes) {
             m->sem = SEM_TEX_SIZE;
             m->texKind = TEX_OUTPUT;
             m->index = k;

@@ -218,6 +218,8 @@ int main(int argc, char** argv) {
     h.bodyHash = stateHash(body, BODY_SIZE, 0);
     h.engine = 1;
     snprintf(h.appVersion, sizeof h.appVersion, "9.8.7-synth");
+    h.discId = 0x1122334455667788ull; /* the disc record (xg-mrj.4.10), in the label's tail */
+    snprintf(h.discName, sizeof h.discName, "Perfect Works Build 0.11.4");
 
     char why[256] = "";
     CHECK(stateFileWrite(path, &h, thumb, body, why, sizeof why));
@@ -272,8 +274,26 @@ int main(int argc, char** argv) {
     CHECK(r.bodyHash == h.bodyHash);
     CHECK(strcmp(r.appVersion, "9.8.7-synth") == 0);
     CHECK(r.imageBias == (uint64_t)stateImageBias());
+    CHECK(r.discId == h.discId && strcmp(r.discName, h.discName) == 0);
+    /* An older reader's label: the shown characters to their NUL, the record after it. */
+    CHECK(strlen((const char*)file + 84) == strlen(h.label) && file[84 + STATE_LABEL_SHOWN] == 0 &&
+          memcmp(file + 84 + STATE_LABEL_SHOWN + 1, "XGD1", 4) == 0);
     CHECK(thumbBack != NULL && memcmp(thumbBack, thumb, sizeof thumb) == 0);
     free(thumbBack);
+    {
+        /* No record (files from before it): 0 and "". */
+        StateHeader none = h;
+        none.discId = 0;
+        char older[1200];
+        snprintf(older, sizeof older, "%s.older", path);
+        CHECK(stateFileWrite(older, &none, thumb, body, why, sizeof why));
+        memset(&r, 0x5A, sizeof r);
+        uint8_t* olderThumb = NULL;
+        CHECK(stateFileReadHeader(older, &r, &olderThumb));
+        free(olderThumb);
+        CHECK(r.discId == 0 && r.discName[0] == '\0' && strcmp(r.label, h.label) == 0);
+        SDL_RemovePath(older);
+    }
 
     /* The whole state: the same header, the body intact. */
     uint8_t* bodyBack = NULL;

@@ -1026,9 +1026,13 @@ static void hiSpriteCellUv(HiVertex* o, const PVertex* p) {
     o->uvMin = gp.flatUvMin;
     o->uvMax = gp.flatUvMax;
     /* At the projected position the shader adds half a texel. Start at
-     * the cell's low boundary and end just past its last texel. */
-    o->u = (corner & 1) ? (int16_t)o->uvMax + 0.5f : (int16_t)o->uvMin - 0.5f;
-    o->v = (corner & 2) ? (int16_t)(o->uvMax >> 16) + 0.5f : (int16_t)(o->uvMin >> 16) - 0.5f;
+     * the cell's low boundary and end at its last texel's low boundary:
+     * the PS1 never draws a polygon's right column or bottom row, so a
+     * cell shows every texel but its last column and row, mirrored or not.
+     * Reaching past them puts a cell's transparent padding column at its
+     * edge, a slit where an actor's cells meet (xg-s1gs). */
+    o->u = (corner & 1) ? (int16_t)o->uvMax - 0.5f : (int16_t)o->uvMin - 0.5f;
+    o->v = (corner & 2) ? (int16_t)(o->uvMax >> 16) - 0.5f : (int16_t)(o->uvMin >> 16) - 0.5f;
     o->mode |= DRAW_PRECISE;
 }
 

@@ -12159,3 +12159,56 @@ msgid ""
 "Smooth gives way to the picture's shader while one is in use: the movies "
 "then get it too."
 msgstr "畫面使用著色器時，「平滑」會讓位給它：影片也會套用該著色器。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "%s is a cue sheet: choose the .bin file it names."
+msgstr "%s 是 cue 檔：請選擇它所指向的 .bin 檔案。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A file chosen here is read where it is and used again at the next starts; "
+"one in the disc folder comes first."
+msgstr "在這裡選擇的檔案會直接從原位置讀取，之後啟動時也會使用；光碟資料夾中的檔案優先。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The other disc is found in the disc folder whatever its file name; if it is "
+"not there, the game asks you to choose it."
+msgstr "無論檔名為何，都會在光碟資料夾中尋找另一片光碟；若不在那裡，遊戲會請你選擇。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"It is not in your disc folder. Choose its image (the .bin file): it goes in "
+"at once and is used again at the next starts."
+msgstr "它不在你的光碟資料夾中。請選擇它的映像檔（.bin 檔案）：選好後會立即放入光碟機，之後啟動時也會使用。"
+
+#: port/src/ui/arena.cpp
+msgid "A disc with a mod that changes the game (Perfect Works) plays only against the same disc image; translations play against anyone."
+msgstr "帶有改變遊戲內容的模組(Perfect Works)的光碟只能與相同的光碟映像對戰;翻譯版可與任何人對戰。"
+
+#: port/src/ui/arena.cpp
+msgid "Your disc is modified: if its mod changes the game, the other player needs the same disc image."
+msgstr "你的光碟已被修改:如果其模組改變了遊戲,對方需要相同的光碟映像。"
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid "Your disc is %s: the other player needs the same disc image."
+msgstr "你的光碟是 %s:對方需要相同的光碟映像。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Modified disc: %s."
+msgstr "已修改的光碟:%s。"
+
+#: port/src/ui/sections.cpp
+msgid "Modified disc."
+msgstr "已修改的光碟。"
+
+#: port/src/ui/sections.cpp
+msgid "Its data plays as the mod made it; its changes to the game's program code do not apply here."
+msgstr "其資料按模組的修改執行;模組對遊戲程式碼的更改在此不生效。"
+
+#: port/src/ui/sections.cpp
+msgid "Its changes are data and play as the mod made them."
+msgstr "其更改均為資料,按模組的修改執行。"

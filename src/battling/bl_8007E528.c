@@ -350,9 +350,19 @@ s32 drawBattlingChar(s32 c) {
 
 s32 getBattlingTextWidth(u8* str) {
     s32 w = 0;
+#ifdef PLATFORM_PC
+    BattlingGlyph* g;
+#endif
 
     while (*str != 0) {
+#ifdef PLATFORM_PC
+        /* A character the font lacks (a translation's '.', xg-mrj.4.10): the PS1 takes its width from
+         * address 2, low RAM, and draws nothing (drawBattlingChar); here it adds no width. */
+        g = getBattlingGlyph(*str++);
+        w += 2 + (g != NULL ? (g->m2_width * battlingTextScale) >> 8 : 0);
+#else
         w += 2 + ((getBattlingGlyph(*str++)->m2_width * battlingTextScale) >> 8);
+#endif
     }
     return w;
 }

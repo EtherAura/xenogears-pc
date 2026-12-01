@@ -213,6 +213,7 @@ static void logVBlank(void) {
 /* port/src/system/android.c (weak: the test programs have no app). */
 void androidPerfVBlank(void) __attribute__((weak));
 void androidBiosVBlank(void) __attribute__((weak));
+void androidDiscVBlank(void) __attribute__((weak));
 #endif
 
 static void vblank(void) {
@@ -225,6 +226,7 @@ static void vblank(void) {
 #ifdef __ANDROID__
     if (androidPerfVBlank != NULL) androidPerfVBlank(); /* the game thread's work, for the phone's governor */
     if (androidBiosVBlank != NULL) androidBiosVBlank(); /* a BIOS image the activity opened meanwhile */
+    if (androidDiscVBlank != NULL) androidDiscVBlank(); /* the other disc's image, likewise */
 #endif
 #ifdef XG_UPDATER
     updateVBlank(); /* the update check: one that finished taken in, the daily one started (update/update_check.h) */

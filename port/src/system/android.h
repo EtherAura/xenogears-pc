@@ -63,6 +63,18 @@ void androidBiosNone(void);
 int androidBiosTake(char* message, size_t size);
 /* Each vblank: takes an answer that came while no menu row asked for it. */
 void androidBiosVBlank(void);
+/* The other disc's image (xg-ve5y), chosen through the activity when the disc folder lacks it: the
+ * system's file picker opens, and its answer comes later. androidDiscTake returns 1 with the file
+ * opened (path: its descriptor's /proc path; its name is the one androidPathName shows), -1 when
+ * not (message "CODE|ARG": cue|NAME, open|NAME, nopicker|), 2 when the picker was left, 0 while
+ * nothing has come. Then androidDiscDone(path): kept for the next starts when the drive has it as
+ * one of its discs (cd.h cdSwapSetOther took it), else closed. */
+void androidDiscChoose(void);
+int androidDiscTake(char* path, size_t pathSize, char* message, size_t size);
+void androidDiscDone(const char* path);
+/* Each vblank: an answer that came while no menu screen asked for it goes to cdSwapSetOther (the
+ * automatic swap puts it in when the game asks). */
+void androidDiscVBlank(void);
 /* At the start (main.c): no BIOS image in the disc folder and nothing chosen, the player asked
  * to choose one or to go on without (not asked again). */
 void androidBiosAsk(SDL_Window* window);

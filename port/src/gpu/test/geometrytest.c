@@ -88,6 +88,54 @@ static int spriteCellJoin(int mirrored) {
     return 0;
 }
 
+/* Lahan's Fei: cells side by side whose last column is transparent
+ * padding, each drawn a column narrower than its texels, so the 1x
+ * rasterizer never reaches the padding. The copy must not either, or a
+ * slit opens at the join (at a mirrored actor's, each cell's left edge). */
+static int spriteCellSideJoin(int mirrored) {
+    uint16_t texels[8 * 8] = {0};
+    uint16_t palette[16] = {0, 31, 31 << 5};
+    RECT tex = {704, 32, 8, 8}, clut = {800, 0, 16, 1};
+    for (int y = 0; y < 8; y++) {
+        for (int t = 4; t < 19; t++) {   /* cell 0: u 4-11, cell 1: u 12-19; 11 and 19 are padding */
+            if (t == 11) continue;
+            texels[y * 8 + t / 4] |= (uint16_t)((t < 11 ? 1 : 2) << (t % 4 * 4));
+        }
+    }
+    LoadImage(&tex, (u32*)texels);
+    LoadImage(&clut, (u32*)palette);
+    POLY_FT4 cells[2];
+    OTag table;
+    ClearOTagR(&table, 1);
+    for (int i = 0; i < 2; i++) {
+        POLY_FT4* p = &cells[i];
+        int u = 4 + i * 8, left = mirrored ? 47 - i * 7 : 40 + i * 7;
+        SetPolyFT4(p); SetShadeTex(p, 1);
+        p->tpage = GetTPage(0, 0, 704, 0); p->clut = GetClut(800, 0);
+        /* sprite.c: a mirrored cell's corner 0 is on the right, its U one less */
+        p->x0 = p->x2 = mirrored ? left + 7 : left;
+        p->x1 = p->x3 = mirrored ? left : left + 7;
+        p->y0 = p->y1 = 100; p->y2 = p->y3 = 108;
+        p->u0 = p->u2 = u - mirrored;
+        p->u1 = p->u3 = u + 7 - mirrored;
+        p->v0 = p->v1 = 32; p->v2 = p->v3 = 39;
+        tag(&p->x0, .3, .2, 1000); tag(&p->x1, .3, .2, 1000);
+        tag(&p->x2, .3, .2, 1000); tag(&p->x3, .3, .2, 1000);
+        pcTextureClass(p, PC_TEX_SPRITE);
+        pcSpritePosePart(cells, p, &p->x0, &p->x1, &p->x2, p->tpage, p->clut, u, 32, 8, 8);
+        AddPrim(&table, p);
+    }
+    clear(); DrawOTag(&table); DrawSync(0);
+    uint16_t native[14];
+    RECT row = {40, 104, 14, 1};
+    StoreImage(&row, (u32*)native);
+    for (int x = 0; x < 14; x++) CHECK(native[x] != (31 | 31 << 10));   /* 1x: no slit */
+    for (int x = 162; x <= 216; x++) CHECK(hiPixel(x, 418) != 0xff00ff);
+    uint32_t first = mirrored ? 0x00ff00 : 0x0000ff, second = mirrored ? 0x0000ff : 0x00ff00;
+    CHECK(hiPixel(188, 418) == first && hiPixel(190, 418) == second);
+    return 0;
+}
+
 /* Menu borders join interface-only quads with exclusive UV endpoints.
  * The 1x rasterizer stops before those endpoints in the transparent gutter. */
 static int interfaceTileJoin(void) {
@@ -191,7 +239,8 @@ int main(void) {
     CHECK((int)(hiPixel(241, 200) & 255) == 123);
     CHECK(memcmp(exact, again, sizeof(exact)) == 0);
     hiresSetPerspective(1);
-    if (spriteCellJoin(0) || spriteCellJoin(1) || interfaceTileJoin()) return 1;
+    if (spriteCellJoin(0) || spriteCellJoin(1) || spriteCellSideJoin(0) || spriteCellSideJoin(1) ||
+        interfaceTileJoin()) return 1;
 
     /* A clipped affine walker starts at u=15 here. Projective sampling at
      * that same edge needs u=6, inside the vertex patch but outside the

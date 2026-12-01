@@ -20,6 +20,7 @@
 #include <SDL3/SDL_system.h>
 
 #include "android.h"
+#include "cd/cd.h"
 #include "savestate.h"
 #include "settings.h"
 #include "statefile.h"
@@ -471,6 +472,75 @@ void androidBiosAsk(SDL_Window* window) {
     } else {
         androidActivityAction("biosAskOff");
     }
+}
+
+/* ---- the other disc ----------------------------------------------------------------------
+ *
+ * The loader passes the disc folder's images (xgloader.c); when the folder lacks the disc the game
+ * asks for, the player chooses its image (the menu's disc question, or System > Discs and BIOS;
+ * xg-ve5y). The activity opens the file the system's picker gives and hands over its descriptor,
+ * which the drive then reads for the rest of the run (cd.h cdSwapSetOther reads what is on it); once
+ * the drive has it, the activity keeps the choice and passes it at every start. */
+
+static int discPending; /* the activity owes an answer (a picker open) */
+
+void androidDiscChoose(void) {
+    discPending = 1;
+    androidActivityAction("chooseDiscImage");
+}
+
+int androidDiscTake(char* path, size_t pathSize, char* message, size_t size) {
+    path[0] = message[0] = '\0';
+    if (!discPending) return 0;
+    char text[1200];
+    androidActivityText("takeDisc", text, sizeof text); /* XgActivity.discAnswer */
+    if (text[0] == '\0') return 0;
+    discPending = 0;
+    int fd = -1, used = 0;
+    if (sscanf(text, "ok|%d|%n", &fd, &used) == 1 && used > 0) {
+        const char* name = text + used;
+        size_t n = strlen(name);
+        if (n >= 4 && SDL_strcasecmp(name + n - 4, ".cue") == 0) {
+            /* A cue sheet names its .bin beside it, which a descriptor cannot reach. */
+            close(fd);
+            snprintf(message, size, "cue|%s", name);
+            fprintf(stderr, "android: other disc %s: a cue sheet\n", name);
+            return -1;
+        }
+        char key[40];
+        snprintf(path, pathSize, "/proc/self/fd/%d", fd);
+        snprintf(key, sizeof key, "XG_ANDROID_NAME_%d", fd);
+        setenv(key, name, 1); /* androidPathName */
+        fprintf(stderr, "android: other disc %s given (%s)\n", name, path);
+        return 1;
+    }
+    if (strncmp(text, "error|", 6) == 0) {
+        snprintf(message, size, "%s", text + 6);
+        fprintf(stderr, "android: other disc: %s\n", message);
+        return -1;
+    }
+    return 2;
+}
+
+void androidDiscDone(const char* path) {
+    int fd = -1;
+    if (sscanf(path, "/proc/self/fd/%d", &fd) != 1) return;
+    for (int which = 0; which < 2; which++) {
+        if (cdSwapPath(which) != NULL && strcmp(cdSwapPath(which), path) == 0) {
+            androidActivityAction("keepDisc");
+            return;
+        }
+    }
+    close(fd); /* refused: not the other disc of the one in the drive */
+}
+
+void androidDiscVBlank(void) {
+    static unsigned n;
+    if (!discPending || ++n % 30 != 0) return; /* twice a second while an answer is owed */
+    char path[64], message[1200];
+    if (androidDiscTake(path, sizeof path, message, sizeof message) != 1) return;
+    if (!cdSwapSetOther(path)) fprintf(stderr, "android: %s is not the other disc\n", androidPathName(path));
+    androidDiscDone(path);
 }
 
 /* ---- performance hints (ADPF) ----------------------------------------------------------

@@ -62,7 +62,15 @@ typedef struct {
     char appVersion[16]; /* the app's version that saved it (stateAppVersion; "" if none) */
     uint64_t imageBias;  /* read: the writer's load bias (stateImageBias when it saved); a write records this
                           * process's own */
+    /* The disc the state was made on (xg-mrj.4.10): its identity (savestate.c: its file tables and the modules'
+     * fingerprint, gamedata.h) and its name for messages ("the release", a mod's). 0 and "": not recorded (files
+     * from before it). Kept in the label's tail (STATE_LABEL_SHOWN), which older readers never show. */
+    uint64_t discId;
+    char discName[36];
 } StateHeader;
+
+/* The label's characters a reader shows (the rest holds the disc record). */
+#define STATE_LABEL_SHOWN 47
 
 #define STATE_FLAG_STEPPED 1u  /* saved with XG_CLOCK=step */
 #define STATE_FLAG_PORTABLE 2u /* a trailer follows the body (StatePortable): another build converts it */

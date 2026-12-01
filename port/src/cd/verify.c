@@ -216,6 +216,7 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
             }
             found.perfectWorks = 1;
             found.mod = "Perfect Works Build 0.11.4";
+            found.modPlays = 1; /* its party, items, enemies, arena and battle rules */
         } else if (j2cIndex(&found, table, dirs)) {
             memset(table + 280 * 7, 0, 81 * 7);
             found.j2cChinese = 1;

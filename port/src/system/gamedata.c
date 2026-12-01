@@ -304,11 +304,28 @@ static int changedCode(const ModSig* s, const uint8_t* file, uint32_t bytes) {
     return k == s->blockCount ? changed : -1;
 }
 
+/* The module's file into the disc's fingerprint (PortDataReport.fingerprint): its name, size and bytes, but for
+ * main's file and directory tables (0x80010004..0x80018084), each disc's own: the two discs' executables differ
+ * nowhere else (measured, US and JP). The bytes as the disc holds them, not the build's copies of them, which
+ * differ between platforms (netplay plays Linux against Windows). */
+static uint64_t modulePrint(uint64_t print, const PortModuleData* m, const uint8_t* file, uint32_t bytes) {
+    print = fnv1a64(print, (const uint8_t*)m->name, strlen(m->name) + 1);
+    print = fnv1a64(print, (const uint8_t*)&bytes, sizeof bytes);
+    if (m->dir < 0 && bytes >= 0x8884) {
+        return fnv1a64(fnv1a64(print, file, 0x804), file + 0x8884, bytes - 0x8884);
+    }
+    return fnv1a64(print, file, bytes);
+}
+
 /* What the image last loaded differs in from the release (portDataReport). */
 static PortDataReport report;
 
 const PortDataReport* portDataReport(void) {
     return &report;
+}
+
+const char* portDataDiscName(void) {
+    return report.mod[0] ? report.mod : report.changes > 0 ? "a modified disc" : "the release";
 }
 
 /* The player's word for where a module's code runs. */
@@ -404,8 +421,10 @@ static int load(const char* image, int apply, char* why, size_t size) {
     size_t total = 0;
     PortDataReport found;
     memset(&found, 0, sizeof found);
+    uint64_t print = 0xCBF29CE484222325ull;
     if (info.mod != NULL) {
         snprintf(found.mod, sizeof found.mod, "%s", info.mod);
+        found.modPlays = info.modPlays;
     }
     for (int i = 0; ok && i < portModuleCount; i++) {
         const PortModuleData* m = &portModuleData[i];
@@ -428,6 +447,7 @@ static int load(const char* image, int apply, char* why, size_t size) {
             ok = 0;
             break;
         }
+        print = modulePrint(print, m, files[i], bytes);
         int code = changedCode(sig, files[i], bytes);
         unsigned grown = bytes > m->size ? (unsigned)(bytes - m->size) : 0;
         if (!copied) {
@@ -506,7 +526,9 @@ static int load(const char* image, int apply, char* why, size_t size) {
         }
         fprintf(stderr, "gamedata: %zu bytes of module data from %s Disc %d (%s)\n", total, info.region, info.disc,
                 info.boot);
+        found.fingerprint = print;
         report = found;
+        fprintf(stderr, "gamedata: the disc's modules: %016llx\n", (unsigned long long)print);
         if (found.changes > 0) {
             fprintf(stderr, "gamedata: a modified disc%s%s:\n", found.mod[0] ? ", " : "", found.mod);
         }

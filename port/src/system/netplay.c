@@ -31,8 +31,9 @@
  * compatibility id (tools/netplay_compat.py: a hash of the sources that decide
  * the game, made at each build; so a Linux and a Windows build of the same
  * sources play together, and the state hash below leaves out host addresses)
- * and, checked once the game runs, the same disc (a hash of its file table
- * and size); then each process starts from power-on into
+ * and, checked once the game runs, the same game on the disc (discHash: the
+ * release or any translation, or the same image of a mod that changes the
+ * game); then each process starts from power-on into
  * Battling's main menu (XG_BOOT_MODE=4) with that progress (XG_GAMESTATE),
  * on the stepped clock. BONUS BATTLING > PLAYER1 VS PLAYER2 from there. When
  * the game leaves Battling (EXIT), the session ends.
@@ -102,9 +103,14 @@
  * (SETTINGS, each range-checked), and both hold them for the session
  * (settingsPin: the settings menu shows them locked, a change is ignored,
  * nothing is written). The battle voice language stays local to each player.
- * Sessions use the game's own text and cutscene audio, with no memory cards
+ * Sessions use the game's own cutscene audio, with no memory cards
  * (card1/card2 none) or free camera (its heading is game state, its stick is
- * not in the pads). Save states
+ * not in the pads). Each player keeps their own text: a translation chosen
+ * under F1 > Language, or a disc with a translation patched in, plays against
+ * the release and any other translation (user xg-mrj.4.10). Only a
+ * mod known to change how the game plays (cd/verify.c modPlays: Perfect Works)
+ * needs the very same disc on the other side (discHash); any other difference
+ * that parts the two games is a desync, as ever. Save states
  * are off in a session (savestate.c stateAvailable): a load on one side
  * alone would part the two games, and a state is the machine's whole memory,
  * not something to take from the other player.
@@ -131,8 +137,9 @@
  * rand()'s seed at vblank n on this side (a check of the check);
  * XG_NETPLAY_TEST_BLACKOUT=n:ms sends nothing for ms milliseconds from vblank
  * n (a drop: the session waits, then goes on);
- * XG_NETPLAY_DUMP_AT=n:file writes the seed and gameState at vblank n (to
- * compare two sides: so the names' tails below were found);
+ * XG_NETPLAY_DUMP_AT=n:file writes the seed and gameState at vblank n, in a
+ * battle the fighters and player 2's side too (to compare two sides: so
+ * the translated names were found, which the hash now leaves out);
  * XG_NETPLAY_TEST_UNCHECKED=1 sends this side's party record even where
  * its own check refuses it (as another build's might: the other side's
  * check is the one that counts);
@@ -184,6 +191,7 @@
 #include "net.h"
 #include "netplay.h"
 #include "netplay_core.h"
+#include "gamedata.h"
 #include "settings.h"
 #include "speedup.h"
 #include "stateimage.h"
@@ -349,7 +357,6 @@ static void logicPin(const NpTerms* t) {
          * m10C_camera2Tan; a field script reads it: a desync at vblank 669 in field 22), and its
          * right-stick turns are not in the pad bytes the sides exchange (xg-htn.35.139). */
         {"free_camera", "0"},
-        {"text_dialogue", "disc"}, {"text_battle", "disc"}, {"text_menus", "disc"}, {"text_names", "disc"},
     };
     for (int i = 0; i < logicCount; i++) {
         char text[16];
@@ -1222,16 +1229,9 @@ static uint64_t gearHash(uint64_t h, const BattlingGear* g) {
 static uint64_t stateHash(void) {
     u32 seed = portRandSeed();
     uint64_t h = npFnv(NP_FNV0, &seed, sizeof seed);
-    /* Hash each name through its terminator. The unused suffix is never
-     * read by the game: loadInitialGameState seeds it with measured retail
-     * leftovers, while decodeCharacterNames seeds it with zeros after card
-     * operations. Those paths may leave different suffixes for the same name. */
-    for (int i = 0; i < 31; i++) {
-        const u8* name = gameState.m0_names[i];
-        size_t n = 0;
-        while (n < sizeof gameState.m0_names[i] && name[n] != 0) n++;
-        h = npFnv(h, name, n < sizeof gameState.m0_names[i] ? n + 1 : n);
-    }
+    /* Not the names: text, each player's own (a translation patched in names them in its language, from the
+     * disc's initial game state; xg-mrj.4.10: a Spanish disc against the release parted here at vblank 188 and
+     * nowhere else). Were a name's length ever to change what the game does, the rest of the state would part. */
     h = npFnv(h, (const u8*)&gameState + sizeof gameState.m0_names, sizeof gameState - sizeof gameState.m0_names);
     if (pcWideGetMode() == 4) {
         h = gearHash(h, &battlingGear1);
@@ -1256,13 +1256,13 @@ static uint64_t stateHash(void) {
     return h;
 }
 
+/* What the two discs must share: the game they play. The release, a translation patched in or any other disc
+ * plays as the release; a mod known to change the game (gamedata.h modPlays) plays only against the same image
+ * (its modules' fingerprint). */
 static uint64_t discHash(void) {
-    uint8_t sector[CD_RAW_SECTOR];
-    int count = cdDiscSectorCount();
-    uint64_t h = npFnv(NP_FNV0, &count, sizeof count);
-    for (int lba = 0x18; lba < 0x29; lba++) { /* the file table (16 sectors) and the directory table */
-        if (cdReadRawSector(lba, sector)) h = npFnv(h, sector + 24, 2048);
-    }
+    const PortDataReport* r = portDataReport();
+    uint64_t h = npFnv(NP_FNV0, "the release", 11);
+    if (r->modPlays) h = npFnv(npFnv(h, r->mod, strlen(r->mod)), &r->fingerprint, sizeof r->fingerprint);
     return h;
 }
 
@@ -1345,6 +1345,11 @@ static void dumpState(uint32_t n) {
         if (f != NULL) {
             fwrite(&seed, sizeof seed, 1, f);
             fwrite(&gameState, sizeof gameState, 1, f);
+            if (pcWideGetMode() == 2) { /* and in a battle what stateHash takes of it */
+                fwrite(&battleEntities.m0_entities, sizeof battleEntities.m0_entities, 1, f);
+                u32 p2 = pcVersusPartyHash();
+                fwrite(&p2, sizeof p2, 1, f);
+            }
             fclose(f);
         }
     }

@@ -362,6 +362,10 @@ static uint64_t get64(const uint8_t* p) {
     return v;
 }
 
+#define DISC_MAGIC "XGD1" /* the disc record in the label's tail (headerPack) */
+_Static_assert(STATE_LABEL_SHOWN + 1 + 4 + 8 + sizeof(((StateHeader*)0)->discName) == sizeof(((StateHeader*)0)->label),
+               "the disc record fills the label's tail");
+
 /* Offsets in the header block (after magic, version and size: 16 bytes). */
 enum {
     H_BUILD = 16, H_REGION = 32, H_DISC = 36, H_SERIAL = 40, H_SECTORS = 56, H_VBLANK = 60, H_SAVED = 64,
@@ -387,6 +391,15 @@ static void headerPack(const StateHeader* h, uint32_t thumbPacked, uint64_t body
     put32(out + H_PLACE, (uint32_t)h->place);
     memcpy(out + H_LABEL, h->label, sizeof(h->label));
     out[H_LABEL + sizeof(h->label) - 1] = 0;
+    /* The disc record in the label's tail (StateHeader.discId): after the label's shown characters and its NUL,
+     * where every reader's string ends; "XGD1", the identity (8 bytes), the name (35 characters and a NUL). */
+    memset(out + H_LABEL + STATE_LABEL_SHOWN, 0, sizeof(h->label) - STATE_LABEL_SHOWN);
+    if (h->discId != 0) {
+        uint8_t* tail = out + H_LABEL + STATE_LABEL_SHOWN + 1;
+        memcpy(tail, DISC_MAGIC, 4);
+        put64(tail + 4, h->discId);
+        memcpy(tail + 12, h->discName, sizeof(h->discName) - 1);
+    }
     put32(out + H_FLAGS, h->flags);
     put64(out + H_DUMP, h->dumpFrames);
     put32(out + H_THUMBW, h->thumbW);
@@ -424,6 +437,13 @@ static int headerUnpack(const uint8_t in[HEADER_SIZE], StateHeader* h, uint32_t*
     h->place = (int32_t)get32(in + H_PLACE);
     memcpy(h->label, in + H_LABEL, sizeof(h->label));
     h->label[sizeof(h->label) - 1] = 0;
+    const uint8_t* tail = in + H_LABEL + STATE_LABEL_SHOWN + 1;
+    if (h->label[STATE_LABEL_SHOWN] == 0 && memcmp(tail, DISC_MAGIC, 4) == 0) {
+        h->discId = get64(tail + 4);
+        memcpy(h->discName, tail + 12, sizeof(h->discName) - 1);
+        h->discName[sizeof(h->discName) - 1] = 0;
+        memset(h->label + STATE_LABEL_SHOWN, 0, sizeof(h->label) - STATE_LABEL_SHOWN);
+    }
     h->flags = get32(in + H_FLAGS);
     h->dumpFrames = get64(in + H_DUMP);
     h->thumbW = get32(in + H_THUMBW);

@@ -267,12 +267,30 @@ static uint8_t driveStat(void) {
     return s;
 }
 
+/* system/netplay.c (weak: the CD tests link the drive alone). */
+extern int netplayActive(void) __attribute__((weak));
+
+/* An online session (xg-mrj.4.10, user): the two players' discs may
+ * be laid out differently (a translation patched in moves and resizes files),
+ * and a load must end at the same moment on both, or the games part (a German
+ * disc's loads ended a frame after the release's). In a session data loads run
+ * at SESSION_SPEED, and no seek or pause takes the head's place into account;
+ * streams keep their clock. Both sides are in the session from its first
+ * vblank (netplay.c enterSession). */
+#define SESSION_SPEED 1000.0
+static int inSession(void) {
+    return netplayActive != NULL && netplayActive();
+}
+
 /* Only ordinary data loads use the player's Speedup option. ReadS, XA and
  * CD-DA retain their clock; already queued events retain their deadlines.
  * Keep the developer multiplier's original behaviour when Speedup is off. */
 static double factor(int dataLoad) {
     if (streaming || (mode & 0x40) || activity == PLAYING) {
         return 1.0;
+    }
+    if (dataLoad && inSession()) {
+        return SESSION_SPEED;
     }
     if (dataLoad && speedupEnabled() && speedFactor < 8.0) {
         return 8.0;
@@ -290,7 +308,7 @@ static double sectorTime(void) {
 
 /* From the command to the head on `to` (the top of the file). */
 static double seekTime(int from, int to, int dataLoad) {
-    int d = abs(to - from);
+    int d = inSession() ? 0 : abs(to - from);
     double t;
     if (d >= SEEK_SHORT_LIMIT) {
         t = SEEK_LONG + sectorPeriod() + SEEK_PER_SECTOR * d;
@@ -311,7 +329,7 @@ static double pauseTime(void) {
     if (activity == IDLE) {
         return PAUSE_IDLE_TIME;
     }
-    int lba = activity == SEEKING ? seekTarget : headLba;
+    int lba = inSession() ? 0 : activity == SEEKING ? seekTarget : headLba;
     return sectorTime() * (PAUSE_PERIODS + lba / PAUSE_LBA_PERIOD);
 }
 

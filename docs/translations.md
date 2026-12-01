@@ -81,6 +81,22 @@ their own glyphs too. If the game
 cannot draw a translated line with the available glyphs, it shows the
 original disc's line.
 
+## Playing a patched disc directly
+
+You can also start the game from the patched discs themselves: choose them
+in disc setup as you would the original pair. The port then reads the game's
+data from them, so the translation's text, names and pictures come with it.
+Some patches also change the game's program code, a font routine for example.
+The port runs its own code, so at the start it says which of those changes do
+not apply, and **F1 → System → Current disc** says it too. Where a patch's
+code matters for its text, choosing it under **Language** while starting from
+the original discs usually looks better.
+
+Online play works with a translation either way. Each player sees their own
+text, and players with different translations play together. A mod that
+changes the game itself, such as Perfect Works, plays online only against the
+same disc image.
+
 ## Translated movies
 
 Some translations also put subtitles into the movies' picture. When such a
@@ -295,8 +311,7 @@ xenogears --verify-discs "/path/to/patched-disc-1.cue" "/path/to/patched-disc-2.
 A successful check confirms the images' identities and file tables. To
 confirm the translation, open a scene with a known wording change.
 
-The command refuses 737's Chinese images: they are Japanese discs, and the
-patch keeps code of its own in their file tables. It refuses the
+The command refuses 737's Chinese images: they are Japanese discs. It refuses the
 Russian discs of RGR Studio's translation too, since they start a program
 of their own. Enter either
 pair under **Text images** instead. The game reads them only for their text, font and

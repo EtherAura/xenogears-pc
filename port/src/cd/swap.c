@@ -152,8 +152,12 @@ int cdSwapSetOther(const char* path) {
     if (paths[1][0] != '\0') {
         settled = missing = 0; /* a wait goes on with it: in at the game's next poll */
     }
-    settingsSet("disc2", path);
-    settingsSave();
+    /* A descriptor the Android activity opened is this run's only: the activity keeps that
+     * choice itself and passes it again at the next start (system/android.c androidDiscDone). */
+    if (strncmp(path, "/proc/self/fd/", 14) != 0) {
+        settingsSet("disc2", path);
+        settingsSave();
+    }
     return 1;
 }
 
