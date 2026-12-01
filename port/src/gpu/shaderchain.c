@@ -914,6 +914,12 @@ static void waitDevice(void) {
  * display copy's picture as it is. */
 #define NATIVE_KEY "present_shader_native"
 
+/* present_shader_preset_params: the changed parameters of the presets not in
+ * use, each kept while another is ("path>name=value;...", separated by '|'),
+ * so a preset chosen again has its own back (xg-cotq). The preset in use has
+ * its in present_shader_params. A path holding '|' is not kept. */
+#define KEPT_KEY "present_shader_preset_params"
+
 /* path's entry in the list, or NULL. */
 static const char* nativeEntry(const char* list, const char* path) {
     size_t n = strlen(path);
@@ -1096,6 +1102,8 @@ void shaderChainVulkanReady(const ShaderChainDevice* dev) {
     settingsDescribe("present_movie_shader", "present_movie_shader: for the movies (24-bit pictures): same (as "
                                              "present_shader), none, or a preset of their own");
     settingsDescribe("present_movie_shader_params", "present_movie_shader_params: its parameters you changed");
+    settingsDescribe(KEPT_KEY, KEPT_KEY ": the parameters you changed of each preset not in use (path>name=value;..., "
+                               "separated by |), given back when it is chosen again");
     settingsDescribe(NATIVE_KEY, NATIVE_KEY ": the presets that take the picture at the PS1's resolution (the "
                                  "upscaled picture averaged down to it), paths separated by |; the others take "
                                  "the upscaled picture");
@@ -1163,12 +1171,20 @@ void shaderChainVulkanShutdown(void) {
 #endif
 }
 
+/* The movies' chain is the built-in smoothing (present_movie_shader "Smooth"). */
+#define MOVIE_SMOOTH "builtin:movie-smooth.slangp"
+
 int shaderChainUse(int movie) {
     cur = &chains[0];
     if (movie && movieMode == 1) {
         return 0;
     }
-    if (movie && movieMode == 2) {
+    /* The built-in smoothing gives way to the picture's own preset while one is
+     * in use (xg-cotq): a CRT chosen for the game is the movies' too. (The
+     * Enhanced settings presets choose Smooth for the movies of a picture
+     * without a shader.) Any other preset of the movies' own stays theirs. */
+    if (movie && movieMode == 2 &&
+        !(strcmp(chains[1].path, MOVIE_SMOOTH) == 0 && chains[0].ready && chains[0].loaded)) {
         cur = &chains[1];
     }
     return shaderChainActive();
@@ -1536,12 +1552,77 @@ const char* shaderChainError(void) {
     return sc.error;
 }
 
+/* The picture's chain goes from preset `from` to `to` (either "": none):
+ * from's parameters kept, to's put in present_shader_params. */
+static void keepParams(const char* from, const char* to) {
+    const char* list = settingsGet(KEPT_KEY);
+    const char* params = settingsGet("present_shader_params");
+    list = list != NULL ? list : "";
+    params = params != NULL ? params : "";
+    size_t fromLen = strlen(from), toLen = strlen(to);
+    size_t cap = strlen(list) + fromLen + strlen(params) + 3;
+    char* out = malloc(cap);
+    char* restored = NULL;
+    if (out == NULL) {
+        return;
+    }
+    size_t at = 0;
+    out[0] = '\0';
+    for (const char* p = list; *p != '\0';) {
+        const char* end = strchr(p, '|');
+        size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+        /* the entry's path ends at its last '>' (parameters never hold one) */
+        const char* gt = NULL;
+        for (const char* q = p; q < p + len; q++) {
+            if (*q == '>') {
+                gt = q;
+            }
+        }
+        if (gt != NULL) {
+            size_t n = (size_t)(gt - p);
+            int isFrom = n == fromLen && memcmp(p, from, n) == 0;
+            int isTo = n == toLen && memcmp(p, to, n) == 0;
+            if (isTo && restored == NULL && (restored = malloc(len - n)) != NULL) {
+                memcpy(restored, gt + 1, len - n - 1);
+                restored[len - n - 1] = '\0';
+            }
+            if (!isFrom && !isTo) {
+                if (at > 0) {
+                    out[at++] = '|';
+                }
+                memcpy(out + at, p, len);
+                at += len;
+            }
+        }
+        if (end == NULL) {
+            break;
+        }
+        p = end + 1;
+    }
+    if (fromLen > 0 && params[0] != '\0' && strchr(from, '|') == NULL) {
+        at += (size_t)snprintf(out + at, cap - at, "%s%s>%s", at > 0 ? "|" : "", from, params);
+    }
+    out[at < cap ? at : cap - 1] = '\0';
+    settingsSet(KEPT_KEY, out);
+    settingsSet("present_shader_params", restored != NULL ? restored : "");
+    free(out);
+    free(restored);
+}
+
 int shaderChainSetPath(const char* path) {
     const char* p = path != NULL ? path : "";
     if (edit == &chains[1]) {
         readMovieSetting(p);
         settingsSet(sc.key ? sc.key : "present_movie_shader", movieMode == 0 ? "same" : movieMode == 1 ? "none" : sc.path);
     } else {
+        if (!sc.ready) {
+            /* before the device: the preset in use is the setting's */
+            const char* set = settingsGet("present_shader");
+            snprintf(sc.path, sizeof(sc.path), "%s", set != NULL ? set : "");
+        }
+        if (strcmp(sc.path, p) != 0) {
+            keepParams(sc.path, p);
+        }
         snprintf(sc.path, sizeof(sc.path), "%s", p);
         settingsSet("present_shader", sc.path);
     }

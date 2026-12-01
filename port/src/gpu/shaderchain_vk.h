@@ -33,7 +33,8 @@ void shaderChainVulkanShutdown(void);
 /* A preset is loaded and ready to draw. */
 int shaderChainActive(void);
 /* Choose the chain for this frame's picture (movie: a 24-bit one) for the
- * calls below: 1 when one is in use for it. */
+ * calls below: 1 when one is in use for it. A movie with the built-in
+ * smoothing as its own takes the picture's preset instead while one is in use. */
 int shaderChainUse(int movie);
 /* That chain's preset takes the picture at the PS1's resolution
  * (present_shader_native): vk.c averages the display copy down to it. */

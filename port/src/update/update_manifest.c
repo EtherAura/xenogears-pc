@@ -307,6 +307,8 @@ const char* updatePlatform(void) {
     return "windows-x64";
 #elif defined(__linux__) && defined(__x86_64__)
     return "linux-x86_64";
+#elif defined(__FreeBSD__) && defined(__x86_64__)
+    return "freebsd-amd64";
 #else
     return "";
 #endif

@@ -268,15 +268,17 @@ def release_text(version: str) -> bytes:
 
 
 def check_release_file(data: bytes, rel: str) -> None:
-    """A stage's release.txt: short UTF-8 text of version= and kind= lines (port/cmake/deb.cmake writes it)."""
+    """A stage's release.txt: short UTF-8 text of version= and kind= lines (port/cmake/deb.cmake writes it; a FreeBSD
+    build's stage names freebsd, packaging/freebsd_release.py)."""
     if len(data) > RELEASE_MAX or b"\x00" in data:
         raise ReleaseError(f"stage: {rel} is not a release file (longer than {RELEASE_MAX} bytes, or binary)")
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as error:
         raise ReleaseError(f"stage: {rel} is not UTF-8 text") from error
-    if not re.fullmatch(r"version=[0-9.]+\nkind=(deb|tarball)\n", text):
-        raise ReleaseError(f"stage: {rel} is not a release file of the .deb or the tarball: {text[:80]!r}")
+    if not re.fullmatch(r"version=[0-9.]+\nkind=(deb|tarball|freebsd)\n", text):
+        raise ReleaseError(f"stage: {rel} is not a release file of the .deb, the tarball or the FreeBSD package: "
+                           f"{text[:80]!r}")
 
 
 def tarball_files(files: list[dict], version: str) -> list[dict]:

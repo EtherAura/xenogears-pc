@@ -271,6 +271,8 @@ if [ "$TESTS" = 1 ]; then
     # The release's signed files (xg-4oq.14.2, xg-4oq.14.6): fixture keys and packages only.
     gate update-manifest-tests "$PY" tools/test_update_manifest.py
     gate apt-repo-tests "$PY" tools/test_apt_repo.py
+    # The FreeBSD package's packaging and build script, with stand-ins (xg-yab1): no disc, no FreeBSD.
+    gate freebsd-release-tests "$PY" tools/test_freebsd_release.py
     if [ -f "$TEST_BUILD/CMakeCache.txt" ]; then
         gate port-tests "$PY" tools/port_tests.py --build "$TEST_BUILD"
     else

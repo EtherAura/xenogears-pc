@@ -227,6 +227,8 @@ int main(int argc, char** argv) {
     CHECK(strcmp(updatePlatform(), "linux-x86_64") == 0);
 #elif defined(_WIN32)
     CHECK(strcmp(updatePlatform(), "windows-x64") == 0);
+#elif defined(__FreeBSD__) && defined(__x86_64__)
+    CHECK(strcmp(updatePlatform(), "freebsd-amd64") == 0);
 #endif
 
     if (failures) {

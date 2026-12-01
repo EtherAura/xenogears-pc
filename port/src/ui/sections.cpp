@@ -262,7 +262,8 @@ void SDLCALL dialogDone(void* user, const char* const* list, int filter) {
 // A modal in the game's window listing a folder (its folders, then its files
 // of the asked kinds), opened by Browse: choosing a folder goes into it,
 // ".." up (on Windows up from a drive: the drives), choosing a file (file
-// mode) or "Use this folder" (folder mode) hands the path over through
+// mode) or "Use this folder" (folder mode; above the list, so a keyboard or a
+// controller reaches it from the list's first entry) hands the path over through
 // `dialog` (browsed()), Cancel closes it. "System dialog..." opens the
 // desktop's own file dialog instead (its answer comes the same way).
 struct Browser {
@@ -455,9 +456,19 @@ void drawBrowser() {
     const char* done = nullptr;
     bool cancel = false;
     textLines(browser.dir.empty() ? tr("Drives") : browser.dir.c_str());
+    std::string here = browser.dir;
+    if (!browser.files) {
+        // Above the list, beside the folder it uses: up from the list's first entry reaches it
+        // (keyboard and gamepad; the list shares this window's navigation).
+        ImGui::Indent(16 * u); // as the list's entries (room for the pointer)
+        ImGui::BeginDisabled(browser.dir.empty());
+        if (ImGui::Button(tr("Use this folder"))) done = here.c_str();
+        ImGui::EndDisabled();
+        ImGui::Unindent(16 * u);
+    }
     float buttons = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y * 2 + 16 * u;
     ImGui::BeginChild("entries", ImVec2(0, std::max(32 * u, ImGui::GetContentRegionAvail().y - buttons)),
-                      ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+                      ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
     ImGui::Indent(16 * u); // room for the list pointer on the left
     int index = 0;
     auto entry = [&](const char* label) {
@@ -496,13 +507,6 @@ void drawBrowser() {
     }
     ImGui::EndChild();
     if (!picked.empty()) done = picked.c_str();
-    std::string here = browser.dir;
-    if (!browser.files) {
-        ImGui::BeginDisabled(browser.dir.empty());
-        if (ImGui::Button(tr("Use this folder"))) done = here.c_str();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-    }
     if (ImGui::Button(tr("System dialog..."))) {
         // The desktop's own (its answer comes through dialogDone).
         ImGui::CloseCurrentPopup();
@@ -2774,6 +2778,7 @@ void hotkeysSection() {
             {"F4", N_("scale: fit, integer, stretch")},
             {"Shift+F4", N_("resolution: exact 1x, or back to the upscaled choice (auto at first)")},
             {"F5", N_("filter: nearest, linear, sharp, bicubic, xbr")},
+            {"Shift+F5, Ctrl+F5", N_("the next and the previous shader preset in the shader folder (present_shader_next_key, present_shader_prev_key)")},
             {"F6", N_("wide fill: bars, zoom, blur")},
             {"F7", N_("save a state to the selected slot")},
             {"Shift+F7", N_("undo the last save over a slot")},
@@ -4740,6 +4745,10 @@ bool captureEvent(const SDL_Event* e) {
     default:
         return false;
     }
+}
+
+bool folderPicker(const char* id, char* buf, size_t size, int tag, const char* use) {
+    return folderField(id, buf, size, tag, use);
 }
 
 void sectionsVulkan(void* physical, void* getInstanceProcAddr, void* instance) {

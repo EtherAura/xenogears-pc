@@ -1145,6 +1145,13 @@ target_link_libraries(${XG_GAME_TARGET} PRIVATE SDL3::SDL3 m ${XG_GLSLANG_LIBS} 
 if(XG_ENGINE STREQUAL "both")
     # Where the link put each engine's part: the state schemas above and the payload audit read it.
     target_link_options(xenogears PRIVATE "-Wl,-Map,$<TARGET_FILE:xenogears>.map")
+    if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+        # FreeBSD's lld merges equal strings across its inputs (-O1, its default): a string both engines'
+        # parts hold (a library C's message) then sits once, outside both parts, where the payload audit
+        # cannot tell it is the game C's own (tools/payloadcheck.py, "neither engine"). -O0 merges none, as
+        # --unique=.rodata.str* below keeps GNU ld's string pools apart for the archive audit.
+        target_link_options(xenogears PRIVATE -Wl,-O0)
+    endif()
 endif()
 set(XG_ELF_PAYLOAD_MAP OFF CACHE INTERNAL "Use archive provenance in the ELF payload audit" FORCE)
 if(XG_DIST AND NOT XG_SHARED AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
@@ -1230,8 +1237,9 @@ else()
     # stay in .data (one section per overlay to reset).
     target_link_options(xenogears PRIVATE -no-pie)
 endif()
-# Linux: install rules and the .deb (port/cmake/deb.cmake; cpack -G DEB).
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID AND NOT XG_SHARED)
+# Linux: install rules and the .deb (port/cmake/deb.cmake; cpack -G DEB). FreeBSD: the same install
+# rules, the stage packaging/freebsd_release.py makes its package from (release.txt kind freebsd).
+if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD") AND NOT ANDROID AND NOT XG_SHARED)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/deb.cmake")
 endif()
 

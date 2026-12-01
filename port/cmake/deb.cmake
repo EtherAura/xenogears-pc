@@ -31,14 +31,21 @@ endif()
 
 # A release's file of what it is (port/src/system/release.h: the in-app updater
 # reads it, xg-4oq.14): its version and the kind of package that installed it.
-# deb by default (this file's package); the PKGBUILD and the ebuild name their
-# own (-DXG_INSTALL_KIND=arch, gentoo); the Linux tarball is the .deb's files
+# deb by default on Linux (this file's package), freebsd on FreeBSD (the stage of
+# packaging/freebsd_release.py); the PKGBUILD and the ebuild name their own
+# (-DXG_INSTALL_KIND=arch, gentoo); the Linux tarball is the .deb's files
 # with tarball written in (packaging/linux_release.py). A build of any other
 # version (0~dev, a test package's) installs none: it is never offered an update.
-set(XG_INSTALL_KIND "deb" CACHE STRING "The package a release's install is (release.txt's kind): deb, arch, gentoo")
-set_property(CACHE XG_INSTALL_KIND PROPERTY STRINGS deb arch gentoo)
-if(NOT XG_INSTALL_KIND MATCHES "^(deb|arch|gentoo)$")
-    message(FATAL_ERROR "XG_INSTALL_KIND '${XG_INSTALL_KIND}' is not deb, arch or gentoo")
+if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    set(_xg_kind_default freebsd)
+else()
+    set(_xg_kind_default deb)
+endif()
+set(XG_INSTALL_KIND "${_xg_kind_default}" CACHE STRING
+    "The package a release's install is (release.txt's kind): deb, arch, gentoo, freebsd")
+set_property(CACHE XG_INSTALL_KIND PROPERTY STRINGS deb arch gentoo freebsd)
+if(NOT XG_INSTALL_KIND MATCHES "^(deb|arch|gentoo|freebsd)$")
+    message(FATAL_ERROR "XG_INSTALL_KIND '${XG_INSTALL_KIND}' is not deb, arch, gentoo or freebsd")
 endif()
 if(XG_PACKAGE_VERSION MATCHES "^20[0-9][0-9]\\.(0[1-9]|1[0-2])\\.(0|[1-9][0-9]*)$")
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/release.txt.new" "version=${XG_PACKAGE_VERSION}\nkind=${XG_INSTALL_KIND}\n")

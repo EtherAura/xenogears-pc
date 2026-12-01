@@ -11985,3 +11985,112 @@ msgstr "「立即檢查」會馬上檢查，不論上次檢查是何時。僅在
 
 #~ msgid "Two-player Gear Battling on this device."
 #~ msgstr "在這台裝置上進行雙人機甲格鬥。"
+
+#: port/src/ui/options.cpp port/src/ui/shaders.cpp
+msgid "Shader folder"
+msgstr "著色器資料夾"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"the next and the previous shader preset in the shader folder "
+"(present_shader_next_key, present_shader_prev_key)"
+msgstr ""
+"著色器資料夾中的下一個與上一個著色器預設組（present_shader_next_key、present_shader_prev_key）"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"A folder of .slangp presets, RetroArch's shaders_slang or your own: Shader "
+"preset lists every one under it, by subfolder."
+msgstr ""
+"存放 .slangp 預設組的資料夾，可以是 RetroArch 的 shaders_slang "
+"或你自己的：「著色器預設組」會依子資料夾列出其中所有預設組。"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Not set: RetroArch's folder found at %s is used."
+msgstr "未設定：使用找到的 RetroArch 資料夾 %s。"
+
+#: port/src/ui/shaders.cpp
+msgid "Not set, and no RetroArch shader folder was found."
+msgstr "未設定，也沒有找到 RetroArch 著色器資料夾。"
+
+#: port/src/ui/shaders.cpp
+msgid "No .slangp presets under this folder."
+msgstr "此資料夾中沒有 .slangp 預設組。"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Presets found: %d."
+msgstr "找到的預設組：%d 個。"
+
+#: port/src/ui/shaders.cpp
+msgid "Subfolder"
+msgstr "子資料夾"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"The shader folder's subfolders that hold presets (/ is the folder itself): "
+"Shader preset lists this one's."
+msgstr "著色器資料夾中含有預設組的子資料夾（/ 代表該資料夾本身）：「著色器預設組」會列出所選子資料夾中的預設組。"
+
+#: port/src/ui/shaders.cpp
+msgid "Shader preset"
+msgstr "著色器預設組"
+
+#: port/src/ui/shaders.cpp
+msgid "See the picture"
+msgstr "檢視畫面"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Preset %d of %d in the folder."
+msgstr "資料夾中的第 %d 個預設組（共 %d 個）。"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid ""
+"While the game runs, %s goes to the next preset and %s to the previous "
+"(present_shader_next_key, present_shader_prev_key)."
+msgstr ""
+"遊戲執行時，%s 會切換到下一個預設組，%s "
+"切換到上一個（present_shader_next_key、present_shader_prev_key）。"
+
+#: port/src/ui/shaders.cpp
+msgid "Kept for each preset."
+msgstr "每個預設組會各自記住。"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Preset %d of %d. ← →: the previous and next. %s: the menu."
+msgstr "預設組 %d/%d。← →：上一個與下一個。%s：選單。"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "← →: the folder's presets. %s: the menu."
+msgstr "← →：資料夾中的預設組。%s：選單。"
+
+#: port/src/ui/shaders.cpp port/src/ui/shaders.cpp port/src/ui/shaders.cpp port/src/ui/shaders.cpp
+msgctxt "shader preset"
+msgid "None chosen"
+msgstr "尚未選擇"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid ""
+"← and → go to the previous and next preset in the folder, subfolder after "
+"subfolder. See the picture: the menu steps aside for the picture, where ← "
+"and → do the same and %s brings the menu back."
+msgstr ""
+"← 與 → 會依子資料夾順序切換到資料夾中的上一個與下一個預設組。「檢視畫面」：選單會讓開以顯示畫面，此時 ← 與 → 同樣可以切換，%s 則回到選單。"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"This folder is too big to read to its end: choose the one that holds the "
+"presets."
+msgstr "此資料夾太大，無法讀完：請選擇存放預設組的資料夾。"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"Smooth gives way to the picture's shader while one is in use: the movies "
+"then get it too."
+msgstr "畫面使用著色器時，「平滑」會讓位給它：影片也會套用該著色器。"

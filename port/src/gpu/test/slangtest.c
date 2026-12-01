@@ -250,6 +250,14 @@ int main(int argc, char** argv) {
     }
     EXPECT(ok);
     free(untinted);
+    /* each preset keeps its own parameters (xg-cotq): another chosen, then this one again */
+    EXPECT(shaderChainSetPath(fixture("invert.slang")));
+    EXPECT(strcmp(settingsGet("present_shader_params"), "") == 0);
+    EXPECT(strstr(settingsGet("present_shader_preset_params"), "twopass.slangp>TINT_STRENGTH=0") != NULL);
+    EXPECT(shaderChainSetPath(fixture("twopass.slangp")));
+    EXPECT(shaderChainParamCount() == 2 && shaderChainParam(0)->value == 0.0f);
+    EXPECT(strstr(settingsGet("present_shader_params"), "TINT_STRENGTH=0") != NULL);
+    EXPECT(strstr(settingsGet("present_shader_preset_params"), "twopass") == NULL);
     shaderChainResetParams();
     EXPECT(shaderChainParam(0)->value == 1.0f);
 

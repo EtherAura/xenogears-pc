@@ -12113,3 +12113,114 @@ msgstr "「今すぐ確認」は最後の確認がいつでも、すぐに確認
 #~ "Choose Player 1 vs Player 2 in Battling. Both players can rematch or leave "
 #~ "after a bout."
 #~ msgstr "バトリングで Player 1 vs Player 2 を選びます。試合後は再戦するか抜けるかを選べます。"
+
+#: port/src/ui/options.cpp port/src/ui/shaders.cpp
+msgid "Shader folder"
+msgstr "シェーダーのフォルダ"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"the next and the previous shader preset in the shader folder "
+"(present_shader_next_key, present_shader_prev_key)"
+msgstr ""
+"シェーダーのフォルダの次と前のプリセット(present_shader_next_key、present_shader_prev_key)"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"A folder of .slangp presets, RetroArch's shaders_slang or your own: Shader "
+"preset lists every one under it, by subfolder."
+msgstr ""
+"RetroArch の shaders_slang か自分で用意した、.slangp "
+"プリセットのフォルダ。「シェーダーのプリセット」に、その中のすべてがサブフォルダごとに出ます。"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Not set: RetroArch's folder found at %s is used."
+msgstr "未設定: 見つかった RetroArch のフォルダ %s を使います。"
+
+#: port/src/ui/shaders.cpp
+msgid "Not set, and no RetroArch shader folder was found."
+msgstr "未設定で、RetroArch のシェーダーのフォルダも見つかりません。"
+
+#: port/src/ui/shaders.cpp
+msgid "No .slangp presets under this folder."
+msgstr "このフォルダには .slangp プリセットがありません。"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Presets found: %d."
+msgstr "見つかったプリセット: %d。"
+
+#: port/src/ui/shaders.cpp
+msgid "Subfolder"
+msgstr "サブフォルダ"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"The shader folder's subfolders that hold presets (/ is the folder itself): "
+"Shader preset lists this one's."
+msgstr ""
+"シェーダーのフォルダの中の、プリセットがあるサブフォルダ(/ はフォルダそのもの)。「シェーダーのプリセット」には、選んだサブフォルダのものが出ます。"
+
+#: port/src/ui/shaders.cpp
+msgid "Shader preset"
+msgstr "シェーダーのプリセット"
+
+#: port/src/ui/shaders.cpp
+msgid "See the picture"
+msgstr "絵を見る"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Preset %d of %d in the folder."
+msgstr "フォルダの %d 番目のプリセット(全 %d)。"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid ""
+"While the game runs, %s goes to the next preset and %s to the previous "
+"(present_shader_next_key, present_shader_prev_key)."
+msgstr ""
+"ゲーム中は %s で次のプリセット、%s "
+"で前のプリセットになります(present_shader_next_key、present_shader_prev_key)。"
+
+#: port/src/ui/shaders.cpp
+msgid "Kept for each preset."
+msgstr "プリセットごとに記録されます。"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Preset %d of %d. ← →: the previous and next. %s: the menu."
+msgstr "プリセット %d/%d。← →: 前と次。%s: メニュー。"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "← →: the folder's presets. %s: the menu."
+msgstr "← →: フォルダのプリセット。%s: メニュー。"
+
+#: port/src/ui/shaders.cpp port/src/ui/shaders.cpp port/src/ui/shaders.cpp port/src/ui/shaders.cpp
+msgctxt "shader preset"
+msgid "None chosen"
+msgstr "選んでいません"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid ""
+"← and → go to the previous and next preset in the folder, subfolder after "
+"subfolder. See the picture: the menu steps aside for the picture, where ← "
+"and → do the same and %s brings the menu back."
+msgstr ""
+"← と → で、フォルダの前と次のプリセットに、サブフォルダの順に切り替えます。「絵を見る」: メニューがよけて絵が見えます。そこでも ← と → "
+"で切り替え、%s でメニューにもどります。"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"This folder is too big to read to its end: choose the one that holds the "
+"presets."
+msgstr "このフォルダは大きすぎて最後まで読めません。プリセットが入っているフォルダを選んでください。"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"Smooth gives way to the picture's shader while one is in use: the movies "
+"then get it too."
+msgstr "画面にシェーダーをかけている間は「なめらか」は使われず、ムービーにもそのシェーダーがかかります。"

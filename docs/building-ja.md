@@ -19,6 +19,14 @@ root 権限は不要です。`tools/setup.sh` が PS1 のツールチェーン�
 
 FreeBSD 15.1 でのビルドには、Clang と、`binutils`、`cmake-core`、`ninja`、`sdl3`、`shaderc`、`vulkan-headers`、`vulkan-loader` のパッケージを使います。バージョンを固定した PS1 のコンパイラーと Python のツールは、マッチングビルド（製品版と 1 バイト単位で一致するビルド）の FreeBSD 向けセットアップに従って用意してください。CMake には新しいビルドフォルダーを指定してください。そうすると、再配置可能なゲームモジュールに使う GNU の `ld.bfd` と `objcopy` を CMake が見つけられます。下の通常のビルドターゲットは、照合済みの同じ製品版の入力で動きます。
 
+どのリリースにも FreeBSD のパッケージがあり、リリースのソースから FreeBSD 15.1 amd64 上でビルドしています。自分でビルドするには、両方のディスク（北米版と日本版の Disc 1）を展開したチェックアウトで次を実行します。
+
+```sh
+sh packaging/build-freebsd-release.sh --version VERSION --out release
+```
+
+北米版と日本版の実行ファイルを両エンジン入りでビルドし（ステートのスキーマ用に `gcc14` と `llvm` のパッケージも必要です）、Linux の tarball と同じようにお手元のモジュールイメージと照らし合わせて確認してから、`xenogears-pc-VERSION-freebsd15-amd64.pkg` とその `.sha256` を `release` に書き出します。
+
 ## 手順
 
 ```bash
@@ -83,9 +91,9 @@ bash build-release.sh --discs bin --cache release-cache --version YYYY.MM.N --ou
 <a id="updates"></a>
 ## アップデート
 
-リリースのパッケージは、新しいリリースが出ているかを確認できます。確認するかどうかは初回起動時に尋ねます。答えは F1 > System > Updates で変えられ、`settings.ini` の `update_check=off` で確認を止められます。確認は 1 日に 1 回までで、GitHub のリリースから小さなファイルを 2 つ（アップデートの一覧とその署名）取得します。リクエストにはあなたやお使いのコピーについての情報を含みません。署名が検証できない一覧は使いません。Linux では確認にシステムの libcurl（`libcurl.so.4`）を使い、ない場合は確認しません。
+リリースのパッケージは、新しいリリースが出ているかを確認できます。確認するかどうかは初回起動時に尋ねます。答えは F1 > System > Updates で変えられ、`settings.ini` の `update_check=off` で確認を止められます。確認は 1 日に 1 回までで、GitHub のリリースから小さなファイルを 2 つ（アップデートの一覧とその署名）取得します。リクエストにはあなたやお使いのコピーについての情報を含みません。署名が検証できない一覧は使いません。Linux と FreeBSD では確認にシステムの libcurl（`libcurl.so.4`。FreeBSD では `curl` パッケージ）を使い、ない場合は確認しません。
 
-新しいリリースが出ると、F1 > System > Updates に表示されます。Android アプリ、Linux の tarball、Windows のインストーラー版と ZIP 版は自分でインストールします（Install and restart）。`.deb`、Arch、Gentoo のパッケージは新しいリリースが出たことを知らせるだけなので、パッケージマネージャーで更新してください。アップデートを確認するリリースのセーブステートのスロットは、そうしたほかのリリースでも、古いものでも新しいものでも読み込めます。「This version only」と表示されるスロットは、作ったリリースでしか読み込めません。
+新しいリリースが出ると、F1 > System > Updates に表示されます。Android アプリ、Linux の tarball、Windows のインストーラー版と ZIP 版は自分でインストールします（Install and restart）。`.deb`、Arch、Gentoo、FreeBSD のパッケージは新しいリリースが出たことを知らせるだけなので、パッケージマネージャーで更新してください（FreeBSD では新しいリリースの `.pkg` を `pkg install` します）。アップデートを確認するリリースのセーブステートのスロットは、そうしたほかのリリースでも、古いものでも新しいものでも読み込めます。「This version only」と表示されるスロットは、作ったリリースでしか読み込めません。
 
 以前のリリースには強化エンジン用の 2 つ目の実行ファイルがあり、そのリリースのアップデートは新しいリリースの中にそれを探します。そうしたリリースを強化エンジンで遊んでいて Install and restart が失敗したときは、新しいリリースをダウンロードして、一度だけ手動でインストールしてください。
 

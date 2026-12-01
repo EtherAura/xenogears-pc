@@ -180,33 +180,6 @@ class FreeBSD:
             raise cs.CorpusError(f"FreeBSD: {command[0]}: {proc.stderr.decode(errors='replace').strip()[-600:]}")
         return proc
 
-    def build_package(self, tag: str, source: Path, digest: str, destination: Path, config: dict):
-        """The release's package, built on the runner from its tagged source by state_freebsd_build.sh: per
-        region one executable with both engines and its two schemas (state_platform_gate.py reads it back)."""
-        directory = self.root / f"package-{tag}-{digest[:16]}"
-        self.ssh("mkdir", "-p", str(directory))
-        archive = str(directory / "source.tar.gz")
-        if self.ssh("sha256", "-q", archive, check=False).stdout.decode().strip() != digest:
-            self.ssh("sh", "-c", 'cat > "$1"', "sh", archive, data=source.read_bytes(), timeout=300)
-        builder = Path(__file__).with_name("state_freebsd_build.sh")
-        remote_builder = str(directory / builder.name)
-        self.ssh("sh", "-c", 'cat > "$1"', "sh", remote_builder, data=builder.read_bytes())
-        command = shlex.join(["nice", "-n", "19", "sh", remote_builder, archive, tag[1:],
-                              config["retail"], str(directory), str(config.get("build_jobs", 4))])
-        log = destination / "freebsd-build.log"
-        with log.open("wb") as output:
-            proc = subprocess.run([*self.command, command], stdout=output, stderr=subprocess.STDOUT, timeout=10800)
-        if proc.returncode:
-            tail = "\n".join(log.read_text(errors="replace").splitlines()[-10:])
-            raise cs.CorpusError(f"FreeBSD build failed (exit {proc.returncode})\n{tail}")
-        name = f"xenogears-pc-{tag[1:]}-freebsd15-amd64.pkg"
-        for file in (name, name + ".sha256"):
-            (destination / file).write_bytes(self.ssh("cat", str(directory / "out" / file), timeout=300).stdout)
-        package = destination / name
-        if (destination / (name + ".sha256")).read_text().split() != [cs.sha256(package), name]:
-            raise cs.CorpusError(f"{package}: the FreeBSD builder returned a mismatched package checksum")
-        self.ssh("rm", "-rf", str(directory))
-
     def play(self, exe: Path, schema: Path, out: Path, image: Path, quit_at: int, env: dict) -> int:
         out.mkdir(parents=True, exist_ok=True)
         states = Path(env["XG_STATE_DIR"])

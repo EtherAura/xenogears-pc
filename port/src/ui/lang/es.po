@@ -13153,3 +13153,122 @@ msgstr ""
 
 #~ msgid "Two-player Gear Battling on this device."
 #~ msgstr "Battling de Gears para dos jugadores en este dispositivo."
+
+#: port/src/ui/options.cpp port/src/ui/shaders.cpp
+msgid "Shader folder"
+msgstr "Carpeta de shaders"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"the next and the previous shader preset in the shader folder "
+"(present_shader_next_key, present_shader_prev_key)"
+msgstr ""
+"el preajuste de shader siguiente y el anterior de la carpeta de shaders "
+"(present_shader_next_key, present_shader_prev_key)"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"A folder of .slangp presets, RetroArch's shaders_slang or your own: Shader "
+"preset lists every one under it, by subfolder."
+msgstr ""
+"Una carpeta de preajustes .slangp, la shaders_slang de RetroArch o una "
+"tuya: «Preajuste de shader» muestra todos los que contiene, por subcarpetas."
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Not set: RetroArch's folder found at %s is used."
+msgstr "Sin definir: se usa la carpeta de RetroArch encontrada en %s."
+
+#: port/src/ui/shaders.cpp
+msgid "Not set, and no RetroArch shader folder was found."
+msgstr ""
+"Sin definir, y no se ha encontrado ninguna carpeta de shaders de RetroArch."
+
+#: port/src/ui/shaders.cpp
+msgid "No .slangp presets under this folder."
+msgstr "No hay preajustes .slangp en esta carpeta."
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Presets found: %d."
+msgstr "Preajustes encontrados: %d."
+
+#: port/src/ui/shaders.cpp
+msgid "Subfolder"
+msgstr "Subcarpeta"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"The shader folder's subfolders that hold presets (/ is the folder itself): "
+"Shader preset lists this one's."
+msgstr ""
+"Las subcarpetas de la carpeta de shaders que contienen preajustes (/ es la "
+"propia carpeta): «Preajuste de shader» muestra los de la elegida."
+
+#: port/src/ui/shaders.cpp
+msgid "Shader preset"
+msgstr "Preajuste de shader"
+
+#: port/src/ui/shaders.cpp
+msgid "See the picture"
+msgstr "Ver la imagen"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Preset %d of %d in the folder."
+msgstr "Preajuste %d de %d de la carpeta."
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid ""
+"While the game runs, %s goes to the next preset and %s to the previous "
+"(present_shader_next_key, present_shader_prev_key)."
+msgstr ""
+"Durante la partida, %s pasa al preajuste siguiente y %s al anterior "
+"(present_shader_next_key, present_shader_prev_key)."
+
+#: port/src/ui/shaders.cpp
+msgid "Kept for each preset."
+msgstr "Se guardan para cada preajuste."
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Preset %d of %d. ← →: the previous and next. %s: the menu."
+msgstr "Preajuste %d de %d. ← →: el anterior y el siguiente. %s: el menú."
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "← →: the folder's presets. %s: the menu."
+msgstr "← →: los preajustes de la carpeta. %s: el menú."
+
+#: port/src/ui/shaders.cpp port/src/ui/shaders.cpp port/src/ui/shaders.cpp port/src/ui/shaders.cpp
+msgctxt "shader preset"
+msgid "None chosen"
+msgstr "Ninguno elegido"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid ""
+"← and → go to the previous and next preset in the folder, subfolder after "
+"subfolder. See the picture: the menu steps aside for the picture, where ← "
+"and → do the same and %s brings the menu back."
+msgstr ""
+"← y → pasan al preajuste anterior y al siguiente de la carpeta, subcarpeta "
+"tras subcarpeta. «Ver la imagen»: el menú se aparta para dejar ver la "
+"imagen; allí ← y → hacen lo mismo y %s vuelve a mostrar el menú."
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"This folder is too big to read to its end: choose the one that holds the "
+"presets."
+msgstr ""
+"Esta carpeta es demasiado grande para leerla entera: elige la que contiene "
+"los preajustes."
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"Smooth gives way to the picture's shader while one is in use: the movies "
+"then get it too."
+msgstr ""
+"«Suave» cede ante el shader de la imagen mientras haya uno en uso: entonces "
+"los vídeos también lo reciben."

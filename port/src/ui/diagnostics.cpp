@@ -46,6 +46,7 @@
 
 #include "imgui.h"
 #include "diagnostics.h"
+#include "hotkey.h"
 #include "l10n.h"
 #include "menu.h"
 #include "options.h"
@@ -75,48 +76,6 @@ namespace {
 constexpr int SPU_HZ = 44100;
 constexpr int RING = 512; // vblanks kept (the overlay's second at up to ~500 Hz)
 const char* const modeNames[PC_WIDE_KINDS] = {"kernel", "field", "battle", "worldmap", "battling", "menu", "movie"};
-
-// ---- the hotkeys ------------------------------------------------------------------------
-
-enum { MOD_SHIFT = 1, MOD_CTRL = 2, MOD_ALT = 4 };
-struct Hotkey {
-    SDL_Scancode key = SDL_SCANCODE_UNKNOWN;
-    int mods = 0;
-    char text[48] = "";
-};
-
-Hotkey parseKey(const char* s, const char* def) {
-    Hotkey h;
-    if (s == nullptr || s[0] == '\0') s = def;
-    char buf[64];
-    SDL_strlcpy(buf, s, sizeof(buf));
-    char* name = buf;
-    for (;;) {
-        char* plus = strchr(name, '+');
-        if (plus == nullptr || plus[1] == '\0') break; // "Shift++"? a '+' key name stays
-        *plus = '\0';
-        if (!SDL_strcasecmp(name, "shift")) h.mods |= MOD_SHIFT;
-        else if (!SDL_strcasecmp(name, "ctrl") || !SDL_strcasecmp(name, "control")) h.mods |= MOD_CTRL;
-        else if (!SDL_strcasecmp(name, "alt")) h.mods |= MOD_ALT;
-        name = plus + 1;
-    }
-    if (SDL_strcasecmp(name, "none") != 0) h.key = SDL_GetScancodeFromName(name);
-    if (h.key == SDL_SCANCODE_UNKNOWN && SDL_strcasecmp(name, "none") != 0 && s != def) return parseKey(def, def);
-    if (h.key == SDL_SCANCODE_UNKNOWN) {
-        SDL_strlcpy(h.text, "none", sizeof(h.text));
-    } else {
-        snprintf(h.text, sizeof(h.text), "%s%s%s%s", h.mods & MOD_CTRL ? "Ctrl+" : "", h.mods & MOD_ALT ? "Alt+" : "",
-                 h.mods & MOD_SHIFT ? "Shift+" : "", SDL_GetScancodeName(h.key));
-    }
-    return h;
-}
-
-bool hotkeyMatches(const Hotkey& h, int scancode, int mod) {
-    if (h.key == SDL_SCANCODE_UNKNOWN || scancode != (int)h.key) return false;
-    int mods = (mod & SDL_KMOD_SHIFT ? MOD_SHIFT : 0) | (mod & SDL_KMOD_CTRL ? MOD_CTRL : 0) |
-               (mod & SDL_KMOD_ALT ? MOD_ALT : 0);
-    return mods == h.mods;
-}
 
 // ---- the state ----------------------------------------------------------------------------
 
@@ -164,9 +123,9 @@ enum { COL_WALL = CPU_KINDS, COL_CPU, COL_GAME, COL_RUNQ, COL_IDLE, COL_LATE, CO
 void readKeys() {
     if (s.keysRevision == settingsRevision()) return;
     s.keysRevision = settingsRevision();
-    s.overlayKey = parseKey(settingsGet("perf_overlay_key"), "F10");
-    s.logKey = parseKey(settingsGet("perf_log_key"), "Shift+F10");
-    s.abKey = parseKey(settingsGet("replacements_ab_key"), "F12");
+    s.overlayKey = parseHotkey(settingsGet("perf_overlay_key"), "F10");
+    s.logKey = parseHotkey(settingsGet("perf_log_key"), "Shift+F10");
+    s.abKey = parseHotkey(settingsGet("replacements_ab_key"), "F12");
 }
 
 void applyTiming() {

@@ -112,16 +112,35 @@ static void saveAtExit(void) {
     }
 }
 
-/* SDL file APIs accept UTF-8 paths on Windows too. Keep fgets' line/chunk
- * behaviour so existing comments and unknown keys round-trip unchanged. */
-static int readLine(SDL_IOStream* io, char* line, size_t size) {
-    size_t n=0;
+/* One line of the file, however long (a shader preset's parameters can run
+ * to many kilobytes), with its '\n'; NULL at the end. SDL file APIs accept
+ * UTF-8 paths on Windows too. */
+static char* readLine(SDL_IOStream* io) {
+    size_t n = 0, cap = 256;
+    char* line = malloc(cap);
     char c;
-    while (n+1<size && SDL_ReadIO(io,&c,1)==1) {
-        line[n++]=c;
-        if (c=='\n') break;
+    while (line != NULL && SDL_ReadIO(io, &c, 1) == 1) {
+        if (n + 2 > cap) {
+            char* grown = realloc(line, cap * 2);
+            if (grown == NULL) {
+                break;
+            }
+            line = grown;
+            cap *= 2;
+        }
+        line[n++] = c;
+        if (c == '\n') {
+            break;
+        }
     }
-    line[n]=0; return n!=0;
+    if (line != NULL && n == 0) {
+        free(line);
+        return NULL;
+    }
+    if (line != NULL) {
+        line[n] = '\0';
+    }
+    return line;
 }
 
 static void load(void) {
@@ -148,9 +167,9 @@ static void load(void) {
     }
     SDL_IOStream* f = SDL_IOFromFile(st.path, "rb");
     if (f != NULL) {
-        char line[4096]; /* User texture roots may be up to 3071 UTF-8 bytes. */
+        char* line;
         st.existed = 1;
-        while (readLine(f, line, sizeof(line))) {
+        while ((line = readLine(f)) != NULL) {
             size_t n = strlen(line);
             if (n > 0 && line[n - 1] == '\n') {
                 line[--n] = '\0';
@@ -159,6 +178,7 @@ static void load(void) {
                 line[--n] = '\0';
             }
             parseLine(line);
+            free(line);
         }
         SDL_CloseIO(f);
         fprintf(stderr, "settings: %s\n", st.path);

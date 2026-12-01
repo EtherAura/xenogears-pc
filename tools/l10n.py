@@ -65,6 +65,7 @@ KEYWORDS = {
     "set": (2,),
     "pathText": (2,),
     "folderField": (5,),
+    "folderPicker": (5,),
     "libraryRow": (1, 4, 5),  # a pack library's row: its name, its default and its hint (sections.cpp)
     "pathField": (8,),
     "mouseOption": (2, 4),

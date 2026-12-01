@@ -31,6 +31,19 @@ Give CMake a fresh build directory so it finds GNU `ld.bfd` and `objcopy`
 for the relocatable game modules. The regular build targets below work
 with the same checked retail inputs.
 
+Every release has a FreeBSD package, built on FreeBSD 15.1 amd64 from the
+release's source. To build it yourself, extract both discs (US and JP Disc 1)
+and run, from that checkout:
+
+```sh
+sh packaging/build-freebsd-release.sh --version VERSION --out release
+```
+
+It builds the US and Japanese executables with both engines (it also needs
+`gcc14` and an `llvm` package for the state schemas), checks each against
+your module images as the Linux tarball's are checked, and writes
+`xenogears-pc-VERSION-freebsd15-amd64.pkg` and its `.sha256` into `release`.
+
 ## Steps
 
 ```bash
@@ -138,13 +151,15 @@ to check; F1 > System > Updates changes the answer, and `update_check=off`
 in `settings.ini` turns the check off. A check runs at most once a day and
 fetches two small files from the GitHub releases: the update list and its
 signature. The request carries nothing about you or your copy, and a list
-whose signature does not verify is ignored. On Linux the check uses the
-system's libcurl (`libcurl.so.4`); without it there is no check.
+whose signature does not verify is ignored. On Linux and FreeBSD the check
+uses the system's libcurl (`libcurl.so.4`; on FreeBSD the `curl` package);
+without it there is no check.
 
 When a new release is out, F1 > System > Updates offers it. The Android
 app, the Linux tarball and the Windows installer and ZIP copies install it
-themselves (Install and restart). The `.deb`, Arch and Gentoo packages only
-say that it is out; update them with the package manager. Save state slots
+themselves (Install and restart). The `.deb`, Arch, Gentoo and FreeBSD
+packages only say that it is out; update them with the package manager (on
+FreeBSD, `pkg install` the new release's `.pkg`). Save state slots
 from a release that checks for updates load in the other such releases, older
 and newer; a slot marked "This version only" loads only in the release that
 made it.

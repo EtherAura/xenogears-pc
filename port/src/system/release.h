@@ -10,6 +10,9 @@
  * release.txt, beside what it installs:
  *
  *   Linux and the BSDs  <prefix>/share/xenogears-pc/release.txt (bin/.. of the executable)
+ *   FreeBSD package     an executable per region in libexec/xenogears-pc/<region>/, so the
+ *                       one file of both is libexec/xenogears-pc/share/xenogears-pc/release.txt
+ *                       (packaging/freebsd_release.py)
  *   Windows             release.txt beside xenogears.exe
  *   Android             none: the app's versionName (XG_APP_VERSION, from the loader)
  *
@@ -37,6 +40,7 @@ typedef enum {
     RELEASE_DEB,     /* the Ubuntu package: apt updates it */
     RELEASE_ARCH,    /* the PKGBUILD's package: the player's AUR helper or makepkg updates it */
     RELEASE_GENTOO,  /* the ebuild's package: emerge updates it */
+    RELEASE_FREEBSD, /* the FreeBSD package: pkg installs the next release's package */
     RELEASE_KINDS
 } ReleaseKind;
 

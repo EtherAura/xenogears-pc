@@ -13178,3 +13178,124 @@ msgstr ""
 
 #~ msgid "Two-player Gear Battling on this device."
 #~ msgstr "Battling tra Gear per due giocatori su questo dispositivo."
+
+#: port/src/ui/options.cpp port/src/ui/shaders.cpp
+msgid "Shader folder"
+msgstr "Cartella degli shader"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"the next and the previous shader preset in the shader folder "
+"(present_shader_next_key, present_shader_prev_key)"
+msgstr ""
+"il preset dello shader successivo e quello precedente nella cartella degli "
+"shader (present_shader_next_key, present_shader_prev_key)"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"A folder of .slangp presets, RetroArch's shaders_slang or your own: Shader "
+"preset lists every one under it, by subfolder."
+msgstr ""
+"Una cartella di preset .slangp, la shaders_slang di RetroArch o una tua: "
+"Preset dello shader li elenca tutti, per sottocartella."
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Not set: RetroArch's folder found at %s is used."
+msgstr "Non impostata: viene usata la cartella di RetroArch trovata in %s."
+
+#: port/src/ui/shaders.cpp
+msgid "Not set, and no RetroArch shader folder was found."
+msgstr ""
+"Non impostata, e non è stata trovata nessuna cartella di shader di "
+"RetroArch."
+
+#: port/src/ui/shaders.cpp
+msgid "No .slangp presets under this folder."
+msgstr "Nessun preset .slangp in questa cartella."
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Presets found: %d."
+msgstr "Preset trovati: %d."
+
+#: port/src/ui/shaders.cpp
+msgid "Subfolder"
+msgstr "Sottocartella"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"The shader folder's subfolders that hold presets (/ is the folder itself): "
+"Shader preset lists this one's."
+msgstr ""
+"Le sottocartelle della cartella degli shader che contengono preset (/ è la "
+"cartella stessa): Preset dello shader elenca quelli della sottocartella "
+"scelta."
+
+#: port/src/ui/shaders.cpp
+msgid "Shader preset"
+msgstr "Preset dello shader"
+
+#: port/src/ui/shaders.cpp
+msgid "See the picture"
+msgstr "Guarda l'immagine"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Preset %d of %d in the folder."
+msgstr "Preset %d di %d nella cartella."
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid ""
+"While the game runs, %s goes to the next preset and %s to the previous "
+"(present_shader_next_key, present_shader_prev_key)."
+msgstr ""
+"Durante il gioco, %s passa al preset successivo e %s a quello precedente "
+"(present_shader_next_key, present_shader_prev_key)."
+
+#: port/src/ui/shaders.cpp
+msgid "Kept for each preset."
+msgstr "Memorizzati per ciascun preset."
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Preset %d of %d. ← →: the previous and next. %s: the menu."
+msgstr "Preset %d di %d. ← →: il precedente e il successivo. %s: il menu."
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "← →: the folder's presets. %s: the menu."
+msgstr "← →: i preset della cartella. %s: il menu."
+
+#: port/src/ui/shaders.cpp port/src/ui/shaders.cpp port/src/ui/shaders.cpp port/src/ui/shaders.cpp
+msgctxt "shader preset"
+msgid "None chosen"
+msgstr "Nessuno selezionato"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid ""
+"← and → go to the previous and next preset in the folder, subfolder after "
+"subfolder. See the picture: the menu steps aside for the picture, where ← "
+"and → do the same and %s brings the menu back."
+msgstr ""
+"← e → passano al preset precedente e al successivo nella cartella, una "
+"sottocartella dopo l'altra. Guarda l'immagine: il menu si fa da parte per "
+"mostrare l'immagine, dove ← e → fanno lo stesso e %s riporta il menu."
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"This folder is too big to read to its end: choose the one that holds the "
+"presets."
+msgstr ""
+"Questa cartella è troppo grande per essere letta tutta: scegli quella che "
+"contiene i preset."
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"Smooth gives way to the picture's shader while one is in use: the movies "
+"then get it too."
+msgstr ""
+"Morbido lascia il posto allo shader dell'immagine finché ce n'è uno in uso: "
+"allora lo ricevono anche i filmati."

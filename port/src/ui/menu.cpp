@@ -134,6 +134,7 @@ struct State {
     ImGuiID contentId;  // the section pane, as an item of the menu window
     bool escapeFree;    // last frame nothing in the menu would take Esc or B
     bool padQuiet;      // opened with gamepad buttons held: no gamepad navigation until all are let go
+    bool look;          // the picture alone (lookAtPicture): shaders.cpp's bar, no panel, no dim
     ImGuiID listWindow; // the window holding the section list (its cursor is the red arrow)
     ImGuiID lastNav;    // the item the cursor was on last frame (a move sounds)
     int arrowEntry;     // the list entry the red arrow is on (-1: none)
@@ -1987,6 +1988,11 @@ void frame() {
     } else {
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     }
+    if (st.look) {
+        // The picture alone: its bar reads the keys and buttons itself, and the
+        // panel's cursor stays where it was (no Esc or confirm reaches it).
+        io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad);
+    }
     bool allowMouse = mouseEnabled || st.emulatedMouse;
     if (!allowMouse) {
         st.mouse = ImVec2(-FLT_MAX, -FLT_MAX);
@@ -2020,6 +2026,13 @@ void frame() {
     } else if (st.ask) {
         if (drawUpdateQuestion()) st.closing = true;
 #endif
+    } else if (st.look) {
+        if (!shaderLookFrame()) {
+            st.look = false;
+            st.padQuiet = true; // the button that left it is no press in the menu
+            st.restoreContent = st.inContent; // a click on its bar took the cursor: back where it was
+            io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        }
     } else {
         drawFrame();
     }
@@ -2165,6 +2178,7 @@ void run() {
     st.resetWanted = st.quitWanted = false;
     st.resetAsk = st.quitAsk = false;
     st.resetScroll = false;
+    st.look = false;
     int first[SECTION_COUNT];
     arcOrder(true, first);
     st.section = st.setup ? st.setupSection : first[0];
@@ -2509,6 +2523,14 @@ const char* resetKeysText() {
 
 void closeMenu() {
     st.closing = true;
+}
+
+void lookAtPicture() {
+    st.look = lookAvailable();
+}
+
+bool lookAvailable() {
+    return st.open && !st.setup && !st.preGameSettings && !st.backlog && !st.ask;
 }
 
 bool padHeld(const char* button) {
@@ -3011,7 +3033,7 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
     ensurePipeline((VkFormat)format);
     // The game's picture darkened as its own menu darkens it: 0x80 of 0xFF
     // off each channel of its 5-bit colours (16 of 31: 132 of 255 in 8 bits).
-    if (st.open) dim::record((VkCommandBuffer)cmd, w, h, (VkFormat)format, 132.0f / 255.0f);
+    if (st.open && !st.look) dim::record((VkCommandBuffer)cmd, w, h, (VkFormat)format, 132.0f / 255.0f);
     // Drawn to the target's size whatever the window's is now.
     dd->FramebufferScale = ImVec2(w / dd->DisplaySize.x, h / dd->DisplaySize.y);
     ImGui_ImplVulkan_RenderDrawData(dd, (VkCommandBuffer)cmd);

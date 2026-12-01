@@ -21,6 +21,14 @@ static void text(SPRT* p,int x,int y,int clut,int kind) {
     SetSprt(p); SetShadeTex(p,1); p->x0=x; p->y0=y; p->u0=p->v0=0;
     p->w=8; p->h=13; p->clut=clut; pcTextureClass(p,kind); DrawPrim(p);
 }
+/* A 12-column text quad h rows tall over texel rows F0h..FFh, as the memory
+ * card screen draws a save title's glyphs (menu setupSaveTitleGlyphQuads). */
+static void titleQuad(POLY_FT4* q,int x,int y,int h,int tpage,int clut) {
+    SetPolyFT4(q); SetShadeTex(q,1);
+    q->x0=q->x2=x; q->x1=q->x3=x+12; q->y0=q->y1=y; q->y2=q->y3=y+h;
+    q->u0=q->u2=0; q->u1=q->u3=12; q->v0=q->v1=0xF0; q->v2=q->v3=0xFF;
+    q->tpage=tpage; q->clut=clut; pcTextureClass(q,PC_TEX_TEXT); DrawPrim(q);
+}
 int main(int argc,char** argv) {
     CHECK(argc>=2); CHECK(testSetEnv("XG_SETTINGS","none")==0); CHECK(SDL_Init(SDL_INIT_VIDEO)); CHECK(gpuInit(NULL));
     DRAWENV env; SetDefDrawEnv(&env,0,0,320,224); env.tpage=18; PutDrawEnv(&env);
@@ -198,5 +206,39 @@ int main(int argc,char** argv) {
     CHECK(gvkHiConfigure(0,HIRES_COLOR_RAW)==0);
     text(&p,220,20,clut,PC_TEX_TEXT); one.x=221; one.y=21;
     StoreImage(&one,&exact); CHECK((exact&65535)==31<<5);
+    /* A save title quad is 16 rows over 15 texel rows: the native walk
+     * (trunc(1/2 + 15/16 y)) shows texel row 8 twice and never row 15. The
+     * copy shows that picture in whole native blocks (DRAW_NATIVE_TEXEL),
+     * each native row as the same texel row of a 1:1 quad, not the uneven
+     * rows of interpolated sampling. */
+    CHECK(textureSetAppearance(PC_TEX_TEXT,0)); textureSetGlyphs(0);
+    uint16_t titleRows[4*16],titleRamp[16];
+    for(int y=0;y<16;y++)for(int x=0;x<4;x++)titleRows[y*4+x]=(uint16_t)(y*0x1111);
+    for(int i=0;i<16;i++)titleRamp[i]=(uint16_t)((i+1)<<10|(31-i));
+    RECT rowsRect={192,496,4,16},rampRect={976,482,16,1};
+    LoadImage(&rowsRect,titleRows); LoadImage(&rampRect,titleRamp);
+    int titlePage=GetTPage(0,0,192,256),titleClut=GetClut(976,482);
+    POLY_FT4 title; uint32_t column[16]; RECT down={21,140,2,16}; /* a word per row: 2 pixels */
+    titleQuad(&title,20,140,16,titlePage,titleClut); StoreImage(&down,column);
+    CHECK((column[0]&65535)==titleRamp[0] && (column[8]&65535)==titleRamp[8] && (column[9]&65535)==titleRamp[8] &&
+          (column[10]&65535)==titleRamp[9] && (column[15]&65535)==titleRamp[14]);
+    for(int ask=4;ask<=9;ask+=5) {
+        int scale=gvkHiConfigure(ask,HIRES_COLOR_RAW); CHECK(scale>=4);
+        titleQuad(&title,20,140,16,titlePage,titleClut);
+        titleQuad(&title,40,140,15,titlePage,titleClut);
+        static uint32_t stretched[12*9*16*9],plain[12*9*15*9];
+        CHECK(gvkHiRead(0,stretched,20*scale,140*scale,12*scale,16*scale));
+        CHECK(gvkHiRead(0,plain,40*scale,140*scale,12*scale,15*scale));
+        int whole=1,stride=12*scale;
+        for(int y=0;y<16*scale;y++) {
+            int row=((y/scale)*15+8)/16;
+            for(int x=0;x<stride;x++)
+                if((stretched[y*stride+x]&0x1ffffff)!=(plain[(row*scale+y%scale)*stride+x]&0x1ffffff)) {
+                    if(whole)printf("title quad at %dx: first wrong at %d,%d\n",scale,x,y);
+                    whole=0;
+                }
+        }
+        CHECK(whole);
+    }
     printf("GPU glyphs: %d checks passed\n",checks); gpuShutdown(); SDL_Quit(); return 0;
 }

@@ -13,7 +13,7 @@
 static const char* const KIND_NAMES[RELEASE_KINDS] = {
     [RELEASE_DEV] = "dev",         [RELEASE_TARBALL] = "tarball", [RELEASE_ZIP] = "zip",
     [RELEASE_SETUP] = "setup",     [RELEASE_ANDROID] = "android", [RELEASE_DEB] = "deb",
-    [RELEASE_ARCH] = "arch",       [RELEASE_GENTOO] = "gentoo",
+    [RELEASE_ARCH] = "arch",       [RELEASE_GENTOO] = "gentoo",   [RELEASE_FREEBSD] = "freebsd",
 };
 
 static struct {

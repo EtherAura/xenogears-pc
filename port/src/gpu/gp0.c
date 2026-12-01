@@ -1067,6 +1067,16 @@ int gp0SceneRects(VRect* narrow, VRect* wide, int inset[2]) {
     return 2;
 }
 
+/* Flat text takes the native walk's texel in each 1x pixel of the copy
+ * (hires.frag DRAW_NATIVE_TEXEL): a glyph quad whose texels are not 1:1 with
+ * the screen (the memory card screen's save title, 15 BIOS glyph rows over
+ * 16) then shows its 1x picture in whole blocks, as the 1:1 text around it
+ * does. Text at subpixel positions keeps the copy's own sampling. The live
+ * draw (hiTriangle) and both recordings set it alike. */
+static uint32_t nativeTexelMode(uint32_t mode, int kind, int precise) {
+    return (mode & DRAW_TEXTURED) && PC_TEX_IS_TEXT(kind) && !precise ? mode | DRAW_NATIVE_TEXEL : mode;
+}
+
 /* Own both the native sampled range and the enhanced projected pose. Native
  * cache/feedback resolution may finish before hiTriangle is reached. */
 static void recordCapturedTriangle(const PVertex* a,const PVertex* b,const PVertex* c,uint32_t mode,uint32_t tex,
@@ -1076,6 +1086,7 @@ static void recordCapturedTriangle(const PVertex* a,const PVertex* b,const PVert
     int precise=enhanced&&a->precise&&b->precise&&c->precise;
     int kind=gp.pkt&&gp.pkt->classified?gp.pkt->texClass:PC_TEX_3D;
     if(enhanced&&projectedSurface(kind))mode|=DRAW_SURFACE|(precise?DRAW_PRECISE:0);
+    if(enhanced)mode=nativeTexelMode(mode,kind,a->precise||b->precise||c->precise);
     for(int k=0;k<3;k++) {
         const PVertex* p=points[k];
         hiVertex(&owned[k],precise?p->preciseX:(float)p->x,precise?p->preciseY:(float)p->y,
@@ -1170,6 +1181,11 @@ static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t t
         /* Match hiTriangle's sampling phase. Losing DRAW_PRECISE makes
          * stationary textures jump half a native pixel on replay frames. */
         mode |= DRAW_SURFACE | (precise ? DRAW_PRECISE : 0);
+    }
+    if (gvkHiScale()) {
+        int anyPrecise = precision;
+        for (int k = 0; k < count; k++) if (v[k].precise) anyPrecise = 1;
+        mode = nativeTexelMode(mode, kind, anyPrecise);
     }
     const int index[6] = {0, 1, 2, 1, 2, 3};
     HiVertex out[6];
@@ -1406,6 +1422,7 @@ static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uin
     if (surface) mode |= DRAW_SURFACE;
     if (projectedSceneTriangle(a, b, c, kind)) mode |= DRAW_SCENE_RASTER;
     if (preciseSurface) mode |= DRAW_PRECISE;
+    mode = nativeTexelMode(mode, kind, a->precise || b->precise || c->precise);
     for (int i = 0; i < 3; i++) {
         hiVertex(&o[i], p[i]->precise ? p[i]->preciseX : (float)p[i]->x,
                  p[i]->precise ? p[i]->preciseY : (float)p[i]->y, (float)p[i]->u, (float)p[i]->v, (float)p[i]->r,

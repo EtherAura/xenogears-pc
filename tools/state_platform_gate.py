@@ -474,35 +474,16 @@ def gate(args) -> int:
     try:
         platforms = {target: Platform(target, config[target], work / target) for target in TARGETS}
         if args.assets_from is None:
+            # Every platform's artifact is the draft's: the FreeBSD package too, which the release cutter's
+            # FreeBSD step built (tools/freebsd_release_vm.py) and uploaded before this gate runs.
             dest = work / "draft"
-            freebsd = config["freebsd-amd64"]
-            names = [asset_name(args.tag, t) for t in TARGETS if t != "freebsd-amd64"]
-            source = f"xenogears-pc-{args.tag[1:]}.tar.gz"
-            if platforms["freebsd-amd64"].backend != "ssh-freebsd":
-                raise cs.CorpusError("the release needs a FreeBSD SSH build runner")
-            download(args.tag, [*names, source], dest)
-            source_digest = check_asset(dest / source)
-            if draft is not None:
-                check_draft_asset(draft, source, source_digest)
-            package = asset_name(args.tag, "freebsd-amd64")
-            native_cache = args.work / "freebsd-packages" / args.tag / source_digest
-            if not native_cache.exists():
-                native_cache.parent.mkdir(parents=True, exist_ok=True)
-                at = work / "native-build"
-                at.mkdir()
-                platforms["freebsd-amd64"].freebsd.build_package(
-                    args.tag, dest / source, source_digest, at, freebsd)
-                check_asset(at / package)
-                at.rename(native_cache)
-            check_asset(native_cache / package)
-            for name in (package, package + ".sha256"):
-                shutil.copy2(native_cache / name, dest / name)
+            download(args.tag, [asset_name(args.tag, t) for t in TARGETS], dest)
         else:
             dest = args.assets_from.resolve() / args.tag
         for target in TARGETS:
             name = asset_name(args.tag, target)
             digest = check_asset(dest / name)
-            if draft is not None and target != "freebsd-amd64":
+            if draft is not None:
                 check_draft_asset(draft, name, digest)
         cache = cs.ReleaseCache()
         readers = {}

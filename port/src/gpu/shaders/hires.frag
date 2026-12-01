@@ -83,6 +83,7 @@ const uint DRAW_PRECISE = 0x400u;
 const uint DRAW_SURFACE = 0x800u;
 const uint DRAW_FRINGE = 0x1000u;
 const uint DRAW_HDR_EMISSION = 0x10000u;
+const uint DRAW_NATIVE_TEXEL = 0x100000u;
 
 const uint MASK = 0x1000000u; // the hi-res pixel's mask (STP) bit
 // Display-only coverage, independent of the PS1 mask bit. Original faces
@@ -606,11 +607,14 @@ void main() {
     ivec2 p = q * n + begin;
     ivec2 extent = ((local + 1) * n + raster - 1) / raster - begin;
     float step = float(n) / float(raster);
+    // The PS1's sample point of the 1x pixel q, in fragment coordinates.
+    vec2 nativeAt = vec2(q * raster + (vRasterShift / n) * raster) + 0.5;
 #else
     ivec2 p = ivec2(gl_FragCoord.xy) - vRasterShift;
     ivec2 q = p / n;
     const ivec2 extent = ivec2(1);
     const float step = 1.0;
+    vec2 nativeAt = vec2(q * n + vRasterShift) + 0.5;
 #endif
     // Texture coordinates and colour as the PS1 samples them, centred on
     // each 1x pixel's block: the PS1 takes them at its sample point (the
@@ -693,6 +697,22 @@ void main() {
             h = clamp(h, lo * n, hi * n + (n - 1));
             ivec2 t = floorDiv(h, n);
             ivec2 sub = h - t * n;
+            if ((mode & DRAW_NATIVE_TEXEL) != 0u && n > 1) {
+                // Flat text whose texels are not 1:1 with the screen (the
+                // memory card screen's save title: 15 BIOS glyph rows over 16)
+                // would come out in uneven rows here. Each 1x pixel's block
+                // takes the texel the native walk picks (gp0.c buildSpans:
+                // the value at the PS1's sample point plus one half,
+                // truncated): the 1x picture in whole N x N blocks. The nudge,
+                // half the walk's 12-bit step, keeps exact halves (row 8 of
+                // that title) on the walk's side of float error. A 1:1 map
+                // picks the texel the lines above do.
+                vec2 d = gl_FragCoord.xy - nativeAt;
+                vec2 uvNative = vUV - d.x * uvDx - d.y * uvDy + 0.5 + 1.0 / 8192.0;
+                ivec2 tn = clamp(ivec2(floor(uvNative)), lo, hi);
+                sub = clamp(h - tn * n, ivec2(0), ivec2(n - 1));
+                t = tn;
+            }
             ivec2 uv = t & 0xFF;
             ivec2 twMask = ivec2(vTexWindow & 0x1Fu, (vTexWindow >> 5) & 0x1Fu) * 8;
             ivec2 twOffset = ivec2((vTexWindow >> 10) & 0x1Fu, (vTexWindow >> 15) & 0x1Fu) * 8;

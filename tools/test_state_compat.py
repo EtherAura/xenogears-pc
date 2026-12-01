@@ -2,7 +2,7 @@
 """tools/state_corpus.py and tools/state_compat.py without the game: the corpus manifest, the canonical set,
 the release cache (download stand-in, checksums, unpacking), the load check's verdicts and the gate's
 directions (xg-htn.60.5); what an executable with both engines is to them and to the platform gate
-(tools/state_platform_gate.py, tools/state_runtime.py, tools/state_freebsd_build.sh) beside an executable of
+(tools/state_platform_gate.py, tools/state_runtime.py) beside an executable of
 one engine: its two configurations, their schemas, the engine each run names."""
 from __future__ import annotations
 
@@ -888,63 +888,6 @@ class PlatformPackagesTest(TestCase):
                 (game,) = [c for c in sent if c[0] == "timeout"]
                 self.assertIn(f"XG_ENGINE={engine}", game)
                 self.assertEqual(game[-2:], (f"{folder}/xenogears", "/guest/discs/jp1/disc1.cue"))
-
-
-class FreeBSDPackageBuildTest(TestCase):
-    """tools/state_freebsd_build.sh with the tools it calls replaced by stand-ins that write down their calls:
-    per region one build with both engines, and the package's list is the one executable and its two schemas."""
-    SCRIPT = Path(__file__).resolve().with_name("state_freebsd_build.sh")
-
-    def test_one_build_per_region_and_both_schemas_in_the_package(self):
-        with TemporaryDirectory() as t:
-            root = Path(t)
-            calls = root / "calls"
-
-            def tool(path: Path, body: str) -> None:
-                put(path, f'#!/bin/sh\necho "{path.name} jobs=${{CMAKE_BUILD_PARALLEL_LEVEL-}} $*" >> "{calls}"\n{body}')
-                path.chmod(0o755)
-
-            tool(root / "bin/uname", "echo 'FreeBSD amd64'\n")
-            tool(root / "bin/llvm-strip", "")
-            # cmake -S port -B BUILD ...: the folder; cmake --build BUILD ...: what a build with both engines makes.
-            tool(root / "bin/cmake", 'if [ "$1" = --build ]; then\n'
-                                     '    for f in xenogears xenogears.xgschema xenogears-enhanced.xgschema; do\n'
-                                     '        echo "$2 $f" > "$2/$f"\n    done\n'
-                                     'else\n    mkdir -p "$4"\nfi\n')
-            # pkg create -r STAGE -m METADATA -p PLIST -o OUT
-            tool(root / "bin/pkg", f'cp "$7" "{root}/plist"\n(cd "$3" && find . -type f) > "{root}/staged"\n'
-                                   ': > "$9/xenogears-pc-1.2.3.pkg"\n')
-            retail = root / "retail"
-            (retail / "disc").mkdir(parents=True)
-            (retail / "tools/toolchain").mkdir(parents=True)
-            tool(retail / ".venv/bin/python", "")
-            source, work = root / "source.tar.gz", root / "work"
-            make_tarball(source, "xenogears-pc-1.2.3", {"tools/configure.py": b"", "port/CMakeLists.txt": b""})
-            done = subprocess.run(["sh", str(self.SCRIPT), str(source), "1.2.3", str(retail), str(work), "3"],
-                                  env={**os.environ, "XG_FREEBSD_TOOLS": str(root / "bin")}, capture_output=True,
-                                  text=True, timeout=120)
-            # Its last step is FreeBSD's own sha256, by its path: nothing else may stop it on another system.
-            if done.returncode:
-                self.assertIn("/sbin/sha256", done.stderr, done.stderr)
-            lines = calls.read_text().splitlines()
-            at = "usr/local/libexec/xenogears-pc"
-            files = [f"{at}/{region}/{name}" for region in ("us", "jp")
-                     for name in ("xenogears", "xenogears.xgschema", "xenogears-enhanced.xgschema")]
-            self.assertEqual((root / "plist").read_text().splitlines(), [f"/{f}" for f in files])
-            self.assertEqual(sorted((root / "staged").read_text().splitlines()), sorted(f"./{f}" for f in files))
-            configured = [line for line in lines if line.startswith("cmake ") and " -S port " in line]
-            for v, line in zip(("US", "JP"), configured, strict=True):
-                for option in (f" -B {work}/build-{v}-both ", f" -DXG_VERSION={v} ", " -DXG_ENGINE=both "):
-                    self.assertIn(option, line)
-            # The build inside the build takes its jobs from the environment.
-            self.assertEqual([line for line in lines if line.startswith("cmake ") and " --build " in line], [
-                f"cmake jobs=3 --build {work}/build-{v}-both --parallel 3 --target xenogears" for v in ("US", "JP")])
-            self.assertEqual(sum(line.startswith("llvm-strip ") for line in lines), 2)
-            # Each schema is checked against the one executable, as the package holds them.
-            folders = [f"{work}/package/{at}/{region}" for region in ("us", "jp")]
-            self.assertEqual([line.split(" ", 2)[2] for line in lines if " tools/state_schema.py " in line], [
-                f"tools/state_schema.py --verify {folder}/{schema} --image {folder}/xenogears --stripped --portable"
-                for folder in folders for schema in ("xenogears.xgschema", "xenogears-enhanced.xgschema")])
 
 
 class GateTest(TestCase):

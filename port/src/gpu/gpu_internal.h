@@ -175,6 +175,7 @@ typedef struct {
 #define DRAW_SEAL_SHIFT 16
 #define DRAW_SEAL_MASK (7u << DRAW_SEAL_SHIFT)
 #define DRAW_SCENE_RASTER 0x80000u /* display copy: projected scene geometry */
+#define DRAW_NATIVE_TEXEL 0x100000u /* display copy: flat text; each 1x pixel's block takes the native walk's texel */
 
 typedef struct {
     int x, y, w, h; /* VRAM area shown */

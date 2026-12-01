@@ -65,6 +65,7 @@ int main(void) {
     CHECK(parses("version=2026.11.26\nkind=zip", "2026.11.26", RELEASE_ZIP)); /* no last newline */
     CHECK(parses("version=2026.11.26\nkind=arch\n", "2026.11.26", RELEASE_ARCH));
     CHECK(parses("version=2026.11.26\nkind=gentoo\n", "2026.11.26", RELEASE_GENTOO));
+    CHECK(parses("version=2026.11.26\nkind=freebsd\n", "2026.11.26", RELEASE_FREEBSD));
     CHECK(parses("version=2026.11.25\nversion=2026.11.26\nkind=zip\n", "2026.11.26", RELEASE_ZIP)); /* the last one */
     CHECK(parses("version=2026.11.26\n", NULL, RELEASE_DEV));
     CHECK(parses("kind=tarball\n", NULL, RELEASE_DEV));
@@ -87,11 +88,13 @@ int main(void) {
     CHECK(strcmp(releaseKindName(RELEASE_DEV), "dev") == 0);
     CHECK(strcmp(releaseKindName(RELEASE_ANDROID), "android") == 0);
     CHECK(strcmp(releaseKindName(RELEASE_GENTOO), "gentoo") == 0);
+    CHECK(strcmp(releaseKindName(RELEASE_FREEBSD), "freebsd") == 0);
     CHECK(strcmp(releaseKindName((ReleaseKind)RELEASE_KINDS), "dev") == 0);
     CHECK(releaseUpdatesItself(RELEASE_TARBALL) && releaseUpdatesItself(RELEASE_ZIP));
     CHECK(releaseUpdatesItself(RELEASE_SETUP) && releaseUpdatesItself(RELEASE_ANDROID));
     CHECK(!releaseUpdatesItself(RELEASE_DEB) && !releaseUpdatesItself(RELEASE_ARCH));
     CHECK(!releaseUpdatesItself(RELEASE_GENTOO) && !releaseUpdatesItself(RELEASE_DEV));
+    CHECK(!releaseUpdatesItself(RELEASE_FREEBSD));
 
     /* This process's release: the file XG_RELEASE_FILE names (the working folder is the test's own). */
     const char* path = "releasetest-release.txt";

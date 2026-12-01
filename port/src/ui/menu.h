@@ -124,8 +124,19 @@ private:
 // What resets the row the cursor is on, for the way of playing in use (the
 // PS1 Square button's glyph or key, and Delete): the descriptions say it.
 const char* resetKeysText();
+// A folder to type or pick (Browse: the menu's own browser, which offers the
+// system's dialog too) and a `use` button (N_() text, or nullptr): true when
+// the folder is to be used (the button, a pick, Enter). tag: the field's own
+// number for the browser's answer (sections.cpp's fields use 21-908).
+bool folderPicker(const char* id, char* buf, size_t size, int tag, const char* use);
 // shaders.cpp: the Display section's shader preset rows (options.h rows).
 void shaderPresetRows();
+// The picture alone, the menu stepped aside (shaders.cpp's "See the picture"): no
+// panel and no dim; each frame shaderLookFrame() draws its bar instead, until it
+// returns false. lookAvailable: a game picture is behind the menu (not the setup screen).
+void lookAtPicture();
+bool lookAvailable();
+bool shaderLookFrame();
 // movies.cpp: the Packs section's movie pack row.
 void moviePackRows();
 // gametext.cpp: System's game text sources.

@@ -60,8 +60,16 @@ xBR (edges). F1 > Display > Filter (also F5).
 ![Movie shader None and Smooth](img/display-movie-shader.png)
 
 Movies can have a filter and a shader of their own. Smooth (built in)
-softens the movies' block edges. F1 > Display > Movies, Movie shader.
+softens the movies' block edges; while the picture has a shader, the
+movies get that instead. F1 > Display > Movies, Movie shader.
 Shader takes a `.slangp` or `.slang` preset for the whole picture.
+
+With a shader folder set (F1 > Display > Shaders > Shader folder:
+RetroArch's `shaders_slang` or your own; an installed RetroArch's is found
+by itself), Shader preset lists every preset in it by subfolder. ← and →
+step through them, See the picture moves the menu out of the way while you
+do, and Shift+F5 and Ctrl+F5 step to the next and the previous while you
+play. Each preset keeps its own parameters.
 
 ## Depth of field
 

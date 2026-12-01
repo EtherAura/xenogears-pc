@@ -353,6 +353,16 @@ std::vector<Spec>& table() {
                 shaderChainSetPath(v);
             },
             "");
+    addText("present_shader_dir", N_("Shader folder"),
+            [] {
+                const char* v = settingsGet("present_shader_dir");
+                return v != nullptr ? v : "";
+            },
+            [](const char* v) {
+                settingsSet("present_shader_dir", v);
+                settingsSave();
+            },
+            "");
     addText("present_movie_shader", N_("Movie shader"),
             [] {
                 shaderChainEdit(1);
