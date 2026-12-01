@@ -7,11 +7,12 @@
 #include "pc_arena.h"
 #include "pc_convert.h"
 #include "../../card/party_record.h"
+#include "pc_card.h"
 
 void decodeCharacterCodes(u16* codes, u8* out, u32 count);
 int pcStartIsolatedMusic(s32 id, s32 wave, s32 flags);
 void pcVersusRebuildGearStats(MenuContext_330* ctx, u8 gearId, u8 pilot);
-extern u16 battleScriptGameStateVars[16];
+extern s16 battleScriptGameStateVars[20]; /* main (game_init.c clears 20; a save keeps the first 16) */
 
 void pcGauntletDecodeName(const u8* raw, u8* name) {
     u8 text[20] = {0};
@@ -98,6 +99,9 @@ int pcGauntletRestoreSave(const u8* block) {
     MenuContext_330 items;
     u32* raw;
     s32 i, j;
+    if (!pcCardSaveLoadOk(block)) {
+        return 0; /* a save that would index past the game's tables (port/src/card/savecheck.c) */
+    }
     __builtin_memcpy(&save, block + 0x100, sizeof save);
     void** bundle = readGearTables(&raw);
     /* The save keeps Gear part indices; the normal card loader uses these
@@ -124,7 +128,8 @@ int pcGauntletRestoreSave(const u8* block) {
         restoreSaveGameData(&save, &items);
         gameState.m231A_fieldID = bootField;
         for (i = 0; i < 31; i++) pcGauntletDecodeName(gameState.m0_names[i], gameState.m0_names[i]);
-        __builtin_memcpy(battleScriptGameStateVars, gameState.m2324_battleScriptVars, sizeof battleScriptGameStateVars);
+        __builtin_memcpy(battleScriptGameStateVars, gameState.m2324_battleScriptVars,
+                         sizeof gameState.m2324_battleScriptVars);
         freeGearParts(&items);
     }
     freeHeap(bundle);

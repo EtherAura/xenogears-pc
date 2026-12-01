@@ -20,7 +20,7 @@ int cdReadImageIndex(CdDisc* disc, int textSource, CdImageInfo* info, uint8_t ta
 
 CdDisc* discOpen(const char* path);
 int discIsJapanese(CdDisc* disc);
-const char* discLastError(void); /* last open failure; main-thread image operations */
+const char* discLastError(void); /* this thread's last open failure */
 void discClose(CdDisc* disc);
 void discWarm(const CdDisc* disc); /* its files into the system's file cache, in the background (once per path) */
 int discRead(CdDisc* disc, int lba, uint8_t* out); /* 2352 bytes; 0 outside the disc */

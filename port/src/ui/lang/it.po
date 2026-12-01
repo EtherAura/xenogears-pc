@@ -8087,19 +8087,6 @@ msgid "Faithful"
 msgstr "Fedele"
 
 #: port/src/ui/options.cpp
-msgid ""
-"The game as the PlayStation showed it: the Original engine, 1x resolution, "
-"4:3 TV in its original framing, original textures, sprites, HUD, text and "
-"portraits (no packs or redraws), no shader, no HD-2D effects, no motion "
-"smoothing, no free camera and no Speedup."
-msgstr ""
-"Il gioco come lo mostrava la PlayStation: motore Originale, risoluzione 1x, "
-"4:3 TV con l'inquadratura originale, texture, sprite, HUD, testo e ritratti "
-"originali (niente pacchetti né ridisegni), nessuno shader, nessun effetto "
-"HD-2D, niente fluidità del movimento, niente telecamera libera e niente "
-"Accelerazione."
-
-#: port/src/ui/options.cpp
 msgid "Enhanced (Normal Mode)"
 msgstr "Migliorato (modalità Normale)"
 
@@ -13432,6 +13419,204 @@ msgstr "I suoi dati vengono giocati come li ha fatti la mod; le sue modifiche al
 #: port/src/ui/sections.cpp
 msgid "Its changes are data and play as the mod made them."
 msgstr "Le sue modifiche sono dati e vengono giocate come le ha fatte la mod."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp
+msgid "TV colour"
+msgstr "Colori TV"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "White point"
+msgstr "Punto di bianco"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "CRT (SMPTE C)"
+msgstr "CRT (SMPTE C)"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "The display's"
+msgstr "Quelli dello schermo"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Phosphors"
+msgstr "Fosfori"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Tint"
+msgstr "Tinta"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Saturation"
+msgstr "Saturazione"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Red drive"
+msgstr "Guadagno rosso"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Green drive"
+msgstr "Guadagno verde"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Blue drive"
+msgstr "Guadagno blu"
+
+#: port/src/ui/options.cpp
+msgid ""
+"The game as the PlayStation showed it: the Original engine, 1x resolution, "
+"4:3 TV in its original framing, a CRT television's colours, original "
+"textures, sprites, HUD, text and portraits (no packs or redraws), no "
+"shader, no HD-2D effects, no motion smoothing, no free camera and no "
+"Speedup."
+msgstr ""
+"Il gioco come lo mostrava la PlayStation: motore Originale, risoluzione 1x, "
+"4:3 TV con l'inquadratura originale, colori di un televisore CRT, texture, "
+"sprite, HUD, testo e ritratti originali (niente pacchetti né ridisegni), "
+"nessuno shader, nessun effetto HD-2D, niente fluidità del movimento, niente "
+"telecamera libera e niente Accelerazione."
+
+#: port/src/ui/sections.cpp
+msgid "Consumer TV"
+msgstr "TV domestica"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"9300 K and a CRT's phosphors, the knobs in the middle: Japanese "
+"television's white and the cool setting most sets came with."
+msgstr ""
+"9300 K e i fosfori di un CRT, manopole a metà: il bianco della televisione "
+"giapponese e l'impostazione fredda di fabbrica della maggior parte dei "
+"televisori."
+
+#: port/src/ui/sections.cpp
+msgid "Studio monitor"
+msgstr "Monitor da studio"
+
+#: port/src/ui/sections.cpp
+msgid "6500 K (D65) and a CRT's phosphors: a broadcast monitor's colours."
+msgstr ""
+"6500 K (D65) e i fosfori di un CRT: i colori di un monitor broadcast."
+
+#: port/src/ui/sections.cpp
+msgid "Worn TV"
+msgstr "TV usurata"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"9300 K with the red beam weak and green a little: an old set as photographs "
+"of one show it. Shevat's lavender barrier turns blue."
+msgstr ""
+"9300 K con il fascio rosso debole e il verde un po' indebolito: un vecchio "
+"televisore come appare nelle foto. La barriera color lavanda di Shevat "
+"diventa blu."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The picture's colours as a CRT television showed them: the set's own white, "
+"phosphors and knobs. With a shader preset, the preset is given the picture "
+"in these colours. The Faithful preset turns it on."
+msgstr ""
+"I colori dell'immagine come li mostrava un televisore CRT: il bianco, i "
+"fosfori e le manopole del televisore stesso. Con un preset di shader, il "
+"preset riceve l'immagine in questi colori. Il preset Fedele attiva Colori "
+"TV."
+
+#: port/src/ui/sections.cpp
+msgid "Television"
+msgstr "Televisore"
+
+#: port/src/ui/sections.cpp
+msgid "Sets the settings below at once (and turns TV colour on)."
+msgstr "Regola in un colpo le impostazioni qui sotto (e attiva Colori TV)."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The set's white. 9300 K was Japanese television's and the cool setting of "
+"most sets, bluer than a studio monitor's 6500 K (D65)."
+msgstr ""
+"Il bianco del televisore. 9300 K era quello della televisione giapponese e "
+"l'impostazione fredda della maggior parte dei televisori, più blu dei 6500 "
+"K (D65) di un monitor da studio."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A CRT's red, green and blue (SMPTE C, the NTSC sets' and monitors'), or the "
+"display's own: then only the white and the knobs change the colours."
+msgstr ""
+"Il rosso, il verde e il blu di un CRT (SMPTE C, quelli dei televisori e dei "
+"monitor NTSC), oppure quelli dello schermo: allora solo il bianco e le "
+"manopole cambiano i colori."
+
+#: port/src/ui/sections.cpp
+msgid "The set's hue knob, in degrees: + greener, - redder."
+msgstr ""
+"La manopola della tinta del televisore, in gradi: + più verde, - più rosso."
+
+#: port/src/ui/sections.cpp
+msgid "The set's colour knob: 100%% as the console sent it, 0%% grey."
+msgstr ""
+"La manopola del colore del televisore: 100%% i colori come li inviava la "
+"console, 0%% grigio."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Each beam's strength against the others: the set's white balance. A worn "
+"set's red fades first."
+msgstr ""
+"L'intensità di ogni fascio rispetto agli altri: il bilanciamento del bianco "
+"del televisore. In un televisore usurato il rosso cala per primo."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The picture's colours as a CRT television showed them, with or without a "
+"shader."
+msgstr ""
+"I colori dell'immagine come li mostrava un televisore CRT, con o senza "
+"shader."
+
+#: port/src/ui/shaders.cpp
+msgid "An RGB monitor: a slot mask, little halation."
+msgstr "Un monitor RGB: maschera a fessure, poco alone."
+
+#: port/src/ui/shaders.cpp
+msgid "A hard scanline and a shadow mask, less bloom than its own default."
+msgstr ""
+"Scanline marcate e una maschera forata, meno bloom della sua impostazione "
+"predefinita."
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"A consumer TV over composite video: colour bleeding into its neighbours, "
+"soft scanlines."
+msgstr ""
+"Un televisore domestico con video composito: colori che sbavano su quelli "
+"vicini, scanline morbide."
+
+#: port/src/ui/shaders.cpp
+msgid "Recommended"
+msgstr "Consigliati"
+
+#: port/src/ui/shaders.cpp
+msgid "Use its settings"
+msgstr "Usa le sue impostazioni"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"Its parameters or picture differ from the recommended ones: Use its "
+"settings puts them back."
+msgstr ""
+"I suoi parametri o l'immagine che riceve differiscono da quelli "
+"consigliati: Usa le sue impostazioni li ripristina."
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"CRT presets with Xenogears' settings: flat, no tube border, the PS1's "
+"resolution, a stronger CRT than their defaults. With TV colour on (Display "
+"> TV colour) they show a set's colours too."
+msgstr ""
+"Preset CRT con impostazioni per Xenogears: piatti, senza bordo del tubo, "
+"alla risoluzione della PS1, un effetto CRT più forte di quello predefinito. "
+"Con Colori TV attivi (Schermo > Colori TV) mostrano anche i colori di un "
+"televisore."
 
 #: port/src/ui/sections.cpp
 msgid "Perfect Works"

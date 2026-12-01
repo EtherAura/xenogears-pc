@@ -277,7 +277,6 @@ void drawSpinningEnemySelectionCursor(TaskHeader*);
 void deleteSpinningEnemySelectionCursor(TaskHeader*);
 void createSpinningEnemySelectionCursor(sBattleSpriteActor*);
 void updateColorFromSin(SpriteActorCore*, s32);
-void* memset(void* dst, s32 c, s32 n);
 MATRIX* RotMatrixZYX(SVECTOR* r, MATRIX* m);
 static inline void setEyeAt(SVECTOR* eye, SVECTOR* at, s16 x, s16 y, s16 z, s16 dx, s16 dy, s16 dz) {
     eye->vx = x;
@@ -2268,6 +2267,17 @@ void startJumpAnimationSub0(s32 arg0) {
 /* Noah setCameraVisibleEntities */
 void setCameraVisibleEntities(s32 arg0) {
     if (battleCameraVar0 == 0) {
+        /* The command camera must still fit the Gear models on a foot fighter's turn. */
+        if (arg0 != 0 && pcVersusSession() == PC_VERSUS_IN) {
+            s32 slot;
+            for (slot = 0; slot < 11; slot++) {
+                sBattleVisualEntity* visual = &battleBssBlock.m4_visualEntities[slot];
+                if (visual->m4_isGear && !visual->m3_hidden && battleBssBlock.m8C8C_spriteActorCores[slot] != NULL) {
+                    arg0 = -1;
+                    break;
+                }
+            }
+        }
         setBattleCameraMode(1);
         computeBattleCameraParams(arg0);
     }

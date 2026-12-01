@@ -338,7 +338,7 @@ EXTRAS = {
 PLAIN = [
     "orderedgputest", "gameidtest", "card_savestest",
     "autoresolutiontest",
-    "netplaytest", "interpolationtest",
+    "netplaytest", "interpolationtest", "tvcolortest",
     "cd_drivetest", "disc_setuptest", "disc_verifytest", "distortiontest", "extras_battlefxtest",
     "extras_battlemovestest", "extras_bookmarktest", "extras_enemyspritestest",
     "extras_field_assetstest", "extras_fieldlocationstest",

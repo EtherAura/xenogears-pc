@@ -418,6 +418,7 @@ void bzero(void* p, __SIZE_TYPE__ n);
 void* (memchr)(const void* s, int c, __SIZE_TYPE__ n);
 void* memcpy(void* dst, const void* src, __SIZE_TYPE__ n);
 void* memmove(void* dst, const void* src, __SIZE_TYPE__ n);
+void* memset(void* dst, int c, __SIZE_TYPE__ n);
 __SIZE_TYPE__ strlen(const char* s);
 int abs(int x);
 /* LIBCARD */

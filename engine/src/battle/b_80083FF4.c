@@ -701,5 +701,9 @@ u8 abilitySelectTarget(u16 flags, u8 self, u8 useSelfTargets) {
 }
 
 s32 getDirectionBetween2BattleEntities(u8 a, u8 b) {
+    /* No target (getEntityToFace found none): keep the entity's own facing, not battleVisualEntities[255]. */
+    if (b == 0xFF) {
+        return battleVisualEntities[a].m6_direction;
+    }
     return battleVisualEntities[a].mA_X > battleVisualEntities[b].mA_X;
 }

@@ -1,5 +1,6 @@
 #include "bookmarks.h"
 #include "bookmark_path.h"
+#include "bookmark_words.h"
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -52,6 +53,9 @@ bool oneOf(const std::string& s, const char* list) {
     std::istringstream in(list); std::string v;
     while (in >> v) if (s == v) return true;
     return false;
+}
+template <size_t N> bool oneOf(const std::string& s, const char* const (&list)[N]) {
+    return std::find(list, list + N, s) != list + N;
 }
 bool numbers(const std::string& s, int count, double lo, double hi, bool integral = true, int base = 10) {
     const char* p = s.c_str();
@@ -113,22 +117,23 @@ bool selector(const std::string& viewer, const ViewerCommand& c) {
     } else if (viewer == "battle") {
         if (n == "presentation") {
             std::istringstream in(a); int actor, target, full; std::string extra;
-            return (in >> actor >> target >> full) && !(in >> extra) && actor >= 0 && actor < 11 &&
-                target >= 0 && target < 11 && full >= 0 && full <= 1;
+            return (in >> actor >> target >> full) && !(in >> extra) && actor >= 0 && actor < battleActors &&
+                target >= 0 && target < battleActors && full >= 0 && full <= 1;
         }
         if (n == "setup") {
             std::istringstream in(a); int actor, arena, set, form, enemy; std::string extra;
             return (in >> actor >> arena >> set >> form >> enemy) && !(in >> extra) &&
-                actor >= 0 && actor <= 10 && arena >= 0 && arena < 75 && set >= 0 && set <= 255 &&
-                form >= 0 && form <= 2 && enemy >= 0 && enemy < 8;
+                actor >= 0 && actor < battleActors && arena >= 0 && arena < battleArenas && set >= 0 &&
+                set < battleEnemySets && form >= 0 && form < battleForms && enemy >= 0 && enemy < battleEnemies;
         }
         if (n == "move") {
             std::istringstream in(a); int actor, target, kind, id, program, full; std::string extra;
             return (in >> actor >> target >> kind >> id >> program >> full) && !(in >> extra) &&
-                actor >= 0 && actor < 11 && target >= 0 && target < 11 && kind >= 0 && kind <= 4 &&
-                id >= 0 && id < 251 && program >= 0 && program < 64 && full >= 0 && full <= 1;
+                actor >= 0 && actor < battleActors && target >= 0 && target < battleActors && kind >= 0 &&
+                kind < battleMoveKinds && id >= 0 && id < battleMoveIds && program >= 0 && program < battlePrograms &&
+                full >= 0 && full <= 1;
         }
-        if (n == "seek") return numbers(a, 1, 0, 3600);
+        if (n == "seek") return numbers(a, 1, 0, battleFrames);
         if (n == "pause") return a.empty();
     } else if (viewer == "battlefx") {
         if (n == "source") return oneOf(a, "abilities common gears");
@@ -140,7 +145,7 @@ bool selector(const std::string& viewer, const ViewerCommand& c) {
     } else if (viewer == "sprites") {
         if (n == "source") {
             auto space = a.find(' ');
-            return space != std::string::npos && oneOf(a.substr(0, space), "party gear npc battle special effects") &&
+            return space != std::string::npos && oneOf(a.substr(0, space), spriteKindIds) &&
                 numbers(a.substr(space + 1), 2, 0, 65535);
         }
         if (n == "tab") return oneOf(a, "anims frames");
@@ -149,7 +154,7 @@ bool selector(const std::string& viewer, const ViewerCommand& c) {
         if (n == "step") return numbers(a, 1, 0, 10000);
         if (n == "flip") return oneOf(a, "0 1");
         if (n == "loop") return oneOf(a, "0 1");
-        if (n == "zoom") return numbers(a, 1, 0.01, 256, false);
+        if (n == "zoom") return numbers(a, 1, spriteZoomLeast, spriteZoomMost, false);
         if (n == "pause") return a.empty();
     } else if (viewer == "jukebox") {
         if (n == "play") return a.size() > 1 && a[0] == '#' && numbers(a.substr(1), 1, 0, 127);

@@ -19,7 +19,6 @@ extern u8* shapeTransfertTableCurrentEntry;
 TaskHeader* allocateTaskPair(s32 size, TaskHeader* owner, void (*update)(TaskHeader*), void (*draw)(TaskHeader*), void (*del)(TaskHeader*));
 void spriteCallback_render2_updateMatrix(SpriteActorCore* actor);
 void setupSpriteActorTransform(SpriteActorCore* actor);
-void* memset(void* dst, s32 c, s32 n);
 /* this overlay */
 s32 getFxTiledSpriteBounds(SpriteActorCore* actor, s32* width, s32* height, Fx06Bounds* b);
 void drawFxTiledSpriteCopy(SubSprite* sub, s32 count, s32 ox, s32 oy, s32 otIndex, SpriteActorCore* actor);

@@ -7659,17 +7659,6 @@ msgid "Faithful"
 msgstr "原作どおり"
 
 #: port/src/ui/options.cpp
-msgid ""
-"The game as the PlayStation showed it: the Original engine, 1x resolution, "
-"4:3 TV in its original framing, original textures, sprites, HUD, text and "
-"portraits (no packs or redraws), no shader, no HD-2D effects, no motion "
-"smoothing, no free camera and no Speedup."
-msgstr ""
-"PlayStation が表示したとおりのゲーム: オリジナルエンジン、解像度 1 倍、元の表示範囲の 4:3 "
-"テレビ、オリジナルのテクスチャ、スプライト、HUD、文字、顔グラフィック(パックや描き直しなし)、シェーダーなし、HD-2D "
-"のエフェクトなし、動きの補間なし、自由カメラなし、高速化なし。"
-
-#: port/src/ui/options.cpp
 msgid "Enhanced (Normal Mode)"
 msgstr "強化版(ノーマル)"
 
@@ -12346,6 +12335,176 @@ msgstr "データはMODのとおりに動きますが、ゲームのプログラ
 #: port/src/ui/sections.cpp
 msgid "Its changes are data and play as the mod made them."
 msgstr "変更はすべてデータで、MODのとおりに動きます。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp
+msgid "TV colour"
+msgstr "テレビの色"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "White point"
+msgstr "色温度"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "CRT (SMPTE C)"
+msgstr "ブラウン管(SMPTE C)"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "The display's"
+msgstr "ディスプレイのまま"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Phosphors"
+msgstr "原色"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Tint"
+msgstr "色あい"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Saturation"
+msgstr "色の濃さ"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Red drive"
+msgstr "赤の強さ"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Green drive"
+msgstr "緑の強さ"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Blue drive"
+msgstr "青の強さ"
+
+#: port/src/ui/options.cpp
+msgid ""
+"The game as the PlayStation showed it: the Original engine, 1x resolution, "
+"4:3 TV in its original framing, a CRT television's colours, original "
+"textures, sprites, HUD, text and portraits (no packs or redraws), no "
+"shader, no HD-2D effects, no motion smoothing, no free camera and no "
+"Speedup."
+msgstr ""
+"PlayStation が表示したとおりのゲーム: オリジナルエンジン、解像度 1 倍、元の表示範囲の 4:3 "
+"テレビ、ブラウン管テレビの色、オリジナルのテクスチャ、スプライト、HUD、文字、顔グラフィック(パックや描き直しなし)、シェーダーなし、HD-2D "
+"のエフェクトなし、動きの補間なし、自由カメラなし、高速化なし。"
+
+#: port/src/ui/sections.cpp
+msgid "Consumer TV"
+msgstr "家庭用テレビ"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"9300 K and a CRT's phosphors, the knobs in the middle: Japanese "
+"television's white and the cool setting most sets came with."
+msgstr "9300 K とブラウン管の原色、つまみは中央: 日本のテレビの白で、たいていのテレビの出荷時の設定でもある青みの強い白です。"
+
+#: port/src/ui/sections.cpp
+msgid "Studio monitor"
+msgstr "スタジオモニター"
+
+#: port/src/ui/sections.cpp
+msgid "6500 K (D65) and a CRT's phosphors: a broadcast monitor's colours."
+msgstr "6500 K(D65)とブラウン管の原色: 放送用モニターの色です。"
+
+#: port/src/ui/sections.cpp
+msgid "Worn TV"
+msgstr "古びたテレビ"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"9300 K with the red beam weak and green a little: an old set as photographs "
+"of one show it. Shevat's lavender barrier turns blue."
+msgstr ""
+"9300 K で、赤のビームが弱く、緑も少し弱いテレビ: 古いテレビを写した写真のとおりの色です。シェバトのラベンダー色のバリアが青くなります。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The picture's colours as a CRT television showed them: the set's own white, "
+"phosphors and knobs. With a shader preset, the preset is given the picture "
+"in these colours. The Faithful preset turns it on."
+msgstr ""
+"ブラウン管テレビが映したとおりの絵の色: "
+"テレビ本来の白、原色、つまみ。シェーダーのプリセットを使うときは、この色にした絵をプリセットに渡します。プリセット「原作どおり」でオンになります。"
+
+#: port/src/ui/sections.cpp
+msgid "Television"
+msgstr "テレビの種類"
+
+#: port/src/ui/sections.cpp
+msgid "Sets the settings below at once (and turns TV colour on)."
+msgstr "下の設定をまとめて変えます(「テレビの色」もオンになります)。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The set's white. 9300 K was Japanese television's and the cool setting of "
+"most sets, bluer than a studio monitor's 6500 K (D65)."
+msgstr ""
+"テレビの白。9300 K は日本のテレビの白で、たいていのテレビが持つ青みの強い設定でもあり、スタジオモニターの 6500 K(D65)より青い白です。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A CRT's red, green and blue (SMPTE C, the NTSC sets' and monitors'), or the "
+"display's own: then only the white and the knobs change the colours."
+msgstr ""
+"ブラウン管の赤、緑、青(SMPTE C、NTSC "
+"のテレビとモニターのもの)か、ディスプレイ自身のもの。ディスプレイのままなら、色を変えるのは白とつまみだけです。"
+
+#: port/src/ui/sections.cpp
+msgid "The set's hue knob, in degrees: + greener, - redder."
+msgstr "テレビの色あいのつまみ(単位は度): + で緑が強く、- で赤が強くなります。"
+
+#: port/src/ui/sections.cpp
+msgid "The set's colour knob: 100%% as the console sent it, 0%% grey."
+msgstr "テレビの色の濃さのつまみ: 100%% で本体から来たままの色、0%% で白黒です。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Each beam's strength against the others: the set's white balance. A worn "
+"set's red fades first."
+msgstr "ほかの色に対する、それぞれの電子ビームの強さ: テレビのホワイトバランスです。古びたテレビは赤から先に弱まります。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The picture's colours as a CRT television showed them, with or without a "
+"shader."
+msgstr "ブラウン管テレビが映したとおりの絵の色。シェーダーを使うときも使わないときも働きます。"
+
+#: port/src/ui/shaders.cpp
+msgid "An RGB monitor: a slot mask, little halation."
+msgstr "RGB モニター: スロットマスク、ハレーションは少なめ。"
+
+#: port/src/ui/shaders.cpp
+msgid "A hard scanline and a shadow mask, less bloom than its own default."
+msgstr "硬い走査線とシャドウマスク、ブルームはプリセットの初期設定より少なめ。"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"A consumer TV over composite video: colour bleeding into its neighbours, "
+"soft scanlines."
+msgstr "コンポジット接続の家庭用テレビ: 色がとなりへにじみ、走査線はやわらか。"
+
+#: port/src/ui/shaders.cpp
+msgid "Recommended"
+msgstr "おすすめ"
+
+#: port/src/ui/shaders.cpp
+msgid "Use its settings"
+msgstr "おすすめの設定を使う"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"Its parameters or picture differ from the recommended ones: Use its "
+"settings puts them back."
+msgstr "パラメーターか、プリセットに渡す絵がおすすめとちがいます: 「おすすめの設定を使う」で元に戻ります。"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"CRT presets with Xenogears' settings: flat, no tube border, the PS1's "
+"resolution, a stronger CRT than their defaults. With TV colour on (Display "
+"> TV colour) they show a set's colours too."
+msgstr ""
+"ゼノギアス用の設定にした CRT プリセット: 平面、ブラウン管のふちなし、PS1 の解像度、それぞれの初期設定より強い CRT "
+"効果。「テレビの色」がオン(「画面」>「テレビの色」)なら、テレビの色も再現します。"
 
 #: port/src/ui/sections.cpp
 msgid "Perfect Works"

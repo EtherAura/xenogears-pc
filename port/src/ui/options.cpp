@@ -374,6 +374,28 @@ std::vector<Spec>& table() {
                 shaderChainSetPath(v);
             },
             "same");
+    // TV colour (gpu/tvcolor.h): Display > TV colour
+    add("tv_color", N_("TV colour"), [](int) { return presentTvColorOn(); },
+        [](int, int v) { presentSetTvColorOn(v); }, 0);
+    add("tv_white", N_("White point"), [](int) { return presentTvWhite(); },
+        [](int, int v) { presentSetTvWhite(v); }, 9300, nullptr)
+        .unit = " K";
+    static const char* const phosphorNames[] = {N_("CRT (SMPTE C)"), N_("The display's")};
+    add("tv_phosphors", N_("Phosphors"), [](int) { return presentTvPhosphors(); },
+        [](int, int v) { presentSetTvPhosphors(v); }, 0, phosphorNames, 2);
+    add("tv_tint", N_("Tint"), [](int) { return presentTvTint(); }, [](int, int v) { presentSetTvTint(v); }, 0,
+        nullptr);
+    add("tv_saturation", N_("Saturation"), [](int) { return presentTvSaturation(); },
+        [](int, int v) { presentSetTvSaturation(v); }, 100, nullptr)
+        .unit = "%";
+    static const char* const driveLabels[3] = {N_("Red drive"), N_("Green drive"), N_("Blue drive")};
+    static const char* const driveKeys[3] = {"tv_red", "tv_green", "tv_blue"};
+    for (int beam = 0; beam < 3; beam++) {
+        Spec& s = add(driveKeys[beam], driveLabels[beam], [](int b) { return presentTvDrive(b); },
+                      [](int b, int v) { presentSetTvDrive(b, v); }, 100, nullptr);
+        s.arg = beam;
+        s.unit = "%";
+    }
     add("menu_scale", N_("Menu size"), [](int) { return skin::scalePercent(); },
         [](int, int v) { skin::setScalePercent(v); }, skin::SCALE_DEFAULT, nullptr)
         .unit = "%";
@@ -1444,7 +1466,8 @@ const std::vector<Preset>& presets() {
     if (!p.empty()) return p;
     p.push_back({N_("Faithful"),
                  N_("The game as the PlayStation showed it: the Original engine, 1x resolution, 4:3 TV in its "
-                    "original framing, original textures, sprites, HUD, text and portraits (no packs or redraws), "
+                    "original framing, a CRT television's colours, original textures, sprites, HUD, text and "
+                    "portraits (no packs or redraws), "
                     "no shader, no HD-2D effects, no motion smoothing, no free camera and no Speedup."),
                  {{"engine", ENGINE_ORIGINAL, nullptr},
                   {"aspect", 0, "4:3tv"},
@@ -1465,6 +1488,14 @@ const std::vector<Preset>& presets() {
                   {"battle_portrait_set", 0, "original"},
                   {"movie_replacements", 0, nullptr},
                   {"present_shader", 0, ""},
+                  {"tv_color", 1, nullptr}, // a CRT set's colours: Japanese television's 9300 K white
+                  {"tv_white", 9300, nullptr},
+                  {"tv_phosphors", 0, nullptr},
+                  {"tv_tint", 0, nullptr},
+                  {"tv_saturation", 100, nullptr},
+                  {"tv_red", 100, nullptr},
+                  {"tv_green", 100, nullptr},
+                  {"tv_blue", 100, nullptr},
                   {"interpolation", 0, nullptr},
                   {"speedup", 0, nullptr},
                   {"free_camera", 0, nullptr},
@@ -1550,6 +1581,7 @@ const std::vector<Preset>& presets() {
                 {"text_smooth", 0, nullptr},
                 {"present_shader", 0, ""},
                 {"present_movie_shader", 0, "builtin:movie-smooth.slangp"},
+                {"tv_color", 0, nullptr},
                 {"menu_scale", 100, nullptr},
                 {"menu_font_scale", 85, nullptr},
                 {"menu_dark", 1, nullptr},
@@ -1658,6 +1690,7 @@ const std::vector<Preset>& presets() {
                   {"expanded_vertical", 1, nullptr},
                   {"upscale", 0, nullptr},
                   {"present_filter", 0, nullptr},
+                  {"tv_color", 0, nullptr},
                   {"field60", 1, nullptr},
                   {"field60slow", 1, nullptr},
                   {"worldmap60", 1, nullptr},

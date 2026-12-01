@@ -43,6 +43,7 @@ static void putBack(void) {
 
 int interpolationEnabled(void); /* gpu/interpolation.c */
 int pcGameplayBattle60(void);    /* system/gameplay.c: the Enhanced engine's 60 Hz battle (battle60) */
+MATRIX* MulMatrix2(MATRIX* m0, MATRIX* m1); /* PsyQ libgte (port/src/gte/libgte.c), as the game C declares it */
 s32 updateMechAnimSub1_battle(sMechaBone* bones, s32 scale);
 s32 updateMechAnimSub2_battle(sMechaBone* bones, s32 scale);
 s32 updateMechAnimSub1(sMechaBone* bones, s32 scale); /* the field's builders (field_mecha) */
@@ -360,7 +361,7 @@ static int blendSkeleton(const ReplayPose* a, const ReplayPose* b, int level, in
     if (sa->count != sb->count || sa->useBoneScale != sb->useBoneScale ||
         sa->attachBone != sb->attachBone || sa->attachRotation != sb->attachRotation ||
         sa->attachSlot != sb->attachSlot) return 0;
-    memset(copy, 0, sa->count * sizeof(*copy));
+    __builtin_memset(copy, 0, sa->count * sizeof(*copy));
     copy[0].mA_numBones = sa->count;
     for (i = 0; i < sa->count; i++) {
         const ReplayBone* from = &a->bones[sa->first + i];
@@ -482,7 +483,7 @@ static int captureSkeleton(ReplayPose* recipe, const sLoadedMechas* m, s32 pose,
     for (i = 0; i < skel->count; i++) {
         ReplayBone* dst = &recipe->bones[first + i];
         const sMechaBone* bone = &bones[i];
-        memset(dst, 0, sizeof(*dst));
+        __builtin_memset(dst, 0, sizeof(*dst));
         dst->channels = channels[i];
         dst->yxz = bone->m6_useYXZRotation;
         dst->billboard = bone->m52_billboardMode;
@@ -496,7 +497,7 @@ unsigned pcGearPoseDraw(const sLoadedMechas* m, const MATRIX* view, s32 pose, in
     if (!pcInterpolationGearFrame(field)) return 0;
     ReplayPose recipe;
     int axis;
-    memset(&recipe, 0, offsetof(ReplayPose, bones));
+    __builtin_memset(&recipe, 0, offsetof(ReplayPose, bones));
     memcpy(recipe.view.m, view->m, sizeof(view->m));
     memcpy(recipe.view.t, view->t, sizeof(view->t));
     double offset[3] = {0};

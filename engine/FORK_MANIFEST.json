@@ -1,4 +1,71 @@
 {
+ "drift_allow": [
+  {
+   "hunk": "8b06cac227",
+   "path": "include/gte_pc.h",
+   "reason": "PS1 time model, Original only (port/src/system/ps1time.c): gteCaller and GTE_RUN, the GTE cost per game function"
+  },
+  {
+   "hunk": "a3d7da0adc",
+   "path": "include/gte_pc.h",
+   "reason": "PS1 time model, Original only (port/src/system/ps1time.c): the GTE command macros go through GTE_RUN"
+  },
+  {
+   "hunk": "e19ad4c098",
+   "path": "include/psyq.h",
+   "reason": "PS1 time model, Original only (port/src/system/ps1time.c): addPrim counts each linked primitive (pcPrimLinked)"
+  },
+  {
+   "hunk": "e01b347132",
+   "path": "src/battle/b_8008A274.c",
+   "reason": "mirrored in engine/'s own form: allocateTextureRamForText clears the text image the same way (xg-jnqb)"
+  },
+  {
+   "hunk": "3f5ff3c8df",
+   "path": "src/battle/b_8009EBA8.c",
+   "reason": "mirrored in engine/'s own form: pcGearPoseRoot/pcGearPoseFinal called directly, no GEAR_ROOT/GEAR_FINAL macros"
+  },
+  {
+   "hunk": "3d4878820f",
+   "path": "src/battle/b_8009EBA8.c",
+   "reason": "mirrored in engine/'s own form: pcGearPoseRoot called directly, no GEAR_ROOT macro"
+  },
+  {
+   "hunk": "e6b9a4a521",
+   "path": "src/battle/b_8009EBA8.c",
+   "reason": "mirrored in engine/'s own form: pcGearPoseFinal called directly, no GEAR_FINAL macro"
+  },
+  {
+   "hunk": "3f4420da12",
+   "path": "src/battling/bl_80083DCC.c",
+   "reason": "mirrored in engine/'s own form: no pcBattlingUiTag static: the UI tag is read from pcBattlingDrawn's layer at the DrawOTag (60 Hz Battling)"
+  },
+  {
+   "hunk": "2226076404",
+   "path": "src/battling/bl_80083DCC.c",
+   "reason": "mirrored in engine/'s own form: the draw functions set pcBattlingDrawn, whose layer gives the UI tag"
+  },
+  {
+   "hunk": "3937e81687",
+   "path": "src/battling/bl_80083DCC.c",
+   "reason": "mirrored in engine/'s own form: pcDrawSceneOTagEnv gets the UI tag of pcBattlingDrawn's layer"
+  },
+  {
+   "hunk": "46643e8620",
+   "path": "src/field/f_800775C0.c",
+   "reason": "mirrored in engine/'s own form: the landing wait (pcFieldBattleWaitsForLanding) on the native parity of the 60 Hz field"
+  },
+  {
+   "hunk": "0c24baf228",
+   "path": "src/field_mecha/field_mecha.c",
+   "reason": "mirrored in engine/'s own form: pcGearPoseDraw gets the field Gear's pose, not -1"
+  },
+  {
+   "hunk": "d861a97045",
+   "path": "src/field_mecha/fm_801E34BC.c",
+   "reason": "mirrored in engine/'s own form: pcGearPoseFrame under pcGearPoseFieldOn || pcInterpolationHighRate()"
+  }
+ ],
  "files": {
   "include/battle/battle.h": "5515604febdd8fe88729aed596462a3be2e15fc1",
   "include/battle/pc_wide_fx.h": "a18abc6f8130616cbf60be15a2343e3449f3e8c7",
@@ -218,5 +285,6 @@
  "generated_from": "22d0ffc905c833d90450eb76b677de1bebc654e9",
  "resolves": [
   "PLATFORM_PC"
- ]
+ ],
+ "synced_through": "22d0ffc905c833d90450eb76b677de1bebc654e9"
 }

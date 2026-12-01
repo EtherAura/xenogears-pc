@@ -228,6 +228,28 @@ int main(void) {
     testSetEnv("XG_MUSIC", "0"); portStartPrepare(); portStartState();
     testSetEnv("XG_MUSIC", ""); portStartPrepare(); portStartState(); /* the next start without it: none */
     CHECK(portStartMusic(0xFF) == 0xFF);
+
+    /* XG_GAMESTATE (system/options.c poke): an offset is held against what is
+     * left after its bytes, so one near ULONG_MAX ("-2": off + 4 wraps to 2)
+     * writes nothing, before gameState or in it, and neither does one whose
+     * bytes run past the end; the last bytes themselves can be set. */
+    char items[200];
+    snprintf(items, sizeof(items), "-2:4=0xAABBCCDD,-1:1=7,0x%zx:2=0x1234,0x%zx:4=0x55667788,0x%zx:2=0x99AA",
+             sizeof(gameState) - 1, sizeof(gameState) - 3, sizeof(gameState) - 2);
+    testSetEnv("XG_GAMESTATE", items);
+    CHECK(!portStartPending());
+    memset(&gameState, 0, sizeof(gameState));
+    portStartPrepare(); portStartState();
+    const unsigned char* gs = (const unsigned char*)&gameState;
+    size_t touched = 0;
+    for (size_t i = 0; i < sizeof(gameState) - 2; i++) touched += gs[i] != 0;
+    CHECK(touched == 0);
+    CHECK(gs[sizeof(gameState) - 2] == 0xAA && gs[sizeof(gameState) - 1] == 0x99);
+    testSetEnv("XG_GAMESTATE", "0x10:3=1"); /* sizes 1, 2 and 4 only */
+    memset(&gameState, 0, sizeof(gameState));
+    portStartPrepare(); portStartState();
+    CHECK(gs[0x10] == 0 && gs[0x11] == 0 && gs[0x12] == 0);
+    testSetEnv("XG_GAMESTATE", "");
     printf("Gallery scene starts: %d checks passed\n", checks);
     return 0;
 }

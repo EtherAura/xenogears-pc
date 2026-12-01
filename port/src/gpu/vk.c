@@ -41,6 +41,7 @@
 #include "moviepack.h"
 #include "shaderchain_vk.h"
 #include "texture.h"
+#include "tvcolor.h"
 #include "ordered.h"
 #include "ui/ui.h"
 #include "system/cputime.h"
@@ -9297,7 +9298,7 @@ static VkPipeline prepareNearestPresent(FrameCtx* f, VkFormat format, int w, int
                                         const PresentConstants* pc, PresentConstants* mapped, VkRect2D* rect) {
     static int enabled = -1;
     if (enabled < 0) enabled = envFlag("XG_EXPERIMENT_PRESENT_NEAREST");
-    if (!enabled || !vk.hiN || !pc->enabled || pc->rgb24 || pc->fill || pc->osd[2] || pc->hdrHighlights ||
+    if (!enabled || !vk.hiN || !pc->enabled || pc->rgb24 || pc->fill || pc->osd[2] || pc->hdrHighlights || pc->tv >= 0 ||
         pc->picture >= 0 || pc->filterMode != PRESENT_FILTER_NEAREST || (pc->src != 2 && pc->src != 3) ||
         (format != VK_FORMAT_R8G8B8A8_UNORM && format != VK_FORMAT_B8G8R8A8_UNORM)) return VK_NULL_HANDLE;
 
@@ -10020,6 +10021,14 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
         f->spanUsed += ((size_t)words * 4 + 15) & ~(size_t)15;
     } else {
         pc.osd[2] = 0;
+    }
+    /* TV colour's matrices (tvcolor.h) ride there too: present.frag applies
+     * them where it draws the picture, a shader preset's input included. */
+    float tvBlock[TV_COLOR_WORDS];
+    if (presentTvColor(tvBlock) && f->spanUsed + sizeof(tvBlock) <= SPAN_BYTES) {
+        memcpy(f->spans.map + f->spanUsed, tvBlock, sizeof(tvBlock));
+        pc.tv = (int32_t)(f->spanUsed / 4);
+        f->spanUsed += (sizeof(tvBlock) + 15) & ~(size_t)15;
     }
 
     barrierIfNeeded(cmd);

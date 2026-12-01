@@ -43,8 +43,8 @@
 #define AHEAD 8       /* frames read ahead of the last completed one */
 #define HELD_BYTES (192u * 1024u * 1024u) /* beyond the next frame, no more read ahead than this */
 #define THREADS 2     /* readers: a large PNG takes longer than a movie frame (66 ms) */
-#define MAX_SIDE 4096
-#define MAX_PIXELS (16u * 1024u * 1024u)
+#define MAX_SIDE MOVIE_PACK_MAX_SIDE
+#define MAX_PIXELS MOVIE_PACK_MAX_PIXELS
 #define PNG_BYTES (128u * 1024u * 1024u)
 #define STR_FPS 15 /* the streams' frames a second (double speed, 10 sectors a frame) */
 
@@ -126,6 +126,11 @@ void moviePackSetDumpStored(int on) {
     pngSetDumpStored(on);
 }
 
+/* Whether a picture of w x h is one the pack may hold (MAX_SIDE, MAX_PIXELS). */
+static int pictureFits(int w, int h) {
+    return w > 0 && h > 0 && w <= MAX_SIDE && h <= MAX_SIDE && (uint64_t)w * (uint64_t)h <= MAX_PIXELS;
+}
+
 /* A frame's PNG from the pack: RGBA bytes, or NULL (*missing: no file);
  * *stored: it was an uncompressed one. */
 static uint8_t* readPng(const char* dir, int frame, int* w, int* h, int* missing, int* stored) {
@@ -156,10 +161,16 @@ static uint8_t* readPng(const char* dir, int frame, int* w, int* h, int* missing
         SDL_free(file); /* not a PNG, damaged, or too large */
         return NULL;
     }
-    /* a compressed (or other kind of) PNG: SDL's reader */
+    /* a compressed (or other kind of) PNG: SDL's reader, once every chunk it
+     * declares fits in the file (SDL allocates a chunk's declared length
+     * before reading it; pngfast.h pngChunksFit) */
+    if (!pngBytesChunksFit(file, n)) {
+        SDL_free(file);
+        return NULL;
+    }
     SDL_Surface* s = SDL_LoadPNG_IO(SDL_IOFromConstMem(file, n), true);
     SDL_free(file);
-    if (s == NULL || s->w > MAX_SIDE || s->h > MAX_SIDE || (uint64_t)s->w * s->h > MAX_PIXELS) {
+    if (s == NULL || !pictureFits(s->w, s->h)) {
         SDL_DestroySurface(s);
         return NULL;
     }
@@ -255,6 +266,12 @@ static uint8_t* readVideo(int frame, int* w, int* h, int* missing, uint32_t sess
     uint8_t* rgba = movieVideoDecode(mp.video, i, w, h, err, sizeof(err));
     if (rgba == NULL) {
         fprintf(stderr, "movie pack: %s: %s\n", path, err);
+    } else if (!pictureFits(*w, *h)) {
+        /* av1video.c refuses more pixels than this; a side over MAX_SIDE too */
+        fprintf(stderr, "movie pack: %s: a picture of %d x %d (at most %d a side, %u pixels)\n", path, *w, *h,
+                MAX_SIDE, MAX_PIXELS);
+        free(rgba);
+        rgba = NULL;
     }
     return rgba;
 }
@@ -303,8 +320,9 @@ static int SDLCALL worker(void* user) {
             SDL_BroadcastCondition(mp.wake);
         }
         if (rgba != NULL && session == mp.session) {
-            /* any size: each picture covers its frame (a size change costs
-             * the present pass a new image, so packs keep one size) */
+            /* any size up to MAX_SIDE and MAX_PIXELS (readPng, readVideo):
+             * each picture covers its frame (a size change costs the present
+             * pass a new image, so packs keep one size) */
             mp.w = mp.stats.w = w;
             mp.h = mp.stats.h = h;
             {

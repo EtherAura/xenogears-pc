@@ -299,6 +299,18 @@ void pcWideCaptureLoadFrame(const void* rect, const void* buf, int m, int top, i
  * next one (enough for building an OT and drawing it). NULL when the pool
  * is full or the frame is not wide. */
 void* pcWideAlloc(int bytes);
+/* Enhanced: a picture drawn while the game's next DrawOTag is pending (a frame
+ * between two vblanks, libetc.c pcVSyncBetween): pcWideStash(1) puts the
+ * game's registrations aside, pcWideStash(0) after the picture's DrawOTag
+ * puts them back. (port/src/game/battling/between.c, linked into both engines,
+ * calls these too.) */
+void pcWideStash(int on);
+/* Enhanced: a frame buffer's wide picture kept before a picture between is
+ * drawn into it and put back after the wait (the ripple, fx_801FC000.c):
+ * the margins and the shifted 2D the 4:3 StoreImage/LoadImage pair misses.
+ * Keep returns 0 with no wide picture (nothing to put back). */
+int pcWideFrameKeep(const void* rect);
+void pcWideFramePutBack(void);
 
 #endif /* PLATFORM_PC */
 

@@ -316,3 +316,37 @@ uint8_t* pngReadStored(const char* path, int* w, int* h, int maxSide, uint64_t m
     SDL_free(f);
     return px;
 }
+
+int pngChunksFit(PngChunkHead at, void* src, uint64_t size) {
+    for (uint64_t pos = 8; pos < size && size - pos >= 8;) {
+        uint8_t head[8];
+        if (!at(src, pos, head)) {
+            return 0;
+        }
+        uint32_t len = get32(head);
+        if (len > 0x7FFFFFFFu || len > size - pos - 8) {
+            return 0;
+        }
+        if (!memcmp(head + 4, "IEND", 4)) {
+            return 1;
+        }
+        pos += 12 + (uint64_t)len;
+    }
+    return 1;
+}
+
+typedef struct {
+    const uint8_t* p;
+    size_t n;
+} Bytes;
+
+static int bytesChunkHead(void* src, uint64_t at, uint8_t head[8]) {
+    const Bytes* b = src;
+    memcpy(head, b->p + at, 8);
+    return 1;
+}
+
+int pngBytesChunksFit(const uint8_t* file, size_t size) {
+    Bytes b = {file, size};
+    return file != NULL && pngChunksFit(bytesChunkHead, &b, size);
+}

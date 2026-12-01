@@ -52,6 +52,11 @@ Each site gets a verdict:
 The verdict is a lead, not a proof: a reused local variable or a cast picked
 up elsewhere in the file can name the wrong type. Read each one.
 
+Exit status 1 when clang could not read a chosen file (its sites would go
+unseen) or a size probe failed with no error to drop a type for: the summary
+line counts them, stderr says which. 0 otherwise, whatever the verdicts
+(tools/gates.sh fails the gate on 'grows').
+
 Clang's JSON AST (-Xclang -ast-dump=json) of each file, compiled for the PC
 (PLATFORM_PC), gives the calls and the types; sizes come from probes compiled
 after the file (`char x[sizeof(T)]`), once per layout.
@@ -461,7 +466,8 @@ def analyse(path: Path, ver: str, clang: str, calls: dict) -> tuple[list[dict], 
 
 
 def probe(path: str, types: list[str], ver: str, cc: str) -> dict[str, dict[str, int]]:
-    """type -> {'pc': n, 'ps1': n} from sizeof probes compiled after the file."""
+    """type -> {'pc': n, 'ps1': n} from sizeof probes compiled after the file; a failed probe (the
+    compiler failing with no error line naming a type to drop) is "\0error" -> {layout: its stderr}."""
     result: dict[str, dict[str, int]] = {t: {} for t in types}
     for layout, flags in LAYOUTS.items():
         names = [t for t in types if probe_ok(t)]
@@ -477,6 +483,7 @@ def probe(path: str, types: list[str], ver: str, cc: str) -> dict[str, dict[str,
                 if r.returncode != 0:
                     bad = {int(m.group(1)) - 2 for m in re.finditer(r"probe\.c:(\d+):\d+: error", r.stderr)}
                     if not bad:
+                        result.setdefault("\0error", {})[layout] = (r.stderr.strip() or f"exit {r.returncode}")[-500:]
                         break
                     names = [t for i, t in enumerate(names) if i not in bad]
                     continue
@@ -616,6 +623,7 @@ def main() -> int:
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
         futs = {f: pool.submit(probe, f, list(dict.fromkeys(ts)), args.ver, args.cc) for f, ts in by_file.items() if ts}
         sizes = {f: fut.result() for f, fut in futs.items()}
+    probe_errors = {f: s.pop("\0error") for f, s in sizes.items() if "\0error" in s}
     for s in sites:
         judge(s, sizes.get(s["file"], {}))
 
@@ -629,6 +637,9 @@ def main() -> int:
               + (f"  => {sug}" if sug else ""))
     for e in errors:
         print(f"{e['file']}: clang failed: {e['error']}", file=sys.stderr)
+    for f, layouts in sorted(probe_errors.items()):
+        for layout, err in layouts.items():
+            print(f"{f}: {args.cc} size probe ({layout}) failed: {err}", file=sys.stderr)
 
     counts: dict[str, int] = {}
     for s in sites:
@@ -639,7 +650,9 @@ def main() -> int:
     print(f"\nheapsizes {args.ver.upper()}: {len(chosen)} files, {len(sites)} call sites "
           f"({len(alloc)} allocations through {len([c for c, i in calls.items() if i['dest'] is None and i['size'] is not None])}"
           f" allocators, {len(lit_alloc)} with literal sizes); "
-          + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+          + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+          + (f"; clang could not read {len(errors)} file(s)" if errors else "")
+          + (f"; size probes failed in {len(probe_errors)} file(s)" if probe_errors else ""))
 
     if args.markdown:
         rows = ["| file:line | function | call | literal | type | PS1 | PC | verdict | suggested size |",
@@ -653,7 +666,7 @@ def main() -> int:
         args.markdown.write_text("\n".join(rows) + "\n")
     if args.json:
         args.json.write_text(json.dumps(sites, indent=1))
-    return 0
+    return 1 if errors or probe_errors else 0
 
 
 if __name__ == "__main__":

@@ -27,7 +27,10 @@
 
 extern u8 battlingBufferIndex;           /* display buffer index */
 extern POLY_FT3* battlingGroundPolys[2]; /* floor primitives per display buffer */
-extern u32* battlingHeightMap;         /* the height map */
+/* The height map (include/battling/battling.h: BattlingMapCell, a word per cell), read here as
+ * the words. */
+extern struct BattlingMapCell* battlingHeightMap;
+#define HEIGHT_WORDS ((u32*)battlingHeightMap)
 extern s32 fieldPolyCount;
 extern s32 fieldPolyCount2;
 void copyBattlingWords(void* dst, void* src, s32 size);
@@ -88,6 +91,7 @@ s32 renderBattlingGround(OTag* ot, s32 camX, s32 camZ) {
     s32 endCol;
     s32 x;
     s32 z;
+    s32 n;
 
     for (row = 0; row < 0x7F; row++) {
         endCol = SCRATCH[row];
@@ -101,7 +105,7 @@ s32 renderBattlingGround(OTag* ot, s32 camX, s32 camZ) {
         z = (row << 8) - camZ;
         x = (col << 8) - camX;
         fieldPolyCount2 += endCol - col;
-        cell = &battlingHeightMap[row * 128 + col];
+        cell = &HEIGHT_WORDS[row * 128 + col];
         cellEnd = cell + (endCol - col);
         do {
             /* A (x, z), B (x + 256, z + 256), C (x + 256, z), D (x, z + 256),
@@ -158,8 +162,9 @@ s32 renderBattlingGround(OTag* ot, s32 camX, s32 camZ) {
             }
         } while (cell != cellEnd);
     }
-    fieldPolyCount += p - start;
-    return p - start;
+    n = (s32)(p - start);
+    fieldPolyCount += n;
+    return n;
 }
 
 /* ---- The floor beside the 4:3 picture (include/pc_wide.h) ------------------ */
@@ -187,7 +192,7 @@ static s32 wideCells(OTag* ot, s32 row, s32 col, s32 endCol, s32 camX, s32 camZ)
 
     z = (row << 8) - camZ;
     x = (col << 8) - camX;
-    cell = &battlingHeightMap[row * 128 + col];
+    cell = &HEIGHT_WORDS[row * 128 + col];
     cellEnd = cell + (endCol - col);
     do {
         c[3].vx = x;

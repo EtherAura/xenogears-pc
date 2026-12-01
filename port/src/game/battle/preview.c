@@ -9,15 +9,16 @@
 extern u8 battleConfigs[];
 extern u8 battleMusic[];
 extern u8 battleInitVar0, battleInitVar1, battleTransitionEffect;
-extern u16 requestedBattleConfig;
+extern u8 requestedBattleConfig;
 extern s32 runningOnDTL;
 extern u8 autoPartyMemberTurnActive;
-extern s16 fieldDrawEnvsInitialized;
+extern s32 fieldDrawEnvsInitialized;
 extern u16 abilityAnimationTable0[], abilityAnimationTable1[];
 extern s32 battlePartyFileMapping[][2];
 extern s8 battleDebugSelectorGearMapping[16], battleDebugSelectorOmniGearMapping[16];
 extern u8 drawBattleMode1Disabled;
-extern s32 startJumpAnimationVar2, allocateJumpAnimationStructVar0;
+extern s16 startJumpAnimationVar2;
+extern s32 allocateJumpAnimationStructVar0;
 extern sJumpAnimationControlStruct *jumpAnimationControlStruct;
 static s32 previewEnemyId, previewEnemyGear;
 void battlePreviewEnemy(s32 id, s32 gear) {
@@ -52,14 +53,15 @@ void battleRender(void);
 void spriteActorSetPlayingAnimation(SpriteActorCore *, s32);
 void spriteActorSetCallback(SpriteActorCore *, void (*)(SpriteActorCore *));
 void initAnimSeqFromCharacterToCharacter(s32, s32);
-s32 initJumpData(s32, s32);
-s32 computeFacingForJump(s32);
+s32 initJumpData(u8 entity, u8 target);
+s32 computeFacingForJump(u8 entity);
 void performMechaPlayAnimation(s32, s32, s32);
 void setCameraVisibleEntities(s32);
 void executeBattleCode(u8);
 void finishMonsterTurn(u8);
 void battleTickMainSub0(void);
 void performAttackSub2(void);
+int printf(const char* fmt, ...); /* the host C library's (battlePreviewDump, a debugging aid) */
 extern u8 battleTickMain_var0;
 extern u16 entitiesHitInCurrentAttackBF[];
 
@@ -260,7 +262,7 @@ s32 battlePreviewTurn(s32 slot, s32 target, const u8 *actions, s32 count, s32 fu
     battleVar2->m2DB_turnEnded = 0;
     battleTickMain_var0 = 1;
     entitiesHitInCurrentAttackBF[0] = 0;
-    memset(battleScriptContext, 0, sizeof(battleScriptContext));
+    __builtin_memset(battleScriptContext, 0, sizeof(battleScriptContext));
     for (i = n = 0; i < count; i++) {
         /* actor-only: the enemy stays on its mark (no moveAndAttack) */
         if (!full && actions[i * 8] == 2)

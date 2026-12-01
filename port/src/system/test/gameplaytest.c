@@ -44,6 +44,59 @@ static void rate(int value) {
     testSetEnv("XG_ENCOUNTER_RATE", text);
 }
 
+/* settings.c's room (xg-89ft.35): every key described keeps its comment and
+ * every key set this run beats its XG_ override, past the 128 of each it once
+ * held. More keys than the port describes: about 245 in all, 117 by the end
+ * of a boot, the menu's as they are changed. */
+#define CAPACITY_KEYS 400
+
+static void capacityKey(char* key, size_t size, int i) {
+    snprintf(key, size, "capacity_%03d", i);
+}
+
+/* CHECK returns 1 from these on a failure. */
+static int capacityWrite(void) {
+    char key[32], about[80];
+    for (int i = 0; i < CAPACITY_KEYS; i++) {
+        capacityKey(key, sizeof(key), i);
+        snprintf(about, sizeof(about), "%s: the room check's key %d", key, i);
+        settingsDescribe(key, about);
+    }
+    testSetEnv("XG_CAPACITY_399", "override");
+    CHECK(settingsInt("capacity_399", -1) == -1 && settingsOverride("capacity_399") != NULL);
+    for (int i = 0; i < CAPACITY_KEYS; i++) {
+        capacityKey(key, sizeof(key), i);
+        settingsSetInt(key, i);
+    }
+    CHECK(settingsInt("capacity_399", -1) == 399 && settingsOverride("capacity_399") == NULL);
+    /* pins too (settingsPin) */
+    for (int i = 0; i < CAPACITY_KEYS; i++) {
+        snprintf(key, sizeof(key), "pinned_%03d", i);
+        settingsPin(key, "1");
+    }
+    CHECK(settingsPinned("pinned_399") && settingsInt("pinned_399", 0) == 1);
+    settingsUnpinAll();
+    CHECK(!settingsPinned("pinned_399") && settingsGet("pinned_399") == NULL);
+    return 0;
+}
+
+static int capacityRead(const char* path) {
+    char key[32], line[200], want[200];
+    CHECK(settingsInt("capacity_399", -1) == 399);
+    /* the last key's comment just above it */
+    capacityKey(key, sizeof(key), CAPACITY_KEYS - 1);
+    snprintf(want, sizeof(want), "# %s: the room check's key %d\n", key, CAPACITY_KEYS - 1);
+    FILE* f = fopen(path, "r");
+    int comment = 0, found = 0;
+    while (f != NULL && fgets(line, sizeof(line), f) != NULL) {
+        if (comment && strcmp(line, "capacity_399=399\n") == 0) found = 1;
+        comment = strcmp(line, want) == 0;
+    }
+    if (f != NULL) fclose(f);
+    CHECK(found);
+    return 0;
+}
+
 static void field(void) {
     memset(&op9DVar1, 0, sizeof(op9DVar1));
     playMusicAuthorized = fieldExecuteVar3 = fieldChangePrevented = fieldTransitionCompleted = 1;
@@ -78,11 +131,13 @@ int main(int argc, char** argv) {
         pcGameplaySetEncounterRate(75);
         CHECK(pcGameplayEncounterRate() == 75);
         CHECK(settingsOverride("encounter_rate") == NULL);
+        CHECK(capacityWrite() == 0);
         CHECK(settingsSave());
     } else if (!strcmp(argv[2], "read")) {
         CHECK(pcGameplayEncounterRate() == 75);
         rate(200);
         CHECK(pcGameplayEncounterRate() == 200);
+        CHECK(capacityRead(path) == 0);
     } else {
         CHECK(pcGameplayEncounterRate() == 100);
         const int rates[] = {0, 1, 25, 33, 50, 75, 99, 100, 125, 150, 200, 399, 400};

@@ -52,6 +52,7 @@ layout(push_constant) uniform Display {
     int picture; // the picture prepass's pixels: their first word in the span buffer (-1: none)
     int codes;   // its xbr codes (-1: none)
     int hdrHighlights;
+    int tv;      // TV colour's block (port/src/gpu/tvcolor.h): its first word in the span buffer (-1: none)
 } pc;
 
 #ifdef PICTURE_PREPASS
@@ -171,6 +172,25 @@ vec3 blurFill(ivec2 p) {
     return sum / 25.0 * 0.45;
 }
 
+// TV colour (port/src/gpu/tvcolor.h; tvColorApply is the same on the CPU):
+// the set's knobs on the signal, then its phosphors, white and drives on
+// light, through the sRGB curve both ways. c and the result: 0..255.
+vec3 tvRow(int at) {
+    return vec3(uintBitsToFloat(osd.words[at]), uintBitsToFloat(osd.words[at + 1]), uintBitsToFloat(osd.words[at + 2]));
+}
+
+vec3 tvColor(vec3 c) {
+    if (pc.tv < 0) {
+        return c;
+    }
+    vec3 s = c / 255.0;
+    s = clamp(vec3(dot(tvRow(pc.tv), s), dot(tvRow(pc.tv + 4), s), dot(tvRow(pc.tv + 8), s)), 0.0, 1.0);
+    vec3 l = mix(s / 12.92, pow((s + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), s));
+    l = clamp(vec3(dot(tvRow(pc.tv + 12), l), dot(tvRow(pc.tv + 16), l), dot(tvRow(pc.tv + 20), l)), 0.0, 1.0);
+    s = mix(l * 12.92, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), l));
+    return s * 255.0;
+}
+
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     ivec2 f = p - pc.dest.xy;
@@ -188,6 +208,7 @@ void main() {
                all(lessThan(c, pc.clip.zw))) {
         col = blurFill(p);
     }
+    col = tvColor(col);
     ivec2 o = p - pc.osdRect.xy;
     if (pc.osdRect.z > 0 && all(greaterThanEqual(o, ivec2(0))) && all(lessThan(o, pc.osdRect.zw))) {
         ivec2 b = o / pc.osdScale;

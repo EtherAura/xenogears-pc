@@ -27,6 +27,11 @@ s32 pcGameTextWindow(u8* table, s32 index, s32 which);
  * size, ahead of field-script overrides. Native layout keeps the script's. */
 s32 pcGameTextWindowOverridesScript(u8* table, s32 index);
 
+/* The dialogue's source keeps a window taller than the 4 lines the game
+ * forces on portrait and fixed windows (Megera's Russian: its field code
+ * makes 4 the least height there). */
+s32 pcGameTextTallWindows(void);
+
 /* At `s` (FF C0..FE xx, codes no disc uses): a glyph the source brought (the
  * other release's font, a pack's): its 11 rows of the dialogue font's format,
  * and its width in 4-pixel units; NULL when `s` is not one. */

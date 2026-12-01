@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "card.h"
+#include "savecheck.h"
 
 static uint8_t image[CARD_SIZE];
 static char imagePath[1024];
@@ -180,6 +181,10 @@ int cardExportSave(const uint8_t* data, const char* name, const char* out, char*
     }
     size_t size = CARD_FRAME + (size_t)n * CARD_BLOCK;
     uint8_t* buf = malloc(size);
+    if (buf == NULL) {
+        say(err, errSize, "out of memory exporting %s", name);
+        return 0;
+    }
     memcpy(buf, data + first * CARD_FRAME, CARD_FRAME);
     for (int i = 0; i < n; i++) {
         memcpy(buf + CARD_FRAME + (size_t)i * CARD_BLOCK, data + blocks[i] * CARD_BLOCK, CARD_BLOCK);
@@ -214,29 +219,36 @@ static int cmdExport(const char* name, const char* out) {
     return ok;
 }
 
-static uint8_t* readAll(const char* path, size_t* size) {
+/* The largest single save file: a .mcs of every block but the directory's
+ * (the 54-byte header of the other format is shorter). */
+#define SAVE_FILE_MAX (CARD_FRAME + (CARD_BLOCKS - 1) * CARD_BLOCK)
+
+/* A save file's bytes, up to SAVE_FILE_MAX (*tooLarge: there is more, so it
+ * is no single save); NULL when it cannot be read. */
+static uint8_t* readAll(const char* path, size_t* size, int* tooLarge) {
+    *size = 0;
+    *tooLarge = 0;
     FILE* f = fopen(path, "rb");
     if (f == NULL) {
         return NULL;
     }
-    size_t cap = 0x40000, n = 0;
-    uint8_t* buf = malloc(cap);
-    size_t got;
-    while ((got = fread(buf + n, 1, cap - n, f)) > 0) {
-        n += got;
-        if (n == cap) {
-            cap *= 2;
-            buf = realloc(buf, cap);
-        }
-    }
+    uint8_t* buf = malloc(SAVE_FILE_MAX + 1);
+    size_t n = buf != NULL ? fread(buf, 1, SAVE_FILE_MAX + 1, f) : 0;
+    int failed = buf == NULL || ferror(f);
     fclose(f);
+    if (failed) {
+        free(buf);
+        return NULL;
+    }
+    *tooLarge = n > SAVE_FILE_MAX;
     *size = n;
     return buf;
 }
 
 int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size_t errSize) {
     size_t size;
-    uint8_t* buf = readAll(path, &size);
+    int tooLarge;
+    uint8_t* buf = readAll(path, &size, &tooLarge);
     if (buf == NULL) {
         say(err, errSize, "%s: cannot read", path);
         return 0;
@@ -244,7 +256,9 @@ int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size
     char name[CARD_NAME_MAX + 1] = {0};
     const uint8_t* blocks = NULL;
     int nblocks = 0;
-    if (size > CARD_FRAME && (size - CARD_FRAME) % CARD_BLOCK == 0) {
+    if (tooLarge) {
+        /* more than a card holds: no single save (below) */
+    } else if (size > CARD_FRAME && (size - CARD_FRAME) % CARD_BLOCK == 0) {
         /* .mcs: the name and size from the directory frame */
         memcpy(name, buf + 0x0A, CARD_NAME_MAX);
         nblocks = fileSizeOf(buf) / CARD_BLOCK;
@@ -260,6 +274,14 @@ int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size
     }
     if (nblocks < 1 || nblocks > CARD_BLOCKS - 1 || name[0] == '\0' || blocks[0] != 'S' || blocks[1] != 'C') {
         say(err, errSize, "%s: not a single save (.mcs, or a 54-byte header and whole blocks)", path);
+        free(buf);
+        return 0;
+    }
+    /* A Xenogears save whose fields would index past the game's tables
+     * (savecheck.h). */
+    char why[300];
+    if (!cardSaveImportOk(name, blocks, nblocks, why, sizeof(why))) {
+        say(err, errSize, "%s: refused, damaged: %s", path, why);
         free(buf);
         return 0;
     }

@@ -5,6 +5,8 @@
     python tools/hostcheck.py --ver jp
     python tools/hostcheck.py --list [FLAG]   # every diagnostic (optionally one -W flag / "error")
     python tools/hostcheck.py --files src/main/heap.c ...
+    python tools/hostcheck.py --game          # src/ and port/src/game (the Original engine's game C)
+    python tools/hostcheck.py --engine enhanced --game   # engine/src and port/src/game (the Enhanced's)
 
 Every src/ C file except the PsyQ SDK copies (src/main/psyq/, src/video_player/psyq/,
 which the port's platform layer replaces) is compiled by clang for x86-64 with
@@ -23,6 +25,12 @@ matching build. 64-bit hazards are reported as errors:
 
 The milestone is reached when this reports nothing for US and JP and the retail
 build still hash-matches.
+
+--engine enhanced checks the Enhanced engine's game C instead (engine/src with
+engine/include, docs/ENGINE_PLAN.md); --game adds the port's own game C,
+port/src/game/<module>/*.c, compiled with the chosen engine's include path as
+port/cmake/game-modules.cmake compiles it into both engines' modules. Without
+either option the check is the one it always was: src/ alone.
 """
 
 from __future__ import annotations
@@ -38,22 +46,32 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXCLUDE = ("src/main/psyq/", "src/video_player/psyq/")
+# The game C of each engine: its source tree and include path (port/CMakeLists.txt XG_GAME_ROOT).
+ENGINES = {"original": ("src", "include"), "enhanced": ("engine/src", "engine/include")}
+GAME = "port/src/game"  # the port's own game C, compiled into either engine's modules
 HAZARDS = ["pointer-to-int-cast", "int-to-pointer-cast", "int-conversion", "implicit-function-declaration",
            "shorten-64-to-32", "return-type", "return-mismatch"]
 DIAG = re.compile(r"^(?P<file>[^:\n]+):(?P<line>\d+):(?P<col>\d+): (?P<kind>error|warning): (?P<msg>.*?)(?: \[(?P<flag>[^\]]+)\])?$")
 
 
-def sources(files: list[str] | None) -> list[Path]:
+def game_sources() -> list[Path]:
+    """port/src/game/<module>/*.c, as port/cmake/game-modules.cmake globs them (its test/ folders are host tests)."""
+    return sorted(p.relative_to(ROOT) for p in (ROOT / GAME).glob("*/*.c"))
+
+
+def sources(files: list[str] | None, engine: str = "original", game: bool = False) -> list[Path]:
     if files:
         return [Path(f) for f in files]
-    return sorted(p.relative_to(ROOT) for p in (ROOT / "src").rglob("*.c")
-                  if not str(p.relative_to(ROOT)).startswith(EXCLUDE))
+    tree = ENGINES[engine][0]
+    found = sorted(p.relative_to(ROOT) for p in (ROOT / tree).rglob("*.c")
+                   if not str(p.relative_to(ROOT)).startswith(EXCLUDE))
+    return found + (game_sources() if game else [])
 
 
-def compile_one(path: Path, ver: str, clang: str) -> list[dict]:
+def compile_one(path: Path, ver: str, clang: str, include: str = "include") -> list[dict]:
     cmd = [clang, "-target", "x86_64-linux-gnu", "-fsyntax-only", "-std=gnu89", "-nostdinc", "-fno-builtin",
            "-ferror-limit=0", "-fno-caret-diagnostics", "-fdiagnostics-show-option", "-D_LANGUAGE_C",
-           "-DPLATFORM_PC", f"-DVERSION_{ver.upper()}", "-Iinclude", "-Wno-everything"]
+           "-DPLATFORM_PC", f"-DVERSION_{ver.upper()}", f"-I{include}", "-Wno-everything"]
     cmd += [f"-W{h}" for h in HAZARDS] + [f"-Werror={h}" for h in HAZARDS] + [str(path)]
     p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     out = []
@@ -70,7 +88,11 @@ def compile_one(path: Path, ver: str, clang: str) -> list[dict]:
 
 def module_of(f: str) -> str:
     parts = Path(f).parts
-    return parts[1] if len(parts) > 2 and parts[0] == "src" else parts[0]
+    for tree in (GAME, *(t for t, _ in ENGINES.values())):
+        depth = len(Path(tree).parts)
+        if Path(*parts[:depth]) == Path(tree) and len(parts) > depth + 1:
+            return parts[depth] if tree != GAME else f"{parts[depth]} (port)"
+    return parts[0]
 
 
 def main() -> int:
@@ -78,12 +100,17 @@ def main() -> int:
     ap.add_argument("--ver", default="us", choices=["us", "jp"])
     ap.add_argument("--list", nargs="?", const="", metavar="FLAG")
     ap.add_argument("--files", nargs="*")
+    ap.add_argument("--engine", default="original", choices=list(ENGINES),
+                    help="the game C checked: src/ (original, the default) or engine/src (enhanced), each "
+                         "with its own include path")
+    ap.add_argument("--game", action="store_true", help="also port/src/game/<module>/*.c, with that include path")
     ap.add_argument("--clang", default=os.environ.get("CLANG", "clang"))
     args = ap.parse_args()
 
-    files = sources(args.files)
+    files = sources(args.files, args.engine, args.game)
+    include = ENGINES[args.engine][1]
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
-        results = list(pool.map(lambda f: compile_one(f, args.ver, args.clang), files))
+        results = list(pool.map(lambda f: compile_one(f, args.ver, args.clang, include), files))
     diags = [d for r in results for d in r]
     # A header diagnostic repeats once per including file; count it once.
     seen, unique = set(), []
@@ -104,7 +131,9 @@ def main() -> int:
     for d in unique:
         by_mod[module_of(d["file"])][d["flag"]] += 1
     flags = sorted(by_flag, key=lambda f: -by_flag[f])
-    print(f"hostcheck {args.ver.upper()}: {len(files)} files, {len(unique)} diagnostics")
+    what = "" if args.engine == "original" and not args.game else \
+        f" ({ENGINES[args.engine][0]}{' and ' + GAME if args.game else ''})"
+    print(f"hostcheck {args.ver.upper()}{what}: {len(files)} files, {len(unique)} diagnostics")
     for f in flags:
         print(f"  {by_flag[f]:6}  {f}")
     if unique:

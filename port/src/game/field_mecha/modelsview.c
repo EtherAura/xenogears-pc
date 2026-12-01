@@ -21,8 +21,8 @@ s32 modelsViewSoundStubs(void) {
     if (inst == NULL || seq == NULL) {
         return 0;
     }
-    memset(inst, 0, size);
-    memset(seq, 0, sizeof(SeqFile));
+    __builtin_memset(inst, 0, size);
+    __builtin_memset(seq, 0, sizeof(SeqFile));
     pSoundEffectsInstances = inst;
     numMaxSoundEffectInstances = 2; /* the driver keeps them in pairs */
     gBattleCurrentSoundEffectSeq = seq;

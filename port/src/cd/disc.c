@@ -31,7 +31,10 @@
 #define ftell64 ftello
 #endif
 
-static char lastError[1024];
+/* The calling thread's own (xg-89ft.38): the menu's probe threads open
+ * images too (movievideo.c compareMovies), and each caller reads it right
+ * after its own discOpen. */
+static _Thread_local char lastError[1024];
 const char* discLastError(void) { return lastError; }
 static void imageError(const char* fmt, ...) {
     va_list ap;

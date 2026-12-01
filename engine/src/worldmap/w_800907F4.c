@@ -1128,7 +1128,7 @@ s32 worldmap_taskMinimapY_update(s32 index) {
     ret = worldmap_taskMinimapY_updateNative(index);
     if (p->m50 != old) {
         {
-            s32 m = p->m50;
+            s32 m = (s32)p->m50;
             pcWm60CamSplit(&m, old, PC_CAM_GEOM);
             p->m50 = m;
             worldmapGeometryOffsetY = m >> 12;
@@ -1371,7 +1371,7 @@ void pcWm60FaderDraw(s32 index) {
     if (p->m20_subState != 0 && p->m20_subState != 1) {
         return;
     }
-    v = pcWm60FaderLevel(p->m50);
+    v = pcWm60FaderLevel((s32)p->m50);
     poly->r0 = poly->g0 = poly->b0 = v;
     poly->r1 = poly->g1 = poly->b1 = v;
     poly->r2 = poly->g2 = poly->b2 = v;

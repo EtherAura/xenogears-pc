@@ -1,5 +1,6 @@
 #include "bookmarks.h"
 #include "bookmark_path.h"
+#include "bookmark_words.h"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -56,10 +57,17 @@ int main() {
     check(validBookmark(battle), "native scene-only bookmark retains presentation and acting enemy");
     for (const auto& c : std::vector<ViewerCommand>{{"setup", "11 0 0 0 0"}, {"setup", "0 75 0 0 0"},
             {"setup", "0 0 0 3 0"}, {"setup", "0 0 0 0 8"}, {"move", "11 3 2 110 0 1"},
-            {"move", "0 3 5 110 0 1"}, {"move", "0 3 2 251 0 1"}, {"move", "0 3 2 110 64 1"},
+            {"move", "0 3 7 110 0 1"}, {"move", "0 3 2 256 0 1"}, {"move", "0 3 2 110 64 1"},
             {"move", "0 3 2 110 0 2"}, {"presentation", "11 0 1"}, {"presentation", "3 11 1"},
-            {"presentation", "3 0 2"}, {"presentation", "3 0 1 extra"}, {"seek", "3601"}, {"export", "png"}}) {
+            {"presentation", "3 0 2"}, {"presentation", "3 0 1 extra"},
+            {"seek", std::to_string(battleFrames + 1)}, {"export", "png"}}) {
         battle.target.commands.back() = c; check(!validBookmark(battle), "reject invalid native battle selector");
+    }
+    // What the battle preview bookmarks (battle.cpp): a party command (kind 5), an enemy's turn
+    // (kind 6, its index up to 255), a move played to the preview's last frame.
+    for (const auto& c : std::vector<ViewerCommand>{{"move", "0 3 5 7 0 1"}, {"move", "3 0 6 255 0 1"},
+            {"move", "10 10 2 255 63 1"}, {"seek", std::to_string(battleFrames)}}) {
+        battle.target.commands.back() = c; check(validBookmark(battle), "native battle command, turn and frame bookmark");
     }
     auto sprite = b;
     sprite.target = {"sprites", {{"image", b.image}, {"source", "effects 6 14"}, {"anim", "0"},
@@ -73,6 +81,28 @@ int main() {
     check(validBookmark(sprite), "looping ability bookmark");
     sprite.target.commands[4].argument = "2";
     check(!validBookmark(sprite), "reject invalid loop setting");
+    // Every source kind the sprite viewer bookmarks (sprites.cpp: its kinds' words).
+    sprite.target.commands[4].argument = "0";
+    for (const char* kind : spriteKindIds) {
+        sprite.target.commands[1].argument = std::string(kind) + " 3 1";
+        check(validBookmark(sprite), "sprite source kind bookmark");
+    }
+    for (const char* source : {"enemy 3 1", "world 15 0", "field2d 60 0"}) {
+        sprite.target.commands[1].argument = source;
+        check(spriteStore.put(sprite, index, why), "save enemy, world map and field scene sprite sources");
+    }
+    for (const char* source : {"ability 3 14", "enemies 3 1", "enemy 3", "enemy -1 0", "enemy 3 1 2"}) {
+        sprite.target.commands[1].argument = source;
+        check(!validBookmark(sprite), "reject unknown sprite source");
+    }
+    sprite.target.commands[1].argument = "effects 6 14";
+    sprite.target.commands.push_back({"zoom", std::to_string(spriteZoomLeast)});
+    check(validBookmark(sprite), "least sprite zoom");
+    sprite.target.commands.back().argument = std::to_string(spriteZoomMost);
+    check(validBookmark(sprite), "most sprite zoom");
+    sprite.target.commands.back().argument = "0.005";
+    check(!validBookmark(sprite), "reject sprite zoom below the least");
+    sprite.target.commands.pop_back();
     bad = b; bad.target.commands.resize(33, {"field", "0"}); check(!validBookmark(bad), "command count bound");
     auto gallery = b; gallery.target = {"gallery", {{"image", b.image}, {"media", "120 42"}, {"hold", "10"}}};
     check(validBookmark(gallery), "source movie bookmark");

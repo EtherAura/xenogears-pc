@@ -12,10 +12,13 @@
 //   present_shader_next_key  the next preset in it (default Shift+F5)
 //   present_shader_prev_key  the previous one (default Ctrl+F5)
 // No preset ships with the port: the presets are the player's.
+// Recommended (xg-zcfn) lists some well-known CRT presets found in the folder,
+// each with the settings the port's own CRT videos use (only those numbers ship).
 
 #include <SDL3/SDL.h>
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
@@ -318,7 +321,136 @@ const char* backKeysText() {
     return text;
 }
 
-// Shader folder, Subfolder and Shader preset (the picture's chain).
+// ---- recommended presets (xg-zcfn) -----------------------------------------------------------
+
+// Some well-known CRT presets with the settings the port's CRT Shorts were
+// made with (xg-4vy1.15): flat (no curvature), no tube border, the picture at
+// the PS1's resolution, the CRT stronger than the presets' defaults. Guest's
+// own colour stage is left off (CP -1, WP 0): TV colour (Display > TV colour)
+// gives a set's colours before the preset. Found in the shader folder by file
+// name; only the parameters are the port's.
+struct Recommended {
+    const char* file;   // the preset's file name
+    const char* name;   // as listed (its author's name for it)
+    const char* about;  // N_()
+    const char* params; // name=value;...
+};
+const Recommended recommended[] = {
+    {"crt-royale.slangp", "CRT-Royale", N_("An RGB monitor: a slot mask, little halation."),
+     "geom_mode_runtime=0;border_size=0.0000001;border_darkness=0;border_compress=1;halation_weight=0.1;"
+     "bloom_excess=0.08;diffusion_weight=0.08;mask_type=1;mask_triad_size_desired=6;beam_min_sigma=0.02;"
+     "beam_max_sigma=0.3;levels_contrast=1.0;interlace_detect_toggle=0"},
+    {"crt-lottes.slangp", "CRT-Lottes", N_("A hard scanline and a shadow mask, less bloom than its own default."),
+     "warpX=0;warpY=0;hardScan=-14;hardPix=-3;maskDark=0.4;maskLight=1.5;shadowMask=2;brightBoost=1.15;"
+     "bloomAmount=0.15"},
+    {"crt-guest-advanced-ntsc.slangp", "CRT-Guest-Advanced NTSC",
+     N_("A consumer TV over composite video: colour bleeding into its neighbours, soft scanlines."),
+     "CP=-1;WP=0;wp_saturation=1.0;cust_artifacting=1.0;cust_fringing=1.0;warpX=0;warpY=0;csize=0;bsize1=0;"
+     "scanline1=6;scanline2=8;beam_min=1.3;beam_max=1.0;maskstr=0.5;shadowMask=0;halation=0.15;bloom=0.2;"
+     "glow=0.08;interm=0"},
+};
+constexpr int RECOMMENDED = (int)(sizeof(recommended) / sizeof(recommended[0]));
+
+// The folder's preset for recommended[r] (-1: not there), one in a crt subfolder first.
+int recommendedIndex(int r) {
+    int found = -1;
+    for (size_t i = 0; i < lib.presets.size(); i++) {
+        const Preset& p = lib.presets[i];
+        if (SDL_strcasecmp((p.name + ".slangp").c_str(), recommended[r].file) != 0) continue;
+        if (found < 0 || SDL_strcasecmp(lib.groups[p.group].c_str(), "crt") == 0) found = (int)i;
+    }
+    return found;
+}
+
+// Which of them the picture's preset is (-1: none), by its file name.
+int recommendedInUse() {
+    shaderChainEdit(0);
+    const char* path = shaderChainPath();
+    const char* base = path;
+    for (const char* c = path; *c != '\0'; c++) {
+        if (*c == '/' || *c == '\\') base = c + 1;
+    }
+    for (int r = 0; r < RECOMMENDED; r++) {
+        if (SDL_strcasecmp(base, recommended[r].file) == 0) return r;
+    }
+    return -1;
+}
+
+// How many of recommended[r]'s parameters the picture's preset has otherwise
+// (each as the preset clamps it); apply: set them.
+int recommendedParams(int r, bool apply) {
+    shaderChainEdit(0);
+    int differ = 0;
+    for (const char* s = recommended[r].params; *s != '\0';) {
+        const char* end = strchr(s, ';');
+        if (end == nullptr) end = s + strlen(s);
+        const char* eq = (const char*)memchr(s, '=', (size_t)(end - s));
+        if (eq != nullptr) {
+            std::string name(s, (size_t)(eq - s));
+            float v = strtof(std::string(eq + 1, (size_t)(end - eq - 1)).c_str(), nullptr);
+            for (int i = 0; i < shaderChainParamCount(); i++) {
+                const SlangParam* p = shaderChainParam(i);
+                if (p == NULL || name != p->name) continue;
+                float want = v < p->min ? p->min : v > p->max ? p->max : v;
+                if (p->value != want) {
+                    differ++;
+                    if (apply) shaderChainSetParam(i, want);
+                }
+                break;
+            }
+        }
+        s = *end != '\0' ? end + 1 : end;
+    }
+    return differ;
+}
+
+// The preset in use is recommended[r] as recommended: its parameters, the PS1's resolution.
+bool recommendedAsSet(int r) {
+    shaderChainEdit(0);
+    return shaderChainNative() == 1 && recommendedParams(r, false) == 0;
+}
+
+void useRecommended(int r) {
+    shaderChainEdit(0);
+    if (shaderChainPasses() == 0) return; // it failed to load: its error shows
+    shaderChainSetNative(1);
+    recommendedParams(r, true);
+}
+
+void recommendedRow(bool available) {
+    int found = 0;
+    for (int r = 0; r < RECOMMENDED; r++) found += recommendedIndex(r) >= 0;
+    if (found == 0 || !opt::row("Recommended")) return;
+    int inUse = recommendedInUse();
+    ImGui::BeginDisabled(!available);
+    const char* preview = inUse >= 0 ? recommended[inUse].name : tr(NC_("shader preset", "None chosen"));
+    if (skin::beginCombo("##shader_recommended", preview)) {
+        for (int r = 0; r < RECOMMENDED; r++) {
+            int at = recommendedIndex(r);
+            ImGui::PushID(r);
+            ImGui::BeginDisabled(at < 0);
+            if (skin::comboItem(recommended[r].name, r == inUse) && at >= 0) {
+                choose(at, false);
+                useRecommended(r);
+            }
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        skin::endCombo();
+    }
+    if (inUse >= 0 && !recommendedAsSet(inUse)) {
+        if (ImGui::Button(tr("Use its settings"))) useRecommended(inUse); // (its own line, as the preset row's buttons)
+    }
+    ImGui::EndDisabled();
+    if (inUse >= 0) hint("%s", tr(recommended[inUse].about));
+    if (inUse >= 0 && !recommendedAsSet(inUse)) {
+        hint("Its parameters or picture differ from the recommended ones: Use its settings puts them back.");
+    }
+    hint("CRT presets with Xenogears' settings: flat, no tube border, the PS1's resolution, a stronger CRT than "
+         "their defaults. With TV colour on (Display > TV colour) they show a set's colours too.");
+}
+
+// Shader folder, Recommended, Subfolder and Shader preset (the picture's chain).
 void folderRows(bool available) {
     describe();
     readKeys();
@@ -361,6 +493,7 @@ void folderRows(bool available) {
     if (lib.presets.empty()) {
         return;
     }
+    recommendedRow(available);
     int cur = currentIndex();
     if (cur != lib.browseFor) {
         lib.browseFor = cur;

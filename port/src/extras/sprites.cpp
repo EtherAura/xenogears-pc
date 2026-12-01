@@ -78,6 +78,7 @@
 #include "library.h"
 #include "export_provenance.h"
 #include "bookmark_source.h"
+#include "bookmark_words.h"
 #include "battlefx_assets.h"
 #include "sprites_catalogue.h"
 #include "entity_names.h"
@@ -106,7 +107,9 @@ enum Kind { K_PARTY, K_GEAR, K_NPC, K_BATTLE, K_SPECIAL, K_EFFECTS, K_ENEMY, K_W
 const char* const kindNames[K_COUNT] = {N_("Party (field)"),  N_("Gears (field)"),   N_("Field NPCs"),
                                         N_("Battle party"),   N_("Battle specials"), N_("Spells / effects"), N_("Battle enemies"),
                                         N_("Party (world map)"), N_("Field scene animations")};
-const char* const kindIds[K_COUNT] = {"party", "gear", "npc", "battle", "special", "effects", "enemy", "world", "field2d"};
+// The kinds' words (the "source" command's), which bookmarks keep and their validation accepts.
+const auto& kindIds = spriteKindIds;
+static_assert(spriteKindCount == K_COUNT, "a sprite kind's word in bookmark_words.h for each Kind, in its order");
 
 #define FIELD_COUNT 730
 #define MAX_READ (8 << 20)
@@ -2336,7 +2339,8 @@ bool bookmark(Bookmark& b) {
     b.target.commands.push_back({"flip", S->flip ? "1" : "0"});
     if (S->view) {
         float units = (float)xgSpriteUnits(S->sprite);
-        b.target.commands.push_back({"zoom", std::to_string(S->view->zoom() * units / unit())});
+        float zoom = std::clamp(S->view->zoom() * units / unit(), spriteZoomLeast, spriteZoomMost);
+        b.target.commands.push_back({"zoom", std::to_string(zoom)});
     }
     b.target.commands.push_back({"pause", ""});
     b.target.commands.push_back({"loop", S->loop ? "1" : "0"});

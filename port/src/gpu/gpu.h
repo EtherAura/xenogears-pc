@@ -166,6 +166,22 @@ int presentFillMode(void);                 /* widefill: 0 bars, 1 zoom, 2 blur *
 void presentSetFill(int mode);
 int presentExpandedVertical(void);
 void presentSetExpandedVertical(int on);
+/* TV colour (tvcolor.h, xg-bdf9): on or off, the set's white in kelvin, its
+ * phosphors (0 a CRT's, 1 the display's), the tint in degrees, the
+ * saturation and the red (0), green (1) and blue (2) beams' drive in percent.
+ * Each setter writes settings.ini; the picture changes at once. */
+int presentTvColorOn(void);
+void presentSetTvColorOn(int on);
+int presentTvWhite(void);
+void presentSetTvWhite(int kelvin);
+int presentTvPhosphors(void);
+void presentSetTvPhosphors(int which);
+int presentTvTint(void);
+void presentSetTvTint(int degrees);
+int presentTvSaturation(void);
+void presentSetTvSaturation(int percent);
+int presentTvDrive(int beam);
+void presentSetTvDrive(int beam, int percent);
 /* fullscreen's value when settings.ini has none. On by default on Android, where a
  * windowed app keeps the status bar and the taskbar or navigation bar over the
  * picture and the touch pad (xg-mrj.3.18); fullscreen there is SDL's immersive

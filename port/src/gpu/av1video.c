@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "moviepack.h"
 #include "webm.h"
 
 #ifdef XG_HAVE_DAV1D
@@ -50,6 +51,9 @@ MovieVideo* movieVideoOpen(const char* path, char* err, size_t errCap) {
     dav1d_default_settings(&s);
     s.n_threads = 2;       /* the game, the audio and the GPU keep the rest */
     s.max_frame_delay = 1; /* a picture per frame sent */
+    /* No picture larger than a movie pack may hold: dav1d refuses a frame
+     * header past it before it allocates the frame (the sides: toRgba). */
+    s.frame_size_limit = MOVIE_PACK_MAX_PIXELS;
     if (dav1d_open(&v->dec, &s) < 0) {
         snprintf(err, errCap, "%s: the AV1 decoder would not start", path);
         webmClose(&v->webm);
@@ -127,8 +131,14 @@ static uint8_t clamp8(int v) {
     return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
 }
 
+/* The picture as RGBA bytes; NULL when it is larger than a movie pack's
+ * (MOVIE_PACK_MAX_SIDE, MOVIE_PACK_MAX_PIXELS) or there is no memory. */
 static uint8_t* toRgba(const Dav1dPicture* p) {
     int w = p->p.w, h = p->p.h, hbd = p->p.bpc > 8;
+    if (w <= 0 || h <= 0 || w > MOVIE_PACK_MAX_SIDE || h > MOVIE_PACK_MAX_SIDE ||
+        (uint64_t)w * (uint64_t)h > MOVIE_PACK_MAX_PIXELS) {
+        return NULL;
+    }
     int mono = p->p.layout == DAV1D_PIXEL_LAYOUT_I400;
     int ssx = p->p.layout == DAV1D_PIXEL_LAYOUT_I420 || p->p.layout == DAV1D_PIXEL_LAYOUT_I422;
     int ssy = p->p.layout == DAV1D_PIXEL_LAYOUT_I420;
@@ -227,7 +237,10 @@ uint8_t* movieVideoDecode(MovieVideo* v, int i, int* w, int* h, char* err, size_
             }
             dav1d_picture_unref(&pic);
             if (t == i) {
-                if (rgba == NULL) snprintf(err, errCap, "out of memory");
+                if (rgba == NULL) {
+                    snprintf(err, errCap, "frame %d: a picture of %d x %d (at most %d a side, %u pixels), or no memory",
+                             i, *w, *h, MOVIE_PACK_MAX_SIDE, MOVIE_PACK_MAX_PIXELS);
+                }
                 return rgba;
             }
             if (t > i) {

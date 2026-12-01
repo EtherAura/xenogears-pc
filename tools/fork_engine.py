@@ -2,8 +2,7 @@
 """Generate the Enhanced engine's fork of the game C (docs/ENGINE_PLAN.md).
 
     python tools/fork_engine.py            # write engine/src and engine/include from src/ and include/
-    python tools/fork_engine.py --verify   # prove the fork preprocesses identically (both versions)
-    python tools/fork_engine.py --check    # has the fork been edited since it was generated?
+    python tools/fork_engine.py --verify   # prove the resolver: it remakes the fork, and keeps the PC program
 
 The Original engine compiles src/ with PLATFORM_PC defined. The Enhanced
 engine (port/CMakeLists.txt, -DXG_ENGINE=enhanced) compiles engine/, a copy
@@ -12,18 +11,29 @@ to the PC side: `#ifdef PLATFORM_PC` blocks stay, `#ifndef PLATFORM_PC`
 blocks (the PS1 code) go, and a mixed condition such as
 `defined(PLATFORM_PC) && !defined(XG_PS1_LAYOUT)` keeps its other terms.
 Nothing else changes: VERSION_JP conditionals, PORT_TODO calls, names and
-layout all stay, so at the fork point the two engines are the same program
-(--verify: `cc -E -P` of every port-compiled C file from both trees is
-byte-identical). From then on engine/ is edited freely, under none of the
-matching rules; src/ stays the decomp.
+layout all stay, so at the fork point the two engines were the same program
+(`cc -E -P` of every port-compiled C file from both trees byte-identical).
+From then on engine/ is edited freely, under none of the matching rules;
+src/ stays the decomp.
+
+A PC change made in src/ since has to reach engine/ by hand; tools/fork_drift.py
+finds the ones that have not, with this resolver (`resolve`): engine/ should
+have received R(src/ now) - R(src/ at the sync point). --verify proves the
+resolver that rests on: it remakes every file of the fork from the commit it
+was generated from (the manifest's hashes), and resolving today's src/ into a
+temporary tree preprocesses identically to src/ (both versions), so R keeps
+the PC program today too. (Comparing against engine/ itself, as --verify did
+at the fork point, can no longer pass: engine/ has diverged.)
 
 The PsyQ SDK copies (src/main/psyq, src/video_player/psyq) are not forked:
 the port's platform layer replaces them in both engines.
 
 engine/FORK_MANIFEST.json records the generating commit and a hash of every
-written file. Regenerating refuses to overwrite a fork that has been edited
-since (--check reports it; --force overwrites anyway), because after the
-fork diverges this tool is history, not a build step.
+written file, and for tools/fork_drift.py the commit engine/ is synced through
+and the allow-list of deliberate differences. Regenerating refuses to
+overwrite a fork that has been edited since (--force overwrites anyway, and
+resets both), because after the fork diverges this tool is history, not a
+build step.
 """
 
 from __future__ import annotations
@@ -37,6 +47,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -370,7 +381,9 @@ def generate(force: bool) -> int:
         dst.write_bytes(data)
         manifest[rel.as_posix()] = sha1(data)
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    MANIFEST.write_text(json.dumps({"generated_from": head, "resolves": sorted(KNOWN), "files": manifest},
+    # A fresh fork has every change of src/: synced through its own commit, nothing allowed (fork_drift.py).
+    MANIFEST.write_text(json.dumps({"generated_from": head, "resolves": sorted(KNOWN), "files": manifest,
+                                    "synced_through": head, "drift_allow": []},
                                    indent=1, sort_keys=True) + "\n")
     print(f"engine/: {len(manifest)} files written, {resolved} with conditionals resolved, from {head[:12]}")
     return 0
@@ -395,41 +408,82 @@ def preprocess(cc: str, src: Path, include: Path, ver: str) -> str:
     return p.stdout
 
 
+def replay() -> list[str]:
+    """Files of the manifest that resolving their source at the generating commit does not remake."""
+    m = json.loads(MANIFEST.read_text())
+    rev = m["generated_from"]
+    cat = subprocess.Popen(["git", "-C", str(ROOT), "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    bad = []
+    try:
+        for rel, h in sorted(m["files"].items()):
+            cat.stdin.write(f"{rev}:{rel}\n".encode())
+            cat.stdin.flush()
+            header = cat.stdout.readline().split()
+            data = cat.stdout.read(int(header[2])) if len(header) >= 3 else None
+            if data is not None:
+                cat.stdout.read(1)
+            if data is None or header[1] != b"blob":
+                bad.append(f"{rel}: not in {rev[:12]}")
+                continue
+            if Path(rel).suffix in TEXT_SUFFIXES:
+                data = resolve(data.decode("utf-8")).encode("utf-8")
+            if sha1(data) != h:
+                bad.append(f"{rel}: resolves differently from {rev[:12]}")
+    finally:
+        cat.stdin.close()
+        cat.stdout.close()
+        cat.wait()
+    return bad
+
+
 def verify(cc: str) -> int:
+    """The resolver remakes the fork, and a fresh resolution of today's src/ is the same PC program."""
+    bad = replay()
+    n_files = len(json.loads(MANIFEST.read_text())["files"])
+    print(f"verify: {n_files} fork files remade from the generating commit, {len(bad)} differ")
+    for b in bad:
+        print("  " + b)
+
     jobs = []
     for ver in pc_sources.VERSIONS:
         for files in pc_sources.modules(ver).values():
             jobs += [(ver, f) for f in files]
+    with tempfile.TemporaryDirectory(prefix="fork_verify.") as tmp:
+        fresh = Path(tmp)
+        for src in sources():
+            dst = fresh / src.relative_to(ROOT)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            data = src.read_bytes()
+            if src.suffix in TEXT_SUFFIXES:
+                data = resolve(data.decode("utf-8")).encode("utf-8")
+            dst.write_bytes(data)
 
-    def one(job):
-        ver, f = job
-        rel = f.relative_to(ROOT)
-        a = preprocess(cc, f, ROOT / "include", ver)
-        b = preprocess(cc, ENGINE / rel, ENGINE / "include", ver)
-        return ver, rel, a == b.replace(str(ENGINE), str(ROOT))
+        def one(job):
+            ver, f = job
+            rel = f.relative_to(ROOT)
+            a = preprocess(cc, f, ROOT / "include", ver)
+            b = preprocess(cc, fresh / rel, fresh / "include", ver)
+            return ver, rel, a == b.replace(str(fresh), str(ROOT))
 
-    bad = []
-    with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-        for ver, rel, same in pool.map(one, jobs):
-            if not same:
-                bad.append(f"{ver} {rel}")
-    print(f"verify: {len(jobs)} preprocessed files compared, {len(bad)} differ")
-    for b in bad:
-        print("  " + b)
-    return 1 if bad else 0
+        differ = []
+        with concurrent.futures.ThreadPoolExecutor(min(os.cpu_count() or 4, 8)) as pool:
+            for ver, rel, same in pool.map(one, jobs):
+                if not same:
+                    differ.append(f"{ver} {rel}")
+    print(f"verify: {len(jobs)} port-compiled files of today's src/ preprocessed resolved and as they are, "
+          f"{len(differ)} differ")
+    for d in differ:
+        print("  " + d)
+    return 1 if bad or differ else 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--verify", action="store_true", help="compare cc -E of src/ and engine/ (no writing)")
-    ap.add_argument("--check", action="store_true", help="list fork files edited since generation")
+    ap.add_argument("--verify", action="store_true",
+                    help="the resolver remakes the fork and keeps the PC program (cc -E of src/, resolved and not)")
     ap.add_argument("--force", action="store_true", help="regenerate over an edited fork")
     ap.add_argument("--cc", default=os.environ.get("CC", "gcc"))
     a = ap.parse_args()
-    if a.check:
-        changed = edited()
-        print("\n".join(changed) if changed else "engine/ is as generated")
-        return 1 if changed else 0
     if a.verify:
         return verify(a.cc)
     return generate(a.force)

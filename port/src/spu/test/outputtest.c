@@ -36,10 +36,10 @@ int main(void) {
     int16_t source[1152 * 2], got[1152 * 2];
     for (int i = 0; i < 1152 * 2; i++) source[i] = (int16_t)(i * 17 - 20000);
     for (int i = 0; i < 511; i++) spuOutputPush(source + 2 * i, 1);
-    CHECK(devicePaused && !resumes && prefilling);
+    CHECK(devicePaused && !resumes && SDL_GetAtomicInt(&prefilling));
     CHECK(SDL_GetAudioStreamQueued(stream) == 384 * 4);
     spuOutputPush(source + 1022, 1);
-    CHECK(!devicePaused && resumes == 1 && !prefilling);
+    CHECK(!devicePaused && resumes == 1 && !SDL_GetAtomicInt(&prefilling));
     CHECK(SDL_GetAudioStreamData(stream, got, 512 * 4) == 512 * 4);
     CHECK(!memcmp(source, got, 512 * 4));
 
@@ -58,7 +58,7 @@ int main(void) {
     CHECK(pendingFrames == 47);
     spuOutputStateLoaded(600);
     CHECK(!pendingFrames && !SDL_GetAudioStreamQueued(stream));
-    CHECK(devicePaused && prefilling && dumped == 600);
+    CHECK(devicePaused && SDL_GetAtomicInt(&prefilling) && dumped == 600);
     int16_t steady[512 * 2];
     for (int i = 0; i < 512 * 2; i++) steady[i] = 10000;
     spuOutputPush(steady, 512);
@@ -76,11 +76,11 @@ int main(void) {
      * the reserve again rather than playing each tiny arrival immediately. */
     spuOutputPush(steady, 17);
     spuOutputPause(1);
-    CHECK(!pendingFrames && paused);
+    CHECK(!pendingFrames && SDL_GetAtomicInt(&paused));
     CHECK(SDL_GetAudioStreamData(stream, got, 17 * 4) == 17 * 4);
     CHECK(got[0] > got[16] && got[16] > got[32] && got[32] == 0);
     spuOutputPause(0);
-    CHECK(devicePaused && prefilling && fadeIn == FADE_IN_FRAMES);
+    CHECK(devicePaused && SDL_GetAtomicInt(&prefilling) && fadeIn == FADE_IN_FRAMES);
     spuOutputPush(steady, 127);
     CHECK(devicePaused && pendingFrames == 127 && !SDL_GetAudioStreamQueued(stream));
     spuOutputStateLoaded(600);
@@ -94,29 +94,29 @@ int main(void) {
     spuOutputApplySettings();
     CHECK(targetFrames == 1024);
     spuOutputPush(steady, 512);
-    CHECK(devicePaused && prefilling);
+    CHECK(devicePaused && SDL_GetAtomicInt(&prefilling));
     spuOutputPush(steady, 512);
-    CHECK(!devicePaused && !prefilling);
+    CHECK(!devicePaused && !SDL_GetAtomicInt(&prefilling));
     spuOutputStateLoaded(600);
     spuOutputPush(steady, 17);
     spuOutputPause(1);
     CHECK(!pendingFrames && !SDL_GetAudioStreamQueued(stream) && devicePaused);
     spuOutputPause(0);
-    CHECK(prefilling && !paused);
+    CHECK(SDL_GetAtomicInt(&prefilling) && !SDL_GetAtomicInt(&paused));
 
     /* A pause shorter than the queue: the device is still playing the faded
      * tail at resume. It must not be paused under it (a click); the reserve
      * is silence behind the tail, then the fade-in, all in order. */
     static int16_t played[2048 * 2];
     spuOutputPush(steady, 512); spuOutputPush(steady, 512);
-    CHECK(!devicePaused && !prefilling && SDL_GetAudioStreamQueued(stream) == 1024 * 4);
+    CHECK(!devicePaused && !SDL_GetAtomicInt(&prefilling) && SDL_GetAudioStreamQueued(stream) == 1024 * 4);
     CHECK(SDL_GetAudioStreamData(stream, played, 724 * 4) == 724 * 4); /* the device took most */
     int pausedEarly = resumes;
     spuOutputPause(1);
     CHECK(SDL_GetAudioStreamQueued(stream) == 300 * 4);
     CHECK(SDL_GetAudioStreamData(stream, played, 100 * 4) == 100 * 4); /* 100 of the tail played */
     spuOutputPause(0);
-    CHECK(!devicePaused && !prefilling && !paused && fadeIn == FADE_IN_FRAMES && resumes == pausedEarly);
+    CHECK(!devicePaused && !SDL_GetAtomicInt(&prefilling) && !SDL_GetAtomicInt(&paused) && fadeIn == FADE_IN_FRAMES && resumes == pausedEarly);
     CHECK(SDL_GetAudioStreamQueued(stream) == 1024 * 4); /* tail + silence: the full reserve */
     spuOutputPush(steady, 512);
     CHECK(!devicePaused && !pendingFrames && SDL_GetAudioStreamQueued(stream) == 1536 * 4);
@@ -133,7 +133,7 @@ int main(void) {
     for (int i = 100; i < 924; i++) CHECK(played[i * 2] == 0 && played[i * 2 + 1] == 0);
     CHECK(played[(left - 1) * 2] == 0);
     spuOutputPause(0);
-    CHECK(devicePaused && prefilling); /* drained: an ordinary refill */
+    CHECK(devicePaused && SDL_GetAtomicInt(&prefilling)); /* drained: an ordinary refill */
     /* Undisturbed, the same resume plays the whole tail, silence, then the
      * fade-in: none of the frames is lost or reordered. */
     spuOutputStateLoaded(600);
@@ -154,7 +154,7 @@ int main(void) {
     SDL_SetAudioStreamGetCallback(stream, onDeviceGet, NULL);
     spuOutputStateLoaded(600);
     spuOutputPush(steady, 512); spuOutputPush(steady, 512);
-    CHECK(!prefilling && SDL_GetAudioStreamQueued(stream) == 1024 * 4 && !SDL_GetAtomicInt(&owed));
+    CHECK(!SDL_GetAtomicInt(&prefilling) && SDL_GetAudioStreamQueued(stream) == 1024 * 4 && !SDL_GetAtomicInt(&owed));
     spuOutputPush(steady, 50);
     CHECK(pendingFrames == 50);
     int starvedBefore = SDL_GetAtomicInt(&starved);

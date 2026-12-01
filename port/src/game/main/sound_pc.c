@@ -122,7 +122,7 @@ extern u8 battleMusic[0x3200]; /* main: the music's score (the field's and the w
 extern s32 currentlyLoadedWave;
 extern s32 playMusicSubVar0;
 extern s32 playMusicSubVar2;
-extern s32 playWorldmapMusic;
+extern s16 playWorldmapMusic; /* src/main/kernel.c */
 SoundInstance* createMusicInstance(void* data);
 void startMusicInstance(SoundInstance* inst, s32 volume, s32 arg);
 

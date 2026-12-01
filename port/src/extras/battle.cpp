@@ -10,6 +10,7 @@
 #include "battlefx_assets.h"
 #include "entity_names.h"
 #include "bookmark_source.h"
+#include "bookmark_words.h"
 #include "picker.h"
 #include "export_provenance.h"
 #include "raster.h"
@@ -34,7 +35,7 @@ using namespace extras;
 // The packs a battle picture can show (the Enhanced look): the texture pack and the
 // sprite library's cels, by content (none ships for battle yet: the note says so).
 const unsigned battleLibraries = XG_REPLACE_PACK | XG_REPLACE_CELS;
-constexpr int LIMIT = 9000; // 5 minutes: the longest turns (Deus) run past 2
+constexpr int LIMIT = battleFrames; // bookmark_words.h, with the commands' other bounds
 const char *const characters[] = {"Fei",      "Elly",    "Citan", "Bart",          "Billy",           "Rico",
                                   "Emeralda", "Chu-Chu", "Maria", "Citan (sword)", "Emeralda (adult)"};
 struct Enemy {
@@ -168,7 +169,7 @@ void partyMoves(const int info[8], const BattleNames &names) {
 void enemyMoves(const int info[8]) {
     int size = 0, entry = xgDiscFileEntry(S->disc, 0x0D, 2 + 2 * S->enemySet);
     uint8_t *set = entry >= 0 ? xgDiscReadEntry(S->disc, entry, &size) : nullptr;
-    S->turns.assign(256, XgBattleTurn{});
+    S->turns.assign(battleMoveIds, XgBattleTurn{}); // a turn's move id is its index
     int n = xgBattleTurns(set, size, S->enemy, S->turns.data(), int(S->turns.size()), &S->turnsFound);
     free(set);
     S->turns.resize(std::max(0, n));
@@ -412,7 +413,7 @@ bool image(const char *path) {
     S->moves.clear();
     S->selected = -1;
     S->abilities = battleAbilities(d);
-    for (int arena = 0; arena < 75; arena++) {
+    for (int arena = 0; arena < battleArenas; arena++) {
         auto bytes = read(0x0F, 6 + 2 * arena);
         if (bytes.size() >= 24 && bytes[0] == 5)
             S->arenas.push_back(arena);
@@ -729,8 +730,8 @@ bool command(const char *cmd, const char *arg) {
     if (!strcmp(cmd, "setup")) {
         int actor = 0, arena = 0, set = 0, gear = 0, enemy = 0;
         if (sscanf(arg, "%d %d %d %d %d", &actor, &arena, &set, &gear, &enemy) < 3 || actor < 0 ||
-            actor > 10 || arena < 0 || arena >= 75 || set < 0 || set > 255 || gear < 0 || gear > 2 ||
-            enemy < 0 || enemy >= 8)
+            actor >= battleActors || arena < 0 || arena >= battleArenas || set < 0 || set >= battleEnemySets ||
+            gear < 0 || gear >= battleForms || enemy < 0 || enemy >= battleEnemies)
             return false;
         S->character = actor;
         S->arena = arena;
@@ -742,8 +743,8 @@ bool command(const char *cmd, const char *arg) {
     if (!strcmp(cmd, "move")) {
         int slot = 0, target = 3, kind = 1, id = 0, program = 0, full = 1;
         if (sscanf(arg, "%d %d %d %d %d %d", &slot, &target, &kind, &id, &program, &full) != 6 || slot < 0 ||
-            slot > 10 || target < 0 || target > 10 || kind < 0 || kind > 6 || id < 0 || id > 255 ||
-            program < 0 || program > 63 || full < 0 || full > 1)
+            slot >= battleActors || target < 0 || target >= battleActors || kind < 0 || kind >= battleMoveKinds ||
+            id < 0 || id >= battleMoveIds || program < 0 || program >= battlePrograms || full < 0 || full > 1)
             return false;
         if (!build())
             return false;
@@ -762,8 +763,8 @@ bool command(const char *cmd, const char *arg) {
     }
     if (!strcmp(cmd, "presentation")) {
         int slot, target, full;
-        if (sscanf(arg, "%d %d %d", &slot, &target, &full) != 3 || slot < 0 || slot > 10 || target < 0 ||
-            target > 10 || full < 0 || full > 1)
+        if (sscanf(arg, "%d %d %d", &slot, &target, &full) != 3 || slot < 0 || slot >= battleActors ||
+            target < 0 || target >= battleActors || full < 0 || full > 1)
             return false;
         S->slot = slot;
         S->target = target;

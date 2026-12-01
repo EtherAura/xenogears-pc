@@ -4,6 +4,10 @@
 /* The caller owns the fractional countdown tick in its overlay, so reset
  * and extras sandboxes keep independent encounter clocks. No random draws. */
 int pcGameplayEncounterTicks(int* fraction);
+/* The field's frame cap in vblanks (native 2, or 3/4 in the slower script
+ * schedules): the 60 Hz field (field60=1, XG_FIELD60) halves it
+ * (docs/ENGINE_PLAN.md, xg-hbc.6; engine/src/field/f_80072140.c). */
+int pcGameplayFieldFrameVBlanks(int native);
 /* The 60 Hz world map (worldmap60, XG_WORLDMAP60; engine/src/worldmap/w_80070CFC.c). */
 int pcGameplayWorldmap60(void);
 /* The 60 Hz battle (battle60, XG_BATTLE60; port/src/game/battle/gearpose.c). */
@@ -15,6 +19,7 @@ enum { PC_FIELD_PIC_FADERS, PC_FIELD_PIC_PARTICLES, PC_FIELD_PIC_DIALOGS, PC_FIE
 void pcFieldPicAdd(int slot, int value);
 /* The Enhanced 60 Hz field's off-tick frames: the dialogue text step skips them. */
 void pcGameplaySetDialogStepSkip(int skip);
+int pcGameplayDialogStepSkip(void);
 /* ... and a frame between previewing the next page's clear draws no text lines (xg-hbc.19.5). */
 void pcGameplaySetDialogHideLines(int on);
 int pcGameplayDialogHideLines(void);
@@ -60,6 +65,8 @@ void pcBattleRetryDraw(void);
 int pcRetryRestore(void);
 /* One shared opt-in for corrections to original-game defects. */
 int pcGameplayOriginalBugFixes(void);
+/* The Deus camera fix (defaults on; b_800B7C28.c). */
+int pcGameplayDeusCameraFix(void);
 /* Uninterrupted combos (F1 > Gameplay, default off): a Combo's deathblows go
  * one into the next, without the jump into the ready stance or, after the
  * first, the charge-up (port/src/game/battle/combo.c, from the battle sprite
@@ -84,6 +91,12 @@ void pcFieldSfxRestore(unsigned int mask);
 /* Original-game bug fixes in a field's script as it is decompressed
  * (port/src/game/field/scriptfix.c; code: the routines' bytecode). */
 void pcFieldScriptFixes(int field, unsigned char* code, int size);
+/* A field's NPC sprite slot (-1: every slot) as initFieldData loads the field: the
+ * sprite pack's room preload decodes their cels in the background (port/src/gpu/texture_pack.c). */
+void pcSpritePackPreload(int field, int npc);
+/* The current party (currentParty, 0xFF empty), just before pcSpritePackPreload(field, -1): that
+ * preload queues the party's field dolls' poses too (xg-hbc.26). */
+void pcSpritePackParty(int a, int b, int c);
 /* A field music instance just created and started (updateMusicState2). */
 void pcFieldMusicStarted(int music, void* instance);
 /* A freshly read dialogue TIM, before loadTimToVram changes its header. */

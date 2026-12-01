@@ -58,7 +58,7 @@ battle | healWhileOnGear | 0x1/0x8 | a scalar, loaded and stored whole
 battle | pCurrentBattleMusic | 0x4/0x8 | a pointer, loaded and stored whole
 battle | selectedItemColumn | 0x1/0x8 | a scalar, loaded and stored whole
 battle | startBattleAttackAnimationVar0 | 0x1/0x8 | a scalar, loaded and stored whole
-battle | startJumpAnimationVar2 | 0x4/0x8 | a scalar, loaded and stored whole
+battle | startJumpAnimationVar2 | 0x2/0x8 | an s16 scalar, loaded and stored whole
 battle_debug | debugGeomOffsetToggle | 0x4/0x18 | a scalar, loaded and stored whole
 battle_debug | debugPerfInfoEnabled | 0x4/0x8 | a scalar, loaded and stored whole
 battle_loader | battleSpriteX | 0x2/0x4 | a scalar, loaded and stored whole

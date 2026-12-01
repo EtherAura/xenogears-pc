@@ -40,6 +40,18 @@ uint8_t* pngDecodeStored(const uint8_t* file, size_t size, int* w, int* h, int m
 uint8_t* pngDecodeStoredGray(const uint8_t* file, size_t size, int* w, int* h, int maxSide, uint64_t maxPixels,
                              int* other);
 
+/* Whether every chunk a PNG declares fits in its file, from the signature up
+ * to IEND (bytes after IEND stay allowed; a file that ends before IEND
+ * without a chunk running past its end too): SDL_LoadPNG_IO allocates a
+ * chunk's declared length before reading it, so a few hundred bytes
+ * declaring an IDAT of 0x2000001D asked SDL for 512 MiB (xg-jr5). Lengths
+ * over 2^31 - 1 are invalid PNG. `at` reads the 8 bytes of a chunk's length
+ * and type at a file offset (texture_pack.c reads them from an open file). */
+typedef int (*PngChunkHead)(void* src, uint64_t at, uint8_t head[8]);
+int pngChunksFit(PngChunkHead at, void* src, uint64_t size);
+/* The same for the file's bytes in memory. */
+int pngBytesChunksFit(const uint8_t* file, size_t size);
+
 #ifdef __cplusplus
 }
 #endif

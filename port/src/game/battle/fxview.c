@@ -28,7 +28,7 @@ static MATRIX fxViewColour;
 void battleFxViewInitActor(SpriteActorCore* actor) {
     /* Retail actor setup leaves scratch fields and colour bytes untouched.
      * An isolated preview must not inherit host pointers from a freed task. */
-    if (fxViewEnabled) memset(actor, 0, sizeof(*actor));
+    if (fxViewEnabled) __builtin_memset(actor, 0, sizeof(*actor));
 }
 void battleFxViewModels(s32 (*command)(void*, s32, s32)) { fxViewModelCommand = command; }
 void battleFxViewArguments(s32 (*bounds)(void*, const void*, s32)) { fxViewBounds = bounds; }
@@ -43,7 +43,7 @@ void battleFxViewStart(s32 enabled, s32 models) {
     fxViewModels = models;
     if (enabled) {
         if (models) {
-            memset(&fxViewColour, 0, sizeof(fxViewColour));
+            __builtin_memset(&fxViewColour, 0, sizeof(fxViewColour));
             fxViewColour.m[0][0] = fxViewColour.m[1][0] = fxViewColour.m[2][0] = 0x600;
             modelsBattleInit(&fxViewColour, 16, 24, 32);
         }

@@ -7992,19 +7992,6 @@ msgid "Faithful"
 msgstr "Как в оригинале"
 
 #: port/src/ui/options.cpp
-msgid ""
-"The game as the PlayStation showed it: the Original engine, 1x resolution, "
-"4:3 TV in its original framing, original textures, sprites, HUD, text and "
-"portraits (no packs or redraws), no shader, no HD-2D effects, no motion "
-"smoothing, no free camera and no Speedup."
-msgstr ""
-"Игра такой, какой её показывала PlayStation: движок «Оригинал», разрешение "
-"1x, 4:3 ТВ в исходном кадрировании, оригинальные текстуры, спрайты, HUD, "
-"текст и портреты (без пакетов и перерисовок), без шейдера, без эффектов "
-"HD-2D, без сглаживания движения, без свободной камеры и без функции "
-"«Ускорение»."
-
-#: port/src/ui/options.cpp
 msgid "Enhanced (Normal Mode)"
 msgstr "Улучшенный (обычный режим)"
 
@@ -13240,6 +13227,200 @@ msgstr "Его данные работают так, как их сделал м
 #: port/src/ui/sections.cpp
 msgid "Its changes are data and play as the mod made them."
 msgstr "Его изменения — это данные, и они работают так, как их сделал мод."
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp
+msgid "TV colour"
+msgstr "Цвета телевизора"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "White point"
+msgstr "Точка белого"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "CRT (SMPTE C)"
+msgstr "Кинескоп (SMPTE C)"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "The display's"
+msgstr "Как у дисплея"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Phosphors"
+msgstr "Люминофоры"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Tint"
+msgstr "Оттенок"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Saturation"
+msgstr "Насыщенность"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Red drive"
+msgstr "Усиление красного"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Green drive"
+msgstr "Усиление зелёного"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Blue drive"
+msgstr "Усиление синего"
+
+#: port/src/ui/options.cpp
+msgid ""
+"The game as the PlayStation showed it: the Original engine, 1x resolution, "
+"4:3 TV in its original framing, a CRT television's colours, original "
+"textures, sprites, HUD, text and portraits (no packs or redraws), no "
+"shader, no HD-2D effects, no motion smoothing, no free camera and no "
+"Speedup."
+msgstr ""
+"Игра такой, какой её показывала PlayStation: движок «Оригинал», разрешение "
+"1x, 4:3 ТВ в исходном кадрировании, цвета кинескопного телевизора, "
+"оригинальные текстуры, спрайты, HUD, текст и портреты (без пакетов и "
+"перерисовок), без шейдера, без эффектов HD-2D, без сглаживания движения, "
+"без свободной камеры и без функции «Ускорение»."
+
+#: port/src/ui/sections.cpp
+msgid "Consumer TV"
+msgstr "Бытовой телевизор"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"9300 K and a CRT's phosphors, the knobs in the middle: Japanese "
+"television's white and the cool setting most sets came with."
+msgstr ""
+"9300 К и люминофоры кинескопа, регуляторы в среднем положении: белый цвет "
+"японского телевидения и заводской холодный режим большинства телевизоров."
+
+#: port/src/ui/sections.cpp
+msgid "Studio monitor"
+msgstr "Студийный монитор"
+
+#: port/src/ui/sections.cpp
+msgid "6500 K (D65) and a CRT's phosphors: a broadcast monitor's colours."
+msgstr "6500 К (D65) и люминофоры кинескопа: цвета вещательного монитора."
+
+#: port/src/ui/sections.cpp
+msgid "Worn TV"
+msgstr "Старый телевизор"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"9300 K with the red beam weak and green a little: an old set as photographs "
+"of one show it. Shevat's lavender barrier turns blue."
+msgstr ""
+"9300 К, красный луч ослаблен, а зелёный — немного: старый телевизор, каким "
+"он выглядит на фотографиях. Лавандовый барьер Shevat становится синим."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The picture's colours as a CRT television showed them: the set's own white, "
+"phosphors and knobs. With a shader preset, the preset is given the picture "
+"in these colours. The Faithful preset turns it on."
+msgstr ""
+"Цвета изображения такими, какими их показывал кинескопный телевизор: белый "
+"цвет, люминофоры и регуляторы самого телевизора. С пресетом шейдера пресет "
+"получает изображение уже в этих цветах. Пресет «Как в оригинале» включает "
+"этот параметр."
+
+#: port/src/ui/sections.cpp
+msgid "Television"
+msgstr "Телевизор"
+
+#: port/src/ui/sections.cpp
+msgid "Sets the settings below at once (and turns TV colour on)."
+msgstr "Задаёт сразу все настройки ниже (и включает «Цвета телевизора»)."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The set's white. 9300 K was Japanese television's and the cool setting of "
+"most sets, bluer than a studio monitor's 6500 K (D65)."
+msgstr ""
+"Белый цвет телевизора. 9300 К был у японского телевидения и в холодном "
+"режиме большинства телевизоров: это синее, чем 6500 К (D65) студийного "
+"монитора."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A CRT's red, green and blue (SMPTE C, the NTSC sets' and monitors'), or the "
+"display's own: then only the white and the knobs change the colours."
+msgstr ""
+"Красный, зелёный и синий кинескопа (SMPTE C, как у телевизоров и мониторов "
+"NTSC) или собственные цвета дисплея: тогда цвета меняют только белый и "
+"регуляторы."
+
+#: port/src/ui/sections.cpp
+msgid "The set's hue knob, in degrees: + greener, - redder."
+msgstr "Регулятор оттенка телевизора, в градусах: + зеленее, - краснее."
+
+#: port/src/ui/sections.cpp
+msgid "The set's colour knob: 100%% as the console sent it, 0%% grey."
+msgstr ""
+"Регулятор цвета телевизора: 100%% — как выдавала приставка, 0%% — серое "
+"изображение."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Each beam's strength against the others: the set's white balance. A worn "
+"set's red fades first."
+msgstr ""
+"Сила каждого луча относительно остальных: баланс белого телевизора. У "
+"старого телевизора первым слабеет красный."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The picture's colours as a CRT television showed them, with or without a "
+"shader."
+msgstr ""
+"Цвета изображения такими, какими их показывал кинескопный телевизор, с "
+"шейдером или без."
+
+#: port/src/ui/shaders.cpp
+msgid "An RGB monitor: a slot mask, little halation."
+msgstr "RGB-монитор: щелевая маска, слабый ореол."
+
+#: port/src/ui/shaders.cpp
+msgid "A hard scanline and a shadow mask, less bloom than its own default."
+msgstr ""
+"Чёткие строки развёртки и теневая маска, блума меньше, чем у пресета по "
+"умолчанию."
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"A consumer TV over composite video: colour bleeding into its neighbours, "
+"soft scanlines."
+msgstr ""
+"Бытовой телевизор с композитным подключением: цвет растекается на соседние "
+"точки, мягкие строки развёртки."
+
+#: port/src/ui/shaders.cpp
+msgid "Recommended"
+msgstr "Рекомендуемые"
+
+#: port/src/ui/shaders.cpp
+msgid "Use its settings"
+msgstr "Применить его настройки"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"Its parameters or picture differ from the recommended ones: Use its "
+"settings puts them back."
+msgstr ""
+"Его параметры или изображение отличаются от рекомендуемых: «Применить его "
+"настройки» возвращает их."
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"CRT presets with Xenogears' settings: flat, no tube border, the PS1's "
+"resolution, a stronger CRT than their defaults. With TV colour on (Display "
+"> TV colour) they show a set's colours too."
+msgstr ""
+"Пресеты CRT с настройками для Xenogears: без кривизны, без рамки кинескопа, "
+"разрешение PS1, эффект CRT сильнее, чем у них по умолчанию. Если включён "
+"параметр «Цвета телевизора» (Экран > Цвета телевизора), они показывают и "
+"цвета телевизора."
 
 #: port/src/ui/sections.cpp
 msgid "Perfect Works"

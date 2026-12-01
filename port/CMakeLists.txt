@@ -314,11 +314,18 @@ target_compile_definitions(card_speeduptest PRIVATE PLATFORM_PC VERSION_${XG_VER
 target_link_libraries(card_speeduptest PRIVATE SDL3::SDL3)
 # The save reader and the party record (card/saves.c, party.c, xg-htn.35.143) on synthetic saves.
 add_executable(card_savestest EXCLUDE_FROM_ALL src/card/test/savestest.c src/card/saves.c src/card/party.c
-    src/card/fs.c src/card/mcs.c src/card/image.c src/system/settings.c)
+    src/card/fs.c src/card/mcs.c src/card/image.c src/card/savecheck.c src/system/settings.c)
 target_include_directories(card_savestest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
 target_compile_definitions(card_savestest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
 target_compile_options(card_savestest PRIVATE -fno-strict-aliasing)
 target_link_libraries(card_savestest PRIVATE SDL3::SDL3)
+# The whole-save range check (card/savecheck.c, xg-89ft.8) on a synthetic save, and the imports it refuses.
+add_executable(card_savechecktest EXCLUDE_FROM_ALL src/card/test/savechecktest.c src/card/savecheck.c
+    src/card/saves.c src/card/fs.c src/card/mcs.c src/card/image.c src/system/settings.c)
+target_include_directories(card_savechecktest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
+target_compile_definitions(card_savechecktest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
+target_compile_options(card_savechecktest PRIVATE -Wall -Wextra -Wno-unused-parameter)
+target_link_libraries(card_savechecktest PRIVATE SDL3::SDL3)
 add_executable(pad_profiletest EXCLUDE_FROM_ALL src/system/test/padtest.c
     src/system/pad.c src/system/mouse.c src/system/touch.c src/system/rumble.c src/system/settings.c)
 target_include_directories(pad_profiletest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")

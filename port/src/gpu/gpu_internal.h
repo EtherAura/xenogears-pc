@@ -625,7 +625,12 @@ typedef struct {
     int32_t picture;   /* the picture prepass (vk.c): its pixels' first word in the span buffer, -1 none */
     int32_t codes;     /* its xbr codes, -1 none */
     int32_t hdrHighlights; /* encode highlight strength in the HDR composition pass */
+    int32_t tv;        /* TV colour (tvcolor.h): its block's first word in the span buffer, -1 none */
 } PresentConstants;
+
+/* TV colour's block for this picture (tvcolor.h, TV_COLOR_WORDS floats): 1
+ * when tv_color is on, 0 (block untouched) when off. */
+int presentTvColor(float* block);
 
 /* The constants for a target of w x h pixels. The note's 1-bit bitmap, if
  * one is showing, goes to bits (at most cap words; the caller places it and

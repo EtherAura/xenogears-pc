@@ -746,6 +746,105 @@ void resolutionRow(bool wizard = false) {
     overrideNote("upscale");
 }
 
+// Display > TV colour (gpu/tvcolor.h, xg-bdf9): a CRT set's white, phosphors
+// and knobs on the picture, before any shader preset.
+struct TvLook {
+    const char* name;  // N_()
+    const char* about; // N_()
+    int white, phosphors, tint, saturation, drive[3];
+};
+const TvLook tvLooks[] = {
+    {N_("Consumer TV"),
+     N_("9300 K and a CRT's phosphors, the knobs in the middle: Japanese television's white and the cool setting "
+        "most sets came with."),
+     9300, 0, 0, 100, {100, 100, 100}},
+    {N_("Studio monitor"), N_("6500 K (D65) and a CRT's phosphors: a broadcast monitor's colours."), 6500, 0, 0, 100,
+     {100, 100, 100}},
+    {N_("Worn TV"),
+     N_("9300 K with the red beam weak and green a little: an old set as photographs of one show it. Shevat's "
+        "lavender barrier turns blue."),
+     9300, 0, 0, 100, {60, 85, 100}},
+};
+
+void tvColorRows() {
+    bool on = presentTvColorOn() != 0;
+    if (row("TV colour", "tv_color")) {
+        if (offOnList("##tv_color", &on)) presentSetTvColorOn(on);
+        hint("The picture's colours as a CRT television showed them: the set's own white, phosphors and knobs. "
+             "With a shader preset, the preset is given the picture in these colours. The Faithful preset turns "
+             "it on.");
+        overrideNote("tv_color");
+    }
+    int white = presentTvWhite(), phosphors = presentTvPhosphors(), tint = presentTvTint();
+    int saturation = presentTvSaturation(), drive[3] = {presentTvDrive(0), presentTvDrive(1), presentTvDrive(2)};
+    if (row("Television")) {
+        const char* names[IM_COUNTOF(tvLooks)];
+        int now = -1;
+        for (int i = 0; i < (int)IM_COUNTOF(tvLooks); i++) {
+            const TvLook& l = tvLooks[i];
+            names[i] = l.name;
+            if (on && l.white == white && l.phosphors == phosphors && l.tint == tint && l.saturation == saturation &&
+                l.drive[0] == drive[0] && l.drive[1] == drive[1] && l.drive[2] == drive[2]) {
+                now = i;
+            }
+        }
+        int picked = listChoice("##tv_look", names, (int)IM_COUNTOF(tvLooks), now);
+        if (picked >= 0 && picked != now) {
+            const TvLook& l = tvLooks[picked];
+            presentSetTvWhite(l.white);
+            presentSetTvPhosphors(l.phosphors);
+            presentSetTvTint(l.tint);
+            presentSetTvSaturation(l.saturation);
+            for (int b = 0; b < 3; b++) presentSetTvDrive(b, l.drive[b]);
+            presentSetTvColorOn(1);
+        }
+        if (now >= 0) hint("%s", tr(tvLooks[now].about));
+        else hint("Sets the settings below at once (and turns TV colour on).");
+    }
+    ImGui::BeginDisabled(!on);
+    if (row("White point", "tv_white")) {
+        ImGui::SetNextItemWidth(sliderWidth());
+        if (skin::sliderInt("##tv_white", &white, 5000, 12000, "%d K", ImGuiSliderFlags_AlwaysClamp, 100))
+            presentSetTvWhite(white);
+        hint("The set's white. 9300 K was Japanese television's and the cool setting of most sets, bluer than a "
+             "studio monitor's 6500 K (D65).");
+        overrideNote("tv_white");
+    }
+    if (row("Phosphors", "tv_phosphors")) {
+        static const char* const names[] = {N_("CRT (SMPTE C)"), N_("The display's")};
+        int v = choice("##tv_phosphors", names, 2, phosphors);
+        if (v != phosphors && v >= 0) presentSetTvPhosphors(v);
+        hint("A CRT's red, green and blue (SMPTE C, the NTSC sets' and monitors'), or the display's own: then only "
+             "the white and the knobs change the colours.");
+        overrideNote("tv_phosphors");
+    }
+    if (row("Tint", "tv_tint")) {
+        ImGui::SetNextItemWidth(sliderWidth());
+        if (skin::sliderInt("##tv_tint", &tint, -45, 45, "%+d", ImGuiSliderFlags_AlwaysClamp)) presentSetTvTint(tint);
+        hint("The set's hue knob, in degrees: + greener, - redder.");
+        overrideNote("tv_tint");
+    }
+    if (row("Saturation", "tv_saturation")) {
+        ImGui::SetNextItemWidth(sliderWidth());
+        if (skin::sliderInt("##tv_saturation", &saturation, 0, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp, 5))
+            presentSetTvSaturation(saturation);
+        hint("The set's colour knob: 100%% as the console sent it, 0%% grey.");
+        overrideNote("tv_saturation");
+    }
+    static const char* const driveRows[3] = {N_("Red drive"), N_("Green drive"), N_("Blue drive")};
+    static const char* const driveKeys[3] = {"tv_red", "tv_green", "tv_blue"};
+    static const char* const driveIds[3] = {"##tv_red", "##tv_green", "##tv_blue"};
+    for (int b = 0; b < 3; b++) {
+        if (!row(driveRows[b], driveKeys[b])) continue;
+        ImGui::SetNextItemWidth(sliderWidth());
+        if (skin::sliderInt(driveIds[b], &drive[b], 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp, 5))
+            presentSetTvDrive(b, drive[b]);
+        hint("Each beam's strength against the others: the set's white balance. A worn set's red fades first.");
+        overrideNote(driveKeys[b]);
+    }
+    ImGui::EndDisabled();
+}
+
 void displaySection() {
     opt::beginPage("display", DISPLAY);
 
@@ -1133,6 +1232,13 @@ void displaySection() {
                           N_("Post-processing shaders (.slangp / .slang) for the game and movies."))) {
         opt::group(N_("Shaders"));
         shaderPresetRows(); // shaders.cpp: Shader, Movie shader and their parameters
+        opt::endSubmenu();
+    }
+
+    if (opt::beginSubmenu("tvcolor", N_("TV colour"), nullptr,
+                          N_("The picture's colours as a CRT television showed them, with or without a shader."))) {
+        opt::group(N_("TV colour"));
+        tvColorRows();
         opt::endSubmenu();
     }
 

@@ -103,10 +103,10 @@ static int cuts;      /* the lossy paths: a queue over the limit dropped, or an 
 static int16_t ring[RING_FRAMES][2];
 static uint32_t ringPos; /* frames ever put into the stream, mod RING_FRAMES */
 static int fadeIn;       /* frames of the fade-in still to come */
-static int paused;
+static SDL_AtomicInt paused; /* the game's thread sets it; the device's callback (onDeviceGet) reads it too */
 static int16_t pending[OUTPUT_FRAMES][2];
 static uint32_t pendingFrames;
-static int prefilling;
+static SDL_AtomicInt prefilling; /* the same */
 /* Device requests the queue could not fill (SDL's get callback: more wanted than queued), outside
  * pauses and the prefill: an underrun the device pads with silence, heard as a crackle. The
  * push-time dry count cannot see one that a later push refills. */
@@ -116,7 +116,7 @@ static SDL_AtomicInt starved;
 static SDL_AtomicInt owed;
 static void SDLCALL onDeviceGet(void* user, SDL_AudioStream* s, int additional, int total) {
     (void)user; (void)s; (void)total;
-    if (additional > 0 && !prefilling && !paused) {
+    if (additional > 0 && !SDL_GetAtomicInt(&prefilling) && !SDL_GetAtomicInt(&paused)) {
         SDL_AddAtomicInt(&starved, 1);
         SDL_AddAtomicInt(&owed, additional / (int)(sizeof(int16_t) * 2));
     }
@@ -130,7 +130,7 @@ static void flushPending(void);
  * correction alone takes seconds to build a useful queue. */
 static void prefillOutput(void) {
     SDL_PauseAudioStreamDevice(stream);
-    prefilling = 1;
+    SDL_SetAtomicInt(&prefilling, 1);
     smoothed = targetFrames;
     SDL_SetAtomicInt(&owed, 0); /* the reserve starts the sound's time again */
 }
@@ -215,18 +215,18 @@ static void putFrames(const int16_t* frames, uint32_t count) {
 }
 
 void spuOutputPause(int on) {
-    if (on == paused) {
+    if (on == SDL_GetAtomicInt(&paused)) {
         return;
     }
     if (on) flushPending();
-    paused = on;
+    SDL_SetAtomicInt(&paused, on);
     SDL_SetAtomicInt(&owed, 0); /* the pause's fades replace any skip */
     if (stream == NULL) {
         return;
     }
     if (!on) {
         fadeIn = FADE_IN_FRAMES;
-        int queued = prefilling ? 0 : SDL_GetAudioStreamQueued(stream) / (int)(sizeof(int16_t) * 2);
+        int queued = SDL_GetAtomicInt(&prefilling) ? 0 : SDL_GetAudioStreamQueued(stream) / (int)(sizeof(int16_t) * 2);
         if (queued <= 0) {
             prefillOutput(); /* the tail has played: the device is silent */
             return;
@@ -243,7 +243,7 @@ void spuOutputPause(int on) {
         smoothed = targetFrames;
         return;
     }
-    if (prefilling) {
+    if (SDL_GetAtomicInt(&prefilling)) {
         SDL_ClearAudioStream(stream);
         return; /* no sound has reached the device yet */
     }
@@ -290,7 +290,7 @@ void spuOutputLevels(SpuOutputLevels* out) {
     out->target = targetFrames;
     out->base = baseFrames;
     out->max = maxFrames;
-    out->prefilling = prefilling;
+    out->prefilling = SDL_GetAtomicInt(&prefilling);
     out->average = smoothed;
 }
 
@@ -305,7 +305,7 @@ static void flushPending(void) {
     if (stream == NULL || count == 0) return;
     pendingFrames = 0;
     int queued = SDL_GetAudioStreamQueued(stream) / (int)(sizeof(int16_t) * 2);
-    dryPushes += queued == 0 && !prefilling;
+    dryPushes += queued == 0 && !SDL_GetAtomicInt(&prefilling);
     if (queued > targetFrames * OVERFLOW_FACTOR) {
         SDL_ClearAudioStream(stream);
         ++cuts;
@@ -355,8 +355,8 @@ static void flushPending(void) {
     double ratio = (hwClockRate != NULL ? hwClockRate() : 1.0) * (1.0 + offset);
     SDL_SetAudioStreamFrequencyRatio(stream, (float)ratio);
     int startFrames = targetFrames > deviceFrames ? targetFrames : deviceFrames;
-    if (prefilling && queued + (int)count >= startFrames) {
-        prefilling = 0;
+    if (SDL_GetAtomicInt(&prefilling) && queued + (int)count >= startFrames) {
+        SDL_SetAtomicInt(&prefilling, 0);
         SDL_ResumeAudioStreamDevice(stream);
     }
     pushed += count;
@@ -391,7 +391,7 @@ static void payOwed(const int16_t** frames, uint32_t* count) {
  * as far behind the picture as before (the file's comment). */
 void spuOutputClockGap(void) {
     SDL_SetAtomicInt(&owed, 0);
-    if (stream == NULL || paused || prefilling) {
+    if (stream == NULL || SDL_GetAtomicInt(&paused) || SDL_GetAtomicInt(&prefilling)) {
         return;
     }
     int queued = SDL_GetAudioStreamQueued(stream) / (int)(sizeof(int16_t) * 2);

@@ -110,6 +110,7 @@ s32 isControllerConnected(s32 port);
 s32 pcPadHeldRemappedPort(s32 port); /* src/main/pad.c */
 u32 portRandSeed(void);               /* port/src/system/libc.c */
 u32 hwVSyncCount(void);               /* port/src/system: the log's vblank */
+u8 randomInRange(s32 min, s32 max);   /* src/main/game_init.c */
 void srand(u32 seed);
 extern u8* currentBattleSpecificStrings;
 extern u8* battleConfigFile2;

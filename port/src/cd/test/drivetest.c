@@ -670,6 +670,44 @@ static void testSpeedup(void) {
     speedupSetEnabled(0);
 }
 
+/* The event queue's bound (drive.c MAX_EVENTS, xg-89ft.38): commands written
+ * without waiting for their answers (LIBCD never does) fill it with
+ * acknowledges, which it drops past its room for interrupts, and never the
+ * drive's own events: a SeekL written after them still completes, the drive
+ * no longer seeking; the drive then reads again as before. */
+static void testFlood(void) {
+    setmode(0x80);
+    advanceTo(clockNow + 0.5);
+    intCount = 0;
+    double t = clockNow;
+    for (int i = 0; i < 80; i++) {
+        cmd(CDC_NOP, NULL, 0);
+    }
+    setloc(200);
+    cmd(CDC_SEEKL, NULL, 0);
+    advanceTo(t + 1.0);
+    int acks = 0;
+    for (int i = 0; i < intCount; i++) {
+        acks += ints[i].type == CDI_ACKNOWLEDGE;
+    }
+    EXPECTF(acks > 0 && acks < 82, "a flood of commands: %d of 82 acknowledged", acks);
+    int c = findInt(CDI_COMPLETE, t);
+    EXPECTF(c >= 0, "SeekL completes after a flood of commands");
+    intCount = 0;
+    t = cmd(CDC_NOP, NULL, 0);
+    advanceTo(t + 0.01);
+    int a = findInt(CDI_ACKNOWLEDGE, t);
+    EXPECTF(a >= 0 && !(ints[a].r[0] & CDS_SEEK), "not seeking after the flood");
+    t = setloc(210);
+    advanceTo(t + 0.01);
+    t = cmd(CDC_READN, NULL, 0);
+    advanceTo(t + 0.2);
+    int i = findInt(CDI_DATAREADY, t);
+    EXPECTF(i >= 0 && ints[i].lba == 210, "reads after the flood");
+    t = cmd(CDC_PAUSE, NULL, 0);
+    advanceTo(t + 0.5);
+}
+
 int main(void) {
     testSetEnv("XG_SETTINGS", "none");
     testSetEnv("XG_CD_SPEED", "1");
@@ -686,6 +724,7 @@ int main(void) {
     testXaRouting();
     testReplayHold();
     testSpeedup();
+    testFlood();
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

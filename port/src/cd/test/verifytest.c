@@ -76,6 +76,16 @@ static int textIndex(const char* path, CdImageInfo* info, char* why, size_t size
     discClose(disc);
     return ok;
 }
+/* A probe thread's failed open (movievideo.c compareMovies): its own error
+ * text, the missing file's. */
+static int SDLCALL openMissing(void* path) {
+    CdDisc* d = discOpen(path);
+    if (d != NULL) {
+        discClose(d);
+    }
+    return d == NULL && strstr(discLastError(), "missing.bin") != NULL;
+}
+
 int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : "build/pc/discverify-fixtures";
     CHECK(SDL_CreateDirectory(dir));
@@ -276,6 +286,21 @@ int main(int argc, char** argv) {
         CHECK(cdVerifyImage(path, &info[0], why, sizeof why) && info[0].mod != NULL &&
               (pw ? info[0].perfectWorks : j2c ? info[0].j2cChinese : info[0].atelierFrench));
     }
+
+    /* discLastError is each thread's own (xg-89ft.38): a probe thread's failed
+     * open leaves this thread's text as its own open left it. */
+    char missing[1100];
+    snprintf(missing, sizeof missing, "%s/missing.cue", dir);
+    f = fopen(missing, "wb");
+    CHECK(f != NULL);
+    fprintf(f, "FILE \"missing.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n");
+    CHECK(fclose(f) == 0);
+    CHECK(discOpen("") == NULL && strstr(discLastError(), "Choose") != NULL);
+    SDL_Thread* probe = SDL_CreateThread(openMissing, "probe", missing);
+    int probed = 0;
+    CHECK(probe != NULL);
+    SDL_WaitThread(probe, &probed);
+    CHECK(probed == 1 && strstr(discLastError(), "Choose") != NULL);
     printf("Disc verification: %d checks passed\n", checks);
     return 0;
 }

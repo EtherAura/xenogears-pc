@@ -16,6 +16,11 @@ add_executable(interpolationtest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/interpolation_c
                "${XG_GPU_DIR}/test/interpolationtest.c")
 target_include_directories(interpolationtest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_ROOT}/include")
 target_link_libraries(interpolationtest PRIVATE m)
+# TV colour's matrices (tvcolor.c, xg-bdf9): no device needed.
+add_executable(tvcolortest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/tvcolor.c" "${XG_GPU_DIR}/test/tvcolortest.c")
+target_compile_features(tvcolortest PRIVATE c_std_11)
+target_include_directories(tvcolortest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(tvcolortest PRIVATE m)
 set(XG_GPU_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/gpu_shaders")
 set(XG_GPU_SHADER_INCS)
 # Pieces the shaders #include (filters.glsl): every shader is rebuilt when one changes.

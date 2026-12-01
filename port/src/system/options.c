@@ -185,12 +185,13 @@ int portBootMode(void) {
 }
 
 static void poke(unsigned long off, int size, unsigned long value) {
-    u8* p = (u8*)&gameState + off;
-
-    if (off + (unsigned long)size > sizeof(GameState)) {
-        fprintf(stderr, "options: gameState offset 0x%lX is past its end\n", off);
+    /* off is the user's number: compared with what is left after `size` bytes,
+     * since off + size wraps for an offset near ULONG_MAX (e.g. "-2"). */
+    if (size < 1 || (size_t)size > sizeof(GameState) || off > sizeof(GameState) - (size_t)size) {
+        fprintf(stderr, "options: gameState offset 0x%lX (%d bytes) is past its end\n", off, size);
         return;
     }
+    u8* p = (u8*)&gameState + off;
     for (int i = 0; i < size; i++) {
         p[i] = (u8)(value >> (8 * i)); /* little-endian, as on the PS1 */
     }
@@ -201,12 +202,12 @@ static void pokeList(const char* s) {
     while (s != NULL && *s != '\0') {
         char* end;
         unsigned long off = strtoul(s, &end, 0);
-        int size = 2;
+        long size = 2;
         if (end == s) {
             break;
         }
         if (*end == ':') {
-            size = (int)strtol(end + 1, &end, 0);
+            size = strtol(end + 1, &end, 0);
         }
         if (*end != '=' || (size != 1 && size != 2 && size != 4)) {
             fprintf(stderr, "options: XG_GAMESTATE: expected OFF[:SIZE]=VALUE at '%s'\n", s);
@@ -214,7 +215,7 @@ static void pokeList(const char* s) {
         }
         s = end + 1;
         unsigned long value = strtoul(s, &end, 0);
-        poke(off, size, value);
+        poke(off, (int)size, value);
         s = *end == ',' ? end + 1 : NULL;
     }
 }

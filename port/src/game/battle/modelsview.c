@@ -41,8 +41,8 @@ s32 modelsBattleInit(MATRIX* colour, s32 backR, s32 backG, s32 backB) {
     if (cfg == NULL) {
         return 0;
     }
-    memset(cfg, 0, sizeof(*cfg));
-    memset(rigGeneration, 0, sizeof(rigGeneration));
+    __builtin_memset(cfg, 0, sizeof(*cfg));
+    __builtin_memset(rigGeneration, 0, sizeof(rigGeneration));
     cfg->m344_mechaScale = 0x1000;
     cfg->m348_trackPoolSize = 0x400;
     cfg->m34A_trailPoolSize = 0x20;

@@ -872,7 +872,7 @@ static void pcWm60Paint(u8* buf, s32 n, s32 ft3, s32 r, s32 g, s32 b) {
     }
 }
 void pcWm60ModelColour(sWorldmapModel* m, s32 r, s32 g, s32 b, s32 ft3) {
-    s32 i = m - worldmapModels;
+    s32 i = (s32)(m - worldmapModels);
     s32 n = m->m40_modelBlock->m4_numPrims;
     u8* own = m->m48_primBuffers[worldmapOddOrEven];
     PcWm60Colour* c;

@@ -1,0 +1,16 @@
+# Reviewed declaration mismatches for tools/declcheck.py: one symbol declared with
+# different types in different files, kept that way. One per line:
+#     <symbol> | <file>[, <file>...] | <reason>
+# The mismatch is accepted while every declaration it names is in one of the listed
+# files (lines left out, so the entry survives edits); a declaration in any other
+# file makes it a finding again. List both engines' copies (src/ and engine/src,
+# include/ and engine/include) where the mismatch is in both. Views of the same
+# size (u8 x[2] over an s16) are not mismatches to GCC and need no line here.
+
+# Deliberate views of one object.
+battleBssBlock | include/battle/battle.h, engine/include/battle/battle.h, port/src/game/battle/bss.c | the port defines the block as a union of its head (battle.h's BattleBss_800C3EB0) and the tail from +0x8E38 (BattleBss_800CCCE8), under its own C name with the symbol as an asm label, so the names inside it can be aliases at their PC offsets (bss.c)
+battleConfigs | port/src/game/main/arena.c, port/src/game/main/gauntlet.c, src/field/f_8006FDEC.c, engine/src/field/f_8006FDEC.c, src/worldmap/w_800736DC.c, engine/src/worldmap/w_800736DC.c | main's 0x220-byte table (the PC object is 544 bytes, gen/main.c); the world map copies its 0x200-byte battle setup over the start as one struct (sWorldmapBattleSetup), everyone else reads and saves the whole table as bytes
+overlayStateSaveBlock | port/src/game/main/gauntlet.c, src/field/f_800A19B0.c, engine/src/field/f_800A19B0.c, src/worldmap/w_800736DC.c, engine/src/worldmap/w_800736DC.c | main's save block (32 KB on the PC, gen/main.c); the world map keeps its menu backup (sWorldmapMenuBackup) at its start, the field and the gauntlet read and copy the whole block as bytes
+
+# To fix in src/ (not here yet).
+memset | src/battle/b_8008A274.c, src/battle_fx_sprite_band/fx_801FC000.c, src/battle_fx_tiled_sprite/fx_801FC000.c | NOT intended: the PS1 C library's prototype (void* memset(void*, s32, s32)) declared locally in src/; on the PC the call goes to the host's memset, which reads a 64-bit size. Harmless while the compiler zero-extends the 32-bit size, which it need not do. Fix: declare memset under PLATFORM_PC with the host type in include/psyq.h (as engine/include/psyq.h does) and keep the local s32 ones for the PS1 build only

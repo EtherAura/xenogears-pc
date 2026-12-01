@@ -58,6 +58,12 @@
  *   window_width, window_height, window_x, window_y: the window when not
  *                   fullscreen or maximised (kept at exit; no position on
  *                   Wayland, where a program cannot see or set it)
+ *   tv_color=0|1    TV colour (tvcolor.h, xg-bdf9): the picture's colours as
+ *                   a CRT set showed them, before any shader preset (default
+ *                   0; the Faithful preset turns it on): tv_white (kelvin,
+ *                   default 9300), tv_phosphors (crt or display), tv_tint
+ *                   (degrees), tv_saturation, tv_red, tv_green, tv_blue
+ *                   (percent)
  *
  * Hotkeys (port/src/system/pad.c): F3 aspect, F4 scale, F5 filter (in the
  * order above), F6 wide fill, F11 or Alt+Enter fullscreen; the settings menu
@@ -81,6 +87,7 @@
 
 #include "gpu_internal.h"
 #include "system/settings.h"
+#include "tvcolor.h"
 
 #define NOTE_VBLANKS 120
 #define NOTE_PAD 2      /* font pixels around the text */
@@ -771,9 +778,143 @@ void presentVBlank(void) {
 
 /* ---- the present pass's constants ------------------------------------------------------- */
 
+/* ---- TV colour (tvcolor.h, xg-bdf9) ------------------------------------------------ */
+
+#define TV_WHITE_MIN 5000
+#define TV_WHITE_MAX 12000
+#define TV_WHITE_DEFAULT 9300
+static const char* const tvDriveKeys[3] = {"tv_red", "tv_green", "tv_blue"};
+
+static struct {
+    unsigned revision; /* settingsRevision() when read */
+    int read;
+    int on, white, phosphors, tint, saturation, drive[3];
+    int blockValid;
+    float block[TV_COLOR_WORDS];
+} tv;
+
+/* The settings, read again whenever settings.ini's values change (the menu,
+ * a preset); a change shows at once, a held picture too (gpuHostWrite). */
+static void tvRead(void) {
+    if (tv.read && tv.revision == settingsRevision()) {
+        return;
+    }
+    if (!tv.read) {
+        settingsDescribe("tv_color", "tv_color: 0 (default) or 1: the picture's colours as a CRT television showed "
+                                     "them (the settings below), before any shader preset");
+        settingsDescribe("tv_white", "tv_white: the set's white in kelvin, 5000 to 12000 (default 9300: Japanese "
+                                     "sets and most sets' cool setting; 6500: a studio monitor's D65)");
+        settingsDescribe("tv_phosphors", "tv_phosphors: crt (default: SMPTE C, a CRT's phosphors) or display (the "
+                                         "display's own: only the white and the knobs change)");
+        settingsDescribe("tv_tint", "tv_tint: the set's hue knob in degrees, -45 to 45 (default 0; + greener, - redder)");
+        settingsDescribe("tv_saturation", "tv_saturation: the set's colour knob in percent, 0 to 200 (default 100)");
+        settingsDescribe("tv_red", "tv_red, tv_green, tv_blue: each beam's drive in percent, 0 to 100 (default 100; "
+                                   "a worn set's red is weaker)");
+    }
+    int before[8] = {tv.on, tv.white, tv.phosphors, tv.tint, tv.saturation, tv.drive[0], tv.drive[1], tv.drive[2]};
+    tv.revision = settingsRevision();
+    tv.on = settingsBool("tv_color", 0);
+    tv.white = clampInt(settingsInt("tv_white", TV_WHITE_DEFAULT), TV_WHITE_MIN, TV_WHITE_MAX);
+    const char* s = settingsGet("tv_phosphors");
+    tv.phosphors = s != NULL && SDL_strcasecmp(s, "display") == 0 ? TV_PHOSPHORS_DISPLAY : TV_PHOSPHORS_CRT;
+    tv.tint = clampInt(settingsInt("tv_tint", 0), -45, 45);
+    tv.saturation = clampInt(settingsInt("tv_saturation", 100), 0, 200);
+    for (int i = 0; i < 3; i++) {
+        tv.drive[i] = clampInt(settingsInt(tvDriveKeys[i], 100), 0, 100);
+    }
+    int after[8] = {tv.on, tv.white, tv.phosphors, tv.tint, tv.saturation, tv.drive[0], tv.drive[1], tv.drive[2]};
+    if (tv.read && memcmp(before, after, sizeof(before)) != 0) {
+        tv.blockValid = 0;
+        gpuHostWrite();
+    }
+    tv.read = 1;
+}
+
+int presentTvColor(float* block) {
+    tvRead();
+    if (!tv.on) {
+        return 0;
+    }
+    if (!tv.blockValid) {
+        TvColorParams p = {(float)tv.white,
+                           tv.phosphors,
+                           (float)tv.tint,
+                           tv.saturation / 100.0f,
+                           {tv.drive[0] / 100.0f, tv.drive[1] / 100.0f, tv.drive[2] / 100.0f}};
+        tvColorMatrices(&p, tv.block);
+        tv.blockValid = 1;
+    }
+    memcpy(block, tv.block, sizeof(tv.block));
+    return 1;
+}
+
+int presentTvColorOn(void) {
+    tvRead();
+    return tv.on;
+}
+
+void presentSetTvColorOn(int on) {
+    settingsSetInt("tv_color", on != 0);
+    settingsSave();
+}
+
+int presentTvWhite(void) {
+    tvRead();
+    return tv.white;
+}
+
+void presentSetTvWhite(int kelvin) {
+    settingsSetInt("tv_white", clampInt(kelvin, TV_WHITE_MIN, TV_WHITE_MAX));
+    settingsSave();
+}
+
+int presentTvPhosphors(void) {
+    tvRead();
+    return tv.phosphors;
+}
+
+void presentSetTvPhosphors(int which) {
+    settingsSet("tv_phosphors", which == TV_PHOSPHORS_DISPLAY ? "display" : "crt");
+    settingsSave();
+}
+
+int presentTvTint(void) {
+    tvRead();
+    return tv.tint;
+}
+
+void presentSetTvTint(int degrees) {
+    settingsSetInt("tv_tint", clampInt(degrees, -45, 45));
+    settingsSave();
+}
+
+int presentTvSaturation(void) {
+    tvRead();
+    return tv.saturation;
+}
+
+void presentSetTvSaturation(int percent) {
+    settingsSetInt("tv_saturation", clampInt(percent, 0, 200));
+    settingsSave();
+}
+
+int presentTvDrive(int beam) {
+    tvRead();
+    return beam >= 0 && beam < 3 ? tv.drive[beam] : 100;
+}
+
+void presentSetTvDrive(int beam, int percent) {
+    if (beam >= 0 && beam < 3) {
+        settingsSetInt(tvDriveKeys[beam], clampInt(percent, 0, 100));
+        settingsSave();
+    }
+}
+
 int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, uint32_t* bits, int cap) {
     loadOptions();
+    tvRead();
     memset(pc, 0, sizeof(*pc));
+    pc->tv = -1; /* vk.c: TV colour's block, when on */
     pc->disp[0] = d->x;
     pc->disp[1] = d->y;
     pc->disp[2] = d->w > 0 ? d->w : 1;

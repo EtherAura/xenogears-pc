@@ -97,7 +97,20 @@ typedef struct {
     uint8_t response[8];
 } Event;
 
+/* The queue's bound (xg-89ft.38). The drive's own timeline holds one event
+ * of each other kind at most: a new EV_SECOND, EV_SEEKED, EV_SECTOR or
+ * EV_SHELL replaces the one queued (addEvent; each caller cancelled it before
+ * anyway, or none can be queued then: an EV_SECTOR is queued as the one before
+ * is delivered or after both kinds are cancelled). Interrupts (EV_INT) wait
+ * one per command or disc change not yet answered, and LIBCD (libcd.c
+ * sendCommand) writes a command only once the one before is answered: a
+ * handful at once. They may still take only MAX_EVENTS - TIMELINE_KINDS
+ * places, so even commands written without waiting (none of the game's are)
+ * lose acknowledges, said on stderr and recovered by LIBCD's retry, never the
+ * timeline: a lost EV_SEEKED would leave the drive seeking for good.
+ * MAX_EVENTS is in the save states (driveStateIo): it stays. */
 #define MAX_EVENTS 64
+#define TIMELINE_KINDS 4
 static Event events[MAX_EVENTS];
 static int eventCount;
 static uint32_t eventSeq;
@@ -172,12 +185,20 @@ static void hwEvent(void* arg) {
  * before its acknowledge. */
 static double lastAckAt;
 
+static void cancelEvents(int kind);
+
 static Event* addEvent(double at, int kind) {
-    if (kind != EV_INT && at < lastAckAt) {
-        at = lastAckAt;
+    if (kind != EV_INT) {
+        if (at < lastAckAt) {
+            at = lastAckAt;
+        }
+        cancelEvents(kind); /* one of each (the bound above) */
     }
-    if (eventCount >= MAX_EVENTS) {
-        fprintf(stderr, "cd: event queue full\n");
+    if (eventCount >= (kind == EV_INT ? MAX_EVENTS - TIMELINE_KINDS : MAX_EVENTS)) {
+        /* An interrupt: commands written without waiting for their answers.
+         * The timeline: only from a queue restored that full. */
+        fprintf(stderr, "cd: event queue full (%d queued): %s dropped\n", eventCount,
+                kind == EV_INT ? "an interrupt" : "a drive event");
         return NULL;
     }
     int i = eventCount;
@@ -1198,6 +1219,10 @@ void driveStateIo(XgState* s) {
     double speed = speedFactor;
     XG_STATE_VAR(s, events);
     XG_STATE_VAR(s, eventCount);
+    if (xgStateLoading(s) && (eventCount < 0 || eventCount > MAX_EVENTS)) {
+        fprintf(stderr, "cd: the state's drive has %d events queued (at most %d): none kept\n", eventCount, MAX_EVENTS);
+        eventCount = 0;
+    }
     XG_STATE_VAR(s, eventSeq);
     XG_STATE_VAR(s, speed);
     XG_STATE_VAR(s, motorOn);

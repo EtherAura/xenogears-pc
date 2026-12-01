@@ -12,15 +12,21 @@
 
 #include "settings.h"
 
-#define MAX_DOCS 128
-#define MAX_DROPPED 128
-#define MAX_PINS 64
-
 typedef struct {
     char* key;   /* NULL: a comment, blank or unparsed line, kept as text */
     char* value;
     char* text;
 } Line;
+
+typedef struct {
+    char* key;
+    char* comment;
+} Doc;
+
+typedef struct {
+    char* key;
+    char* value;
+} Pin;
 
 static struct {
     int loaded;
@@ -30,18 +36,15 @@ static struct {
     Line* lines;
     int count, cap;
     int dirty;
-    char* dropped[MAX_DROPPED]; /* keys set this run: their XG_ overrides no longer apply */
-    int droppedCount;
-    struct {
-        char* key;
-        char* comment;
-    } docs[MAX_DOCS];
-    int docCount;
-    struct {
-        char* key;
-        char* value;
-    } pins[MAX_PINS]; /* settingsPin: held for this run */
-    int pinCount;
+    /* Grown as needed: a run describes and sets more keys than any fixed
+     * count kept up with (xg-89ft.35: 128 of each lost later keys' comments,
+     * and let an XG_ override beat a change made in the menu). */
+    char** dropped; /* keys set this run: their XG_ overrides no longer apply */
+    int droppedCount, droppedCap;
+    Doc* docs; /* settingsDescribe: each key's comment, written above it */
+    int docCount, docCap;
+    Pin* pins; /* settingsPin: held for this run */
+    int pinCount, pinCap;
     unsigned revision; /* settingsRevision */
 } st;
 
@@ -54,9 +57,30 @@ static const char* pinned(const char* key) {
     return NULL;
 }
 
+/* The settings are a few kilobytes: without memory for them nothing can go
+ * on, and dropping one quietly would lose the player's change. */
+static void* need(void* p) {
+    if (p == NULL) {
+        fprintf(stderr, "settings: out of memory\n");
+        abort();
+    }
+    return p;
+}
+
+/* items, room for one more than `count` (*cap held, doubled as needed). */
+static void* room(void* items, int count, int* cap, size_t size) {
+    if (count < *cap) {
+        return items;
+    }
+    int n = *cap > 0 ? *cap * 2 : 32;
+    items = need(realloc(items, (size_t)n * size));
+    *cap = n;
+    return items;
+}
+
 static char* dup(const char* s) {
     size_t n = strlen(s) + 1;
-    char* p = malloc(n);
+    char* p = need(malloc(n));
     memcpy(p, s, n);
     return p;
 }
@@ -73,10 +97,7 @@ static char* trim(char* s) {
 }
 
 static Line* addLine(void) {
-    if (st.count == st.cap) {
-        st.cap = st.cap ? st.cap * 2 : 32;
-        st.lines = realloc(st.lines, (size_t)st.cap * sizeof(*st.lines));
-    }
+    st.lines = room(st.lines, st.count, &st.cap, sizeof(*st.lines));
     Line* l = &st.lines[st.count++];
     memset(l, 0, sizeof(*l));
     return l;
@@ -213,6 +234,14 @@ static int isDropped(const char* key) {
     return 0;
 }
 
+/* A key set or unset this run: its XG_ override no longer applies. */
+static void drop(const char* key) {
+    if (!isDropped(key)) {
+        st.dropped = room(st.dropped, st.droppedCount, &st.droppedCap, sizeof(*st.dropped));
+        st.dropped[st.droppedCount++] = dup(key);
+    }
+}
+
 /* XG_<KEY>: upper case, anything but letters and digits as '_'. */
 static const char* override(const char* key) {
     char name[96] = "XG_";
@@ -259,11 +288,10 @@ void settingsPin(const char* key, const char* value) {
             return;
         }
     }
-    if (st.pinCount < MAX_PINS) {
-        st.pins[st.pinCount].key = dup(key);
-        st.pins[st.pinCount].value = dup(value);
-        st.pinCount++;
-    }
+    st.pins = room(st.pins, st.pinCount, &st.pinCap, sizeof(*st.pins));
+    st.pins[st.pinCount].key = dup(key);
+    st.pins[st.pinCount].value = dup(value);
+    st.pinCount++;
 }
 
 int settingsPinned(const char* key) {
@@ -311,9 +339,7 @@ void settingsSet(const char* key, const char* value) {
     if (pinned(key) != NULL) {
         return; /* held for this run (settingsPin): neither changed nor written */
     }
-    if (!isDropped(key) && st.droppedCount < MAX_DROPPED) {
-        st.dropped[st.droppedCount++] = dup(key);
-    }
+    drop(key);
     Line* l = find(key);
     if (l != NULL) {
         if (strcmp(l->value, value) == 0) {
@@ -342,9 +368,7 @@ void settingsUnset(const char* key) {
     if (pinned(key) != NULL) {
         return;
     }
-    if (!isDropped(key) && st.droppedCount < MAX_DROPPED) {
-        st.dropped[st.droppedCount++] = dup(key);
-    }
+    drop(key);
     for (int i = 0; i < st.count; i++) {
         Line* l = &st.lines[i];
         if (l->key != NULL && strcmp(l->key, key) == 0) {
@@ -371,11 +395,10 @@ void settingsDescribe(const char* key, const char* comment) {
             return;
         }
     }
-    if (st.docCount < MAX_DOCS) {
-        st.docs[st.docCount].key = dup(key);
-        st.docs[st.docCount].comment = dup(comment);
-        st.docCount++;
-    }
+    st.docs = room(st.docs, st.docCount, &st.docCap, sizeof(*st.docs));
+    st.docs[st.docCount].key = dup(key);
+    st.docs[st.docCount].comment = dup(comment);
+    st.docCount++;
 }
 
 int settingsSave(void) {

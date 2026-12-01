@@ -35,6 +35,11 @@
 extern "C" {
 #endif
 
+/* The largest picture a pack's movie frame may be, a PNG's or an AV1
+ * video's (av1video.c gives dav1d the same limit). */
+#define MOVIE_PACK_MAX_SIDE 4096
+#define MOVIE_PACK_MAX_PIXELS (16u * 1024u * 1024u)
+
 /* The movie player (src/video_player, PLATFORM_PC hooks): a stream starts
  * (disc 1 or 2, stream number, the first frame it plays); a frame is
  * complete in VRAM (x0, y0 to x1, y1 exclusive, in VRAM halfwords; 24-bit

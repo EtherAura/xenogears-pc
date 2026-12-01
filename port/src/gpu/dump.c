@@ -5,6 +5,7 @@
  */
 
 #include <SDL3/SDL.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,14 +20,35 @@ typedef struct {
     size_t len, cap;
     uint64_t bits;
     int nbits;
+    int failed; /* out of memory: the stream is incomplete, pngWrite writes nothing */
 } Out;
 
-static void outByte(Out* o, uint8_t b) {
-    if (o->len == o->cap) {
-        o->cap = o->cap ? o->cap * 2 : 65536;
-        o->data = realloc(o->data, o->cap);
+/* Room for n more bytes; 0 (o->failed) when there is no memory for them. */
+static int outRoom(Out* o, size_t n) {
+    if (o->failed) {
+        return 0;
     }
-    o->data[o->len++] = b;
+    if (o->cap - o->len >= n) {
+        return 1;
+    }
+    size_t cap = o->cap ? o->cap : 65536;
+    while (cap - o->len < n) {
+        cap *= 2;
+    }
+    uint8_t* data = realloc(o->data, cap);
+    if (data == NULL) {
+        o->failed = 1;
+        return 0;
+    }
+    o->data = data;
+    o->cap = cap;
+    return 1;
+}
+
+static void outByte(Out* o, uint8_t b) {
+    if (outRoom(o, 1)) {
+        o->data[o->len++] = b;
+    }
 }
 
 static void outBits(Out* o, uint32_t v, int n) {
@@ -90,12 +112,18 @@ static void outMatch(Out* o, int len, int dist) {
 
 static void deflateFixed(Out* o, const uint8_t* in, size_t n) {
     int32_t* head = malloc(sizeof(int32_t) << HASH_BITS);
-    int32_t* prev = malloc(sizeof(int32_t) * (n ? n : 1));
+    int32_t* prev = n <= SIZE_MAX / sizeof(int32_t) ? malloc(sizeof(int32_t) * (n ? n : 1)) : NULL;
+    if (head == NULL || prev == NULL) {
+        free(head);
+        free(prev);
+        o->failed = 1;
+        return;
+    }
     memset(head, 0xFF, sizeof(int32_t) << HASH_BITS);
     outBits(o, 1, 1); /* final block */
     outBits(o, 1, 2); /* fixed Huffman */
     size_t i = 0;
-    while (i < n) {
+    while (i < n && !o->failed) {
         int best = 0, bestDist = 0;
         uint32_t h = 0;
         if (i + 3 <= n) {
@@ -152,9 +180,8 @@ static void deflateStored(Out* o, const uint8_t* in, size_t n) {
         outByte(o, (uint8_t)(len >> 8));
         outByte(o, (uint8_t)~len);
         outByte(o, (uint8_t)(~len >> 8));
-        if (o->len + len > o->cap) {
-            while (o->len + len > o->cap) o->cap = o->cap ? o->cap * 2 : 65536;
-            o->data = realloc(o->data, o->cap);
+        if (!outRoom(o, len)) {
+            return;
         }
         memcpy(o->data + o->len, in + i, len);
         o->len += len;
@@ -211,10 +238,20 @@ static void chunk(FILE* f, const char* type, const uint8_t* data, size_t n) {
     fwrite(c, 1, 4, f);
 }
 
+/* 1 when written; 0, with a note and no file left, without the memory or
+ * the disk for it. */
 int pngWrite(const char* path, int w, int h, const uint8_t* rgb) {
+    if (w <= 0 || h <= 0 || (size_t)w > (SIZE_MAX / (size_t)h - 1) / 3) {
+        gpuLog("gpu: %s: no picture of %d x %d", path, w, h);
+        return 0;
+    }
     size_t stride = (size_t)w * 3;
     size_t rawLen = (stride + 1) * (size_t)h;
-    uint8_t* raw = malloc(rawLen ? rawLen : 1);
+    uint8_t* raw = malloc(rawLen);
+    if (raw == NULL) {
+        gpuLog("gpu: no memory to write %s", path);
+        return 0;
+    }
     for (int y = 0; y < h; y++) {
         uint8_t* row = raw + (stride + 1) * (size_t)y;
         const uint8_t* src = rgb + stride * (size_t)y;
@@ -242,6 +279,11 @@ int pngWrite(const char* path, int w, int h, const uint8_t* rgb) {
         outByte(&z, adler[i]);
     }
     free(raw);
+    if (z.failed) {
+        free(z.data);
+        gpuLog("gpu: no memory to write %s", path);
+        return 0;
+    }
 
     FILE* f = fopen(path, "wb");
     if (f == NULL) {
@@ -262,9 +304,14 @@ int pngWrite(const char* path, int w, int h, const uint8_t* rgb) {
     chunk(f, "IHDR", ihdr, 13);
     chunk(f, "IDAT", z.data, z.len);
     chunk(f, "IEND", NULL, 0);
-    fclose(f);
+    int ok = !ferror(f);
+    ok &= fclose(f) == 0;
     free(z.data);
-    return 1;
+    if (!ok) {
+        remove(path); /* no half picture */
+        gpuLog("gpu: cannot write %s", path);
+    }
+    return ok;
 }
 
 /* ---- the displayed picture ----------------------------------------------------------- */
@@ -413,6 +460,10 @@ int dumpPresentWanted(uint32_t vblank) {
 void dumpPresent(uint32_t vblank, int w, int h, const uint8_t* rgba) {
     size_t n = (size_t)w * h;
     uint8_t* rgb = malloc(n * 3 + 1);
+    if (rgb == NULL) {
+        gpuLog("gpu: no memory to dump present %u", (unsigned)vblank);
+        return;
+    }
     for (size_t i = 0; i < n; i++) {
         rgb[i * 3] = rgba[i * 4];
         rgb[i * 3 + 1] = rgba[i * 4 + 1];
@@ -423,7 +474,10 @@ void dumpPresent(uint32_t vblank, int w, int h, const uint8_t* rgba) {
     if (!dump.presentInRange || hash != dump.presentHash || w != dump.presentW || h != dump.presentH) {
         char path[600];
         snprintf(path, sizeof(path), "%s/present_%06u.png", dump.presentDir, (unsigned)vblank);
-        pngWrite(path, w, h, rgb);
+        if (!pngWrite(path, w, h, rgb)) {
+            free(rgb);
+            return; /* the next one is written whatever it is */
+        }
         dump.presentHash = hash;
         dump.presentW = w;
         dump.presentH = h;
@@ -435,6 +489,10 @@ void dumpPresent(uint32_t vblank, int w, int h, const uint8_t* rgba) {
 void dumpPresentNamed(const char* name, int w, int h, const uint8_t* rgba) {
     size_t n = (size_t)w * h;
     uint8_t* rgb = malloc(n * 3 + 1);
+    if (rgb == NULL) {
+        gpuLog("gpu: no memory to dump %s", name);
+        return;
+    }
     for (size_t i = 0; i < n; i++) {
         rgb[i * 3] = rgba[i * 4];
         rgb[i * 3 + 1] = rgba[i * 4 + 1];
@@ -442,8 +500,9 @@ void dumpPresentNamed(const char* name, int w, int h, const uint8_t* rgba) {
     }
     char path[700];
     snprintf(path, sizeof(path), "%s/%s.png", dump.present ? dump.presentDir : dumpDir(), name);
-    pngWrite(path, w, h, rgb);
-    gpuLog("gpu: wrote %s", path);
+    if (pngWrite(path, w, h, rgb)) {
+        gpuLog("gpu: wrote %s", path);
+    }
     free(rgb);
 }
 
@@ -509,17 +568,22 @@ void dumpVBlank(const GpuDisplay* d, uint32_t vblank) {
     vramSyncRect(all);
     size_t size = (size_t)d->w * d->h * 3;
     uint8_t* rgb = malloc(size);
+    if (rgb == NULL) {
+        gpuLog("gpu: no memory to dump frame %u", (unsigned)vblank);
+        return;
+    }
     displayToRgb(d, rgb);
     uint64_t hash = hashBytes(rgb, size);
     int wrote = 0;
     if (hash != dump.lastHash || d->w != dump.lastW || d->h != dump.lastH) {
         char path[600];
         snprintf(path, sizeof(path), "%s/frame_%06u.png", dump.dir, (unsigned)vblank);
-        pngWrite(path, d->w, d->h, rgb);
-        dump.lastHash = hash;
-        dump.lastW = d->w;
-        dump.lastH = d->h;
-        wrote = 1;
+        if (pngWrite(path, d->w, d->h, rgb)) {
+            dump.lastHash = hash;
+            dump.lastW = d->w;
+            dump.lastH = d->h;
+            wrote = 1;
+        }
     }
     free(rgb);
     dumpWide(vblank, wrote);
@@ -550,6 +614,12 @@ static void dumpWide(uint32_t vblank, int frameWritten) {
     size_t n = (size_t)v->w * v->h;
     uint16_t* px = malloc(n * 2);
     uint8_t* rgb = malloc(n * 3);
+    if (px == NULL || rgb == NULL) {
+        free(px);
+        free(rgb);
+        gpuLog("gpu: no memory to dump the wide picture %u", (unsigned)vblank);
+        return;
+    }
     gvkReadWide(px, v->x, v->y, v->w, v->h);
     for (size_t i = 0; i < n; i++) {
         uint16_t c = px[i];
@@ -562,10 +632,12 @@ static void dumpWide(uint32_t vblank, int frameWritten) {
     if (frameWritten || hash != dump.wideHash) {
         char path[600];
         snprintf(path, sizeof(path), "%s/wide_%06u.png", dump.dir, (unsigned)vblank);
-        pngWrite(path, v->w, v->h, rgb);
-        dump.wideHash = hash;
+        int wrote = pngWrite(path, v->w, v->h, rgb);
+        if (wrote) {
+            dump.wideHash = hash;
+        }
         snprintf(path, sizeof(path), "%s/wide.log", dump.dir);
-        FILE* f = fopen(path, "a");
+        FILE* f = wrote ? fopen(path, "a") : NULL; /* a line for each picture there is */
         if (f != NULL) {
             /* masks=x0,y0,x1,y1;...: where a shifted frame's centre may
              * differ from frame_ (in its pixels); no masks= field: anywhere. */

@@ -28,7 +28,7 @@ void* worldmapFile1Buffer_14;
 void pcInterpolationKeyType(const void* o, const void* r, unsigned part, void* p, int kind) { (void)o; (void)r; (void)part; (void)p; (void)kind; }
 u8 battlingBufferIndex;
 POLY_FT3* battlingGroundPolys[2];
-u32* battlingHeightMap;
+struct BattlingMapCell* battlingHeightMap; /* as ground.c declares it */
 int pcWideView, pcWideCull, pcVerticalCull, pcWideOnlyScope, pcMirrorScope;
 u8* shapeTransfertTableCurrentEntry;
 u8* shapeTransfertTableEnd;
@@ -103,7 +103,7 @@ static void ground(int arena) {
     u8* scratch=(u8*)PSX_SCRATCH(0x1F800000);
     if (arena) {
         memset(heights,0,sizeof(heights)); for (int i=128;i<256;i++) heights[i]=0xffff;
-        battlingHeightMap=heights; battlingGroundPolys[0]=(POLY_FT3*)packets;
+        battlingHeightMap=(struct BattlingMapCell*)heights; battlingGroundPolys[0]=(POLY_FT3*)packets;
         scratch[0]=1; scratch[128]=0;
         gteCtc2(7,1000); gteCtc2(25,(100<<16)+32768);
         renderBattlingGround(ot,0,0);

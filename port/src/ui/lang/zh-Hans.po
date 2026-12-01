@@ -7621,16 +7621,6 @@ msgid "Faithful"
 msgstr "忠实原版"
 
 #: port/src/ui/options.cpp
-msgid ""
-"The game as the PlayStation showed it: the Original engine, 1x resolution, "
-"4:3 TV in its original framing, original textures, sprites, HUD, text and "
-"portraits (no packs or redraws), no shader, no HD-2D effects, no motion "
-"smoothing, no free camera and no Speedup."
-msgstr ""
-"与 PlayStation 上的画面一致：原版引擎、1x 分辨率、原版取景的 4:3 "
-"电视比例、原版的纹理、精灵、HUD、文字和头像（不使用资源包或重绘）、无着色器、无 HD-2D 特效、无动态平滑、无自由镜头，也不开启加速。"
-
-#: port/src/ui/options.cpp
 msgid "Enhanced (Normal Mode)"
 msgstr "增强（标准模式）"
 
@@ -12198,6 +12188,169 @@ msgstr "其数据按模组的修改运行;模组对游戏程序代码的更改�
 #: port/src/ui/sections.cpp
 msgid "Its changes are data and play as the mod made them."
 msgstr "其更改均为数据,按模组的修改运行。"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp
+msgid "TV colour"
+msgstr "电视色彩"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "White point"
+msgstr "色温"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "CRT (SMPTE C)"
+msgstr "CRT（SMPTE C）"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "The display's"
+msgstr "显示器原生"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Phosphors"
+msgstr "荧光粉"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Tint"
+msgstr "色调"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Saturation"
+msgstr "饱和度"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Red drive"
+msgstr "红色驱动"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Green drive"
+msgstr "绿色驱动"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Blue drive"
+msgstr "蓝色驱动"
+
+#: port/src/ui/options.cpp
+msgid ""
+"The game as the PlayStation showed it: the Original engine, 1x resolution, "
+"4:3 TV in its original framing, a CRT television's colours, original "
+"textures, sprites, HUD, text and portraits (no packs or redraws), no "
+"shader, no HD-2D effects, no motion smoothing, no free camera and no "
+"Speedup."
+msgstr ""
+"与 PlayStation 上的画面一致：原版引擎、1x 分辨率、原版取景的 4:3 电视比例、CRT "
+"电视的色彩、原版的纹理、精灵、HUD、文字和头像（不使用资源包或重绘）、无着色器、无 HD-2D 特效、无动态平滑、无自由镜头，也不开启加速。"
+
+#: port/src/ui/sections.cpp
+msgid "Consumer TV"
+msgstr "家用电视"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"9300 K and a CRT's phosphors, the knobs in the middle: Japanese "
+"television's white and the cool setting most sets came with."
+msgstr "9300 K 与 CRT 的荧光粉，旋钮居中：日本电视的白色，也是大多数电视出厂时的冷色设置。"
+
+#: port/src/ui/sections.cpp
+msgid "Studio monitor"
+msgstr "演播室监视器"
+
+#: port/src/ui/sections.cpp
+msgid "6500 K (D65) and a CRT's phosphors: a broadcast monitor's colours."
+msgstr "6500 K（D65）与 CRT 的荧光粉：广播监视器的色彩。"
+
+#: port/src/ui/sections.cpp
+msgid "Worn TV"
+msgstr "老旧电视"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"9300 K with the red beam weak and green a little: an old set as photographs "
+"of one show it. Shevat's lavender barrier turns blue."
+msgstr "9300 K，红色电子束偏弱，绿色也稍弱：老电视在照片里的样子。Shevat 的淡紫色屏障会变成蓝色。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The picture's colours as a CRT television showed them: the set's own white, "
+"phosphors and knobs. With a shader preset, the preset is given the picture "
+"in these colours. The Faithful preset turns it on."
+msgstr "CRT 电视所呈现的画面色彩：电视自身的白色、荧光粉和旋钮。使用着色器预设时，预设拿到的是这种色彩的画面。“忠实原版”预设会开启此项。"
+
+#: port/src/ui/sections.cpp
+msgid "Television"
+msgstr "电视类型"
+
+#: port/src/ui/sections.cpp
+msgid "Sets the settings below at once (and turns TV colour on)."
+msgstr "一次性设定下方各项（并开启“电视色彩”）。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The set's white. 9300 K was Japanese television's and the cool setting of "
+"most sets, bluer than a studio monitor's 6500 K (D65)."
+msgstr "电视的白色。9300 K 是日本电视的白色，也是大多数电视的冷色设置，比演播室监视器的 6500 K（D65）更偏蓝。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A CRT's red, green and blue (SMPTE C, the NTSC sets' and monitors'), or the "
+"display's own: then only the white and the knobs change the colours."
+msgstr "CRT 的红、绿、蓝（SMPTE C，NTSC 电视和监视器所用），或显示器自身的：选后者时，只有色温和旋钮会改变色彩。"
+
+#: port/src/ui/sections.cpp
+msgid "The set's hue knob, in degrees: + greener, - redder."
+msgstr "电视的色调旋钮，单位为度：+ 偏绿，- 偏红。"
+
+#: port/src/ui/sections.cpp
+msgid "The set's colour knob: 100%% as the console sent it, 0%% grey."
+msgstr "电视的色彩旋钮：100%% 为主机输出的原样，0%% 为灰色。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Each beam's strength against the others: the set's white balance. A worn "
+"set's red fades first."
+msgstr "各电子束彼此之间的强度：即电视的白平衡。老旧电视的红色最先衰减。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The picture's colours as a CRT television showed them, with or without a "
+"shader."
+msgstr "CRT 电视所呈现的画面色彩，用不用着色器均可。"
+
+#: port/src/ui/shaders.cpp
+msgid "An RGB monitor: a slot mask, little halation."
+msgstr "RGB 监视器：槽状荫罩，光晕很少。"
+
+#: port/src/ui/shaders.cpp
+msgid "A hard scanline and a shadow mask, less bloom than its own default."
+msgstr "锐利的扫描线与荫罩，泛光比它自身的默认值少。"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"A consumer TV over composite video: colour bleeding into its neighbours, "
+"soft scanlines."
+msgstr "通过复合视频连接的家用电视：色彩渗入相邻像素，扫描线柔和。"
+
+#: port/src/ui/shaders.cpp
+msgid "Recommended"
+msgstr "推荐"
+
+#: port/src/ui/shaders.cpp
+msgid "Use its settings"
+msgstr "使用推荐设置"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"Its parameters or picture differ from the recommended ones: Use its "
+"settings puts them back."
+msgstr "参数或画面与推荐设置不同：“使用推荐设置”可将其还原。"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"CRT presets with Xenogears' settings: flat, no tube border, the PS1's "
+"resolution, a stronger CRT than their defaults. With TV colour on (Display "
+"> TV colour) they show a set's colours too."
+msgstr ""
+"为 Xenogears 调好设置的 CRT 预设：平面、无显像管边框、PS1 分辨率、CRT 效果比各自的默认值更强。开启“电视色彩”（显示 > "
+"电视色彩）后，它们也会呈现电视的色彩。"
 
 #: port/src/ui/sections.cpp
 msgid "Perfect Works"

@@ -27,6 +27,10 @@ This writes:
 
   OUTDIR/stubs.c    one old-style stub per function no module defines: reports
                     itself once (portStub) and returns 0; arguments are ignored.
+  OUTDIR/stubs.txt  the same functions, one per line: the modules whose code (or
+                    data) references each, and the names the symbol files give
+                    its address. tools/stubcheck.py reviews them
+                    (tools/stubcheck_allow.txt): a new stub fails the gate.
   OUTDIR/<module>.exports  the symbols the module must keep global: those other
                     modules (or --export, the port) reference.
   OUTDIR/modules.c  the module table: each module's data/BSS bounds (the
@@ -216,6 +220,16 @@ def host_library_has(name: str) -> bool:
         except Exception:  # no such handle on this host
             _host_library = False
     return bool(_host_library) and hasattr(_host_library, name)
+
+
+def stub_line(name: str, users: set[str], syms_all: dict[str, dict[str, tuple[int, bool]]]) -> str:
+    """One stubs.txt line: the stub, the modules that reference it, and the functions the symbol files
+    name at its address (a func_ name the caller kept for a function its module calls by another name)."""
+    m = re.fullmatch(r"func_([0-9A-Fa-f]{8})", name)
+    a = int(m[1], 16) if m else next((ad for ad, _ in syms_all.get(name, {}).values()), None)
+    known = sorted(f"{mod}:{n}" for n, per in syms_all.items() if n != name
+                   for mod, (ad, isf) in per.items() if isf and ad == a) if a is not None else []
+    return f"{name} {','.join(sorted(users)) or '-'} {','.join(known) or '-'}"
 
 
 def shadowing_stubs(stubbed, undefined) -> list[str]:
@@ -1797,6 +1811,7 @@ def link() -> int:
     exports: dict[str, set[str]] = {m: set() for m in modules}
     exports["main"] |= set(args.export)
     funcs: set[str] = set()
+    func_users: dict[str, set[str]] = {}  # stubs.txt: who references each function no module may define
     libc: set[str] = set()
     # What each module's C references: data another module's C defines (exported by name, the
     # PS1 addresses checked below), its own tentative definitions, and data the link generates.
@@ -1820,6 +1835,7 @@ def link() -> int:
                 libc.add(name)
             elif is_function(name):
                 funcs.add(name)
+                func_users.setdefault(name, set()).add(mod)
             else:
                 data_refs.append((mod, name, objs, False))
 
@@ -2155,6 +2171,7 @@ def link() -> int:
                 decl_lines.append(f"extern unsigned char {sym}[];")
             elif is_function(sym):
                 funcs.add(sym)
+                func_users.setdefault(sym, set()).add(f"{owner}-data")
                 decl_lines.append(f"extern unsigned char {sym}[];")
             else:
                 # Data that only other data points at (an animation table's frames, a task list...):
@@ -2300,6 +2317,7 @@ def link() -> int:
                          "(portOption for an XG_ option), or add the name to HOST_LIBC if the game itself "
                          "calls it:\n  " + "\n  ".join(shadowed))
     out_stubs += [f'long {n}() {{ portStub("{n}"); return 0; }}' for n in stubbed]
+    out_stub_list = [stub_line(n, func_users.get(n, set()), syms_all) for n in stubbed]
 
     overlays = list(modules)  # main first: its BSS is cleared by the soft reset
     out_modules = module_bounds(overlays, args.darwin)
@@ -2366,6 +2384,14 @@ def link() -> int:
         "# the PC and these bytes on the PS1. tools/tailcheck.py reviews them (tools/tailcheck_allow.txt).\n"
         "#     <module> <name> <address> declared <size> extent <bytes to the next object> <data|bss>\n"
         + "".join(f"{t}\n" for t in tails))
+    (args.outdir / "stubs.txt").write_text(
+        f"# xenogears-pc-link-stubs region={args.ver} engine={engine}\n"
+        "# Functions the game C calls (or its data points at) that no module and no platform code defines\n"
+        "# (tools/pc_link.py): gen/stubs.c gives each a stub that reports itself once and returns 0.\n"
+        "# tools/stubcheck.py reviews them (tools/stubcheck_allow.txt).\n"
+        "#     <name> <referencing modules, comma-separated; <module>-data: its data> <names the symbol files give\n"
+        "#     its address, <module>:<name>, comma-separated; - for none>\n"
+        + "".join(f"{t}\n" for t in out_stub_list))
     summary = [f"modules {len(modules)}, objects {len(args.objects)}",
                f"exports: " + ", ".join(f"{m} {len(exports[m])}" for m in modules if exports[m]),
                f"functions stubbed {len([n for n in funcs if n not in all_defined])}; host libc {len(libc)} "

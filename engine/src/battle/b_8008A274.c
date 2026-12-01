@@ -476,8 +476,6 @@ void* allocateBattleHeap(s32 size, s32 flags) {
     return allocateHeap(size, flags);
 }
 
-void* memset(void* dst, s32 c, s32 n);
-
 /* 72 263 260]
  * xg-jnqb: a battle text image (a name, a label) is drawn into one 2-bit plane
  * (renderString's odd), and the other plane kept what the heap held: the

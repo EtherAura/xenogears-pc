@@ -342,6 +342,34 @@ int main(int argc, char** argv) {
         SDL_DestroySurface(sdl);
         px = pngReadStored(path, &w, &h, 4096, 1u << 24, &other);
         EXPECT(px == NULL && other == 1);
+
+        /* a compressed PNG goes to SDL's reader only when every chunk it
+         * declares fits in the file (pngBytesChunksFit, xg-89ft.14): an IDAT
+         * declaring 0x2000001D bytes is refused before SDL allocates them */
+        size_t n = 0;
+        uint8_t* file = SDL_LoadFile(path, &n);
+        EXPECT(file != NULL && pngBytesChunksFit(file, n));
+        size_t idat = 8;
+        while (file != NULL && idat + 8 <= n && memcmp(file + idat + 4, "IDAT", 4) != 0) {
+            idat += 12 + ((size_t)file[idat] << 24 | (size_t)file[idat + 1] << 16 | (size_t)file[idat + 2] << 8 |
+                          file[idat + 3]);
+        }
+        EXPECT(file != NULL && idat + 8 <= n);
+        if (file != NULL && idat + 8 <= n) {
+            memcpy(file + idat, "\x20\x00\x00\x1D", 4);
+            EXPECT(!pngBytesChunksFit(file, n));
+        }
+        EXPECT(!pngBytesChunksFit(NULL, 0));
+        SDL_free(file);
+
+        /* the dumps' PNG writer (dump.c) fails cleanly: no picture, no folder */
+        snprintf(path, sizeof(path), "%s/no-such-folder/dump.png", argv[1]);
+        EXPECT(!pngWrite(path, 37, 23, rgb) && !SDL_GetPathInfo(path, NULL));
+        snprintf(path, sizeof(path), "%s/dump.png", argv[1]);
+        EXPECT(!pngWrite(path, 0, 23, rgb) && pngWrite(path, 37, 23, rgb));
+        sdl = SDL_LoadPNG(path);
+        EXPECT(sdl != NULL && sdl->w == 37 && sdl->h == 23);
+        SDL_DestroySurface(sdl);
     }
     /* the AV1 WebM: its index, its pictures */
     char webmPath[1200];

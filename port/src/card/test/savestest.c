@@ -13,12 +13,18 @@
 
 #include "card/card.h"
 #include "card/party.h"
+#include "card/savecheck.h"
 #include "card/saves.h"
 #include "common.h"
 #include "main/game_state.h"
 #include "menu/menu.h"
 
 int cardBusy(int slot) { return 0; } /* image.c's: no game here */
+/* mcs.c's import check asks for the disc's tables (card/savecheck.h): none here. */
+int cardSaveGameTables(CardSaveTables* out) {
+    memset(out, 0, sizeof(*out));
+    return 0;
+}
 
 static int failures;
 #define CHECK(c)                                                         \
@@ -661,11 +667,46 @@ static int show(int argc, char** argv) {
     return 0;
 }
 
+/* Single saves (card/mcs.c): a save exported to .mcs imports back the same;
+ * a file larger than any single save is refused, read no further than that
+ * (xg-89ft.38: import once read a file of any size). The file is written to
+ * the current directory. */
+static void testMcs(void) {
+    static uint8_t card[CARD_SIZE], copy[CARD_SIZE], save[CARD_BLOCK];
+    static const char* const path = "card_savestest.mcs";
+    char err[1200];
+    /* Another game's name: this tests the .mcs container alone (savechecktest covers what a Xenogears save must
+     * hold to be imported). */
+    baseSave(save);
+    save[0] = 'S';
+    save[1] = 'C';
+    cardFormatImage(card);
+    int block = cardCreateFile(card, "BASLUS-00999MCS", 1, NULL);
+    CHECK(block != 0);
+    memcpy(card + block * CARD_BLOCK, save, CARD_BLOCK);
+    CHECK(cardExportSave(card, "BASLUS-00999MCS", path, err, sizeof(err)) == 1);
+    cardFormatImage(copy);
+    CHECK(cardImportSave(copy, path, 0, err, sizeof(err)) == 1);
+    int at = cardFindFile(copy, "BASLUS-00999MCS");
+    CHECK(at != 0 && memcmp(copy + at * CARD_BLOCK, save, CARD_BLOCK) == 0);
+    CHECK(cardImportSave(copy, path, 0, err, sizeof(err)) == -1); /* already there */
+    FILE* f = fopen(path, "ab");
+    static const uint8_t more[CARD_BLOCK];
+    for (int i = 0; f != NULL && i < 128; i++) fwrite(more, 1, sizeof(more), f); /* 1 MB more */
+    CHECK(f != NULL && fclose(f) == 0);
+    memcpy(card, copy, CARD_SIZE);
+    CHECK(cardImportSave(copy, path, 1, err, sizeof(err)) == 0 && strstr(err, "not a single save") != NULL);
+    CHECK(memcmp(card, copy, CARD_SIZE) == 0); /* the card untouched */
+    CHECK(cardImportSave(copy, "card_savestest-none.mcs", 1, err, sizeof(err)) == 0);
+    remove(path);
+}
+
 int main(int argc, char** argv) {
     makeCodes();
     if (argc > 1) return show(argc, argv);
     testReader();
     testPack();
+    testMcs();
     printf(failures ? "card_savestest: %d failure(s)\n" : "card_savestest: ok\n", failures);
     return failures != 0;
 }

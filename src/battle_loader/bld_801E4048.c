@@ -258,7 +258,7 @@ void loadEnemies(void) {
         if (battleBssBlock.m4_visualEntities[i].m2_characterId != 0x7F) {
             u8* p;
 #ifdef PLATFORM_PC
-            s32 bank, type;
+            s32 bank = 0, type = 0; /* set by pcArenaRosterBank when it returns a bank */
             const u8* custom = pcArenaRosterBank != NULL ? pcArenaRosterBank(i, &bank, &type) : NULL;
             if (custom != NULL) {
                 memmove(&battleEntities.m0_entities[i], custom + 0x32 + type * sizeof(sBattleEntity), sizeof(sBattleEntity));

@@ -15,7 +15,6 @@ extern u8* shapeTransfertTableEnd;
 extern u8* shapeTransfertTableCurrentEntry;
 TaskHeader* allocateTaskPair(s32 size, TaskHeader* owner, void (*update)(TaskHeader*), void (*draw)(TaskHeader*), void (*del)(TaskHeader*));
 void spriteCallback_render2_updateMatrix(SpriteActorCore* actor);
-void* memset(void* dst, s32 c, s32 n);
 /* this overlay */
 s32 getFxSpriteBandBounds(SpriteActorCore* actor, s32* width, s32* height, Fx07Bounds* b);
 u8 drawFxSpriteBandCopy(SubSprite* sub, s32 count, s32 ox, s32 oy, SpriteActorCore* actor);

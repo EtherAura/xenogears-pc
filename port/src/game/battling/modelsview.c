@@ -32,7 +32,7 @@ void* modelsBattlingLoad(void* data, s32 size) {
     if (size < (s32)sizeof(*file)) return NULL;
     p = allocateHeap((s32)sizeof(*p), 0);
     if (p == NULL) return NULL;
-    memset(p, 0, sizeof(*p));
+    __builtin_memset(p, 0, sizeof(*p));
     setBattlingTextureClutPos(0x3C0, 0, 0, 0x1FF);
     relocateBattlingDataFile(data);
     p->root = loadBattlingSkeleton(data);
@@ -122,7 +122,7 @@ void modelsBattlingState(void* root, s32 animation, XgVmState* state) {
 void modelsBattlingTiming(void* root, s32 animation, XgBattlingTiming* timing) {
     Playback* p = root;
     BattlingAnim* a = clip(root, animation);
-    memset(timing, 0, sizeof(*timing));
+    __builtin_memset(timing, 0, sizeof(*timing));
     if (a == NULL || a->m0_data == NULL) return;
     timing->frames = a->m0_data->m0_frameCount;
     timing->native = p->native && animation < 36;
@@ -176,7 +176,7 @@ s32 modelsBattlingParts(void* root, XgScenePart* out, s32 max) {
         }
         model = NODE_MODEL(node);
         part = &out[n++];
-        memset(part, 0, sizeof(*part));
+        __builtin_memset(part, 0, sizeof(*part));
         part->block = model->m14_modelBlock;
         part->prims = model->m8_prims[0];
         copyMatrix(&node->m4C_localMatrix, part->m, part->t);
@@ -199,7 +199,7 @@ s32 modelsBattlingBones(void* root, XgSceneBone* out, s32 max) {
     }
     matrices(nodeRoot);
     for (i = 0; i < n; i++) {
-        memset(&out[i], 0, sizeof(out[i]));
+        __builtin_memset(&out[i], 0, sizeof(out[i]));
         out[i].enabled = 1;
         if (i == 0) {
             copyMatrix(&nodeRoot->m4C_localMatrix, out[i].m, out[i].t);

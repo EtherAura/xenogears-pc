@@ -12,6 +12,7 @@
 #include "main/dialog.h"
 #include "main/memory.h"
 #include "pc_gameid.h"
+#include "pc_card.h"
 
 /* PSY-Q file syscall stubs in main (B0 table) */
 extern s32 func_80040534(char* name, s32 mode);                          /* open */
@@ -198,6 +199,9 @@ s32 readSaveTitleFrame(char* name, void* buf) {
         return -1;
     }
     func_80040564(fd);
+#ifdef PLATFORM_PC
+    pcCardSaveTitleRead(name, buf); /* the fields the save screen indexes with (pc_card.h) */
+#endif
     return 0;
 }
 
@@ -1092,7 +1096,13 @@ u8 loadGameFromMemoryCard(void) {
                 for (i = 0; i < 0x1EFF; i++) {
                     sum += *p++;
                 }
+#ifdef PLATFORM_PC
+                /* A save whose fields would index past the game's tables
+                 * fails as a damaged one does (pc_card.h). */
+                if (sum == *p && pcCardSaveLoadOk(buffer)) {
+#else
                 if (sum == *p) {
+#endif
                     goto checksumOk;
                 }
                 fd = 0;

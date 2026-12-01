@@ -6,7 +6,6 @@
 
 # The vsync input queue (pad.c): each loadInputFromVSyncBuffer() call pops one
 # entry and returns 0 once it is empty (16 at most): a drain, not a wait.
-src/battle/b_80089B50.c | battleHandleInput | while (loadInputFromVSyncBuffer()) | drains the vsync input queue (one entry per call)
 src/battle/b_8008A274.c | battleUpdateInputs_mode2 | while (loadInputFromVSyncBuffer()) | drains the vsync input queue (one entry per call)
 src/battle/b_8008A274.c | battleUpdateInputs_mode0 | while (loadInputFromVSyncBuffer()) | drains the vsync input queue (one entry per call)
 src/battling/bl_80075060.c | updateBattlingFight | goto loop if (loadInputFromVSyncBuffer()) | drains the vsync input queue (one entry per call)

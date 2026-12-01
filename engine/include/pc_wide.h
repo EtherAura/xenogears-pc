@@ -223,6 +223,15 @@ void pcTextureInterface(void* prim);
 /* Draw this packet half transparent, every texel (blend mode 0, whatever its STP bit): the
  * free field camera's scenery between it and the party. The same per-DrawOTag lifetime. */
 void pcFadePrim(void* prim);
+/* Enhanced field sprites: a visible part quad of a sprite actor (its packet,
+ * the addresses of its vertices 0, 1 and 2, and its whole sheet cell), for
+ * the pose library (port/src/gpu/gp0.c). */
+void pcSpritePosePart(const void* actor, void* prim, const void* v0, const void* v1, const void* v2,
+                      unsigned tpage, unsigned clut, int u, int v, int w, int h);
+/* The same part's vertices 0, 1 and 2 in sprite space, before projection
+ * (exact integers): the pose is named from these, so a frame whose
+ * projections the GTE precision table no longer holds still finds it. */
+void pcSpritePoseSpace(void* prim, int x0, int y0, int x1, int y1, int x2, int y2);
 void pcTextureClassDefault(void* prim, int kind);
 /* HUD/menu submitter: tag an unclassified packet HUD, then AddPrim. */
 void pcTextureHudPrim(void* ot, void* prim);
