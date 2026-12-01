@@ -1,4 +1,4 @@
-**[Xenogears PC port](Home.md)**
+**[Xenogears PC](Home.md)**
 
 - [Building](building.md)
 - [Android](android.md)

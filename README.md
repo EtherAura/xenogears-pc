@@ -2,31 +2,31 @@ English | [日本語](README.ja.md)
 
 <div align="center">
 
-# Xenogears PC port
+# Xenogears PC
 
-**The original game logic. A native PC home.**
+**The original game logic. A native home.**
 
 [![Tool checks](https://github.com/EtherAura/xenogears-pc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/EtherAura/xenogears-pc/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/EtherAura/xenogears-pc/actions/workflows/codeql.yml/badge.svg)](https://github.com/EtherAura/xenogears-pc/actions/workflows/codeql.yml)
 [![GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-![Linux, Windows and FreeBSD](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20FreeBSD-627eaa)
+![Android, FreeBSD, Linux and Windows](https://img.shields.io/badge/platform-Android%20%7C%20FreeBSD%20%7C%20Linux%20%7C%20Windows-627eaa)
 [![Listed on Reversed with AI](https://reversedwithai.com/badge.svg)](https://reversedwithai.com/p/xenogears-native-pc-port-from-matching-decomp-claude)
 
 Built from the [matching decompilation](https://github.com/EtherAura/xenogears).
-Native Linux, Windows, FreeBSD and Android, with optional display, gameplay and presentation extras.
+Native Android, FreeBSD, Linux and Windows, with optional display, gameplay and presentation extras.
 Part of **-Project Exodus-**.
 
 [**Website**](https://exodus.agartha.digital/) · [**YouTube**](https://www.youtube.com/@XG-ProjectExodus) · [**Build and set up**](docs/building.md) · [**Android**](docs/android.md) · [**Display**](docs/display.md) · [**Packs**](docs/packs.md) · [**Gameplay**](docs/gameplay.md) · [**Extras**](docs/extras.md)
 
-## Start your full Xenogears playthrough on PC
+## Start your full Xenogears playthrough
 
-Both discs are supported on Linux and Windows. The main story is playable from New Game through the credits, and the current release fixes a known late-game freeze by default.
+The full game is playable on both discs, from New Game through the credits.
 
-Bring your own US or Japanese PlayStation disc images. If you reach the credits, we’d love to hear which platform and disc region you played.
+Bring your own PlayStation disc images: US, Japanese, or patched ones such as fan translations. If you reach the credits, we’d love to hear which platform and which discs you played.
 
 [**Download Xenogears PC**](https://github.com/EtherAura/xenogears-pc/releases/latest)
 
-<img src="docs/img/clip-readme.webp" alt="Animated comparison in the PC port: 4:3 at 30 fps, and 16:9 with motion smoothing at 60 fps" width="960" />
+<img src="docs/img/clip-readme.webp" alt="Animated comparison in the port: 4:3 at 30 fps, and 16:9 with motion smoothing at 60 fps" width="960" />
 </div>
 
 | [Display](docs/display.md) | [Packs](docs/packs.md) |
@@ -44,9 +44,9 @@ GitHub CI covers checks that need no game data; full builds and retail checks ru
 
 ## Platforms
 
-- **Linux x86-64 and Windows x64.** [Public downloads](https://github.com/EtherAura/xenogears-pc/releases/latest) are available.
-- **FreeBSD 15 amd64.** [Native package](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.20-freebsd) with Original and Enhanced engines for US and Japanese discs. Install and launch passed on FreeBSD 15.1 amd64 in a VM with software Vulkan.
 - **Android 13 or later, arm64 and x86-64.** Every [release](https://github.com/EtherAura/xenogears-pc/releases/latest) has a signed APK for each; the [Android page](docs/android.md) says which to take and how to install it. Tested on a Pixel 10 Pro XL (arm64) and in an Android 17 x86-64 emulator.
+- **FreeBSD 15 amd64.** [Native package](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.20-freebsd) with Original and Enhanced engines for US and Japanese discs. Install and launch passed on FreeBSD 15.1 amd64 in a VM with software Vulkan.
+- **Linux x86-64 and Windows x64.** [Public downloads](https://github.com/EtherAura/xenogears-pc/releases/latest) are available.
 - **Updates.** Releases can check for new ones, only if you allow it when first asked, and install them where the app owns its files; the `.deb` has an APT repository. See [Updates](docs/building.md#updates).
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Discussions](https://github.com/EtherAura/xenogears-pc/discussions)

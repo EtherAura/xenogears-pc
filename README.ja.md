@@ -2,29 +2,29 @@
 
 <div align="center">
 
-# ゼノギアス PC 移植版
+# Xenogears PC
 
-**オリジナルのゲームロジックが、PC でネイティブに動く。**
+**オリジナルのゲームロジックが、ネイティブに動く。**
 
 [![Tool checks](https://github.com/EtherAura/xenogears-pc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/EtherAura/xenogears-pc/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/EtherAura/xenogears-pc/actions/workflows/codeql.yml/badge.svg)](https://github.com/EtherAura/xenogears-pc/actions/workflows/codeql.yml)
 [![GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-![Linux, Windows and FreeBSD](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20FreeBSD-627eaa)
+![Android, FreeBSD, Linux and Windows](https://img.shields.io/badge/platform-Android%20%7C%20FreeBSD%20%7C%20Linux%20%7C%20Windows-627eaa)
 [![Listed on Reversed with AI](https://reversedwithai.com/badge.svg)](https://reversedwithai.com/p/xenogears-native-pc-port-from-matching-decomp-claude)
 
-ビルドすると製品版と 1 バイト単位で一致する[マッチング逆コンパイル](https://github.com/EtherAura/xenogears)から作っています。Linux、Windows、FreeBSD、Android でネイティブに動き、画面、ゲームプレイ、演出の追加機能を好みで使えます。**-Project Exodus-** の一部です。
+ビルドすると製品版と 1 バイト単位で一致する[マッチング逆コンパイル](https://github.com/EtherAura/xenogears)から作っています。Android、FreeBSD、Linux、Windows でネイティブに動き、画面、ゲームプレイ、演出の追加機能を好みで使えます。**-Project Exodus-** の一部です。
 
 [**ウェブサイト**](https://exodus.agartha.digital/) · [**YouTube**](https://www.youtube.com/@XG-ProjectExodus) · [**ビルドとセットアップ**](docs/building-ja.md) · [**Android**](docs/android-ja.md) · [**画面**](docs/display-ja.md) · [**パック**](docs/packs-ja.md) · [**ゲームプレイ**](docs/gameplay-ja.md) · [**おまけ**](docs/extras-ja.md)
 
-## PC でゼノギアスを最初から最後まで
+## ゼノギアスを最初から最後まで
 
-Linux と Windows の両方で、ディスク 1 とディスク 2 のどちらにも対応しています。メインストーリーはニューゲームからスタッフロールまで遊べます。また、現在のリリースでは、終盤で起きることが知られていたフリーズを標準で修正しています。
+ディスク 1 とディスク 2 を通して、ニューゲームからスタッフロールまでゲームのすべてを遊べます。
 
-北米版か日本版の PlayStation ディスクイメージは、ご自身でご用意ください。スタッフロールまでたどり着いたら、どのプラットフォームで、どの地域版のディスクで遊んだかをぜひ教えてください。
+PlayStation のディスクイメージは、ご自身でご用意ください。北米版、日本版のほか、ファン翻訳などのパッチを当てたイメージにも対応しています。スタッフロールまでたどり着いたら、どのプラットフォームで、どのディスクで遊んだかをぜひ教えてください。
 
 [**Xenogears PC をダウンロード**](https://github.com/EtherAura/xenogears-pc/releases/latest)
 
-<img src="docs/img/clip-readme.webp" alt="PC 移植版での比較アニメーション: 4:3・30 fps と、動きをなめらかにした 16:9・60 fps" width="960" />
+<img src="docs/img/clip-readme.webp" alt="移植版での比較アニメーション: 4:3・30 fps と、動きをなめらかにした 16:9・60 fps" width="960" />
 </div>
 
 | [画面](docs/display-ja.md) | [パック](docs/packs-ja.md) |
@@ -40,9 +40,9 @@ Linux と Windows の両方で、ディスク 1 とディスク 2 のどちら�
 
 ## 対応プラットフォーム
 
-- **Linux x86-64 と Windows x64。** [ダウンロード](https://github.com/EtherAura/xenogears-pc/releases/latest)を公開しています。
-- **FreeBSD 15 amd64。** 北米版と日本版のディスクに対応し、オリジナルエンジンと強化エンジンを含む[ネイティブパッケージ](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.20-freebsd)があります。ソフトウェア Vulkan を使う VM 上の FreeBSD 15.1 amd64 で、インストールと起動を確認しました。
 - **Android 13 以降、arm64 と x86-64。** すべての[リリース](https://github.com/EtherAura/xenogears-pc/releases/latest)に、それぞれ向けの署名済み APK があります。どちらを使うかとインストール方法は [Android のページ](docs/android-ja.md)にあります。Pixel 10 Pro XL（arm64）と Android 17 x86-64 のエミュレーターでテストしました。
+- **FreeBSD 15 amd64。** 北米版と日本版のディスクに対応し、オリジナルエンジンと強化エンジンを含む[ネイティブパッケージ](https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.20-freebsd)があります。ソフトウェア Vulkan を使う VM 上の FreeBSD 15.1 amd64 で、インストールと起動を確認しました。
+- **Linux x86-64 と Windows x64。** [ダウンロード](https://github.com/EtherAura/xenogears-pc/releases/latest)を公開しています。
 - **アップデート。** 初回に尋ねられたときに許可した場合に限り、リリースは新しいリリースを確認し、アプリが自分のファイルを管理している形態では自分でインストールします。`.deb` には APT リポジトリがあります。[アップデート](docs/building-ja.md#updates)を参照してください。
 
 [開発への参加](CONTRIBUTING.ja.md) · [セキュリティ](SECURITY.ja.md) · [行動規範](CODE_OF_CONDUCT.ja.md) · [ディスカッション](https://github.com/EtherAura/xenogears-pc/discussions)

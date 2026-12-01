@@ -78,14 +78,14 @@ bash build-release.sh --fetch-only --cache release-cache
 bash build-release.sh --discs bin --cache release-cache --version YYYY.MM.N --out release
 ```
 
-2 つ目のコマンドは北米版ディスク 1 のイメージを使い、オフラインでビルドします。中身の検査に通ると、Windows のインストーラーと ZIP、Linux の tarball、Ubuntu amd64 の `.deb` を書き出します。どのパッケージにも、両方のエンジンを含む 1 つの実行ファイル `xenogears` が入ります。
+2 つ目のコマンドは北米版ディスク 1 のイメージを使い、オフラインでビルドします。中身の検査に通ると、Linux の tarball、Ubuntu amd64 の `.deb`、Windows のインストーラーと ZIP を書き出します。どのパッケージにも、両方のエンジンを含む 1 つの実行ファイル `xenogears` が入ります。
 
 <a id="updates"></a>
 ## アップデート
 
 リリースのパッケージは、新しいリリースが出ているかを確認できます。確認するかどうかは初回起動時に尋ねます。答えは F1 > System > Updates で変えられ、`settings.ini` の `update_check=off` で確認を止められます。確認は 1 日に 1 回までで、GitHub のリリースから小さなファイルを 2 つ（アップデートの一覧とその署名）取得します。リクエストにはあなたやお使いのコピーについての情報を含みません。署名が検証できない一覧は使いません。Linux では確認にシステムの libcurl（`libcurl.so.4`）を使い、ない場合は確認しません。
 
-新しいリリースが出ると、F1 > System > Updates に表示されます。Windows のインストーラー版と ZIP 版、Linux の tarball、Android アプリは自分でインストールします（Install and restart）。`.deb`、Arch、Gentoo のパッケージは新しいリリースが出たことを知らせるだけなので、パッケージマネージャーで更新してください。アップデートを確認するリリースのセーブステートのスロットは、そうしたほかのリリースでも、古いものでも新しいものでも読み込めます。「This version only」と表示されるスロットは、作ったリリースでしか読み込めません。
+新しいリリースが出ると、F1 > System > Updates に表示されます。Android アプリ、Linux の tarball、Windows のインストーラー版と ZIP 版は自分でインストールします（Install and restart）。`.deb`、Arch、Gentoo のパッケージは新しいリリースが出たことを知らせるだけなので、パッケージマネージャーで更新してください。アップデートを確認するリリースのセーブステートのスロットは、そうしたほかのリリースでも、古いものでも新しいものでも読み込めます。「This version only」と表示されるスロットは、作ったリリースでしか読み込めません。
 
 以前のリリースには強化エンジン用の 2 つ目の実行ファイルがあり、そのリリースのアップデートは新しいリリースの中にそれを探します。そうしたリリースを強化エンジンで遊んでいて Install and restart が失敗したときは、新しいリリースをダウンロードして、一度だけ手動でインストールしてください。
 

@@ -1,14 +1,14 @@
 English | [日本語](Home-ja.md)
 
-# Xenogears PC port
+# Xenogears PC
 
 Part of -Project Exodus-, an unofficial Xenogears preservation effort.
 
-Xenogears running natively on Linux, Windows and FreeBSD, with an Android
-version in development. It is built from the
+Xenogears running natively on Android, FreeBSD, Linux and Windows. The full
+game is playable, from New Game through the credits. It is built from the
 [matching decompilation](https://github.com/EtherAura/xenogears), so the game
-logic is the original code, compiled for the PC. Bring your own US or Japanese
-discs: nothing from the game is included, and the port reads its data from your
+logic is the original code, compiled for each platform. Bring your own US,
+Japanese or patched discs: nothing from the game is included, and the port reads its data from your
 disc image every time it starts.
 
 Everything beyond the original is optional. With the default settings it plays

@@ -127,8 +127,8 @@ bash build-release.sh --discs bin --cache release-cache --version YYYY.MM.N --ou
 ```
 
 The second command uses the US Disc 1 image and builds offline. It writes
-the Windows installer and ZIP, the Linux tarball and the Ubuntu amd64
-`.deb` once their payload audits pass. Every package holds one `xenogears`
+the Linux tarball, the Ubuntu amd64 `.deb`, and the Windows installer and
+ZIP once their payload audits pass. Every package holds one `xenogears`
 executable with both engines.
 
 ## Updates
@@ -141,8 +141,8 @@ signature. The request carries nothing about you or your copy, and a list
 whose signature does not verify is ignored. On Linux the check uses the
 system's libcurl (`libcurl.so.4`); without it there is no check.
 
-When a new release is out, F1 > System > Updates offers it. The Windows
-installer and ZIP copies, the Linux tarball and the Android app install it
+When a new release is out, F1 > System > Updates offers it. The Android
+app, the Linux tarball and the Windows installer and ZIP copies install it
 themselves (Install and restart). The `.deb`, Arch and Gentoo packages only
 say that it is out; update them with the package manager. Save state slots
 from a release that checks for updates load in the other such releases, older
