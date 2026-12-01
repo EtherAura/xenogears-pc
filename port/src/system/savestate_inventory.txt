@@ -360,6 +360,7 @@ system/arena.c directParams host environment (XG_ARENA=2,...)
 system/arena.c envRead host environment and settings
 system/arena.c envSaves host scratch of XG_ARENA_MATCH's party vs party (the cards' saves, read once)
 system/arena.c envSides host scratch of XG_ARENA_MATCH's party vs party (the two records, handed to the match)
+system/arena.c saves host scratch of XG_ARENA_MATCH's team items (the cards' saves, read once)
 system/arena.c gameSeen host whether a game was loaded since the boot (the match's party picker); a match's own leaves it
 system/arena.c keptState host the kept game's gameState for a match's start (its members, Battling's records)
 system/arena.c keyboardOn derived set from the restored session on load
