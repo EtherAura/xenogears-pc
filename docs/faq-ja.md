@@ -64,7 +64,7 @@ PS1 の見た目で遊ぶには、初期状態の画面設定でオリジナル�
 
 ## AI は何に使われていますか？ 原作との一致はどう確認していますか？
 
-移植版のコードは AI（Claude）の補助を使って書かれています。逆コンパイルしたコードを PlayStation 向けに再ビルドし、製品版のプログラムとバイト単位で比較しています。移植版のテストでは、映像、音声、リプレイなど、プレイ中の動作も確認します。追加パックの Cel 8x のプレビュー素材にも AI の補助を使っています。移植版は標準で PlayStation のグラフィックを使います。[移植版の README](../README.ja.md#original-work) · [Cel 8x のコメント](https://www.youtube.com/watch?v=gqATjPiANKM&lc=UgzBAqTAfQcnuLgaN494AaABAg)
+移植版のコードは AI（Claude）の補助を使って書かれています。逆コンパイルしたコードを PlayStation 向けに再ビルドし、製品版のプログラムとバイト単位で比較しています。移植版のテストでは、映像、音声、リプレイなど、プレイ中の動作も確認します。追加パックの Cel 8x のプレビュー素材にも AI の補助を使っています。移植版は標準で PlayStation のグラフィックを使います。[移植版の README](../README.ja.md#original-work)
 
 ## 友だちと何を遊べますか？
 

@@ -64,7 +64,7 @@ Under **F1 → Gameplay**, **Disable battle flashes** removes the full-screen fl
 
 ## What did AI assist with, and how do you check accuracy?
 
-The port’s code was written with AI assistance (Claude). The decompilation is checked by comparing the rebuilt PlayStation code with the retail code byte for byte. Port tests also check behaviour in play, including frames, audio and replays. The optional Cel 8x preview artwork was made with AI assistance. The port uses the PlayStation artwork by default. [Port README](../README.md#original-work) · [Cel 8x discussion](https://www.youtube.com/watch?v=gqATjPiANKM&lc=UgzBAqTAfQcnuLgaN494AaABAg)
+The port’s code was written with AI assistance (Claude). The decompilation is checked by comparing the rebuilt PlayStation code with the retail code byte for byte. Port tests also check behaviour in play, including frames, audio and replays. The optional Cel 8x preview artwork was made with AI assistance. The port uses the PlayStation artwork by default. [Port README](../README.md#original-work)
 
 ## What can I play with a friend?
 
