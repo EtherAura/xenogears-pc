@@ -21,12 +21,7 @@
 #include "system/savestate.h"
 #include "system/stateimage.h"
 #include "system/settings.h"
-
-/* The extras' boss list (absent from a build without them). */
-XgGauntletScan* xgGauntletScanBegin(void) __attribute__((weak));
-int xgGauntletScanStep(XgGauntletScan* s, int budget) __attribute__((weak));
-int xgGauntletScanResult(XgGauntletScan* s, PcGauntletBoss** out) __attribute__((weak));
-void xgGauntletScanFree(XgGauntletScan* s) __attribute__((weak));
+#include "system/env.h"
 
 typedef struct {
     unsigned char table[PC_GAUNTLET_TABLE];
@@ -366,8 +361,8 @@ int pcGauntletQuitting(void) {
 
 const char* pcGauntletRecordsPath(void) {
     static char path[4096];
-    const char* env = getenv("XG_GAUNTLET_RECORDS");
-    if (env != NULL && *env) return env;
+    const char* env = envText("XG_GAUNTLET_RECORDS");
+    if (env != NULL) return env;
     const char* settings = settingsPath();
     if (settings == NULL) return NULL;
     snprintf(path, sizeof path, "%s", settings);
@@ -538,8 +533,6 @@ void pcGauntletFinish(int completed) {
 
 int netplayActive(void) __attribute__((weak));
 void softReboot(void); /* the game's own shutdown and boot */
-int pcGauntletRestoreSave(const unsigned char* block);
-void pcGauntletStartMusic(int id);
 extern u8 battleTransitionEffect;
 
 int pcGauntletLaunchAvailable(const char** why) {
@@ -675,19 +668,15 @@ void pcGauntletPoll(void) {
     static int checked;
     static uint32_t when;
     if (!checked) {
-        const char* at = getenv("XG_GAUNTLET_AUTOSTART");
+        long at = envInt("XG_GAUNTLET_AUTOSTART", -1);
         checked = 1;
-        R.autostarted = at == NULL || *at == '\0';
-        when = R.autostarted ? 0 : (uint32_t)strtoul(at, NULL, 0);
+        R.autostarted = at < 0;
+        when = R.autostarted ? 0 : (uint32_t)at;
     }
     if (R.autostarted || R.state != PC_GAUNTLET_IDLE || hwVSyncCount() < when) {
         return;
     }
     R.autostarted = 1;
-    if (xgGauntletScanBegin == NULL) {
-        fprintf(stderr, "gauntlet: autostart needs the extras (the boss list)\n");
-        return;
-    }
     XgGauntletScan* scan = xgGauntletScanBegin();
     PcGauntletBoss* bosses = NULL;
     int count = 0;
@@ -700,7 +689,7 @@ void pcGauntletPoll(void) {
     static int picks[PC_GAUNTLET_MAX];
     int preset = pcGauntletPreset();
     int n = pcGauntletSelect(preset, bosses, count, picks, PC_GAUNTLET_MAX);
-    int max = (int)strtol(getenv("XG_GAUNTLET_MAX") ? getenv("XG_GAUNTLET_MAX") : "0", NULL, 0);
+    int max = (int)envInt("XG_GAUNTLET_MAX", 0);
     if (max > 0 && n > max) n = max;
     PcGauntletRoster roster;
     pcGauntletRoster(&roster);

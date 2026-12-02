@@ -19,8 +19,9 @@ from __future__ import annotations
 import argparse
 import struct
 import sys
-import zlib
 from pathlib import Path
+
+import png
 
 ROOT = Path(__file__).resolve().parent.parent
 CMAKE_DIR = ROOT / "port" / "cmake"
@@ -90,20 +91,7 @@ def render_rgba(size: int) -> bytes:
 
 
 def encode_png(size: int, rgba: bytes) -> bytes:
-    def chunk(tag: bytes, payload: bytes) -> bytes:
-        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
-        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
-
-    stride = size * 4
-    raw = bytearray()
-    for y in range(size):
-        raw.append(0)
-        raw.extend(rgba[y * stride:(y + 1) * stride])
-    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
-    return (b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", ihdr)
-            + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-            + chunk(b"IEND", b""))
+    return png.encode(size, size, rgba, png.RGBA, level=9)
 
 
 def encode_dib(size: int, rgba: bytes) -> bytes:

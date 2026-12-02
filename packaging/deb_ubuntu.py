@@ -17,7 +17,7 @@ source lists port/CMakeLists.txt includes; this script never generates it
 
 The steps, each named in the failure message when it fails:
 
-  inputs        the tag, by packaging/deb_assets.py's rule (vYYYY.MM.N);
+  inputs        the tag, by packaging/deb_assets.py's rule (vYYYY.MM.N or vYYYY.MM.DD.R);
                 deb_build.py and deb_assets.py beside this file; the source
                 tree's port/CMakeLists.txt, port/cmake/deb.cmake,
                 tools/pc_link.py and build/pc/sources.cmake; the paths:
@@ -279,7 +279,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], allow_abbrev=False)
     ap.add_argument("--source", type=Path, required=True, help="the tree holding port/ and build/pc/sources.cmake")
     ap.add_argument("--build-dir", type=Path, required=True, help="a new or empty folder for the Release build")
-    ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N")
+    ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N or vYYYY.MM.DD.R")
     ap.add_argument("--out-dir", type=Path, required=True, help="where the .deb and its companions go")
     args = ap.parse_args()
     try:

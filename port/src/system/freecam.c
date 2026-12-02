@@ -61,6 +61,7 @@
 #include "freecam_limits.h"
 #include "pc_wide.h"
 #include "gpu/gpu.h"
+#include "env.h"
 
 extern FieldBss_800AF880 fieldSceneState;
 extern FieldBss_800B2184 op9DVar1;
@@ -192,15 +193,15 @@ static void wallClip(const VECTOR* at, VECTOR* eye, double dt) {
     eye->vz = at->vz + (int32_t)(dz / horiz * h * 65536);
 }
 
-static int sweepRequested(void) { const char* e = getenv("XG_FREECAM_SWEEP"); return e && *e; }
+static int sweepRequested(void) { return envText("XG_FREECAM_SWEEP") != NULL; }
 
 int pcFreeCameraEnabled(void) {
     if (!fc.read) {
         fc.read = 1;
         settingsDescribe("free_camera", "free_camera: 1: a third-person camera in fields and on the world map (Enhanced engine), turned, tilted "
                                         "with the right stick, zoomed with L2 + stick up/down, or J/L, I/K, U/O; R3 or Home recentres");
-        const char* s = getenv("XG_FREECAM");
-        if (s && *s) {
+        const char* s = envText("XG_FREECAM");
+        if (s) {
             char* e;
             fc.forced = 1; fc.startZoom = 1;
             fc.startPitch = strtod(s, &e);
@@ -228,7 +229,7 @@ static int playerCamera(void) {
      * picture; turned freely, they follow the view as everywhere else. XG_FREECAM_FIXED=0 keeps
      * those rooms on the game's camera (A/B). */
     static int fixedRooms = -1;
-    if (fixedRooms < 0) { const char* e = getenv("XG_FREECAM_FIXED"); fixedRooms = !(e && *e == '0'); }
+    if (fixedRooms < 0) fixedRooms = envFlagOr("XG_FREECAM_FIXED", 1);
     int follows = fieldSceneState.mB4_cameraInterpolationMode == 0 || fieldSceneState.mB4_cameraInterpolationMode == 2;
     return follows && (fixedRooms || (fieldSceneState.m174_dollySet != 0xFF && fieldSceneState.m175_dollyStop != 0xFF &&
                                       !(fieldSceneState.m158_op99Var7 & 0x8000)));
@@ -248,7 +249,7 @@ static struct { int read, on, first, gap, cycles, hid; } sw;
 static int sweepPose(uint32_t now, double* heading, double* pitch, double* zoom, int* chars) {
     if (!sw.read) {
         sw.read = 1;
-        const char* e = getenv("XG_FREECAM_SWEEP");
+        const char* e = envText("XG_FREECAM_SWEEP");
         if (e && sscanf(e, "%d,%d,%d", &sw.first, &sw.gap, &sw.cycles) == 3 && sw.cycles > 0) sw.on = 1;
     }
     if (!sw.on || (int)now < sw.first) return 0;
@@ -430,7 +431,7 @@ int pcFirstPersonView(VECTOR* eye, VECTOR* at, s16* spriteHeading, int playerCon
  * 20-42 degree tilt and half a turn), gives the camera's whole range. */
 static void roomBand(double heading, double zoom, double* lo, double* hi) {
     static int field = -2, row = -1, limits = -1;
-    if (limits < 0) { const char* e = getenv("XG_FREECAM_LIMITS"); limits = e && *e == '1'; }
+    if (limits < 0) limits = envFlag("XG_FREECAM_LIMITS");
     if (!limits) { *lo = PITCH_MIN; *hi = PITCH_MAX; return; }
     if (field != (int)fieldMapNumber) {
         field = (int)fieldMapNumber; row = -1;
@@ -475,7 +476,7 @@ static int turnBand(double gHeading, double gPitch, double turn, double zoom, do
  * a sweep (it would change what the sweep measures); XG_FREECAM_FADE=0 turns it off (A/B). */
 int pcFreeCameraActive(void) {
     static int fade = -1;
-    if (fade < 0) { const char* e = getenv("XG_FREECAM_FADE"); fade = !(e && *e == '0'); }
+    if (fade < 0) fade = envFlagOr("XG_FREECAM_FADE", 1);
     return !look.active && fade && !sw.on && fc.blend > 0 &&
            (fabs(fc.turn) > 0.03 || fabs(fc.pitch - fc.gamePitch) > 0.03 || fabs(fc.zoom - 1) > 0.02) &&
            pcFreeCameraWallTransparency();
@@ -564,10 +565,10 @@ void pcFieldCamera(VECTOR* eye, VECTOR* at) {
     eye->vy = at->vy + (int32_t)(gy + (fy - gy) * b);
     eye->vz = at->vz + (int32_t)(gz + (fz - gz) * b);
     static int walls = -1;
-    if (walls < 0) { const char* w = getenv("XG_FREECAM_WALLS"); walls = w && *w == '1'; }
+    if (walls < 0) walls = envFlag("XG_FREECAM_WALLS");
     if (walls) wallClip(at, eye, dt);
     static int trace = -1;
-    if (trace < 0) { const char* t = getenv("XG_FREECAM_TRACE"); trace = t && *t == '1'; }
+    if (trace < 0) trace = envFlag("XG_FREECAM_TRACE");
     if (trace)
         fprintf(stderr, "freecam trace: vb %u free %d blend %.3f turn %.2f pitch %.2f zoom %.3f clip %.2f game %.2f %.2f %.1f "
                         "eye %d %d %d at %d %d %d\n", now, free, fc.blend, fc.turn * 180 / M_PI, fc.pitch * 180 / M_PI, fc.zoom,
@@ -609,7 +610,7 @@ static void cross3(const double a[3], const double b[3], double out[3]) {
 }
 int pcFieldLookAtPrecise(MATRIX* m, double exactT[3], const VECTOR* eye, const VECTOR* at, const VECTOR* up) {
     static int on = -1;
-    if (on < 0) { const char* e = getenv("XG_PRECISE_CAMERA"); on = !(e && *e == '0'); }
+    if (on < 0) on = envFlagOr("XG_PRECISE_CAMERA", 1);
     if (!on) return 0;
     const s32* pe = &eye->vx;
     const s32* pa = &at->vx;
@@ -661,7 +662,7 @@ void pcWorldCameraFrame(void) {
     wc.turn = 0;
     static int start = 1;
     if (start) {   /* XG_WORLDCAM=tilt,zoom (tests): degrees from the game's pitch, distance factor */
-        const char* e = getenv("XG_WORLDCAM");
+        const char* e = envText("XG_WORLDCAM");
         double t = 0, z = 1;
         if (e && sscanf(e, "%lf,%lf", &t, &z) >= 1) { wc.tilt = t * M_PI / 180; wc.zoom = z; }
         start = 0;

@@ -9,12 +9,19 @@
  * slot saved between safe points (STATE_FLAG_EXACT): the portable state and
  * the moment of the save both read back, the file still an ordinary portable
  * slot to a reader that skips the header's thumbnail size, a damaged section
- * costing the moment and the picture only. */
+ * costing the moment and the picture only. This installation's MAC (xg-89ft.5):
+ * a state it writes carries it and reads back trusted; a changed byte, a
+ * damaged tag, a state without one or another installation's (a key of its
+ * own) is not trusted; the key file is the user's alone; a filed schema's MAC
+ * beside it, trusted until it changes. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <SDL3/SDL.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 #include "system/statecodec.h"
 #include "system/statefile.h"
@@ -132,10 +139,13 @@ static void exactChecks(const char* path, const StateHeader* h, const uint8_t* t
         CHECK(256 + tp + bp < size && stateUnpack(file + 256 + tp, bp, old, BODY_SIZE));
         CHECK(memcmp(old, body, BODY_SIZE) == 0);
         CHECK(memcmp(file + 256 + tp + bp, "XGCANON", 8) == 0);
-        CHECK(memcmp(file + 256 + tp - 8 - (le32(file + 256 + tp - 8)) + 8, "XGEXACT", 8) == 0);
+        /* the MAC's section last in what the header calls the packed thumbnail, the moment's before it */
+        size_t macAt = 256 + tp - 56;
+        CHECK(memcmp(file + macAt, "XGMAC\0\0", 8) == 0 && le32(file + 256 + tp - 8) == 56);
+        CHECK(memcmp(file + macAt - le32(file + macAt - 8), "XGEXACT", 8) == 0);
 
         /* The section's size damaged: no moment and no picture, the safe point's state as before. */
-        file[256 + tp - 8] ^= 0x40;
+        file[macAt - 8] ^= 0x40;
         put(path, file, size);
         CHECK(!stateFileReadExactHeader(path, &e));
         back = (uint8_t*)1;
@@ -180,7 +190,99 @@ static void refused(const char* name, const char* path, const uint8_t* file, siz
     CHECK(SDL_RemovePath(path));
 }
 
+/* The MAC (xg-89ft.5): what a load trusts of a state this process's key wrote, and of others. */
+static int imageTrusted(const char* path) {
+    StateFileImage f;
+    char why[200];
+    if (!stateFileImageRead(path, &f, why, sizeof why)) return -1;
+    int trusted = f.trusted;
+    stateFileImageFree(&f);
+    return trusted;
+}
+
+static void macChecks(const char* path, const char* base, const char* self, const StateHeader* h, const uint8_t* thumb,
+                      const uint8_t* body) {
+    char why[256], other[1200], key[1200];
+    CHECK(stateFileWrite(path, h, thumb, body, why, sizeof why));
+    CHECK(imageTrusted(path) == 1 && stateFileTrusted(path));
+    StateFileImage f;
+    CHECK(stateFileImageRead(path, &f, why, sizeof why));
+    StateHeader back;
+    uint8_t* bodyBack = NULL;
+    CHECK(f.trusted && stateFileImageBody(&f, 0, &back, &bodyBack, why, sizeof why) && bodyBack != NULL &&
+          memcmp(bodyBack, body, (size_t)h->bodySize) == 0 && back.vblank == h->vblank);
+    free(bodyBack);
+    stateFileImageFree(&f);
+    size_t size = 0;
+    uint8_t* file = SDL_LoadFile(path, &size);
+    CHECK(file != NULL && size > 256 + 56);
+    if (file != NULL && size > 256 + 56) {
+        size_t tp = le32(file + 216), macAt = 256 + tp - 56;
+        CHECK(memcmp(file + macAt, "XGMAC\0\0", 8) == 0);
+        /* one byte changed anywhere the raw path trusts: the header (a label byte), the body, the tag */
+        size_t at[3] = {84 + 2, size - 5, macAt + 16 + 7};
+        for (int k = 0; k < 3; k++) {
+            file[at[k]] ^= 0x10;
+            put(path, file, size);
+            CHECK(imageTrusted(path) == 0);
+            file[at[k]] ^= 0x10;
+        }
+        /* without the section (a state from before the MAC, or one it was cut from): readable, not trusted */
+        uint8_t* bare = malloc(size);
+        if (bare != NULL) {
+            memcpy(bare, file, macAt);
+            memcpy(bare + macAt, file + macAt + 56, size - macAt - 56);
+            uint32_t tp2 = (uint32_t)(tp - 56);
+            for (int i = 0; i < 4; i++) bare[216 + i] = (uint8_t)(tp2 >> (8 * i));
+            put(path, bare, size - 56);
+            free(bare);
+            CHECK(imageTrusted(path) == 0);
+            bodyBack = NULL;
+            CHECK(stateFileRead(path, &back, &bodyBack, why, sizeof why) && memcmp(bodyBack, body, (size_t)h->bodySize) == 0);
+            free(bodyBack);
+        }
+        put(path, file, size);
+        CHECK(imageTrusted(path) == 1);
+    }
+    SDL_free(file);
+#ifndef _WIN32
+    /* Another installation's state: written by this program with a key of its own. */
+    snprintf(other, sizeof other, "%s-other.xgs", base);
+    snprintf(key, sizeof key, "%s-other.key", base);
+    char cmd[4000];
+    snprintf(cmd, sizeof cmd, "XG_STATE_KEY='%s' '%s' --write '%s'", key, self, other);
+    CHECK(system(cmd) == 0);
+    CHECK(imageTrusted(other) == 0); /* readable, never raw here */
+    SDL_PathInfo info;
+    CHECK(SDL_GetPathInfo(key, &info) && info.size == 32);
+    struct stat st;
+    CHECK(stat(key, &st) == 0 && (st.st_mode & 077) == 0); /* the user's alone */
+    /* a key file others may read is not used: another key is made in its place */
+    chmod(key, 0644);
+    snprintf(cmd, sizeof cmd, "XG_STATE_KEY='%s' '%s' --write '%s'", key, self, other);
+    CHECK(system(cmd) == 0);
+    CHECK(stat(key, &st) == 0 && (st.st_mode & 077) == 0);
+    SDL_RemovePath(other);
+    SDL_RemovePath(key);
+#else
+    (void)base;
+    (void)self;
+    (void)other;
+    (void)key;
+#endif
+}
+
 int main(int argc, char** argv) {
+    if (argc > 2 && strcmp(argv[1], "--write") == 0) { /* macChecks: a state of another installation's key */
+        static uint8_t b[64];
+        StateHeader h;
+        memset(&h, 0, sizeof h);
+        memcpy(h.region, "US", 3);
+        h.bodySize = sizeof b;
+        h.bodyHash = stateHash(b, sizeof b, 0);
+        char why[256];
+        return stateFileWrite(argv[2], &h, NULL, b, why, sizeof why) ? 0 : 1;
+    }
     if (argc > 1 && strcmp(argv[1], "--image") == 0) { /* for tools/state_schema.py's identity of this file */
         printf("image %s bias %llx build %s path %s\n", stateImageIdText(), (unsigned long long)stateImageBias(),
                stateBuildText(), stateImagePath() ? stateImagePath() : "-");
@@ -192,6 +294,10 @@ int main(int argc, char** argv) {
     snprintf(path, sizeof path, "%s.xgs", base);
     snprintf(badMagic, sizeof badMagic, "%s-magic.xgs", base);
     snprintf(badFormat, sizeof badFormat, "%s-format.xgs", base);
+    /* this run's key in a file of its own (never the user's settings folder) */
+    char keyPath[1200];
+    snprintf(keyPath, sizeof keyPath, "%s.key", base);
+    SDL_setenv_unsafe("XG_STATE_KEY", keyPath, 1);
 
     static uint8_t thumb[THUMB_W * THUMB_H * 3], body[BODY_SIZE];
     for (size_t i = 0; i < sizeof thumb; i++) thumb[i] = (uint8_t)(i * 29 + 3);
@@ -343,7 +449,10 @@ int main(int argc, char** argv) {
     size_t portSize = 0;
     uint8_t* portFile = SDL_LoadFile(portPath, &portSize);
     CHECK(portFile != NULL && portSize > size);
-    CHECK(portFile != NULL && memcmp(portFile + 256, file + 256, size - 256) == 0); /* the same thumbnail and body */
+    /* the same thumbnail and body (the MAC's tag apart: it covers the trailer too) */
+    size_t tagAt = 256 + le32(file + 216) - 56 + 16;
+    CHECK(portFile != NULL && memcmp(portFile + 256, file + 256, tagAt - 256) == 0 &&
+          memcmp(portFile + tagAt + 32, file + tagAt + 32, size - tagAt - 32) == 0);
     CHECK(portFile != NULL && memcmp(portFile + size, "XGCANON", 8) == 0);           /* then the trailer */
     CHECK(stateFileReadHeader(portPath, &r, NULL) && r.flags == (STATE_FLAG_STEPPED | STATE_FLAG_PORTABLE));
     bodyBack = NULL;
@@ -393,6 +502,26 @@ int main(int argc, char** argv) {
     CHECK(jsonBack != NULL && jsonSize == strlen(json) && memcmp(jsonBack, json, jsonSize) == 0);
     CHECK(jsonBack != NULL && jsonBack[jsonSize] == 0);
     free(jsonBack);
+    /* filed by this installation: its MAC beside it; a changed MAC, or none, is not this installation's */
+    {
+        int trusted = 0;
+        char macPath[1300];
+        snprintf(macPath, sizeof macPath, "%s.mac", schemaPath);
+        CHECK(stateSchemaFileReadTrusted(schemaPath, &jsonBack, &jsonSize, &trusted, why, sizeof why) && trusted);
+        free(jsonBack);
+        size_t macSize = 0;
+        uint8_t* mac = SDL_LoadFile(macPath, &macSize);
+        CHECK(mac != NULL && macSize == 48 && memcmp(mac, "XGSMAC", 6) == 0);
+        if (mac != NULL && macSize == 48) {
+            mac[40] ^= 1;
+            put(macPath, mac, macSize);
+            CHECK(stateSchemaFileReadTrusted(schemaPath, &jsonBack, &jsonSize, &trusted, why, sizeof why) && !trusted);
+            free(jsonBack);
+            mac[40] ^= 1;
+            put(macPath, mac, macSize);
+        }
+        SDL_free(mac);
+    }
     size_t packedSize = 0;
     uint8_t* packed = SDL_LoadFile(schemaPath, &packedSize);
     CHECK(packed != NULL && packedSize > 16 && memcmp(packed, "XGSCHEMA", 8) == 0 && packed[8] == strlen(json));
@@ -408,12 +537,16 @@ int main(int argc, char** argv) {
     }
     SDL_free(packed);
     CHECK(SDL_RemovePath(schemaPath));
+    snprintf(tmp, sizeof tmp, "%s.mac", schemaPath);
+    CHECK(SDL_RemovePath(tmp));
     snprintf(schemaPath, sizeof schemaPath, "%s-schemas", base);
     CHECK(SDL_RemovePath(schemaPath));
 
     SDL_free(file);
+    macChecks(path, base, argv[0], &h, thumb, body);
     CHECK(SDL_RemovePath(path));
     CHECK(!SDL_GetPathInfo(path, NULL) && !SDL_GetPathInfo(badMagic, NULL) && !SDL_GetPathInfo(badFormat, NULL));
+    SDL_RemovePath(keyPath);
 
     if (failures) {
         printf("statefiletest: %d failures\n", failures);

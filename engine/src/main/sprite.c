@@ -19,7 +19,7 @@
 #include "pc_convert.h"
 #include "pc_interpolation.h"
 #include "pc_scene.h"
-int pcGameplaySpritePrecise(void); /* Enhanced (xg-hbc.19.3), port/src/system/gameplay.c */
+#include "pc_gameplay.h"
 #define pcSpritePrecise pcGameplaySpritePrecise()
 s32 pcSpriteGravityScaled(s32 gravity, s32 timeScale);
 

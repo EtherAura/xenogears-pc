@@ -46,10 +46,6 @@ extern void startCharacterJumpToEnemy(u8 entity);
 extern void moveEntityToOtherEntity(u8 entity, u8 target);
 extern u8 battleInputButton; /* battle menu input (1 down, 3 up, 4 confirm, 5 cancel) */
 extern void initBattleG3Array(void);
-#ifdef PLATFORM_PC
-int pcVersusEnemyItemMenu(void);
-int pcVersusEnemyItemTarget(u8 entity, u16 flags);
-#endif
 extern void setupGearSpecialMenu(u8 entity, u8* ids, u16* costs);
 extern void updateGearSpecialMenuCursor(u8 entity, u8 cursor);
 extern void drawCircleMenuChi_updateSub4(s32 x, s32 y, s32* a, u8* b);
@@ -70,7 +66,6 @@ extern u8 battlePartyCharacterIds[]; /* main: party slot -> character */
  * copy of the party (entities 3-5, port/src/game/battle/mirror.c) is its
  * member, past this array's party (BATTLE_CHARACTER, include/battle/battle.h). */
 #ifdef PLATFORM_PC
-int pcVersusMirrorSlot(s32 entity);
 #define COMBO_CHARACTER(entity) (pcVersusMirrorSlot(entity) ? BATTLE_CHARACTER(entity) : battlePartyCharacterIds[entity])
 #else
 #define COMBO_CHARACTER(entity) battlePartyCharacterIds[entity]

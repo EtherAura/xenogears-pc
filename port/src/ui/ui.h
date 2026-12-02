@@ -85,6 +85,10 @@
  *   shot <name>             write the presented picture (the menu on it) as
  *                           <XG_DUMP_PRESENT or XG_DUMP_FRAMES dir>/<name>.png
  *   close                   close the menu
+ *   preset <name>           apply a preset as its Apply button does (its
+ *                           English name: Faithful, Enhanced (Hard Mode)...,
+ *                           My setup); preset save: Save my current setup;
+ *                           preset reset: Reset all to defaults
  *   background <ms>         the system's "to the background" (SDL's app
  *                           lifecycle events), and "back" ms later
  *   setup-folder <dir>      the setup screen: search a folder for images
@@ -118,6 +122,8 @@
  * clock stands still, the sound fades out and back, nothing is drawn.
  */
 
+#include "gpu/gpu.h" /* GpuOverlayDevice */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -139,6 +145,9 @@ union SDL_Event;
  *                      --menu): opens with Presets shown and cursor on Start */
 enum { UI_SETUP_NO_DISC = 1, UI_SETUP_BIOS = 2, UI_SETUP_STARTUP = 4 };
 int uiDiscSetup(const char* region, int flags, char* chosen, unsigned long size);
+/* After uiDiscSetup returned 0: 1 when it closed for a starting disc of the other release (US or JP),
+ * saved as disc and disc2, with the folder it searched in `folder` (main.c startChosenRelease). */
+int uiDiscSetupReleaseSwitch(char* folder, unsigned long size);
 
 /* Only in a build with the updater (XG_UPDATER; port/src/update/update_check.h): before
  * kernelMain while update_check is ask: the question, once, in a window of the
@@ -158,18 +167,12 @@ int uiIsOpen(void);
  * wait: show a confirmation before returning. NULL clears a status. */
 void uiNetplayNotice(const char* text, int wait);
 
-/* port/src/gpu/vk.c: the device the menu draws with (given once it exists),
- * the menu's part of the present pass (cmd a VkCommandBuffer inside the
- * pass's rendering, w x h the target, format its VkFormat; nothing while the
- * menu is closed), and its end, before the device goes. */
-typedef struct {
-    void* getInstanceProcAddr; /* PFN_vkGetInstanceProcAddr */
-    void* instance;            /* VkInstance */
-    void* physical;            /* VkPhysicalDevice */
-    void* device;              /* VkDevice */
-    unsigned queueFamily;
-    void* queue;               /* VkQueue */
-} UiVulkan;
+/* The menu as one of the GPU layer's overlays (gpu.h GpuOverlay; main.c adds
+ * it): the device it draws with (given once it exists), its part of the
+ * present pass (cmd a VkCommandBuffer inside the pass's rendering, w x h the
+ * target, format its VkFormat; nothing while the menu is closed), and its
+ * end, before the device goes. */
+typedef GpuOverlayDevice UiVulkan;
 void uiVulkanReady(const UiVulkan* dev);
 void uiRecord(void* cmd, int w, int h, int format, const int* movieRect);
 void uiVulkanShutdown(void);

@@ -4,6 +4,7 @@
 #include "main/memory.h"
 #include "battle/battle.h"
 #include "battle_fx_screen_ripple/battle_fx_screen_ripple.h"
+#include "fxview.h"
 extern u8 fxScreenRippleAnimatePhase;
 extern OTag* fxScreenRippleOT;
 Fx08Effect* createBattleStartEffect(void);

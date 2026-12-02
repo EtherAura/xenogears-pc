@@ -12,6 +12,7 @@
 #include "pc_gameplay.h"
 #include "pc_slide.h"
 #include "pc_speedup.h"
+#include "pc_game.h"
 
 void getTriangleNormalAndAdjustY(SVECTOR* vec0, SVECTOR* vec1, SVECTOR* vec2, SVECTOR* outputPosition, VECTOR* pOutputTriangleNormal);
 s32 updateEntityEventCode3Sub3Sub2(s16 angle, SVECTOR* edge, VECTOR* delta, s32 unused);
@@ -112,7 +113,7 @@ void updatePartyFileSet(void);
 void processLoadedPartyFiles(void);
 void runMenuReturnScript(void);
 void loadGameModeOverlay(s32 mode);
-void func_80281204(s32 encounter);
+void logFieldDebugEncounter(s32 encounter);
 s32 updateEntityEventCode3Sub3Sub1(VECTOR* delta, VECTOR* position, sFieldScriptEntity* entity, SVECTOR* edge, SVECTOR* hit, s32 mode, u32* flags);
 s32 length2d(s32 x, s32 y);
 extern s16 compassQuadCornersX[9][4];            /* quad shapes: corner x */
@@ -148,9 +149,6 @@ extern TILE fieldMenuFadeTiles[2];
 extern DR_MODE fieldMenuFadeDrawModes[2];
 extern RECT fieldMenuMoveRect;
 void clearFieldOrderingTable(void);
-#ifdef PLATFORM_PC
-void pcFieldWideMenu(s32 open); /* port/src/game/field/wide.c */
-#endif
 void flushFrame(void);
 void EnterCriticalSection(void);               /* EnterCriticalSection */
 void FlushCache(void);
@@ -268,13 +266,9 @@ void bootField(void) {
     fieldBootedOnce = 1;
     waitReadCompletion(0);
     setCurrentDirectory(4, 0);
-#ifdef PLATFORM_PC
-    pcSlideEdgeLoader(PC_SLIDE_LOADER_INIT);
-#endif
+    PC_ONLY(pcSlideEdgeLoader(PC_SLIDE_LOADER_INIT));
     initFieldData();
-#ifdef PLATFORM_PC
-    pcSlideEdgeLoader(PC_SLIDE_LOADER_OFF);
-#endif
+    PC_ONLY(pcSlideEdgeLoader(PC_SLIDE_LOADER_OFF));
     loadFieldGraphics();
     fieldTransitionInProgress = 1;
     if (NumMechas != 0) {
@@ -348,13 +342,9 @@ void bootField(void) {
         if (savedMusicInstance != 0) {
             updateMusicState2Var2 = 1;
         }
-#ifdef PLATFORM_PC
-        pcSlideEdgeLoader(PC_SLIDE_LOADER_MUSIC);
-#endif
+        PC_ONLY(pcSlideEdgeLoader(PC_SLIDE_LOADER_MUSIC));
         playMusic(currentlyPlayingMusic, 1);
-#ifdef PLATFORM_PC
-        pcSlideEdgeLoader(PC_SLIDE_LOADER_OFF);
-#endif
+        PC_ONLY(pcSlideEdgeLoader(PC_SLIDE_LOADER_OFF));
     } else {
         clearMusic2();
     }
@@ -453,9 +443,7 @@ found_entry:
     if (found) {
         op9DVar1.m10C_battleMusicId = op9DVar1.mEC_encounterMusicIds[i];
         requestedBattleConfig = i;
-#ifdef PLATFORM_PC
-        pcGameplayRandomBattle(i); /* a random battle, for the reward settings */
-#endif
+        PC_ONLY(pcGameplayRandomBattle(i)); /* a random battle, for the reward settings */
         battleInitVar1 = 0;
         if (mechaOverlayLoadingMode == 0) {
             loadGameModeOverlay(2);
@@ -463,7 +451,7 @@ found_entry:
         playMusicAuthorized = 0;
         bBattleSequenceInitialized = 1;
         if (fieldDebugDisable == 0) {
-            func_80281204(i);
+            logFieldDebugEncounter(i);
         }
     }
     FALLOFF_RETURN(0); /* result unused */
@@ -594,11 +582,6 @@ static const char* const menuOverlayModules[7] = {
 #endif
 
 /* open the field menu g_menuIdToOpen: free the field VRAM/heap, run enterMenu, reload */
-#ifdef PLATFORM_PC
-/* port/src/game/field/resume.c: openFieldMenu's locals across the menu */
-void pcFieldMenuKeep(void* menuBuffer, uptr heapTop, void* walkMeshCopy, void* mechaState, u32 sfxLoops, s32 wideKind);
-s32 pcFieldMenuTake(void** menuBuffer, uptr* heapTop, void** walkMeshCopy, void** mechaState, u32* sfxLoops, s32* wideKind);
-#endif
 
 void openFieldMenu(void) {
     RECT rect;
@@ -624,9 +607,7 @@ void openFieldMenu(void) {
     if (g_menuIdToOpen == 0x80 && g_menuDisabled != 0) {
         return;
     }
-#ifdef PLATFORM_PC
-    pcTransitionMenu((g_menuIdToOpen & 0x7F) == 0); /* Speedup transitions: the main menu's way in */
-#endif
+    PC_ONLY(pcTransitionMenu((g_menuIdToOpen & 0x7F) == 0)); /* Speedup transitions: the main menu's way in */
     setlen(&fieldMenuFadeTiles[0], 3);
     setcode(&fieldMenuFadeTiles[0], 0x60);
     SetSemiTrans(&fieldMenuFadeTiles[0], 1);
@@ -914,9 +895,7 @@ void openFieldMenu(void) {
     g_menuIdToOpen = 0xFF;
     initFontSystem();
     g_menuOpenCount = 0;
-#ifdef PLATFORM_PC
-    pcTransitionMenu(0); /* the field has the screen back */
-#endif
+    PC_ONLY(pcTransitionMenu(0)); /* the field has the screen back */
 }
 
 /* set the four UVs of a POLY_FT4, each clamped to 0..255 */

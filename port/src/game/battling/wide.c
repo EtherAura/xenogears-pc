@@ -44,11 +44,11 @@
 #include "gte.h"
 #include "battling/battling.h"
 #include "pc_effect.h"
+#include "pc_game.h"
+#include "pc_host.h"
 
 s32 getAngleCos(s32 angle);
 s32 getAngleSin(s32 angle);
-void pcWideBattlingGroundCells(OTag* ot, s32 camX, s32 camZ, const u8* wideStart, const u8* wideEnd);
-const char* portOption(const char* name);
 
 extern u8 battlingArenaRowStarts[];  /* per map row: the arena's first column */
 extern u8 battlingArenaRowEnds[];  /* per map row: its last column */

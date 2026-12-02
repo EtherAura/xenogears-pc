@@ -15,7 +15,7 @@
  */
 
 #ifdef PLATFORM_PC
-#include "common.h"
+#include <common.h> /* <>: the including engine's own (engine/include forwards here) */
 
 /* A relocation table as doPointerRelocation takes it ([u32 n] then n u32
  * offsets from the table's start) as native pointers: a new heap block

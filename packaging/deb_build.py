@@ -18,7 +18,7 @@ version, amd64, the file name xenogears-pc_<version>_amd64.deb, the /usr
 prefix, Depends from dpkg-shlibdeps and libvulkan1. Anything else is refused
 before any command runs, as is an --out-dir that already holds one of the
 three names below. The tag is checked by packaging/deb_assets.py's rule
-(vYYYY.MM.N, N from 0).
+(vYYYY.MM.N through v2026.11.40, or vYYYY.MM.DD.R from v2026.12.01.0).
 
 The steps, each named in the failure message when it fails:
 
@@ -391,7 +391,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--build-dir", type=Path, required=True,
                     help="the configured Release build of both engines, -DXG_ENGINE=both (CMakeCache.txt)")
-    ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N")
+    ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N or vYYYY.MM.DD.R")
     ap.add_argument("--out-dir", type=Path, required=True, help="where the .deb and its companions go")
     ap.add_argument("--audit-source", type=Path,
                     help="audit the packaged executable using this source tree's auditor and retail modules")

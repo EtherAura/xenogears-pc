@@ -234,6 +234,9 @@ struct StateSchema {
     int64_t rulesLanguage, revision;
     StRule* rules;
     int32_t ruleCount;
+    int64_t signatures; /* the format of its "sig"s (ST_SIG_FORMAT), 0: a schema from before them */
+    const char** symbolSigs; /* "symbol_sigs": the signatures of code known by its symbols alone */
+    Map symbolSigByName;
 };
 
 #define FN_AMBIGUOUS (-2)
@@ -285,6 +288,7 @@ static int loadTypes(StateSchema* s, const JsonDoc* d, JsonRef types) {
         t->size = intOr(d, r, "size", 0);
         t->isSigned = jsonType(d, jsonGet(d, r, "signed")) == JSON_TRUE;
         t->fn = jsonType(d, jsonGet(d, r, "fn")) == JSON_TRUE;
+        t->sig = stringOr(&s->arena, d, r, "sig");
         t->to = typeRef(s, d, r, "to");
         t->of = typeRef(s, d, r, "of");
         t->n = intOr(d, r, "n", 0);
@@ -498,6 +502,7 @@ static int loadFuncs(StateSchema* s, const JsonDoc* d, JsonRef funcs) {
         f->name = name ? name : "";
         f->addr = (uint64_t)intOr(d, r, "addr", 0) + s->bias;
         f->retail = intOr(d, r, "retail", ST_NO_RETAIL);
+        f->sig = stringOr(&s->arena, d, r, "sig");
         funcIdentity(f->name, f->retail, buf, sizeof buf);
         f->id = arenaString(&s->arena, buf);
         if (!f->id || !mapPut(&s->funcByAddr, f->addr, NULL, i, 1) || !putName(&s->retailByName, f->name, i, 1)) {
@@ -870,6 +875,22 @@ static int loadRules(StateSchema* s, const JsonDoc* d, JsonRef obj) {
     return 1;
 }
 
+/* "symbol_sigs": {symbol name: signature} of code known by its symbols alone; absent before signatures. */
+static int loadSymbolSigs(StateSchema* s, const JsonDoc* d, JsonRef obj) {
+    int32_t n = jsonType(d, obj) == JSON_OBJECT ? jsonCount(d, obj) : 0;
+    s->symbolSigs = arenaAlloc(&s->arena, (size_t)n * sizeof *s->symbolSigs + 1);
+    if (!s->symbolSigs) return 0;
+    int32_t k = 0;
+    for (JsonRef r = n ? jsonFirst(d, obj) : JSON_NONE; r != JSON_NONE; r = jsonNext(d, r)) {
+        if (jsonType(d, r) != JSON_STRING) continue; /* (statecanon sigs_at: a string, or none) */
+        const char* name = arenaString(&s->arena, jsonKey(d, r));
+        s->symbolSigs[k] = arenaString(&s->arena, jsonString(d, r));
+        if (!name || !s->symbolSigs[k] || !putName(&s->symbolSigByName, name, k, 1)) return 0;
+        k++;
+    }
+    return 1;
+}
+
 StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char* err, size_t errSize) {
     JsonDoc* d = jsonParse(json, n, err, errSize);
     if (!d) {
@@ -890,13 +911,16 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
         s->exe = exe ? exe : "";
         const char* image = stringOr(&s->arena, d, jsonGet(d, root, "image"), "id");
         s->imageId = image ? image : "";
+        JsonRef sigs = jsonGet(d, root, "signatures");
+        s->signatures = isType(d, sigs, JSON_INT) ? jsonInt(d, sigs) : 0;
         ok = loadTypes(s, d, jsonGet(d, root, "types")) && loadTypeNames(s, d, jsonGet(d, root, "type_names")) &&
              loadVars(s, d, jsonGet(d, root, "variables")) && loadFuncs(s, d, jsonGet(d, root, "functions")) &&
              loadSymbols(s, d, jsonGet(d, root, "symbols")) &&
              loadRanges(s, d, jsonGet(d, root, "sections"), &s->sections, &s->sectionCount) &&
              loadRanges(s, d, jsonGet(d, root, "regions"), &s->regions, &s->regionCount) &&
              loadHeapTypes(s, d, jsonGet(d, root, "heap_types")) && loadCounted(s, d, jsonGet(d, root, "counted")) &&
-             loadUnions(s, d, jsonGet(d, root, "unions")) && loadRules(s, d, jsonGet(d, root, "rules"));
+             loadUnions(s, d, jsonGet(d, root, "unions")) && loadRules(s, d, jsonGet(d, root, "rules")) &&
+             loadSymbolSigs(s, d, jsonGet(d, root, "symbol_sigs"));
     }
     if (ok) {
         JsonRef ro = jsonGet(d, root, "ro");
@@ -981,7 +1005,7 @@ void stateSchemaFree(StateSchema* s) {
     if (!s) return;
     Map* maps[] = {&s->typeByTid, &s->typeNames, &s->varById, &s->varByName, &s->varPlatform, &s->funcByAddr,
                    &s->funcById, &s->retailByName, &s->symAddr, &s->textByAddr, &s->heapByHash, &s->countedByType,
-                   &s->countedByName, &s->unionByType, &s->unionByName, &s->fnByRetail};
+                   &s->countedByName, &s->unionByType, &s->unionByName, &s->fnByRetail, &s->symbolSigByName};
     for (size_t i = 0; i < sizeof maps / sizeof maps[0]; i++) {
         mapFree(maps[i]);
     }
@@ -1056,6 +1080,11 @@ StRange stateSchemaScratch(const StateSchema* s, int32_t i) { return s->scratch[
 int32_t stateSchemaFuncCount(const StateSchema* s) { return s->funcCount; }
 const StFunc* stateSchemaFuncAt(const StateSchema* s, int32_t i) {
     return i >= 0 && i < s->funcCount ? &s->funcs[i] : NULL;
+}
+
+const StFunc* stateSchemaFuncAtAddress(const StateSchema* s, uint64_t addr) {
+    int32_t f = mapGet(&s->funcByAddr, addr, NULL);
+    return f >= 0 && f < s->funcCount ? &s->funcs[f] : NULL;
 }
 
 int stateSchemaFnIdentity(const StateSchema* s, uint64_t addr, char* out, size_t size) {
@@ -1225,6 +1254,127 @@ const StUnion* stateSchemaUnionNamed(const StateSchema* s, const char* name) {
 }
 
 int64_t stateSchemaRulesLanguage(const StateSchema* s) { return s->rulesLanguage; }
+int64_t stateSchemaSignatures(const StateSchema* s) { return s->signatures; }
+
+/* ---- signatures (statecanon sig_type_end, sig_parts, sig_class, sig_fits; tools/state_schema.py fn_sig) ---- */
+
+enum { SIG_MAX_PARAMS = 128, SIG_MAX_DEPTH = 64 };
+
+typedef struct {
+    size_t retEnd;                  /* the return type: sig[start, retEnd) */
+    int params;                     /* how many, -1: no prototype ("(?)") */
+    size_t at[SIG_MAX_PARAMS][2];   /* each parameter's type: sig[at[k][0], at[k][1]) */
+} SigParts;
+
+static long sigParts(const char* sig, size_t n, size_t i, SigParts* out, int depth);
+
+static long sigTypeEnd(const char* sig, size_t n, size_t i, int depth) {
+    if (i >= n || depth > SIG_MAX_DEPTH) return -1;
+    char c = sig[i];
+    if (c == 'v' || c == 'x') return (long)i + 1;
+    if (c == 'i' || c == 'u' || c == 'f' || c == 'b' || c == 'c' || c == 'a') {
+        size_t j = i + 1;
+        while (j < n && sig[j] >= '0' && sig[j] <= '9') j++;
+        if (c == 'a') return sigTypeEnd(sig, n, j, depth + 1);
+        return j > i + 1 ? (long)j : -1;
+    }
+    if (c == 'p') return sigTypeEnd(sig, n, i + 1, depth + 1);
+    if ((c == 's' || c == 'n') && i + 1 < n && sig[i + 1] == ':') {
+        const char* e = memchr(sig + i + 2, ';', n - (i + 2));
+        return e ? (long)(e - sig) + 1 : -1;
+    }
+    if (c == 'F') return sigParts(sig, n, i + 1, NULL, depth + 1);
+    return -1;
+}
+
+/* The signature at sig[i]: where it ends, -1 when it is not one; its parts in out (NULL: only where it ends). */
+static long sigParts(const char* sig, size_t n, size_t i, SigParts* out, int depth) {
+    long j = sigTypeEnd(sig, n, i, depth);
+    if (j < 0 || (size_t)j >= n || sig[j] != '(') return -1;
+    if (out) {
+        out->retEnd = (size_t)j;
+        out->params = 0;
+    }
+    size_t k = (size_t)j + 1;
+    if (k + 1 < n && sig[k] == '?' && sig[k + 1] == ')') {
+        if (out) out->params = -1;
+        return (long)k + 2;
+    }
+    if (k < n && sig[k] == ')') return (long)k + 1;
+    for (int count = 0;; count++) {
+        long e = k + 2 < n && memcmp(sig + k, "...", 3) == 0 ? (long)k + 3 : sigTypeEnd(sig, n, k, depth);
+        if (e < 0 || count >= SIG_MAX_PARAMS) return -1;
+        if (out) {
+            out->at[count][0] = k;
+            out->at[count][1] = (size_t)e;
+            out->params = count + 1;
+        }
+        if ((size_t)e < n && sig[e] == ',') {
+            k = (size_t)e + 1;
+        } else if ((size_t)e < n && sig[e] == ')') {
+            return e + 1;
+        } else {
+            return -1;
+        }
+    }
+}
+
+/* sig_class: how a value of type t (n bytes) travels in a call: "i" (an integer register), "p" (an address),
+ * "f" (a float register), else the type itself. */
+static const char* sigClass(const char* t, size_t n, size_t* len) {
+    *len = 1;
+    if (n && (t[0] == 'i' || t[0] == 'u' || t[0] == 'b')) return "i";
+    if (n && t[0] == 'p') return "p";
+    if (n == 2 && (memcmp(t, "f4", 2) == 0 || memcmp(t, "f8", 2) == 0)) return "f";
+    *len = n;
+    return t;
+}
+
+static int sigSameClass(const char* a, size_t an, const char* b, size_t bn) {
+    size_t x, y;
+    const char* ca = sigClass(a, an, &x);
+    const char* cb = sigClass(b, bn, &y);
+    return x == y && memcmp(ca, cb, x) == 0;
+}
+
+int stateSchemaSigFits(const char* want, const char* have) {
+    if (!want || !have) return 0;
+    if (strcmp(want, have) == 0) return 1;
+    size_t wn = strlen(want), hn = strlen(have);
+    SigParts w, h;
+    if (sigParts(want, wn, 0, &w, 0) != (long)wn || sigParts(have, hn, 0, &h, 0) != (long)hn) return 0;
+    /* the return: one of the kind its caller reads, or, where the pointer's type returns void, one in a register
+     * the caller can leave unread (an integer, an address, a float or double) */
+    if (!sigSameClass(want, w.retEnd, have, h.retEnd)) {
+        size_t len;
+        const char* hc = sigClass(have, h.retEnd, &len);
+        if (!(w.retEnd == 1 && want[0] == 'v') || len != 1 || (hc[0] != 'i' && hc[0] != 'p' && hc[0] != 'f')) return 0;
+    }
+    if (w.params < 0 || h.params < 0) return 1;
+    if (h.params > w.params) return 0;
+    for (int k = 0; k < h.params; k++) {
+        if (!sigSameClass(have + h.at[k][0], h.at[k][1] - h.at[k][0], want + w.at[k][0], w.at[k][1] - w.at[k][0])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+const char* stateSchemaSymbolSig(const StateSchema* s, const char* name) {
+    int32_t i = getName(&s->symbolSigByName, name);
+    return i == ST_NONE ? NULL : s->symbolSigs[i];
+}
+
+int stateSchemaSigFitsAt(const StateSchema* s, uint64_t addr, const char* want) {
+    const StFunc* f = stateSchemaFuncAtAddress(s, addr);
+    if (f) return stateSchemaSigFits(want, f->sig);
+    int32_t t = mapGet(&s->textByAddr, addr, NULL);
+    for (int32_t k = 0; t != ST_NONE && k < s->text[t].nameCount; k++) {
+        int32_t i = getName(&s->symbolSigByName, s->textNames[s->text[t].names + k]);
+        if (i != ST_NONE && stateSchemaSigFits(want, s->symbolSigs[i])) return 1;
+    }
+    return 0;
+}
 int64_t stateSchemaRevision(const StateSchema* s) { return s->revision; }
 int32_t stateSchemaRuleCount(const StateSchema* s) { return s->ruleCount; }
 const StRule* stateSchemaRuleAt(const StateSchema* s, int32_t i) {

@@ -6,14 +6,37 @@
  * and extras sandboxes keep independent encounter clocks. No random draws. */
 int pcGameplayEncounterTicks(int* fraction);
 /* The field's frame cap in vblanks (native 2, or 3/4 in the slower script
- * schedules): the Enhanced engine's 60 Hz experiment (field60=1, XG_FIELD60)
- * halves it (docs/ENGINE_PLAN.md, xg-hbc.6); the Original never calls this. */
+ * schedules): the Enhanced engine's 60 Hz field (field60=1, XG_FIELD60)
+ * halves it (docs/ENGINE_PLAN.md, xg-hbc.6; engine/src/field/f_80072140.c);
+ * the Original never calls this. */
 int pcGameplayFieldFrameVBlanks(int native);
+/* The Enhanced engine's 60 Hz field on (field60), and its 20 and 15 fps rooms
+ * at 60 Hz too (field60slow). */
+int pcGameplayField60(void);
+int pcGameplayField60Slow(void);
+/* A 60 Hz field frame of a 20 or 15 fps room: the sprites' speed and gravity
+ * keep more bits (engine/src/main/sprite_actor.c), set and cleared within one
+ * field frame (engine/src/field/f_80072140.c). */
+void pcGameplaySetSpritePrecise(int on);
+int pcGameplaySpritePrecise(void);
+/* The Enhanced engine's 60 Hz world map (worldmap60, XG_WORLDMAP60;
+ * engine/src/worldmap/w_80070CFC.c) and battle (battle60, XG_BATTLE60;
+ * port/src/game/battle/gearpose.c). */
+int pcGameplayWorldmap60(void);
+int pcGameplayBattle60(void);
+/* The Enhanced 60 Hz field's picture oracle (xg-hbc.19.3; engine/src/field/f_80072140.c):
+ * the drawing code adds what it draws into a slot's hash (XG_SWEEP_PICTURE FP lines). */
+enum { PC_FIELD_PIC_FADERS, PC_FIELD_PIC_PARTICLES, PC_FIELD_PIC_DIALOGS, PC_FIELD_PIC_DISTORT, PC_FIELD_PIC_GEARS,
+       PC_FIELD_PIC_TRANSITION, PC_FIELD_PIC_SCROLL, PC_FIELD_PIC_TASKS, PC_FIELD_PIC_COUNT };
+void pcFieldPicAdd(int slot, int value);
 /* The Enhanced 60 Hz field's off-tick frames (engine/src/field): the dialogue
  * text step (engine/src/main/dialog.c) skips them. Set around the field's
  * dialog drawing, 0 everywhere else. */
 void pcGameplaySetDialogStepSkip(int skip);
 int pcGameplayDialogStepSkip(void);
+/* ... and a frame between previewing the next page's clear draws no text lines (xg-hbc.19.5). */
+void pcGameplaySetDialogHideLines(int on);
+int pcGameplayDialogHideLines(void);
 /* A freshly loaded sBattleEntity for an enemy slot; never saved party data. */
 void pcGameplayEnemyStats(void* entity);
 void pcGameplayEnemyStatsForType(void* entity, int set, int type);
@@ -43,8 +66,12 @@ unsigned int pcGameplayDeathblowPractice(unsigned int character, unsigned int co
 void pcGameplayDialogueText(const void* window, const unsigned char* text, int twoByteLead);
 int pcGameplayDialogueSteps(const void* window, int confirmHeld);
 int pcGameplayDialogueAuto(int context, int waiting, unsigned int now);
-/* The targeted enemy's HP and statuses (port/src/game/battle/enemyinfo.c). */
+/* The targeted enemy's HP and statuses (port/src/game/battle/enemyinfo.c):
+ * the setting, only enemies met before, and Select's tap (1 on its release
+ * without a chord; chord: set when another button joined it). */
 int pcGameplayEnemyInfo(void);
+int pcGameplayEnemyInfoKnown(void);
+int pcGameplaySelectTap(int previous, int held, int* chord);
 /* Retry a lost battle: the checkpoint as a battle starts (battleMain), the
  * Retry / Game over choice when its loop ends in a wipe the game would end
  * in its game over, and the restart where that game over would start
@@ -54,8 +81,17 @@ void pcRetryCheckpoint(void);
 void pcBattleRetryOffer(void);
 void pcBattleRetryDraw(void);
 int pcRetryRestore(void);
-/* Shared opt-in for other original-game fixes. The Deus fix defaults on. */
+/* The setting and its battle class (port/src/system/gameplay.c); the prompt
+ * offered only with this battle's checkpoint, Retry chosen (the gauntlet
+ * reads it), and chosen before the battle finishes (retry.c). */
+int pcGameplayBattleRetry(void);
+void pcGameplayBattleRetryClass(void);
+int pcRetryAvailable(void);
+int pcRetryArmed(void);
+void pcRetryArm(void);
+/* One shared opt-in for corrections to original-game defects. */
 int pcGameplayOriginalBugFixes(void);
+/* The Deus camera fix (defaults on; b_800B7C28.c). */
 int pcGameplayDeusCameraFix(void);
 /* Uninterrupted combos (F1 > Gameplay, default off): a Combo's deathblows go
  * one into the next, without the jump into the ready stance or, after the
@@ -118,6 +154,12 @@ void pcGauntletBattleOverHook(void);
 void pcGauntletSpaceGears(void);
 void pcGauntletFieldTick(void);
 int pcGauntletGameRoster(unsigned char* ids, unsigned char* hasGear, unsigned char* names, unsigned char* party);
+/* The platform's start of a run (port/src/system/gauntlet.c): the mode the
+ * kernel boots (-1 none); and the game's (port/src/game/main/gauntlet_boot.c):
+ * the chosen save's Gear parts and the run's music. */
+int pcGauntletBootMode(void);
+int pcGauntletRestoreSave(const unsigned char* block);
+void pcGauntletStartMusic(int id);
 #endif
 
 #endif

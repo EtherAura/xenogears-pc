@@ -7,6 +7,9 @@ stable identity), and back, with the schema of the build that saved it (tools/st
     tools/statecanon.py encode STATE.xgs SCHEMA_BUILD OUT.xgc      raw -> canonical
     tools/statecanon.py decode IN.xgc SCHEMA_BUILD TEMPLATE.xgs OUT.xgs   canonical -> raw
     tools/statecanon.py roundtrip STATE.xgs SCHEMA_BUILD [--out OUT.xgs]  both, then compare byte for byte
+    tools/statecanon.py convert STATE.xgs FROM_BUILD TO_BUILD TEMPLATE.xgs OUT.xgs   another build's, stackless
+With --key KEY (decode, convert, roundtrip --out) the state written carries the MAC of a test's key file
+(made when missing), so that the game run with XG_STATE_KEY=KEY loads it raw (statecheck.py sign).
 
 Identities (docs/CANONICAL_STATES.md section 2):
   - a game module variable: <module>:<retail address> (config/<ver>/symbols, or a splat label's own), else
@@ -35,6 +38,9 @@ import statecheck as sc  # noqa: E402 (the raw format's reader)
 
 FORMAT = 1
 RULES_LANGUAGE = 1  # the state rules' language (docs 17.2): fixed in the first canonical release
+# the format of the function signatures a schema records (its "signatures"; tools/state_schema.py fn_sig has the
+# grammar): a reader checks function pointers by them in a schema of this format only (absent: from before them)
+SIG_FORMAT = 1
 MASK64 = (1 << 64) - 1
 P1, P2, P3 = 0x9E3779B185EBCA87, 0xC2B2AE3D27D4EB4F, 0x165667B19E3779F9
 
@@ -72,6 +78,10 @@ def state_hash(data: bytes, seed: int = 0) -> int:
 
 STATE_ALIAS_KINDS = {"uptr": "addr", "sptr": "addr", "OTag": "otag"}
 HEAP_ALIAS_SPECS = {"uptr": "ptrs", "sptr": "ptrs", "OTag": "otags"}
+# Pointers to these never-defined types hold an address or a plain number, which their code checks before it
+# uses it: a conversion carries such a number as it is (Decoder.unfit; stateconvert.c numberPointee). hw.c's
+# queue keeps each event's argument so (a CD event's sequence number, a root counter's generation and index).
+NUMBER_POINTEES = frozenset({"HwEventArg"})
 
 
 def var_identity(v: dict) -> str:
@@ -104,6 +114,93 @@ def keyed_variables(variables: list) -> tuple[list, int]:
         taken.add(i)
         v["id"] = i
     return out, collisions
+
+
+SIG_MAX_PARAMS, SIG_MAX_DEPTH = 128, 64  # (stateschema.c's: a signature past them is none)
+
+
+def sig_type_end(sig: str, i: int, depth: int = 0) -> int:
+    """Where the type that starts at sig[i] ends (tools/state_schema.py fn_sig has the grammar), -1 if none does."""
+    n = len(sig)
+    if i >= n or depth > SIG_MAX_DEPTH:
+        return -1
+    c = sig[i]
+    if c in "vx":
+        return i + 1
+    if c in "iufbca":
+        j = i + 1
+        while j < n and "0" <= sig[j] <= "9":
+            j += 1
+        if c == "a":
+            return sig_type_end(sig, j, depth + 1)
+        return j if j > i + 1 else -1
+    if c == "p":
+        return sig_type_end(sig, i + 1, depth + 1)
+    if c in "sn" and sig.startswith(":", i + 1):
+        j = sig.find(";", i + 2)
+        return j + 1 if j >= 0 else -1
+    if c == "F":
+        parts = sig_parts(sig, i + 1, depth + 1)
+        return parts[2] if parts is not None else -1
+    return -1
+
+
+def sig_parts(sig: str, i: int = 0, depth: int = 0):
+    """The signature at sig[i]: (its return type, its parameters' types, where it ends), the parameters None where
+    it has no prototype ("(?)"), a variadic one's last "..."; None when it is not one."""
+    j = sig_type_end(sig, i, depth)
+    if j < 0 or not sig.startswith("(", j):
+        return None
+    ret, k, params = sig[i:j], j + 1, []
+    if sig.startswith("?)", k):
+        return ret, None, k + 2
+    if sig.startswith(")", k):
+        return ret, params, k + 1
+    while True:
+        e = k + 3 if sig.startswith("...", k) else sig_type_end(sig, k, depth)
+        if e < 0 or len(params) >= SIG_MAX_PARAMS:
+            return None
+        params.append(sig[k:e])
+        if sig.startswith(",", e):
+            k = e + 1
+        elif sig.startswith(")", e):
+            return ret, params, e + 1
+        else:
+            return None
+
+
+def sig_class(t: str) -> str:
+    """How a value of type t travels in a call, by its kind: in an integer register (integers, booleans, enums),
+    as an address (any pointer), in a float register (float, double); any other (a struct by value, a long
+    double, a complex number, a type not described, "...") only as itself."""
+    return "i" if t[:1] in ("i", "u", "b") else "p" if t[:1] == "p" else "f" if t in ("f4", "f8") else t
+
+
+def sig_fits(want: str, have) -> bool:
+    """Whether a function of signature have may be called through a pointer declared with signature want (both of
+    one schema, tools/state_schema.py fn_sig). The game C keeps functions in pointers of other types, cast: tables
+    of one type for functions of fewer or other parameters (model.c's primitive initialisers, the menu callbacks),
+    void* where the function takes its struct. So a function fits a pointer it can be called through as the game
+    calls it on the PC's ABIs (x86-64, AArch64: the caller passes the arguments, in registers by kind): every
+    parameter it takes one the pointer's type passes, of the same kind (sig_class: an integer, an address, a float;
+    a struct by value as that struct), none past them; and the value it returns one of the kind the caller reads,
+    or, where the pointer's type returns void, any the caller can leave unread (in a register: not a struct, whose
+    caller passes where it goes, nor a long double). A side without a prototype ("(?)", the game's K&R
+    declarations) is held to the return alone. A function without a signature (none recorded, a compiler's copy)
+    fits none."""
+    if have is None:
+        return False
+    if want == have:
+        return True
+    w, h = sig_parts(want), sig_parts(have)
+    if w is None or h is None or w[2] != len(want) or h[2] != len(have):
+        return False
+    wr, hr = sig_class(w[0]), sig_class(h[0])
+    if wr != hr and not (wr == "v" and hr in ("i", "p", "f")):
+        return False
+    if w[1] is None or h[1] is None:
+        return True
+    return len(h[1]) <= len(w[1]) and all(sig_class(a) == sig_class(b) for a, b in zip(h[1], w[1]))
 
 
 def state_bias(state: Path) -> int:
@@ -182,6 +279,10 @@ class Schema:
             if t.get("k") == "scratch":
                 self.scratch.append((v["addr"], v["addr"] + v["size"]))
         self.funcs = {f["addr"]: f for f in s["functions"]}
+        # whether its "sig"s are of the format sig_fits reads (0: a schema from before signatures), and those of the
+        # functions known by their symbols alone
+        self.signatures = s.get("signatures") if rule_int(s.get("signatures")) else 0
+        self.symbol_sigs = s.get("symbol_sigs") if isinstance(s.get("symbol_sigs"), dict) else {}
         self.func_by_id = {}
         by_retail = defaultdict(set)
         for f in s["functions"]:
@@ -289,6 +390,14 @@ class Schema:
             r = self.retail_fn.get(names[0])
             return f"fn:{r:08x}:{names[0]}" if r is not None else f"fn:{names[0]}"
         return None
+
+    def sigs_at(self, a):
+        """The signatures of the function at code address a: its own (none for a compiler's copy), or, for code
+        known by its symbols alone, each of its names' (symbol_sigs)."""
+        f = self.funcs.get(a)
+        if f is not None:
+            return [f["sig"]] if isinstance(f.get("sig"), str) else []
+        return [x for x in (self.symbol_sigs.get(n) for n in self.text_syms.get(a, ())) if isinstance(x, str)]
 
     def fn_address(self, ident):
         a = self.func_by_id.get(ident)
@@ -1153,6 +1262,37 @@ class Decoder:
             o = 0
         return var["addr"] + o + p.get("b", 0)
 
+    def unfit(self, t, p, a):
+        """Why a converted pointer of the reader's type t (canonical p, the reader's address a) is not carried
+        (xg-89ft.6); None when it is. A conversion takes a state from elsewhere, so no pointer it carries names
+        an address of the writer's choosing: a function pointer lands on a function of the reader, one of the
+        signature its type declares where the reader's schema records signatures (sig_fits; xg-89ft.63: a
+        function without one, such as a compiler's copy, fits none), and a data pointer on an object the reader
+        knows (a variable, a heap or sound-arena block, a region, constant data: never a bare number), on a
+        function only when it is untyped (void*, char*, u8*: the game keeps callbacks so). One that does not is
+        not carried (null, a decode warning). Where a data pointer lands in an object, the object's type is not
+        held to the pointer's: the game's own pointers disagree with their types (heapFirstBlockData, a
+        HeapBlock*, at a block's data; pointers into the sound arena's bytes, into a union's other view; the
+        void* callbacks), so that check would drop pointers every conversion needs. The one exception: a pointer
+        to a type of NUMBER_POINTEES holds a number or an address by design, so a number is carried there as it
+        is (xg-89ft.80: hw.c's queue, whose events would otherwise never come)."""
+        if t.get("fn"):
+            if "fn" not in p:
+                return "function pointer to no known function (not carried)"
+            sig = t.get("sig")
+            if isinstance(sig, str) and self.s.signatures == SIG_FORMAT and \
+                    not any(sig_fits(sig, have) for have in self.s.sigs_at(a)):
+                return "function pointer to a function of another type (not carried)"
+            return None
+        tt = self.s.types.get(t.get("to")) if t.get("to") is not None else None
+        if "raw" in p:
+            if tt is not None and tt.get("k") == "struct" and tt.get("name") in NUMBER_POINTEES:
+                return None
+            return "pointer to nothing known (not carried)"
+        if "fn" in p and tt is not None and not (tt.get("k") == "int" and tt.get("size") == 1):
+            return "data pointer to a function (not carried)"
+        return None
+
     def put(self, tid, val, buf, off, wt=None):
         """The reader's bytes of a canonical value at off of buf, as type tid. wt: the writer's type of the value
         (a conversion's: Decoder(writer=...)): a value of another kind is carried by its bytes or left out."""
@@ -1180,7 +1320,13 @@ class Decoder:
             link = (1 << bits) - 1 if val["l"] == "end" else self.pointer(val["l"]) & ((1 << bits) - 1)
             buf[off:off + t["size"]] = ((val["n"] << bits) | link).to_bytes(t["size"], "little")
         elif k == "ptr":
-            buf[off:off + 8] = (self.pointer(val) & MASK64).to_bytes(8, "little")
+            a = self.pointer(val) & MASK64
+            if a and val is not None and self.w is not None:  # a conversion: its pointers bounded (unfit)
+                why = self.unfit(t, val, a)
+                if why is not None:
+                    self.warn[why] += 1
+                    a = 0
+            buf[off:off + 8] = a.to_bytes(8, "little")
         elif k == "arr":
             if isinstance(val, dict) and "z" in val:
                 buf[off:off + t["size"]] = bytes(t["size"])
@@ -1623,8 +1769,11 @@ def decode(doc: dict, schema: Schema, template: Path, stackless: bool = False,
     return bytes(out), dec
 
 
-def write_state(template: Path, body: bytes, out: Path) -> None:
-    """A raw state file: the template's header and thumbnail, this body stored unpacked."""
+def write_state(template: Path, body: bytes, out: Path, key: Path | None = None) -> None:
+    """A raw state file: the template's header and thumbnail, this body stored unpacked. key: a test's key file
+    (statecheck.test_key; made when missing), whose MAC the file then carries, so that the game run with
+    XG_STATE_KEY naming the same file loads it raw (xg-89ft.5: a state without its MAC only converts, and a
+    converted one, stackless, has nothing to convert from). Never an installation's state.key."""
     data = template.read_bytes()
     thumb_packed = struct.unpack_from("<I", data, 216)[0]
     head = bytearray(data[:sc.HEADER_SIZE])
@@ -1638,7 +1787,8 @@ def write_state(template: Path, body: bytes, out: Path) -> None:
     struct.pack_into("<Q", head, 200, len(body))
     struct.pack_into("<Q", head, 208, state_hash(body))
     struct.pack_into("<Q", head, 224, len(blocks))
-    out.write_bytes(bytes(head) + thumb + bytes(blocks))
+    data = bytes(head) + thumb + bytes(blocks)
+    out.write_bytes(sc.sign(data, sc.test_key(key)) if key is not None else data)
 
 
 def masked_heap(schema: Schema, body: bytes) -> bytes:
@@ -2565,6 +2715,9 @@ def main() -> int:
     cv.add_argument("out", type=Path)
     r = sub.add_parser("roundtrip"); r.add_argument("state", type=Path); r.add_argument("build", type=Path)
     r.add_argument("--out", type=Path)
+    for writes in (d, cv, r):
+        writes.add_argument("--key", type=Path, help="sign what is written with a test's key file (made when missing; "
+                            "the game loads it raw with XG_STATE_KEY=KEY): never an installation's state.key")
     hp = sub.add_parser("heap"); hp.add_argument("state", type=Path); hp.add_argument("build", type=Path)
     hp.add_argument("--other", nargs=2, type=Path, metavar=("STATE", "BUILD"))
     x = sub.add_parser("crosscheck"); x.add_argument("a_state", type=Path); x.add_argument("a_build", type=Path)
@@ -2579,7 +2732,7 @@ def main() -> int:
         doc = json.loads(json.dumps(doc))
         body, dec = decode(doc, Schema(a.to_build.resolve(), state_bias(a.template)), a.template, stackless=True,
                            writer=sw)
-        write_state(a.template, body, a.out)
+        write_state(a.template, body, a.out, a.key)
         print(f"statecanon convert: safe point {safe_point_of(doc)}; wrote {a.out} ({len(body)} bytes); "
               f"encode {dict(enc.warn)}; decode {dict(dec.warn)}; rules {dict(dec.applied)}")
         return 0
@@ -2611,7 +2764,7 @@ def main() -> int:
     if a.cmd == "decode":
         doc = json.load(gzip.open(a.canon, "rt"))
         body, dec = decode(doc, schema, a.template, stackless=a.stackless)
-        write_state(a.template, body, a.out)
+        write_state(a.template, body, a.out, a.key)
         print(f"statecanon: wrote {a.out} ({len(body)} bytes); {dict(dec.warn)}")
         return 0
     doc, enc = encode(a.state, schema)
@@ -2623,7 +2776,7 @@ def main() -> int:
     print(f"statecanon roundtrip: {len(doc['records'])} records ({cov}); encode {dict(enc.warn)}; decode {dict(dec.warn)}")
     print("\n".join(lines) if lines else "  every chunk identical")
     if a.out:
-        write_state(a.state, body, a.out)
+        write_state(a.state, body, a.out, a.key)
         print(f"  wrote {a.out}")
     return 1 if lines else 0
 

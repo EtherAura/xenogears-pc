@@ -59,7 +59,7 @@ build/pc/release/xenogears --setup
 
 ![セットアップ画面](img/building-setup.png)
 
-`--setup` を付けるとセットアップ画面が開きます。イメージを入れたフォルダー（両方のディスクを見つけます）と、必要なら PS1 の BIOS を選びます。BIOS がなくても、空欄のままになるのはメモリーカード画面のセーブ名と一部のスクロールする文字だけです。2 回目以降の起動では、保存したパスが使われます。
+`--setup` を付けるとセットアップ画面が開きます。イメージを入れたフォルダー（3 階層下のフォルダーまで探して、両方のディスクを見つけます）と、必要なら PS1 の BIOS を選びます。BIOS がなくても、空欄のままになるのはメモリーカード画面のセーブ名と一部のスクロールする文字だけです。同じページで言語も設定します: ゲームの文字や翻訳、ムービーの音声と字幕、バトルのボイスです（[翻訳と MOD](translations-ja.md#choose-a-translation)）。2 回目以降の起動では、保存したパスが使われます。
 
 設定、メモリーカード、ステートセーブは `~/.local/share/xenogears/`（Windows では `%APPDATA%\xenogears\`）に保存されます。
 
@@ -83,10 +83,10 @@ Linux x86-64 のホストでは、リリースを作るコマンドに bubblewra
 
 ```bash
 bash build-release.sh --fetch-only --cache release-cache
-bash build-release.sh --discs bin --cache release-cache --version YYYY.MM.N --out release
+bash build-release.sh --discs bin --cache release-cache --version YYYY.MM.DD.R --out release
 ```
 
-2 つ目のコマンドは北米版ディスク 1 のイメージを使い、オフラインでビルドします。中身の検査に通ると、Linux の tarball、Ubuntu amd64 の `.deb`、Windows のインストーラーと ZIP を書き出します。どのパッケージにも、両方のエンジンを含む 1 つの実行ファイル `xenogears` が入ります。
+2 つ目のコマンドは北米版ディスク 1 のイメージを使い、オフラインでビルドします。バージョンは 2026.11.40 までは YYYY.MM.N、2026.12.01.0 からは YYYY.MM.DD.R です。中身の検査に通ると、Linux の tarball、Ubuntu amd64 の `.deb`、Windows のインストーラーと ZIP を書き出します。どのパッケージにも、両方のエンジンを含む 1 つの実行ファイル `xenogears` が入ります。
 
 <a id="updates"></a>
 ## アップデート

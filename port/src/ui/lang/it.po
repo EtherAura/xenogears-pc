@@ -8321,11 +8321,14 @@ msgstr "(%d modificate)"
 
 #: port/src/ui/options.cpp
 msgid ""
-"Restores every port setting to its default value (disc paths, BIOS and "
-"saves stay untouched)."
+"Restores every setting whose description says it is changed from the "
+"default, except Fullscreen. Disc and BIOS images, pack folders, the "
+"interface language and saves stay as they are."
 msgstr ""
-"Riporta ogni impostazione del port al valore predefinito (percorsi dei "
-"dischi, BIOS e salvataggi restano intatti)."
+"Ripristina ogni impostazione la cui descrizione la indica come modificata "
+"rispetto al valore predefinito, tranne Schermo intero. Le immagini dei "
+"dischi e del BIOS, le cartelle dei pacchetti, la lingua dell'interfaccia e "
+"i salvataggi restano come sono."
 
 #: port/src/ui/options.cpp
 #, c-format
@@ -8934,13 +8937,11 @@ msgstr ""
 "preferisce le letture accelerate dei tile, poi il compute ordinato. Il "
 "ripiego ordinato usa circa 24 MiB di memoria GPU."
 
-#: port/src/ui/sections.cpp
-msgid "Sleep"
-msgstr "Sospensione"
+#~ msgid "Sleep"
+#~ msgstr "Sospensione"
 
-#: port/src/ui/sections.cpp
-msgid "Spin"
-msgstr "Attesa attiva"
+#~ msgid "Spin"
+#~ msgstr "Attesa attiva"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -12091,10 +12092,6 @@ msgid "Disc images"
 msgstr "Immagini disco"
 
 #: port/src/ui/sections.cpp
-msgid "Disc setup"
-msgstr "Configurazione dei dischi"
-
-#: port/src/ui/sections.cpp
 msgid "Game setup"
 msgstr "Configurazione del gioco"
 
@@ -12142,15 +12139,6 @@ msgstr "Nessuno"
 #, c-format
 msgid "%s Disc %d: %s"
 msgstr "%s Disco %d: %s"
-
-#: port/src/ui/sections.cpp
-#, c-format
-msgid "Disc %d is ready for swapping."
-msgstr "Il disco %d è pronto per il cambio."
-
-#: port/src/ui/sections.cpp
-msgid "Choose which disc to start with."
-msgstr "Scegli con quale disco iniziare."
 
 #: port/src/ui/sections.cpp
 msgid "Browse or type a folder path and press Enter."
@@ -12223,16 +12211,6 @@ msgstr ""
 "sono nella lingua di questo menu."
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Japanese voices need your Japanese discs: none was found beside your discs. "
-"Put them in the disc folder, or add them later under F1 > Audio > Japanese "
-"audio."
-msgstr ""
-"Le voci giapponesi richiedono i tuoi dischi giapponesi: non ne è stato "
-"trovato nessuno accanto ai tuoi dischi. Mettili nella cartella dei dischi o "
-"aggiungili più tardi in F1 > Audio > Audio giapponese."
-
-#: port/src/ui/sections.cpp
 msgid "Your Japanese discs were found."
 msgstr "I tuoi dischi giapponesi sono stati trovati."
 
@@ -12264,17 +12242,6 @@ msgstr "Cartella delle immagini"
 msgctxt "button"
 msgid "Search"
 msgstr "Cerca"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The folder your Xenogears images are in: it and the folders directly in it "
-"are searched (a folder for each disc is fine). Browse lists folders here; "
-"Search finds the images."
-msgstr ""
-"La cartella in cui si trovano le tue immagini di Xenogears: la ricerca "
-"avviene lì e nelle cartelle direttamente al suo interno (va bene anche una "
-"cartella per ogni disco). Sfoglia elenca qui le cartelle; Cerca trova le "
-"immagini."
 
 #: port/src/ui/sections.cpp
 msgid "Found"
@@ -12559,6 +12526,10 @@ msgid "This version only"
 msgstr "Solo questa versione"
 
 #: port/src/ui/states.cpp
+msgid "This run only"
+msgstr "Solo questa sessione"
+
+#: port/src/ui/states.cpp
 #, c-format
 msgid "Loads from %d s earlier"
 msgstr "Carica da %d s prima"
@@ -12673,36 +12644,88 @@ msgstr ""
 msgid ""
 "A save state is the whole game at a moment: loading it goes back there "
 "exactly. Loading never changes the memory cards: saves made since stay on "
-"them, and the game reads the cards again. A slot saves at once, anywhere, "
-"and loads exactly in this version. Other compatible versions resume it from "
-"the last point they can, a little earlier (in a movie or a long scene: from "
-"before it). Older saves marked \"This version only\" load in the build that "
-"saved them. Keep long-term progress on memory cards."
+"them, and the game reads the cards again. A slot saves at once, anywhere. A "
+"state this installation saved loads exactly as it was. One from anywhere "
+"else (another computer, another version, a download) is converted and "
+"resumes from the last point it can, a little earlier (in a movie or a long "
+"scene: from before it), or is refused if it cannot be converted: a state is "
+"as trusted as a program. Older saves marked \"This version only\" load in "
+"the build that saved them. Keep long-term progress on memory cards."
 msgstr ""
 "Uno stato salvato è l'intero gioco in un dato istante: caricandolo si torna "
 "esattamente lì. Il caricamento non modifica mai le Memory Card: i "
 "salvataggi fatti nel frattempo vi restano, e il gioco rilegge le Memory "
-"Card. Uno slot salva subito, ovunque, e si carica con esattezza in questa "
-"versione. Le altre versioni compatibili lo riprendono dall'ultimo punto "
-"possibile, un po' prima (in un filmato o in una scena lunga: da prima che "
-"inizi). Gli stati più vecchi contrassegnati \"Solo questa versione\" si "
-"caricano nella build che li ha salvati. Conserva i progressi a lungo "
-"termine sulle Memory Card."
+"Card. Uno slot salva subito, ovunque. Uno stato salvato da questa "
+"installazione si carica esattamente com'era. Uno proveniente da altrove (un "
+"altro computer, un'altra versione, un download) viene convertito e riprende "
+"dall'ultimo punto possibile, un po' prima (in un filmato o in una scena "
+"lunga: da prima che inizi), oppure viene rifiutato se non si può "
+"convertire: caricare uno stato significa fidarsene come di un programma. "
+"Gli stati più vecchi contrassegnati \"Solo questa versione\" si caricano "
+"nella build che li ha salvati. Conserva i progressi a lungo termine sulle "
+"Memory Card."
 
 #: port/src/ui/states.cpp
 msgid ""
 "A save state is the whole game at a moment: loading it goes back there "
 "exactly. Loading never changes the memory cards: saves made since stay on "
-"them, and the game reads the cards again. States load only in the build of "
-"the port that saved them: after the port is updated or rebuilt, older "
-"states are refused. Keep long-term progress on memory cards."
+"them, and the game reads the cards again. A slot saves at once, anywhere. A "
+"state saved since the game was started loads exactly as it was. One saved "
+"before that, or anywhere else (another computer, another version, a "
+"download), is converted and resumes from the last point it can, a little "
+"earlier (in a movie or a long scene: from before it), or is refused if it "
+"cannot be converted: a state is as trusted as a program. Saves marked "
+"\"This run only\" load only until the game is closed. Keep long-term "
+"progress on memory cards."
 msgstr ""
 "Uno stato salvato è l'intero gioco in un dato istante: caricandolo si torna "
 "esattamente lì. Il caricamento non modifica mai le Memory Card: i "
 "salvataggi fatti nel frattempo vi restano, e il gioco rilegge le Memory "
-"Card. Gli stati si caricano solo nella build del port che li ha salvati: "
-"dopo un aggiornamento o una ricompilazione del port, gli stati più vecchi "
-"vengono rifiutati. Conserva i progressi a lungo termine sulle Memory Card."
+"Card. Uno slot salva subito, ovunque. Uno stato salvato da quando il gioco "
+"è stato avviato si carica esattamente com'era. Uno salvato prima, o "
+"proveniente da altrove (un altro computer, un'altra versione, un download), "
+"viene convertito e riprende dall'ultimo punto possibile, un po' prima (in "
+"un filmato o in una scena lunga: da prima che inizi), oppure viene "
+"rifiutato se non si può convertire: caricare uno stato significa fidarsene "
+"come di un programma. Gli stati contrassegnati \"Solo questa sessione\" si "
+"caricano solo finché il gioco non viene chiuso. Conserva i progressi a "
+"lungo termine sulle Memory Card."
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save state is the whole game at a moment: loading it goes back there "
+"exactly. Loading never changes the memory cards: saves made since stay on "
+"them, and the game reads the cards again. States load only in the "
+"installation and build of the port that saved them: after the port is "
+"updated or rebuilt, older states are refused, and so is a state from "
+"another computer or a download (a state is as trusted as a program). Keep "
+"long-term progress on memory cards."
+msgstr ""
+"Uno stato salvato è l'intero gioco in un dato istante: caricandolo si torna "
+"esattamente lì. Il caricamento non modifica mai le Memory Card: i "
+"salvataggi fatti nel frattempo vi restano, e il gioco rilegge le Memory "
+"Card. Gli stati si caricano solo nell'installazione e nella build del port "
+"che li ha salvati: dopo un aggiornamento o una ricompilazione del port, gli "
+"stati più vecchi vengono rifiutati, così come uno proveniente da un altro "
+"computer o da un download (caricare uno stato significa fidarsene come di "
+"un programma). Conserva i progressi a lungo termine sulle Memory Card."
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save state is the whole game at a moment: loading it goes back there "
+"exactly. Loading never changes the memory cards: saves made since stay on "
+"them, and the game reads the cards again. States load only until the game "
+"is closed: after that they are refused, and so is a state from another "
+"computer or a download (a state is as trusted as a program). Keep long-term "
+"progress on memory cards."
+msgstr ""
+"Uno stato salvato è l'intero gioco in un dato istante: caricandolo si torna "
+"esattamente lì. Il caricamento non modifica mai le Memory Card: i "
+"salvataggi fatti nel frattempo vi restano, e il gioco rilegge le Memory "
+"Card. Gli stati si caricano solo finché il gioco non viene chiuso: dopo "
+"vengono rifiutati, così come uno proveniente da un altro computer o da un "
+"download (caricare uno stato significa fidarsene come di un programma). "
+"Conserva i progressi a lungo termine sulle Memory Card."
 
 #: port/src/ui/states.cpp
 msgid "Last load"
@@ -13303,15 +13326,6 @@ msgstr "Il gioco chiede il disco %d."
 msgid "The game asks for the other disc."
 msgstr "Il gioco chiede l'altro disco."
 
-#: port/src/ui/sections.cpp
-msgid ""
-"It is not in your disc folder. Put its image there, or choose a folder that "
-"holds both discs, then start the game again: it finds the disc then."
-msgstr ""
-"Non è nella tua cartella dei dischi. Mettici la sua immagine, oppure scegli "
-"una cartella che contenga entrambi i dischi, poi riavvia il gioco: allora "
-"troverà il disco."
-
 #: port/src/ui/sections.cpp port/src/ui/sections.cpp
 msgid "Not now"
 msgstr "Non ora"
@@ -13694,3 +13708,286 @@ msgstr "Dove il programma di Perfect Works non fa ciò che descrivono i suoi doc
 #: port/src/ui/sections.cpp
 msgid "It plays as Perfect Works: its data, and its features as the port's own code."
 msgstr "Viene giocato come Perfect Works: i suoi dati, e le sue funzioni come codice del port."
+
+#: port/src/extras/export_provenance.h
+#, c-format
+msgid "Export saved; manifest unavailable: %s"
+msgstr "Esportazione salvata; manifest non disponibile: %s"
+
+#: port/src/gpu/hires.c
+msgid "Reduced scene scale requires GPU ordering."
+msgstr "Una scala rendering scena ridotta richiede l'Ordinamento GPU."
+
+#: port/src/gpu/hires.c
+msgid "MSAA is available above 1x Resolution."
+msgstr "L'MSAA è disponibile quando la risoluzione è superiore a 1x."
+
+#: port/src/gpu/hires.c
+msgid "The current renderer cannot use this MSAA setting."
+msgstr "Il renderer attuale non può usare questa impostazione MSAA."
+
+#: port/src/gpu/hires.c
+msgid "Anisotropic filtering is available above 1x Resolution."
+msgstr ""
+"Il filtro anisotropico è disponibile quando la risoluzione è superiore a 1x."
+
+#: port/src/gpu/portrait_pack.c
+msgid "Original artwork"
+msgstr "Grafica originale"
+
+#: port/src/gpu/portrait_pack.c
+msgid "The texture pack's pictures"
+msgstr "Le immagini del pacchetto di texture"
+
+#: port/src/gpu/portrait_pack.c
+msgid "Selected set unavailable; using originals"
+msgstr "Set scelto non disponibile; si usano gli originali"
+
+#: port/src/gpu/portrait_pack.c
+msgid "Regional set unavailable; using originals"
+msgstr "Set non disponibile per questa regione; si usano gli originali"
+
+#: port/src/gpu/portrait_pack.c
+msgid "Ready; missing pictures use originals"
+msgstr "Pronto; per le immagini mancanti si usano le originali"
+
+#: port/src/ui/states.cpp
+msgid "Please wait for the current save, load or mode change."
+msgstr ""
+"Attendi la fine del salvataggio, del caricamento o del cambio di modalità "
+"in corso."
+
+#: port/src/ui/states.cpp
+msgid "Not during the slowdown replay or with XG_OVERLAY_CD"
+msgstr "Non durante il replay dei rallentamenti né con XG_OVERLAY_CD"
+
+#: port/src/ui/states.cpp
+msgid "Needs the game on its own stack (not in this build)"
+msgstr "Richiede il gioco su uno stack proprio (non in questa build)"
+
+#: port/src/ui/states.cpp
+msgid "Not available on this platform yet"
+msgstr "Non ancora disponibile su questa piattaforma"
+
+#: port/src/ui/states.cpp
+msgid "Save states are off during an online session"
+msgstr "Gli stati salvati sono disattivati durante una sessione online"
+
+#: port/src/ui/states.cpp
+msgid "Save states are off while your game is suspended for an extra mode"
+msgstr ""
+"Gli stati salvati sono disattivati mentre la tua partita è sospesa per una "
+"modalità extra"
+
+#: port/src/ui/states.cpp
+msgid "Save states need the game on its own stack (not in this build)"
+msgstr ""
+"Gli stati salvati richiedono il gioco su uno stack proprio (non in questa "
+"build)"
+
+#: port/src/ui/states.cpp
+msgid "Save states are not available on this platform yet"
+msgstr "Gli stati salvati non sono ancora disponibili su questa piattaforma"
+
+#: port/src/ui/gametext.cpp port/src/ui/gametext.cpp
+msgid "Another translation..."
+msgstr "Altra traduzione..."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The language of the game's dialogue, menus, names, battle labels and movie "
+"subtitles. Japanese is offered once your Japanese discs are in the disc "
+"folder."
+msgstr ""
+"La lingua di dialoghi, menu, nomi, etichette di battaglia e sottotitoli dei "
+"filmati del gioco. Il giapponese compare quando i tuoi dischi giapponesi "
+"sono nella cartella dei dischi."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The language of the game's dialogue, menus, names, battle labels and movie "
+"subtitles. English is offered once your US discs are in the disc folder."
+msgstr ""
+"La lingua di dialoghi, menu, nomi, etichette di battaglia e sottotitoli dei "
+"filmati del gioco. L'inglese compare quando i tuoi dischi USA sono nella "
+"cartella dei dischi."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"A translation whose discs are in the disc folder is listed by name. Another "
+"translation... takes its images from elsewhere."
+msgstr ""
+"Una traduzione i cui dischi sono nella cartella dei dischi compare col suo "
+"nome. Altra traduzione... prende le sue immagini da un altro posto."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your unpatched US discs. For Japanese voices, put your unpatched Japanese "
+"discs here too. A translation's discs can go here as well."
+msgstr ""
+"I tuoi dischi USA non patchati. Per le voci giapponesi, metti qui anche i "
+"tuoi dischi giapponesi non patchati. Anche i dischi di una traduzione "
+"possono stare qui."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your unpatched Japanese discs. A translation's discs can go here as well."
+msgstr ""
+"I tuoi dischi giapponesi non patchati. Anche i dischi di una traduzione "
+"possono stare qui."
+
+#: port/src/ui/sections.cpp
+msgid "English voices, subtitles of the Japanese script"
+msgstr "Voci inglesi, sottotitoli del copione giapponese"
+
+#: port/src/ui/sections.cpp
+msgid "The voices in battle."
+msgstr "Le voci in battaglia."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Choose Japanese Disc %d; selected %s Disc %d."
+msgstr "Scegli il Disco %d giapponese; selezionato: %s Disco %d."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Japanese Disc %d saved."
+msgstr "Disco %d giapponese salvato."
+
+#: port/src/ui/sections.cpp
+msgid "Translation"
+msgstr "Traduzione"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "This is Disc %d, not Disc %d."
+msgstr "Questo è il Disco %d, non il Disco %d."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Disc %d: %s."
+msgstr "Disco %d: %s."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Disc %d can be read for its text."
+msgstr "Il testo del Disco %d si può leggere."
+
+#: port/src/ui/sections.cpp
+msgid "Use this translation"
+msgstr "Usa questa traduzione"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "The game's text: %s."
+msgstr "Testo del gioco: %s."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A translation's discs, or copies of your discs with its patch applied. The "
+"game still starts from your unpatched discs: these give only its text, font "
+"and labels. Game text language lists it once it is used."
+msgstr ""
+"I dischi di una traduzione, o copie dei tuoi dischi con la sua patch "
+"applicata. Il gioco parte comunque dai tuoi dischi non patchati: questi "
+"forniscono solo il testo, il font e le etichette. Lingua testi del gioco la "
+"elenca una volta usata."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The folder your Xenogears images are in: it and the folders in it are "
+"searched, three levels down (a folder for each disc is fine). Browse lists "
+"folders here; Search finds the images."
+msgstr ""
+"La cartella in cui si trovano le tue immagini di Xenogears: la ricerca "
+"avviene lì e nelle cartelle al suo interno, fino a tre livelli (va bene "
+"anche una cartella per ogni disco). Sfoglia elenca qui le cartelle; Cerca "
+"trova le immagini."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"Only a translation's discs are in %s (%s). Put your unpatched Japanese "
+"discs in this folder too: the game starts from them, and the translation is "
+"chosen under Game text language."
+msgstr ""
+"In %s ci sono solo i dischi di una traduzione (%s). Metti in questa "
+"cartella anche i tuoi dischi giapponesi non patchati: il gioco parte da "
+"quelli, e la traduzione si sceglie in Lingua testi del gioco."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"Only a translation's discs are in %s (%s). Put your unpatched US discs in "
+"this folder too: the game starts from them, and the translation is chosen "
+"under Game text language."
+msgstr ""
+"In %s ci sono solo i dischi di una traduzione (%s). Metti in questa "
+"cartella anche i tuoi dischi USA non patchati: il gioco parte da quelli, e "
+"la traduzione si sceglie in Lingua testi del gioco."
+
+#: port/src/ui/sections.cpp
+msgid "Discs and languages"
+msgstr "Dischi e lingue"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The disc a new game starts on. Loading a save from the other disc puts that "
+"disc in by itself."
+msgstr ""
+"Il disco da cui parte una nuova partita. Caricando un salvataggio "
+"dell'altro disco, quel disco viene inserito da solo."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"This disc is %s. A translation usually looks best chosen under Game text "
+"language while the game starts from your unpatched discs."
+msgstr ""
+"Questo disco è %s. Di solito una traduzione rende meglio se la scegli in "
+"Lingua testi del gioco mentre il gioco parte dai tuoi dischi non patchati."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Japanese voices need your unpatched Japanese discs: put them in the disc "
+"folder above, or add them later under F1 > Audio > Japanese audio."
+msgstr ""
+"Le voci giapponesi richiedono i tuoi dischi giapponesi non patchati: "
+"mettili nella cartella dei dischi qui sopra o aggiungili più tardi in F1 > "
+"Audio > Audio giapponese."
+
+#: port/src/ui/sections.cpp
+msgid "Control scheme"
+msgstr "Schema dei tasti"
+
+#: port/src/ui/sections.cpp
+msgid "US: Cross confirms"
+msgstr "USA: Croce conferma"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese: Circle confirms"
+msgstr "Giapponese: Cerchio conferma"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Which button confirms and which cancels, with Triangle and Square to match. "
+"F1 > Controls changes it later."
+msgstr ""
+"Quale tasto conferma e quale annulla, con Triangolo e Quadrato di "
+"conseguenza. F1 > Comandi lo cambia più tardi."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A Japanese disc starts the Japanese release: the setup opens again for it, "
+"with its languages."
+msgstr ""
+"Un disco giapponese avvia l'edizione giapponese: la configurazione si "
+"riapre per essa, con le sue lingue."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A US disc starts the US release: the setup opens again for it, with its "
+"languages."
+msgstr ""
+"Un disco USA avvia l'edizione USA: la configurazione si riapre per essa, "
+"con le sue lingue."

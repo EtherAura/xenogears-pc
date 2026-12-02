@@ -12,48 +12,13 @@
 #include "common.h"
 #include "psyq.h"
 #include "main/memory.h"
+#include "main/model.h"
 #include "pc_convert.h"
 #include "pc_interpolation.h"
 #include "pc_retail_heap.h"
+#include "pc_game.h"
 
 /* ---- models (0x8002C3E8-): Noah kernel/3dModel*.cpp ------------------------ */
-
-typedef struct {
-    s32 m0_count;
-    u8* m4_positions;
-    u8* m8_normals;
-} ModelDynVertEntry;
-
-typedef struct {
-    s32 m0_count;
-    ModelDynVertEntry m4_entries[1];
-} ModelDynVerts;
-
-/* Noah: sModelBlock */
-typedef struct {
-    /* 0x00 */ u16 m0_flags;
-    /* 0x02 */ u16 m2_numVertices;
-    /* 0x04 */ u16 m4_numPrims;
-    /* 0x06 */ u16 m6_numMeshBlocks;
-    /* 0x08 */ SVECTOR* m8_vertices;
-    /* 0x0C */ SVECTOR* mC_normals;
-    /* 0x10 */ u8* m10_meshBlocks;
-    /* 0x14 */ u8* m14_displayList;
-    /* 0x18 */ u8* m18_instanceData;
-    /* 0x1C */ ModelDynVerts* m1C_dynamicVertices;
-    /* 0x20 */ s16 m20_boundingBox[8];
-    /* 0x30 */ s32 m30_instanceDataSize;
-    /* 0x34 */ s32 m34_primBufferSize;
-} ModelBlock; /* 0x38 */
-
-/* Noah: sModel */
-typedef struct {
-    /* 0x00 */ s32 m0_numBlocks;
-    /* 0x04 */ s32 m4_flags;
-    /* 0x08 */ s32 m8;
-    /* 0x0C */ s32 mC;
-    /* 0x10 */ ModelBlock m10_blocks[1];
-} Model;
 
 /* Mesh block header in m10_meshBlocks: prim type, count, then the index lists. */
 typedef struct {
@@ -78,9 +43,6 @@ typedef struct {
 extern u8 D_8006FAF0[];  /* end of BSS = overlay load address / heap start */
 void NormalColorCol3(SVECTOR* v0, SVECTOR* v1, SVECTOR* v2, CVECTOR* v3, CVECTOR* v4, CVECTOR* v5,
                      CVECTOR* v6);
-#ifdef PLATFORM_PC
-void pcWideModel(void* b, u8* prims, OTag* ot, s32 renderMode);
-#endif
 static u16 primD_initSub0Sub0Var0;           /* Noah: primD_initSub0Sub0Var0 (tpage) */
 static u16 primD_initSub0Sub1Var0;           /* Noah: primD_initSub0Sub1Var0 (clut) */
 static s32 overrideTPageValue;
@@ -329,9 +291,7 @@ s32 submitModelForRendering(ModelBlock* b, u8* prims, OTag* ot, s32 renderMode) 
         return 0;
     }
     currentModelInstanceDrawPrims = prims;
-#ifdef PLATFORM_PC
-    pcInterpolationModel(prims);
-#endif
+    PC_ONLY(pcInterpolationModel(prims));
     currentOTEntry = ot;
     g_currentModelBlockSubBlocks = b->m10_meshBlocks;
     currentModeBlock18 = b->m18_instanceData;
@@ -436,67 +396,6 @@ void initModel2(ModelBlock* b, u8* prims, s32 mode) {
     }
     initModel2Sub0();
 }
-
-#ifdef PLATFORM_PC
-s32 pcModelPrimBufferSize(u8* meshBlocks, s32 numMeshBlocks) {
-    MeshBlock* mb;
-    PrimTypeDef* def;
-    s32 size = 0;
-
-    while (--numMeshBlocks != -1) {
-        mb = (MeshBlock*)meshBlocks;
-        def = &polyRenderDefs[mb->m0_primType];
-        size += mb->m2_count * def->m24_primSize;
-        meshBlocks += 4 + mb->m2_count * def->m1C_indexSize;
-    }
-    return size;
-}
-
-/* The PS1 primitive sizes per polyRenderDefs row (POLY_F3 0x14, FT3 0x20, G3
- * 0x1C, GT3 0x28, F4 0x18, FT4 0x28, G4 0x24, GT4 0x34). */
-static const u8 pcPs1PrimSize[17] = { 0x14, 0x20, 0x1C, 0x28, 0x14, 0x20, 0x1C, 0x28,
-                                      0x18, 0x28, 0x24, 0x34, 0x18, 0x28, 0x24, 0x34, 0x20 };
-
-s32 pcModelRetailPrimBufferSize(u8* mesh, s32 count) {
-    s32 i;
-    u64 size = 0;
-    if (count < 0) return PC_HEAP_UNKNOWN;
-    for (i = 0; i < count; i++) {
-        MeshBlock* m = (MeshBlock*)mesh;
-        if (m->m0_primType >= 17 || m->m2_count < 0) return PC_HEAP_UNKNOWN;
-        size += m->m2_count * pcPs1PrimSize[m->m0_primType];
-        if (size > 0x3FFFFFFFu) return PC_HEAP_UNKNOWN;
-        mesh += 4 + m->m2_count * polyRenderDefs[m->m0_primType].m1C_indexSize;
-    }
-    return (s32)size;
-}
-
-u8* pcModelPrimBufferAt(u8* meshBlocks, s32 numMeshBlocks, u8* prims, s32 ps1Offset) {
-    MeshBlock* mb;
-    PrimTypeDef* def;
-    s32 ps1Size;
-    s32 k;
-    s32 o;
-
-    if (ps1Offset < 0) {
-        return NULL;
-    }
-    while (--numMeshBlocks != -1) {
-        mb = (MeshBlock*)meshBlocks;
-        def = &polyRenderDefs[mb->m0_primType];
-        ps1Size = pcPs1PrimSize[mb->m0_primType];
-        if (ps1Offset < mb->m2_count * ps1Size) {
-            k = ps1Offset / ps1Size;
-            o = ps1Offset % ps1Size;
-            return prims + k * def->m24_primSize + (o >= 4 ? PRIM_OFS(o) : o);
-        }
-        ps1Offset -= mb->m2_count * ps1Size;
-        prims += mb->m2_count * def->m24_primSize;
-        meshBlocks += 4 + mb->m2_count * def->m1C_indexSize;
-    }
-    return NULL;
-}
-#endif
 
 void initModel1(ModelBlock* b, u8** start, u8** end) {
 #ifdef PLATFORM_PC

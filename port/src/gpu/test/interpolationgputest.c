@@ -20,8 +20,6 @@
 #include "test/env.h"
 #include "system/savestate.h"
 
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 static int checks;
 #include "test/check.h"
 static POLY_F4 quad;
@@ -851,6 +849,27 @@ static int allocationPressure(SDL_Window* window) {
         gpuReadVram(after); CHECK(!memcmp(before,after,sizeof(before)));
         CHECK(gvkHiRead(0,&hiAfter,8,8,1,1)&&hiBefore==hiAfter);
     }
+    /* No room for any of the workspace while the copy of the wide target is
+     * on the device (XG_TEST_INTERPOLATION_SPILL): that copy moves to system
+     * memory, once, and the capture is made at once; no pixel changes. */
+    gvkWideTouch(2047);
+    CHECK(gvkHiWideWidth() > 0 && !gvkHiWideSystem());
+    uint32_t wideBefore, wideAfter;
+    CHECK(gvkHiRead(1,&wideBefore,8,8,1,1));
+    testSetEnv("XG_TEST_INTERPOLATION_SPILL","1");
+    interpolationReset();
+    InterpFrame spilled={0}; spilled.viewW=309; spilled.viewH=223; spilled.valid=1;
+    gvkInterpolationCapture(0,&spilled);
+    testSetEnv("XG_TEST_INTERPOLATION_SPILL","0");
+    CHECK(gvkHiWideSystem());
+    CHECK(gvkInterpolationReady());
+    gpuReadVram(after); CHECK(!memcmp(before,after,sizeof(before)));
+    CHECK(gvkHiRead(0,&hiAfter,8,8,1,1)&&hiBefore==hiAfter);
+    CHECK(gvkHiRead(1,&wideAfter,8,8,1,1)&&wideBefore==wideAfter);
+    /* The copies made again on the device, for what follows. */
+    hiresSetUpscale(4); CHECK(gvkHiConfigure(4, HIRES_COLOR_DITHER_1X)==4);
+    hiresSetUpscale(2); CHECK(gvkHiConfigure(2, HIRES_COLOR_DITHER_1X)==2);
+    CHECK(!gvkHiWideSystem());
     interpolationReset(); display.y=0; flip=0;
     wideReset(); presentSetAspectText("1:1"); presentSetExpandedVertical(0);
     CHECK(!resizeWindow(window,320,224));

@@ -1,0 +1,313 @@
+# The XG_* environment switches: every one the program or its tools read
+# (port/src/system/env.h reads them; tools/envcheck.py, the gate envcheck,
+# holds the sources to this list; `tools/envcheck.py --doc` lists it).
+#
+# One line each, sorted by name: NAME CLASS TYPE what it does.
+#
+# Classes:
+#   player     a player's option (most are settings: XG_<key> below)
+#   developer  diagnostics, logs, dumps and the harness that tools drive
+#              (states, pad scripts, the stepped clock); in every build
+#   test       a fault or fixture only the tests ask for; read with
+#              envTest...: a build to hand out (XG_DIST) has none
+#   handoff    set by one process for another (the launcher, the other
+#              engine, the Android app), not by hand
+#   tool       read by a tool in tools/, never by the program
+# Types (env.h has the accessor of each):
+#   flag    on or off: unset, empty, 0, no, off and false are off
+#   level   a number when it starts with one (a log's detail), else as flag
+#   int     a whole number (decimal, or 0x hex)
+#   number  a decimal fraction
+#   text    text: a word, or a list in the form its line gives
+#   path    a file or folder
+# A name ending in <what> is a family: XG_<key> is every settings key's
+# override, XG_ANDROID_NAME_<fd> every descriptor's name.
+
+XG_<key>                          player    text   a settings.ini key's value for this run (settings.h): XG_ASPECT=16:9 for aspect; a change made during the run wins
+XG_ABIS                           tool      text   test_android_alignment_flow.py: the ABIs the flow's fixture script sees
+XG_ANDROID_BIOS_ASK               handoff   flag   the Android loader: the disc folder has no BIOS and none was chosen, so ask for one at the start
+XG_ANDROID_ENGINES                handoff   text   the Android app: the engines whose game libraries it carries (their names)
+XG_ANDROID_ENGINE_ASKED           handoff   text   the Android loader: the engine it was asked for (original, enhanced) when it loaded the other
+XG_ANDROID_FILES                  handoff   path   the Android app's files folder, where the packs are
+XG_ANDROID_KEYSTORE               tool      path   build_android.sh: the keystore that signs the APK (with its alias and passwords, XG_ANDROID_KEY_*)
+XG_ANDROID_KEYSTORE_PASSWORD      tool      text   build_android.sh: the keystore's password
+XG_ANDROID_KEY_ALIAS              tool      text   build_android.sh: the signing key's alias
+XG_ANDROID_KEY_PASSWORD           tool      text   build_android.sh: the signing key's password
+XG_ANDROID_NAME_<fd>              handoff   text   the Android loader: the name of the disc file the app opened as /proc/self/fd/<fd>
+XG_ANDROID_OUT                    tool      path   build_android.sh: build there instead of build/android
+XG_APP_VERSION                    handoff   text   the Android app's versionName: a release's version, for the update check and save states
+XG_APT_KEY_PASSPHRASE             tool      text   the APT repository's signing key's passphrase (packaging/apt_repo.py; never an argument)
+XG_ARENA                          developer text   1: the Battle arena asked for from the start (headless runs); 2,<match type>,<gear>,<gear>,<wins>: an event fight, the Gear select skipped
+XG_ARENA_LOG                      developer flag   a line on stderr per Battle arena step (system/arena.c pcArenaLog)
+XG_ARENA_MATCH                    developer text   <vblank>:<match> an arena match asked for as the menu asks (system/arena.c)
+XG_AUDIO_DUMP                     developer path   the mixed audio written to this file (raw signed 16-bit stereo)
+XG_BATCH_EXACT                    developer flag   the GPU's exact batching (on unless 0)
+XG_BATCH_LOG                      developer flag   the exact batching's summary at exit
+XG_BATTLE_HUDLOG                  developer flag   with XG_SWEEP_LOG: an H line per battle frame (the HUD's parts)
+XG_BATTLE_POKE                    developer text   <vblank>[,<who>]: a battle poke at the first battle frame at or after that vblank (sweeps)
+XG_BATTLE_SPEED_LOG               developer path   battle speed's decisions written to this file
+XG_BATTLE_UI_SOURCE               tool      path   test_battle_ui_metadata.py: the battle UI source to read
+XG_BATTLE_WIDETEST                developer text   <effect>@<vblank>[,...]: start those battle effects at those vblanks (wide-screen sweeps)
+XG_BEETLE_CACHE                   tool      path   beetle.py: its cache folder
+XG_BEETLE_CORE                    tool      path   beetle.py: the Beetle PSX core
+XG_BEETLE_GPU_CACHE               tool      path   beetle_gpu.py: its replay cache
+XG_BEETLE_HW_CORE                 tool      path   beetle_texmeasure.py: the hardware-renderer core
+XG_BEETLE_SPLICE_DEBUG            tool      text   beetle.py: the splices to explain, by vblank (v,...)
+XG_BEETLE_SYSDIR                  tool      path   beetle.py: the system folder with the BIOS
+XG_BEETLE_VK_DEVICE               tool      text   beetle.py: the Vulkan device, part of its name
+XG_BOOT_MODE                      developer text   a game mode to start in after the boot logo (a whole number, checked): 0 debug menu, 1 field, 2 battle, 3 world map, 4 battling, 5 menu, 6 movie
+XG_BOTH_BUILD                     tool      path   gates.sh: the build of both engines
+XG_BUILD_LOCK                     tool      path   gates.sh: the PS1 build's lock file
+XG_BUILD_LOCKS                    tool      text   build_lock.py: the build folders this command's parents hold
+XG_CACHE_WALK_READS               developer flag   the GPU's cache walk reads (on unless 0)
+XG_CAMERA_SCRIPT                  developer path   scripted camera input for headless runs
+XG_CARD_DIR                       player    path   the folder of the default memory card images card1.mcd and card2.mcd
+XG_CARD_FAST                      developer flag   every memory card access immediate
+XG_CARD_LOG                       developer level  the BIOS card calls logged: 1 the calls, more for detail
+XG_CD_LOG                         developer level  1: CD commands and interrupts on stderr; 2: sectors too
+XG_CD_SPEED                       developer number the CD's data load time multiplied by this
+XG_CLOCK                          developer text   step: the stepped clock (every safe point costs virtual time; headless runs, replays)
+XG_CONVERT_PAIRS                  tool      path   test_stateconvert_c.py: the folder of state pairs
+XG_CORPUS_WORK                    tool      path   state_corpus.py: its scratch folder
+XG_CPU_OWNED                      developer flag   VRAM the CPU writes kept CPU-side (default: as the device suits)
+XG_CPU_TIMING                     developer text   1: a CPU time line per vblank; summary: only the summary at exit
+XG_DARWIN_CC                      tool      path   darwin_link.py: a clang that targets AArch64 macOS
+XG_DARWIN_LD                      tool      path   darwin_link.py: the ld64 linker
+XG_DARWIN_LD_DIR                  tool      path   build_ld64.sh: where ld64 is built
+XG_DEPS_CACHE                     tool      path   deps.py: the toolchain sources' cache
+XG_DIALOG_HISTORY                 developer flag   the extras' observer keeps the dialogue history (on unless 0)
+XG_DISPLAY_HZ                     developer number the display's refresh in Hz, instead of asking SDL
+XG_DISTORTION_ASPECT              test      int    distortiontest: only the cases of this aspect
+XG_DISTORTION_BUFFER              test      int    distortiontest: only the cases of this buffer
+XG_DISTORTION_EXPANDED            test      int    distortiontest: only the cases with this expanded setting
+XG_DISTORTION_SCALE               test      int    distortiontest: only the cases of this scale
+XG_DISTORTION_SCENARIO            test      int    distortiontest: only this scenario
+XG_DOF_BAND                       developer number depth of field: the focus range as a number (1e9: nothing blurs)
+XG_DOF_DEBUG                      developer level  depth of field's debug picture: 1 the focus, 2 the blur
+XG_DOF_GAIN                       developer number depth of field: the blur's strength multiplied by this
+XG_DOF_LOG                        developer flag   depth of field: a line per change of focus
+XG_DOF_LOOKAT                     developer flag   depth of field: focus only on the camera's look-at point
+XG_DOF_OWN_MARGIN                 developer int    depth of field: the margin in pixels around a sprite's own depth (default 8)
+XG_DOF_RADIUS                     developer number depth of field: the blur radius
+XG_DOF_SCALE                      developer int    depth of field's grid scale (1: the PS1's grid)
+XG_DUMP_FRAMES                    developer path   write each displayed frame that differs from the one before to this folder
+XG_DUMP_HIRES                     developer text   1, or vblank ranges lo-hi[/n],...: the hi-res picture beside each dumped frame (with XG_DUMP_FRAMES)
+XG_DUMP_PRESENT                   developer path   write the presented images (the present pass drawn again) to this folder
+XG_DUMP_RANGE                     developer text   frame dumps only inside these vblank ranges (lo-hi, separated by commas)
+XG_DUMP_STORED                    developer flag   frame dumps also of the pictures stored for later
+XG_DUMP_VRAM                      developer text   all, or vblanks: write VRAM at those vblanks (vram_<vblank>.png and .bin)
+XG_ENGINE_LAUNCHED                handoff   flag   set by an engine that started this process: stay in this engine
+XG_ENGINE_PICK                    handoff   text   the engine picked for this process (original, enhanced): the launcher, a restart into the other engine
+XG_ENHANCED_BUILD                 tool      path   gates.sh: the Enhanced engine's US build
+XG_ENHANCED_BUILD_JP              tool      path   gates.sh: the Enhanced engine's JP build
+XG_EXPERIMENT_LIGHT_BARRIERS      developer flag   the lighting pass's experimental barriers (netplay sets it on Android)
+XG_EXPERIMENT_LIGHT_SPECIALIZE    developer flag   the lighting pass's experimental separate pipeline (netplay sets it on Android)
+XG_EXPERIMENT_PRESENT_NEAREST     developer flag   the present pass's experimental nearest sampling (netplay sets it on Android)
+XG_EXTRAS_AUDIO_DUMP              developer path   the extras' audio written to this file
+XG_EXTRAS_OPEN                    developer text   open this extras viewer when the extras first open (browser...)
+XG_EXTRAS_SCRIPT                  developer path   the extras driven from a script (headless runs; the clock from the frame count)
+XG_FIELD                          developer text   a field id 0-729 (checked): the field mode starts there; alone it implies XG_BOOT_MODE=1
+XG_FIXED_ADDRESSES                developer flag   the same addresses at every run (a position-independent build re-runs itself without randomisation; tools comparing memory across runs)
+XG_FIXTURE_EXIT                   tool      int    check_deb_container.py: its fixture's exit status
+XG_FIXTURE_LOG                    tool      path   check_deb_container.py: its fixture's log
+XG_FONT_SOURCE                    tool      path   test_damage_glyph_metadata.py: the font source to read
+XG_FPS_ADDR                       tool      int    redux_examples/fps_hook.lua: the address hooked (default PutDispEnv, US main)
+XG_FPS_QUIT_AFTER                 tool      int    redux_examples/fps_hook.lua: quit after this many seconds
+XG_FPS_WINDOW                     tool      int    redux_examples/fps_hook.lua: the averaging window
+XG_FREECAM                        developer text   pitch,zoom[,turn]: the free camera on whatever the setting, starting there (tests)
+XG_FREECAM_FADE                   developer flag   the free camera's fade back to the game's (on unless 0)
+XG_FREECAM_FIXED                  developer flag   the free camera in fixed-camera rooms (on unless 0)
+XG_FREECAM_LIMITS                 developer flag   the free camera's per-room pitch limits
+XG_FREECAM_SWEEP                  developer text   first,gap,cycles: step the free camera through its grid from vblank first (tools/freecam_sweep.py)
+XG_FREECAM_TRACE                  developer flag   a line per frame on stderr with the free camera's state
+XG_FREECAM_WALLS                  developer flag   the free camera clipped at walls
+XG_GALLERY_LOG                    developer flag   the cutscene gallery's disc lookups on stderr
+XG_GAMESTATE                      developer text   OFF[:SIZE]=VALUE,...: game state fields set at a development start (system/options.c)
+XG_GATES_ONLY                     tool      text   gates.sh: only these gates (as --only)
+XG_GATES_OUT                      tool      path   gates.sh: the gates' output folder
+XG_GATES_REQUIRE                  tool      text   gates.sh: these gates must run (as --require)
+XG_GAUNTLET_AUTOSTART             developer int    start the boss gauntlet at this vblank (headless tests)
+XG_GAUNTLET_MAX                   developer int    the boss gauntlet runs only its first n fights
+XG_GAUNTLET_RECORDS               developer path   the boss gauntlet's records file, instead of the one beside settings.ini
+XG_GEOMETRY_PROBE_CLEAR           developer flag   magenta display-copy fills (crack sweeps)
+XG_GEOMETRY_PROBE_SOLID           developer flag   opaque display-copy triangles (crack sweeps)
+XG_GLOW_GAIN                      developer number the glow multiplied by this
+XG_GP0_PROBE                      developer text   x,y: log every GP0 command that may draw that VRAM pixel
+XG_GPUCASE_UPSCALE                test      int    gpucase: run with the upscaled copy at n times
+XG_GPU_LOCK                       tool      path   port_tests.py: the GPU lock file
+XG_GPU_TIMING                     developer text   1: a GPU time line per vblank; summary: only the summary at exit
+XG_GPU_TIMING_PASSES              developer flag   GPU timing: each pass its own line
+XG_GPU_TRACE                      developer path   the ordering tables, primitives and VRAM transfers the game issues, written to this file
+XG_GPU_TRACE_VBLANKS              developer flag   XG_GPU_TRACE also marks each vblank
+XG_GRADLE                         tool      path   build_android.sh: the Gradle to run
+XG_HEADLESS                       developer flag   no window, no dialogs and no gamepads (tests and tools)
+XG_HIRES_STATS                    developer flag   a line per hi-res pass
+XG_HOST_STEP                      developer flag   records the host's display grid on the stepped clock (presentation dumps)
+XG_INTERPOLATION_ORDERED          developer flag   interpolation through the ordered path
+XG_INVARIANT_LOG                  developer path   the game state's invariants written to this file (tools/engine_diff.py)
+XG_L10N_MISSING                   developer path   the menu's strings with no translation appended to this file
+XG_LANG_DIR                       player    path   the menu's player catalogs from this folder instead of <save folder>/lang
+XG_LIGHTING_GAIN                  developer number the lighting multiplied by this
+XG_LIGHT_DEBUG                    developer flag   the lighting's debug picture
+XG_LIGHT_GAIN                     developer number the light's gain
+XG_LOAD_ADDRESS                   developer int    the Android loader: where it loads the game library (hexadecimal, 0x optional; 0 none)
+XG_MENU_WIDE_LOG                  developer flag   the menu's parts on screen logged (wide-screen work)
+XG_MOUSE_LOG                      developer flag   the mouse's events and decisions on stderr
+XG_MOVIE                          developer text   <n>: the movie mode's first start plays movie n (sweeps)
+XG_MUSIC                          developer text   a music id 0-254 (checked): playing as the first field of a development start starts
+XG_NDK_VERSION                    tool      text   build_android.sh: the NDK version
+XG_NETPLAY_CODE                   handoff   text   an online match's session code, from the menu or the Android app
+XG_NETPLAY_DESYNC_TEST            test      int    this side's game changed at that step: a desync on purpose
+XG_NETPLAY_DUMP_AT                developer text   <vblank>:<file>: rand()'s seed and the game state written at that vblank
+XG_NETPLAY_HASH_LOG               developer path   each step's game state hash written to this file
+XG_NETPLAY_INTRO_FILE             handoff   path   the Android app: the menu's picture for an online match's intro
+XG_NETPLAY_PARTY                  handoff   text   this side's party record in hex, from the menu
+XG_NETPLAY_ROSTER                 handoff   text   an online match's roster, from the menu or the Android app
+XG_NETPLAY_STATUS                 handoff   flag   status lines for the Android app
+XG_NETPLAY_STATUS_FILE            handoff   path   the Android app: where the status lines go
+XG_NETPLAY_TEST_BLACKOUT          test      text   <step>:<ms>: this side goes quiet for that long at that step
+XG_NETPLAY_TEST_UNCHECKED         test      flag   this side's party goes out unchecked, as another build's might
+XG_NM                             tool      path   macos_modules/game_check.py: the nm to run
+XG_ORDERED_TEST_CAPACITY          test      int    the ordered pass's arena made this small (triangles), to exercise its partitioning
+XG_ORDERED_TEST_FAIL              test      flag   the ordered pass's setup fails
+XG_OVERLAY_CD                     developer flag   overlay files read as the PS1 reads them; unset: on during the slowdown replay
+XG_PACK_DIR                       player    path   the text packs' folder (none: no packs)
+XG_PACK_MISSES                    developer path   texture pack misses appended to this file
+XG_PAD_SCRIPT                     developer path   scripted input for headless runs, replacing live input
+XG_PAD_SCRIPT2                    developer path   scripted input for the second pad
+XG_PARTY                          developer text   a,b,c: the party at a development start (character ids 0-10, 255 an empty slot)
+XG_PERF_HINT_LOG                  developer flag   Android's performance hints logged
+XG_PERF_HINT_MS                   developer number Android's performance hints: the target work time in ms (default 4)
+XG_PORT_TESTS_OUT                 tool      path   port_tests.py: its output folder
+XG_PRECISE_CAMERA                 developer flag   the field camera's precise look-at (on unless 0)
+XG_PRESENT_LOG                    developer flag   a line per vblank and every stall recovery of the presentation
+XG_PRESENT_STALL                  developer int    vblanks without a presented picture before the stall guard acts (default 120, 0 none)
+XG_PRESENT_TEST                   test      text   leak@<vblank>[/<every>]: the presentation's acquires time out from that vblank
+XG_PRESENT_TIMING_LOG             developer path   the presentation's timing written to this file
+XG_PRESET                         developer text   named presets at a development start (disc2)
+XG_PS1TIME_GTESITES               developer flag   with XG_PS1TIME_LOG: each segment's GTE commands by game function
+XG_PS1TIME_LOG                    developer path   a line per event the PS1 time model falls between, written to this file
+XG_PS1TIME_MODEL                  developer path   the PS1 time model's costs read from this file
+XG_PS1TIME_SITES                  developer path   how often each platform function's safe point ran, written to this file
+XG_QUIT_AT                        developer int    quit cleanly right after this vblank
+XG_REDUX_TOKEN                    tool      text   redux.py: the session token it passes its Lua harness
+XG_RELEASE_CACHE                  tool      path   state_corpus.py: the release tarballs' cache
+XG_RELEASE_FILE                   developer path   the release file, instead of the one beside the executable (none: none)
+XG_REWIND_AT                      developer text   <vblank>:<captures>[,...]: rewind that many captures at that vblank
+XG_REWIND_HOLD                    developer text   <vblank>:<frames>: hold the rewind input from that vblank
+XG_REWIND_LOG                     developer flag   rewind's captures and steps logged
+XG_REWIND_PACK_SYNC               test      flag   rewind packs on the calling thread (the synchronous path)
+XG_REWIND_SHOTS                   developer flag   each rewind picture shown written as rewind_<n>.png
+XG_RUMBLE_LOG                     developer flag   rumble's requests logged
+XG_SAFE_AUDIT                     developer text   the safe point audit (Linux, glibc): 1 reports on stderr, a file name there; 0 off
+XG_SCENE_TEST_FAIL                test      flag   the scene pass's setup fails
+XG_SCENE_TEST_FAIL_LIGHT          test      flag   the scene pass's lighting setup fails
+XG_SCHEMA_BUILD                   tool      path   gates.sh: the build with debug information (state schema)
+XG_SCRIPT_TRACE                   developer flag   the extras' observer traces the field scripts
+XG_SDL3_SOURCE                    tool      path   build_android.sh: SDL3's source folder
+XG_SETTINGS                       player    path   another settings file (none: none read or written)
+XG_SHAFTS_GAIN                    developer number the light shafts multiplied by this
+XG_SLANG_TRY_NOSAVE               test      flag   slangtest: no pictures written
+XG_SLOWDOWN                       developer path   the slowdown replay: the VSync log (tools/beetle.py) the run follows
+XG_SLOWDOWN_LOG                   developer path   the slowdown replay's log written to this file
+XG_SLOWDOWN_PAD                   developer path   the slowdown replay's pad script
+XG_SPRITE_CORNERS                 developer flag   sprite corner handling in texture packs (on unless 0)
+XG_SPU_LOG                        developer level  1: SPU transfers, key on/off and reverb on stderr; 2: the voices' envelopes too
+XG_SRCDATA                        tool      text   pc_srcdata.py: off takes neither option
+XG_STALL_MS                       developer text   the stall guard's time in ms (system/stall.c stallSetup)
+XG_STARTUP_DONE                   handoff   flag   the startup menu was shown: a handed-over process starts straight in
+XG_STATE_ANCHOR                   developer flag   0: no anchor; a slot save waits for a safe point (on by default)
+XG_STATE_COMPAT_FULL              tool      int    gates.sh: the state-compat gate's most recent releases run in full
+XG_STATE_COMPAT_SAMPLE            tool      int    gates.sh: the state-compat gate's sample per configuration
+XG_STATE_COMPAT_WORK              tool      path   gates.sh: the state-compat gate's scratch
+XG_STATE_CORPORA                  tool      path   gates.sh: the state corpora's folder
+XG_STATE_DIR                      player    path   the save state slots' folder
+XG_STATE_EVERY                    developer text   <n>:<file>: a save state every n vblanks to that file
+XG_STATE_KEY                      developer path   the key of the MAC that lets a state load raw (none: none)
+XG_STATE_LOAD                     developer path   load this save state at the boot's first VSync
+XG_STATE_LOG                      developer flag   a line per save state park served
+XG_STATE_RELOAD                   developer flag   each harness save loaded right back (a load must change nothing)
+XG_STATE_SAVE                     developer text   <vblank>:<file>[,...]: save states at the first park at or after those vblanks
+XG_STATE_SAVE_SAFE                developer text   <vblank>:<file>[,...]: the same at the first safe point
+XG_STATE_SCHEMA                   developer path   this build's state schema (none: none)
+XG_STATE_SLOT_LOAD                developer text   [<vblank>:]<slot>: load the slot as F8 does
+XG_STATE_SLOT_SAVE                developer text   <vblank>:<slot>[,...]: save to the slot from that vblank
+XG_STATE_UNTYPED_SAMPLE           tool      text   gates.sh: the untyped state gate's sample (all: every case)
+XG_STUB_LOG                       tool      path   check_dav1d_mingw.py: its stub's log
+XG_STUB_PREFIX                    tool      path   check_dav1d_mingw.py: its stub's prefix
+XG_SWEEP_LOG                      developer path   the game-side sweep collectors' lines written to this file
+XG_SWEEP_PICTURE                  developer flag   with XG_SWEEP_LOG: the picture lines too
+XG_SWEEP_STOP                     developer int    quit after the n-th sweep frame line
+XG_TEST_ALL_INTERLOCK             test      flag   every batch through the interlock path
+XG_TEST_BUILD                     tool      path   gates.sh: the tests' US build
+XG_TEST_BUILD_JP                  tool      path   gates.sh: the tests' JP build
+XG_TEST_DIRECT_PRESENT            test      flag   the direct presentation path
+XG_TEST_FROM_HOST                 tool      text   test_xgrun.py: a variable of the caller's that a headless run keeps
+XG_TEST_FULL_BARRIERS             test      flag   full barriers between passes
+XG_TEST_HI_HEAP_PERCENT           test      int    the device heap's fill faked at n percent
+XG_TEST_HI_WIDE_GROW_FAIL         test      int    the wide hi-res canvas's growth fails at stage n
+XG_TEST_IMMEDIATE_RESOLVE         test      flag   resolves at once instead of deferred
+XG_TEST_INTERPOLATION_ALLOC_FAIL  test      int    interpolation's allocations fail at stage n
+XG_TEST_INTERPOLATION_SPILL       test      flag   interpolation's cache spills
+XG_TEST_NATIVE_IMAGE_SYSTEM       test      flag   native images in system memory
+XG_TEST_PRESENT_COPY_ALLOC_FAIL   test      int    the presentation copy's n-th image fails to allocate
+XG_TEST_PRESENT_SYNC              test      flag   the presentation synchronous
+XG_TEST_SERIAL_REPLAY             test      flag   the GPU replay serial
+XG_TEST_SHADER_FAIL               test      int    the shader chain's n-th compilation fails
+XG_TEXDUMP                        developer path   the setting texture_dump's old name (texture_dump wins)
+XG_TEXTURE_LOG                    developer level  texture and sprite pose diagnostics on stderr: 1 the lines, 2 more
+XG_TEXT_EXPORT                    developer text   this, other or image: write that text pack now (headless runs, tests)
+XG_TEXT_LOG                       developer flag   the game text's lookups logged
+XG_TILT_RADIUS                    developer number the tilt-shift's radius
+XG_TOOL_TESTS_OUT                 tool      path   tool_tests.py: its output folder
+XG_TOUCH_CUTOUT                   developer text   the touch controls' cutouts as fractions of the window (x,y,w,h;...)
+XG_TOUCH_SCRIPT                   developer path   scripted touches: lines <vblank> down|move|up <finger> <x> <y>
+XG_TRANSITION_FEEDBACK_ONLY       test      flag   transitiontest: only the feedback tests
+XG_UI_DEBUG                       developer flag   ImGui's own log of navigation, focus and input on stdout
+XG_UI_SCRIPT                      developer path   the menu driven from a script (headless runs)
+XG_UI_SOUND_DUMP                  developer path   the menu's sounds as rendered, written to this folder (raw s16 stereo 44.1 kHz)
+XG_UI_SOUND_LOG                   developer flag   a line on stderr per menu sound played
+XG_UI_SUSPEND_LOG                 developer flag   the real time between the 30 vblanks after a pause, on stderr
+XG_UNTYPED_JOBS                   tool      int    state_untyped.py: runs at a time
+XG_UNTYPED_LAYOUTS                tool      path   state_untyped.py: the layouts' builds
+XG_UPDATER_BUILD                  tool      path   gates.sh: the updater's build
+XG_UPDATE_ASK                     developer flag   the update question shown whatever the setting (its screenshots)
+XG_UPDATE_KEY_PASSPHRASE          tool      text   the update manifest key's passphrase (packaging/update_manifest.py; never an argument)
+XG_UPDATE_SHOW                    developer text   <version>: the update notice as if a check had found that version
+XG_UPDATE_TEST_DELAY              test      int    a test build of the updater: ms after each 64 KB fetched
+XG_UPDATE_TEST_DIR                test      path   a test build of the updater: fetched from this folder instead of the network
+XG_UPDATE_TEST_INSTALL            test      flag   a test build of the updater: an install at the first vblank
+XG_UPDATE_URL                     developer text   https://.../: where the update check fetches its two files from
+XG_VERSUS                         developer text   <table>,<config>, or mirror: a versus battle asked for from the start
+XG_VERSUS_VIEW                    developer int    1 or 2: this window shows that player's side in a mirror match
+XG_VK_ACQUIRE_US                  developer int    the swapchain acquire's timeout in microseconds (default 1000)
+XG_VK_DEVICE                      player    text   the Vulkan device: its number, or part of its name (intel)
+XG_VK_FIFO                        developer flag   FIFO presentation (netplay sets it on Android)
+XG_VK_NO_INTERLOCK                developer flag   no fragment shader interlock
+XG_VK_NO_MEMORY_BUDGET            developer flag   no memory budget extension
+XG_VK_NO_TILE_IMAGE               developer flag   no tile image extension
+XG_VK_ROTATE                      developer int    pre-rotation forced, in degrees clockwise (its test)
+XG_VK_STATS                       developer flag   a line per vblank with batches, passes, submissions and readbacks, and the totals
+XG_VK_TILE_IMAGE                  developer flag   the tile image extension even where it is not accelerated
+XG_VK_TILE_NATIVE_ONLY            developer flag   the tile image only on native targets
+XG_VK_VALIDATION                  developer flag   the Vulkan validation layers
+XG_VSYNC_BETWEEN                  developer flag   the game's work between vblanks drawn (on unless 0)
+XG_WAIT_FOR_PID                   handoff   int    the process that started this one: wait for it to end first
+XG_WIDE_GUARD                     developer int    the wide cull margin's guard band (default 128)
+XG_WIDE_LOG                       developer flag   wide-screen decisions logged
+XG_WIDE_MODES                     developer text   all, none or the kinds that may go wide (kernel, field...)
+XG_WIDE_NOSHIFT                   developer flag   the 4:3 centre stays as it is (tools/widecheck.py)
+XG_WIDE_NPC                       developer text   ps1: keep the PS1's NPC visibility test (wide VRAM frames comparable)
+XG_WIDE_OPTOUT                    developer path   a file with the wide-screen opt-out list, instead of the built-in one (none: no opt-outs)
+XG_WIN_BUILD                      tool      path   build_windows.sh: the build folder
+XG_WIN_BUILD_ENHANCED             tool      path   build_windows.sh: the Enhanced engine's build folder
+XG_WM_GEAR                        developer int    1: the world map's party rides its Gears
+XG_WM_MODE                        developer int    the world map's mode (gameState m2320)
+XG_WM_PARTY                       developer text   a,b,c: the world map's party (255 an empty slot)
+XG_WM_POKE                        developer text   OFF[:SIZE]=VALUE,...: game state fields set as the world map starts
+XG_WM_POS                         developer int    start the world map at its configuration's position n
+XG_WM_SCENARIO                    developer int    the world map's story state (field variable 0)
+XG_WM_VEHICLE                     developer int    the world map's vehicle mode
+XG_WORKERS                        developer int    the worker threads' helper count
+XG_WORLDCAM                       developer text   tilt,zoom: the world map camera's degrees from the game's pitch and distance factor (tests)
+XG_YIELD_JOBS                     tool      int    yield.sh and the gates: jobs at a time

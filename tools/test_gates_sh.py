@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""tools/gates.sh's verdicts and tools/build_lock.py's command line, without a build, disc or game.
+
+gates.sh's own matches(), want(), record(), skip() and gate(), and its parsing of --only and --require,
+are taken from the script unchanged and run by bash over stand-in tools: a skipped gate reads skip and is
+counted, never ok; a required gate that skips fails; a tool that says "<tool>: skipped: <why>" is a skip;
+--only runs the gates it names, with or without their -us/-jp, and its patterns are never file names.
+build_lock.py (gates.sh's locked()) runs a command holding a folder's lock, waits for another holder,
+passes the command's exit status on, and lets a command it runs take the same folder again.
+"""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+GATES = ROOT / "tools" / "gates.sh"
+LOCK = ROOT / "tools" / "build_lock.py"
+FUNCS = ("matches", "want", "record", "skip", "gate", "locked", "configure_default", "no_build")
+
+
+def gates_parts() -> str:
+    text = GATES.read_text()
+    parse = re.search(r"(?ms)^read -ra ONLY_LIST .*?^REQUIRE=\"\$\{REQUIRE_LIST\[\*\]\}\"$", text)
+    assert parse, "gates.sh: the --only/--require parsing block moved"
+    funcs = []
+    for f in FUNCS:
+        m = re.search(rf"(?ms)^{f}\(\) \{{$.*?^\}}$", text)
+        assert m, f"gates.sh: no {f}()"
+        funcs.append(m.group(0))
+    return parse.group(0) + "\n" + "\n".join(funcs)
+
+
+class GatesVerdicts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        # Files a pattern would expand to, were it ever expanded.
+        for name in ("hostcheck-us", "aaa", "zzz"):
+            (self.dir / name).touch()
+
+    def run_gates(self, body: str, only: str = "", require: str = "") -> tuple[int, list[str]]:
+        script = "\n".join([
+            "set -uo pipefail",
+            f"ONLY={only!r}", f"REQUIRE={require!r}",
+            "failed=0", "skipped=0", "summary=()", "recorded=()",
+            gates_parts(), body,
+            'printf "%s\\n" "${summary[@]}"', 'echo "failed=$failed skipped=$skipped"'])
+        p = subprocess.run(["bash", "-c", script], cwd=self.dir, env={**os.environ, "OUT": str(self.dir)},
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.stderr, "")
+        return p.returncode, p.stdout.splitlines()
+
+    def test_marks_and_counts(self):
+        _, out = self.run_gates('record a 0 "fine"; record b 1 "broke"; record c skip "no disc"')
+        self.assertEqual(out, ["ok    a              fine", "FAIL  b              broke", "skip  c              no disc",
+                               "failed=1 skipped=1"])
+
+    def test_a_required_skip_fails_and_others_stay_skips(self):
+        _, out = self.run_gates('record port-tests skip "no build"; record payload skip "no build"',
+                                require="port-tests")
+        self.assertEqual(out, ["FAIL  port-tests     required, but skipped: no build",
+                               "skip  payload        no build", "failed=1 skipped=1"])
+
+    def test_all_requires_every_gate_and_is_no_file_pattern(self):
+        _, out = self.run_gates('record x skip "nothing"; record hostcheck-us 0 "fine"', require="all")
+        self.assertEqual(out, ["FAIL  x              required, but skipped: nothing",
+                               "ok    hostcheck-us   fine", "failed=1 skipped=0"])
+        _, out = self.run_gates('record x skip "nothing"', require="a*,zzz")
+        self.assertEqual(out[-1], "failed=0 skipped=1")  # a* is not the file aaa here, and x is neither
+
+    def test_a_tool_that_says_skipped_is_a_skip(self):
+        body = "\n".join([
+            "tool() { echo \"$1: $2\"; return $3; }",
+            "gate darwin-plans tool darwin-plans 'skipped: no clang that targets AArch64' 0",
+            "gate darwin-link tool darwin-link 'skipped: no ld64' 1",
+            "gate tailcheck tool tailcheck 'skipped build/x: no gen/tails.txt' 0",
+            "gate modsig tool modsig 'up to date' 0"])
+        _, out = self.run_gates(body)
+        self.assertEqual(out, [
+            "skip  darwin-plans   darwin-plans: skipped: no clang that targets AArch64",
+            "FAIL  darwin-link    darwin-link: skipped: no ld64",
+            "ok    tailcheck      tailcheck: skipped build/x: no gen/tails.txt",
+            "ok    modsig         modsig: up to date",
+            "failed=1 skipped=1"])
+        _, out = self.run_gates(body, require="darwin-plans")
+        self.assertEqual(out[0], "FAIL  darwin-plans   required, but skipped: darwin-plans: skipped: no clang "
+                                 "that targets AArch64")
+
+    def test_only_runs_what_it_names(self):
+        body = "\n".join([
+            "gate hostcheck-us echo hostcheck us", "gate hostcheck-jp echo hostcheck jp",
+            "gate declcheck-us echo declcheck us", "gate state-schema echo state-schema",
+            "gate state-compat echo state-compat", "skip port-tests 'no build'", "skip payload 'no build'",
+            "want ninja && echo wanted-ninja || echo not-ninja"])
+        _, out = self.run_gates(body, only="hostcheck, state-*  payload")
+        self.assertEqual(out, ["not-ninja",
+                               "ok    hostcheck-us   hostcheck us", "ok    hostcheck-jp   hostcheck jp",
+                               "ok    state-schema   state-schema", "ok    state-compat   state-compat",
+                               "skip  payload        no build", "failed=0 skipped=1"])
+        _, out = self.run_gates("want ninja && echo wanted-ninja || echo not-ninja")
+        self.assertEqual(out[0], "wanted-ninja")  # no --only: every gate
+
+
+class ConfigureDefault(unittest.TestCase):
+    """configure_default: the gates' own build is configured (tools/pc_sources.py, then cmake through
+    locked()) when it has no cache; a failure is a FAIL of its own gate, and the gates on that build
+    then say why they skip."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        tools = self.dir / "tools"
+        tools.mkdir()
+        (tools / "build_lock.py").write_text(LOCK.read_text())
+        (tools / "pc_sources.py").write_text("import os, sys; sys.exit(int(os.environ.get('SOURCES_FAIL', '0')))\n")
+        bin_ = self.dir / "bin"
+        bin_.mkdir()
+        cmake = bin_ / "cmake"  # -S port -B DIR -G Ninja ...: a cache, or "CMake Error" and 1
+        cmake.write_text('#!/bin/sh\n[ -n "$CMAKE_FAIL" ] && { echo "CMake Error: no SDL3"; exit 1; }\n'
+                         'echo "$@" > "$4.args"; mkdir -p "$4" && : > "$4/CMakeCache.txt"\n')
+        cmake.chmod(0o755)
+        (self.dir / "out").mkdir()
+        self.env = {**os.environ, "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}", "OUT": str(self.dir / "out")}
+
+    def run_gates(self, body: str, **env: str) -> list[str]:
+        script = "\n".join([
+            "set -uo pipefail", f"PY={sys.executable!r}", 'ROOT="$PWD"', "ONLY=''", "REQUIRE=''",
+            "failed=0", "skipped=0", "summary=()", "recorded=()", gates_parts(), body,
+            'printf "%s\\n" "${summary[@]}"', 'echo "failed=$failed skipped=$skipped"'])
+        p = subprocess.run(["bash", "-c", script], cwd=self.dir, env={**self.env, **env},
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.stderr, "")
+        return p.stdout.splitlines()
+
+    def test_configured_once(self):
+        body = ("configure_default configure-jp build/jp -DXG_VERSION=JP; "
+                'test -f build/jp/CMakeCache.txt && echo configured; skip port-jp "$(no_build build/jp -jp)"')
+        self.assertEqual(self.run_gates(body), ["configured", "skip  port-jp        no configured build in build/jp",
+                                                "failed=0 skipped=1"])
+        self.assertEqual((self.dir / "build/jp.args").read_text().split(),
+                         ["-S", "port", "-B", "build/jp", "-G", "Ninja", "-DXG_VERSION=JP"])
+        self.assertTrue((self.dir / "build/jp/.build.lock").is_file())  # configured holding the folder's lock
+
+    def test_a_failed_configure_fails_its_gate(self):
+        body = 'configure_default configure-jp build/jp -DXG_VERSION=JP; skip port-jp "$(no_build build/jp -jp)"'
+        out = self.run_gates(body, CMAKE_FAIL="1")
+        self.assertEqual(out, ["FAIL  configure-jp   CMake Error: no SDL3 (out/configure-jp.txt)",
+                               "skip  port-jp        no configured build in build/jp (its configure failed: see the "
+                               "gate configure-jp)", "failed=1 skipped=1"])
+        out = self.run_gates(body, SOURCES_FAIL="1")
+        self.assertEqual(out[0][:20], "FAIL  configure-jp  ")
+        self.assertFalse((self.dir / "build/jp.args").exists())  # no cmake after pc_sources.py failed
+
+
+class BuildLockCli(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.folder = Path(self.tmp.name) / "build folder"
+        env = dict(os.environ)
+        env.pop("XG_BUILD_LOCKS", None)
+        self.env = env
+
+    def cli(self, *argv, **kw):
+        return subprocess.run([sys.executable, str(LOCK), str(self.folder), *argv], env=self.env,
+                              capture_output=True, text=True, timeout=60, **kw)
+
+    def test_status_passes_on_and_the_folder_is_made(self):
+        self.assertEqual(self.cli(sys.executable, "-c", "raise SystemExit(3)").returncode, 3)
+        self.assertTrue((self.folder / ".build.lock").is_file())
+        self.assertEqual(self.cli("no-such-program-anywhere").returncode, 127)
+
+    @unittest.skipIf(sys.platform == "win32", "flock")
+    def test_a_second_holder_waits(self):
+        sys.path.insert(0, str(LOCK.parent))
+        try:
+            import build_lock
+        finally:
+            sys.path.pop(0)
+        with build_lock.folder_lock(self.folder):
+            p = subprocess.Popen([sys.executable, str(LOCK), str(self.folder), sys.executable, "-c", "print('ran')"],
+                                 env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            time.sleep(1.0)
+            self.assertIsNone(p.poll(), "it ran while another held the folder")
+        out, err = p.communicate(timeout=30)
+        self.assertEqual((p.returncode, out), (0, "ran\n"))
+        self.assertIn("waiting for", err)
+
+    def test_a_command_may_lock_its_own_folder_again(self):
+        inner = (f"import subprocess, sys; sys.exit(subprocess.run([sys.executable, {str(LOCK)!r}, "
+                 f"{str(self.folder)!r}, sys.executable, '-c', 'pass']).returncode)")
+        self.assertEqual(self.cli(sys.executable, "-c", inner).returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,12 +20,8 @@
 #include "field/field.h"
 #include "pc_camera.h"
 #include "pc_speedup.h"
-
-/* port/src/system/options.c (game code has no libc) */
-const char* portOption(const char* name);
-int portSceneReplayActive(void);
-/* port/src/system/fieldspeed.c: a field movie plays (field speed holds 1x) */
-void fieldSpeedMovie(int on);
+#include "pc_host.h"
+#include "pc_game.h"
 
 extern s32 g_frameOddOrEven;
 extern u8* currentModelInstanceDrawPrims;

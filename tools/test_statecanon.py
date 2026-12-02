@@ -10,7 +10,7 @@ struct with a counted array (PC_STATE_COUNTED), a file's bytes where the program
 Built at 0x400000 and at 0x1400000, each build runs and writes its module section and heap; the first,
 encoded with its schema and decoded with the second's, must come out as the second has it (every pointer
 moved by the link's 16 MiB), and a round trip in one build must change nothing."""
-import gzip, json, shutil, struct, subprocess, sys, tempfile
+import copy, gzip, json, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +35,8 @@ PC_STATE_UNION(Pick, m8_view, m0_kind, (ptr, shorts))
 typedef struct HeapBlock { struct HeapBlock* m0_next; unsigned int m4_bits; unsigned int mC_pcType; } HeapBlock;
 typedef struct { const void* at; unsigned int type; int count; } StateRange;
 static void tick(void) {}
+struct HwEventArg;  /* never defined: port/src/system/hw.c's queue keeps an address or a plain number so */
+typedef struct { double at; struct HwEventArg* arg; } Pending;
 #define DATA __attribute__((section("xgdata_testmod"), used))
 DATA Target D_80100000[4] = {{1, 2, 0}, {3, 4, 0}, {5, 6, 0}, {7, 8, 0}};
 DATA Holder D_80100100 = {9, &D_80100000[2], tick, "fei", 0};
@@ -45,6 +47,7 @@ DATA Target* D_80100300 = 0;  /* into the heap: a counted array's element */
 DATA short* D_80100308 = 0;   /* into the heap: a field of a struct in a file's bytes */
 DATA Pick D_80100400[2] = {{0, {.ptr = {&D_80100000[1]}}}, {1, {.shorts = {{1, 2, 3, 4, 5, 6, 7, 8}}}}};
 DATA struct { int count; int overflow; StateRange ranges[4]; } pcStateRanges = {0};
+DATA Pending D_80100500 = {1.5, (struct HwEventArg*)0x27d};  /* a CD event's sequence number */
 unsigned char heapArena[4096] __attribute__((aligned(16)));
 extern char __start_xgdata_testmod[], __stop_xgdata_testmod[];
 
@@ -408,6 +411,72 @@ def state_bytes(chunks: list[tuple[str, bytes]]) -> bytes:
     return bytes(head) + blocks
 
 
+# statecanon sig_fits: (the pointer's signature, the function's, fits); port/src/system/test/stateschematest.c has
+# the same table for stateSchemaSigFits
+SIG_FITS = [
+    ("v(ps:Pair;)", "v(ps:Pair;)", True), ("v(ps:Pair;)", "v(pv)", True), ("v(ps:Pair;,i4)", "v()", True),
+    ("v(pu1,pi2,i2)", "i4(pu4)", True), ("v(ps:Pair;)", "v(i4)", False), ("v()", "v(i4)", False),
+    ("v(i4)", "v(u1)", True), ("v(i4)", "v(f4)", False), ("v(f8)", "v(f4)", True),
+    ("v(f4)", "v(f16)", False), ("v(s:Pair;)", "v(s:Pair;)", True), ("v(s:Pair;)", "v(s:Other;)", False),
+    ("i4()", "v()", False), ("i4()", "u1()", True), ("pv()", "i8()", False),
+    ("pv()", "ps:Pair;()", True), ("v(?)", "v(i4,pi1)", True), ("v(?)", "i4(i4)", True),
+    ("pv(?)", "i4(i4)", False), ("i4(i4)", "i4(?)", True), ("v(?)", "v(...)", True),
+    ("i4(pi1,...)", "i4(pi1)", True), ("i4(pi1)", "i4(pi1,...)", False), ("pFv(i4)(?)", "pFv(u4)(u1)", True),
+    ("v(pFv(?))", "v(pFv(i4))", True), ("v(s:vector<a, b>;,x)", "v(s:vector<a, b>;)", True),
+    ("v(x)", "v(pv)", False), ("v(ps:Pair;)", None, False), ("(?)", "(i4)", False),
+    ("v(?", "v(?", True), ("v?", "vi4", False), ("v(?)x", "v(i4)x", False),
+    ("v(i4,)", "v(i4)", False), ("v(q)", "v()", False), ("v()", "pv()", True),
+    ("v()", "s:Pair;()", False), ("v()", "f16()", False), ("s:Pair;()", "s:Pair;(i4)", False),
+]
+
+
+def sig_checks(states, a, b, doc, check) -> None:
+    """Function pointers by signature (xg-89ft.63): the schema records each function pointer type's and each
+    function's; one carried across layouts is carried onto a function of its signature, and refused onto one of
+    another, but not by a schema from before signatures."""
+    for want, have, fits in SIG_FITS:
+        check(cn.sig_fits(want, have) == fits, f"sig_fits({want!r}, {have!r}) is {fits}")
+    fn_types = [t for t in b.types.values() if t["k"] == "ptr" and t.get("fn")]
+    tick = [f for f in b.funcs.values() if f["name"] == "tick"]
+    check(b.signatures == cn.SIG_FORMAT and fn_types and all(t.get("sig") == "v()" for t in fn_types) and
+          len(tick) == 1 and tick[0].get("sig") == "v()",
+          f"signatures: void (*)(void) and tick's ({[t.get('sig') for t in fn_types]}, {tick})")
+    check(cn.sig_parts("p" * 70 + "v()") is None and cn.sig_parts("v(" + ",".join(["i4"] * 129) + ")") is None,
+          "sig_parts: a signature nested or long past stateschema.c's limits is none")
+    why = "function pointer to a function of another type (not carried)"
+    other = copy.deepcopy(b)
+    next(f for f in other.funcs.values() if f["name"] == "tick")["sig"] = "v(pv)"
+    _, dec = cn.decode(json.loads(json.dumps(doc)), other, states[1], writer=a)
+    check(dec.warn.get(why, 0) >= 1, f"a function pointer onto a function of another signature: not carried ({dict(dec.warn)})")
+    other.signatures = 0
+    _, dec = cn.decode(json.loads(json.dumps(doc)), other, states[1], writer=a)
+    check(why not in dec.warn, f"a schema from before signatures: not checked by them ({dict(dec.warn)})")
+    # code known by its symbols alone (LTO left it no entry): by its name's signature
+    other = copy.deepcopy(b)
+    del other.funcs[tick[0]["addr"]]
+    for name_sig, carried in (("v()", True), ("i4(i4)", False)):
+        other.symbol_sigs = {"tick": name_sig}
+        _, dec = cn.decode(json.loads(json.dumps(doc)), other, states[1], writer=a)
+        check((why not in dec.warn) == carried, f"a function known by its symbol, {name_sig}: "
+              f"{'carried' if carried else 'not carried'} ({dict(dec.warn)})")
+
+
+def number_checks(states, a, b, doc, check) -> None:
+    """A pointer to struct HwEventArg (never defined; hw.c's event queue) holds an address or a plain number: a
+    conversion carries the number as it is (xg-89ft.80; the crosscheck shows it in b's bytes), where a pointer to
+    anything else holding one is not carried (xg-89ft.6)."""
+    marks = [t for t in b.types.values() if t.get("name") == "HwEventArg"]
+    check(len(marks) == 1 and marks[0]["k"] == "struct" and not marks[0]["fields"],
+          f"the never-defined HwEventArg in the schema ({marks})")
+    why = "pointer to nothing known (not carried)"
+    _, dec = cn.decode(json.loads(json.dumps(doc)), b, states[1], writer=a)
+    check(why not in dec.warn, f"a number in a pointer to HwEventArg: carried ({dict(dec.warn)})")
+    other = copy.deepcopy(b)
+    next(t for t in other.types.values() if t.get("name") == "HwEventArg")["name"] = "Other"
+    _, dec = cn.decode(json.loads(json.dumps(doc)), other, states[1], writer=a)
+    check(dec.warn.get(why) == 1, f"a number in a pointer to another type: not carried ({dict(dec.warn)})")
+
+
 def main() -> int:
     if not shutil.which("cc"):
         print("statecanon tests: skipped (no C compiler)")
@@ -470,9 +539,11 @@ def main() -> int:
         pick = rec["testmod:80100400"]
         check(pick[0]["+8"].get("sel") == "ptr" and pick[1]["+8"].get("sel") == "shorts",
               f"a union's view by its selector ({pick})")
-        check(not enc.unknown, f"no unknown pointer ({dict(enc.unknown)})")
+        check([v for _, v in enc.unknown] == [0x27d], f"no unknown pointer but the queue's number ({dict(enc.unknown)})")
         lines, st = cn.crosscheck(states[0], a, states[1], b)
         check(st["checked"] > 0 and not lines, "decoded into build b as b has it:\n" + "\n".join(lines))
+        number_checks(states, a, b, doc, check)
+        sig_checks(states, a, b, doc, check)
         doc2 = json.loads(json.dumps(doc))
         body, dec = cn.decode(doc2, a, states[0])
         _, orig = cn.sc.read_state(states[0])

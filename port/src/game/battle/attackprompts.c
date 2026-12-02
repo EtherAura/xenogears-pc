@@ -5,6 +5,7 @@
 #include "psyq.h"
 #include "battle/battle.h"
 #include "pc_pad.h"
+#include "pc_game.h"
 
 extern u16* battleMenuGraphicConfigs2[19];
 extern void* battleFont;

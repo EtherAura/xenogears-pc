@@ -21,6 +21,7 @@
 #include "psyq.h"
 #include "gte.h"
 #include "pc_geometry.h"
+#include "pc_game.h"
 
 /* The scratchpad where the game C has it (see include/battling/battling.h). */
 #define SCRATCH ((u8*)PSX_SCRATCH(0x1F800000))

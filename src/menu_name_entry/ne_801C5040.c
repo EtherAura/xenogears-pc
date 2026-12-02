@@ -303,9 +303,7 @@ void loadMenuSharedResources(void) {
         loadSequence(fieldSeq);
     }
     gMenuContext->m2E4_musicSequence = fieldSeq;
-#ifdef PLATFORM_PC
-    freeHeap(menuSharedResources);
-#endif
+    PC_ONLY(freeHeap(menuSharedResources));
     freeHeap(bundle);
 }
 

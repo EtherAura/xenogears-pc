@@ -9,9 +9,7 @@
 #include "main/dialog.h"
 #include "main/game_state.h"
 
-#ifdef PLATFORM_PC
 #include "pc_gametext.h"
-#endif
 
 /* main: font.c (the menu calls them with int coordinates) */
 void computeMenuBorder(void* font, s32 glyph, s32* polyCount, s32* colorDepth, s32* clutX, s32* clutY, s32* tpageX,
@@ -673,16 +671,11 @@ void setupStatusMenuForCharacter3Sub0Sub0(u8 slot, u8 isGear) {
 }
 
 /* status screen labels (Noah: MissingCode in setupStatusMenuForCharacter3Sub0) */
-#ifndef PLATFORM_PC
-#define labelGlyphs statusScreenLabelGlyphs
-#endif
 void setupStatusScreenLabels(u8 isGear) {
     s32 i;
-#ifdef PLATFORM_PC
     s32 translatedLabels[PC_STATUS_LABEL_COUNT];
     const s32* labelGlyphs = pcGameTextStatusLabels(gMenuContext->m2DC_font, translatedLabels)
         ? translatedLabels : statusScreenLabelGlyphs;
-#endif
 
     gMenuContext->m358_selectedInfoCard->m2AEC_labelLength = 0;
     for (i = 0; i < 24; i++) {

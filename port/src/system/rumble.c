@@ -41,6 +41,7 @@
 
 #include "rumble.h"
 #include "settings.h"
+#include "env.h"
 
 uint32_t hwVSyncCount(void);
 
@@ -69,7 +70,7 @@ static const char* const modeNames[] = {"off", "game", "enhanced"};
 void rumbleLog(const char* fmt, ...) {
     static int on = -1;
     if (on < 0) {
-        on = SDL_getenv("XG_RUMBLE_LOG") != NULL;
+        on = envFlagOf(SDL_getenv("XG_RUMBLE_LOG"));
     }
     if (!on) {
         return;

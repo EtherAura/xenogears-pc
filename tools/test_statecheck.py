@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""A process that crashes after writing valid captures must fail equivalence."""
+"""A process that crashes after writing valid captures must fail equivalence; a test key's MAC on a state."""
+import os
+import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
@@ -60,6 +62,169 @@ class ExitStatusTest(TestCase):
     def test_successful_processes(self):
         self.assertEqual([], self.run_case(True, None))
         self.assertEqual([], self.run_case(False, None))
+
+
+def state_file(body: bytes, thumb: bytes = b"thumb", exact: bytes = b"", flags: int = 0) -> bytes:
+    """A state file as statefile.c lays one out: the header's fields a reader takes, what the header gives as the
+    packed thumbnail (the thumbnail, then an exact moment's section), the packed body."""
+    packed = statecheck.pack(body)
+    head = bytearray(statecheck.HEADER_SIZE)
+    head[:16] = b"XGSTATE\0" + struct.pack("<II", 1, statecheck.HEADER_SIZE)
+    struct.pack_into("<I", head, 180, flags)
+    struct.pack_into("<Q", head, 200, len(body))
+    struct.pack_into("<I", head, 216, len(thumb) + len(exact))
+    struct.pack_into("<Q", head, 224, len(packed))
+    return bytes(head) + thumb + exact + packed
+
+
+def exact_section(moment: bytes) -> bytes:
+    """statefile.c exactPack's section around a moment's bytes (a header and a packed body)."""
+    n = 24 + len(moment) + 8
+    return b"XGEXACT\0" + struct.pack("<IIQ", 1, 0, len(moment)) + moment + struct.pack("<Q", n)
+
+
+class MacTest(TestCase):
+    """statecheck.sign: a test key's MAC where the game puts its installation's (statefile.h)."""
+
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.key = statecheck.test_key(Path(self.tmp.name) / "state.key")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_key_file(self):
+        path = Path(self.tmp.name) / "state.key"
+        self.assertEqual(32, len(self.key))
+        self.assertEqual(0o600, path.stat().st_mode & 0o777)  # as the game wants a key file (statefile.c keyRead)
+        self.assertEqual(self.key, statecheck.test_key(path))  # made once
+
+    def test_sign_adds_a_section(self):
+        body = b"\x08mem.heap\x04\x00\x00\x00abcd"
+        data = state_file(body)
+        self.assertIsNone(statecheck.mac_section(data))
+        out = statecheck.sign(data, self.key)
+        start, end = statecheck.mac_section(out)
+        self.assertEqual((statecheck.HEADER_SIZE + 5, statecheck.HEADER_SIZE + 5 + 56), (start, end))
+        self.assertEqual(statecheck.thumb_end(out), end)
+        self.assertTrue(statecheck.signed(out, self.key))
+        self.assertFalse(statecheck.signed(out, os.urandom(32)))
+        self.assertFalse(statecheck.signed(data, self.key))
+        Path(self.tmp.name, "s.xgs").write_bytes(out)
+        self.assertEqual(body, statecheck.read_state(Path(self.tmp.name, "s.xgs"))[1])  # the body where it was
+
+    def test_sign_again(self):
+        once = statecheck.sign(state_file(b"\x01x\x00\x00\x00\x00"), self.key)
+        self.assertEqual(once, statecheck.sign(once, self.key))  # the section re-signed, not another added
+        other = os.urandom(32)
+        again = statecheck.sign(once, other)
+        self.assertEqual(len(once), len(again))
+        self.assertTrue(statecheck.signed(again, other))
+        self.assertFalse(statecheck.signed(again, self.key))
+        damaged = bytearray(once)
+        damaged[-1] ^= 1
+        self.assertFalse(statecheck.signed(bytes(damaged), self.key))
+
+    def test_exact_moment_before_the_mac(self):
+        moment = b"M" * (statecheck.HEADER_SIZE + 10)
+        data = state_file(b"\x01x\x00\x00\x00\x00", exact=exact_section(moment), flags=statecheck.FLAG_EXACT)
+        out = statecheck.sign(data, self.key)
+        self.assertEqual(moment, statecheck.exact_state(out))
+        self.assertEqual(statecheck.exact_section(out)[1], statecheck.mac_section(out)[0])
+        anchor = statecheck.without_exact(out)
+        self.assertIsNone(statecheck.mac_section(anchor))  # the MAC signed the whole file: it goes too
+        self.assertIsNone(statecheck.exact_section(anchor))
+        self.assertEqual(state_file(b"\x01x\x00\x00\x00\x00"), anchor)
+
+class ExactSectionTest(TestCase):
+    """A slot saved between safe points (statefile.h STATE_FLAG_EXACT) with this installation's MAC section after
+    its exact section (statefile.c layoutRead: the MAC's 56 bytes end the thumbnail region)."""
+
+    @staticmethod
+    def slot(mac: bool) -> tuple[bytes, bytes]:
+        moment = statecheck.HEADER_SIZE * b"m" + b"packed moment"
+        exact = b"XGEXACT\0" + struct.pack("<IIQ", 1, 0, len(moment)) + moment
+        exact += struct.pack("<Q", len(exact) + 8)
+        section = (b"XGMAC\0\0\0" + struct.pack("<II", 1, 0) + 32 * b"t" + struct.pack("<Q", 56)) if mac else b""
+        thumb = b"thumbnail"
+        head = bytearray(statecheck.HEADER_SIZE)
+        head[:8] = b"XGSTATE\0"
+        struct.pack_into("<I", head, 180, statecheck.FLAG_EXACT | statecheck.FLAG_PORTABLE)
+        struct.pack_into("<I", head, 216, len(thumb) + len(exact) + len(section))
+        return bytes(head) + thumb + exact + section + b"BODY", moment
+
+    def test_with_and_without_a_mac(self):
+        for mac in (False, True):
+            data, moment = self.slot(mac)
+            self.assertEqual(statecheck.exact_state(data), moment)
+            anchor = statecheck.without_exact(data)
+            self.assertIsNone(statecheck.exact_section(anchor))
+            self.assertEqual(anchor[statecheck.HEADER_SIZE:], b"thumbnailBODY")  # (the MAC gone with it)
+            self.assertEqual(struct.unpack_from("<I", anchor, 216)[0], len(b"thumbnail"))
+
+    def test_damaged(self):
+        data, _ = self.slot(True)
+        data = data.replace(b"XGEXACT", b"XGEXACX")
+        with self.assertRaises(ValueError):
+            statecheck.exact_section(data)
+
+
+class AddressesTest(TestCase):
+    """Address randomisation (xg-89ft.12): what the gates' --aslr modes read, and the fixed addresses of the
+    runs here that compare states byte for byte."""
+
+    def test_runs_ask_for_fixed_addresses(self):
+        with TemporaryDirectory() as tmp, patch.object(statecheck, "executable", return_value=(["true"], None)), \
+                patch.object(statecheck.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            statecheck.run_port(Path(tmp), Path(tmp) / "out", "us1", 10, {})
+            self.assertEqual(run.call_args.kwargs["env"]["XG_FIXED_ADDRESSES"], "1")
+            statecheck.run_port(Path(tmp), Path(tmp) / "out", "us1", 10, {"XG_FIXED_ADDRESSES": ""})
+            self.assertEqual(run.call_args.kwargs["env"]["XG_FIXED_ADDRESSES"], "")
+
+    def test_position_independent(self):
+        with TemporaryDirectory() as tmp:
+            def elf(e_type):
+                path = Path(tmp) / f"elf{e_type}"
+                path.write_bytes(b"\x7fELF\x02\x01\x01" + bytes(9) + e_type.to_bytes(2, "little") + bytes(46))
+                return path
+            self.assertTrue(statecheck.position_independent(elf(3)))  # ET_DYN: a PIE
+            self.assertFalse(statecheck.position_independent(elf(2)))  # ET_EXEC: -no-pie
+            (Path(tmp) / "short").write_bytes(b"\x7fELF")
+            self.assertFalse(statecheck.position_independent(Path(tmp) / "short"))
+
+    def test_load_bias_line(self):
+        """stateportable.c ownSchema's line, a path with spaces and parentheses in it."""
+        log = ("vk: ready\nstate: schema 0123456789abcdef (/a b (c)/xenogears.xgschema, image "
+               "4e2e9d20c61d5acb83db41d9800129c6, load bias 55d1f2a00000) read in 48 ms\n")
+        m = statecheck.LOAD_BIAS.search(log)
+        self.assertEqual((m.group(1), int(m.group(2), 16)), ("4e2e9d20c61d5acb83db41d9800129c6", 0x55D1F2A00000))
+        self.assertIsNone(statecheck.LOAD_BIAS.search("state: schema 0123 (x, image 12, load bias 0) read\n"))
+
+    def test_schema_image_id_in_either_form(self):
+        text = b'{"version": "us", "exe": "xenogears", "image": {"format": "elf", "id": "' + b"ab" * 16 + b'"}}'
+        with TemporaryDirectory() as tmp:
+            plain, packed, none = Path(tmp) / "s.json", Path(tmp) / "s.xgschema", Path(tmp) / "old.xgschema"
+            plain.write_bytes(text)
+            packed.write_bytes(statecheck.schema_file(text))
+            none.write_bytes(statecheck.schema_file(b'{"version": "us"}'))
+            self.assertEqual(statecheck.schema_image_id(plain), "ab" * 16)
+            self.assertEqual(statecheck.schema_image_id(packed), "ab" * 16)
+            self.assertIsNone(statecheck.schema_image_id(none))
+            none.write_bytes(b"XGSCHEMA")  # (cut short)
+            self.assertIsNone(statecheck.schema_image_id(none))
+
+    def test_randomisation_off(self):
+        def reads(va_space, persona):
+            def read_text(path, *a, **k):
+                return va_space if "randomize_va_space" in str(path) else persona
+            return patch.object(statecheck.Path, "read_text", read_text)
+        with reads("2\n", "00000000\n"):
+            self.assertIsNone(statecheck.randomisation_off())
+        with reads("0\n", "00000000\n"):
+            self.assertIn("randomize_va_space is 0", statecheck.randomisation_off())
+        with reads("2\n", "00040000\n"):
+            self.assertIn("ADDR_NO_RANDOMIZE", statecheck.randomisation_off())
 
 
 if __name__ == "__main__":

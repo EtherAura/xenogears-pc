@@ -24,6 +24,18 @@
 // the label: RESTART (applies at the next launch), ENHANCED (the Enhanced
 // engine only).
 //
+// The table is an option's one definition: its label, its badges, its values
+// and their names, its default and its description. A plain setting's row is
+// drawn from it whole (specRow: the label, a drop-down of its values, the
+// description); a row whose control is its own (a slider, a path, a list made
+// at run time) starts with settingRow, which takes the label and the badges
+// from it. The table also names what a row shows that is no setting to reset
+// (a file or folder chosen, a hotkey, the window's size): known, never marked.
+//
+//     opt::specRow("widefill");                       // the whole row
+//     if (opt::specRow("depth_of_field_focus", sceneDof() == 0)) hint(...);  // greyed, a status after
+//     if (opt::settingRow("volume")) { ...a slider...; hint("..."); }
+//
 // The Search page draws every section's page with a filter: a row shows when
 // its label, its description (gathered from its hint() lines by an indexing
 // pass over the sections, drawn into an invisible window) or one of its keys
@@ -65,6 +77,23 @@ void endPage();
 void group(const char* heading, int flags = 0);
 // A setting's row: false when it is not shown (skip its controls).
 bool row(const char* label, const char* keys = nullptr, int flags = 0);
+// A setting's row from the table (options.cpp): its label and badges, a drop-down of its values'
+// names (Off and On for a yes/no one) set through the table's setter, then its description (and
+// the one of the value it has); the environment's override note at the row's end. disabled: the
+// drop-down greyed (a setting another one turns off). False when it is not shown; lines after it
+// (a status) belong to the row.
+// keyed false: the row names no setting (the setup wizard's: no changed marker, reset or override note).
+bool specRow(const char* key, bool disabled = false, bool keyed = true);
+// A row whose control is the caller's own, for a setting the table knows: the table's label and
+// badges, the row naming the setting (and `more`, further keys it shows, separated by spaces).
+bool settingRow(const char* key, const char* more = nullptr, bool keyed = true);
+// A setting's value names in the table (N_() text; *count of them), for a control of its own.
+const char* const* namesOf(const char* key, int* count);
+// A drop-down of a setting's value names, `value` chosen: the value chosen (`value` when none).
+int valueChoice(const char* key, int value);
+// A drop-down (every setting's the same width) of names (N_() text), the entry `value` shown (-1:
+// "Custom"); a bit of `disabled` per entry greyed: the entry chosen, else `value`.
+int listChoice(const char* id, const char* const* names, int count, int value, unsigned disabled = 0);
 // Width to leave on the right of a single-line control for the inline Reset button
 // when the current row differs from its default (0 when unchanged or stacked).
 float resetReserve();
@@ -118,6 +147,14 @@ void reset(const char* key);
 void presetRows(bool compact = false, const char* startingImage = nullptr);
 // Reset all known changed settings back to their defaults (with confirmation).
 void resetAllRow();
+
+// What the presets' buttons do, for XG_UI_SCRIPT (menu.cpp "preset"): a preset by its English
+// name ("My setup": the saved one) applied as its confirmation's Apply does (false: none so
+// named, or it needs the Japanese discs and they are missing); "Save my current setup" (the
+// settings kept); "Reset all to defaults" (the settings reset).
+bool applyPresetNamed(const char* name);
+int saveMySetup();
+int resetAllToDefaults();
 
 } // namespace opt
 } // namespace menu

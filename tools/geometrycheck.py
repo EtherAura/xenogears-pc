@@ -4,32 +4,18 @@
     python tools/geometrycheck.py [--build build/pc/release] [--no-build]
                                  [--cpu-only] [--device N|NAME] [--no-interlock]
 
-GPU tests use disposable settings and serialize with the feature GPU lock.
-No disc image or game save is needed.
+GPU tests use disposable settings and hold the Intel GPU lock (tools/xgrun.py,
+as tools/port_tests.py's GPU tests). No disc image or game save is needed.
 """
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-@contextmanager
-def gpu_lock(enabled: bool):
-    if not enabled or os.name == "nt":
-        yield
-        return
-    import fcntl
-    lock = ROOT / "work/agents/feature-gpu.lock"
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with lock.open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        yield
+from xgrun import ROOT, gpu_locked
 
 
 def main() -> None:
@@ -57,7 +43,7 @@ def main() -> None:
         env["XG_SETTINGS"] = str(Path(scratch) / "settings.ini")
         for target in targets:
             command = [str(build / (target + suffix))]
-            with gpu_lock(target == "geometrytest"):
+            with gpu_locked(target == "geometrytest"):
                 result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=60)
             print(result.stdout, end="")
             print(result.stderr, end="")

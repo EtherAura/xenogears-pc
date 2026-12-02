@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "settings.h"
+#include "env.h"
 
 typedef struct {
     char* key;   /* NULL: a comment, blank or unparsed line, kept as text */
@@ -169,8 +170,8 @@ static void load(void) {
         return;
     }
     st.loaded = 1;
-    const char* env = SDL_getenv("XG_SETTINGS");
-    if (env != NULL && env[0] != '\0') {
+    const char* env = envTextOf(SDL_getenv("XG_SETTINGS"));
+    if (env != NULL) {
         if (strcmp(env, "none") == 0) {
             st.none = 1;
             return;

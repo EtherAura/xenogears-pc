@@ -2,15 +2,30 @@ English | [日本語](translations-ja.md)
 
 # Translations and mods
 
-The US download plays in English. Start the game from your original US
-discs and select the patched copies as a source for translated text, fonts
-and labels. In v2026.11.20 and later, choose the translation under **Language**.
-A disc patched with Perfect Works Build plays too: see
+The US download plays in English. A translation still needs your own disc
+images, US or Japanese: keep them selected in disc setup, because the game
+starts and runs from them. The translation's own images supply only its
+text, fonts and labels. Japanese discs need the port's Japanese version: see
+[With Japanese discs](#with-japanese-discs). In v2026.11.20 and later,
+choose the translation under **Language**.
+A patched US disc can also start the game by itself: see
+[Playing a patched disc directly](#playing-a-patched-disc-directly). A disc
+patched with Perfect Works Build plays too: see
 [Perfect Works Build](#perfect-works-build).
 
 ## Choose a translation
 
-Open **F1 → System → Language and text → Language**. Choose the disc
+In downloads newer than v2026.11.39, the first page of the first-launch setup,
+**Discs and languages**, has every language choice: **Game text language**,
+**Movie language** and its subtitle settings, and **Battle voices**. **Starting
+disc** is the disc a new game starts on; loading a save from the other disc
+puts that disc in by itself. Put a translation's discs,
+or your patched copies, in the disc folder with your unpatched discs. The
+setup searches that folder three levels down and lists each translation it
+finds by name under **Game text language**. For images kept elsewhere, choose
+**Another translation...** and enter their paths.
+
+To change it later, open **F1 → System → Language and text → Language**. Choose the disc
 language, the other region if its discs were found, a saved image pair, or
 an installed text pack. This applies to dialogue, battles, names, menus and
 their picture labels. The choice is saved immediately. Open a new dialogue,
@@ -24,7 +39,7 @@ in the selector. **Interface language** under **This menu** changes F1 and
 Extras.
 
 1. Apply the translation team's patch to **copies** of both US disc images.
-   Keep your original pair selected in disc setup.
+   Keep your original pair, US or Japanese, selected in disc setup.
 2. Open **F1 → System → Language and text → Translation sources → Text
    images**. Enter the patched Disc 1 and Disc 2 image paths and a
    translation name, then choose **Remember these images**.
@@ -44,9 +59,9 @@ the movies the patch subtitled from them too. [Helsionium's patch and instructio
 For **737's Chinese** (J2C 1.21, Simplified Chinese), apply its two PPF
 patches to copies of your **Japanese** discs: `SLPS_011.60` to Disc 1
 (SLPS-01160) and `SLPS_011.61` to Disc 2 (SLPS-01161). Start the game from
-your US discs as usual. Enter the patched Japanese images under **Text
-images**, name the pair, and choose that name under **Language**. The port
-reads the Chinese text and the patch's own font from them. The patch's
+your US or Japanese discs as usual. Enter the patched Japanese images under
+**Text images**, name the pair, and choose that name under **Language**. The
+port reads the Chinese text and the patch's own font from them. The patch's
 start menu, encounter switch, overhead camera and fast-forward button are
 code, which the port does not run. Chinese needs a download newer than
 v2026.11.33. [The patch and its description](https://www.romhack.ing/database/content/entry/PtNv5JQBNs8FWu0CuHnL/xenogears-chinese-translation)
@@ -55,11 +70,11 @@ v2026.11.33. [The patch and its description](https://www.romhack.ing/database/co
 comes as a pair of discs made from the US release. The Russian translation
 database RGdb catalogues it as RUS-01632, edition B, with the CRC-32
 checksums `B7BBB193` (Disc 1) and `75885C20` (Disc 2) of the tested images.
-Start the game from your US discs as usual. Enter copies of the two images
-under **Text images**, name the pair, and choose that name under
+Start the game from your US or Japanese discs as usual. Enter copies of the
+two images under **Text images**, name the pair, and choose that name under
 **Language**. The port reads the Russian text and the edition's Cyrillic
-font from them. These discs also change the game's code, so they cannot
-start the game. Russian needs a download newer than v2026.11.39.
+font from them. In disc setup, keep your own discs: the port uses Megera's
+discs for their text only. Russian needs a download newer than v2026.11.39.
 [RGdb's entry for the translation](https://rgdb.info/base/rus-01632)
 
 To read Japanese game text in the US build, supply your Japanese discs and
@@ -82,6 +97,43 @@ than the capitals. The port prints them the same way. Text packs can supply
 their own glyphs too. If the game
 cannot draw a translated line with the available glyphs, it shows the
 original disc's line.
+
+### With Japanese discs
+
+A translation made from the US release also works when the game runs from
+your Japanese discs, in the port's Japanese version: the Android app reads
+Japanese discs, the FreeBSD package starts it with `xenogears-pc --jp`, and
+[Building](building.md) says how to build it. The translation's images are
+still made from US discs. Enter them under **Text images** and choose the
+name under **Language** as above. The two releases' scripts differ in a few
+scenes. The port compares each scene's script with the translation's, and
+where they differ it keeps the Japanese dialogue.
+
+Helsionium's German, Romhack Hispano's Spanish and RGR Studio's Russian were
+tested this way:
+
+- Dialogue, narration, equipment names, the menu commands and the battle
+  wheel showed the translation, as they do with US discs.
+- Seven places keep their Japanese dialogue, because their Japanese script
+  differs: the upper floor of Citan's house, Nisan's assembly hall and town
+  gate, Aveh Castle's waterway gate, the arena registration in Nortune,
+  Shakhan's chamber in the first Gate Generator and Etrenank's waste
+  shredder. So does one world map line that the US release does not have.
+- The names the game keeps in your save, the characters' and the Gears',
+  stay in Japanese: in the menus, and where a line names them. With US
+  discs they stay in English.
+- One boss battle numbers its messages differently in the Japanese release.
+  There, its countdown and the messages after it show the wrong lines.
+- Status labels that a translation left in English show in Japanese. With
+  German, the top row of the status screen (Level, Erfahr., Nächster Level)
+  is drawn in the wrong places. Set **Pictures with text** to **Off** under
+  **Individual text settings → Game menus** to keep the Japanese row.
+- Translated movies were not tested with Japanese discs.
+
+737's Chinese, made from the Japanese release, showed its dialogue,
+narration, battle command and status labels with Japanese discs too. These
+results use a development build newer than v2026.11.39 (Original engine,
+Linux x86-64).
 
 ## Playing a patched disc directly
 
@@ -154,7 +206,7 @@ caption language. 737's Chinese patch has no movie subtitles of its own, so
 Chinese players get theirs this way: the Japanese voices with Chinese
 captions.
 
-The first-launch setup offers this on its second page. **Movie language**
+The first-launch setup offers this on its first page. **Movie language**
 has the English voices, with or without English subtitles, and the Japanese
 voices, with or without subtitles in the setup's language. The Japanese
 voices come from your own Japanese discs, so those choices open once the

@@ -3,8 +3,8 @@
 /* PC-only free field camera (port/src/system/freecam.c): the Enhanced engine's
  * updateAllEntities hands it the eye and target the game chose for this frame, after
  * its interpolation and shake, just before the camera matrix is built. */
-#include "common.h"
-#include "psyq.h"
+#include <common.h> /* <>: the including engine's own (engine/include forwards here) */
+#include <psyq.h>
 void pcFieldCamera(VECTOR* eye, VECTOR* at);
 /* Enhanced first-person view. Only navigation changes the heading used for movement. */
 int pcFirstPersonEnabled(void);

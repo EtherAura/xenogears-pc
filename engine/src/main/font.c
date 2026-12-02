@@ -165,7 +165,7 @@ s32 battleSetupStringInPolyFTRot(Font* font, s32 glyphIndex, POLY_FT4 (*polys)[2
         prim->v2 = v + hh;
         prim->u3 = u + w;
         prim->v3 = v + hh;
-        pcGlyphTile(prim->tpage, gp->m0_u, gp->m2_v, gp->m4_w, gp->m6_h);
+        PC_ONLY(pcGlyphTile(prim->tpage, gp->m0_u, gp->m2_v, gp->m4_w, gp->m6_h));
     }
     SetGeomOffset(ofx, ofy);
     SetGeomScreen(h);
@@ -282,7 +282,7 @@ s32 initMenuTiles6Sub(Font* font, s32 glyphIndex, POLY_FT4 (*polys)[2], s32 oddO
         p->v2 = v + h;
         p->u3 = u + w;
         p->v3 = v + h;
-        pcGlyphTile(p->tpage, gp->m0_u, gp->m2_v, gp->m4_w, gp->m6_h);
+        PC_ONLY(pcGlyphTile(p->tpage, gp->m0_u, gp->m2_v, gp->m4_w, gp->m6_h));
     }
     return glyph->m0_polyCount;
 }
@@ -354,7 +354,7 @@ s32 setupStringInPolyFT4(Font* font, s32 glyphIndex, POLY_FT4 (*polys)[2], s32 o
         p->v2 = v + h;
         p->u3 = u + w;
         p->v3 = v + h;
-        pcGlyphTile(p->tpage, gp->m0_u, gp->m2_v, gp->m4_w, gp->m6_h);
+        PC_ONLY(pcGlyphTile(p->tpage, gp->m0_u, gp->m2_v, gp->m4_w, gp->m6_h));
     }
     return glyph->m0_polyCount;
 }
@@ -435,8 +435,8 @@ void setupTotalDamageDisplayPoly(Font* font, s32 glyphIndex, s32 x, s32 y, OTag*
             p->tpage = GetTPage(depth, 0, tpx, tpy);
             setXYWH(p, px + x, py + y, w, h);
             setUVWH(p, u, v, w, h);
-            pcGlyphTile(p->tpage, u, v, w, h);
-            pcTextureClass(p, PC_TEX_TEXT);
+            PC_ONLY(pcGlyphTile(p->tpage, u, v, w, h));
+            PC_ONLY(pcTextureClass(p, PC_TEX_TEXT));
             AddPrim(ot, p);
         }
     }

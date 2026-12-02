@@ -2,7 +2,9 @@
 #define PORT_SYSTEM_SAVESTATE_H
 
 /*
- * Save states (savestate.c, statefile.c, statecodec.c, gamestack.c).
+ * Save states (savestate.c with stateslots.c, stateanchor.c and
+ * stateharness.c: savestate_internal.h; statefile.c, statecodec.c,
+ * gamestack.c).
  *
  * A state is the virtual PS1 as the game code sees it, taken with the game
  * parked in its VSync wait (hw.c hwWaitVSync calls stateVBlankPoint right
@@ -25,23 +27,27 @@
  * Select+R1 saves and Select+L1 loads on a gamepad. F1 > Save states shows
  * the slots. `xenogears --state FILE`
  * starts from a state. Rewind (rewind.h, off by default) keeps the last
- * seconds as captures of the same kind: hold R or Select+L2 to go back. Linux x86-64 only for now (Windows: the game stack
- * and Battling's fibers need their own switch first).
+ * seconds as captures of the same kind: hold R or Select+L2 to go back.
+ * States need the game on its own stack (gamestack.h): x86-64 (Linux, Windows,
+ * FreeBSD) and AArch64 (Linux, Android) builds; elsewhere stateAvailable says
+ * they are not available.
  *
  * Portable slots (stateportable.h): in a build with a state schema, a slot
  * is saved at a safe point (include/pc_state.h), normally the next frame, and
  * its file carries what another build needs to convert it at the load. With
  * no safe point near (a movie, a battle event, a prompt) it is saved at once
  * all the same, as two states in one file: the last safe point the game
- * passed, which it keeps a copy of (savestate.c "the anchor"), portable as
+ * passed, which it keeps a copy of (stateanchor.c: "the anchor"), portable as
  * any slot, and the moment of the save for this build (statefile.h
  * STATE_FLAG_EXACT). Another build loads the safe point, a little earlier.
  * Only before a run's first safe point does a slot save wait for one. Rewind,
  * the undo slot and netplay keep raw states.
  *
- * Harness (headless tests, tools/statecheck.py):
+ * Harness (headless tests, tools/statecheck.py; stateharness.c):
  *   XG_STATE_SAVE=<vblank>:<file>[,<vblank>:<file>...]  save at the first
  *                     park at or after that vblank
+ *   XG_STATE_SAVE_SAFE=<vblank>:<file>[,...]  the same at the first safe point
+ *                     from that vblank (a canonical state's: statecanon.py)
  *   XG_STATE_LOAD=<file>   load at the first park (the boot's first VSync)
  *   XG_STATE_EVERY=<n>:<file>  save every n vblanks to that file (over the
  *                     last: a run that saves must equal one that does not)
@@ -53,6 +59,9 @@
  *   XG_STATE_SLOT_LOAD=[<vblank>:]<slot>  load the slot as F8 does (another
  *                     build's converted), at the first park from that vblank
  *   XG_STATE_SCHEMA=<file>|none  this build's schema (stateportable.h)
+ *   XG_STATE_KEY=<file>|none  the key of the MAC that lets a state load raw
+ *                     (statefile.h; a harness gives its own test key, with
+ *                     which tools/statecanon.py --key signs what it writes)
  */
 
 #include <stddef.h>
@@ -181,7 +190,9 @@ void stateSelectSlot(int slot) XG_STATE_WEAK;          /* wraps around (F9 past 
 void stateNoteSlot(void) XG_STATE_WEAK;                /* a corner note: the selected slot's contents */
 /* Whether states can be used at all; else why not (a sentence). */
 int stateAvailable(const char** why);
-/* A save, load or restart is pending. Portable slot saves wait for a safe point. */
+/* A save, load or restart is pending. Portable slot saves wait for a safe point. While one is, another
+ * save or load asked is refused with a note (a restart or the return to the kept game is never replaced;
+ * a restart replaces a pending save or load, saying so). */
 int stateBusy(void);
 
 /* A slot as F1 > States shows it. thumb: RGB888 thumbW x thumbH, malloc'd. */
@@ -196,7 +207,9 @@ typedef struct {
     char label[96];
     int thumbW, thumbH;
     unsigned char* thumb;
-    int otherBuild;        /* saved by another build (an update, a rebuild): loads here only by converting */
+    int otherBuild;        /* saved by another build (an update, a rebuild), or by this build elsewhere (another
+                            * machine, an older state: without this installation's MAC, statefile.h): loads here
+                            * only by converting */
     char appVersion[16];   /* the app's version that saved it, "" if unknown */
     int portable;          /* saved at a safe point: other builds convert it (else this build only) */
     int exact;             /* saved between safe points by this build: it loads that very moment */
@@ -215,6 +228,12 @@ int stateUndoSave(void) XG_STATE_WEAK;
 int stateSerial(void);
 /* Whether this build saves portable slots (it has a state schema: stateportable.h). */
 int stateSlotsPortable(void);
+/* Whether this process's image sits somewhere new at every start (address randomisation of a
+ * position-independent build, xg-89ft.12): its build id holds the load bias (statefile.h), so a state
+ * of this build loads as it is only in the run that saved it; in a later run it converts, and one saved
+ * without a safe point (portable 0 above) is refused. 0 at fixed addresses (stateImageBias 0, or
+ * randomisation off for this process: XG_FIXED_ADDRESSES). */
+int stateAddressesMove(void);
 
 #ifdef __cplusplus
 }

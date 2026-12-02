@@ -24,6 +24,7 @@
 #include "savestate.h"
 #include "settings.h"
 #include "statefile.h"
+#include "env.h"
 
 /* The game calls bzero, which glibc has and bionic dropped (as the Windows
  * C runtime lacks it: port/src/system/win32.c); with _BSD_SOURCE its header
@@ -117,7 +118,7 @@ FILE* __wrap_fopen(const char* path, const char* mode) {
  * where the menu copies packs in (XgActivity, PackCopy) and a computer can
  * put them over USB. */
 const char* androidPacksRoot(void) {
-    const char* files = getenv("XG_ANDROID_FILES");
+    const char* files = envText("XG_ANDROID_FILES");
     return files != NULL ? files : ".";
 }
 
@@ -450,7 +451,7 @@ void androidBiosVBlank(void) {
 }
 
 void androidBiosAsk(SDL_Window* window) {
-    if (kromPath() != NULL || SDL_getenv("XG_ANDROID_BIOS_ASK") == NULL || SDL_getenv("XG_HEADLESS") != NULL) return;
+    if (kromPath() != NULL || !envFlagOf(SDL_getenv("XG_ANDROID_BIOS_ASK")) || envFlagOf(SDL_getenv("XG_HEADLESS"))) return;
     char folder[1024], text[1600];
     androidActivityText("discFolder", folder, sizeof folder);
     snprintf(text, sizeof text,
@@ -592,8 +593,7 @@ static uint64_t perfThreadCpu(void) {
 
 static void perfStart(void) {
     perf.state = -1;
-    const char* log = getenv("XG_PERF_HINT_LOG");
-    perf.log = log != NULL && log[0] == '1';
+    perf.log = envFlag("XG_PERF_HINT_LOG");
     settingsDescribe("performance_hints",
                      "performance_hints: off (default) or on (tells Android how long the game thread's work takes each "
                      "vblank, so the phone raises its clock when a scene needs it; uses more battery)");
@@ -620,9 +620,7 @@ static void perfStart(void) {
         fprintf(stderr, "android: performance hints are not supported on this device\n");
         return;
     }
-    double ms = 4.0;
-    const char* e = getenv("XG_PERF_HINT_MS");
-    if (e != NULL && e[0] != '\0') ms = atof(e);
+    double ms = envNumber("XG_PERF_HINT_MS", 4.0);
     if (ms < 0.5) ms = 0.5;
     if (ms > 16.0) ms = 16.0;
     int32_t tid = (int32_t)gettid();

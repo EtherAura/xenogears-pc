@@ -744,6 +744,28 @@ typedef struct {
     /* 0x3C */ sBattleStartEffectSub m3C_triangleData[2][14][20];
 } sBattleStartEffect;
 
+#ifdef PLATFORM_PC
+/* The wide picture's shards (port/src/game/battle/wide_shatter.c): the
+ * margins' columns and the rows above and below of one battle start effect.
+ * The state is defined in b_800B6F0C.c, as before. */
+#define WIDE_SHATTER_COLS 24 /* per side, 16 pixels each: the widest margin */
+
+#define WIDE_SHATTER_ROW_COLS (20 + 2 * WIDE_SHATTER_COLS)
+
+typedef struct WideShatter {
+    void* owner;
+    s32 cols;      /* per side; 0: none */
+    s32 lines[2];  /* the rows above and below: how tall (0: none) */
+    sBattleStartEffectSub t[2][14][2 * WIDE_SHATTER_COLS];
+    sBattleStartEffectSub rows[2][2][WIDE_SHATTER_ROW_COLS]; /* [triangle][above, below][column] */
+} WideShatter;
+
+extern WideShatter wideShatter[2];
+extern s32 wideShatterMargin;   /* the next effect's capture */
+extern s32 wideShatterLines[2]; /* and its extra lines above and below */
+extern u32 wideShatterSeed;
+#endif
+
 /* ---- sprites, animation, camera (Noah: battle.h, battleSpriteLoader.h) ---- */
 
 /* Noah: sJumpAnimationControlStruct (size 0x50); jumpAnimationControlStruct = jumpAnimationControlStruct */
@@ -1119,6 +1141,41 @@ typedef struct {
     /* 0x16DC */ POLY_F4 m16DC_flat[4];
     /* 0x173C */ POLY_G4 m173C_gradient[4];
 } sBattleHorizon; /* 0x17CC */
+
+/* Noah: sBackgroundPoly (main/background.c view; 0x34C bytes) */
+typedef struct {
+    /* 0x000 */ POLY_FT4 m0_ft4[16];
+    /* 0x280 */ POLY_F4 m280_f4[4];
+    /* 0x2E0 */ POLY_G4 m2E0_g4[2];
+    /* 0x328 */ s32 m328_textureWidth;
+    /* 0x32C */ s32 m32C_textureHeight;
+    /* 0x330 */ s32 m330_scrollScale;
+    /* 0x334 */ s16 m334[12];
+} sBattleBackgroundPoly;
+
+/* Environment colour effects (0x800A5EB4-0x800A7064): battleEnvColorEffects[4] */
+typedef struct {
+    /* 0x0 */ u8 m0_enabled;
+    /* 0x1 */ u8 m1_mode;
+    /* 0x2 */ u8 m2_level;
+    /* 0x3 */ s8 m3_rOffset;
+    /* 0x4 */ s8 m4_gOffset;
+    /* 0x5 */ s8 m5_bOffset;
+} sBattleEnvColorEffect; /* 0x6 */
+
+typedef struct {
+    /* 0x00 */ u8 m0[0x88];
+} sBattleEnvSavedColors; /* saved env colours (see restoreBattleEnvColors) */
+
+/* Optional third file of a gear load (relocated): m4 = attachment records
+ * (s16 count, pad, then {bone, x, y, z} u16 each), m8..mC = a mecha data
+ * table 2 image, mC = the parts' data table 1. */
+typedef struct {
+    /* 0x00 */ s32 m0_count;
+    /* 0x04 */ u16* m4_attachments;
+    /* 0x08 */ void* m8_partsData2;
+    /* 0x0C */ void* mC_partsModel;
+} sBattleGearExtraFile;
 
 /* ---- result screen (drawn by the battle_result overlay) ---- */
 

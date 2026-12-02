@@ -688,72 +688,82 @@ int pageByName(const char* name) {
     return -1;
 }
 
-bool command(const char* cmd, const char* arg) {
-    if (strcmp(cmd, "focus") == 0) {
-        setFocused(strcmp(arg, "0") != 0);
-        return true;
+bool focused() { return S->focused; }
+
+bool pageVerb(const Args& a) {
+    int p = pageByName(a.text);
+    if (p < 0) {
+        return false;
     }
-    if (strcmp(cmd, "page") == 0) {
-        int p = pageByName(arg);
-        if (p < 0) {
-            return false;
-        }
-        S->page = p;
-        S->scrollTo = S->sel[p];
-        S->wantFocusPages = 1; // the cursor onto its entry
-        return true;
-    }
-    if (strcmp(cmd, "select") == 0) {
-        S->sel[S->page] = atoi(arg);
-        S->scrollTo = S->sel[S->page];
-        return true;
-    }
-    if (strcmp(cmd, "export") == 0) {
-        if (strcmp(arg, "all") == 0) {
-            for (int p = 0; p < P_COUNT; p++) {
-                if (p != P_COMPARE || !S->tables[P_COMPARE].rows.empty()) {
-                    exportPage(p);
-                }
-            }
-            return true;
-        }
-        int p = pageByName(arg);
-        return p >= 0 && exportPage(p);
-    }
-    if (strcmp(cmd, "compare") == 0) {
-        S->page = P_COMPARE;
-        S->wantFocusPages = 1;
-        compareWith(arg);
-        return true;
-    }
-    if (strcmp(cmd, "disc") == 0) {
-        if (!xgTablesSetDisc(arg[0] != '\0' ? arg : nullptr)) {
-            error("%s: not a Xenogears disc image", arg);
-        }
-        rebuild();
-        return true;
-    }
-    if (strcmp(cmd, "dump") == 0) {
-        int p = pageByName(arg);
-        if (p < 0) {
-            return false;
-        }
-        const Table& t = table(p);
-        for (const Row& r : t.rows) {
-            std::string line;
-            for (size_t i = 0; i < r.size(); i++) {
-                line += (i ? "\t" : "") + r[i];
-            }
-            fprintf(stderr, "tables: %s: %s\n", pages[p].id, line.c_str());
-        }
-        return true;
-    }
-    return false;
+    S->page = p;
+    S->scrollTo = S->sel[p];
+    S->wantFocusPages = 1; // the cursor onto its entry
+    return true;
 }
+
+bool selectVerb(const Args& a) {
+    S->sel[S->page] = a.i();
+    S->scrollTo = S->sel[S->page];
+    return true;
+}
+
+bool exportVerb(const Args& a) {
+    if (strcmp(a.text, "all") == 0) {
+        for (int p = 0; p < P_COUNT; p++) {
+            if (p != P_COMPARE || !S->tables[P_COMPARE].rows.empty()) {
+                exportPage(p);
+            }
+        }
+        return true;
+    }
+    int p = pageByName(a.text);
+    return p >= 0 && exportPage(p);
+}
+
+bool compareVerb(const Args& a) {
+    S->page = P_COMPARE;
+    S->wantFocusPages = 1;
+    compareWith(a.text);
+    return true;
+}
+
+bool discVerb(const Args& a) {
+    if (!xgTablesSetDisc(a.text[0] != '\0' ? a.text : nullptr)) {
+        error("%s: not a Xenogears disc image", a.text);
+    }
+    rebuild();
+    return true;
+}
+
+bool dumpVerb(const Args& a) {
+    int p = pageByName(a.text);
+    if (p < 0) {
+        return false;
+    }
+    const Table& t = table(p);
+    for (const Row& r : t.rows) {
+        std::string line;
+        for (size_t i = 0; i < r.size(); i++) {
+            line += (i ? "\t" : "") + r[i];
+        }
+        fprintf(stderr, "tables: %s: %s\n", pages[p].id, line.c_str());
+    }
+    return true;
+}
+
+const Verb verbs[] = {
+    {verb::focus, focusVerb<setFocused, focused>},
+    {verbSpec("page", anyText), pageVerb},       // a page by its id
+    {verbSpec("select", args(anyInteger())), selectVerb}, // the page's row
+    {verbSpec("export", anyText), exportVerb},   // "all" or a page's id: its CSV
+    {verbSpec("compare", anyText), compareVerb}, // another disc image's tables beside these
+    {verbSpec("disc", anyText), discVerb},       // the tables from this disc image ("": the drive's)
+    {verbSpec("dump", anyText), dumpVerb},       // a page's rows on stderr
+};
 
 const Viewer viewer = {"tables", "Game tables",
                        "Names, music, sounds and rates recovered from the disc and the game's code", 80,
-                       opened, closed, draw, back, command};
+                       opened, closed, draw, back, verbs};
 
 } // namespace
 

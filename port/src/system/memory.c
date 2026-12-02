@@ -20,6 +20,7 @@
 
 #include "savestate.h"
 #include "system.h"
+#include "pc_host.h"
 
 #define PORT_HEAP_SIZE (8 * 1024 * 1024)
 
@@ -46,17 +47,7 @@ unsigned char* portHeapEnd(void) {
  * by savestate.c (part "scratchpad"). */
 _Alignas(4096) unsigned char pcScratchpad[4096];
 
-/* build/pc/cmake/gen/modules.c */
-typedef struct {
-    const char* name;
-    char* dataStart;
-    char* dataEnd;
-    char* bssStart;
-    char* bssEnd;
-} PortModule;
-
-extern PortModule portModules[];
-extern const int portModuleCount;
+#include "portmodules.h" /* gen/modules.c: the module table */
 
 static unsigned char** pristineData;
 

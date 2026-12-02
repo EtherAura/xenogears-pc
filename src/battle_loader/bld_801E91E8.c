@@ -64,9 +64,7 @@ void battleLoaderUpdateMode2(void) {
     r.h = 0xE0;
     LoadImage(&r, buf);
     DrawSync(0);
-#ifdef PLATFORM_PC
-    pcWideLoaderCapture();
-#endif
+    PC_ONLY(pcWideLoaderCapture());
     freeHeap(buf);
     battleBssBlock.m8C50_currentRenderStruct = (battleBssBlock.m8C50_currentRenderStruct == &battleBssBlock.mB70_renderStructs[0]) ? &battleBssBlock.mB70_renderStructs[1] : &battleBssBlock.mB70_renderStructs[0];
     battleBssBlock.m8C54_currentOT = battleBssBlock.m8C50_currentRenderStruct->m70_ot;

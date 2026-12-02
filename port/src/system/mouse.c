@@ -56,6 +56,7 @@
 #include "pad.h"
 #include "savestate.h"
 #include "settings.h"
+#include "env.h"
 
 int pcWideGetMode(void); /* include/pc_wide.h */
 #define PC_WIDE_FIELD 1
@@ -135,7 +136,7 @@ int mouseCameraEnabled(void) {
 }
 
 void mouseLog(const char* fmt, ...) {
-    if (SDL_getenv("XG_MOUSE_LOG") == NULL) {
+    if (!envFlagOf(SDL_getenv("XG_MOUSE_LOG"))) {
         return;
     }
     va_list ap;

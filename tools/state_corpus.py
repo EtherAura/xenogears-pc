@@ -110,6 +110,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import engine_diff as ed  # noqa: E402 (the scenes' pads, the logs' comparison)
 import statecheck as sc  # noqa: E402 (the state format, the scenes, the discs)
+import xgrun  # noqa: E402 (the headless run)
+
+# packaging/ at a public tree's root; tools/publish/repo-port/packaging/ in the development repository
+_PACKAGING = ROOT / "packaging"
+if not (_PACKAGING / "release_version.py").is_file():
+    _PACKAGING = ROOT / "tools" / "publish" / "repo-port" / "packaging"
+sys.path.append(str(_PACKAGING))
+import release_version as rv  # noqa: E402 (the release version's one definition)
 
 FORMAT = 1
 RUN = 600  # vblanks a loaded case runs (docs/CANONICAL_STATES.md 9: invariants hold for 600 vblanks)
@@ -119,7 +127,9 @@ KEPT = "executables"  # a corpus' folder of the release's executables that are n
 CACHE = Path(os.environ.get("XG_RELEASE_CACHE", "/mnt/Games/scratch/xg-release-cache"))
 REPO = "EtherAura/xenogears-pc"
 PACKAGE = "xenogears-pc"
-TAG = re.compile(r"v(\d{4})\.(0[1-9]|1[0-2])\.(0|[1-9]\d*)")  # linux_release.py's: vYYYY.MM.N
+# A corpus is named by its release's tag, in either form of the release version (rv.shape): a made-up one too
+# (a stand-in's, after the change-over or with no such day), which the release tools refuse.
+TAG = re.compile(rf"v(?:{rv.COUNTER.pattern}|{rv.DAY.pattern})")
 FIRST_CANONICAL_RELEASE = "v2026.11.29"
 # Each engine's name in files. Its schema is <name>.xgschema wherever an executable holds the engine
 # (port/src/system/stateportable.c XG_STATE_SCHEMA_NAME), and an executable of that engine alone is <name>:
@@ -539,12 +549,7 @@ def run_game(exe: Path, out: Path, image: Path, quit_at: int, env: dict, timeout
     run of one that names none is refused, since it would be the Original's whatever was meant."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "cards").mkdir(exist_ok=True)
-    e = {k: v for k, v in os.environ.items() if not k.startswith("XG_") or k in KEEP_ENV}
-    e.update({
-        "XG_HEADLESS": "1", "SDL_VIDEO_DRIVER": "offscreen", "SDL_AUDIO_DRIVER": "dummy", "XG_SETTINGS": "none",
-        "XG_CLOCK": "step", "XG_QUIT_AT": str(quit_at), "XG_CARD_DIR": str(out / "cards"),
-        "XG_VK_DEVICE": e.get("XG_VK_DEVICE", "1"), "TMPDIR": str(out),
-    })
+    e = xgrun.game_env(out, quit_at, keep=KEEP_ENV)
     e.update(env)
     e.update(host_env or {})
     if "XG_ENGINE" not in e and holds_both(exe):
@@ -830,9 +835,15 @@ def make_case(build: Build, case: Case, work: Path, discs: Path | None, verify: 
 
 def release_order(name: str, created: str = "") -> list:
     """Sort key of a release: a calendar tag by its numbers, anything else (a local stand-in) after them by
-    the time its corpus was made."""
-    m = TAG.fullmatch(name)
-    return [0, int(m.group(1)), int(m.group(2)), int(m.group(3)), ""] if m else [1, 0, 0, 0, created]
+    the time its corpus was made. A vYYYY.MM.N key stays [0, year, month, N, ""], which is what corpora
+    already store. A vYYYY.MM.DD.R key ends with the release number as a string, so the two can be ordered
+    together."""
+    v = rv.shape(name[1:]) if TAG.fullmatch(name) else None
+    if v is None:
+        return [1, 0, 0, 0, created]
+    if v.counter is not None:
+        return [0, v.year, v.month, v.counter, ""]
+    return [0, v.year, v.month, v.day, f"{v.release:08d}"]
 
 
 def make_corpus(builds: list[Build], out: Path, release: str, case_ids: list[str] | None = None, jobs: int = 4,
@@ -1073,7 +1084,7 @@ def require_release_history(root: Path, before: str | None = None, published: se
 
 def tarball_name(tag: str) -> str:
     if not TAG.fullmatch(tag):
-        raise CorpusError(f"release tag {tag!r} is not vYYYY.MM.N")
+        raise CorpusError(f"release tag {tag!r} is not vYYYY.MM.N or vYYYY.MM.DD.R")
     return f"{PACKAGE}-{tag[1:]}-linux-x86_64.tar.gz"
 
 

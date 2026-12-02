@@ -378,17 +378,13 @@ void execMonsterScriptEndOfPlayerTurn(void) {
 void processBattleAnimation_subType_minus6(u8 entity) {
     battleVar1->mB0_isDialogWindowInitialized[4] = 1;
     previousEntityTurn.m8_nameLabels[entity].m5D_monsterNameIsDisplayed = 1;
-#ifdef PLATFORM_PC
-    pcVersusFitAttackNames();
-#endif
+    PC_ONLY(pcVersusFitAttackNames());
 }
 
 void hideMonsterAttackName(u8 entity) {
     battleVar1->mB0_isDialogWindowInitialized[4] = 0;
     previousEntityTurn.m8_nameLabels[entity].m5D_monsterNameIsDisplayed = 0;
-#ifdef PLATFORM_PC
-    pcVersusFitAttackNames();
-#endif
+    PC_ONLY(pcVersusFitAttackNames());
 }
 
 u8 monsterBattleOpcode_countEnemiesSameRow_findFirstInBitmask(u16 bitmask) {
@@ -2269,9 +2265,7 @@ void setupTurnRenderLoop(u8 entity) {
     s32 i;
     u8 hasItem;
     u8 target;
-#ifdef PLATFORM_PC
-    pcVersusPartySelection(1);
-#endif
+    PC_ONLY(pcVersusPartySelection(1));
 
 #ifdef PLATFORM_PC
     if (pcResumeAt() == PC_SAFE_BATTLE_TURN) {
@@ -2307,9 +2301,7 @@ void setupTurnRenderLoop(u8 entity) {
         battleVar2->m0_entityMenus[entity].m1C_isCommandEnabled[13] = party1C_InitialValues[13];
         battleVar2->m0_entityMenus[entity].m1C_isCommandEnabled[4] = party1C_InitialValues[4];
     }
-#ifdef PLATFORM_PC
-    pcVersusPartyGearMenu(entity);
-#endif
+    PC_ONLY(pcVersusPartyGearMenu(entity));
     if (battleCharacters[entity] == 4) {
         if (apConfigArray[entity].m1_gearState == 0) {
             if (gameStateAmmoByWeaponItem[gameState.m26C_party[4].m6F_equipment[0]] == 0) {

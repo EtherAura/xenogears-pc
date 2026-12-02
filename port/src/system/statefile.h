@@ -7,7 +7,8 @@
  *   "XGSTATE\0", u32 format version, u32 header size, then the header
  *   (little-endian, at fixed offsets: a state from another build or format
  *   still shows in the slot list), the thumbnail and the body, each packed
- *   (statecodec.h). The body is the chunks savestate.c writes.
+ *   (statecodec.h). The body is the chunks savestate.c writes (statecodec.h
+ *   StateChunk).
  *
  * A slot saved at a safe point (STATE_FLAG_PORTABLE) has a trailer after the
  * packed body, which readers of the body alone never reach (older builds
@@ -28,6 +29,18 @@
  *   "XGEXACT\0", u32 version (1), u32 0, u64 the size of the state that
  *   follows: a state file's own header and packed body, no thumbnail;
  *   u64 the section's size from its magic to here.
+ *
+ * A state this installation wrote carries its MAC (xg-89ft.5), the last
+ * thing in what the header gives as the packed thumbnail's size (after the
+ * exact moment's section when there is one; a reader that knows nothing of
+ * it skips it on its way to the body, and shows the slot without a picture):
+ *   "XGMAC\0\0\0", u32 version (1), u32 0, the tag (32 bytes), u64 the
+ *   section's size (56).
+ * The tag is keyed BLAKE2b over every byte of the file, the tag's own as
+ * zeros, with this installation's key (statefile.c: state.key in the
+ * settings folder). Only a state with a valid tag loads raw: a raw state is
+ * the game's memory and stack as they were, as trusted as a program. Any
+ * other converts (stateportable.h) or is refused.
  */
 
 #include <stddef.h>
@@ -38,6 +51,7 @@ extern "C" {
 #endif
 
 #define STATE_FORMAT 1
+#define STATE_MAC_SIZE 32 /* a MAC's tag, and stateDigest's */
 #define STATE_THUMB_W 160
 #define STATE_THUMB_H 120
 
@@ -154,6 +168,35 @@ int stateFileWritePortable(const char* path, const StateHeader* h, const uint8_t
 int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
                         const StatePortable* portable, const StateHeader* exact, const uint8_t* exactBody, char* why,
                         size_t whySize);
+/* A state file read whole, for a load: what is checked is what is loaded (one read). The header
+ * of its state, the moment of the save when it holds one, and whether it carries this
+ * installation's MAC (trusted: the raw path is open to it). */
+typedef struct {
+    uint8_t* bytes;
+    size_t size;
+    StateHeader header; /* the file's state (the safe point's, for a slot saved between them) */
+    int hasExact;       /* the moment of the save is there (STATE_FLAG_EXACT) */
+    StateHeader exact;
+    int trusted;
+    struct StateFileImageParts* parts;
+} StateFileImage;
+/* 0 with why ("there is no such file", "it is no save state of this format", ...). */
+int stateFileImageRead(const char* path, StateFileImage* f, char* why, size_t whySize);
+/* The body of its state (exact 0) or of the moment (exact 1), as stateFileRead gives it. */
+int stateFileImageBody(const StateFileImage* f, int exact, StateHeader* h, uint8_t** body, char* why,
+                       size_t whySize);
+/* Its state's body as the file holds it, as stateFileReadStored gives it. */
+int stateFileImageStored(const StateFileImage* f, StateHeader* h, uint8_t** body, char* why, size_t whySize);
+/* Its trailer, as stateFileReadPortable gives it. */
+int stateFileImagePortable(const StateFileImage* f, StatePortable* out, char* why, size_t whySize);
+void stateFileImageFree(StateFileImage* f);
+/* Whether the file at path carries this installation's MAC (it is read whole). */
+int stateFileTrusted(const char* path);
+/* The folder holding path made durable after a rename in it (POSIX: fsync; Windows: nothing). */
+void stateFileSyncFolder(const char* path);
+/* BLAKE2b-256 of n bytes, unkeyed: a schema's identity that cannot be forged (stateportable.c). */
+void stateDigest(const uint8_t* data, size_t n, uint8_t out[STATE_MAC_SIZE]);
+
 /* The moment a slot was saved at, when its file holds one (STATE_FLAG_EXACT): its header
  * alone, or the whole state as stateFileRead gives one. 0 (with why) when it has none or it
  * is damaged. */
@@ -177,7 +220,7 @@ int stateFileReadStored(const char* path, StateHeader* h, uint8_t** body, char* 
 /* The slots' folder (XG_STATE_DIR, else beside settings.ini: states/<US|JP>),
  * created on first use; NULL with XG_SETTINGS=none and no XG_STATE_DIR. */
 const char* stateDir(void);
-/* A slot's file: slot1.xgs..slot10.xgs, undo.xgs (STATE_UNDO). (savestate.c keeps the state a
+/* A slot's file: slot1.xgs..slot10.xgs, undo.xgs (STATE_UNDO). (stateslots.c keeps the state a
  * save replaced beside them: slot<n>.replaced.xgs.) */
 int stateSlotPath(int slot, char* out, size_t size);
 
@@ -186,10 +229,13 @@ int stateSlotPath(int slot, char* out, size_t size);
  * JSON's size, the JSON packed (statecodec.h): stateschema.h's
  * stateSchemaLoad reads it too. */
 int stateSchemaFilePath(uint64_t hash, char* out, size_t size); /* 0: no slots' folder */
-/* Writes it atomically (a .tmp renamed over path, the folder made). 0 with why. */
+/* Writes it atomically (a .tmp flushed and renamed over path, the folder made), with this
+ * installation's MAC beside it (<path>.mac: older builds read the schema file as before). 0 with why. */
 int stateSchemaFileWrite(const char* path, const uint8_t* json, size_t n, char* why, size_t whySize);
-/* Its JSON back (malloc'd, NUL after it); 0 with why when absent or damaged. */
+/* Its JSON back (malloc'd, NUL after it); 0 with why when absent or damaged. trusted (may be NULL):
+ * whether this installation's MAC beside it is valid (the installation filed it). */
 int stateSchemaFileRead(const char* path, uint8_t** json, size_t* n, char* why, size_t whySize);
+int stateSchemaFileReadTrusted(const char* path, uint8_t** json, size_t* n, int* trusted, char* why, size_t whySize);
 
 #ifdef __cplusplus
 }

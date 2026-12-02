@@ -15,6 +15,10 @@
 #include "pollhost.h"
 #include "field/field.h"
 #include "field/screen_effects.h"
+#include "pc_arena.h"
+#include "pc_game.h"
+#include "pc_gameplay.h"
+#include "pc_host.h"
 
 extern s32 fieldMapNumber;
 extern s16 fieldBattleMusicId; /* op9DVar1.m10C_battleMusicId, addressed on its own (retail codegen) */
@@ -107,7 +111,7 @@ extern u8 g_menuOpenArg;
 extern s32 typeOfPlayableCharacterLoaded;
 /* Retail passes loadFieldSeq an argument, which it ignores. */
 #define loadFieldSeq(unused) loadFieldSeq()
-void func_802811EC(void);
+void resetFieldDebugPageCursor(void);
 void setVar(s32, s32);
 void updatePartyFileSet(void);
 void processLoadedPartyFiles(void);
@@ -122,7 +126,6 @@ void updateAndRenderField(void);
 void renderFullScreenTransitionEffect(void);
 s32 isFieldTransitionPermittedByLoading(void);
 s32 isFieldBattlePrevented(void);
-s32 pcFieldBattleWaitsForLanding(void); /* port/src/game/field/battlejump.c */
 void releaseAllDialogWindows(void);
 void resetBattleAudioState(void);
 /* Retail passes playMusic a second argument, which it ignores. */
@@ -149,7 +152,7 @@ void loadMechaOverlay_start(void);
 void loadMechaOverlay_finalize(void);
 void clearFieldOrderingTable(void);
 void updateFieldInputs(void);
-void func_80281B00(const char*);
+void logFieldRenderingEvent(const char*);
 void syncKernelAndFieldStates(void);
 
 void initFieldMouseAndDirectory(void) {
@@ -333,7 +336,7 @@ void fieldPerFrameReset(void) {
     pcFieldSubAdvance(); /* xg-hbc.19.3: the frame's place in the native frame (f_80072140.c) */
     updateFieldInputs();
     if (fieldDebugDisable == 0) {
-        func_80281B00(strClearOT);
+        logFieldRenderingEvent(strClearOT);
     }
     if (!pcFieldOffTick()) {
         /* Enhanced (xg-hbc.19.3): the kernel's copy of the field (the variables of the leader's
@@ -350,14 +353,6 @@ s32 isFieldBattlePrevented(void) {
     }
     return 0;
 }
-
-void pcFieldWideExit(void);
-int portStartMusic(int music); /* port/src/system/options.c */
-void pcGauntletFieldTick(void); /* port/src/game/field/gauntlet_field.c */
-void pcArenaFieldTick(void); /* port/src/game/field/arena_field.c */
-
-void pcFieldSafePoint(s32 firstFrame, s32 comboHeld);
-s32 pcFieldResume(s32* firstFrame, s32* comboHeld);
 
 void fieldEntryPoint(void) {
     s32 midNative = 0; /* Enhanced: inside a native frame (its frames between to come) */
@@ -379,7 +374,7 @@ void fieldEntryPoint(void) {
     } else {
         fieldDebugDisable = 1;
     }
-    pcFieldWideExit(); /* nothing blocked from before (a soft reset mid-movie) */
+    PC_ONLY(pcFieldWideExit()); /* nothing blocked from before (a soft reset mid-movie) */
     ClearCacheAfterOverlayLoad();
     if (fieldDebugDisable == 0) {
         DrawSyncCallback(recordFieldGpuTime);
@@ -408,7 +403,7 @@ void fieldEntryPoint(void) {
     fieldMovieStarted = 0;
     D_800ADC04 = 2;
     if (fieldDebugDisable == 0) {
-        func_802811EC();
+        resetFieldDebugPageCursor();
     }
     initFieldMouseAndDirectory();
     pKernelGameState = &gameState;
@@ -554,7 +549,7 @@ void fieldEntryPoint(void) {
             saveStateToKernel();
             waitReadCompletion(0);
             transitionFields();
-            pcTransitionRoom(0); /* Speedup transitions: at the latest here (a room that opens on a scene) */
+            PC_ONLY(pcTransitionRoom(0)); /* Speedup transitions: at the latest here (a room that opens on a scene) */
             resetInputs();
             fieldTransitionCompleted = 1;
         }
@@ -651,7 +646,7 @@ void fieldEntryPoint(void) {
             if (g_menuDisabled == 0 && g_menuIdToOpen == 0xFF && playerCanRun == 1) {
                 pcGauntletFieldTick(); /* a gauntlet's first fight (F1), where the menu could open */
             }
-            pcArenaFieldTick(); /* F1 > Extras > Battle arena: its start and return (arena_field.c) */
+            PC_ONLY(pcArenaFieldTick()); /* F1 > Extras > Battle arena: its start and return (arena_field.c) */
         }
         updateMusicState();
     }
@@ -669,6 +664,6 @@ void fieldEntryPoint(void) {
     unloadFieldSeq();
     typeOfPlayableCharacterLoaded = 0;
     freeHeap((void*)fieldHeapTopMarker);
-    pcFieldWideExit(); /* port/src/game/field/wide.c */
+    PC_ONLY(pcFieldWideExit()); /* port/src/game/field/wide.c */
     fieldChangeGameMode(mode);
 }

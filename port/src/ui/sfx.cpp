@@ -15,6 +15,7 @@
 extern "C" {
 #include "spu/menusfx.h"
 #include "system/settings.h"
+#include "system/env.h"
 }
 
 namespace sfx {
@@ -63,7 +64,7 @@ void prepare() {
         p.frames = (int16_t*)malloc(MAX_FRAMES * 4);
         p.count = p.frames != nullptr ? menuSfxRender(seds, sedsSize, wds, wdsSize, s, p.frames, MAX_FRAMES) : 0;
         made += p.count > 0;
-        const char* dir = getenv("XG_UI_SOUND_DUMP"); // the rendered sounds, raw s16 stereo 44.1 kHz
+        const char* dir = envText("XG_UI_SOUND_DUMP"); // the rendered sounds, raw s16 stereo 44.1 kHz
         if (dir != nullptr && p.count > 0) {
             char path[1024];
             snprintf(path, sizeof(path), "%s/menu_sound_%d.raw", dir, s);
@@ -111,7 +112,7 @@ unsigned plays() {
 
 void play(Sound s) {
     st.plays++;
-    if (getenv("XG_UI_SOUND_LOG") != nullptr) {
+    if (envFlag("XG_UI_SOUND_LOG")) {
         fprintf(stderr, "ui: sound %#x\n", (unsigned)s); // (with XG_UI_SCRIPT shots: which frame)
     }
     int i = slot(s);

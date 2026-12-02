@@ -11,8 +11,6 @@
 #include "pc_glyph.h"
 #include "test/env.h"
 #include "glyph_fixture.h"
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 static int checks;
 #include "test/check.h"
 /* Colour and PS1 mask, excluding display-only seam coverage. */

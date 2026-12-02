@@ -23,8 +23,6 @@
 #include "system/settings.h"
 #include "test/env.h"
 
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 
 static int checks, failures;
 #include "test/check.h"
@@ -298,6 +296,66 @@ int main(int argc, char** argv) {
     uint8_t* fallback = present(&w, &h);
     EXPECT(fallback != NULL && memcmp(fallback, plain, (size_t)w * h * 3) == 0);
     free(fallback);
+
+    /* what the device takes (xg-89ft.16), refused the same way: push constants past 256 bytes,
+     * and a LUT wider than the largest image the chain makes (16384), written here */
+    EXPECT(!shaderChainSetPath(fixture("bigpush.slang")));
+    EXPECT(strstr(shaderChainError(), "push constants") != NULL);
+    char wide[1200], widePreset[1200];
+    snprintf(wide, sizeof(wide), "%s/wide.png", dir);
+    snprintf(widePreset, sizeof(widePreset), "%s/wide.slangp", dir);
+    SDL_Surface* strip = SDL_CreateSurface(16385, 1, SDL_PIXELFORMAT_RGB24);
+    EXPECT(strip != NULL && SDL_SavePNG(strip, wide));
+    SDL_DestroySurface(strip);
+    FILE* pf = fopen(widePreset, "w");
+    EXPECT(pf != NULL);
+    if (pf != NULL) {
+        fprintf(pf, "shaders = 2\nshader0 = %s\nscale_type0 = source\nscale0 = 2.0\n", fixture("double.slang"));
+        fprintf(pf, "shader1 = %s\ntextures = Tint\nTint = wide.png\n", fixture("tint.slang"));
+        fclose(pf);
+    }
+    EXPECT(!shaderChainSetPath(widePreset));
+    EXPECT(strstr(shaderChainError(), "16385x1") != NULL);
+    uint8_t* refused = present(&w, &h);
+    EXPECT(refused != NULL && memcmp(refused, plain, (size_t)w * h * 3) == 0);
+    free(refused);
+
+    /* every Vulkan call the chain checks refused in turn (XG_TEST_SHADER_FAIL=N, from the load
+     * on): the load fails, or the preset turns itself off at its first picture, with an error and
+     * the plain picture from then on; past the last call, the preset draws as above */
+    int refusals = 0, drawn = 0;
+    for (int n = 1; n <= 500 && !drawn; n++) {
+        char at[16];
+        snprintf(at, sizeof(at), "%d", n);
+        testSetEnv("XG_TEST_SHADER_FAIL", at);
+        int loaded = shaderChainSetPath(fixture("twopass.slangp"));
+        uint8_t* out = present(&w, &h);
+        if (!loaded || shaderChainError()[0] != '\0') {
+            refusals++;
+            free(out);
+            out = present(&w, &h); /* (a refusal in the window's pass leaves that one picture black) */
+            int same = out != NULL && memcmp(out, plain, (size_t)w * h * 3) == 0;
+            EXPECT(shaderChainError()[0] != '\0' && same);
+            if (!same) {
+                printf("slangtest: refused call %d (%s): not the plain picture\n", n, shaderChainError());
+            }
+        } else {
+            drawn = 1;
+            ok = out != NULL;
+            for (int i = 0; ok && i < POINTS; i++) {
+                const uint8_t* a = plain + ((size_t)py[i] * w + px[i]) * 3;
+                const uint8_t* b = out + ((size_t)py[i] * w + px[i]) * 3;
+                for (int c = 0; c < 3; c++) {
+                    ok &= near(b[c], (int)lroundf(a[c] * lut[c] / 255.0f), 1);
+                }
+            }
+            EXPECT(ok);
+        }
+        free(out);
+    }
+    testSetEnv("XG_TEST_SHADER_FAIL", "0");
+    printf("slangtest: %d refused calls, each a clean fallback\n", refusals);
+    EXPECT(drawn && refusals >= 20);
 
     /* the built-in movie preset compiles and draws: close to the picture */
     EXPECT(shaderChainSetPath("builtin:movie-smooth.slangp") && shaderChainPasses() == 3);

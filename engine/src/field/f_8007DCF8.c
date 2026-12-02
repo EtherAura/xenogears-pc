@@ -9,6 +9,7 @@
 #include "pc_wide.h"
 #include "psyq.h"
 #include "field/field.h"
+#include "pc_game.h"
 
 extern s32 fieldMapNumber;
 extern DialogWindow gDialogWindows[4];      /* gDialogWindows */
@@ -42,9 +43,6 @@ extern u16 padButtonForDialogs;                  /* padButtonForDialogs */
 extern s32 g_frameOddOrEven;                  /* g_frameOddOrEven */
 void dialogWindowSetupForRendering(OTag* ot, s32 odd, s32 index);
 /* port/src/game/field/wide.c: the window moved in the wide picture */
-s32 pcFieldDialogDx(s32 window);
-uptr pcFieldOtHead(OTag* ot);
-void pcFieldOtShift(OTag* ot, uptr head, s32 dx);
 /* The field code sees addDialogWindowsToOTSub0 as returning an int (no
  * 0xFF mask after the call); main/dialog.h declares it u8. */
 #define ADD_DIALOG_SUB0(p) (((s32 (*)(DialogWindow18*))addDialogWindowsToOTSub0)(p))
@@ -376,7 +374,7 @@ void dialogWindowSetupForRendering(OTag* ot, s32 odd, s32 index) {
             setupFacePolyPosition(&gDialogWindows[index].m444_portraitPoly[odd], px, py, faceW, faceH,
                                   gDialogWindows[index].m40C_flags & 0x20);
             if (gDialogWindows[index].m494_hasPortrait == 1) {
-                pcTextureClass(&gDialogWindows[index].m444_portraitPoly[odd], PC_TEX_PORTRAIT);
+                PC_ONLY(pcTextureClass(&gDialogWindows[index].m444_portraitPoly[odd], PC_TEX_PORTRAIT));
                 addPrim(ot, &gDialogWindows[index].m444_portraitPoly[odd]);
                 addPrim(ot, &gDialogWindows[index].m42C_portraitDrawMode[odd]);
             }
@@ -761,7 +759,7 @@ void addDialogWindowsToOT(OTag* ot, s32 odd) {
             addPrim(ot, &gDialogWindows[i].m0_drawMode[odd]);
             dialogWindowSetupForRendering(ot, odd, i);
             updateMultiChoice(i, ot, odd);
-            pcFieldOtShift(ot, head, pcFieldDialogDx(i));
+            PC_ONLY(pcFieldOtShift(ot, head, pcFieldDialogDx(i)));
         }
     }
     for (j = 0; j < 4; j++) {
@@ -790,7 +788,7 @@ void addDialogWindowsToOT(OTag* ot, s32 odd) {
                     addPrim(ot, &gDialogWindows[i].m0_drawMode[odd]);
                     dialogWindowSetupForRendering(ot, odd, i);
                     updateMultiChoice(i, ot, odd);
-                    pcFieldOtShift(ot, head, pcFieldDialogDx(i));
+                    PC_ONLY(pcFieldOtShift(ot, head, pcFieldDialogDx(i)));
                 }
                 if (gDialogWindows[i].m410_priority == 0xFFFF) {
                     processed[i] = 0xFFFF;

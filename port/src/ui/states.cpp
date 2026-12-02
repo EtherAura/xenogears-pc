@@ -172,7 +172,8 @@ std::string details(int i, bool newest) {
     } else if (s.info.otherBuild) {
         out += std::string("  ") + tr("Another build's");
     } else if (!s.info.portable && stateSlotsPortable()) {
-        out += std::string("  ") + tr("This version only");
+        // Without a safe point it loads only where this build's addresses are: in this run when they move.
+        out += std::string("  ") + (stateAddressesMove() ? tr("This run only") : tr("This version only"));
     }
     // Saved between safe points (savestate.h): the build that saved it loads that moment, any other the
     // safe point before it.
@@ -336,6 +337,20 @@ bool beginModal(const char* name) {
     return open;
 }
 
+/* savestate.c's reasons, for the catalogs: why save states are off (stateAvailable; statesSection
+ * shows it with tr()), and why an extra mode cannot start now (stateRestartAvailable, through
+ * gauntlet.c's pcGauntletLaunchAvailable: the boss gauntlet's Start shows it with tr()). */
+[[maybe_unused]] const char* const offReasons[] = {
+    N_("Save states are off during an online session"),
+    N_("Save states are off while your game is suspended for an extra mode"),
+    N_("Save states need the game on its own stack (not in this build)"),
+    N_("Save states are not available on this platform yet")};
+[[maybe_unused]] const char* const restartReasons[] = {
+    N_("Not in an online session's window."), N_("Return to your game before starting another extra mode."),
+    N_("Please wait for the current save, load or mode change."),
+    N_("Not during the slowdown replay or with XG_OVERLAY_CD"),
+    N_("Needs the game on its own stack (not in this build)"), N_("Not available on this platform yet")};
+
 } // namespace
 
 void statesSection() {
@@ -401,19 +416,40 @@ void statesSection() {
                 hint("Choose a slot to load it, save to it or delete it. The framed slot is the selected one, which "
                      "F7 saves to and F8 loads; the gold corner marks the newest state.");
                 // Portable slots (a build with a state schema, system/stateportable.h): others convert them.
+                // A state is the game's memory: only this installation's own load as they are (savestate.c,
+                // its key); every other is converted or refused (xg-89ft.5, xg-89ft.7). Where the image moves
+                // at every start (stateAddressesMove, xg-89ft.12), only those of this run.
+                const bool moves = stateAddressesMove() != 0;
                 hint(stateSlotsPortable()
-                         ? "A save state is the whole game at a moment: loading it goes back there exactly. "
-                           "Loading never changes the memory cards: saves made since stay on them, and the game "
-                           "reads the cards again. A slot saves at once, anywhere, and loads exactly in this "
-                           "version. Other compatible versions resume it from the last point they can, a little "
-                           "earlier (in a movie or a long scene: from before it). Older saves marked \"This "
-                           "version only\" load in the build that saved them. Keep long-term progress on memory "
-                           "cards."
-                         : "A save state is the whole game at a moment: loading it goes back there exactly. "
-                           "Loading never changes the memory cards: saves made since stay on them, and the game "
-                           "reads the cards again. States load only in the build of the port that saved them: "
-                           "after the port is updated or rebuilt, older states are refused. Keep long-term "
-                           "progress on memory cards.");
+                         ? (moves ? "A save state is the whole game at a moment: loading it goes back there exactly. "
+                                    "Loading never changes the memory cards: saves made since stay on them, and the "
+                                    "game reads the cards again. A slot saves at once, anywhere. A state saved since "
+                                    "the game was started loads exactly as it was. One saved before that, or anywhere "
+                                    "else (another computer, another version, a download), is converted and resumes "
+                                    "from the last point it can, a little earlier (in a movie or a long scene: from "
+                                    "before it), or is refused if it cannot be converted: a state is as trusted as a "
+                                    "program. Saves marked \"This run only\" load only until the game is closed. Keep "
+                                    "long-term progress on memory cards."
+                                  : "A save state is the whole game at a moment: loading it goes back there exactly. "
+                                    "Loading never changes the memory cards: saves made since stay on them, and the "
+                                    "game reads the cards again. A slot saves at once, anywhere. A state this "
+                                    "installation saved loads exactly as it was. One from anywhere else (another "
+                                    "computer, another version, a download) is converted and resumes from the last "
+                                    "point it can, a little earlier (in a movie or a long scene: from before it), or "
+                                    "is refused if it cannot be converted: a state is as trusted as a program. Older "
+                                    "saves marked \"This version only\" load in the build that saved them. Keep "
+                                    "long-term progress on memory cards.")
+                         : (moves ? "A save state is the whole game at a moment: loading it goes back there exactly. "
+                                    "Loading never changes the memory cards: saves made since stay on them, and the "
+                                    "game reads the cards again. States load only until the game is closed: after "
+                                    "that they are refused, and so is a state from another computer or a download (a "
+                                    "state is as trusted as a program). Keep long-term progress on memory cards."
+                                  : "A save state is the whole game at a moment: loading it goes back there exactly. "
+                                    "Loading never changes the memory cards: saves made since stay on them, and the "
+                                    "game reads the cards again. States load only in the installation and build of "
+                                    "the port that saved them: after the port is updated or rebuilt, older states are "
+                                    "refused, and so is a state from another computer or a download (a state is as "
+                                    "trusted as a program). Keep long-term progress on memory cards."));
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + left);
             } else {
                 ImGui::SameLine(0, gap);

@@ -36,15 +36,10 @@ import zipfile
 import zlib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-FAILURES: list[str] = []
+from xgrun import ROOT, Checks
 
-
-def check(ok: bool, what: str) -> bool:
-    print(("ok    " if ok else "FAIL  ") + what)
-    if not ok:
-        FAILURES.append(what)
-    return ok
+check = Checks()
+FAILURES = check.failures
 
 
 def files() -> dict[str, tuple[bytes, bool]]:

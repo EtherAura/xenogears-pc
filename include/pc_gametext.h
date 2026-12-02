@@ -8,7 +8,7 @@
  * category's text is the disc's (pcGameTextOn 0): default play is untouched.
  */
 
-#include "common.h"
+#include <common.h> /* <>: the including engine's own (engine/include forwards here) */
 
 extern int pcGameTextOn;
 

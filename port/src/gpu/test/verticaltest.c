@@ -10,8 +10,6 @@
 #include <stdio.h>
 #include <string.h>
 
-int gpuInit(SDL_Window *);
-void gpuShutdown(void);
 #include "../../../../src/main/background_render.c"
 s32 fieldMapNumber;
 static int checks;

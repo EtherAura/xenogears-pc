@@ -208,8 +208,8 @@ int textureSpriteCelSample(const DecodedTexture* texture, TextureRequest patch, 
  * vertices' UV range, inclusive; mirrored: u runs right to left on screen. 1 with the cell the
  * sprite library holds; 0 when there is none or the patch's own look-up finds its cell. */
 int textureSpriteCelCorners(TextureRequest patch, TextureRequest corners, int mirrored, TextureRequest* cell);
-/* Independent portrait lookup; shared by live drawing and motion snapshots. */
-int portraitPackSample(const DecodedTexture* texture, TextureRequest patch, TextureSample* out);
+/* Independent portrait lookup (kind: PC_TEX_*); shared by live drawing and motion snapshots,
+ * including the authored transparent silhouette. */
 int portraitPackClassSample(const DecodedTexture* texture, TextureRequest patch, int kind, TextureSample* out);
 uint64_t texturePackGeneration(void);
 int texturePackGlyph(uint64_t key, int w, int h, int limit, const uint8_t** indices, int* scale);

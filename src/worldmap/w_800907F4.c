@@ -476,9 +476,7 @@ s32 worldmap_taskWorldCamera_update(s32 index) {
     VECTOR d8;
     s32 a;
 
-#ifdef PLATFORM_PC
-    pcWorldCameraFrame(); /* the free camera's input (port/src/system/freecam.c) */
-#endif
+    PC_ONLY(pcWorldCameraFrame()); /* the free camera's input (port/src/system/freecam.c) */
     switch (p->m4_request) {
     case 9:
         p->m4_request = 0;

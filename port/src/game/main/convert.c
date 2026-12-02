@@ -7,6 +7,7 @@
 #include "main/memory.h"
 #include "main/model.h"
 #include "pc_convert.h"
+#include "pc_host.h"
 
 void** pcRelocTable(u32* data) {
     return pcRelocTableInto(allocateHeap(PC_HEAP_OF(uptr, PC_HEAP_NATIVE((s32)((data[0] + 1) * sizeof(uptr)))), 1), data);
@@ -158,9 +159,6 @@ typedef struct {
     ModelBlock* block;
 } PcStaticModelBlock;
 PcStaticModelBlock pcStaticModelBlocks[4];
-
-u8* portHeapStart(void); /* port/src/system/memory.c */
-u8* portHeapEnd(void);
 
 static PcStaticModelBlock* staticModelBlock(void* raw, s32 add) {
     s32 i;

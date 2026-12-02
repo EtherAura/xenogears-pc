@@ -18,6 +18,7 @@
 #include "picker.h"
 #include "export_provenance.h"
 #include "bookmark_source.h"
+#include "bookmark_words.h"
 #include "battlefx_assets.h"
 #include "entity_names.h"
 extern "C" {
@@ -36,8 +37,8 @@ using namespace extras;
 // sprite library's cels, by content (none ships for battle yet: the note says so).
 const unsigned battleLibraries = XG_REPLACE_PACK | XG_REPLACE_CELS;
 enum { ABILITIES, COMMON, GEARS };
-constexpr int LIMIT = 10000;
-const char* const ids[] = {"abilities", "common", "gears"};
+constexpr int LIMIT = 10000;        // the most ticks a sweep plays (a bookmark's seek, bookmark_words.h)
+const auto& ids = effectSourceIds; // bookmark_words.h, in this order
 const char* const names[] = {N_("Ability sprites"), N_("Common sprites"), N_("Gear trails")}; /* tr() where shown */
 struct Item {
     int id, file, texture;
@@ -70,15 +71,7 @@ uint32_t word(const std::vector<uint8_t>& v, size_t at) {
                               : 0;
 }
 std::vector<uint8_t> read(XgDisc* d, int dir, int file) {
-    int entry = xgDiscFileEntry(d, dir, file), size = 0;
-    if (entry < 0 || xgDiscEntry(d, entry).size <= 0 || xgDiscEntry(d, entry).size > 8 * 1024 * 1024)
-        return {};
-    uint8_t* bytes = xgDiscReadEntry(d, entry, &size);
-    std::vector<uint8_t> out;
-    if (bytes && size > 0)
-        out.assign(bytes, bytes + size);
-    free(bytes);
-    return out;
+    return readDiscFile(d, dir, file, 8 << 20);
 }
 bool bundle(const std::vector<uint8_t>& v) {
     return xgBattleFxBundle(v.data(), (int)v.size()) != 0;
@@ -391,15 +384,7 @@ void opened() {
     S->camera.lightFollows = 1;
     S->view->setKeepInArea(false);
     S->view->setFitOnChange(false);
-    for (int i = 0; i < 2; ++i) {
-        const char* path = cdSwapPath(i);
-        if (path && *path) {
-            bool duplicate = false;
-            for (auto* d : S->discs) duplicate |= !strcmp(path, xgDiscPath(d));
-            if (!duplicate) if (auto* d = xgDiscOpen(path, nullptr)) S->discs.push_back(d);
-        }
-    }
-    std::sort(S->discs.begin(), S->discs.end(), [](XgDisc* a, XgDisc* b) { return xgDiscNumber(a) < xgDiscNumber(b); });
+    S->discs = openDriveDiscs();
     source(ABILITIES);
 }
 void closeState() {
@@ -559,153 +544,167 @@ bool back() {
     setFocused(false);
     return true;
 }
-bool command(const char* cmd, const char* arg) {
-    if (!strcmp(cmd, "section")) {
-        for (int i = 0; i < 3; ++i) if (!strcmp(arg, ids[i])) {
-            if (slots.select(arg, S, opened)) source(i);
-            S->flat = true; return true;
-        }
-        return false;
-    }
-    if (!strcmp(cmd, "fit")) { fit(); return true; }
-    if (!strcmp(cmd, "focus")) {
-        bool on = strcmp(arg, "0") != 0;
-        setFocused(on);
-        return S->focused == on;
-    }
-    if (!strcmp(cmd, "toggle")) { if (S->anim >= 0) S->playing = !S->playing; S->clock = 0; return true; }
-    if (!strcmp(cmd, "source")) {
-        for (int i = 0; i < 3; i++)
-            if (!strcmp(arg, ids[i])) {
-                if (S->source != i) source(i);
-                return true;
-            }
-        error("Unknown effect source");
-        return true;
-    }
-    if (!strcmp(cmd, "item")) {
-        for (const Item& it : S->items)
-            if (it.id == atoi(arg)) {
-                select(it);
-                return true;
-            }
-        error("Effect %s unavailable", arg);
-        return true;
-    }
-    if (!strcmp(cmd, "anim")) {
-        S->playing = false;
-        play(atoi(arg));
-        return true;
-    }
-    if (!strcmp(cmd, "seek")) {
-        S->playing = false;
-        seek(atoi(arg));
-        return true;
-    }
-    if (!strcmp(cmd, "step")) {
-        S->playing = false;
-        step(*arg ? atoi(arg) : 1);
-        return true;
-    }
-    if (!strcmp(cmd, "pause") || !strcmp(cmd, "play")) {
-        S->playing = !strcmp(cmd, "play");
-        S->clock = 0;
-        return true;
-    }
-    if (!strcmp(cmd, "image")) {
-        image(arg);
-        return true;
-    }
-    if (!strcmp(cmd, "disc")) {
-        for (int i = 0; i < 2; i++) {
-            const char* p = cdSwapPath(i);
-            const char* why = nullptr;
-            XgDisc* d = p ? xgDiscOpen(p, &why) : nullptr;
-            bool match = d && xgDiscNumber(d) == atoi(arg);
-            xgDiscClose(d);
-            if (match) {
-                image(p);
-                return true;
-            }
-        }
-        error("Disc unavailable");
-        return true;
-    }
-    if (!strcmp(cmd, "info")) {
-        info(stderr);
-        return true;
-    }
-    if (!strcmp(cmd, "dump")) {
-        if (S->sprite)
-            xgSpriteDebugDump(S->sprite);
-        XgVgpu* gpu = S->sprite ? xgSpriteGpu(S->sprite) : S->scene ? xgSceneGpu(S->scene) : nullptr;
-        if (gpu) {
-            auto vram = xgVgpuVram(gpu);
-            auto p = xgVgpuPrims(gpu);
-            for (int i = 0; i < std::min(8, xgVgpuPrimCount(gpu)); i++) {
-                int colours = 0, row = p[i].clut >> 6, col = (p[i].clut & 63) * 16;
-                for (int k = 0; k < 16; k++)
-                    colours += vram[row * 1024 + ((col + k) & 1023)] != 0;
-                fprintf(stderr,
-                        "battlefx primitive %d: %d,%d..%d,%d UV %d,%d page %04X clut %04X colours %d rgb %d,%d,%d "
-                        "flags %02X\n",
-                        i, p[i].x[0], p[i].y[0], p[i].x[3], p[i].y[3], p[i].u[0], p[i].v[0], p[i].tpage, p[i].clut,
-                        colours, p[i].r[0], p[i].g[0], p[i].b[0], p[i].flags);
-            }
-        }
-        return true;
-    }
-    if (!strcmp(cmd, "fit")) {
-        fit();
-        return true;
-    }
-    if (!strcmp(cmd, "followbounds")) {
-        S->followBounds = !strcmp(arg, "on");
-        if (S->followBounds)
-            fit();
-        return true;
-    }
-    if (!strcmp(cmd, "view")) {
-        int yaw = S->camera.yaw, pitch = S->camera.pitch;
-        float zoom = S->camera.zoom;
-        if (sscanf(arg, "%d %d %f", &yaw, &pitch, &zoom) >= 2 && std::isfinite(zoom)) {
-            S->camera.yaw = (yaw % 4096 + 4096) % 4096;
-            S->camera.pitch = std::clamp(pitch, -1000, 1000);
-            S->camera.zoom = std::clamp(zoom, .1f, 40.f);
-            refresh();
-        }
-        return true;
-    }
-    if (!strcmp(cmd, "pose")) {
-        FILE* f = fopen(arg, "wb");
-        if (f) {
-            info(f);
-            fclose(f);
-        } else
-            error("Cannot write diagnostic");
-        return true;
-    }
-    if (!strcmp(cmd, "export")) {
-        exportPng();
-        return true;
-    }
-    if (!strcmp(cmd, "sweep")) {
-        int ticks = std::clamp(atoi(arg), 0, LIMIT);
-        auto items = S->items;
-        for (const Item& it : items)
-            if (select(it))
-                for (int a = 0; a < S->animations; a++) {
-                    if (S->sprite && (xgSpriteAnimationFlags(S->sprite, a) & XG_SPRITE_ANIM_UNSAFE))
-                        continue;
-                    if (play(a)) {
-                        step(ticks);
-                        info(stderr);
-                    }
-                }
-        return true;
-    }
-    return false;
+bool sectionVerb(const Args& a) {
+    if (slots.select(a.text, S, opened)) source(a.i());
+    S->flat = true;
+    return true;
 }
+bool fitVerb(const Args&) {
+    fit();
+    return true;
+}
+bool focused() { return S->focused; }
+bool toggleVerb(const Args&) {
+    if (S->anim >= 0) S->playing = !S->playing;
+    S->clock = 0;
+    return true;
+}
+bool sourceVerb(const Args& a) {
+    for (int i = 0; i < 3; i++)
+        if (!strcmp(a.text, ids[i])) {
+            if (S->source != i) source(i);
+            return true;
+        }
+    error("Unknown effect source");
+    return true;
+}
+bool itemVerb(const Args& a) {
+    for (const Item& it : S->items)
+        if (it.id == a.i()) {
+            select(it);
+            return true;
+        }
+    error("Effect %s unavailable", a.text);
+    return true;
+}
+bool animVerb(const Args& a) {
+    S->playing = false;
+    play(a.i());
+    return true;
+}
+bool seekVerb(const Args& a) {
+    S->playing = false;
+    seek(a.i());
+    return true;
+}
+bool stepVerb(const Args& a) {
+    S->playing = false;
+    step(a.i());
+    return true;
+}
+bool playVerb(const Args&) {
+    S->playing = true;
+    S->clock = 0;
+    return true;
+}
+bool pauseVerb(const Args&) {
+    S->playing = false;
+    S->clock = 0;
+    return true;
+}
+bool imageVerb(const Args& a) {
+    image(a.text);
+    return true;
+}
+bool discVerb(const Args& a) {
+    std::string path;
+    for (XgDisc* d : openDriveDiscs()) {
+        if (xgDiscNumber(d) == a.i()) path = xgDiscPath(d);
+        xgDiscClose(d);
+    }
+    if (path.empty()) error("Disc unavailable");
+    else image(path.c_str());
+    return true;
+}
+bool infoVerb(const Args&) {
+    info(stderr);
+    return true;
+}
+bool dumpVerb(const Args&) {
+    if (S->sprite)
+        xgSpriteDebugDump(S->sprite);
+    XgVgpu* gpu = S->sprite ? xgSpriteGpu(S->sprite) : S->scene ? xgSceneGpu(S->scene) : nullptr;
+    if (gpu) {
+        auto vram = xgVgpuVram(gpu);
+        auto p = xgVgpuPrims(gpu);
+        for (int i = 0; i < std::min(8, xgVgpuPrimCount(gpu)); i++) {
+            int colours = 0, row = p[i].clut >> 6, col = (p[i].clut & 63) * 16;
+            for (int k = 0; k < 16; k++)
+                colours += vram[row * 1024 + ((col + k) & 1023)] != 0;
+            fprintf(stderr,
+                    "battlefx primitive %d: %d,%d..%d,%d UV %d,%d page %04X clut %04X colours %d rgb %d,%d,%d "
+                    "flags %02X\n",
+                    i, p[i].x[0], p[i].y[0], p[i].x[3], p[i].y[3], p[i].u[0], p[i].v[0], p[i].tpage, p[i].clut,
+                    colours, p[i].r[0], p[i].g[0], p[i].b[0], p[i].flags);
+        }
+    }
+    return true;
+}
+bool followBoundsVerb(const Args& a) {
+    S->followBounds = a.on();
+    if (S->followBounds)
+        fit();
+    return true;
+}
+bool viewVerb(const Args& a) {
+    float zoom = a.given >= 3 ? a.f(2) : S->camera.zoom;
+    S->camera.yaw = (a.i(0) % 4096 + 4096) % 4096;
+    S->camera.pitch = std::clamp(a.i(1), -1000, 1000);
+    S->camera.zoom = std::clamp(zoom, .1f, 40.f);
+    refresh();
+    return true;
+}
+bool poseVerb(const Args& a) {
+    FILE* f = fopen(a.text, "wb");
+    if (f) {
+        info(f);
+        fclose(f);
+    } else
+        error("Cannot write diagnostic");
+    return true;
+}
+bool exportVerb(const Args&) {
+    exportPng();
+    return true;
+}
+// Every effect of the list, every animation played `arg` ticks, each one's state on stderr.
+bool sweepVerb(const Args& a) {
+    int ticks = std::clamp(a.i(), 0, LIMIT);
+    auto items = S->items;
+    for (const Item& it : items)
+        if (select(it))
+            for (int k = 0; k < S->animations; k++) {
+                if (S->sprite && (xgSpriteAnimationFlags(S->sprite, k) & XG_SPRITE_ANIM_UNSAFE))
+                    continue;
+                if (play(k)) {
+                    step(ticks);
+                    info(stderr);
+                }
+            }
+    return true;
+}
+const Verb verbs[] = {
+    {verb::section(effectSourceIds), sectionVerb},
+    {verb::fit, fitVerb},
+    {verb::focus, focusVerb<setFocused, focused>},
+    {verb::toggle, toggleVerb},
+    {kept::battlefx::source, sourceVerb},
+    {kept::battlefx::item, itemVerb},
+    {kept::battlefx::anim, animVerb},
+    {kept::battlefx::seek, seekVerb},
+    {verb::step, stepVerb},
+    {verb::play, playVerb},
+    {verb::pause, pauseVerb},
+    {verb::image, imageVerb},
+    {verb::disc, discVerb},
+    {verb::info, infoVerb},
+    {verbSpec("dump", noArgs), dumpVerb}, // the first primitives and their colours, on stderr
+    {kept::battlefx::followbounds, followBoundsVerb},
+    {kept::battlefx::view, viewVerb},
+    {verbSpec("pose", anyText), poseVerb}, // info into this file
+    {verbSpec("export", anyText), exportVerb}, // the picture as PNG
+    {verbSpec("sweep", atLeast(args(anyInteger()), 0)), sweepVerb},
+};
 View* picture() {
     return S ? S->view.get() : nullptr;
 }
@@ -727,7 +726,7 @@ bool bookmark(Bookmark& b) {
 }
 const Viewer viewer = {"battlefx", "Battle effects", "Ability sprites, native effects and Gear trails",
                        45,         opened,           closed,
-                       draw,       back,             command,
+                       draw,       back,             verbs,
                        nullptr,    nullptr,          bookmark,
                        picture};
 } // namespace

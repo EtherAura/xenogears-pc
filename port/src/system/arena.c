@@ -130,6 +130,8 @@
 #include "pc_wide.h"
 #include "savestate.h"
 #include "settings.h"
+#include "start.h"
+#include "env.h"
 #include "stateimage.h"
 
 _Static_assert((int)ARENA_PHASE_IDLE == (int)PC_ARENA_IDLE && (int)ARENA_PHASE_STARTING == (int)PC_ARENA_STARTING &&
@@ -191,7 +193,7 @@ extern u8 battlingEntryWinsNeeded, battlingEntryComLevel;
 
 int pcArenaPending(void) {
     if (!envRead) {
-        const char* s = getenv("XG_ARENA");
+        const char* s = envText("XG_ARENA");
         envRead = 1;
         if (s != NULL && atoi(s) != 0) {
             pending = 1;
@@ -508,8 +510,8 @@ static int perspectiveEnv = -1; /* XG_VERSUS_VIEW: -1 not read yet */
 
 int pcVersusPerspective(void) {
     if (perspectiveEnv < 0) {
-        const char* s = getenv("XG_VERSUS_VIEW");
-        perspectiveEnv = s != NULL && (strcmp(s, "1") == 0 || strcmp(s, "2") == 0) ? s[0] - '0' : 0;
+        long view = envInt("XG_VERSUS_VIEW", 0);
+        perspectiveEnv = view == 1 || view == 2 ? (int)view : 0;
     }
     return perspectiveEnv != 0 ? perspectiveEnv : perspective;
 }
@@ -579,12 +581,11 @@ void pcVersusCancel(void) {
 
 int pcVersusPending(int* table, int* config) {
     if (!versusEnvRead) {
-        const char* s = getenv("XG_VERSUS");
-        int t, c;
+        int t, c, asked = portStartVersus(&t, &c); /* XG_VERSUS, or an online session's (options.c) */
         versusEnvRead = 1;
-        if (s != NULL && strcmp(s, "mirror") == 0) {
+        if (asked == 2) {
             pcVersusRequestMirror();
-        } else if (s != NULL && sscanf(s, "%d,%d", &t, &c) == 2) {
+        } else if (asked == 1) {
             pcVersusRequest(t, c);
         }
     }
@@ -613,8 +614,7 @@ void pcArenaLog(const char* fmt, ...) {
     va_list ap;
 
     if (on < 0) {
-        const char* s = getenv("XG_ARENA_LOG");
-        on = s != NULL && atoi(s) != 0;
+        on = envFlag("XG_ARENA_LOG");
     }
     if (!on) {
         return;
@@ -699,8 +699,8 @@ char* pcArenaWriteMenuPicture(void) {
 }
 
 static void readMenuPicture(void) {
-    const char* path = SDL_getenv("XG_NETPLAY_INTRO_FILE");
-    if (path == NULL || *path == '\0') return;
+    const char* path = envTextOf(SDL_getenv("XG_NETPLAY_INTRO_FILE"));
+    if (path == NULL) return;
     size_t size = 0;
     void* data = SDL_LoadFile(path, &size);
     if (data != NULL && size == sizeof menuPicture) {
@@ -742,11 +742,11 @@ int pcArenaUploadMenuShatter(void) {
  * menu's picture captured as the menu closed); a Battling rematch or reset
  * goes straight back in. */
 int pcArenaHoldBattleIntro(void) {
-    const char* versus = getenv("XG_VERSUS");
+    int versus = portStartVersus(NULL, NULL) != 0; /* XG_VERSUS, or an online session's */
     int battling = M.armed && M.kind == ARENA_MATCH_BATTLING;
     int battlingIntro = battling && M.intro && haveMenuPicture;
     int wantsIntro = (M.armed && M.kind != ARENA_MATCH_BATTLING) || battlingIntro || pcGauntletMenuIntroActive() ||
-                     (matchOnline() && (S.kind || (versus != NULL && *versus != '\0')));
+                     (matchOnline() && (S.kind || versus));
     if (battling) M.intro = 0;
     /* The first draw fills only the back buffer. Keep the staging field
      * hidden until the shatter has drawn into both buffers. */
@@ -1357,7 +1357,7 @@ static void envMatch(void) {
     static unsigned at;
     static char what[160];
     if (!parsed) {
-        const char* s = getenv("XG_ARENA_MATCH");
+        const char* s = envText("XG_ARENA_MATCH");
         parsed = 1;
         if (s == NULL || sscanf(s, "%u:%159s", &at, what) != 2) what[0] = '\0';
     }

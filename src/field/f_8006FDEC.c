@@ -29,6 +29,8 @@
 #include "field/screen_effects.h"
 #include "pc_convert.h"
 #include "pc_gameplay.h"
+#include "pc_game.h"
+#include "pc_host.h"
 
 /* Field .bss aggregates this file addresses through one base (see
  * include/field/field.h); other files still see the individual globals. */
@@ -326,7 +328,7 @@ extern s16 fieldVars[0x400];
 extern MATRIX g_cameraMatrix2;
 extern void* pCurrentFieldRenderingContext;
 
-void func_8028125C(void);
+void resetFieldDebugEncounterStats(void);
 void setFieldDrawEnvClip(s32 x, s32 y, s32 w, s32 h);
 void resetInputs(void);
 void resetCameraData(void);
@@ -342,7 +344,7 @@ void resetFieldDefault(void) {
     s32 i;
 
     if (fieldDebugDisable == 0) {
-        func_8028125C();
+        resetFieldDebugEncounterStats();
     }
     setFieldDrawEnvClip(0, 0, 0x140, 0xE0);
     resetInputs();
@@ -569,7 +571,7 @@ void* memcpy(void* dst, const void* src, s32 n);
 void* initModelDynamicVertices(ModelBlock* block, s32 flags);
 s32 initModel5(ModelBlock* block);
 void initFieldScriptEntity(s32 index);
-void func_802812A4(void);
+void initFieldDebugLines(void);
 void initDialogWindows(void);
 void resetAllRGBFadersToBlack(void);
 void unflagAllocation(void* p);
@@ -587,9 +589,7 @@ void setSpriteActorAngle(void* actor, s16 angle);
 void spriteActorSetDirection(void* actor, s32 direction);
 
 #ifdef PLATFORM_PC
-void pcFieldWideScene(void);
 extern s32 rawFieldBundleSize;              /* rawFieldBundle size */
-void cdFieldNotOnDisc(s32 field); /* port/src/cd/placeholder.c */
 #endif
 
 void initFieldData(void) {
@@ -787,7 +787,7 @@ void initFieldData(void) {
     }
 
     if (fieldDebugDisable == 0) {
-        func_802812A4();
+        initFieldDebugLines();
     }
     initDialogWindows();
     resetAllRGBFadersToBlack();

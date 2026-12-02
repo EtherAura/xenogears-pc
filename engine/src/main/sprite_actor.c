@@ -12,6 +12,7 @@
 #include "main/task.h"
 #include "main/sprite.h"
 #include "stack.h"
+#include "pc_gameplay.h"
 
 /* Whole-word view of the bitfield words at 0x3C and 0xA8..0xB3. */
 /* The pointers before them are 8 bytes on the PC: the word at 0x3C is the one
@@ -504,7 +505,6 @@ loop:
  * frames). While the field draws such a room (pcSpritePrecise, set by
  * updateAndRenderField) they keep 8 more bits; at the native scales the
  * results are the same as the game's. */
-int pcGameplaySpritePrecise(void); /* port/src/system/gameplay.c */
 #define pcSpritePrecise pcGameplaySpritePrecise()
 void computeStepFromMoveSpeed(SpriteActorCore* actor) {
     s32 speed = ((actor->m18_moveSpeed >> 4) << 8) / (s32)actor->mAC_x7_timeScale;

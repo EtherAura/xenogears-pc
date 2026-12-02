@@ -17,6 +17,11 @@
  * The watchdog keeps its own clock: SDL_Quit resets SDL's tick count, and an
  * SDL_GetTicksNS difference taken across it wrapped around and forced exit 1
  * whenever the watchdog woke between SDL_Quit and the end of the process.
+ *
+ * A quit may start something once the rest has shut down (quitAndStart: an
+ * update's executable; quitRequestStart: the other engine, engine.c
+ * engineRestart). The shutdown itself is one sequence, which main's own
+ * returns end with too (quitShutdown, main.c mainEnd).
  */
 
 #include <SDL3/SDL.h>
@@ -34,6 +39,7 @@
 #endif
 
 #include "cores.h"
+#include "gpu/gpu.h"
 #include "rumble.h"
 #include "system.h"
 #ifdef __ANDROID__
@@ -52,15 +58,13 @@ extern void* __dso_handle;
 #define PUMP_PERIOD_NS 50000000ull   /* window events while vblanks are held back */
 #define SECOND_SIGNAL_MS 500         /* a signal this soon after the first is the same request */
 
-void gpuShutdown(void);
 void rewindShutdown(void) __attribute__((weak));
 void workersShutdown(void) __attribute__((weak)); /* workers.c: the helper threads, before SDL_Quit */
 void updateShutdown(void) __attribute__((weak));  /* update/update_check.c (XG_UPDATER): its check's thread */
 
 int engineStartAfter(const char* exe); /* engine.c */
-
 static volatile sig_atomic_t requested; /* 0, or the signal number (-1: the window) */
-static char startAfter[2048];           /* quitAndStart: the executable started once the rest has shut down */
+static char startAfter[2048];           /* quitAndStart, quitRequestStart: started once the rest has shut down */
 static volatile sig_atomic_t quitting;
 static uint64_t lastPump;
 static const char* volatile step = "the game thread reaching a safe point"; /* for the watchdog's message */
@@ -164,6 +168,19 @@ int quitRequested(void) {
     return requested != 0 || quitting;
 }
 
+/* What the quit starts (startAfter), with what has shut down by then: on a desktop the new process
+ * waits for this one's end (engine.c engineWaitForStarter), so this comes before the exit handlers;
+ * on Android the app's restart ends this process (system/android.c androidRestart), so it comes
+ * after them. */
+static void startNext(void) {
+    if (startAfter[0] == '\0') {
+        return;
+    }
+    step = "start after";
+    fprintf(stderr, "xenogears: starting %s\n", startAfter);
+    if (!engineStartAfter(startAfter)) fprintf(stderr, "xenogears: could not start %s\n", startAfter);
+}
+
 /* The end of the process. On a desktop, exit(): the exit handlers the port
  * registers (settings, save states, the timing summaries) run and the process
  * is gone.
@@ -181,6 +198,7 @@ static void processEnd(void) {
 #ifdef __ANDROID__
     __cxa_finalize(&__dso_handle);
     fflush(NULL);
+    startNext();
     for (int i = 0; i < 50; i++) { /* at most half a second */
         int unread = 0;
         if (ioctl(2, FIONREAD, &unread) != 0 || unread == 0) {
@@ -195,10 +213,11 @@ static void processEnd(void) {
 #endif
 }
 
-void quitNow(void) {
-    if (quitting) {
-        return; /* a platform call made while shutting down */
-    }
+/* The shutdown, in this order: rewind's packing, the helper threads and the update check's thread
+ * stopped; the GPU shut down (gpu: it was started); no pad left vibrating; then SDL quit, which
+ * closes the window and the audio output. The other steps do nothing for what never started.
+ * ending: the process ends next (quitNow), so the watchdog times the shutdown from here. */
+static void shutdownAll(int gpu, int ending) {
     step = "rewind shutdown";
     if (rewindShutdown) rewindShutdown();
     step = "workers shutdown";
@@ -206,22 +225,37 @@ void quitNow(void) {
     step = "update check shutdown";
     if (updateShutdown) updateShutdown();
     step = "GPU shutdown";
-    quitting = 1;
-    fprintf(stderr, "xenogears: quit\n");
-    gpuShutdown();
+    if (ending) {
+        quitting = 1;
+        fprintf(stderr, "xenogears: quit\n");
+    }
+    if (gpu) gpuShutdown();
     rumbleStopAll(); /* no pad left vibrating */
 #ifdef __ANDROID__
     /* While SDL can still reach the activity: it finishes and takes its task out of the
-     * recent apps, so nothing of a game that has quit is left to come back to. */
-    androidEndTask();
+     * recent apps, so nothing of a game that has quit is left to come back to. Not for a
+     * restart: the app's new task takes this one's place (XgActivity.restartApp). */
+    if (ending && startAfter[0] == '\0') androidEndTask();
 #endif
     step = "SDL_Quit";
     SDL_Quit();
-    if (startAfter[0] != '\0') {
-        step = "start after";
-        fprintf(stderr, "xenogears: starting %s\n", startAfter);
-        if (!engineStartAfter(startAfter)) fprintf(stderr, "xenogears: could not start %s\n", startAfter);
+}
+
+/* main's returns (main.c mainEnd): the same shutdown, and the process goes on to main's caller. */
+void quitShutdown(int gpu) {
+    if (!quitting) {
+        shutdownAll(gpu, 0);
     }
+}
+
+void quitNow(void) {
+    if (quitting) {
+        return; /* a platform call made while shutting down */
+    }
+    shutdownAll(1, 1);
+#ifndef __ANDROID__
+    startNext();
+#endif
     step = "exit handlers";
     fflush(NULL);
     processEnd();
@@ -230,6 +264,13 @@ void quitNow(void) {
 void quitAndStart(const char* exe) {
     snprintf(startAfter, sizeof startAfter, "%s", exe);
     quitNow();
+}
+
+/* The settings menu's button runs inside the menu's frame: the quit comes at the game thread's next
+ * safe point (the menu's own between its frames, hwPausedFrame), as its Quit's does. */
+void quitRequestStart(const char* exe) {
+    snprintf(startAfter, sizeof startAfter, "%s", exe);
+    quitRequest();
 }
 
 void quitPoll(int pump) {

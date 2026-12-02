@@ -14,6 +14,7 @@ sweep logs of the 600 vblanks after the load equal the writer's own continuation
     tools/state_compat.py --new BUILD [--new BUILD ...] [--corpora DIR]     a development build (the gate)
     tools/state_compat.py --release TAG [--corpora DIR]                     a release whose corpus is filed
     tools/state_compat.py ... [--new-corpus DIR] [--sample N] [--forward-only | --backward-only] [--jobs N]
+    tools/state_compat.py --aslr --new BUILD ...                              the new build at random addresses
 
 BUILD as state_corpus.py takes it (a build folder, an install, an unpacked release): one configuration
 (region and engine) for an executable of one engine, two for an executable with both engines. Such an
@@ -24,6 +25,13 @@ canonical releases: every corpus under --corpora (work/state-corpus) whose manif
 (state_corpus.py release writes it), earlier than the new one (a development build comes after them all).
 With none the gate passes, saying so: the releases before the first canonical one wrote no portable slots
 and are never in the set.
+
+--aslr (xg-89ft.12): the new builds are position-independent (XG_PIE, as every Linux release is) and run where
+the system's address randomisation puts them, as players run them: each of their runs (the new corpus' writers,
+its self-checks and the forward loads) reads its load bias from the game's log, and the gate fails unless every
+one ran away from its link address and no two at the same place. The new corpus then records each case's image
+(state_corpus.py make_case's runner path), since a randomised writer's build id holds its load bias. An earlier
+corpus written that way without the record is read by the image its schemas name.
 
 A configuration only one side has (the new build is US only, or a release's JP executables were not kept)
 is listed as not covered. Prints one line per load and one summary line starting "state-compat:"; exit 0
@@ -46,6 +54,7 @@ from typing import Callable
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import state_corpus as cs  # noqa: E402
+import statecheck as sc  # noqa: E402
 
 
 @dataclass
@@ -84,6 +93,66 @@ class Result:
                 "failed": [x["what"] for x in self.loads if not x["ok"]], "uncovered": self.uncovered,
                 "left_out": self.left_out,
                 "errors": self.errors, "seconds": round(self.seconds, 1)}
+
+
+class Randomised:
+    """--aslr: the new builds' runs, each at the load bias its log names (statecheck.LOAD_BIAS)."""
+
+    def __init__(self):
+        self.biases: list[int] = []
+        self.silent = 0  # runs whose log names no load bias
+        self.lock = threading.Lock()
+
+    def runner(self, build: cs.Build) -> Callable[[Path, Path, int, dict], int]:
+        """A Build runner: the game run as state_corpus runs it (no XG_* of this process's environment, so no
+        XG_FIXED_ADDRESSES), its load bias noted."""
+        def run(out: Path, image: Path, quit_at: int, env: dict) -> int:
+            code = cs.run_game(build.exe, out, image, quit_at, env)
+            log = (out / "port.log").read_text(errors="replace") if (out / "port.log").exists() else ""
+            m = sc.LOAD_BIAS.search(log)
+            with self.lock:
+                if m:
+                    self.biases.append(int(m.group(2), 16))
+                else:
+                    self.silent += 1
+            return code
+        return run
+
+    def problems(self) -> list[str]:
+        out = []
+        if not self.biases:
+            return ["--aslr: no run of the new builds named its load bias (no state schema read)"]
+        at_link = self.biases.count(0)
+        if at_link:
+            out.append(f"--aslr: {at_link} run{'s' if at_link != 1 else ''} of the new builds at the link address "
+                       "(not position-independent, or not randomised)")
+        twice = len(self.biases) - len(set(self.biases))
+        if twice:
+            out.append(f"--aslr: {twice} run{'s' if twice != 1 else ''} of the new builds at an address another "
+                       "run had: randomisation is off")
+        return out
+
+    def line(self) -> str:
+        b = self.biases
+        return (f"aslr: {len(b)} runs of the new builds at {len(set(b))} load biases"
+                + (f" ({min(b):#x} to {max(b):#x})" if b else "")
+                + (f"; {self.silent} without a schema line" if self.silent else ""))
+
+
+def writer_image(corpus: Path, manifest: dict, config: str) -> str:
+    """The image that wrote a configuration of a corpus: its record (image_id), else the image its cases'
+    schemas were read from, else its build id. A position-independent writer at a random address has a build id
+    of that address alone, which only the first two name."""
+    info = manifest["configs"][config]
+    if info.get("image_id"):
+        return info["image_id"]
+    for r in manifest["cases"]:
+        schema = corpus / config / "schemas" / f"{r['schema']}.xgschema"
+        if r["config"] == config and schema.is_file():
+            image = sc.schema_image_id(schema)
+            if image:
+                return image
+    return info["build"]
 
 
 def spread(items: list, n: int) -> list:
@@ -199,7 +268,7 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
                 except (cs.CorpusError, KeyError) as error:
                     result.errors.append(f"{rel} {config}: its executable: {error}")
                     continue
-                expected_image = info.get("image_id", info["build"])
+                expected_image = writer_image(d, m, config)
                 if reader.image_id() != expected_image:
                     result.errors.append(f"{rel} {config}: {reader.exe} is not the build that wrote its corpus "
                                          f"({reader.image_id()}, the corpus says {expected_image})")
@@ -267,6 +336,8 @@ def main() -> int:
     ap.add_argument("--discs", type=Path)
     ap.add_argument("--report", type=Path, help="the per-load results as JSON")
     ap.add_argument("--keep", action="store_true", help="keep every run's folder (failed ones are always kept)")
+    ap.add_argument("--aslr", action="store_true", help="the new builds are position-independent: every run of "
+                    "them at an address of its own, checked (xg-89ft.12)")
     args = ap.parse_args()
     if args.forward_only and args.backward_only:
         ap.error("--forward-only and --backward-only exclude each other")
@@ -290,6 +361,19 @@ def main() -> int:
                 new_builds[b.config] = b
         if not new_builds and not args.release:
             ap.error("give --new BUILD or --release TAG")
+        randomised = None
+        if args.aslr:
+            why = sc.randomisation_off()
+            if why:
+                raise cs.CorpusError(f"--aslr: {why}")
+            randomised = Randomised()
+            for b in new_builds.values():
+                if not sc.position_independent(b.exe):
+                    raise cs.CorpusError(f"--aslr: {b.exe} is not position-independent (configure it with "
+                                         "-DXG_PIE=ON, or -DXG_DIST=ON on Linux)")
+                if b.runner is not None:
+                    raise cs.CorpusError(f"--aslr: {b.config} already runs another way ({b.exe})")
+                b.runner = randomised.runner(b)
     except cs.CorpusError as error:
         print(f"state-compat: FAILED: {error}")
         return 1
@@ -298,6 +382,9 @@ def main() -> int:
                  args.keep, full=args.full)
     if args.require_history:
         result.errors.extend(result.left_out)
+    if randomised is not None and not result.vacuous:
+        print(randomised.line())
+        result.errors.extend(randomised.problems())
     if args.report:
         args.report.write_text(json.dumps({**result.summary(), "results": result.loads}, indent=1) + "\n")
     print(result.line())

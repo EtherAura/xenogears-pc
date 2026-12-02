@@ -20,6 +20,7 @@
 extern "C" {
 #include "cd/movievideo.h"
 #include "cd/regional.h"
+#include "cd/verify.h"
 #include "system/gametext.h"
 #include "system/settings.h"
 }
@@ -101,31 +102,63 @@ void readImages() {
     imagesRead = true;
 }
 
-void rememberImages() {
-    ImagePair pair{imageName, {imagePaths[0], imagePaths[1]}};
+// A named pair of text images saved (the same name: updated), each given disc checked first: false, and
+// why in `message`, when one does not read as its disc.
+bool saveImages(const char* name, const char* disc1, const char* disc2, char* message, size_t size) {
+    ImagePair pair{name, {disc1, disc2}};
     pair.mask = validDiscs(pair);
     for (int i = 0; i < 2; i++) {
         if (!pair.paths[i].empty() && !(pair.mask & (1 << i))) {
-            snprintf(imageMessage, sizeof(imageMessage), tr("Check the path for Disc %d."), i + 1);
-            return;
+            snprintf(message, size, tr("Check the path for Disc %d."), i + 1);
+            return false;
         }
     }
-    if (!pair.mask || pair.name.empty()) return;
+    if (!pair.mask || pair.name.empty()) return false;
     int slot = 0;
     for (;; ++slot) {
-        const char* name = setting(imageKey(slot, "name").c_str());
-        if (!*name || pair.name == name) break;
+        const char* saved = setting(imageKey(slot, "name").c_str());
+        if (!*saved || pair.name == saved) break;
     }
-    settingsSet(imageKey(slot, "name").c_str(), imageName);
-    settingsSet(imageKey(slot, "disc1").c_str(), imagePaths[0]);
-    settingsSet(imageKey(slot, "disc2").c_str(), imagePaths[1]);
+    settingsSet(imageKey(slot, "name").c_str(), name);
+    settingsSet(imageKey(slot, "disc1").c_str(), disc1);
+    settingsSet(imageKey(slot, "disc2").c_str(), disc2);
     settingsSave();
     imagesRead = false;
-    snprintf(imageMessage, sizeof(imageMessage), "%s", tr("Saved to Language."));
+    return true;
 }
 
-void languageSelector() {
-    if (!opt::row("Game text language", "text_dialogue text_battle text_menus text_names")) return;
+void rememberImages() {
+    if (saveImages(imageName, imagePaths[0], imagePaths[1], imageMessage, sizeof(imageMessage)))
+        snprintf(imageMessage, sizeof(imageMessage), "%s", tr("Saved to Language."));
+}
+
+// The other release's discs (a bit each) the setup wizard can count on: nothing is in the drive yet, so
+// those beside the starting image rather than beside the running one (gameTextOtherDiscs), as the game
+// will find them when it starts (system/gametext.c otherImage).
+int otherDiscsBeside(const char* startingImage) {
+    const char* region = gameTextOtherRegion();
+    int mask = 0;
+    for (int d = 1; d <= 2; d++) {
+        char key[32], path[4096], why[256];
+        snprintf(key, sizeof key, "text_other_disc%d", d);
+        const char* set = settingsGet(key);
+        CdImageInfo info;
+        bool found = set && *set && cdVerifyImage(set, &info, why, sizeof why) && !strcmp(info.region, region) &&
+                     info.disc == d;
+        if (!found && !strcmp(region, "JP")) found = regionalSourceFoundBeside(d, startingImage) != 0;
+        else if (!found) found = startingImage[0] && cdFindImageBeside(startingImage, region, d, path, sizeof path);
+        if (found) mask |= 1 << (d - 1);
+    }
+    return mask;
+}
+
+// In the setup wizard (`startingImage`: the image the game will start from) the row has no keys, the other
+// release is offered when its discs are beside that image, and so are the translations `found` in the disc
+// folder and Another translation... (`*entering`).
+void languageSelector(const char* startingImage = nullptr, const std::vector<FoundTranslation>* found = nullptr,
+                      bool* entering = nullptr) {
+    const bool wizard = startingImage != nullptr;
+    if (!opt::row("Game text language", wizard ? nullptr : "text_dialogue text_battle text_menus text_names")) return;
     const bool us = !strcmp(gameTextOtherRegion(), "JP");
     const char* native = us ? tr("English") : tr("Japanese");
     const char* other = us ? tr("Japanese") : tr("English");
@@ -143,16 +176,20 @@ void languageSelector() {
         selected = gameTextPack(GT_DIALOGUE);
         for (const auto& p : packs) if (p.id == gameTextPack(GT_DIALOGUE)) selected = p.name;
     }
+    if (entering != nullptr && *entering) selected = tr("Another translation...");
     if (skin::beginCombo("##game-language", selected.c_str())) {
         static int otherMask;
         if (ImGui::IsWindowAppearing() || !imagesRead) {
             readPacks();
             readImages();
-            otherMask = gameTextOtherDiscs();
+            otherMask = wizard ? otherDiscsBeside(startingImage) : gameTextOtherDiscs();
         }
-        auto option = [](const char* label, bool active) {
+        const bool another = entering != nullptr && *entering;
+        auto option = [&](const char* label, bool active) {
+            active = active && !another;
             bool picked = skin::comboItem(label, active);
             if (active) ImGui::SetItemDefaultFocus();
+            if (picked && entering != nullptr) *entering = false;
             return picked;
         };
         if (option(native, source == GT_SOURCE_DISC)) gameTextSetLanguage(GT_SOURCE_DISC, nullptr);
@@ -187,9 +224,35 @@ void languageSelector() {
                 gameTextSetLanguage(GT_SOURCE_PACK, p.id.c_str());
             ImGui::PopID();
         }
+        // The setup wizard's: translations found in the disc folder and not saved yet (chosen: saved under their
+        // name and used), and Another translation..., whose images the wizard asks for.
+        ImGui::PushID("found");
+        for (size_t i = 0; found != nullptr && i < found->size(); ++i) {
+            const FoundTranslation& f = (*found)[i];
+            ImagePair pair{f.name, {f.paths[0], f.paths[1]}};
+            if (std::any_of(images.begin(), images.end(), [&](const ImagePair& p) { return samePaths(p, pair); }))
+                continue;
+            ImGui::PushID((int)i);
+            char why[256];
+            if (option(f.name.c_str(), false))
+                gameTextUseTranslation(f.name.c_str(), f.paths[0].c_str(), f.paths[1].c_str(), why, sizeof why);
+            ImGui::PopID();
+        }
+        ImGui::PopID();
+        if (entering != nullptr && skin::comboItem(tr("Another translation..."), another)) *entering = true;
         skin::endCombo();
     }
-    hint("Changes dialogue, menus, names, battle labels and movie subtitles together. Reopen the game menu or enter a new battle to refresh its labels.");
+    if (!wizard)
+        hint("Changes dialogue, menus, names, battle labels and movie subtitles together. Reopen the game menu or enter a new battle to refresh its labels.");
+    else if (us)
+        hint("The language of the game's dialogue, menus, names, battle labels and movie subtitles. Japanese is offered "
+             "once your Japanese discs are in the disc folder.");
+    else
+        hint("The language of the game's dialogue, menus, names, battle labels and movie subtitles. English is offered "
+             "once your US discs are in the disc folder.");
+    if (wizard)
+        hint("A translation whose discs are in the disc folder is listed by name. Another translation... takes its "
+             "images from elsewhere.");
     if (source == GT_SOURCE_IMAGE && movieVideoSource(gtCurrentDisc()) != nullptr &&
         (movieVideoProbe(current.paths[0].c_str()) == 1 || movieVideoProbe(current.paths[1].c_str()) == 1))
         hint("The movies play from these images, with the subtitles the patch put in the picture.");
@@ -284,9 +347,9 @@ void subtitleTrackRow() {
     overrideNote("cutscene_subtitles");
 }
 
-void captionLanguageRow() {
+void captionLanguageRow(bool wizard) {
     const int count = regionalCaptionLanguageCount();
-    if (count == 0 || !opt::row("Caption language", "cutscene_caption_language")) return;
+    if (count == 0 || !opt::row("Caption language", wizard ? nullptr : "cutscene_caption_language")) return;
     // The translated tracks by their names in the interface's catalogs.
     auto name = [](const char* code) -> std::string {
         if (!strcmp(code, "en")) return "English";
@@ -310,6 +373,21 @@ void captionLanguageRow() {
     hint("The Japanese translation track's language, its sound captions and song lyrics included. Interface "
          "language follows F1's language, English where there is no translated track.");
     overrideNote("cutscene_caption_language");
+}
+
+void gameTextLanguageRow(const char* startingImage, const std::vector<FoundTranslation>& found, bool* entering) {
+    if (!packsRead) readPacks();
+    languageSelector(startingImage, &found, entering);
+}
+
+bool gameTextUseTranslation(const char* name, const char* disc1, const char* disc2, char* message, size_t size) {
+    if (!saveImages(name, disc1, disc2, message, size)) return false;
+    settingsSet("text_image1", disc1);
+    settingsSet("text_image2", disc2);
+    imagePathsRead = false;
+    gameTextImageChanged();
+    gameTextSetLanguage(GT_SOURCE_IMAGE, nullptr);
+    return true;
 }
 
 void gameTextRows() {

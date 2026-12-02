@@ -100,6 +100,23 @@ typedef struct {
     /* 0x64 */ sBattleWaveTriangle m64_triangles[2][14][20];
 } sBattleWaveEffect; /* 0x10FA4 */
 
+#ifdef PLATFORM_PC
+/* The transitions' wide pieces (port/src/game/battle_loader/wide_loader.c):
+ * extra columns of tiles and wave triangles cut from the capture's margins.
+ * The state is defined in bld_801E7F4C.c, as before. */
+#define WIDE_TILE_COLS 12 /* per side, 32 pixels each: the widest margin */
+#define WIDE_WAVE_COLS 24 /* per side, 16 pixels each */
+
+typedef struct {
+    s32 margin; /* the capture's */
+    s32 tileCols, waveCols;
+    sBattleStartEffectSub tiles[2][7][2 * WIDE_TILE_COLS];
+    sBattleWaveTriangle wave[2][14][2 * WIDE_WAVE_COLS];
+} WideLoader;
+
+extern WideLoader wideLoader;
+#endif
+
 /* One background layer of the battle environment config (0x28) */
 typedef struct {
     /* 0x00 */ VECTOR m0_horizonPos;               /* -> createBackgroundPoly's vec */

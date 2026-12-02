@@ -26,7 +26,7 @@ int rand(void) { draws++; return 32767; }
 /* The Enhanced engine's encounter code asks whether this is a 60 Hz field's frame between: never here. */
 __attribute__((weak)) s32 pcFieldOffTick(void) { return 0; }
 void loadGameModeOverlay(s32 mode) { if (mode == 2) battles++; }
-void func_80281204(s32 encounter) { (void)encounter; }
+void logFieldDebugEncounter(s32 encounter) { (void)encounter; }
 void setInitialEncounterData(void) {
     refills++;
     op9DVar1.m110_encounterDataCountdown = 1000;

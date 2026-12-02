@@ -107,6 +107,8 @@
 #include "ui/ui.h"
 #include "gpu/shaders/prompt.glsl"
 #include "pc_perfectworks.h"
+#include "pc_pad.h"
+#include "env.h"
 /* perfectworks.c (weak: the pad test links this file without it) */
 extern int pcPerfectWorks(int feature) __attribute__((weak));
 
@@ -1000,7 +1002,7 @@ static void loadScript(Script* sc, const char* path, int keys) {
 }
 
 void padInit(void) {
-    const char* path = getenv("XG_PAD_SCRIPT");
+    const char* path = envText("XG_PAD_SCRIPT");
     int count = 0;
     SDL_JoystickID* ids = SDL_GetGamepads(&count);
 
@@ -1008,15 +1010,15 @@ void padInit(void) {
         addGamepad(ids[i]);
     }
     SDL_free(ids);
-    if (path != NULL && path[0] != '\0') {
+    if (path != NULL) {
         loadScript(&script, path, 1);
     }
-    path = getenv("XG_SLOWDOWN_PAD");
-    if (path != NULL && path[0] != '\0') {
+    path = envText("XG_SLOWDOWN_PAD");
+    if (path != NULL) {
         loadScript(&replayScript, path, 0);
     }
-    path = getenv("XG_PAD_SCRIPT2");
-    if (path != NULL && path[0] != '\0') {
+    path = envText("XG_PAD_SCRIPT2");
+    if (path != NULL) {
         loadScript(&script2, path, 0);
     }
 }
@@ -1216,8 +1218,8 @@ static int cameraScriptCount = -1;
 static void loadCameraScript(void) {
     if (cameraScriptCount >= 0) return;
     cameraScriptCount = 0;
-    const char* path = getenv("XG_CAMERA_SCRIPT");
-    if (path == NULL || path[0] == '\0') return;
+    const char* path = envText("XG_CAMERA_SCRIPT");
+    if (path == NULL) return;
     FILE* f = fopen(path, "r");
     if (f == NULL) {
         fprintf(stderr, "pad: cannot read XG_CAMERA_SCRIPT %s\n", path);

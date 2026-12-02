@@ -43,15 +43,23 @@
 // runs at 60, or at 120 showing each picture twice, instead of pacing 60
 // pictures into 90.
 //
-// Development starts pass the loader's arguments as intent extras:
+// A test's options, in every build: the lines KEY=VALUE (XG_* options) of xenogears.env in the
+// app's own folder, which no other app can write (port/android/loader/xgloader.c):
+//   adb push xenogears.env /sdcard/Android/data/io.github.etheraura.xgport/files/
+//
+// The activity is exported (the launcher starts it), so any installed app can start it with
+// extras. It takes one from anyone: --es region us|jp. The development extras below, which hand
+// it options, paths to read and copy from, and timings, are taken in a debuggable build only
+// (testBuild; tools/build_android.sh builds one by default), and a release build logs each one
+// it ignores:
 //   adb shell am start -n io.github.etheraura.xgport/.XgActivity \
 //       --es region jp --es env "XG_FIELD=13;XG_BIOS=none"
+//   --es env "KEY=VALUE;..." options as xenogears.env's lines (the loader takes XG_* ones only)
 //   --ez discs-picker true   asks for the disc folder again
 //   --es discs-dir PATH      images from a folder the app can read directly (its own
 //                            storage: tests), passed the same way, without the picker
 //   --es disc-pick PATH      the file chooseDiscImage gives, one the app reads directly
-//                            (its own storage: tests), without the picker; a debuggable
-//                            build only (testBuild)
+//                            (its own storage: tests), without the picker
 //   --es pack-dir PATH --es pack-kind texture
 //                            copies a pack in from a folder the app reads directly (its
 //                            own storage: tests), as Packs > Copy in a pack does from a
@@ -129,18 +137,16 @@ public class XgActivity extends SDLActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        readDevExtras();
         requestGameRefreshRate();
         readUpdateAllowed();
-        boolean again = getIntent().getBooleanExtra("discs-picker", false);
-        if (again || (discTree() == null && getIntent().getStringExtra("discs-dir") == null)) {
+        if (devDiscsPicker || (discTree() == null && devDiscsDir == null)) {
             pickDiscFolder();
         }
-        String packDir = getIntent().getStringExtra("pack-dir");
-        if (packDir != null) {
-            String kind = getIntent().getStringExtra("pack-kind");
-            packCopy().startFromFolder(new File(packDir), kind != null ? kind : "texture");
+        if (devPackDir != null) {
+            packCopy().startFromFolder(new File(devPackDir), devPackKind != null ? devPackKind : "texture");
         }
-        int away = getIntent().getIntExtra("test-background", 0);
+        int away = devBackground;
         if (away > 0) {
             new Handler(Looper.getMainLooper()).postDelayed(() -> {
                 Log.i(TAG, "test: to the background");
@@ -243,14 +249,16 @@ public class XgActivity extends SDLActivity {
     protected String[] getArguments() {
         ArrayList<String> args = new ArrayList<>();
         String region = getIntent().getStringExtra("region");
-        if (region != null) {
+        String tag = region != null ? region.toLowerCase(Locale.ROOT) : null;
+        if ("us".equals(tag) || "jp".equals(tag)) {
             args.add("--region");
-            args.add(region);
+            args.add(tag);
+        } else if (region != null) {
+            Log.w(TAG, "region: " + region + " ignored (us or jp)");
         }
-        String env = getIntent().getStringExtra("env");
-        if (env != null) {
+        if (devEnv != null) {
             args.add("--env");
-            args.add(env);
+            args.add(devEnv);
         }
         try {
             String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -261,7 +269,7 @@ public class XgActivity extends SDLActivity {
         } catch (Exception e) {
             Log.w(TAG, "no version: " + e);
         }
-        String dir = getIntent().getStringExtra("discs-dir");
+        String dir = devDiscsDir;
         Uri tree = discTree();
         FoundBios found = new FoundBios();
         if (dir != null) {
@@ -518,7 +526,7 @@ public class XgActivity extends SDLActivity {
     }
 
     private void pickDisc() {
-        String test = testBuild() ? getIntent().getStringExtra("disc-pick") : null;
+        String test = devDiscPick;
         if (test != null) {
             File f = new File(test);
             discGiven(test, f.getName(), openFile(f));
@@ -631,7 +639,7 @@ public class XgActivity extends SDLActivity {
         runOnUiThread(() -> {
             forgetChosenBios();
             FoundBios found = new FoundBios();
-            String dir = getIntent().getStringExtra("discs-dir");
+            String dir = devDiscsDir;
             Uri tree = discTree();
             if (dir != null) {
                 scanFiles(new File(dir), "", 0, null, found);
@@ -668,10 +676,38 @@ public class XgActivity extends SDLActivity {
         return biosShown;
     }
 
-    /** A debuggable build (a test's): only there does disc-pick, a path any app could pass in
-     *  the intent, stand in for the picker. */
+    /** A debuggable build (a test's): only there are the development extras taken (the header),
+     *  options and paths any app could pass in the intent. */
     private boolean testBuild() {
         return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
+    // The development extras (the header), read once in onCreate, on the UI thread: the game's
+    // thread reads them too (discFolder), where no Log or Binder call may be made (restartApp).
+    // None is taken in a release build.
+    private static final String[] DEV_EXTRAS = {"env", "discs-picker", "discs-dir", "disc-pick", "pack-dir",
+                                                "pack-kind", "test-background"};
+    private String devEnv, devDiscsDir, devDiscPick, devPackDir, devPackKind;
+    private boolean devDiscsPicker;
+    private int devBackground;
+
+    private void readDevExtras() {
+        Intent in = getIntent();
+        if (!testBuild()) {
+            for (String name : DEV_EXTRAS) {
+                if (in.hasExtra(name)) {
+                    Log.w(TAG, "the extra " + name + " is ignored: a debuggable build's only (options: xenogears.env)");
+                }
+            }
+            return;
+        }
+        devEnv = in.getStringExtra("env");
+        devDiscsPicker = in.getBooleanExtra("discs-picker", false);
+        devDiscsDir = in.getStringExtra("discs-dir");
+        devDiscPick = in.getStringExtra("disc-pick");
+        devPackDir = in.getStringExtra("pack-dir");
+        devPackKind = in.getStringExtra("pack-kind");
+        devBackground = in.getIntExtra("test-background", 0);
     }
 
     /** The other disc's image from the system's picker (answered by takeDisc). */
@@ -715,7 +751,7 @@ public class XgActivity extends SDLActivity {
 
     /** The disc folder as the player knows it ("" when none is chosen). */
     public String discFolder() {
-        String dir = getIntent().getStringExtra("discs-dir");
+        String dir = devDiscsDir;
         if (dir != null) {
             return dir;
         }
@@ -770,7 +806,9 @@ public class XgActivity extends SDLActivity {
                 session.putExtra("netplay-options", options);
                 session.putExtra("netplay-status", path);
                 session.putExtra("region", region);
-                session.putExtra("discs-dir", getIntent().getStringExtra("discs-dir"));
+                if (devDiscsDir != null) {
+                    session.putExtra("discs-dir", devDiscsDir);
+                }
                 startActivity(session);
             } catch (Exception e) {
                 Log.w(TAG, "netplay: could not open the session", e);
@@ -1010,7 +1048,7 @@ public class XgActivity extends SDLActivity {
             restartApp();
             return;
         }
-        if (getIntent().getBooleanExtra("discs-picker", false) || mSDLThread != null) {
+        if (devDiscsPicker || mSDLThread != null) {
             toast("Disc folder: " + shownName(tree) + " (from the next start)");
         }
     }

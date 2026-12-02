@@ -12,6 +12,7 @@
 #include "main/sound.h"
 #include "field_mecha/mecha.h"
 #include "pc_convert.h"
+#include "pc_game.h"
 
 /* ---- main executable ---- */
 extern s32 gDepthDivider; /* Noah: gDepthDivider (OT z shift) */
@@ -169,15 +170,9 @@ void initMechaAnimation(sLoadedMechas* arg0, sLoadedMechas* arg1, sMechaInitVar2
  * around its renderMechas call, engine/src/field/f_80072140.c
  * renderMechasInField; the world map's Gears never take these poses). The
  * switch lives in the port: this module's own data is the overlay's. */
-int pcGearPoseFieldActive(void);
 #define pcGearPoseFieldOn pcGearPoseFieldActive()
-void pcGearPoseFrame(void);
-void pcGearPoseBefore(const sLoadedMechas* m, s32 iterations);
-void pcGearPoseReplayBefore(const sLoadedMechas* m);
-void pcGearPoseFieldAfter(const sLoadedMechas* m, s32 shiftX, s32 shiftZ, s32 k, s32 parts);
 s32 pcFieldSubIndex(void);
 s32 pcFieldSubFrames(void); /* engine/src/field/f_80072140.c */
-void pcGearPoseAttach(const sLoadedMechas* m, const sLoadedMechas* parent);
 void pcFieldGearShift(const sLoadedMechas* m, s32* shiftX, s32* shiftZ); /* engine/src/field/f_80072140.c */
 s32 updateMechAnim(sLoadedMechas* arg0, sMechaInitVar2* arg1, s32 iterations, s32 oddOrEven, s32 arg4) {
     s32 updateFlag;
@@ -195,7 +190,7 @@ s32 updateMechAnim(sLoadedMechas* arg0, sMechaInitVar2* arg1, s32 iterations, s3
             if (pcGearPoseFieldOn) {
                 pcGearPoseBefore(arg0, iterations); /* Enhanced, the 60 Hz field: the pose drawn (port/src/game/battle/gearpose.c) */
             } else {
-                pcGearPoseReplayBefore(arg0);
+                PC_ONLY(pcGearPoseReplayBefore(arg0));
             }
             for (i = 0; i < iterations; i++) {
                 updateFlag |= updateMechAnimSub3(arg1, arg0->m4_bones, arg0->m3C_trackTag, arg0->m1C_scale);
@@ -2171,7 +2166,7 @@ void freeMecha(s32 index) {
 
     if (loadedMechas[index] != NULL) {
         if (loadedMechas[index]->mA8_model != NULL) {
-            pcFreeModel(loadedMechas[index]->mA8_model);
+            PC_ONLY(pcFreeModel(loadedMechas[index]->mA8_model));
             freeHeap(loadedMechas[index]->mA8_model);
             freeMechaModelBlocks(loadedMechas[index]->m0_model, 1);
         }

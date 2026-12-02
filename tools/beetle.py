@@ -168,7 +168,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
+import png  # noqa: E402
 import start_state  # noqa: E402
+import xgrun  # noqa: E402
 
 CACHE = Path(os.environ.get("XG_BEETLE_CACHE", Path.home() / ".cache" / "xg-beetle"))
 FRONT_SRC = HERE / "beetle_front.c"
@@ -176,7 +178,6 @@ DEFAULT_CORE = ROOT / "work/clean-room/bin/mednafen_psx_libretro.so"
 # --hw: the Beetle PSX HW core (its Vulkan renderer: texture dumping and replacement)
 DEFAULT_HW_CORE = Path.home() / ".config/retroarch/cores/mednafen_psx_hw_libretro.so"
 DEFAULT_SYSDIR = "/mnt/Games/Arcade/Frontends/RetroArch/system"
-DISC_NAMES = {"us": "USA", "jp": "Japan"}
 
 # The most hardware-like settings the core offers (python tools/beetle.py
 # options prints them with the reasons; run.txt and options.log in a capture
@@ -250,8 +251,7 @@ def build_frontend(force: bool = False) -> Path:
 
 
 def disc_image(ver: str, disc: int) -> Path:
-    name = f"Xenogears ({DISC_NAMES[ver]}) (Disc {disc})"
-    return ROOT / "bin" / name / f"{name}.cue"
+    return xgrun.disc_image(ver, disc, root=ROOT)
 
 
 def read_symbols(ver: str) -> dict[str, int]:
@@ -275,12 +275,7 @@ def sdk_code_range(ver: str) -> tuple[int, int]:
 
 
 def write_png(path: Path, width: int, height: int, rgb: bytes) -> None:
-    import zlib
-    def chunk(tag: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
-    raw = b"".join(b"\x00" + rgb[y * width * 3:(y + 1) * width * 3] for y in range(height))
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-                     + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+    png.write(path, width, height, rgb, png.RGB, level=6)
 
 
 def vram_png(vram: bytes, path: Path) -> None:

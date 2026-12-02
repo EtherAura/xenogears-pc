@@ -17,11 +17,8 @@
 #include "main/task.h"
 #include "main/memory.h"
 #include "battle/battle.h"
-
-#ifdef PLATFORM_PC
-void battlePreviewBeginFrame(void);
-void battlePreviewEndFrame(void);
-#endif
+#include "pc_game.h"
+#include "pc_pad.h"
 
 extern s32 allocateJumpAnimationStructVar0;
 extern sJumpAnimationControlStruct* jumpAnimationControlStruct;
@@ -75,11 +72,6 @@ void updateDamageDisplayTask3(TaskHeader* task);
 void drawDamageDisplayTask3(TaskHeader* task);
 void battleRender(void);
 s32 mecha_battle_op3(void);
-#ifdef PLATFORM_PC
-void portBattleSweepFrame(void);
-void portBattleWideTest(void);
-void pcBattleSpeedFrame(void);
-#endif
 
 /* battleRender (battleRender) */
 #include "stack.h"
@@ -163,9 +155,6 @@ void allocateJumpAnimationStructCallback(sJumpAnimationControlStruct* jump);
 void setupJumpAnimationStruct1C(s32 mode);
 
 /* createDamageDisplayForEntity-like: show the current attack's damage on entity arg0 (Noah) */
-#ifdef PLATFORM_PC
-void pcRumbleBattleDamage(int entity, int type, int value);
-#endif
 void createDamageDisplayIfValid(s32 entity);
 void createDamageDisplayIfValid(s32 entity) {
     SpriteActorCore* actor;
@@ -180,9 +169,7 @@ void createDamageDisplayIfValid(s32 entity) {
             s32 value = battleBssBlock.m138_currentDamages[allocateJumpAnimationStructVar0 - 1].m0_damageValue[entity];
             damageDisplayVar0 = total;
             damageDisplayVar1 = color;
-#ifdef PLATFORM_PC
-            pcRumbleBattleDamage(entity, type, value); /* vibration=enhanced (port/src/system/rumble_game.c) */
-#endif
+            PC_ONLY(pcRumbleBattleDamage(entity, type, value)); /* vibration=enhanced (port/src/system/rumble_game.c) */
             createDamageDisplay(actor, value, type);
             battleBssBlock.m138_currentDamages[allocateJumpAnimationStructVar0 - 1].m0_damageValue[entity] = 0xFFFF;
         }
@@ -364,9 +351,7 @@ void drawDamageDisplayCharacter(sDamageDisplaySub0* glyph, u32 color) {
         poly->v2 = v + vh;
         poly->u3 = u + uw;
         poly->v3 = v + vh;
-#ifdef PLATFORM_PC
-        pcTextureClass(poly, PC_TEX_TEXT);
-#endif
+        PC_ONLY(pcTextureClass(poly, PC_TEX_TEXT));
         addPrim(characterRenderingOT, poly);
     }
 }

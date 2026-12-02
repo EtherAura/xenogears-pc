@@ -295,6 +295,19 @@ typedef struct SoundInstance {
 } SoundInstance;
 PC_STATE_COUNTED(SoundInstance, m94_tracks, m14_trackCount, 0)
 
+/* A sequence opcode's handler (seqOpcodes, sound_data.c; the sequencer runs them) */
+typedef u8* (*SeqOpcode)(u8* p, SoundInstance* inst, SoundTrack* ch);
+
+/* SPU transfer queue entry (8 entries at loadWdsSub0SubVar1), 0x14 bytes. */
+typedef struct SpuXfer {
+    /* 0x00 */ u16 m0_mode;
+    /* 0x02 */ u16 m2;
+    /* 0x04 */ u8* m4_src;
+    /* 0x08 */ s32 m8_spuAddr;
+    /* 0x0C */ s32 mC_size;
+    /* 0x10 */ void (*m10_callback)(void);
+} SpuXfer;
+
 /* Driver state the game modes share (main). */
 extern SoundInstance* pMusic;                 /* the current music */
 extern SoundInstance* savedMusicInstance;     /* music held while another plays */
@@ -330,9 +343,7 @@ s32 waitForMusic(s32 wait);
  * other widths): the PC sees the definitions' prototypes here, the callers
  * keep their views under #ifndef PLATFORM_PC. */
 void PlaySoundEffect2(s32 id, s32 ch, s32 vol, s32 pan);   /* sound.c */
-#ifdef PLATFORM_PC
 void pcPlaySoundEffectAtVolume(s32 id, u32 volume);
-#endif
 void playSoundEffectSub(u32 ch, s32 id, u32 vol, u16 pan); /* sequencer.c */
 
 #endif

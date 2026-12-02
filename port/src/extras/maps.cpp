@@ -66,6 +66,7 @@
 #include "viewer.h"
 #include "replace.h"
 #include "bookmark_source.h"
+#include "bookmark_words.h"
 #include "export_provenance.h"
 #include "gallery.h"
 #include "files.h"
@@ -98,7 +99,8 @@ using namespace extras;
 const unsigned mapLibraries = XG_REPLACE_PACK | XG_REPLACE_CELS;
 
 enum Tab { TAB_VIEW, TAB_ACTORS, TAB_WALKMESH, TAB_EXITS, TAB_START, TAB_ASSETS, TAB_EXPORT, TAB_COUNT };
-const char* const tabIds[TAB_COUNT] = {"view", "actors", "walkmesh", "exits", "start", "assets", "export"};
+const auto& tabIds = mapTabIds; // bookmark_words.h, in Tab order
+static_assert(sizeof mapTabIds / sizeof mapTabIds[0] == TAB_COUNT, "a tab id each");
 const char* const tabNames[TAB_COUNT] = {N_("View"), N_("Actors"), N_("Walkmesh"), N_("Exits"), NC_("map tab", "Start"), N_("Assets"),
                                           N_("Export")}; /* tr() where shown */
 
@@ -326,14 +328,8 @@ void moveCamera(Orbit& o, const Orbit& home, float maxDistance, bool* redraw) {
 // ---- fields -----------------------------------------------------------------------------------
 
 void openDisc() {
-    for (int i = 0; i < 2 && S->disc == nullptr; i++) {
-        const char* p = cdSwapPath(i);
-        if (p == nullptr || p[0] == '\0') {
-            continue;
-        }
-        const char* why = nullptr;
-        XgDisc* d = xgDiscOpen(p, &why);
-        if (d != nullptr && xgDiscNumber(d) == 1) {
+    for (XgDisc* d : openDriveDiscs()) {
+        if (S->disc == nullptr && xgDiscNumber(d) == 1) {
             S->disc = d;
         } else {
             xgDiscClose(d);
@@ -1633,282 +1629,300 @@ bool back() {
     return false;
 }
 
-bool command(const char* cmd, const char* arg) {
-    if (!strcmp(cmd, "fit")) { refit(); return true; }
-    if (!strcmp(cmd, "focus")) {
-        bool on = strcmp(arg, "0") != 0;
-        setFocused(on);
-        return S->focused == on;
+bool fitVerb(const Args&) { refit(); return true; }
+bool focused() { return S->focused; }
+// Another disc 1 image: the fields and the world map from it.
+bool imageVerb(const Args& a) {
+    const char* why = nullptr;
+    XgDisc* d = xgDiscOpen(a.text, &why);
+    if (!d) { error("%s: %s", a.text, why); return false; }
+    if (xgDiscNumber(d) != 1) { xgDiscClose(d); error("Maps need disc 1"); return false; }
+    S->view.reset(); xgFieldDestroy(S->field); S->field = nullptr;
+    xgWorldDestroy(S->world); S->world = nullptr;
+    xgDiscClose(S->disc); S->disc = d;
+    S->fieldId = -1; S->mediaField = -1; S->media.clear(); S->mediaProblems.clear(); S->selected = -1; S->stages.clear(); S->overviewVram.clear();
+    S->overview = false; S->mode = 0; S->redraw = S->worldRedraw = true;
+    return true;
+}
+bool mediaVerb(const Args&) {
+    readMedia();
+    for (size_t k = 0; k < S->media.size(); ++k) {
+        const auto& r = S->media[k];
+        fprintf(stderr, "maps: media %zu: field %d pc %d op %02X kind %d stream %d offset %d frames %d-%d picture %d unavailable %s\n",
+            k, r.field, r.pc, r.op, r.kind, r.stream, r.offset, r.first, r.last, r.picture, S->mediaProblems[k].c_str());
     }
-
-    if (strcmp(cmd, "image") == 0) {
-        const char* why = nullptr;
-        XgDisc* d = xgDiscOpen(arg, &why);
-        if (!d) { error("%s: %s", arg, why); return false; }
-        if (xgDiscNumber(d) != 1) { xgDiscClose(d); error("Maps need disc 1"); return false; }
-        S->view.reset(); xgFieldDestroy(S->field); S->field = nullptr;
-        xgWorldDestroy(S->world); S->world = nullptr;
-        xgDiscClose(S->disc); S->disc = d;
-        S->fieldId = -1; S->mediaField = -1; S->media.clear(); S->mediaProblems.clear(); S->selected = -1; S->stages.clear(); S->overviewVram.clear();
-        S->overview = false; S->mode = 0; S->redraw = S->worldRedraw = true;
-        return true;
+    return true;
+}
+// An asset of the field opened in the viewer it belongs to: media <n>, archive, textures,
+// section <n>, model, sprite, music.
+bool followVerb(const Args& a) {
+    const char* arg = a.text;
+    if (strncmp(arg, "media ", 6) == 0) return followMedia(atoi(arg + 6));
+    if (strcmp(arg, "archive") == 0) return followFieldFile(false);
+    if (strcmp(arg, "textures") == 0) return followFieldFile(true);
+    if (strncmp(arg, "section ", 8) == 0) return followSection(atoi(arg + 8));
+    if (strcmp(arg, "model") == 0) return followActor(true);
+    if (strcmp(arg, "sprite") == 0) return followActor(false);
+    if (strcmp(arg, "music") == 0) return followMusic();
+    return false;
+}
+bool fieldVerb(const Args& a) {
+    loadField(a.i());
+    return S->field != nullptr;
+}
+bool cameraVerb(const Args& a) {
+    S->freeCam = a.i() == 0; // mapCameraIds: free, game
+    S->redraw = true;
+    if (S->view != nullptr) {
+        refit();
     }
-    if (strcmp(cmd, "media") == 0) {
-        readMedia();
-        for (size_t k = 0; k < S->media.size(); ++k) {
-            const auto& r = S->media[k];
-            fprintf(stderr, "maps: media %zu: field %d pc %d op %02X kind %d stream %d offset %d frames %d-%d picture %d unavailable %s\n",
-                k, r.field, r.pc, r.op, r.kind, r.stream, r.offset, r.first, r.last, r.picture, S->mediaProblems[k].c_str());
-        }
-        return true;
+    return true;
+}
+// Degrees, degrees, distance.
+void setOrbit(Orbit& o, const Args& a) {
+    o.yaw = a.f(0) * 3.14159265f / 180.0f;
+    o.pitch = a.f(1) * 3.14159265f / 180.0f;
+    o.distance = a.f(2);
+}
+bool orbitVerb(const Args& a) {
+    setOrbit(S->orbit, a);
+    S->redraw = true;
+    return true;
+}
+bool targetVerb(const Args& a) {
+    for (int k = 0; k < 3; k++) S->orbit.at[k] = a.f(k);
+    S->redraw = true;
+    return true;
+}
+bool layersVerb(const Args& a) {
+    S->layers = (unsigned)a.i();
+    S->redraw = true;
+    return true;
+}
+bool animateVerb(const Args& a) {
+    S->animate = a.on();
+    return true;
+}
+bool selectVerb(const Args& a) {
+    S->selected = a.i();
+    S->redraw = true;
+    return true;
+}
+bool tabVerb(const Args& a) {
+    S->wantTab = a.i();
+    return true;
+}
+// The story point a field is set up at: the start of a new game, the paused game's, a value.
+bool progressVerb(const Args& a) {
+    if (a.word[0] == 1) {
+        S->startFrom = START_GAME;
+    } else if (a.word[0] == 0) {
+        S->startFrom = START_INITIAL;
+    } else {
+        S->startFrom = START_VALUE;
+        S->progress = a.i();
     }
-    if (strcmp(cmd, "follow") == 0) {
-        if (strncmp(arg, "media ", 6) == 0) return followMedia(atoi(arg + 6));
-        if (strcmp(arg, "archive") == 0) return followFieldFile(false);
-        if (strcmp(arg, "textures") == 0) return followFieldFile(true);
-        if (strncmp(arg, "section ", 8) == 0) return followSection(atoi(arg + 8));
-        if (strcmp(arg, "model") == 0) return followActor(true);
-        if (strcmp(arg, "sprite") == 0) return followActor(false);
-        if (strcmp(arg, "music") == 0) return followMusic();
+    if (S->fieldId >= 0) {
+        loadField(S->fieldId);
+    }
+    return true;
+}
+bool entryVerb(const Args& a) {
+    S->entry = a.i();
+    if (S->fieldId >= 0) {
+        loadField(S->fieldId);
+    }
+    return true;
+}
+bool fieldsVerb(const Args&) {
+    S->mode = 0;
+    return true;
+}
+bool pageVerb(const Args& a) {
+    if (a.i() == 0) return false;
+    S->mode = !S->mode; // two tabs: either way is the other one
+    sound(1);
+    return true;
+}
+bool worldVerb(const Args& a) {
+    S->mode = 1;
+    if (S->stages.empty()) {
+        loadWorld(0);
+    }
+    loadWorld(a.i());
+    return S->world != nullptr;
+}
+bool worldcamVerb(const Args& a) {
+    setOrbit(S->worldOrbit, a);
+    S->overview = false;
+    S->worldRedraw = true;
+    return true;
+}
+bool worldtargetVerb(const Args& a) { // x z [y]
+    S->worldOrbit.at[0] = a.f(0);
+    S->worldOrbit.at[2] = a.f(1);
+    S->worldOrbit.at[1] = a.given >= 3 ? a.f(2) : 0;
+    S->overview = false;
+    S->worldRedraw = true;
+    return true;
+}
+bool worldlayersVerb(const Args& a) {
+    S->worldLayers = (unsigned)a.i();
+    S->worldRedraw = true;
+    return true;
+}
+bool worldanimateVerb(const Args& a) {
+    S->worldAnimate = a.on();
+    return true;
+}
+// The scene's VRAM as PNG ([path]), its first primitives on stderr.
+bool vramVerb(const Args& a) {
+    XgVgpu* g = S->mode == 1 && S->world != nullptr ? xgWorldGpu(S->world)
+                : S->field != nullptr                ? xgFieldGpu(S->field)
+                                                     : nullptr;
+    if (g == nullptr) {
         return false;
     }
-    if (strcmp(cmd, "field") == 0) {
-        if (atoi(arg) < 0 || atoi(arg) >= XG_FIELD_COUNT) return false;
-        loadField(atoi(arg));
-        return S->field != nullptr;
+    std::vector<uint32_t> rgba((size_t)XG_VRAM_W * XG_VRAM_H);
+    const uint16_t* v = xgVgpuVram(g);
+    for (size_t i = 0; i < rgba.size(); i++) {
+        uint32_t c = v[i], r = c & 31, gg = c >> 5 & 31, b = c >> 10 & 31;
+        rgba[i] = (r << 3 | r >> 2) | (gg << 3 | gg >> 2) << 8 | (b << 3 | b >> 2) << 16 | 0xFF000000u;
     }
-    if (strcmp(cmd, "camera") == 0) {
-        S->freeCam = strcmp(arg, "free") == 0;
-        S->redraw = true;
-        if (S->view != nullptr) {
-            refit();
-        }
-        return true;
+    std::string path = exportPath(a.text[0] ? a.text : "maps/vram.png");
+    xgPngWrite(path.c_str(), rgba.data(), XG_VRAM_W, XG_VRAM_H);
+    fprintf(stderr, "extras: maps: VRAM to %s, %d primitives\n", path.c_str(), xgVgpuPrimCount(g));
+    for (int i = 0; i < xgVgpuPrimCount(g) && i < 6; i++) {
+        const XgPrim& q = xgVgpuPrims(g)[i];
+        fprintf(stderr, "extras: maps:   prim %d: n %d flags %02X xy %d,%d %d,%d %d,%d uv %d,%d %d,%d %d,%d tpage %04X clut %04X rgb %d %d %d area %d %d %d %d\n", i, q.count,
+                q.flags, q.x[0], q.y[0], q.x[1], q.y[1], q.x[2], q.y[2], q.u[0], q.v[0], q.u[1], q.v[1], q.u[2], q.v[2],
+                q.tpage, q.clut, q.r[0], q.g[0], q.b[0], q.area[0], q.area[1], q.area[2], q.area[3]);
     }
-    if (strcmp(cmd, "orbit") == 0) {
-        float yaw, pitch, dist;
-        if (sscanf(arg, "%f %f %f", &yaw, &pitch, &dist) != 3) {
-            return false;
-        }
-        S->orbit.yaw = yaw * 3.14159265f / 180.0f;
-        S->orbit.pitch = pitch * 3.14159265f / 180.0f;
-        S->orbit.distance = dist;
-        S->redraw = true;
-        return true;
+    return true;
+}
+bool overviewVerb(const Args&) {
+    makeOverview();
+    if (S->view != nullptr) {
+        refit();
     }
-    if (strcmp(cmd, "target") == 0) {
-        return sscanf(arg, "%f %f %f", &S->orbit.at[0], &S->orbit.at[1], &S->orbit.at[2]) == 3 && (S->redraw = true);
+    return true;
+}
+// worldmap[<pixels>], worldpng, png, map, glb.
+bool exportVerb(const Args& a) {
+    const char* arg = a.text;
+    if (strncmp(arg, "worldmap", 8) == 0) {
+        int px = atoi(arg + 8);
+        return exportWorldMap(px > 0 ? px : 256), true;
     }
-    if (strcmp(cmd, "layers") == 0) {
-        S->layers = (unsigned)strtoul(arg, nullptr, 16);
-        S->redraw = true;
-        return true;
+    if (strcmp(arg, "worldpng") == 0) {
+        return exportWorldPicture(), true;
     }
-    if (strcmp(cmd, "animate") == 0) {
-        S->animate = atoi(arg) != 0;
-        return true;
+    if (strcmp(arg, "png") == 0) {
+        return exportPicture(false), true;
     }
-    if (strcmp(cmd, "select") == 0) {
-        S->selected = atoi(arg);
-        S->redraw = true;
-        return true;
+    if (strcmp(arg, "map") == 0) {
+        return exportPicture(true), true;
     }
-    if (strcmp(cmd, "tab") == 0) {
-        for (int t = 0; t < TAB_COUNT; t++) {
-            if (strcmp(arg, tabIds[t]) == 0) {
-                S->wantTab = t;
-                return true;
-            }
-        }
-        return false;
-    }
-    if (strcmp(cmd, "progress") == 0) {
-        if (strcmp(arg, "game") == 0) {
-            S->startFrom = START_GAME;
-        } else if (strcmp(arg, "initial") == 0) {
-            S->startFrom = START_INITIAL;
-        } else {
-            S->startFrom = START_VALUE;
-            S->progress = atoi(arg);
-        }
-        if (S->fieldId >= 0) {
-            loadField(S->fieldId);
-        }
-        return true;
-    }
-    if (strcmp(cmd, "entry") == 0) {
-        S->entry = atoi(arg);
-        if (S->fieldId >= 0) {
-            loadField(S->fieldId);
-        }
-        return true;
-    }
-    if (strcmp(cmd, "fields") == 0) {
-        S->mode = 0;
-        return true;
-    }
-    if (strcmp(cmd, "page") == 0) {
-        if (strcmp(arg, "1") && strcmp(arg, "-1")) return false;
-        S->mode = !S->mode; // two tabs: either way is the other one
-        sound(1);
-        return true;
-    }
-    if (strcmp(cmd, "world") == 0) {
-        S->mode = 1;
-        if (S->stages.empty()) {
-            loadWorld(0);
-        }
-        loadWorld(atoi(arg));
-        return S->world != nullptr;
-    }
-    if (strcmp(cmd, "worldcam") == 0) {
-        float yaw, pitch, dist;
-        if (sscanf(arg, "%f %f %f", &yaw, &pitch, &dist) != 3) {
-            return false;
-        }
-        S->worldOrbit.yaw = yaw * 3.14159265f / 180.0f;
-        S->worldOrbit.pitch = pitch * 3.14159265f / 180.0f;
-        S->worldOrbit.distance = dist;
-        S->overview = false;
-        S->worldRedraw = true;
-        return true;
-    }
-    if (strcmp(cmd, "worldtarget") == 0) {
-        float y = 0;
-        if (sscanf(arg, "%f %f %f", &S->worldOrbit.at[0], &S->worldOrbit.at[2], &y) < 2) {
-            return false;
-        }
-        S->worldOrbit.at[1] = y;
-        S->overview = false;
-        S->worldRedraw = true;
-        return true;
-    }
-    if (strcmp(cmd, "worldlayers") == 0) {
-        S->worldLayers = (unsigned)strtoul(arg, nullptr, 16);
-        S->worldRedraw = true;
-        return true;
-    }
-    if (strcmp(cmd, "worldanimate") == 0) {
-        S->worldAnimate = atoi(arg) != 0;
-        return true;
-    }
-    if (strcmp(cmd, "vram") == 0) {
-        XgVgpu* g = S->mode == 1 && S->world != nullptr ? xgWorldGpu(S->world)
-                    : S->field != nullptr                ? xgFieldGpu(S->field)
-                                                         : nullptr;
-        if (g == nullptr) {
-            return false;
-        }
-        std::vector<uint32_t> rgba((size_t)XG_VRAM_W * XG_VRAM_H);
-        const uint16_t* v = xgVgpuVram(g);
-        for (size_t i = 0; i < rgba.size(); i++) {
-            uint32_t c = v[i], r = c & 31, gg = c >> 5 & 31, b = c >> 10 & 31;
-            rgba[i] = (r << 3 | r >> 2) | (gg << 3 | gg >> 2) << 8 | (b << 3 | b >> 2) << 16 | 0xFF000000u;
-        }
-        std::string path = exportPath(arg != nullptr && arg[0] ? arg : "maps/vram.png");
-        xgPngWrite(path.c_str(), rgba.data(), XG_VRAM_W, XG_VRAM_H);
-        fprintf(stderr, "extras: maps: VRAM to %s, %d primitives\n", path.c_str(), xgVgpuPrimCount(g));
-        for (int i = 0; i < xgVgpuPrimCount(g) && i < 6; i++) {
-            const XgPrim& q = xgVgpuPrims(g)[i];
-            fprintf(stderr, "extras: maps:   prim %d: n %d flags %02X xy %d,%d %d,%d %d,%d uv %d,%d %d,%d %d,%d tpage %04X clut %04X rgb %d %d %d area %d %d %d %d\n", i, q.count,
-                    q.flags, q.x[0], q.y[0], q.x[1], q.y[1], q.x[2], q.y[2], q.u[0], q.v[0], q.u[1], q.v[1], q.u[2], q.v[2],
-                    q.tpage, q.clut, q.r[0], q.g[0], q.b[0], q.area[0], q.area[1], q.area[2], q.area[3]);
-        }
-        return true;
-    }
-    if (strcmp(cmd, "overview") == 0) {
-        makeOverview();
-        if (S->view != nullptr) {
-            refit();
-        }
-        return true;
-    }
-    if (strcmp(cmd, "export") == 0) {
-        if (strncmp(arg, "worldmap", 8) == 0) {
-            int px = atoi(arg + 8);
-            return exportWorldMap(px > 0 ? px : 256), true;
-        }
-        if (strcmp(arg, "worldpng") == 0) {
-            return exportWorldPicture(), true;
-        }
-        if (strcmp(arg, "png") == 0) {
-            return exportPicture(false), true;
-        }
-        if (strcmp(arg, "map") == 0) {
-            return exportPicture(true), true;
-        }
-        if (strcmp(arg, "glb") == 0) {
-            return exportScene(), true;
-        }
-        return false;
-    }
-    if (strcmp(cmd, "scale") == 0) {
-        S->pictureScale = atoi(arg);
-        return true;
-    }
-    if (strcmp(cmd, "sweep") == 0) {
-        if (sscanf(arg, "%d %d", &S->sweepNext, &S->sweepEnd) != 2) {
-            return false;
-        }
-        return true;
-    }
-    if (strcmp(cmd, "info") == 0) {
-        if (S->mode == 1 && S->world != nullptr) {
-            const XgWorldInfo* in = xgWorldInfo(S->world);
-            fprintf(stderr, "extras: maps: world stage %d (progress %d): %s; config %d, base file %d, start %d %d\n",
-                    S->worldStage, in->progress, in->note, in->config, in->baseFile, in->startX, in->startZ);
-            for (int i = 0; i < in->exits; i++) {
-                const XgWorldExit& e = in->exit[i];
-                fprintf(stderr, "extras: maps:   exit %d: table %d at %d %d size %d %d to %04X (%s) type %d\n", i,
-                        e.table, e.x, e.z, e.w, e.d, e.field, exitTarget(e.field).c_str(), e.type);
-            }
-            return true;
-        }
-        if (S->field != nullptr) {
-            const XgFieldInfo* in = xgFieldInfo(S->field);
-            fprintf(stderr, "extras: maps: source %s disc %d: %s; file 04/%03X; camera %s orbit %.6f %.6f %.6f "
-                            "target %.6f %.6f %.6f layers %X selected %d tab %s start %d progress %d entry %d\n",
-                    xgDiscRegion(S->disc), xgDiscNumber(S->disc), xgDiscPath(S->disc), 0xB8 + 2 * S->fieldId,
-                    S->freeCam ? "free" : "game", S->orbit.yaw, S->orbit.pitch, S->orbit.distance,
-                    S->orbit.at[0], S->orbit.at[1], S->orbit.at[2], S->layers, S->selected, tabIds[S->tab],
-                    S->startFrom, S->progress, S->entry);
-            fprintf(stderr, "extras: maps: requested music %d\n", in->music);
-            fprintf(stderr,
-                    "extras: maps: field %d (%s): %s; walkmesh %d layers (%d %d %d %d), %d materials, %d triggers, "
-                    "%d exits, eye %d %d %d at %d %d %d scrz %d, gears %d, bounds %d %d %d - %d %d %d\n",
-                    in->id, fieldLabel(in->id).c_str(), in->note, in->layers, in->tris[0], in->tris[1], in->tris[2],
-                    in->tris[3], in->materials, in->triggers, in->exits, in->eye[0], in->eye[1], in->eye[2], in->at[0],
-                    in->at[1], in->at[2], in->scrz, in->mechas, in->min[0], in->min[1], in->min[2], in->max[0],
-                    in->max[1], in->max[2]);
-            for (int i = 0; i < in->objects; i++) {
-                const XgFieldActor& a = in->actor[i];
-                fprintf(stderr, "extras: maps:   %2d %s flags %04X pos %d %d %d rot %d %d %d dir %d walk %d/%d%s\n", i,
-                        a.script ? "actor" : "model", a.flags, a.pos[0], a.pos[1], a.pos[2], a.rot[0], a.rot[1],
-                        a.rot[2], a.direction, a.walkmesh, a.triangle, a.hidden ? " hidden" : "");
-                fprintf(stderr, "extras: maps:   asset actor %d model %d npc %d character %d\n",
-                        i, a.model, a.npc, a.character);
-            }
-            for (int i = 0; i < in->exits; i++) {
-                const XgFieldExit& x = in->exit[i];
-                fprintf(stderr, "extras: maps:   exit to %s (actor %d trigger %d)\n", exitLabel(x).c_str(), x.actor,
-                        x.trigger);
-            }
-            XgVgpu* g = xgFieldGpu(S->field);
-            int count = xgVgpuPrimCount(g);
-            const XgPrim* prim = xgVgpuPrims(g);
-            fprintf(stderr, "extras: maps: %d captured primitives\n", count);
-            for (int i = 0; i < count && i < 6; i++) {
-                const XgPrim& p = prim[i];
-                fprintf(stderr, "extras: maps:   prim %d: flags %02X xy %d,%d %d,%d %d,%d window %08X "
-                                "tpage %04X clut %04X rgb %d %d %d area %d %d %d %d\n",
-                        i, p.flags, p.x[0], p.y[0], p.x[1], p.y[1], p.x[2], p.y[2], p.window, p.tpage, p.clut,
-                        p.r[0], p.g[0], p.b[0], p.area[0], p.area[1], p.area[2], p.area[3]);
-            }
-        }
-        return true;
+    if (strcmp(arg, "glb") == 0) {
+        return exportScene(), true;
     }
     return false;
 }
+bool scaleVerb(const Args& a) {
+    S->pictureScale = a.i();
+    return true;
+}
+bool sweepVerb(const Args& a) {
+    S->sweepNext = a.i(0);
+    S->sweepEnd = a.i(1);
+    return true;
+}
+bool infoVerb(const Args&) {
+    if (S->mode == 1 && S->world != nullptr) {
+        const XgWorldInfo* in = xgWorldInfo(S->world);
+        fprintf(stderr, "extras: maps: world stage %d (progress %d): %s; config %d, base file %d, start %d %d\n",
+                S->worldStage, in->progress, in->note, in->config, in->baseFile, in->startX, in->startZ);
+        for (int i = 0; i < in->exits; i++) {
+            const XgWorldExit& e = in->exit[i];
+            fprintf(stderr, "extras: maps:   exit %d: table %d at %d %d size %d %d to %04X (%s) type %d\n", i,
+                    e.table, e.x, e.z, e.w, e.d, e.field, exitTarget(e.field).c_str(), e.type);
+        }
+        return true;
+    }
+    if (S->field != nullptr) {
+        const XgFieldInfo* in = xgFieldInfo(S->field);
+        fprintf(stderr, "extras: maps: source %s disc %d: %s; file 04/%03X; camera %s orbit %.6f %.6f %.6f "
+                        "target %.6f %.6f %.6f layers %X selected %d tab %s start %d progress %d entry %d\n",
+                xgDiscRegion(S->disc), xgDiscNumber(S->disc), xgDiscPath(S->disc), 0xB8 + 2 * S->fieldId,
+                S->freeCam ? "free" : "game", S->orbit.yaw, S->orbit.pitch, S->orbit.distance,
+                S->orbit.at[0], S->orbit.at[1], S->orbit.at[2], S->layers, S->selected, tabIds[S->tab],
+                S->startFrom, S->progress, S->entry);
+        fprintf(stderr, "extras: maps: requested music %d\n", in->music);
+        fprintf(stderr,
+                "extras: maps: field %d (%s): %s; walkmesh %d layers (%d %d %d %d), %d materials, %d triggers, "
+                "%d exits, eye %d %d %d at %d %d %d scrz %d, gears %d, bounds %d %d %d - %d %d %d\n",
+                in->id, fieldLabel(in->id).c_str(), in->note, in->layers, in->tris[0], in->tris[1], in->tris[2],
+                in->tris[3], in->materials, in->triggers, in->exits, in->eye[0], in->eye[1], in->eye[2], in->at[0],
+                in->at[1], in->at[2], in->scrz, in->mechas, in->min[0], in->min[1], in->min[2], in->max[0],
+                in->max[1], in->max[2]);
+        for (int i = 0; i < in->objects; i++) {
+            const XgFieldActor& a = in->actor[i];
+            fprintf(stderr, "extras: maps:   %2d %s flags %04X pos %d %d %d rot %d %d %d dir %d walk %d/%d%s\n", i,
+                    a.script ? "actor" : "model", a.flags, a.pos[0], a.pos[1], a.pos[2], a.rot[0], a.rot[1],
+                    a.rot[2], a.direction, a.walkmesh, a.triangle, a.hidden ? " hidden" : "");
+            fprintf(stderr, "extras: maps:   asset actor %d model %d npc %d character %d\n",
+                    i, a.model, a.npc, a.character);
+        }
+        for (int i = 0; i < in->exits; i++) {
+            const XgFieldExit& x = in->exit[i];
+            fprintf(stderr, "extras: maps:   exit to %s (actor %d trigger %d)\n", exitLabel(x).c_str(), x.actor,
+                    x.trigger);
+        }
+        XgVgpu* g = xgFieldGpu(S->field);
+        int count = xgVgpuPrimCount(g);
+        const XgPrim* prim = xgVgpuPrims(g);
+        fprintf(stderr, "extras: maps: %d captured primitives\n", count);
+        for (int i = 0; i < count && i < 6; i++) {
+            const XgPrim& p = prim[i];
+            fprintf(stderr, "extras: maps:   prim %d: flags %02X xy %d,%d %d,%d %d,%d window %08X "
+                            "tpage %04X clut %04X rgb %d %d %d area %d %d %d %d\n",
+                    i, p.flags, p.x[0], p.y[0], p.x[1], p.y[1], p.x[2], p.y[2], p.window, p.tpage, p.clut,
+                    p.r[0], p.g[0], p.b[0], p.area[0], p.area[1], p.area[2], p.area[3]);
+        }
+    }
+    return true;
+}
+
+const Verb verbs[] = {
+    {verb::fit, fitVerb},
+    {verb::focus, focusVerb<setFocused, focused>},
+    {verb::image, imageVerb},
+    {verbSpec("media", noArgs), mediaVerb}, // the field's movies and pictures, on stderr
+    {verbSpec("follow", anyText), followVerb},
+    {kept::maps::field, fieldVerb},
+    {kept::maps::camera, cameraVerb},
+    {kept::maps::orbit, orbitVerb},
+    {kept::maps::target, targetVerb},
+    {kept::maps::layers, layersVerb},
+    {kept::maps::animate, animateVerb},
+    {kept::maps::select, selectVerb},
+    {kept::maps::tab, tabVerb},
+    {kept::maps::progress, progressVerb},
+    {kept::maps::entry, entryVerb},
+    {verbSpec("fields", noArgs), fieldsVerb},
+    {verb::page, pageVerb},
+    {kept::maps::world, worldVerb},
+    {kept::maps::worldcam, worldcamVerb},
+    {kept::maps::worldtarget, worldtargetVerb},
+    {kept::maps::worldlayers, worldlayersVerb},
+    {kept::maps::worldanimate, worldanimateVerb},
+    {verbSpec("vram", anyText), vramVerb},
+    {kept::maps::overview, overviewVerb},
+    {verbSpec("export", anyText), exportVerb},
+    {verbSpec("scale", args(anyInteger())), scaleVerb},
+    {verbSpec("sweep", repeat(anyInteger(), 2)), sweepVerb}, // fields from, to: each drawn in turn
+    {verb::info, infoVerb},
+};
 
 bool bookmark(Bookmark& b) {
     if ((S->mode == 0 ? S->field == nullptr : S->world == nullptr) ||
@@ -1923,7 +1937,7 @@ bool bookmark(Bookmark& b) {
         b.target.commands.push_back({"progress", std::to_string(xgFieldInfo(S->field)->startProgress)});
         b.target.commands.push_back({"entry", std::to_string(xgFieldInfo(S->field)->startEntry)});
         b.target.commands.push_back({"field", std::to_string(S->fieldId)});
-        b.target.commands.push_back({"camera", S->freeCam ? "free" : "game"}); orbit("orbit", S->orbit);
+        b.target.commands.push_back({"camera", mapCameraIds[S->freeCam ? 0 : 1]}); orbit("orbit", S->orbit);
         snprintf(a, sizeof(a), "%.6f %.6f %.6f", S->orbit.at[0], S->orbit.at[1], S->orbit.at[2]);
         b.target.commands.push_back({"target", a});
         snprintf(a, sizeof(a), "%X", S->layers); b.target.commands.push_back({"layers", a});
@@ -1945,7 +1959,7 @@ View* picture() { return S->view.get(); }
 const Viewer viewer = {"maps", "Map viewer",
                        "Fields and the world map, set up and drawn by the game's own code: walkmesh, triggers, exits, "
                        "actors, free camera",
-                       50, opened, closed, draw, back, command, nullptr, resumed, bookmark, picture};
+                       50, opened, closed, draw, back, verbs, nullptr, resumed, bookmark, picture};
 
 } // namespace
 

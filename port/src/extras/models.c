@@ -20,7 +20,10 @@
 #include "psyq.h"
 #include "models_vm.h"
 #include "sandbox.h"
+#include "../game/battle/fxview.h"
+#include "../game/battle/modelsview.h"
 #include "../game/battling/modelsview.h"
+#include "../game/field_mecha/modelsview.h"
 
 /* ---- the game code the scene runs ------------------------------------------------------------ */
 
@@ -49,22 +52,8 @@ extern MATRIX* mechaFinalizeVar0; /* the colour matrix renderMechas sets (Noah: 
  * the bone placements put them, billboards and the background layer). */
 void renderBattleScenePolys(sMechaInitVar4* blocks, sMechaBone* bones, MATRIX* m, MATRIX* light, s32 arg4, OTag* ot,
                             s32 oddOrEven, s32 otSize);
-/* port/src/game/field_mecha/modelsview.c: the overlay's and main's state
- * that the platform layer cannot name (data the port's link generates). */
-s32 modelsViewSoundStubs(void);
-s32 modelsViewTracksInUse(void);
-/* port/src/game/battle/modelsview.c: the battle's copy of the Gear code. */
-s32 modelsBattleInit(MATRIX* colour, s32 backR, s32 backG, s32 backB);
-void* modelsBattleLoad(s32 slot, void* anim, void* model, s16 tpageX, s16 tpageY, s16 clutX, s16 clutY);
-s32 battleFxViewTrailSegments(void);
-void modelsBattleExtraFile(s32 operand, s32 param, s32* file);
-s32 modelsBattleSetExtra(s32 slot, void* file);
-void modelsBattlePlay(s32 slot, s32 animation);
-void modelsBattleRender(MATRIX* view, MATRIX* light, OTag* ot, s32 oddOrEven, s32 step);
-void* modelsBattleMecha(s32 slot);
-u32 modelsBattleRigGeneration(s32 slot);
-s32 modelsBattleTracksInUse(void);
-sMechaDataTable2* pcBattleMechaData2(void* raw, s32 fresh); /* battle/battle.h */
+/* port/src/game/battle/convert.c: a battle Gear's converted data table (battle/battle.h). */
+sMechaDataTable2* pcBattleMechaData2(void* raw, s32 fresh);
 
 /* What one OT entry holds: the render loops index it by z >> gDepthDivider (2). */
 #define SCENE_OT 0x4000

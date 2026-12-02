@@ -40,6 +40,36 @@ def reference(build: Path, bias: int = 0) -> list[str]:
             out.append(f"below {a + 3} {below[0] if below else '-'} {below[1] if below else 0}")
             c = s.ro_named_at(a + 1)
             out.append(f"const {a + 1} {c[2] if c else '-'}")
+    # the signatures (xg-89ft.63): each function pointer type's, the function at each function's address, and
+    # whether a few functions fit a few types (sig_fits)
+    sig = lambda x: x.get("sig") if isinstance(x.get("sig"), str) else None  # noqa: E731
+    out.append(f"signatures {s.signatures}")
+    funcs = raw["functions"]
+    fn_types = 0
+    for tid, t in s.types.items():
+        if t["k"] != "ptr" or not t.get("fn"):
+            continue
+        out.append(f"sig {tid} {sig(t) or '-'}")
+        for k in range(2) if funcs else ():
+            f = funcs[(fn_types * (31 if k else 1) + k * 7) % len(funcs)]
+            fits = int(isinstance(sig(t), str) and cn.sig_fits(sig(t), sig(f)))
+            out.append(f"fits {tid} {cn.Schema.func_identity(f)} {fits}")
+        fn_types += 1
+    # code known by its symbols alone: its names' signatures, and whether it fits a few types (sigs_at)
+    text = [(n, a) for n, a, _, k in raw.get("symbols", []) if k in "tTwW"]
+    for n, _ in text:
+        if isinstance(s.symbol_sigs.get(n), str):
+            out.append(f"symsig {n} {s.symbol_sigs[n]}")
+    fn_types = 0
+    for tid, t in s.types.items():
+        if t["k"] != "ptr" or not t.get("fn") or not text:
+            continue
+        n, a = text[(fn_types * 31) % len(text)]
+        fn_types += 1
+        out.append(f"fitsat {tid} {a} {int(isinstance(sig(t), str) and any(cn.sig_fits(sig(t), h) for h in s.sigs_at(a)))}")
+    for f in funcs:
+        a = (f["addr"] + bias) & cn.MASK64
+        out.append(f"fnsig {a} {sig(s.funcs[a]) or '-'}")
     for f in raw["functions"]:
         fid = cn.Schema.func_identity(f)
         out.append(f"fnaddr {fid} {s.fn_address(fid) or 0}")

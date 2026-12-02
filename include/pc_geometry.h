@@ -11,7 +11,7 @@ void pcGeometryPrim(void* prim, int treatment);
 /* Additional terrain/shadow/custom-polygon coverage is opt-in. Query the
  * projected FIFO without changing the native NCLIP result. Private packets
  * never consume the game's polygon buffers or cursors. */
-#include "gte_pc.h"
+#include <gte_pc.h> /* <>: the including engine's own (engine/include forwards here) */
 int pcGeometrySlivers(void);
 static inline int pcGeometryRescue(void) {
     double area;

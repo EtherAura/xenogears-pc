@@ -10,6 +10,7 @@
 #include "main/debug_font.h"
 #include "main/sound.h"
 #include "battling/battling.h"
+#include "pc_game.h"
 
 void AddPrims(void* ot, void* p0, void* p1);
 VECTOR* ApplyMatrix(MATRIX* m, SVECTOR* v0, VECTOR* v1);
@@ -922,7 +923,7 @@ void initBattlingFire(void) {
     rect.w = 0xFF;
     rect.h = 1;
     LoadImage(&rect, (u32*)battlingFirePalette);
-    pcWideBattlingFireReset(); /* the margins' fire (port/src/game/battling/wide.c) */
+    PC_ONLY(pcWideBattlingFireReset()); /* the margins' fire (port/src/game/battling/wide.c) */
 }
 
 void freeBattlingFire(void) {
@@ -1002,7 +1003,7 @@ void updateBattlingFire(void) {
             }
         }
         flipBattlingFireBuffers();
-        pcWideBattlingFireUpdate(battlingFireHeat);
+        PC_ONLY(pcWideBattlingFireUpdate(battlingFireHeat));
     }
 }
 
@@ -1049,7 +1050,7 @@ void drawBattlingFire(void* ot, s32 bright, s32 flash) {
     p->code |= 2;
     p->tpage = GetTPage(1, 1, 0x140, 0x100);
     p->clut = GetClut(0, 0x1FD);
-    pcWideBattlingFire(ot, c, p->tpage); /* the margins' fire, drawn after p */
+    PC_ONLY(pcWideBattlingFire(ot, c, p->tpage)); /* the margins' fire, drawn after p */
     AddPrim(ot, p);
     {
         RECT rect;
@@ -1168,7 +1169,6 @@ void playBattlingSound(s32 soundId, s32 mode, VECTOR* pos, s32 arg3) {
     }
 }
 
-int pcBattling60InBetween(void); /* port/src/game/battling/between.c */
 void updateBattlingSoundPositions(void) {
     s32 i;
     BattlingSoundChannel* ch;

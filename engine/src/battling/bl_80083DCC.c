@@ -15,6 +15,8 @@
 #include "main/sound.h"
 #include "battling/battling.h"
 #include "pc_convert.h"
+#include "pc_arena.h"
+#include "pc_game.h"
 
 void AddPrims(void* ot, void* p0, void* p1);
 VECTOR* ApplyMatrix(MATRIX* m, SVECTOR* v0, VECTOR* v1);
@@ -486,18 +488,10 @@ void updateBattlingGearGlowLights(BattlingScene* scene, BattlingGear* gear, s32 
  * the match, port/src/game/battling/between.c: at a render's entry the
  * frame's memory and transforms are recorded; inside the VSync(2) wait the
  * previous frame's render runs again in a sandbox, halfway back. */
-void pcBattling60RenderHook(BattlingScene* scene, int demo);
-void pcBattling60Wait(void);
-void pcBattling60WaitDone(void);
-void pcBattleShatterMenu(void); /* include/pc_arena.h (battle) */
-int pcArenaBattlingSongChosen(void); /* include/pc_arena.h: the players' own song plays */
-void pcArenaBattlingOpenMode(void); /* include/pc_arena.h: a match's mode, at its Gear select */
 /* Enhanced (xg-rgcf.5.3): the arena drawn this frame, for the display copy's
  * effects (port/src/game/battling/between.c pcBattlingSceneDepth); NULL when
  * the frame drew none (pause, menus, the victory turntable). */
-void pcBattlingSceneDepth(BattlingScene* scene);
 static BattlingScene* pcBattlingDrawn;
-void portBattlingSweepFrame(void); /* port/src/game/battling/sweep.c */
 
 s32 renderBattlingArenaScene(BattlingScene* scene) {
     MATRIX m2;
@@ -521,7 +515,7 @@ s32 renderBattlingArenaScene(BattlingScene* scene) {
         glyphs = battlingGlyphCount;
         if (battlingDebugEnabled != 0) {
             drawBattlingGearMoveInfo(&battlingGear2);
-            pcWideBattlingGlyphs(glyphs, battlingGlyphCount, battlingGear2.mD0_status.bits.b27_side);
+            PC_ONLY(pcWideBattlingGlyphs(glyphs, battlingGlyphCount, battlingGear2.mD0_status.bits.b27_side));
         }
     }
     drawBattlingAnalogWarning(battlingCurrentOt);
@@ -598,7 +592,7 @@ s32 renderBattlingDemoScene(BattlingScene* scene) {
     drawBattlingLineEffects(layer->m4_ot[battlingBufferIndex]);
     addBattlingLayerToOt(layer);
     addBattlingHudTPage();
-    pcWideBattlingDemo(battlingCurrentOt); /* the last frame's margins (wide.c) */
+    PC_ONLY(pcWideBattlingDemo(battlingCurrentOt)); /* the last frame's margins (wide.c) */
     AddPrim(battlingCurrentOt, &battlingDemoBlurSprites[4 + battlingBufferIndex]);
     AddPrim(battlingCurrentOt, &battlingDemoBlurTPages[2 + battlingBufferIndex]);
     AddPrim(battlingCurrentOt, &battlingDemoBlurSprites[2 + battlingBufferIndex]);
@@ -935,7 +929,7 @@ void battlingMainTask(void) {
     initBattlingHudSprites((u32**)p);
     initBattlingTutorialCursor(p);
     freeHeap(p);
-    freeHeap(pcFile);
+    PC_ONLY(freeHeap(pcFile));
     initBattlingPortraitSlots();
     initBattlingTutorialWindow();
     yieldBattlingThread();
@@ -959,7 +953,7 @@ top:
     if (battlingEntryParams == 1) {
         battlingVsyncInterval = 0;
         state = 0;
-        pcArenaBattlingOpenMode(); /* a match asked for one mode: its Gear select (port/src/game/battling/arena.c) */
+        PC_ONLY(pcArenaBattlingOpenMode()); /* a match asked for one mode: its Gear select (port/src/game/battling/arena.c) */
     } else {
         if (battlingEntryParams == 2) {
             battlingEventFight = 1;
@@ -1061,7 +1055,7 @@ top:
             break;
         }
         renderBattlingFireScene(task);
-        pcBattlingKeep(1, task, timer, state, hold); /* the menu loop waits here: a safe point's (resume.c) */
+        PC_ONLY(pcBattlingKeep(1, task, timer, state, hold)); /* the menu loop waits here: a safe point's (resume.c) */
         yieldBattlingThread();
     menuYielded:;
     }
@@ -1198,7 +1192,7 @@ restart:
             }
             setDebugFontLineStart(0x9E, 0);
             setDebugFontColor(0xFF, 0xFF, 0);
-            pcBattlingKeep(2, task, timer, state, hold); /* the fight loop waits here: a safe point's (resume.c) */
+            PC_ONLY(pcBattlingKeep(2, task, timer, state, hold)); /* the fight loop waits here: a safe point's (resume.c) */
             yieldBattlingThread();
         fightYielded:;
         }
@@ -1672,7 +1666,7 @@ void drawBattlingHud(BattlingGear* g0, BattlingGear* g1) {
     AddPrim(battlingCurrentOt, &battlingHudTPages[1][battlingBufferIndex]);
     AddPrim(battlingCurrentOt, &battlingHudSprites[7][battlingBufferIndex]);
     AddPrim(battlingCurrentOt, &battlingHudSprites[6][battlingBufferIndex]);
-    pcWideBattlingHud(battlingCurrentOt); /* the corners to the wide edges (wide.c) */
+    PC_ONLY(pcWideBattlingHud(battlingCurrentOt)); /* the corners to the wide edges (wide.c) */
     AddPrim(battlingCurrentOt, &h->m2B0_quads[0]);
     AddPrim(battlingCurrentOt, &h->m2B0_quads[1]);
     AddPrim(battlingCurrentOt, &h->m10_frame[0]);
@@ -1776,7 +1770,7 @@ void drawBattlingGround(OTag* arg0, s32 arg1, s32 arg2) {
     gte_ldrgb(&fogNearColor);
     copyBattlingWords((void*)PSX_SCRATCH(0x1F800120), battlingGroundTexInfo, 0x30);
     renderBattlingGround(arg0, arg1, arg2);
-    pcWideBattlingGround(arg0, arg1, arg2); /* the margins' floor (wide.c) */
+    PC_ONLY(pcWideBattlingGround(arg0, arg1, arg2)); /* the margins' floor (wide.c) */
 }
 
 void initBattlingGroundPrims(void) {
@@ -2255,8 +2249,6 @@ void markBattlingGearDefeated(s32 gearId) {
     checkBattlingAllDefeated();
 }
 
-INCLUDE_ASM("battling/nonmatchings/bl_80083DCC", battlingMainTaskTable);
-
 void showBattlingHeapDump(void) {
     if (newPadButtonForScripts & 4) {
         battlingHeapDumpStart++;
@@ -2336,7 +2328,7 @@ void battlingMain(void) {
     task = createBattlingThread(battlingMainTaskTable[battlingMainTaskIndex], 0, (void*)0x801FE000, 0x400);
     g_playTimeInVsync; /* dead volatile read: retail loads it into v0 here */
 loop:
-        pcBattlingSafePoint(task, prev); /* between frames, the task at a yield: a canonical state's place */
+        PC_ONLY(pcBattlingSafePoint(task, prev)); /* between frames, the task at a yield: a canonical state's place */
         fieldPolyCount2 = 0;
         fieldPolyCount = 0;
         buf = (battlingFrameCounter + 1) & 1;

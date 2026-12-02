@@ -37,6 +37,7 @@ typedef struct {
     uint8_t kind;     /* ST_* */
     uint8_t isSigned;
     uint8_t fn;       /* ST_PTR: to a function */
+    const char* sig;  /* ST_PTR to a function: its signature (tools/state_schema.py fn_sig), NULL: not recorded */
     int64_t size;
     int32_t to;       /* ST_PTR: the pointed-at type (ST_NONE: void or unknown) */
     int32_t of;       /* ST_ARR: the element type */
@@ -64,6 +65,7 @@ typedef struct {
     uint64_t addr;
     int64_t retail;
     const char* id; /* "fn:%08x:name" or "fn:name" */
+    const char* sig; /* its signature as fn_sig writes it; NULL: not recorded (a compiler's copy of a function) */
 } StFunc;
 
 typedef struct {
@@ -173,6 +175,8 @@ StRange stateSchemaScratch(const StateSchema* s, int32_t i);
 
 int32_t stateSchemaFuncCount(const StateSchema* s);
 const StFunc* stateSchemaFuncAt(const StateSchema* s, int32_t i);
+/* The function at a code address (statecanon funcs.get: the last one there); NULL if none. */
+const StFunc* stateSchemaFuncAtAddress(const StateSchema* s, uint64_t addr);
 /* A code address's identity (statecanon fn_identity) into out; 0 if none. */
 int stateSchemaFnIdentity(const StateSchema* s, uint64_t addr, char* out, size_t size);
 /* An identity's address in this build (statecanon fn_address: by identity, by name, by symbol, and a game
@@ -213,6 +217,23 @@ const StCounted* stateSchemaCounted(const StateSchema* s, int32_t type);        
 const StCounted* stateSchemaCountedNamed(const StateSchema* s, const char* name);
 const StUnion* stateSchemaUnion(const StateSchema* s, int32_t type);
 const StUnion* stateSchemaUnionNamed(const StateSchema* s, const char* name);
+
+/* The format of the signatures its function pointer types and functions carry (its "signatures": tools/
+ * state_schema.py fn_sig has the grammar); 0 for a schema from before them. A reader checks function pointers by
+ * them only in a schema of the format it knows, ST_SIG_FORMAT (statecanon.py SIG_FORMAT). */
+#define ST_SIG_FORMAT 1
+int64_t stateSchemaSignatures(const StateSchema* s);
+/* statecanon sig_fits: whether a function of signature have may be called through a pointer declared with
+ * signature want (both of one schema), as the game calls it on the PC's ABIs: each parameter it takes one the
+ * pointer's type passes, of the same kind (an integer, an address, a float; anything else as itself), none past
+ * them, and a return of the kind the caller reads (where that is void: any in a register); a side with no
+ * prototype ("(?)") held to the return alone. NULL fits nothing. */
+int stateSchemaSigFits(const char* want, const char* have);
+/* statecanon Schema.sigs_at: whether the code at addr fits signature want: the function there, or, for code known
+ * by its symbols alone, one of its names' signatures ("symbol_sigs"). */
+int stateSchemaSigFitsAt(const StateSchema* s, uint64_t addr, const char* want);
+/* The signature "symbol_sigs" gives a symbol's name (code known by its symbols alone); NULL if none. */
+const char* stateSchemaSymbolSig(const StateSchema* s, const char* name);
 
 /* The state rules: their language, this build's state revision (0 for a schema from before rules), and the
  * rules in the schema's order. */

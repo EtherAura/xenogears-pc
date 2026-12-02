@@ -9,34 +9,14 @@
 #include "main/filesystem.h"
 #include "main/sprite.h"
 #include "battle/battle.h"
-#ifdef PLATFORM_PC
 #define BATTLE_DRAW_MECHA_END BATTLE_MECHA_COUNT
 #define GEAR_PART_SLOT(owner, part) pcVersusGearPartSlot((owner), (part))
-#else
-#define BATTLE_DRAW_MECHA_END 31
-#define GEAR_PART_SLOT(owner, part) ((owner) * 2 + 13 + (part))
-#endif
 #include "pc_convert.h"
 #include "pc_retail_heap.h"
 #include "pc_perfectworks.h"
 #include "pc_pwbattle.h"
-void modelsBattleRigCreated(s32 slot);
-
-/* Noah: sBackgroundPoly (main/background.c view; 0x34C bytes) */
-typedef struct {
-    /* 0x000 */ POLY_FT4 m0_ft4[16];
-    /* 0x280 */ POLY_F4 m280_f4[4];
-    /* 0x2E0 */ POLY_G4 m2E0_g4[2];
-    /* 0x328 */ s32 m328_textureWidth;
-    /* 0x32C */ s32 m32C_textureHeight;
-    /* 0x330 */ s32 m330_scrollScale;
-    /* 0x334 */ s16 m334[12];
-} sBattleBackgroundPoly;
-
-/* libgte screen coordinate pair (not in psyq.h yet) */
-typedef struct {
-    s16 vx, vy;
-} DVECTOR;
+#include "pc_game.h"
+#include "pc_gameplay.h"
 
 /* Battle data block at 0x800CCCE8, reached through the initialised pointer
  * pBattleEntities (= &battleEntities). */
@@ -170,29 +150,13 @@ void initMechaTransforms1_battle(sLoadedMechas* arg0, sMechaInitVar2* arg1, sMec
 void initMechaAnimation_battle(sLoadedMechas* arg0, sLoadedMechas* arg1, sMechaInitVar2* arg2, s32 animationId);
 s32 updateMechAnim_battle(sLoadedMechas* arg0, sMechaInitVar2* arg1, s32 iterations, s32 oddOrEven, s32 arg4);
 /* port/src/game/battle/gearpose.c: Gears drawn at 60 Hz (Smooth motion) */
-void pcGearPoseFrame(void);
 void pcBattle60SceneAfterStep(void);
-void pcGearPoseBefore(const sLoadedMechas* m, s32 iterations);
-void pcGearPoseAfter(const sLoadedMechas* m);
-void pcGearPoseAttach(const sLoadedMechas* m, const sLoadedMechas* parent);
-s32 pcGearPoseFor(const sLoadedMechas* m);
-MATRIX* pcGearPoseRoot(s32 s, MATRIX* game);
-MATRIX* pcGearPoseFinal(s32 s, s32 bone, MATRIX* game);
-int pcGameplayBattle60(void);
 void updateMechasBaseMatrixIsAttached_battle(sLoadedMechas* arg0);
 void processMechaAnimData_battle(sLoadedMechas* pMecha, sMechaInitVar2* tracks, s32 flags, s32 iterations, s32 arg4);
 
-/* Optional third file of a gear load (relocated): m4 = attachment records
- * (s16 count, pad, then {bone, x, y, z} u16 each), m8..mC = a mecha data
- * table 2 image, mC = the parts' data table 1. */
-typedef struct {
-    /* 0x00 */ s32 m0_count;
-    /* 0x04 */ u16* m4_attachments;
-    /* 0x08 */ void* m8_partsData2;
-    /* 0x0C */ void* mC_partsModel;
-} sBattleGearExtraFile;
-/* Its three parts. The PC keeps the file as loaded ([3][offsets], each from
- * the file's start) and reads the offsets where the PS1 relocated them. */
+/* The three parts of a gear load's third file (sBattleGearExtraFile). The PC
+ * keeps the file as loaded ([3][offsets], each from the file's start) and
+ * reads the offsets where the PS1 relocated them. */
 #define EXTRA_ATTACHMENTS(e) ((u16*)PC_RELOC_ENTRY(e, 1))
 #define EXTRA_DATA2(e) PC_RELOC_ENTRY(e, 2)
 #define EXTRA_PARTS(e) PC_RELOC_ENTRY(e, 3)
@@ -234,21 +198,10 @@ extern u8* battleDrawEnvBgColor1;
 
 
 /* ---- BR4: battle environment colour effects (0x800A5EB4-0x800A7064) ---- */
-typedef struct {
-    /* 0x0 */ u8 m0_enabled;
-    /* 0x1 */ u8 m1_mode;
-    /* 0x2 */ u8 m2_level;
-    /* 0x3 */ s8 m3_rOffset;
-    /* 0x4 */ s8 m4_gOffset;
-    /* 0x5 */ s8 m5_bOffset;
-} sBattleEnvColorEffect; /* 0x6 */
 extern sBattleEnvColorEffect battleEnvColorEffects[4];
 extern sLoadedMechas_118 battleEnvColorAnim;  /* environment CLUT (whole-palette) animation */
 extern u8* battleEnvBaseColors;
 extern void* battleEnvBlendedColors;
-typedef struct {
-    /* 0x00 */ u8 m0[0x88];
-} sBattleEnvSavedColors; /* saved env colours (see restoreBattleEnvColors) */
 extern s16 battleEnvTextureRectW;
 extern s16 battleEnvTextureRectH;
 extern s16 battleEnvTextureRectX;
@@ -481,11 +434,7 @@ void mechaInitEnvironmentMechaMesh(s32 entryId, u16 flags, sMechaDataTable2* pDa
     }
     pMecha->m20_mechaEntryId = entryId;
     pMecha->m22_isBattleGear = 0;
-#ifdef PLATFORM_PC
     if ((u32)entryId < 11 && battleVisualEntities[entryId].m3_hidden != 0) {
-#else
-    if (battleVisualEntities[entryId].m3_hidden != 0 && entryId < 11) {
-#endif
         pMecha->m34_visible = 0;
     } else {
         pMecha->m34_visible = 1;
@@ -510,7 +459,7 @@ void mechaInitEnvironmentMechaMesh(s32 entryId, u16 flags, sMechaDataTable2* pDa
     } else {
         pMecha->mA8_model = NULL;
     }
-    freeHeap(pData1); /* the converted tables: the caller frees the file */
+    PC_ONLY(freeHeap(pData1)); /* the converted tables: the caller frees the file */
 }
 
 /* Noah: createGearLoadingFileRequests. Queues the gear model/animation files
@@ -657,7 +606,7 @@ void renderMechasBattle(MATRIX* pMatrix, MATRIX* pArgs, OTag* ot, s32 oddOrEven)
     u8 color[3];
 
     iterations = 0;
-    pcGearPoseFrame();
+    PC_ONLY(pcGearPoseFrame());
     pcTrailHalfBegin(); /* Enhanced, 60 Hz: the trails' halfway heads of this frame (b_8009EBA8.c) */
     battleMechaVar0 += 1 + battle800ccc5c;
     if (battleMechaVar0 > 6) {
@@ -700,7 +649,7 @@ void renderMechasBattle(MATRIX* pMatrix, MATRIX* pArgs, OTag* ot, s32 oddOrEven)
     for (i = 0; i < BATTLE_MECHA_COUNT; i++) {
         if (battleMechas[i] != NULL && battleMechas[i]->m5C_attachMecha < 0xFF) {
             updateMechasBaseMatrixIsAttached_battle(battleMechas[i]);
-            pcGearPoseAttach(battleMechas[i], battleMechas[battleMechas[i]->m5C_attachMecha]);
+            PC_ONLY(pcGearPoseAttach(battleMechas[i], battleMechas[battleMechas[i]->m5C_attachMecha]));
         }
     }
     refreshAttachedMechaTransforms_battle(battleMechas);
@@ -708,15 +657,9 @@ void renderMechasBattle(MATRIX* pMatrix, MATRIX* pArgs, OTag* ot, s32 oddOrEven)
     SetColorMatrix(battle800d2fc0);
     if (battleMechaVar5 != 0) {
         for (i = 0; i < BATTLE_DRAW_MECHA_END; i++) {
-#ifdef PLATFORM_PC
             if (i == 31) continue; /* The environment has its own draw and teardown. */
-#endif
             if (battleMechas[i] != NULL) {
-                if (
-#ifdef PLATFORM_PC
-                    i < 16 &&
-#endif
-                    ((updateTargetSelectionMarkerSub0_var0 >> i) & 1)) {
+                if (i < 16 && ((updateTargetSelectionMarkerSub0_var0 >> i) & 1)) {
                     SetBackColor(color[0], color[1], color[2]);
                 } else {
                     SetBackColor(battleEnvMechaInitData->m474_backR, battleEnvMechaInitData->m475_backG, battleEnvMechaInitData->m476_backB);
@@ -739,9 +682,7 @@ void freeMechaModule_battle(void) {
     s32 i;
 
     for (i = 0; i < BATTLE_DRAW_MECHA_END; i++) {
-#ifdef PLATFORM_PC
         if (i == 31) continue;
-#endif
         freeMecha_battle(i);
     }
     freeMechaInitVar2_battle(&battleMechaInitVar2);
@@ -755,7 +696,7 @@ void freeMecha_battle(s32 index) {
 
     if (battleMechas[index] != NULL) {
         if (battleMechas[index]->mA8_model != NULL) {
-            pcFreeModel(battleMechas[index]->mA8_model);
+            PC_ONLY(pcFreeModel(battleMechas[index]->mA8_model));
             freeHeap(battleMechas[index]->mA8_model);
             freeMechaModelBlocks_battle(battleMechas[index]->m0_model, 1);
         }
@@ -1045,14 +986,14 @@ s32 updateMechAnim_battle(sLoadedMechas* arg0, sMechaInitVar2* arg1, s32 iterati
             } else {
                 updateMechAnimSub1_battle(arg0->m4_bones, arg0->m1C_scale);
             }
-            pcGearPoseBefore(arg0, iterations); /* Smooth motion: the pose drawn (port/src/game/battle/gearpose.c) */
+            PC_ONLY(pcGearPoseBefore(arg0, iterations)); /* Smooth motion: the pose drawn (port/src/game/battle/gearpose.c) */
             for (i = 0; i < iterations; i++) {
                 updateFlag |= updateMechAnimSub3_battle(arg1, arg0->m4_bones, arg0->m3C_trackTag, arg0->m1C_scale);
                 updateMechAnimSub4_battle(arg0, arg1, oddOrEven);
             }
         }
         processMechaAnimData_battle(arg0, arg1, updateFlag, iterations, arg4);
-        pcGearPoseAfter(arg0);
+        PC_ONLY(pcGearPoseAfter(arg0));
     }
     return updateFlag;
 }
@@ -1499,13 +1440,11 @@ skip:
                     break;
                 }
             }
-#ifdef PLATFORM_PC
             /* A saturated effect pool leaves this subtree on its owner. */
             if (tmp == 31) break;
-#endif
             *(sBattleLoadedMechasCopy*)pNew = *(sBattleLoadedMechasCopy*)pMecha;
             battleMechas[tmp] = pNew;
-            modelsBattleRigCreated(tmp);
+            PC_ONLY(modelsBattleRigCreated(tmp));
             pNew->m98_eventFrame = -1;
             pNew->m3C_trackTag = -1;
             pNew->m40_waitTimer = 0;
@@ -2779,6 +2718,19 @@ void updateMechAnimSub4_battle(sLoadedMechas* pMecha, sMechaInitVar2* pool, s32 
             e = (sMechaAnimEventEffect*)p;
             if (e->m4_flags & 0x80) {
                 anim = battleEntities.m0_entities[pMecha->m20_mechaEntryId].mA4_gear.m5D_weaponAnimOffsets[e->m3_animationId] - 1 + e->m3_animationId;
+                {
+                    /* m5D is the equipped weapon's (gs_801D1304.c, m_801E3088.c), so a save sets it, and
+                     * port/src/card/savecheck.c has no bound to hold it to (xg-89ft.64): the animation it
+                     * picks is one of the effect container's that spawns it (mode5's, or mode6's per m12;
+                     * its count in the low 6 bits of its first u16, the offsets after: spawnEffectSprite).
+                     * Past them the PS1 takes an offset from beyond the table; no animation instead, as for
+                     * a negative one. */
+                    SpriteVramData* fx = e->m12_vramData != 0 ? &createSavePointMeshData_mode6 : &createSavePointMeshData_mode5;
+                    if (fx->m10_startOfAnimationContainer == 0 ||
+                        anim >= (*(u16*)fx->m10_startOfAnimationContainer & 0x3F)) {
+                        anim = -1;
+                    }
+                }
             } else {
                 anim = e->m3_animationId;
             }
@@ -3182,11 +3134,7 @@ u8 getMechaBitfieldForAnim_battle(sLoadedMechas* pMecha, u8 id, u16* pMask) {
     } else if (id == 0xF7) {
         id = GEAR_PART_SLOT(pMecha->m20_mechaEntryId, 1);
     }
-#ifdef PLATFORM_PC
     *pMask = id < 16 ? 1u << id : 0;
-#else
-    *pMask = 1 << id;
-#endif
     return id;
 }
 
@@ -3197,12 +3145,8 @@ sMechaDataTable2_4_4* mechaGetKeyframe_battle(sLoadedMechas* pMecha, u8 id, s32*
     *pFlag = 0;
     if (id >= 0xFE) {
         if (id == 0xFF) {
-#ifdef PLATFORM_PC
             /* Standalone animation parts have no battle entity status. */
             r = pMecha->m20_mechaEntryId < 11 ? getGearAnimStatusBits(pMecha->m20_mechaEntryId) : 0;
-#else
-            r = getGearAnimStatusBits(pMecha->m20_mechaEntryId);
-#endif
             if ((r & 4) && (pMecha->m4A_flags & 0x100)) {
                 pMecha->m2A_animQueue[0] = 0x1B;
             } else if ((r & 2) && (pMecha->m4A_flags & 0x80)) {

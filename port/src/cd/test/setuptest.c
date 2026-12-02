@@ -1,7 +1,8 @@
 /* The setup screen's discovery (cd/setup.c) on synthetic images in scratch
- * folders: images in a folder and in the folders directly in it, .cue before
- * .bin, region and disc order, the starting/other pick, the BIOS search by
- * name and size, and the unattended rule. */
+ * folders: images in a folder and in the folders in it (three levels down),
+ * .cue before .bin, a sheet naming its file in another case, region and disc
+ * order, the starting/other pick, the BIOS search by name and size, and the
+ * unattended rule. */
 #include "cd/setup.h"
 #include "cd/cd.h"
 #include <SDL3/SDL.h>
@@ -83,12 +84,15 @@ int main(int argc, char** argv) {
     }
     /* root/images/us1/US 1.cue + .bin, root/images/us2/u2.bin (no cue: the .bin),
      * root/images/jp1.cue + .bin, root/images/notes.cue (not an image),
-     * root/images/deep/deeper/x.bin (too deep), root/bios/{SCPH5501.BIN 512 KB, bios.bin small} */
+     * root/images/deep/deeper/x.bin (JP Disc 2, two levels down), root/images/deep/deeper/deepest/more/y.bin
+     * (four levels down: too deep), root/other/case/c.cue naming "C.BIN" for c.bin,
+     * root/bios/{SCPH5501.BIN 512 KB, bios.bin small} */
     snprintf(path, sizeof path, "%s/bios/SCPH5501.BIN", root);
     SDL_RemovePath(path); /* (from an earlier run: made below, after the check without it) */
     snprintf(dir, sizeof dir, "%s/images/us1", root); CHECK(SDL_CreateDirectory(dir));
     snprintf(dir, sizeof dir, "%s/images/us2", root); CHECK(SDL_CreateDirectory(dir));
-    snprintf(dir, sizeof dir, "%s/images/deep/deeper", root); CHECK(SDL_CreateDirectory(dir));
+    snprintf(dir, sizeof dir, "%s/images/deep/deeper/deepest/more", root); CHECK(SDL_CreateDirectory(dir));
+    snprintf(dir, sizeof dir, "%s/other/case", root); CHECK(SDL_CreateDirectory(dir));
     snprintf(dir, sizeof dir, "%s/bios", root); CHECK(SDL_CreateDirectory(dir));
     snprintf(dir, sizeof dir, "%s/empty", root); CHECK(SDL_CreateDirectory(dir));
     fixture(1, 0);
@@ -102,23 +106,31 @@ int main(int argc, char** argv) {
     snprintf(path, sizeof path, "%s/images/jp1.cue", root);
     CHECK(text(path, "FILE \"jp1.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n"));
     snprintf(path, sizeof path, "%s/images/notes.cue", root); CHECK(text(path, "not a sheet\n"));
-    fixture(1, 0);
+    fixture(2, 1);
     snprintf(path, sizeof path, "%s/images/deep/deeper/x.bin", root); CHECK(save(path, sizeof image));
+    fixture(1, 0);
+    snprintf(path, sizeof path, "%s/images/deep/deeper/deepest/more/y.bin", root); CHECK(save(path, sizeof image));
+    snprintf(path, sizeof path, "%s/other/case/c.bin", root); CHECK(save(path, sizeof image));
+    snprintf(path, sizeof path, "%s/other/case/c.cue", root);
+    CHECK(text(path, "FILE \"C.BIN\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n"));
 
     CdSetupImage found[8];
     snprintf(dir, sizeof dir, "%s/images", root);
     int n = cdSetupFindImages(dir, found, 8);
-    CHECK(n == 3); /* jp1.cue, us1/US 1.cue, us2/u2.bin: not notes.cue, not deep/deeper */
+    CHECK(n == 4); /* jp1.cue, us1/US 1.cue, us2/u2.bin, deep/deeper/x.bin: not notes.cue, not .../more/y.bin */
     CHECK(!strcmp(found[0].info.region, "US") && found[0].info.disc == 1 && strstr(found[0].path, "us1/US 1.cue"));
     CHECK(!strcmp(found[1].info.region, "US") && found[1].info.disc == 2 && strstr(found[1].path, "us2/u2.bin"));
     CHECK(!strcmp(found[2].info.region, "JP") && found[2].info.disc == 1 && strstr(found[2].path, "jp1.cue"));
+    CHECK(!strcmp(found[3].info.region, "JP") && found[3].info.disc == 2 && strstr(found[3].path, "deeper/x.bin"));
     int first, other;
     CHECK(cdSetupPick(found, n, "US", &first, &other) && first == 0 && other == 1);
-    CHECK(cdSetupPick(found, n, "JP", &first, &other) && first == 2 && other == -1);
+    CHECK(cdSetupPick(found, n, "JP", &first, &other) && first == 2 && other == 3);
     CHECK(cdSetupPick(found, n, NULL, &first, &other) && first == 0 && other == 1);
     CHECK(cdSetupPick(found + 1, 1, "US", &first, &other) && first == 0 && other == -1); /* Disc 2 alone */
     CHECK(!cdSetupPick(found + 2, 1, "US", &first, &other));
     CHECK(cdSetupFindImages(dir, found, 1) == 1);
+    snprintf(dir, sizeof dir, "%s/other", root); /* a sheet made where names ignore case, two levels down */
+    CHECK(cdSetupFindImages(dir, found, 8) == 1 && strstr(found[0].path, "case/c.cue"));
     snprintf(dir, sizeof dir, "%s/empty", root);
     CHECK(cdSetupFindImages(dir, found, 8) == 0);
     CHECK(cdSetupFindImages("/no/such/folder", found, 8) == 0);

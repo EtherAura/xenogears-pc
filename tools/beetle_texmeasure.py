@@ -37,6 +37,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import beetle  # noqa: E402
+import png  # noqa: E402
 
 MAILBOX = 0x20000
 FAILS: list[str] = []
@@ -190,7 +191,7 @@ def case(name: str, observed, expected) -> None:
 
 
 def png_size(path: Path) -> tuple[int, int]:
-    return struct.unpack(">II", path.read_bytes()[16:24])
+    return png.header(path)[:2]
 
 
 # ---------------------------------------------------------------- the cases --
@@ -329,17 +330,13 @@ def cmd_naming(args, core: Path) -> None:
 
 
 def png_bytes(w: int, h: int, rgba: tuple[int, int, int, int] | list, bits: int = 8, kind: int = 6) -> bytes:
-    def chunk(tag: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
     if isinstance(rgba, tuple):
         rows = [bytes(rgba) * w] * h
     else:
         rows = [bytes(rgba[y * w * 4:(y + 1) * w * 4]) for y in range(h)]
     if bits == 16:
         rows = [bytes(b for v in r for b in (v, v)) for r in rows]
-    raw = b"".join(b"\0" + r for r in rows)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, bits, kind, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    return png.encode(w, h, rows, kind, bits)
 
 
 def cmd_replace(args, core: Path) -> None:

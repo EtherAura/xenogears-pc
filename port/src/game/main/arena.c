@@ -29,6 +29,7 @@
 #include "common.h"
 #include "main/game_state.h"
 #include "pc_arena.h"
+#include "pc_host.h"
 
 /* Battling's entry bytes (OPX_BF) and result (OPX_C0): battlingEntryParams[0..6]
  * on the PS1, each an object of its own on the PC (pc_link: separate names) */
@@ -246,7 +247,6 @@ void pcVersusAbort(void) {
 
 s32 isControllerConnected(s32 port); /* src/main/pad.c */
 s32 pcPadHeldRemappedPort(s32 port); /* src/main/pad.c */
-u32 hwVSyncCount(void);              /* port/src/system: the log's vblank */
 
 static s32 prompt;        /* 0 none, 1 choosing, 2 Leave decided, 3 Rematch decided */
 static s32 promptFrames;

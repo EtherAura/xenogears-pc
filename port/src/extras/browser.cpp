@@ -48,6 +48,7 @@
 #include "replace.h"
 #include "export_provenance.h"
 #include "bookmark_source.h"
+#include "bookmark_words.h"
 
 extern "C" {
 #include "cd/cd.h"
@@ -95,7 +96,8 @@ struct Disc {
 };
 
 enum Tab { TAB_INFO, TAB_HEX, TAB_BUNDLE, TAB_PICTURE, TAB_MODEL, TAB_SOUND, TAB_COUNT };
-const char* const tabNames[TAB_COUNT] = {"info", "hex", "bundle", "picture", "model", "sound"};
+const auto& tabNames = browserTabIds; // bookmark_words.h, in Tab order
+static_assert(sizeof browserTabIds / sizeof browserTabIds[0] == TAB_COUNT, "a tab id each");
 
 struct Row {
     int dir, file; // file 0: the directory's own row
@@ -1094,14 +1096,12 @@ void detailPane(ImVec2 min, ImVec2 max, bool focused = false) {
 void opened() {
     S = new State;
     // The discs: the one in the drive and its other disc (cd/swap.c), first.
-    for (int i = 0; i < 2; i++) {
-        const char* p = cdSwapPath(i);
-        if (p != nullptr && p[0] != '\0') {
-            addDisc(p, true);
-        }
+    for (XgDisc* d : openDriveDiscs()) {
+        Disc x;
+        x.disc = d;
+        x.path = xgDiscPath(d);
+        S->discs.push_back(x);
     }
-    std::sort(S->discs.begin(), S->discs.end(),
-              [](const Disc& a, const Disc& b) { return xgDiscNumber(a.disc) < xgDiscNumber(b.disc); });
     if (S->discs.empty()) {
         error("No Xenogears disc image found: open one with Image...");
     }
@@ -1197,122 +1197,133 @@ bool back() {
     return false;
 }
 
-bool command(const char* cmd, const char* arg) {
-    if (strcmp(cmd, "focus") == 0) {
-        bool on = strcmp(arg, "0") != 0;
-        setFocused(on);
-        return S->focused == on;
-    }
-    if (strcmp(cmd, "disc") == 0) {
-        int n = atoi(arg);
-        for (int i = 0; i < (int)S->discs.size(); i++) {
-            if (xgDiscNumber(S->discs[i].disc) == n && (n <= 2)) {
-                selectDisc(i);
-                return true;
-            }
+bool focused() { return S->focused; }
+// A disc by its number, else the n-th of the list (images opened with "image" after the two).
+bool discVerb(const Args& a) {
+    int n = a.i();
+    for (int i = 0; i < (int)S->discs.size(); i++) {
+        if (xgDiscNumber(S->discs[i].disc) == n && (n <= 2)) {
+            selectDisc(i);
+            return true;
         }
-        if (n < 1 || n > (int)S->discs.size()) return false;
-        selectDisc(n - 1);
-        return true;
     }
-    if (strcmp(cmd, "image") == 0) {
-        int i = addDisc(arg, false);
-        if (i < 0) return false;
-        selectDisc(i);
-        return true;
-    }
-    if (strcmp(cmd, "select") == 0) {
-        unsigned dir = 0, file = 0;
-        if (sscanf(arg, "%x %x", &dir, &file) != 2 || dir >= XG_DISC_DIRS ||
-            file < 1 || file > (unsigned)xgDiscEntryCount(disc())) {
-            return false;
-        }
-        S->expanded[dir] = true;
-        buildRows();
-        for (int r = 0; r < (int)S->rows.size(); r++) {
-            if (S->rows[(size_t)r].dir == (int)dir && S->rows[(size_t)r].file == (int)file) {
-                S->scrollTo = r;
-            }
-        }
-        return openFile((int)dir, (int)file);
-    }
-    if (strcmp(cmd, "check") == 0) {
-        int n = xgDiscCheckGameLookups(disc());
-        fprintf(stderr, "extras: browser: game lookups vs table on %s: %d differences\n", xgDiscPath(disc()), n);
-        return true;
-    }
-    if (S->stack.empty()) {
-        return false;
-    }
-    if (strcmp(cmd, "section") == 0) return openSection(atoi(arg));
-    if (strcmp(cmd, "member") == 0) return openMember(atoi(arg));
-    if (strcmp(cmd, "lzss") == 0) {
-        size_t depth = S->stack.size();
-        decompressTop();
-        return S->stack.size() > depth;
-    }
-    if (strcmp(cmd, "up") == 0) {
-        pop();
-        return true;
-    }
-    if (strcmp(cmd, "tab") == 0) {
-        for (int t = 0; t < TAB_COUNT; t++) {
-            if (strcmp(arg, tabNames[t]) == 0) {
-                S->wantTab = t;
-                return true;
-            }
-        }
-        return false;
-    }
-    if (strcmp(cmd, "clut") == 0) {
-        S->stack.back().clut = atoi(arg);
-        return true;
-    }
-    if (strcmp(cmd, "model") == 0) {
-        sscanf(arg, "%d %d", &S->yaw, &S->pitch);
-        return true;
-    }
-    if (strcmp(cmd, "play") == 0) {
-        play(atoi(arg));
-        return true;
-    }
-    if (strcmp(cmd, "export") == 0) {
-        if (strcmp(arg, "raw") == 0) {
-            exportRaw();
-        } else if (strcmp(arg, "png") == 0) {
-            exportPicture(S->stack.back().clut);
-        } else if (strcmp(arg, "pngall") == 0) {
-            ExportManifest manifest;
-            for (int c = 0; c < (xgTimClutCount(&S->stack.back().tim) > 0 ? xgTimClutCount(&S->stack.back().tim) : 1); c++) {
-                exportPicture(c, &manifest);
-            }
-            writeManifest(manifest, exportPath((S->stack.back().name + "_pictures.manifest.json").c_str()));
-        } else if (strcmp(arg, "wav") == 0) {
-            exportSound();
-        } else {
-            return false;
-        }
-        return true;
-    }
-    if (strcmp(cmd, "info") == 0) {
-        const Blob& b = S->stack.back();
-        fprintf(stderr, "extras: browser: source %s disc %d: %s; file %02X/%03X\n",
-                xgDiscRegion(disc()), xgDiscNumber(disc()), xgDiscPath(disc()), S->selDir, S->selFile);
-        if (b.field >= 0) fprintf(stderr, "extras: browser: field %d section %d archive offset %X\n",
-                                  b.field, b.section, b.sourceOffset);
-        fprintf(stderr, "extras: browser: %s (%s): %s, %d bytes", b.crumb.c_str(), b.name.c_str(), kindName(b),
-                b.size);
-        if (b.tim.bpp != 0) {
-            fprintf(stderr, ", TIM %d-bit %dx%d, %d CLUTs", b.tim.bpp, b.tim.width, b.tim.imgH, xgTimClutCount(&b.tim));
-        }
-        if (b.bundle.count != 0) {
-            fprintf(stderr, ", bundle of %d", b.bundle.count);
-        }
-        fprintf(stderr, "\n");
-        return true;
-    }
-    return false;
+    if (n > (int)S->discs.size()) return false;
+    selectDisc(n - 1);
+    return true;
 }
+bool imageVerb(const Args& a) {
+    int i = addDisc(a.text, false);
+    if (i < 0) return false;
+    selectDisc(i);
+    return true;
+}
+bool selectVerb(const Args& a) {
+    int dir = a.i(0), file = a.i(1);
+    if (dir >= XG_DISC_DIRS || file < 1 || file > xgDiscEntryCount(disc())) {
+        return false;
+    }
+    S->expanded[dir] = true;
+    buildRows();
+    for (int r = 0; r < (int)S->rows.size(); r++) {
+        if (S->rows[(size_t)r].dir == dir && S->rows[(size_t)r].file == file) {
+            S->scrollTo = r;
+        }
+    }
+    return openFile(dir, file);
+}
+bool checkVerb(const Args&) {
+    int n = xgDiscCheckGameLookups(disc());
+    fprintf(stderr, "extras: browser: game lookups vs table on %s: %d differences\n", xgDiscPath(disc()), n);
+    return true;
+}
+// The rest act on the opened file: refused while none is.
+bool sectionVerb(const Args& a) { return !S->stack.empty() && openSection(a.i()); }
+bool memberVerb(const Args& a) { return !S->stack.empty() && openMember(a.i()); }
+bool lzssVerb(const Args&) {
+    if (S->stack.empty()) return false;
+    size_t depth = S->stack.size();
+    decompressTop();
+    return S->stack.size() > depth;
+}
+bool upVerb(const Args&) {
+    if (S->stack.empty()) return false;
+    pop();
+    return true;
+}
+bool tabVerb(const Args& a) {
+    if (S->stack.empty()) return false;
+    S->wantTab = a.i();
+    return true;
+}
+bool clutVerb(const Args& a) {
+    if (S->stack.empty()) return false;
+    S->stack.back().clut = a.i();
+    return true;
+}
+bool modelVerb(const Args& a) {
+    if (S->stack.empty()) return false;
+    S->yaw = a.i(0);
+    S->pitch = a.i(1);
+    return true;
+}
+bool playVerb(const Args& a) {
+    if (S->stack.empty()) return false;
+    play(a.i());
+    return true;
+}
+const char* const exportIds[] = {"raw", "png", "pngall", "wav"};
+bool exportVerb(const Args& a) {
+    if (S->stack.empty()) return false;
+    if (a.i() == 0) {
+        exportRaw();
+    } else if (a.i() == 1) {
+        exportPicture(S->stack.back().clut);
+    } else if (a.i() == 2) {
+        ExportManifest manifest;
+        for (int c = 0; c < (xgTimClutCount(&S->stack.back().tim) > 0 ? xgTimClutCount(&S->stack.back().tim) : 1); c++) {
+            exportPicture(c, &manifest);
+        }
+        writeManifest(manifest, exportPath((S->stack.back().name + "_pictures.manifest.json").c_str()));
+    } else {
+        exportSound();
+    }
+    return true;
+}
+bool infoVerb(const Args&) {
+    if (S->stack.empty()) return false;
+    const Blob& b = S->stack.back();
+    fprintf(stderr, "extras: browser: source %s disc %d: %s; file %02X/%03X\n",
+            xgDiscRegion(disc()), xgDiscNumber(disc()), xgDiscPath(disc()), S->selDir, S->selFile);
+    if (b.field >= 0) fprintf(stderr, "extras: browser: field %d section %d archive offset %X\n",
+                              b.field, b.section, b.sourceOffset);
+    fprintf(stderr, "extras: browser: %s (%s): %s, %d bytes", b.crumb.c_str(), b.name.c_str(), kindName(b),
+            b.size);
+    if (b.tim.bpp != 0) {
+        fprintf(stderr, ", TIM %d-bit %dx%d, %d CLUTs", b.tim.bpp, b.tim.width, b.tim.imgH, xgTimClutCount(&b.tim));
+    }
+    if (b.bundle.count != 0) {
+        fprintf(stderr, ", bundle of %d", b.bundle.count);
+    }
+    fprintf(stderr, "\n");
+    return true;
+}
+const Verb verbs[] = {
+    {verb::focus, focusVerb<setFocused, focused>},
+    {verb::disc, discVerb},
+    {verb::image, imageVerb},
+    {kept::browser::select, selectVerb},
+    {verbSpec("check", noArgs), checkVerb}, // the game's file lookups against the table, on stderr
+    {kept::browser::section, sectionVerb}, // a field archive's section
+    {kept::browser::member, memberVerb},   // a bundle's member
+    {kept::browser::lzss, lzssVerb},       // the file unpacked
+    {verbSpec("up", noArgs), upVerb},      // back to the file it came from
+    {kept::browser::tab, tabVerb},
+    {kept::browser::clut, clutVerb},
+    {kept::browser::model, modelVerb},     // the model's yaw and pitch
+    {verbSpec("play", args(anyInteger())), playVerb}, // a sound bank's n-th sound
+    {verb::exportAs(exportIds), exportVerb},
+    {verb::info, infoVerb},
+};
 
 bool bookmark(Bookmark& b) {
     if (S->stack.empty() || !bookmarkSource(b, disc(), "browser", S->stack.back().name)) return false;
@@ -1337,7 +1348,7 @@ View* picture() {
 
 const Viewer viewer = {"browser", "Asset browser",
                        "Both discs' files: kinds, hex, LZSS, offset bundles, TIM pictures, models, sound banks; export",
-                       10, opened, closed, draw, back, command, nullptr, nullptr, bookmark, picture};
+                       10, opened, closed, draw, back, verbs, nullptr, nullptr, bookmark, picture};
 
 } // namespace
 

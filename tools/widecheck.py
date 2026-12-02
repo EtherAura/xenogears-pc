@@ -31,61 +31,14 @@ Exit status: the number of errors (0: pass).
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
-import struct
 import subprocess
 import sys
-import zlib
 from collections import Counter
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-DISC1 = "Xenogears (USA) (Disc 1)"
-
-
-def read_png(path: Path) -> tuple[int, int, bytes]:
-    """8-bit RGB PNG (as port/src/gpu/dump.c writes it) -> (w, h, rgb)."""
-    data = path.read_bytes()
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError(f"{path}: not a PNG")
-    pos = 8
-    idat = []
-    w = h = 0
-    while pos < len(data):
-        n, kind = struct.unpack(">I4s", data[pos:pos + 8])
-        body = data[pos + 8:pos + 8 + n]
-        if kind == b"IHDR":
-            w, h, depth, ctype = struct.unpack(">IIBB", body[:10])
-            if depth != 8 or ctype != 2:
-                raise ValueError(f"{path}: only 8-bit RGB")
-        elif kind == b"IDAT":
-            idat.append(body)
-        pos += 12 + n
-    raw = zlib.decompress(b"".join(idat))
-    stride = w * 3
-    out = bytearray(h * stride)
-    prev = bytearray(stride)
-    for y in range(h):
-        f = raw[y * (stride + 1)]
-        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
-        for i in range(stride):
-            a = line[i - 3] if i >= 3 else 0
-            b = prev[i]
-            c = prev[i - 3] if i >= 3 else 0
-            if f == 1:
-                line[i] = (line[i] + a) & 255
-            elif f == 2:
-                line[i] = (line[i] + b) & 255
-            elif f == 3:
-                line[i] = (line[i] + (a + b) // 2) & 255
-            elif f == 4:
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        out[y * stride:(y + 1) * stride] = line
-        prev = line
-    return w, h, bytes(out)
+import png
+from xgrun import ROOT, disc_image, headless_env
 
 
 def read_log(d: Path) -> dict[int, dict[str, str]]:
@@ -158,8 +111,8 @@ def compare(d43: Path, dwide: Path) -> int:
         if not frame.exists():
             continue
         m = int(fields.get("m", "0"))
-        ww, wh, wrgb = read_png(p)
-        fw, fh, frgb = read_png(frame)
+        ww, wh, wrgb = png.rgb(p)
+        fw, fh, frgb = png.rgb(frame)
         top = int(fields.get("top", "0"))
         bottom = int(fields.get("bottom", "0"))
         ok = top >= 0 and bottom >= 0 and wh == fh + top + bottom and ww >= fw + 2 * m
@@ -197,9 +150,8 @@ def compare(d43: Path, dwide: Path) -> int:
 def run(args) -> int:
     out = Path(args.out)
     binary = args.bin or str(ROOT / "build/pc/cmake/xenogears")
-    env_base = dict(os.environ, XG_SETTINGS="none", XG_HEADLESS="1", XG_CLOCK="step", XG_CD_SPEED="8",
-                    SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy", XG_PAD_SCRIPT=args.pad,
-                    XG_QUIT_AT=str(args.quit), XG_CARD_DIR=str(out / "cards"))
+    env_base = headless_env(XG_CLOCK="step", XG_CD_SPEED="8", XG_PAD_SCRIPT=args.pad,
+                            XG_QUIT_AT=str(args.quit), XG_CARD_DIR=str(out / "cards"))
     # With no disc in the settings (XG_SETTINGS=none) and none on the command
     # line, the port opens its disc setup screen and waits there.
     env_base.setdefault("XG_DISC", args.disc)
@@ -231,7 +183,7 @@ def main() -> int:
     r.add_argument("--quit", type=int, required=True)
     r.add_argument("--aspect", default="16:9")
     r.add_argument("--bin")
-    r.add_argument("--disc", default=str(ROOT / "bin" / DISC1 / f"{DISC1}.cue"),
+    r.add_argument("--disc", default=str(disc_image("us", 1)),
                    help="disc image (.cue; default the US disc 1 in bin/), unless XG_DISC is set")
     r.add_argument("--out", default=str(Path.home() / ".cache/xg-widecheck"))
     r.add_argument("--env", action="append", default=[])

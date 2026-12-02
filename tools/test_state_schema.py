@@ -219,6 +219,99 @@ PC_STATE_VAR_REMOVED(1, 9, ("testmod:80123500", "testmod:pc:pcOldCount"))
 PC_STATE_VAR_DEFAULT(pcCount, 1)
 int main(void) { return D_80123456.m0_a + pcCount; }
 """
+# Function signatures (xg-89ft.63): the game's function pointer types and functions, built with LTO (each function's
+# out-of-line copy then names its prototype by its abstract origin) as gnu89 (an unprototyped `int (*)()`, a K&R
+# definition), each field's expected signature
+SIG_GAME = r"""
+typedef struct Actor { int m0_hp; } Actor;
+typedef struct { short m0_x; } Anon;
+typedef enum { KIND_A, KIND_B } Kind;
+typedef enum { SKIND_NEG = -1, SKIND_POS } SKind;
+typedef void (*Callback)(Actor*, int);
+int say(const char* fmt, ...);
+void hit(Actor* a, int n);
+void run(void (*cb)(Anon*), unsigned char k);
+int sum(int (*rows)[4]);
+double scale(float f, Kind k, SKind s);
+int knr();
+static int inlined(const Actor* a) { return a->m0_hp * 3; }
+typedef struct {
+    Callback m0_hit; int (*m8_old)(); void (*m10_run)(void (*)(Anon*), unsigned char); int (*m18_sum)(int (*)[4]);
+    double (*m20_scale)(float, Kind, SKind); int (*m28_say)(const char*, ...); int (*m30_inlined)(const Actor*);
+    int (*m38_knr)();
+} Table;
+__attribute__((section("xgdata_testmod"), used)) Table D_80124000 = {hit, 0, run, sum, scale, say, inlined, knr};
+int main(int argc, char** argv) {
+    Actor a = {argc};
+    hit(&a, inlined(&a));
+    return D_80124000.m30_inlined(&a) + inlined(&a) + knr(argc);
+}
+"""
+SIG_LIB = r"""
+#include <stdarg.h>
+#include <stdio.h>
+typedef struct Actor { int m0_hp; } Actor;
+typedef struct { short m0_x; } Anon;
+typedef enum { KIND_A, KIND_B } Kind;
+typedef enum { SKIND_NEG = -1, SKIND_POS } SKind;
+int say(const char* fmt, ...) { va_list ap; va_start(ap, fmt); int r = vprintf(fmt, ap); va_end(ap); return r; }
+void hit(Actor* a, int n) { a->m0_hp -= n; }
+void run(void (*cb)(Anon*), unsigned char k) { Anon x = {k}; cb(&x); }
+int sum(int (*rows)[4]) { return rows[0][0] + rows[0][3]; }
+double scale(float f, Kind k, SKind s) { return f * k * s; }
+int knr(a) int a; { return a + 1; }
+"""
+SIG_WANT = {  # field: its type's signature, and the function it holds
+    "m0_hit": ("v(ps:Actor;,i4)", "hit"), "m8_old": ("i4(?)", None), "m10_run": ("v(pFv(ps:Anon;),u1)", "run"),
+    "m18_sum": ("i4(pa4i4)", "sum"), "m20_scale": ("f8(f4,u4,i4)", "scale"), "m28_say": ("i4(pi1,...)", "say"),
+    "m30_inlined": ("i4(ps:Actor;)", "inlined"), "m38_knr": ("i4(?)", "knr"),
+}
+
+
+def sig_checks(base: Path, check) -> None:
+    """Function signatures: each function pointer type's (typedefs and qualifiers looked through, a struct by its tag
+    or its typedef, an enum by its sign, a pointer to an array or a function, varargs, no prototype) and each
+    function's, the same text for one prototype; with LTO, a function's from its abstract origin."""
+    import state_schema as ss
+    d = base / "sigs"
+    d.mkdir()
+    (d / "CMakeCache.txt").write_text("XG_VERSION:STRING=US\n")
+    (d / "game.c").write_text(SIG_GAME)
+    (d / "lib.c").write_text(SIG_LIB)
+    cmd = ["cc", "-g", "-O2", "-std=gnu89", "-w", "-o", str(d / "xenogears"), str(d / "game.c"), str(d / "lib.c")]
+    lto = subprocess.run(cmd[:2] + ["-flto"] + cmd[2:], capture_output=True).returncode == 0
+    if not lto:
+        print("state-schema tests: signatures without LTO (cc -flto failed)")
+        subprocess.run(cmd, check=True)
+    r = subprocess.run([sys.executable, str(ROOT / "tools/state_schema.py"), str(d), "--source", str(d)],
+                       capture_output=True, text=True)
+    check(r.returncode == 0, f"signatures: the schema builds ({r.stdout[-800:]}{r.stderr[-800:]})")
+    schema = json.load(gzip.open(d / "state_schema.json.gz", "rt"))
+    T = schema["types"]
+    table = T[next(v["tid"] for v in schema["variables"] if v["name"] == "D_80124000")]
+    fns = {f["name"]: f.get("sig") for f in schema["functions"]}
+    check(schema.get("signatures") == 1, f"signatures: the schema's format ({schema.get('signatures')})")
+    for field in table["fields"]:
+        sig, fn = SIG_WANT[field["name"]]
+        check(T[field["type"]].get("sig") == sig and (fn is None or fns.get(fn) == sig),
+              f"signatures: {field['name']} is {sig} ({T[field['type']].get('sig')}), and {fn}'s ({fns.get(fn)})")
+    check(fns.get("main") == "i4(i4,ppi1)", f"signatures: main's ({fns.get('main')})")
+    check(isinstance(schema.get("symbol_sigs"), dict) and
+          all(isinstance(k, str) and isinstance(v, str) for k, v in schema["symbol_sigs"].items()),
+          f"signatures: those of code known by its symbols alone, by name ({schema.get('symbol_sigs')})")
+    if lto:
+        dies = ss.read_dies(d / "xenogears", d.resolve())
+        origins = {dies[d_["attrs"]["DW_AT_abstract_origin"]]["attrs"].get("DW_AT_name") for d_ in dies.values()
+                   if d_["tag"] == "DW_TAG_subprogram" and "DW_AT_low_pc" in d_["attrs"] and
+                   d_["attrs"].get("DW_AT_abstract_origin") in dies}
+        check({"inlined", "hit"} <= origins, f"signatures: LTO's functions name their abstract origins ({origins})")
+    check(all(ss.CLONE_NAME.search(n) for n in ("f.isra.0", "f.constprop.1", "f.part.0", "f.cold", "f.specialized.2",
+                                                 "f.constprop.0.isra.0")) and
+          not any(ss.CLONE_NAME.search(n) for n in ("f", "f.lto_priv.0", "f.llvm.123", "isra_count")),
+          "signatures: a compiler's copies of a function, by their symbols")
+    shutil.rmtree(d)
+
+
 RULES_BAD = [  # each one alone: what the gate refuses, and what it says
     ("PC_STATE_SOMEDAY(2, Thing, m0_a)", "not a state macro this tool knows"),
     ("PC_STATE_WAS(2, Thing, m0_a)", "3 arguments, it takes 4"),
@@ -356,6 +449,11 @@ def main() -> int:
         check("Thing: 1 (pcExtra)" in report, "the untagged field is named")
         check(re.search(r"pointer fields: game 1 data, 1 function", report) is not None, "pointer fields")
         check(any(f["name"] == "tick" for f in schema["functions"]), "functions listed")
+        fn_types = [t for t in schema["types"].values() if t.get("k") == "ptr" and t.get("fn")]
+        check(schema.get("signatures") == 1 and [t.get("sig") for t in fn_types] == ["v()"] and
+              next(f for f in schema["functions"] if f["name"] == "tick").get("sig") == "v()",
+              f"signatures: void (*)(void) and tick's ({fn_types})")
+        check("signatures (format 1): 1 of 1 function pointer types" in report, "signatures: the report's line")
         # what a build converting this one's states needs without its executable (statecanon.py)
         sym = {r[0]: r for r in schema.get("symbols", [])}
         check("tick" in sym and sym["tick"][3] in "tT" and sym["tick"][1] == next(
@@ -401,6 +499,7 @@ def main() -> int:
         check(schema.get("rules") == {"language": 1, "revision": 0, "list": []},
               f"a source without state rules: none, revision 0 ({schema.get('rules')})")
         rules_checks(d, check)
+        sig_checks(d, check)
         if shutil.which("clang") and shutil.which("gcc"):
             clang_checks(d, check)
         else:

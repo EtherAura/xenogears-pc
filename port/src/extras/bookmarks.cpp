@@ -3,7 +3,6 @@
 #include "bookmark_words.h"
 #include <algorithm>
 #include <cerrno>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -54,111 +53,12 @@ bool oneOf(const std::string& s, const char* list) {
     while (in >> v) if (s == v) return true;
     return false;
 }
-template <size_t N> bool oneOf(const std::string& s, const char* const (&list)[N]) {
-    return std::find(list, list + N, s) != list + N;
-}
-bool numbers(const std::string& s, int count, double lo, double hi, bool integral = true, int base = 10) {
-    const char* p = s.c_str();
-    for (int i = 0; i < count; ++i) {
-        while (*p == ' ') ++p;
-        if (!*p) return false;
-        char* end; errno = 0;
-        double n = integral ? (double)strtoll(p, &end, base) : strtod(p, &end);
-        if (p == end || errno || !std::isfinite(n) || n < lo || n > hi || (*end && *end != ' ')) return false;
-        p = end;
-    }
-    while (*p == ' ') ++p;
-    return !*p;
-}
-bool selector(const std::string& viewer, const ViewerCommand& c) {
-    const auto& n = c.name; const auto& a = c.argument;
-    if (viewer == "browser") {
-        if (n == "select") return numbers(a, 2, 0, 65535, true, 16);
-        if (n == "section") return numbers(a, 1, 0, 8);
-        if (n == "member" || n == "clut") return numbers(a, 1, 0, 65535);
-        if (n == "lzss") return a.empty();
-        if (n == "tab") return oneOf(a, "info hex bundle picture model sound");
-        if (n == "model") return numbers(a, 2, -4096, 4096);
-    } else if (viewer == "gallery") {
-        if (n == "media") { std::istringstream in(a); int field, pc; std::string extra;
-            return (in >> field >> pc) && !(in >> extra) && field >= 0 && field <= 729 && pc >= 0 && pc <= 8 * 1024 * 1024;
-        }
-        if (n == "clip") { std::istringstream in(a); long long stream, offset, frame; std::string extra;
-            return (in >> stream >> offset >> frame) && !(in >> extra) && stream >= 0 && stream <= 65535 &&
-                offset >= 0 && offset <= 2147483647 && frame >= 1 && frame <= 65535;
-        }
-        if (n == "hold") return numbers(a, 1, 1, 65535);
-        if (n == "picture") return numbers(a, 1, 0, 179);
-        if (n == "clut") return numbers(a, 1, 0, 65535);
-        if (n == "zero") return oneOf(a, "0 1");
-    } else if (viewer == "maps") {
-        if (n == "field") return numbers(a, 1, 0, 729);
-        if (n == "world") return numbers(a, 1, 0, 65535);
-        if (n == "progress") return a == "initial" || numbers(a, 1, 0, 65535);
-        if (n == "entry" || n == "select") return numbers(a, 1, -1, 65535);
-        if (n == "camera") return oneOf(a, "free game");
-        if (n == "orbit" || n == "target" || n == "worldcam" || n == "worldtarget") return numbers(a, 3, -1e7, 1e7, false);
-        if (n == "layers" || n == "worldlayers") return numbers(a, 1, 0, 0xffff, true, 16);
-        if (n == "animate" || n == "worldanimate") return oneOf(a, "0 1");
-        if (n == "overview") return a.empty();
-        if (n == "tab") return oneOf(a, "view walkmesh actors assets exits start export");
-    } else if (viewer == "models" || viewer == "animations") {
-        if (n == "source") return oneOf(a, "gears battle enemies arenas fields world battling");
-        if (n == "field" || n == "world") return numbers(a, 2, 0, 65535);
-        if (n == "item") return numbers(a, 1, 0, 65535);
-        if (n == "anim") return numbers(a, 1, 0, 4095);
-        if (n == "seek") return numbers(a, 1, 0, 10000);
-        if (n == "view") return numbers(a, 3, -1e6, 1e6, false);
-        if (n == "tab") return oneOf(a, "model textures");
-        if (n == "page") return numbers(a, 1, 0, 63);
-        if (n == "textures" || n == "edges" || n == "shadow") return oneOf(a, "on off");
-        if (n == "light") return oneOf(a, "view fixed");
-        if (n == "pause") return a.empty();
-    } else if (viewer == "battle") {
-        if (n == "presentation") {
-            std::istringstream in(a); int actor, target, full; std::string extra;
-            return (in >> actor >> target >> full) && !(in >> extra) && actor >= 0 && actor < battleActors &&
-                target >= 0 && target < battleActors && full >= 0 && full <= 1;
-        }
-        if (n == "setup") {
-            std::istringstream in(a); int actor, arena, set, form, enemy; std::string extra;
-            return (in >> actor >> arena >> set >> form >> enemy) && !(in >> extra) &&
-                actor >= 0 && actor < battleActors && arena >= 0 && arena < battleArenas && set >= 0 &&
-                set < battleEnemySets && form >= 0 && form < battleForms && enemy >= 0 && enemy < battleEnemies;
-        }
-        if (n == "move") {
-            std::istringstream in(a); int actor, target, kind, id, program, full; std::string extra;
-            return (in >> actor >> target >> kind >> id >> program >> full) && !(in >> extra) &&
-                actor >= 0 && actor < battleActors && target >= 0 && target < battleActors && kind >= 0 &&
-                kind < battleMoveKinds && id >= 0 && id < battleMoveIds && program >= 0 && program < battlePrograms &&
-                full >= 0 && full <= 1;
-        }
-        if (n == "seek") return numbers(a, 1, 0, battleFrames);
-        if (n == "pause") return a.empty();
-    } else if (viewer == "battlefx") {
-        if (n == "source") return oneOf(a, "abilities common gears");
-        if (n == "item" || n == "anim") return numbers(a, 1, 0, 65535);
-        if (n == "seek") return numbers(a, 1, 0, 10000);
-        if (n == "view") return numbers(a, 3, -4096, 4096, false);
-        if (n == "followbounds") return oneOf(a, "on off");
-        if (n == "pause") return a.empty();
-    } else if (viewer == "sprites") {
-        if (n == "source") {
-            auto space = a.find(' ');
-            return space != std::string::npos && oneOf(a.substr(0, space), spriteKindIds) &&
-                numbers(a.substr(space + 1), 2, 0, 65535);
-        }
-        if (n == "tab") return oneOf(a, "anims frames");
-        if (n == "anim" || n == "frame" || n == "palette") return numbers(a, 1, 0, 4095);
-        if (n == "dir") return numbers(a, 1, 0, 15);
-        if (n == "step") return numbers(a, 1, 0, 10000);
-        if (n == "flip") return oneOf(a, "0 1");
-        if (n == "loop") return oneOf(a, "0 1");
-        if (n == "zoom") return numbers(a, 1, spriteZoomLeast, spriteZoomMost, false);
-        if (n == "pause") return a.empty();
-    } else if (viewer == "jukebox") {
-        if (n == "play") return a.size() > 1 && a[0] == '#' && numbers(a.substr(1), 1, 0, 127);
-        if (n == "stop") return a.empty();
+// A command a bookmark of this viewer keeps (bookmark_words.h), with an argument its spec takes.
+bool selector(const kept::Family& family, const ViewerCommand& c) {
+    for (size_t i = 0; i < family.count; ++i) {
+        const VerbSpec& v = *family.verbs[i];
+        Args a;
+        if (c.name == v.name) return readArgs(keptArgs(v), c.argument.c_str(), a);
     }
     return false;
 }
@@ -195,12 +95,13 @@ bool write(const std::string& path, const std::vector<uint8_t>& bytes, std::stri
 }
 } // namespace
 bool validBookmark(const Bookmark& b) {
+    const kept::Family* family = kept::familyOf(b.target.viewer.c_str());
     if (!text(b.label, 160) || !text(b.image, maxString) || !text(b.boot, 64) || !oneOf(b.region, "US JP EU ?") ||
-        b.disc < 1 || b.disc > 2 || !b.fingerprint || !oneOf(b.target.viewer, "browser maps models animations sprites jukebox gallery battlefx battle") ||
+        b.disc < 1 || b.disc > 2 || !b.fingerprint || family == nullptr ||
         b.target.commands.size() < 2 || b.target.commands.size() > 32 || b.target.commands[0].name != "image" ||
         b.target.commands[0].argument != b.image) return false;
     for (size_t i = 1; i < b.target.commands.size(); ++i)
-        if (!text(b.target.commands[i].argument, 256, true) || !selector(b.target.viewer, b.target.commands[i])) return false;
+        if (!text(b.target.commands[i].argument, 256, true) || !selector(*family, b.target.commands[i])) return false;
     return true;
 }
 std::string Bookmark::key() const {

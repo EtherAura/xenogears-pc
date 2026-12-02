@@ -10,6 +10,8 @@
 #include "main/memory.h"
 #include "battling/battling.h"
 #include "main/game_state.h"
+#include "pc_arena.h"
+#include "pc_pad.h"
 
 VECTOR* ApplyRotMatrixLV(VECTOR* v0, VECTOR* v1);
 void SetFarColor(s32 r, s32 g, s32 b);
@@ -19,7 +21,6 @@ void stopAllSounds(void);
 void setFogNearColor(u8 r, u8 g, u8 b);
 void freeHeapDelayed(void* p, s32 delay);
 s32 isControllerConnected(s32 port);
-int pcRumbleOffered(int port);
 void mergeQueuedInputs(void);
 s32 getAngleCos(s32 angle); /* sin */
 s32 getAngleSin(s32 angle); /* cos */
@@ -340,19 +341,13 @@ s32 drawBattlingChar(s32 c) {
 
 s32 getBattlingTextWidth(u8* str) {
     s32 w = 0;
-#ifdef PLATFORM_PC
     BattlingGlyph* g;
-#endif
 
     while (*str != 0) {
-#ifdef PLATFORM_PC
         /* A character the font lacks (a translation's '.', xg-mrj.4.10): the PS1 takes its width from
          * address 2, low RAM, and draws nothing (drawBattlingChar); here it adds no width. */
         g = getBattlingGlyph(*str++);
         w += 2 + (g != NULL ? (g->m2_width * battlingTextScale) >> 8 : 0);
-#else
-        w += 2 + ((getBattlingGlyph(*str++)->m2_width * battlingTextScale) >> 8);
-#endif
     }
     return w;
 }
@@ -438,7 +433,6 @@ void setBattlingTextBlinkBlue(s32 arg0) {
     }
 }
 
-int pcArenaAllGears(void); /* port/src/system/arena.c: the Battle arena's "every Gear" setting */
 extern u8 battlingBonusGearUnlocked;
 void buildBattlingGearList(s32 filter) {
     s32 i;
@@ -1143,7 +1137,7 @@ void blurBattlingScreenCopy(void) {
         rect.h = 0xDA;
         blurBattlingImage(battlingScreenCopy, battlingScreenCopy + 0x21E80);
         LoadImage(&rect, battlingScreenCopy);
-        pcWideBattlingBlur((u16*)battlingScreenCopy); /* the capture's margins (wide.c) */
+        PC_ONLY(pcWideBattlingBlur((u16*)battlingScreenCopy)); /* the capture's margins (wide.c) */
     }
 }
 
@@ -1158,7 +1152,7 @@ void captureBattlingScreen(void) {
     DrawSync(0);
     rect = battlingDisplayBuffers[(battlingBufferIndex + 1) & 1].m0_drawEnv.clip;
     MoveImage(&rect, 0x140, 0x100);
-    pcWideBattlingCapture(); /* keeps the capture's margins for the blur */
+    PC_ONLY(pcWideBattlingCapture()); /* keeps the capture's margins for the blur */
     if (battlingScreenCopy != NULL) {
         StoreImage(&rect, (u32*)battlingScreenCopy);
     }
@@ -1668,7 +1662,7 @@ void setBattlingGroundView(s32 x, s32 z, s32 angle) {
     s32 i;
     s32 a;
 
-    pcWideBattlingGroundCone(x, z, angle, 0); /* the margins' floor (wide.c) */
+    PC_ONLY(pcWideBattlingGroundCone(x, z, angle, 0)); /* the margins' floor (wide.c) */
     x >>= 8;
     z >>= 8;
     sx = x + ((getAngleCos(angle + 0x280) * 10) >> 12);
@@ -1702,7 +1696,7 @@ void setBattlingGroundViewNarrow(s32 x, s32 z, s32 angle) {
     s32 i;
     s32 a;
 
-    pcWideBattlingGroundCone(x, z, angle, 1);
+    PC_ONLY(pcWideBattlingGroundCone(x, z, angle, 1));
     x >>= 8;
     z >>= 8;
     sx = x + ((getAngleCos(angle + 0x100) * 16) >> 12);

@@ -82,10 +82,10 @@
 #include "pc_bestiary.h"
 #include "pc_arena.h"
 #include "versus.h"
+#include "pc_gameplay.h"
+#include "pc_host.h"
+#include "pc_game.h"
 
-int pcGameplayEnemyInfo(void); /* port/src/system/gameplay.c */
-int pcGameplayEnemyInfoKnown(void);
-int pcGameplaySelectTap(int previous, int held, int* chord);
 extern u8 currentBattleConfig[0x20]; /* [0]: the enemy set */
 s32 pcPadHeldRemapped(void);   /* src/main/pad.c */
 s32 pcPadHeldRemappedPort(s32 port);
@@ -395,10 +395,6 @@ static POLY_FT4 rosterAp[ROSTER_PORTRAITS_VISIBLE][16][2];
 /* Mixed battles use both sprite strips. These portraits draw from their
  * native palette without borrowing any of the sprites' VRAM. */
 static TILE mixedPortraitDraw[ROSTER_PORTRAITS_VISIBLE][2][ROSTER_PORTRAIT_PIXELS];
-
-void hwClockHold(int on); /* system/hw.c */
-void pcGpuQuiet(int on); /* gpu/libgpu.c */
-void gpuReadVram(u16* dst); /* gpu/vram.c */
 
 void pcBattleRosterHudReset(void) {
     __builtin_memset(rosterSpritePortrait, 0, sizeof(rosterSpritePortrait));

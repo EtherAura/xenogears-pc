@@ -1,34 +1,3 @@
-#ifndef PC_BACKLOG_H
-#define PC_BACKLOG_H
-#ifdef PLATFORM_PC
-/*
- * The dialogue backlog's capture (port/src/system/backlog.c; xg-htn.57),
- * called by the game's text printer (src/main/dialog.c, engine/src/main/
- * dialog.c). Weak: programs that link the printer without the backlog.
- * Nothing here writes game state.
- *
- *   pcBacklogText  updateAndRenderTextForDialogWindow takes a window's next
- *                  text from its queue (a new text starts printing)
- *   pcBacklogLine  a glyph printed into the window's line image: the image
- *                  (stride halfwords a row, 13 rows), the glyph's x and width
- *                  (4-pixel units), its line and whether that line is the odd
- *                  one of its pair (bits 2-3)
- */
-/* Weak for the callers only. The file that defines these says PC_BACKLOG_DEFINE
- * before this header: a weak declaration there would make its definitions
- * weak too, and a relocatable link with link-time optimisation loses a weak
- * definition on Windows (an engine's part of the executable with both,
- * port/CMakeLists.txt XG_ENGINE=both). */
-#ifdef PC_BACKLOG_DEFINE
-#define PC_BACKLOG_WEAK
-#else
-#define PC_BACKLOG_WEAK __attribute__((weak))
-#endif
-void pcBacklogText(const void* window) PC_BACKLOG_WEAK;
-void pcBacklogLine(const void* window, const void* image, int stride, int x, int width, int line, int odd)
-    PC_BACKLOG_WEAK;
-/* A window of the port's own (the battle's Retry prompt, a versus battle's
- * prompt) whose text is not the game's: never kept. */
-void pcBacklogIgnore(const void* window) PC_BACKLOG_WEAK;
-#endif
-#endif
+/* The Enhanced engine compiles the Original's header: one PC hook interface for both
+ * engines (xg-89ft.43). Edit include/pc_backlog.h. */
+#include "../../include/pc_backlog.h"

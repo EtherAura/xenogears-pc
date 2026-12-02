@@ -13,6 +13,7 @@
 #include "main/memory.h"
 #include "main/filesystem.h"
 #include "main/debug_font.h"
+#include "pc_host.h"
 
 /* Stack locals of the fatal CD error screen (reportReadError). */
 typedef struct {
@@ -54,8 +55,6 @@ static s32 currentReadFileIndex;
 static CdlLOC cdReadLocation;
 static u8 cdFilterParam[2];
 #ifdef PLATFORM_PC
-int pcRegionalFile(int index, const unsigned char* table, const unsigned short* dirs, void* copy);
-int pcRegionalBatch(void* cmds, int first, const unsigned char* table, const unsigned short* dirs);
 
 /* The CdlSetmode parameter: setCdMode and startFileRead clear 4 bytes here
  * (on the PS1 the next variable is 4 bytes on), so the PC gives it the room.

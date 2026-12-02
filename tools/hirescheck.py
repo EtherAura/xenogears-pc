@@ -33,75 +33,22 @@ Exit status: the number of errors (frames that differ).
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
-import struct
 import subprocess
 import sys
-import zlib
-from itertools import accumulate
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+import png
+from xgrun import ROOT, headless_env
 
 
 def png_rows(path: Path, want=None) -> tuple[int, int, list]:
     """8-bit RGB PNG (port/src/gpu/dump.c writes the Sub filter) -> (w, h, rows):
     each wanted row (all, or the indices in `want`) as bytes; others None."""
-    data = path.read_bytes()
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError(f"{path}: not a PNG")
-    pos = 8
-    idat = []
-    w = h = 0
-    while pos < len(data):
-        n, kind = struct.unpack(">I4s", data[pos:pos + 8])
-        body = data[pos + 8:pos + 8 + n]
-        if kind == b"IHDR":
-            w, h, depth, ctype = struct.unpack(">IIBB", body[:10])
-            if depth != 8 or ctype != 2:
-                raise ValueError(f"{path}: only 8-bit RGB")
-        elif kind == b"IDAT":
-            idat.append(body)
-        pos += 12 + n
-    raw = zlib.decompress(b"".join(idat))
-    stride = w * 3
-    rows: list = [None] * h
-    wanted = set(range(h)) if want is None else set(want)
-    prev = bytes(stride)
-    need_prev = False
-    for y in range(h):
-        f = raw[y * (stride + 1)]
-        line = raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)]
-        if f == 1 and y not in wanted:
-            need_prev = True
-            continue
-        if f == 1:
-            out = bytearray(stride)
-            for c in range(3):
-                out[c::3] = bytes(v & 255 for v in accumulate(line[c::3]))
-        elif f == 0:
-            out = bytearray(line)
-        else:
-            if need_prev:
-                raise ValueError(f"{path}: filter {f} after skipped rows")
-            out = bytearray(stride)
-            for i in range(stride):
-                a = out[i - 3] if i >= 3 else 0
-                b = prev[i]
-                c = prev[i - 3] if i >= 3 else 0
-                if f == 2:
-                    v = b
-                elif f == 3:
-                    v = (a + b) // 2
-                else:
-                    p = a + b - c
-                    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                    v = a if pa <= pb and pa <= pc else b if pb <= pc else c
-                out[i] = (line[i] + v) & 255
-        rows[y] = bytes(out)
-        prev = out
-    return w, h, rows
+    pic = png.read(path, want, crc=False)
+    if (pic.bits, pic.kind) != (8, png.RGB):
+        raise ValueError(f"{path}: only 8-bit RGB")
+    return pic.width, pic.height, pic.rows
 
 
 def frames(d1: Path, dn: Path) -> int:
@@ -132,9 +79,7 @@ def frames(d1: Path, dn: Path) -> int:
 def align_one(hi: Path, lo: Path, tol: int) -> tuple[int, int, int, int] | None:
     """(pixels, edge mismatches, inside mismatches, N) for one pair."""
     lw, lh, lrows = png_rows(lo)
-    with open(hi, "rb") as fh:
-        head = fh.read(24)
-    hw, hh = struct.unpack(">II", head[16:24])
+    hw, hh = png.header(hi)[:2]
     if lw == 0 or hw % lw or hh % lh or hw // lw != hh // lh:
         return None
     n = hw // lw
@@ -191,10 +136,9 @@ def align(dn: Path, tol: int, worst: int) -> None:
 def run(args) -> int:
     out = Path(args.out)
     binary = args.bin or str(ROOT / "build/pc/cmake/xenogears")
-    env_base = dict(os.environ, XG_SETTINGS="none", XG_HEADLESS="1", XG_CLOCK="step", XG_CD_SPEED="8",
-                    SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy", XG_PAD_SCRIPT=args.pad,
-                    XG_QUIT_AT=str(args.quit), XG_CARD_DIR=str(out / "cards"), XG_ASPECT=args.aspect,
-                    XG_UPSCALE_COLOR=args.color)
+    env_base = headless_env(XG_CLOCK="step", XG_CD_SPEED="8", XG_PAD_SCRIPT=args.pad,
+                            XG_QUIT_AT=str(args.quit), XG_CARD_DIR=str(out / "cards"), XG_ASPECT=args.aspect,
+                            XG_UPSCALE_COLOR=args.color)
     for kv in args.env:
         k, v = kv.split("=", 1)
         env_base[k] = v

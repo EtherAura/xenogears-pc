@@ -18,20 +18,15 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
-import struct
 import subprocess
-import zlib
+
+import png
+from xgrun import headless_env
 
 
 def stored_png(path: Path, width: int, height: int, rgb: bytes):
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    pitch = width * 3
-    rows = b"".join(b"\0" + rgb[y * pitch:(y + 1) * pitch] for y in range(height))
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-                     + chunk(b"IDAT", zlib.compress(rows, level=0)) + chunk(b"IEND", b""))
+    png.write(path, width, height, rgb, png.RGB, level=0)
 
 
 def main():
@@ -100,7 +95,7 @@ def main():
             y4m.unlink()
             ivf.unlink()
         manifest.write_text(json.dumps(dict(config=config, commands=commands), indent=2))
-    env = dict(os.environ, XG_SETTINGS="none", XG_HEADLESS="1", SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy")
+    env = headless_env()
     results = []
     for scale in a.scales:
         for format in ("compressed", "stored", "av1"):

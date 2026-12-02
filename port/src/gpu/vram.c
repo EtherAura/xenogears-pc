@@ -10,6 +10,7 @@
 
 #include "gpu_internal.h"
 #include "../system/savestate.h"
+#include "../system/env.h"
 
 uint16_t vramShadow[VRAM_H][VRAM_W];
 
@@ -673,8 +674,7 @@ void vramOwnedDraw(VRect r) {
 
 int vramCpuOwned(VRect r) {
     if (owned.on < 0) {
-        const char* e = getenv("XG_CPU_OWNED");
-        owned.on = e && *e ? *e != '0' : !owned.deviceOff;
+        owned.on = envFlagOr("XG_CPU_OWNED", !owned.deviceOff);
     }
     if (!owned.on) return 0;
     for (int y = r.y0 >> TILE_SHIFT; y <= r.y1 >> TILE_SHIFT; y++)

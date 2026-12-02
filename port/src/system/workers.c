@@ -7,6 +7,7 @@
  */
 #include "workers.h"
 #include "cores.h"
+#include "env.h"
 
 #include <SDL3/SDL.h>
 #include <stdlib.h>
@@ -47,8 +48,7 @@ void workersShutdown(void) {
 static void poolStart(void) {
     if (pool.count > 0) return;
     int helpers = WORKERS_HELPERS;
-    const char* e = getenv("XG_WORKERS");
-    if (e != NULL && *e != '\0') helpers = atoi(e);
+    helpers = (int)envInt("XG_WORKERS", helpers);
     if (helpers < 0) helpers = 0;
     if (helpers > WORKERS_MAX - 1) helpers = WORKERS_MAX - 1;
     pool.count = 1;

@@ -34,7 +34,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from xgrun import ROOT, Checks
+
 SYSTEM = ROOT / "port/src/system"
 CONTROLLER = SYSTEM / "battlespeed.c"
 GAMEPLAY = SYSTEM / "gameplay.c"
@@ -62,17 +63,7 @@ MUTANTS = [
                                        "        story.exempt = 0;\n")], "override", "override"),
 ]
 
-failures = 0
-
-
-def check(ok: bool, what: str, detail: str = "") -> bool:
-    global failures
-    if ok:
-        print(f"ok    {what}")
-    else:
-        failures += 1
-        print(f"FAIL  {what}" + (f"\n      {detail.strip()}" if detail.strip() else ""))
-    return ok
+check = Checks()
 
 
 def clean_env(**extra: str) -> dict[str, str]:
@@ -214,6 +205,7 @@ def main() -> int:
               f"control {name}: the test fails in [{section}]" + (f": {where[0]}" if where else ""),
               f"exit {p.returncode}\n{p.stdout}{p.stderr}")
 
+    failures = len(check.failures)
     print(f"story battle speed ({args.ver}): " + ("passed" if failures == 0 else f"{failures} FAILED"))
     return 1 if failures else 0
 

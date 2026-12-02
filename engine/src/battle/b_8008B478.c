@@ -14,9 +14,7 @@
 #include "pc_pwbattle.h"
 
 extern void battleRenderDebugAndMain(void);
-#ifdef PLATFORM_PC
 extern s32 battleSetupStringInPolyFT4Small(s32 character, POLY_FT4 (*polys)[2], s16 x, s16 y);
-#endif
 extern void freeBattleVar0_A230(void);
 extern void removeTargetSelectionCursors(void);
 extern u8 currentBattleMode; /* currentBattleMode */
@@ -43,10 +41,6 @@ extern void startCharacterJumpToEnemy(u8 entity);
 extern void moveEntityToOtherEntity(u8 entity, u8 target);
 extern u8 battleInputButton; /* battle menu input (1 down, 3 up, 4 confirm, 5 cancel) */
 extern void initBattleG3Array(void);
-#ifdef PLATFORM_PC
-int pcVersusEnemyItemMenu(void);
-int pcVersusEnemyItemTarget(u8 entity, u16 flags);
-#endif
 extern void setupGearSpecialMenu(u8 entity, u8* ids, u16* costs);
 extern void updateGearSpecialMenuCursor(u8 entity, u8 cursor);
 extern void drawCircleMenuChi_updateSub4(s32 x, s32 y, s32* a, u8* b);
@@ -66,7 +60,6 @@ extern u8 battlePartyCharacterIds[]; /* main: party slot -> character */
 /* The combo list's character (drawCircleMenuCombo): a mirror match's copy of
  * the party (entities 3-5, port/src/game/battle/mirror.c) is its member, past
  * this array's party (BATTLE_CHARACTER, include/battle/battle.h). */
-int pcVersusMirrorSlot(s32 entity);
 #define COMBO_CHARACTER(entity) (pcVersusMirrorSlot(entity) ? BATTLE_CHARACTER(entity) : battlePartyCharacterIds[entity])
 extern u8 comboSelectedSlots[7];
 extern sBattle800cdd40 partyBattleStats[3] PORT_ALIAS; /* partyBattleStats */
@@ -325,9 +318,7 @@ void itemCancelSelection(u8 arg0) {
     battleVar1->m9C_renderBA8 = battleVar1->m9D_render1E68 = battleVar1->m9E_render27C8 = 1;
     battleVar1->mB0_isDialogWindowInitialized[0] = battleVar1->mB0_isDialogWindowInitialized[1] = 1;
     battleVar1->mB7_openMenuType = 2;
-#ifdef PLATFORM_PC
     if (pcVersusEnemyItemMenu()) return;
-#endif
     temp = characterIdToTargetBitmask(arg0);
     setCameraVisibleEntities((temp | characterIdToTargetBitmask(battleVar2->m0_entityMenus[arg0].m3C_currentTarget)) & 0xFFFF);
     updateCharacterBlinkingTask(characterIdToTargetBitmask(battleVar2->m0_entityMenus[arg0].m3C_currentTarget) & 0xFFFF);
@@ -350,13 +341,9 @@ u8 useItemInSlot(u8 entity, u8 col, u8 row, u8 mode) {
         if (mode == 0) {
             itemMenuHideWindows(1);
             battleVar1->mC6_isTargetSelectionCursorVisible = 1;
-#ifdef PLATFORM_PC
             int selected = pcVersusEnemyItemTarget(entity, id);
             if (selected < 0) selected = abilitySelectTarget(id, entity, 0);
             if (selected != 0) {
-#else
-            if (abilitySelectTarget(id, entity, 0) != 0) {
-#endif
                 result = 1;
             } else {
                 battleVar1->mC6_isTargetSelectionCursorVisible = 0;
@@ -428,12 +415,10 @@ u8 drawCircleMenuItem_update(u8 entity) {
         }
         drawCircleMenuChi_updateSub4((x % 2) * 0x80 | (x % 2) * 2 + 0x2A, (x / 2) * 13 + 0x63, &count, &flag);
         battleRenderDebugAndMain();
-#ifdef PLATFORM_PC
         if (battleInputButton == 0xFF && pcVersusEnemyItemMenu()) {
             state = 0;
             break;
         }
-#endif
         switch (battleInputButton) {
         case 5:
             state = 0;
@@ -933,9 +918,7 @@ s32 updateBattleMenuSpriteForMenu(u8 entity, u8 set, u8 dimOnly) {
         }
         j = 0;
         while ((id = battleMenuGraphicConfigs2[layout[i]][j]) != 0xFFFF) {
-#ifdef PLATFORM_PC
             u8 compactSpecial = id == 0x400E && pcVersusPartyCanExitGear(entity);
-#endif
             if (id >= 0x4000) {
                 battleVar2->m2C0_circleMenuCommandsNames[id & 3] = battleVar2->m0_entityMenus[entity].m0_circleMenuBattleCommandsMapping[id & 0xFF];
                 id = battleVar2->m0_entityMenus[entity].m0_circleMenuBattleCommandsMapping[id & 0xFF];
@@ -945,15 +928,12 @@ s32 updateBattleMenuSpriteForMenu(u8 entity, u8 set, u8 dimOnly) {
                 }
             }
             start = battleVar1->mD0_battleCommandLength[page[i]] * 2;
-#ifdef PLATFORM_PC
             /* The full-size Special Options label clips at the left edge. */
             if (compactSpecial) {
                 battleVar1->mD0_battleCommandLength[page[i]] += battleSetupStringInPolyFT4Small(id,
                     (POLY_FT4 (*)[2])&battleVar0->m641C_commandGlyphs[page[i]][start],
                     battleMenuGraphicConfigs2[layout[i]][j + 1] - 7, battleMenuGraphicConfigs2[layout[i]][j + 2] - 1);
-            } else
-#endif
-            {
+            } else {
                 battleVar1->mD0_battleCommandLength[page[i]] += battleSetupStringInPolyFT4Large(id,
                     (POLY_FT4 (*)[2])&battleVar0->m641C_commandGlyphs[page[i]][battleVar1->mD0_battleCommandLength[page[i]] * 2],
                     battleMenuGraphicConfigs2[layout[i]][j + 1], battleMenuGraphicConfigs2[layout[i]][j + 2]);
@@ -2252,13 +2232,10 @@ void updateTargetSelectionMarkerSub1(u8 entity) {
             counts[0] = gameStateAmmoByWeaponItem[ids[0]];
             counts[1] = gameStateAmmoByWeaponItem[ids[1]];
         } else {
-#ifdef PLATFORM_PC
             if (pcVersusMirrorSlot(entity)) {
                 ids[0] = battleEntities.m0_entities[entity].mA4_gear.m4_slotItem[0];
                 ids[1] = battleEntities.m0_entities[entity].mA4_gear.m4_slotItem[3];
-            } else
-#endif
-            {
+            } else {
                 ids[0] = gameState.m978_gears[gameState.m26C_party[BATTLE_CHARACTER(entity)].mA0_gearNum].m4_slotItem[0];
                 ids[1] = gameState.m978_gears[gameState.m26C_party[BATTLE_CHARACTER(entity)].mA0_gearNum].m4_slotItem[3];
             }

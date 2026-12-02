@@ -67,6 +67,7 @@
 #include "system/cores.h"
 #include "system/settings.h"
 #include "../system/savestate.h"
+#include "../system/env.h"
 #ifdef _WIN32
 #include <io.h>
 #else
@@ -163,13 +164,13 @@ void spuOutputApplySettings(void) {
 }
 
 static void openOutput(void) {
-    const char* path = getenv("XG_AUDIO_DUMP");
+    const char* path = envText("XG_AUDIO_DUMP");
     SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, SPU_RATE};
 
     opened = 1;
-    logStats = getenv("XG_SPU_LOG") != NULL && atoi(getenv("XG_SPU_LOG")) > 0;
+    logStats = envLevel("XG_SPU_LOG") > 0;
     spuOutputApplySettings();
-    if (path != NULL && path[0] != '\0') {
+    if (path != NULL) {
         dump = fopen(path, "wb");
         if (dump == NULL) {
             fprintf(stderr, "spu: cannot write XG_AUDIO_DUMP %s\n", path);

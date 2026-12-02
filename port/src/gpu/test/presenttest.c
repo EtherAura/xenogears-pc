@@ -28,8 +28,6 @@
 #include "gpu/gpu.h"
 #include "gpu/gpu_internal.h"
 
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 s32 SetVideoMode(s32 mode);
 
 static uint16_t vramImage[512][1024];

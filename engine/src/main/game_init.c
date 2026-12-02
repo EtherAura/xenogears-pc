@@ -13,6 +13,7 @@
 #include "main/menu.h"
 #include "main/dialog.h"
 #include "main/debug_font.h"
+#include "pc_arena.h"
 
 /* debugMenuNames[7] ("Normal Menu", "Member Change", ...), in .data */
 extern char* debugMenuNames[];
@@ -208,7 +209,6 @@ void loadBattleLoader(void) {
     }
 }
 
-int pcVersusRandom(int lo, int hi, int* out); /* port/src/game/battle/versus.c */
 u8 randomInRange(s32 arg0, s32 arg1) {
     u8 lo = arg0;
     u8 hi = arg1;

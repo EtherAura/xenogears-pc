@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""The F1 menu's options table (port/src/ui/options.cpp) as an option's one definition (xg-89ft.46):
+every key a row names and every key a preset sets is the table's, and a setting's row takes its
+label and its value names from it. CPU only, no window.
+
+    python tools/test_options_table.py --ver us|jp [--build DIR]
+
+One fixture, built in <build>/options-table (removed when the run ends, passed or failed), by the
+machinery of tools/test_field_speed_ui.py (the ui target's flags, settings.c, gameplay.c,
+battlespeed.c and fieldspeed.c linked, every other symbol a generated stub that returns 0): it
+#includes options.cpp and sections.cpp whole and builds the Search page's index (opt::searchPage,
+as the menu does when a search needs it): every section's page drawn once, each row recording its
+section, group, label and keys. Where a row's first key is a setting with value names the row's
+table opens and its control is drawn, each drop-down entry recorded under the row; elsewhere no
+table opens and the row stops at its label (so no other control runs on generated stubs).
+
+What is not production code: by hand, the ImGui table and drop-down calls (scripted as above),
+ImGui::GetStyle (zeroed), menu::hint and overrideNote (dropped), l10nText (English), skin.cpp's
+menuPointerNames (its definition, read from skin.cpp, which is not linked), and a few
+module answers the pages ask before any row: presentAspectText ("4:3tv"), the portrait sets
+("original"), and touchMode, perfectWorksOnDisc and regionalCaptionsAvailable (1), so the touch
+pad's, Perfect Works' and the captions' rows are drawn too.
+
+Checks:
+  keys     every key a row of sections.cpp or options.cpp names is in the table, and every key a row
+           of the menu's other files names (its literal keys, read from those sources here);
+  presets  every key a built-in preset sets, and each of Faithful's defaults, is a setting the table
+           tracks, and a value a preset sets is one the setting names, when it has names;
+  labels   every row that names a key carries the label the table gives its first key;
+  names    every drop-down entry under a row is a value name of one of the row's settings;
+  table    every tracked setting has a label, and its default is one of its values when it has
+           names and a fixed default.
+
+Negative controls: the fixture over a copy of a production file with one change must build, run to
+the end, and fail the named check (a control that does not build or run is a failure):
+  missing-key    the table has no dialogue_backlog
+  literal-label  sections.cpp's Dialogue backlog row is row("Backlog", "dialogue_backlog")
+  drifted-names  sections.cpp's Colour row lists names of its own
+  preset-typo    Faithful sets tv_tnt
+
+It proves the table's coverage and the rows' wiring to it; not the menu's look. x86-64 only (the
+generated stubs are assembly). Exit 0 when everything held.
+"""
+
+from __future__ import annotations
+
+import argparse
+import platform
+import re
+import shutil
+import sys
+from pathlib import Path
+
+import l10n
+import test_field_speed_ui as fx
+from build_lock import folder_lock
+
+ROOT = fx.ROOT
+UI = fx.UI
+OPTIONS, SECTIONS = fx.OPTIONS, fx.SECTIONS
+
+TABLE_FX = fx.COMMON + r"""
+#include <map>
+#include <vector>
+// The index's rows whose controls are drawn, and their drop-downs' entries.
+static std::map<size_t, std::vector<std::string>> entriesOf;
+static bool drawn() {
+    using namespace menu::opt;
+    if (mode != MODE_INDEX || entries.empty()) return false;
+    std::vector<const Spec*> specs = specsOf(entries.back().keys.c_str());
+    return !specs.empty() && specs[0]->tracked && specs[0]->names != nullptr && !specs[0]->text();
+}
+namespace skin {
+@SKIN_DATA@
+bool beginCombo(const char*, const char*, ImGuiComboFlags, float) { return drawn(); }
+bool comboItem(const char* label, bool) {
+    if (drawn()) entriesOf[menu::opt::entries.size() - 1].push_back(label);
+    return false;
+}
+void endCombo() {}
+}
+namespace ImGui {
+bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) { return drawn(); }
+ImGuiStyle& GetStyle() { static ImGuiStyle* s = (ImGuiStyle*)calloc(1, sizeof(ImGuiStyle)); return *s; }
+ImGuiIO& GetIO() { static ImGuiIO* io = (ImGuiIO*)calloc(1, sizeof(ImGuiIO)); return *io; }
+}
+namespace menu {
+void hint(const char*, ...) {}
+void overrideNote(const char*) {}
+}
+extern "C" {
+const char* presentAspectText(void) { return "4:3tv"; }
+const char* portraitPackSelected(void) { return "original"; }
+const char* portraitMenuPackSelected(void) { return "original"; }
+const char* portraitBattlePackSelected(void) { return "original"; }
+int touchMode(void) { return 2; }
+int perfectWorksOnDisc(void) { return 1; }
+int regionalCaptionsAvailable(void) { return 1; }
+}
+static std::string clean(std::string s) {
+    for (char& c : s) if (c == '\t' || c == '\n') c = ' ';
+    return s;
+}
+int main(int argc, char** argv) {
+    using namespace menu::opt;
+    // The index, as the Search page makes it (a query matching no row: the filtered pass draws none).
+    snprintf(query, sizeof query, "%s", "\x01");
+    menu::drawSection(menu::SEARCH);
+    for (size_t i = 0; i < entries.size(); i++) {
+        const Entry& e = entries[i];
+        std::string items;
+        for (const std::string& it : entriesOf[i]) items += (items.empty() ? "" : "|") + clean(it);
+        printf("row\t%d\t%s\t%s\t%s\t%s\t%s\n", e.section, clean(e.submenu).c_str(), clean(e.group).c_str(),
+               clean(e.label).c_str(), clean(e.keys).c_str(), items.c_str());
+    }
+    for (const Spec& s : table()) {
+        std::string names, values;
+        for (int i = 0; s.names != nullptr && i < s.count; i++) {
+            names += (i ? "|" : "") + clean(s.names[i]);
+            values += (i ? "|" : "") + (s.texts != nullptr ? std::string(s.texts[i]) : std::to_string(s.values ? s.values[i] : i));
+        }
+        printf("spec\t%s\t%d\t%s\t%d\t%d\t%s\t%s\t%d\t%s\n", s.key.c_str(), s.tracked ? 1 : 0, s.label ? s.label : "",
+               s.text() ? 1 : 0, s.def != nullptr ? 1 : 0, names.c_str(), values.c_str(), s.defValue, s.defText);
+    }
+    for (const Preset& p : presets())
+        for (const PresetValue& v : p.values) printf("preset\t%s\t%s\t%d\t%s\n", p.name, v.key, v.value, v.text ? v.text : "");
+    for (const char* key : faithfulAtDefault) printf("default\t%s\n", key);
+    for (int a = 1; a < argc; a++) {
+        const Spec* s = findSpec(argv[a]);
+        printf("known\t%s\t%d\n", argv[a], s != nullptr ? 1 : 0);
+    }
+    fflush(stdout);
+    return 0;
+}
+"""
+# Data of skin.cpp's (not linked) a table names, as skin.cpp has it.
+SKIN_DATA = re.search(r"^const char\* const menuPointerNames\[MENU_POINTER_COUNT\] = \{.*\};$",
+                      (UI / "skin.cpp").read_text(encoding="utf-8"), re.M)
+fx.TEMPLATES["table"] = TABLE_FX.replace("@SKIN_DATA@", SKIN_DATA.group(0) if SKIN_DATA else "#error no menuPointerNames")
+fx.SOURCES["table"] = [OPTIONS, SECTIONS]
+
+OWN = {OPTIONS.name, SECTIONS.name}
+
+MUTANTS = [
+    ("missing-key", OPTIONS, 'add("dialogue_backlog", N_("Dialogue backlog")',
+     'add("dialogue_backlog_gone", N_("Dialogue backlog")', "keys: every key a row of sections.cpp or options.cpp names"),
+    ("literal-label", SECTIONS, '    opt::specRow("dialogue_backlog");\n',
+     '    if (row("Backlog", "dialogue_backlog")) {}\n', "labels: every row that names a key"),
+    ("drifted-names", SECTIONS, '        int nc = opt::valueChoice("upscale_color", c);\n',
+     '        static const char* const own[] = {"True colour", "15-bit", "15-bit fine", "Raw eight-bit"};\n'
+     '        int nc = choice("##upcolor", own, 4, c);\n', "names: every drop-down entry"),
+    ("preset-typo", OPTIONS, '    {"tv_tint", 0, nullptr},\n', '    {"tv_tnt", 0, nullptr},\n',
+     "presets: every key a built-in preset sets"),
+]
+
+
+# ---- the other files' rows: their literal keys ---------------------------------------------------
+
+def other_row_keys() -> tuple[dict[str, list[str]], list[str]]:
+    """key -> where, for every literal key an opt::row() call of port/src/ui names outside options.cpp and
+    sections.cpp (an argument naming a string constant or a table of strings of its file counts as its
+    strings); and the calls whose keys are computed (not read here)."""
+    keys: dict[str, list[str]] = {}
+    computed: list[str] = []
+    for path in sorted(UI.glob("*.cpp")):
+        if path.name in OWN:
+            continue
+        text = path.read_text(encoding="utf-8")
+        toks = list(l10n.tokens(text))
+        tables = l10n.arrays(toks)
+        consts = dict(re.findall(r'const char (\w+)\[\] = "([^"]*)";', text))
+        for k in range(len(toks) - 3):
+            if toks[k] != ("id", "opt") or toks[k + 3] != ("id", "row") or toks[k + 4] != ("p", "("):
+                continue
+            depth, arg, j, begin, spans = 0, 1, k + 5, k + 5, []
+            while j < len(toks):
+                kind, v = toks[j]
+                if kind == "p" and v in "([{":
+                    depth += 1
+                elif kind == "p" and v in ")]}":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif kind == "p" and v == "," and depth == 0:
+                    spans.append((arg, begin, j))
+                    arg, begin = arg + 1, j + 1
+                j += 1
+            spans.append((arg, begin, j))
+            for n, a, b in spans:
+                if n != 2 or a >= b:
+                    continue
+                found = []
+                for t in toks[a:b]:
+                    if t[0] == "str":
+                        found += t[1].split()
+                    elif t[0] == "id" and t[1] in consts:
+                        found += consts[t[1]].split()
+                    elif t[0] == "id" and t[1] in tables:
+                        for s in l10n.array_at(tables, t[1], a):
+                            found += s.split()
+                if found:
+                    for key in found:
+                        keys.setdefault(key, []).append(path.name)
+                elif not (b == a + 1 and toks[a] == ("id", "nullptr")):
+                    computed.append(f"{path.name}: {' '.join(str(t[1]) for t in toks[a:b])}")
+    return keys, computed
+
+
+# ---- the fixture's records -----------------------------------------------------------------------
+
+class Records:
+    def __init__(self, out: str):
+        self.rows, self.specs, self.presets, self.defaults, self.known = [], {}, [], [], {}
+        for line in out.splitlines():
+            f = line.split("\t")
+            if f[0] == "row" and len(f) == 7:
+                self.rows.append({"section": f[1], "submenu": f[2], "group": f[3], "label": f[4], "keys": f[5].split(),
+                                  "items": [i for i in f[6].split("|") if i]})
+            elif f[0] == "spec" and len(f) == 10:
+                names = f[6].split("|") if f[6] else []
+                self.specs[f[1]] = {"tracked": f[2] == "1", "label": f[3], "text": f[4] == "1", "def": f[5] == "1",
+                                    "names": names, "values": f[7].split("|") if names else [], "default": f[8],
+                                    "defText": f[9]}
+            elif f[0] == "preset" and len(f) == 5:
+                self.presets.append({"preset": f[1], "key": f[2], "value": f[3], "text": f[4]})
+            elif f[0] == "default" and len(f) == 2:
+                self.defaults.append(f[1])
+            elif f[0] == "known" and len(f) == 3:
+                self.known[f[1]] = f[2] == "1"
+
+
+def checks(rec: Records, others: dict[str, list[str]], check) -> None:
+    keyed = [r for r in rec.rows if r["keys"]]
+    missing = sorted({k for r in keyed for k in r["keys"] if k not in rec.specs})
+    check(len(keyed) >= 150 and not missing,
+          f"keys: every key a row of sections.cpp or options.cpp names is in the table ({len(keyed)} rows with keys "
+          f"among {len(rec.rows)} indexed)", f"missing: {missing}")
+    missing = sorted(k for k in others if not rec.known.get(k))
+    check(len(others) >= 20 and not missing,
+          f"keys: every literal key a row of the menu's other files names is in the table ({len(others)} keys)",
+          "; ".join(f"{k} ({', '.join(sorted(set(others[k])))})" for k in missing))
+
+    bad = []
+    for p in rec.presets:
+        s = rec.specs.get(p["key"])
+        if s is None or not s["tracked"]:
+            bad.append(f"{p['preset']}: {p['key']} (not a tracked setting)")
+        elif s["names"] and not s["text"] and p["value"] not in s["values"]:
+            bad.append(f"{p['preset']}: {p['key']}={p['value']} (names {s['values']})")
+    for key in rec.defaults:
+        s = rec.specs.get(key)
+        if s is None or not s["tracked"] or s["def"]:
+            bad.append(f"Faithful's default: {key} (not a tracked setting with a fixed default)")
+    check(len(rec.presets) >= 300 and not bad,
+          f"presets: every key a built-in preset sets is a tracked setting of the table, and its value one the "
+          f"setting names ({len(rec.presets)} values, {len(rec.defaults)} defaults)", "; ".join(bad))
+
+    wrong = [f"{r['label']!r} names {r['keys'][0]}, labelled {rec.specs[r['keys'][0]]['label']!r} in the table"
+             for r in keyed if r["keys"][0] in rec.specs and rec.specs[r["keys"][0]]["label"] != r["label"]]
+    check(not wrong, f"labels: every row that names a key carries its first key's label in the table "
+                     f"({len(keyed)} rows)", "; ".join(wrong))
+
+    listed = [r for r in keyed if r["items"]]
+    drift = []
+    for r in listed:
+        allowed = {n for k in r["keys"] if k in rec.specs for n in rec.specs[k]["names"]}
+        drift += [f"{r['label']}: {i!r}" for i in r["items"] if i not in allowed]
+    check(len(listed) >= 60 and not drift,
+          f"names: every drop-down entry under a setting's row is a value name of the row's settings "
+          f"({len(listed)} rows, {sum(len(r['items']) for r in listed)} entries)", "; ".join(drift))
+
+    bad = []
+    for key, s in rec.specs.items():
+        if s["tracked"] and not s["label"]:
+            bad.append(f"{key}: no label")
+        if s["tracked"] and s["names"] and not s["text"] and not s["def"] and s["default"] not in s["values"]:
+            bad.append(f"{key}: default {s['default']} not among {s['values']}")
+    check(len(rec.specs) >= 150 and not bad,
+          f"table: every tracked setting has a label, and a named one's default is one of its values "
+          f"({len(rec.specs)} entries, {sum(1 for s in rec.specs.values() if not s['tracked'])} named only)",
+          "; ".join(bad))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ver", choices=("us", "jp"), default="us")
+    ap.add_argument("--build", help="a configured build of that version (default build/pc/gates[-jp])")
+    ap.add_argument("--keep", action="store_true", help="keep <build>/options-table (the fixtures, for a debugger)")
+    args = ap.parse_args()
+    build_dir = Path(args.build).resolve() if args.build else ROOT / "build/pc" / ("gates" if args.ver == "us" else "gates-jp")
+    failed: list[str] = []
+
+    def check(ok: bool, what: str, detail: str = "") -> None:
+        print(f"ok    {what}" if ok else f"FAIL  {what}" + (f"\n      {detail.strip()[:3000]}" if detail.strip() else ""))
+        if not ok:
+            failed.append(what)
+
+    others, computed = other_row_keys()
+    print(f"      the other files' rows: {len(others)} literal keys; computed (not read here): "
+          + ("; ".join(computed) if computed else "none"))
+    work = build_dir / "options-table"
+    shutil.rmtree(work, ignore_errors=True)
+    try:
+        if platform.machine() not in ("x86_64", "AMD64"):
+            raise fx.Broken("the generated stubs are x86-64 assembly")
+        cache = (build_dir / "CMakeCache.txt").read_text() if (build_dir / "CMakeCache.txt").is_file() else ""
+        if re.search(rf"^XG_VERSION:\w+={args.ver.upper()}$", cache, re.M) is None:
+            raise fx.Broken(f"{build_dir} is not a configured {args.ver.upper()} build")
+        work.mkdir(parents=True)
+        with folder_lock(build_dir, "options table"):
+            p = fx.run(["cmake", "--build", build_dir, "--target", "ui_buildinfo"], 900)
+        if p.returncode != 0:
+            raise fx.Broken(f"building ui_buildinfo in {build_dir} failed:\n{(p.stdout + p.stderr)[-2000:]}")
+        fixtures = fx.Fixtures(build_dir, work)
+
+        def records(exe: Path) -> Records:
+            env = {"XG_SETTINGS": str(work / "table.ini"), "PATH": "/usr/bin:/bin"}
+            p = fx.run([exe, *sorted(others)], 120, env=env)
+            if p.returncode != 0:
+                raise fx.Broken(f"{exe.parent.name}: exit {p.returncode}\n{p.stdout[-800:]}{p.stderr[-800:]}")
+            return Records(p.stdout)
+
+        exe, n = fixtures.build("table", "table")
+        print(f"      table fixture: production options.cpp and sections.cpp, {n} generated stubs")
+        checks(records(exe), others, check)
+
+        for name, path, old, new, must in MUTANTS:
+            text = path.read_text()
+            if text.count(old) != 1:
+                check(False, f"control {name}: its line is in {path.relative_to(ROOT)} once")
+                continue
+            try:
+                copy = work / f"{name}-{path.name}"
+                copy.write_text(text.replace(old, new))
+                exe, _ = fixtures.build("table", name, {path: copy})
+                missed: list[str] = []
+                checks(records(exe), others, lambda ok, what, detail="": None if ok else missed.append(what))
+                hit = [m for m in missed if m.startswith(must)]
+                check(bool(hit), f"control {name}: built, ran to the end and failed {len(missed)} check(s), among "
+                                 f"them: {hit[0] if hit else must + ' (NOT failed)'}", "; ".join(missed))
+            except fx.Broken as e:
+                check(False, f"control {name}: the changed copy builds and runs to the end (a break is not a catch)",
+                      str(e))
+    except fx.Broken as e:
+        check(False, "the fixture builds and runs", str(e))
+    finally:
+        if not args.keep:
+            shutil.rmtree(work, ignore_errors=True)
+
+    print(f"options table ({args.ver}): " + ("passed" if not failed else f"{len(failed)} FAILED"))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

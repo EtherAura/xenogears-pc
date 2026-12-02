@@ -34,6 +34,7 @@
 
 #include "system.h"
 #include "cores.h"
+#include "env.h"
 
 #if defined(__linux__) && defined(__GLIBC__)
 #define STALL_BACKTRACE 1
@@ -384,7 +385,7 @@ void stallInit(void) {
         return;
     }
     done = 1;
-    if (stallSetup(getenv("XG_STALL_MS")) == 0) {
+    if (stallSetup(envText("XG_STALL_MS")) == 0) {
         return;
     }
     SDL_Thread* t = hostThreadCreate(watch, "stall watch", NULL);

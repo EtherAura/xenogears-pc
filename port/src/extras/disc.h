@@ -70,6 +70,10 @@ int xgDiscEntryDir(const XgDisc* d, int index, int* dir, int* file);
  * (the group's extent for a group). malloc'd; NULL on a read error or an
  * empty entry. */
 uint8_t* xgDiscReadEntry(XgDisc* d, int index, int* size);
+/* File `file` (from 1) of directory `dir` read whole, as xgDiscReadEntry reads it (whole
+ * sectors, malloc'd; *size the file's bytes): NULL when the disc has no such file, or (cap > 0)
+ * it is empty, a group or over `cap` bytes. The extras' one file reader (xg-89ft.50). */
+uint8_t* xgDiscReadFile(XgDisc* d, int dir, int file, int cap, int* size);
 /* Raw sectors' user data (2048 bytes each), malloc'd. */
 uint8_t* xgDiscReadSectors(XgDisc* d, int lba, int count);
 /* One raw 2352-byte sector (sync, header, subheader, data): XA audio is

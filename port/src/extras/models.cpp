@@ -61,6 +61,7 @@
 #include "library.h"
 #include "entity_names.h"
 #include "bookmark_source.h"
+#include "bookmark_words.h"
 #include "export_provenance.h"
 
 extern "C" {
@@ -78,7 +79,8 @@ namespace {
 using namespace extras;
 
 enum Source { SRC_GEARS, SRC_BATTLE, SRC_ENEMIES, SRC_ARENAS, SRC_FIELDS, SRC_WORLD, SRC_BATTLING, SRC_COUNT };
-const char* const sourceIds[SRC_COUNT] = {"gears", "battle", "enemies", "arenas", "fields", "world", "battling"};
+const auto& sourceIds = modelSourceIds; // bookmark_words.h, in Source order
+static_assert(sizeof modelSourceIds / sizeof modelSourceIds[0] == SRC_COUNT, "a source id each");
 const char* const sourceNames[SRC_COUNT] = {N_("Gears"), N_("Battle"), N_("Enemies"), N_("Arenas"), N_("Fields"), N_("World map"),
                                             N_("Battling")};
 
@@ -197,24 +199,10 @@ std::string discTag() {
 }
 
 std::vector<uint8_t> readFile(int dir, int file) {
-    std::vector<uint8_t> out;
-    XgDisc* d = disc();
-    int index = d != nullptr ? xgDiscFileEntry(d, dir, file) : -1;
-    if (index < 0) {
-        return out;
-    }
-    XgEntry e = xgDiscEntry(d, index);
-    if (e.size <= 0 || e.size > (24 << 20)) {
-        return out;
-    }
-    int size = 0;
-    uint8_t* data = xgDiscReadEntry(d, index, &size);
-    if (data != nullptr) {
-        out.assign(data, data + e.size);
-        out.resize((size_t)e.size + 64, 0); // readers run a little past the end
-        out.resize((size_t)e.size);
-        free(data);
-    }
+    std::vector<uint8_t> out = readDiscFile(disc(), dir, file, 24 << 20);
+    size_t size = out.size();
+    out.resize(size + 64, 0); // readers run a little past the end
+    out.resize(size);
     return out;
 }
 
@@ -1696,17 +1684,7 @@ void modelOptions() {
 void openWith(bool animations) {
     S = new State;
     S->animations = animations;
-    for (int i = 0; i < 2; i++) {
-        const char* p = cdSwapPath(i);
-        if (p != nullptr && p[0] != '\0') {
-            const char* why = nullptr;
-            XgDisc* d = xgDiscOpen(p, &why);
-            if (d != nullptr) {
-                S->discs.push_back(d);
-            }
-        }
-    }
-    std::sort(S->discs.begin(), S->discs.end(), [](XgDisc* a, XgDisc* b) { return xgDiscNumber(a) < xgDiscNumber(b); });
+    S->discs = openDriveDiscs();
     if (S->discs.empty()) {
         error("No Xenogears disc image found");
     }
@@ -1811,460 +1789,494 @@ bool back() {
     return true;
 }
 
-bool onOff(const char* arg) {
-    return strcmp(arg, "off") != 0 && strcmp(arg, "0") != 0;
+bool sectionVerb(const Args& a) {
+    if (slots.select(a.text, S, openedModels)) setSource(a.i());
+    S->flat = true;
+    return true;
 }
-
-bool command(const char* cmd, const char* arg) {
-    if (!strcmp(cmd, "section")) {
-        for (int src = 0; src < SRC_COUNT; ++src) if (!strcmp(arg, sourceIds[src])) {
-            if (slots.select(arg, S, openedModels)) setSource(src);
-            S->flat = true; return true;
-        }
-        return false;
-    }
-    if (!strcmp(cmd, "character")) { S->characterStep = atoi(arg); return true; }
-    if (!strcmp(cmd, "cycle")) { cycleAnimation(atoi(arg)); return true; }
-    if (!strcmp(cmd, "options")) { S->optionsRequested = true; return true; }
-    if (!strcmp(cmd, "focus")) { setFocused(onOff(arg)); return S->focused == onOff(arg); }
-    if (!strcmp(cmd, "toggle")) { if (S->scene) S->playing = !S->playing; return true; }
-    if (!strcmp(cmd, "fit")) { if (S->scene) frame(); return true; }
-    if (strcmp(cmd, "image") == 0) {
-        int i = addDisc(arg);
-        if (i < 0) return false;
-        S->exactDisc = true;
-        selectDisc(i, true);
-        return true;
-    }
-    bool built = S->scene != nullptr && xgSceneBuilt(S->scene);
-    if (!built && (strcmp(cmd, "seek") == 0 || strcmp(cmd, "step") == 0 || strcmp(cmd, "anim") == 0)) {
-        fprintf(stderr, "extras: models: %s: no model shown\n", cmd);
-        return true;
-    }
-    if (strcmp(cmd, "source") == 0) {
-        for (int s = 0; s < SRC_COUNT; s++) {
-            if (strcmp(arg, sourceIds[s]) == 0) {
-                if (S->source != s) setSource(s);
-                return true;
-            }
-        }
-        return false;
-    }
-    if (strcmp(cmd, "disc") == 0) {
-        int n = atoi(arg);
-        for (int i = 0; i < (int)S->discs.size(); i++) {
-            if (xgDiscNumber(S->discs[(size_t)i]) == n) {
-                S->exactDisc = true;
-                selectDisc(i, true);
-                return true;
-            }
-        }
-        return false;
-    }
-    if (strcmp(cmd, "item") == 0) {
-        int n = atoi(arg);
-        S->scrollTo = n;
-        return choose(n);
-    }
-    if (strcmp(cmd, "field") == 0) {
-        int n = 0, k = 0;
-        if (sscanf(arg, "%d %d", &n, &k) != 2) {
-            return false;
-        }
-        setSource(SRC_FIELDS);
-        if (n < 0 || n >= (int)S->fieldOpen.size()) {
-            return false;
-        }
-        S->fieldOpen[(size_t)n] = true;
-        std::vector<Item> rows = fieldRows();
-        for (int r = 0; r < (int)rows.size(); r++) {
-            if (!rows[(size_t)r].fieldRow && rows[(size_t)r].a == n && rows[(size_t)r].b == k) {
-                S->scrollTo = r;
-                return choose(r);
-            }
-        }
-        return false;
-    }
-    if (strcmp(cmd, "world") == 0) {
-        int c = 0, k = 0;
-        if (sscanf(arg, "%d %d", &c, &k) != 2) {
-            return false;
-        }
-        setSource(SRC_WORLD);
-        if (c < 0 || c >= (int)S->worldOpen.size()) {
-            return false;
-        }
-        S->worldOpen[(size_t)c] = true;
-        std::vector<Item> rows = worldRows();
-        for (int r = 0; r < (int)rows.size(); r++) {
-            if (!rows[(size_t)r].fieldRow && rows[(size_t)r].a == c && rows[(size_t)r].b == k) {
-                S->scrollTo = r;
-                return choose(r);
-            }
-        }
-        return false;
-    }
-    if (strcmp(cmd, "anim") == 0) {
-        playAnim(atoi(arg));
-        S->playing = false;
-        return true;
-    }
-    if (strcmp(cmd, "play") == 0 || strcmp(cmd, "pause") == 0) {
-        S->playing = cmd[1] == 'l';
-        return true;
-    }
-    if (strcmp(cmd, "seek") == 0) {
-        S->playing = false;
-        S->clock = 0;
-        xgSceneSeek(S->scene, atoi(arg));
-        S->dirty = true;
-        return true;
-    }
-    if (strcmp(cmd, "morph") == 0) {
-        int target = 0, weight = 0, ticks = 0;
-        if (sscanf(arg, "%d %d %d", &target, &weight, &ticks) < 2 || S->scene == nullptr) {
-            return false;
-        }
-        xgSceneSetMorph(S->scene, target, weight, ticks);
-        S->morphTarget = target;
-        S->morphRemaining = 0; /* scripts advance with `step` */
-        S->dirty = true;
-        return true;
-    }
-    if (strcmp(cmd, "morphticks") == 0) {
-        S->morphTicks = std::max(1, std::min(120, atoi(arg)));
-        return true;
-    }
-    if (strcmp(cmd, "step") == 0) {
-        S->playing = false;
-        S->clock = 0;
-        xgSceneTick(S->scene, arg[0] != '\0' ? atoi(arg) : 1);
-        S->dirty = true;
-        return true;
-    }
-    if (strcmp(cmd, "loop") == 0) {
-        S->loop = onOff(arg);
-        return true;
-    }
-    if (strcmp(cmd, "elapsed") == 0) {
-        // Feed the real playback clock without depending on the test host's
-        // render speed. Subsequent UI draws stay paused; fractional time and
-        // pending ticks carry between calls exactly as in normal playback.
-        S->playing = true;
-        advance(atof(arg));
-        S->playing = false;
-        return true;
-    }
-    if (strcmp(cmd, "view") == 0) {
-        float zoom = S->cam.zoom;
-        sscanf(arg, "%d %d %f", &S->cam.yaw, &S->cam.pitch, &zoom);
-        S->cam.zoom = zoom;
-        S->dirty = true;
-        return true;
-    }
-    if (strcmp(cmd, "tab") == 0) {
-        S->tab = S->wantTab = strcmp(arg, "textures") == 0 ? 1 : 0;
-        if (S->tab == 1) S->optionsRequested = true;
-        return true;
-    }
-    if (strcmp(cmd, "page") == 0) {
-        S->page = std::max(0, std::min(atoi(arg), (int)S->pages.size() - 1));
-        return true;
-    }
-    if (strcmp(cmd, "textures") == 0 || strcmp(cmd, "edges") == 0 || strcmp(cmd, "shadow") == 0) {
-        bool on = onOff(arg);
-        (cmd[0] == 't' ? S->textures : cmd[0] == 'e' ? S->edges : S->shadow) = on;
-        if (S->scene != nullptr) {
-            xgSceneSetShadow(S->scene, S->shadow);
-        }
-        S->dirty = true;
-        return true;
-    }
-    if (strcmp(cmd, "light") == 0) {
-        S->lightView = strcmp(arg, "view") == 0;
-        S->dirty = true;
-        return true;
-    }
-    if (strcmp(cmd, "export") == 0) {
-        if (strcmp(arg, "glb") == 0 || strcmp(arg, "glball") == 0) {
-            exportGlb(strcmp(arg, "glball") == 0);
-        } else if (strcmp(arg, "png") == 0) {
-            if (S->pages.empty() && S->scene != nullptr) {
-                S->pages.resize(64);
-                S->pages.resize((size_t)xgScenePages(S->scene, S->pages.data(), 64));
-            }
-            exportPage();
-        } else {
-            return false;
-        }
-        return true;
-    }
-    if (strcmp(cmd, "vmscan") == 0) {
-        // Every model of the list: each program decoded op by op as one copy
-        // of the VM reads it ("battle": the battle's); where the decoding
-        // stops, and how many programs use each op.
-        int src = S->source, total = 0, clean = 0, battleOps = 0, stops = 0;
-        int battle = strcmp(arg, "battle") == 0;
-        std::vector<int> with(256, 0);
-        std::vector<Item> rows = rowsFor(src);
-        static uint16_t words[0x4000];
-        for (const Item& it : rows) {
-            if (it.fieldRow || !load(it)) {
-                continue;
-            }
-            for (int p = 0; p < S->info.animations; p++) {
-                int n = xgSceneProgram(S->scene, p, words, 0x4000);
-                int at = 0, sawBattle = 0;
-                std::vector<bool> seen(256, false);
-                while (at < n) {
-                    int op = words[at] & 0xFF;
-                    int len = xgMechaOpLength(words + at, n - at, battle);
-                    if (len <= 0) {
-                        break;
-                    }
-                    sawBattle |= xgMechaOpBattleOnly(op);
-                    if (!seen[(size_t)op]) {
-                        seen[(size_t)op] = true;
-                        with[(size_t)op]++;
-                    }
-                    at += len;
-                }
-                total++;
-                clean += at >= n;
-                stops += at < n;
-                battleOps += sawBattle;
-                if (at < n) {
-                    fprintf(stderr, "extras: vmscan: %s program %d: stops at +%04X (op %02X) of %d words\n",
-                            it.title.c_str(), p, at * 2, words[at] & 0xFF, n);
-                }
-            }
-        }
-        fprintf(stderr, "extras: vmscan: %s: %d programs, %d decoded to their end, %d stop, %d with battle-only ops\n",
-                sourceIds[src], total, clean, stops, battleOps);
-        std::string h;
-        for (int op = 0; op < 256; op++) {
-            if (with[(size_t)op] > 0) {
-                char b[24];
-                snprintf(b, sizeof(b), " %02X:%d", op, with[(size_t)op]);
-                h += b;
-            }
-        }
-        fprintf(stderr, "extras: vmscan: programs using each op:%s\n", h.c_str());
-        return true;
-    }
-    if (strcmp(cmd, "rigscan") == 0) {
-        int ticks = 120, first = 0, limit = 1, row = 0, candidates = 0;
-        sscanf(arg, "%d %d %d", &ticks, &first, &limit);
-        ticks = std::max(1, std::min(ticks, 3000));
-        for (const Item& it : rowsFor(S->source)) {
-            if (it.fieldRow || row++ < first) continue;
-            if (limit-- <= 0) break;
-            if (!load(it)) continue;
-            for (int a = 0; a < S->info.animations; a++) {
-                uint16_t words[0x4000];
-                int n = xgSceneProgram(S->scene, a, words, 0x4000), at = 0;
-                bool split = false;
-                while (at < n) {
-                    int length = xgMechaOpLength(words + at, n - at, xgSceneBattle(S->scene));
-                    if (length <= 0) break;
-                    split |= (words[at] & 0xff) == 0x15;
-                    at += length;
-                }
-                if (!split) continue;
-                candidates++;
-                char why[160];
-                prepareExtra(S->scene, a);
-                if (!xgScenePlay(S->scene, a, why, sizeof(why))) continue;
-                int peak = 0, firstSpawn = -1;
-                for (int f = 0; f <= ticks; f++) {
-                    XgSceneRig rigs[XG_SCENE_MAX_RIGS];
-                    if (f > 0) xgSceneTick(S->scene, 1);
-                    int count = xgSceneRigs(S->scene, rigs, XG_SCENE_MAX_RIGS);
-                    peak = std::max(peak, count);
-                    for (int k = 0; k < count; k++) {
-                        if (rigs[k].slot >= 19 && rigs[k].slot < 31 && firstSpawn < 0) firstSpawn = f;
-                    }
-                }
-                fprintf(stderr, "extras: rigscan: %s program %d: peak %d rigs, first spawn %d, extra 2A/%03X\n",
-                        it.title.c_str(), a, peak, firstSpawn, xgSceneProgramExtraFile(S->scene, a));
-            }
-        }
-        fprintf(stderr, "extras: rigscan: %d programs with direct splits sampled\n", candidates);
-        S->playing = false;
-        S->dirty = true;
-        return true;
-    }
-    if (strcmp(cmd, "stress") == 0) {
-        // Every model of the list, every program played `arg` ticks (the
-        // VM's robustness in the sandbox): how many stop, loop, miss keyframes.
-        int ticks = 120, first = 0, limit = 0x7FFFFFFF;
-        sscanf(arg, "%d %d %d", &ticks, &first, &limit);
-        int programs = 0, stopped = 0, missing = 0, models = 0, row = 0;
-        for (const Item& it : rowsFor(S->source)) {
-            if (row++ < first) {
-                continue;
-            }
-            if (models >= limit) {
-                break;
-            }
-            if (it.fieldRow || !load(it)) {
-                continue;
-            }
-            models++;
-            for (int p = 0; p < S->info.animations; p++) {
-                char why[128];
-                fprintf(stderr, "extras: stress: %s program %d\n", it.title.c_str(), p);
-                prepareExtra(S->scene, p);
-                if (!xgScenePlay(S->scene, p, why, sizeof(why))) {
-                    continue;
-                }
-                xgSceneTick(S->scene, ticks);
-                XgVmState vm;
-                xgSceneVm(S->scene, &vm);
-                programs++;
-                stopped += vm.stopped;
-                missing += vm.missingKeyframes;
-            }
-        }
-        fprintf(stderr, "extras: stress: %s: %d models, %d programs played %d ticks: %d at their end, %d naming "
-                        "keyframes their files lack\n",
-                sourceIds[S->source], models, programs, ticks, stopped, missing);
-        return true;
-    }
-    if (strcmp(cmd, "disasm") == 0) {
-        // A program as the running copy of the VM reads it, on stderr.
-        static uint16_t words[0x4000];
-        int anim = atoi(arg), battle = S->scene != nullptr && xgSceneBattle(S->scene);
-        int n = S->scene != nullptr ? xgSceneProgram(S->scene, anim, words, 0x4000) : 0;
-        fprintf(stderr, "extras: disasm: program %d, %d words, %s VM; extra file %d\n", anim, n,
-                battle ? "battle" : "field", S->scene != nullptr ? xgSceneProgramExtraFile(S->scene, anim) : -1);
-        for (int at = 0; at < n;) {
-            char text[128];
-            int len = xgMechaDisasm(words + at, n - at, battle, text, sizeof(text));
-            fprintf(stderr, "extras: disasm:   %04X  %s\n", at * 2, text);
-            if (len <= 0) {
-                break;
-            }
-            at += len;
-        }
-        return true;
-    }
-    if (strcmp(cmd, "vram") == 0) {
-        // The scene's VRAM (1024 x 512 halfwords, as XG_DUMP_VRAM's .bin) for tests.
-        FILE* f = S->scene != nullptr ? fopen(arg, "wb") : nullptr;
-        if (f != nullptr) {
-            fwrite(xgVgpuVram(xgSceneGpu(S->scene)), 2, XG_VRAM_W * XG_VRAM_H, f);
-            fclose(f);
-        }
-        fprintf(stderr, "extras: models: VRAM %s %s\n", f != nullptr ? "written to" : "not written:", arg);
-        return true;
-    }
-    if (strcmp(cmd, "info") == 0) {
-        fprintf(stderr, "extras: models: playback playing %d loop %d\n", S->playing, S->loop);
-        fprintf(stderr, "extras: models: source %s disc %d: %s; field %d section %d member %d\n",
-                xgDiscRegion(disc()), xgDiscNumber(disc()), xgDiscPath(disc()),
-                S->shownSrc == SRC_FIELDS ? S->shown.a : -1, S->shownSrc == SRC_FIELDS ? 2 : -1,
-                S->shownSrc == SRC_FIELDS ? S->shown.b : -1);
-        if (S->scene == nullptr || !xgSceneBuilt(S->scene)) {
-            fprintf(stderr, "extras: models: nothing shown%s%s\n", S->why.empty() ? "" : ": ", S->why.c_str());
+bool characterVerb(const Args& a) { S->characterStep = a.i(); return true; }
+bool cycleVerb(const Args& a) { cycleAnimation(a.i()); return true; }
+bool optionsVerb(const Args&) { S->optionsRequested = true; return true; }
+bool focused() { return S->focused; }
+bool toggleVerb(const Args&) { if (S->scene) S->playing = !S->playing; return true; }
+bool fitVerb(const Args&) { if (S->scene) frame(); return true; }
+bool imageVerb(const Args& a) {
+    int i = addDisc(a.text);
+    if (i < 0) return false;
+    S->exactDisc = true;
+    selectDisc(i, true);
+    return true;
+}
+// seek, step and anim: said and taken (a script goes on) while no model is shown.
+bool shown(const char* verb) {
+    if (S->scene != nullptr && xgSceneBuilt(S->scene)) return true;
+    fprintf(stderr, "extras: models: %s: no model shown\n", verb);
+    return false;
+}
+bool sourceVerb(const Args& a) {
+    if (S->source != a.i()) setSource(a.i());
+    return true;
+}
+bool discVerb(const Args& a) {
+    for (int i = 0; i < (int)S->discs.size(); i++) {
+        if (xgDiscNumber(S->discs[(size_t)i]) == a.i()) {
+            S->exactDisc = true;
+            selectDisc(i, true);
             return true;
         }
-        fprintf(stderr, "extras: models: camera yaw %d pitch %d zoom %.3f\n", S->cam.yaw, S->cam.pitch, S->cam.zoom);
-        XgVmState vm;
-        xgSceneVm(S->scene, &vm);
-        int drawn = xgSceneDraw(S->scene, &S->cam);
-        fprintf(stderr, "extras: models: %d primitives drawn (screen %dx%d, distance %.0f, target %.0f %.0f %.0f)\n",
-                drawn, S->cam.w, S->cam.h, (double)S->cam.distance, (double)S->cam.target[0],
-                (double)S->cam.target[1], (double)S->cam.target[2]);
-        fprintf(stderr,
-                "extras: models: %s: %d parts, %d polygons, %d bones, %d animations; bounds (%.0f %.0f %.0f)-(%.0f "
-                "%.0f %.0f); animation %d frame %d length %d; vm pc %d op %04X wait %d loops %d tracks %d stopped %d "
-                "event %d bones shown %d missing keyframes %d\n",
-                S->shown.title.c_str(), S->info.parts, S->info.polygons, S->info.bones, S->info.animations,
-                (double)S->info.min[0], (double)S->info.min[1], (double)S->info.min[2], (double)S->info.max[0],
-                (double)S->info.max[1], (double)S->info.max[2], S->anim, xgSceneFrame(S->scene), S->length, vm.pc,
-                vm.words[0], vm.wait, vm.loops, vm.tracks, vm.stopped, vm.eventFrame, vm.visibleBones,
-                vm.missingKeyframes);
-        if (xgSceneBattling(S->scene)) {
-            XgBattlingTiming timing = {};
-            xgSceneBattlingTiming(S->scene, S->anim, &timing);
-            fprintf(stderr, "extras: models: timing %s frames %d speed %d/16 blend %d; clock %.9f ticks/s %.9f\n",
-                    timing.native ? "native" : "raw", timing.frames, timing.speed, timing.blend,
-                    S->clock, stepRate(S->shownSrc));
-        }
-        int morphs = xgSceneMorphCount(S->scene);
-        if (morphs > 0) {
-            fprintf(stderr, "extras: models: %d MIMe targets, weights", morphs);
-            for (int i = 0; i < morphs; i++) {
-                fprintf(stderr, " %d", xgSceneMorphWeight(S->scene, i));
-            }
-            fprintf(stderr, "\n");
-        }
-        return true;
-    }
-    if (strcmp(cmd, "pose") == 0) {
-        XgSceneBone bones[256];
-        int count = S->scene != nullptr ? xgSceneBones(S->scene, bones, 256) : 0;
-        FILE* f = fopen(arg, "w");
-        if (f == nullptr) {
-            return true;
-        }
-        fprintf(f, "{\"frame\":%d,\"bones\":[", S->scene != nullptr ? xgSceneFrame(S->scene) : 0);
-        for (int i = 0; i < count; i++) {
-            XgSceneBone& b = bones[i];
-            fprintf(f, "%s{\"parent\":%d,\"enabled\":%d,\"m\":[", i ? "," : "", b.parent, b.enabled);
-            for (int r = 0; r < 3; r++) {
-                fprintf(f, "%s[%.9g,%.9g,%.9g]", r ? "," : "", b.m[r][0], b.m[r][1], b.m[r][2]);
-            }
-            fprintf(f, "],\"t\":[%.9g,%.9g,%.9g]}", b.t[0], b.t[1], b.t[2]);
-        }
-        fprintf(f, "],\"morph_parts\":[");
-        if (S->scene != nullptr && xgSceneBuilt(S->scene)) {
-            XgScenePart parts[512];
-            int n = xgSceneParts(S->scene, parts, 512), first = 1;
-            xgSceneEnter(S->scene);
-            for (int p = 0; p < n; p++) {
-                int targets[512];
-                int m = xgScenePartMorphs(S->scene, parts[p].block, targets, 512);
-                if (m <= 0) continue;
-                int v = xgScenePartVertices(parts[p].block, nullptr, 0);
-                std::vector<float> xyz((size_t)v * 3);
-                xgScenePartVertices(parts[p].block, xyz.data(), v);
-                fprintf(f, "%s{\"part\":%d,\"targets\":[", first ? "" : ",", p);
-                first = 0;
-                for (int k = 0; k < m; k++) fprintf(f, "%s%d", k ? "," : "", targets[k]);
-                fprintf(f, "],\"weights\":[");
-                for (int k = 0; k < m; k++) fprintf(f, "%s%d", k ? "," : "", xgSceneMorphWeight(S->scene, targets[k]));
-                fprintf(f, "],\"vertices\":[");
-                for (int k = 0; k < v; k++) fprintf(f, "%s[%.9g,%.9g,%.9g]", k ? "," : "", xyz[3*k], xyz[3*k+1], xyz[3*k+2]);
-                fprintf(f, "]}");
-            }
-            xgSceneLeave(S->scene);
-        }
-        fprintf(f, "],\"rigs\":[");
-        if (S->scene != nullptr && xgSceneBuilt(S->scene)) {
-            XgSceneRig rigs[XG_SCENE_MAX_RIGS];
-            int n = xgSceneRigs(S->scene, rigs, XG_SCENE_MAX_RIGS);
-            for (int p = 0; p < n; p++) {
-                XgSceneBone rigBones[256];
-                int v = xgSceneRigBones(S->scene, &rigs[p], rigBones, 256);
-                fprintf(f, "%s{\"slot\":%d,\"generation\":%u,\"source\":%d,\"bones\":[", p ? "," : "",
-                        rigs[p].slot, rigs[p].generation, rigs[p].source);
-                for (int k = 0; k < v; k++) {
-                    const XgSceneBone& b = rigBones[k];
-                    fprintf(f, "%s{\"parent\":%d,\"geometry\":%d,\"enabled\":%d,\"m\":[", k ? "," : "", b.parent, b.geometry, b.enabled);
-                    for (int r = 0; r < 3; r++) fprintf(f, "%s[%.9g,%.9g,%.9g]", r ? "," : "", b.m[r][0], b.m[r][1], b.m[r][2]);
-                    fprintf(f, "],\"t\":[%.9g,%.9g,%.9g]}", b.t[0], b.t[1], b.t[2]);
-                }
-                fprintf(f, "]}");
-            }
-        }
-        fprintf(f, "]}\n");
-        fclose(f);
-        return true;
     }
     return false;
 }
+bool itemVerb(const Args& a) {
+    S->scrollTo = a.i();
+    return choose(a.i());
+}
+// "field <field> <model>", "world <chapter> <model>": a model of the expanded group.
+bool fieldVerb(const Args& a) {
+    int n = a.i(0), k = a.i(1);
+    setSource(SRC_FIELDS);
+    if (n < 0 || n >= (int)S->fieldOpen.size()) {
+        return false;
+    }
+    S->fieldOpen[(size_t)n] = true;
+    std::vector<Item> rows = fieldRows();
+    for (int r = 0; r < (int)rows.size(); r++) {
+        if (!rows[(size_t)r].fieldRow && rows[(size_t)r].a == n && rows[(size_t)r].b == k) {
+            S->scrollTo = r;
+            return choose(r);
+        }
+    }
+    return false;
+}
+bool worldVerb(const Args& a) {
+    int c = a.i(0), k = a.i(1);
+    setSource(SRC_WORLD);
+    if (c < 0 || c >= (int)S->worldOpen.size()) {
+        return false;
+    }
+    S->worldOpen[(size_t)c] = true;
+    std::vector<Item> rows = worldRows();
+    for (int r = 0; r < (int)rows.size(); r++) {
+        if (!rows[(size_t)r].fieldRow && rows[(size_t)r].a == c && rows[(size_t)r].b == k) {
+            S->scrollTo = r;
+            return choose(r);
+        }
+    }
+    return false;
+}
+bool animVerb(const Args& a) {
+    if (!shown("anim")) return true;
+    playAnim(a.i());
+    S->playing = false;
+    return true;
+}
+bool playVerb(const Args&) {
+    S->playing = true;
+    return true;
+}
+bool pauseVerb(const Args&) {
+    S->playing = false;
+    return true;
+}
+bool seekVerb(const Args& a) {
+    if (!shown("seek")) return true;
+    S->playing = false;
+    S->clock = 0;
+    xgSceneSeek(S->scene, a.i());
+    S->dirty = true;
+    return true;
+}
+// <target> <weight> [ticks]: a MIMe target's weight (scripts advance with `step`).
+bool morphVerb(const Args& a) {
+    if (S->scene == nullptr) {
+        return false;
+    }
+    xgSceneSetMorph(S->scene, a.i(0), a.i(1), a.i(2));
+    S->morphTarget = a.i(0);
+    S->morphRemaining = 0;
+    S->dirty = true;
+    return true;
+}
+bool morphTicksVerb(const Args& a) {
+    S->morphTicks = std::max(1, std::min(120, a.i()));
+    return true;
+}
+bool stepVerb(const Args& a) {
+    if (!shown("step")) return true;
+    S->playing = false;
+    S->clock = 0;
+    xgSceneTick(S->scene, a.i());
+    S->dirty = true;
+    return true;
+}
+bool loopVerb(const Args& a) {
+    S->loop = a.on();
+    return true;
+}
+// Feed the real playback clock without depending on the test host's render speed.
+// Subsequent UI draws stay paused; fractional time and pending ticks carry between
+// calls exactly as in normal playback.
+bool elapsedVerb(const Args& a) {
+    S->playing = true;
+    advance(a.value[0]);
+    S->playing = false;
+    return true;
+}
+bool viewVerb(const Args& a) { // yaw [pitch [zoom]]
+    S->cam.yaw = a.i(0);
+    if (a.given >= 2) S->cam.pitch = a.i(1);
+    if (a.given >= 3) S->cam.zoom = a.f(2);
+    S->dirty = true;
+    return true;
+}
+bool tabVerb(const Args& a) {
+    S->tab = S->wantTab = a.i(); // modelTabIds: model, textures
+    if (S->tab == 1) S->optionsRequested = true;
+    return true;
+}
+bool pageVerb(const Args& a) {
+    S->page = std::max(0, std::min(a.i(), (int)S->pages.size() - 1));
+    return true;
+}
+bool drawn(bool& what, bool on) {
+    what = on;
+    if (S->scene != nullptr) {
+        xgSceneSetShadow(S->scene, S->shadow);
+    }
+    S->dirty = true;
+    return true;
+}
+bool texturesVerb(const Args& a) { return drawn(S->textures, a.on()); }
+bool edgesVerb(const Args& a) { return drawn(S->edges, a.on()); }
+bool shadowVerb(const Args& a) { return drawn(S->shadow, a.on()); }
+bool lightVerb(const Args& a) {
+    S->lightView = a.i() == 1; // modelLightIds: fixed, view
+    S->dirty = true;
+    return true;
+}
+const char* const exportIds[] = {"glb", "glball", "png"};
+bool exportVerb(const Args& a) {
+    if (a.i() < 2) {
+        exportGlb(a.i() == 1);
+    } else {
+        if (S->pages.empty() && S->scene != nullptr) {
+            S->pages.resize(64);
+            S->pages.resize((size_t)xgScenePages(S->scene, S->pages.data(), 64));
+        }
+        exportPage();
+    }
+    return true;
+}
+
+// ---- diagnostics (scripted runs) ----------------------------------------------------------------
+
+bool vmscanVerb(const Args& a) {
+    // Every model of the list: each program decoded op by op as one copy
+    // of the VM reads it ("battle": the battle's); where the decoding
+    // stops, and how many programs use each op.
+    int src = S->source, total = 0, clean = 0, battleOps = 0, stops = 0;
+    int battle = strcmp(a.text, "battle") == 0;
+    std::vector<int> with(256, 0);
+    std::vector<Item> rows = rowsFor(src);
+    static uint16_t words[0x4000];
+    for (const Item& it : rows) {
+        if (it.fieldRow || !load(it)) {
+            continue;
+        }
+        for (int p = 0; p < S->info.animations; p++) {
+            int n = xgSceneProgram(S->scene, p, words, 0x4000);
+            int at = 0, sawBattle = 0;
+            std::vector<bool> seen(256, false);
+            while (at < n) {
+                int op = words[at] & 0xFF;
+                int len = xgMechaOpLength(words + at, n - at, battle);
+                if (len <= 0) {
+                    break;
+                }
+                sawBattle |= xgMechaOpBattleOnly(op);
+                if (!seen[(size_t)op]) {
+                    seen[(size_t)op] = true;
+                    with[(size_t)op]++;
+                }
+                at += len;
+            }
+            total++;
+            clean += at >= n;
+            stops += at < n;
+            battleOps += sawBattle;
+            if (at < n) {
+                fprintf(stderr, "extras: vmscan: %s program %d: stops at +%04X (op %02X) of %d words\n",
+                        it.title.c_str(), p, at * 2, words[at] & 0xFF, n);
+            }
+        }
+    }
+    fprintf(stderr, "extras: vmscan: %s: %d programs, %d decoded to their end, %d stop, %d with battle-only ops\n",
+            sourceIds[src], total, clean, stops, battleOps);
+    std::string h;
+    for (int op = 0; op < 256; op++) {
+        if (with[(size_t)op] > 0) {
+            char b[24];
+            snprintf(b, sizeof(b), " %02X:%d", op, with[(size_t)op]);
+            h += b;
+        }
+    }
+    fprintf(stderr, "extras: vmscan: programs using each op:%s\n", h.c_str());
+    return true;
+}
+// [ticks [first [count]]]: the programs with direct splits (op 15) played, their rigs counted.
+bool rigscanVerb(const Args& in) {
+    int ticks = in.i(0), first = in.i(1), limit = in.i(2), row = 0, candidates = 0;
+    ticks = std::max(1, std::min(ticks, 3000));
+    for (const Item& it : rowsFor(S->source)) {
+        if (it.fieldRow || row++ < first) continue;
+        if (limit-- <= 0) break;
+        if (!load(it)) continue;
+        for (int a = 0; a < S->info.animations; a++) {
+            uint16_t words[0x4000];
+            int n = xgSceneProgram(S->scene, a, words, 0x4000), at = 0;
+            bool split = false;
+            while (at < n) {
+                int length = xgMechaOpLength(words + at, n - at, xgSceneBattle(S->scene));
+                if (length <= 0) break;
+                split |= (words[at] & 0xff) == 0x15;
+                at += length;
+            }
+            if (!split) continue;
+            candidates++;
+            char why[160];
+            prepareExtra(S->scene, a);
+            if (!xgScenePlay(S->scene, a, why, sizeof(why))) continue;
+            int peak = 0, firstSpawn = -1;
+            for (int f = 0; f <= ticks; f++) {
+                XgSceneRig rigs[XG_SCENE_MAX_RIGS];
+                if (f > 0) xgSceneTick(S->scene, 1);
+                int count = xgSceneRigs(S->scene, rigs, XG_SCENE_MAX_RIGS);
+                peak = std::max(peak, count);
+                for (int k = 0; k < count; k++) {
+                    if (rigs[k].slot >= 19 && rigs[k].slot < 31 && firstSpawn < 0) firstSpawn = f;
+                }
+            }
+            fprintf(stderr, "extras: rigscan: %s program %d: peak %d rigs, first spawn %d, extra 2A/%03X\n",
+                    it.title.c_str(), a, peak, firstSpawn, xgSceneProgramExtraFile(S->scene, a));
+        }
+    }
+    fprintf(stderr, "extras: rigscan: %d programs with direct splits sampled\n", candidates);
+    S->playing = false;
+    S->dirty = true;
+    return true;
+}
+// [ticks [first [count]]]: every model of the list, every program played `ticks` ticks (the
+// VM's robustness in the sandbox): how many stop, loop, miss keyframes.
+bool stressVerb(const Args& a) {
+    int ticks = a.i(0), first = a.i(1), limit = a.i(2);
+    int programs = 0, stopped = 0, missing = 0, models = 0, row = 0;
+    for (const Item& it : rowsFor(S->source)) {
+        if (row++ < first) {
+            continue;
+        }
+        if (models >= limit) {
+            break;
+        }
+        if (it.fieldRow || !load(it)) {
+            continue;
+        }
+        models++;
+        for (int p = 0; p < S->info.animations; p++) {
+            char why[128];
+            fprintf(stderr, "extras: stress: %s program %d\n", it.title.c_str(), p);
+            prepareExtra(S->scene, p);
+            if (!xgScenePlay(S->scene, p, why, sizeof(why))) {
+                continue;
+            }
+            xgSceneTick(S->scene, ticks);
+            XgVmState vm;
+            xgSceneVm(S->scene, &vm);
+            programs++;
+            stopped += vm.stopped;
+            missing += vm.missingKeyframes;
+        }
+    }
+    fprintf(stderr, "extras: stress: %s: %d models, %d programs played %d ticks: %d at their end, %d naming "
+                    "keyframes their files lack\n",
+            sourceIds[S->source], models, programs, ticks, stopped, missing);
+    return true;
+}
+bool disasmVerb(const Args& a) {
+    // A program as the running copy of the VM reads it, on stderr.
+    static uint16_t words[0x4000];
+    int anim = a.i(), battle = S->scene != nullptr && xgSceneBattle(S->scene);
+    int n = S->scene != nullptr ? xgSceneProgram(S->scene, anim, words, 0x4000) : 0;
+    fprintf(stderr, "extras: disasm: program %d, %d words, %s VM; extra file %d\n", anim, n,
+            battle ? "battle" : "field", S->scene != nullptr ? xgSceneProgramExtraFile(S->scene, anim) : -1);
+    for (int at = 0; at < n;) {
+        char text[128];
+        int len = xgMechaDisasm(words + at, n - at, battle, text, sizeof(text));
+        fprintf(stderr, "extras: disasm:   %04X  %s\n", at * 2, text);
+        if (len <= 0) {
+            break;
+        }
+        at += len;
+    }
+    return true;
+}
+bool vramVerb(const Args& a) {
+    // The scene's VRAM (1024 x 512 halfwords, as XG_DUMP_VRAM's .bin) for tests.
+    FILE* f = S->scene != nullptr ? fopen(a.text, "wb") : nullptr;
+    if (f != nullptr) {
+        fwrite(xgVgpuVram(xgSceneGpu(S->scene)), 2, XG_VRAM_W * XG_VRAM_H, f);
+        fclose(f);
+    }
+    fprintf(stderr, "extras: models: VRAM %s %s\n", f != nullptr ? "written to" : "not written:", a.text);
+    return true;
+}
+bool infoVerb(const Args&) {
+    fprintf(stderr, "extras: models: playback playing %d loop %d\n", S->playing, S->loop);
+    fprintf(stderr, "extras: models: source %s disc %d: %s; field %d section %d member %d\n",
+            xgDiscRegion(disc()), xgDiscNumber(disc()), xgDiscPath(disc()),
+            S->shownSrc == SRC_FIELDS ? S->shown.a : -1, S->shownSrc == SRC_FIELDS ? 2 : -1,
+            S->shownSrc == SRC_FIELDS ? S->shown.b : -1);
+    if (S->scene == nullptr || !xgSceneBuilt(S->scene)) {
+        fprintf(stderr, "extras: models: nothing shown%s%s\n", S->why.empty() ? "" : ": ", S->why.c_str());
+        return true;
+    }
+    fprintf(stderr, "extras: models: camera yaw %d pitch %d zoom %.3f\n", S->cam.yaw, S->cam.pitch, S->cam.zoom);
+    XgVmState vm;
+    xgSceneVm(S->scene, &vm);
+    int drawn = xgSceneDraw(S->scene, &S->cam);
+    fprintf(stderr, "extras: models: %d primitives drawn (screen %dx%d, distance %.0f, target %.0f %.0f %.0f)\n",
+            drawn, S->cam.w, S->cam.h, (double)S->cam.distance, (double)S->cam.target[0],
+            (double)S->cam.target[1], (double)S->cam.target[2]);
+    fprintf(stderr,
+            "extras: models: %s: %d parts, %d polygons, %d bones, %d animations; bounds (%.0f %.0f %.0f)-(%.0f "
+            "%.0f %.0f); animation %d frame %d length %d; vm pc %d op %04X wait %d loops %d tracks %d stopped %d "
+            "event %d bones shown %d missing keyframes %d\n",
+            S->shown.title.c_str(), S->info.parts, S->info.polygons, S->info.bones, S->info.animations,
+            (double)S->info.min[0], (double)S->info.min[1], (double)S->info.min[2], (double)S->info.max[0],
+            (double)S->info.max[1], (double)S->info.max[2], S->anim, xgSceneFrame(S->scene), S->length, vm.pc,
+            vm.words[0], vm.wait, vm.loops, vm.tracks, vm.stopped, vm.eventFrame, vm.visibleBones,
+            vm.missingKeyframes);
+    if (xgSceneBattling(S->scene)) {
+        XgBattlingTiming timing = {};
+        xgSceneBattlingTiming(S->scene, S->anim, &timing);
+        fprintf(stderr, "extras: models: timing %s frames %d speed %d/16 blend %d; clock %.9f ticks/s %.9f\n",
+                timing.native ? "native" : "raw", timing.frames, timing.speed, timing.blend,
+                S->clock, stepRate(S->shownSrc));
+    }
+    int morphs = xgSceneMorphCount(S->scene);
+    if (morphs > 0) {
+        fprintf(stderr, "extras: models: %d MIMe targets, weights", morphs);
+        for (int i = 0; i < morphs; i++) {
+            fprintf(stderr, " %d", xgSceneMorphWeight(S->scene, i));
+        }
+        fprintf(stderr, "\n");
+    }
+    return true;
+}
+// The pose shown as JSON: the bones, the MIMe parts, the rigs.
+bool poseVerb(const Args& a) {
+    XgSceneBone bones[256];
+    int count = S->scene != nullptr ? xgSceneBones(S->scene, bones, 256) : 0;
+    FILE* f = fopen(a.text, "w");
+    if (f == nullptr) {
+        return true;
+    }
+    fprintf(f, "{\"frame\":%d,\"bones\":[", S->scene != nullptr ? xgSceneFrame(S->scene) : 0);
+    for (int i = 0; i < count; i++) {
+        XgSceneBone& b = bones[i];
+        fprintf(f, "%s{\"parent\":%d,\"enabled\":%d,\"m\":[", i ? "," : "", b.parent, b.enabled);
+        for (int r = 0; r < 3; r++) {
+            fprintf(f, "%s[%.9g,%.9g,%.9g]", r ? "," : "", b.m[r][0], b.m[r][1], b.m[r][2]);
+        }
+        fprintf(f, "],\"t\":[%.9g,%.9g,%.9g]}", b.t[0], b.t[1], b.t[2]);
+    }
+    fprintf(f, "],\"morph_parts\":[");
+    if (S->scene != nullptr && xgSceneBuilt(S->scene)) {
+        XgScenePart parts[512];
+        int n = xgSceneParts(S->scene, parts, 512), first = 1;
+        xgSceneEnter(S->scene);
+        for (int p = 0; p < n; p++) {
+            int targets[512];
+            int m = xgScenePartMorphs(S->scene, parts[p].block, targets, 512);
+            if (m <= 0) continue;
+            int v = xgScenePartVertices(parts[p].block, nullptr, 0);
+            std::vector<float> xyz((size_t)v * 3);
+            xgScenePartVertices(parts[p].block, xyz.data(), v);
+            fprintf(f, "%s{\"part\":%d,\"targets\":[", first ? "" : ",", p);
+            first = 0;
+            for (int k = 0; k < m; k++) fprintf(f, "%s%d", k ? "," : "", targets[k]);
+            fprintf(f, "],\"weights\":[");
+            for (int k = 0; k < m; k++) fprintf(f, "%s%d", k ? "," : "", xgSceneMorphWeight(S->scene, targets[k]));
+            fprintf(f, "],\"vertices\":[");
+            for (int k = 0; k < v; k++) fprintf(f, "%s[%.9g,%.9g,%.9g]", k ? "," : "", xyz[3*k], xyz[3*k+1], xyz[3*k+2]);
+            fprintf(f, "]}");
+        }
+        xgSceneLeave(S->scene);
+    }
+    fprintf(f, "],\"rigs\":[");
+    if (S->scene != nullptr && xgSceneBuilt(S->scene)) {
+        XgSceneRig rigs[XG_SCENE_MAX_RIGS];
+        int n = xgSceneRigs(S->scene, rigs, XG_SCENE_MAX_RIGS);
+        for (int p = 0; p < n; p++) {
+            XgSceneBone rigBones[256];
+            int v = xgSceneRigBones(S->scene, &rigs[p], rigBones, 256);
+            fprintf(f, "%s{\"slot\":%d,\"generation\":%u,\"source\":%d,\"bones\":[", p ? "," : "",
+                    rigs[p].slot, rigs[p].generation, rigs[p].source);
+            for (int k = 0; k < v; k++) {
+                const XgSceneBone& b = rigBones[k];
+                fprintf(f, "%s{\"parent\":%d,\"geometry\":%d,\"enabled\":%d,\"m\":[", k ? "," : "", b.parent, b.geometry, b.enabled);
+                for (int r = 0; r < 3; r++) fprintf(f, "%s[%.9g,%.9g,%.9g]", r ? "," : "", b.m[r][0], b.m[r][1], b.m[r][2]);
+                fprintf(f, "],\"t\":[%.9g,%.9g,%.9g]}", b.t[0], b.t[1], b.t[2]);
+            }
+            fprintf(f, "]}");
+        }
+    }
+    fprintf(f, "]}\n");
+    fclose(f);
+    return true;
+}
+
+const Verb verbs[] = {
+    {verb::section(modelSourceIds), sectionVerb},
+    {verbSpec("character", args(anyInteger())), characterVerb}, // the visual library's up/down
+    {verbSpec("cycle", args(anyInteger())), cycleVerb},         // its left/right
+    {verb::options, optionsVerb},
+    {verb::focus, focusVerb<setFocused, focused>},
+    {verb::toggle, toggleVerb},
+    {verb::fit, fitVerb},
+    {verb::image, imageVerb},
+    {kept::models::source, sourceVerb},
+    {verb::disc, discVerb},
+    {kept::models::item, itemVerb},
+    {kept::models::field, fieldVerb},
+    {kept::models::world, worldVerb},
+    {kept::models::anim, animVerb},
+    {verb::play, playVerb},
+    {verb::pause, pauseVerb},
+    {kept::models::seek, seekVerb},
+    {verbSpec("morph", atLeast(repeat(anyInteger(), 3), 2)), morphVerb},
+    {verbSpec("morphticks", args(anyInteger())), morphTicksVerb},
+    {verb::step, stepVerb},
+    {verbSpec("loop", args(boolean())), loopVerb},
+    {verbSpec("elapsed", args(real(-1e9, 1e9))), elapsedVerb}, // seconds of playback
+    {kept::models::view, viewVerb},
+    {kept::models::tab, tabVerb},
+    {kept::models::page, pageVerb},
+    {kept::models::textures, texturesVerb},
+    {kept::models::edges, edgesVerb},
+    {kept::models::shadow, shadowVerb},
+    {kept::models::light, lightVerb},
+    {verb::exportAs(exportIds), exportVerb},
+    {verbSpec("vmscan", anyText), vmscanVerb},
+    {verbSpec("rigscan", atLeast(args(otherwise(anyInteger(), 120), anyInteger(), otherwise(anyInteger(), 1)), 0)),
+     rigscanVerb},
+    {verbSpec("stress",
+              atLeast(args(otherwise(anyInteger(), 120), anyInteger(), otherwise(anyInteger(), 0x7FFFFFFF)), 0)),
+     stressVerb},
+    {verbSpec("disasm", atLeast(args(anyInteger()), 0)), disasmVerb}, // a program, on stderr
+    {verbSpec("vram", anyText), vramVerb}, // the scene's VRAM into this file (1024 x 512 halfwords)
+    {verb::info, infoVerb},
+    {verbSpec("pose", anyText), poseVerb},
+};
 
 bool bookmark(Bookmark& b) {
     if (!S->scene || S->shownSrc < 0 || !bookmarkSource(b, disc(), S->animations ? "animations" : "models", S->shownName)) return false;
@@ -2288,8 +2300,8 @@ bool bookmark(Bookmark& b) {
     b.target.commands.push_back({"textures", S->textures ? "on" : "off"});
     b.target.commands.push_back({"edges", S->edges ? "on" : "off"});
     b.target.commands.push_back({"shadow", S->shadow ? "on" : "off"});
-    b.target.commands.push_back({"light", S->lightView ? "view" : "fixed"});
-    b.target.commands.push_back({"tab", S->tab == 1 ? "textures" : "model"});
+    b.target.commands.push_back({"light", modelLightIds[S->lightView ? 1 : 0]});
+    b.target.commands.push_back({"tab", modelTabIds[S->tab == 1 ? 1 : 0]});
     b.target.commands.push_back({"page", std::to_string(S->page)});
     b.target.commands.push_back({"pause", ""}); return true;
 }
@@ -2297,10 +2309,10 @@ View* picture() { return S->tab == 1 ? S->pageView.get() : S->view.get(); }
 
 const Viewer models = {"models", "Model viewer",
                        "Gears, enemies, arenas and field models, by the game's own code; glTF export", 30,
-                       openedModels, closed, draw, back, command, nullptr, nullptr, bookmark, picture};
+                       openedModels, closed, draw, back, verbs, nullptr, nullptr, bookmark, picture};
 const Viewer animations = {"animations", "Animation viewer",
                            "Gear programs, Battling clips and field MIMe targets through the game's decoders", 40,
-                           openedAnimations, closed, draw, back, command, nullptr, nullptr, bookmark, picture};
+                           openedAnimations, closed, draw, back, verbs, nullptr, nullptr, bookmark, picture};
 
 } // namespace
 

@@ -5,6 +5,9 @@
 #include "battle/battle.h"
 #include "main/memory.h"
 #include "modelsview.h"
+#include "pc_game.h"
+#include "fxview.h"
+#include "../battle_fx_screen_ripple/fxview.h"
 extern MATRIX battleIdentityMatrix;
 extern sMechaInitVar3 battleMechaInitVar3;
 extern SpriteActorCore* processBattleAnimationSub0_var1;
@@ -32,7 +35,6 @@ void battleFxViewInitActor(SpriteActorCore* actor) {
 }
 void battleFxViewModels(s32 (*command)(void*, s32, s32)) { fxViewModelCommand = command; }
 void battleFxViewArguments(s32 (*bounds)(void*, const void*, s32)) { fxViewBounds = bounds; }
-void battleFxScreenViewStart(void);
 void battleFxViewCapture(void (*capture)(void*), void* data) {
     fxViewCapture = capture;
     fxViewCaptureData = data;

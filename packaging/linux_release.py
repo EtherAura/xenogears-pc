@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """The Linux release tarball of xenogears-pc and its .sha256, from an installed stage.
 
-    python packaging/linux_release.py names   --tag v<YYYY>.<MM>.<N>
+    python packaging/linux_release.py names   --tag v<version>
     python packaging/linux_release.py package --tag <tag> --stage <installed prefix> --out-dir <dir> \
         --ver <us|jp> --build <the build of both engines>
 
-The version is the release tag without its v (CalVer vYYYY.MM.N, month 01-12,
-N a whole number from 0 without leading zeros), spelled as the tag spells it;
-a tag of any other form is refused as given, never corrected. The assets are
+The version is the release tag without its v, spelled as the tag spells it:
+vYYYY.MM.N, then vYYYY.MM.DD.R (release_version.py beside this file has the
+rules). A tag of any other form is refused as given, never corrected. The
+assets are
 
   xenogears-pc-<version>-linux-x86_64.tar.gz          the stage, in one folder
   xenogears-pc-<version>-linux-x86_64.tar.gz.sha256   sha256sum format (sha256sum -c)
@@ -44,9 +45,12 @@ engine alone, or a desktop entry for one) is refused: a release holds the one
 executable and no other.
 
 The tarball always holds its own share/xenogears-pc/release.txt, written here
-from the tag: "version=<version>" and "kind=tarball", what the in-app updater
-reads (port/src/system/release.h). The stage's, if it has one (the .deb's,
-kind=deb), must be such a file of the same version and is left out.
+from the tag, what the in-app updater reads (port/src/system/release.h):
+"version=<version>" and "kind=tarball"; for a vYYYY.MM.DD.R release,
+"version=" names its legacy form, which the updaters of the earlier releases
+read when they install it, and "release=<version>" follows
+(release_version.py release_lines). The stage's, if it has one (the .deb's,
+kind=deb), must be a release file of the same version and is left out.
 
 The executable must be an x86-64 ELF executable (not a shared library or an
 object) with its owner's execute bit set; each licence, the desktop entry and
@@ -140,13 +144,14 @@ changes a stage file and puts it back between the reads is not noticed.
 This is the packaging step only. It does not compile the port, fetch its
 dependencies, sign anything, make the .deb or the Windows assets, write the
 SBOM or upload. Nothing here installs or starts the game.
-Standard library only.
+Standard library and release_version.py only.
 """
 from __future__ import annotations
 
 import argparse
 import gzip
 import hashlib
+import importlib.util
 import io
 import os
 import re
@@ -162,7 +167,6 @@ from pathlib import Path, PurePosixPath
 
 PACKAGE = "xenogears-pc"
 ARCH = "x86_64"
-TAG = re.compile(r"v(20[0-9][0-9])\.(0[1-9]|1[0-2])\.(0|[1-9][0-9]*)")  # ASCII digits only
 NAME_MAX = 255  # bytes in one file name
 
 DOC = "share/doc/xenogears-pc"
@@ -225,11 +229,34 @@ class ReleaseError(Exception):
     pass
 
 
+def load_release_version():
+    """packaging/release_version.py, the release version's one definition (loaded by path: python -I adds no
+    folder; and no bytecode is written beside it, into the checkout)."""
+    spec = importlib.util.spec_from_file_location("release_version", Path(__file__).resolve().parent
+                                                  / "release_version.py")
+    module = importlib.util.module_from_spec(spec)
+    dont_write, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = dont_write
+    return module
+
+
+release_version = load_release_version()
+
+
+def version_of(tag: str) -> str:
+    """The version of a release tag: the tag without its v."""
+    version = release_version.version_of_tag(tag)
+    if version is None:
+        raise ReleaseError(f"release tag {tag!r} is not {release_version.TAG_RULE}")
+    return version
+
+
 def release_names(tag: str) -> dict[str, str]:
     """The version, the folder and the asset names of a release tag."""
-    if not isinstance(tag, str) or not TAG.fullmatch(tag):
-        raise ReleaseError(f"release tag {tag!r} is not vYYYY.MM.N (month 01-12, N a whole number from 0)")
-    version = tag[1:]
+    version = version_of(tag)
     folder = f"{PACKAGE}-{version}-linux-{ARCH}"
     tarball = f"{folder}.tar.gz"
     if len(f"{tarball}.sha256".encode()) > NAME_MAX:
@@ -263,20 +290,21 @@ def check_licence(data: bytes, rel: str) -> None:
 
 
 def release_text(version: str) -> bytes:
-    """The tarball's release.txt (port/src/system/release.h)."""
-    return f"version={version}\nkind=tarball\n".encode()
+    """The tarball's release.txt (port/src/system/release.h): release_version.release_lines, as the updaters of
+    every release read them, and the kind."""
+    return ("\n".join([*release_version.release_lines(version), "kind=tarball"]) + "\n").encode()
 
 
 def check_release_file(data: bytes, rel: str) -> None:
-    """A stage's release.txt: short UTF-8 text of version= and kind= lines (port/cmake/deb.cmake writes it; a FreeBSD
-    build's stage names freebsd, packaging/freebsd_release.py)."""
+    """A stage's release.txt: short UTF-8 text of version=, release= (a tarball's, for a vYYYY.MM.DD.R release) and
+    kind= lines (port/cmake/deb.cmake writes it; a FreeBSD build's stage names freebsd, packaging/freebsd_release.py)."""
     if len(data) > RELEASE_MAX or b"\x00" in data:
         raise ReleaseError(f"stage: {rel} is not a release file (longer than {RELEASE_MAX} bytes, or binary)")
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as error:
         raise ReleaseError(f"stage: {rel} is not UTF-8 text") from error
-    if not re.fullmatch(r"version=[0-9.]+\nkind=(deb|tarball|freebsd)\n", text):
+    if not re.fullmatch(r"version=[0-9.]+\n(release=[0-9.]+\n)?kind=(deb|tarball|freebsd)\n", text):
         raise ReleaseError(f"stage: {rel} is not a release file of the .deb, the tarball or the FreeBSD package: "
                            f"{text[:80]!r}")
 
@@ -284,7 +312,8 @@ def check_release_file(data: bytes, rel: str) -> None:
 def tarball_files(files: list[dict], version: str) -> list[dict]:
     """The files the tarball holds: the stage's, its release.txt (of the same version) replaced by the tarball's."""
     staged = next((f for f in files if f["rel"] == RELEASE), None)
-    if staged is not None and not staged["data"].decode().startswith(f"version={version}\n"):
+    names = (f"version={version}\n", "\n".join(release_version.release_lines(version)) + "\n")
+    if staged is not None and not staged["data"].decode().startswith(names):
         raise ReleaseError(f"stage: {RELEASE} names another version than the tag's {version}: "
                            f"{staged['data'][:80]!r}; nothing written")
     data = release_text(version)
@@ -712,14 +741,14 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("names", help="the version, folder and asset names of a tag")
-    p.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N")
+    p.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N or vYYYY.MM.DD.R")
     p = sub.add_parser("package", help="the tarball and its .sha256 (" + PACKAGE_SCOPE + ")",
                        description="package: " + PACKAGE_SCOPE + ". The stage is what cmake --install --prefix "
                        "<stage> writes for the port's Linux Release build of both engines (-DXG_ENGINE=both): the "
                        "one executable, " + EXECUTABLE + ", its desktop entry and icon, the state schema of each "
                        "engine in share/xenogears-pc and the licences in " + DOC + ". The two assets are "
                        "written into --out-dir as new files; it refuses a folder already holding either.")
-    p.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N (N from 0)")
+    p.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N or vYYYY.MM.DD.R")
     p.add_argument("--stage", type=Path, required=True, help="the installed prefix, final (only read)")
     p.add_argument("--out-dir", type=Path, required=True, help="where the two assets go (made if missing)")
     p.add_argument("--ver", choices=VERSIONS, required=True,

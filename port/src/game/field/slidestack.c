@@ -17,6 +17,7 @@
  * and saved with the other game state, including a read suspended in MUSIC.
  */
 #include "common.h"
+#include "psyq.h"
 #include "pc_slide.h"
 #include "pc_retail_heap.h"
 
@@ -90,5 +91,28 @@ void pcSlideEdgeAnimation(int animation, const void* array, const void* actor, i
          * previous residue, without using host pointer bits. */
         pcSlideEdgeStack[2] = animation;
         if (address) pcSlideEdgeStack[3] = address;
+    }
+}
+
+/* The wall edge updateEntityEventCode3 (f_8008083C.c) slides along: from the
+ * buffer before Sub3/Sub4, back into it after (moved out of that matched
+ * file, beside the buffer's data there). */
+void pcSlideEdgeLoad(SVECTOR* edge) {
+    s32 i;
+
+    for (i = 0; i < 2; i++) {
+        edge[i].vx = (s16)pcSlideEdgeStack[i * 2];
+        edge[i].vy = (s16)(pcSlideEdgeStack[i * 2] >> 16);
+        edge[i].vz = (s16)pcSlideEdgeStack[i * 2 + 1];
+        edge[i].pad = (s16)(pcSlideEdgeStack[i * 2 + 1] >> 16);
+    }
+}
+
+void pcSlideEdgeStore(SVECTOR* edge) {
+    s32 i;
+
+    for (i = 0; i < 2; i++) {
+        pcSlideEdgeStack[i * 2] = (u16)edge[i].vx | ((u32)(u16)edge[i].vy << 16);
+        pcSlideEdgeStack[i * 2 + 1] = (u16)edge[i].vz | ((u32)(u16)edge[i].pad << 16);
     }
 }

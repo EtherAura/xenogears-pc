@@ -92,6 +92,30 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct SDL_Window;
+union SDL_Event;
+
+/* The GPU layer's start, on the thread that runs the game (main.c; the GPU
+ * tests): the Vulkan device for the window (NULL: headless), VRAM and the
+ * packs chosen. 0 when there is no usable device. gpuShutdown ends it (quit.c
+ * quitShutdown), also after a lost device. */
+int gpuInit(struct SDL_Window* window);
+void gpuShutdown(void);
+
+/* main.c, once before the game starts: the scene's multisampled pipelines
+ * built on a thread of their own (vk.c), the packs' indexes read (texture
+ * packs, texture_pack.c) and, when a library is in use (texturePackLibraries),
+ * its GPU cache and upload room made (vk.c), so none of it happens in a
+ * picture's vblank. */
+void gpuPrepareSceneMsaa(void);
+void texturePackPrepare(void);
+int texturePackLibraries(void);
+void gpuPackPrepare(void);
+
 /* Show the current display area (vertical blank). Called by the vblank
  * interrupt of port/src/system on the game thread. */
 void gpuVBlank(void);
@@ -108,6 +132,63 @@ int gpuServeStalledDump(void);
 /* Copy the current VRAM (1024x512 halfwords) to dst, waiting for drawing
  * (NULL: only bring the CPU copy up to date). */
 void gpuReadVram(uint16_t* dst);
+
+/* Overlays drawn over the picture by the present pass: the settings menu
+ * (port/src/ui) and the extras (port/src/extras), registered by main.c, so
+ * the GPU layer knows nothing of either. The device they draw with (Vulkan
+ * handles as pointers: no Vulkan header here): */
+typedef struct {
+    void* getInstanceProcAddr; /* PFN_vkGetInstanceProcAddr */
+    void* instance;            /* VkInstance */
+    void* physical;            /* VkPhysicalDevice */
+    void* device;              /* VkDevice */
+    unsigned queueFamily;
+    void* queue;               /* VkQueue */
+} GpuOverlayDevice;
+/* Each part may be NULL.
+ *   ready     the device, once it exists (at once if it already does)
+ *   record    its part of the present pass: cmd a VkCommandBuffer inside the
+ *             pass's rendering, w x h the target, format its VkFormat,
+ *             movieRect where a movie pack's picture is (x, y, w, h; NULL: none)
+ *   isOpen    1 while it is open: every picture is then presented anew (the
+ *             compositor's copy is not kept), with no HDR highlights
+ *   shutdown  its end, before the device's
+ * Drawn in the order added; shut down in the reverse order. At most
+ * GPU_OVERLAYS; the struct is kept, not copied. */
+typedef struct {
+    void (*ready)(const GpuOverlayDevice* dev);
+    void (*record)(void* cmd, int w, int h, int format, const int* movieRect);
+    int (*isOpen)(void);
+    void (*shutdown)(void);
+} GpuOverlay;
+#define GPU_OVERLAYS 4
+void gpuOverlayAdd(const GpuOverlay* overlay);
+
+/* For port/src/system: hw.c, how much of the game thread's time since ns
+ * (SDL_GetTicksNS) the hi-res canvas's latest burst of work took (seconds; 0
+ * when it ended before ns); displaylock.c, the vblank lock turned on or off
+ * (a new swapchain at the next picture); sweeplog.c, a marker line in the
+ * XG_GPU_TRACE trace (libgpu.c). */
+double gpuStallSince(uint64_t ns);
+void gvkPresentModeChanged(void);
+void gpuTraceNote(const char* text);
+
+/* The keep around the 60 Hz Battling's picture between (vram.c; the game's
+ * port/src/game/battling/between.c drives it, savestate.c asks about it):
+ * the VRAM bookkeeping kept and put back (vramBookkeepingHeld: kept now);
+ * the tiles the picture writes kept before their first write (vramKeepBegin:
+ * 0 when they cannot be; vramKeepRect: these eagerly) until vramKeepEnd;
+ * then the changed ones handed out as runs of tiles in a row, packed into out
+ * (vramKeepChanged, from *index = 0 until it returns 0; vramKeepBytes: the
+ * bytes the keep took). */
+void vramBookkeepingKeep(void);
+void vramBookkeepingPutBack(void);
+int vramBookkeepingHeld(void);
+int vramKeepBegin(void);
+void vramKeepRect(int x, int y, int w, int h);
+void vramKeepEnd(void);
+int vramKeepChanged(int* index, int* x, int* y, int* w, int* h, uint16_t* out);
+unsigned long long vramKeepBytes(void);
 
 /* A frame of the settings menu (port/src/ui) while the game is paused: the
  * last vblank's picture shown again with the menu over it. shot: also write
@@ -133,9 +214,6 @@ typedef struct GpuCapture {
 void gpuSetCapture(const GpuCapture* capture);
 
 /* ---- display options and the window (present.c) ---- */
-
-struct SDL_Window;
-union SDL_Event;
 
 /* The game's window, as settings.ini left it (size, position, fullscreen). */
 struct SDL_Window* presentCreateWindow(const char* title);
@@ -340,6 +418,10 @@ void sceneSetCloudShadows(int level);
 int sceneFirelight(void);        /* lighting_firelight: 1 on (default), 0 off: fires flicker, with lighting and glow */
 void sceneSetFirelight(int on);
 const char* sceneLightingStatus(void);
+/* A level setting above as set (its settings.ini key: depth_of_field, glow, ...), whichever
+ * engine runs: 0..3, or -1 for a key that is not one. The getters above give what the scene
+ * draws, 0 in the Original engine; the settings menu and its presets read this. */
+int sceneLevelSetting(const char* key);
 
 /* Texture filters in the enhanced display copy, independently per class
  * (PC_TEX_* in pc_wide.h). Nearest is the default for every class. */
@@ -448,15 +530,11 @@ void textureReplacementsShow(int on);
 int textureReplacementsShown(void);
 const char* textureSpritePackRoot(void); /* the sprite library's folder (pack.ini), "" when none */
 const char* textureGlyphPackDir(void);   /* the glyph library's version folder, "" when none */
-/* The game thread's pack decodes so far (counted while the CPU timing runs): sprite cels,
- * other images, sprite poses: their ms in all, the slowest, those over 1 ms. */
-void texturePackLoadTimes(double ms[3], double worst[3], unsigned slow[3]);
 /* vk.c: the GPU time per vblank without XG_GPU_TIMING (timestamp queries; 0 when the
  * device has none): collect on or off; the last vblank's total and per kind of pass
- * (gvkGpuTimingName: draw, wide, hires, hiwide, hiutil, copy, present), 0 before one. */
+ * (vk.c's GT_* order: draw, wide, hires, hiwide, hiutil, copy, present, ...), 0 before one. */
 int gvkGpuTimingCollect(int on);
 int gvkGpuTimingLast(double* total, double* kinds, int count);
-const char* gvkGpuTimingName(int kind);
 const char* textureDumpRoot(void);
 void textureDumpSetRoot(const char* root);
 int textureDumpEnabled(void);
@@ -478,5 +556,9 @@ typedef struct {
     size_t sourceBytes, cacheBytes;
 } TextureGlyphStats;
 void textureGlyphStats(TextureGlyphStats* out);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* PORT_GPU_H */

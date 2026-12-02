@@ -45,6 +45,7 @@
 #include "psyq.h"
 #include "battle/battle.h"
 #include "pc_gameplay.h"
+#include "pc_game.h"
 
 extern s32 allocateJumpAnimationStructVar0;
 void setAnimationBundle(SpriteActorCore* actor, void* bundle);

@@ -13,10 +13,16 @@
  *     the folder untouched;
  *   - refused, nothing changed: a download that is not the manifest's file, an
  *     archive whose release.txt names another version or kind, one without the
- *     running executable, a release that is not newer; a swap that fails
- *     half-way undone (POSIX: a folder made read-only); a swap a crash
- *     interrupted, finished at the next start; a setup only downloaded; the
- *     thread's progress, and a cancelled download.
+ *     running executable, a release that is not newer, a manifest dated before
+ *     the newest one read (a replay), one whose min= is above this copy; a swap
+ *     that fails half-way undone (POSIX: a folder made read-only); a swap a
+ *     crash interrupted, finished at the next start; a setup only downloaded;
+ *     the thread's progress, and a cancelled download;
+ *   - the bytes hashed are the bytes used: an archive replaced on disk after
+ *     its hash is not what is unpacked; a setup replaced or changed after its
+ *     hash is refused just before its use (Windows: it cannot be, while held);
+ *   - update/files.txt naming another folder than the copy's: never acted on
+ *     (no file there moved or deleted, the list left as it is).
  *
  *     updateinstalltest                  the checks above
  *     updateinstalltest --unpack ARCHIVE each file as the updater reads it: "path size crc32 x", then "top NAME"
@@ -220,7 +226,7 @@ static void archiveTests(void) {
     static const Item files[] = {
         {"xg-1/", NULL, 0, '5'},
         {"xg-1/bin/xenogears", "new game", 1, 0},
-        {"xg-1/share/xenogears-pc/release.txt", "version=2026.12.3\nkind=tarball\n", 0, 0},
+        {"xg-1/share/xenogears-pc/release.txt", "version=2026.12.03.0\nkind=tarball\n", 0, 0},
         {"xg-1/empty.txt", "", 0, 0},
     };
     Seen s;
@@ -234,7 +240,7 @@ static void archiveTests(void) {
     CHECK(strcmp(s.paths[2], "empty.txt") == 0 && s.data[2][0] == '\0');
     CHECK(strncmp(s.paths[3], "share/doc/xenogears-pc/a-name-longer", 36) == 0 && strcmp(s.data[3], "long") == 0);
     CHECK(reads(zip(files + 1, 3, 0), &s, top, why));
-    CHECK(strcmp(top, "xg-1") == 0 && s.count == 3 && strcmp(s.data[1], "version=2026.12.3\nkind=tarball\n") == 0);
+    CHECK(strcmp(top, "xg-1") == 0 && s.count == 3 && strcmp(s.data[1], "version=2026.12.03.0\nkind=tarball\n") == 0);
     CHECK(!s.executable[0]); /* a zip's files are never executable here */
     {
         static uint8_t big[200000]; /* more than one stored block */
@@ -321,23 +327,41 @@ static struct {
     char down[128]; /* a folder (URL prefix) whose requests fail */
 } S;
 
-static void serve(const char* version, const char* kind, const char* platform, const char* name, Buf asset) {
+#define MADE 1796083200LL /* the served manifests' date= (seconds since 1970) */
+
+static void serveWith(const char* version, const char* kind, const char* platform, const char* name, Buf asset,
+                      long long date, const char* min) {
     free(S.asset.b);
     S.asset = asset;
     uint8_t sum[64];
     crypto_sha512(sum, asset.b, asset.n);
-    char hex[129];
+    char hex[129], legacy[16], names[96];
     for (int i = 0; i < 64; i++) snprintf(hex + 2 * i, 3, "%02x", sum[i]);
+    /* as packaging/update_manifest.py names a release: a day release's version= its legacy form, then release= */
+    CHECK(releaseLegacyVersion(version, legacy, sizeof legacy));
+    if (strcmp(legacy, version) == 0) {
+        snprintf(names, sizeof names, "version=%s\n", version);
+    } else {
+        snprintf(names, sizeof names, "version=%s\nrelease=%s\n", legacy, version);
+    }
+    size_t at = strlen(names);
+    if (date > 0) snprintf(names + at, sizeof names - at, "date=%lld\n", date);
+    at = strlen(names);
+    if (min != NULL) snprintf(names + at, sizeof names - at, "min=%s\n", min);
     snprintf(S.manifest, sizeof S.manifest,
-             "format=1\nversion=%s\npage=https://github.com/EtherAura/xenogears-pc/releases/tag/v%s\n"
+             "format=1\n%spage=https://github.com/EtherAura/xenogears-pc/releases/tag/v%s\n"
              "download=https://example.invalid/download/v%s/\nupdates=on\nasset=%s %s %zu %s %s\n",
-             version, version, version, kind, platform, asset.n, hex, name);
+             names, version, version, kind, platform, asset.n, hex, name);
     uint8_t sig[64];
     char b64[96];
     crypto_ed25519_sign(sig, secretKey, (const uint8_t*)S.manifest, strlen(S.manifest));
     base64(sig, 64, b64);
     snprintf(S.sig, sizeof S.sig, "ed25519 %02x%02x%02x%02x%02x%02x%02x%02x %s\n", publicKey[0], publicKey[1],
              publicKey[2], publicKey[3], publicKey[4], publicKey[5], publicKey[6], publicKey[7], b64);
+}
+
+static void serve(const char* version, const char* kind, const char* platform, const char* name, Buf asset) {
+    serveWith(version, kind, platform, name, asset, MADE, NULL);
 }
 
 static long fakeFetch(const char* url, char* buf, size_t max, char* why, size_t whySize) {
@@ -377,6 +401,31 @@ static int fakeDownload(const char* url, const char* path, uint64_t size, Update
 }
 
 static char work[512];
+
+/* What a program of the player's (or anything else that can write the pref folder) might do between the
+ * hash of a download and its use: the tests' UpdateInstallPlace.hashed. */
+static Buf evil;
+static int tampered; /* 1: the file was replaced; 2: changed in place; -1: refused (Windows: held) */
+
+static void replaceDownload(const char* path) {
+    char other[1100];
+    snprintf(other, sizeof other, "%s.other", path);
+    SDL_IOStream* io = SDL_IOFromFile(other, "wb");
+    if (io == NULL) return;
+    SDL_WriteIO(io, evil.b, evil.n);
+    SDL_CloseIO(io);
+    tampered = SDL_RenamePath(other, path) ? 1 : -1;
+    if (tampered < 0) SDL_RemovePath(other);
+}
+
+static void changeDownload(const char* path) {
+    SDL_IOStream* io = SDL_IOFromFile(path, "r+b");
+    tampered = -1;
+    if (io == NULL) return;
+    uint8_t x = 'X';
+    tampered = SDL_WriteIO(io, &x, 1) == 1 ? 2 : -1;
+    SDL_CloseIO(io);
+}
 
 static void writeText(const char* rel, const char* text) {
     char path[1024], folder[1024];
@@ -448,14 +497,17 @@ static void tarballCopy(UpdateInstallPlace* p) {
     p->keyCount = 1;
 }
 
+/* A day release's tarball names it as packaging/linux_release.py does: version= the legacy form (what the
+ * updaters before the day form install by), release= the version. */
+#define NEW_TARBALL_RELEASE "version=2026.12.300\nrelease=2026.12.03.0\nkind=tarball\n"
 static const Item NEW_TARBALL[] = {
-    {"xenogears-pc-2026.12.3-linux-x86_64/", NULL, 0, '5'},
-    {"xenogears-pc-2026.12.3-linux-x86_64/bin/xenogears", "new game", 1, 0},
-    {"xenogears-pc-2026.12.3-linux-x86_64/bin/xenogears-enhanced", "new enhanced", 1, 0},
-    {"xenogears-pc-2026.12.3-linux-x86_64/share/xenogears-pc/release.txt", "version=2026.12.3\nkind=tarball\n", 0, 0},
-    {"xenogears-pc-2026.12.3-linux-x86_64/share/doc/xenogears-pc/COPYING", "new licence", 0, 0},
+    {"xenogears-pc-2026.12.03.0-linux-x86_64/", NULL, 0, '5'},
+    {"xenogears-pc-2026.12.03.0-linux-x86_64/bin/xenogears", "new game", 1, 0},
+    {"xenogears-pc-2026.12.03.0-linux-x86_64/bin/xenogears-enhanced", "new enhanced", 1, 0},
+    {"xenogears-pc-2026.12.03.0-linux-x86_64/share/xenogears-pc/release.txt", NEW_TARBALL_RELEASE, 0, 0},
+    {"xenogears-pc-2026.12.03.0-linux-x86_64/share/doc/xenogears-pc/COPYING", "new licence", 0, 0},
 };
-#define TARBALL_NAME "xenogears-pc-2026.12.3-linux-x86_64.tar.gz"
+#define TARBALL_NAME "xenogears-pc-2026.12.03.0-linux-x86_64.tar.gz"
 
 static int unchanged(void) {
     return textIs("copy/bin/xenogears", "old game") && textIs("copy/share/doc/xenogears-pc/COPYING", "old licence") &&
@@ -470,8 +522,8 @@ static void installTests(void) {
 
     /* A tarball copy updated: prepared, swapped, tidied. */
     tarballCopy(&p);
-    serve("2026.12.3", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
-    CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY && strcmp(st.version, "2026.12.3") == 0);
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY && strcmp(st.version, "2026.12.03.0") == 0);
     CHECK(st.done == st.total && st.total == S.asset.n);
     CHECK(textIs("copy/bin/xenogears", "old game") && textIs("copy/bin/xenogears.new", "new game"));
     CHECK(textIs("copy/bin/xenogears-enhanced.new", "new enhanced") && there("pref/update/" TARBALL_NAME));
@@ -488,7 +540,7 @@ static void installTests(void) {
     CHECK(updateInstallSwap(&p, why, sizeof why));
     CHECK(textIs("copy/bin/xenogears", "new game") && textIs("copy/bin/xenogears.old", "old game"));
     CHECK(textIs("copy/bin/xenogears-enhanced", "new enhanced") && !there("copy/bin/xenogears-enhanced.old"));
-    CHECK(textIs("copy/share/xenogears-pc/release.txt", "version=2026.12.3\nkind=tarball\n"));
+    CHECK(textIs("copy/share/xenogears-pc/release.txt", NEW_TARBALL_RELEASE));
     CHECK(textIs("copy/disc.cue", "the player's own") && !there("copy/bin/xenogears.new"));
     CHECK(!updateInstallSwap(&p, why, sizeof why) && strstr(why, "nothing is ready") != NULL); /* once only */
     updateInstallTidy(&p);
@@ -496,43 +548,120 @@ static void installTests(void) {
     CHECK(!there("pref/update/files.txt") && !there("pref/update/" TARBALL_NAME));
     CHECK(textIs("copy/bin/xenogears", "new game"));
 
+    CHECK(st.date == MADE); /* the manifest's date, kept once READY (updateInstallVBlank) */
+
+    /* The archive replaced on disk after its hash: what is unpacked is what was hashed (read once). */
+    {
+        static const Item EVIL[] = {
+            {"xenogears-pc-2026.12.03.0-linux-x86_64/bin/xenogears", "not the release", 1, 0},
+            {"xenogears-pc-2026.12.03.0-linux-x86_64/share/xenogears-pc/release.txt", NEW_TARBALL_RELEASE, 0, 0},
+        };
+        tarballCopy(&p);
+        serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+        evil = targz(EVIL, 2, NULL);
+        tampered = 0;
+        p.hashed = replaceDownload;
+        CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY && tampered == 1);
+        CHECK(textIs("copy/bin/xenogears.new", "new game") && textIs("copy/bin/xenogears", "old game"));
+        CHECK(textIs("copy/bin/xenogears-enhanced.new", "new enhanced"));
+        p.hashed = NULL;
+        free(evil.b);
+        memset(&evil, 0, sizeof evil);
+    }
+
+    /* A manifest dated before the newest this copy has read (a host serving an older signed one again), and
+     * one for copies from a later release on: refused, nothing changed. */
+    tarballCopy(&p);
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    p.seen = MADE + 1;
+    CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "older than one this copy has read") != NULL);
+    CHECK(unchanged() && !there("pref/update/" TARBALL_NAME));
+    p.seen = MADE;
+    CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY); /* the same one again: taken */
+    tarballCopy(&p);
+    serveWith("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL), 0, NULL);
+    p.seen = MADE;
+    CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "has no date") != NULL && unchanged());
+    p.seen = 0;
+    serveWith("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL), MADE,
+              "2026.12.01.0");
+    CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "from 2026.12.01.0 on only") != NULL && unchanged());
+    serveWith("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL), MADE,
+              "2026.11.27");
+    CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY); /* min= this copy itself */
+
+    /* update/files.txt names another folder (another copy's, or written by something else): never acted on. */
+    {
+        tarballCopy(&p);
+        serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+        CHECK(updateInstallPrepare(&p, &st));
+        UpdateInstallPlace other = p;
+        snprintf(other.root, sizeof other.root, "%sanother-copy/", work);
+        CHECK(!updateInstallSwap(&other, why, sizeof why) && strstr(why, "names another folder") != NULL);
+        updateInstallTidy(&other);
+        CHECK(textIs("copy/bin/xenogears", "old game") && textIs("copy/bin/xenogears.new", "new game"));
+        CHECK(there("pref/update/files.txt") && there("pref/update/" TARBALL_NAME)); /* left for its copy */
+        other.root[0] = '\0'; /* a copy that does not install itself */
+        updateInstallTidy(&other);
+        CHECK(there("pref/update/files.txt") && textIs("copy/bin/xenogears.new", "new game"));
+        updateInstallTidy(&p); /* its own copy: undone as usual */
+        CHECK(unchanged());
+        /* A list written to swap the player's files elsewhere: nothing there touched. */
+        writeText("victim/notes.txt", "the player's notes");
+        writeText("victim/notes.txt.new", "something else");
+        char list[1400];
+        snprintf(list, sizeof list, "root=%svictim/\nstate=swapping\nfile=notes.txt\n", work);
+        writeText("pref/update/files.txt", list);
+        updateInstallTidy(&p);
+        CHECK(textIs("victim/notes.txt", "the player's notes") && textIs("victim/notes.txt.new", "something else"));
+        CHECK(!there("victim/notes.txt.old") && there("pref/update/files.txt"));
+        CHECK(!updateInstallSwap(&p, why, sizeof why) && strstr(why, "names another folder") != NULL);
+    }
+
     /* The latest release's folder with no answer: the manifest from the backup address. */
     tarballCopy(&p);
-    serve("2026.12.3", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
     snprintf(S.down, sizeof S.down, "%s", p.base);
     CHECK(!updateInstallPrepare(&p, &st) && st.stage == INSTALL_FAILED && unchanged()); /* none set */
     snprintf(p.fallback, sizeof p.fallback, "https://backup.invalid/update/");
-    CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY && strcmp(st.version, "2026.12.3") == 0);
+    CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY && strcmp(st.version, "2026.12.03.0") == 0);
     S.down[0] = '\0'; /* the next test starts from a fresh copy (tarballCopy) */
 
     /* Refused, and nothing changed. */
     tarballCopy(&p);
-    serve("2026.12.3", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
     S.asset.b[S.asset.n / 2] ^= 1; /* the download is not the manifest's file */
     CHECK(!updateInstallPrepare(&p, &st) && st.stage == INSTALL_FAILED && strstr(st.why, "SHA-512") != NULL);
     CHECK(unchanged() && !there("pref/update/" TARBALL_NAME) && !there("pref/update/" TARBALL_NAME ".part"));
     {
         Item other[5];
         memcpy(other, NEW_TARBALL, sizeof other);
-        other[3].text = "version=2026.12.3\nkind=deb\n"; /* the .deb's */
-        serve("2026.12.3", "tarball", "linux-x86_64", TARBALL_NAME, targz(other, 5, NULL));
-        CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "names 2026.12.3 (deb)") != NULL && unchanged());
-        other[3].text = "version=2026.12.2\nkind=tarball\n";
-        serve("2026.12.3", "tarball", "linux-x86_64", TARBALL_NAME, targz(other, 5, NULL));
-        CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "names 2026.12.2") != NULL && unchanged());
+        other[3].text = "version=2026.12.03.0\nkind=deb\n"; /* the .deb's */
+        serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(other, 5, NULL));
+        CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "names 2026.12.03.0 (deb)") != NULL && unchanged());
+        other[3].text = "version=2026.12.02.0\nkind=tarball\n";
+        serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(other, 5, NULL));
+        CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "names 2026.12.02.0") != NULL && unchanged());
+        other[3].text = "version=2026.12.300\nkind=tarball\n"; /* the legacy form without release= */
+        serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(other, 5, NULL));
+        CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "names no release") != NULL && unchanged());
+        other[3].text = "version=2026.12.03.0\nkind=tarball\n"; /* the version alone, as a .deb writes it: read */
+        serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(other, 5, NULL));
+        CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY);
+        tarballCopy(&p);
         memcpy(other, NEW_TARBALL, sizeof other);
-        other[1].name = "xenogears-pc-2026.12.3-linux-x86_64/bin/something-else";
-        serve("2026.12.3", "tarball", "linux-x86_64", TARBALL_NAME, targz(other, 5, NULL));
+        other[1].name = "xenogears-pc-2026.12.03.0-linux-x86_64/bin/something-else";
+        serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(other, 5, NULL));
         CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "has no bin/xenogears") != NULL && unchanged());
     }
     serve("2026.11.27", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
     CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "latest release") != NULL && unchanged());
-    serve("2026.12.3", "zip", "windows-x64", "x.zip", targz(NEW_TARBALL, 5, NULL));
+    serve("2026.12.03.0", "zip", "windows-x64", "x.zip", targz(NEW_TARBALL, 5, NULL));
     CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "has no tarball for linux-x86_64") != NULL && unchanged());
 
 #ifndef _WIN32
     /* A swap that fails half-way (share/doc read-only): every file back as it was. */
-    serve("2026.12.3", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
     CHECK(updateInstallPrepare(&p, &st));
     char doc[1024];
     snprintf(doc, sizeof doc, "%scopy/share/doc/xenogears-pc", work);
@@ -550,7 +679,7 @@ static void installTests(void) {
 
     /* A swap a crash interrupted: finished at the next start. A prepare a crash interrupted: undone. */
     tarballCopy(&p);
-    serve("2026.12.3", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
     CHECK(updateInstallPrepare(&p, &st));
     {
         char list[1024], text[4096] = "";
@@ -593,14 +722,16 @@ static void installTests(void) {
         p.kind = RELEASE_ZIP;
         snprintf(p.platform, sizeof p.platform, "windows-x64");
         static const Item NEW_ZIP[] = {
-            {"xenogears-pc-2026.12.3-windows-x64/xenogears.exe", "new exe", 0, 0},
-            {"xenogears-pc-2026.12.3-windows-x64/SDL3.dll", "new dll", 0, 0},
-            {"xenogears-pc-2026.12.3-windows-x64/release.txt", "version=2026.12.3\nkind=zip\n", 0, 0},
+            {"xenogears-pc-2026.12.03.0-windows-x64/xenogears.exe", "new exe", 0, 0},
+            {"xenogears-pc-2026.12.03.0-windows-x64/SDL3.dll", "new dll", 0, 0},
+            {"xenogears-pc-2026.12.03.0-windows-x64/release.txt", "version=2026.12.300\nrelease=2026.12.03.0\nkind=zip\n",
+             0, 0},
         };
-        serve("2026.12.3", "zip", "windows-x64", "xenogears-pc-2026.12.3-windows-x64.zip", zip(NEW_ZIP, 3, 0));
+        serve("2026.12.03.0", "zip", "windows-x64", "xenogears-pc-2026.12.03.0-windows-x64.zip", zip(NEW_ZIP, 3, 0));
         CHECK(updateInstallPrepare(&p, &st) && updateInstallSwap(&p, why, sizeof why));
         CHECK(textIs("copy/xenogears.exe", "new exe") && textIs("copy/xenogears.exe.old", "old exe"));
-        CHECK(textIs("copy/SDL3.dll", "new dll") && textIs("copy/release.txt", "version=2026.12.3\nkind=zip\n"));
+        CHECK(textIs("copy/SDL3.dll", "new dll") &&
+              textIs("copy/release.txt", "version=2026.12.300\nrelease=2026.12.03.0\nkind=zip\n"));
         updateInstallTidy(&p);
         CHECK(!there("copy/xenogears.exe.old") && !there("copy/SDL3.dll.old"));
     }
@@ -612,22 +743,60 @@ static void installTests(void) {
         snprintf(p.platform, sizeof p.platform, "windows-x64");
         Buf setup = {0};
         put(&setup, "MZ a setup", 10);
-        serve("2026.12.3", "setup", "windows-x64", "xenogears-pc-2026.12.3-windows-x64-setup.exe", setup);
+        serve("2026.12.03.0", "setup", "windows-x64", "xenogears-pc-2026.12.03.0-windows-x64-setup.exe", setup);
         CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY);
-        CHECK(textIs("pref/update/xenogears-pc-2026.12.3-windows-x64-setup.exe", "MZ a setup"));
+        CHECK(textIs("pref/update/xenogears-pc-2026.12.03.0-windows-x64-setup.exe", "MZ a setup"));
         CHECK(textIs("copy/bin/xenogears", "old game") && !there("pref/update/files.txt"));
+        CHECK(updateInstallCheckHeld(why, sizeof why)); /* held, and still the manifest's: started */
+
+        /* Replaced after its hash, or changed in place: refused just before Windows (or Android) opens it by its
+         * path. On Windows it is held without write or delete sharing, so neither can happen. */
+        const char* SETUP = "pref/update/xenogears-pc-2026.12.03.0-windows-x64-setup.exe";
+        Buf again = {0};
+        put(&again, "MZ a setup", 10);
+        serve("2026.12.03.0", "setup", "windows-x64", "xenogears-pc-2026.12.03.0-windows-x64-setup.exe", again);
+        put(&evil, "MZ another program", 18);
+        tampered = 0;
+        p.hashed = replaceDownload;
+        CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY);
+#ifdef _WIN32
+        CHECK(tampered == -1 && textIs(SETUP, "MZ a setup") && updateInstallCheckHeld(why, sizeof why));
+#else
+        CHECK(tampered == 1 && textIs(SETUP, "MZ another program"));
+        CHECK(!updateInstallCheckHeld(why, sizeof why) && strstr(why, "no longer the file that was checked") != NULL);
+#endif
+        free(evil.b);
+        memset(&evil, 0, sizeof evil);
+        Buf third = {0};
+        put(&third, "MZ a setup", 10);
+        serve("2026.12.03.0", "setup", "windows-x64", "xenogears-pc-2026.12.03.0-windows-x64-setup.exe", third);
+        tampered = 0;
+        p.hashed = changeDownload;
+        CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY);
+#ifdef _WIN32
+        CHECK(tampered == -1 && textIs(SETUP, "MZ a setup") && updateInstallCheckHeld(why, sizeof why));
+#else
+        CHECK(tampered == 2 && textIs(SETUP, "XZ a setup"));
+        CHECK(!updateInstallCheckHeld(why, sizeof why) && strstr(why, "changed since it was checked") != NULL);
+#endif
+        p.hashed = NULL;
+        p.kind = RELEASE_TARBALL; /* a later tarball install gives the held setup up */
+        snprintf(p.platform, sizeof p.platform, "linux-x86_64");
+        serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+        CHECK(updateInstallPrepare(&p, &st) && !updateInstallCheckHeld(why, sizeof why));
+        CHECK(strstr(why, "no checked download is held") != NULL);
     }
 
     /* On its thread: the progress, and a cancel. */
     tarballCopy(&p);
-    serve("2026.12.3", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
     CHECK(updateInstallStart(&p));
     UpdateInstallStatus now = updateInstallStatus();
     for (int i = 0; i < 500 && now.stage != INSTALL_READY && now.stage != INSTALL_FAILED; i++) {
         SDL_Delay(10);
         now = updateInstallStatus();
     }
-    CHECK(now.stage == INSTALL_READY && strcmp(now.version, "2026.12.3") == 0 && now.done == now.total);
+    CHECK(now.stage == INSTALL_READY && strcmp(now.version, "2026.12.03.0") == 0 && now.done == now.total);
     CHECK(updateInstallFinish(why, sizeof why) && textIs("copy/bin/xenogears", "new game"));
     tarballCopy(&p);
     S.slow = 1;

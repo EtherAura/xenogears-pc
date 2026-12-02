@@ -26,7 +26,6 @@ void pcVersusMixedItems(int side, unsigned char* inventory);
 void pcVersusMixedUseItem(int side, int item);
 const unsigned char* pcVersusSavedPortrait(int entity, const unsigned short** palette);
 void pcVersusMirrorEnd(void);   /* pcVersusBattleEnd: what the mirror loaded, freed */
-int pcVersusMirrorForfeit(void); /* player 2 chose Escape: player 1 won */
 void pcVersusMirrorLabel(void); /* pcVersusDraw, each frame: player 2's name label kept up for its turn */
 int pcVersusHudSide(void);      /* zero-based side this screen shows */
 /* the enemy info window in a versus battle (enemyinfo.c): the first slot of

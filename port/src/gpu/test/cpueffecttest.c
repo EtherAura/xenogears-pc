@@ -12,8 +12,6 @@
 #include "system/settings.h"
 #include "test/env.h"
 
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 void SetPolyG3(void* p);
 void hiresStateLoaded(void);
 static int checks;

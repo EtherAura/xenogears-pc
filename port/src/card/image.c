@@ -12,6 +12,7 @@
 #include "card.h"
 #include "../system/savestate.h"
 #include "system/settings.h"
+#include "system/env.h"
 
 Card cards[2];
 int cardQuiet; /* the command line: no slot messages */
@@ -309,9 +310,9 @@ static void flushAll(void) {
 }
 
 static void defaultPath(int slot, char* out, size_t size) {
-    const char* dir = getenv("XG_CARD_DIR");
+    const char* dir = envText("XG_CARD_DIR");
     char* pref = NULL;
-    if (dir == NULL || dir[0] == '\0') {
+    if (dir == NULL) {
         pref = SDL_GetPrefPath(NULL, "xenogears");
         dir = pref != NULL ? pref : ".";
     }

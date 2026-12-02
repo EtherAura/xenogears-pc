@@ -20,6 +20,7 @@
 #include "system/settings.h"
 #include "system/cputime.h"
 #include "system/cores.h"
+#include "system/env.h"
 
 #define PACK_SLOTS TEXTURE_PACK_SLOTS /* images and known misses (a field meets thousands of keys) */
 #define PACK_HASH 16384
@@ -179,9 +180,9 @@ int texturePackVersionDir(const char* root, char* out, size_t size) {
 static FILE* auditFile; static int auditState; /* XG_PACK_MISSES: 0 not read yet, 1 open, -1 off */
 int texturePackAuditing(void) {
     if (!auditState) {
-        const char* p=getenv("XG_PACK_MISSES");
-        auditFile=p && *p ? fopen(p,"a") : NULL;
-        if (auditFile) setvbuf(auditFile,NULL,_IOLBF,0); else if (p && *p) fprintf(stderr,"pack misses: %s: not writable\n",p);
+        const char* p=envText("XG_PACK_MISSES");
+        auditFile=p ? fopen(p,"a") : NULL;
+        if (auditFile) setvbuf(auditFile,NULL,_IOLBF,0); else if (p) fprintf(stderr,"pack misses: %s: not writable\n",p);
         auditState=auditFile?1:-1;
     }
     return auditState>0;
@@ -658,9 +659,6 @@ void textureReplacementsShow(int on) { replacementsHidden = !on; }
 int textureReplacementsShown(void) { return !replacementsHidden; }
 const char* textureSpritePackRoot(void) { load(); return spriteRoot; }
 const char* textureGlyphPackDir(void) { load(); return glyphDir; }
-void texturePackLoadTimes(double ms[3], double worst[3], unsigned slow[3]) {
-    for (int k=0;k<3;++k) { ms[k]=loadKinds[k].ms; worst[k]=loadKinds[k].worst; slow[k]=loadKinds[k].slow; }
-}
 void texturePackStats(TexturePackStats* out) { load(); *out=stats; }
 void texturePackSetRoot(const char* s) {
     load(); if (!s) s="";
@@ -1799,7 +1797,7 @@ const SpritePose* texturePoseGet(uint64_t key) {
 /* XG_TEXTURE_LOG, read once: every sprite part's draw asked the environment. */
 static int spriteLogOn(void) {
     static int on=-1;
-    if (on<0) on=getenv("XG_TEXTURE_LOG")!=NULL;
+    if (on<0) on=envLevel("XG_TEXTURE_LOG")!=0;
     return on;
 }
 static int cellKnown(uint64_t key) {
@@ -1868,7 +1866,7 @@ int textureSpriteCelCorners(TextureRequest patch, TextureRequest corners, int mi
     if (!d || !d->paletteSize) return 0;
     if (entryLoaded(lookup(d,4)) || spriteCellAround(d)) return 0;
     static int off=-1;
-    if (off<0) { const char* e=getenv("XG_SPRITE_CORNERS"); off=e && *e=='0'; }
+    if (off<0) off=!envFlagOr("XG_SPRITE_CORNERS",1);
     unsigned vblank=hwVSyncCount?hwVSyncCount():0;
     if (off) {
         if (spriteLogOn()) fprintf(stderr,"sprite cel: no cell from the corners %d,%d %dx%d%s for %d,%d %dx%d at vblank %u (look-up off)\n",corners.u,corners.v,

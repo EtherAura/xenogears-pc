@@ -9,6 +9,12 @@
 // pack picture instead, at its scale over the native rectangle it stands
 // for: an index map through the primitive's CLUT (as the native texels), or
 // RGBA (alpha 0 clear, 128 STP).
+//
+// A fragment left undrawn ends there: terminateInvocation, core in Vulkan 1.3. glslang compiles
+// discard for SPIR-V 1.6 as a demotion to a helper invocation, which needs the device feature
+// shaderDemoteToHelperInvocation; vk.c enables that only for its tile-image shaders. Nothing here
+// reads derivatives (texelFetch alone), so both draw the same pixels.
+#extension GL_EXT_terminate_invocation : require
 
 layout(set = 0, binding = 0) uniform usampler2D vram;
 layout(set = 1, binding = 0) uniform usampler2D repIndex;
@@ -46,7 +52,7 @@ void main() {
     if ((pc.flags & 1u) != 0u &&
         (scenePos.x < float(area.x) || scenePos.y < float(area.y) || scenePos.x >= float(area.z + 1) ||
          scenePos.y >= float(area.w + 1))) {
-        discard;
+        terminateInvocation;
     }
     bool semi = (mode & SEMI) != 0u;
     bool stp = semi; // untextured: the whole primitive is blended
@@ -59,7 +65,7 @@ void main() {
         if (rep.w == 1) {
             texel = fetch(int(tex.z) + int(texelFetch(repIndex, t, 0).r), int(tex.w));
             if (texel == 0u) {
-                discard;
+                terminateInvocation;
             }
             stp = semi && (texel & 0x8000u) != 0u;
             uvec3 c5 = uvec3(texel & 31u, (texel >> 5) & 31u, (texel >> 10) & 31u);
@@ -67,7 +73,7 @@ void main() {
         } else {
             vec4 p = texelFetch(repRgba, t, 0);
             if (p.a < 0.25) {
-                discard;
+                terminateInvocation;
             }
             stp = semi && p.a < 0.75;
             c = p.rgb;
@@ -94,7 +100,7 @@ void main() {
             texel = fetch(int(tex.x) + t.x, int(tex.y) + t.y);
         }
         if (texel == 0u) {
-            discard;
+            terminateInvocation;
         }
         stp = semi && (texel & 0x8000u) != 0u;
         // 5 bits to 8 as the exports widen them (c << 3 | c >> 2).
@@ -107,7 +113,7 @@ void main() {
         stp = false;
     }
     if ((pc.pass == 0u && stp) || (pc.pass == 1u && !stp)) {
-        discard;
+        terminateInvocation;
     }
     uint abr = (mode >> 5) & 3u;
     float a = pc.pass == 1u ? (abr == 0u ? 0.5 : abr == 3u ? 0.25 : 1.0) : 1.0;

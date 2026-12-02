@@ -81,3 +81,14 @@ fieldDebugEncounterHistogram = 0x80285B28;
 fieldDebugLines = 0x80285B48;
 fieldDebugPageToggle = 0x800ADAFC;
 padButtonForScriptsPad1 = 0x800AFEA0; // field pad 1 buttons for scripts
+
+// Field functions the debugger's pages call (field.txt).
+setupRGBCalcMode = 0x80071D08; // type:func
+setupObjectRenderModes = 0x80073E38; // type:func
+setInitialEncounterData = 0x8008E718; // type:func
+getPlayerCharacterDir = 0x8009744C; // type:func
+getCameraDirection = 0x8009A514; // type:func
+getVariable = 0x800A3018; // type:func
+saveFieldStateToSaveBlock = 0x800A3F4C; // type:func
+stopParticleEffect = 0x800A98E8; // type:func
+createParticleEffect = 0x800A99A8; // type:func

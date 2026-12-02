@@ -270,6 +270,21 @@ uint8_t* xgDiscReadEntry(XgDisc* d, int index, int* size) {
     return xgDiscReadSectors(d, e.lba, (bytes + USER_SIZE - 1) / USER_SIZE);
 }
 
+uint8_t* xgDiscReadFile(XgDisc* d, int dir, int file, int cap, int* size) {
+    int index = xgDiscFileEntry(d, dir, file);
+    *size = 0;
+    if (index < 0) {
+        return NULL;
+    }
+    if (cap > 0) {
+        int bytes = xgDiscEntry(d, index).size;
+        if (bytes <= 0 || bytes > cap) {
+            return NULL;
+        }
+    }
+    return xgDiscReadEntry(d, index, size);
+}
+
 static XgSandbox* lookups;
 
 int xgDiscGameLookup(XgDisc* d, int dir, int file, int* lba, int* size, int* groupCount) {

@@ -81,6 +81,7 @@
 #include "ui/skin.h"
 #include "viewer.h"
 #include "bookmark_source.h"
+#include "bookmark_words.h"
 #include "export_provenance.h"
 #include "jukebox_titles.h"
 
@@ -352,12 +353,8 @@ std::vector<uint8_t> readFile(const Place& p) {
         return out;
     }
     XgDisc* d = S->discs[(size_t)p.disc];
-    int index = xgDiscFileEntry(d, p.dir, p.file);
-    if (index < 0) {
-        return out;
-    }
     int size = 0;
-    uint8_t* data = xgDiscReadEntry(d, index, &size);
+    uint8_t* data = xgDiscReadFile(d, p.dir, p.file, 0, &size); // a group too, uncapped
     if (data == nullptr) {
         return out;
     }
@@ -1714,17 +1711,9 @@ int findSong(const char* arg) {
 
 void buildLibrary(XgDisc* only) {
     uint64_t t0 = SDL_GetTicksNS();
+    // Disc indices (Place::disc) count from the drive's disc: the music tables' (tables.c).
     if (only != nullptr) S->discs.push_back(only);
-    for (int i = 0; only == nullptr && i < 2; i++) {
-        const char* p = cdSwapPath(i);
-        if (p != nullptr && p[0] != '\0') {
-            const char* why = nullptr;
-            XgDisc* d = xgDiscOpen(p, &why);
-            if (d != nullptr) {
-                S->discs.push_back(d);
-            }
-        }
-    }
+    else S->discs = openDriveDiscs(DISCS_AS_IN_DRIVE);
     if (S->discs.empty()) {
         error("No Xenogears disc image found");
         return;
@@ -1940,210 +1929,215 @@ bool writeWav(const char* path, const std::vector<int16_t>& pcm) {
     return xgWavWrite(path, pcm.data(), (int)pcm.size() / 2, 2, XG_JB_RATE) != 0;
 }
 
-bool command(const char* cmd, const char* arg) {
-    if (strcmp(cmd, "titles") == 0) return setTitleLanguage(arg);
-    if (strcmp(cmd, "focus") == 0) {
-        bool on = strcmp(arg, "0") != 0;
-        setFocused(on);
-        return S->focused == on;
-    }
-    if (strcmp(cmd, "image") == 0) {
-        if (S->discs.size() == 1 && strcmp(xgDiscPath(S->discs[0]), arg) == 0) return S->player != nullptr;
-        const char* why = nullptr;
-        XgDisc* d = xgDiscOpen(arg, &why);
-        if (d == nullptr) { error("%s: %s", arg, why); return false; }
-        // Build a library from this one image: deduplicated scores and
-        // resident banks must all belong to the linked field's source.
-        releaseResources();
-        *S = State();
-        loadPlayback();
-        buildLibrary(d);
-        return S->player != nullptr;
-    }
-    if (strcmp(cmd, "play") == 0) {
-        int i = findSong(arg);
-        if (i < 0) {
-            error("No score %s", arg);
-            return false;
-        }
-        S->listKind = 0;
-        S->showEffects = false;
-        S->scrollTo = i;
-        S->focusList = true;
-        return playSong(i);
-    }
-    if (strcmp(cmd, "effect") == 0) {
-        int bank = 0, n = 0;
-        if (sscanf(arg, "%d %d", &bank, &n) != 2) {
-            return false;
-        }
-        if (bank < 0 || bank >= (int)S->effectBanks.size() || n < 0 || n >= S->effectBanks[bank].count) return false;
-        S->listKind = 1;
-        S->bank = bank;
-        S->showEffects = true;
-        S->scrollTo = n;
-        S->focusList = true;
-        return playEffect(bank, n);
-    }
-    if (strcmp(cmd, "movie") == 0) {
-        int i = atoi(arg);
-        S->listKind = 2;
-        S->showEffects = false;
-        S->showMovie = i;
-        playMovie(i);
-        return true;
-    }
-    if (strcmp(cmd, "moviewav") == 0) {
-        exportMovie(atoi(arg));
-        stepExport(true);
-        return true;
-    }
-    if (strcmp(cmd, "stop") == 0) {
-        stop();
-        return true;
-    }
-    if (strcmp(cmd, "loop") == 0) {
-        changePlayback(strcmp(arg, "off") != 0 ? 2 : 0);
-        return true;
-    }
-    if (strcmp(cmd, "playback") == 0) {
-        const char* modes[] = {"once", "next", "repeat", "all"};
-        for (int i = 0; i < 4; i++) if (!strcmp(arg, modes[i])) {
-            changePlayback(i); return true;
-        }
-        return false;
-    }
-    if (strcmp(cmd, "menu-music") == 0) {
-        S->keepMenu = !strcmp(arg, "on"); savePlayback(); return true;
-    }
-    if (strcmp(cmd, "list-kind") == 0) {
-        const char* kinds[] = {"music", "effects", "movies"};
-        for (int i = 0; i < 3; i++) if (!strcmp(arg, kinds[i])) {
-            S->listKind = i; S->showEffects = false; S->showMovie = -1; return true;
-        }
-        return false;
-    }
-    if (strcmp(cmd, "next") == 0) return !S->songs.empty() && playSong((S->song + 1) % (int)S->songs.size());
-    if (strcmp(cmd, "mute") == 0) {
-        S->mute = (uint32_t)strtoul(arg, nullptr, 16);
-        xgJbMute(S->player, muteMask());
-        return true;
-    }
-    if (strcmp(cmd, "solo") == 0) {
-        int t = atoi(arg);
-        S->solo = t > 0 && t < 32 ? 1u << t : 0;
-        xgJbMute(S->player, muteMask());
-        return true;
-    }
-    if (strcmp(cmd, "export") == 0 || strcmp(cmd, "effectwav") == 0) {
-        if (strcmp(cmd, "export") == 0) {
-            int loops = 0;
-            float fade = -1;
-            sscanf(arg, "%d %f", &loops, &fade);
-            if (loops > 0) {
-                S->exportLoops = loops;
-            }
-            if (fade >= 0) {
-                S->exportFade = fade;
-            }
-            int i = S->song >= 0 ? S->song : S->select;
-            if (i < 0) {
-                return false;
-            }
-            exportSong(i);
-        } else {
-            int bank = 0, n = 0;
-            if (sscanf(arg, "%d %d", &bank, &n) != 2) {
-                return false;
-            }
-            exportEffect(bank, n);
-        }
-        stepExport(true);
-        return true;
-    }
-    if (strcmp(cmd, "render") == 0) {
-        double secs = 0;
-        char path[512] = "";
-        if (sscanf(arg, "%lf %511s", &secs, path) != 2 || secs <= 0) {
-            return false;
-        }
-        std::vector<int16_t> pcm((size_t)(secs * XG_JB_RATE) * 2);
-        for (int at = 0, frames = (int)pcm.size() / 2; at < frames;) {
-            int n = std::min(frames - at, XG_JB_RATE / 10);
-            xgJbRender(S->player, pcm.data() + 2 * at, n, 0, 0);
-            observeOutput(pcm.data() + 2 * at, n);
-            at += n;
-        }
-        if (!writeWav(path, pcm)) {
-            error("Cannot write %s", path);
-        } else {
-            status("Rendered %s", path);
-        }
-        return true;
-    }
-    if (strcmp(cmd, "measure") == 0) {
-        int i = S->song >= 0 ? S->song : S->select;
-        if (i < 0) {
-            return false;
-        }
-        S->songs[(size_t)i].timed = 0;
-        if (S->metering >= 0) {
-            stepTiming(true);
-        }
-        startTiming(i);
-        stepTiming(true);
-        const Song& s = S->songs[(size_t)i];
-        fprintf(stderr, "extras: jukebox: %s: %s %.3f s, loop %.3f s from %.3f s\n", s.name.c_str(),
-                s.loops ? "loops" : "once", s.length, s.loopLength, s.loopStart);
-        return true;
-    }
-    if (strcmp(cmd, "list") == 0) {
-        for (int i = 0; i < (int)S->songs.size(); i++) {
-            const Song& s = S->songs[(size_t)i];
-            std::string banks;
-            for (int b : s.banks) {
-                const Wds* w = findBank(b, s.at);
-                char t[48];
-                snprintf(t, sizeof(t), " %02X@%s", b, w ? placeName(w->at).c_str() : "missing");
-                banks += t;
-            }
-            fprintf(stderr, "jukebox: score %2d #%02d %-12s %s %5d bytes %2d tracks reverb %d/%3d banks%s\n", i,
-                    s.ids[0], s.name.c_str(), placeName(s.at).c_str(), s.size, s.tracks, s.reverbMode, s.reverbDepth,
-                    banks.c_str());
-            const JukeboxTitle* title = jukeboxTitle(s.hash, s.size);
-            fprintf(stderr, "jukebox: title #%02d %s | %s | OST %d-%02d\n", s.ids[0], songTitle(s),
-                    s.name.c_str(), title ? title->disc : 0, title ? title->track : 0);
-        }
-        for (int i = 0; i < (int)S->effectBanks.size(); i++) {
-            const EffectBank& b = S->effectBanks[(size_t)i];
-            std::string banks;
-            for (int k : b.banks) {
-                const Wds* w = findBank(k, b.at);
-                char t[48];
-                snprintf(t, sizeof(t), " %02X@%s", k, w ? placeName(w->at).c_str() : "missing");
-                banks += t;
-            }
-            fprintf(stderr, "jukebox: effects %2d %s id %04X %3d effects %5d bytes (%d copies) banks%s\n", i,
-                    placeName(b.at).c_str(), b.id, b.count, b.size, (int)b.also.size() + 1, banks.c_str());
-        }
-        return true;
-    }
-    if (strcmp(cmd, "info") == 0) {
-        if (S->song >= 0) {
-            const Place& at = S->songs[S->song].at;
-            XgDisc* d = S->discs[at.disc];
-            fprintf(stderr, "extras: jukebox: source %s disc %d: %s; file %02X/%03X\n",
-                    xgDiscRegion(d), xgDiscNumber(d), xgDiscPath(d), at.dir, at.file);
-            const Song& song = S->songs[S->song];
-            fprintf(stderr, "extras: jukebox: title %s | %s | #%02d\n", songTitle(song), song.name.c_str(), song.ids[0]);
-        }
-        const XgJbStatus& st = S->st;
-        fprintf(stderr, "extras: jukebox: music %d effects %d time %.2f loops %d measure %d.%d tempo %d vol %d error %d\n",
-                st.music, st.effects, st.time, st.loops, st.measure, st.beat, st.tempo, st.volume, st.error);
-        return true;
-    }
-    return false;
+bool titlesVerb(const Args& a) { return setTitleLanguage(a.text); }
+bool focused() { return S->focused; }
+bool imageVerb(const Args& a) {
+    if (S->discs.size() == 1 && strcmp(xgDiscPath(S->discs[0]), a.text) == 0) return S->player != nullptr;
+    const char* why = nullptr;
+    XgDisc* d = xgDiscOpen(a.text, &why);
+    if (d == nullptr) { error("%s: %s", a.text, why); return false; }
+    // Build a library from this one image: deduplicated scores and
+    // resident banks must all belong to the linked field's source.
+    releaseResources();
+    *S = State();
+    loadPlayback();
+    buildLibrary(d);
+    return S->player != nullptr;
 }
+// A score by its number ("#12") or its name.
+bool playVerb(const Args& a) {
+    int i = findSong(a.text);
+    if (i < 0) {
+        error("No score %s", a.text);
+        return false;
+    }
+    S->listKind = 0;
+    S->showEffects = false;
+    S->scrollTo = i;
+    S->focusList = true;
+    return playSong(i);
+}
+bool effectVerb(const Args& a) {
+    int bank = a.i(0), n = a.i(1);
+    if (bank < 0 || bank >= (int)S->effectBanks.size() || n < 0 || n >= S->effectBanks[bank].count) return false;
+    S->listKind = 1;
+    S->bank = bank;
+    S->showEffects = true;
+    S->scrollTo = n;
+    S->focusList = true;
+    return playEffect(bank, n);
+}
+bool movieVerb(const Args& a) {
+    S->listKind = 2;
+    S->showEffects = false;
+    S->showMovie = a.i();
+    playMovie(a.i());
+    return true;
+}
+bool movieWavVerb(const Args& a) {
+    exportMovie(a.i());
+    stepExport(true);
+    return true;
+}
+bool stopVerb(const Args&) {
+    stop();
+    return true;
+}
+bool loopVerb(const Args& a) {
+    changePlayback(a.on() ? 2 : 0);
+    return true;
+}
+const char* const playbackIds[] = {"once", "next", "repeat", "all"};
+bool playbackVerb(const Args& a) {
+    changePlayback(a.i());
+    return true;
+}
+bool menuMusicVerb(const Args& a) {
+    S->keepMenu = a.on(); savePlayback(); return true;
+}
+const char* const listKindIds[] = {"music", "effects", "movies"};
+bool listKindVerb(const Args& a) {
+    S->listKind = a.i(); S->showEffects = false; S->showMovie = -1; return true;
+}
+bool nextVerb(const Args&) { return !S->songs.empty() && playSong((S->song + 1) % (int)S->songs.size()); }
+bool muteVerb(const Args& a) {
+    S->mute = (uint32_t)a.value[0];
+    xgJbMute(S->player, muteMask());
+    return true;
+}
+bool soloVerb(const Args& a) {
+    int t = a.i();
+    S->solo = t > 0 && t < 32 ? 1u << t : 0;
+    xgJbMute(S->player, muteMask());
+    return true;
+}
+// The score playing (or selected) as WAV: [loops [fade seconds]].
+bool exportVerb(const Args& a) {
+    if (a.i(0) > 0) {
+        S->exportLoops = a.i(0);
+    }
+    if (a.f(1) >= 0) {
+        S->exportFade = a.f(1);
+    }
+    int i = S->song >= 0 ? S->song : S->select;
+    if (i < 0) {
+        return false;
+    }
+    exportSong(i);
+    stepExport(true);
+    return true;
+}
+bool effectWavVerb(const Args& a) {
+    exportEffect(a.i(0), a.i(1));
+    stepExport(true);
+    return true;
+}
+// <seconds> <path>: what the player plays now, rendered into a WAV.
+bool renderVerb(const Args& a) {
+    double secs = 0;
+    char path[512] = "";
+    if (sscanf(a.text, "%lf %511s", &secs, path) != 2 || secs <= 0) {
+        return false;
+    }
+    std::vector<int16_t> pcm((size_t)(secs * XG_JB_RATE) * 2);
+    for (int at = 0, frames = (int)pcm.size() / 2; at < frames;) {
+        int n = std::min(frames - at, XG_JB_RATE / 10);
+        xgJbRender(S->player, pcm.data() + 2 * at, n, 0, 0);
+        observeOutput(pcm.data() + 2 * at, n);
+        at += n;
+    }
+    if (!writeWav(path, pcm)) {
+        error("Cannot write %s", path);
+    } else {
+        status("Rendered %s", path);
+    }
+    return true;
+}
+bool measureVerb(const Args&) {
+    int i = S->song >= 0 ? S->song : S->select;
+    if (i < 0) {
+        return false;
+    }
+    S->songs[(size_t)i].timed = 0;
+    if (S->metering >= 0) {
+        stepTiming(true);
+    }
+    startTiming(i);
+    stepTiming(true);
+    const Song& s = S->songs[(size_t)i];
+    fprintf(stderr, "extras: jukebox: %s: %s %.3f s, loop %.3f s from %.3f s\n", s.name.c_str(),
+            s.loops ? "loops" : "once", s.length, s.loopLength, s.loopStart);
+    return true;
+}
+bool listVerb(const Args&) {
+    for (int i = 0; i < (int)S->songs.size(); i++) {
+        const Song& s = S->songs[(size_t)i];
+        std::string banks;
+        for (int b : s.banks) {
+            const Wds* w = findBank(b, s.at);
+            char t[48];
+            snprintf(t, sizeof(t), " %02X@%s", b, w ? placeName(w->at).c_str() : "missing");
+            banks += t;
+        }
+        fprintf(stderr, "jukebox: score %2d #%02d %-12s %s %5d bytes %2d tracks reverb %d/%3d banks%s\n", i,
+                s.ids[0], s.name.c_str(), placeName(s.at).c_str(), s.size, s.tracks, s.reverbMode, s.reverbDepth,
+                banks.c_str());
+        const JukeboxTitle* title = jukeboxTitle(s.hash, s.size);
+        fprintf(stderr, "jukebox: title #%02d %s | %s | OST %d-%02d\n", s.ids[0], songTitle(s),
+                s.name.c_str(), title ? title->disc : 0, title ? title->track : 0);
+    }
+    for (int i = 0; i < (int)S->effectBanks.size(); i++) {
+        const EffectBank& b = S->effectBanks[(size_t)i];
+        std::string banks;
+        for (int k : b.banks) {
+            const Wds* w = findBank(k, b.at);
+            char t[48];
+            snprintf(t, sizeof(t), " %02X@%s", k, w ? placeName(w->at).c_str() : "missing");
+            banks += t;
+        }
+        fprintf(stderr, "jukebox: effects %2d %s id %04X %3d effects %5d bytes (%d copies) banks%s\n", i,
+                placeName(b.at).c_str(), b.id, b.count, b.size, (int)b.also.size() + 1, banks.c_str());
+    }
+    return true;
+}
+bool infoVerb(const Args&) {
+    if (S->song >= 0) {
+        const Place& at = S->songs[S->song].at;
+        XgDisc* d = S->discs[at.disc];
+        fprintf(stderr, "extras: jukebox: source %s disc %d: %s; file %02X/%03X\n",
+                xgDiscRegion(d), xgDiscNumber(d), xgDiscPath(d), at.dir, at.file);
+        const Song& song = S->songs[S->song];
+        fprintf(stderr, "extras: jukebox: title %s | %s | #%02d\n", songTitle(song), song.name.c_str(), song.ids[0]);
+    }
+    const XgJbStatus& st = S->st;
+    fprintf(stderr, "extras: jukebox: music %d effects %d time %.2f loops %d measure %d.%d tempo %d vol %d error %d\n",
+            st.music, st.effects, st.time, st.loops, st.measure, st.beat, st.tempo, st.volume, st.error);
+    return true;
+}
+
+const Verb verbs[] = {
+    {verbSpec("titles", anyText), titlesVerb}, // the titles' language
+    {verb::focus, focusVerb<setFocused, focused>},
+    {verb::image, imageVerb},
+    {kept::jukebox::play, playVerb},
+    {verbSpec("effect", repeat(anyInteger(), 2)), effectVerb},  // bank, effect
+    {verbSpec("movie", args(anyInteger())), movieVerb},
+    {verbSpec("moviewav", args(anyInteger())), movieWavVerb},
+    {kept::jukebox::stop, stopVerb},
+    {verbSpec("loop", args(boolean())), loopVerb},
+    {verbSpec("playback", args(word(playbackIds))), playbackVerb},
+    {verbSpec("menu-music", args(boolean())), menuMusicVerb},
+    {verbSpec("list-kind", args(word(listKindIds))), listKindVerb},
+    {verbSpec("next", noArgs), nextVerb},
+    {verbSpec("mute", args(hex(0, 4294967295.0))), muteVerb}, // the muted tracks' bits
+    {verbSpec("solo", args(anyInteger())), soloVerb},
+    {verbSpec("export", atLeast(args(anyInteger(), otherwise(real(-1e9, 1e9), -1)), 0)), exportVerb},
+    {verbSpec("effectwav", repeat(anyInteger(), 2)), effectWavVerb},
+    {verbSpec("render", anyText), renderVerb},
+    {verbSpec("measure", noArgs), measureVerb},
+    {verbSpec("list", noArgs), listVerb},
+    {verb::info, infoVerb},
+};
 
 bool bookmark(Bookmark& b) {
     int index = S->song >= 0 ? S->song : S->select;
@@ -2158,7 +2152,7 @@ bool bookmark(Bookmark& b) {
 
 const Viewer viewer = {"jukebox", "Jukebox", "Music, sound effects and movie music, played by the game's own sound driver", 70,
                        opened,    closed,    draw,
-                       back,      command, nullptr, nullptr, bookmark};
+                       back,      verbs, nullptr, nullptr, bookmark};
 
 } // namespace
 

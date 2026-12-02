@@ -31,6 +31,10 @@ and test them.
     statecheck.py anchor FILE OUT      such a slot without that moment: the
                                        safe point before it, the portable
                                        slot every build reads
+    statecheck.py sign FILE KEY [--out OUT]
+                                       FILE under the MAC of a test's key file
+                                       KEY (made when missing): the game run
+                                       with XG_STATE_KEY=KEY loads it raw
 
 The format: "XGSTATE\\0", u32 version, u32 header size, a 256-byte header at
 fixed offsets, the packed thumbnail, the packed body (statecodec.h: blocks
@@ -41,7 +45,9 @@ saved between safe points (flag 8) is the last safe point's portable state
 and holds the moment of the save for its own build after the packed
 thumbnail, inside the size the header gives for it (statefile.h: "XGEXACT\0",
 u32 1, u32 0, u64 size, a state file's header and packed body, u64 the
-section's size), read by exact_section.
+section's size), read by exact_section. A state the game wrote carries its
+installation's MAC last in that same size (statefile.h: "XGMAC\0\0\0", u32 1,
+u32 0, the tag, u64 56), found by mac_section; sign() puts a test key's there.
 """
 
 from __future__ import annotations
@@ -55,6 +61,13 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+
+try:  # the game's runs (tools/xgrun.py), which the release's state schema check, running this file beside
+    import xgrun  # state_schema.py and statecanon.py alone, never reaches (packaging/linux_release.py)
+except ModuleNotFoundError as e:
+    if e.name != "xgrun":
+        raise
+    xgrun = None
 
 ROOT = next((p for p in Path(__file__).absolute().parents if (p / "config" / "us").is_dir()),
             Path(__file__).resolve().parents[1])
@@ -214,6 +227,56 @@ def schema_text(data: bytes) -> bytes:
     return unpack(data[16:], struct.unpack_from("<Q", data, 8)[0])
 
 
+def schema_image_id(path: Path) -> str | None:
+    """The identity of the image a schema was read from (its "image" id: statefile.h stateImageId, the build
+    id at the link addresses), from either form; only the first packed block is unpacked (the key is near the
+    start). None for a schema without one."""
+    data = path.read_bytes()[:1 << 21]
+    if data[:8] == SCHEMA_MAGIC:
+        if len(data) < 24:
+            return None
+        raw, packed = struct.unpack_from("<II", data, 16)
+        block = data[24:24 + packed]
+        data = block if packed == raw else unpack_block(block, raw)
+    m = re.search(rb'"image"\s*:\s*\{[^{}]*"id"\s*:\s*"([0-9a-f]{32})"', data[:1 << 16])
+    return m.group(1).decode() if m else None
+
+
+# ---- address randomisation (xg-89ft.12) -------------------------------------------------------
+# A position-independent build (port/CMakeLists.txt XG_PIE, every Linux release) runs somewhere new at every start;
+# XG_FIXED_ADDRESSES=1 keeps it at one place (port/src/main.c), which the runs below that compare states byte for
+# byte across processes ask for.
+
+ET_DYN = 3  # <elf.h>: a PIE or a shared library
+ADDR_NO_RANDOMIZE = 0x0040000  # <sys/personality.h>
+# The game's line when it reads its own schema (stateportable.c ownSchema): the image and this run's load bias.
+LOAD_BIAS = re.compile(r"(?m)^state: schema [0-9a-f]+ \(.*\bimage ([0-9a-f]{32}), load bias ([0-9a-f]+)\)")
+
+
+def position_independent(exe: Path) -> bool:
+    """Whether an ELF executable runs wherever it is put (ET_DYN: a PIE; an XG_SHARED build's launcher too)."""
+    with open(exe, "rb") as f:
+        head = f.read(18)
+    return len(head) == 18 and head[:4] == b"\x7fELF" and struct.unpack_from("<H", head, 16)[0] == ET_DYN
+
+
+def randomisation_off() -> str | None:
+    """Why a process started from this one would run at fixed addresses whatever it asks; None when the system
+    randomises them."""
+    try:
+        if Path("/proc/sys/kernel/randomize_va_space").read_text().strip() == "0":
+            return "kernel.randomize_va_space is 0"
+    except OSError:
+        return "no /proc/sys/kernel/randomize_va_space (not Linux)"
+    try:
+        persona = int(Path("/proc/self/personality").read_text(), 16)
+    except (OSError, ValueError):
+        persona = 0
+    if persona & ADDR_NO_RANDOMIZE:
+        return "this process runs with ADDR_NO_RANDOMIZE (setarch -R), which every process it starts inherits"
+    return None
+
+
 def _unwrap_wide_body(body: bytes) -> bytes:
     start = None
     for tag, off, size in chunks(body):
@@ -228,12 +291,95 @@ def _unwrap_wide_body(body: bytes) -> bytes:
     raise ValueError("damaged widescreen snapshot")
 
 
+# This installation's MAC on the states it writes (statefile.h, xg-89ft.5): the last thing in what the header
+# gives as the packed thumbnail's size, "XGMAC\0\0\0", u32 1, u32 0, the tag, u64 the section's size; the tag is
+# keyed BLAKE2b-256 (Monocypher's, the standard one) over MAC_STATE and every byte of the file, its own as zeros.
+MAC_MAGIC = b"XGMAC\0\0\0"
+MAC_SECTION = 56
+MAC_TAG_AT = 16
+MAC_KEY_SIZE = 32
+MAC_STATE = b"xenogears-pc save state 1\0"  # statefile.c MAC_STATE, with its NUL
+
+
+def thumb_end(data: bytes) -> int:
+    """Where what the header gives as the packed thumbnail ends: the thumbnail, then the exact moment's section
+    and the MAC section when there."""
+    return HEADER_SIZE + struct.unpack_from("<I", data, 216)[0]
+
+
+def mac_section(data: bytes) -> tuple[int, int] | None:
+    """Where a state file's MAC section is: its start and end in the file; None when it has none (statefile.c
+    layoutRead finds it the same way)."""
+    if data[:8] != b"XGSTATE\0" or len(data) < HEADER_SIZE:
+        return None
+    end = thumb_end(data)
+    start = end - MAC_SECTION
+    if start < HEADER_SIZE or end > len(data) or struct.unpack_from("<Q", data, end - 8)[0] != MAC_SECTION or \
+            data[start:start + 8] != MAC_MAGIC or struct.unpack_from("<I", data, start + 8)[0] != 1:
+        return None
+    return start, end
+
+
+def mac_tag(data: bytes, key: bytes) -> bytes:
+    """The MAC a file with a MAC section carries under this key (statefile.c macOf): its tag as zeros."""
+    at = mac_section(data)
+    if at is None:
+        raise ValueError("no MAC section")
+    tag = at[0] + MAC_TAG_AT
+    h = hashlib.blake2b(digest_size=MAC_KEY_SIZE, key=key)
+    h.update(MAC_STATE)
+    h.update(data[:tag])
+    h.update(bytes(MAC_KEY_SIZE))
+    h.update(data[tag + MAC_KEY_SIZE:])
+    return h.digest()
+
+
+def signed(data: bytes, key: bytes) -> bool:
+    """Whether a state file carries a valid MAC under this key: the game run with it loads the file raw."""
+    at = mac_section(data)
+    return at is not None and data[at[0] + MAC_TAG_AT:at[0] + MAC_TAG_AT + MAC_KEY_SIZE] == mac_tag(data, key)
+
+
+def sign(data: bytes, key: bytes) -> bytes:
+    """A state file under this key's MAC, as the game writes one: a MAC section of its own re-signed, else one
+    added (after the thumbnail and the exact moment's section). For a test's own key (test_key), with which the
+    game is then run (XG_STATE_KEY): never an installation's state.key."""
+    if len(key) != MAC_KEY_SIZE:
+        raise ValueError(f"a state key is {MAC_KEY_SIZE} bytes, not {len(key)}")
+    if data[:8] != b"XGSTATE\0" or len(data) < HEADER_SIZE:
+        raise ValueError("not a save state")
+    if mac_section(data) is None:
+        end = thumb_end(data)
+        head = bytearray(data[:HEADER_SIZE])
+        struct.pack_into("<I", head, 216, end + MAC_SECTION - HEADER_SIZE)
+        section = MAC_MAGIC + struct.pack("<II", 1, 0) + bytes(MAC_KEY_SIZE) + struct.pack("<Q", MAC_SECTION)
+        data = bytes(head) + data[HEADER_SIZE:end] + section + data[end:]
+    out = bytearray(data)
+    tag = mac_section(data)[0] + MAC_TAG_AT
+    out[tag:tag + MAC_KEY_SIZE] = mac_tag(data, key)
+    return bytes(out)
+
+
+def test_key(path: Path) -> bytes:
+    """A test's state key: the file's 32 bytes, made (random, only the user may read it, as the game wants a
+    key file: statefile.c keyRead) when it is not there. Give the game the same file: XG_STATE_KEY=path."""
+    if not path.exists():
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(os.urandom(MAC_KEY_SIZE))
+    key = path.read_bytes()
+    if len(key) != MAC_KEY_SIZE:
+        raise ValueError(f"{path}: a state key is {MAC_KEY_SIZE} bytes, not {len(key)}")
+    return key
+
+
 def exact_section(data: bytes) -> tuple[int, int] | None:
-    """Where a state file's exact section is (statefile.h STATE_FLAG_EXACT): its start and end in the file;
-    None when the file has none. ValueError when it is damaged."""
+    """Where a state file's exact section is (statefile.h STATE_FLAG_EXACT): its start and end in the file
+    (before the MAC section, when there); None when the file has none. ValueError when it is damaged."""
     if data[:8] != b"XGSTATE\0" or not struct.unpack_from("<I", data, 180)[0] & FLAG_EXACT:
         return None
-    end = HEADER_SIZE + struct.unpack_from("<I", data, 216)[0]
+    mac = mac_section(data)
+    end = mac[0] if mac is not None else thumb_end(data)
     n = struct.unpack_from("<Q", data, end - 8)[0] if end <= len(data) else 0
     start = end - n
     if n < 24 + HEADER_SIZE + 8 or start < HEADER_SIZE or data[start:start + 8] != b"XGEXACT\0" or \
@@ -250,14 +396,15 @@ def exact_state(data: bytes) -> bytes | None:
 
 
 def without_exact(data: bytes) -> bytes:
-    """The file without its exact section: the portable slot of the safe point before."""
+    """The file without its exact section: the portable slot of the safe point before. Its MAC goes too (it
+    signed the whole file): another installation's state, as far as the game can tell."""
     at = exact_section(data)
     if at is None:
         return data
     head = bytearray(data[:HEADER_SIZE])
     struct.pack_into("<I", head, 180, struct.unpack_from("<I", head, 180)[0] & ~FLAG_EXACT)
     struct.pack_into("<I", head, 216, at[0] - HEADER_SIZE)
-    return bytes(head) + data[HEADER_SIZE:at[0]] + data[at[1]:]
+    return bytes(head) + data[HEADER_SIZE:at[0]] + data[thumb_end(data):]
 
 
 def read_state(path: Path) -> tuple[dict, bytes]:
@@ -374,6 +521,12 @@ def cmd_chunks(args) -> int:
     return 0
 
 
+def cmd_sign(args) -> int:
+    out = Path(args.out or args.file)
+    out.write_bytes(sign(Path(args.file).read_bytes(), test_key(Path(args.key))))
+    return 0
+
+
 def mask_guard(data: bytes, guard: bytes) -> bytes:
     """The stack protector's value, where frames keep it, as zeros."""
     out = bytearray(data)
@@ -385,14 +538,9 @@ def mask_guard(data: bytes, guard: bytes) -> bytes:
 
 
 def executable(build: Path) -> tuple[list[str], Path]:
-    """How to run the build's executable, and the file itself: the Linux
-    build's, or the Windows build's (xenogears.exe) under Wine."""
-    for name in ("xenogears", "xenogears-enhanced"):  # the Original or the Enhanced engine (XG_ENGINE)
-        if (build / name).exists():
-            return [str(build / name)], build / name
-        if (build / f"{name}.exe").exists():
-            return ["wine", str(build / f"{name}.exe")], build / f"{name}.exe"
-    return [str(build / "xenogears")], build / "xenogears"
+    """How to run the build's game, and the file itself (tools/xgrun.py): the Original's or the
+    Enhanced's (XG_ENGINE), or a Windows build's (xenogears.exe) under Wine."""
+    return xgrun.game_command(build), xgrun.game_executable(build)
 
 
 def game_library(exe: Path) -> Path | None:
@@ -579,12 +727,8 @@ def cmd_diff(args) -> int:
 
 # ---- the equivalence test ----------------------------------------------------------------
 
-DISCS = {
-    "us1": "bin/Xenogears (USA) (Disc 1)/Xenogears (USA) (Disc 1).cue",
-    "us2": "bin/Xenogears (USA) (Disc 2)/Xenogears (USA) (Disc 2).cue",
-    "jp1": "bin/Xenogears (Japan) (Disc 1)/Xenogears (Japan) (Disc 1).cue",
-    "jp2": "bin/Xenogears (Japan) (Disc 2)/Xenogears (Japan) (Disc 2).cue",
-}
+# The disc images by key (us1 ... jp2), relative to ROOT: tools/xgrun.py's.
+DISCS = dict(xgrun.DISCS) if xgrun else {}
 
 
 def pad_script(path: Path, seed: int, start: int = 200, end: int = 20000, buttons=None) -> None:
@@ -667,13 +811,10 @@ def run_port(build: Path, out: Path, disc: str, quit_at: int, env: dict) -> int:
     out.mkdir(parents=True, exist_ok=True)
     (out / "frames").mkdir(exist_ok=True)
     (out / "cards").mkdir(exist_ok=True)
-    e = dict(os.environ)
-    e.update({
-        "XG_HEADLESS": "1", "SDL_VIDEO_DRIVER": "offscreen", "SDL_AUDIO_DRIVER": "dummy", "XG_SETTINGS": "none",
-        "XG_CLOCK": "step", "XG_DUMP_FRAMES": str(out / "frames"), "XG_AUDIO_DUMP": str(out / "audio.pcm"),
-        "XG_QUIT_AT": str(quit_at), "XG_CARD_DIR": str(out / "cards"), "XG_VK_DEVICE": e.get("XG_VK_DEVICE", "1"),
-        "TMPDIR": str(out),
-    })
+    e = xgrun.game_env(out, quit_at, XG_DUMP_FRAMES=str(out / "frames"), XG_AUDIO_DUMP=str(out / "audio.pcm"))
+    # A position-independent build runs at random addresses (port/src/main.c); these runs compare states byte for
+    # byte across runs, so they keep one place (xg-89ft.12). A case can still clear it.
+    e["XG_FIXED_ADDRESSES"] = "1"
     e.update(env)
     run = executable(build)[0]
     if run[0] == "wine":
@@ -709,20 +850,12 @@ def frame_at(frames: Path, vblank: int, cache: dict) -> str | None:
 
 
 def png_pixels_hash(path: Path) -> str:
-    """The picture's size and pixels (a dump's text chunks name its vblank)."""
-    import zlib
+    """The picture's size and pixels (a dump's text chunks name its vblank): its header and image data as
+    stored (one build's dumps filter alike)."""
+    import png
 
-    d = path.read_bytes()
-    i, idat, ihdr = 8, b"", b""
-    while i < len(d):
-        n = struct.unpack(">I", d[i:i + 4])[0]
-        kind = d[i + 4:i + 8]
-        if kind == b"IHDR":
-            ihdr = d[i + 8:i + 8 + n]
-        elif kind == b"IDAT":
-            idat += d[i + 8:i + 8 + n]
-        i += 12 + n
-    return hashlib.sha1(ihdr + zlib.decompress(idat)).hexdigest()
+    head, raw = png.stream(path, crc=False)
+    return hashlib.sha1(head.ihdr + raw).hexdigest()
 
 
 def compare_frames(fa: Path, fb: Path, first: int, last: int, hold: tuple[int, int] | None = None,
@@ -1076,6 +1209,11 @@ def main() -> int:
         p.add_argument("file")
         p.add_argument("out")
         p.set_defaults(fn=fn)
+    p = sub.add_parser("sign")
+    p.add_argument("file")
+    p.add_argument("key", help="a test's key file (32 bytes; made when missing), never an installation's state.key")
+    p.add_argument("--out", help="write here instead of over FILE")
+    p.set_defaults(fn=cmd_sign)
     p = sub.add_parser("diff")
     p.add_argument("a")
     p.add_argument("b")

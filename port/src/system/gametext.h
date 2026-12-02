@@ -99,6 +99,7 @@ const char* gtImageRegion(const GtImage* image); /* "US" or "JP" */
 int gtImageAtelierFrench(const GtImage* image);
 int gtImageJ2cChinese(const GtImage* image); /* 737's Chinese patch (cd/verify.c) */
 int gtImageMegeraRussian(const GtImage* image); /* Megera's Russian discs (cd/verify.c) */
+uint64_t gtImageIdentity(GtImage* image); /* release, disc, file table, directories and font: a copy has the same */
 int gtImageDisc(const GtImage* image);           /* 1 or 2 */
 uint8_t* gtImageFile(GtImage* image, int dir, int file, int* size); /* malloc'd; NULL: none */
 uint8_t* gtLzss(const uint8_t* src, int size, int* outSize);       /* malloc'd; NULL: no stream */

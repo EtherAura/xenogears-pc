@@ -8,6 +8,7 @@
 #include "pngfast.h"
 #include "texture.h"
 #include "system/settings.h"
+#include "system/env.h"
 
 /* Distinct observations per run (a hash set of DUMP_SLOTS keeps the check
  * cheap); stable regions make a field one texture per page, but a long tour
@@ -110,7 +111,7 @@ const char* textureDumpRoot(void) {
         settingsDescribe("texture_dump","Texture discovery root; none disables; XG_TEXDUMP is also accepted");
         const char* s=settingsGet("texture_dump");
         /* Keep the original UTF-8 environment switch as a compatibility alias. */
-        if (!s) s=SDL_getenv("XG_TEXDUMP");
+        if (!s) s=envTextOf(SDL_getenv("XG_TEXDUMP"));
         if (s && strlen(s)<sizeof(selected)) snprintf(selected,sizeof(selected),"%s",s);
         else if (s) snprintf(status,sizeof(status),"Directory path too long");
     }

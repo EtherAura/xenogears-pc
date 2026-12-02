@@ -200,9 +200,7 @@ done:
 }
 
 void resetHeapTraceState(void) {
-#ifdef PLATFORM_PC
-    pcHeapOwner(10);
-#endif
+    PC_ONLY(pcHeapOwner(10));
     setDebugFontBuffer(0);
     heapNextAllocType = 0x20;
     currentHeapUser = 10;
@@ -262,9 +260,7 @@ s32 getHeapUser(void) {
 }
 
 void setHeapUser(s32 user) {
-#ifdef PLATFORM_PC
-    pcHeapOwner(user);
-#endif
+    PC_ONLY(pcHeapOwner(user));
     currentHeapUser = user;
 }
 
@@ -383,9 +379,7 @@ end:
 #if VERSION_JP
     if (heapAllowFailure != 0) {
         if (none) {
-#ifdef PLATFORM_PC
-            pcHeapAllocated(0, nativeSize, retailSize, mode);
-#endif
+            PC_ONLY(pcHeapAllocated(0, nativeSize, retailSize, mode));
             return 0;
         }
     } else if (none) {
@@ -394,9 +388,7 @@ end:
 #else
     if (none) {
         if (heapAllowFailure != 0) {
-#ifdef PLATFORM_PC
-            pcHeapAllocated(0, nativeSize, retailSize, mode);
-#endif
+            PC_ONLY(pcHeapAllocated(0, nativeSize, retailSize, mode));
             return 0;
         }
         bootGame(0x82);
@@ -455,18 +447,14 @@ HeapBlock* shrinkAllocation(HeapBlock* p, u32 size) {
     HeapBlock* hdr;
     HeapBlock* next;
     HeapBlock* nb;
-#ifdef PLATFORM_PC
-    pcHeapShrink(p, size);
-#endif
+    PC_ONLY(pcHeapShrink(p, size));
     next = p[-1].m0_next;
     hdr = p - 1;
     if ((uptr)next - (uptr)hdr - 2 * HEAP_HEADER <= size + 2 * HEAP_HEADER) {
         return 0;
     }
     nb = (HeapBlock*)((u8*)p + size);
-#ifdef PLATFORM_PC
-    pcStateForget(nb, next); /* typed ranges past the new end */
-#endif
+    PC_ONLY(pcStateForget(nb, next)); /* typed ranges past the new end */
     nb->m0_next = next;
     heapNeedsMerge = 1;
     nb->m4_user = 0;
@@ -482,9 +470,7 @@ HeapBlock* shrinkAllocation(HeapBlock* p, u32 size) {
 
 void mergeFreeHeapBlocks(void) {
     HeapBlock* blk;
-#ifdef PLATFORM_PC
-    pcHeapMerge();
-#endif
+    PC_ONLY(pcHeapMerge());
     for (blk = heapFirstBlockData - 1; blk->m4_user != 1; blk = blk->m0_next - 1) {
         while (blk->m4_user == 0 && blk->m0_next[-1].m4_user == 0) {
             blk->m0_next = blk->m0_next[-1].m0_next;
@@ -494,23 +480,17 @@ void mergeFreeHeapBlocks(void) {
 }
 
 void flagAllocation(void* p) {
-#ifdef PLATFORM_PC
-    pcHeapPin(p, 1);
-#endif
+    PC_ONLY(pcHeapPin(p, 1));
     ((HeapBlock*)p)[-1].m4_pinned = 1;
 }
 
 void unflagAllocation(void* p) {
-#ifdef PLATFORM_PC
-    pcHeapPin(p, 0);
-#endif
+    PC_ONLY(pcHeapPin(p, 0));
     ((HeapBlock*)p)[-1].m4_pinned = 0;
 }
 
 void unpinAllocation(HeapBlock* p) {
-#ifdef PLATFORM_PC
-    pcHeapPin(p, 0);
-#endif
+    PC_ONLY(pcHeapPin(p, 0));
     p[-1].m4_pinned = 0;
 }
 
@@ -569,9 +549,7 @@ void freeAllHeap(void) {
         blk = blk->m0_next - 1;
         freeHeap(cur + 1);
     }
-#ifdef PLATFORM_PC
-    pcHeapAllFreed();
-#endif
+    PC_ONLY(pcHeapAllFreed());
 }
 
 void forceFreeAllHeap(void) {
@@ -623,9 +601,7 @@ s32 getLargestFreeHeapBlock(void) {
 }
 
 void resetMemoryAllocStats(s32 user, sptr names) {
-#ifdef PLATFORM_PC
-    pcHeapOwner(user);
-#endif
+    PC_ONLY(pcHeapOwner(user));
     currentHeapUser = user;
 #ifdef PLATFORM_PC
     /* The table has 10 entries: user 10 (resetDefaultMemoryAllocStats, just

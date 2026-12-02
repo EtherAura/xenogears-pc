@@ -6,6 +6,7 @@
 #include "gte_pc.h"
 #include "system/settings.h"
 #include "system/speedup.h"
+#include "pc_host.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -570,7 +571,6 @@ void interpolationReject(const char* reason) {
         (!strcmp(reason,"texture-feedback") || !strcmp(reason,"stale-cached-texels"))) return;
     if (ip.building >= 0) interpFrameReject(&ip.frames[ip.building], reason);
 }
-void interpolationUnsupported(void) { interpolationReject("unsupported-draw"); }
 
 /* Content candidates are still verified pixel for pixel before storage is
  * shared. Hash whole words here: serial byte hashing of the large textures

@@ -15,6 +15,12 @@
 #include "pollhost.h"
 #include "field/field.h"
 #include "field/screen_effects.h"
+#include "pc_game.h"
+#include "pc_gameplay.h"
+#include "pc_host.h"
+#ifdef PLATFORM_PC
+#include "pc_arena.h"
+#endif
 
 extern s32 fieldMapNumber;
 extern s16 fieldBattleMusicId; /* op9DVar1.m10C_battleMusicId, addressed on its own (retail codegen) */
@@ -111,7 +117,7 @@ void loadFieldSeq(s32);
 #else
 #define loadFieldSeq(unused) loadFieldSeq()
 #endif
-void func_802811EC(void);
+void resetFieldDebugPageCursor(void);
 void setVar(s32, s32);
 void updatePartyFileSet(void);
 void processLoadedPartyFiles(void);
@@ -156,7 +162,7 @@ void loadMechaOverlay_start(void);
 void loadMechaOverlay_finalize(void);
 void clearFieldOrderingTable(void);
 void updateFieldInputs(void);
-void func_80281B00(const char*);
+void logFieldRenderingEvent(const char*);
 void syncKernelAndFieldStates(void);
 
 void initFieldMouseAndDirectory(void) {
@@ -345,7 +351,7 @@ void fieldPerFrameReset(void) {
     clearFieldOrderingTable();
     updateFieldInputs();
     if (fieldDebugDisable == 0) {
-        func_80281B00(strClearOT);
+        logFieldRenderingEvent(strClearOT);
     }
     syncKernelAndFieldStates();
 }
@@ -357,21 +363,6 @@ s32 isFieldBattlePrevented(void) {
     }
     return 0;
 }
-
-#ifdef PLATFORM_PC
-s32 pcFieldBattleWaitsForLanding(void); /* port/src/game/field/battlejump.c */
-void pcFieldWideExit(void);
-int portStartMusic(int music); /* port/src/system/options.c */
-void pcGauntletFieldTick(void); /* port/src/game/field/gauntlet_field.c */
-#endif
-#ifdef PLATFORM_PC
-void pcArenaFieldTick(void); /* port/src/game/field/arena_field.c */
-#endif
-
-#ifdef PLATFORM_PC
-void pcFieldSafePoint(s32 firstFrame, s32 comboHeld);
-s32 pcFieldResume(s32* firstFrame, s32* comboHeld);
-#endif
 
 void fieldEntryPoint(void) {
     s32 mode;
@@ -394,9 +385,7 @@ void fieldEntryPoint(void) {
     } else {
         fieldDebugDisable = 1;
     }
-#ifdef PLATFORM_PC
-    pcFieldWideExit(); /* nothing blocked from before (a soft reset mid-movie) */
-#endif
+    PC_ONLY(pcFieldWideExit()); /* nothing blocked from before (a soft reset mid-movie) */
     ClearCacheAfterOverlayLoad();
     if (fieldDebugDisable == 0) {
         DrawSyncCallback(recordFieldGpuTime);
@@ -425,7 +414,7 @@ void fieldEntryPoint(void) {
     fieldMovieStarted = 0;
     D_800ADC04 = 2;
     if (fieldDebugDisable == 0) {
-        func_802811EC();
+        resetFieldDebugPageCursor();
     }
     initFieldMouseAndDirectory();
     pKernelGameState = &gameState;
@@ -565,9 +554,7 @@ void fieldEntryPoint(void) {
             saveStateToKernel();
             waitReadCompletion(0);
             transitionFields();
-#ifdef PLATFORM_PC
-            pcTransitionRoom(0); /* Speedup transitions: at the latest here (a room that opens on a scene) */
-#endif
+            PC_ONLY(pcTransitionRoom(0)); /* Speedup transitions: at the latest here (a room that opens on a scene) */
             resetInputs();
             fieldTransitionCompleted = 1;
         }
@@ -661,9 +648,7 @@ void fieldEntryPoint(void) {
                 pcGauntletFieldTick(); /* a gauntlet's first fight (F1), where the menu could open */
             }
 #endif
-#ifdef PLATFORM_PC
-            pcArenaFieldTick(); /* F1 > Extras > Battle arena: its start and return (arena_field.c) */
-#endif
+            PC_ONLY(pcArenaFieldTick()); /* F1 > Extras > Battle arena: its start and return (arena_field.c) */
         }
         updateMusicState();
     }
@@ -680,8 +665,6 @@ void fieldEntryPoint(void) {
     unloadFieldSeq();
     typeOfPlayableCharacterLoaded = 0;
     freeHeap((void*)fieldHeapTopMarker);
-#ifdef PLATFORM_PC
-    pcFieldWideExit(); /* port/src/game/field/wide.c */
-#endif
+    PC_ONLY(pcFieldWideExit()); /* port/src/game/field/wide.c */
     fieldChangeGameMode(mode);
 }

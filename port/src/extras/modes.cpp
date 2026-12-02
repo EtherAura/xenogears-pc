@@ -46,17 +46,17 @@ void drawGauntlet(const Area& area) {
 
 const Viewer arena = {
     "battle-arena", N_("Battle arena"), N_("Gear Battling against a player or the COM, local or online."), 1,
-    openArenaMode, closeArena, drawArenaMode<menu::ArenaPart::Battling>, backArenaMode, nullptr,
+    openArenaMode, closeArena, drawArenaMode<menu::ArenaPart::Battling>, backArenaMode, {},
     nullptr, nullptr, nullptr, nullptr, nullptr, true, true,
 };
 const Viewer versus = {
     "versus-battle", N_("Versus battle"), N_("Play on this device or online."), 2,
-    openArenaMode, closeArena, drawArenaMode<menu::ArenaPart::Versus>, backArenaMode, nullptr,
+    openArenaMode, closeArena, drawArenaMode<menu::ArenaPart::Versus>, backArenaMode, {},
     nullptr, nullptr, nullptr, nullptr, nullptr, true, true,
 };
 const Viewer gauntlet = {
     "boss-gauntlet", N_("Boss gauntlet"), N_("Fight story bosses back to back."), 4,
-    nullptr, nullptr, drawGauntlet, nullptr, nullptr,
+    nullptr, nullptr, drawGauntlet, nullptr, {},
     nullptr, nullptr, nullptr, nullptr, nullptr, true, true,
 };
 

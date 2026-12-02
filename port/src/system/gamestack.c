@@ -9,6 +9,7 @@
  */
 
 #include "gamestack.h"
+#include "pc_host.h"
 
 #include <stdint.h>
 #include <stdio.h>

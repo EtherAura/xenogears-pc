@@ -113,6 +113,7 @@
 
 #include "system.h"
 #include "ps1time.h"
+#include "env.h"
 
 #define LOOKAHEAD 8   /* log runs skipped at most to find the PC's argument */
 #define MAX_HOLD 10.0 /* seconds: a sector held longer means the two runs went apart */
@@ -470,12 +471,12 @@ static void initOnce(void) {
         return;
     }
     done = 1;
-    const char* replay = getenv("XG_SLOWDOWN");
-    const char* log = getenv("XG_SLOWDOWN_LOG");
-    if (replay != NULL && replay[0] != '\0') {
+    const char* replay = envText("XG_SLOWDOWN");
+    const char* log = envText("XG_SLOWDOWN_LOG");
+    if (replay != NULL) {
         loadLog(replay);
     }
-    if (log != NULL && log[0] != '\0') {
+    if (log != NULL) {
         out = fopen(log, "w");
         if (out == NULL) {
             fprintf(stderr, "slowdown: cannot write XG_SLOWDOWN_LOG %s\n", log);

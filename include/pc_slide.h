@@ -1,6 +1,7 @@
 #ifndef PC_SLIDE_H
 #define PC_SLIDE_H
 #ifdef PLATFORM_PC
+#include <psyq.h> /* <>: the including engine's own (engine/include forwards here) */
 /* The two bootField call paths whose saved registers overlap its warm-up
  * wall-slide edge buffer. Other field/script callers have different stacks. */
 enum { PC_SLIDE_LOADER_OFF, PC_SLIDE_LOADER_INIT, PC_SLIDE_LOADER_MUSIC };
@@ -17,5 +18,9 @@ void pcSlideEdgeMusicRead(int result);
  * places spriteActorSetPlayingAnimation's saved animation in edge word 2. */
 void pcSlideEdgeAnimationScope(int active);
 void pcSlideEdgeAnimation(int animation, const void* array, const void* actor, int count, int stride);
+/* The wall edge updateEntityEventCode3 (f_8008083C.c) slides along: its two
+ * SVECTORs loaded from pcSlideEdgeStack before Sub3/Sub4, stored after. */
+void pcSlideEdgeLoad(SVECTOR* edge);
+void pcSlideEdgeStore(SVECTOR* edge);
 #endif
 #endif

@@ -70,6 +70,7 @@
 #include "main/game_state.h"
 #include "battle/battle.h"
 #include "pc_arena.h"
+#include "pc_host.h"
 
 u8 selectNewSlotByDirection(u8 inputSlot, u8 direction);
 u16 bitmaskCharacterCheck(u16 mask, u8 i);
@@ -209,8 +210,6 @@ static struct {
     s16 idle;     /* frames since the plan began */
 } T;
 
-u32 hwVSyncCount(void); /* port/src/system: the log's vblank */
-
 /* ---- who ---- */
 
 static int sideOf(int entity) {
@@ -222,10 +221,6 @@ static int comEntity(int entity) {
         return pcComSide(sideOf(entity));
     }
     return entity < 3 && pcComSide(0); /* an Auto gauntlet's party (the platform says) */
-}
-
-int pcComEntity(int entity) {
-    return comEntity(entity);
 }
 
 int pcComTurnOn(void) {

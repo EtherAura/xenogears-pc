@@ -104,6 +104,19 @@ void portYield(void);
 #endif
 
 /*
+ * PC_ONLY(call): a statement the PC port adds (a hook into port/src, a free
+ * the PS1 leaves out), in place of a one-line #ifdef PLATFORM_PC block. On
+ * the PS1 it is nothing: the empty statement left changes no code, but it is
+ * a statement, so it cannot stand before a block's declarations in C89 (keep
+ * the #ifdef there).
+ */
+#ifdef PLATFORM_PC
+#define PC_ONLY(call) call
+#else
+#define PC_ONLY(call)
+#endif
+
+/*
  * Functions that return int but give no value on some path (K&R style): on
  * the PS1 the caller gets whatever is in $v0 there; on the PC the return
  * register would hold anything. v is the value $v0 holds, read from the

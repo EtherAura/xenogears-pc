@@ -26,7 +26,7 @@
 //   home                 back to the home screen
 //   back                 the viewer's Back, then the linked source or home
 //   return               return directly to the linked source
-//   do <cmd> [arg]       the open viewer's own command (viewer.h)
+//   do <cmd> [arg]       the open viewer's own command (viewer.h, verbs.h)
 //   shot <name>          write the window's picture as <name>.png (into
 //                        XG_DUMP_PRESENT, else XG_DUMP_FRAMES, else the
 //                        working directory)
@@ -34,6 +34,7 @@
 // XG_EXTRAS_OPEN=<id>: open that viewer when the extras first open.
 
 #include "system/netplay.h"
+#include "system/env.h"
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <stdarg.h>
@@ -72,11 +73,13 @@ extern "C" {
 #include "library.h"
 #include "bookmarks.h"
 #include "bookmark_path.h"
+#include "bookmark_words.h"
 
 extern "C" {
 #include "cd/cd.h"
 #include "extras.h"
 #include "disc.h"
+#include "files.h"
 #include "gpu/gpu.h"
 #include "preview.h"
 #include "audiotap.h"
@@ -329,7 +332,7 @@ public:
         resetViewerNav();
     }
     bool command(const ViewerCommand& cmd) override {
-        return st.viewer->command != nullptr && st.viewer->command(cmd.name.c_str(), cmd.argument.c_str());
+        return viewerCommand(st.viewer, cmd.name.c_str(), cmd.argument.c_str());
     }
     void failed(const std::string& message) override { error("%s", message.c_str()); }
 };
@@ -474,8 +477,8 @@ void viewerBack() {
 
 void loadScript() {
     st.scriptLoaded = true;
-    const char* path = getenv("XG_EXTRAS_SCRIPT");
-    if (path == nullptr || path[0] == '\0') {
+    const char* path = envText("XG_EXTRAS_SCRIPT");
+    if (path == nullptr) {
         return;
     }
     st.scripted = true; // the viewers start Stock: scripted pictures stay as they were (do look)
@@ -644,7 +647,7 @@ void runStep(Step& s) {
                 setLook(l);
                 logEvent("look: %s %s", lookKey().c_str(), arg);
             }
-        } else if (st.viewer == nullptr || st.viewer->command == nullptr || !st.viewer->command(cmd, arg)) {
+        } else if (!viewerCommand(st.viewer, cmd, arg)) {
             fprintf(stderr, "extras: script: '%s %s' not taken (%s)\n", cmd, arg,
                     st.viewer != nullptr ? st.viewer->id : "home");
         }
@@ -1119,7 +1122,7 @@ void drawExports(const Area& area) {
 
 const Viewer exportsViewer = {
     "exports", N_("Exports"), N_("Choose where exported files are saved."), 90,
-    nullptr, nullptr, drawExports, nullptr, nullptr,
+    nullptr, nullptr, drawExports, nullptr, {},
 };
 XG_EXTRAS_VIEWER(exportsViewer);
 
@@ -1257,12 +1260,12 @@ void drawViewerHeader(ImVec2 headMin, ImVec2 headMax, float u) {
             float width = ImGui::CalcTextSize(tr("Options")).x + 8 * u;
             buttonX -= width;
             ImGui::SetCursorScreenPos(ImVec2(buttonX, headMin.y + u));
-            if (ImGui::Button(tr("Options"), ImVec2(width, 15 * u))) st.viewer->command("options", "");
+            if (ImGui::Button(tr("Options"), ImVec2(width, 15 * u))) viewerCommand(st.viewer, "options", "");
         }
         float width = ImGui::CalcTextSize(tr("Library")).x + 8 * u;
         buttonX -= width + 8 * u;
         ImGui::SetCursorScreenPos(ImVec2(buttonX, headMin.y + u));
-        if (ImGui::Button(tr("Library"), ImVec2(width, 15 * u))) { sound(3); st.viewer->command("index", ""); }
+        if (ImGui::Button(tr("Library"), ImVec2(width, 15 * u))) { sound(3); viewerCommand(st.viewer, "index", ""); }
     }
     if (findViewer(st.navigation.source())) {
         std::string label = tr("Return");
@@ -1309,7 +1312,7 @@ void drawShell() {
         viewerBack();
     }
     if (pad && !pickerOpen() && !popupOpen() && ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false)) {
-        if (assetBrowser()) st.viewer->command("options", "");
+        if (assetBrowser()) viewerCommand(st.viewer, "options", "");
         else st.leaving = true;
     }
     // Stock / Enhanced: Select, or the replacements key (F12, extrasLookHotkey), while the
@@ -1477,8 +1480,8 @@ bool run(bool fromMenu) {
     }
     if (!st.openedOnce) {
         st.openedOnce = true;
-        const char* first = getenv("XG_EXTRAS_OPEN");
-        if (first != nullptr && first[0] != '\0') {
+        const char* first = envText("XG_EXTRAS_OPEN");
+        if (first != nullptr) {
             openViewer(first);
         }
     }
@@ -1553,6 +1556,51 @@ bool run(bool fromMenu) {
 
 ViewerRegistration::ViewerRegistration(const Viewer& v) {
     registry().push_back(&v);
+    // Each verb a bookmark keeps (bookmark_words.h) is one the viewer takes, as the bookmark
+    // keeps it: a bookmark it makes is one it restores.
+    if (const kept::Family* family = kept::familyOf(v.id)) {
+        for (size_t i = 0; i < family->count; i++) {
+            const VerbSpec& want = *family->verbs[i];
+            const Verb* have = findVerb(v.verbs, want.name);
+            if (have == nullptr || !sameArgs(have->spec.args, want.args))
+                fprintf(stderr, "extras: %s: its verb table differs from its bookmarks' '%s' (bookmark_words.h)\n",
+                        v.id, want.name);
+        }
+    }
+}
+
+bool viewerCommand(const Viewer* v, const char* cmd, const char* arg) {
+    return v != nullptr && runVerb(v->verbs, v->id, cmd, arg);
+}
+
+std::vector<XgDisc*> openDriveDiscs(DiscOrder order) {
+    std::vector<XgDisc*> discs;
+    for (int i = 0; i < 2; i++) {
+        const char* path = cdSwapPath(i);
+        XgDisc* d = path != nullptr && path[0] != '\0' ? xgDiscOpen(path, nullptr) : nullptr;
+        if (d == nullptr) continue;
+        bool keep = xgDiscNumber(d) == 1 || xgDiscNumber(d) == 2;
+        for (XgDisc* o : discs) keep &= xgDiscNumber(o) != xgDiscNumber(d);
+        if (!keep) xgDiscClose(d);
+        else discs.push_back(d);
+    }
+    if (order == DISCS_BY_NUMBER)
+        std::sort(discs.begin(), discs.end(), [](XgDisc* a, XgDisc* b) { return xgDiscNumber(a) < xgDiscNumber(b); });
+    return discs;
+}
+
+std::vector<uint8_t> readDiscFile(XgDisc* d, int dir, int file, int cap, bool lzss) {
+    std::vector<uint8_t> out;
+    int size = 0;
+    uint8_t* bytes = d != nullptr ? xgDiscReadFile(d, dir, file, cap, &size) : nullptr;
+    if (bytes != nullptr && lzss) {
+        uint8_t* unpacked = xgLzssDecompress(bytes, size, &size);
+        free(bytes);
+        bytes = unpacked;
+    }
+    if (bytes != nullptr && size > 0) out.assign(bytes, bytes + size);
+    free(bytes);
+    return out;
 }
 
 float unit() {

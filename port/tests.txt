@@ -1,0 +1,130 @@
+# The port's unit tests: every test target port/CMakeLists.txt declares (xg_port_test there, add_executable
+# in src/gpu/gpu.cmake and src/extras/extras.cmake), one per line, and nothing else (xg-89ft.54).
+#
+# The configuration stops when a test target is not here or a name here is no target (port/CMakeLists.txt,
+# at its end). tools/port_tests.py builds every one and runs them as their line says; tools/test_port_tests.py
+# fails when its plan runs one that is not here, or does not run one here as its line says.
+#
+#   <target> <how> [extras]
+#     plain      tools/port_tests.py runs it with no arguments (and may run it with some as well)
+#     settings   tools/port_tests.py runs DIR check, then DIR write and DIR read in another DIR
+#     planned    tools/port_tests.py's plan runs it with arguments or an environment of its own (Runner.plan)
+#     elsewhere  another tool runs it (the comment says which); tools/port_tests.py only builds it
+#     extras     declared only in a build with the extras (XG_EXTRAS)
+
+arenarulestest              plain
+autoresolutiontest          plain
+backlogtest                 plain
+backuptest                  plain
+battlepacingtest            plain
+battlespeedtest             plain
+beetlepacktest              planned
+card_biostest               planned
+card_historytest            planned
+card_savechecktest          planned
+card_savestest              plain
+card_speeduptest            planned
+cd_drivetest                plain
+celgputest                  planned
+celpacktest                 planned
+cpueffecttest               plain
+disc_setuptest              plain
+disc_verifytest             plain
+distortiontest              plain
+extras_battlefxtest         plain extras
+extras_battlemovestest      plain extras
+extras_bookmarktest         plain extras
+extras_enemyspritestest     plain extras
+extras_field_assetstest     plain extras
+extras_field_scriptstest    plain extras
+extras_fieldlocationstest   plain extras
+extras_manifesttest         plain extras
+extras_navigationtest       plain extras
+extras_observetest          plain extras
+extras_ratestest            plain extras
+extras_spritecataloguetest  plain extras
+extras_writertest           plain extras
+fieldspeedtest              elsewhere         # tools/test_field_speed.py (tools/tool_tests.toml)
+gallery_battletest          plain
+gallery_mediatest           plain
+gallery_scenetest           plain
+gamedatatest                planned
+gameidtest                  plain
+gameplay_autoruntest        settings
+gameplay_battleflashestest  settings
+gameplay_battlejumptest     settings
+gameplay_bugfixtest         settings
+gameplay_combattest         settings
+gameplay_deathblowtest      settings
+gameplay_dialoguetest       settings
+gameplay_encountertest      settings
+gameplay_field60slowtest    settings
+gameplay_gauntlettest       settings
+gameplay_portraittest       planned
+gameplay_pwbattletest       plain
+gameplay_retrytest          settings
+gameplay_rewardtest         settings
+gameplay_uninterruptedtest  settings
+gametext_spritetest         plain
+gametexttest                planned
+geometrytest                plain
+glyphgputest                planned
+glyphtest                   planned
+gpucase                     elsewhere         # a GP0 operation list, the black-box measurements' workloads
+gpureplay                   elsewhere         # a LIBGPU call trace recorded in PCSX-Redux (tools/redux_gputrace.py)
+gputest                     planned
+gte_precisiontest           plain
+gte_vectortest              plain
+highrefreshtest             planned
+hostpolltest                plain
+interpolationgputest        planned
+interpolationtest           plain
+jpegtest                    plain
+mdectest                    plain
+model_geometrytest          plain
+moviepacktest               planned
+movievideotest              planned
+netplaytest                 plain
+orderedgputest              plain
+pad_profiletest             planned
+portraitgputest             planned
+portraitpacktest            planned
+presentfiltertest           planned
+presenttest                 planned
+promptgputest               planned
+provenancetest              plain
+pwbrulestest                plain
+regional_audiotest          planned
+releasetest                 plain
+retailheaptest              plain
+rewindpacktest              plain
+rumbletest                  plain
+seamreusetest               plain
+slangtest                   planned
+slidestacktest              plain
+spansteptest                plain
+spu_outputtest              plain
+stallwatchtest              plain
+state_codectest             plain
+stateconverttest            plain
+statefiletest               plain
+statepadtest                plain
+stateschematest             plain
+texturecachetest            plain
+textureedgetest             plain
+texturefiltertest           plain
+texturepackgputest          planned
+texturepacktest             planned
+texturetest                 plain
+thin_geometrytest           plain
+touchtest                   plain
+transitiontest              planned
+tvcolortest                 plain
+ui_l10ntest                 plain
+ui_motiontest               plain
+ui_skintest                 plain
+ui_textwraptest             plain
+updatechecktest             plain
+updateinstalltest           plain
+updatemanifesttest          plain
+verticaltest                plain

@@ -119,6 +119,17 @@ typedef struct MenuGearShop {
     /* 0x1EFE */ u16 m1EFE_sparkY;
 } MenuGearShop;
 
+/* The gear model's rotation animated by initGearShopCameraTween (from -> to): gearShopCameraTween,
+ * 0x801D9050 */
+typedef struct {
+    /* 0x00 */ s32 m0_from[3];
+    /* 0x0C */ s32 mC_to[3];
+    /* 0x18 */ s32 m18_step[3];
+    /* 0x24 */ s32 m24_offset[3];
+    /* 0x30 */ u8 m30_reversed[3];
+    /* 0x33 */ u8 m33_stepsPerFrame;
+} GearShopRotation;
+
 /* gMenuContext->m458_files[i] (0x14 bytes each, func_801D5D38): a gear's two
  * model files loaded by func_801CF9BC */
 typedef struct MenuShopFiles {

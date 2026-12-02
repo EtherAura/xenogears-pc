@@ -124,6 +124,15 @@ void pcVersusBattleOver(void);
 int pcVersusLastResult(void); /* 0x81 player 2 won, 0x40 bit player 1 escaped, else player 1 won; 0 none */
 void pcVersusBattleEnd(void);
 void pcVersusDraw(void);
+/* player 2's enemy item menu (b_800728B8.c, b_80089B50.c, b_8008B478.c
+ * useItemInSlot): its ring shown, its menu open, its pad, a legal target */
+int pcVersusEnemyRing(void);
+int pcVersusEnemyItemMenu(void);
+int pcVersusEnemyItemPad2(void);
+int pcVersusEnemyItemTarget(unsigned char entity, unsigned short flags);
+/* player 2 owns a prompt: the mouse's targeting stays with the party
+ * (port/src/system/mouse_battle.c) */
+int pcVersusChoosing(void);
 int pcVersusAttackNameRowsAfter(int label);
 void pcVersusFitAttackNames(void);
 int pcVersusRandom(int lo, int hi, int* out);
@@ -148,7 +157,6 @@ void pcComTurnBegin(int entity);
 void pcComTurnEnd(void);
 int pcComTurnOn(void);
 int pcComTurnHidden(void);
-int pcComEntity(int entity);
 unsigned char pcComBattleButton(unsigned char button);
 
 /* Mirror match (xg-htn.35.143): a versus battle where player 2 commands a copy
@@ -169,6 +177,8 @@ int pcVersusMirrorTurn(unsigned char entity);
 int pcVersusMirrorPad2(void);
 int pcVersusMirrorSlot(int entity);
 void pcVersusMirrorSprites(void);
+/* drawBattleMode1 (versus.c): player 2's status bar built in a mirror match */
+void pcVersusMirrorGearHud(int slot, int inGear);
 /* What each player sees (display only; mirror.c's header): their own side's
  * status bar, and the opponent's HP and EP only when the match lets them.
  *   platform: whose this machine shows: 0 one screen (the side whose turn
@@ -222,6 +232,12 @@ int pcVersusPartyMatch(void);
  *   character file's table relocated): player 2's attack rows and the
  *   portraits, read from the files the party's are */
 void pcVersusPartyFiles(unsigned char** reloc);
+/*   platform: the checked record applied as the battle loads its party
+ *   (versus.c, after the staging field's own set-up); a versus battle's
+ *   party may call its Gears, and leave them (the settings) */
+int pcArenaApplyMatchParty(void);
+int pcVersusCallGearSetting(void);
+int pcVersusExitGearSetting(void);
 
 /* The stage (xg-htn.35.143): a mirror match or party vs party fought on a
  * stage the players chose from a list (port/src/system/arena.c: each one
@@ -252,6 +268,9 @@ int pcArenaMusic(int def);
  * resident banks do) and flags (1: the second resident bank makes room);
  * 0 for an ID past the table. */
 int pcArenaMusicSelector(int id, int* wave, int* flags);
+/*   main (port/src/game/main/sound_pc.c): music `id` started by itself, its
+ *   sample bank and flags as pcArenaMusicSelector gives them; 1 when it plays */
+int pcStartIsolatedMusic(int id, int wave, int flags);
 /*   battling (port/src/game/battling/arena.c): a match's Battling starts
  *   from the kernel, without the field that loads its song: the song then,
  *   as the field loads it (thread.c, before battlingMainTask takes pMusic).
@@ -286,6 +305,9 @@ int pcArenaBattlingVictory(void); /* 1: the prompt holds the screen (its confirm
 /*   battling: battlingMainTask at its main menu's entry: a match asked for one
  *   of BONUS BATTLING's modes opens that mode's Gear select (xg-9rjj.1) */
 void pcArenaBattlingOpenMode(void);
+/*   platform: buildBattlingGearList (bl_8007E528.c): every Gear in the Gear
+ *   select, in a Battle arena session with the setting on */
+int pcArenaAllGears(void);
 /*   platform: that mode (1 PLAYER1 VS COM, 2 PLAYER1 VS PLAYER2, 3 COM VS
  *   COM) and its COM level (0..2), once per match start; 0 none (the menu) */
 int pcArenaBattlingModeAsked(int* comLevel);

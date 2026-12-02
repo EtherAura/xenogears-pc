@@ -15,7 +15,7 @@
  * fixes setting is on (pcPerfectWorksFixes; the `fixes` arguments below).
  */
 
-#include "common.h"
+#include <common.h> /* <>: the including engine's own (engine/include forwards here) */
 
 /* ---- pwb_rules.c ---- */
 

@@ -16,6 +16,11 @@ shows). The header entry (msgid "") gives "Language: <code>" and
 catalogs (port/src/ui/lang/*.po, embedded) and the player's own
 (<save folder>/lang/*.po) at run time and checks the same things then.
 
+Where: every directory under port/src one of whose sources includes ui/l10n.h
+(ui/, extras/, gpu/ ...; not the tests' folders), all of its .c, .cpp and .h
+files: a status string of port C marked N_() there (gpu/hires.c) is found as
+the menu's own are.
+
 What is extracted: string literals passed to tr() and N_() (l10n.h), and to
 the helpers that translate their own text (KEYWORDS: the settings menu's
 row(), hint(), textLines(), warning(), checkbox(), beginModal(), a Message's
@@ -25,12 +30,14 @@ NC_("context", "text") (a word with several senses, l10n.h) is the entry with
 msgctxt "context" and msgid "text"; here, as in the port, its key is
 "context\x04text".
 
-check reports, per catalog: entries whose msgid the sources no longer have
-(stale), printf conversions that differ, translations that are empty, and
-characters the menu's font cannot draw (with --glyphs: every character must be
-ASCII, in the dialogue font's table (port/src/ui/japanese_codes.h) or in the
-pixel fallback (port/third_party/jukebox-font/glyphs.bin)). The exit status is
-the number of errors (stale entries and untranslated ones are only counted).
+check reports, per catalog: strings of the sources it has no entry for (new),
+entries whose msgid the sources no longer have (stale), translations that are
+empty or fuzzy (untranslated), printf conversions that differ, and characters
+the menu's font cannot draw (with --glyphs: every character must be ASCII, in
+the dialogue font's table (port/src/ui/japanese_codes.h) or in the pixel
+fallback (port/third_party/jukebox-font/glyphs.bin)). Its last line is the
+summary ("l10n: ..."); it exits 1 when any catalog has a new, stale or
+untranslated string or an error (the gate l10n: tools/gates.sh), else 0.
 
 Standard library only (the build runs embed).
 """
@@ -45,7 +52,34 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LANG_DIR = ROOT / "port/src/ui/lang"
-SOURCES = ["port/src/ui/*.cpp", "port/src/extras/*.cpp"]
+SOURCE_ROOT = "port/src"
+SOURCE_PATTERNS = ("*.c", "*.cpp", "*.h")
+INCLUDES_L10N = re.compile(rb'^[ \t]*#[ \t]*include[ \t]*"(?:[\w./]*/)?l10n\.h"', re.M)
+
+
+def source_patterns(root: Path | None = None) -> list[str]:
+    """The sources' glob patterns (relative to root): every directory under port/src one of whose own
+    .c, .cpp or .h files includes ui/l10n.h, and all of that directory's .c, .cpp and .h files (a file
+    there may use the helpers without the include: extras/export_provenance.h). A folder named test
+    (unit tests' strings) is left out."""
+    root = ROOT if root is None else root
+    dirs = set()
+    for path in (root / SOURCE_ROOT).rglob("*"):
+        rel = path.relative_to(root)
+        if path.suffix not in (".c", ".cpp", ".h") or "test" in rel.parts or not path.is_file():
+            continue
+        if INCLUDES_L10N.search(path.read_bytes()):
+            dirs.add(rel.parent.as_posix())
+    return [f"{d}/{pat}" for d in sorted(dirs) for pat in SOURCE_PATTERNS]
+
+
+def source_files(root: Path | None = None) -> list[Path]:
+    root = ROOT if root is None else root
+    return sorted({p for pat in source_patterns(root) for p in root.glob(pat)})
+
+
+# The patterns as this tree has them, for scripts that glob the sources themselves.
+SOURCES = source_patterns()
 
 # function -> the arguments (from 1) that are translatable text. Methods
 # count by name too (Message::set). Every string literal in such an argument
@@ -279,7 +313,7 @@ def extract(files: list[Path] | None = None) -> dict[str, list[str]]:
     """msgid -> [source file, ...] in source order."""
     found: dict[str, list[str]] = {}
     if files is None:
-        files = sorted({p for pat in SOURCES for p in ROOT.glob(pat)})
+        files = source_files()
     for path in files:
         text = path.read_text(encoding="utf-8")
         toks = fold_contexts(list(tokens(text)))
@@ -545,11 +579,11 @@ def cmd_check(args) -> int:
     paths = [Path(p) for p in args.po] or sorted(LANG_DIR.glob("*.po"))
     found = extract()
     have = known_glyphs() if args.glyphs else set()
-    errors = 0
+    failed = []  # the catalogs with something to fix
     for path in paths:
         entries = read_po(path)
         head = header_fields(entries)
-        stale = untranslated = used = 0
+        stale = untranslated = used = errors = 0
         seen = set()
         missing_glyphs: dict[str, list[str]] = {}
         if not head.get("Language"):
@@ -581,10 +615,20 @@ def cmd_check(args) -> int:
         for ch, lines in sorted(missing_glyphs.items()):
             print(f"{path}: no glyph for {ch} (U+{ord(ch):04X}), lines {', '.join(lines[:5])}")
             errors += 1
-        new = sum(1 for m in found if m not in seen)
-        print(f"l10n {path.name}: {used} translated, {untranslated} untranslated, {new} new in the sources, "
+        new = [m for m in found if m not in seen]
+        if args.verbose:
+            for m in new:
+                print(f"{path}: new (not in the catalog): {m[:60].replace(CONTEXT_END, ' | ')!r}")
+        print(f"{path.name}: {used} translated, {untranslated} untranslated, {len(new)} new in the sources, "
               f"{stale} stale, {errors} errors")
-    return errors
+        if untranslated or new or stale or errors:
+            failed.append(path.name)
+    if failed:
+        print(f"l10n: {len(failed)} of {len(paths)} catalogs to fix ({', '.join(failed)}): each must have 0 "
+              f"untranslated, 0 new, 0 stale and 0 errors (-v names them; tools/l10n.py update and missing help)")
+        return 1
+    print(f"l10n: {len(paths)} catalogs, {len(found)} strings in the sources: every one translated, none stale")
+    return 0
 
 
 def cmd_update(args) -> int:
@@ -652,7 +696,18 @@ def c_string(s: str) -> str:
 
 def cmd_embed(args) -> int:
     lines = ["// Generated by tools/l10n.py embed from port/src/ui/lang/*.po; do not edit.",
-             "// The built-in interface languages (port/src/ui/l10n.cpp).", ""]
+             "// The built-in interface languages (port/src/ui/l10n.cpp). With both releases in one executable",
+             "// (XG_SHARED_DATA) its parts only declare them, and l10n_shared.cpp defines them once",
+             "// (XG_L10N_SHARED_DEFINITIONS).", "",
+             "#if defined(XG_SHARED_DATA) && !defined(XG_L10N_SHARED_DEFINITIONS)",
+             f'extern "C" const L10nBuiltin xgL10nBuiltins[{len(args.po) + 1}];',
+             "#define l10nBuiltins xgL10nBuiltins",
+             "#else",
+             "#ifdef XG_L10N_SHARED_DEFINITIONS",
+             '#define XG_L10N_TABLE extern "C" const L10nBuiltin xgL10nBuiltins',
+             "#else",
+             "#define XG_L10N_TABLE static const L10nBuiltin l10nBuiltins",
+             "#endif"]
     catalogs = []
     for p in args.po:
         path = Path(p)
@@ -667,11 +722,12 @@ def cmd_embed(args) -> int:
             lines.append(f"    {{{c_string(k)},\n     {c_string(v)}}},")
         lines.append("};")
         catalogs.append((code, name, ident, len(pairs)))
-    lines.append("static const L10nBuiltin l10nBuiltins[] = {")
+    lines.append(f"XG_L10N_TABLE[{len(catalogs) + 1}] = {{")
     for code, name, ident, n in catalogs:
         lines.append(f"    {{{c_string(code)}, {c_string(name)}, {ident}, {n}}},")
     lines.append("    {nullptr, nullptr, nullptr, 0},")
     lines.append("};")
+    lines.append("#endif")
     text = "\n".join(lines) + "\n"
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

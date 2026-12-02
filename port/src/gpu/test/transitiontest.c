@@ -15,7 +15,6 @@
 #include <math.h>
 s16 rcossin_tbl[8192];
 
-int gpuInit(SDL_Window*); void gpuShutdown(void);
 void setupScreenTransitionPoly(s32,s32); void renderScreenTransitionPoly(void);
 void initTransitionFadeGrid(void); void renderTransitionFadeGrid(void); void freeTransitionFadeGrid(void);
 void SetTile(void*);

@@ -14,5 +14,6 @@ int XG_ENGINE_ENTRY(int argc, char** argv);
 
 int main(int argc, char** argv) {
     int code = XG_ENGINE_ENTRY(argc, argv);
-    return code == ENGINE_PASS ? 1 : code; /* the setting names the engine that is not here */
+    /* the setting names the engine that is not here, or the starting disc the release that is not */
+    return code == ENGINE_PASS || code == RELEASE_PASS ? 1 : code;
 }

@@ -11,15 +11,30 @@
 #
 # A viewer is one more .cpp (and .c) file here: nothing in this file changes.
 
-# -DXG_EXTRAS=OFF leaves them out: main.c, vk.c and the menu reach them
+set(XG_EXTRAS_DIR "${CMAKE_CURRENT_LIST_DIR}")
+
+# The asset readers the system layer uses too (the Battle arena's roster,
+# system/arena_roster.c; the boss gauntlet's scan, system/gauntlet.c; the
+# game's text from field scripts, system/gametext.c): the disc and its files,
+# the tables, the enemy records and sprites, the field scripts and the sandbox
+# their game code runs in. They join the platform layer in every build, with
+# the extras or without them (xg-89ft.52).
+set(XG_EXTRAS_READERS)
+foreach(reader disc files sandbox vgpu tables tables_battle tables_sound sprites_enemy bestiary_data
+        gallery_refs gallery_scan gallery_battle versus_list gauntlet_bosses)
+    list(APPEND XG_EXTRAS_READERS "${XG_EXTRAS_DIR}/${reader}.c")
+endforeach()
+target_sources(platform PRIVATE ${XG_EXTRAS_READERS})
+
+# -DXG_EXTRAS=OFF leaves the rest out: main.c, vk.c and the menu reach them
 # through weak symbols, so the port builds and runs without them.
 option(XG_EXTRAS "Build the extras (port/src/extras)" ON)
 if(NOT XG_EXTRAS)
     return()
 endif()
 
-set(XG_EXTRAS_DIR "${CMAKE_CURRENT_LIST_DIR}")
 file(GLOB XG_EXTRAS_C CONFIGURE_DEPENDS "${XG_EXTRAS_DIR}/*.c")
+list(REMOVE_ITEM XG_EXTRAS_C ${XG_EXTRAS_READERS})
 file(GLOB XG_EXTRAS_CXX CONFIGURE_DEPENDS "${XG_EXTRAS_DIR}/*.cpp")
 target_sources(platform PRIVATE ${XG_EXTRAS_C})
 target_sources(ui PRIVATE ${XG_EXTRAS_CXX})
@@ -80,7 +95,7 @@ add_executable(extras_field_assetstest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/f
 target_include_directories(extras_field_assetstest PRIVATE "${XG_EXTRAS_DIR}")
 
 add_executable(extras_bookmarktest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/bookmarktest.cpp"
-    "${XG_EXTRAS_DIR}/bookmarks.cpp")
+    "${XG_EXTRAS_DIR}/bookmarks.cpp" "${XG_EXTRAS_DIR}/verbs.cpp")
 target_include_directories(extras_bookmarktest PRIVATE "${XG_EXTRAS_DIR}")
 target_compile_features(extras_bookmarktest PRIVATE cxx_std_17)
 

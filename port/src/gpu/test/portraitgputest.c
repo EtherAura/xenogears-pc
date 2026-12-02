@@ -13,8 +13,6 @@
 #include "gpu/interpolation.h"
 #include "pc_interpolation.h"
 #include "gte_pc.h"
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 static int checks;
 #include "test/check.h"
 static uint32_t pixel(int x,int y) { uint32_t p=0; gvkHiRead(0,&p,x,y,1,1); return p&0x1ffffff; }

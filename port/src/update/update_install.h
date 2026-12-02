@@ -10,7 +10,12 @@
  *      release newer than this copy), and in it the asset of this copy's kind
  *      for this platform;
  *   2. downloading: into <pref folder>/update/ (the size the manifest gives,
- *      then its SHA-512; a different file is deleted);
+ *      then its SHA-512; a different file is deleted). The bytes hashed are the
+ *      bytes used (xg-89ft.13): a tarball or zip is read once, hashed and
+ *      unpacked from memory; the setup or APK, which Windows or Android open
+ *      by its path later, is held open from its hash to its use (on Windows
+ *      without write or delete sharing) and checked again just before:
+ *      the path still names the held file, its bytes still the manifest's;
  *   3. unpacking (tarball, zip): every file of the archive written beside the
  *      installed one as <name>.new (update_archive.c), after the archive's own
  *      release.txt is found to name that version and this copy's kind, and the
@@ -33,7 +38,9 @@
  * progress; the player can cancel them, and nothing installed has changed
  * before step 4. update/files.txt in the pref folder lists the files of steps
  * 3-5 with the copy's folder, so a start after a crash finishes or undoes
- * them. The settings, memory cards and saves are in the pref folder, which an
+ * them; only a copy in that folder acts on it (its root= is this copy's, as
+ * updateInstallPlace finds it), so the list never moves or deletes files
+ * elsewhere. The settings, memory cards and saves are in the pref folder, which an
  * install never touches; files of the old release that the new one no longer
  * has are left as they are. */
 
@@ -60,6 +67,8 @@ typedef struct {
     UpdateDownload download;
     const uint8_t (*keys)[32]; /* NULL: the build's own */
     int keyCount;
+    long long seen;       /* the newest manifest date this copy has read (updateSeenDate): an older one is refused */
+    void (*hashed)(const char* path); /* the tests': called once the download at path is hashed, before its use */
 } UpdateInstallPlace;
 
 typedef enum {
@@ -76,6 +85,7 @@ typedef struct {
     UpdateInstallStage stage;
     uint64_t done, total; /* the download's bytes */
     char version[16];     /* the release being installed */
+    long long date;       /* its manifest's date= (update_manifest_date keeps it once READY) */
     char why[256];
 } UpdateInstallStatus;
 
@@ -112,6 +122,10 @@ void updateInstallVBlank(void);
 int updateInstallPrepare(const UpdateInstallPlace* place, UpdateInstallStatus* st);
 int updateInstallSwap(const UpdateInstallPlace* place, char* why, size_t whySize);
 void updateInstallTidy(const UpdateInstallPlace* place);
+/* A setup or APK that step 2 made READY, just before Windows or Android opens it by its path: 1 when that
+ * path still names the file held open since its hash and its bytes still hash to the manifest's SHA-512;
+ * 0 with why (then it is not used). */
+int updateInstallCheckHeld(char* why, size_t whySize);
 
 #ifdef __cplusplus
 }

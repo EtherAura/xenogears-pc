@@ -8,11 +8,9 @@
 #include "main/game_state.h"
 #include "battle/battle.h"
 #include "pc_gameplay.h"
-#ifdef PLATFORM_PC
 #include "pc_arena.h"
 #include "pc_perfectworks.h"
 #include "pc_pwbattle.h"
-#endif
 
 /* Battle data block at 0x800CCCE8; retail reaches it both through the
  * initialised pointer pBattleEntities (= &battleEntities) and directly. */
@@ -106,10 +104,7 @@ u8 startBattleAttackAnimation(void) {
         IMPLICIT_RETURN(0);
     }
     if (startBattleAttackAnimationVar2 < 3
-#ifdef PLATFORM_PC
-        || (pcArenaRosterMixed() && pcVersusMirrorSlot(startBattleAttackAnimationVar2))
-#endif
-    ) {
+        || (pcArenaRosterMixed() && pcVersusMirrorSlot(startBattleAttackAnimationVar2))) {
         currentEntityBattleStats = &BATTLE_FOOT_ROWS(pBattleEntities, startBattleAttackAnimationVar2)[pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index];
     } else {
         currentEntityBattleStats = &pBattleEntities->m35D8_enemiesBattleStats[pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index];
@@ -325,9 +320,6 @@ void updatePlayerWithStatusC000And2(void) {
     }
 }
 
-#ifdef PLATFORM_PC
-int pcVersusMirrorSlot(int entity);
-
 /* Subtracting the entire armor term often reduces a Versus Gear hit to
  * chip damage. Use the ratio for opposing Gears in saved-party and roster
  * matches. */
@@ -347,7 +339,6 @@ static s32 versusGearPhysicalDamage(s32 original, s32 attack, s32 armor) {
     }
     return (s32)((unsigned long long)attack * attack / (attack + armor));
 }
-#endif
 
 /* Noah: startBattleAttackAnimationVar8_0 (physical / ether damage computation) */
 void startBattleAttackAnimationVar8_0(void) {
@@ -1578,8 +1569,6 @@ void battleStartPartyFixups(void) {
  * enemy's; a mirror match's copy of the party (slots 3-5,
  * port/src/game/battle/mirror.c) is the party's too: its rows of
  * m1058_partyBattleStats are its member's. */
-int pcVersusMirrorSlot(int entity);
-void pcVersusSpeedLog(int entity, int wait);
 #define PARTY_SPEED(entity) ((entity) < 3 || pcVersusMirrorSlot(entity))
 u8 battleGetSlotStatusSub(u8 entity, s32 unused) {
     u16 speed;
@@ -1609,7 +1598,7 @@ u8 battleGetSlotStatusSub(u8 entity, s32 unused) {
         speed = 0xA0;
     }
     speed = 0xA5 - speed;
-    pcVersusSpeedLog(entity, speed); /* a mirror match: XG_ARENA_LOG (mirror.c) */
+    PC_ONLY(pcVersusSpeedLog(entity, speed)); /* a mirror match: XG_ARENA_LOG (mirror.c) */
     speed -= rand() % 8 - 4;
     updatePlayerWithStatusC000And2();
     return speed;
@@ -1620,18 +1609,14 @@ void applyBattleItemToTargets(u8 arg0) {
     s32 mask;
     u8 i;
 
-#ifdef PLATFORM_PC
     /* An item can be the first action. Status durations use the acting
      * character and the individual recipient just as a spell does. */
     startBattleAttackAnimationVar2 = pBattleEntities->m5FC1_performAttackSub3_attacker;
-#endif
     initBattleAttackStatus();
     mask = 1;
     for (i = 0; i < 11; i++) {
         if (mask & pBattleEntities->m5FAC_entitiesHitInCurrentAttackBF) {
-#ifdef PLATFORM_PC
             startBattleAttackAnimationVar5 = &pBattleEntities->m0_entities[i];
-#endif
             applyBattleItemToEntity(i, arg0);
         }
         mask <<= 1;
@@ -2379,7 +2364,6 @@ s32 isBillyAmmoLoaded(u8 idx) {
  * does not match) and the stores keep their order. The battle entities it
  * updates are AMMO_SLOT's: on player 2's turn in a mirror match
  * (port/src/game/battle/mirror.c) its copy of the party's, entities 3-5. */
-int pcVersusPartySlot(int slot);
 #define AMMO_SLOT(i) pcVersusPartySlot(i)
 void loadBillyAmmo(u8 id, u8 slot) {
     sBattleItemData* e = &pBattleEntities->m5518_items[id - 2];
@@ -3135,10 +3119,7 @@ void startGearAttackAnimation(void) {
     u16 mask;
 
     if (startBattleAttackAnimationVar2 < 3
-#ifdef PLATFORM_PC
-        || (pcArenaRosterMixed() && pcVersusMirrorSlot(startBattleAttackAnimationVar2))
-#endif
-    ) {
+        || (pcArenaRosterMixed() && pcVersusMirrorSlot(startBattleAttackAnimationVar2))) {
         currentEntityBattleStats = &BATTLE_GEAR_ROWS(pBattleEntities, pBattleEntities->m5FC1_performAttackSub3_attacker)
                                                          [pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index];
     } else {

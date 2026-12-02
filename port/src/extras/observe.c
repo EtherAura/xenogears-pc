@@ -5,6 +5,7 @@
 #include "observe.h"
 #include "sandbox.h"
 #include "system/hw.h"
+#include "system/env.h"
 #include "main/dialog.h"
 #include <stdlib.h>
 #include <string.h>
@@ -19,10 +20,8 @@ static int traceCount, historyCount, traceOn, historyOn = 1, configured;
 static void configure(void) {
     if (configured) return;
     configured = 1;
-    const char* t = getenv("XG_SCRIPT_TRACE");
-    const char* h = getenv("XG_DIALOG_HISTORY");
-    if (t) traceOn = atoi(t) != 0;
-    if (h) historyOn = atoi(h) != 0;
+    traceOn = envFlagOr("XG_SCRIPT_TRACE", traceOn);
+    historyOn = envFlagOr("XG_DIALOG_HISTORY", historyOn);
 }
 uint64_t xgObserveVblank(void) { return hwVSyncCount(); }
 void xgTraceEnable(int on) { configure(); traceOn = on != 0; }

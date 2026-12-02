@@ -14,8 +14,9 @@
 #include "pc_slide.h"
 #include "pc_retail_heap.h"
 #include "pc_speedup.h"
+#include "pc_game.h"
 
-void func_80284EA4(void); /* debugger overlay */
+void updateFieldDebugMouseCamera(void); /* debugger overlay */
 s32 checkCameraCollision(VECTOR* pos, SVECTOR* line, s16* out);
 s32 getAngleSin(s32 angle);
 s32 getAngleCos(s32 angle);
@@ -48,9 +49,6 @@ extern s32 fieldMouseState[5]; /* mouse state (getMouseState) */
 s32 loadInputFromVSyncBuffer(void);
 void resetInputs(void);
 s32 getMouseState(s32 port, s32* out);
-#ifdef PLATFORM_PC
-void portFieldSweepFrame(void); /* port/src/game/field/sweep.c */
-#endif
 extern s32 fieldProfileTimestamp;
 extern s32 fieldCpuTime;
 extern s32 paletteFadeUploadPending;
@@ -61,11 +59,11 @@ extern s32 dialogWindowFlag2;
 void updateCamera(void);
 void renderObjects(void);
 void updateParticles(void);
-void func_80281450(void);
+void renderFieldDebugLines(void);
 void updateAndRenderScreenDistortion(void);
 void renderDebugCameraDigits(void);
 void drawWideImageSprites(void);
-void func_80281400(void);
+void renderFieldDebugText(void);
 void updateDelayedFrees(void);
 void shapeTransfert(void);
 void executeFieldMoveImageCommands(void);
@@ -87,9 +85,6 @@ void updateDynamicVertices(void* dyn);
 s32 isObjectOcluded(sFieldEntitySub0* sub);
 #ifdef PLATFORM_PC
 extern s32 fieldMapNumber;
-void pcFieldWideObject(sFieldEntitySub0* sub, MATRIX* proj, OTag* ot);
-void pcFieldWideMirror(sFieldEntitySub0* sub, MATRIX* proj, OTag* ot, OTag* under, s32 mesh);
-s32 pcFieldNpcMargin(void);
 void pcFieldWideFrameStart(void);
 #endif
 s32 submitModelForRendering(ModelBlock* b, u8* prims, OTag* ot, s32 renderMode);
@@ -135,7 +130,7 @@ MATRIX* MulMatrix2(MATRIX* m0, MATRIX* m1);
 void RotTrans(SVECTOR* v0, VECTOR* v1, s32* flag);
 void AddPrims(void* ot, void* p0, void* p1);
 void spriteActorSetColor(SpriteActorCore* actor, s32 r, s32 g, s32 b);
-void func_802815B0(void);
+void updateFieldDebugLineMatrices(void);
 extern s32 fieldDebugDisable;
 extern s32 g_frameOddOrEven;
 extern sFieldRenderContext* pCurrentFieldRenderingContext;
@@ -152,7 +147,7 @@ extern s32 fieldMovieDisplayBuffer;
 void setupObjectRenderModesSub0(sFieldEntitySub0* sub);
 void updateMechasPosForField(void);
 void renderMechas(MATRIX* m, MechaFieldArgs2* args, OTag* ot, s32 oddOrEven, s32 arg4);
-void func_80281B00(const char* name);
+void logFieldRenderingEvent(const char* name);
 void renderBackgroundPoly(void* poly, SVECTOR* eye, SVECTOR* at, MATRIX* m, OTag* ot, s32 oddOrEven);
 void updateFieldInputs(void);
 void updateCameraDolly(void);
@@ -234,7 +229,7 @@ void setProjectionMatrixForField(void) {
     SetRotMatrix(&fieldSceneState.m1E4_projectionMatrix);
     SetTransMatrix(&fieldSceneState.m1E4_projectionMatrix);
     if (fieldDebugDisable == 0) {
-        func_802815B0();
+        updateFieldDebugLineMatrices();
     }
 }
 
@@ -404,7 +399,7 @@ void updateCameraDolly(void) {
         fieldSceneState.m164_cameraRotationBetweenEyeAndAt.vy = fieldSceneState.m18C_opA0_var0;
     }
     if (fieldDebugDisable == 0) {
-        func_80284EA4();
+        updateFieldDebugMouseCamera();
     }
 }
 
@@ -822,7 +817,7 @@ void updateAllEntities(void) {
         }
     }
     if (fieldDebugDisable == 0) {
-        func_80281B00("MATRIX    ");
+        logFieldRenderingEvent("MATRIX    ");
     }
 }
 
@@ -866,9 +861,7 @@ void setupFieldRenderingContext(void) {
 }
 
 void clearFieldOrderingTable(void) {
-#ifdef PLATFORM_PC
-    pcFieldWideFrameStart(); /* src/field/f_800A55B8.c */
-#endif
+    PC_ONLY(pcFieldWideFrameStart()); /* src/field/f_800A55B8.c */
     setupFieldRenderingContext();
     ClearOTagR(pCurrentFieldRenderingContext->mCC_OT, 0x1000);
     if (fieldUseGroundOT != 0) {
@@ -1198,9 +1191,7 @@ void renderObjects(void) {
         gte_SetRotMatrix(&proj);
         gte_SetTransMatrix(&proj);
         if (isObjectOcluded(sub) == 0 || force == 1) {
-#ifdef PLATFORM_PC
-            pcInterpolationObject(e, sub->m4_pModelBlock);
-#endif
+            PC_ONLY(pcInterpolationObject(e, sub->m4_pModelBlock));
             gte_SetRotMatrix(&proj);
             gte_SetTransMatrix(&proj);
             if (!(e->m58_flags & 0x8000)) {
@@ -1208,9 +1199,7 @@ void renderObjects(void) {
             } else {
                 submitModelForRendering(sub->m4_pModelBlock, sub->m8_primBuffers[g_frameOddOrEven], pCurrentFieldRenderingContext->m40D0_secondaryOT, sub->m12_renderMode);
             }
-#ifdef PLATFORM_PC
-            pcInterpolationObject(0, 0);
-#endif
+            PC_ONLY(pcInterpolationObject(0, 0));
         }
 #ifdef PLATFORM_PC
         else if (pcWideCull != 0 || pcVerticalCull != 0) {
@@ -1233,7 +1222,7 @@ void renderObjects(void) {
 #endif
     }
     if (fieldDebugDisable == 0) {
-        func_80281B00("MODEL     ");
+        logFieldRenderingEvent("MODEL     ");
     }
 }
 
@@ -1245,7 +1234,7 @@ void renderMechasInField(void) {
             renderMechas(&fieldSceneState.m1E4_projectionMatrix, op9DVar1.m98_mechaFieldArgs2, pCurrentFieldRenderingContext->mCC_OT, g_frameOddOrEven, 1);
         }
         if (fieldDebugDisable == 0) {
-            func_80281B00("GEAR      ");
+            logFieldRenderingEvent("GEAR      ");
         }
     }
 }
@@ -1273,7 +1262,7 @@ void renderChars(void) {
         }
         renderCharShadows(pCurrentFieldRenderingContext->mCC_OT, g_frameOddOrEven);
         if (fieldDebugDisable == 0) {
-            func_80281B00("CHAR      ");
+            logFieldRenderingEvent("CHAR      ");
         }
     }
 }
@@ -1331,17 +1320,15 @@ void updateAndRenderField(void) {
 #endif
     fieldProfileTimestamp = VSync(1);
     start = VSync(-1);
-#ifdef PLATFORM_PC
-    gtePrecisionBeginDraw();
-#endif
+    PC_ONLY(gtePrecisionBeginDraw());
     updateAllEntities();
     updateCamera();
     if (fieldDebugDisable == 0) {
-        func_80281B00("SEFFECT   ");
+        logFieldRenderingEvent("SEFFECT   ");
     }
     updateScreenEffectSlots(pCurrentFieldRenderingContext->m80D4_uiOT, g_frameOddOrEven);
     if (fieldDebugDisable == 0) {
-        func_80281B00("MESSAGE   ");
+        logFieldRenderingEvent("MESSAGE   ");
     }
     renderCompass();
     STACK_SWITCH(PSX_SCRATCH(0x1F8003FC));
@@ -1349,7 +1336,7 @@ void updateAndRenderField(void) {
     renderChars();
     updateParticles();
     if (fieldDebugDisable == 0) {
-        func_80281450();
+        renderFieldDebugLines();
     }
     updateAndRenderScreenDistortion();
     STACK_RESTORE();
@@ -1358,8 +1345,8 @@ void updateAndRenderField(void) {
     renderMechasInField();
     drawWideImageSprites();
     if (fieldDebugDisable == 0) {
-        func_80281400();
-        func_80281B00("FntPrint  ");
+        renderFieldDebugText();
+        logFieldRenderingEvent("FntPrint  ");
     }
     fieldCpuTime = VSync(1);
     DrawSync(0);
@@ -1397,7 +1384,7 @@ void updateAndRenderField(void) {
     }
     shapeTransfert();
     if (fieldDebugDisable == 0) {
-        func_80281B00("ShapeTrans");
+        logFieldRenderingEvent("ShapeTrans");
     }
     executeFieldMoveImageCommands();
     if (paletteFadeUploadPending != 0) {
@@ -1405,7 +1392,7 @@ void updateAndRenderField(void) {
         paletteFadeUploadPending = 0;
     }
     if (fieldDebugDisable == 0) {
-        func_80281B00("LineScroll");
+        logFieldRenderingEvent("LineScroll");
     }
     if (g_updateAllEntitiesSub2Var0 == 0) {
         if (fieldUseGroundOT != 0) {
@@ -1707,9 +1694,7 @@ void renderCharShadows(OTag* ot, s32 oddOrEven) {
                                       &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven].x2, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven].x3,
                                       &p, &flag);
                     otz >>= gDepthDivider;
-#ifdef PLATFORM_PC
-                    pcInterpolationKeyType(e, e->m8_2dSprite, 0x10000, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven], PC_INTERP_SHADOW);
-#endif
+                    PC_ONLY(pcInterpolationKeyType(e, e->m8_2dSprite, 0x10000, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven], PC_INTERP_SHADOW));
                     addPrim(ot + otz, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven]);
                 }
                 }
@@ -1845,9 +1830,7 @@ void doPCCollisionCheckAfterLoading(void) {
     s32 slot;
     SpriteActorCore* sprite;
 
-#ifdef PLATFORM_PC
-    pcSlideEdgePartyInit(PC_SLIDE_PARTY_FIRST, fieldSceneState.m28C_totalObjects);
-#endif
+    PC_ONLY(pcSlideEdgePartyInit(PC_SLIDE_PARTY_FIRST, fieldSceneState.m28C_totalObjects));
     EntityMoveCheck1(op9DVar1.mE8_playerControlledActor, fieldSceneState.m290_actorArray[op9DVar1.mE8_playerControlledActor].m4C_scriptEntity->m20_position.vy >> 16, &fieldSceneState.m290_actorArray[op9DVar1.mE8_playerControlledActor],
                      fieldSceneState.m290_actorArray[op9DVar1.mE8_playerControlledActor].m4C_scriptEntity);
     for (i = 0; i < g_totalActors; i++) {

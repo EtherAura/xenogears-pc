@@ -3,11 +3,9 @@
  * battleMain, battleRenderDebugAndMain, the time bars and HP displays).
  * 0x80070E2C-0x800769E8; gcc-2.6.3-psx, ASPSX 2.34.
  */
-#ifdef PLATFORM_PC
 #include "pc_arena.h"
 #include "pc_perfectworks.h"
 #include "pc_pwbattle.h"
-#endif
 #include "common.h"
 #include "psyq.h"
 #include "main/filesystem.h"
@@ -17,19 +15,7 @@
 #include "pc_gameplay.h"
 #include "pc_bestiary.h"
 #include "main/game_state.h"
-
-s32 battlePreviewLoading(void);
-/* The Battle arena's versus battles (port/src/game/battle/versus.c) */
-void pcVersusBattleSetup(void);
-void pcVersusMonsterTurn(u8 entity, s32 status);
-void pcVersusBattleOver(void);
-void pcVersusBattleEnd(void);
-/* a mirror match: player 2 commands a copy of the party (port/src/game/battle/mirror.c) */
-void pcVersusBattleLoaded(void);
-int pcVersusMirrorTurn(u8 entity);
-int pcVersusMirror(void);
-void pcVersusViewTurn(u8 entity); /* the status bar shows the acting side's (mirror.c) */
-void pcVersusViewHpShown(void);   /* player 2's bar shows the turn's numbers too */
+#include "pc_game.h"
 
 /* Globals (splat names; Noah names in comments) */
 extern u8 needBattleEventOverlay;                /* battle event overlay loaded (Noah: needBattleEventOverlay) */
@@ -223,7 +209,6 @@ void unloadBattleEventOverlay(void) {
     }
 }
 
-void pcBattleSelectorFont(void);
 void battleMain(void);
 /* The extras' bestiary (include/pc_bestiary.h; none without the extras):
  * the enemy types this battle showed, and at its end (end 1) those the party
@@ -310,7 +295,7 @@ void battleMain(void) {
         }
         portResetModule("battle_debug_selector"); /* linked in */
         if (battleInitVar0 == 0) {
-            pcBattleSelectorFont(); /* port/src/game/battle/debug.c */
+            PC_ONLY(pcBattleSelectorFont()); /* port/src/game/battle/debug.c */
             battleDebugSelector();
         } else {
             requestedBattleConfig = battleInitVar0 - 1;
@@ -332,14 +317,10 @@ void battleMain(void) {
     memmove(currentBattleConfig, battleConfigs[requestedBattleConfig], 0x20);
     startBattleLoader(battleTransitionEffect);
     pcVersusBattleLoaded(); /* a mirror match: player 2's copy of the party into entities 3-5 (mirror.c) */
-#ifdef PLATFORM_PC
     pcVersusRosterHideParty();
-#endif
     checkWinConditions();
     currentBattleMode = 2;
-#ifdef PLATFORM_PC
     battleConfigFile3 = pcVersusRosterVisuals(battleConfigFile3);
-#endif
     initBattleGraphics(battleConfigFile3);
     battleCreateFader(0, 2, 0xFF, 0xFF, 0xFF);
     if (!needBattleEventOverlay) {
@@ -440,7 +421,7 @@ void battleMain(void) {
         mode = 1;
         break;
     }
-    pcBestiaryBattle(1);
+    PC_ONLY(pcBestiaryBattle(1));
     clearBattleAnimationData();
     if (battleEventIsRunningFlag) {
         mode = 1;
@@ -468,7 +449,7 @@ void battleMain(void) {
     finishBattle();
     freeHeap(battleResultHeapMarker);
     freeHeap(battleResultOverlayHeap);
-    pcVersusBattleEnd(); /* a versus battle: everything back as the battle found it */
+    PC_ONLY(pcVersusBattleEnd()); /* a versus battle: everything back as the battle found it */
 }
 
 s32 battleRenderDebugAndMain(void) {
@@ -548,7 +529,7 @@ void copyBattleVar1_m7C(void) {
     for (i = 0; i < 3; i++) {
         battleVar1->m7C_hpDisplayDirty[i] = battleVar2->m2EB_hpChanged[i];
     }
-    pcVersusViewHpShown(); /* a mirror match: player 2's bar shows them now too (mirror.c) */
+    PC_ONLY(pcVersusViewHpShown()); /* a mirror match: player 2's bar shows them now too (mirror.c) */
     battleRenderDebugAndMain();
 }
 
@@ -558,9 +539,7 @@ void removeCurrentMonsterNameString(void) {
     for (i = 0; i < 8; i++) {
         previousEntityTurn.m8_nameLabels[i].m5D_monsterNameIsDisplayed = 0;
     }
-#ifdef PLATFORM_PC
-    pcVersusFitAttackNames();
-#endif
+    PC_ONLY(pcVersusFitAttackNames());
     battleVar1->mB0_isDialogWindowInitialized[5] = 0;
     battleVar1->mB0_isDialogWindowInitialized[4] = 0;
     battleRenderDebugAndMain();
@@ -608,7 +587,7 @@ void battleTickMain(u8 arg0) {
     }
     entitiesHitInCurrentAttackBF = 0;
     updateBattleEntityStatus(battleVar2->m2D3_currentEntityTurn);
-    pcVersusViewTurn(battleVar2->m2D3_currentEntityTurn); /* a mirror match: whose side the status bar shows */
+    PC_ONLY(pcVersusViewTurn(battleVar2->m2D3_currentEntityTurn)); /* a mirror match: whose side the status bar shows */
     if (battleVar2->m2D3_currentEntityTurn >= 3) {
         if (arg0 == 0 && pcVersusMirrorTurn(battleVar2->m2D3_currentEntityTurn)) {
             goto mirrorTurnDone; /* a mirror match: player 2's member had a party member's turn (mirror.c) */
@@ -621,11 +600,7 @@ void battleTickMain(u8 arg0) {
                 !(battleEntities.m0_entities[battleVar2->m2D3_currentEntityTurn].m0_base.m34_monsterFlags & 0x400)) {
                 battleVar1->mB0_isDialogWindowInitialized[5] = 1;
                 previousEntityTurn.m8_nameLabels[0].m5E_currentMonsterNameStringWidth = renderString(
-#ifdef PLATFORM_PC
                     pcVersusEnemyText(battleVar2->m2D3_currentEntityTurn, -1),
-#else
-                    getDialogParamPointer(currentBattleSpecificStrings, battleMonsterMapping[battleVar2->m2D3_currentEntityTurn]),
-#endif
                     previousEntityTurn.m8_nameLabels[0].m58_ramBufferFromMonsterName, 0x39, 0);
                 loadImageSync(&previousEntityTurn.m8_nameLabels[0].m50_monsterNameVRamRect, previousEntityTurn.m8_nameLabels[0].m58_ramBufferFromMonsterName);
                 previousEntityTurn.m8_nameLabels[0].m5D_monsterNameIsDisplayed = 1;
@@ -829,13 +804,10 @@ void checkWinConditions(void) {
             }
         }
     }
-#ifdef PLATFORM_PC
     if (pcArenaRosterEnemyTeams() || pcArenaRosterMixed()) {
         s32 result = pcVersusRosterResult(allPlayerCharacterBitmask);
         if (result != 0) performAttackSub3_var0.m2_battleRunningVar1 = result;
-    } else
-#endif
-    {
+    } else {
         if ((allPlayerCharacterBitmask & 0x7F8) == 0) {
             performAttackSub3_var0.m2_battleRunningVar1 = 1;
         }

@@ -9,6 +9,9 @@
 #include "main/memory.h"
 #include "main/debug_font.h"
 #include "battling/battling.h"
+#ifdef PLATFORM_PC
+#include "pc_arena.h"
+#endif
 
 void LoadAverageShort12(SVECTOR*, SVECTOR*, s32, s32, SVECTOR*);
 u16 LoadClut2(u32* clut, s32 x, s32 y);
@@ -149,9 +152,6 @@ void createBattlingSparkEmitter(void);
 void setBattlingSparkBurst(s32 arg0);
 void initBattlingSoundChannels(void);
 void playBattlingSfx(s32);
-#ifdef PLATFORM_PC
-int pcArenaBattlingVictory(void); /* include/pc_arena.h: a match's Rematch / Leave (port/src/game/battling/arena.c) */
-#endif
 void playBattlingGearSound(BattlingGear* gear, s32 id, VECTOR* pos, s32 mode);
 s32 playBattlingGearHitSound(BattlingGear* gear, s32 kind, VECTOR* pos, s32 mode);
 s32 stopBattlingGearHitSound(BattlingGear* gear, s32 kind);
@@ -416,9 +416,7 @@ void updateBattlingVictoryScreen(BattlingScene* ctx) {
         sprintf(buf, "%d/%d VS %s", gear->mF2_wins, battlingRoundNumber, battlingGearEntries[gear->mD8_opponent->m909_gearId].m8_name);
         printBattlingText(buf);
         printBattlingFightTime();
-#ifdef PLATFORM_PC
-        pcWideBattlingGlyphs(glyphs, battlingGlyphCount, 0); /* the result to the left edge (wide.c) */
-#endif
+        PC_ONLY(pcWideBattlingGlyphs(glyphs, battlingGlyphCount, 0)); /* the result to the left edge (wide.c) */
     }
     drawBattlingTextOverlay(battlingCurrentOt);
     battlingVictoryRotation.vx = battlingVictoryPitch;

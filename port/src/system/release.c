@@ -32,7 +32,32 @@ int releaseUpdatesItself(ReleaseKind kind) {
     return kind == RELEASE_TARBALL || kind == RELEASE_ZIP || kind == RELEASE_SETUP || kind == RELEASE_ANDROID;
 }
 
-int releaseVersionValid(const char* v) {
+/* The release version's rules are packaging/release_version.py's, their one definition; a check in the
+ * development repository runs releaseVersionValid and releaseLegacyVersion on that file's table of versions. */
+
+/* 2000 through 2099: the only century year is 2000, which is a leap year, so every fourth year is. */
+static int leapYear(int year) {
+    return year % 4 == 0;
+}
+
+static int daysInMonth(int year, int month) {
+    static const int days[] = {0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (month == 2 && leapYear(year)) return 29;
+    return days[month];
+}
+
+/* N, or R: 0, or digits without a leading zero, the whole of s. digits is how many there are. */
+static int wholeNumber(const char* s, size_t digits, int maxDigits, unsigned long* out) {
+    if (digits == 0 || digits > (size_t)maxDigits || s[digits] != '\0' || (digits > 1 && s[0] == '0')) return 0;
+    unsigned long n = 0;
+    for (size_t i = 0; i < digits; i++) n = n * 10 + (unsigned long)(s[i] - '0');
+    *out = n;
+    return 1;
+}
+
+/* v's parts when it is a release version: 3 for YYYY.MM.N (*third N, *rel 0), 4 for YYYY.MM.DD.R (*third DD,
+ * *rel R); 0 when it is none. */
+static int versionParts(const char* v, int* year, int* month, unsigned long* third, unsigned long* rel) {
     /* 20YY */
     if (v == NULL || v[0] != '2' || v[1] != '0') return 0;
     for (int i = 2; i < 4; i++)
@@ -40,13 +65,46 @@ int releaseVersionValid(const char* v) {
     if (v[4] != '.') return 0;
     /* MM, 01-12 */
     if (v[5] < '0' || v[5] > '1' || v[6] < '0' || v[6] > '9') return 0;
-    int month = (v[5] - '0') * 10 + (v[6] - '0');
-    if (month < 1 || month > 12 || v[7] != '.') return 0;
-    /* N: 0, or digits without a leading zero; the whole fits a state header's 15 characters */
-    const char* n = v + 8;
-    size_t digits = strspn(n, "0123456789");
-    if (digits == 0 || n[digits] != '\0' || (digits > 1 && n[0] == '0')) return 0;
-    return 8 + digits <= 15;
+    *month = (v[5] - '0') * 10 + (v[6] - '0');
+    if (*month < 1 || *month > 12 || v[7] != '.') return 0;
+    *year = (v[0] - '0') * 1000 + (v[1] - '0') * 100 + (v[2] - '0') * 10 + (v[3] - '0');
+    const char* rest = v + 8;
+    /* YYYY.MM.DD.R from 1 December 2026: the day is two digits, so this is not YYYY.MM.N. R is 0 through 99:
+     * the Android versionCode keeps two digits for it. The whole is at most 13 characters. */
+    if (rest[0] != '\0' && rest[1] != '\0' && rest[2] == '.') {
+        if (rest[0] < '0' || rest[0] > '3' || rest[1] < '0' || rest[1] > '9') return 0;
+        *third = (unsigned long)((rest[0] - '0') * 10 + (rest[1] - '0'));
+        if (*third < 1 || *third > (unsigned long)daysInMonth(*year, *month)) return 0;
+        if (*year < 2026 || (*year == 2026 && *month < 12)) return 0;
+        if (!wholeNumber(rest + 3, strspn(rest + 3, "0123456789"), 2, rel)) return 0;
+        return 4;
+    }
+    /* YYYY.MM.N through November 2026's counter 40; the whole fits a state header's 15 characters. */
+    *rel = 0;
+    if (!wholeNumber(rest, strspn(rest, "0123456789"), 7, third)) return 0;
+    if (*year > 2026 || (*year == 2026 && *month > 11) || (*year == 2026 && *month == 11 && *third > 40)) return 0;
+    return 3;
+}
+
+int releaseVersionValid(const char* v) {
+    int year, month;
+    unsigned long third, rel;
+    return versionParts(v, &year, &month, &third, &rel) != 0;
+}
+
+int releaseLegacyVersion(const char* v, char* out, size_t size) {
+    int year, month;
+    unsigned long third, rel;
+    int parts = versionParts(v, &year, &month, &third, &rel);
+    if (size > 0) out[0] = '\0';
+    if (parts == 0 || size == 0) return 0;
+    int n = parts == 3 ? snprintf(out, size, "%s", v)
+                       : snprintf(out, size, "%04d.%02d.%lu", year, month, third * 100 + rel);
+    if (n < 0 || (size_t)n >= size) {
+        out[0] = '\0';
+        return 0;
+    }
+    return 1;
 }
 
 static ReleaseKind kindNamed(const char* word) {
@@ -82,7 +140,8 @@ int releaseParse(const char* text, char* version, size_t size, ReleaseKind* kind
     if (length >= RELEASE_FILE_MAX) return 0;
     char copy[RELEASE_FILE_MAX];
     memcpy(copy, text, length + 1);
-    char found[16] = "";
+    char found[16] = "", day[16] = "", legacy[16];
+    int dayGiven = 0;
     ReleaseKind named = RELEASE_DEV;
     for (char* line = copy; line != NULL;) {
         char* next = strchr(line, '\n');
@@ -91,11 +150,19 @@ int releaseParse(const char* text, char* version, size_t size, ReleaseKind* kind
         if (splitLine(line, &key, &value)) {
             if (strcmp(key, "version") == 0) {
                 snprintf(found, sizeof found, "%s", strlen(value) < sizeof found ? value : "");
+            } else if (strcmp(key, "release") == 0) {
+                snprintf(day, sizeof day, "%s", strlen(value) < sizeof day ? value : "");
+                dayGiven = 1;
             } else if (strcmp(key, "kind") == 0) {
                 named = kindNamed(value);
             }
         }
         line = next;
+    }
+    /* release=, when given, is the version, and version= its legacy form, which earlier releases read */
+    if (dayGiven) {
+        if (!releaseLegacyVersion(day, legacy, sizeof legacy) || strcmp(found, legacy) != 0) return 0;
+        snprintf(found, sizeof found, "%s", day);
     }
     if (!releaseVersionValid(found) || named == RELEASE_DEV || strlen(found) >= size) return 0;
     snprintf(version, size, "%s", found);

@@ -42,7 +42,6 @@ extern u8 battleTransitionEffect;
 extern u8 battleInitVar0;
 extern u8 battleInitVar1;
 extern u16 D_8006F94E;
-s32 pcRetryArmed(void); /* retry.c */
 void pcGauntletCarry(GameState* g, const GameState* now, s32 recovery, u32 knockedOut);
 
 /* port/src/system/gauntlet.h's recoveries */

@@ -37,6 +37,7 @@
 #include "pc_interpolation.h"
 #include "pc_camera.h"
 #include "pc_wide.h"
+#include "pc_game.h"
 
 extern SVECTOR* currentModelBlockVertices;
 extern SVECTOR* currentModelBlockNormals;

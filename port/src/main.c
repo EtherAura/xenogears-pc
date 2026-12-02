@@ -31,15 +31,16 @@
 #include "cd/cd.h"
 #include "cd/regional.h"
 #include "system/gamedata.h"
+#include "system/env.h"
 #include "system/cores.h"
 #include "system/gamestack.h"
 #include "system/savestate.h"
-#include "system/rewind.h"
 #include "system/settings.h"
 #include "system/engine.h"
 #include "system/release.h"
 #include "system/android.h"
 #include "system/system.h"
+#include "gpu/gpu.h"
 #include "ui/ui.h"
 #ifdef XG_UPDATER
 #include "update/update_check.h"
@@ -56,25 +57,69 @@ void portModulesInit(void);
 int hwInit(void);
 void hwGameStart(void);
 int cdOpenDisc(const char* cuePath);
-int gpuInit(SDL_Window* window);
-SDL_Window* presentCreateWindow(const char* title);
-void presentShowNote(const char* text);
-void gpuPrepareSceneMsaa(void);
-void gpuShutdown(void);
 void portSoftReset(void);
 int cardCommand(int argc, char** argv);
 void kromInit(const char* discPath);
-/* port/src/extras (weak: a build may leave them out). */
+/* port/src/extras (extras.h; weak: a build may leave them out). */
 void extrasInit(void) __attribute__((weak));
-/* port/src/gpu/texture_pack.c and vk.c (weak: as the extras). */
-void texturePackPrepare(void) __attribute__((weak));
-int texturePackLibraries(void) __attribute__((weak));
-void gpuPackPrepare(void) __attribute__((weak));
 int extrasMain(void) __attribute__((weak));
+void extrasVulkanReady(const GpuOverlayDevice* dev) __attribute__((weak));
+void extrasRecord(void* cmd, int w, int h, int format) __attribute__((weak));
+int extrasIsOpen(void) __attribute__((weak));
+void extrasVulkanShutdown(void) __attribute__((weak));
 void portStartPrepare(void); /* system/options.c: a start the extras asked for */
 #include "system/netplay.h"
 
 static jmp_buf kernelEntry;
+
+/* The overlays the present pass draws over the picture (gpu.h GpuOverlay): the settings menu
+ * (ui.h), then the extras when the build has them (extras.h, drawn after the menu, ended before
+ * it: they leave the menu's ImGui context current). */
+static void extrasRecordOverlay(void* cmd, int w, int h, int format, const int* movieRect) {
+    (void)movieRect;
+    extrasRecord(cmd, w, h, format);
+}
+static void addOverlays(void) {
+    static const GpuOverlay menu = {uiVulkanReady, uiRecord, uiIsOpen, uiVulkanShutdown};
+    static const GpuOverlay extras = {extrasVulkanReady, extrasRecordOverlay, extrasIsOpen, extrasVulkanShutdown};
+    gpuOverlayAdd(&menu);
+    if (extrasVulkanReady != NULL) {
+        gpuOverlayAdd(&extras);
+    }
+}
+
+/* What main has started, in the order it starts it, for its one way out (mainEnd). */
+enum { MAIN_BARE, MAIN_SDL, MAIN_GPU };
+static int mainPhase = MAIN_BARE;
+
+/* main's one way out: what it started is shut down (quit.c quitShutdown, the sequence a quit from
+ * the game runs too: SDL_Quit closes the window), then main returns code. */
+static int mainEnd(int code) {
+    if (mainPhase >= MAIN_SDL) quitShutdown(mainPhase >= MAIN_GPU);
+    mainPhase = MAIN_BARE;
+    return code;
+}
+
+/* The setup screen or the pre-game menu chose the other engine (directly or through a preset): the
+ * game quits here, as from its menu, and that engine starts (system/engine.h engineRestart). main is
+ * the game thread at a safe point, so the quit engineRestart asks for comes now. Returns when the
+ * other engine cannot be started: this one plays. */
+static void startChosenEngine(void) {
+    int want = engineSetting();
+    if (want >= 0 && want != engineThis() && engineRestart(want)) {
+        quitNow();
+    }
+}
+
+/* The setup screen closed for a starting disc of the other release (US or JP; ui.h): the game quits as
+ * from its menu and that release's executable opens its setup screen on the same folder (system/engine.h
+ * engineRestartRelease). Returns when it cannot be started: the setup then ends here. */
+static void startChosenRelease(void) {
+    char folder[4096];
+    if (uiDiscSetupReleaseSwitch(folder, sizeof folder) && engineRestartRelease(folder)) {
+        quitNow();
+    }
+}
 
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <sys/prctl.h>
@@ -82,14 +127,16 @@ static jmp_buf kernelEntry;
 #if defined(XG_PIE) && defined(__linux__) && !defined(__ANDROID__)
 #include <sys/personality.h>
 #include <unistd.h>
-/* A PIE build (port/CMakeLists.txt XG_PIE) at the same addresses at every
- * run, as a non-PIE executable is: save states hold addresses (statefile.c
- * puts the load address in their id). The first start turns address
- * randomisation off for this process and executes itself again, once;
- * XG_ASLR=1 keeps randomisation (tests of the code at changing addresses). */
+/* A PIE build (port/CMakeLists.txt XG_PIE: every Linux release) runs where
+ * the system's address randomisation puts it, somewhere new at every run
+ * (xg-89ft.12). Save states hold addresses, and statefile.c puts the load
+ * address in their build id, so a state from an earlier run converts
+ * (stateportable.h) and one without a safe point holds for its run only.
+ * XG_FIXED_ADDRESSES=1, a developer's switch for tools that compare memory
+ * across runs, gives every run the same addresses: the first start turns
+ * randomisation off for this process and executes itself again, once. */
 static void fixedAddresses(char** argv) {
-    const char* aslr = getenv("XG_ASLR");
-    if (aslr != NULL && aslr[0] == '1') {
+    if (!envFlag("XG_FIXED_ADDRESSES")) {
         return;
     }
     int now = personality(0xffffffff);
@@ -166,7 +213,7 @@ static int loadGameData(SDL_Window* window, const char* image, int extras) {
         }
     }
     fprintf(stderr, "xenogears: the game's data: %s\n", why);
-    if (SDL_getenv("XG_HEADLESS") == NULL) {
+    if (!envFlagOf(SDL_getenv("XG_HEADLESS"))) {
         char message[1400];
         snprintf(message, sizeof message,
                  "%s\n\nThe game's own data is read from your %s disc image at every start. Choose that image "
@@ -195,7 +242,7 @@ static void noticeModifiedDisc(SDL_Window* window) {
     }
     snprintf(key, sizeof key, "%08x", (unsigned)h);
     const char* seen = settingsGet("modified_disc_seen");
-    if (SDL_getenv("XG_HEADLESS") == NULL && (seen == NULL || SDL_strcmp(seen, key) != 0)) {
+    if (!envFlagOf(SDL_getenv("XG_HEADLESS")) && (seen == NULL || SDL_strcmp(seen, key) != 0)) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Xenogears", text, window);
         settingsSet("modified_disc_seen", key);
     }
@@ -244,6 +291,9 @@ int main(int argc, char** argv) {
     if (argc > 1 && SDL_strcmp(argv[1], "--card") == 0) {
         return cardCommand(argc - 2, argv + 2);
     }
+    /* The launch arguments as given, before main takes its options off them: what a hand-over to the
+     * other engine passes on (system/engine.h's carry list). */
+    engineInit(argc, argv);
     /* xenogears --netplay host|join ...: Battling with a player elsewhere
      * (port/src/system/netplay.c); its own arguments come off here. */
     int netplay = netplayArgs(&argc, &argv);
@@ -270,9 +320,8 @@ int main(int argc, char** argv) {
     if (argc > 2 || (argc > 1 && argv[1][0] == '-')) {
         fprintf(stderr, "xenogears: unknown arguments; use --help\n"); return 2;
     }
-    /* The engine the player asked for (system/engine.h): the other executable
-     * takes over here, with these arguments, when it is wanted and found. */
-    engineInit(argc, argv);
+    /* The engine the player asked for (system/engine.h): the other one takes over here, with the
+     * launch arguments, when it is wanted and found. Nothing with effects comes before this. */
     if (enginePass()) return ENGINE_PASS; /* both engines in this executable: its main calls the other's entry */
     engineRedirect();
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -290,11 +339,20 @@ int main(int argc, char** argv) {
     const char* savedDisc = settingsGet("disc");
     setup |= argc == 1 && (savedDisc == NULL || savedDisc[0] == 0) && cdSetupInteractive();
     const char* disc = argc > 1 ? argv[1] : defaultDisc();
+    /* A starting disc of the other release (US or JP): that release's part plays it, when this executable
+     * holds it (system/engine.h engineReleasePass); without it, this one's setup says the disc is not its own. */
+    if (!extras && !netplay && disc != NULL && disc[0] != '\0') {
+        CdImageInfo info;
+        char why[256];
+        if (cdVerifyImage(disc, &info, why, sizeof why) && SDL_strcmp(info.region, BUILD_REGION) != 0 &&
+            engineReleasePass())
+            return RELEASE_PASS;
+    }
     if (netplay && !netplayConnect(disc)) { /* the handshake; the session's options before hwInit reads them */
         return 1;
     }
 #ifdef __ANDROID__
-    if (netplay && SDL_getenv("XG_NETPLAY_STATUS_FILE") != NULL) androidActivityAction("netplayConnected");
+    if (netplay && envTextOf(SDL_getenv("XG_NETPLAY_STATUS_FILE")) != NULL) androidActivityAction("netplayConnected");
 #endif
 
     /* Gamepads through the kernel's drivers, not libusb: reading some devices'
@@ -310,7 +368,7 @@ int main(int argc, char** argv) {
     /* Headless runs (tests, sweeps) take no gamepads: they would read the
      * controller of whoever is playing on the same machine (scripted input
      * comes from XG_PAD_SCRIPT and the UI/extras scripts instead). */
-    SDL_InitFlags gamepad = SDL_getenv("XG_HEADLESS") != NULL ? 0 : SDL_INIT_GAMEPAD;
+    SDL_InitFlags gamepad = envFlagOf(SDL_getenv("XG_HEADLESS")) ? 0 : SDL_INIT_GAMEPAD;
     /* The window's application id (Wayland app_id, X11 class): a compositor's
      * rules and tiling scripts can tell the game apart from SDL's default
      * "SDL_App" (Krohnkite tiled it into a third of the screen, xg-kma). */
@@ -319,16 +377,17 @@ int main(int argc, char** argv) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
+    mainPhase = MAIN_SDL;
     releaseLog(); /* which release this is and how it was installed (system/release.h) */
 #ifdef XG_UPDATER
     updateInstallCleanup(); /* what an update left: its .old files, its download (update/update_install.h) */
 #endif
+    addOverlays(); /* before the GPU starts: the setup screen draws with it */
     /* Size, position and fullscreen from settings.ini (port/src/gpu/present.c). */
     SDL_Window* window = presentCreateWindow("Xenogears");
     if (window == NULL) {
         fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
-        SDL_Quit();
-        return 1;
+        return mainEnd(1);
     }
 #ifdef __ANDROID__
     androidUpdateCheck(window); /* an update's note on the save states it cannot load */
@@ -342,34 +401,32 @@ int main(int argc, char** argv) {
     int setupFlags = 0;
     setup |= first == CD_SETUP_FOUND;
     if (first == 0 || !hwInit()) {
-        SDL_DestroyWindow(window);
-        SDL_Quit();
-        return 1;
+        return mainEnd(1);
     }
     if (first == CD_SETUP_NONE) {
         if (!gpuInit(window)) {
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Xenogears",
                                      "No Xenogears disc image was found, and the setup screen cannot start "
                                      "(no Vulkan device). Run xenogears with your Disc 1 .cue file.", window);
-            SDL_DestroyWindow(window);
-            SDL_Quit();
-            return 1;
+            return mainEnd(1);
         }
+        mainPhase = MAIN_GPU;
         if (!uiDiscSetup(region, UI_SETUP_NO_DISC, selected, sizeof selected)) {
-            gpuShutdown();
-            SDL_DestroyWindow(window);
-            SDL_Quit();
-            return 0;
+            startChosenRelease();
+            return mainEnd(0);
         }
         setup = 0;
         SDL_setenv_unsafe("XG_STARTUP_DONE", "1", 1); /* do not reopen the startup menu on this same launch */
-        engineRedirect(); /* the setup screen chose the other engine */
+        startChosenEngine(); /* the setup screen chose the other engine */
     }
-    if (!cdOpenDisc(selected) || !loadGameData(window, selected, extras) ||
-        (first != CD_SETUP_NONE && !gpuInit(window))) {
-        SDL_DestroyWindow(window);
-        SDL_Quit();
-        return 1;
+    if (!cdOpenDisc(selected) || !loadGameData(window, selected, extras)) {
+        return mainEnd(1);
+    }
+    if (mainPhase < MAIN_GPU) {
+        if (!gpuInit(window)) {
+            return mainEnd(1);
+        }
+        mainPhase = MAIN_GPU;
     }
     noticeModifiedDisc(window);
     regionalInit();
@@ -382,38 +439,29 @@ int main(int argc, char** argv) {
     /* No BIOS image and none declined (bios=none): the setup screen, at its
      * BIOS page, when someone is there to answer it. */
     const char* bios = settingsGet("bios");
-    if (kromPath() == NULL && (bios == NULL || SDL_strcmp(bios, "none") != 0) && SDL_getenv("XG_HEADLESS") == NULL) {
+    if (kromPath() == NULL && (bios == NULL || SDL_strcmp(bios, "none") != 0) && !envFlagOf(SDL_getenv("XG_HEADLESS"))) {
         if (!setup) setupFlags |= UI_SETUP_BIOS;
         setup = 1;
     }
     /* Opt-in pre-game menu (menu_on_startup=1, off by default, or --menu): opens
      * before the game boots so presets, engine and settings apply immediately.
      * Skipped after an engine hand-over from the pre-game menu (XG_STARTUP_DONE=1). */
-    if (!setup && !extras && !netplay && SDL_getenv("XG_STARTUP_DONE") == NULL &&
+    if (!setup && !extras && !netplay && !envFlagOf(SDL_getenv("XG_STARTUP_DONE")) &&
         (startMenu || (cdSetupInteractive() && settingsBool("menu_on_startup", 0)))) {
         setup = 1;
         setupFlags |= UI_SETUP_STARTUP;
     }
     if (setup && !uiDiscSetup(region, setupFlags, NULL, 0)) {
-        gpuShutdown();
-        SDL_DestroyWindow(window);
-        SDL_Quit();
-        return 0;
+        startChosenRelease();
+        return mainEnd(0);
     }
     /* The pre-game / setup screen may have switched engines (directly or via a
      * preset): hand over to the chosen engine now before booting the game, and
      * mark startup done so the handed-over process launches straight in. */
     if (setup) {
         SDL_setenv_unsafe("XG_STARTUP_DONE", "1", 1);
-        int wantEngine = engineSetting();
-        if (wantEngine >= 0 && wantEngine != engineThis() && engineExecutable(wantEngine) != NULL) {
-            gpuShutdown();
-            SDL_DestroyWindow(window);
-            SDL_Quit();
-            engineRestart(wantEngine);
-        }
+        startChosenEngine();
     }
-    engineRedirect();
 #ifdef XG_UPDATER
     /* The update check (update/update_check.h): asked once, here, before the game (right after the
      * setup screen's Start on a first run); then, when the player chose it, once a day in the
@@ -439,10 +487,7 @@ int main(int argc, char** argv) {
             game = extrasMain(); /* 1: left into the game (a scene to replay) */
         }
         if (game != 1) {
-            gpuShutdown();
-            SDL_DestroyWindow(window);
-            SDL_Quit();
-            return 0;
+            return mainEnd(0);
         }
         portStartPrepare();
     }
@@ -454,11 +499,9 @@ int main(int argc, char** argv) {
         stateRequestLoadFile(state); /* at the game's first VSync, once the boot has set the machine up */
         state = NULL;
     }
-    if (texturePackPrepare != NULL) {
-        texturePackPrepare(); /* the pack indexes now, while no sound plays (the first push opens it) */
-        if (texturePackLibraries != NULL && texturePackLibraries() && gpuPackPrepare != NULL) {
-            gpuPackPrepare(); /* and their GPU cache and upload room */
-        }
+    texturePackPrepare(); /* the pack indexes now, while no sound plays (the first push opens it) */
+    if (texturePackLibraries()) {
+        gpuPackPrepare(); /* and their GPU cache and upload room */
     }
     uiPrepare(); /* the touch pad's first picture's set-up now, not in that vblank */
     gpuPrepareSceneMsaa();
@@ -467,10 +510,5 @@ int main(int argc, char** argv) {
     hwGameStart(); /* the boot is out of the clock: no vblank backlog at the start */
     gameStackRun(kernelMain); /* on a stack of its own (system/gamestack.h: save states) */
     fprintf(stderr, "xenogears: kernelMain returned\n");
-
-    rewindShutdown();
-    gpuShutdown();
-    SDL_DestroyWindow(window);
-    SDL_Quit();
-    return 0;
+    return mainEnd(0);
 }

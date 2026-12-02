@@ -2,7 +2,8 @@
 """A release's APT repository: the Ubuntu package's index files, signed, so apt can upgrade it.
 
     python packaging/apt_repo.py names
-    python packaging/apt_repo.py make   --deb DIR/xenogears-pc_<version>_amd64.deb --out DIR [--date EPOCH]
+    python packaging/apt_repo.py make   --deb DIR/xenogears-pc_<version>_amd64.deb --out DIR [--date EPOCH] \\
+                                        [--valid-days DAYS]
     python packaging/apt_repo.py sign   --release DIR/Release --gnupg-home HOME --key FINGERPRINT
     python packaging/apt_repo.py verify --inrelease DIR/InRelease --release DIR/Release --pubkey KEY.asc \\
                                         --fingerprint FINGERPRINT
@@ -14,7 +15,8 @@ components) made of each release's own assets, so that GitHub's
 releases/latest/download/<name> serves the latest release's:
 
   Packages                           the .deb's control fields with its file name, size, SHA-256 and SHA-512
-  Release                            Packages's size and hashes, the release's version and date
+  Release                            Packages's size and hashes, the release's version, its date and
+                                     the date it stops being valid
   InRelease                          Release, clear-signed with the repository's OpenPGP key
   xenogears-pc-archive-keyring.asc   that key's public half
 
@@ -29,24 +31,39 @@ the latest release is offered.
 
 make reads the .deb itself (an ar archive whose control.tar.gz, .xz or .zst holds
 ./control), checks its name is xenogears-pc_<Version>_amd64.deb with the package
-xenogears-pc of architecture amd64 and a release version (YYYY.MM.N), and writes
-Packages and Release; --date (seconds since 1970, default SOURCE_DATE_EPOCH, else
-now) is Release's Date. sign clear-signs Release into InRelease with the key of
-that fingerprint in that GnuPG home, its passphrase from XG_APT_KEY_PASSPHRASE
-(never an argument). verify checks InRelease with a public key: signed by the
+xenogears-pc of architecture amd64 and a release version (release_version.py
+beside this file has the rules), and writes Packages and Release; --date
+(seconds since 1970, default SOURCE_DATE_EPOCH, else now) is Release's Date,
+and Valid-Until is --valid-days (default VALID_DAYS, 30) later.
+
+Valid-Until: after it apt refuses this Release ("is expired") until a newly
+signed one is served, so a mirror, or someone on the path, cannot go on serving
+an old but validly signed Release (and the release it names) for longer than
+that. Thirty days is about four weekly releases, each of which signs a new
+Release, and leaves two weeks for a signing machine that is down or locked. So
+the release pipeline must also sign one between releases: once fewer than 14
+days of the served one are left, make again from the latest release's .deb (its
+Date the time of that signing), sign, and replace that release's Release and
+InRelease with them; apt reads the new Valid-Until at its next update. Date is
+the time of signing, not of the release: --date is for tests, and
+SOURCE_DATE_EPOCH must not hold an older time when signing.
+
+sign clear-signs Release into InRelease with the key of that fingerprint in
+that GnuPG home, its passphrase from XG_APT_KEY_PASSPHRASE (never an argument). verify checks InRelease with a public key: signed by the
 key of that fingerprint, and its text exactly Release's. keygen makes a new
 signing key (Ed25519, no expiry) in an empty or new GnuPG home, protected by
 XG_APT_KEY_PASSPHRASE, and prints its fingerprint; public exports its public half.
 
 Nothing is overwritten: make, sign, public and keygen refuse an existing output.
-Needs gpg (GnuPG 2.2 or later) for sign, verify, keygen and public; the standard
-library otherwise. Exit status 1, with nothing written, on any bad input.
+Needs gpg (GnuPG 2.2 or later) for sign, verify, keygen and public, and
+release_version.py beside this file; the standard library otherwise. Exit status 1, with nothing written, on any bad input.
 """
 from __future__ import annotations
 
 import argparse
 import gzip
 import hashlib
+import importlib.util
 import io
 import lzma
 import os
@@ -63,7 +80,8 @@ from pathlib import Path
 PACKAGE = "xenogears-pc"
 NAMES = ("Packages", "Release", "InRelease", "xenogears-pc-archive-keyring.asc")
 PASSPHRASE = "XG_APT_KEY_PASSPHRASE"
-VERSION = re.compile(r"20\d\d\.(0[1-9]|1[0-2])\.(0|[1-9]\d*)")
+VALID_DAYS = 30  # Release's Valid-Until, after its Date (the module docstring says why)
+VALID_DAYS_MAX = 366
 FINGERPRINT = re.compile(r"[0-9A-F]{40}")
 DEB_MAX = 512 << 20
 UID = "xenogears-pc APT repository"
@@ -71,6 +89,23 @@ UID = "xenogears-pc APT repository"
 
 class RepoError(Exception):
     pass
+
+
+def load_release_version():
+    """packaging/release_version.py, the release version's one definition (loaded by path: python -I adds no
+    folder; and no bytecode is written beside it, into the checkout)."""
+    spec = importlib.util.spec_from_file_location("release_version", Path(__file__).resolve().parent
+                                                  / "release_version.py")
+    module = importlib.util.module_from_spec(spec)
+    dont_write, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = dont_write
+    return module
+
+
+release_version = load_release_version()
 
 
 # ---- the .deb ------------------------------------------------------------------------------------
@@ -156,7 +191,7 @@ def packages_text(deb_path: Path) -> bytes:
     fields = parse_control(control_text(deb))
     get = dict(fields)
     version = get.get("Version", "")
-    if get.get("Package") != PACKAGE or get.get("Architecture") != "amd64" or not VERSION.fullmatch(version):
+    if get.get("Package") != PACKAGE or get.get("Architecture") != "amd64" or not release_version.valid(version):
         raise RepoError(f"{deb_path.name} is not {PACKAGE} for amd64 with a release version "
                         f"(Package {get.get('Package')!r}, Architecture {get.get('Architecture')!r}, "
                         f"Version {version!r})")
@@ -174,9 +209,11 @@ def packages_text(deb_path: Path) -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def release_text(packages: bytes, version: str, when: int) -> bytes:
+def release_text(packages: bytes, version: str, when: int, valid_days: int = VALID_DAYS) -> bytes:
     lines = [f"Origin: {PACKAGE}", f"Label: {PACKAGE}", f"Version: {version}",
-             f"Date: {formatdate(when, usegmt=True)}", "Architectures: amd64", "Acquire-By-Hash: no",
+             f"Date: {formatdate(when, usegmt=True)}",
+             f"Valid-Until: {formatdate(when + valid_days * 86400, usegmt=True)}",
+             "Architectures: amd64", "Acquire-By-Hash: no",
              f"Description: the latest release of {PACKAGE} (https://github.com/EtherAura/xenogears-pc)",
              "SHA256:", f" {hashlib.sha256(packages).hexdigest()} {len(packages)} Packages",
              "SHA512:", f" {hashlib.sha512(packages).hexdigest()} {len(packages)} Packages"]
@@ -297,6 +334,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--deb", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--date", type=int)
+    p.add_argument("--valid-days", type=int, default=VALID_DAYS)
     p = sub.add_parser("sign")
     p.add_argument("--release", required=True, type=Path)
     p.add_argument("--gnupg-home", required=True, type=Path)
@@ -319,13 +357,15 @@ def main(argv: list[str] | None = None) -> int:
         elif a.command == "make":
             if not a.out.is_dir():
                 raise RepoError(f"--out {a.out}: not a folder")
+            if not 1 <= a.valid_days <= VALID_DAYS_MAX:
+                raise RepoError(f"--valid-days {a.valid_days} is not 1 through {VALID_DAYS_MAX}")
             for name in ("Packages", "Release"):
                 if os.path.lexists(a.out / name):
                     raise RepoError(f"{a.out / name} already exists; nothing is overwritten")
             packages = packages_text(a.deb)
             version = re.search(rb"^Version: (.+)$", packages, re.M)[1].decode()
             when = a.date if a.date is not None else int(os.environ.get("SOURCE_DATE_EPOCH") or time.time())
-            release = release_text(packages, version, when)
+            release = release_text(packages, version, when, a.valid_days)
             write_new(a.out / "Packages", packages)
             write_new(a.out / "Release", release)
             print(a.out / "Packages", a.out / "Release", sep="\n")

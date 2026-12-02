@@ -46,6 +46,14 @@ PSYQ_SIGS_COMMIT=e9e46e7e133ef275a79bfce650924f98edb086bc
 OBJDIFF_VER=v3.8.1
 OBJDIFF_SHA256=c8290281e82114bcc1a06ff73061110d3902a177822e750337de2537188e358f
 
+# The .venv's pip (its wheel's and its source's sha256 on PyPI), then requirements.txt with every hash.
+PIP_VER=26.3
+PIP_SHA256=(f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13
+            6c36ae7da8695be67e3cd9f7d87919667ced53f57ce2ede75d89b5912ed2bc4c)
+# m2c (tools/m2c_func.py) from its repository at this commit: pip cannot hash a git checkout, and PyPI's
+# "m2c" is another project. Its dependency and build backend are in requirements.txt.
+M2C_COMMIT=708d2d2cb2698f091a92492b328f73b24209f72d
+
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 
 # fetch URL DEST SHA256: download once, always verify.
@@ -147,12 +155,15 @@ if ! stamp_ok psyq-sigs "$PSYQ_SIGS_COMMIT"; then
 fi
 
 # --- Python environment -------------------------------------------------------
-req_hash="$(sha256sum "$ROOT/requirements.txt" | cut -d' ' -f1)"
+req_hash="$({ cat "$ROOT/requirements.txt"; echo "pip $PIP_VER m2c $M2C_COMMIT"; } | sha256sum | cut -d' ' -f1)"
 if ! stamp_ok python "$req_hash"; then
     log "Creating .venv and installing requirements"
     [ -x "$ROOT/.venv/bin/python" ] || python3 -m venv "$ROOT/.venv"
-    "$ROOT/.venv/bin/pip" install --quiet --upgrade pip
-    "$ROOT/.venv/bin/pip" install --quiet -r "$ROOT/requirements.txt"
+    pip=("$ROOT/.venv/bin/python" -m pip install --quiet --disable-pip-version-check)
+    printf 'pip==%s%s\n' "$PIP_VER" "$(printf ' --hash=sha256:%s' "${PIP_SHA256[@]}")" > "$SRC/pip-requirement.txt"
+    "${pip[@]}" --require-hashes --no-deps -r "$SRC/pip-requirement.txt"
+    "${pip[@]}" --require-hashes -r "$ROOT/requirements.txt"
+    "${pip[@]}" --no-deps --no-build-isolation "m2c @ git+https://github.com/matt-kempster/m2c@$M2C_COMMIT"
     stamp_set python "$req_hash"
 fi
 

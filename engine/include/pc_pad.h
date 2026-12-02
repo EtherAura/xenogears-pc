@@ -1,9 +1,3 @@
-#ifndef PC_PAD_H
-#define PC_PAD_H
-int pcPadPromptSlot(int slot);
-void pcPadAttackPositions(int positions[4]); /* right, bottom, left, top */
-int pcPadDialogSlot(int slot);
-unsigned char* pcPadDialogText(int slot);
-int pcPadIsGlyph(unsigned type, unsigned id);
-void pcPadPrintGlyph(unsigned short* out, int stride, int odd, int glyph);
-#endif
+/* The Enhanced engine compiles the Original's header: one PC hook interface for both
+ * engines (xg-89ft.43). Edit include/pc_pad.h. */
+#include "../../include/pc_pad.h"

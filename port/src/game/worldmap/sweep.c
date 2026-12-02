@@ -28,15 +28,12 @@
 #include "main/sprite.h"
 #include "main/game_state.h"
 #include "worldmap/worldmap.h"
+#include "pc_host.h"
+#include "pc_game.h"
 
 #define SWEEP_ENTRIES 20
 #define SWEEP_HEADER 34
 #define SWEEP_PER_ENTRY 11
-
-int portSweepEnabled(void);
-void portSweepLog(const char* tag, const int* values, int count);
-u32 portRandSeed(void);
-double hwNow(void); /* system/hw.c */
 
 extern sWorldmapState* gWorldmapState;
 extern sWorldmapModel* worldmapModels;

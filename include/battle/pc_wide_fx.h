@@ -13,7 +13,7 @@
  */
 
 #ifdef PLATFORM_PC
-#include "gte.h"
+#include <gte.h> /* <>: the including engine's own (engine/include forwards here) */
 
 /* RotTransPers3 without its safe point: the three screen positions, the
  * flags, and SZ3 / 4 (its return value). */

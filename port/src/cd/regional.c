@@ -6,6 +6,7 @@
 #include "setup.h"
 #include "system/settings.h"
 #include "../system/savestate.h"
+#include "pc_host.h"
 /* system/backlog.c (weak: programs that link this file without it). */
 extern void backlogCaption(const char* utf8) __attribute__((weak));
 extern int netplayActive(void) __attribute__((weak));

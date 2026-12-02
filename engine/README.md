@@ -15,8 +15,25 @@ no libc from game code, `PORT_TODO` where something is still missing), and
 the shared platform layer in `port/` (GPU, SPU, CD, input, settings, UI),
 which both engines compile unchanged.
 
-The two engines run the same program at the fork point (`tools/fork_engine.py
---verify`, and `tools/engine_diff.py`, which replays the same input on both
-and compares frames, audio and game-state invariants). Every change here is
-measured against the Original with that tool; what it changes on purpose is
-written down in `docs/ENGINE_PLAN.md`.
+The two engines ran the same program at the fork point. Since then engine/
+has diverged by design, so no check compares the two source trees file for
+file. What is checked:
+
+- `tools/fork_engine.py --verify` checks the fork's resolver: it rebuilds
+  every file of the fork from the commit it was generated from (the hashes
+  in `FORK_MANIFEST.json`), and checks that resolving today's `src/` still
+  gives the compiler the same PC program.
+- `tools/fork_drift.py --gate` is the drift check: the PC changes made in
+  `src/` and `include/` since `FORK_MANIFEST.json`'s `synced_through` that
+  engine/ has not received (each is mirrored here by hand, or listed with
+  a reason in its `drift_allow`).
+- The PC hook headers are not forked: `include/pc_*.h` is the one copy both
+  engines compile, and each `engine/include/pc_*.h` only includes it
+  (except `pc_state.h`, which each engine keeps its own).
+
+Both checks need the history of the repository the fork was made in. The
+public repository has neither that history nor `tools/fork_drift.py`, and
+its gates skip both. `tools/engine_diff.py` replays the same input on both
+engines and compares frames, audio and game-state invariants. Every change
+here is measured against the Original with that tool; what it changes on
+purpose is written down in `docs/ENGINE_PLAN.md`.

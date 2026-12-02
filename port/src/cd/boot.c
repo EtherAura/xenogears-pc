@@ -16,6 +16,7 @@
 
 #include "cd.h"
 #include "../system/savestate.h"
+#include "pc_host.h"
 
 #define USER_OFFSET 24 /* Mode 2 Form 1: sync, header, subheader */
 #define USER_SIZE 2048

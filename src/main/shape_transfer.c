@@ -357,15 +357,11 @@ void spriteCallback_render2(TaskHeader* task) {
         }
         SetRotMatrix(&m);
         SetTransMatrix(&m);
-#ifdef PLATFORM_PC
-        pcInterpolationObject(actor, ((ModelObject*)actor->m20_object)->m34_modelBlock);
-#endif
+        PC_ONLY(pcInterpolationObject(actor, ((ModelObject*)actor->m20_object)->m34_modelBlock));
         submitModelForRendering(((ModelObject*)actor->m20_object)->m34_modelBlock,
                       ((ModelObject*)actor->m20_object)->m2C_primBuffers[shapeTransfertDoubleBufferIndex], characterRenderingOT,
                       (actor->m40_draw.raw >> 16) & 4);
-#ifdef PLATFORM_PC
-        pcInterpolationObject(0, 0);
-#endif
+        PC_ONLY(pcInterpolationObject(0, 0));
     }
 }
 

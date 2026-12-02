@@ -5,32 +5,3 @@
 # The reason says why a call that does nothing and returns 0 is right, or what fixes it. A
 # stub that the game reaches and needs is fixed instead (the definition named as the callers
 # call it, the callers renamed, or the function written for the PC), and leaves this list.
-
-# The field calls the field debugger (the field_debug overlay, 0x80281000 up) by address names,
-# as the PS1 links it; on the PC the overlay's functions have their symbol-file names, so these
-# calls reach a stub. Every call is inside `if (fieldDebugDisable == 0)`, and the field sets
-# fieldDebugDisable to 0 only when runningOnDTL != -1 (f_800775C0.c): the boot header's word is
-# 0xFFFFFFFF on both retail discs, so the debugger is never on, on the PS1 or the PC.
-func_802811EC | field_debug resetFieldDebugPageCursor, called by the field (f_800775C0.c) only with the field debugger on (never: see above)
-func_80281204 | field_debug logFieldDebugEncounter, called by the field (f_80078B5C.c) only with the field debugger on (never: see above)
-func_8028125C | field_debug resetFieldDebugEncounterStats, called by the field (f_8006FDEC.c) only with the field debugger on (never: see above)
-func_802812A4 | field_debug initFieldDebugLines, called by the field (f_8006FDEC.c) only with the field debugger on (never: see above)
-func_80281400 | field_debug renderFieldDebugText, called by the field (f_80072140.c) only with the field debugger on (never: see above)
-func_80281450 | field_debug renderFieldDebugLines, called by the field (f_80072140.c) only with the field debugger on (never: see above)
-func_802815B0 | field_debug updateFieldDebugLineMatrices, called by the field (f_80072140.c) only with the field debugger on (never: see above)
-func_80281678 | field_debug setupFieldDebugBoundingBox, called by the field (f_8008083C.c) only with the field debugger on (never: see above)
-func_80281B00 | field_debug logFieldRenderingEvent, called by the field (f_80072140.c, f_800775C0.c, f_8008083C.c, f_800A9274.c) only with the field debugger on (never: see above)
-func_80284EA4 | field_debug updateFieldDebugMouseCamera, called by the field (f_80072140.c) only with the field debugger on (never: see above)
-
-# The field debugger calls the field by address names too (fd_802811EC.c), all from its debug
-# pages (updateFieldDebugPages), which return at once while fieldDebugDisable is 1 (never 0:
-# see above).
-func_80071D08 | field setupRGBCalcMode, called by the field debugger's pages only (never on: see above)
-func_80073E38 | field setupObjectRenderModes, called by the field debugger's pages only (never on: see above)
-func_8008E718 | field setInitialEncounterData, called by the field debugger's pages only (never on: see above)
-func_8009744C | field getPlayerCharacterDir, called by the field debugger's pages only (never on: see above)
-func_8009A514 | field getCameraDirection, called by the field debugger's pages only (never on: see above)
-func_800A3018 | field getVariable, called by the field debugger's pages only (never on: see above)
-func_800A3F4C | field saveFieldStateToSaveBlock, called by the field debugger's pages only (never on: see above)
-func_800A98E8 | field stopParticleEffect, called by the field debugger's pages only (never on: see above)
-func_800A99A8 | field createParticleEffect, called by the field debugger's pages only (never on: see above)

@@ -949,9 +949,7 @@ void initBattlingFire(void) {
     rect.w = 0xFF;
     rect.h = 1;
     LoadImage(&rect, (u32*)battlingFirePalette);
-#ifdef PLATFORM_PC
-    pcWideBattlingFireReset(); /* the margins' fire (port/src/game/battling/wide.c) */
-#endif
+    PC_ONLY(pcWideBattlingFireReset()); /* the margins' fire (port/src/game/battling/wide.c) */
 }
 
 void freeBattlingFire(void) {
@@ -1031,9 +1029,7 @@ void updateBattlingFire(void) {
             }
         }
         flipBattlingFireBuffers();
-#ifdef PLATFORM_PC
-        pcWideBattlingFireUpdate(battlingFireHeat);
-#endif
+        PC_ONLY(pcWideBattlingFireUpdate(battlingFireHeat));
     }
 }
 
@@ -1080,9 +1076,7 @@ void drawBattlingFire(void* ot, s32 bright, s32 flash) {
     p->code |= 2;
     p->tpage = GetTPage(1, 1, 0x140, 0x100);
     p->clut = GetClut(0, 0x1FD);
-#ifdef PLATFORM_PC
-    pcWideBattlingFire(ot, c, p->tpage); /* the margins' fire, drawn after p */
-#endif
+    PC_ONLY(pcWideBattlingFire(ot, c, p->tpage)); /* the margins' fire, drawn after p */
     AddPrim(ot, p);
     {
         RECT rect;

@@ -14,8 +14,7 @@
 #include "common.h"
 #include "pc_state.h"
 #include "battling/battling.h"
-
-void pcBattlingThreadRestart(BattlingThread* t); /* thread.c */
+#include "pc_game.h"
 
 static struct {
     s32 site; /* 1 the menu loop's yield, 2 the fight loop's; 0 any other */

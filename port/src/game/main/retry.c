@@ -38,9 +38,6 @@
 #include "main/game_state.h"
 #include "pc_gameplay.h"
 
-int pcGameplayBattleRetry(void);      /* port/src/system/gameplay.c: the setting */
-void pcGameplayBattleRetryClass(void); /* the retry keeps its reward class */
-
 extern u8 overlayStateSaveBlock[0x8000]; /* the save block (the PC's is 32 KB) */
 #if !VERSION_JP
 extern s32 savedPartyIsOnGear[3];

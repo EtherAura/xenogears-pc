@@ -54,6 +54,7 @@
 
 #include "settings.h"
 #include "touch.h"
+#include "env.h"
 
 /* port/src/system/pad.c and port/src/ui: weak, so tests link this file alone. */
 extern void padHotkey(int scancode, int mod) __attribute__((weak));
@@ -263,8 +264,8 @@ static void readCutouts(void) {
     memcpy(before, cutouts, sizeof before);
     cutoutsStale = 0;
     cutoutCount = 0;
-    const char* env = SDL_getenv("XG_TOUCH_CUTOUT");
-    if (env != NULL && env[0] != '\0') {
+    const char* env = envTextOf(SDL_getenv("XG_TOUCH_CUTOUT"));
+    if (env != NULL) {
         const char* p = env;
         while (*p != '\0' && cutoutCount < MAX_CUTOUTS) {
             float x, y, cw, ch;
@@ -704,8 +705,8 @@ static int stepCount, stepAt, scriptRead;
 
 static void readScript(void) {
     scriptRead = 1;
-    const char* path = SDL_getenv("XG_TOUCH_SCRIPT");
-    if (path == NULL || path[0] == '\0') return;
+    const char* path = envTextOf(SDL_getenv("XG_TOUCH_SCRIPT"));
+    if (path == NULL) return;
     FILE* f = fopen(path, "r");
     if (f == NULL) {
         fprintf(stderr, "touch: cannot open %s\n", path);

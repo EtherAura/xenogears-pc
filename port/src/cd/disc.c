@@ -213,6 +213,22 @@ static int finishFile(CdDisc* disc, Sheet* s) {
     return ok;
 }
 
+/* A sheet made on a system whose file names ignore case may name its file in another case than the file has
+ * (Megera's Russian discs name "....BIN" for their ".bin"): where that name is not found, the one file in the
+ * sheet's folder whose name differs from it only in case. */
+typedef struct {
+    const char* want;
+    char found[1024];
+} CaseMatch;
+
+static SDL_EnumerationResult SDLCALL matchCase(void* user, const char* dirname, const char* fname) {
+    (void)dirname;
+    CaseMatch* m = user;
+    if (SDL_strcasecmp(fname, m->want) != 0) return SDL_ENUM_CONTINUE;
+    snprintf(m->found, sizeof m->found, "%s", fname);
+    return SDL_ENUM_SUCCESS;
+}
+
 static int parseCue(CdDisc* disc, const char* cuePath) {
     FILE* fp = fopen(cuePath, "r");
     if (fp == NULL) {
@@ -269,6 +285,11 @@ static int parseCue(CdDisc* disc, const char* cuePath) {
                 snprintf(path, sizeof path, "%s", name);
             } else {
                 snprintf(path, sizeof path, "%s%s", dir, name);
+                CaseMatch m = {name, ""};
+                if (!SDL_GetPathInfo(path, NULL) && strpbrk(name, "/\\") == NULL &&
+                    SDL_EnumerateDirectory(dir[0] ? dir : ".", matchCase, &m) && m.found[0]) {
+                    snprintf(path, sizeof path, "%s%s", dir, m.found);
+                }
             }
             int64_t sectors = 0;
             s.file = addFile(disc, path, &sectors);

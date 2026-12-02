@@ -6,6 +6,7 @@
  */
 #include "common.h"
 #include "pc_state.h"
+#include "pc_game.h"
 
 static struct {
     s32 firstFrame;

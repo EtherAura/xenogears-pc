@@ -21,6 +21,9 @@
  *                     this copy is that version or newer; update_page its
  *                     release page
  *   update_skip       a version the player skipped: no note and no notice for it
+ *   update_manifest_date  the newest date= of a trusted manifest read (seconds
+ *                     since 1970): one dated before it is refused, a replay
+ *                     (update_manifest.h)
  * XG_UPDATE_URL=https://.../  where the two files are fetched from (a folder,
  *                     its trailing / added) instead of the latest release's;
  *                     no backup address then
@@ -75,6 +78,8 @@ typedef enum {
     UPDATE_BAD_MANIFEST,/* not a manifest this build reads */
     UPDATE_FAILED,      /* no connection, a timeout, an HTTP error */
     UPDATE_NO_FETCHER,  /* nothing to fetch with (no libcurl) */
+    UPDATE_REFUSED,     /* a trusted manifest this copy does not take: dated before one it has read (a
+                           replay), or its min= above this copy's version */
     UPDATE_OUTCOMES
 } UpdateOutcome;
 
@@ -86,6 +91,7 @@ typedef struct {
     long long checkedAt; /* when the last check started (seconds since 1970; update_last), 0: never */
     char version[16];    /* the latest release's version, when its manifest was read ("" otherwise) */
     char page[256];      /* its release page */
+    long long date;      /* its date= (0: none, or no manifest read): what update_manifest_date keeps */
     char why[256];       /* what happened, for the log and the menu */
     /* A newer version known: this run's check found it, or an earlier one did
      * (update_available); a skipped one is not. A check that fails keeps it. */
@@ -111,28 +117,38 @@ UpdateSetting updateSetting(void);
 void updateSetSetting(UpdateSetting s);
 
 /* What a manifest and its signature mean to a copy of version current, with
- * the version skip skipped (NULL: none): keys are the ones trusted (NULL: the
- * build's own, update_manifest.c; the tests give theirs). Fills st's outcome,
- * version, page and why. */
+ * the version skip skipped (NULL: none), that has read a trusted manifest
+ * dated seen (update_manifest_date; 0: none): keys are the ones trusted (NULL:
+ * the build's own, update_manifest.c; the tests give theirs). Fills st's
+ * outcome, version, page, date and why. A manifest dated before seen, or whose
+ * min= is above current, is REFUSED. */
 UpdateOutcome updateJudge(const char* text, size_t n, const char* sig, size_t sigSize, const uint8_t (*keys)[32],
-                          int keyCount, const char* current, const char* skip, UpdateStatus* st);
+                          int keyCount, const char* current, const char* skip, long long seen, UpdateStatus* st);
 
 /* One whole check, blocking: both files fetched from base (a URL ending in
- * '/'), then judged; a signature that does not match is fetched once more
- * with its manifest (a release published between the two GETs). */
+ * '/'), then judged (no manifest read before: seen 0); a signature that does
+ * not match is fetched once more with its manifest (a release published
+ * between the two GETs). */
 UpdateOutcome updateCheckWith(UpdateFetch fetch, const char* base, const uint8_t (*keys)[32], int keyCount,
                               const char* current, const char* skip, UpdateStatus* st);
-/* The same, keeping the manifest in out when one was trusted and read (NEWER,
- * LATEST, SKIPPED, NOT_OFFERED): what an install downloads (update_install.c). */
+/* The same with seen, keeping the manifest in out when one was trusted and
+ * read (NEWER, LATEST, SKIPPED, NOT_OFFERED, REFUSED): what an install
+ * downloads (update_install.c). */
 UpdateOutcome updateCheckManifest(UpdateFetch fetch, const char* base, const uint8_t (*keys)[32], int keyCount,
-                                  const char* current, const char* skip, UpdateStatus* st, UpdateManifest* out);
+                                  const char* current, const char* skip, long long seen, UpdateStatus* st,
+                                  UpdateManifest* out);
 /* updateCheckManifest from base, then, when base had no answer (FAILED or
  * NO_MANIFEST) and fallback is not NULL, from fallback: its outcome when it
  * answered (the why says it came from the backup address), else base's
  * outcome with both reasons. */
 UpdateOutcome updateCheckFrom(UpdateFetch fetch, const char* base, const char* fallback, const uint8_t (*keys)[32],
-                              int keyCount, const char* current, const char* skip, UpdateStatus* st,
+                              int keyCount, const char* current, const char* skip, long long seen, UpdateStatus* st,
                               UpdateManifest* out);
+
+/* The newest date= of a trusted manifest this copy has read (update_manifest_date; 0: none), and that
+ * kept when date is newer (the settings written). The game's thread only (the settings). */
+long long updateSeenDate(void);
+void updateSawDate(long long date);
 
 /* Why no check may run in this process, or NULL: a development build, a
  * headless run, a netplay session (the setting is not looked at). */

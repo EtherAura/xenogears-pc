@@ -33,6 +33,7 @@
 #include "system.h"
 #include "cputime.h"
 #include "savestate.h"
+#include "env.h"
 
 s32 OpenEvent(u32 cls, s32 spec, s32 mode, void* func);
 s32 CloseEvent(u32 ev);
@@ -87,8 +88,7 @@ static int logLevel = -1;
 
 static int logging(void) {
     if (logLevel < 0) {
-        const char* env = getenv("XG_SPU_LOG");
-        logLevel = env != NULL ? atoi(env) : 0;
+        logLevel = (int)envLevel("XG_SPU_LOG");
     }
     return logLevel > 0;
 }

@@ -15,6 +15,11 @@ typedef struct {
     s16 vx, vy, vz, pad;
 } SVECTOR;
 
+/* A screen coordinate pair */
+typedef struct {
+    s16 vx, vy;
+} DVECTOR;
+
 typedef struct {
     s32 vx, vy, vz, pad;
 } VECTOR;

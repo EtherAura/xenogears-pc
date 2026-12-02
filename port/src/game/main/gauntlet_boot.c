@@ -8,9 +8,9 @@
 #include "pc_convert.h"
 #include "../../card/party_record.h"
 #include "pc_card.h"
+#include "pc_gameplay.h"
 
 void decodeCharacterCodes(u16* codes, u8* out, u32 count);
-int pcStartIsolatedMusic(s32 id, s32 wave, s32 flags);
 void pcVersusRebuildGearStats(MenuContext_330* ctx, u8 gearId, u8 pilot);
 extern s16 battleScriptGameStateVars[20]; /* main (game_init.c clears 20; a save keeps the first 16) */
 

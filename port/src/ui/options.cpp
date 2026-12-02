@@ -46,6 +46,7 @@ extern "C" {
 #include "system/battlespeed.h"
 #include "system/fieldspeed.h"
 #include "system/backlog.h"
+#include "system/perfectworks.h"
 int pcFreeCameraEnabled(void); /* port/src/system/freecam.c */
 void pcFreeCameraSet(int on);
 int pcFreeCameraWallTransparency(void);
@@ -70,13 +71,20 @@ namespace {
 
 // ---- the settings the menu knows ------------------------------------------------------
 
-// A setting: how to read it, change it (through its module, so it applies as
-// the menu's own control would) and its default; its values' names for the
-// presets' confirmation. Integer-valued (get/set/def, an argument for the
-// ones that come in families: a texture kind, an enemy stat), or text-valued.
+// A setting: its row's label, badges and description; how to read it, change it (through its
+// module, so it applies as the menu's own control would) and its default; its values' names (the
+// row's drop-down, the presets' confirmation). Integer-valued (get/set/def, an argument for the
+// ones that come in families: a texture kind, an enemy stat), or text-valued. An entry that is not
+// tracked is a key a row shows that is no setting to compare or reset (a file or folder chosen, a
+// hotkey, the window's size): the table names it so that every row's keys are its.
 struct Spec {
     std::string key;
-    const char* label = nullptr; // N_(): as a preset's confirmation lists it
+    const char* label = nullptr; // N_(): the row's label, and the setting's name in a preset's confirmation
+    const char* title = nullptr; // N_(): that name instead, where the label leans on its section
+    std::vector<const char*> about; // N_(): the row's description, a line each (specRow)
+    const char* const* hints = nullptr; // N_(): a line more for each value (names' order), after about
+    int flags = 0;                // RESTART, ENHANCED: the row's badges
+    const char* also = nullptr;   // further keys its row shows (a hotkey of its own), separated by spaces
     int arg = 0;
     int (*get)(int) = nullptr;
     void (*set)(int, int) = nullptr;
@@ -89,12 +97,42 @@ struct Spec {
     const char* (*getText)() = nullptr;
     void (*setText)(const char*) = nullptr;
     const char* defText = "";
+    const char* const* texts = nullptr; // a text-valued setting's values that have names (names, count)
+    bool tracked = true;  // a setting with a default (else only named: no marker, no reset, no preset)
     bool mine = true; // kept by "Save my current setup" (not a device's own)
+    bool resetAll = true; // restored by "Reset all to defaults" (resetAllChanged says what it leaves)
+
+    Spec& describe(std::initializer_list<const char*> lines) {
+        about.assign(lines);
+        return *this;
+    }
+    Spec& badges(int f) {
+        flags = f;
+        return *this;
+    }
+    Spec& perValue(const char* const* lines) {
+        hints = lines;
+        return *this;
+    }
+    Spec& titled(const char* t) {
+        title = t;
+        return *this;
+    }
+    Spec& alsoKeys(const char* keys) {
+        also = keys;
+        return *this;
+    }
+    Spec& rowOnly() { // reset by its row alone: not in My setup, nor reset by Reset all (resetAllChanged)
+        mine = false;
+        resetAll = false;
+        return *this;
+    }
 
     bool text() const { return getText != nullptr; }
     int value() const { return get ? get(arg) : 0; }
     int fallback() const { return def ? def(arg) : defValue; }
     bool isChanged() const {
+        if (!tracked) return false;
         if (text()) {
             const char* v = getText();
             return strcmp(v ? v : "", defText) != 0;
@@ -102,44 +140,78 @@ struct Spec {
         return value() != fallback();
     }
     void restore() const {
+        if (!tracked) return;
         if (text()) setText(defText);
         else if (set) set(arg, fallback());
     }
-    std::string show(int v) const {
+    // The entry of names that `v` is (-1: none).
+    int indexOf(int v) const {
         for (int i = 0; names != nullptr && i < count; i++) {
-            if ((values ? values[i] : i) == v) return tr(names[i]);
+            if ((values ? values[i] : i) == v) return i;
         }
+        return -1;
+    }
+    std::string show(int v) const {
+        int i = indexOf(v);
+        if (i >= 0) return tr(names[i]);
         char t[48];
         snprintf(t, sizeof t, "%d%s", v, unit);
         return t;
     }
-    std::string showNow() const { return text() ? std::string(getText() ? getText() : "") : show(value()); }
-    std::string showDefault() const { return text() ? std::string(defText) : show(fallback()); }
+    std::string showText(const char* v) const {
+        if (v == nullptr) v = "";
+        for (int i = 0; texts != nullptr && i < count; i++) {
+            if (strcmp(texts[i], v) == 0) return tr(names[i]);
+        }
+        return v;
+    }
+    std::string showNow() const { return text() ? showText(getText()) : show(value()); }
+    std::string showDefault() const { return text() ? showText(defText) : show(fallback()); }
 };
 
 const char* const offOn[] = {N_("Off"), N_("On")};
 const char* const appearanceNames[] = {N_("Original"), N_("Linear"),        N_("Edge"),   N_("Upscaled 2x"),
                                        N_("Upscaled 4x"), N_("Texture pack"), N_("Enhanced text"), N_("Cel 2x"),
                                        N_("Cel 4x"),   N_("Cel 8x")};
-const char* const upscaleNames[] = {N_("Auto (from the window)"), N_("1x (PS1 resolution)"), "2x", "3x", "4x", "5x",
-                                    "6x", "7x", "8x", "9x", "10x", "11x", "12x"};
+const char* const upscaleNames[] = {N_("Auto (from the window)"), N_("1x (PS1 resolution)"), N_("2x"), N_("3x"),
+                                    N_("4x"), N_("5x"), N_("6x"), N_("7x"), N_("8x"), N_("9x"), N_("10x"),
+                                    N_("11x"), N_("12x")};
 const char* const filterNames[] = {N_("Nearest"), N_("Linear"), N_("Sharp"), N_("Bicubic"), N_("xBR (edges)")};
 const char* const movieFilterNames[] = {N_("Same as the filter"), N_("Nearest"), N_("Linear"),
                                         N_("Sharp"), N_("Bicubic"), N_("xBR (edges)")};
 const char* const colourNames[] = {N_("True colour"), N_("15-bit"), N_("15-bit fine"), N_("Raw 8-bit")};
 const char* const rateNames[] = {N_("Native (59.8 Hz)"), N_("60 Hz"), N_("120 Hz"), N_("144 Hz"), N_("240 Hz")};
 const int rateValues[] = {0, 60, 120, 144, 240};
-const char* const speedNames[] = {NC_("speed", "Original"), "2x", "3x", "4x", "8x", N_("Instant")};
+const char* const speedNames[] = {NC_("speed", "Original"), N_("2x"), N_("3x"), N_("4x"), N_("8x"), N_("Instant")};
 const int speedValues[] = {1, 2, 3, 4, 8, 0};
-const char* const autoNames[] = {N_("Off"), "1 s", "2 s", "3 s", "5 s", "8 s"};
+const char* const autoNames[] = {N_("Off"), N_("1 s"), N_("2 s"), N_("3 s"), N_("5 s"), N_("8 s")};
 const int autoValues[] = {0, 1, 2, 3, 5, 8};
 const char* const budgetNames[] = {"128 MB", "256 MB", "512 MB", "1 GB"};
 const int budgetValues[] = {128, 256, 512, 1024};
-const char* const gpuMbNames[] = {"256 MB", "512 MB", "1 GB", "2 GB", "4 GB"};
+const char* const gpuMbNames[] = {N_("256 MB"), N_("512 MB"), N_("1 GB"), N_("2 GB"), N_("4 GB")};
 const int gpuMbValues[] = {256, 512, 1024, 2048, 4096};
 
 // A yes/no or number key the module reads from settings.ini each time.
 int keyInt(const char* key, int def) { return settingsInt(key, def); }
+
+// Every getter in the table reads the setting as it is set, never what is in effect now: the
+// changed marker, the presets' comparison and My setup see the player's choice whichever engine
+// runs (xg-89ft.27). Where a module's own getter gives what is in effect, the table reads the
+// stored value instead: the scene effects' levels (sceneLevelSetting; sceneGlow and the like are
+// 0 in the Original engine), Half-resolution large surfaces (hiresCoarseLarge: the Enhanced
+// engine only), 60 Hz battles (pcGameplayBattle60: 0 in the Original engine's build), Motion
+// smoothing (interpolationSetting: off without Speedup) and the portraits' filters (textureFilter:
+// Nearest while a portrait pack draws them, xg-89ft.68). These read settings.ini as their modules
+// read it at start.
+int storedBool(const char* key, int def) { return settingsBool(key, def) != 0 ? 1 : 0; }
+// A texture filter key's value (texture_filter_portrait...) as texture_filter.c reads it.
+int storedFilter(int kind) {
+    const char* key = textureFilterKey(kind);
+    const char* v = key != nullptr ? settingsGet(key) : nullptr;
+    if (v != nullptr && SDL_strcasecmp(v, "linear") == 0) return TEXTURE_FILTER_LINEAR;
+    if (v != nullptr && SDL_strcasecmp(v, "edge") == 0) return TEXTURE_FILTER_EDGE;
+    return TEXTURE_FILTER_NEAREST;
+}
 void keySet(const char* key, int v) {
     settingsSetInt(key, v);
     settingsSave();
@@ -173,26 +245,57 @@ std::vector<Spec>& table() {
         t.push_back(s);
         return t.back();
     };
+    // A key a row shows that is no setting to compare or reset: a file or folder chosen, a hotkey,
+    // the window's size, the update a player skipped (label: the row's it starts, if one does).
+    auto known = [&](const char* key, const char* label) {
+        Spec s;
+        s.key = key;
+        s.label = label;
+        s.tracked = false;
+        s.mine = false;
+        s.resetAll = false;
+        t.push_back(s);
+    };
     // Display
     addText("aspect", N_("Aspect"), [] { return presentAspectText(); }, [](const char* v) { presentSetAspectText(v); },
             "4:3tv");
     static const char* const framing[] = {N_("Original"), N_("Expanded")};
     add("expanded_vertical", N_("Vertical framing"), [](int) { return presentExpandedVertical(); },
-        [](int, int v) { presentSetExpandedVertical(v); }, 0, framing);
+        [](int, int v) { presentSetExpandedVertical(v); }, 0, framing)
+        .describe({N_("Expanded draws more above and below fields, battles and the world map, including menu backdrops. "
+                      "The title zooms to fill.")});
     static const char* const scales[] = {N_("Fit"), N_("Integer"), N_("Stretch")};
-    add("scale", N_("Scale"), [](int) { return presentScaleMode(); }, [](int, int v) { presentSetScale(v); }, 0, scales, 3);
+    static const char* const scaleHints[] = {N_("As large as the window allows, in the aspect's shape."),
+                                             N_("Each PS1 pixel a whole number of window pixels: sharp and even."),
+                                             N_("The whole window, whatever its shape.")};
+    add("scale", N_("Scale"), [](int) { return presentScaleMode(); }, [](int, int v) { presentSetScale(v); }, 0, scales, 3)
+        .perValue(scaleHints);
     static const char* const fills[] = {N_("Bars"), N_("Zoom"), N_("Blur")};
     add("widefill", N_("Wide fill"), [](int) { return presentFillMode(); }, [](int, int v) { presentSetFill(v); }, 0,
-        fills, 3);
+        fills, 3)
+        .describe({N_("Beside a 4:3 picture in a wide frame (movies): black bars, the picture zoomed to the frame's width "
+                      "(top and bottom cut), or the picture blurred.")});
     add("fullscreen", N_("Fullscreen"),
-        [](int) { return presentWindow() != NULL && (SDL_GetWindowFlags(presentWindow()) & SDL_WINDOW_FULLSCREEN) ? 1 : 0; },
-        [](int, int v) { presentSetFullscreen(v); }, PRESENT_FULLSCREEN_DEFAULT).mine = false;
+        [](int) {
+            return presentWindow() != NULL && (SDL_GetWindowFlags(presentWindow()) & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
+        },
+        [](int, int v) { presentSetFullscreen(v); }, PRESENT_FULLSCREEN_DEFAULT)
+        .describe({N_("F11 or Alt+Enter too.")})
+        .rowOnly(); // the window, as its size and position
+    // The window's size (its row's own control; kept as the window is resized): not reset.
+    known("window_width", N_("Window size"));
+    known("window_height", N_("Window size"));
     add("hdr_output", N_("HDR output"), [](int) { return gpuHdrRequested(); },
         [](int, int v) { gpuSetHdrRequested(v); }, 0).mine = false;
+    // Numbers (nits, a percentage), not Off and On.
     add("hdr_paper_white", N_("HDR paper white"), [](int) { return gpuHdrPaperWhite(); },
-        [](int, int v) { gpuSetHdrPaperWhite(v); }, GPU_HDR_PAPER_WHITE_DEFAULT).mine = false;
-    add("hdr_highlights", N_("HDR highlight strength"), [](int) { return gpuHdrHighlightStrength(); },
-        [](int, int v) { gpuSetHdrHighlightStrength(v); }, GPU_HDR_HIGHLIGHT_DEFAULT).mine = false;
+        [](int, int v) { gpuSetHdrPaperWhite(v); }, GPU_HDR_PAPER_WHITE_DEFAULT, nullptr).mine = false;
+    {
+        Spec& s = add("hdr_highlights", N_("HDR highlight strength"), [](int) { return gpuHdrHighlightStrength(); },
+                      [](int, int v) { gpuSetHdrHighlightStrength(v); }, GPU_HDR_HIGHLIGHT_DEFAULT, nullptr);
+        s.unit = "%";
+        s.mine = false;
+    }
     add("upscale", N_("Resolution"), [](int) { return hiresUpscale(); }, [](int, int v) { hiresSetUpscale(v); }, 1,
         upscaleNames, 13);
     add("scene_render_scale", N_("Scene render scale"), [](int) { return hiresSceneScale(); },
@@ -204,7 +307,9 @@ std::vector<Spec>& table() {
         return (int)(at - std::begin(anisotropyLevels));
     }, [](int, int v) {
         if (v >= 0 && v < IM_COUNTOF(anisotropyLevels)) hiresSetAnisotropy(anisotropyLevels[v]);
-    }, 0, anisotropyNames, IM_COUNTOF(anisotropyNames)).mine = false;
+    }, 0, anisotropyNames, IM_COUNTOF(anisotropyNames))
+        .describe({N_("Reduces shimmer on angled 3D textures, including texture packs.")})
+        .mine = false;
     {
         Spec& s = add("upscale_gpu_ms", N_("Auto GPU limit"), [](int) { return hiresGpuBudget(); },
                       [](int, int v) { hiresSetGpuBudget(v); }, 0, nullptr);
@@ -215,12 +320,28 @@ std::vector<Spec>& table() {
     static const char* const orderingNames[] = {N_("Auto"), N_("Split batches"), N_("Ordered fallback")};
     static const int orderingValues[] = {GPU_ORDERING_AUTO, GPU_ORDERING_SPLIT, GPU_ORDERING_FALLBACK};
     add("gpu_ordered_batches", N_("GPU ordering"), [](int) { return gpuOrderingMode(); },
-        [](int, int v) { gpuSetOrderingMode(v); }, GPU_ORDERING_AUTO, orderingNames, 3, orderingValues).mine = false;
+        [](int, int v) { gpuSetOrderingMode(v); }, GPU_ORDERING_AUTO, orderingNames, 3, orderingValues)
+        .describe({N_("Hardware ordering always takes priority. On other GPUs, Auto prefers accelerated tile reads, then "
+                      "ordered compute. The ordered fallback uses about 24 MiB of GPU memory.")})
+        .mine = false;
     static const char* const waits[] = {N_("Sleep between frames"), N_("Spin (steady clock)")};
-    add("vsync_wait", N_("VSync wait"), [](int) { return hwSpinWait(); }, [](int, int v) { hwSetSpinWait(v); }, 0,
-        waits);
+    add("vsync_wait", N_("VSync wait"), [](int) { return hwSpinWait() != 0 ? 1 : 0; },
+        [](int, int v) { hwSetSpinWait(v); }, 0, waits)
+        .describe({N_("Sleep rests the game thread until its next event, so the CPU may clock down between frames. Spin "
+                      "keeps it busy-waiting: a steady CPU clock and vblanks delivered on time, with one core always busy "
+                      "and more power used.")});
     add("display_lock", N_("Display lock"), [](int) { return keyInt("display_lock", 0) != 0 ? 1 : 0; },
-        [](int, int v) { keySet("display_lock", v); }, 0);
+        [](int, int v) {
+            settingsDescribe("display_lock", "display_lock: 1 ties the game's vblank to the display's refresh when they "
+                                             "are within display_lock_tolerance Hz (FIFO; the game that much faster or "
+                                             "slower), 0 off (default)");
+            keySet("display_lock", v != 0 ? 1 : 0);
+        },
+        0)
+        .describe({N_("On: when the display refreshes within the tolerance below of the game's 59.83 Hz, the game runs "
+                      "at the display's rate instead (at most 0.4%% faster or slower, its sound too) and each picture is "
+                      "shown exactly once, with no repeated or dropped frame. Adds the FIFO queue's latency. Off by "
+                      "default. Applies within a second.")});
     {
         // In hundredths of a hertz (settings.ini has it as a decimal).
         Spec& s = add("display_lock_tolerance", N_("Lock tolerance"),
@@ -235,79 +356,207 @@ std::vector<Spec>& table() {
                           settingsSave();
                       },
                       5, nullptr);
-        static const char* const names[] = {"0.01 Hz", "0.02 Hz", "0.05 Hz", "0.10 Hz", "0.15 Hz", "0.20 Hz", "0.24 Hz"};
+        static const char* const names[] = {N_("0.01 Hz"), N_("0.02 Hz"), N_("0.05 Hz"), N_("0.10 Hz"),
+                                            N_("0.15 Hz"), N_("0.20 Hz"), N_("0.24 Hz")};
         static const int values[] = {1, 2, 5, 10, 15, 20, 24};
         s.names = names;
         s.values = values;
         s.count = 7;
+        s.describe({N_("The largest difference between the display's refresh and the game's vblank rate that Display "
+                       "lock locks. 0.05 Hz by default; a display at exactly 60.00 Hz is 0.17 Hz from the game's rate, so "
+                       "it needs 0.20 or more.")});
     }
     add("upscale_color", N_("Colour"), [](int) { return hiresColor(); }, [](int, int v) { hiresSetColor(v); }, 0,
         colourNames, 4);
     static const char* const dofLevels[] = {N_("Off"), N_("Subtle"), N_("Medium"), N_("Strong")};
-    add("depth_of_field", N_("Depth of field"), [](int) { return sceneDof(); }, [](int, int v) { sceneSetDof(v); }, 0,
-        dofLevels, 4);
+    add("depth_of_field", N_("Depth of field"), [](int) { return sceneLevelSetting("depth_of_field"); },
+        [](int, int v) { sceneSetDof(v); }, 0, dofLevels, 4)
+        .describe({N_("In fields, battles and on the world map, scenery and characters behind and in front of the party "
+                      "soften. Dialogue, portraits and the HUD stay sharp, and the PS1 picture itself is not changed. Off "
+                      "by default.")})
+        .badges(ENHANCED);
     static const char* const dofRanges[] = {N_("Narrow"), N_("Normal"), N_("Wide")};
     add("depth_of_field_focus", N_("Focus range"), [](int) { return sceneDofFocus(); },
-        [](int, int v) { sceneSetDofFocus(v); }, 1, dofRanges, 3);
+        [](int, int v) { sceneSetDofFocus(v); }, 1, dofRanges, 3)
+        .describe({N_("How deep the sharp range around the party is. Narrow softens more of the scene; Wide only what is "
+                      "far behind or close to the camera.")})
+        .badges(ENHANCED);
     add("depth_of_field_dialogue", N_("Dialogue focus"), [](int) { return sceneDofDialogue(); },
-        [](int, int v) { sceneSetDofDialogue(v); }, 1, offOn, 2);
-    add("tilt_shift", N_("Tilt-shift"), [](int) { return sceneTiltShift(); }, [](int, int v) { sceneSetTiltShift(v); }, 0,
-        dofLevels, 4);
-    add("lighting", N_("Lighting"), [](int) { return sceneLighting(); }, [](int, int v) { sceneSetLighting(v); }, 0,
-        dofLevels, 4);
-    add("lighting_firelight", N_("Firelight flicker"), [](int) { return sceneFirelight(); },
-        [](int, int v) { sceneSetFirelight(v); }, 1, offOn, 2);
-    add("lighting_characters", N_("Light on characters"), [](int) { return sceneLightCharacters(); },
-        [](int, int v) { sceneSetLightCharacters(v); }, 1, offOn, 2);
-    add("glow", N_("Glow"), [](int) { return sceneGlow(); }, [](int, int v) { sceneSetGlow(v); }, 0, dofLevels, 4);
-    add("shadows", N_("Shadows"), [](int) { return sceneShadows(); }, [](int, int v) { sceneSetShadows(v); }, 0, dofLevels, 4);
-    add("fog", N_("Fog"), [](int) { return sceneFog(); }, [](int, int v) { sceneSetFog(v); }, 0, dofLevels, 4);
-    add("color_grade", N_("Colour grade"), [](int) { return sceneGrade(); }, [](int, int v) { sceneSetGrade(v); }, 0, dofLevels, 4);
+        [](int, int v) { sceneSetDofDialogue(v); }, 1, offOn, 2)
+        .describe({N_("In fields, while someone speaks the focus moves to them and the room around them softens a little "
+                      "more, easing in and back out over half a second. On by default, with Depth of field.")})
+        .badges(ENHANCED);
+    add("tilt_shift", N_("Tilt-shift"), [](int) { return sceneLevelSetting("tilt_shift"); },
+        [](int, int v) { sceneSetTiltShift(v); }, 0, dofLevels, 4)
+        .describe({N_("In fields and on the world map, the picture blurs toward its edges, faintly at first and most at "
+                      "the edge, the miniature look. With Depth of field on too, the stronger blur of the two shows. "
+                      "Dialogue, portraits and the HUD stay sharp. Off by default.")})
+        .badges(ENHANCED);
+    add("lighting", N_("Lighting"), [](int) { return sceneLevelSetting("lighting"); },
+        [](int, int v) { sceneSetLighting(v); }, 0, dofLevels, 4)
+        .describe({N_("In fields, battles and on the world map, the scenery gets light from above, shade in corners and "
+                      "under overhangs, and light from bright spots such as lamps and fires. Dialogue, portraits and the "
+                      "HUD are not touched, and the PS1 picture itself is not changed. Off by default.")})
+        .badges(ENHANCED);
+    add("lighting_firelight", N_("Firelight"), [](int) { return sceneFirelight(); },
+        [](int, int v) { sceneSetFirelight(v); }, 1, offOn, 2)
+        .titled(N_("Firelight flicker"))
+        .describe({N_("Indoors, at night and in battles, fires, torches and lamps flicker: the light they throw on what is "
+                      "around them and their glow rise and fall, each fire in its own rhythm, and they keep their painted "
+                      "brightness under the lighting's shade. Windows, the sky and white or blue lights stay steady. On by "
+                      "default, with Lighting or Glow.")})
+        .badges(ENHANCED);
+    add("lighting_characters", N_("Character light"), [](int) { return sceneLightCharacters(); },
+        [](int, int v) { sceneSetLightCharacters(v); }, 1, offOn, 2)
+        .titled(N_("Light on characters"))
+        .describe({N_("The characters take the lighting too: brighter on the side toward the sun with a thin warm edge "
+                      "there, darker on the far side, shade at their feet in corners, and a glow from what is near white. "
+                      "On by default, with Lighting.")})
+        .badges(ENHANCED);
+    add("glow", N_("Glow"), [](int) { return sceneLevelSetting("glow"); },
+        [](int, int v) { sceneSetGlow(v); }, 0, dofLevels, 4)
+        .describe({N_("In fields, battles and on the world map, bright areas such as lamps, fires and windows glow softly. "
+                      "Off by default.")})
+        .badges(ENHANCED);
+    add("shadows", N_("Shadows"), [](int) { return sceneLevelSetting("shadows"); },
+        [](int, int v) { sceneSetShadows(v); }, 0, dofLevels, 4)
+        .describe({N_("In fields, battles and on the world map, the scenery casts shadows from a sun set when each place "
+                      "starts, and the characters cast theirs too. Dialogue, portraits and the HUD are not touched. Off by "
+                      "default.")})
+        .badges(ENHANCED);
+    add("fog", N_("Fog"), [](int) { return sceneLevelSetting("fog"); },
+        [](int, int v) { sceneSetFog(v); }, 0, dofLevels, 4)
+        .describe({N_("In fields, battles and on the world map, a haze that thickens past the characters, in the colour "
+                      "of the farthest scenery. Small rooms barely change. Dialogue, portraits and the HUD are not "
+                      "touched. Off by default.")})
+        .badges(ENHANCED);
+    add("color_grade", N_("Colour grade"), [](int) { return sceneLevelSetting("color_grade"); },
+        [](int, int v) { sceneSetGrade(v); }, 0, dofLevels, 4)
+        .describe({N_("In fields, battles and on the world map, shadows a little cool and highlights a little warm, with a "
+                      "touch more colour and contrast. Dialogue, portraits and the HUD are not touched. Off by default.")})
+        .badges(ENHANCED);
     add("color_grade_area", N_("Adapt to the area"), [](int) { return sceneGradeArea(); },
-        [](int, int v) { sceneSetGradeArea(v); }, 1, offOn, 2);
-    add("particles", N_("Particles"), [](int) { return sceneParticles(); }, [](int, int v) { sceneSetParticles(v); }, 0,
-        dofLevels, 4);
+        [](int, int v) { sceneSetGradeArea(v); }, 1, offOn, 2)
+        .describe({N_("The colour grade also leans gently into each place's own colour: a sandy place a little warmer, a "
+                      "green one a little greener, a dark one a little bluer in its shadows. Dialogue, portraits and the "
+                      "HUD are not touched. On by default, with Colour grade.")})
+        .badges(ENHANCED);
+    add("particles", N_("Particles"), [](int) { return sceneLevelSetting("particles"); },
+        [](int, int v) { sceneSetParticles(v); }, 0, dofLevels, 4)
+        .describe({N_("In fields, battles and on the world map, fine dust drifting where the place is lit, and warm "
+                      "embers where it is dark. Dialogue, portraits and the HUD are not touched. Off by default.")})
+        .badges(ENHANCED);
     static const char* const particleSizes[] = {N_("Small"), NC_("size", "Medium"), N_("Large")};
     add("particle_size", N_("Particle size"), [](int) { return sceneParticleSize(); },
-        [](int, int v) { sceneSetParticleSize(v); }, 0, particleSizes, 3);
-    add("sun_glare", N_("Sun glare"), [](int) { return sceneSunGlare(); }, [](int, int v) { sceneSetSunGlare(v); }, 0,
-        dofLevels, 4);
+        [](int, int v) { sceneSetParticleSize(v); }, 0, particleSizes, 3)
+        .describe({N_("How big the particles are. Small by default.")})
+        .badges(ENHANCED);
+    add("sun_glare", N_("Sun glare"), [](int) { return sceneLevelSetting("sun_glare"); },
+        [](int, int v) { sceneSetSunGlare(v); }, 0, dofLevels, 4)
+        .describe({N_("On the world map and in fields outdoors by day, a soft warm glow spills in from the sun's side of "
+                      "the picture, with a few faint lens rings across it, where sky or far scenery shows that way. "
+                      "Dialogue, portraits and the HUD are not touched. Off by default.")})
+        .badges(ENHANCED);
     add("particles_footsteps", N_("Footstep dust"), [](int) { return sceneFootstepDust(); },
-        [](int, int v) { sceneSetFootstepDust(v); }, 1, offOn, 2);
-    add("vignette", N_("Vignette"), [](int) { return sceneVignette(); }, [](int, int v) { sceneSetVignette(v); }, 0,
-        dofLevels, 4);
-    add("contrast_keep", N_("Keep contrast"), [](int) { return sceneContrastKeep(); },
-        [](int, int v) { sceneSetContrastKeep(v); }, 0, dofLevels, 4);
-    add("matte", N_("Matte"), [](int) { return sceneMatte(); }, [](int, int v) { sceneSetMatte(v); }, 0, dofLevels, 4);
-    add("film_grain", N_("Film grain"), [](int) { return sceneFilmGrain(); }, [](int, int v) { sceneSetFilmGrain(v); }, 0,
-        dofLevels, 4);
-    add("bokeh", N_("Bokeh"), [](int) { return sceneBokeh(); }, [](int, int v) { sceneSetBokeh(v); }, 0, dofLevels, 4);
-    add("metal_sheen", N_("Metal sheen"), [](int) { return sceneMetalSheen(); }, [](int, int v) { sceneSetMetalSheen(v); }, 0, dofLevels, 4);
-    add("water_glints", N_("Water glints"), [](int) { return sceneWaterGlints(); }, [](int, int v) { sceneSetWaterGlints(v); }, 0, dofLevels, 4);
-    add("light_shafts", N_("Light shafts"), [](int) { return sceneLightShafts(); },
-        [](int, int v) { sceneSetLightShafts(v); }, 0, dofLevels, 4);
-    add("cloud_shadows", N_("Cloud shadows"), [](int) { return sceneCloudShadows(); },
-        [](int, int v) { sceneSetCloudShadows(v); }, 0, dofLevels, 4);
+        [](int, int v) { sceneSetFootstepDust(v); }, 1, offOn, 2)
+        .describe({N_("Characters kick up a little dust where they walk on sand, dirt or a dusty floor, more when they "
+                      "run, a step paler than the ground, lingering a moment. On by default, with Particles.")})
+        .badges(ENHANCED);
+    add("vignette", N_("Vignette"), [](int) { return sceneLevelSetting("vignette"); },
+        [](int, int v) { sceneSetVignette(v); }, 0, dofLevels, 4)
+        .describe({N_("In fields, battles and on the world map, the picture's edges a little darker, drawing the eye to "
+                      "the middle. Dialogue, portraits and the HUD are not touched. Off by default.")})
+        .badges(ENHANCED);
+    // Keep contrast (xg-rgcf.5.32): the finished picture's range brought back toward the game's own.
+    add("contrast_keep", N_("Keep contrast"), [](int) { return sceneLevelSetting("contrast_keep"); },
+        [](int, int v) { sceneSetContrastKeep(v); }, 0, dofLevels, 4)
+        .describe({N_("With the effects above on, the picture can lose some of its range: haze lifts the darkest parts "
+                      "and shade lowers the brightest. This measures both ends of each picture and brings them back "
+                      "toward the game's own, part of the way or all of it (Strong), easing as the scene changes. It does "
+                      "nothing with every effect off. Off by default.")})
+        .badges(ENHANCED);
+    // Film (xg-rgcf.5.41): a matte finish and a still grain, the scene's last step.
+    add("matte", N_("Matte"), [](int) { return sceneLevelSetting("matte"); },
+        [](int, int v) { sceneSetMatte(v); }, 0, dofLevels, 4)
+        .describe({N_("A matte finish on the picture in fields, battles and on the world map, characters included: the "
+                      "deepest shadows lifted a little and cooled, the highlights rolled off softly, the middle as it is. "
+                      "Dialogue, portraits and the HUD are not touched. Off by default.")})
+        .badges(ENHANCED);
+    add("film_grain", N_("Film grain"), [](int) { return sceneLevelSetting("film_grain"); },
+        [](int, int v) { sceneSetFilmGrain(v); }, 0, dofLevels, 4)
+        .describe({N_("A fine film grain on the picture in fields, battles and on the world map, characters included. The "
+                      "grain holds still: one pattern fixed to the screen, so it does not crawl or flicker. Dialogue, "
+                      "portraits and the HUD are not touched. Off by default.")})
+        .badges(ENHANCED);
+    add("bokeh", N_("Bokeh"), [](int) { return sceneLevelSetting("bokeh"); },
+        [](int, int v) { sceneSetBokeh(v); }, 0, dofLevels, 4)
+        .describe({N_("With the depth of field or the tilt-shift on, lamps, windows and sparks in the blurred parts of the "
+                      "picture open into soft discs. A bright wall or sky makes none, and neither do the characters. Off "
+                      "by default.")})
+        .badges(ENHANCED);
+    add("metal_sheen", N_("Metal sheen"), [](int) { return sceneLevelSetting("metal_sheen"); },
+        [](int, int v) { sceneSetMetalSheen(v); }, 0, dofLevels, 4)
+        .describe({N_("Gears, ships and the other models the game lights itself take a highlight from the room's sun, as "
+                      "metal does. Painted scenery and the characters are not touched. Off by default.")})
+        .badges(ENHANCED);
+    add("water_glints", N_("Water glints"), [](int) { return sceneLevelSetting("water_glints"); },
+        [](int, int v) { sceneSetWaterGlints(v); }, 0, dofLevels, 4)
+        .describe({N_("The open sea round a ship and the pools in a room sparkle toward the room's sun: short glints that "
+                      "gather on the waves and twinkle. Dialogue, portraits and the HUD are not touched. Off by default.")})
+        .badges(ENHANCED);
+    add("light_shafts", N_("Light shafts"), [](int) { return sceneLevelSetting("light_shafts"); },
+        [](int, int v) { sceneSetLightShafts(v); }, 0, dofLevels, 4)
+        .describe({N_("In fields and on the world map, light spills in shafts from windows, openings and the sky, and soft "
+                      "sunbeams slant down from above. Dialogue, portraits and the HUD are not touched. Off by default.")})
+        .badges(ENHANCED);
+    add("cloud_shadows", N_("Cloud shadows"), [](int) { return sceneLevelSetting("cloud_shadows"); },
+        [](int, int v) { sceneSetCloudShadows(v); }, 0, dofLevels, 4)
+        .describe({N_("On the world map and in fields outdoors, the soft shadows of clouds drift slowly over the ground. "
+                      "Dialogue, portraits and the HUD are not touched. Off by default.")})
+        .badges(ENHANCED);
+    static const char* const filterHints[] = {
+        N_("Sharp pixels, as the PS1 drew them."),
+        N_("Smoothed pixels (bilinear)."),
+        N_("Crisp pixels, all the same size at any scale: only where two meet is a window pixel blended."),
+        N_("Smooth (bicubic); made for movies."),
+        N_("The pixel art's edges smoothed (xBR): diagonals and curves without steps."),
+    };
     add("present_filter", N_("Filter"), [](int) { return presentFilter(); }, [](int, int v) { presentSetFilter(v); }, 0,
-        filterNames, 5);
+        filterNames, 5)
+        .perValue(filterHints);
     add("present_movie_filter", N_("Movies"), [](int) { return presentMovieFilter() - PRESENT_FILTER_SAME; },
-        [](int, int v) { presentSetMovieFilter(v + PRESENT_FILTER_SAME); }, 0, movieFilterNames, 6);
-    add("upscale_cpu_effects", N_("High-resolution pause blur"), [](int) { return hiresCpuEffects(); },
-        [](int, int v) { hiresSetCpuEffects(v); }, 0);
-    add("upscale_large", N_("Half-resolution large surfaces"), [](int) {
-        const char* value = settingsGet("upscale_large");
+        [](int, int v) { presentSetMovieFilter(v + PRESENT_FILTER_SAME); }, 0, movieFilterNames, 6)
+        .describe({N_("For the movies: the filter above, or one of their own (bicubic suits them).")});
+    static const char* const pauseBlur[] = {N_("Original"), N_("High-res")};
+    add("upscale_cpu_effects", N_("Pause blur"), [](int) { return hiresCpuEffects(); },
+        [](int, int v) { hiresSetCpuEffects(v); }, 0, pauseBlur)
+        .titled(N_("High-resolution pause blur"))
+        .describe({N_("Keeps rendered detail through the Gear arena pause blur above 1x. Uses the original blur radius and "
+                      "colour steps. Off by default.")});
+    static const char* const largeSurfaces[] = {N_("Full resolution"), N_("Half resolution")};
+    add("upscale_large", N_("Large surfaces"), [](int) {
+        const char* value = settingsGet("upscale_large"); // as hires.c reads it (hiresCoarseLarge: in effect)
         return value != nullptr && strcmp(value, "half") == 0 ? 1 : 0;
     },
-        [](int, int v) { hiresSetCoarseLarge(v); }, 0);
+        [](int, int v) { hiresSetCoarseLarge(v); }, 0, largeSurfaces)
+        .titled(N_("Half-resolution large surfaces"))
+        .describe({N_("Arenas, Gears and screen-covering layers drawn at half the upscale; text, the HUD and small things "
+                      "stay at full. Cheaper on handheld GPUs; 2x2 blocks on their edges. Off by default.")})
+        .badges(ENHANCED);
     add("geometry_precision", N_("Subpixel geometry"), [](int) { return hiresPrecision(); },
         [](int, int v) { hiresSetPrecision(v); }, 0)
+        .describe({N_("Smooths projected vertices as the camera moves. Enabled by default with upscaling.")})
         .def = [](int) { return hiresUpscale() != 1 ? 1 : 0; };
     add("perspective_textures", N_("Perspective textures"), [](int) { return hiresPerspective(); },
-        [](int, int v) { hiresSetPerspective(v); }, 1);
+        [](int, int v) { hiresSetPerspective(v); }, 1)
+        .describe({N_("Corrects texture swim on 3D surfaces. Screen-space sprites and menus keep their original mapping.")});
     add("geometry_slivers", N_("Restore thin surfaces"), [](int) { return hiresSlivers(); },
-        [](int, int v) { hiresSetSlivers(v); }, 0);
+        [](int, int v) { hiresSetSlivers(v); }, 0)
+        .describe({N_("Keeps thin terrain, shadows and custom surfaces visible when PS1 pixel rounding would remove them. "
+                      "Off by default.")});
     add("geometry_seam_guard", N_("Close surface gaps"), [](int) { return hiresSeamGuard(); },
-        [](int, int v) { hiresSetSeamGuard(v); }, 1);
+        [](int, int v) { hiresSetSeamGuard(v); }, 1)
+        .describe({N_("Slightly overlaps opaque edges that met through PS1 pixel rounding.")});
     // The appearance categories (Display > Textures and art).
     static const struct {
         const char* key;
@@ -322,7 +571,8 @@ std::vector<Spec>& table() {
             .arg = k.kind;
     }
     add("texture_filter_interface", N_("Interface art"), [](int) { return textureInterfaceFilter(); },
-        [](int, int v) { textureSetInterfaceFilter(v); }, TEXTURE_FILTER_NEAREST, appearanceNames, TEXTURE_FILTER_COUNT);
+        [](int, int v) { textureSetInterfaceFilter(v); }, TEXTURE_FILTER_NEAREST, appearanceNames, TEXTURE_FILTER_COUNT)
+        .describe({N_("Smoothing for textured artwork in the in-game menus. Applies with upscaling or subpixel geometry.")});
     static const struct {
         const char* key;
         const char* label;
@@ -331,18 +581,30 @@ std::vector<Spec>& table() {
                      {"texture_filter_menu_portrait", N_("Menu portraits"), PC_TEX_MENU_PORTRAIT},
                      {"texture_filter_battle_portrait", N_("Battle portraits"), PC_TEX_BATTLE_PORTRAIT}};
     for (const auto& k : portraits) {
-        add(k.key, k.label, [](int kind) { return textureFilter(kind); }, [](int kind, int v) { textureSetFilter(kind, v); },
+        add(k.key, k.label, [](int kind) { return storedFilter(kind); }, [](int kind, int v) { textureSetFilter(kind, v); },
             0, appearanceNames, 3)
             .arg = k.kind;
     }
-    addText("portrait_set", N_("Dialogue portrait art"), [] { return portraitPackSelected(); },
-            [](const char* v) { portraitPackSelect(v); }, "original");
-    addText("menu_portrait_set", N_("Menu portrait art"), [] { return portraitMenuPackSelected(); },
-            [](const char* v) { portraitMenuPackSelect(v); }, "original");
-    addText("battle_portrait_set", N_("Battle portrait art"), [] { return portraitBattlePackSelected(); },
-            [](const char* v) { portraitBattlePackSelect(v); }, "original");
+    // The portraits' art: the game's, a portrait pack's set (by its id) or the texture pack's pictures.
+    static const char* const portraitTexts[] = {"original", PORTRAIT_TEXTURE_PACK};
+    static const char* const portraitNames[] = {N_("Original"), N_("Texture pack")};
+    auto portraitSet = [&](const char* key, const char* label, const char* (*get)(), void (*set)(const char*)) {
+        Spec& s = addText(key, label, get, set, "original");
+        s.texts = portraitTexts;
+        s.names = portraitNames;
+        s.count = 2;
+    };
+    portraitSet("portrait_set", N_("Dialogue portrait art"), [] { return portraitPackSelected(); },
+                [](const char* v) { portraitPackSelect(v); });
+    portraitSet("menu_portrait_set", N_("Menu portrait art"), [] { return portraitMenuPackSelected(); },
+                [](const char* v) { portraitMenuPackSelect(v); });
+    portraitSet("battle_portrait_set", N_("Battle portrait art"), [] { return portraitBattlePackSelected(); },
+                [](const char* v) { portraitBattlePackSelect(v); });
+    static const char* const textEdges[] = {NC_("text edges", "Hard"), N_("Smooth")};
     add("text_smooth", N_("Text edges"), [](int) { return textureGlyphSmooth() != 0 ? 1 : 0; },
-        [](int, int v) { textureSetGlyphSmooth(v); }, 1);
+        [](int, int v) { textureSetGlyphSmooth(v); }, 1, textEdges)
+        .describe({N_("With Text -> Enhanced text: the letters' edges blend into the picture and their outline meets the "
+                      "face softly. Hard keeps the crisp edges of the 8x glyphs.")});
     addText("present_shader", N_("Shader"),
             [] {
                 shaderChainEdit(0);
@@ -374,15 +636,24 @@ std::vector<Spec>& table() {
                 shaderChainSetPath(v);
             },
             "same");
+    // Kept for each shader preset (shaders.cpp's rows).
+    known("present_shader_native", N_("Shader picture"));
+    known("present_shader_params", N_("Parameters"));
+    known("present_movie_shader_params", N_("Movie parameters"));
     // TV colour (gpu/tvcolor.h): Display > TV colour
     add("tv_color", N_("TV colour"), [](int) { return presentTvColorOn(); },
-        [](int, int v) { presentSetTvColorOn(v); }, 0);
+        [](int, int v) { presentSetTvColorOn(v); }, 0)
+        .describe({N_("The picture's colours as a CRT television showed them: the set's own white, phosphors and knobs. "
+                      "With a shader preset, the preset is given the picture in these colours. The Faithful preset turns "
+                      "it on.")});
     add("tv_white", N_("White point"), [](int) { return presentTvWhite(); },
         [](int, int v) { presentSetTvWhite(v); }, 9300, nullptr)
         .unit = " K";
     static const char* const phosphorNames[] = {N_("CRT (SMPTE C)"), N_("The display's")};
     add("tv_phosphors", N_("Phosphors"), [](int) { return presentTvPhosphors(); },
-        [](int, int v) { presentSetTvPhosphors(v); }, 0, phosphorNames, 2);
+        [](int, int v) { presentSetTvPhosphors(v); }, 0, phosphorNames, 2)
+        .describe({N_("A CRT's red, green and blue (SMPTE C, the NTSC sets' and monitors'), or the display's own: then "
+                      "only the white and the knobs change the colours.")});
     add("tv_tint", N_("Tint"), [](int) { return presentTvTint(); }, [](int, int v) { presentSetTvTint(v); }, 0,
         nullptr);
     add("tv_saturation", N_("Saturation"), [](int) { return presentTvSaturation(); },
@@ -402,23 +673,38 @@ std::vector<Spec>& table() {
     add("menu_font_scale", N_("Menu font size"), [](int) { return skin::fontScalePercent(); },
         [](int, int v) { skin::setFontScalePercent(v); }, skin::FONT_SCALE_DEFAULT, nullptr)
         .unit = "%";
+    static const char* const darkHints[] = {N_("This menu's windows in the game's own half-clear grey."),
+                                            N_("This menu's windows darker than the game's grey.")};
     add("menu_dark", N_("Dark mode"), [](int) { return skin::darkWindows() ? 1 : 0; },
-        [](int, int v) { skin::setDarkWindows(v != 0); }, 0);
-    add("menu_desc_autoscroll", N_("Auto-scroll descriptions"), [](int) { return skin::descAutoScroll() ? 1 : 0; },
-        [](int, int v) { skin::setDescAutoScroll(v != 0); }, 1);
+        [](int, int v) { skin::setDarkWindows(v != 0); }, 0)
+        .perValue(darkHints);
+    add("menu_desc_autoscroll", N_("Auto-scroll"), [](int) { return skin::descAutoScroll() ? 1 : 0; },
+        [](int, int v) { skin::setDescAutoScroll(v != 0); }, 1)
+        .titled(N_("Auto-scroll descriptions"))
+        .describe({N_("Long descriptions in the message box below scroll gently on their own after a brief pause. The "
+                      "right stick and mouse wheel scroll them at any time.")});
     static const char* const reopenNames[] = {N_("On the section list"), N_("Where it was left")};
     add("menu_reopen", N_("Menu opens"), [](int) { return menuReopen() ? 1 : 0; },
-        [](int, int v) { setMenuReopen(v != 0); }, 1, reopenNames, 2);
-    add("menu_on_startup", N_("Show menu on startup"), [](int) { return settingsBool("menu_on_startup", 0) != 0 ? 1 : 0; },
+        [](int, int v) { setMenuReopen(v != 0); }, 1, reopenNames, 2)
+        .describe({N_("Where it was left: F1 opens on the section and the row it was closed on, until the game is quit. "
+                      "On the section list: it always opens on the list of sections.")});
+    add("menu_on_startup", N_("Startup menu"), [](int) { return settingsBool("menu_on_startup", 0) != 0 ? 1 : 0; },
         [](int, int v) {
             settingsDescribe("menu_on_startup",
                              "menu_on_startup: 1 opens the pre-game menu before the game starts (0, default: launch straight in)");
-            keySet("menu_on_startup", v);
+            keySet("menu_on_startup", v != 0 ? 1 : 0);
         },
-        0);
+        0)
+        .titled(N_("Show menu on startup"))
+        .describe({N_("On: opens the pre-game menu (Presets, Settings, Discs, BIOS, Start) before booting the game, so "
+                      "engine and restart-only settings apply immediately. Off (default): starts straight into the game "
+                      "after first-run setup (--menu opens it for one run).")});
+    // The interface's language (ui_language): the player's, kept by Reset all and out of My setup.
+    known("ui_language", N_("Interface language"));
     // Packs
     add("movie_replacements", N_("Pack movies"), [](int) { return moviePackEnabled(); },
         [](int, int v) { moviePackSetEnabled(v); }, 1);
+    static const char* const preloads[] = {N_("At their first draw"), N_("While the room loads")};
     add("sprite_preload", N_("Sprite preload"),
         [](int) {
             const char* v = settingsGet("sprite_preload");
@@ -428,10 +714,30 @@ std::vector<Spec>& table() {
             keySet("sprite_preload", v);
             texturePackReload(); // read again with the packs
         },
-        1);
+        1, preloads)
+        .describe({N_("A room's sprite pack cels and poses, and the party's poses, decoded in the background as the room "
+                      "loads (the default), or each when it is first drawn (less memory, a hitch where a new one "
+                      "appears). Reloads the packs.")});
     add("texture_pack_gpu_mb", N_("Pack GPU memory"), [](int) { return keyInt("texture_pack_gpu_mb", 512); },
         [](int, int v) { keySet("texture_pack_gpu_mb", v); }, 512, gpuMbNames, 5, gpuMbValues)
+        .describe({N_("The GPU memory texture pack images may take (at most a quarter of the GPU's). 512 MB by default; "
+                      "more keeps more of a large pack ready, less leaves room on a small or shared GPU.")})
+        .badges(RESTART)
         .mine = false;
+    // The packs' folders (read where they are) and the order of two of them: the player's choices,
+    // left by Reset all (resetAllChanged).
+    known("texture_pack", N_("Texture pack"));
+    known("beetle_pack", N_("Beetle PSX pack"));
+    static const char* const beetleOrders[] = {N_("Our texture pack first"), N_("Beetle pack first")};
+    add("beetle_pack_order", N_("Beetle PSX pack"), [](int) { return texturePackBeetleFirst(); },
+        [](int, int v) { texturePackBeetleSetFirst(v); }, 0, beetleOrders)
+        .rowOnly();
+    known("ui_packs", N_("HUD packs"));
+    known("portrait_packs", N_("Portrait packs"));
+    known("sprite_packs", N_("Sprite packs"));
+    known("glyph_packs", N_("Glyph packs"));
+    known("texture_dump", N_("Discovery"));
+    known("dump_png_uncompressed", N_("Uncompressed discovery PNGs"));
     // Audio
     add("volume", N_("Volume"), [](int) { return keyInt("volume", 100); },
         [](int, int v) {
@@ -441,8 +747,11 @@ std::vector<Spec>& table() {
         },
         100, nullptr)
         .unit = "%";
-    add("binaural_headphones", N_("Binaural (headphones)"), [](int) { return spuHeadphonesEnabled(); },
-        [](int, int v) { spuHeadphonesSet(v); }, 0);
+    add("binaural_headphones", N_("Binaural audio"), [](int) { return spuHeadphonesEnabled(); },
+        [](int, int v) { spuHeadphonesSet(v); }, 0)
+        .titled(N_("Binaural (headphones)"))
+        .describe({N_("Hear instruments and sound effects across a front soundstage on stereo headphones. Movie audio "
+                      "keeps its original mix.")});
     add("audio_latency", N_("Latency"), [](int) { return keyInt("audio_latency", 40); },
         [](int, int v) {
             settingsSetInt("audio_latency", v);
@@ -460,50 +769,93 @@ std::vector<Spec>& table() {
         150, nullptr)
         .unit = " ms";
     add("japanese_battle_voices", N_("Battle voices"), [](int) { return settingsBool("japanese_battle_voices", 0); },
-        [](int, int v) { regionalSetBattle(v); }, 0);
+        [](int, int v) { regionalSetBattle(v); }, 0)
+        .describe({N_("Uses your Japanese discs. Restart the game after changing this option.")})
+        .badges(RESTART);
     add("japanese_cutscene_audio", N_("Cutscene audio"), [](int) { return regionalMovieEnabled(); },
-        [](int, int v) { regionalSetMovie(v); }, 0);
+        [](int, int v) { regionalSetMovie(v); }, 0)
+        .describe({N_("Applies to the next cutscene. Keeps this version's video and text.")});
+    known("japanese_disc1", N_("Japanese Disc 1"));
+    known("japanese_disc2", N_("Japanese Disc 2"));
     static const char* const subtitles[] = {N_("Off"), N_("US dialogue"), N_("Japanese translation"), N_("Text pack")};
     add("cutscene_subtitles", N_("Subtitles"), [](int) { return regionalSubtitlesEnabled(); },
         [](int, int v) { regionalSetSubtitles(v); }, 0, subtitles, 4);
+    // The movies' own source images (Language and text > Subtitles).
+    known("movie_video", N_("Subtitles"));
+    known("movie_image1", N_("Subtitles"));
+    known("movie_image2", N_("Subtitles"));
     addText("cutscene_caption_language", N_("Caption language"), [] { return regionalCaptionLanguage(); },
             [](const char* v) { regionalSetCaptionLanguage(v); }, "auto");
     static const char* const soundCaptions[] = {N_("Off"), N_("Voices"), N_("All sounds")};
     add("cutscene_sound_captions", N_("Sound captions"), [](int) { return regionalSoundCaptions(); },
-        [](int, int v) { regionalSetSoundCaptions(v); }, 0, soundCaptions, 3);
-    static const char* const offOn[] = {N_("Off"), N_("On")};
+        [](int, int v) { regionalSetSoundCaptions(v); }, 0, soundCaptions, 3)
+        .describe({N_("With subtitles on, also captions sounds, for players who can't hear them: Voices such as "
+                      "[screams], or all sounds such as [explosion] too.")});
     add("cutscene_lyrics", N_("Song lyrics"), [](int) { return regionalLyrics(); },
-        [](int, int v) { regionalSetLyrics(v); }, 0, offOn, 2);
+        [](int, int v) { regionalSetLyrics(v); }, 0, offOn, 2)
+        .describe({N_("With subtitles on, shows the words of the songs in the movies.")});
     static const char* const invented[] = {N_("Script spelling"), N_("As spoken")};
     add("cutscene_invented_language", N_("Invented language"), [](int) { return regionalInventedSpoken(); },
-        [](int, int v) { regionalSetInventedSpoken(v); }, 0, invented, 2);
+        [](int, int v) { regionalSetInventedSpoken(v); }, 0, invented, 2)
+        .describe({N_("Lines in the game's invented language: as the English script spells them, or as the Japanese "
+                      "voice says them (Japanese translation track).")});
+    // The game text's language and sources (gametext.cpp): the player's, left by Reset all.
+    known("text_dialogue", N_("Dialogue"));
+    known("text_battle", N_("Battle text"));
+    known("text_menus", N_("Game menus"));
+    known("text_names", N_("Names, items"));
+    known("text_image1", N_("Text images"));
+    known("text_image2", N_("Text images"));
     // Controls
-    add("jp_controls_us", N_("Japanese controls in the US version"), [](int) { return padRegionalControls(0); },
-        [](int, int v) { padSetRegionalControls(0, v); }, 0);
-    add("us_controls_jp", N_("US controls in the Japanese version"), [](int) { return padRegionalControls(1); },
-        [](int, int v) { padSetRegionalControls(1, v); }, 0);
+    add("jp_controls_us", N_("JP controls (US)"), [](int) { return padRegionalControls(0); },
+        [](int, int v) { padSetRegionalControls(0, v); }, 0)
+        .titled(N_("Japanese controls in the US version"))
+        .describe({N_("Circle confirms, Cross cancels; Triangle and Square follow the Japanese convention too.")});
+    add("us_controls_jp", N_("US controls (JP)"), [](int) { return padRegionalControls(1); },
+        [](int, int v) { padSetRegionalControls(1, v); }, 0)
+        .titled(N_("US controls in the Japanese version"))
+        .describe({N_("Cross confirms, Circle cancels. Your keyboard and controller bindings stay independent.")});
     add("auto_run", N_("Auto-run"), [](int) { return pcGameplayAutoRunSetting(); },
-        [](int, int v) { pcGameplaySetAutoRun(v); }, 0);
-    add("pad_background", N_("Controller works when the window is not focused"),
-        [](int) { return padBackgroundInput(); }, [](int, int v) { padSetBackgroundInput(v); }, 0);
-    add("pad_stick_dpad", N_("Left stick drives the D-pad"), [](int) { return padStickDpad(); },
-        [](int, int v) { padSetStickDpad(v); }, 1);
+        [](int, int v) { pcGameplaySetAutoRun(v); }, 0)
+        .describe({N_("The party runs in fields without a button held, on foot or in a Gear. Hold the run button (Cancel) "
+                      "to walk, and to make the shorter jump. Rooms where the game allows no running stay as they are, "
+                      "and online play uses the original. Off: the original, hold the button to run.")});
+    add("pad_background", N_("Background input"), [](int) { return padBackgroundInput(); },
+        [](int, int v) { padSetBackgroundInput(v); }, 0)
+        .titled(N_("Controller works when the window is not focused"))
+        .describe({N_("Off: the controller is ignored while another window has the focus. On: it plays either way.")});
+    add("pad_stick_dpad", N_("Left stick as D-pad"), [](int) { return padStickDpad(); },
+        [](int, int v) { padSetStickDpad(v); }, 1)
+        .titled(N_("Left stick drives the D-pad"))
+        .describe({N_("Left stick drives the D-pad directions.")});
     add("pad_stick_deadzone", N_("Stick dead zone"), [](int) { return padStickDeadzone(); },
         [](int, int v) { padSetStickDeadzone(v); }, 50, nullptr)
         .unit = "%";
     add("mouse_game", N_("Mouse in the game"), [](int) { return mouseGameEnabled(); },
-        [](int, int v) { keySet("mouse_game", v); }, 0);
+        [](int, int v) { keySet("mouse_game", v != 0 ? 1 : 0); }, 0)
+        .describe({N_("Left click confirms, right click cancels, the wheel moves the cursor, the side buttons are L1 and "
+                      "R1.")});
     add("mouse_point", N_("Click menu entries"), [](int) { return mousePointEnabled(); },
-        [](int, int v) { keySet("mouse_point", v); }, 0);
+        [](int, int v) { keySet("mouse_point", v != 0 ? 1 : 0); }, 0)
+        .describe({N_("A click on a main menu command or an item moves the game's cursor there and chooses it (an item: "
+                      "click it again to use it).")});
     add("mouse_target", N_("Click battle targets"), [](int) { return mouseTargetEnabled(); },
-        [](int, int v) { keySet("mouse_target", v); }, 0);
-    add("mouse_camera", N_("Drag to turn the camera"), [](int) { return mouseCameraEnabled(); },
-        [](int, int v) { keySet("mouse_camera", v); }, 0);
+        [](int, int v) { keySet("mouse_target", v != 0 ? 1 : 0); }, 0)
+        .describe({N_("While the game asks for a target, a click on one chooses it. In an attack it aims; a click on the "
+                      "aimed target is the confirm button.")});
+    add("mouse_camera", N_("Drag to turn camera"), [](int) { return mouseCameraEnabled(); },
+        [](int, int v) { keySet("mouse_camera", v != 0 ? 1 : 0); }, 0)
+        .titled(N_("Drag to turn the camera"))
+        .describe({N_("Drag sideways with the right button in fields and on the world map, as L1 and R1 turn it.")});
     add("menu_mouse", N_("Mouse in F1 menu"), [](int) { return skin::menuMouse() ? 1 : 0; },
-        [](int, int v) { skin::setMenuMouse(v != 0); }, 0);
+        [](int, int v) { skin::setMenuMouse(v != 0); }, 0)
+        .describe({N_("Allow mouse hover, clicks and scroll wheel in the F1 settings menu, its Extras, and the startup "
+                      "screen (off by default; touch input still works).")});
     add("menu_pointer", N_("Mouse pointer"), [](int) { return static_cast<int>(skin::menuPointer()); },
         [](int, int v) { skin::setMenuPointer(static_cast<skin::MenuPointer>(v)); },
-        skin::MENU_POINTER_AUTO, skin::menuPointerNames, skin::MENU_POINTER_COUNT);
+        skin::MENU_POINTER_AUTO, skin::menuPointerNames, skin::MENU_POINTER_COUNT)
+        .describe({N_("Show or hide the pointer in F1, its Extras, and the startup screen. Automatic follows Mouse in F1 "
+                      "menu.")});
     static const char* const touchModes[] = {N_("Off"), N_("On"), N_("Automatic")};
     static const char* const touchLayouts[] = {N_("Buttons"), N_("Buttons and sticks")};
 #ifdef __ANDROID__
@@ -514,55 +866,87 @@ std::vector<Spec>& table() {
     // The touch pad is the device's: a setup saved on one is not another's.
     add("touch_pad", N_("Touch pad"), [](int) { return touchMode(); }, [](int, int v) { touchSetMode(v); },
         touchDefault, touchModes, 3)
+        .describe({N_("Automatic: shown from your first touch until you use a controller or a keyboard. The menu button "
+                      "opens this menu, the four squares the hotkeys' row (save and load states, the disc, the picture). "
+                      "Back opens and leaves the menu.")})
         .mine = false;
-    add("touch_pad_layout", N_("Touch pad layout"), [](int) { return touchLayout(); },
+    add("touch_pad_layout", N_("Layout"), [](int) { return touchLayout(); },
         [](int, int v) { touchSetLayout(v); }, 0, touchLayouts, 2)
+        .titled(N_("Touch pad layout"))
+        .describe({N_("Buttons and sticks adds a left stick, which moves as the D-pad does. In the Enhanced engine, with "
+                      "the free camera or the first-person look turned on (Camera), a right stick turns and tilts the "
+                      "camera and, with L2 held, zooms it; the button over the stick returns to the game's view, and the "
+                      "eye enters and leaves the first-person view.")})
         .mine = false;
     {
-        Spec& s = add("touch_pad_opacity", N_("Touch pad opacity"), [](int) { return touchOpacityPercent(); },
-                      [](int, int v) { touchSetOpacityPercent(v); }, 50, nullptr);
+        Spec& s = add("touch_pad_opacity", N_("Touch opacity"), [](int) { return touchOpacityPercent(); },
+                      [](int, int v) { touchSetOpacityPercent(v); }, 50, nullptr)
+                      .titled(N_("Touch pad opacity"));
         s.unit = "%";
         s.mine = false;
     }
     {
-        Spec& s = add("touch_pad_size", N_("Touch pad size"), [](int) { return touchSizePercent(); },
-                      [](int, int v) { touchSetSizePercent(v); }, 100, nullptr);
+        Spec& s = add("touch_pad_size", N_("Touch size"), [](int) { return touchSizePercent(); },
+                      [](int, int v) { touchSetSizePercent(v); }, 100, nullptr)
+                      .titled(N_("Touch pad size"));
         s.unit = "%";
         s.mine = false;
     }
-    add("free_camera", N_("Free camera in fields"), [](int) { return pcFreeCameraEnabled(); },
-        [](int, int v) { pcFreeCameraSet(v); }, 0);
+    add("free_camera", N_("Free camera"), [](int) { return pcFreeCameraEnabled(); },
+        [](int, int v) { pcFreeCameraSet(v); }, 0)
+        .titled(N_("Free camera in fields"))
+        .describe({N_("Enhanced engine. Turn and tilt the camera around the party with the right stick; hold L2 and move "
+                      "the stick up or down to zoom (keyboard: J/L turn, I/K tilt, U/O zoom). R3 or Home returns to the "
+                      "game's view. Scenes and rooms with a fixed camera keep the game's.")})
+        .badges(ENHANCED);
     add("free_camera_wall_transparency", N_("Wall transparency"), [](int) { return pcFreeCameraWallTransparency(); },
-        [](int, int v) { pcFreeCameraSetWallTransparency(v); }, 0);
+        [](int, int v) { pcFreeCameraSetWallTransparency(v); }, 0)
+        .describe({N_("Fade walls and scenery that hide the character while using the free camera.")})
+        .badges(ENHANCED);
     add("first_person_look", N_("First-person look"), [](int) { return pcFirstPersonEnabled(); },
-        [](int, int v) { pcFirstPersonSet(v); }, 0);
-    add("first_person_navigation", N_("First-person navigation"), [](int) { return pcFirstPersonNavigation(); },
-        [](int, int v) { pcFirstPersonNavigationSet(v); }, 0);
+        [](int, int v) { pcFirstPersonSet(v); }, 0)
+        .describe({N_("Press V or hold L2 and click L3 to enter or leave. Look with the right stick, I/J/K/L, or a right "
+                      "mouse drag.")})
+        .badges(ENHANCED);
+    add("first_person_navigation", N_("First-person move"), [](int) { return pcFirstPersonNavigation(); },
+        [](int, int v) { pcFirstPersonNavigationSet(v); }, 0)
+        .titled(N_("First-person navigation"))
+        .describe({N_("With first-person look enabled, move relative to the view. When navigation is off, moving leaves "
+                      "first-person view.")})
+        .badges(ENHANCED);
     add("camera_invert_x", N_("Invert horizontal"), [](int) { return padCameraInvertX(); },
         [](int, int v) {
             padSetCameraInvertX(v);
             settingsSave();
         },
-        0);
+        0)
+        .describe({N_("Invert the right stick's horizontal turning for free camera, world map and first-person look.")})
+        .badges(ENHANCED);
     add("camera_invert_y", N_("Invert vertical"), [](int) { return padCameraInvertY(); },
         [](int, int v) {
             padSetCameraInvertY(v);
             settingsSave();
         },
-        0);
-    add("camera_turn_speed", N_("Camera horizontal speed"), [](int) { return padCameraTurnSpeed(); },
+        0)
+        .describe({N_("Invert the right stick's vertical tilting for free camera, world map and first-person look.")})
+        .badges(ENHANCED);
+    add("camera_turn_speed", N_("Horizontal speed"), [](int) { return padCameraTurnSpeed(); },
         [](int, int v) {
             padSetCameraTurnSpeed(v);
             settingsSave();
         },
         100, nullptr)
+        .titled(N_("Camera horizontal speed"))
+        .badges(ENHANCED)
         .unit = "%";
-    add("camera_tilt_speed", N_("Camera vertical speed"), [](int) { return padCameraTiltSpeed(); },
+    add("camera_tilt_speed", N_("Vertical speed"), [](int) { return padCameraTiltSpeed(); },
         [](int, int v) {
             padSetCameraTiltSpeed(v);
             settingsSave();
         },
         100, nullptr)
+        .titled(N_("Camera vertical speed"))
+        .badges(ENHANCED)
         .unit = "%";
     add("camera_stick_deadzone", N_("Right stick dead zone"), [](int) { return padCameraDeadzone(); },
         [](int, int v) {
@@ -570,14 +954,22 @@ std::vector<Spec>& table() {
             settingsSave();
         },
         20, nullptr)
+        .badges(ENHANCED)
         .unit = "%";
     static const char* const vibration[] = {N_("Off"), N_("The game's"), NC_("vibration", "Enhanced")};
+    static const char* const vibrationHints[] = {
+        N_("No controller vibration."),
+        N_("As on a DualShock. Xenogears itself vibrates only in the gear battling arena, with the arena's Vibration "
+           "option on."),
+        N_("The game's own, and the port's: hits taken and dealt, knock-outs, gear impacts, deathblows, and the camera "
+           "shakes of battles and fields.")};
     add("vibration", N_("Vibration"), [](int) { return rumbleMode(); },
         [](int, int v) {
             rumbleSetMode(v);
             settingsSave();
         },
-        RUMBLE_GAME, vibration, 3);
+        RUMBLE_GAME, vibration, 3)
+        .perValue(vibrationHints);
     add("vibration_strength", N_("Vibration strength"), [](int) { return rumbleStrength(); },
         [](int, int v) {
             rumbleSetStrength(v);
@@ -587,46 +979,130 @@ std::vector<Spec>& table() {
         .unit = "%";
     // Gameplay
     add("speedup", N_("Speedup"), [](int) { return speedupEnabled() != 0 ? 1 : 0; },
-        [](int, int v) { speedupSetEnabled(v); }, 0);
+        [](int, int v) { speedupSetEnabled(v); }, 0)
+        .describe({N_("Reduces card/loading waits and field/battle stalls, and enables smooth field motion at 60 Hz by "
+                      "default. Gameplay, animation events, movies and audio stay at normal speed. Off keeps original "
+                      "timing and frame cadence.")});
     add("ps1_frame_rate", N_("PS1 frame rate"), [](int) { return ps1timeFrameRateOn() != 0 ? 1 : 0; },
-        [](int, int v) { ps1timeSetFrameRate(v); }, 0);
-    static const char* const battleSpeedNames[] = {N_("Off"), "1x", "2x", "4x"};
+        [](int, int v) { ps1timeSetFrameRate(v); }, 0)
+        .describe({N_("Draws heavy scenes as slowly as the PS1 did: each picture takes the vblanks the console's CPU "
+                      "needed for it, from a model of its time (an idle Gear battle shows a new picture every third "
+                      "vblank). The game keeps its speed. Original engine only; Speedup, Battle speed, Field speed and "
+                      "online play leave it off. Off: every picture the game asks for, as fast as the PC draws it.")});
+    static const char* const battleSpeedNames[] = {N_("Off"), "1x", N_("2x"), N_("4x")};
     static const int battleSpeedValues[] = {0, 1, 2, 4};
     add("battle_speed", N_("Battle speed"), [](int) { return battleSpeedChosen(); },
-        [](int, int v) { battleSpeedSetChosen(v); }, 0, battleSpeedNames, 4, battleSpeedValues);
+        [](int, int v) { battleSpeedSetChosen(v); }, 0, battleSpeedNames, 4, battleSpeedValues)
+        .describe({N_("Character and Gear battles at 2x or 4x: the game runs that many of its own frames per picture, so "
+                      "turns, damage and every random roll come as at 1x, only sooner. Music keeps its tempo; sound "
+                      "effects keep their pitch. Menus, target selection, dialogue and the first moments of each attack "
+                      "name run at 1x. In a battle, Tab (or Select + R2 together on a gamepad) steps 1x, 2x, 4x. Off: "
+                      "the original speed, and the control does nothing.")})
+        .alsoKeys("battle_speed_key");
     add("field_speed", N_("Field speed"), [](int) { return fieldSpeedChosen(); },
-        [](int, int v) { fieldSpeedSetChosen(v); }, 0, battleSpeedNames, 4, battleSpeedValues);
+        [](int, int v) { fieldSpeedSetChosen(v); }, 0, battleSpeedNames, 4, battleSpeedValues)
+        .describe({N_("The field and the world map at 2x or 4x, their scenes and dialogue included: the game runs that "
+                      "many of its own frames per picture. Menus, movies and battles keep their own speed (Battle speed "
+                      "above is the battles'). On the field and the world map, Tab (or Select + R2 together on a "
+                      "gamepad) steps 1x, 2x, 4x; while this is on, Select there does its own job (the area map, the "
+                      "minimap) as you let it go, and nothing when pressed with L1, R1, L2, R2 or Square. Off and 1x: "
+                      "the original speed; off, the control does nothing.")})
+        .alsoKeys("field_speed_key");
+    // The speed controls' hotkeys (battlespeed.c reads them as the game starts): not reset here.
+    known("battle_speed_key", N_("Battle speed"));
+    known("field_speed_key", N_("Field speed"));
     add("speedup_transitions", N_("Speedup transitions"), [](int) { return transitionSpeedChosen() != 0 ? 1 : 0; },
-        [](int, int v) { transitionSpeedSetChosen(v); }, 0);
+        [](int, int v) { transitionSpeedSetChosen(v); }, 0)
+        .describe({N_("Opening the main menu from the field or the world map and closing it, and going from room to room "
+                      "on the field, at 4x: the fades, the loads and the menu's own animation pass in a quarter of the "
+                      "time (with Speedup as well, about half a second for the menu each way and a quarter of a second "
+                      "for a room change). The menu itself, the field and every other screen keep their speed; music "
+                      "keeps its tempo. Off: the original transitions.")});
     add("dialogue_backlog", N_("Dialogue backlog"), [](int) { return backlogChosen() != 0 ? 1 : 0; },
-        [](int, int v) { backlogSetChosen(v); }, 0);
+        [](int, int v) { backlogSetChosen(v); }, 0)
+        .describe({N_("Keeps the text the game shows (the field's and the world map's windows, a battle's story lines and "
+                      "a movie's captions), so a line passed too soon can be read again: H, or Select + Square together "
+                      "on a gamepad, opens it over the paused game, in the game's own window and letters. Up and Down "
+                      "scroll, L1 and R1 a page; the cancel button, H or Select + Square closes it. While it is on, "
+                      "Select on the field, the world map and in battles does its own job as you let it go, and nothing "
+                      "when pressed with Square or a shoulder button. Off: nothing is kept.")});
+    static const char* const hz60[] = {N_("Off: 30 frames per second"), N_("On: 60 frames per second")};
     add("field60", N_("60 Hz fields"), [](int) { return pcGameplayField60(); },
-        [](int, int v) { pcGameplaySetField60(v); }, 0)
+        [](int, int v) { pcGameplaySetField60(v); }, 0, hz60)
+        .badges(ENHANCED)
         .def = [](int) { return engineThis() == ENGINE_ENHANCED ? 1 : 0; };
     add("worldmap60", N_("60 Hz world map"), [](int) { return pcGameplayWorldmap60(); },
-        [](int, int v) { pcGameplaySetWorldmap60(v); }, 0)
+        [](int, int v) { pcGameplaySetWorldmap60(v); }, 0, hz60)
+        .badges(ENHANCED)
         .def = [](int) { return engineThis() == ENGINE_ENHANCED ? 1 : 0; };
-    add("battle60", N_("60 Hz battles"), [](int) { return pcGameplayBattle60(); },
-        [](int, int v) { pcGameplaySetBattle60(v); }, 0)
+    add("battle60", N_("60 Hz battles"),
+        [](int) { return storedBool("battle60", engineThis() == ENGINE_ENHANCED ? 1 : 0); }, // as gameplay.c reads it
+        [](int, int v) { pcGameplaySetBattle60(v); }, 0, hz60)
+        .badges(ENHANCED)
         .def = [](int) { return engineThis() == ENGINE_ENHANCED ? 1 : 0; };
+    static const char* const slowRooms[] = {N_("Authored rate"), N_("60 Hz")};
     add("field60slow", N_("20 and 15 fps rooms"),
         [](int) { return pcGameplayField60SlowSetting(); },
-        [](int, int v) { keySet("field60slow", v); }, 1);
-    add("interpolation", N_("Motion smoothing"), [](int) { return interpolationSetting(); },
-        [](int, int v) { interpolationSetEnabled(v); }, 1);
+        [](int, int v) {
+            settingsDescribe("field60slow", "field60slow: 1 (default) runs the fields authored at 20 or 15 frames per "
+                                            "second at 60 Hz with 60 Hz fields, 0 keeps their own cadence");
+            keySet("field60slow", v != 0 ? 1 : 0);
+        },
+        1, slowRooms)
+        .describe({N_("The few rooms the game draws at 20 or 15 frames per second (with 60 Hz fields): at 60 Hz too, "
+                      "exact against the Original at every native frame (the default), or at their own rate, for a "
+                      "comparison.")})
+        .badges(ENHANCED | RESTART);
+    add("interpolation", N_("Motion smoothing"),
+        [](int) { return storedBool("interpolation", 1); }, // as interpolation.c reads it
+        [](int, int v) { interpolationSetEnabled(v); }, 1)
+        .describe({N_("Smooths fields and the world map: models, Gears, terrain, character placement, camera motion, "
+                      "particles, clouds and screen effects. Gameplay, animation events and audio keep their original "
+                      "timing."),
+                   N_("Adds one game frame of display delay (usually 33 ms; up to 67 ms in slower scenes). Animation "
+                      "pictures, text and lighting retain their original timing."),
+                   N_("Available with Speedup. Supports wide/expanded framing, texture filters, packs and enhanced text. "
+                      "Scene cuts and unsafe state changes use the original picture.")});
     add("interpolation_hz", N_("Motion display rate"), [](int) { return presentationRate(); },
-        [](int, int v) { presentationSetRate(v); }, 60, rateNames, 5, rateValues);
+        [](int, int v) { presentationSetRate(v); }, 60, rateNames, 5, rateValues)
+        .describe({N_("Speedup defaults to 60 Hz in supported fields. Higher rates add display samples. Shader presets "
+                      "and unsupported scenes use native presentation. Speedup off keeps authentic frame cadence."),
+                   N_("Rates above your monitor's refresh can be discarded. VRR availability depends on your display and "
+                      "desktop; submission rate does not measure visible refreshes.")});
     add("original_bug_fixes", N_("Original-game bug fixes"), [](int) { return pcGameplayOriginalBugFixes(); },
-        [](int, int v) { pcGameplaySetOriginalBugFixes(v); }, 0);
+        [](int, int v) { pcGameplaySetOriginalBugFixes(v); }, 0)
+        .describe({N_("Fixes Gear-shop Ether amp, Billy's ammo elements on equipment/status refresh, missing/stray "
+                      "portrait pixels on the next portrait load, Def UP, a name's final 's' (US), the shop's "
+                      "Buy/Sell/Exit arrow (US), MP for EP in the party menu, field sound loops a menu cut off, and a "
+                      "jump pressed just as a random battle comes (the battle then starts when you land).")});
+    // A Perfect Works Build disc (system/perfectworks.h): its rows show only with one in the drive.
+    add("perfect_works", N_("Perfect Works"), [](int) { return perfectWorksSetting(); },
+        [](int, int v) { perfectWorksSetSetting(v); }, 1)
+        .rowOnly();
+    add("perfect_works_fixes", N_("Perfect Works fixes"), [](int) { return perfectWorksFixesSetting(); },
+        [](int, int v) { perfectWorksSetFixes(v); }, 0)
+        .describe({N_("Where Perfect Works' own program does not do what its documents describe, plays it as they "
+                      "describe. Off: as Perfect Works ships.")})
+        .rowOnly();
     add("deus_camera_fix", N_("Boss camera fix"), [](int) { return pcGameplayDeusCameraFix(); },
-        [](int, int v) { pcGameplaySetDeusCameraFix(v); }, 1);
+        [](int, int v) { pcGameplaySetDeusCameraFix(v); }, 1)
+        .describe({N_("Prevents a camera stall during one late-game boss attack.")});
     add("uninterrupted_combos", N_("Uninterrupted combos"), [](int) { return pcGameplayUninterruptedCombos(); },
-        [](int, int v) { pcGameplaySetUninterruptedCombos(v); }, 0);
+        [](int, int v) { pcGameplaySetUninterruptedCombos(v); }, 0)
+        .describe({N_("A Combo's deathblows follow one another without a break: no charge-up pose before each one after "
+                      "the first, and the jump back into the ready stance only where a deathblow needs it (to start on "
+                      "the enemy's far side, or well away from where the last one ended). The moves, their damage, AP "
+                      "and deathblow learning stay the game's own. Off: the original.")});
     add("disable_battle_flashes", N_("Disable battle flashes"), [](int) { return pcGameplayDisableBattleFlashes(); },
-        [](int, int v) { pcGameplaySetDisableBattleFlashes(v); }, 0);
+        [](int, int v) { pcGameplaySetDisableBattleFlashes(v); }, 0)
+        .describe({N_("Removes the white flash when a battle starts and the screen shatters, and the full-screen flashes "
+                      "when performing attacks. Fades to and from black stay as they are. Off: the original.")});
     static const char* const difficulty[] = {N_("Normal"), N_("Hard")};
     add("difficulty", N_("Difficulty"), [](int) { return pcGameplayHardMode(); },
-        [](int, int v) { pcGameplaySetHardMode(v); }, 0, difficulty);
+        [](int, int v) { pcGameplaySetHardMode(v); }, 0, difficulty)
+        .describe({N_("Hard usually uses 2x enemy HP and 1.5x attack and ether, with boss, story and support exceptions. "
+                      "Character starts and Gear equipment stay original. Battle changes apply when the next fight "
+                      "loads. Enemy stats & rewards below has a multiplier for each enemy stat.")});
     static const char* const statNames[] = {N_("Enemy HP"),      N_("Enemy attack"),        N_("Enemy ether"),
                                             N_("Enemy defence"), N_("Enemy ether defence"), N_("Enemy agility")};
     for (int stat = 0; stat < GAMEPLAY_ENEMY_STAT_COUNT && stat < 6; stat++) {
@@ -651,15 +1127,31 @@ std::vector<Spec>& table() {
         .unit = "%";
     static const char* const enemyInfo[] = {N_("Off"), N_("Always"), N_("HP once beaten")};
     add("enemy_info", N_("Enemy info"), [](int) { return pcGameplayEnemyInfoMode(); },
-        [](int, int v) { pcGameplaySetEnemyInfoMode(v); }, 0, enemyInfo, 3);
+        [](int, int v) { pcGameplaySetEnemyInfoMode(v); }, 0, enemyInfo, 3)
+        .describe({N_("Select, pressed and released on its own, opens and closes a window in the lower right of the "
+                      "battle with each enemy's name, HP and active statuses, named as the game names them; while you "
+                      "choose a target, only the enemy under the cursor. Hidden enemies are not listed; weaknesses stay "
+                      "hidden. HP once beaten: an enemy's HP appears only once you have defeated that kind of enemy "
+                      "before, as the extras' bestiary records it (kept with your settings, across games: a boss beaten "
+                      "in one game shows its HP in the next). Select with L1, R1, L2 or R2 is another control (Select + "
+                      "R2: battle speed).")});
     add("battle_retry", N_("Retry lost battles"), [](int) { return pcGameplayBattleRetry(); },
-        [](int, int v) { pcGameplaySetBattleRetry(v); }, 0);
+        [](int, int v) { pcGameplaySetBattleRetry(v); }, 0)
+        .describe({N_("When the party falls in a battle that would end the game, choose Retry to fight it again from its "
+                      "start, with the items, HP and Gears you had. Story battles you are meant to lose stay as they are. "
+                      "Difficulty changed here before you choose applies to the retry.")});
     add("text_speed", N_("Text speed"), [](int) { return pcGameplayTextSpeed(); },
-        [](int, int v) { pcGameplaySetTextSpeed(v); }, 1, speedNames, 6, speedValues);
+        [](int, int v) { pcGameplaySetTextSpeed(v); }, 1, speedNames, 6, speedValues)
+        .describe({N_("How fast dialogue appears. Pauses stay. Timed and slow text, such as lines that close by "
+                      "themselves or are cut off, keeps its original pace.")});
     add("text_hold_fast", N_("Hold to show text"), [](int) { return pcGameplayTextHold(); },
-        [](int, int v) { pcGameplaySetTextHold(v); }, 0);
+        [](int, int v) { pcGameplaySetTextHold(v); }, 0)
+        .describe({N_("Holding the confirm button shows the rest of a page at once. Pages still wait for a fresh "
+                      "press.")});
     add("text_auto_advance", N_("Auto-advance text"), [](int) { return pcGameplayTextAutoAdvance(); },
-        [](int, int v) { pcGameplaySetTextAutoAdvance(v); }, 0, autoNames, 6, autoValues);
+        [](int, int v) { pcGameplaySetTextAutoAdvance(v); }, 0, autoNames, 6, autoValues)
+        .describe({N_("A finished page continues by itself after this long, in fields and battle. Choices always wait "
+                      "for you.")});
     // Saves
     add("state_buttons", N_("Save state buttons"), [](int) { return stateButtonsOn() != 0 ? 1 : 0; },
         [](int, int v) { stateButtonsSet(v); }, 0);
@@ -703,15 +1195,39 @@ std::vector<Spec>& table() {
         },
         [](int, int v) { rewindSetLanes(v); }, 4, intervalNames, 3, intervalValues)
         .mine = false;
+    // The memory cards in the slots and the discs (images chosen; Saves, System > Discs and BIOS).
+    known("card1", N_("Image"));
+    known("card2", N_("Image"));
+    known("disc2", N_("Other disc"));
+    known("bios", N_("BIOS (kanji)"));
     add("disc_swap", N_("Automatic disc swap"), [](int) { return cdSwapAutomatic(); },
-        [](int, int v) { cdSwapSetAutomatic(v); }, 1);
+        [](int, int v) { cdSwapSetAutomatic(v); }, 1)
+        .describe({N_("Swap automatically when the game asks for the other disc.")});
     // System
     static const char* const engines[] = {N_("Original"), N_("Enhanced")};
     add("engine", N_("Engine"), [](int) { return engineSetting() >= 0 ? engineSetting() : engineThis(); },
         [](int, int v) { engineSetSetting(v); }, 0, engines)
+        .badges(RESTART)
         .def = [](int) { return engineThis(); };
     add("pause_minimized", N_("Pause when minimised"), [](int) { return settingsBool("pause_minimized", 0); },
-        [](int, int v) { keySet("pause_minimized", v); }, 0);
+        [](int, int v) {
+            settingsDescribe("pause_minimized", "pause_minimized: 1 pauses the game while its window is minimised "
+                                                "(0, default: it plays on)");
+            keySet("pause_minimized", v != 0 ? 1 : 0);
+        },
+        0)
+        .describe({N_("While the window is minimised the game waits as while this menu is open: its clock stands still "
+                      "and the sound fades out and back. A handheld's suspend and an app switch always pause it.")});
+    // The update check (updates.cpp): the player's choice of contact, and the version skipped.
+    known("update_check", N_("Check for updates"));
+    known("update_skip", N_("New version"));
+    // Diagnostics (diagnostics.cpp): the overlay and its hotkeys.
+    known("perf_overlay", N_("Performance overlay"));
+    known("perf_overlay_key", N_("Performance overlay"));
+    known("perf_log_key", N_("Performance log"));
+    known("replacements_ab_key", N_("Compare replacements"));
+    // My setup's store (System > Presets).
+    known("preset_mine", N_("My setup"));
     return t;
 }
 
@@ -723,8 +1239,10 @@ const Spec* findSpec(const char* key, size_t n = std::string::npos) {
     return nullptr;
 }
 
-// The known settings among a row's keys (separated by spaces).
+// The table's entries for a row's keys (separated by spaces). A key the table does not have is
+// said once (every row's keys are the table's: tools/test_options_table.py).
 std::vector<const Spec*> specsOf(const char* keys) {
+    static std::vector<std::string> unknown;
     std::vector<const Spec*> out;
     for (const char* p = keys; p != nullptr && *p != '\0';) {
         while (*p == ' ') p++;
@@ -732,7 +1250,12 @@ std::vector<const Spec*> specsOf(const char* keys) {
         while (*end != '\0' && *end != ' ') end++;
         if (end > p) {
             const Spec* s = findSpec(p, (size_t)(end - p));
-            if (s != nullptr) out.push_back(s);
+            if (s != nullptr) {
+                out.push_back(s);
+            } else if (std::find(unknown.begin(), unknown.end(), std::string(p, end)) == unknown.end()) {
+                unknown.emplace_back(p, end);
+                fprintf(stderr, "ui: a row names %s, which the options table does not have\n", unknown.back().c_str());
+            }
         }
         p = end;
     }
@@ -773,6 +1296,7 @@ struct Page {
     bool markPending; // the group's heading began a block: its first row joins it
     bool tail;        // the last row's own description lines (and inline Reset) are still to be written
     int tailFlags;
+    const char* tailNote; // a specRow's key: its override note (overrideNote) after the row's lines
     bool rowChanged;
     bool aligned;     // the row's controls are in a group: right-aligned to the pane's edge
     ImGuiID alignId;
@@ -895,6 +1419,7 @@ void emitTail() {
         }
     }
     if (mode == MODE_INDEX) return;
+    if (pg.tailNote != nullptr) overrideNote(pg.tailNote);
     if (pg.tailFlags & RESTART) hint("Takes effect the next time the game starts.");
     if ((pg.tailFlags & ENHANCED) && engineThis() != ENGINE_ENHANCED)
         hint("Only the Enhanced engine has this (System > Engine).");
@@ -1261,10 +1786,86 @@ bool row(const char* label, const char* keys, int flags) {
     if (target) ImGui::SetKeyboardFocusHere(); // the row's control gets the cursor
     pg.tail = true;
     pg.tailFlags = flags;
+    pg.tailNote = nullptr;
     pg.rowChanged = isChanged;
     pg.rowLabel = label;
     pg.rowSpecs = std::move(specs);
     return true;
+}
+
+int listChoice(const char* id, const char* const* names, int count, int value, unsigned disabled) {
+    int chosen = value;
+    const char* preview = value >= 0 && value < count ? tr(names[value]) : tr("Custom");
+    char hiddenId[128];
+    const char* comboId = id;
+    if (id != nullptr && id[0] != '#') {
+        snprintf(hiddenId, sizeof hiddenId, "##%s", id);
+        comboId = hiddenId;
+    }
+    ImGui::SetNextItemWidth(skin::valueWidth());
+    if (skin::beginCombo(comboId, preview)) {
+        for (int i = 0; i < count; i++) {
+            if (i < 32 && (disabled & (1u << i))) {
+                ImGui::BeginDisabled();
+                skin::comboItem(tr(names[i]), value == i);
+                ImGui::EndDisabled();
+                continue;
+            }
+            if (skin::comboItem(tr(names[i]), value == i)) chosen = i;
+            if (value == i) ImGui::SetItemDefaultFocus();
+        }
+        skin::endCombo();
+    }
+    return chosen;
+}
+
+bool settingRow(const char* key, const char* more, bool keyed) {
+    const Spec* s = findSpec(key);
+    std::string keys = key;
+    if (s != nullptr && s->also != nullptr) keys = keys + " " + s->also;
+    if (more != nullptr && more[0] != '\0') keys = keys + " " + more;
+    return row(s != nullptr && s->label != nullptr ? s->label : key, keyed ? keys.c_str() : nullptr, s != nullptr ? s->flags : 0);
+}
+
+bool specRow(const char* key, bool disabled, bool keyed) {
+    if (!settingRow(key, nullptr, keyed)) return false;
+    const Spec* s = findSpec(key);
+    if (s == nullptr) return true; // (a row with its key for a label: the table lacks it)
+    int at = s->indexOf(s->value());
+    ImGui::BeginDisabled(disabled);
+    int chosen = listChoice(("##" + s->key).c_str(), s->names, s->count, at);
+    ImGui::EndDisabled();
+    if (chosen >= 0 && chosen != at && s->set != nullptr) {
+        s->set(s->arg, s->values ? s->values[chosen] : chosen);
+        at = s->indexOf(s->value());
+    }
+    // The table's lines are formats without arguments ("%%" a percent sign), as hint() takes them.
+    auto line = [](const char* text) {
+        std::string out;
+        for (const char* p = tr(text); *p != '\0'; p++) {
+            out += *p;
+            if (p[0] == '%' && p[1] == '%') p++;
+        }
+        hint("%s", out.c_str());
+    };
+    for (const char* text : s->about) line(text);
+    if (at >= 0 && s->hints != nullptr) line(s->hints[at]);
+    if (keyed) pg.tailNote = s->key.c_str();
+    return true;
+}
+
+const char* const* namesOf(const char* key, int* count) {
+    const Spec* s = findSpec(key);
+    if (count != nullptr) *count = s != nullptr ? s->count : 0;
+    return s != nullptr ? s->names : nullptr;
+}
+
+int valueChoice(const char* key, int value) {
+    const Spec* s = findSpec(key);
+    if (s == nullptr || s->names == nullptr) return value;
+    int at = s->indexOf(value);
+    int chosen = listChoice(("##" + s->key).c_str(), s->names, s->count, at);
+    return chosen >= 0 && chosen != at ? (s->values ? s->values[chosen] : chosen) : value;
 }
 
 bool plain() {
@@ -1448,10 +2049,11 @@ void searchPage(void (*drawPage)(int section), int sections) {
 
 namespace {
 
+// A preset's value for a setting the table knows (text: a text-valued setting's).
 struct PresetValue {
     const char* key;
     int value;
-    const char* text; // text-valued settings
+    const char* text;
 };
 
 struct Preset {
@@ -1461,6 +2063,471 @@ struct Preset {
     bool requiresJapaneseDiscs = false;
 };
 
+// ---- the built-in presets' values
+
+// Faithful sets every setting another built-in preset sets (checked at compile time below), so
+// choosing it after any of them leaves nothing of theirs (xg-89ft.28): what the game does as
+// shipped (faithfulValues), and for the port's own settings, where the game as shipped has no
+// value, the table's default (faithfulAtDefault).
+//
+// faithfulValues: each is the table's default too, except where a comment says why not.
+constexpr PresetValue faithfulValues[] = {
+    {"engine", ENGINE_ORIGINAL, nullptr}, // the default is the engine that runs
+    {"aspect", 0, "4:3tv"},
+    {"expanded_vertical", 0, nullptr},
+    {"upscale", 1, nullptr},
+    // The PS1's whole-pixel vertices. The default follows the resolution (off at 1x), but once
+    // set it holds at 1x too (hires.c hiresSetUpscale), and the Enhanced presets set it on.
+    {"geometry_precision", 0, nullptr},
+    {"hdr_output", 0, nullptr},
+    {"scene_msaa", 0, nullptr},
+    {"texture_anisotropy", 0, nullptr},
+    {"upscale_cpu_effects", 0, nullptr},
+    {"present_filter", 0, nullptr},
+    {"tv_color", 1, nullptr},          // a CRT set's colours: Japanese television's 9300 K white
+    {"tv_white", 9300, nullptr},
+    {"tv_phosphors", 0, nullptr},
+    {"tv_tint", 0, nullptr},
+    {"tv_saturation", 100, nullptr},
+    {"tv_red", 100, nullptr},
+    {"tv_green", 100, nullptr},
+    {"tv_blue", 100, nullptr},
+    {"present_movie_filter", 0, nullptr}, // the movies as the picture: Nearest
+    {"present_shader", 0, ""},
+    {"present_movie_shader", 0, "same"}, // the movies as the picture: no shader
+    {"texture_style_3d", 0, nullptr},
+    {"texture_style_sprite", 0, nullptr},
+    {"texture_style_hud", 0, nullptr},
+    {"texture_style_battle_hud", 0, nullptr},
+    {"texture_style_text", 0, nullptr},
+    {"texture_style_icon", 0, nullptr},
+    {"texture_filter_interface", TEXTURE_FILTER_NEAREST, nullptr},
+    {"texture_filter_portrait", 0, nullptr},
+    {"texture_filter_menu_portrait", 0, nullptr},
+    {"texture_filter_battle_portrait", 0, nullptr},
+    {"portrait_set", 0, "original"},
+    {"menu_portrait_set", 0, "original"},
+    {"battle_portrait_set", 0, "original"},
+    // The disc's movies: on by default, an installed pack's movies play instead (moviepack.c).
+    {"movie_replacements", 0, nullptr},
+    {"depth_of_field", 0, nullptr},
+    {"tilt_shift", 0, nullptr},
+    {"lighting", 0, nullptr},
+    {"glow", 0, nullptr},
+    {"shadows", 0, nullptr},
+    {"cloud_shadows", 0, nullptr},
+    {"light_shafts", 0, nullptr},
+    {"sun_glare", 0, nullptr},
+    {"fog", 0, nullptr},
+    {"color_grade", 0, nullptr},
+    {"vignette", 0, nullptr},
+    {"contrast_keep", 0, nullptr},
+    {"bokeh", 0, nullptr},
+    {"metal_sheen", 0, nullptr},
+    {"water_glints", 0, nullptr},
+    {"matte", 0, nullptr},
+    {"film_grain", 0, nullptr},
+    {"particles", 0, nullptr},
+    // Only the game's own pictures: on by default, smoothing adds pictures between them while
+    // Speedup is on (interpolation.c).
+    {"interpolation", 0, nullptr},
+    {"speedup", 0, nullptr},
+    // Heavy scenes drawn as slowly as the PS1 drew them (ps1time.c: its CPU's time for each
+    // frame's work, modelled; the Original engine without Speedup): off by default.
+    {"ps1_frame_rate", 1, nullptr},
+    // 30 Hz, as the PS1 ran them: the defaults are the running engine's (on in the Enhanced).
+    {"field60", 0, nullptr},
+    {"worldmap60", 0, nullptr},
+    {"battle60", 0, nullptr},
+    {"battle_speed", 0, nullptr},
+    {"field_speed", 0, nullptr},
+    {"speedup_transitions", 0, nullptr},
+    {"dialogue_backlog", 0, nullptr},
+    {"free_camera", 0, nullptr},
+    {"first_person_look", 0, nullptr},
+    {"binaural_headphones", 0, nullptr},
+    {"japanese_battle_voices", 0, nullptr},
+    {"japanese_cutscene_audio", 0, nullptr},
+    {"cutscene_subtitles", 0, nullptr},
+    {"cutscene_sound_captions", 0, nullptr},
+    {"cutscene_lyrics", 0, nullptr},
+    {"jp_controls_us", 0, nullptr},
+    {"us_controls_jp", 0, nullptr},
+    {"auto_run", 0, nullptr},
+    {"vibration", RUMBLE_GAME, nullptr},
+    {"original_bug_fixes", 0, nullptr},
+    {"uninterrupted_combos", 0, nullptr},
+    {"disable_battle_flashes", 0, nullptr},
+    {"difficulty", 0, nullptr},
+    {"enemy_hp", 100, nullptr},
+    {"enemy_attack", 100, nullptr},
+    {"enemy_ether", 100, nullptr},
+    {"enemy_defence", 100, nullptr},
+    {"enemy_ether_defence", 100, nullptr},
+    {"enemy_agility", 100, nullptr},
+    {"encounter_rate", 100, nullptr},
+    {"exp_multiplier", 100, nullptr},
+    {"gold_multiplier", 100, nullptr},
+    {"scripted_exp_multiplier", 100, nullptr},
+    {"scripted_gold_multiplier", 100, nullptr},
+    {"deathblow_learning", 100, nullptr},
+    {"enemy_info", 0, nullptr},
+    {"battle_retry", 0, nullptr},
+    {"text_speed", 1, nullptr},
+    {"text_hold_fast", 0, nullptr},
+    {"text_auto_advance", 0, nullptr},
+};
+// The port's own settings, with nothing of the game as shipped in them (the window, the menu,
+// the host's sound and timing, input, the rewind buffer, the disc swap), and parts of what
+// Faithful turns off (they act only above 1x or with subpixel vertices, with an effect, the
+// Enhanced text, captions, Speedup, the 60 Hz fields or the free camera): the table's default.
+constexpr const char* faithfulAtDefault[] = {
+    "scale", "widefill", "hdr_paper_white", "vsync_wait", "display_lock", "display_lock_tolerance",
+    "upscale_color", "upscale_large", "perspective_textures", "geometry_slivers", "geometry_seam_guard",
+    "depth_of_field_focus", "depth_of_field_dialogue", "lighting_firelight", "lighting_characters",
+    "color_grade_area", "particle_size", "particles_footsteps", "text_smooth",
+    "menu_scale", "menu_font_scale", "menu_dark", "menu_desc_autoscroll", "sprite_preload",
+    "volume", "audio_latency", "audio_latency_max", "cutscene_caption_language", "cutscene_invented_language",
+    "pad_background", "pad_stick_dpad", "pad_stick_deadzone",
+    "mouse_game", "mouse_point", "mouse_target", "mouse_camera",
+    "free_camera_wall_transparency", "first_person_navigation", "camera_invert_x", "camera_invert_y",
+    "camera_turn_speed", "camera_tilt_speed", "camera_stick_deadzone", "vibration_strength",
+    "field60slow", "interpolation_hz", "deus_camera_fix",
+    "rewind", "rewind_seconds", "rewind_interval", "rewind_budget", "disc_swap", "pause_minimized",
+};
+
+// Enhanced (Normal Mode); Hard Mode and the Undub ones change a few of its values.
+constexpr PresetValue enhancedValues[] = {
+    {"engine", ENGINE_ENHANCED, nullptr},
+    {"aspect", 0, "16:9"},
+    {"expanded_vertical", 1, nullptr},
+    {"scale", 0, nullptr},
+    {"widefill", 1, nullptr},
+    {"hdr_output", 1, nullptr},
+    {"hdr_paper_white", 168, nullptr},
+    {"upscale", 9, nullptr},
+    {"scene_msaa", 2, nullptr},          // 4x samples
+    {"texture_anisotropy", 3, nullptr},  // 8x filtering
+    {"vsync_wait", 1, nullptr},
+    {"display_lock", 1, nullptr},
+    {"display_lock_tolerance", 20, nullptr},
+    {"upscale_color", 1, nullptr},
+    {"depth_of_field", 2, nullptr},
+    {"depth_of_field_focus", 0, nullptr},
+    {"depth_of_field_dialogue", 1, nullptr},
+    {"tilt_shift", 2, nullptr},
+    {"lighting", 2, nullptr},
+    {"lighting_firelight", 1, nullptr},
+    {"lighting_characters", 1, nullptr},
+    {"glow", 2, nullptr},
+    {"shadows", 2, nullptr},
+    {"fog", 2, nullptr},
+    {"color_grade", 2, nullptr},
+    {"color_grade_area", 1, nullptr},
+    {"particles", 1, nullptr},
+    {"particle_size", 0, nullptr},
+    {"sun_glare", 2, nullptr},
+    {"particles_footsteps", 1, nullptr},
+    {"vignette", 2, nullptr},
+    {"contrast_keep", 3, nullptr},
+    {"bokeh", 2, nullptr},
+    {"metal_sheen", 0, nullptr},
+    {"water_glints", 1, nullptr},
+    {"light_shafts", 2, nullptr},
+    {"cloud_shadows", 2, nullptr},
+    {"present_filter", 0, nullptr},
+    {"tv_color", 0, nullptr},
+    {"present_movie_filter", 4, nullptr},
+    {"upscale_cpu_effects", 1, nullptr},
+    {"upscale_large", 0, nullptr},
+    {"geometry_precision", 1, nullptr},
+    {"perspective_textures", 1, nullptr},
+    {"geometry_slivers", 1, nullptr},
+    {"geometry_seam_guard", 1, nullptr},
+    {"texture_style_3d", 0, nullptr},
+    {"texture_style_sprite", 0, nullptr},
+    {"texture_style_hud", 0, nullptr},
+    {"texture_style_battle_hud", 0, nullptr},
+    {"texture_style_text", 0, nullptr},
+    {"texture_style_icon", 0, nullptr},
+    {"texture_filter_interface", TEXTURE_FILTER_NEAREST, nullptr},
+    {"texture_filter_portrait", 0, nullptr},
+    {"texture_filter_menu_portrait", 0, nullptr},
+    {"texture_filter_battle_portrait", 0, nullptr},
+    {"portrait_set", 0, "original"},
+    {"menu_portrait_set", 0, "original"},
+    {"battle_portrait_set", 0, "original"},
+    {"text_smooth", 0, nullptr},
+    {"present_shader", 0, ""},
+    {"present_movie_shader", 0, "builtin:movie-smooth.slangp"},
+    {"menu_scale", 100, nullptr},
+    {"menu_font_scale", 85, nullptr},
+    {"menu_dark", 1, nullptr},
+    {"menu_desc_autoscroll", 1, nullptr},
+    {"movie_replacements", 0, nullptr},
+    {"sprite_preload", 1, nullptr},
+    {"volume", 100, nullptr},
+    {"binaural_headphones", 0, nullptr},
+    {"audio_latency", 60, nullptr},
+    {"audio_latency_max", 150, nullptr},
+    {"japanese_battle_voices", 0, nullptr},
+    {"japanese_cutscene_audio", 0, nullptr},
+    {"cutscene_subtitles", 0, nullptr},
+    {"cutscene_caption_language", 0, "auto"}, // the Japanese translation track in the interface's language
+    {"cutscene_sound_captions", 0, nullptr},
+    {"cutscene_lyrics", 0, nullptr},
+    {"cutscene_invented_language", 0, nullptr},
+    {"jp_controls_us", 1, nullptr},
+    {"us_controls_jp", 0, nullptr},
+    {"auto_run", 0, nullptr},
+    {"pad_background", 0, nullptr},
+    {"pad_stick_dpad", 1, nullptr},
+    {"pad_stick_deadzone", 50, nullptr},
+    {"mouse_game", 0, nullptr},
+    {"mouse_point", 0, nullptr},
+    {"mouse_target", 0, nullptr},
+    {"mouse_camera", 0, nullptr},
+    {"free_camera", 1, nullptr},
+    {"free_camera_wall_transparency", 0, nullptr},
+    {"first_person_look", 1, nullptr},
+    {"first_person_navigation", 1, nullptr},
+    {"camera_invert_x", 0, nullptr},
+    {"camera_invert_y", 0, nullptr},
+    {"camera_turn_speed", 100, nullptr},
+    {"camera_tilt_speed", 100, nullptr},
+    {"camera_stick_deadzone", 20, nullptr},
+    {"vibration", 2, nullptr},
+    {"vibration_strength", 100, nullptr},
+    {"speedup", 1, nullptr},
+    {"ps1_frame_rate", 0, nullptr},
+    {"battle_speed", 0, nullptr},
+    {"field_speed", 0, nullptr},
+    {"speedup_transitions", 0, nullptr},
+    {"dialogue_backlog", 0, nullptr},
+    {"field60", 1, nullptr},
+    {"worldmap60", 1, nullptr},
+    {"battle60", 1, nullptr},
+    {"field60slow", 1, nullptr},
+    {"interpolation", 1, nullptr},
+    {"interpolation_hz", 60, nullptr},
+    {"original_bug_fixes", 1, nullptr},
+    {"deus_camera_fix", 1, nullptr},
+    {"uninterrupted_combos", 0, nullptr},
+    {"disable_battle_flashes", 0, nullptr},
+    {"difficulty", 0, nullptr},
+    {"enemy_hp", 100, nullptr},
+    {"enemy_attack", 100, nullptr},
+    {"enemy_ether", 100, nullptr},
+    {"enemy_defence", 100, nullptr},
+    {"enemy_ether_defence", 100, nullptr},
+    {"enemy_agility", 100, nullptr},
+    {"encounter_rate", 100, nullptr},
+    {"exp_multiplier", 100, nullptr},
+    {"gold_multiplier", 100, nullptr},
+    {"scripted_exp_multiplier", 100, nullptr},
+    {"scripted_gold_multiplier", 100, nullptr},
+    {"deathblow_learning", 100, nullptr},
+    {"enemy_info", 1, nullptr},
+    {"battle_retry", 1, nullptr},
+    {"text_speed", 1, nullptr},
+    {"text_hold_fast", 0, nullptr},
+    {"text_auto_advance", 0, nullptr},
+    {"rewind", 0, nullptr},  // off: capturing costs frame time
+    {"rewind_seconds", 120, nullptr},
+    {"rewind_interval", 2, nullptr},
+    {"rewind_budget", 1024, nullptr},
+    {"disc_swap", 1, nullptr},
+    {"pause_minimized", 0, nullptr},
+};
+// Hard Mode: Hard difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning.
+constexpr PresetValue enhancedHard[] = {
+    {"difficulty", 1, nullptr},        {"encounter_rate", 26, nullptr},
+    {"exp_multiplier", 300, nullptr},  {"gold_multiplier", 300, nullptr},
+    {"scripted_exp_multiplier", 300, nullptr}, {"scripted_gold_multiplier", 300, nullptr},
+    {"deathblow_learning", 300, nullptr},
+};
+// Undub: Japanese battle voices, Japanese cutscene audio and Japanese-translation subtitles.
+constexpr PresetValue enhancedUndub[] = {
+    {"japanese_battle_voices", 1, nullptr},
+    {"japanese_cutscene_audio", 1, nullptr},
+    {"cutscene_subtitles", 2, nullptr},
+};
+constexpr PresetValue crispValues[] = {
+    {"engine", ENGINE_ENHANCED, nullptr},
+    {"aspect", 0, "16:9"},
+    {"expanded_vertical", 1, nullptr},
+    {"upscale", 0, nullptr},
+    {"present_filter", 0, nullptr},
+    {"tv_color", 0, nullptr},
+    {"field60", 1, nullptr},
+    {"field60slow", 1, nullptr},
+    {"worldmap60", 1, nullptr},
+    {"battle60", 1, nullptr},
+    {"speedup", 1, nullptr},
+    {"depth_of_field", 0, nullptr},
+    {"tilt_shift", 0, nullptr},
+    {"lighting", 0, nullptr},
+    {"glow", 0, nullptr},
+    {"shadows", 0, nullptr},
+    {"cloud_shadows", 0, nullptr},
+    {"light_shafts", 0, nullptr},
+    {"sun_glare", 0, nullptr},
+    {"fog", 0, nullptr},
+    {"color_grade", 0, nullptr},
+    {"vignette", 0, nullptr},
+    {"contrast_keep", 0, nullptr},
+    {"bokeh", 0, nullptr},
+    {"metal_sheen", 0, nullptr},
+    {"water_glints", 0, nullptr},
+    {"matte", 0, nullptr},
+    {"film_grain", 0, nullptr},
+    {"particles", 0, nullptr},
+};
+constexpr PresetValue enhanced60Values[] = {
+    {"engine", ENGINE_ENHANCED, nullptr},
+    {"field60", 1, nullptr},
+    {"field60slow", 1, nullptr},
+    {"worldmap60", 1, nullptr},
+    {"battle60", 1, nullptr},
+};
+constexpr PresetValue performanceValues[] = {
+    {"upscale", 2, nullptr},
+    {"upscale_large", 1, nullptr},
+    {"upscale_cpu_effects", 0, nullptr},
+    {"present_shader", 0, ""},
+    {"interpolation_hz", 60, nullptr},
+    {"vsync_wait", 0, nullptr},
+    {"depth_of_field", 0, nullptr},
+    {"tilt_shift", 0, nullptr},
+    {"lighting", 0, nullptr},
+    {"glow", 0, nullptr},
+    {"shadows", 0, nullptr},
+    {"cloud_shadows", 0, nullptr},
+    {"light_shafts", 0, nullptr},
+    {"sun_glare", 0, nullptr},
+    {"fog", 0, nullptr},
+    {"color_grade", 0, nullptr},
+    {"vignette", 0, nullptr},
+    {"contrast_keep", 0, nullptr},
+    {"bokeh", 0, nullptr},
+    {"metal_sheen", 0, nullptr},
+    {"water_glints", 0, nullptr},
+    {"matte", 0, nullptr},
+    {"film_grain", 0, nullptr},
+    {"particles", 0, nullptr},
+};
+constexpr PresetValue streamingValues[] = {
+    {"audio_latency", 100, nullptr},
+    {"audio_latency_max", 250, nullptr},
+};
+
+// ---- the compile-time check: every setting a built-in preset sets, Faithful sets
+
+constexpr bool sameKey(const char* a, const char* b) {
+    while (*a != '\0' && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+template <size_t N>
+constexpr bool sets(const PresetValue (&list)[N], const char* key) {
+    for (size_t i = 0; i < N; i++) {
+        if (sameKey(list[i].key, key)) return true;
+    }
+    return false;
+}
+template <size_t N>
+constexpr bool sets(const char* const (&list)[N], const char* key) {
+    for (size_t i = 0; i < N; i++) {
+        if (sameKey(list[i], key)) return true;
+    }
+    return false;
+}
+constexpr bool faithfulSets(const char* key) { return sets(faithfulValues, key) || sets(faithfulAtDefault, key); }
+// Every key of the list Faithful sets too.
+template <size_t N>
+constexpr bool faithfulCovers(const PresetValue (&list)[N]) {
+    for (size_t i = 0; i < N; i++) {
+        if (!faithfulSets(list[i].key)) return false;
+    }
+    return true;
+}
+// Every key of a variant's changes is one of the base list's.
+template <size_t N, size_t M>
+constexpr bool changesOnly(const PresetValue (&changes)[N], const PresetValue (&base)[M]) {
+    for (size_t i = 0; i < N; i++) {
+        if (!sets(base, changes[i].key)) return false;
+    }
+    return true;
+}
+// No key twice in a list, nor in both of Faithful's.
+template <size_t N>
+constexpr bool once(const PresetValue (&list)[N]) {
+    for (size_t i = 0; i < N; i++) {
+        for (size_t j = i + 1; j < N; j++) {
+            if (sameKey(list[i].key, list[j].key)) return false;
+        }
+    }
+    return true;
+}
+constexpr bool faithfulOnce() {
+    if (!once(faithfulValues)) return false;
+    for (size_t i = 0; i < IM_COUNTOF(faithfulAtDefault); i++) {
+        if (sets(faithfulValues, faithfulAtDefault[i])) return false;
+        for (size_t j = i + 1; j < IM_COUNTOF(faithfulAtDefault); j++) {
+            if (sameKey(faithfulAtDefault[i], faithfulAtDefault[j])) return false;
+        }
+    }
+    return true;
+}
+// A new built-in preset's list joins the first check.
+static_assert(faithfulCovers(enhancedValues) && faithfulCovers(crispValues) && faithfulCovers(enhanced60Values) &&
+                  faithfulCovers(performanceValues) && faithfulCovers(streamingValues),
+              "a built-in preset sets a setting Faithful does not: give Faithful its value as the game shipped "
+              "(faithfulValues), or the table's default for a setting of the port's own (faithfulAtDefault)");
+static_assert(changesOnly(enhancedHard, enhancedValues) && changesOnly(enhancedUndub, enhancedValues),
+              "Hard Mode and Undub change only settings Enhanced sets");
+static_assert(faithfulOnce() && once(enhancedValues) && once(enhancedHard) && once(enhancedUndub) &&
+                  once(crispValues) && once(enhanced60Values) && once(performanceValues) && once(streamingValues),
+              "a built-in preset names a setting twice");
+
+// ---- the presets as the menu has them
+
+template <size_t N>
+std::vector<PresetValue> listOf(const PresetValue (&list)[N]) {
+    return std::vector<PresetValue>(list, list + N);
+}
+
+// Faithful's values, then the table's default for each of faithfulAtDefault.
+std::vector<PresetValue> faithful() {
+    std::vector<PresetValue> out = listOf(faithfulValues);
+    for (const char* key : faithfulAtDefault) {
+        const Spec* s = findSpec(key);
+        if (s == nullptr || !s->tracked || s->def != nullptr) {
+            // Its default depends on the engine or the device: faithfulValues names its value.
+            fprintf(stderr, "ui: preset Faithful: %s has no fixed default in the table; left out\n", key);
+            continue;
+        }
+        out.push_back({key, s->defValue, s->text() ? s->defText : nullptr});
+    }
+    return out;
+}
+
+std::vector<PresetValue> enhanced(bool hard, bool undub) {
+    std::vector<PresetValue> out = listOf(enhancedValues);
+    auto change = [&out](const PresetValue* changes, size_t n) {
+        for (size_t i = 0; i < n; i++) {
+            for (PresetValue& v : out) {
+                if (strcmp(v.key, changes[i].key) == 0) v = changes[i];
+            }
+        }
+    };
+    if (hard) change(enhancedHard, IM_COUNTOF(enhancedHard));
+    if (undub) change(enhancedUndub, IM_COUNTOF(enhancedUndub));
+    return out;
+}
+
 const std::vector<Preset>& presets() {
     static std::vector<Preset> p;
     if (!p.empty()) return p;
@@ -1469,291 +2536,45 @@ const std::vector<Preset>& presets() {
                     "original framing, a CRT television's colours, original textures, sprites, HUD, text and "
                     "portraits (no packs or redraws), "
                     "no shader, no HD-2D effects, no motion smoothing, no free camera and no Speedup."),
-                 {{"engine", ENGINE_ORIGINAL, nullptr},
-                  {"aspect", 0, "4:3tv"},
-                  {"expanded_vertical", 0, nullptr},
-                  {"upscale", 1, nullptr},
-                  {"present_filter", 0, nullptr},
-                  {"texture_style_3d", 0, nullptr},
-                  {"texture_style_sprite", 0, nullptr},
-                  {"texture_style_hud", 0, nullptr},
-                  {"texture_style_battle_hud", 0, nullptr},
-                  {"texture_style_text", 0, nullptr},
-                  {"texture_style_icon", 0, nullptr},
-                  {"texture_filter_portrait", 0, nullptr},
-                  {"texture_filter_menu_portrait", 0, nullptr},
-                  {"texture_filter_battle_portrait", 0, nullptr},
-                  {"portrait_set", 0, "original"},
-                  {"menu_portrait_set", 0, "original"},
-                  {"battle_portrait_set", 0, "original"},
-                  {"movie_replacements", 0, nullptr},
-                  {"present_shader", 0, ""},
-                  {"tv_color", 1, nullptr}, // a CRT set's colours: Japanese television's 9300 K white
-                  {"tv_white", 9300, nullptr},
-                  {"tv_phosphors", 0, nullptr},
-                  {"tv_tint", 0, nullptr},
-                  {"tv_saturation", 100, nullptr},
-                  {"tv_red", 100, nullptr},
-                  {"tv_green", 100, nullptr},
-                  {"tv_blue", 100, nullptr},
-                  {"interpolation", 0, nullptr},
-                  {"speedup", 0, nullptr},
-                  {"free_camera", 0, nullptr},
-                  {"first_person_look", 0, nullptr},
-                  {"depth_of_field", 0, nullptr},
-                  {"tilt_shift", 0, nullptr},
-                  {"lighting", 0, nullptr},
-                  {"glow", 0, nullptr},
-                  {"shadows", 0, nullptr},
-                  {"cloud_shadows", 0, nullptr},
-                  {"light_shafts", 0, nullptr},
-                  {"sun_glare", 0, nullptr},
-                  {"fog", 0, nullptr},
-                  {"color_grade", 0, nullptr},
-                  {"vignette", 0, nullptr},
-                  {"contrast_keep", 0, nullptr},
-                  {"bokeh", 0, nullptr},
-                  {"metal_sheen", 0, nullptr},
-                  {"water_glints", 0, nullptr},
-                  {"matte", 0, nullptr},
-                  {"film_grain", 0, nullptr},
-                  {"particles", 0, nullptr}}});
-    auto enhancedValues = [](bool hard, bool undub) -> std::vector<PresetValue> {
-        int reward = hard ? 300 : 100;
-        return {{"engine", ENGINE_ENHANCED, nullptr},
-                {"aspect", 0, "16:9"},
-                {"expanded_vertical", 1, nullptr},
-                {"scale", 0, nullptr},
-                {"widefill", 1, nullptr},
-                {"hdr_output", 1, nullptr},
-                {"hdr_paper_white", 168, nullptr},
-                {"upscale", 9, nullptr},
-                {"scene_msaa", 2, nullptr},          // 4x samples
-                {"texture_anisotropy", 3, nullptr},  // 8x filtering
-                {"vsync_wait", 1, nullptr},
-                {"display_lock", 1, nullptr},
-                {"display_lock_tolerance", 20, nullptr},
-                {"upscale_color", 1, nullptr},
-                {"depth_of_field", 2, nullptr},
-                {"depth_of_field_focus", 0, nullptr},
-                {"depth_of_field_dialogue", 1, nullptr},
-                {"tilt_shift", 2, nullptr},
-                {"lighting", 2, nullptr},
-                {"lighting_firelight", 1, nullptr},
-                {"lighting_characters", 1, nullptr},
-                {"glow", 2, nullptr},
-                {"shadows", 2, nullptr},
-                {"fog", 2, nullptr},
-                {"color_grade", 2, nullptr},
-                {"color_grade_area", 1, nullptr},
-                {"particles", 1, nullptr},
-                {"particle_size", 0, nullptr},
-                {"sun_glare", 2, nullptr},
-                {"particles_footsteps", 1, nullptr},
-                {"vignette", 2, nullptr},
-                {"contrast_keep", 3, nullptr},
-                {"bokeh", 2, nullptr},
-                {"metal_sheen", 0, nullptr},
-                {"water_glints", 1, nullptr},
-                {"light_shafts", 2, nullptr},
-                {"cloud_shadows", 2, nullptr},
-                {"present_filter", 0, nullptr},
-                {"present_movie_filter", 4, nullptr},
-                {"upscale_cpu_effects", 1, nullptr},
-                {"upscale_large", 0, nullptr},
-                {"geometry_precision", 1, nullptr},
-                {"perspective_textures", 1, nullptr},
-                {"geometry_slivers", 1, nullptr},
-                {"geometry_seam_guard", 1, nullptr},
-                {"texture_style_3d", 0, nullptr},
-                {"texture_style_sprite", 0, nullptr},
-                {"texture_style_hud", 0, nullptr},
-                {"texture_style_battle_hud", 0, nullptr},
-                {"texture_style_text", 0, nullptr},
-                {"texture_style_icon", 0, nullptr},
-                {"texture_filter_interface", TEXTURE_FILTER_NEAREST, nullptr},
-                {"texture_filter_portrait", 0, nullptr},
-                {"texture_filter_menu_portrait", 0, nullptr},
-                {"texture_filter_battle_portrait", 0, nullptr},
-                {"portrait_set", 0, "original"},
-                {"menu_portrait_set", 0, "original"},
-                {"battle_portrait_set", 0, "original"},
-                {"text_smooth", 0, nullptr},
-                {"present_shader", 0, ""},
-                {"present_movie_shader", 0, "builtin:movie-smooth.slangp"},
-                {"tv_color", 0, nullptr},
-                {"menu_scale", 100, nullptr},
-                {"menu_font_scale", 85, nullptr},
-                {"menu_dark", 1, nullptr},
-                {"menu_desc_autoscroll", 1, nullptr},
-                {"movie_replacements", 0, nullptr},
-                {"sprite_preload", 1, nullptr},
-                {"volume", 100, nullptr},
-                {"binaural_headphones", 0, nullptr},
-                {"audio_latency", 60, nullptr},
-                {"audio_latency_max", 150, nullptr},
-                {"japanese_battle_voices", undub ? 1 : 0, nullptr},
-                {"japanese_cutscene_audio", undub ? 1 : 0, nullptr},
-                {"cutscene_subtitles", undub ? 2 : 0, nullptr},
-                {"cutscene_caption_language", 0, "auto"}, // the Japanese translation track in the interface's language
-                {"cutscene_sound_captions", 0, nullptr},
-                {"cutscene_lyrics", 0, nullptr},
-                {"cutscene_invented_language", 0, nullptr},
-                {"jp_controls_us", 1, nullptr},
-                {"us_controls_jp", 0, nullptr},
-                {"auto_run", 0, nullptr},
-                {"pad_background", 0, nullptr},
-                {"pad_stick_dpad", 1, nullptr},
-                {"pad_stick_deadzone", 50, nullptr},
-                {"mouse_game", 0, nullptr},
-                {"mouse_point", 0, nullptr},
-                {"mouse_target", 0, nullptr},
-                {"mouse_camera", 0, nullptr},
-                {"free_camera", 1, nullptr},
-                {"free_camera_wall_transparency", 0, nullptr},
-                {"first_person_look", 1, nullptr},
-                {"first_person_navigation", 1, nullptr},
-                {"camera_invert_x", 0, nullptr},
-                {"camera_invert_y", 0, nullptr},
-                {"camera_turn_speed", 100, nullptr},
-                {"camera_tilt_speed", 100, nullptr},
-                {"camera_stick_deadzone", 20, nullptr},
-                {"vibration", 2, nullptr},
-                {"vibration_strength", 100, nullptr},
-                {"speedup", 1, nullptr},
-                {"ps1_frame_rate", 0, nullptr},
-                {"battle_speed", 0, nullptr},
-                {"field_speed", 0, nullptr},
-                {"speedup_transitions", 0, nullptr},
-                {"dialogue_backlog", 0, nullptr},
-                {"field60", 1, nullptr},
-                {"worldmap60", 1, nullptr},
-                {"battle60", 1, nullptr},
-                {"field60slow", 1, nullptr},
-                {"interpolation", 1, nullptr},
-                {"interpolation_hz", 60, nullptr},
-                {"original_bug_fixes", 1, nullptr},
-                {"deus_camera_fix", 1, nullptr},
-                {"uninterrupted_combos", 0, nullptr},
-                {"disable_battle_flashes", 0, nullptr},
-                {"difficulty", hard ? 1 : 0, nullptr},
-                {"enemy_hp", 100, nullptr},
-                {"enemy_attack", 100, nullptr},
-                {"enemy_ether", 100, nullptr},
-                {"enemy_defence", 100, nullptr},
-                {"enemy_ether_defence", 100, nullptr},
-                {"enemy_agility", 100, nullptr},
-                {"encounter_rate", hard ? 26 : 100, nullptr},
-                {"exp_multiplier", reward, nullptr},
-                {"gold_multiplier", reward, nullptr},
-                {"scripted_exp_multiplier", reward, nullptr},
-                {"scripted_gold_multiplier", reward, nullptr},
-                {"deathblow_learning", reward, nullptr},
-                {"enemy_info", 1, nullptr},
-                {"battle_retry", 1, nullptr},
-                {"text_speed", 1, nullptr},
-                {"text_hold_fast", 0, nullptr},
-                {"text_auto_advance", 0, nullptr},
-                {"rewind", 0, nullptr},  // off: capturing costs frame time
-                {"rewind_seconds", 120, nullptr},
-                {"rewind_interval", 2, nullptr},
-                {"rewind_budget", 1024, nullptr},
-                {"disc_swap", 1, nullptr},
-                {"pause_minimized", 0, nullptr}};
-    };
+                 faithful()});
     p.push_back({N_("Enhanced (Normal Mode)"),
                  N_("The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded vertical framing, "
                     "9x resolution, original artwork, 60 Hz modes, full HD-2D scene "
                     "effects, free and first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
                     "vanilla 100% encounter rate and rewards."),
-                 enhancedValues(false, false)});
+                 enhanced(false, false)});
     p.push_back({N_("Enhanced (Hard Mode)"),
                  N_("The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded vertical framing, "
                     "9x resolution, original artwork, 60 Hz modes, full HD-2D scene "
                     "effects, free and first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
                     "Hard difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning."),
-                 enhancedValues(true, false)});
+                 enhanced(true, false)});
     p.push_back({N_("Enhanced (Normal Mode, Undub)"),
                  N_("Enhanced (Normal Mode) with Japanese battle voices, Japanese cutscene audio and "
                     "Japanese-translation subtitles."),
-                 enhancedValues(false, true), true});
+                 enhanced(false, true), true});
     p.push_back({N_("Enhanced (Hard Mode, Undub)"),
                  N_("Enhanced (Hard Mode) with Japanese battle voices, Japanese cutscene audio and "
                     "Japanese-translation subtitles."),
-                 enhancedValues(true, true), true});
+                 enhanced(true, true), true});
     p.push_back({N_("Crisp Widescreen"),
                  N_("Clean modern presentation without post-processing: the Enhanced engine, 16:9 widescreen with "
                     "expanded vertical framing, Auto resolution, Nearest filter, 60 Hz modes, Speedup, and all "
                     "HD-2D scene effects off."),
-                 {{"engine", ENGINE_ENHANCED, nullptr},
-                  {"aspect", 0, "16:9"},
-                  {"expanded_vertical", 1, nullptr},
-                  {"upscale", 0, nullptr},
-                  {"present_filter", 0, nullptr},
-                  {"tv_color", 0, nullptr},
-                  {"field60", 1, nullptr},
-                  {"field60slow", 1, nullptr},
-                  {"worldmap60", 1, nullptr},
-                  {"battle60", 1, nullptr},
-                  {"speedup", 1, nullptr},
-                  {"depth_of_field", 0, nullptr},
-                  {"tilt_shift", 0, nullptr},
-                  {"lighting", 0, nullptr},
-                  {"glow", 0, nullptr},
-                  {"shadows", 0, nullptr},
-                  {"cloud_shadows", 0, nullptr},
-                  {"light_shafts", 0, nullptr},
-                  {"sun_glare", 0, nullptr},
-                  {"fog", 0, nullptr},
-                  {"color_grade", 0, nullptr},
-                  {"vignette", 0, nullptr},
-                  {"contrast_keep", 0, nullptr},
-                  {"bokeh", 0, nullptr},
-                  {"metal_sheen", 0, nullptr},
-                  {"water_glints", 0, nullptr},
-                  {"matte", 0, nullptr},
-                  {"film_grain", 0, nullptr},
-                  {"particles", 0, nullptr}}});
+                 listOf(crispValues)});
     p.push_back({N_("Enhanced 60 Hz"),
                  N_("The Enhanced engine with every 60 Hz mode on: fields (with their 20 and 15 fps rooms), the "
                     "world map and battles."),
-                 {{"engine", ENGINE_ENHANCED, nullptr},
-                  {"field60", 1, nullptr},
-                  {"field60slow", 1, nullptr},
-                  {"worldmap60", 1, nullptr},
-                  {"battle60", 1, nullptr}}});
+                 listOf(enhanced60Values)});
     p.push_back({N_("Performance"),
                  N_("For integrated GPUs and handhelds: 2x resolution, the large surfaces at half of it, no "
                     "high-resolution pause blur (a CPU effect), no shader, HD-2D effects off, motion shown at 60 Hz, "
                     "and the game thread sleeping between frames."),
-                 {{"upscale", 2, nullptr},
-                  {"upscale_large", 1, nullptr},
-                  {"upscale_cpu_effects", 0, nullptr},
-                  {"present_shader", 0, ""},
-                  {"interpolation_hz", 60, nullptr},
-                  {"vsync_wait", 0, nullptr},
-                  {"depth_of_field", 0, nullptr},
-                  {"tilt_shift", 0, nullptr},
-                  {"lighting", 0, nullptr},
-                  {"glow", 0, nullptr},
-                  {"shadows", 0, nullptr},
-                  {"cloud_shadows", 0, nullptr},
-                  {"light_shafts", 0, nullptr},
-                  {"sun_glare", 0, nullptr},
-                  {"fog", 0, nullptr},
-                  {"color_grade", 0, nullptr},
-                  {"vignette", 0, nullptr},
-                  {"contrast_keep", 0, nullptr},
-                  {"bokeh", 0, nullptr},
-                  {"metal_sheen", 0, nullptr},
-                  {"water_glints", 0, nullptr},
-                  {"matte", 0, nullptr},
-                  {"film_grain", 0, nullptr},
-                  {"particles", 0, nullptr}}});
+                 listOf(performanceValues)});
     p.push_back({N_("Streaming"),
                  N_("More sound queued ahead (100 ms, growing up to 250 ms), so capture and streaming software "
                     "and busy machines do not make it crackle."),
-                 {{"audio_latency", 100, nullptr}, {"audio_latency_max", 250, nullptr}}});
+                 listOf(streamingValues)});
     return p;
 }
 
@@ -1809,7 +2630,7 @@ struct Change {
 std::vector<Change> changesOf(int preset) {
     std::vector<Change> out;
     auto consider = [&](const Spec* s, int value, const char* text) {
-        if (s == nullptr) return;
+        if (s == nullptr || !s->tracked) return;
         if (s->text()) {
             const char* now = s->getText();
             if (strcmp(now ? now : "", text ? text : "") != 0) out.push_back({s, 0, text ? text : ""});
@@ -1841,13 +2662,41 @@ void askPreset(int i) {
     askWanted = true;
 }
 
-bool checkMissingJapaneseDiscs(const char* startingImage) {
+bool checkMissingJapaneseDiscs(int preset, const char* startingImage) {
     const auto& builtIn = presets();
-    bool required = asking >= 0 && asking < (int)builtIn.size() && builtIn[asking].requiresJapaneseDiscs;
+    bool required = preset >= 0 && preset < (int)builtIn.size() && builtIn[preset].requiresJapaneseDiscs;
     for (int disc = 1; disc <= 2; disc++) {
         missingJapaneseDisc[disc - 1] = required && !regionalSourceFoundBeside(disc, startingImage);
     }
     return missingJapaneseDisc[0] || missingJapaneseDisc[1];
+}
+
+// A preset's changes made (its confirmation's Apply).
+void applyChanges(int preset, const std::vector<Change>& changes) {
+    const char* name = preset < (int)presets().size() ? presets()[preset].name : "mine";
+    for (const Change& c : changes) {
+        if (c.spec->text()) c.spec->setText(c.text.c_str());
+        else c.spec->set(c.spec->arg, c.value);
+        fprintf(stderr, "ui: preset %s: %s = %s\n", name, c.spec->key.c_str(),
+                c.spec->text() ? c.text.c_str() : std::to_string(c.value).c_str());
+    }
+    settingsSave();
+}
+
+// "Reset all to defaults": every setting the table knows, a device's own too (HDR, MSAA, the
+// touch pad: "Save my current setup" leaves those), each row that shows its own Reset. It leaves
+// the window (Fullscreen, and its size: not tracked), the settings only their own rows reset
+// (rowOnly: the Beetle PSX pack's order, Perfect Works), and the keys the table names without
+// tracking them, whose rows have no Reset either (xg-89ft.29): the interface language, the disc,
+// BIOS, text and movie source images, the packs' folders, the game text's languages, the speed and
+// overlay keys, the update check (sections.cpp, gametext.cpp, diagnostics.cpp, movies.cpp,
+// shaders.cpp and updates.cpp rows), and the saves.
+int resetAllChanged() {
+    int n = 0;
+    for (const Spec& s : table()) {
+        if (s.resetAll && s.isChanged()) n++;
+    }
+    return n;
 }
 
 void saveCurrentPreset() {
@@ -1965,7 +2814,7 @@ void presetRows(bool compact, const char* startingImage) {
     emitTail();
     closeTable();
     if (askWanted) {
-        checkMissingJapaneseDiscs(startingImage);
+        checkMissingJapaneseDiscs(asking, startingImage);
         ImGui::OpenPopup("##presetask");
         askWanted = false;
     }
@@ -1997,9 +2846,10 @@ void presetRows(bool compact, const char* startingImage) {
             ImGui::BeginChild("##presetchanges", ImVec2(0, maxH), ImGuiChildFlags_None);
         }
         for (const Change& c : changes) {
-            std::string to = c.spec->text() ? c.text : c.spec->show(c.value);
+            std::string to = c.spec->text() ? c.spec->showText(c.text.c_str()) : c.spec->show(c.value);
             char line[400];
-            snprintf(line, sizeof line, "%s: %s -> %s%s", tr(c.spec->label), c.spec->showNow().c_str(),
+            snprintf(line, sizeof line, "%s: %s -> %s%s", tr(c.spec->title != nullptr ? c.spec->title : c.spec->label),
+                     c.spec->showNow().c_str(),
                      to.empty() ? tr("none") : to.c_str(), c.spec->key == "engine" ? tr(" (at the next launch)") : "");
             ImGui::PushStyleColor(ImGuiCol_Text, skin::textHint);
             textLines(line);
@@ -2008,14 +2858,8 @@ void presetRows(bool compact, const char* startingImage) {
         if (scrolled) ImGui::EndChild();
         bool canApply = !changes.empty() && !missingDiscs;
         ImGui::BeginDisabled(!canApply);
-        if (ImGui::Button(tr("Apply")) && canApply && !checkMissingJapaneseDiscs(startingImage)) {
-            for (const Change& c : changes) {
-                if (c.spec->text()) c.spec->setText(c.text.c_str());
-                else c.spec->set(c.spec->arg, c.value);
-                fprintf(stderr, "ui: preset %s: %s = %s\n", asking < count ? presets()[asking].name : "mine",
-                        c.spec->key.c_str(), c.spec->text() ? c.text.c_str() : std::to_string(c.value).c_str());
-            }
-            settingsSave();
+        if (ImGui::Button(tr("Apply")) && canApply && !checkMissingJapaneseDiscs(asking, startingImage)) {
+            applyChanges(asking, changes);
             bool engineChanged = false;
             for (const Change& c : changes) engineChanged |= c.spec->key == "engine";
             if (compact) {
@@ -2041,11 +2885,22 @@ void presetRows(bool compact, const char* startingImage) {
     }
 }
 
-void resetAllRow() {
-    int changedTotal = 0;
+int resetAllToDefaults() {
+    int n = 0;
     for (const Spec& s : table()) {
-        if (s.mine && s.isChanged()) changedTotal++;
+        if (s.resetAll && s.isChanged()) {
+            fprintf(stderr, "ui: reset %s (%s -> %s)\n", s.key.c_str(), s.showNow().c_str(), s.showDefault().c_str());
+            s.restore();
+            n++;
+        }
     }
+    settingsSave();
+    fprintf(stderr, "ui: reset all: %d settings\n", n);
+    return n;
+}
+
+void resetAllRow() {
+    int changedTotal = resetAllChanged();
     if (plain()) {
         markBlock();
         ImGui::BeginDisabled(changedTotal == 0);
@@ -2059,7 +2914,8 @@ void resetAllRow() {
             ImGui::Text(tr("(%d changed)"), changedTotal);
             ImGui::PopStyleColor();
         }
-        hint("Restores every port setting to its default value (disc paths, BIOS and saves stay untouched).");
+        hint("Restores every setting whose description says it is changed from the default, except Fullscreen. "
+             "Disc and BIOS images, pack folders, the interface language and saves stay as they are.");
     }
     if (indexing()) return;
     closeTable();
@@ -2073,14 +2929,7 @@ void resetAllRow() {
                  changedTotal == 1 ? "" : "s");
         textLines(title);
         if (ImGui::Button(tr("Reset all"))) {
-            int n = 0;
-            for (const Spec& s : table()) {
-                if (s.mine && s.isChanged()) {
-                    s.restore();
-                    n++;
-                }
-            }
-            settingsSave();
+            int n = resetAllToDefaults();
             snprintf(presetMessage, sizeof presetMessage, tr("Reset %d setting%s to defaults."), n, n == 1 ? "" : "s");
             presetError = false;
             sfx::play(sfx::CHOOSE);
@@ -2093,6 +2942,31 @@ void resetAllRow() {
         }
         ImGui::EndPopup();
     }
+}
+
+bool applyPresetNamed(const char* name) {
+    int count = (int)presets().size();
+    int i = 0;
+    while (i < count && strcmp(presets()[i].name, name) != 0) i++;
+    bool haveMine = settingsGet(MINE_KEY) != nullptr && settingsGet(MINE_KEY)[0] != '\0';
+    if (i == count && !(haveMine && strcmp(name, "My setup") == 0)) {
+        fprintf(stderr, "ui: no preset '%s'\n", name);
+        return false;
+    }
+    if (checkMissingJapaneseDiscs(i, nullptr)) {
+        fprintf(stderr, "ui: preset %s needs the Japanese discs\n", name);
+        return false;
+    }
+    std::vector<Change> changes = changesOf(i);
+    applyChanges(i, changes);
+    fprintf(stderr, "ui: preset %s applied: %d settings changed\n", name, (int)changes.size());
+    return true;
+}
+
+int saveMySetup() {
+    int n = saveMine();
+    fprintf(stderr, "ui: my setup saved (%d settings)\n", n);
+    return n;
 }
 
 } // namespace opt

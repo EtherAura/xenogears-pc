@@ -42,6 +42,13 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# packaging/ at a public tree's root; tools/publish/repo-port/packaging/ in the development repository
+_PACKAGING = ROOT / "packaging"
+if not (_PACKAGING / "release_version.py").is_file():
+    _PACKAGING = ROOT / "tools" / "publish" / "repo-port" / "packaging"
+sys.path.append(str(_PACKAGING))
+import release_version  # noqa: E402 (the release version's one definition)
+
 PACKAGE = "xenogears-pc"
 DOC = "usr/share/doc/xenogears-pc"
 ICON = "usr/share/icons/hicolor/scalable/apps/xenogears.svg"
@@ -50,7 +57,6 @@ DESKTOP = "usr/share/applications/xenogears.desktop"
 RELEASE = "usr/share/xenogears-pc/release.txt"
 # The executable's two state schemas, the Original engine's and the Enhanced engine's (port/cmake/deb.cmake).
 SCHEMAS = ("usr/share/xenogears-pc/xenogears.xgschema", "usr/share/xenogears-pc/xenogears-enhanced.xgschema")
-RELEASE_VERSION = re.compile(r"20[0-9][0-9]\.(0[1-9]|1[0-2])\.(0|[1-9][0-9]*)")  # a release's (port/cmake/deb.cmake)
 LICENCES = {"COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt"}
 OPTIONAL_LICENCES = {"LICENSE-glslang.txt": "glslang", "LICENSE-dav1d.txt": "dav1d"}
 
@@ -121,7 +127,7 @@ def expected_files(build: Path) -> tuple[str, set[str]]:
     need = {exe, ICON, DESKTOP} | {f"{DOC}/{name}" for name in LICENCES}
     if cache.get("XG_STATE_SCHEMA", "ON") == "ON":
         need.update(SCHEMAS)  # (XG_STATE_SCHEMA: on unless turned off; one schema per engine)
-    if RELEASE_VERSION.fullmatch(cache.get("XG_PACKAGE_VERSION", "")):
+    if release_version.valid(cache.get("XG_PACKAGE_VERSION", "")):
         need.add(RELEASE)  # a release's version: what the in-app updater reads (port/cmake/deb.cmake)
     linked = {"glslang": not cache.get("glslang_DIR", "NOTFOUND").endswith("NOTFOUND")
               and cache.get("XG_GLSLANG", "ON") == "ON",

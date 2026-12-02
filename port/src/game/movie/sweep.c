@@ -13,10 +13,9 @@
  */
 #include "common.h"
 #include "main/filesystem.h"
+#include "pc_host.h"
+#include "pc_game.h"
 
-int portSweepEnabled(void);
-void portSweepLog(const char* tag, const int* values, int count);
-const char* portOption(const char* name);
 extern u16 movieRequestEndFrame; /* the end frame of a type 0x80 movie (field scripts set it) */
 
 void pcMovieStartOption(void) {

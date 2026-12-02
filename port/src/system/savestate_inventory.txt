@@ -535,6 +535,7 @@ system/net.c * host networking (netplay)
 system/netplay.c * host netplay: an input source, like the pads' devices
 system/netplay_launch.c * host netplay: the session the menu started, a process of its own
 system/options.c softResetPending host the live F1 reset request
+system/options.c session host an online session's start (netplay.c): the session's terms, never a state's (states are off in a session)
 system/options.c start state
 system/overlay_cd.c * host XG_OVERLAY_CD (states refused in that mode)
 system/pad.c actuator state
@@ -600,9 +601,12 @@ system/spu.c transferAddr state
 system/spu.c transferCallback state
 system/spu.c transferMode state
 system/stall.c * host the stall watchdog
+system/stateanchor.c * host save states: the anchor, the last safe point's state kept in memory (never in a state)
 system/statefile.c * host save state files
+system/stateharness.c * host save states: the headless harness's requests (XG_STATE_SAVE ...)
 system/statepad.c * host save states' gamepad chords: the setting and the player's hands (never in a state)
 system/stateportable.c * host portable slots: this build's state schema, read once and kept (never in a state)
+system/stateslots.c * host save states: the writer thread and the slots' files (on disk, never in a state)
 system/release.c * host which release this copy is and how it was installed (its release.txt, read once at start)
 update/update_check.c * host the update check (XG_UPDATER): its setting's state, the check thread and what it found
 update/update_fetch.c * host the update check's fetcher (libcurl loaded at run time)
@@ -636,3 +640,6 @@ system/hw.c hwGameSafePoints derived the game's own safe points, a counter ps1ti
 system/hw.c ps1timeSitesOn host XG_PS1TIME_SITES
 gpu/prim.c pcPrimLinkCount derived the PS1 time model's addPrim count (ps1time.c takes and clears it)
 gpu/prim.c pcPrimLinkOn derived whether that counts, set by ps1time.c's refresh
+gpu/vk_present.c * host Vulkan presentation: the swapchain, the presentation worker, host presentation's pacing
+gpu/vk_scene.c * host Vulkan: the scene's images and pipelines, and their build thread
+gpu/vk_interpolation.c * host Vulkan: smooth motion's capture images and replay sets

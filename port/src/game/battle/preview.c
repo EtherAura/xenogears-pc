@@ -5,6 +5,8 @@
 #include "main/game_state.h"
 #include "main/filesystem.h"
 #include "main/memory.h"
+#include "pc_game.h"
+#include "preview.h"
 
 extern u8 battleConfigs[];
 extern u8 battleMusic[];
@@ -46,7 +48,6 @@ void battlePreviewEndFrame(void) {
     if (previewCapture)
         previewCapture(previewCaptureData, 1, battleBssBlock.m8C50_currentRenderStruct->m0_drawEnv.ofs[1]);
 }
-void mapsStartKernel(void);
 void initGraphicsForBattle(void);
 void battleMain(void);
 void battleRender(void);
@@ -79,10 +80,6 @@ s32 battlePreviewAbility(s32 value) {
 s32 battlePreviewHide(SpriteActorCore *core) {
     return previewOwned && !previewFull && core != battleBssBlock.m8C8C_spriteActorCores[previewActor];
 }
-s32 battlePreviewOwned(void) {
-    return previewOwned;
-}
-
 s32 battlePreviewLoading(void) {
     return previewLoading;
 }

@@ -5,14 +5,18 @@
  *   - the setting: ask (default), on, off and the words settings.ini takes;
  *   - a manifest judged: newer, the same, older, skipped, its switch off, a
  *     changed byte, another key's signature, the build's own keys (which do
- *     not trust the fixture), a signed text that is no manifest;
+ *     not trust the fixture), a signed text that is no manifest; one dated
+ *     before the newest this copy has read (a replay), one with no date once
+ *     a dated one was read, one whose min= is above this copy: refused;
  *   - a whole check: both files from the base URL; a missing manifest or
  *     signature, a failure, a release published between the two requests;
  *   - the rules: no check in a development build, a headless run, while ask
  *     or off; once a day; the clock gone back; the question only while ask;
  *   - the background check: off and ask make no request at all; on makes two
  *     and keeps what it found (update_available) for the next start, where an
- *     older or skipped one is forgotten; Check now; skip this version;
+ *     older or skipped one is forgotten; Check now; skip this version; the
+ *     newest manifest date kept (update_manifest_date), an older manifest
+ *     served after it refused and what was found kept;
  *   - the base URL: the latest release's, XG_UPDATE_URL (https only);
  *   - the process ending with a check under way.
  *
@@ -95,19 +99,35 @@ static void base64(const uint8_t* in, size_t n, char* out) {
     out[o] = '\0';
 }
 
-/* A manifest as packaging/update_manifest.py writes one (one stand-in asset), and its signature line. */
-static void manifest(char* out, size_t size, const char* version, int updates) {
+/* A manifest as packaging/update_manifest.py writes one (one stand-in asset): a day release's version= its
+ * legacy form, then release=; date= (0: none, as the manifests before dates), min= ("" or NULL: none). */
+static void manifestDated(char* out, size_t size, const char* version, int updates, long long date, const char* min) {
+    char legacy[16], names[64], dated[32] = "", floor[32] = "";
+    CHECK(releaseLegacyVersion(version, legacy, sizeof legacy));
+    if (strcmp(legacy, version) == 0) {
+        snprintf(names, sizeof names, "version=%s\n", version);
+    } else {
+        snprintf(names, sizeof names, "version=%s\nrelease=%s\n", legacy, version);
+    }
+    if (date > 0) snprintf(dated, sizeof dated, "date=%lld\n", date);
+    if (min != NULL && min[0] != '\0') snprintf(floor, sizeof floor, "min=%s\n", min);
     snprintf(out, size,
              "# xenogears-pc's update manifest (a test's)\n"
              "format=1\n"
-             "version=%s\n"
+             "%s%s%s"
              "page=https://github.com/EtherAura/xenogears-pc/releases/tag/v%s\n"
              "download=https://github.com/EtherAura/xenogears-pc/releases/download/v%s/\n"
              "updates=%s\n"
              "asset=tarball linux-x86_64 53 "
              "154628ca365a54c235257b1a6291d7e0d64fc4746d9e3901e27549dd4ffb488f00743347567dfa3d11eac4e92427b71e1b11254beeffae49909f8dfa795608f4"
              " xenogears-pc-%s-linux-x86_64.tar.gz\n",
-             version, version, version, updates ? "on" : "off", version);
+             names, dated, floor, version, version, updates ? "on" : "off", version);
+}
+
+#define MADE 1796083200LL /* the stand-in manifests' date= (seconds since 1970) */
+
+static void manifest(char* out, size_t size, const char* version, int updates) {
+    manifestDated(out, size, version, updates, MADE, NULL);
 }
 
 static void sign(const char* text, const uint8_t* sk, const uint8_t* pk, char* out, size_t size) {
@@ -159,10 +179,14 @@ static long slow(const char* url, char* buf, size_t max, char* why, size_t whySi
     return fake(url, buf, max, why, whySize);
 }
 
-static void serve(const char* version, int updates) {
+static void serveDated(const char* version, int updates, long long date) {
     memset(&F, 0, sizeof F);
-    manifest(F.text, sizeof F.text, version, updates);
+    manifestDated(F.text, sizeof F.text, version, updates, date, NULL);
     sign(F.text, secretKey, publicKey, F.sig, sizeof F.sig);
+}
+
+static void serve(const char* version, int updates) {
+    serveDated(version, updates, MADE);
 }
 
 /* ---- the background check -------------------------------------------------------------------- */
@@ -219,7 +243,8 @@ int main(int argc, char** argv) {
     /* Nothing of the player's: no settings file, none of their XG_UPDATE_* overrides. */
     setVar("XG_SETTINGS", "none");
     static const char* const OURS[] = {"XG_UPDATE_CHECK", "XG_UPDATE_LAST", "XG_UPDATE_AVAILABLE", "XG_UPDATE_PAGE",
-                                       "XG_UPDATE_SKIP", "XG_UPDATE_URL", "XG_UPDATE_SHOW", "XG_HEADLESS"};
+                                       "XG_UPDATE_SKIP", "XG_UPDATE_MANIFEST_DATE", "XG_UPDATE_URL", "XG_UPDATE_SHOW",
+                                       "XG_HEADLESS"};
     for (size_t i = 0; i < sizeof OURS / sizeof OURS[0]; i++) setVar(OURS[i], NULL);
     if (argc == 3 && (strcmp(argv[1], "--fetch") == 0 || strcmp(argv[1], "--check") == 0)) return manual(argc, argv);
     if (argc != 1) {
@@ -253,56 +278,87 @@ int main(int argc, char** argv) {
     char text[4096], sig[512], other[512];
     UpdateStatus st;
     memset(&st, 0, sizeof st);
-    manifest(text, sizeof text, "2026.12.3", 1);
+    manifest(text, sizeof text, "2026.12.03.0", 1);
     sign(text, secretKey, publicKey, sig, sizeof sig);
     size_t n = strlen(text), sn = strlen(sig);
-    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.11.27", NULL, &st) == UPDATE_NEWER);
-    CHECK(strcmp(st.version, "2026.12.3") == 0);
-    CHECK(strcmp(st.page, "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.3") == 0);
-    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.12.3", NULL, &st) == UPDATE_LATEST);
-    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2027.01.0", NULL, &st) == UPDATE_LATEST);
-    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.11.27", "2026.12.3", &st) == UPDATE_SKIPPED);
-    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.11.27", "2026.12.2", &st) == UPDATE_NEWER);
-    CHECK(updateJudge(text, n, sig, sn, NULL, 0, "2026.11.27", NULL, &st) == UPDATE_UNTRUSTED); /* the build's keys */
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.11.27", NULL, 0, &st) == UPDATE_NEWER);
+    CHECK(strcmp(st.version, "2026.12.03.0") == 0);
+    CHECK(strcmp(st.page, "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.03.0") == 0);
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.12.03.0", NULL, 0, &st) == UPDATE_LATEST);
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2027.01.01.0", NULL, 0, &st) == UPDATE_LATEST);
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.11.27", "2026.12.03.0", 0, &st) == UPDATE_SKIPPED);
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.11.27", "2026.12.02.0", 0, &st) == UPDATE_NEWER);
+    CHECK(updateJudge(text, n, sig, sn, NULL, 0, "2026.11.27", NULL, 0, &st) == UPDATE_UNTRUSTED); /* the build's keys */
     CHECK(strstr(st.why, "no key this build trusts") != NULL && st.version[0] == '\0');
     sign(text, otherSecret, otherPublic, other, sizeof other);
-    CHECK(updateJudge(text, n, other, strlen(other), trusted, 1, "2026.11.27", NULL, &st) == UPDATE_UNTRUSTED);
+    CHECK(updateJudge(text, n, other, strlen(other), trusted, 1, "2026.11.27", NULL, 0, &st) == UPDATE_UNTRUSTED);
     text[n - 3] ^= 1; /* a byte of the asset's name */
-    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.11.27", NULL, &st) == UPDATE_UNTRUSTED);
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.11.27", NULL, 0, &st) == UPDATE_UNTRUSTED);
     CHECK(strstr(st.why, "does not match") != NULL);
-    manifest(text, sizeof text, "2026.12.3", 0);
+    manifest(text, sizeof text, "2026.12.03.0", 0);
     sign(text, secretKey, publicKey, sig, sizeof sig);
-    CHECK(updateJudge(text, strlen(text), sig, strlen(sig), trusted, 1, "2026.11.27", NULL, &st) == UPDATE_NOT_OFFERED);
-    CHECK(strcmp(st.version, "2026.12.3") == 0);
-    snprintf(text, sizeof text, "format=2\nversion=2026.12.3\n");
+    CHECK(updateJudge(text, strlen(text), sig, strlen(sig), trusted, 1, "2026.11.27", NULL, 0, &st) == UPDATE_NOT_OFFERED);
+    CHECK(strcmp(st.version, "2026.12.03.0") == 0);
+    snprintf(text, sizeof text, "format=2\nversion=2026.12.03.0\n");
     sign(text, secretKey, publicKey, sig, sizeof sig);
-    CHECK(updateJudge(text, strlen(text), sig, strlen(sig), trusted, 1, "2026.11.27", NULL, &st) == UPDATE_BAD_MANIFEST);
+    CHECK(updateJudge(text, strlen(text), sig, strlen(sig), trusted, 1, "2026.11.27", NULL, 0, &st) == UPDATE_BAD_MANIFEST);
+
+    /* Its date= against the newest this copy has read (a replay refused), and its min= against this copy. */
+    manifest(text, sizeof text, "2026.12.03.0", 1);
+    sign(text, secretKey, publicKey, sig, sizeof sig);
+    n = strlen(text), sn = strlen(sig);
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.11.27", NULL, MADE - 1, &st) == UPDATE_NEWER && st.date == MADE);
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.11.27", NULL, MADE, &st) == UPDATE_NEWER); /* the same one */
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.11.27", NULL, MADE + 1, &st) == UPDATE_REFUSED);
+    CHECK(strstr(st.why, "older than one this copy has read") != NULL && st.date == MADE);
+    CHECK(strcmp(st.version, "2026.12.03.0") == 0); /* trusted and read: named, not offered */
+    manifest(text, sizeof text, "2026.12.03.0", 0); /* refused before its switch is looked at */
+    sign(text, secretKey, publicKey, sig, sizeof sig);
+    CHECK(updateJudge(text, strlen(text), sig, strlen(sig), trusted, 1, "2026.11.27", NULL, MADE + 1, &st) == UPDATE_REFUSED);
+    manifestDated(text, sizeof text, "2026.12.03.0", 1, 0, NULL); /* made before dates */
+    sign(text, secretKey, publicKey, sig, sizeof sig);
+    CHECK(updateJudge(text, strlen(text), sig, strlen(sig), trusted, 1, "2026.11.27", NULL, 0, &st) == UPDATE_NEWER);
+    CHECK(st.date == 0);
+    CHECK(updateJudge(text, strlen(text), sig, strlen(sig), trusted, 1, "2026.11.27", NULL, 1, &st) == UPDATE_REFUSED);
+    CHECK(strstr(st.why, "has no date") != NULL);
+    manifestDated(text, sizeof text, "2026.12.03.0", 1, MADE, "2026.12.01.0");
+    sign(text, secretKey, publicKey, sig, sizeof sig);
+    n = strlen(text), sn = strlen(sig);
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.11.40", NULL, 0, &st) == UPDATE_REFUSED); /* below min= */
+    CHECK(strstr(st.why, "from 2026.12.01.0 on only (this is 2026.11.40)") != NULL);
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.12.01.0", NULL, 0, &st) == UPDATE_NEWER); /* min= itself */
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.12.02.5", NULL, 0, &st) == UPDATE_NEWER);
+    CHECK(updateJudge(text, n, sig, sn, trusted, 1, "2026.12.03.0", NULL, 0, &st) == UPDATE_LATEST);
+    manifestDated(text, sizeof text, "2026.12.03.0", 1, MADE, "2026.11.9");
+    sign(text, secretKey, publicKey, sig, sizeof sig);
+    CHECK(updateJudge(text, strlen(text), sig, strlen(sig), trusted, 1, "2026.11.27", NULL, 0, &st) == UPDATE_NEWER);
+    CHECK(updateJudge(text, strlen(text), sig, strlen(sig), trusted, 1, "2026.11.8", NULL, 0, &st) == UPDATE_REFUSED);
 
     /* A whole check. */
     const char* base = "https://example.invalid/latest/";
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     CHECK(updateCheckWith(fake, base, trusted, 1, "2026.11.27", NULL, &st) == UPDATE_NEWER);
     CHECK(F.calls == 2);
     CHECK(strcmp(F.urls[0], "https://example.invalid/latest/xenogears-pc-update.txt") == 0);
     CHECK(strcmp(F.urls[1], "https://example.invalid/latest/xenogears-pc-update.txt.sig") == 0);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.textStatus = -2;
     CHECK(updateCheckWith(fake, base, trusted, 1, "2026.11.27", NULL, &st) == UPDATE_NO_MANIFEST && F.calls == 1);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.textStatus = -1;
     CHECK(updateCheckWith(fake, base, trusted, 1, "2026.11.27", NULL, &st) == UPDATE_FAILED && F.calls == 1);
     CHECK(strstr(st.why, "Could not resolve host") != NULL);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.sigStatus = -2;
     CHECK(updateCheckWith(fake, base, trusted, 1, "2026.11.27", NULL, &st) == UPDATE_UNTRUSTED && F.calls == 4);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.sigStatus = -1;
     CHECK(updateCheckWith(fake, base, trusted, 1, "2026.11.27", NULL, &st) == UPDATE_FAILED && F.calls == 2);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.badSigs = 1; /* the next release's signature with this one's manifest, once */
     sign("another release's manifest", secretKey, publicKey, F.wrongSig, sizeof F.wrongSig);
     CHECK(updateCheckWith(fake, base, trusted, 1, "2026.11.27", NULL, &st) == UPDATE_NEWER && F.calls == 4);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.badSigs = 2;
     sign("another release's manifest", secretKey, publicKey, F.wrongSig, sizeof F.wrongSig);
     CHECK(updateCheckWith(fake, base, trusted, 1, "2026.11.27", NULL, &st) == UPDATE_UNTRUSTED && F.calls == 4);
@@ -310,45 +366,45 @@ int main(int argc, char** argv) {
 
     /* The backup address: asked only when the first folder has no answer (a failure, no manifest). */
     const char* backup = "https://backup.invalid/update/";
-    serve("2026.12.3", 1);
-    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_NEWER);
+    serve("2026.12.03.0", 1);
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, 0, &st, NULL) == UPDATE_NEWER);
     CHECK(F.calls == 2 && strstr(st.why, "backup") == NULL); /* the first answered */
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.down = base;
     F.downStatus = -1;
-    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_NEWER);
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, 0, &st, NULL) == UPDATE_NEWER);
     CHECK(F.calls == 3 && strcmp(F.urls[1], "https://backup.invalid/update/xenogears-pc-update.txt") == 0);
     CHECK(strcmp(F.urls[2], "https://backup.invalid/update/xenogears-pc-update.txt.sig") == 0);
-    CHECK(strstr(st.why, "(from the backup address)") != NULL && strcmp(st.version, "2026.12.3") == 0);
-    serve("2026.12.3", 1);
+    CHECK(strstr(st.why, "(from the backup address)") != NULL && strcmp(st.version, "2026.12.03.0") == 0);
+    serve("2026.12.03.0", 1);
     F.down = base;
     F.downStatus = -2; /* the folder there, the manifest not: the repository's releases gone */
-    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_NEWER);
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, 0, &st, NULL) == UPDATE_NEWER);
     CHECK(F.calls == 3);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.textStatus = -1; /* no answer anywhere: the first folder's outcome, both reasons */
-    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_FAILED);
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, 0, &st, NULL) == UPDATE_FAILED);
     CHECK(F.calls == 2 && strstr(st.why, "latest/xenogears-pc-update.txt") != NULL);
     CHECK(strstr(st.why, "; the backup address: https://backup.invalid/") != NULL);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.textStatus = -2;
-    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_NO_MANIFEST);
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, 0, &st, NULL) == UPDATE_NO_MANIFEST);
     CHECK(F.calls == 2);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.down = base;
     F.downStatus = -1;
     F.badSigs = 2; /* the backup's answer is untrusted: that is its outcome */
     sign("another release's manifest", secretKey, publicKey, F.wrongSig, sizeof F.wrongSig);
-    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_UNTRUSTED);
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, 0, &st, NULL) == UPDATE_UNTRUSTED);
     CHECK(F.calls == 5);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.badSigs = 2; /* the first's answer untrusted: an answer, the backup not asked */
     sign("another release's manifest", secretKey, publicKey, F.wrongSig, sizeof F.wrongSig);
-    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_UNTRUSTED);
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, 0, &st, NULL) == UPDATE_UNTRUSTED);
     CHECK(F.calls == 4);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.textStatus = -1;
-    CHECK(updateCheckFrom(fake, base, NULL, trusted, 1, "2026.11.27", NULL, &st, NULL) == UPDATE_FAILED);
+    CHECK(updateCheckFrom(fake, base, NULL, trusted, 1, "2026.11.27", NULL, 0, &st, NULL) == UPDATE_FAILED);
     CHECK(F.calls == 1); /* no backup address */
 
     /* The rules, in a release (a tarball). */
@@ -381,14 +437,14 @@ int main(int argc, char** argv) {
     settingsSet("update_check", "on");
     settingsUnset("update_last");
     CHECK(!updateDue(now));
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     CHECK(!updateStart(0) && !updateStart(1) && F.calls == 0);
 
     /* The background check: no request while off or ask. The fake's manifest is signed by the
      * fixture key, which the build does not trust: these checks end untrusted, which is enough to
      * count requests and see what is kept; what is found is judged above. */
     useRelease(path, "version=2026.11.27\nkind=tarball\n");
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     settingsUnset("update_last");
     settingsSet("update_check", "off");
     CHECK(!updateStart(0) && !updateStart(1));
@@ -408,7 +464,7 @@ int main(int argc, char** argv) {
     CHECK(updateStart(1)); /* Check now */
     s = finish();
     CHECK(F.calls == 8 && s->forced);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.textStatus = -2;
     CHECK(updateStart(1));
     s = finish();
@@ -419,14 +475,14 @@ int main(int argc, char** argv) {
      * (update_available, update_page); a later check that finds this copy the latest, the switch off
      * or the version skipped forgets it. */
     updateTestWith(fake, (const uint8_t (*)[32])trusted, 1);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     CHECK(updateStart(1));
     s = finish();
-    CHECK(s->outcome == UPDATE_NEWER && F.calls == 2 && strcmp(s->available, "2026.12.3") == 0);
-    CHECK(strcmp(s->availablePage, "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.3") == 0);
-    CHECK(strcmp(settingsGet("update_available"), "2026.12.3") == 0);
+    CHECK(s->outcome == UPDATE_NEWER && F.calls == 2 && strcmp(s->available, "2026.12.03.0") == 0);
+    CHECK(strcmp(s->availablePage, "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.03.0") == 0);
+    CHECK(strcmp(settingsGet("update_available"), "2026.12.03.0") == 0);
     CHECK(strcmp(settingsGet("update_page"), s->availablePage) == 0);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     F.down = UPDATE_DEFAULT_URL; /* GitHub with no answer: the backup address's manifest, trusted the same way */
     F.downStatus = -1;
     CHECK(updateStart(1));
@@ -437,48 +493,69 @@ int main(int argc, char** argv) {
     CHECK(updateStart(1));
     s = finish();
     CHECK(s->outcome == UPDATE_LATEST && s->available[0] == '\0' && settingsGet("update_available") == NULL);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     CHECK(updateStart(1) && finish()->available[0] != '\0');
-    serve("2026.12.3", 0);
+    serve("2026.12.03.0", 0);
     CHECK(updateStart(1));
     s = finish();
     CHECK(s->outcome == UPDATE_NOT_OFFERED && s->available[0] == '\0' && settingsGet("update_page") == NULL);
-    settingsSet("update_skip", "2026.12.3");
-    serve("2026.12.3", 1);
+    settingsSet("update_skip", "2026.12.03.0");
+    serve("2026.12.03.0", 1);
     CHECK(updateStart(1));
     s = finish();
     CHECK(s->outcome == UPDATE_SKIPPED && s->available[0] == '\0');
     settingsUnset("update_skip");
+    /* The newest manifest date read is kept; a host serving an older signed manifest after it (a replay of a
+     * release since replaced) is refused, and what was found stays. A newer one is taken. */
+    CHECK(updateSeenDate() == MADE && strcmp(settingsGet("update_manifest_date"), "1796083200") == 0);
+    serve("2026.12.03.0", 1);
+    CHECK(updateStart(1) && finish()->outcome == UPDATE_NEWER);
+    serveDated("2026.12.02.0", 1, MADE - 86400);
+    CHECK(updateStart(1));
+    s = finish();
+    CHECK(s->outcome == UPDATE_REFUSED && strstr(s->why, "older than one this copy has read") != NULL);
+    CHECK(strcmp(s->available, "2026.12.03.0") == 0 && strcmp(settingsGet("update_available"), "2026.12.03.0") == 0);
+    CHECK(updateSeenDate() == MADE);
+    serveDated("2026.12.04.0", 1, MADE + 86400);
+    CHECK(updateStart(1));
+    s = finish();
+    CHECK(s->outcome == UPDATE_NEWER && strcmp(s->available, "2026.12.04.0") == 0 && updateSeenDate() == MADE + 86400);
+    serve("2026.12.03.0", 1); /* the one before it, again: refused now */
+    CHECK(updateStart(1) && finish()->outcome == UPDATE_REFUSED);
+    updateSawDate(MADE - 1); /* never back */
+    CHECK(updateSeenDate() == MADE + 86400);
+    settingsUnset("update_manifest_date");
+    CHECK(updateSeenDate() == 0);
     updateTestWith(fake, NULL, 0);
 
     /* What an earlier check found, at the next start: kept while newer, forgotten when not, or skipped. */
-    settingsSet("update_available", "2026.12.3");
-    settingsSet("update_page", "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.3");
+    settingsSet("update_available", "2026.12.03.0");
+    settingsSet("update_page", "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.03.0");
     updateReset();
     s = updateStatus();
-    CHECK(strcmp(s->available, "2026.12.3") == 0 && strstr(s->availablePage, "/tag/v2026.12.3") != NULL);
-    serve("2026.12.3", 1);
+    CHECK(strcmp(s->available, "2026.12.03.0") == 0 && strstr(s->availablePage, "/tag/v2026.12.03.0") != NULL);
+    serve("2026.12.03.0", 1);
     F.textStatus = -1;
     CHECK(updateStart(1));
     s = finish();
-    CHECK(s->outcome == UPDATE_FAILED && strcmp(s->available, "2026.12.3") == 0); /* a failure keeps it */
+    CHECK(s->outcome == UPDATE_FAILED && strcmp(s->available, "2026.12.03.0") == 0); /* a failure keeps it */
     updateSkip(updateStatus()->available); /* as the menu calls it: the status's own string */
     CHECK(updateStatus()->available[0] == '\0' && settingsGet("update_available") == NULL);
-    CHECK(strcmp(settingsGet("update_skip"), "2026.12.3") == 0);
-    settingsSet("update_available", "2026.12.3");
+    CHECK(strcmp(settingsGet("update_skip"), "2026.12.03.0") == 0);
+    settingsSet("update_available", "2026.12.03.0");
     updateReset();
     CHECK(updateStatus()->available[0] == '\0' && settingsGet("update_available") == NULL); /* skipped */
     settingsUnset("update_skip");
     settingsSet("update_available", "2026.11.27"); /* this version: installed meanwhile */
     updateReset();
     CHECK(updateStatus()->available[0] == '\0' && settingsGet("update_available") == NULL);
-    settingsSet("update_available", "2026.12.4");
+    settingsSet("update_available", "2026.12.04.0");
     settingsSet("update_page", "http://example.invalid/"); /* not https: the tag's page instead */
     updateReset();
-    CHECK(strcmp(updateStatus()->availablePage, "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.4") == 0);
-    setVar("XG_UPDATE_SHOW", "2027.01.0");
+    CHECK(strcmp(updateStatus()->availablePage, "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.04.0") == 0);
+    setVar("XG_UPDATE_SHOW", "2027.01.01.0");
     updateReset();
-    CHECK(strcmp(updateStatus()->available, "2027.01.0") == 0);
+    CHECK(strcmp(updateStatus()->available, "2027.01.01.0") == 0);
     setVar("XG_UPDATE_SHOW", NULL);
 
     /* The base URL. */
@@ -500,7 +577,7 @@ int main(int argc, char** argv) {
     /* The process ending with a check under way (quit.c): stopped and waited for, or let go. */
     updateReset();
     updateTestWith(slow, (const uint8_t (*)[32])trusted, 1);
-    serve("2026.12.3", 1);
+    serve("2026.12.03.0", 1);
     settingsSet("update_check", "on");
     CHECK(updateStart(1));
     Uint64 from = SDL_GetTicks();

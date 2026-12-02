@@ -2,8 +2,10 @@
 #define MAIN_MODEL_H
 
 /* 3D model file types (Noah: kernel/3dModel*), for every module (field and
- * field_mecha name them sModelBlock/sModel too). Same layout as the local
- * types of src/main/model.c, light.c and mime.c. */
+ * field_mecha name them sModelBlock/sModel too); src/main/model.c's own.
+ * heap.c, light.c and mime.c keep local copies of the same layout whose
+ * dynamic-vertex entries point to {offset[3], index} records: model.c moves
+ * those pointers by byte offsets, so here they stay u8*. */
 
 #include "common.h"
 #include "psyq.h"

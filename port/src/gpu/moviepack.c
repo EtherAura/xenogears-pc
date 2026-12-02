@@ -38,6 +38,7 @@
 #include "system/settings.h"
 #include "../system/savestate.h"
 #include "../system/cores.h"
+#include "pc_host.h"
 
 #define CACHE 16      /* pictures held */
 #define AHEAD 8       /* frames read ahead of the last completed one */

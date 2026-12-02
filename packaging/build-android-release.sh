@@ -2,15 +2,17 @@
 # The release's Android APKs from a public port checkout (a tree of the release's tag; it need not be
 # a git checkout), signed with the maintainer's key:
 #
-#   bash packaging/build-android-release.sh --discs DIR --cache DIR --version 2026.11.21 --out DIR
+#   bash packaging/build-android-release.sh --discs DIR --cache DIR --version VERSION --out DIR
 #       [--no-start-check]
 #
 # --discs holds the player's disc images in their Redump folders ("Xenogears (USA) (Disc 1)/...");
 # the US and Japanese Disc 1 images are extracted and checked (tools/extract.py --check-image), the
 # app carries both regions. --cache keeps the Python environment and the pinned dependencies
 # (tools/deps.py) between releases; it is fetched into, with the network. --version is the
-# release's calendar version, YYYY.MM.N: the app's versionName, and its versionCode YYYYMMNNN
-# (202611021 for 2026.11.21), which grows with every release so Android takes each as an update.
+# release's version, its tag without the v (packaging/release_version.py: YYYY.MM.N, then
+# YYYY.MM.DD.R): the app's versionName. Its versionCode, which grows with every release so
+# Android takes each as an update, is release_version.py's android-code: YYYYMMNNN for the first
+# form and YYYYMMDDRR for the second.
 #
 # The signing key comes from the environment, as for tools/build_android.sh --release:
 # XG_ANDROID_KEYSTORE, XG_ANDROID_KEY_ALIAS, XG_ANDROID_KEYSTORE_PASSWORD, XG_ANDROID_KEY_PASSWORD.
@@ -48,8 +50,9 @@ while [ $# -gt 0 ]; do
     shift
 done
 [ -n "$DISCS" ] && [ -n "$CACHE" ] && [ -n "$VERSION" ] && [ -n "$OUT" ] || die "--discs, --cache, --version and --out are all needed"
-[[ "$VERSION" =~ ^(20[0-9][0-9])\.(0[1-9]|1[0-2])\.([0-9]{1,3})$ ]] || die "--version $VERSION: not YYYY.MM.N"
-CODE=$(( 10#${BASH_REMATCH[1]} * 100000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[3]} ))
+# The version's rules and its versionCode: packaging/release_version.py, their one definition.
+CODE=$(python3 -I "$ROOT/packaging/release_version.py" android-code "$VERSION") \
+    || die "--version $VERSION: not a release's version (above)"
 missing=()
 for name in XG_ANDROID_KEYSTORE XG_ANDROID_KEY_ALIAS XG_ANDROID_KEYSTORE_PASSWORD XG_ANDROID_KEY_PASSWORD; do
     [ -n "${!name:-}" ] || missing+=("$name")

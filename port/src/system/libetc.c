@@ -18,6 +18,8 @@
 #include "speedup.h"
 #include "netplay.h"
 #include "ps1time.h"
+#include "pc_host.h"
+#include "pc_speedup.h"
 
 void ExitCriticalSection(void);
 

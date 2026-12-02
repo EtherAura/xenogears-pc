@@ -17,13 +17,11 @@
 #ifdef PLATFORM_PC
 #include "battle_loader/battle_loader.h"
 #include "pc_gameplay.h"
-s32 battlePreviewAbility(s32);
-s32 battlePreviewAbilityLimit(s32);
-s32 battlePreviewHide(SpriteActorCore*);
 #endif
 #include "pollhost.h"
 #include "stack.h"
 #include "gte.h"
+#include "pc_game.h"
 
 extern u8 loadingFXFramentVar1;
 extern s32 backupCameraMode;
@@ -1516,9 +1514,6 @@ sBattleSpriteActor* allocateBattleSpriteActor(AnimationBundle* bundle, s16 clutX
     return task;
 }
 
-#ifdef PLATFORM_PC
-void pcMouseBattleSprite(const void* actor, SVECTOR* v); /* port/src/system/mouse_battle.c */
-#endif
 /* Noah battleSpriteRender (unused VECTOR local reserves a 16-byte frame slot) */
 void battleSpriteRender(TaskHeader* arg0) {
     SVECTOR v;
@@ -1542,9 +1537,7 @@ void battleSpriteRender(TaskHeader* arg0) {
             ot = 0;
         }
         actor->m2E_otIndex = ot;
-#ifdef PLATFORM_PC
-        pcMouseBattleSprite(actor, &v); /* where it is on the screen: a click can choose it (mouse_battle.c) */
-#endif
+        PC_ONLY(pcMouseBattleSprite(actor, &v)); /* where it is on the screen: a click can choose it (mouse_battle.c) */
         if (ot - 1U < 0xFFF) {
             VECTOR unused; /* unused: reserves retail's 16-byte frame slot after flag */
             renderSpriteActor(actor, &characterRenderingOT[ot]);

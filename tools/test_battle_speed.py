@@ -51,6 +51,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import port_tests  # noqa: E402
 import statecheck  # noqa: E402
+import xgrun  # noqa: E402
 
 PERIOD = 263 / (53693175 / 3412.5)  # the NTSC 240-line vblank (hw.h), seconds
 MUSIC_VOICES = range(16)
@@ -155,9 +156,8 @@ def run(build: Path, out: Path, speed: int | None, until: int, jp: bool, real: b
             v, b = line.split()
             lines.append(f"{v} {'0020' if int(v) >= 1000 and b == '0040' else b}")
         (out / "pad.txt").write_text("\n".join(lines) + "\n")
-    e = dict(os.environ)
+    e = xgrun.headless_env()
     e.update({
-        "XG_HEADLESS": "1", "SDL_VIDEO_DRIVER": "offscreen", "SDL_AUDIO_DRIVER": "dummy", "XG_SETTINGS": "none",
         "XG_QUIT_AT": str(until), "XG_CARD_DIR": str(out / "cards"), "XG_VK_DEVICE": e.get("XG_VK_DEVICE", "intel"),
         "TMPDIR": str(out), "XG_BOOT_MODE": "2", "XG_PAD_SCRIPT": str(out / "pad.txt"),
         "XG_SWEEP_LOG": str(out / "sweep.txt"), "XG_INVARIANT_LOG": str(out / "inv.txt"),

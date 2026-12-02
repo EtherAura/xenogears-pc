@@ -12,6 +12,7 @@
 #include "field_mecha/mecha.h"
 #include "mapsview.h"
 #include "pc_convert.h"
+#include "pc_game.h"
 
 /* main */
 void updatePartyFileSet(void);
@@ -140,9 +141,6 @@ static void mapsFaceSprites(s32 tan) {
         }
     }
 }
-
-/* port/src/game/main/mapsview.c: kernelMain's set-up, from the sound driver on */
-void mapsStartKernel(void);
 
 s32 mapsFieldStart(s32 field, const void* state, s32 storyProgress, s32 entry) {
     mapsStartKernel();

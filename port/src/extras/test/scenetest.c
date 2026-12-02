@@ -250,6 +250,53 @@ int main(void) {
     portStartPrepare(); portStartState();
     CHECK(gs[0x10] == 0 && gs[0x11] == 0 && gs[0x12] == 0);
     testSetEnv("XG_GAMESTATE", "");
+
+    /* An online session's start (start.h PortSessionStart, system/netplay.c) in place of the
+     * environment's options: a command-line Battling session keeps the environment's field. */
+    PortSessionStart session = {4, PORT_START_ENVIRONMENT, {PORT_START_ENVIRONMENT, 255, 255}, 7,
+                                PORT_START_ENVIRONMENT, 0}, got;
+    CHECK(!portSessionStart(&got));
+    testSetEnv("XG_FIELD", "13"); testSetEnv("XG_MUSIC", "0x2A"); testSetEnv("XG_GAMESTATE", "0x1930=5");
+    testSetEnv("XG_PARTY", "1"); testSetEnv("XG_VERSUS", "mirror");
+    portSetSessionStart(&session);
+    CHECK(portSessionStart(&got) && got.mode == 4 && got.progress == 7);
+    memset(&gameState, 0, sizeof(gameState));
+    portStartPrepare(); portStartState();
+    CHECK(portBootMode() == 4 && portStartMusic(0xFF) == 0xFF); /* no music in a session */
+    CHECK(gameState.m1930_fieldVarsBackup[0] == 7 && gameState.m231A_fieldID == 13);
+    CHECK(gameState.m1D34_currentParty[0] == 1 && portStartVersus(NULL, NULL) == 2);
+    /* From the menu every option is the session's: a party vs party match boots field 22. */
+    session = (PortSessionStart){-1, 22, {-1, 255, 255}, -1, -1, 0};
+    testSetEnv("XG_BOOT_MODE", "2");
+    portSetSessionStart(&session);
+    memset(&gameState, 0, sizeof(gameState));
+    portStartPrepare(); portStartState();
+    CHECK(portBootMode() == 1 && gameState.m231A_fieldID == 22 && portStartVersus(NULL, NULL) == 0);
+    CHECK(gameState.m1930_fieldVarsBackup[0] == 0 && gameState.m1D30_partyMemberBitField == 0);
+    /* A versus battle: its party, table and config, and the story's start. */
+    session = (PortSessionStart){-1, 22, {0, 2, 255}, 0, 3, 4};
+    portSetSessionStart(&session);
+    memset(&gameState, 0, sizeof(gameState));
+    gameState.m1930_fieldVarsBackup[0] = 9;
+    portStartPrepare(); portStartState();
+    int table = -1, config = -1;
+    CHECK(portStartVersus(&table, &config) == 1 && table == 3 && config == 4);
+    CHECK(gameState.m1D30_partyMemberBitField == 5 && gameState.m1D34_currentParty[1] == 2 &&
+          gameState.m1D34_currentParty[2] == 255 && gameState.m1930_fieldVarsBackup[0] == 0);
+    session.party[1] = 0; /* no party: left out, as XG_PARTY's would be */
+    portSetSessionStart(&session);
+    memset(&gameState, 0, sizeof(gameState));
+    portStartPrepare(); portStartState();
+    CHECK(gameState.m1D30_partyMemberBitField == 0 && gameState.m1D34_currentParty[0] == 0);
+    /* Let go: the environment's options again. */
+    portSetSessionStart(NULL);
+    CHECK(!portSessionStart(NULL) && portBootMode() == 2 && portStartVersus(NULL, NULL) == 2);
+    testSetEnv("XG_VERSUS", "1,x"); CHECK(portStartVersus(NULL, NULL) == -1);
+    testSetEnv("XG_VERSUS", "5,6"); CHECK(portStartVersus(&table, &config) == 1 && table == 5 && config == 6);
+    testSetEnv("XG_VERSUS", ""); CHECK(portStartVersus(NULL, NULL) == 0);
+    testSetEnv("XG_BOOT_MODE", ""); CHECK(portBootMode() == 1); /* XG_FIELD alone */
+    testSetEnv("XG_FIELD", ""); testSetEnv("XG_MUSIC", ""); testSetEnv("XG_GAMESTATE", ""); testSetEnv("XG_PARTY", "");
+    CHECK(portBootMode() == -1);
     printf("Gallery scene starts: %d checks passed\n", checks);
     return 0;
 }

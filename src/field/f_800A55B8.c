@@ -10,10 +10,9 @@
 #ifdef PLATFORM_PC
 #include "gte_pc.h"
 #include "pc_interpolation.h"
-#include "battle/pc_wide_fx.h" /* GTE work without libgte's safe points */
+#include "pc_game.h"
+#include "pc_host.h"
 extern s32 fieldMapNumber;
-void portResetModule(const char* name);
-void pcFieldMovieBlock(s32 on);
 void fadeTransitionGridCorner(POLY_GT4* p, s32 corner, s32 radius, s16* color);
 #endif
 
@@ -215,245 +214,17 @@ void createRotationMatrix(SVECTOR* rot, MATRIX* m);
 void SetDrawMode(DR_MODE* p, s32 dfe, s32 dtd, s32 tpage, RECT* tw);
 
 #ifdef PLATFORM_PC
-/*
- * The wide picture (include/pc_wide.h). The transition strips and the fade
- * grid draw a capture of the screen at (0x2C0, 0x100); when that capture was
- * made from a wide frame it has margins, and the wide picture gets the same
- * effect over them: extra pieces only it draws, laid out as the game lays
- * its own (strips: from vertices further out through the same GTE matrix;
- * grid: more rows/columns, faded by the same rule), textured from the
- * capture's margins (pcWidePrimTex2D). The game's own pieces are marked as
- * handled. A capture made from a picture with no wide version has black
- * margins, and the pieces show them. The extra pieces are projected with the
- * GTE macros (pcWideRotAverage4), not libgte: each libgte call is a safe point
- * that moves the stepped clock on, so the game's timing would change.
- */
-#define WIDE_CAPTURE_X 0x2C0
-#define WIDE_CAPTURE_Y 0x100
-#define WIDE_GRID_COLS 18 /* per side: 268 / 16, rounded up */
-
-/* The fade grid's extra quads' corner colours (as m71C0_colors). */
-static s16 wideGridColors[4][16][20 + 2 * WIDE_GRID_COLS];
-
-/* Whether the capture has margins for the wide picture's current width. */
-static s32 wideCaptureReady(void) {
-    s32 top, bottom;
-    return (pcWideView != 0 || pcVerticalCull != 0) &&
-           pcWideCaptureLines(WIDE_CAPTURE_X, WIDE_CAPTURE_Y, &top, &bottom) &&
-           pcWideCaptureMargin(WIDE_CAPTURE_X, WIDE_CAPTURE_Y) >= pcWideView;
-}
-
+/* The wide picture's transition strips and fade grid
+ * (port/src/game/field/wide_transition.c): their state, defined here as
+ * before (field/screen_effects.h). */
+s16 wideGridColors[4][16][20 + 2 * WIDE_GRID_COLS]; /* the extra quads' corner colours (as m71C0_colors) */
 /* Set while the strips or the grid show a capture without a wide copy that
  * none can be made for: those frames stay 4:3. */
-static s32 wideEffectBlocked;
-static s32 wideEffectDrawn; /* the strips or the grid in this frame */
-
-/* An effect frame: returns whether to draw its wide pieces. */
-static s32 wideEffectFrame(void) {
-    RECT capture;
-
-    wideEffectDrawn = 1;
-    if ((pcWideView != 0 || pcVerticalCull != 0) && !wideCaptureReady()) {
-        /* Captured while the picture was not wide (a movie's last frame), or
-         * the strips' LoadImages replaced the wide copy: one from VRAM, with
-         * black margins. */
-        setRECT(&capture, WIDE_CAPTURE_X, WIDE_CAPTURE_Y, 0x140, 0xE0);
-        pcWideCaptureVram(&capture);
-    }
-    pcWideCaptureZoom(WIDE_CAPTURE_X, WIDE_CAPTURE_Y);
-    if (!wideEffectBlocked && (pcWideView != 0 || pcVerticalCull != 0) && !wideCaptureReady()) {
-        wideEffectBlocked = 1;
-        pcWideBlock(PC_WIDE_BLOCK_EFFECT, 1);
-    }
-    return !wideEffectBlocked && (pcWideView != 0 || pcVerticalCull != 0);
-}
-
-/* The strips and the grid are gone. */
-static void wideEffectDone(void) {
-    if (wideEffectBlocked) {
-        wideEffectBlocked = 0;
-        pcWideBlock(PC_WIDE_BLOCK_EFFECT, 0);
-    }
-}
-
-/* Each frame's start (clearFieldOrderingTable): a frame without the strips or
- * the grid ends the effect (every loop that shows them, here and in bootField,
- * draws them each frame). */
-void pcFieldWideFrameStart(void) {
-    if (!wideEffectDrawn) {
-        wideEffectDone();
-    }
-    wideEffectDrawn = 0;
-}
-
-/* The strips' margin pieces, linked before them (drawn after them, under the
- * same draw mode). transform: the strips are placed by the GTE (scale or
- * rotation set) rather than at their rest positions. */
-static void wideTransitionStrips(s32 transform) {
-    GteState gte;
-    POLY_FT4* src;
-    POLY_FT4* q;
-    SVECTOR v[4];
-    s32 m = pcWideView;
-    s32 side;
-    s32 k;
-    s32 x0;
-    s32 x1;
-    s32 flag;
-    s32 i;
-
-    if (!wideEffectFrame()) {
-        return;
-    }
-    for (i = 0; i < 5; i++) {
-        pcWidePrim(&fieldTransitionStrips.mC8_polys[i][g_frameOddOrEven], 0, PC_WIDE_HANDLED);
-    }
-    src = &fieldTransitionStrips.mC8_polys[0][g_frameOddOrEven];
-    gteSave(&gte);
-    for (side = 0; side < 2; side++) {
-        for (k = 0;; k++) {
-            /* 64 pixels at most, the width of the game's own strips. */
-            x0 = side == 0 ? -m + k * 64 : 0x140 + k * 64;
-            x1 = x0 + 64;
-            if (side == 0 ? x0 >= 0 : x0 >= 0x140 + m) {
-                break;
-            }
-            if (side == 0 ? x1 > 0 : x1 > 0x140 + m) {
-                x1 = side == 0 ? 0 : 0x140 + m;
-            }
-            q = pcWideAlloc(sizeof(POLY_FT4));
-            if (q == NULL) {
-                break;
-            }
-            *q = *src;
-            if (transform) {
-                /* Screen x = 160 + 2 * vertex x at rest (setupScreenTransitionPoly). */
-                setVector(&v[0], (x0 - 0xA0) / 2, -0x38, 0);
-                setVector(&v[1], (x1 - 0xA0) / 2, -0x38, 0);
-                setVector(&v[2], (x0 - 0xA0) / 2, 0x38, 0);
-                setVector(&v[3], (x1 - 0xA0) / 2, 0x38, 0);
-                pcWideRotAverage4(&v[0], &v[1], &v[2], &v[3], &q->x0, &q->x1, &q->x2, &q->x3, &flag);
-            } else {
-                setXYWH(q, x0, 0, x1 - x0, 0xDF);
-            }
-            setUVWH(q, 0, 0, x1 - x0, 0xDF);
-            addPrim(pCurrentFieldRenderingContext->m80D4_uiOT, q);
-            pcWidePrimTex(q, 0, PC_WIDE_ONLY | PC_WIDE_HANDLED, x0);
-            pcInterpolationTransitionPrim(&fieldTransitionStrips, 16 + side * 32 + k, q);
-        }
-    }
-    /* Keep the original strips untouched; separate pieces carry the extra
-     * captured rows through the same scale/rotation and colour. */
-    {
-        s32 top, bottom, y0, y1, x;
-        pcWideCaptureLines(WIDE_CAPTURE_X, WIDE_CAPTURE_Y, &top, &bottom);
-        for (side = 0; side < 2; side++) {
-            y0 = side == 0 ? -top : (transform ? 224 : 223);
-            y1 = side == 0 ? 0 : 224 + bottom;
-            if (y1 <= y0) continue;
-            for (x = -m; x < 320 + m; x += 64) {
-                x1 = x + 64;
-                if (x1 > 320 + m) x1 = 320 + m;
-                q = pcWideAlloc(sizeof(POLY_FT4));
-                if (q == NULL) break;
-                *q = *src;
-                if (transform) {
-                    /* The piece below reaches one vertex step (two lines)
-                     * further down with the same texels: the zoom's first
-                     * step puts the strips' lower edge at 223, a line above
-                     * its place at rest, and a piece ending with the lines
-                     * left the picture's last line black for that step. */
-                    s32 vy1 = (y1 - 112) / 2 + side;
-                    setVector(&v[0], (x - 160) / 2, (y0 - 112) / 2, 0);
-                    setVector(&v[1], (x1 - 160) / 2, (y0 - 112) / 2, 0);
-                    setVector(&v[2], (x - 160) / 2, vy1, 0);
-                    setVector(&v[3], (x1 - 160) / 2, vy1, 0);
-                    pcWideRotAverage4(&v[0], &v[1], &v[2], &v[3], &q->x0, &q->x1, &q->x2, &q->x3, &flag);
-                } else {
-                    setXYWH(q, x, y0, x1 - x, y1 - y0);
-                }
-                setUVWH(q, 0, 0, x1 - x, y1 - y0);
-                addPrim(pCurrentFieldRenderingContext->m80D4_uiOT, q);
-                pcWidePrimTex2D(q, 0, PC_WIDE_ONLY | PC_WIDE_HANDLED, x, y0);
-                pcInterpolationTransitionPrim(&fieldTransitionStrips, 128 + side * 64 + (x+m)/64, q);
-            }
-        }
-    }
-    gteLoad(&gte);
-}
-
-/* The strips' capture kept across setVramStripSemiTransBit's LoadImages,
- * which replace its wide copy: read before them, loaded back after with the
- * mask bit set on every texel as they set it on the 4:3 part. */
-static u16 wideStripsBuf[(0x140 + 2 * 0x200) * 0x100];
-static s32 wideStripsMargin, wideStripsTop, wideStripsBottom, wideStripsSaved;
-
-static void wideStripsSave(void) {
-    RECT r;
-
-    setRECT(&r, WIDE_CAPTURE_X, WIDE_CAPTURE_Y, 0x140, 0xE0);
-    wideStripsSaved = pcWideCaptureReadFrame(&r, wideStripsBuf, sizeof(wideStripsBuf) / sizeof(u16),
-                                               &wideStripsMargin, &wideStripsTop, &wideStripsBottom);
-}
-
-static void wideStripsRestore(void) {
-    RECT r;
-    s32 n = (0x140 + 2 * wideStripsMargin) * (0xE0 + wideStripsTop + wideStripsBottom);
-    s32 i;
-
-    if (!wideStripsSaved || wideStripsMargin != pcWideView) {
-        return;
-    }
-    for (i = 0; i < n; i++) {
-        wideStripsBuf[i] |= 0x8000;
-    }
-    setRECT(&r, WIDE_CAPTURE_X, WIDE_CAPTURE_Y, 0x140, 0xE0);
-    pcWideCaptureLoadFrame(&r, wideStripsBuf, wideStripsMargin, wideStripsTop, wideStripsBottom, pcWideView != 0 && pcWideShifts());
-}
-
-/* The fade grid's extra rows/columns, linked before its quads. */
-static void wideFadeGrid(void) {
-    GteState gte;
-    POLY_GT4* q;
-    s32 n = (pcWideView + 15) / 16;
-    s32 i;
-    s32 c;
-    s32 j;
-
-    if (!wideEffectFrame()) {
-        return;
-    }
-    for (i = 0; i < 14 * 20; i++) {
-        pcWidePrim(&transitionFadeGrid->m0_polys[g_frameOddOrEven][i], 0, PC_WIDE_HANDLED);
-    }
-    if (n > WIDE_GRID_COLS) {
-        n = WIDE_GRID_COLS;
-    }
-    gteSave(&gte);
-    for (i = pcVerticalCull ? -1 : 0; i < (pcVerticalCull ? 15 : 14); i++) {
-        for (j = -n; j < 20 + n; j++) {
-            if (i >= 0 && i < 14 && j >= 0 && j < 20) continue;
-            c = j + WIDE_GRID_COLS;
-            q = pcWideAlloc(sizeof(POLY_GT4));
-            if (q == NULL) break;
-            *q = transitionFadeGrid->m0_polys[g_frameOddOrEven][0];
-            setXYWH(q, j * 16, i * 16, 16, 16);
-            setUVWH(q, 0, 0, 16, 16);
-            setRGB0(q, wideGridColors[0][i+1][c], wideGridColors[0][i+1][c], wideGridColors[0][i+1][c]);
-            setRGB1(q, wideGridColors[1][i+1][c], wideGridColors[1][i+1][c], wideGridColors[1][i+1][c]);
-            setRGB2(q, wideGridColors[2][i+1][c], wideGridColors[2][i+1][c], wideGridColors[2][i+1][c]);
-            setRGB3(q, wideGridColors[3][i+1][c], wideGridColors[3][i+1][c], wideGridColors[3][i+1][c]);
-            fadeTransitionGridCorner(q, 0, transitionFadeGridRadius, &wideGridColors[0][i+1][c]);
-            fadeTransitionGridCorner(q, 1, transitionFadeGridRadius, &wideGridColors[1][i+1][c]);
-            fadeTransitionGridCorner(q, 2, transitionFadeGridRadius, &wideGridColors[2][i+1][c]);
-            fadeTransitionGridCorner(q, 3, transitionFadeGridRadius, &wideGridColors[3][i+1][c]);
-            addPrim(pCurrentFieldRenderingContext->m80D4_uiOT, q);
-            pcWidePrimTex2D(q, 0, PC_WIDE_ONLY | PC_WIDE_HANDLED, j * 16, i * 16);
-            pcInterpolationTransitionPrim(transitionFadeGrid, 512 + (i+1)*(20+2*WIDE_GRID_COLS)+c, q);
-        }
-    }
-    gteLoad(&gte);
-}
+s32 wideEffectBlocked;
+s32 wideEffectDrawn; /* the strips or the grid in this frame */
+/* The strips' capture kept across setVramStripSemiTransBit's LoadImages. */
+u16 wideStripsBuf[(0x140 + 2 * 0x200) * 0x100];
+s32 wideStripsMargin, wideStripsTop, wideStripsBottom, wideStripsSaved;
 #endif
 
 /* Sets a MATRIX translation. */
@@ -557,7 +328,7 @@ void captureScreenForTransition(s32 semiTrans, s32 abr) {
         renderScreenTransition();
     }
 #ifdef PLATFORM_PC
-    wide = wideCaptureReady();
+    wide = pcFieldWideCaptureReady();
 #endif
     for (i = 0, x = 0x2C0; i < 5; i++, x += 0x40) {
         setVramStripSemiTransBit(x, 0x100, 0xE0);
@@ -632,15 +403,11 @@ void renderFullScreenTransitionEffect(void) {
             break;
         case 3:
             setupScreenTransitionPoly(1, 1);
-#ifdef PLATFORM_PC
-            wideStripsSave();
-#endif
+            PC_ONLY(pcFieldWideStripsSave());
             for (i = 0, x = 0x2C0; i < 5; i++, x += 0x40) {
                 setVramStripSemiTransBit(x, 0x100, 0xE0);
             }
-#ifdef PLATFORM_PC
-            wideStripsRestore();
-#endif
+            PC_ONLY(pcFieldWideStripsRestore());
             setupRGBCalcSlot0_fadeToBlack(fullScreenTransitionEffectRenderParam);
             level = 0;
             setFieldTransitionPolyColor(0);
@@ -664,9 +431,7 @@ void renderFullScreenTransitionEffect(void) {
         }
         fullScreenTransitionEffectRenderMode = 0;
         restoreBackBufferRamCopy();
-#ifdef PLATFORM_PC
-        wideEffectDone();
-#endif
+        PC_ONLY(pcFieldWideEffectDone());
         initFontSystem();
     }
 }
@@ -881,9 +646,7 @@ void transitionFields(void) {
     fieldTransitionMode = 2;
     fieldTransitionFadeInLength = 0x20;
     fieldTransitionInProgress = 0;
-#ifdef PLATFORM_PC
-    wideEffectDone();
-#endif
+    PC_ONLY(pcFieldWideEffectDone());
     initFontSystem();
     mergeFreeHeapBlocks();
 }
@@ -907,9 +670,7 @@ void renderScreenTransitionPoly(void) {
     ScaleMatrix(&m, &scale);
     SetRotMatrix(&m);
     SetTransMatrix(&m);
-#ifdef PLATFORM_PC
-    wideTransitionStrips(transitionStripScale != 0x1000);
-#endif
+    PC_ONLY(pcFieldWideTransitionStrips(transitionStripScale != 0x1000, fieldTransitionStrips.mC8_polys, &fieldTransitionStrips));
     for (i = 0; i < 5; i++) {
         if (transitionStripScale != 0x1000) {
             RotAverage4(&fieldTransitionStrips.m258_vertices[i][0], &fieldTransitionStrips.m258_vertices[i][1],
@@ -918,9 +679,7 @@ void renderScreenTransitionPoly(void) {
                         &fieldTransitionStrips.mC8_polys[i][g_frameOddOrEven].x2, &fieldTransitionStrips.mC8_polys[i][g_frameOddOrEven].x3, &p,
                         &flag);
         }
-#ifdef PLATFORM_PC
-        pcInterpolationTransitionPrim(&fieldTransitionStrips, i, &fieldTransitionStrips.mC8_polys[i][g_frameOddOrEven]);
-#endif
+        PC_ONLY(pcInterpolationTransitionPrim(&fieldTransitionStrips, i, &fieldTransitionStrips.mC8_polys[i][g_frameOddOrEven]));
         addPrim(pCurrentFieldRenderingContext->m80D4_uiOT, &fieldTransitionStrips.mC8_polys[i][g_frameOddOrEven]);
         addPrim(pCurrentFieldRenderingContext->m80D4_uiOT, &fieldTransitionStrips.m0_drawModes[i][g_frameOddOrEven]);
     }
@@ -934,9 +693,7 @@ void setupScreenTransitionPoly(s32 semiTrans, s32 abr) {
     POLY_FT4* p1;
     SVECTOR* v;
 
-#ifdef PLATFORM_PC
-    pcInterpolationLifetime(&fieldTransitionStrips);
-#endif
+    PC_ONLY(pcInterpolationLifetime(&fieldTransitionStrips));
     transitionStripScale = 0x1000;
     transitionStripRotation.vx = 0;
     transitionStripRotation.vy = 0;
@@ -980,9 +737,7 @@ void renderScreenTransition(void) {
     PutDrawEnv(&pCurrentFieldRenderingContext->m0_drawEnv);
     PutDispEnv(&pCurrentFieldRenderingContext->mB8_displayEnv);
     DrawOTag(&pCurrentFieldRenderingContext->m80D4_uiOT[7]);
-#ifdef PLATFORM_PC
-    pcInterpolationFrameEnd();
-#endif
+    PC_ONLY(pcInterpolationFrameEnd());
 }
 
 /* Darkens one corner of a fade-grid quad once the fade radius passes it. */
@@ -1052,9 +807,7 @@ void renderTransitionFadeGrid(void) {
     s32 j;
     POLY_GT4* p;
 
-#ifdef PLATFORM_PC
-    wideFadeGrid();
-#endif
+    PC_ONLY(pcFieldWideFadeGrid(transitionFadeGrid->m0_polys, transitionFadeGrid));
     for (i = 0; i < 14; i++) {
         for (j = 0; j < 20; j++) {
             p = &transitionFadeGrid->m0_polys[g_frameOddOrEven][i * 20 + j];
@@ -1062,9 +815,7 @@ void renderTransitionFadeGrid(void) {
             fadeTransitionGridCorner(p, 1, transitionFadeGridRadius, &transitionFadeGrid->m71C0_colors[1][i * 20 + j]);
             fadeTransitionGridCorner(p, 2, transitionFadeGridRadius, &transitionFadeGrid->m71C0_colors[2][i * 20 + j]);
             fadeTransitionGridCorner(p, 3, transitionFadeGridRadius, &transitionFadeGrid->m71C0_colors[3][i * 20 + j]);
-#ifdef PLATFORM_PC
-            pcInterpolationTransitionPrim(transitionFadeGrid, i*20+j, p);
-#endif
+            PC_ONLY(pcInterpolationTransitionPrim(transitionFadeGrid, i*20+j, p));
             addPrim(pCurrentFieldRenderingContext->m80D4_uiOT, &transitionFadeGrid->m0_polys[g_frameOddOrEven][i * 20 + j]);
         }
     }
@@ -1079,9 +830,7 @@ void initTransitionFadeGrid(void) {
     POLY_GT4* p1;
 
     transitionFadeGrid = allocateHeap(PC_HEAP_OF(FadeGrid, PC_HEAP_SIZED(sizeof(FadeGrid), 0x7A80)), 1);
-#ifdef PLATFORM_PC
-    pcInterpolationLifetime(transitionFadeGrid);
-#endif
+    PC_ONLY(pcInterpolationLifetime(transitionFadeGrid));
 #ifdef PLATFORM_PC
     for (i = 0; i < 4 * 16 * (20 + 2 * WIDE_GRID_COLS); i++) {
         (&wideGridColors[0][0][0])[i] = 0x80;
@@ -1389,13 +1138,6 @@ s32 playMovieScrollingTextSection(void) {
     FALLOFF_RETURN(0); /* result unused */
 }
 
-#ifdef PLATFORM_PC
-/* Japanese cutscene audio (port/src/cd/regional.c): for a scene of US Disc 2
- * that the JP game plays without XA audio, the JP script's sound sequence
- * (0xFF: none); -1 to play the movie as it is. */
-int pcRegionalFieldMovieSound(int field, int stream);
-#endif
-
 /* Plays the movie described by fieldMovieParams (video player overlay). */
 void startFieldTransition(void) {
     RECT rect;
@@ -1587,9 +1329,7 @@ void startFieldTransition(void) {
     }
     unloadMovieSoundSequence();
     fieldMovieParams.m18_soundSequenceId = 0xFF;
-#ifdef PLATFORM_PC
-    pcFieldMovieBlock(0);
-#endif
+    PC_ONLY(pcFieldMovieBlock(0));
     onlyUpdateDirector = 0;
     fieldMoviePlayerStatus = -1;
 }

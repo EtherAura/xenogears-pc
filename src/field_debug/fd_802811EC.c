@@ -72,15 +72,15 @@ void setDebugFontColor(s32 r, s32 g, s32 b); /* debug font colour */
 void createRotationMatrix(SVECTOR* rot, MATRIX* m);
 void dumpHeapBlocks(s32, s32, s32, s32);
 s32 getTotalFreeHeap(void);
-void func_80071D08(s32 index, s32 steps, s32 r, s32 g, s32 b, s32 mode); /* field setupRGBCalcMode */
-void func_80073E38(void);               /* field setupObjectRenderModes */
-void func_8008E718(void);               /* field setInitialEncounterData */
-u16 func_8009744C(void);                /* field getPlayerCharacterDir */
-u16 func_8009A514(void);                /* field getCameraDirection */
-s32 func_800A3018(s32 index);           /* field getVariable */
-void func_800A3F4C(void);               /* field saveFieldStateToSaveBlock */
-void func_800A98E8(s32, s32);           /* field stopParticleEffect */
-void func_800A99A8(s32);                /* field createParticleEffect */
+/* The field's functions (getVariable: field/field.h). */
+void setupRGBCalcMode(s32 index, s32 steps, s32 r, s32 g, s32 b, s32 mode);
+void setupObjectRenderModes(void);
+void setInitialEncounterData(void);
+u16 getPlayerCharacterDir(void);
+u16 getCameraDirection(void);
+void saveFieldStateToSaveBlock(void);
+void stopParticleEffect(s32 actorId, s32 mode);
+s32 createParticleEffect(s32 actorId);
 void updateParticleEditorPage(void);
 void printDebugComponentCursor(s32 line, s32 cursor, s32 active);
 s32 printDebugLineCursor(s32 line, s32 cursor, s32* selected);
@@ -358,7 +358,7 @@ loop2:
             } else {
                 isFogSetup = 0;
             }
-            func_80073E38();
+            setupObjectRenderModes();
         }
         fieldDebugPageCursor = 0;
         D_80285980 = 0;
@@ -410,7 +410,7 @@ loop2:
         } else {
             sprintf_screen(" B %d\n", debugFaderB);
         }
-        func_80071D08(1, 1, debugFaderR, debugFaderG, debugFaderB, (debugFaderMode >> 4) & 3);
+        setupRGBCalcMode(1, 1, debugFaderR, debugFaderG, debugFaderB, (debugFaderMode >> 4) & 3);
         break;
     case 11:
         if (g_padButtonForField & 2) {
@@ -488,7 +488,7 @@ loop2:
                       fieldSceneState.m290_actorArray[g_playerControlledActor].m4C_scriptEntity->m74_touchedActor);
         sprintf_screen("\n---------- Scene Info ------\n");
         sprintf_screen("SCRZ=%d DIP=%d Scale=%d\n", sceneSCRZ, sceneDIP, sceneScale);
-        sprintf_screen("CamDIR=%d ChrDIR=%d MapNum=%d\n\n", func_8009A514(), func_8009744C(), fieldMapNumber & 0x3FFF);
+        sprintf_screen("CamDIR=%d ChrDIR=%d MapNum=%d\n\n", getCameraDirection(), getPlayerCharacterDir(), fieldMapNumber & 0x3FFF);
         sprintf_screen("Cam AT   X%6d Z%6d Y%6d\n", ((s16*)&fieldSceneState.m10_cameraAt.vx)[1], ((s16*)&fieldSceneState.m10_cameraAt.vz)[1], ((s16*)&fieldSceneState.m10_cameraAt.vy)[1]);
         sprintf_screen("Cam EYE  X%6d Z%6d Y%6d\n", ((s16*)&fieldSceneState.m0_cameraEye.vx)[1], ((s16*)&fieldSceneState.m0_cameraEye.vz)[1], ((s16*)&fieldSceneState.m0_cameraEye.vy)[1]);
         sprintf_screen("Cam AT2  X%6d Z%6d Y%6d\n", ((s16*)&fieldSceneState.m40_cameraAt2.vx)[1], ((s16*)&fieldSceneState.m40_cameraAt2.vz)[1], ((s16*)&fieldSceneState.m40_cameraAt2.vy)[1]);
@@ -514,8 +514,8 @@ loop2:
         break;
     case 3:
         sprintf_screen("---------- Event Info ------\n");
-        sprintf_screen("Event  Time=%d:%d\n", func_800A3018(10) >> 8, func_800A3018(10) & 0xFF);
-        sprintf_screen("System Time=%d:%d:%d\n", func_800A3018(14), func_800A3018(12) >> 8, func_800A3018(12) & 0xFF);
+        sprintf_screen("Event  Time=%d:%d\n", getVariable(10) >> 8, getVariable(10) & 0xFF);
+        sprintf_screen("System Time=%d:%d:%d\n", getVariable(14), getVariable(12) >> 8, getVariable(12) & 0xFF);
         for (i = 0; i < 11; i++) {
             sprintf_screen("Num=%x HP=%3d MP=%2d\n", i, pKernelGameState->m26C_party[i].m4C_HP, pKernelGameState->m26C_party[i].m50_MP);
         }
@@ -643,7 +643,7 @@ loop2:
     case 6:
         sprintf_screen("---------- RAM MAP ---------\n");
         for (i = fieldDebugPageCursor, j = 0; i < 0x400; i++, j++) {
-            sprintf_screen("ADD %04x:%08x %06d\n", i * 2, func_800A3018(i * 2), func_800A3018(i * 2));
+            sprintf_screen("ADD %04x:%08x %06d\n", i * 2, getVariable(i * 2), getVariable(i * 2));
             if (j >= 16) {
                 break;
             }
@@ -658,7 +658,7 @@ loop2:
     case 7:
         sprintf_screen("---------- PARTICLE -----------\n");
         if (padButtonForField2 & 0x100) {
-            func_800A98E8(op9DVar1.mE8_playerControlledActor, 1);
+            stopParticleEffect(op9DVar1.mE8_playerControlledActor, 1);
             for (i = 0; i < 8; i++) {
                 if (particleVar1 == 0xFF) {
                     particleCreationSetup.m0_configs[i].m52_actorId = op9DVar1.mE8_playerControlledActor;
@@ -666,7 +666,7 @@ loop2:
                     particleCreationSetup.m0_configs[i].m52_actorId = particleVar1;
                 }
             }
-            func_800A99A8(op9DVar1.mE8_playerControlledActor);
+            createParticleEffect(op9DVar1.mE8_playerControlledActor);
         }
         updateParticleEditorPage();
         break;
@@ -749,7 +749,7 @@ loop2:
             sprintf_screen(" TIME   =%d\n", op9DVar1.m114_encounterTimer);
             sprintf_screen(" ENCOUNT=%d\n", op9DVar1.m118_encounterCount);
             sprintf_screen(">SET");
-            func_8008E718();
+            setInitialEncounterData();
             break;
         }
         if (fieldDebugEncounterShown != 0) {
@@ -760,7 +760,7 @@ loop2:
         } else {
             fieldDebugEncounterTimer = 60;
         }
-        func_800A3F4C();
+        saveFieldStateToSaveBlock();
         break;
     }
     if (fieldDebugPageCursor < 0) {

@@ -36,6 +36,7 @@
 
 #define _GNU_SOURCE 1 /* pread, syscall, O_CLOEXEC (a thread's run-queue wait) */
 #include "cputime.h"
+#include "env.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -222,8 +223,8 @@ void cpuTimingSetListener(void (*fn)(const CpuTimingFrame* frame)) {
 void cpuTimingVBlank(uint32_t vblank) {
     if (!t.checked) {
         t.checked = 1;
-        const char* v = getenv("XG_CPU_TIMING");
-        if (v != NULL && v[0] != '\0' && strcmp(v, "0") != 0) {
+        const char* v = envText("XG_CPU_TIMING");
+        if (v != NULL && strcmp(v, "0") != 0) {
             t.env = 1;
             t.lines = strcmp(v, "summary") != 0;
             atexit(summary);

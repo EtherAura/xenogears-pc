@@ -1,5 +1,6 @@
 #include "setup.h"
 #include "verify.h"
+#include "../system/env.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,8 +33,7 @@ int cdSetupPath(const char* path, char* out, size_t size) {
 }
 
 int cdSetupInteractive(void) {
-    const char* script = SDL_getenv("XG_UI_SCRIPT");
-    return SDL_getenv("XG_HEADLESS") == NULL || (script != NULL && script[0] != '\0');
+    return !envFlagOf(SDL_getenv("XG_HEADLESS")) || envTextOf(SDL_getenv("XG_UI_SCRIPT")) != NULL;
 }
 
 /* ---- discovery ---- */
@@ -86,8 +86,10 @@ static Listing* list(const char* dir) {
     return l;
 }
 
+typedef int (*Verify)(const char* path, CdImageInfo* info, char* why, size_t size);
+
 /* The images of one folder (no deeper). */
-static int imagesIn(const char* dir, CdSetupImage* out, int count, int max) {
+static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count, int max) {
     Listing* l = list(dir);
     if (l == NULL) return count;
     int cues = 0;
@@ -96,7 +98,7 @@ static int imagesIn(const char* dir, CdSetupImage* out, int count, int max) {
         if (!hasExtension(l->names[i], cues ? "cue" : "bin")) continue;
         char path[4096], why[256];
         joinPath(path, sizeof path, dir, l->names[i]);
-        if (!isFile(path, NULL) || !cdVerifyImage(path, &out[count].info, why, sizeof why)) continue;
+        if (!isFile(path, NULL) || !verify(path, &out[count].info, why, sizeof why)) continue;
         snprintf(out[count].path, sizeof out[count].path, "%s", path);
         count++;
     }
@@ -110,18 +112,41 @@ static int byRelease(const void* a, const void* b) {
     return r != 0 ? -r : x->info.disc != y->info.disc ? x->info.disc - y->info.disc : strcmp(x->path, y->path);
 }
 
-int cdSetupFindImages(const char* dir, CdSetupImage* out, int max) {
-    if (dir == NULL || !isDirectory(dir)) return 0;
-    int count = imagesIn(dir, out, 0, max);
-    Listing* l = list(dir);
+/* How deep the search goes below a folder the player chose (a folder of releases, each with a folder per disc,
+ * under a folder of games), and how many folders it opens at most: a folder such as a home or a whole drive costs
+ * a bounded time, not a walk of everything on it. The launch's own look near the last image (cdSetupDiscover)
+ * stays one level down. */
+enum { SEARCH_DEPTH = 3, SEARCH_FOLDERS = 400 };
+
+static int imagesUnder(const char* dir, Verify verify, CdSetupImage* out, int count, int max, int depth,
+                       int* folders) {
+    if (count >= max || ++*folders > SEARCH_FOLDERS) return count;
+    count = imagesIn(dir, verify, out, count, max);
+    if (depth == 0) return count;
+    Listing* l = list(dir); /* hidden folders (a leading dot) are left out */
     for (int i = 0; l != NULL && i < l->count && count < max; i++) {
         char sub[4096];
         joinPath(sub, sizeof sub, dir, l->names[i]);
-        if (isDirectory(sub)) count = imagesIn(sub, out, count, max);
+        if (isDirectory(sub)) count = imagesUnder(sub, verify, out, count, max, depth - 1, folders);
     }
     free(l);
+    return count;
+}
+
+static int findImages(const char* dir, Verify verify, CdSetupImage* out, int max, int depth) {
+    if (dir == NULL || !isDirectory(dir)) return 0;
+    int folders = 0;
+    int count = imagesUnder(dir, verify, out, 0, max, depth, &folders);
     qsort(out, (size_t)count, sizeof *out, byRelease); /* US first, then JP; Disc 1 first */
     return count;
+}
+
+int cdSetupFindImages(const char* dir, CdSetupImage* out, int max) {
+    return findImages(dir, cdVerifyImage, out, max, SEARCH_DEPTH);
+}
+
+int cdSetupFindTextImages(const char* dir, CdSetupImage* out, int max) {
+    return findImages(dir, cdVerifyTextImage, out, max, SEARCH_DEPTH);
 }
 
 int cdSetupPick(const CdSetupImage* found, int count, const char* region, int* first, int* other) {
@@ -183,7 +208,7 @@ int cdSetupDiscover(const char* region, const char* const* near, int count, char
             if (dir[0] == 0 || (len == 1 && (dir[0] == '/' || dir[0] == '\\')) ||
                 (len <= 3 && len >= 2 && dir[1] == ':'))
                 continue;
-            int n = cdSetupFindImages(dir, found, MAX), first, other;
+            int n = findImages(dir, cdVerifyImage, found, MAX, 1), first, other;
             if (cdSetupPick(found, n, region, &first, &other)) {
                 snprintf(out, 4096, "%s", found[first].path);
                 ok = 1;

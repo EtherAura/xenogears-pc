@@ -11,6 +11,7 @@
 #include "main/memory.h"
 #include "main/filesystem.h"
 #include "worldmap/worldmap.h"
+#include "pc_game.h"
 
 extern sWorldmapState* gWorldmapState;
 
@@ -118,9 +119,6 @@ s32 isWorldStreamingDone(void);
 
 void triggerInitialWorldLoading(void);
 void updateWorldmapGrids(VECTOR* p);
-#ifdef PLATFORM_PC
-void pcWideWorldmapGround(OTag* ot, VECTOR* pos);
-#endif
 
 s32 setWorldmapCellTriangleValue(u32 sector, s32 size, u8* buffer);
 s32 setWorldmapCellQuadValue(char* filename, u32 offset, s32 size, u8* buffer);
@@ -128,10 +126,6 @@ s32 finalizeLoadingWorldmapCell(void);
 s32 finalizeLoadingWorldmapCellFromPC(void);
 
 void drawWorldmapGroundCellSub0(u32* cell, void* ot, void* prims);
-#ifdef PLATFORM_PC
-/* port/src/game/worldmap/ground.c: the chunk the ground cells drawn next belong to (smooth motion). */
-void pcWorldmapGroundChunk(s32 id, u32* base);
-#endif
 
 s32 checkWorldmapPositionSub1_0(VECTOR* position, VECTOR* step, s32 stepScale, s16 mode);
 s32 checkWorldmapPositionSub1_1(VECTOR* collision, VECTOR* step, VECTOR* outputStep);
@@ -2035,9 +2029,7 @@ void drawWorldmapGround(void* ot, POLY_FT3* prims, VECTOR* pos) {
         for (j = 0; j < 5; j++, k++) {
             if (((s16*)megatilesVisibility)[k] != -1) {
                 cell = (u32*)worldmapChunks[worldmapGrid[(i + worldmapGridPosition.vz) * 9 + j + worldmapGridPosition.vx]];
-#ifdef PLATFORM_PC
-                pcWorldmapGroundChunk(worldmapGrid[(i + worldmapGridPosition.vz) * 9 + j + worldmapGridPosition.vx], cell);
-#endif
+                PC_ONLY(pcWorldmapGroundChunk(worldmapGrid[(i + worldmapGridPosition.vz) * 9 + j + worldmapGridPosition.vx], cell));
                 s->m328_cellCorners[3].vx = s->m328_cellCorners[1].vx = s->m328_cellCorners[0].vx + 0x400;
                 s->m328_cellCorners[1].vz = s->m328_cellCorners[0].vz;
                 s->m328_cellCorners[2].vx = s->m328_cellCorners[0].vx;

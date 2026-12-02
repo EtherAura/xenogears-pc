@@ -460,7 +460,7 @@ __attribute__((aligned(16))) unsigned char currentBattleSpecificStrings[8];
 __attribute__((aligned(16))) unsigned char comboSelectedSlots[7];
 __attribute__((aligned(16))) unsigned char gearCommandStrings[8];
 __attribute__((aligned(16))) unsigned char battleConfigFile3[8];
-__attribute__((aligned(16))) unsigned char startJumpAnimationVar2[4];
+__attribute__((aligned(16))) unsigned char startJumpAnimationVar2[2];
 __attribute__((aligned(16))) unsigned char battle800c3df8[1];
 __attribute__((aligned(16))) unsigned char currentEntityBattleStats[8];
 __attribute__((aligned(16))) unsigned char battleGetSlotStatusSub_currentBattleEntity[8];

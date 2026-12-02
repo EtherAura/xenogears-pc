@@ -34,9 +34,10 @@
  * and, checked once the game runs, the same game on the disc (discHash: the
  * release or any translation, or the same image of a mod that changes the
  * game); then each process starts from power-on into
- * Battling's main menu (XG_BOOT_MODE=4) with that progress (XG_GAMESTATE),
- * on the stepped clock. BONUS BATTLING > PLAYER1 VS PLAYER2 from there. When
- * the game leaves Battling (EXIT), the session ends.
+ * Battling's main menu with that progress (the session's start, start.h
+ * PortSessionStart: as XG_BOOT_MODE=4 and XG_GAMESTATE), on the stepped
+ * clock. BONUS BATTLING > PLAYER1 VS PLAYER2 from there. When the game
+ * leaves Battling (EXIT), the session ends.
  *
  * --versus: a versus battle instead (port/src/game/battle/versus.c): player 2
  * commands the formation (the battle debug selector's table and config) on
@@ -44,10 +45,11 @@
  * side: with --versus joiner the formation is player 2's (--formation, sent
  * in its HELLO, range-checked; a joiner without one is refused, "pick"), with
  * --versus TABLE,CONFIG the host's. Its start is as canonical:
- * power-on into field 22 at the story's start (XG_FIELD, progress 0) with the
- * party given (--party: character ids, default 0,2: Fei and Citan, as the new
- * game makes them: their starting levels, equipment and Gears, never anyone's
- * save), and the formation asked for at once (XG_VERSUS): the battle starts
+ * power-on into field 22 at the story's start (its session start, as
+ * XG_FIELD, with progress 0) with the party given (--party: character ids,
+ * default 0,2: Fei and Citan, as the new game makes them: their starting
+ * levels, equipment and Gears, never anyone's save), and the formation asked
+ * for at once (as XG_VERSUS): the battle starts
  * when the field first lets the party walk. "Party in its Gears" is the
  * host's (the settings below).
  *
@@ -191,6 +193,8 @@
 #include "net.h"
 #include "netplay.h"
 #include "netplay_core.h"
+#include "env.h"
+#include "start.h"
 #include "gamedata.h"
 #include "perfectworks.h"
 #include "settings.h"
@@ -373,8 +377,6 @@ static void logicPin(const NpTerms* t) {
     for (size_t i = 0; i < sizeof fixed / sizeof fixed[0]; i++) settingsPin(fixed[i][0], fixed[i][1]);
 }
 
-static void setEnv(const char* name, const char* value);
-
 static void say(const char* fmt, ...) {
     va_list ap;
     fputs("netplay: ", stderr);
@@ -450,13 +452,13 @@ static const char* const endTexts[END_COUNT] = {
     "a player chose Leave: the session is over"};
 
 /* A command-line session over: the game goes on from the title screen (the
- * header). The start's options cleared (an empty one is unset), the reset at
- * the next vblank (savestate.c), as the player's Start+Select+L1+R1. */
+ * header). The start's options cleared (none of them, nor the environment's:
+ * options.c), the reset at the next vblank (savestate.c), as the player's
+ * Start+Select+L1+R1. */
 static void toTitle(void) {
-    static const char* const options[] = {"XG_BOOT_MODE", "XG_FIELD", "XG_PARTY", "XG_VERSUS", "XG_GAMESTATE",
-                                          "XG_MUSIC"};
+    static const PortSessionStart none = {-1, -1, {-1, 255, 255}, -1, -1, 0};
     const char* why;
-    for (size_t i = 0; i < sizeof options / sizeof options[0]; i++) setEnv(options[i], "");
+    portSetSessionStart(&none);
     /* The session is over (nothing to keep together now): the player's own
      * settings and memory cards again (xg-htn.35.149). The title's game reads
      * the cards as newly inserted. */
@@ -687,8 +689,9 @@ int netplayArgs(int* argc, char*** argv) {
             return -1;
         }
     }
-    if (N.code[0] == '\0' && SDL_getenv("XG_NETPLAY_CODE") != NULL) { /* from the menu (netplay_launch.c) */
-        SDL_strlcpy(N.code, SDL_getenv("XG_NETPLAY_CODE"), sizeof N.code);
+    const char* code = envTextOf(SDL_getenv("XG_NETPLAY_CODE")); /* from the menu (netplay_launch.c) */
+    if (N.code[0] == '\0' && code != NULL) {
+        SDL_strlcpy(N.code, code, sizeof N.code);
     }
     uint8_t check[NP_PACKET] = {0};
     NpTerms checked;
@@ -709,8 +712,10 @@ int netplayArgs(int* argc, char*** argv) {
     return 1;
 }
 
-/* The session's options, for both kinds of reader: the C library's getenv
- * (hw.c, options.c) and SDL_getenv (SDL's own copy, taken at its first use).
+/* The session's switches that are not its start (XG_CLOCK, the renderer's
+ * flags, settings' overrides), for both kinds of reader: the C library's
+ * getenv (hw.c, gpu/vk.c) and SDL_getenv (SDL's own copy, taken at its first
+ * use: settings.c).
  * On Windows SDL_setenv_unsafe changes the process's block, not the C
  * runtime's copy that getenv reads: _putenv_s changes both. */
 static void setEnv(const char* name, const char* value) {
@@ -771,7 +776,7 @@ static int partyFromHex(const char* hex, XgPartyRecord* out) {
  * settings: *cardsRead), checked as the other side's will be. 0 (said, and
  * the status line) where there is one but it cannot be used. */
 static int ownParty(int* cardsRead) {
-    const char* hex = fromMenu ? NULL : SDL_getenv("XG_NETPLAY_PARTY");
+    const char* hex = fromMenu ? NULL : envTextOf(SDL_getenv("XG_NETPLAY_PARTY"));
     *cardsRead = 0;
     if (!N.hasParty && (hex == NULL || hex[0] == '\0') && N.save[0] == '\0') return 1; /* none brought */
     if (hex != NULL && hex[0] != '\0') {
@@ -791,8 +796,7 @@ static int ownParty(int* cardsRead) {
     }
     int member = -1;
     int reason = checkParty(&N.np, (const uint8_t*)&N.party, (int)sizeof N.party, &member);
-    const char* unchecked = SDL_getenv("XG_NETPLAY_TEST_UNCHECKED");
-    if (reason != XG_PARTY_OK && unchecked != NULL && atoi(unchecked) != 0) {
+    if (reason != XG_PARTY_OK && envTestFlagOf(SDL_getenv("XG_NETPLAY_TEST_UNCHECKED"))) {
         say("test: this side's party goes out unchecked (XG_NETPLAY_TEST_UNCHECKED), as another build's might");
     } else if (reason != XG_PARTY_OK) {
         say("this side's party cannot be used");
@@ -815,10 +819,9 @@ static int prepareConnection(const char* disc, const char* approved) {
     NpSession* s = &N.np;
     cardsRead = 0;
 
-    const char* st = SDL_getenv("XG_NETPLAY_STATUS");
-    N.status = !fromMenu && st != NULL && atoi(st) != 0;
+    N.status = !fromMenu && envFlagOf(SDL_getenv("XG_NETPLAY_STATUS"));
 #ifdef __ANDROID__
-    const char* path = SDL_getenv("XG_NETPLAY_STATUS_FILE");
+    const char* path = envTextOf(SDL_getenv("XG_NETPLAY_STATUS_FILE"));
     if (N.status && path != NULL) N.statusFile = fopen(path, "a");
 #endif
 #ifndef _WIN32
@@ -995,7 +998,6 @@ static void enterSession(void) {
     say("the settings that change the game are the host's for the session:%s", held);
     /* the session's game, on the stepped clock: power-on into Battling's main
      * menu, or into a field with the versus battle asked for */
-    char value[64];
 #if XG_ENGINE_ENHANCED
     /* A slow first turn holds both peers. Let Auto start small and grow
      * with measured headroom. A player's own budget or seed takes priority. */
@@ -1016,39 +1018,38 @@ static void enterSession(void) {
 #endif
 #endif
     if (!fromMenu) setEnv("XG_CLOCK", "step");
-    setEnv("XG_MUSIC", ""); /* a start's music (options.c) reads the disc: one side's alone would part them */
+    /* The boot's options for the session (options.c), in place of the environment's: no music (a
+     * start's music reads the disc: one side's alone would part them). From the menu every one is
+     * the session's; a command-line session keeps the environment's where its mode sets none. */
+    int keep = fromMenu ? -1 : PORT_START_ENVIRONMENT;
+    PortSessionStart start = {keep, keep, {keep, 255, 255}, -1, keep, 0};
     if (s->terms.mode == NP_MODE_PARTY) {
         /* field 22 (the boot into the field); the match's start itself is
          * system/arena.c's (pcArenaStartState: the session's parties) */
-        SDL_snprintf(value, sizeof value, "%d", VERSUS_FIELD);
-        setEnv("XG_FIELD", value);
-        setEnv("XG_PARTY", "");
-        setEnv("XG_VERSUS", "");
-        setEnv("XG_GAMESTATE", "");
+        start.field = VERSUS_FIELD;
+        start.party[0] = -1;
+        start.table = -1;
     } else if (s->terms.mode == NP_MODE_VERSUS || s->terms.mode == NP_MODE_ROSTER) {
         say("a versus battle: table %d config %d%s, party %d,%d,%d", s->terms.table, s->terms.config,
             N.host && s->terms.pick ? " (player 2's choice)" : "", s->terms.party[0],
             s->terms.party[1], s->terms.party[2]);
-        SDL_snprintf(value, sizeof value, "%d", VERSUS_FIELD);
-        setEnv("XG_FIELD", value);
-        SDL_snprintf(value, sizeof value, "%d,%d,%d", s->terms.party[0], s->terms.party[1], s->terms.party[2]);
-        setEnv("XG_PARTY", value);
-        SDL_snprintf(value, sizeof value, "%d,%d", s->terms.table, s->terms.config);
-        setEnv("XG_VERSUS", value);
-        setEnv("XG_GAMESTATE", "0x1930=0");
+        start.field = VERSUS_FIELD;
+        for (int i = 0; i < 3; i++) start.party[i] = s->terms.party[i];
+        start.table = s->terms.table;
+        start.config = s->terms.config;
+        start.progress = 0;
     } else {
-        setEnv("XG_BOOT_MODE", "4");
-        SDL_snprintf(value, sizeof value, "0x1930=%d", s->terms.progress); /* field variable 0, the story progress */
-        setEnv("XG_GAMESTATE", value);
+        start.mode = 4;
+        start.progress = s->terms.progress; /* field variable 0, the story progress */
     }
-    const char* t = SDL_getenv("XG_NETPLAY_DESYNC_TEST");
-    N.desyncTest = t != NULL ? atol(t) : -1;
+    portSetSessionStart(&start);
+    N.desyncTest = envTestIntOf(SDL_getenv("XG_NETPLAY_DESYNC_TEST"), -1);
     unsigned at = 0, ms = 0;
-    t = SDL_getenv("XG_NETPLAY_TEST_BLACKOUT");
+    const char* t = envTestTextOf(SDL_getenv("XG_NETPLAY_TEST_BLACKOUT"));
     N.blackoutAt = t != NULL && SDL_sscanf(t, "%u:%u", &at, &ms) == 2 ? (int64_t)at : -1;
     N.blackoutNs = (uint64_t)ms * 1000000ull;
-    t = SDL_getenv("XG_NETPLAY_HASH_LOG");
-    if (t != NULL && t[0] != '\0') N.hashLog = fopen(t, "w");
+    t = envTextOf(SDL_getenv("XG_NETPLAY_HASH_LOG"));
+    if (t != NULL) N.hashLog = fopen(t, "w");
     s->poll = pollQuit;
     N.active = 1;
     /* each machine shows its own player's side of a mirror match (system/arena.c) */
@@ -1058,13 +1059,14 @@ static void enterSession(void) {
 }
 
 int netplayConnect(const char* disc) {
-    if (!prepareConnection(disc, SDL_getenv("XG_NETPLAY_ROSTER")) || !negotiate() || !sessionAgreed()) return 0;
+    if (!prepareConnection(disc, envTextOf(SDL_getenv("XG_NETPLAY_ROSTER"))) || !negotiate() || !sessionAgreed()) return 0;
     enterSession();
     return 1;
 }
 
-static const char* const bootOptions[] = {"XG_BOOT_MODE", "XG_FIELD", "XG_GAMESTATE", "XG_PARTY", "XG_VERSUS", "XG_MUSIC"};
-static char* previousOptions[sizeof bootOptions / sizeof bootOptions[0]];
+/* The boot's start before a menu session's (options.c), put back as it ends. */
+static PortSessionStart previousStart;
+static int hadPreviousStart;
 
 static void menuSessionCleanup(void) {
     npClose(&N.np);
@@ -1121,11 +1123,7 @@ static void beginMenuBattle(void) {
      * spent different amounts of wall time in the loader before that image. */
     originalClock = hwSetSteppedClock(1, 0.0);
     if (cdBootDiscNumber() != 1 && cdSwapForReset()) cdBootTablesReload();
-    for (size_t i = 0; i < SDL_arraysize(bootOptions); i++) {
-        const char* old = getenv(bootOptions[i]);
-        previousOptions[i] = old ? SDL_strdup(old) : NULL;
-        setEnv(bootOptions[i], "");
-    }
+    hadPreviousStart = portSessionStart(&previousStart);
     enterSession();
     startingMenuBattle = 0;
     extern void kernelMain(void);
@@ -1134,15 +1132,7 @@ static void beginMenuBattle(void) {
 
 static void leaveMenuSession(void) {
     N.active = 0;
-    for (size_t i = 0; i < SDL_arraysize(bootOptions); i++) {
-        if (previousOptions[i]) setEnv(bootOptions[i], previousOptions[i]);
-        else {
-            SDL_unsetenv_unsafe(bootOptions[i]);
-            SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), bootOptions[i]);
-        }
-        SDL_free(previousOptions[i]);
-        previousOptions[i] = NULL;
-    }
+    portSetSessionStart(hadPreviousStart ? &previousStart : NULL);
     settingsUnpinAll();
     cardImagesReload();
     hwSetSteppedClock(originalClock, hwNow());
@@ -1339,7 +1329,7 @@ static void dumpState(uint32_t n) {
     static unsigned at;
     static char path[512];
     if (!parsed) {
-        const char* d = SDL_getenv("XG_NETPLAY_DUMP_AT");
+        const char* d = envTextOf(SDL_getenv("XG_NETPLAY_DUMP_AT"));
         parsed = 1;
         if (d == NULL || SDL_sscanf(d, "%u:%511s", &at, path) != 2) path[0] = '\0';
     }

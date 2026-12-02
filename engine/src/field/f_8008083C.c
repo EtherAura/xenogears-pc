@@ -11,6 +11,7 @@
 #include "field/field.h"
 #include "gte.h"
 #include "pc_gameplay.h"
+#include "pc_host.h"
 
 /* "ERROR ID0 ACT=%d\n", this file's last string: it stays assembly because
  * retail pads it with two stray bytes ("ot") instead of zeros. */
@@ -137,7 +138,7 @@ extern s32 entityUpdateVar0;
 extern s32 mechaDeltaTranslationIndex;
 s32 updateEntityEventCode3Sub0(sFieldScriptEntity* pEntity);
 void exectueEntitiesUpdateFunction(void);
-void func_80281B00(const char* name);      /* debug overlay: logFieldRenderingEvent */
+void logFieldRenderingEvent(const char* name);      /* debug overlay */
 void updateEntityEventCode2(s32 index, sFieldEntity* pEntity, sFieldScriptEntity* pScript);
 void updateEntityEventCode3(s32 index, sFieldEntity* pEntity, sFieldScriptEntity* pScript);
 void EntityMoveCheck0(s32 index, sFieldEntity* pEntity, sFieldScriptEntity* pScript);
@@ -216,7 +217,7 @@ s32 findCharacterInParty(s32 character);
 void spriteActorSetPlayingAnimation(SpriteActorCore* actor, s32 animationId);
 extern FieldBss_800B2184 op9DVar1;
 extern u8 updateEntityEventCode4Table0[];     /* Noah: updateEntityEventCode4Table0 (mecha animation map) */
-void func_80281678(sFieldScriptEntity* pEntity); /* debug overlay */
+void setupFieldDebugBoundingBox(sFieldScriptEntity* pEntity); /* debug overlay */
 extern s32 fieldDebugDisable;
 void resetFieldScriptEntityValues(s32 index);
 s32 fieldModelDynamicVerticesUpdate(void);
@@ -532,7 +533,6 @@ extern SpriteActorCore* spriteTransfertListHead;
 static s32 pcPreviewCount;
 static const void* pcPreviewArray;
 static s32 pcPreviewValid;
-u32 portRandSeed(void);
 void srand(u32 seed);
 extern u32 pcSlideEdgeStack[4];
 void pcFieldPreviewDrop(void) {
@@ -684,7 +684,7 @@ void updateScriptAndMoveEntities(void) {
         fieldSceneState.m290_actorArray[i].m4C_scriptEntity->m68_oldPosition[2] = fieldSceneState.m290_actorArray[i].m4C_scriptEntity->m20_position.vz >> 16;
     }
     if (fieldDebugDisable == 0) {
-        func_80281B00("EVENT CODE");
+        logFieldRenderingEvent("EVENT CODE");
     }
     mechaDeltaTranslationIndex = 0;
     for (i = 0; i < g_totalActors; i++) {
@@ -721,20 +721,20 @@ void updateScriptAndMoveEntities(void) {
             } else if (pScript->m4_flags & 0x200000) {
                 if (fieldSceneState.m290_actorArray[i].m4C_scriptEntity->mE8_currentAnimationId != fieldSceneState.m290_actorArray[i].m4C_scriptEntity->mEA_forcedAnimation) {
                     fieldSceneState.m290_actorArray[i].m4C_scriptEntity->mE8_currentAnimationId = fieldSceneState.m290_actorArray[i].m4C_scriptEntity->mEA_forcedAnimation;
-                    pcSlideEdgeAnimationScope(1);
+                    PC_ONLY(pcSlideEdgeAnimationScope(1));
                     setVisualAnimation(fieldSceneState.m290_actorArray[i].m4_pVramSpriteSheet, fieldSceneState.m290_actorArray[i].m4C_scriptEntity->mEA_forcedAnimation, &fieldSceneState.m290_actorArray[i]);
-                    pcSlideEdgeAnimationScope(0);
+                    PC_ONLY(pcSlideEdgeAnimationScope(0));
                 }
             }
         }
     }
     if (fieldDebugDisable == 0) {
-        func_80281B00("MOV CHECK0");
+        logFieldRenderingEvent("MOV CHECK0");
     }
     pEntity = &fieldSceneState.m290_actorArray[g_playerControlledActor];
     EntityMoveCheck0(g_playerControlledActor, pEntity, pEntity->m4C_scriptEntity);
     if (fieldDebugDisable == 0) {
-        func_80281B00("MOV CHECK1");
+        logFieldRenderingEvent("MOV CHECK1");
     }
     for (i = 0; i < g_totalActors; i++) {
         if (fieldSceneState.m290_actorArray[i].m58_flags & 0xF00) {
@@ -750,7 +750,7 @@ void updateScriptAndMoveEntities(void) {
         }
     }
     if (fieldDebugDisable == 0) {
-        func_80281B00("MOV CHECK2");
+        logFieldRenderingEvent("MOV CHECK2");
     }
     if (fieldRandomBattleVar == 0 && noUpdatesToPartyMembers == 0) {
         startScriptsForCollisions(g_playerControlledActor, &D_800AFB10[g_playerControlledActor], fieldSceneState.m290_actorArray[g_playerControlledActor].m4C_scriptEntity);
@@ -758,7 +758,7 @@ void updateScriptAndMoveEntities(void) {
     updateEntityEventCode3Var2 = 1;
     updatePartyFollowLeader();
     if (fieldDebugDisable == 0) {
-        func_80281B00("MOV CHECK3");
+        logFieldRenderingEvent("MOV CHECK3");
     }
 }
 
@@ -1021,7 +1021,7 @@ s32 isPositionInEntityScriptBoundingVolume(s32 testedX, s32 testedZ, sFieldScrip
         return -1;
     }
     if (fieldDebugDisable == 0) {
-        func_80281678(pEntity);
+        setupFieldDebugBoundingBox(pEntity);
     }
     return 0;
 }
@@ -1216,26 +1216,6 @@ u32 pcSlideEdgeStack[4] = { 0x800A17E8, 1, 0x17E, 0x801E86A8 };
 #else
 u32 pcSlideEdgeStack[4] = { 0x800A2258, 1, 0x17E, 0x801E86A8 };
 #endif
-
-static void pcSlideEdgeLoad(SVECTOR* edge) {
-    s32 i;
-
-    for (i = 0; i < 2; i++) {
-        edge[i].vx = (s16)pcSlideEdgeStack[i * 2];
-        edge[i].vy = (s16)(pcSlideEdgeStack[i * 2] >> 16);
-        edge[i].vz = (s16)pcSlideEdgeStack[i * 2 + 1];
-        edge[i].pad = (s16)(pcSlideEdgeStack[i * 2 + 1] >> 16);
-    }
-}
-
-static void pcSlideEdgeStore(SVECTOR* edge) {
-    s32 i;
-
-    for (i = 0; i < 2; i++) {
-        pcSlideEdgeStack[i * 2] = (u16)edge[i].vx | ((u32)(u16)edge[i].vy << 16);
-        pcSlideEdgeStack[i * 2 + 1] = (u16)edge[i].vz | ((u32)(u16)edge[i].pad << 16);
-    }
-}
 void updateEntityEventCode3(s32 index, sFieldEntity* pEntity, sFieldScriptEntity* pScript) {
     VECTOR step;
     SVECTOR buf[2];
@@ -1310,13 +1290,13 @@ void updateEntityEventCode3(s32 index, sFieldEntity* pEntity, sFieldScriptEntity
                     pScript->m0_fieldScriptFlags |= D_800AFB10[partyFieldActorIds[2]].m4C_scriptEntity->m0_fieldScriptFlags & 0x600;
                 }
             }
-            pcSlideEdgeLoad(buf);
+            PC_ONLY(pcSlideEdgeLoad(buf));
             if (!(pScript->m0_fieldScriptFlags & 0x41800) && pScript->m74_touchedActor == 0xFF && updateEntityEventCode3Var1 == 0) {
                 result = updateEntityEventCode3Sub3(&step, pScript, buf, (s16)rotation);
             } else {
                 result = updateEntityEventCode3Sub4(&step, pScript, buf, (s16)rotation);
             }
-            pcSlideEdgeStore(buf);
+            PC_ONLY(pcSlideEdgeStore(buf));
             pScript->m0_fieldScriptFlags = (pScript->m0_fieldScriptFlags & ~0x600) | (backup & 0x600);
         }
         if (result == -1) {
@@ -2214,7 +2194,7 @@ void OP_C4SubSub1(s32 id, s16 volume, s16 pan, s32 channel) {
     channel &= 7;
     StopSoundEffect(channel * 2);
     PlaySoundEffect2(id, channel * 2, volume, pan);
-    pcFieldSfxPlayed(id, volume, pan, channel); /* a menu's sounds may cut a loop: sfxkeep.c */
+    PC_ONLY(pcFieldSfxPlayed(id, volume, pan, channel)); /* a menu's sounds may cut a loop: sfxkeep.c */
 }
 
 void playFieldSoundEffect(s32 id, u32 channel) {

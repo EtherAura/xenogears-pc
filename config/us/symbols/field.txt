@@ -1220,3 +1220,16 @@ fieldBattleMusicId = 0x800B2290; // op9DVar1 m10C_battleMusicId addressed on its
 musicLookupFlags = 0x800ADFCD; // musicLookupTable flags column addressed on its own
 fieldCameraShakeCounter = 0x800AFA2A; // fieldSceneState m1AA_cameraShakeCounter addressed on its own
 padButtonForScriptsPad1 = 0x800AFEA0; // pad 1 buttons for scripts, second entry of Noah padButtonForScripts
+
+// The field debugger overlay (field_debug.txt, from 0x80281000): the functions the field calls,
+// only while fieldDebugDisable is 0 (never on the retail discs: f_800775C0.c).
+resetFieldDebugPageCursor = 0x802811EC; // type:func
+logFieldDebugEncounter = 0x80281204; // type:func
+resetFieldDebugEncounterStats = 0x8028125C; // type:func
+initFieldDebugLines = 0x802812A4; // type:func
+renderFieldDebugText = 0x80281400; // type:func
+renderFieldDebugLines = 0x80281450; // type:func
+updateFieldDebugLineMatrices = 0x802815B0; // type:func
+setupFieldDebugBoundingBox = 0x80281678; // type:func
+logFieldRenderingEvent = 0x80281B00; // type:func
+updateFieldDebugMouseCamera = 0x80284EA4; // type:func

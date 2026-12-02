@@ -12,6 +12,7 @@
 
 #include "gpu/texture.h"
 #include "system/engine.h"
+#include "system/env.h"
 #include "pc_wide.h"
 
 /* ---- the images found, kept for the views ------------------------------------------------- */
@@ -432,7 +433,7 @@ static int pose(XgReplacer* r, const XgPrim* prims, const int* part, int n, XgRe
     }
     const SpritePose* s = texturePoseGet(h);
     static int log = -1;
-    if (log < 0) { const char* e = getenv("XG_TEXTURE_LOG"); log = e && *e && strcmp(e, "0"); }
+    if (log < 0) log = envLevel("XG_TEXTURE_LOG") != 0;
     if (log) fprintf(stderr, "extras: sprite pose: %d parts key %016llx %s\n", n, (unsigned long long)h, s ? "drawn" : "not in the library");
     if (!s) return 0;
     uint64_t id = storeKeep(s->revision, s->indices, s->w * s->scale, s->h * s->scale, 1);

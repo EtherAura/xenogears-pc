@@ -12,6 +12,7 @@
 
 #include "gpu_internal.h"
 #include "../system/savestate.h"
+#include "../system/env.h"
 
 /* ---- PNG ---------------------------------------------------------------------- */
 
@@ -192,8 +193,7 @@ static void deflateStored(Out* o, const uint8_t* in, size_t n) {
 static int dumpStored(void) {
     static int stored = -1;
     if (stored < 0) {
-        const char* e = getenv("XG_DUMP_STORED");
-        stored = e != NULL && e[0] == '1';
+        stored = envFlag("XG_DUMP_STORED");
     }
     return stored;
 }
@@ -384,9 +384,9 @@ static uint64_t hashBytes(const uint8_t* p, size_t n) {
 
 void dumpInit(void) {
     memset(&dump, 0, sizeof(dump));
-    const char* dir = getenv("XG_DUMP_FRAMES");
-    const char* vram = getenv("XG_DUMP_VRAM");
-    const char* range = getenv("XG_DUMP_RANGE");
+    const char* dir = envText("XG_DUMP_FRAMES");
+    const char* vram = envText("XG_DUMP_VRAM");
+    const char* range = envText("XG_DUMP_RANGE");
     for (const char* p = range; p != NULL && *p != '\0' && dump.rangeCount < 64;) {
         char* end;
         unsigned long lo = strtoul(p, &end, 10);
@@ -437,8 +437,8 @@ void dumpInit(void) {
     if (dump.frames) {
         gpuLog("gpu: dumping displayed frames to %s", dump.dir);
     }
-    const char* present = getenv("XG_DUMP_PRESENT");
-    if (present != NULL && present[0] != '\0') {
+    const char* present = envText("XG_DUMP_PRESENT");
+    if (present != NULL) {
         snprintf(dump.presentDir, sizeof(dump.presentDir), "%s", present);
         dump.present = 1;
         SDL_CreateDirectory(dump.presentDir);

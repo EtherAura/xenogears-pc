@@ -11,6 +11,7 @@
 
 #include "common.h"
 #include "savestate.h"
+#include "pc_host.h"
 
 #ifdef _WIN32
 #define XG_HIDDEN /* DLLs bind to the C runtime's rand by import */

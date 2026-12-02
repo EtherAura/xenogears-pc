@@ -51,8 +51,8 @@ State* S;
 const Viewer* engine() { return S->engines[sections[S->section].engine]; }
 void suspend() {
     if (auto* v = engine()) {
-        if (v->command && strcmp(v->id, "gallery"))
-            v->command("pause", "");
+        if (strcmp(v->id, "gallery"))
+            viewerCommand(v, "pause", "");
         if (v->suspended)
             v->suspended();
     }
@@ -73,7 +73,7 @@ void select(int section) {
     logEvent("library: %s (%s)", sections[section].name, ids[e]);
     S->engines[e] = registeredViewer(ids[e]);
     if (engine()->opened) engine()->opened();
-    if (*sections[section].source) engine()->command("section", sections[section].source);
+    if (*sections[section].source) viewerCommand(engine(), "section", sections[section].source);
     if (engine()->resumed) engine()->resumed();
     resetViewerPosition();
 }
@@ -166,9 +166,9 @@ void draw(const Area& area) {
                 ImGui::NavMoveRequestCancel();
                 ImGui::SetNavCursorVisibleAfterMove();
             }
-            if (delta || vertical) engine()->command("character", std::to_string(delta ? delta : vertical).c_str());
-            if (horizontal) engine()->command("cycle", std::to_string(horizontal).c_str());
-        } else if (delta && !engine()->command("page", delta > 0 ? "1" : "-1")) {
+            if (delta || vertical) viewerCommand(engine(), "character", std::to_string(delta ? delta : vertical).c_str());
+            if (horizontal) viewerCommand(engine(), "cycle", std::to_string(horizontal).c_str());
+        } else if (delta && !viewerCommand(engine(), "page", delta > 0 ? "1" : "-1")) {
             // L1/R1 change the open page's tabs (the gallery's, the map
             // viewer's), never the library page (xg-htn.35.93: a player
             // expecting tabs was taken out of the gallery). The effects'
@@ -182,7 +182,7 @@ void draw(const Area& area) {
             }
         }
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
-            engine()->command("toggle", "");
+            viewerCommand(engine(), "toggle", "");
             // Space is playback here; prevent its ImGui activation from also
             // opening the selected asset's Options menu.
             if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
@@ -191,9 +191,9 @@ void draw(const Area& area) {
             }
         }
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false))
-            engine()->command("step", "1");
+            viewerCommand(engine(), "step", "1");
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR3, false))
-            engine()->command("fit", "");
+            viewerCommand(engine(), "fit", "");
     }
     ImGui::PushID(sections[S->section].id);
     engine()->draw(area);
@@ -211,28 +211,28 @@ bool back() {
     } else index();
     return true;
 }
-bool command(const char* cmd, const char* arg) {
-    if (!strcmp(cmd, "index")) { index(); return true; }
-    if (!strcmp(cmd, "section")) {
-        for (int i = 0; i < count; ++i)
-            if (!strcmp(arg, sections[i].id)) {
-                select(i);
-                return true;
-            }
-        return false;
-    }
-    if (!strcmp(cmd, "family")) {
-        for (int e = 0; e < 6; ++e)
-            if (!strcmp(arg, ids[e])) {
-                for (int i = 0; i < count; ++i)
-                    if (sections[i].engine == e) {
-                        select(i);
-                        S->image.clear();
-                        return true;
-                    }
-            }
-        return false;
-    }
+bool indexVerb(const Args&) { index(); return true; }
+bool sectionVerb(const Args& a) {
+    for (int i = 0; i < count; ++i)
+        if (!strcmp(a.text, sections[i].id)) {
+            select(i);
+            return true;
+        }
+    return false;
+}
+// The first page of a family (an engine: ids).
+bool familyVerb(const Args& a) {
+    for (int i = 0; i < count; ++i)
+        if (sections[i].engine == a.i()) {
+            select(i);
+            S->image.clear();
+            return true;
+        }
+    return false;
+}
+// The rest go to the page shown (the index: the page last shown), on the page an asset
+// belongs to: "source <kind> ...", a model's "field"/"world".
+bool passOn(const char* cmd, const char* arg) {
     if (S->index)
         select(S->section);
     int e = sections[S->section].engine;
@@ -253,15 +253,20 @@ bool command(const char* cmd, const char* arg) {
                     std::string image = S->image;
                     select(i);
                     S->image = image;
-                    if (!image.empty()) engine()->command("image", image.c_str());
+                    if (!image.empty()) viewerCommand(engine(), "image", image.c_str());
                 }
                 break;
             }
     }
     if (!strcmp(cmd, "image"))
         S->image = arg;
-    return engine()->command && engine()->command(cmd, arg);
+    return viewerCommand(engine(), cmd, arg);
 }
+const Verb verbs[] = {
+    {verbSpec("index", noArgs), indexVerb},     // the library's index
+    {verbSpec("section", anyText), sectionVerb}, // a page by its id
+    {verbSpec("family", args(word(ids))), familyVerb},
+};
 void suspended() { if (!S->index) suspend(); }
 void resumed() {
     resetViewerPosition();
@@ -278,12 +283,13 @@ const Viewer viewer = {"visuals",
                        closed,
                        draw,
                        back,
-                       command,
+                       Verbs(verbs, passOn),
                        suspended,
                        resumed,
                        bookmark,
                        picture,
                        thumbnail};
+bool command(const char* cmd, const char* arg) { return viewerCommand(&viewer, cmd, arg); }
 } // namespace
 XG_EXTRAS_VIEWER(viewer);
 namespace extras {

@@ -87,6 +87,7 @@
 
 #include "gpu_internal.h"
 #include "system/settings.h"
+#include "system/env.h"
 #include "tvcolor.h"
 
 #define NOTE_VBLANKS 120
@@ -184,8 +185,7 @@ static void loadOptions(void) {
         return;
     }
     pr.loaded = 1;
-    const char* h = getenv("XG_HEADLESS");
-    pr.headless = h != NULL && h[0] != '\0' && strcmp(h, "0") != 0;
+    pr.headless = envFlag("XG_HEADLESS");
     settingsDescribe("aspect", "aspect: 4:3tv (a TV's picture), 4:3fill (fills 4:3), 1:1 (square pixels), or wide: 16:9, "
                                "16:10, 21:9, 32:9, w:h");
     settingsDescribe("scale", "scale: fit, integer or stretch");

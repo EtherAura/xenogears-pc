@@ -674,9 +674,7 @@ s32 checkBattlingGearHits(BattlingGear* g) {
             g->mC8_comboTimer = t;
             g->mE8_stun += t * 6 / 5;
             g->m916_stagger += t * 6 / 5;
-#ifdef PLATFORM_PC
-            pcPwArenaMeleeTimer(g); /* Perfect Works: the timer is the new stun */
-#endif
+            PC_ONLY(pcPwArenaMeleeTimer(g)); /* Perfect Works: the timer is the new stun */
             g->m91C_lastHitPoint = hit;
             if (t != 0) {
                 hits++;
@@ -1956,9 +1954,7 @@ void initBattlingGear(BattlingGear* gear) {
     gear->m910_damageSfxTimer = 0;
     gear->mC0_hpBar = 0x7F;
     gear->mC1_bar = 0x7F;
-#ifdef PLATFORM_PC
-    pcPwArenaInitGear(gear); /* Perfect Works: each Gear's HP, Ether cost, mobility (before initBattlingAi) */
-#endif
+    PC_ONLY(pcPwArenaInitGear(gear)); /* Perfect Works: each Gear's HP, Ether cost, mobility (before initBattlingAi) */
     gear->m970_hitDamage = 0;
     gear->m9C3_move = 0;
     gear->mE8_stun = 0;
@@ -2422,9 +2418,7 @@ void updateBattlingReplay(BattlingGear* a, BattlingGear* b) {
 #endif
         setBattlingTextPos(0x10, 0x10);
         printBattlingText("REPLAY");
-#ifdef PLATFORM_PC
-        pcWideBattlingGlyphs(glyphs, battlingGlyphCount, 0); /* to the left edge (wide.c) */
-#endif
+        PC_ONLY(pcWideBattlingGlyphs(glyphs, battlingGlyphCount, 0)); /* to the left edge (wide.c) */
     }
     updateBattlingProjectiles(a);
     updateBattlingProjectiles(b);

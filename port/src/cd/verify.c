@@ -250,16 +250,22 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
     *info = found;
     return 1;
 }
-int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size) {
+static int verifyAs(const char* path, int textSource, CdImageInfo* info, char* why, size_t size) {
     memset(info, 0, sizeof(*info));
     if (!path || !*path)
         return error(why, size, "Choose a Xenogears .cue image (or a raw 2352-byte .bin).");
     CdDisc* d = discOpen(path);
     if (!d) return error(why, size, discLastError());
     uint8_t table[CD_FILE_TABLE_BYTES], dirs[CD_DIRECTORY_BYTES];
-    int ok = cdReadImageIndex(d, 0, info, table, dirs, why, size);
+    int ok = cdReadImageIndex(d, textSource, info, table, dirs, why, size);
     discClose(d);
     return ok;
+}
+int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size) {
+    return verifyAs(path, 0, info, why, size);
+}
+int cdVerifyTextImage(const char* path, CdImageInfo* info, char* why, size_t size) {
+    return verifyAs(path, 1, info, why, size);
 }
 int cdVerifyPair(const char* first, const char* other, const char* region, CdImageInfo info[2], char* why,
                  size_t size) {

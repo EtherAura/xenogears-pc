@@ -5,7 +5,16 @@
  * build"): its signature verifies, one changed byte of the manifest or the
  * signature does not, another key's id is not tried, and the build's own keys
  * (the release key) do not trust it; the manifest's fields, and manifests
- * refused; CalVer order; this build's platform name.
+ * refused; release versions in order; this build's platform name.
+ *
+ * A day release's manifest (YYYY.MM.DD.R, made and signed the same way, with
+ * the date= and min= lines added after the day form) as the updaters before the
+ * day form read it (shippedreader.h, their reader kept as it shipped): its
+ * version= a YYYY.MM.N they accept and order after their own, date= and min=
+ * passed over, and the release.txt of its tarball and zip naming that same
+ * version, so they install it; this build reads the version itself, from
+ * release=, and its date and floor. A manifest made before dates (the first
+ * fixture) is still read, with no date and no floor.
  *
  *     updatemanifesttest [MANIFEST SIGNATURE]
  *
@@ -17,6 +26,7 @@
 #include <string.h>
 
 #include "monocypher-ed25519.h"
+#include "shippedreader.h"
 #include "update/update_manifest.h"
 
 static int failures;
@@ -40,7 +50,8 @@ static const char* const RFC[3][3] = {
      "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"},
 };
 
-/* FIXTURE: packaging/update_manifest.py make and sign (six labelled stand-in assets, not a release). */
+/* FIXTURE: packaging/update_manifest.py make and sign before date= and min= were written (six labelled stand-in
+ * assets, not a release): a manifest as the releases before them published it. */
 static const char MANIFEST[] =
     "# xenogears-pc's update manifest: what the in-app updater reads (port/src/update/update_manifest.h).\n"
     "format=1\n"
@@ -57,6 +68,36 @@ static const char MANIFEST[] =
 static const char SIGNATURE[] =
     "ed25519 d3e48762aa9fecf4 q/qz+uzf3pFA7gTgXofMb4f2BU/rtXZ2Bp5R8ubujXldJ5QrhUdrq8MZS29iiqTHIPC7czVa/uczxD5rl7r+Cw==\n";
 static const char* const FIXTURE_KEY = "d3e48762aa9fecf41f07ca7fd729500385c2c62a7e9bf36c461bb0680ea52196";
+/* FIXTURE: make (--date 1796083200 --min 2026.11.27) and sign for a day release (its six stand-in assets;
+ * tools/test_update_manifest.py remakes it). */
+#define DAY_MADE 1796083200LL
+static const char MANIFEST_DAY[] =
+    "# xenogears-pc's update manifest: what the in-app updater reads (port/src/update/update_manifest.h).\n"
+    "format=1\n"
+    "version=2026.12.100\n"
+    "release=2026.12.01.0\n"
+    "date=1796083200\n"
+    "min=2026.11.27\n"
+    "page=https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.01.0\n"
+    "download=https://github.com/EtherAura/xenogears-pc/releases/download/v2026.12.01.0/\n"
+    "updates=off\n"
+    "asset=tarball linux-x86_64 55 ad19dd0bc69ba4341d9dc0193c9028b88823f7abcc6605212178400860f731a0823af689887472cdff27754715a688e60d26b31e38d9571b9572836680491d0f xenogears-pc-2026.12.01.0-linux-x86_64.tar.gz\n"
+    "asset=deb linux-x86_64 45 6f1d28fbb3b62906a707866cb003716ce725b4ae8d60167faf9c0b21d01a7a783b188ad4f127c3feea53edbfde9d1ead090ec56916fc3f8b0d75066c4bf740db xenogears-pc_2026.12.01.0_amd64.deb\n"
+    "asset=zip windows-x64 51 049c663f40533e5ef441fae1f2d061014dc9a8fe5e5e28b655f596ea8815a1a7d5c50e3ee7d51910e352cb0c1ffdf4e4acd268c8f4d2853b148c2db6aa6b3bf2 xenogears-pc-2026.12.01.0-windows-x64.zip\n"
+    "asset=setup windows-x64 57 83432fa058193e4c77ddd267b5b6da4e1011d3870d2a56afa6fe86c9f2ed5b551fc233b4b72c9c8544a7da46070fdfaa5460f2d783293f91bf54e25deb8ed011 xenogears-pc-2026.12.01.0-windows-x64-setup.exe\n"
+    "asset=android android-arm64-v8a 57 62cfcd7773a99829cb0e1a0098663e3f32530750d2c39ec48649c10ed1760536631edbd84c866f564af3f22f4b7909cfd4faca1056fa1ab0d70bd58dacbb813d xenogears-pc-2026.12.01.0-android-arm64-v8a.apk\n"
+    "asset=android android-x86_64 54 80c724355d0594554f2a99fcee60ad39c5a0ae6eb32b50c9b27e6aed86589d17fb153535d214aab1fbfa594500fa6a70de6888cc7164272df78479bf795acd3b xenogears-pc-2026.12.01.0-android-x86_64.apk\n";
+static const char SIGNATURE_DAY[] =
+    "ed25519 d3e48762aa9fecf4 Khd1Qly7tcgzrgBYd+czbarg4VrfO3Mj0jOix3Xp3qRgKNB9ze9irXIYg5AqY49sfrc0ATllqBXMfQAjbqZkAw==\n";
+/* The release.txt of that release's tarball and zip, as packaging/linux_release.py and windows_release.py write
+ * them (tools/test_update_manifest.py checks they do). */
+static const char DAY_TARBALL_RELEASE[] = "version=2026.12.100\nrelease=2026.12.01.0\nkind=tarball\n";
+static const char DAY_ZIP_RELEASE[] = "version=2026.12.100\nrelease=2026.12.01.0\nkind=zip\n";
+/* Releases in the order they came out: the last YYYY.MM.N ones, then day releases. */
+static const char* const IN_ORDER[] = {"2026.10.1234567", "2026.11.9",     "2026.11.29",   "2026.11.40",
+                                       "2026.12.01.0",    "2026.12.01.1",  "2026.12.01.99", "2026.12.02.0",
+                                       "2026.12.09.5",    "2026.12.10.0",  "2026.12.31.99", "2027.01.01.0",
+                                       "2028.02.29.0",    "2099.12.31.99"};
 
 static int parses(const char* text, const char* needle) {
     UpdateManifest m;
@@ -159,6 +200,7 @@ int main(int argc, char** argv) {
     UpdateManifest m;
     CHECK(updateManifestParse(MANIFEST, n, &m, why, sizeof why) == 1);
     CHECK(m.format == 1 && strcmp(m.version, "2026.11.27") == 0 && m.updates == 0 && m.assets == 6);
+    CHECK(m.date == 0 && m.min[0] == '\0'); /* made before dates: none, and no floor */
     CHECK(strcmp(m.page, "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.11.27") == 0);
     CHECK(strcmp(m.download, "https://github.com/EtherAura/xenogears-pc/releases/download/v2026.11.27/") == 0);
     const UpdateAsset* a = updateManifestAsset(&m, RELEASE_TARBALL, "linux-x86_64");
@@ -179,22 +221,62 @@ int main(int argc, char** argv) {
     CHECK(updateManifestAsset(&m, RELEASE_ARCH, "linux-x86_64") == NULL);
 
     /* Manifests: what is read, what is refused. */
-    const char* base = "format=1\nversion=2026.12.3\npage=https://example.org/r\nupdates=on\n";
+    const char* base = "format=1\nversion=2026.12.300\nrelease=2026.12.03.0\npage=https://example.org/r\nupdates=on\n";
     CHECK(parses(base, NULL));
-    CHECK(parses("format=1\r\nversion=2026.12.3\r\npage=https://example.org/r\r\nupdates=off\r\n", NULL));
-    CHECK(parses("# a comment\nformat=1\nchannel=beta\nversion=2026.12.3\npage=https://example.org/r\nupdates=on\n",
+    CHECK(parses("format=1\nrelease=2026.12.03.0\nversion=2026.12.300\npage=https://example.org/r\nupdates=on\n",
+                 NULL)); /* in either order */
+    CHECK(parses("format=1\nversion=2026.12.03.0\npage=https://example.org/r\nupdates=on\n", NULL)); /* no legacy */
+    CHECK(parses("format=1\nversion=2026.11.40\npage=https://example.org/r\nupdates=on\n", NULL));
+    CHECK(parses("format=1\nversion=2026.12.300\npage=https://example.org/r\nupdates=on\n", "not a release's"));
+    CHECK(parses("format=1\nversion=2026.12.301\nrelease=2026.12.03.0\npage=https://example.org/r\nupdates=on\n",
+                 "not its legacy form"));
+    CHECK(parses("format=1\nrelease=2026.12.03.0\npage=https://example.org/r\nupdates=on\n", "not its legacy form"));
+    CHECK(parses("format=1\nversion=2026.11.40\nrelease=2026.11.40\npage=https://example.org/r\nupdates=on\n",
+                 NULL)); /* a YYYY.MM.N is its own legacy form */
+    CHECK(parses("format=1\nversion=2026.12.300\nrelease=2026.12.3.0\npage=https://example.org/r\nupdates=on\n",
+                 "not a release's"));
+    CHECK(parses("format=1\nversion=2026.12.300\nrelease=2026.12.03.0\nrelease=2026.12.03.0\n"
+                 "page=https://example.org/r\nupdates=on\n", "given twice"));
+    CHECK(parses("format=1\r\nversion=2026.12.03.0\r\npage=https://example.org/r\r\nupdates=off\r\n", NULL));
+    CHECK(parses("# a comment\nformat=1\nchannel=beta\nversion=2026.12.03.0\npage=https://example.org/r\nupdates=on\n",
                  NULL)); /* a later format's key */
-    CHECK(parses("format=2\nversion=2026.12.3\npage=https://example.org/r\nupdates=on\n", "format 2"));
-    CHECK(parses("version=2026.12.3\npage=https://example.org/r\nupdates=on\n", "no format line"));
-    CHECK(parses("format=1\nversion=v2026.12.3\npage=https://example.org/r\nupdates=on\n", "not a release's"));
-    CHECK(parses("format=1\nversion=2026.12.3\nversion=2026.12.4\npage=https://example.org/r\nupdates=on\n",
+    CHECK(parses("format=2\nversion=2026.12.03.0\npage=https://example.org/r\nupdates=on\n", "format 2"));
+    CHECK(parses("version=2026.12.03.0\npage=https://example.org/r\nupdates=on\n", "no format line"));
+    CHECK(parses("format=1\nversion=v2026.12.03.0\npage=https://example.org/r\nupdates=on\n", "not a release's"));
+    CHECK(parses("format=1\nversion=2026.12.03.0\nversion=2026.12.04.0\npage=https://example.org/r\nupdates=on\n",
                  "given twice"));
-    CHECK(parses("format=1\nversion=2026.12.3\npage=http://example.org/r\nupdates=on\n", "https"));
-    CHECK(parses("format=1\nversion=2026.12.3\npage=https://example.org/r x\nupdates=on\n", "https"));
-    CHECK(parses("format=1\nversion=2026.12.3\npage=https://example.org/r\nupdates=yes\n", "not on or off"));
-    CHECK(parses("format=1\nversion=2026.12.3\npage=https://example.org/r\n", "no updates line"));
-    CHECK(parses("format=1\nversion=2026.12.3\npage=https://example.org/r\nupdates=on\njunk\n", "key=value"));
-    CHECK(parses("format=1\nversion=2026.12.3\npage=https://example.org/r\nupdates=on\x01\n", "not a text file"));
+    CHECK(parses("format=1\nversion=2026.12.03.0\npage=http://example.org/r\nupdates=on\n", "https"));
+    CHECK(parses("format=1\nversion=2026.12.03.0\npage=https://example.org/r x\nupdates=on\n", "https"));
+    CHECK(parses("format=1\nversion=2026.12.03.0\npage=https://example.org/r\nupdates=yes\n", "not on or off"));
+    CHECK(parses("format=1\nversion=2026.12.03.0\npage=https://example.org/r\n", "no updates line"));
+    CHECK(parses("format=1\nversion=2026.12.03.0\npage=https://example.org/r\nupdates=on\njunk\n", "key=value"));
+    CHECK(parses("format=1\nversion=2026.12.03.0\npage=https://example.org/r\nupdates=on\x01\n", "not a text file"));
+    {
+        /* date= (seconds since 1970) and min= (a release) */
+        UpdateManifest d;
+        const char* dated = "format=1\nversion=2026.12.300\nrelease=2026.12.03.0\ndate=1796083200\nmin=2026.11.40\n"
+                            "page=https://example.org/r\nupdates=on\n";
+        CHECK(updateManifestParse(dated, strlen(dated), &d, why, sizeof why) == 1);
+        CHECK(d.date == 1796083200LL && strcmp(d.min, "2026.11.40") == 0 && strcmp(d.version, "2026.12.03.0") == 0);
+        static const char* const BAD_DATES[] = {"0", "01796083200", "-1796083200", "1796083200.5", "17960832OO",
+                                                "1796083200000", ""};
+        char text[512];
+        for (size_t i = 0; i < sizeof BAD_DATES / sizeof BAD_DATES[0]; i++) {
+            snprintf(text, sizeof text, "%sdate=%s\n", base, BAD_DATES[i]);
+            CHECK(parses(text, "not a time"));
+        }
+        snprintf(text, sizeof text, "%sdate=1796083200\ndate=1796083201\n", base);
+        CHECK(parses(text, "given twice"));
+        snprintf(text, sizeof text, "%sdate=999999999999\n", base); /* twelve digits: the most it takes */
+        CHECK(parses(text, NULL));
+        static const char* const BAD_MINS[] = {"2026.11.41", "v2026.12.01.0", "2026.12.1.0", "any", ""};
+        for (size_t i = 0; i < sizeof BAD_MINS / sizeof BAD_MINS[0]; i++) {
+            snprintf(text, sizeof text, "%smin=%s\n", base, BAD_MINS[i]);
+            CHECK(parses(text, "not a release's"));
+        }
+        snprintf(text, sizeof text, "%smin=2026.11.27\nmin=2026.11.27\n", base);
+        CHECK(parses(text, "given twice"));
+    }
     {
         char text[2048];
         const char* sha = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
@@ -218,11 +300,66 @@ int main(int argc, char** argv) {
         CHECK(parses(text, "two assets"));
     }
 
+    /* A day release's manifest, as the updaters before the day form read it and as this build does. */
+    {
+        size_t dn = strlen(MANIFEST_DAY), dsn = strlen(SIGNATURE_DAY);
+        CHECK(updateSignatureCheck((const uint8_t*)MANIFEST_DAY, dn, SIGNATURE_DAY, dsn, keys, 2, why, sizeof why) == 1);
+        UpdateManifest old;
+        CHECK(shippedManifestParse(MANIFEST_DAY, dn, &old, why, sizeof why) == 1);
+        CHECK(strcmp(old.version, "2026.12.100") == 0 && old.updates == 0 && old.assets == 6);
+        CHECK(strcmp(old.page, "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.01.0") == 0);
+        for (int i = 0; i < 4; i++) CHECK(shippedVersionCompare(old.version, IN_ORDER[i]) > 0); /* newer to them */
+        const UpdateAsset* oldTarball = updateManifestAsset(&old, RELEASE_TARBALL, "linux-x86_64");
+        CHECK(oldTarball != NULL && strcmp(oldTarball->name, "xenogears-pc-2026.12.01.0-linux-x86_64.tar.gz") == 0);
+        UpdateManifest now;
+        CHECK(updateManifestParse(MANIFEST_DAY, dn, &now, why, sizeof why) == 1);
+        CHECK(strcmp(now.version, "2026.12.01.0") == 0 && now.assets == 6);
+        CHECK(now.date == DAY_MADE && strcmp(now.min, "2026.11.27") == 0); /* signed, with the rest */
+        CHECK(old.date == 0 && old.min[0] == '\0');                        /* passed over before them */
+        CHECK(memcmp(now.asset, old.asset, sizeof now.asset) == 0 && strcmp(now.page, old.page) == 0);
+        CHECK(updateVersionCompare(now.version, "2026.11.40") > 0);
+        /* What their install reads in the tarball and the zip: the manifest's version= and the kind. */
+        char version[16];
+        ReleaseKind kind;
+        CHECK(shippedReleaseParse(DAY_TARBALL_RELEASE, version, sizeof version, &kind) == 1);
+        CHECK(strcmp(version, old.version) == 0 && kind == RELEASE_TARBALL);
+        CHECK(shippedReleaseParse(DAY_ZIP_RELEASE, version, sizeof version, &kind) == 1);
+        CHECK(strcmp(version, old.version) == 0 && kind == RELEASE_ZIP);
+        CHECK(releaseParse(DAY_TARBALL_RELEASE, version, sizeof version, &kind) == 1);
+        CHECK(strcmp(version, now.version) == 0 && kind == RELEASE_TARBALL);
+        CHECK(releaseParse(DAY_ZIP_RELEASE, version, sizeof version, &kind) == 1);
+        CHECK(strcmp(version, now.version) == 0 && kind == RELEASE_ZIP);
+        /* The version alone would cut them off: their reader refuses the whole manifest. */
+        const char* alone = "format=1\nversion=2026.12.01.0\npage=https://example.org/r\nupdates=on\n";
+        UpdateManifest m4;
+        CHECK(!shippedManifestParse(alone, strlen(alone), &m4, why, sizeof why) && strstr(why, "not a release's"));
+    }
+    /* Every release in order, to this build and, in their legacy form, to the updaters before the day form. */
+    {
+        enum { N = sizeof IN_ORDER / sizeof IN_ORDER[0] };
+        char legacy[N][16];
+        for (int i = 0; i < N; i++) {
+            CHECK(releaseVersionValid(IN_ORDER[i]) && releaseLegacyVersion(IN_ORDER[i], legacy[i], sizeof legacy[i]));
+            CHECK(shippedVersionValid(legacy[i]));
+        }
+        for (int i = 0; i < N; i++)
+            for (int j = 0; j < N; j++) {
+                int want = i < j ? -1 : i > j;
+                int got = updateVersionCompare(IN_ORDER[i], IN_ORDER[j]);
+                int old = shippedVersionCompare(legacy[i], legacy[j]);
+                CHECK((got > 0) - (got < 0) == want && (old > 0) - (old < 0) == want);
+            }
+    }
+
     /* Release versions in order; this build's platform. */
     CHECK(updateVersionCompare("2026.11.27", "2026.11.27") == 0);
     CHECK(updateVersionCompare("2026.11.9", "2026.11.10") < 0);
     CHECK(updateVersionCompare("2026.12.0", "2026.11.99") > 0);
     CHECK(updateVersionCompare("2027.01.0", "2026.12.5") > 0);
+    CHECK(updateVersionCompare("2026.11.40", "2026.12.01.0") < 0); /* a day release is after every YYYY.MM.N */
+    CHECK(updateVersionCompare("2026.12.01.0", "2026.12.01.1") < 0);
+    CHECK(updateVersionCompare("2026.12.01.9", "2026.12.02.0") < 0);
+    CHECK(updateVersionCompare("2026.12.31.99", "2027.01.01.0") < 0);
 #if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
     CHECK(strcmp(updatePlatform(), "linux-x86_64") == 0);
 #elif defined(_WIN32)

@@ -18,6 +18,7 @@
 #include "main/game_state.h"
 #include "worldmap/worldmap.h"
 #include "pc_convert.h"
+#include "pc_game.h"
 
 extern u16 worldmapWaypointShipX[8];
 extern u16 worldmapWaypointShipZ[8];
@@ -98,8 +99,6 @@ void setupInitialGrid(VECTOR* position);
 s32 loadWorldmapChunk(void);
 s32 isWorldStreamingDone(void);
 s32 worldmapCheckCollisionsAgainstWorldmapModel(VECTOR* position, s32 modelIndex);
-void pcWideWorldmapBillboards(void);
-void pcWideWorldmapClouds(void);
 
 /* Scratchpad (0x1F800000) layout used by this file's functions. */
 typedef struct WorldmapScratch {
@@ -687,39 +686,6 @@ void loadWorldmapTextureFromFile3(void) {
     freeHeap(buf0);
 }
 
-/* worldmapModels[4].m0_hidden = 1 below is stored also when the mode has fewer
- * than five models (event mode 13 has three). The PS1 then writes the halfword
- * past the array, into the next heap block: model 0's first primitive buffer,
- * which initModel1 allocates right after the array (0x54-byte models, 4-byte
- * heap grain, 8-byte block header). Event 13: its second quad's uv3 becomes
- * (1, 0), so the lightning ring's streak quad samples its texture page from
- * u 0x39 back to 1 (Beetle RAM 0x800C4088, the picture; the quad keeps it,
- * setWorldmapModelSemiTransGrey copies buffer 0 to buffer 1). The PC's models
- * and primitives are bigger, so the same index lands elsewhere (event 13: the
- * quad's uv2). Store where the PS1 does, when the PC heap has model 0's buffer
- * right after the array too (as the PS1's, the same allocation order). With
- * four models the PS1 store hits that block's header: nothing is stored. */
-static void pcHideModel4(void) {
-    s32 n = worldmapNumModels;
-    ModelBlock* b;
-    u8* at;
-
-    if (n > 4) {
-        worldmapModels[4].m0_hidden = 1;
-        return;
-    }
-    if (worldmapModels[0].m48_primBuffers[0] !=
-        (u8*)worldmapModels + ((n * (s32)sizeof(sWorldmapModel) + HEAP_GRAIN - 1) & ~(HEAP_GRAIN - 1)) + HEAP_HEADER) {
-        return;
-    }
-    b = worldmapModels[0].m40_modelBlock;
-    at = pcModelPrimBufferAt(b->m10_meshBlocks, b->m6_numMeshBlocks, worldmapModels[0].m48_primBuffers[0],
-                             4 * 0x54 - ((n * 0x54 + 3) & ~3) - 8);
-    if (at != NULL) {
-        *(s16*)at = 1;
-    }
-}
-
 /* Noah worldmapInitAllModels (worldmap.cpp) */
 void worldmapInitAllModels(void) {
     s32 i;
@@ -762,7 +728,7 @@ void worldmapInitAllModels(void) {
     }
     gDepthDivider = 2;
     worldmapModelVar1 = worldmapModelVar0 = -1;
-    pcHideModel4();
+    pcWorldmapHideModel4();
 }
 
 /* free all models (not in Noah) */
@@ -827,9 +793,9 @@ void renderWorldmapModels(void) {
             if (sp->m20_flag >= 0) {
                 gte_stsz(&sp->m28_depth);
                 if (sp->m28_depth < 0xD80) {
-                    pcInterpolationObject(&worldmapModels[i], worldmapModels[i].m40_modelBlock);
+                    PC_ONLY(pcInterpolationObject(&worldmapModels[i], worldmapModels[i].m40_modelBlock));
                     submitModelForRendering(worldmapModels[i].m40_modelBlock, worldmapModels[i].m48_primBuffers[worldmapOddOrEven], pCurrentWorldmapRenderingStruct->m70_OT, worldmapModelsRenderModes[worldmapModels[i].m4_flags]);
-                    pcInterpolationObject(0, 0);
+                    PC_ONLY(pcInterpolationObject(0, 0));
                 }
             }
         }
@@ -1661,7 +1627,7 @@ void drawWorldmapClouds(void) {
                                 } else if (sp->m2DC_sz[3] > sp->m2D8_depth) {
                                     sp->m2D8_depth = sp->m2DC_sz[3];
                                 }
-                                pcInterpolationKeyType(worldmapCloudPositions, worldmapCloudPositions, i << 8 | 1 << 6 | j << 4 | k, prim, PC_INTERP_PARTICLE);
+                                PC_ONLY(pcInterpolationKeyType(worldmapCloudPositions, worldmapCloudPositions, i << 8 | 1 << 6 | j << 4 | k, prim, PC_INTERP_PARTICLE));
                                 ADD_PRIM_ASM(&pCurrentWorldmapRenderingStruct->m70_OT[sp->m2D8_depth >> 4], prim, 9);
                                 prim->m14_uv1 = uv | 0x1F;
                                 prim->m1C_uv2 = uv | 0x1F00;
@@ -1747,7 +1713,7 @@ void drawWorldmapClouds(void) {
                                     } else if (sp->m2DC_sz[3] > sp->m2D8_depth) {
                                         sp->m2D8_depth = sp->m2DC_sz[3];
                                     }
-                                    pcInterpolationKeyType(worldmapCloudPositions, worldmapCloudPositions, i << 8 | 2 << 6 | j << 4 | k << 2 | l, prim, PC_INTERP_PARTICLE);
+                                    PC_ONLY(pcInterpolationKeyType(worldmapCloudPositions, worldmapCloudPositions, i << 8 | 2 << 6 | j << 4 | k << 2 | l, prim, PC_INTERP_PARTICLE));
                                     ADD_PRIM_ASM(&pCurrentWorldmapRenderingStruct->m70_OT[sp->m2D8_depth >> 4], prim, 9);
                                     prim->m14_uv1 = uv | 0xF;
                                     prim->m1C_uv2 = uv | 0xF00;
@@ -2575,7 +2541,7 @@ void updateWorldmapParticleEmitters(void) {
         if ((per != 0) & (j > 0) & (e->mA_numParticles < j)) {
             for (part = worldmapParticleInstances, j = 0xFF; j != -1; j--) {
                 if (part->m6_active == 0) {
-                    pcInterpolationLifetime(part); /* a new particle in the slot (smooth motion) */
+                    PC_ONLY(pcInterpolationLifetime(part)); /* a new particle in the slot (smooth motion) */
                     part->m0_emitter = i;
                     *(s32*)&part->m4_life = *(s32*)&e->mC_life;
                     RotMatrixYXZ(&e->m1C_rotation, &s->mF0_rotation);
@@ -2757,7 +2723,7 @@ void drawWorlmapPolyFT4Array1(void) {
             continue;
         }
         gte_stsxy(&poly->x3);
-        pcInterpolationKeyType(p, p, 0, poly, PC_INTERP_PARTICLE);
+        PC_ONLY(pcInterpolationKeyType(p, p, 0, poly, PC_INTERP_PARTICLE));
         /* With the wide picture also past the right edge (the signed test
          * already keeps the left margin); those only the wide picture has
          * are marked below. The buffer has a quad per particle. */

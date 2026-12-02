@@ -34,14 +34,15 @@
 #include "gte_pc.h"
 #include "mouse.h"
 #include "savestate.h"
+#include "pc_game.h"
+#include "pc_arena.h"
+#include "pc_host.h"
 
 extern u8 targetsPerPriority[12];
 extern u16 abilityTargetBitmask;
 extern u8 abilitySelectedTarget;
 u8 selectNewSlotByDirection(u8 inputSlot, u8 direction);
 u16 bitmaskCharacterCheck(u16 mask, u8 id);
-u32 hwVSyncCount(void);
-int pcVersusChoosing(void); /* port/src/game/battle/versus.c: player 2's ring, pad 2's choice */
 
 /* The D-pad bits of battleInputButton's directions 0..3 (Right, Down, Left, Up). */
 static const unsigned short directionBits[4] = {0x2000, 0x4000, 0x8000, 0x1000};

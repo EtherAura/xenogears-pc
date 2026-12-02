@@ -84,6 +84,7 @@
 #include "entity_names.h"
 #include "field_locations.h"
 #include "replace.h"
+#include "system/env.h"
 
 extern "C" {
 #include "cd/cd.h"
@@ -261,16 +262,8 @@ std::string discTag() {
 std::vector<uint8_t> readFile(int dir, int file, int* size = nullptr) {
     std::vector<uint8_t> out;
     XgDisc* d = disc();
-    int index = d != nullptr ? xgDiscFileEntry(d, dir, file) : -1;
-    if (index < 0) {
-        return out;
-    }
-    XgEntry e = xgDiscEntry(d, index);
-    if (e.size <= 0 || e.size > MAX_READ) {
-        return out;
-    }
     int n = 0;
-    uint8_t* data = xgDiscReadEntry(d, index, &n);
+    uint8_t* data = d != nullptr ? xgDiscReadFile(d, dir, file, MAX_READ, &n) : nullptr;
     if (data != nullptr) {
         out.assign(data, data + ((n + 2047) & ~2047));
         out.resize((size_t)((n + 2047) & ~2047) + 64, 0);
@@ -1858,7 +1851,7 @@ void focusedView(const Area& a) {
 // ---- the viewer ----------------------------------------------------------------------------------------
 
 double now() {
-    if (getenv("XG_EXTRAS_SCRIPT") != nullptr) {
+    if (envText("XG_EXTRAS_SCRIPT") != nullptr) {
         return frameNumber() / 60.0; // scripted runs: time from the frame count
     }
     return SDL_GetTicksNS() / 1e9;
@@ -1881,26 +1874,12 @@ void tick() {
 
 void opened() {
     S = new State;
-    for (int i = 0; i < 2; i++) {
-        const char* p = cdSwapPath(i);
-        if (p == nullptr || p[0] == '\0') {
-            continue;
-        }
-        bool dup = false;
-        for (const Disc& d : S->discs) {
-            dup = dup || d.path == p;
-        }
-        const char* why = nullptr;
-        XgDisc* x = dup ? nullptr : xgDiscOpen(p, &why);
-        if (x != nullptr) {
-            Disc d;
-            d.disc = x;
-            d.path = p;
-            S->discs.push_back(d);
-        }
+    for (XgDisc* x : openDriveDiscs()) {
+        Disc d;
+        d.disc = x;
+        d.path = xgDiscPath(x);
+        S->discs.push_back(d);
     }
-    std::sort(S->discs.begin(), S->discs.end(),
-              [](const Disc& a, const Disc& b) { return xgDiscNumber(a.disc) < xgDiscNumber(b.disc); });
     if (S->discs.empty()) {
         error("No Xenogears disc image found");
     }
@@ -2068,261 +2047,303 @@ bool findAndChoose(int kind, int n, int npc) {
     return false;
 }
 
-bool command(const char* cmd, const char* arg) {
-    if (!strcmp(cmd, "locations")) {
-        if (!S->cats[K_NPC].listed) listFields();
-        FILE* f = fopen(arg, "wb");
-        if (!f) return false;
-        for (const NpcRow& row : S->npcRows) if (row.source >= 0) {
-            const Entry& e = S->npcSources[row.source];
-            const auto& l = fieldLocation(e.field);
-            fprintf(f, "%s\t%s\t%d\t%d\t%d\t%d\n", l.area, l.room, e.npcGroup,
-                xgDiscNumber(S->discs[e.disc].disc), e.field, e.npc);
-        }
-        fclose(f);
-        return true;
+// The NPC catalogue's tables, each into a file (`arg`): where each NPC stands, its sheet, its tags.
+FILE* npcTable(const char* path) {
+    if (!S->cats[K_NPC].listed) listFields();
+    return fopen(path, "wb");
+}
+bool locationsVerb(const Args& a) {
+    FILE* f = npcTable(a.text);
+    if (!f) return false;
+    for (const NpcRow& row : S->npcRows) if (row.source >= 0) {
+        const Entry& e = S->npcSources[row.source];
+        const auto& l = fieldLocation(e.field);
+        fprintf(f, "%s\t%s\t%d\t%d\t%d\t%d\n", l.area, l.room, e.npcGroup,
+            xgDiscNumber(S->discs[e.disc].disc), e.field, e.npc);
     }
-    if (!strcmp(cmd, "sheets")) {
-        if (!S->cats[K_NPC].listed) listFields();
-        FILE* f = fopen(arg, "wb");
-        if (!f) return false;
-        static const char* const kinds[] = {"own", "texture", "none", "placeholder"};
-        for (const Entry& e : S->npcSources)
-            fprintf(f, "%d\t%d\t%d\t%s\t%d\n", xgDiscNumber(S->discs[e.disc].disc), e.field, e.npc,
-                    e.sheet >= 0 && e.sheet < 4 ? kinds[e.sheet] : "?", e.blank);
-        fclose(f);
-        return true;
+    fclose(f);
+    return true;
+}
+bool sheetsVerb(const Args& a) {
+    FILE* f = npcTable(a.text);
+    if (!f) return false;
+    static const char* const kinds[] = {"own", "texture", "none", "placeholder"};
+    for (const Entry& e : S->npcSources)
+        fprintf(f, "%d\t%d\t%d\t%s\t%d\n", xgDiscNumber(S->discs[e.disc].disc), e.field, e.npc,
+                e.sheet >= 0 && e.sheet < 4 ? kinds[e.sheet] : "?", e.blank);
+    fclose(f);
+    return true;
+}
+bool notesVerb(const Args& a) { // every NPC source opened: its tags (the library's words), validation
+    FILE* f = npcTable(a.text);
+    if (!f) return false;
+    for (const Entry& e : S->npcSources) {
+        Entry copy = e;
+        bool ok = openSource(copy);
+        std::string tag = S->npcTag;
+        for (char& c : tag) if (c == '\n') c = '|';
+        fprintf(f, "%d\t%d\t%d\t%s\n", xgDiscNumber(S->discs[e.disc].disc), e.field, e.npc, ok ? tag.c_str() : "(no sprite)");
     }
-    if (!strcmp(cmd, "notes")) { // every NPC source opened: its tags (the library's words), validation
-        if (!S->cats[K_NPC].listed) listFields();
-        FILE* f = fopen(arg, "wb");
-        if (!f) return false;
-        for (const Entry& e : S->npcSources) {
-            Entry copy = e;
-            bool ok = openSource(copy);
-            std::string tag = S->npcTag;
-            for (char& c : tag) if (c == '\n') c = '|';
-            fprintf(f, "%d\t%d\t%d\t%s\n", xgDiscNumber(S->discs[e.disc].disc), e.field, e.npc, ok ? tag.c_str() : "(no sprite)");
-        }
-        fclose(f);
-        return true;
-    }
-    if (!strcmp(cmd, "catalogue")) {
-        if (!S->cats[K_NPC].listed) listFields();
-        FILE* f = fopen(arg, "wb");
-        if (!f) return false;
-        for (const Entry& e : S->npcSources)
-            fprintf(f, "%d\t%d\t%d\t%d\n", e.npcGroup, xgDiscNumber(S->discs[e.disc].disc), e.field, e.npc);
-        fclose(f);
-        return true;
-    }
-    if (!strcmp(cmd, "section")) {
-        for (int k = 0; k < K_COUNT; ++k) if (!strcmp(arg, kindIds[k])) {
-            if (slots.select(arg, S, opened)) S->navReset = true;
-            S->section = k; return true;
-        }
-        return false;
-    }
-    if (!strcmp(cmd, "character")) { S->characterStep = atoi(arg); return true; }
-    if (!strcmp(cmd, "cycle")) { cycleAnimation(atoi(arg)); return true; }
-    if (!strcmp(cmd, "options")) { S->optionsRequested = true; return true; }
-    if (!strcmp(cmd, "focus")) { setFocused(strcmp(arg, "0") != 0); return S->focused == (strcmp(arg, "0") != 0); }
-    if (!strcmp(cmd, "toggle")) { if (S->sprite) S->playing = !S->playing; S->clock = 0; return true; }
-    if (!strcmp(cmd, "fit")) { S->wantZoom = 0; return true; }
-    if (strcmp(cmd, "image") == 0) {
-        int i = addDisc(arg);
-        if (i < 0) return false;
-        selectDisc(i);
-        S->exactDisc = true;
-        return true;
-    }
-    if (strcmp(cmd, "disc") == 0) {
-        int n = atoi(arg);
-        for (int i = 0; i < (int)S->discs.size(); i++) {
-            if (xgDiscNumber(S->discs[(size_t)i].disc) == n) {
-                S->exactDisc = true;
-                selectDisc(i);
-                return true;
-            }
-        }
-        return false;
-    }
-    if (strcmp(cmd, "seed") == 0) {
-        fprintf(stderr, "extras: sprites: the game's rand seed: %08x\n", xgSpriteGameRandSeed());
-        return true;
-    }
-    if (strcmp(cmd, "sweep") == 0) {
-        sweep(arg);
-        return true;
-    }
-    if (strcmp(cmd, "source") == 0) {
-        S->focusParent.clear();
-        S->navReset = S->scrollTo = true;
-        char kind[16] = "";
-        int n = 0, i = 0;
-        if (sscanf(arg, "%15s %d %d", kind, &n, &i) < 1) {
-            return false;
-        }
-        if (!strcmp(kind, "ability")) {
-            if (!findAndChoose(K_EFFECTS, n, 0x0E)) error("Ability %d is unavailable", n);
+    fclose(f);
+    return true;
+}
+bool catalogueVerb(const Args& a) {
+    FILE* f = npcTable(a.text);
+    if (!f) return false;
+    for (const Entry& e : S->npcSources)
+        fprintf(f, "%d\t%d\t%d\t%d\n", e.npcGroup, xgDiscNumber(S->discs[e.disc].disc), e.field, e.npc);
+    fclose(f);
+    return true;
+}
+bool sectionVerb(const Args& a) {
+    if (slots.select(a.text, S, opened)) S->navReset = true;
+    S->section = a.i();
+    return true;
+}
+bool characterVerb(const Args& a) { S->characterStep = a.i(); return true; }
+bool cycleVerb(const Args& a) { cycleAnimation(a.i()); return true; }
+bool optionsVerb(const Args&) { S->optionsRequested = true; return true; }
+bool focused() { return S->focused; }
+bool toggleVerb(const Args&) { if (S->sprite) S->playing = !S->playing; S->clock = 0; return true; }
+bool fitVerb(const Args&) { S->wantZoom = 0; return true; }
+bool imageVerb(const Args& a) {
+    int i = addDisc(a.text);
+    if (i < 0) return false;
+    selectDisc(i);
+    S->exactDisc = true;
+    return true;
+}
+bool discVerb(const Args& a) {
+    for (int i = 0; i < (int)S->discs.size(); i++) {
+        if (xgDiscNumber(S->discs[(size_t)i].disc) == a.i()) {
+            S->exactDisc = true;
+            selectDisc(i);
             return true;
         }
-        for (int k = 0; k < K_COUNT; k++) {
-            if (strcmp(kind, kindIds[k]) == 0) {
-                bool ok = findAndChoose(k, n, i);
-                if (!ok) {
-                    fprintf(stderr, "extras: sprites: no %s %d %d: %s%s\n", kind, n, i, S->why.c_str(),
-                            k == K_NPC ? S->fieldWhy.c_str() : "");
-                }
-                return ok;
-            }
-        }
-        return false;
-    }
-    if (S->sprite == nullptr) {
-        return false;
-    }
-    if (strcmp(cmd, "tab") == 0) {
-        setTab(strcmp(arg, "frames") == 0 ? TAB_FRAMES : TAB_ANIMS);
-        return true;
-    }
-    if (strcmp(cmd, "anim") == 0) {
-        S->anim = atoi(arg);
-        restart();
-        return true;
-    }
-    if (strcmp(cmd, "dir") == 0) {
-        S->dir = atoi(arg);
-        restart();
-        return true;
-    }
-    if (strcmp(cmd, "palette") == 0) {
-        S->palette = atoi(arg);
-        restart();
-        return true;
-    }
-    if (strcmp(cmd, "frame") == 0) {
-        S->frame = atoi(arg);
-        restart();
-        return true;
-    }
-    if (strcmp(cmd, "flip") == 0) {
-        S->flip = atoi(arg) != 0;
-        restart();
-        return true;
-    }
-    if (strcmp(cmd, "play") == 0) {
-        S->playing = true;
-        return true;
-    }
-    if (strcmp(cmd, "pause") == 0) {
-        S->playing = false;
-        return true;
-    }
-    if (strcmp(cmd, "step") == 0) {
-        int n = arg[0] != '\0' ? atoi(arg) : 1;
-        S->playing = false;
-        for (int k = 0; k < n; k++) {
-            stepOnce();
-        }
-        return true;
-    }
-    if (strcmp(cmd, "trace") == 0) {
-        // n drawn frames, the frame each shows (validation of the timing)
-        S->playing = false;
-        int n = atoi(arg);
-        fprintf(stderr, "extras: sprites: trace:");
-        for (int k = 0; k < n; k++) {
-            fprintf(stderr, " %d", S->state.frame);
-            stepOnce();
-        }
-        fprintf(stderr, "\n");
-        return true;
-    }
-    if (strcmp(cmd, "speed") == 0) {
-        S->speed = (float)atof(arg);
-        return true;
-    }
-    if (strcmp(cmd, "loop") == 0) {
-        S->loop = atoi(arg) != 0;
-        return true;
-    }
-    if (strcmp(cmd, "zoom") == 0) {
-        S->wantZoom = (float)atof(arg);
-        return true;
-    }
-    if (strcmp(cmd, "export") == 0) {
-        if (strcmp(arg, "frame") == 0) {
-            exportFrame();
-        } else if (strcmp(arg, "sheet") == 0) {
-            exportSheet();
-        } else if (strcmp(arg, "seq") == 0) {
-            exportSequence();
-        } else {
-            return false;
-        }
-        return true;
-    }
-    if (strcmp(cmd, "vram") == 0) {
-        // the sandbox's VRAM, raw 1024 x 512 halfwords (validation)
-        FILE* f = fopen(arg, "wb");
-        if (f != nullptr) {
-            fwrite(xgVgpuVram(xgSpriteGpu(S->sprite)), 2, XG_VRAM_W * XG_VRAM_H, f);
-            fclose(f);
-        }
-        return f != nullptr;
-    }
-    if (strcmp(cmd, "info") == 0) {
-        if (S->entry.kind == K_NPC) {
-            const auto& entries = S->npcSources;
-            int fields = 0, last = -1;
-            for (const Entry& e : entries) if (e.field != last) { ++fields; last = e.field; }
-            fprintf(stderr, "extras: sprites: NPC catalogue: %zu unique NPCs, %zu sources across %d fields\n",
-                    S->cats[K_NPC].entries.size(), entries.size(), fields);
-            if (S->entry.npcGroup >= 0) fprintf(stderr, "extras: sprites: NPC group %d: %zu locations\n",
-                    S->entry.npcGroup, S->cats[K_NPC].entries[S->entry.npcGroup].locations.size());
-            const auto& l = fieldLocation(S->entry.field);
-            fprintf(stderr, "extras: sprites: NPC location: %s - %s; %d rooms, %zu displayed sprites\n",
-                l.area, l.room, S->npcRooms, S->npcBrowse.size());
-            fprintf(stderr, "extras: sprites: NPC sheet: field %03d NPC %02d: [%s] %s\n", S->entry.field, S->entry.npc,
-                    S->npcTag.c_str(), S->npcNote.c_str());
-        }
-        fprintf(stderr, "extras: sprites: playback playing %d loop %d\n", S->playing, S->loop);
-        XgSprite* sp = S->sprite;
-        fprintf(stderr, "extras: sprites: preview bounds %d %d %d %d\n", S->ax0, S->ay0, S->ax1, S->ay1);
-        fprintf(stderr, "extras: sprites: source %s disc %d: %s; file %02X/%03X field %d section %d member %d\n",
-                xgDiscRegion(disc()), xgDiscNumber(disc()), xgDiscPath(disc()), S->entry.dir, S->entry.file,
-                S->entry.field, S->entry.npc >= 0 ? 3 : -1, S->entry.npc);
-        fprintf(stderr, "extras: sprites: %s (%s): %d anims, %d frames, %d palettes x %d colours, %s, bounds %d %d %d %d\n",
-                S->entry.label.c_str(), S->name.c_str(), xgSpriteAnimationCount(sp), xgSpriteFrameCount(sp),
-                xgSpritePaletteCount(sp), xgSpriteColours(sp), xgSpritePrebaked(sp) ? "sheet" : "pieces", S->bx0,
-                S->by0, S->bx1, S->by1);
-        for (int k = 0; k < xgSpriteAnimationCount(sp); k++) {
-            int alias = xgSpriteAnimationAlias(sp, k);
-            if (alias >= 0) fprintf(stderr, "extras: sprites:   anim %d shares Anim %d's retail header\n", k, alias);
-            fprintf(stderr, "extras: sprites:   anim %d: %d dirs, flags %d, left out %d %d %d %d\n", k,
-                    xgSpriteAnimationDirections(sp, k), xgSpriteAnimationFlags(sp, k), xgSpriteAnimationSkipped(sp, k, 0),
-                    xgSpriteAnimationSkipped(sp, k, 1), xgSpriteAnimationSkipped(sp, k, 2),
-                    xgSpriteAnimationSkipped(sp, k, 3));
-        }
-        fprintf(stderr, "extras: sprites: %s %d dir %d palette %d: frame %d step %d ended %d effects %d parts %d key %08x, "
-                        "%d prims, %d steps\n",
-                S->tab == TAB_ANIMS ? "anim" : "frame", S->tab == TAB_ANIMS ? S->anim : S->frame, S->dir, S->palette,
-                S->state.frame, S->state.step, S->state.ended, S->state.effects, S->state.subSprites, S->state.key,
-                xgVgpuPrimCount(xgSpriteGpu(sp)), S->steps);
-        xgSpriteDebugDump(sp);
-        const XgPrim* pr = xgVgpuPrims(xgSpriteGpu(sp));
-        for (int k = 0; k < xgVgpuPrimCount(xgSpriteGpu(sp)); k++) { /* every prim: the extractor keys the parts on them (a cap of 12 lost the Aveh soldier's two) */
-            fprintf(stderr, "extras: sprites:   prim %d: (%d,%d) (%d,%d) (%d,%d) (%d,%d) uv (%d,%d)-(%d,%d) tpage %04x clut %04x "
-                            "rgb %d %d %d flags %x\n",
-                    k, pr[k].x[0], pr[k].y[0], pr[k].x[1], pr[k].y[1], pr[k].x[2], pr[k].y[2], pr[k].x[3], pr[k].y[3],
-                    pr[k].u[0], pr[k].v[0], pr[k].u[3], pr[k].v[3], pr[k].tpage, pr[k].clut, pr[k].r[0], pr[k].g[0],
-                    pr[k].b[0], pr[k].flags);
-        }
-        return true;
     }
     return false;
 }
+bool seedVerb(const Args&) {
+    fprintf(stderr, "extras: sprites: the game's rand seed: %08x\n", xgSpriteGameRandSeed());
+    return true;
+}
+bool sweepVerb(const Args& a) {
+    sweep(a.text);
+    return true;
+}
+// "<kind> <n> <slot>" (bookmark_words.h), or "ability <n>"; numbers left out are 0.
+bool sourceVerb(const Args& a) {
+    S->focusParent.clear();
+    S->navReset = S->scrollTo = true;
+    char kind[16] = "";
+    int n = 0, i = 0;
+    if (sscanf(a.text, "%15s %d %d", kind, &n, &i) < 1) {
+        return false;
+    }
+    if (!strcmp(kind, "ability")) {
+        if (!findAndChoose(K_EFFECTS, n, 0x0E)) error("Ability %d is unavailable", n);
+        return true;
+    }
+    for (int k = 0; k < K_COUNT; k++) {
+        if (strcmp(kind, kindIds[k]) == 0) {
+            bool ok = findAndChoose(k, n, i);
+            if (!ok) {
+                fprintf(stderr, "extras: sprites: no %s %d %d: %s%s\n", kind, n, i, S->why.c_str(),
+                        k == K_NPC ? S->fieldWhy.c_str() : "");
+            }
+            return ok;
+        }
+    }
+    return false;
+}
+// The rest act on the sprite shown: refused while none is.
+bool tabVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    setTab(a.i() == 1 ? TAB_FRAMES : TAB_ANIMS);
+    return true;
+}
+bool animVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    S->anim = a.i();
+    restart();
+    return true;
+}
+bool dirVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    S->dir = a.i();
+    restart();
+    return true;
+}
+bool paletteVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    S->palette = a.i();
+    restart();
+    return true;
+}
+bool frameVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    S->frame = a.i();
+    restart();
+    return true;
+}
+bool flipVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    S->flip = a.on();
+    restart();
+    return true;
+}
+bool playVerb(const Args&) {
+    if (S->sprite == nullptr) return false;
+    S->playing = true;
+    return true;
+}
+bool pauseVerb(const Args&) {
+    if (S->sprite == nullptr) return false;
+    S->playing = false;
+    return true;
+}
+bool stepVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    S->playing = false;
+    for (int k = 0; k < a.i(); k++) {
+        stepOnce();
+    }
+    return true;
+}
+// n drawn frames, the frame each shows (validation of the timing)
+bool traceVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    S->playing = false;
+    fprintf(stderr, "extras: sprites: trace:");
+    for (int k = 0; k < a.i(); k++) {
+        fprintf(stderr, " %d", S->state.frame);
+        stepOnce();
+    }
+    fprintf(stderr, "\n");
+    return true;
+}
+bool speedVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    S->speed = a.f();
+    return true;
+}
+bool loopVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    S->loop = a.on();
+    return true;
+}
+bool zoomVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    S->wantZoom = a.f();
+    return true;
+}
+const char* const exportIds[] = {"frame", "sheet", "seq"};
+bool exportVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    if (a.i() == 0) {
+        exportFrame();
+    } else if (a.i() == 1) {
+        exportSheet();
+    } else {
+        exportSequence();
+    }
+    return true;
+}
+// the sandbox's VRAM, raw 1024 x 512 halfwords (validation)
+bool vramVerb(const Args& a) {
+    if (S->sprite == nullptr) return false;
+    FILE* f = fopen(a.text, "wb");
+    if (f != nullptr) {
+        fwrite(xgVgpuVram(xgSpriteGpu(S->sprite)), 2, XG_VRAM_W * XG_VRAM_H, f);
+        fclose(f);
+    }
+    return f != nullptr;
+}
+bool infoVerb(const Args&) {
+    if (S->sprite == nullptr) return false;
+    if (S->entry.kind == K_NPC) {
+        const auto& entries = S->npcSources;
+        int fields = 0, last = -1;
+        for (const Entry& e : entries) if (e.field != last) { ++fields; last = e.field; }
+        fprintf(stderr, "extras: sprites: NPC catalogue: %zu unique NPCs, %zu sources across %d fields\n",
+                S->cats[K_NPC].entries.size(), entries.size(), fields);
+        if (S->entry.npcGroup >= 0) fprintf(stderr, "extras: sprites: NPC group %d: %zu locations\n",
+                S->entry.npcGroup, S->cats[K_NPC].entries[S->entry.npcGroup].locations.size());
+        const auto& l = fieldLocation(S->entry.field);
+        fprintf(stderr, "extras: sprites: NPC location: %s - %s; %d rooms, %zu displayed sprites\n",
+            l.area, l.room, S->npcRooms, S->npcBrowse.size());
+        fprintf(stderr, "extras: sprites: NPC sheet: field %03d NPC %02d: [%s] %s\n", S->entry.field, S->entry.npc,
+                S->npcTag.c_str(), S->npcNote.c_str());
+    }
+    fprintf(stderr, "extras: sprites: playback playing %d loop %d\n", S->playing, S->loop);
+    XgSprite* sp = S->sprite;
+    fprintf(stderr, "extras: sprites: preview bounds %d %d %d %d\n", S->ax0, S->ay0, S->ax1, S->ay1);
+    fprintf(stderr, "extras: sprites: source %s disc %d: %s; file %02X/%03X field %d section %d member %d\n",
+            xgDiscRegion(disc()), xgDiscNumber(disc()), xgDiscPath(disc()), S->entry.dir, S->entry.file,
+            S->entry.field, S->entry.npc >= 0 ? 3 : -1, S->entry.npc);
+    fprintf(stderr, "extras: sprites: %s (%s): %d anims, %d frames, %d palettes x %d colours, %s, bounds %d %d %d %d\n",
+            S->entry.label.c_str(), S->name.c_str(), xgSpriteAnimationCount(sp), xgSpriteFrameCount(sp),
+            xgSpritePaletteCount(sp), xgSpriteColours(sp), xgSpritePrebaked(sp) ? "sheet" : "pieces", S->bx0,
+            S->by0, S->bx1, S->by1);
+    for (int k = 0; k < xgSpriteAnimationCount(sp); k++) {
+        int alias = xgSpriteAnimationAlias(sp, k);
+        if (alias >= 0) fprintf(stderr, "extras: sprites:   anim %d shares Anim %d's retail header\n", k, alias);
+        fprintf(stderr, "extras: sprites:   anim %d: %d dirs, flags %d, left out %d %d %d %d\n", k,
+                xgSpriteAnimationDirections(sp, k), xgSpriteAnimationFlags(sp, k), xgSpriteAnimationSkipped(sp, k, 0),
+                xgSpriteAnimationSkipped(sp, k, 1), xgSpriteAnimationSkipped(sp, k, 2),
+                xgSpriteAnimationSkipped(sp, k, 3));
+    }
+    fprintf(stderr, "extras: sprites: %s %d dir %d palette %d: frame %d step %d ended %d effects %d parts %d key %08x, "
+                    "%d prims, %d steps\n",
+            S->tab == TAB_ANIMS ? "anim" : "frame", S->tab == TAB_ANIMS ? S->anim : S->frame, S->dir, S->palette,
+            S->state.frame, S->state.step, S->state.ended, S->state.effects, S->state.subSprites, S->state.key,
+            xgVgpuPrimCount(xgSpriteGpu(sp)), S->steps);
+    xgSpriteDebugDump(sp);
+    const XgPrim* pr = xgVgpuPrims(xgSpriteGpu(sp));
+    for (int k = 0; k < xgVgpuPrimCount(xgSpriteGpu(sp)); k++) { /* every prim: the extractor keys the parts on them (a cap of 12 lost the Aveh soldier's two) */
+        fprintf(stderr, "extras: sprites:   prim %d: (%d,%d) (%d,%d) (%d,%d) (%d,%d) uv (%d,%d)-(%d,%d) tpage %04x clut %04x "
+                        "rgb %d %d %d flags %x\n",
+                k, pr[k].x[0], pr[k].y[0], pr[k].x[1], pr[k].y[1], pr[k].x[2], pr[k].y[2], pr[k].x[3], pr[k].y[3],
+                pr[k].u[0], pr[k].v[0], pr[k].u[3], pr[k].v[3], pr[k].tpage, pr[k].clut, pr[k].r[0], pr[k].g[0],
+                pr[k].b[0], pr[k].flags);
+    }
+    return true;
+}
+
+const Verb verbs[] = {
+    {verbSpec("locations", anyText), locationsVerb},
+    {verbSpec("sheets", anyText), sheetsVerb},
+    {verbSpec("notes", anyText), notesVerb},
+    {verbSpec("catalogue", anyText), catalogueVerb},
+    {verb::section(spriteKindIds), sectionVerb},
+    {verbSpec("character", args(anyInteger())), characterVerb}, // the visual library's up/down
+    {verbSpec("cycle", args(anyInteger())), cycleVerb},         // its left/right
+    {verb::options, optionsVerb},
+    {verb::focus, focusVerb<setFocused, focused>},
+    {verb::toggle, toggleVerb},
+    {verb::fit, fitVerb},
+    {verb::image, imageVerb},
+    {verb::disc, discVerb},
+    {verbSpec("seed", noArgs), seedVerb},
+    {verbSpec("sweep", anyText), sweepVerb},
+    {kept::sprites::source, sourceVerb},
+    {kept::sprites::tab, tabVerb},
+    {kept::sprites::anim, animVerb},
+    {kept::sprites::dir, dirVerb},
+    {kept::sprites::palette, paletteVerb},
+    {kept::sprites::frame, frameVerb},
+    {kept::sprites::flip, flipVerb},
+    {verb::play, playVerb},
+    {verb::pause, pauseVerb},
+    {kept::sprites::step, stepVerb},
+    {verbSpec("trace", args(anyInteger())), traceVerb},
+    {verbSpec("speed", args(real(-1e6, 1e6))), speedVerb},
+    {kept::sprites::loop, loopVerb},
+    {kept::sprites::zoom, zoomVerb},
+    {verb::exportAs(exportIds), exportVerb},
+    {verbSpec("vram", anyText), vramVerb},
+    {verb::info, infoVerb},
+};
 
 bool bookmark(Bookmark& b) {
     if (!S->sprite || !bookmarkSource(b, disc(), "sprites", S->entry.title)) return false;
@@ -2331,7 +2352,7 @@ bool bookmark(Bookmark& b) {
     int slot = e.dir == 0x0E ? 0x0E : e.kind == K_ENEMY ? e.enemy : std::max(0, e.npc);
     if (e.dir == 0x0E) n = (e.file - 0x22) / 2;
     b.target.commands.push_back({"source", std::string(kindIds[e.kind]) + " " + std::to_string(n) + " " + std::to_string(slot)});
-    b.target.commands.push_back({"tab", S->tab == TAB_FRAMES ? "frames" : "anims"});
+    b.target.commands.push_back({"tab", spriteTabIds[S->tab == TAB_FRAMES ? 1 : 0]});
     b.target.commands.push_back({"anim", std::to_string(S->anim)});
     b.target.commands.push_back({"dir", std::to_string(S->dir)});
     b.target.commands.push_back({"palette", std::to_string(S->palette)});
@@ -2352,7 +2373,7 @@ View* picture() { return S->view.get(); }
 
 const Viewer viewer = {"sprites", "Sprite viewer",
                        "Field and battle sprites: animations by the game's own code, frames, palettes; PNG export", 20,
-                       opened, closed, draw, back, command, nullptr, nullptr, bookmark, picture};
+                       opened, closed, draw, back, verbs, nullptr, nullptr, bookmark, picture};
 
 } // namespace
 

@@ -10,6 +10,10 @@
 #include "main/memory.h"
 #include "battling/battling.h"
 #include "main/game_state.h"
+#include "pc_pad.h"
+#ifdef PLATFORM_PC
+#include "pc_arena.h"
+#endif
 
 VECTOR* ApplyRotMatrixLV(VECTOR* v0, VECTOR* v1);
 void SetFarColor(s32 r, s32 g, s32 b);
@@ -19,9 +23,6 @@ void stopAllSounds(void);
 void setFogNearColor(u8 r, u8 g, u8 b);
 void freeHeapDelayed(void* p, s32 delay);
 s32 isControllerConnected(s32 port);
-#ifdef PLATFORM_PC
-int pcRumbleOffered(int port);
-#endif
 void mergeQueuedInputs(void);
 s32 getAngleCos(s32 angle); /* sin */
 s32 getAngleSin(s32 angle); /* cos */
@@ -449,7 +450,6 @@ void setBattlingTextBlinkBlue(s32 arg0) {
 }
 
 #ifdef PLATFORM_PC
-int pcArenaAllGears(void); /* port/src/system/arena.c: the Battle arena's "every Gear" setting */
 extern u8 battlingBonusGearUnlocked;
 #endif
 void buildBattlingGearList(s32 filter) {
@@ -1175,9 +1175,7 @@ void blurBattlingScreenCopy(void) {
         rect.h = 0xDA;
         blurBattlingImage(battlingScreenCopy, battlingScreenCopy + 0x21E80);
         LoadImage(&rect, battlingScreenCopy);
-#ifdef PLATFORM_PC
-        pcWideBattlingBlur((u16*)battlingScreenCopy); /* the capture's margins (wide.c) */
-#endif
+        PC_ONLY(pcWideBattlingBlur((u16*)battlingScreenCopy)); /* the capture's margins (wide.c) */
     }
 }
 
@@ -1192,9 +1190,7 @@ void captureBattlingScreen(void) {
     DrawSync(0);
     rect = battlingDisplayBuffers[(battlingBufferIndex + 1) & 1].m0_drawEnv.clip;
     MoveImage(&rect, 0x140, 0x100);
-#ifdef PLATFORM_PC
-    pcWideBattlingCapture(); /* keeps the capture's margins for the blur */
-#endif
+    PC_ONLY(pcWideBattlingCapture()); /* keeps the capture's margins for the blur */
     if (battlingScreenCopy != NULL) {
         StoreImage(&rect, (u32*)battlingScreenCopy);
     }
@@ -1704,9 +1700,7 @@ void setBattlingGroundView(s32 x, s32 z, s32 angle) {
     s32 i;
     s32 a;
 
-#ifdef PLATFORM_PC
-    pcWideBattlingGroundCone(x, z, angle, 0); /* the margins' floor (wide.c) */
-#endif
+    PC_ONLY(pcWideBattlingGroundCone(x, z, angle, 0)); /* the margins' floor (wide.c) */
     x >>= 8;
     z >>= 8;
     sx = x + ((getAngleCos(angle + 0x280) * 10) >> 12);
@@ -1740,9 +1734,7 @@ void setBattlingGroundViewNarrow(s32 x, s32 z, s32 angle) {
     s32 i;
     s32 a;
 
-#ifdef PLATFORM_PC
-    pcWideBattlingGroundCone(x, z, angle, 1);
-#endif
+    PC_ONLY(pcWideBattlingGroundCone(x, z, angle, 1));
     x >>= 8;
     z >>= 8;
     sx = x + ((getAngleCos(angle + 0x100) * 16) >> 12);

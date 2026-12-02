@@ -18,8 +18,8 @@ int cdSetupFirst(SDL_Window* window, const char* path, const char* region, char 
 int cdSetupInteractive(void);
 
 /* Discovery (the setup screen's folder search, and cdSetupFirst):
- * the valid Xenogears images in `dir` and in each folder directly in it
- * (the usual layout: a folder per disc), at most `max`: the .cue sheets of
+ * the valid Xenogears images in `dir` and in the folders in it, three levels
+ * down (a folder per disc, per release, per game), at most `max`: the .cue sheets of
  * each folder, or its raw .bin images where it has no .cue. Sorted by
  * region, then disc. Returns how many. */
 typedef struct {
@@ -27,6 +27,9 @@ typedef struct {
     CdImageInfo info;
 } CdSetupImage;
 int cdSetupFindImages(const char* dir, CdSetupImage* out, int max);
+/* The same search for images to read text from (cdVerifyTextImage): a
+ * translation's discs too, those that cannot start the game included. */
+int cdSetupFindTextImages(const char* dir, CdSetupImage* out, int max);
 /* Of those, the starting image (the region's Disc 1, else its Disc 2; region
  * NULL: any) and the other disc of the same release (-1: none). 0: none. */
 int cdSetupPick(const CdSetupImage* found, int count, const char* region, int* first, int* other);

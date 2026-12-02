@@ -21,9 +21,24 @@
  *
  * Lines are key=value; # starts a comment; other keys are left for later
  * versions. A copy without the file, or with one that names no release (the
- * version is not the release tag's YYYY.MM.N, or the kind is unknown), is a
+ * version is not the release tag's, or the kind is unknown), is a
  * development build: it is never offered an update. XG_RELEASE_FILE names
- * another file to read (tests), or "none". */
+ * another file to read (tests), or "none".
+ *
+ * The version is YYYY.MM.N for the releases through November 2026's counter
+ * 40, then YYYY.MM.DD.R (R that day's release, 0 through 99);
+ * packaging/release_version.py defines both. The releases before the day form
+ * read version= as YYYY.MM.N only, and the Linux tarball and the Windows zip
+ * of a later release must still name a version they read, for them to install
+ * it (update_install.c checks the unpacked release.txt names the manifest's
+ * version). So the release.txt of those two, like the update manifest, says
+ *
+ *   version=<the legacy form: YYYY.MM.N, N = DD * 100 + R>
+ *   release=<YYYY.MM.DD.R>
+ *   kind=tarball
+ *
+ * and release=, when given, is the version, with version= its legacy form
+ * (releaseLegacyVersion) or the file names no release. */
 
 #include <stddef.h>
 
@@ -59,9 +74,14 @@ void releaseLog(void);
 /* For the tests: the release file read again at the next call (XG_RELEASE_FILE changed). */
 void releaseForget(void);
 
-/* 1 when v is a release version: YYYY.MM.N as the release tags spell it (no v, month 01-12, N a whole
- * number from 0 without leading zeros). */
+/* 1 when v is a release version, as the release tags spell it (no v): YYYY.MM.N through November 2026's
+ * counter 40 (month 01-12, N a whole number from 0 without leading zeros), or YYYY.MM.DD.R from 1 December
+ * 2026 (a real day, R that day's release, 0 through 99, no leading zero); at most 15 characters. */
 int releaseVersionValid(const char* v);
+/* The form of release version v that the releases before the day form read: v itself for YYYY.MM.N,
+ * YYYY.MM.N with N = DD * 100 + R for YYYY.MM.DD.R (it sorts after every earlier release for them too).
+ * 1 with it in out (size bytes); 0, with "", when v is no release version or out is too small. */
+int releaseLegacyVersion(const char* v, char* out, size_t size);
 /* A release file's text: 1 with *version (at most size - 1 characters) and *kind when it names a release;
  * 0, with "" and RELEASE_DEV, when it does not. */
 int releaseParse(const char* text, char* version, size_t size, ReleaseKind* kind);

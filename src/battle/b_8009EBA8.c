@@ -10,22 +10,7 @@
 #include "main/sprite.h"
 #include "battle/battle.h"
 #include "pc_convert.h"
-
-/* Noah: sBackgroundPoly (main/background.c view; 0x34C bytes) */
-typedef struct {
-    /* 0x000 */ POLY_FT4 m0_ft4[16];
-    /* 0x280 */ POLY_F4 m280_f4[4];
-    /* 0x2E0 */ POLY_G4 m2E0_g4[2];
-    /* 0x328 */ s32 m328_textureWidth;
-    /* 0x32C */ s32 m32C_textureHeight;
-    /* 0x330 */ s32 m330_scrollScale;
-    /* 0x334 */ s16 m334[12];
-} sBattleBackgroundPoly;
-
-/* libgte screen coordinate pair (not in psyq.h yet) */
-typedef struct {
-    s16 vx, vy;
-} DVECTOR;
+#include "pc_game.h"
 
 /* Battle data block at 0x800CCCE8, reached through the initialised pointer
  * pBattleEntities (= &battleEntities). */
@@ -161,16 +146,6 @@ s32 updateMechAnim_battle(sLoadedMechas* arg0, sMechaInitVar2* arg1, s32 iterati
 void updateMechasBaseMatrixIsAttached_battle(sLoadedMechas* arg0);
 void processMechaAnimData_battle(sLoadedMechas* pMecha, sMechaInitVar2* tracks, s32 flags, s32 iterations, s32 arg4);
 
-/* Optional third file of a gear load (relocated): m4 = attachment records
- * (s16 count, pad, then {bone, x, y, z} u16 each), m8..mC = a mecha data
- * table 2 image, mC = the parts' data table 1. */
-typedef struct {
-    /* 0x00 */ s32 m0_count;
-    /* 0x04 */ u16* m4_attachments;
-    /* 0x08 */ void* m8_partsData2;
-    /* 0x0C */ void* mC_partsModel;
-} sBattleGearExtraFile;
-
 s32 getAngleSin(s32);
 void fadePaletteColors(s32 count, s32 level, u16* dst, u16* src);
 void lerpPaletteColors(s32 count, s32 level, u16* dst, u16* src1, u16* src2);
@@ -209,21 +184,10 @@ extern u8* battleDrawEnvBgColor1;
 
 
 /* ---- BR4: battle environment colour effects (0x800A5EB4-0x800A7064) ---- */
-typedef struct {
-    /* 0x0 */ u8 m0_enabled;
-    /* 0x1 */ u8 m1_mode;
-    /* 0x2 */ u8 m2_level;
-    /* 0x3 */ s8 m3_rOffset;
-    /* 0x4 */ s8 m4_gOffset;
-    /* 0x5 */ s8 m5_bOffset;
-} sBattleEnvColorEffect; /* 0x6 */
 extern sBattleEnvColorEffect battleEnvColorEffects[4] PORT_ALIAS;
 extern sLoadedMechas_118 battleEnvColorAnim;  /* environment CLUT (whole-palette) animation */
 extern u8* battleEnvBaseColors;
 extern void* battleEnvBlendedColors;
-typedef struct {
-    /* 0x00 */ u8 m0[0x88];
-} sBattleEnvSavedColors; /* saved env colours (see restoreBattleEnvColors) */
 extern s16 battleEnvTextureRectW;
 extern s16 battleEnvTextureRectH;
 extern s16 battleEnvTextureRectX;
@@ -607,9 +571,6 @@ void freeMechaModelBlocks_battle(sMechaInitVar4* p, s32 freeBlocks) {
 
 #ifdef PLATFORM_PC
 /* port/src/game/battle/gearpose.c: the Gear's halfway matrices on a step frame (Smooth motion), else the game's. */
-s32 pcGearPoseFor(const sLoadedMechas* m);
-MATRIX* pcGearPoseRoot(s32 s, MATRIX* game);
-MATRIX* pcGearPoseFinal(s32 s, s32 bone, MATRIX* game);
 #define GEAR_ROOT(m) pcGearPoseRoot(pose, m)
 #define GEAR_FINAL(i, m) pcGearPoseFinal(pose, i, m)
 #else
@@ -617,10 +578,6 @@ MATRIX* pcGearPoseFinal(s32 s, s32 bone, MATRIX* game);
 #define GEAR_FINAL(i, m) (m)
 #endif
 
-#ifdef PLATFORM_PC
-unsigned pcGearPoseDraw(const sLoadedMechas* m, const MATRIX* view, s32 pose, int field,
-                       sLoadedMechas* const* mechas, unsigned count);
-#endif
 void submitMechaForRendering_battle(sLoadedMechas* mecha, MATRIX* m1, MATRIX* m2, s32 renderMode, s32 arg4, OTag* ot,
                    s32 oddOrEven) {
     SVECTOR sv;
@@ -787,9 +744,7 @@ void submitMechaForRendering_battle(sLoadedMechas* mecha, MATRIX* m1, MATRIX* m2
 #endif
                 submitModelForRendering(model->m0_blocks[b->m8_geometryId], b->m68_prims[oddOrEven], ot,
                                         renderMode);
-#ifdef PLATFORM_PC
-                pcInterpolationObject(0, 0);
-#endif
+                PC_ONLY(pcInterpolationObject(0, 0));
             }
         }
         {
@@ -2656,66 +2611,6 @@ void finalizeMechaForEvent(s32 mechaIdx) {
     }
 }
 
-#ifdef PLATFORM_PC
-/*
- * The sky's bands with expanded vertical framing (xg-2fmy). The display copy
- * has scene rows above the PS1's top row (include/pc_wide.h), but the bands
- * are laid against that row: the flat sky starts at y 0 (createBattleHorizon),
- * and a band whose edge is above the row is left out. So the rows above showed
- * the clouds over black, darkened by the additive gradient's tail, and once
- * the horizon rose into them the flat ground (from edge to edge, so stretched
- * up by the GPU) covered the sky there. With extra rows, the display copy draws
- * each band from a copy laid against its own top row (-pcVerticalCull) and
- * across its margins; VRAM, the 4:3 picture, still gets the PS1's bands.
- * The copies keep the band's slot in the ordering table; a band the PS1 linked
- * this frame is then left out of the display copy (PC_WIDE_NATIVE_ONLY).
- * Pieces: the left margin, the 4:3 picture and the right margin, each inside
- * the GPU's 1024-pixel polygon limit; no stretching, which would carry the
- * ground's flat band up to the top again.
- */
-static void pcSkyFlat(POLY_F4* native, OTag* ot, s32 top, s32 bottom, s32 linked) {
-    s16 x[4] = {-pcWideView, 0, 0x140, 0x140 + pcWideView};
-    POLY_F4* p = pcWideAlloc(3 * sizeof(POLY_F4));
-    s32 i;
-
-    if (p == NULL) {
-        return;
-    }
-    for (i = 0; i < 3; i++, p++) {
-        if (x[i] < x[i + 1]) {
-            *p = *native;
-            setXY4(p, x[i], top, x[i + 1], top, x[i], bottom, x[i + 1], bottom);
-            addPrim(ot, p);
-            pcWidePrim(p, 0, PC_WIDE_ONLY | PC_WIDE_NOEXTEND);
-        }
-    }
-    if (linked) {
-        pcWidePrim(native, 0, PC_WIDE_NATIVE_ONLY);
-    }
-}
-
-static void pcSkyGradient(POLY_G4* native, OTag* ot, s32 top, s32 bottom, s32 linked) {
-    s16 x[4] = {-pcWideView, 0, 0x140, 0x140 + pcWideView};
-    POLY_G4* p = pcWideAlloc(3 * sizeof(POLY_G4));
-    s32 i;
-
-    if (p == NULL) {
-        return;
-    }
-    for (i = 0; i < 3; i++, p++) {
-        if (x[i] < x[i + 1]) {
-            *p = *native;
-            setXY4(p, x[i], top, x[i + 1], top, x[i], bottom, x[i + 1], bottom);
-            addPrim(ot, p);
-            pcWidePrim(p, 0, PC_WIDE_ONLY | PC_WIDE_NOEXTEND);
-        }
-    }
-    if (linked) {
-        pcWidePrim(native, 0, PC_WIDE_NATIVE_ONLY);
-    }
-}
-#endif
-
 void drawBattleHorizonBackdrop(sBattleHorizon* h, SVECTOR* eye, SVECTOR* at, MATRIX* m, OTag* ot, s32 oddOrEven) {
     SVECTOR unused;
     MATRIX mat;
@@ -2748,9 +2643,7 @@ void drawBattleHorizonBackdrop(sBattleHorizon* h, SVECTOR* eye, SVECTOR* at, MAT
 #endif
 
     if (h != NULL) {
-#ifdef PLATFORM_PC
-        pcInterpolationBattleBackdrop();
-#endif
+        PC_ONLY(pcInterpolationBattleBackdrop());
         addPrim(ot, &h->m3C_drawModes[oddOrEven]);
         dir.vx = at->vx - eye->vx;
         dir.vy = 0;
@@ -2786,7 +2679,7 @@ void drawBattleHorizonBackdrop(sBattleHorizon* h, SVECTOR* eye, SVECTOR* at, MAT
         }
 #ifdef PLATFORM_PC
         if (pcTop < 0 && pcGround >= pcTop && sxy0.vy < 240) {
-            pcSkyGradient(&h->m173C_gradient[oddOrEven + 2], ot, sxy0.vy, pcGround, pcGround >= 0);
+            pcBattleSkyGradient(&h->m173C_gradient[oddOrEven + 2], ot, sxy0.vy, pcGround, pcGround >= 0);
         }
 #endif
         if (sxy1.vy < 0) {
@@ -2798,7 +2691,7 @@ void drawBattleHorizonBackdrop(sBattleHorizon* h, SVECTOR* eye, SVECTOR* at, MAT
             addPrim(ot, &h->m16DC_flat[oddOrEven + 2]);
 #ifdef PLATFORM_PC
             if (pcTop < 0) {
-                pcSkyFlat(&h->m16DC_flat[oddOrEven + 2], ot, pcGround > pcTop ? pcGround : pcTop, 0xF0, 1);
+                pcBattleSkyFlat(&h->m16DC_flat[oddOrEven + 2], ot, pcGround > pcTop ? pcGround : pcTop, 0xF0, 1);
             }
 #endif
         }
@@ -2818,7 +2711,7 @@ void drawBattleHorizonBackdrop(sBattleHorizon* h, SVECTOR* eye, SVECTOR* at, MAT
         }
 #ifdef PLATFORM_PC
         if (pcTop < 0 && sxy0.vx >= pcTop && sxy0.vx < 480 && sxy1.vy < 240) {
-            pcSkyGradient(&h->m173C_gradient[oddOrEven], ot, sxy0.vx, sxy1.vy, sxy0.vx >= 0);
+            pcBattleSkyGradient(&h->m173C_gradient[oddOrEven], ot, sxy0.vx, sxy1.vy, sxy0.vx >= 0);
         }
 #endif
         d.vx = at->vx - eye->vx;
@@ -2909,7 +2802,7 @@ void drawBattleHorizonBackdrop(sBattleHorizon* h, SVECTOR* eye, SVECTOR* at, MAT
         }
 #ifdef PLATFORM_PC
         if (pcTop < 0 && sxy0.vy > pcTop) {
-            pcSkyFlat(&h->m16DC_flat[oddOrEven], ot, pcTop, sxy0.vy, sxy0.vy >= 0);
+            pcBattleSkyFlat(&h->m16DC_flat[oddOrEven], ot, pcTop, sxy0.vy, sxy0.vy >= 0);
         }
 #endif
         addPrim(ot, &h->m24_drawModes[oddOrEven]);

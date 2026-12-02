@@ -137,6 +137,7 @@ int updateManifestParse(const char* text, size_t n, UpdateManifest* m, char* why
     }
     memcpy(copy, text, n);
     copy[n] = '\0';
+    char release[sizeof m->version] = "";
     int ok = 1;
     for (char *line = copy, *next; ok && line != NULL; line = next) {
         next = strchr(line, '\n');
@@ -160,12 +161,32 @@ int updateManifestParse(const char* text, size_t n, UpdateManifest* m, char* why
             } else {
                 m->format = 1;
             }
-        } else if (strcmp(key, "version") == 0) {
-            if (m->version[0] != '\0' || !releaseVersionValid(value)) {
-                say(why, whySize, "version %.20s is not a release's, or given twice", value);
+        } else if (strcmp(key, "version") == 0 || strcmp(key, "release") == 0) {
+            /* version= is what every release's updater reads: for a day release (YYYY.MM.DD.R), the legacy
+             * YYYY.MM.N the releases before it read; release=, after them, the version itself. Both are
+             * checked once both are read. */
+            char* dest = key[0] == 'v' ? m->version : release;
+            if (dest[0] != '\0' || strlen(value) >= sizeof m->version || value[0] == '\0') {
+                say(why, whySize, "%s %.20s is not a release's, or given twice", key, value);
                 ok = 0;
             } else {
-                snprintf(m->version, sizeof m->version, "%s", value);
+                snprintf(dest, sizeof m->version, "%s", value);
+            }
+        } else if (strcmp(key, "date") == 0) {
+            /* seconds since 1970, UTC: digits, no leading zero, at most 12 (the year 33658) */
+            size_t digits = strspn(value, "0123456789");
+            if (m->date != 0 || digits == 0 || digits > 12 || value[digits] != '\0' || value[0] == '0') {
+                say(why, whySize, "date %.20s is not a time (seconds since 1970), or given twice", value);
+                ok = 0;
+            } else {
+                m->date = strtoll(value, NULL, 10);
+            }
+        } else if (strcmp(key, "min") == 0) {
+            if (m->min[0] != '\0' || strlen(value) >= sizeof m->min || !releaseVersionValid(value)) {
+                say(why, whySize, "min %.20s is not a release's, or given twice", value);
+                ok = 0;
+            } else {
+                snprintf(m->min, sizeof m->min, "%s", value);
             }
         } else if (strcmp(key, "page") == 0 || strcmp(key, "download") == 0) {
             char* dest = key[0] == 'p' ? m->page : m->download;
@@ -195,6 +216,19 @@ int updateManifestParse(const char* text, size_t n, UpdateManifest* m, char* why
     }
     free(copy);
     if (!ok) return 0;
+    if (release[0] != '\0') {
+        char legacy[sizeof m->version];
+        if (!releaseVersionValid(release) || !releaseLegacyVersion(release, legacy, sizeof legacy) ||
+            strcmp(m->version, legacy) != 0) {
+            say(why, whySize, "release %.20s is not a release's, or version %.20s is not its legacy form", release,
+                m->version);
+            return 0;
+        }
+        snprintf(m->version, sizeof m->version, "%s", release);
+    } else if (m->version[0] != '\0' && !releaseVersionValid(m->version)) {
+        say(why, whySize, "version %.20s is not a release's, or given twice", m->version);
+        return 0;
+    }
     if (m->format != 1 || m->version[0] == '\0' || m->page[0] == '\0' || m->updates == -1 ||
         (m->assets > 0 && m->download[0] == '\0')) {
         say(why, whySize, "no %s line", m->format != 1 ? "format" : m->version[0] == '\0' ? "version"
@@ -314,18 +348,24 @@ const char* updatePlatform(void) {
 #endif
 }
 
-static void versionParts(const char* v, unsigned long part[3]) {
+/* 3 for YYYY.MM.N, 4 for YYYY.MM.DD.R. */
+static int versionParts(const char* v, unsigned long part[4]) {
     char* end;
     part[0] = strtoul(v, &end, 10);
     part[1] = strtoul(end + 1, &end, 10);
-    part[2] = strtoul(end + 1, NULL, 10);
+    part[2] = strtoul(end + 1, &end, 10);
+    if (*end == '.') {
+        part[3] = strtoul(end + 1, &end, 10);
+        return 4;
+    }
+    return 3;
 }
 
 int updateVersionCompare(const char* a, const char* b) {
-    unsigned long x[3], y[3];
-    versionParts(a, x);
-    versionParts(b, y);
-    for (int i = 0; i < 3; i++)
+    unsigned long x[4] = {0}, y[4] = {0};
+    int nx = versionParts(a, x), ny = versionParts(b, y);
+    if (nx != ny) return nx < ny ? -1 : 1; /* a day release is after every YYYY.MM.N */
+    for (int i = 0; i < nx; i++)
         if (x[i] != y[i]) return x[i] < y[i] ? -1 : 1;
     return 0;
 }

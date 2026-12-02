@@ -3,7 +3,8 @@
 
 /*
  * Portable slots (stateportable.c; docs/CANONICAL_STATES.md §16, milestone 4):
- * a slot saved at a safe point carries a trailer (statefile.h StatePortable)
+ * a slot's state, taken at a safe point (or between safe points, the last
+ * safe point's: stateanchor.c), carries a trailer (statefile.h StatePortable)
  * and its build's schema is filed in the save folder, so another build of the
  * same engine and region loads it by converting (stateconvert.h).
  *
@@ -11,16 +12,17 @@
  * (port/CMakeLists.txt XG_STATE_SCHEMA): the packed <image>.xgschema in a
  * build or install, with state_schema.json as a development fallback
  * (stateportable.c ownPath has where; XG_STATE_SCHEMA names another file, or
- * "none"). Without one portable saving is off: slots save as before and load
- * only in this build. It is read at the first portable save or conversion
- * (about 50 ms) and kept, after checking that it describes this executable:
- * the identity of the image it was read from (statefile.h stateImageId, the
- * same before and after the debug information is stripped), and its sections,
- * regions and a few functions where they are now. Addresses in a schema are
- * link addresses; a process's image sits at them plus its load bias (a
- * position-independent build's, Android's library's), so each schema is
- * rebased by its process's: this build's own by stateImageBias, the writer's
- * by the bias its state's header records.
+ * "none"). Without one a slot is not saved (the note says why), unless the
+ * build has portable slots off (port/CMakeLists.txt XG_PORTABLE_SLOTS: its
+ * slots save as before and load only in this build). It is read at the first
+ * portable save or conversion (about 50 ms) and kept, after checking that it
+ * describes this executable: the identity of the image it was read from
+ * (statefile.h stateImageId, the same before and after the debug information
+ * is stripped), and its sections, regions and a few functions where they are
+ * now. Addresses in a schema are link addresses; a process's image sits at
+ * them plus its load bias (a position-independent build's, Android's
+ * library's), so each schema is rebased by its process's: this build's own by
+ * stateImageBias, the writer's by the bias its state's header records.
  */
 
 #include <stddef.h>
@@ -38,11 +40,12 @@ extern "C" {
  * thread before a save's worker runs. */
 int statePortableOn(void);
 
-/* A slot's trailer, made from its body (on the save's worker thread): the
- * converter's encoding of the body with this build's schema names every
- * string the state's pointers reach (read from this build's own memory),
- * and the schema is filed in the save folder once. 0 with why: the slot is
- * then saved without one, for this build only. */
+/* A slot's trailer, made from its body (on the save's worker thread,
+ * stateslots.c): the converter's encoding of the body with this build's
+ * schema names every string the state's pointers reach (read from this
+ * build's own memory), and the schema is filed in the save folder once. 0
+ * with why: the slot is not saved (a slot without its trailer would load in
+ * this build only; the note says why). */
 int statePortableMake(const uint8_t* body, size_t size, StatePortable* out, char* why, size_t whySize);
 
 /* Whether another build's state (h, in the file at path) can be converted

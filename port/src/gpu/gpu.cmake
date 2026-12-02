@@ -4,7 +4,10 @@
 # (SDL_Vulkan_GetVkGetInstanceProcAddr), the way SDL recommends, so nothing
 # has to reach the executable's link line from the `platform` object library.
 # The GLSL shaders in shaders/ are compiled with glslc into SPIR-V that the C
-# includes as word arrays (build/.../gpu_shaders/<name>.spv.inc).
+# includes as word arrays (build/.../gpu_shaders/<name>.spv.inc), each through
+# its header (<name>.spv.h, tools/spv_header.py): the array xgSpv_<name>, one
+# copy for all the parts of an executable with both releases (XG_SHARED_DATA,
+# port/src/shared/spv_shared.c).
 #
 #   cmake --build build/pc/<you> --target gputest   # port/src/gpu/test: primitive tests
 
@@ -29,15 +32,18 @@ file(GLOB XG_GPU_SHADER_HEADERS CONFIGURE_DEPENDS "${XG_GPU_DIR}/shaders/*.glsl"
 # xg_gpu_shader(<source> <output name> [glslc options...])
 function(xg_gpu_shader source name)
     set(out "${XG_GPU_SHADER_OUT}/${name}.spv.inc")
+    string(REPLACE "." "_" ident "${name}")
     add_custom_command(
-        OUTPUT "${out}"
+        OUTPUT "${out}" "${XG_GPU_SHADER_OUT}/${name}.spv.h"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${XG_GPU_SHADER_OUT}"
         COMMAND Vulkan::glslc --target-env=vulkan1.3 -O -mfmt=c ${ARGN} -o "${out}" "${XG_GPU_DIR}/shaders/${source}"
-        DEPENDS "${XG_GPU_DIR}/shaders/${source}" ${XG_GPU_SHADER_HEADERS}
+        COMMAND Python3::Interpreter "${XG_ROOT}/tools/spv_header.py" "${out}" ${ident} "${XG_GPU_SHADER_OUT}/${name}.spv.h"
+        DEPENDS "${XG_GPU_DIR}/shaders/${source}" ${XG_GPU_SHADER_HEADERS} "${XG_ROOT}/tools/spv_header.py"
         COMMENT "glslc ${name}"
         VERBATIM
     )
-    set(XG_GPU_SHADER_INCS ${XG_GPU_SHADER_INCS} "${out}" PARENT_SCOPE)
+    set(XG_GPU_SHADER_INCS ${XG_GPU_SHADER_INCS} "${out}" "${XG_GPU_SHADER_OUT}/${name}.spv.h" PARENT_SCOPE)
+    set(XG_GPU_SHADER_NAMES ${XG_GPU_SHADER_NAMES} ${name} PARENT_SCOPE)
 endfunction()
 
 xg_gpu_shader(draw.vert draw.vert)
@@ -140,6 +146,12 @@ xg_gpu_shader(hires.vert hires_wide_ordered.vert -DORDERED_LIST -DWIDE)
 add_custom_target(gpu_shaders DEPENDS ${XG_GPU_SHADER_INCS})
 add_dependencies(platform gpu_shaders)
 target_include_directories(platform PRIVATE "${XG_GPU_SHADER_OUT}")
+# Every shader's header, for their one copy (port/src/shared/spv_shared.c).
+set(xg_spv_all "/* Every shader's header (port/src/gpu/gpu.cmake; generated). */\n")
+foreach(name IN LISTS XG_GPU_SHADER_NAMES)
+    string(APPEND xg_spv_all "#include \"${name}.spv.h\"\n")
+endforeach()
+file(GENERATE OUTPUT "${XG_GPU_SHADER_OUT}/xg_spv_all.h" CONTENT "${xg_spv_all}")
 
 add_executable(texturecachetest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/texture.c" "${XG_GPU_DIR}/vram.c"
                "${XG_GPU_DIR}/test/texturecachetest.c")
@@ -268,6 +280,7 @@ if(MINGW)
     target_compile_options(highrefreshtest PRIVATE -fno-asynchronous-unwind-tables -fno-unwind-tables)
 endif()
 target_sources(distortiontest PRIVATE "${XG_ROOT}/src/field/f_800A47D4.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/game/field/wide_distort.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/game/main/retailheap.c")
 
 # Compile the actual transition bodies without the unrelated movie/loader
@@ -280,6 +293,7 @@ add_custom_command(OUTPUT "${XG_TRANSITION_FIXTURE}"
             "${XG_ROOT}/src/field/f_800A55B8.c"
     VERBATIM)
 target_sources(transitiontest PRIVATE "${XG_TRANSITION_FIXTURE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/game/field/wide_transition.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/game/main/retailheap.c"
                "${XG_ROOT}/port/src/gte/gte.c" "${XG_ROOT}/port/src/gte/libgte.c"
                "${XG_ROOT}/port/src/game/main/trig.c")
@@ -291,6 +305,8 @@ if(MINGW)
 endif()
 
 # Exercise the actual captured-background body in verticaltest; discard its
-# unrelated projection entry point, whose game math is not needed here.
+# unrelated projection entry point, whose game math is not needed here. Its
+# wide pieces are port/src/game/main/wide_background.c.
+target_sources(verticaltest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/game/main/wide_background.c")
 target_compile_options(verticaltest PRIVATE -ffunction-sections -fdata-sections)
 target_link_options(verticaltest PRIVATE -Wl,--gc-sections)

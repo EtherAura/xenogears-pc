@@ -19,6 +19,8 @@
  */
 #include "common.h"
 #include "battle/battle.h"
+#include "pc_host.h"
+#include "pc_game.h"
 
 #define SWEEP_HEADER 7
 #define SWEEP_PER_ENTITY 4
@@ -31,10 +33,6 @@ extern s32 battleCameraMode;
 extern s32 battleCameraModeInterpolation;
 extern u8 finalizeBattleMechaLoadingVar0;
 
-int portSweepEnabled(void);
-void portSweepLog(const char* tag, const int* values, int count);
-const char* portOption(const char* name);
-u32 portRandSeed(void);
 int slowdownLogVBlank(s64* vblank);
 
 static s32 pokeAt = -2; /* -2: not read yet, -1: none or done */

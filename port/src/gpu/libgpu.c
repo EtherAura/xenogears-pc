@@ -26,11 +26,14 @@
 #include "gpu_internal.h"
 #include "interpolation.h"
 #include "../system/savestate.h"
+#include "../system/env.h"
 #include "texture.h"
 #include "portrait_pack.h"
 #include "gte_pc.h"
 #include "pc_geometry.h"
 #include "../system/ps1time.h"
+#include "pc_host.h"
+#include "pc_game.h"
 #ifdef XG_UPDATER
 #include "update/update_check.h"
 #include "update/update_install.h"
@@ -166,11 +169,10 @@ static int traceVBlanks;
 
 static FILE* traceOut(void) {
     if (!traceChecked) {
-        const char* path = getenv("XG_GPU_TRACE");
-        const char* vb = getenv("XG_GPU_TRACE_VBLANKS");
+        const char* path = envText("XG_GPU_TRACE");
         traceChecked = 1;
-        traceVBlanks = vb != NULL && vb[0] == '1';
-        if (path != NULL && path[0] != '\0') {
+        traceVBlanks = envFlag("XG_GPU_TRACE_VBLANKS");
+        if (path != NULL) {
             traceFile = fopen(path, "w");
         }
     }
@@ -1029,10 +1031,6 @@ static int clampRect(RECT* r, int wMax, int hMax) {
     r->h = (s16)clampInt(r->h, 0, hMax);
     return r->w > 0 && r->h > 0;
 }
-
-/* port/src/game/main/text_image.c: what the menus' text images upload (the
- * GPU's test programs, which have no game, define it empty: test/testclock.c). */
-void pcTextImageUploaded(const void* data, s32 bytes);
 
 /* The 60 Hz Battling's VRAM put back (port/src/game/battling/between.c):
  * the pixels the keep took (vram.c vramKeepChanged: the changed tiles, as

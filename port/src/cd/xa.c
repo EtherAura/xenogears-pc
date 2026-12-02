@@ -15,6 +15,7 @@
 #include "cd_internal.h"
 #include "spu/spu.h"
 #include "../system/savestate.h"
+#include "../system/env.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -105,8 +106,7 @@ void xaSubmitSector(const uint8_t* raw) {
     int frames = xaDecodeSector(raw, lr, &rate);
 
     if (logLevel < 0) {
-        const char* env = getenv("XG_CD_LOG");
-        logLevel = env != NULL ? atoi(env) : 0;
+        logLevel = (int)envLevel("XG_CD_LOG");
     }
     if (xaSectors++ == 0 || logLevel >= 2) {
         fprintf(stderr, "cd: XA audio, file %d channel %d, %d Hz %s %d-bit\n", raw[16], raw[17], rate,

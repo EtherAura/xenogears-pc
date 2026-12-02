@@ -12,11 +12,11 @@
  */
 #include "common.h"
 #include "main/debug_font.h"
+#include "pc_host.h"
+#include "pc_game.h"
 
 /* DebugFont + 2 x 1000 SPRT_8, laid out by initDebugFont; freed before the battle loads (scratch). */
 static scratch64 selectorFont[0x18000 / 8];
-
-int portSweepEnabled(void);
 
 void pcBattleSelectorFont(void) {
     if (portSweepEnabled()) {

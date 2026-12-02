@@ -17,10 +17,6 @@ extern const unsigned char* pcArenaRosterBank(int, int*, int*) __attribute__((we
 /* battle overlay */
 void* allocateBattleHeap(s32 size, s32 flags);
 void* allocateTextureRamForText(s32 size);
-#ifdef PLATFORM_PC
-/* party vs party: player 2's party (port/src/game/battle/mirror.c) */
-void pcVersusPartyFiles(u8** reloc);
-#endif
 
 /* battle .bss */
 extern u8 battleEventMoviePending;
@@ -544,20 +540,14 @@ void loadPartyMembers(void) {
             freeHeap(p);
             p = mallocAndDecompress(reloc[gear + 17], 1);
             memmove(battleEntities.m2228_mechaBattleStats[i], p, sizeof(battleEntities.m2228_mechaBattleStats[i]));
-#ifdef PLATFORM_PC
-            pcClearPastFile(battleEntities.m2228_mechaBattleStats[i], reloc[gear + 17], sizeof(battleEntities.m2228_mechaBattleStats[i]));
-#endif
+            PC_ONLY(pcClearPastFile(battleEntities.m2228_mechaBattleStats[i], reloc[gear + 17], sizeof(battleEntities.m2228_mechaBattleStats[i])));
             freeHeap(p);
         }
     }
-#ifdef PLATFORM_PC
-    pcVersusPartyFiles(reloc); /* party vs party: player 2's attack rows and the portraits (port/src/game/battle/mirror.c) */
-#endif
+    PC_ONLY(pcVersusPartyFiles(reloc)); /* party vs party: player 2's attack rows and the portraits (port/src/game/battle/mirror.c) */
     p = mallocAndDecompress(reloc[4], 1);
     memmove(battleEntities.m35D8_enemiesBattleStats, p, sizeof(battleEntities.m35D8_enemiesBattleStats));
-#ifdef PLATFORM_PC
-    pcClearPastFile(battleEntities.m35D8_enemiesBattleStats, reloc[4], sizeof(battleEntities.m35D8_enemiesBattleStats));
-#endif
+    PC_ONLY(pcClearPastFile(battleEntities.m35D8_enemiesBattleStats, reloc[4], sizeof(battleEntities.m35D8_enemiesBattleStats)));
     freeHeap(p);
     p = mallocAndDecompress(reloc[3], 1);
     memmove(battleEntities.m5518_items, p, 0x300);
@@ -575,9 +565,7 @@ void loadPartyMembers(void) {
     memmove(&battleEntities.m5750_gearItems[10], p + 0x320, 0x300); /* 0x800D2500 (Noah: battle800D2500) */
     freeHeap(p);
     battleAttackNameStrings = mallocAndDecompress(reloc[38], 0);
-#ifdef PLATFORM_PC
-    freeHeap(reloc);
-#endif
+    PC_ONLY(freeHeap(reloc));
     freeHeap(battleCharacterConfigFile);
     setCurrentDirectory(0xC, 1);
     playerLoadingCommands->m4_loadPtr = battleConfigFile2 = allocateBattleHeap(getFileSizeAligned(currentBattleConfig.m0_battleId * 2 + 2), 0);

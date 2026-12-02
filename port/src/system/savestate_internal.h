@@ -1,0 +1,115 @@
+#ifndef PORT_SYSTEM_SAVESTATE_INTERNAL_H
+#define PORT_SYSTEM_SAVESTATE_INTERNAL_H
+
+/*
+ * Between the save states' own files (internal; savestate.h is what the rest
+ * of the port calls):
+ *   savestate.c     a state's contents (its chunks, the parts, the game's stack
+ *                   and its guard, device pixels read late), capture and
+ *                   restore, the requests and their serving at the park
+ *   stateslots.c    the files written in the background, and the slots
+ *   stateanchor.c   the anchor: the last safe point's state, kept in memory
+ *   stateharness.c  the headless harness (savestate.h "Harness")
+ * All of them run on the host side, the game parked, but for the writer
+ * thread (stateslots.c), which only packs and writes what it is handed.
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "savestate.h"
+#include "statefile.h"
+
+/* system/netplay.c (weak: tests link the state files without it). */
+int netplayActive(void) __attribute__((weak));
+
+/* ---- savestate.c ---- */
+
+/* A note in a corner of the screen, and in the log. */
+void stateNote(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+/* XG_STATE_LOG: a line per park served. */
+int stateLogOn(void);
+
+/* A state's header for this build, the disc in the drive and the game now. body NULL: its hash is
+ * left for later (the anchor's, hashed when a save writes it). */
+void stateFillHeader(StateHeader* h, size_t bodySize, const uint8_t* body);
+/* The display as the TV shows it (4:3), box-filtered to the thumbnail, from the VRAM the capture
+ * just took: RGB888, malloc'd (NULL when out of memory). */
+uint8_t* stateThumbnail(void);
+/* The identity of the disc a state is made on (StateHeader.discId): path NULL, the disc in the
+ * drive. 0 when it cannot be read. */
+uint64_t stateDiscIdentity(const char* path);
+
+/* The game as it is now (parked): the body, malloc'd; NULL when memory ran out. flags: a
+ * portable save's STATE_FLAG_WIDE_FULL. */
+uint8_t* stateCapture(size_t* size, uint32_t flags);
+/* The same into *body (cap bytes, grown as needed: the anchor's buffer, reused), the device's
+ * pixels copied behind the frame: they land in the body at the next stateLateFinish, which
+ * stateLateBodyOwed says is still to come. 0 with why (the buffer kept). */
+int stateCaptureLate(uint8_t** body, size_t* cap, size_t* size, int wideFull, char* why, size_t whySize);
+int stateLateBodyOwed(void);
+
+/* Whether a state loads here (stateUsable): as it is, by conversion, or not at all. */
+enum { LOADS_NOT, LOADS_RAW, LOADS_CONVERTED };
+/* Checks a state against this build and the discs: LOADS_RAW when it loads as it is (with a body:
+ * verified chunk by chunk), LOADS_CONVERTED when it is another build's, or one this installation
+ * did not write, that this one converts (stateportable.h: its body is checked once converted),
+ * LOADS_NOT with why. path: the state's file (the trailer of another build's). trusted: the file
+ * carries this installation's MAC (statefile.h): a raw state is the game's memory and stack as they
+ * were, as trusted as a program, so the raw path takes no other (xg-89ft.5). */
+int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int trusted, char* why, size_t size);
+
+/* A save (load 0) or load of a file for the harness, written or loaded before the game goes on;
+ * safe: at the first safe point. 0 when refused (with a note). */
+int stateRequestFile(int load, const char* path, int safe);
+/* A pending save to the slot dropped (the slot was deleted). */
+void stateRequestDropSave(int slot);
+
+/* ---- stateslots.c ---- */
+
+/* Writes a state in the background (sync: here, before going on). Takes the body (NULL: out of
+ * memory, said). flags: the header's STATE_FLAG_* (PORTABLE: a trailer is required). slot: a slot's
+ * save (1..STATE_SLOTS), whose state the new one replaces is kept (STATE_REPLACED); else 0. */
+void stateWrite(const char* path, const char* what, uint8_t* body, size_t size, int sync, uint32_t flags, int slot);
+/* A slot saved between safe points: the safe point's state (its header and body, taken: NULL is
+ * out of memory, said) as the file's state, the game as it is now captured as the moment of the
+ * save (statefile.h STATE_FLAG_EXACT). t0: when the save began, for the log. */
+void stateWriteExact(const char* path, int slot, int sync, const StateHeader* safe, uint8_t* body, size_t size,
+                     uint64_t t0);
+/* What the write in the background is ("slot 3"), while it runs; else NULL. */
+const char* stateWritePending(void);
+/* The last write done (wait: waited for), its note shown, its memory freed. */
+void stateWriteFinish(int wait);
+/* A save over a slot a crash cut short, finished (once per run; before any slot is looked at). */
+void stateSlotsRecover(void);
+
+/* ---- stateanchor.c ---- */
+
+/* On the host side of a park at a safe point: the anchor taken (stateServe REQ_ANCHOR). */
+void stateAnchorTake(void);
+/* A safe point passed (stateSafePark): 1 when the anchor is to be taken at it. */
+int stateAnchorSafePoint(void);
+/* Whether a slot saved now is saved at once with the anchor: one is held, and no safe point was
+ * passed lately (the game is between them: a movie, an event, a prompt). */
+int stateAnchorBetween(void);
+/* A slot saved between safe points with the anchor (stateWriteExact). 0 when the anchor is gone
+ * after all: the save goes on waiting for a safe point. */
+int stateAnchorSaveExact(const char* path, int slot, int sync);
+/* The game is on another timeline (a restart, a load): its anchors are not this one's past. */
+void stateAnchorDrop(void);
+/* The game went back to vblank `now` (a rewind): the anchors taken after it are its future. */
+void stateAnchorRewound(uint32_t now);
+/* After a raw load: the loaded file's own safe-point state is the anchor (a slot saved between safe
+ * points puts the game back there, and a save may follow before any safe point). From the bytes the
+ * load read and checked (file): a later save writes the anchor under this installation's MAC.
+ * exact: the moment of the save was loaded (the game is between safe points). */
+void stateAnchorFromFile(const StateFileImage* file, int exact);
+
+/* ---- stateharness.c ---- */
+
+/* At each vblank park: the harness's save or load due at this vblank asked for. */
+void stateHarnessCheck(uint32_t vblank);
+/* XG_STATE_RELOAD: each harness save loaded right back. */
+int stateHarnessReload(void);
+
+#endif /* PORT_SYSTEM_SAVESTATE_INTERNAL_H */

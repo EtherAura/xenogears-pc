@@ -8,6 +8,7 @@
  */
 #include "common.h"
 #include "pc_state.h"
+#include "pc_host.h"
 
 #define RANGE_LIMIT 4096
 
@@ -93,7 +94,6 @@ void pcStateHeapFree(const void* start, s32 bytes) {
 static s32 safePointId; /* the safe point the game is parked at: a state saved there keeps it */
 static s32 resumePoint; /* after a stackless load: the safe point the mode's entry takes up */
 
-void stateSafePark(void); /* port/src/system/savestate.c */
 void pcBootResume(void);  /* src/main/kernel.c */
 
 void pcSafePoint(s32 where) {

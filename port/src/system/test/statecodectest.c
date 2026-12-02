@@ -1,5 +1,5 @@
 /* The save states' codec (statecodec.h): round trips of memory-like data,
- * worst cases and damaged streams. */
+ * worst cases and damaged streams; a body's chunks, walked and written. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -60,7 +60,70 @@ static void roundTrip(const char* name, const uint8_t* data, size_t n, int timin
     free(back);
 }
 
+/* A chunk appended to a body at *n (its head by stateChunkHead). */
+static void put(uint8_t* body, size_t* n, const char* tag, const void* data, size_t size) {
+    *n += stateChunkHead(body + *n, (const uint8_t*)tag, (int)strlen(tag), size);
+    memcpy(body + *n, data, size);
+    *n += size;
+}
+
+/* A body's chunks: walked in order, written as the format says, damaged bodies stopped at. */
+static void chunks(void) {
+    uint8_t body[256];
+    size_t n = 0;
+    put(body, &n, "mem.heap", "abcd", 4);
+    put(body, &n, "gpu.empty", "", 0);
+    put(body, &n, "x", "\x01\x02\x03", 3);
+    check(n == (1 + 8 + 4 + 4) + (1 + 9 + 4) + (1 + 1 + 4 + 3), "chunks: the heads' size");
+    static const uint8_t head[] = {8, 'm', 'e', 'm', '.', 'h', 'e', 'a', 'p', 4, 0, 0, 0};
+    check(memcmp(body, head, sizeof head) == 0, "chunks: a head is the tag's length, the tag, a u32 size");
+
+    StateChunkIter it;
+    StateChunk c;
+    stateChunkBegin(&it, body, n);
+    int ok = stateChunkNext(&it, &c) && stateChunkIs(&c, "mem.heap") && c.size == 4 && !memcmp(c.data, "abcd", 4) &&
+             c.at == 0;
+    ok = ok && stateChunkNext(&it, &c) && stateChunkIs(&c, "gpu.empty") && c.size == 0 && c.at == 17;
+    ok = ok && stateChunkNext(&it, &c) && stateChunkIs(&c, "x") && !stateChunkIs(&c, "xy") && c.size == 3;
+    ok = ok && !stateChunkNext(&it, &c) && !it.damaged && it.pos == n;
+    check(ok, "chunks: walked in order, to the end");
+
+    for (size_t cut = 1; cut < n; cut++) { /* every truncation: inside a chunk, or between two */
+        int between = cut == 17 || cut == 31;
+        stateChunkBegin(&it, body, cut);
+        while (stateChunkNext(&it, &c)) {
+            check(c.data + c.size <= body + cut, "chunks: a chunk never runs past a truncated body");
+        }
+        check(it.damaged == !between && (between || it.pos <= cut), "chunks: a truncated body is damaged");
+        check(!stateChunkNext(&it, &c), "chunks: a damaged body stays stopped");
+    }
+    uint8_t big[16] = {2, 'a', 'b', 0xFF, 0xFF, 0xFF, 0x7F};
+    stateChunkBegin(&it, big, sizeof big);
+    check(!stateChunkNext(&it, &c) && it.damaged, "chunks: a size past the end is damaged");
+    stateChunkBegin(&it, body, 0);
+    check(!stateChunkNext(&it, &c) && !it.damaged, "chunks: an empty body has none");
+
+    /* A portable slot's wide chunks: the older readers' give way to wide.full's. */
+    uint8_t wide[256], inner[64];
+    size_t w = 0, k = 0;
+    put(inner, &k, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_HEAD), "exact", 5);
+    put(wide, &w, "mem.heap", "h", 1);
+    put(wide, &w, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_HEAD), "old", 3);
+    put(wide, &w, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_TARGET), "px", 2);
+    put(wide, &w, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_FULL_CHUNK), inner, k);
+    put(wide, &w, "prim.p", "z", 1);
+    uint8_t want[256];
+    size_t m = 0;
+    put(want, &m, "mem.heap", "h", 1);
+    memcpy(want + m, inner, k);
+    m += k;
+    put(want, &m, "prim.p", "z", 1);
+    size_t got = stateUnwrapWideBody(wide, w);
+    check(got == m && memcmp(wide, want, m) == 0, "chunks: wide.full replaces the wide part's older chunks");
+}
+
 int main(void) {
+    chunks();
     roundTrip("empty", (const uint8_t*)"", 0, 0);
     roundTrip("one", (const uint8_t*)"x", 1, 0);
     roundTrip("short", (const uint8_t*)"abcabcabcabcabcabcabc", 21, 0);

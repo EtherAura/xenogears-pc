@@ -32,6 +32,7 @@
 #include <string.h>
 
 #include "hw.h"
+#include "env.h"
 
 void safeAuditSafePoint(void);
 void safeAuditVBlank(void);
@@ -73,8 +74,8 @@ static void dump(void);
 
 static int on(void) {
     if (au.state == 0) {
-        const char* p = getenv("XG_SAFE_AUDIT");
-        if (p == NULL || p[0] == '\0' || strcmp(p, "0") == 0) {
+        const char* p = envText("XG_SAFE_AUDIT");
+        if (p == NULL || strcmp(p, "0") == 0) {
             au.state = -1;
         } else {
             au.state = 1;
@@ -201,8 +202,8 @@ void safeAuditSafePoint(void) {}
 void safeAuditVBlank(void) {
     if (!said) {
         said = 1;
-        const char* p = getenv("XG_SAFE_AUDIT");
-        if (p != NULL && p[0] != '\0' && strcmp(p, "0") != 0) {
+        const char* p = envText("XG_SAFE_AUDIT");
+        if (p != NULL && strcmp(p, "0") != 0) {
             fprintf(stderr, "safe-audit: Linux (glibc) builds only\n");
         }
     }

@@ -27,9 +27,7 @@ void setupEquipSlotLabels(u8 mode, u8 slot);
 
 /* equip submenu entry: runEtherListMenu(slot, arg1, 0) */
 u8 openEtherMenu(u8 slot, u8 arg1) {
-#ifdef PLATFORM_PC
-    pcMenuChild(PC_SAFE_SUB_ETHER);
-#endif
+    PC_ONLY(pcMenuChild(PC_SAFE_SUB_ETHER));
     runEtherListMenu(slot, arg1, 0);
     return 1;
 }

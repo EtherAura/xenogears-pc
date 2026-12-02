@@ -33,6 +33,7 @@
 
 #include "system.h"
 #include "settings.h"
+#include "env.h"
 #ifdef __ANDROID__
 #include "netplay.h"
 #endif
@@ -55,9 +56,9 @@ static struct {
 
 /* The window's display's refresh in Hz, 0 when not known. */
 static double displayHz(void) {
-    const char* e = getenv("XG_DISPLAY_HZ");
-    if (e != NULL && e[0] != '\0') {
-        return atof(e);
+    double hz = envNumber("XG_DISPLAY_HZ", -1.0);
+    if (hz != -1.0) {
+        return hz;
     }
     if (presentWindow == NULL || presentWindow() == NULL) {
         return 0;

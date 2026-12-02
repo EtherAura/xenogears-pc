@@ -76,6 +76,7 @@ sys.path.insert(0, str(HERE))  # the shell entry point invokes Python with -I
 import deb_assets
 import linux_release
 import release_inputs
+import release_version
 import windows_release
 
 BUILDER_RECIPE = HERE / "deb_ubuntu.Dockerfile"
@@ -117,8 +118,9 @@ def run(*argv, **kwargs):
 
 
 def python_pins() -> list[str]:
-    entries = dict(line.split("==", 1) for line in (ROOT / "requirements.txt").read_text().splitlines()
-                   if not line.startswith("#") and "==" in line)
+    # requirements.txt pins each package by hash: "name==version \" on its first line, "--hash=..." after.
+    entries = dict(line.split()[0].split("==", 1) for line in (ROOT / "requirements.txt").read_text().splitlines()
+                   if line[:1] not in ("#", " ", "") and "==" in line)
     if missing := set(PYTHON_TOOLS) - entries.keys():
         raise ReleaseError(f"requirements.txt lacks release tooling pins for {', '.join(sorted(missing))}")
     return [f"{name}=={entries[name]}" for name in PYTHON_TOOLS]
@@ -810,7 +812,9 @@ def main() -> int:
     parser.add_argument("--only", choices=PLATFORMS, help="without --discs: build this platform's executables alone")
     parser.add_argument("--reproduce", action="store_true",
                         help="without --discs: fail unless each executable is the one the tables record")
-    parser.add_argument("--version", help="release version YYYY.MM.N, with optional leading v")
+    parser.add_argument("--version",
+                        help="release version, with optional leading v (packaging/release_version.py: YYYY.MM.N, "
+                        "then YYYY.MM.DD.R); default today's first, YYYY.MM.DD.0")
     parser.add_argument("--out", type=Path, help="new or existing output folder (default ./release)")
     parser.add_argument("--scratch", type=Path, help="existing scratch parent (default output's parent)")
     parser.add_argument("--makensis", help="use this compiler instead of the cached one")
@@ -840,7 +844,13 @@ def main() -> int:
         else:
             implicit = args.cache is None and args.version is None and args.out is None
             args.out = args.out or Path("release")
-            version = args.version or datetime.datetime.now(datetime.timezone.utc).strftime("%Y.%m.0")
+            now = datetime.datetime.now(datetime.timezone.utc)
+            if args.version:
+                version = args.version
+            elif (now.year, now.month, now.day) >= release_version.FIRST_DAY:
+                version = now.strftime("%Y.%m.%d.0")
+            else:
+                version = now.strftime("%Y.%m.0")
             tag = f"v{version.removeprefix('v')}"
             if args.discs:
                 if implicit:

@@ -1,6 +1,6 @@
 # The Arch Linux package of the Xenogears PC port. packaging/arch_assets.py
 # renders it for one release, and nothing here is changed by hand for a
-# release: pkgver is the release tag without its v (vYYYY.MM.N), the source is
+# release: pkgver is the release tag without its v (vYYYY.MM.N through v2026.11.40, then vYYYY.MM.DD.R), the source is
 # that release's xenogears-pc-<version>.tar.gz asset (git archive of the tag,
 # everything under xenogears-pc-<version>/), and sha256sums is stamped from the
 # asset's .sha256.

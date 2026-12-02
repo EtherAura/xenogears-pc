@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """The release companions of the Debian package: its .sha256 and its CycloneDX SBOM.
 
-    python packaging/deb_assets.py --deb dist/xenogears-pc_<version>_amd64.deb --tag v<YYYY>.<MM>.<N>
+    python packaging/deb_assets.py --deb dist/xenogears-pc_<version>_amd64.deb --tag v<version>
     python packaging/deb_assets.py --deb <deb> --tag <tag> --build-dir <cmake build> --out-dir <dir>
 
-The version is the release tag without its v (CalVer vYYYY.MM.N, N from 0);
-the package's own control fields (read with dpkg-deb) must give that version,
-the package name xenogears-pc and the architecture amd64, and its file name
-must be xenogears-pc_<version>_amd64.deb. It then writes, beside the package
+The version is the release tag without its v (vYYYY.MM.N, then vYYYY.MM.DD.R:
+release_version.py beside this file has the rules); the package's own control
+fields (read with dpkg-deb) must give that version, the package name
+xenogears-pc and the architecture amd64, and its file name must be
+xenogears-pc_<version>_amd64.deb. It then writes, beside the package
 (or in --out-dir):
 
   <file>.deb.sha256      sha256sum format, for those exact bytes
@@ -36,12 +37,14 @@ the libraries are ABI-compatible, or that the package installs anywhere.
 The companions it writes are those of the normal mode, byte for byte.
 
 The package is only read: nothing is installed, launched or uploaded. Needs
-dpkg-deb; exit status 1 (and nothing written) on any bad input or missing tool.
+dpkg-deb and release_version.py beside this file; exit status 1 (and nothing
+written) on any bad input or missing tool.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import io
 import json
 import re
@@ -54,7 +57,6 @@ from pathlib import Path
 
 PACKAGE = "xenogears-pc"
 ARCH = "amd64"
-TAG = re.compile(r"v(20\d\d)\.(0[1-9]|1[0-2])\.(0|[1-9]\d*)")
 DOC_PREFIX = f"usr/share/doc/{PACKAGE}/"
 BUILD_KEYS = ("CMAKE_BUILD_TYPE", "XG_VERSION", "XG_ENGINE", "XG_EXTRAS", "XG_PACKAGE_VERSION")
 NEED_MINIMUM = ("libsdl3-0", "libc6")  # --require-deps: mandatory, with a minimum version
@@ -68,11 +70,29 @@ class AssetError(Exception):
     pass
 
 
+def load_release_version():
+    """packaging/release_version.py, the release version's one definition (loaded by path: python -I adds no
+    folder; and no bytecode is written beside it, into the checkout)."""
+    spec = importlib.util.spec_from_file_location("release_version", Path(__file__).resolve().parent
+                                                  / "release_version.py")
+    module = importlib.util.module_from_spec(spec)
+    dont_write, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = dont_write
+    return module
+
+
+release_version = load_release_version()
+
+
 def version_from_tag(tag: str) -> str:
-    """The package version of a release tag: vYYYY.MM.N without its v."""
-    if not TAG.fullmatch(tag):
-        raise AssetError(f"release tag {tag!r} is not vYYYY.MM.N (month 01-12, N a whole number from 0)")
-    return tag[1:]
+    """The package version of a release tag, without its v."""
+    version = release_version.version_of_tag(tag)
+    if version is None:
+        raise AssetError(f"release tag {tag!r} is not {release_version.TAG_RULE}")
+    return version
 
 
 def dpkg_deb(*args: str) -> bytes:
@@ -290,7 +310,7 @@ def make_assets(deb: Path, tag: str, out_dir: Path | None = None, build_dir: Pat
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--deb", type=Path, required=True, help="the package CPack made")
-    ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N")
+    ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N or vYYYY.MM.DD.R")
     ap.add_argument("--out-dir", type=Path, help="where the companions go (default: beside the package)")
     ap.add_argument("--build-dir", type=Path, help="the CMake build the package came from (its records go in the SBOM)")
     ap.add_argument("--require-deps", action="store_true",

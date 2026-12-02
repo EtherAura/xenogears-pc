@@ -88,6 +88,7 @@ def final_link(steps: Steps, cc: str, ld: Path, out: Path) -> None:
                 META / "bounds.c", out / "gen/field.src.c", out / "gen/battle.src.c"):
         obj = out / "final" / (src.name + ".o")
         steps.run(f"compiling {src.name}", [cc, f"--target={TARGET}", "-ffreestanding", "-isystem", SDK / "include",
+                                            "-I", ROOT / "include",  # memory.c's pc_host.h (xg-89ft.43)
                                             "-fPIC", "-c", src, "-o", obj])
         objs.append(obj)
     objs += [out / "modules/field.o", out / "modules/battle.o"]

@@ -30,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "An existing release tag (vYYYY.MM.N) to rebuild without a disc"
+        description: "An existing release tag (vYYYY.MM.N or vYYYY.MM.DD.R) to rebuild without a disc"
         required: true
         type: string
 
@@ -61,8 +61,22 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
-          if ! [[ "$TAG" =~ ^v[0-9]{4}\.(0[1-9]|1[0-2])\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::not a release tag (vYYYY.MM.N): $(printf '%q' "$TAG")"
+          # The release version's rules, as packaging/release_version.py defines them (a check in the
+          # development repository runs this step on that file's table of versions): vYYYY.MM.N through
+          # November 2026's counter 40, then vYYYY.MM.DD.R (a real day, R 0 through 99) from 1 December
+          # 2026; at most 15 characters after the v. Only matched digits reach the arithmetic.
+          valid=0
+          if (( ${#TAG} <= 16 )) && [[ "$TAG" =~ ^v(20[0-9][0-9])\.(0[1-9]|1[0-2])\.(0|[1-9][0-9]*)$ ]]; then
+            y=$((10#${BASH_REMATCH[1]})) m=$((10#${BASH_REMATCH[2]})) n=$((10#${BASH_REMATCH[3]}))
+            if (( y < 2026 || (y == 2026 && (m < 11 || (m == 11 && n <= 40))) )); then valid=1; fi
+          elif [[ "$TAG" =~ ^v(20[0-9][0-9])\.(0[1-9]|1[0-2])\.(0[1-9]|[12][0-9]|3[01])\.(0|[1-9][0-9]?)$ ]]; then
+            y=$((10#${BASH_REMATCH[1]})) m=$((10#${BASH_REMATCH[2]})) d=$((10#${BASH_REMATCH[3]}))
+            days=(0 31 28 31 30 31 30 31 31 30 31 30 31)
+            if (( y % 4 == 0 )); then days[2]=29; fi
+            if (( d <= days[m] && (y > 2026 || (y == 2026 && m == 12)) )); then valid=1; fi
+          fi
+          if (( valid == 0 )); then
+            echo "::error::not a release tag (vYYYY.MM.N, then vYYYY.MM.DD.R): $(printf '%q' "$TAG")"
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"

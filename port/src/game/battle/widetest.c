@@ -25,10 +25,9 @@
  */
 #include "common.h"
 #include "battle/battle.h"
+#include "pc_host.h"
+#include "pc_game.h"
 
-const char* portOption(const char* name);
-int portSweepEnabled(void);
-void portSweepLog(const char* tag, const int* values, int count);
 extern u8 currentBattleMode;
 void battleSpriteEffect_18(SpriteActorCore* actor, u8* args);
 void playFxScreenRipple(void);

@@ -14,22 +14,6 @@
 #include "battle/battle.h"
 #include "main/game_state.h"
 
-/* Noah: sBackgroundPoly (main/background.c view; 0x34C bytes) */
-typedef struct {
-    /* 0x000 */ POLY_FT4 m0_ft4[16];
-    /* 0x280 */ POLY_F4 m280_f4[4];
-    /* 0x2E0 */ POLY_G4 m2E0_g4[2];
-    /* 0x328 */ s32 m328_textureWidth;
-    /* 0x32C */ s32 m32C_textureHeight;
-    /* 0x330 */ s32 m330_scrollScale;
-    /* 0x334 */ s16 m334[12];
-} sBattleBackgroundPoly;
-
-/* libgte screen coordinate pair (not in psyq.h yet) */
-typedef struct {
-    s16 vx, vy;
-} DVECTOR;
-
 /* Battle data block at 0x800CCCE8, reached through the initialised pointer
  * pBattleEntities (= &battleEntities). */
 extern BattleBss_800CCCE8* pBattleEntities;
@@ -164,16 +148,6 @@ s32 updateMechAnim_battle(sLoadedMechas* arg0, sMechaInitVar2* arg1, s32 iterati
 void updateMechasBaseMatrixIsAttached_battle(sLoadedMechas* arg0);
 void processMechaAnimData_battle(sLoadedMechas* pMecha, sMechaInitVar2* tracks, s32 flags, s32 iterations, s32 arg4);
 
-/* Optional third file of a gear load (relocated): m4 = attachment records
- * (s16 count, pad, then {bone, x, y, z} u16 each), m8..mC = a mecha data
- * table 2 image, mC = the parts' data table 1. */
-typedef struct {
-    /* 0x00 */ s32 m0_count;
-    /* 0x04 */ u16* m4_attachments;
-    /* 0x08 */ void* m8_partsData2;
-    /* 0x0C */ void* mC_partsModel;
-} sBattleGearExtraFile;
-
 s32 getAngleSin(s32);
 void fadePaletteColors(s32 count, s32 level, u16* dst, u16* src);
 void lerpPaletteColors(s32 count, s32 level, u16* dst, u16* src1, u16* src2);
@@ -211,21 +185,10 @@ extern u8* battleDrawEnvBgColor1;
 
 
 /* ---- BR4: battle environment colour effects (0x800A5EB4-0x800A7064) ---- */
-typedef struct {
-    /* 0x0 */ u8 m0_enabled;
-    /* 0x1 */ u8 m1_mode;
-    /* 0x2 */ u8 m2_level;
-    /* 0x3 */ s8 m3_rOffset;
-    /* 0x4 */ s8 m4_gOffset;
-    /* 0x5 */ s8 m5_bOffset;
-} sBattleEnvColorEffect; /* 0x6 */
 extern sBattleEnvColorEffect battleEnvColorEffects[4];
 extern sLoadedMechas_118 battleEnvColorAnim;  /* environment CLUT (whole-palette) animation */
 extern u8* battleEnvBaseColors;
 extern void* battleEnvBlendedColors;
-typedef struct {
-    /* 0x00 */ u8 m0[0x88];
-} sBattleEnvSavedColors; /* saved env colours (see restoreBattleEnvColors) */
 extern s16 battleEnvTextureRectW;
 extern s16 battleEnvTextureRectH;
 extern s16 battleEnvTextureRectX;

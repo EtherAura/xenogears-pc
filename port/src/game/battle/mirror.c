@@ -161,6 +161,7 @@
 #include "versus.h"
 #include "../../card/party_record.h"
 #include "../../system/arena_roster.h"
+#include "pc_host.h"
 
 /* the battle loader (battle_loader overlay) */
 extern s32 battlePartyFileMapping[14][2]; /* per character: battle sprite file, attack animation file (dir 0x2C/1) */
@@ -184,7 +185,6 @@ void handleMenuSelectEnemy(u8 entity);
 void initBattleRenderStruct2(void);
 void setupGearTurnHud(u8 entity);
 s32 handleGearMenuSelectEnemy(u8 entity);
-int pcVersusCallGearSetting(void);
 void pcVersusApplySavedGears(const XgPartyRecord* party);
 void resetBattleVar2_2CC(void);
 void clearEntityFlag15A_1(u8 entity);
@@ -198,8 +198,6 @@ void displayAndWaitMonsterAttackName(void);
 void removeCurrentMonsterNameString(void);
 s32 getCurrentDirectory(s32* directory, s32* offset);
 u16 bitmaskCharacterCheck(u16 mask, u8 i);
-u32 hwVSyncCount(void); /* port/src/system: the log's vblank */
-void hwClockHold(int on); /* port/src/system/hw.c */
 /* the status bar (src/battle/b_800728B8.c, b_80079674.c) */
 extern u8 battlePartyLayoutType;
 extern u16 partyMemberSpritesOffset[3 * 3];
@@ -313,7 +311,6 @@ static struct {
     GameStateGear gears[20];
 } keep;
 
-int pcVersusMirror(void);
 static void swapBytes(u8* a, u8* b, s32 n);
 
 int pcVersusMirrorSlot(s32 entity) {
@@ -391,10 +388,6 @@ u8 pcBattleCharacter(u32 entity) {
 
 int pcVersusMirrorPad2(void) {
     return p2Turn != 0;
-}
-
-int pcVersusMirrorForfeit(void) {
-    return mirrorOn && forfeit;
 }
 
 /* Online party vs party (netplay.c's state hash, every vblank of a battle):

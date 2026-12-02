@@ -1,6 +1,7 @@
 // Read-only scripts and player dialogue history. "do" commands:
 // image <path>; field <id>; actor <id>; routine <0-31>; tab scripts|variables|exits|trace|history
-// watch <hex byte address>; trace <0|1>; history <0|1>; clear trace|history; info
+// watch <hex byte address>; trace on|off; history on|off; clear trace|history; paused; exits; info
+// (verbs.h)
 #include "ui/l10n.h"
 #include "ui/skin.h"
 #include "ui/wrapped.h"
@@ -43,7 +44,8 @@ struct State {
 std::unique_ptr<State> S;
 std::vector<int> savedWatches = {0, 4, 0xA, 0x50};
 const char* tabs[] = {N_("Scripts"), N_("Variables"), N_("Exits"), N_("Trace"), N_("Dialogue history")}; /* tr() where shown */
-const char* tabIds[] = {"scripts", "variables", "exits", "trace", "history"};
+const char* const tabIds[] = {"scripts", "variables", "exits", "trace", "history"};
+const char* const clearIds[] = {"trace", "history"};
 int rd16(const uint8_t* p) { return p[0] | p[1] << 8; }
 void routine() {
     S->pcs.clear(); S->snapshot = false;
@@ -226,30 +228,45 @@ void draw(const Area& a) {
     }
     endPane();
 }
-bool command(const char* cmd, const char* arg) {
-    if (!strcmp(cmd,"paused")) {
-        int id = -1;
-        if (fromGame() && xgFieldPausedVM(0, &id, nullptr, &S->vm, S->vars)) { S->id = id; S->actor = 0; S->live = true; load(); }
-        return true;
-    }
-    if (!strcmp(cmd,"image")) { image(arg); return true; }
-    if (!strcmp(cmd,"field")) { int n = atoi(arg); if (n >= 0 && n < 730) { S->id = n; S->live = false; load(); } return true; }
-    if (!strcmp(cmd,"actor")) { int n = atoi(arg); if (n >= 0 && n < S->script.actors) { S->actor = n; routine(); } return true; }
-    if (!strcmp(cmd,"routine")) { int n = atoi(arg); if (n >= 0 && n < 32) { S->routine = n; routine(); } return true; }
-    if (!strcmp(cmd,"tab")) { for (int i = 0; i < 5; i++) if (!strcmp(arg, tabIds[i])) S->requestedTab = i; return true; }
-    if (!strcmp(cmd,"trace")) { xgTraceEnable(atoi(arg)); return true; }
-    if (!strcmp(cmd,"history")) { xgHistoryEnable(atoi(arg)); return true; }
-    if (!strcmp(cmd,"clear")) { if (!strcmp(arg,"trace")) xgTraceClear(); if (!strcmp(arg,"history")) xgHistoryClear(); S->shown = 0; return true; }
-    if (!strcmp(cmd,"watch")) { char* end; long n = strtol(arg, &end, 16); if (*arg && !*end && n >= 0 && n < 0x800 && !(n&1) && std::find(S->watches.begin(), S->watches.end(), n) == S->watches.end()) S->watches.push_back((int)n); return true; }
-    if (!strcmp(cmd,"exits")) { if (S->field) { xgFieldFindExits(S->field); routine(); } return true; }
-    if (!strcmp(cmd,"info")) {
-        fprintf(stderr,"[scripts] field=%d actor=%d routine=%d entry=%04X instructions=%zu snapshot=%d pc=%04X var000=%d var004=%d trace=%d enabled=%d history=%d vblank=%llu live=%d\n", S->id,S->actor,S->routine,S->script.code ? S->script.routines[S->actor][S->routine] : 0,S->pcs.size(),S->snapshot,S->vm.pc,S->vars[0],S->vars[2],xgTraceCount(),xgTraceEnabled(),xgHistoryCount(),(unsigned long long)xgObserveVblank(),S->live);
-        for (int i=0;i<xgHistoryCount();i++) { XgHistory h; xgHistoryGet(i,&h); uint64_t hash=14695981039346656037ull; for(int p=0;p<XG_HISTORY_WIDTH*h.lines*14;p++) hash=(hash^h.pixels[p])*1099511628211ull;
-            fprintf(stderr,"[history] field=%d actor=%d dialog=%d lines=%d hash=%016llx\n",h.field,h.actor,h.dialog,h.lines,(unsigned long long)hash); }
-        return true;
-    }
-    return false;
+bool pausedVerb(const Args&) {
+    int id = -1;
+    if (fromGame() && xgFieldPausedVM(0, &id, nullptr, &S->vm, S->vars)) { S->id = id; S->actor = 0; S->live = true; load(); }
+    return true;
 }
-const Viewer viewer = {"scripts", "Scripts and dialogue", "Actor routines, variables, execution traces and dialogue history", 90, opened, closed, draw, nullptr, command};
+bool imageVerb(const Args& a) { image(a.text); return true; }
+bool fieldVerb(const Args& a) { S->id = a.i(); S->live = false; load(); return true; }
+bool actorVerb(const Args& a) { if (a.i() < S->script.actors) { S->actor = a.i(); routine(); } return true; }
+bool routineVerb(const Args& a) { S->routine = a.i(); routine(); return true; }
+bool tabVerb(const Args& a) { S->requestedTab = a.i(); return true; }
+bool traceVerb(const Args& a) { xgTraceEnable(a.on()); return true; }
+bool historyVerb(const Args& a) { xgHistoryEnable(a.on()); return true; }
+bool clearVerb(const Args& a) { if (a.i() == 0) xgTraceClear(); else xgHistoryClear(); S->shown = 0; return true; }
+bool watchVerb(const Args& a) {
+    int n = a.i();
+    if (!(n & 1) && std::find(S->watches.begin(), S->watches.end(), n) == S->watches.end()) S->watches.push_back(n);
+    return true;
+}
+bool exitsVerb(const Args&) { if (S->field) { xgFieldFindExits(S->field); routine(); } return true; }
+bool infoVerb(const Args&) {
+    fprintf(stderr,"[scripts] field=%d actor=%d routine=%d entry=%04X instructions=%zu snapshot=%d pc=%04X var000=%d var004=%d trace=%d enabled=%d history=%d vblank=%llu live=%d\n", S->id,S->actor,S->routine,S->script.code ? S->script.routines[S->actor][S->routine] : 0,S->pcs.size(),S->snapshot,S->vm.pc,S->vars[0],S->vars[2],xgTraceCount(),xgTraceEnabled(),xgHistoryCount(),(unsigned long long)xgObserveVblank(),S->live);
+    for (int i=0;i<xgHistoryCount();i++) { XgHistory h; xgHistoryGet(i,&h); uint64_t hash=14695981039346656037ull; for(int p=0;p<XG_HISTORY_WIDTH*h.lines*14;p++) hash=(hash^h.pixels[p])*1099511628211ull;
+        fprintf(stderr,"[history] field=%d actor=%d dialog=%d lines=%d hash=%016llx\n",h.field,h.actor,h.dialog,h.lines,(unsigned long long)hash); }
+    return true;
+}
+const Verb verbs[] = {
+    {verbSpec("paused", noArgs), pausedVerb}, // the paused game's field, its live state
+    {verb::image, imageVerb},
+    {verbSpec("field", args(integer(0, 729))), fieldVerb},
+    {verbSpec("actor", args(integer(0, 255))), actorVerb},
+    {verbSpec("routine", args(integer(0, 31))), routineVerb},
+    {verb::tab(tabIds), tabVerb},
+    {verbSpec("trace", args(boolean())), traceVerb},
+    {verbSpec("history", args(boolean())), historyVerb},
+    {verbSpec("clear", args(word(clearIds))), clearVerb},
+    {verbSpec("watch", args(hex(0, 0x7FF))), watchVerb}, // a variable's even byte address
+    {verbSpec("exits", noArgs), exitsVerb},
+    {verb::info, infoVerb},
+};
+const Viewer viewer = {"scripts", "Scripts and dialogue", "Actor routines, variables, execution traces and dialogue history", 90, opened, closed, draw, nullptr, verbs};
 }
 XG_EXTRAS_VIEWER(viewer);

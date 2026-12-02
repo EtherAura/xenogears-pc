@@ -42,6 +42,7 @@
 #include "pc_wide.h"
 #include "rumble.h"
 #include "savestate.h"
+#include "pc_pad.h"
 
 extern BattleShake* battleCameraShakeTask;
 extern FieldBss_800AF880 fieldSceneState;

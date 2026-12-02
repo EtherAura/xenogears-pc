@@ -153,7 +153,7 @@ void mainMenuExecute(void) {
             gMenuContext->m337_previousMenuSelectedEntry = gMenuContext->m336_menuSelectedEntry;
         }
     } while (cont);
-    pcTransitionMenuIdle(0); /* the way out */
+    PC_ONLY(pcTransitionMenuIdle(0)); /* the way out */
 }
 
 /* menuToEnter 6: memory card check then load menu */

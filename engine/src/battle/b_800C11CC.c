@@ -16,6 +16,7 @@
 #include "main/filesystem.h"
 #include "battle/battle.h"
 #include "pc_perfectworks.h"
+#include "pc_game.h"
 
 extern u8 sizePerBytecodeTable[];
 extern s32 spritesCallback2Delay;
@@ -30,9 +31,6 @@ extern SpriteActorCore* processBattleAnimationSub0_var1;
 extern s16 numActiveSpriteCores;
 void executeSpriteBytecode2_battle(SpriteActorCore* actor);
 /* Uninterrupted combos (port/src/game/battle/combo.c). */
-s32 pcComboSkipJump(SpriteActorCore* actor);
-s32 pcComboSkipCall(SpriteActorCore* actor, const u8* op, const u8* target);
-s32 pcComboSkipSound(SpriteActorCore* actor, const u8* op);
 void addToSpriteTransferList(SpriteActorCore* actor, s32 frame);
 void executeSpriteBytecode2Sub1(SpriteActorCore* actor);
 void spriteActorSetPlayingAnimation(SpriteActorCore* actor, s32 animationId);

@@ -11,6 +11,7 @@
 #include "pc_camera.h"
 #include "main/dialog.h"
 #include "worldmap/worldmap.h"
+#include "pc_gameplay.h"
 
 extern s32 worldmapFadeRunning; /* Fade transition active flag. */
 
@@ -514,7 +515,7 @@ s32 worldmap_taskWorldCamera_updateNative(s32 index) {
     VECTOR d8;
     s32 a;
 
-    pcWorldCameraFrame(); /* the free camera's input (port/src/system/freecam.c) */
+    PC_ONLY(pcWorldCameraFrame()); /* the free camera's input (port/src/system/freecam.c) */
     switch (p->m4_request) {
     case 9:
         p->m4_request = 0;
@@ -1386,7 +1387,6 @@ void pcWm60FaderDraw(s32 index) {
 /* Enhanced, the 60 Hz world map's frame between: the exit and place-name
  * windows drawn, their text not stepped (the dialogue step skip) and their
  * state left to the tick. */
-void pcGameplaySetDialogStepSkip(int skip);
 void pcWm60DialogDraw(s32 index, s32 info) {
     sWorldmapStateEntry* p = &gWorldmapState->m0_entries[index];
 

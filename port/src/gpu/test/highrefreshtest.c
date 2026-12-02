@@ -18,9 +18,7 @@
 #include "system/settings.h"
 #include "spu/spu.h"
 #include "test/env.h"
-int gpuInit(SDL_Window* window);
 int hwInit(void);
-void gpuShutdown(void);
 static int checks;
 #include "test/check.h"
 

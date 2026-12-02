@@ -3,6 +3,7 @@
 
     tools/state_untyped.py [--config CFG ...] [--case ID ...] [--sample N] [--jobs N] [--build]
                            [--work DIR] [--keep] [--report FILE]
+    tools/state_untyped.py --aslr BUILD [--aslr BUILD ...] [--case ID ...] [--sample N] ...
     tools/state_untyped.py pair A.xgs BUILD_A B.xgs BUILD_B [--words]   one pair of states, as the scan reads it
     tools/state_untyped.py sites [BUILD]     the source's allocations alone (below)
 
@@ -50,6 +51,13 @@ others, us-enhanced, jp-original and jp-enhanced, are $XG_UNTYPED_LAYOUTS/<confi
 /mnt/Games/scratch/xg-untyped/build), configured the same way with -DXG_ENGINE / -DXG_VERSION
 (work/canon/untyped_layouts.sh). A layout whose schema is older than its executable is an error (rebuild it:
 the link writes the schema); --build runs cmake --build on every layout first (nice 19, as tools/yield.sh).
+
+--aslr BUILD (xg-89ft.12) scans a position-independent build (XG_PIE: every Linux release) against itself: both
+layouts are that build, each run where the system's address randomisation puts it, as players run it, so the
+shift is the difference of the two runs' load biases (each state's header) and every schema is rebased by its
+state's bias. Pointers are then 64-bit words above 4 GiB, which the scan reads as such (a fixed layout's are
+read as 32-bit words). Every --aslr build is a configuration of its own, in place of the fixed layouts; a run
+at the link address, or two at one address, is an error.
 
 --sample N scans N cases per configuration (the same N for a given tree: by a hash of the case id), always
 the three battles' command menus; without it, every case. Runs: XG_UNTYPED_JOBS or --jobs at a time
@@ -220,10 +228,14 @@ class Pair:
             raise ScanError("the two schemas share no section")
         self.shift = shifts.most_common(1)[0][0]
         if not self.shift:
-            raise ScanError("the two layouts are linked at the same address")
+            raise ScanError("the two layouts are at the same address (linked there, or loaded there: "
+                            f"bias {sa.bias:#x} in both)")
         lo = min([lo for lo, _ in sa.sections.values()] + [f for f in sa.funcs] + [lo for lo, _ in sa.regions.values()])
         hi = max([hi for _, hi in sa.sections.values()] + [hi for _, hi in sa.regions.values()])
         self.image = (lo, hi)
+        # the words a pointer into the image is: 32-bit in a fixed layout below 4 GiB (a 64-bit pointer's low half,
+        # its high half 0 in both), 64-bit in a position-independent image loaded above it
+        self.width = 8 if hi > 0xFFFFFFFF else 4
         self.enc = cn.Encoder(sa)  # (its pointer(): what a typed pointer's target is)
         self.found: dict[tuple, Finding] = {}
         self.every: list | None = None  # (pair --words: every word found)
@@ -237,15 +249,18 @@ class Pair:
         a8 = np.frombuffer(ma, np.uint8, n)
         b8 = np.frombuffer(mb, np.uint8, n, ob_delta)
         lo, hi = self.image
-        for k in range(4):
-            m = (n - k) // 4
+        w = self.width
+        word, kind = ("<u8", np.uint64) if w == 8 else ("<u4", np.uint32)
+        shift = kind(self.shift & ((1 << (8 * w)) - 1))
+        for k in range(w):
+            m = (n - k) // w
             if m <= 0:
                 continue
-            a = a8[k:k + 4 * m].view("<u4")
-            b = b8[k:k + 4 * m].view("<u4")
-            hit = ((b - a) == np.uint32(self.shift & 0xFFFFFFFF)) & (a >= lo) & (a < hi)
+            a = a8[k:k + w * m].view(word)
+            b = b8[k:k + w * m].view(word)
+            hit = ((b - a) == shift) & (a >= kind(lo)) & (a < kind(hi))
             for i in np.nonzero(hit)[0]:
-                out.append((k + 4 * int(i), int(a[i])))
+                out.append((k + w * int(i), int(a[i])))
         out.sort()
         return out
 
@@ -588,6 +603,19 @@ class Config:
     name: str
     a: corpus.Build
     b: corpus.Build
+    aslr: bool = False  # one position-independent build run twice at random addresses (--aslr)
+
+
+def randomised(path: Path) -> Config:
+    """--aslr BUILD: the configuration of a position-independent build, both of its layouts that build."""
+    builds = corpus.resolve_builds(path)
+    if len(builds) != 1:
+        raise ScanError(f"{path}: {len(builds)} configurations; --aslr takes a build of one engine")
+    b = builds[0]
+    if not sc.position_independent(b.exe):
+        raise ScanError(f"{path}: not position-independent (configure it with -DXG_PIE=ON, or -DXG_DIST=ON on Linux)")
+    layout(path, b.config)
+    return Config(f"{b.config}-aslr", b, b, True)
 
 
 def layout(path: Path, name: str) -> corpus.Build:
@@ -631,6 +659,9 @@ def main(argv=None) -> int:
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("XG_UNTYPED_JOBS") or os.environ.get("XG_YIELD_JOBS")
                                                      or max(2, (os.cpu_count() or 4) // 4)))
     ap.add_argument("--build", action="store_true", help="cmake --build every layout first")
+    ap.add_argument("--aslr", action="append", type=Path, default=[], metavar="BUILD",
+                    help="a position-independent build scanned against itself at random addresses (xg-89ft.12), "
+                    "in place of the fixed layouts")
     ap.add_argument("--work", type=Path, default=Path("/mnt/Games/scratch/xg-untyped/work"))
     ap.add_argument("--keep", action="store_true", help="keep every case's states, not only those with findings")
     ap.add_argument("--report", type=Path, help="the findings as JSON")
@@ -648,9 +679,25 @@ def main(argv=None) -> int:
     except ScanError as error:
         print(f"state-untyped: {error}")
         return 1
-    names = args.config or list(CONFIGS)
+    names = [] if args.aslr else args.config or list(CONFIGS)
     configs, skipped, errors = [], [], []
-    if args.build:
+    if args.aslr:
+        why = sc.randomisation_off()
+        if why:
+            print(f"state-untyped: --aslr: {why}")
+            return 1
+        if args.build:
+            try:
+                build_layouts([p for p in args.aslr if (p / "CMakeCache.txt").is_file()])
+            except ScanError as error:
+                print(f"state-untyped: {error}")
+                return 1
+        for p in args.aslr:
+            try:
+                configs.append(randomised(p.absolute()))
+            except (ScanError, corpus.CorpusError) as error:
+                errors.append(f"{p}: {error}")
+    if args.build and not args.aslr:
         try:
             build_layouts([p for n in names for p in CONFIGS[n] if (p / "CMakeCache.txt").is_file()])
         except ScanError as error:
@@ -700,6 +747,7 @@ def main(argv=None) -> int:
 
     per_case = {}
     failed = []
+    biases: set[int] = set()  # --aslr: the load biases the runs had
     t_run = t_scan = 0.0
     sides = defaultdict(dict)
     import multiprocessing
@@ -736,8 +784,15 @@ def main(argv=None) -> int:
                     failed.append(f"{where}: the layouts saved at different moments ({pa_:#x} at {va}, {pb_:#x} at {vb})")
                     print(f"ERROR {failed[-1]}", flush=True)
                     continue
-                scanning[scans.submit(scan_pair, str(c.a.exe.parent), str(c.b.exe.parent), str(sa_), str(sb_))] = \
-                    (c, case, va, pa_)
+                if c.aslr:
+                    ba, bb = cn.state_bias(sa_), cn.state_bias(sb_)
+                    if not ba or not bb or ba == bb:
+                        failed.append(f"{where}: the two runs were not randomised (load biases {ba:#x} and {bb:#x})")
+                        print(f"ERROR {failed[-1]}", flush=True)
+                        continue
+                    biases.update((ba, bb))
+                scanning[scans.submit(scan_pair, str(c.a.exe.parent), str(c.b.exe.parent), str(sa_), str(sb_),
+                                      c.aslr)] = (c, case, va, pa_)
         for f in concurrent.futures.as_completed(scanning):
             c, case, v, safe = scanning[f]
             where = f"{c.name}/{case.id}"
@@ -764,7 +819,7 @@ def main(argv=None) -> int:
                 shutil.rmtree(work / c.name / case.id, ignore_errors=True)
     new = sorted((f for f in findings.values() if f.key not in allow), key=lambda f: (f.kind, f.place, f.path))
     allowed = [f for f in findings.values() if f.key in allow]
-    full = not args.case and args.sample is None and not args.config and not skipped
+    full = not args.case and args.sample is None and not args.config and not skipped and not args.aslr
     stale = sorted(k for k in allow if k not in findings) if full and not failed else []
     for f in new:
         print(f"  {f.kind:7} {f.place} | {f.path}: {f.count} words in {len(f.cases)} cases")
@@ -782,6 +837,7 @@ def main(argv=None) -> int:
             + f": {len(new)} findings ({sum(f.count for f in new)} words)"
             + (f", {len(allowed)} allowed" if allowed else "") + (f", {len(failed)} errors" if failed else "")
             + (f", {len(stale)} stale allowlist entries" if stale else "")
+            + (f", at {len(biases)} random load biases" if biases else "")
             + f"; {seconds:.0f} s (runs {t_run:.0f} s and scans {t_scan:.0f} s of CPU time)")
     print(line)
     if args.report:
@@ -940,14 +996,22 @@ def sites_main(argv) -> int:
 _schemas: dict = {}
 
 
-def scan_pair(a_build: str, b_build: str, a_state: str, b_state: str) -> tuple[list, float]:
-    """One pair's findings (a worker process: each keeps its schemas and allocation sites)."""
+def scan_pair(a_build: str, b_build: str, a_state: str, b_state: str, rebased: bool = False) -> tuple[list, float]:
+    """One pair's findings (a worker process: each keeps its schemas and allocation sites). rebased (--aslr): each
+    schema rebased by its state's load bias, a new pair of biases at every case (a fixed layout's is 0)."""
     t = time.monotonic()
-    for b in (a_build, b_build):
-        if b not in _schemas:
-            s = cn.Schema(Path(b).resolve())
-            _schemas[b] = (s, cn.Sites(s))
-    (sa, sites), (sb, _) = _schemas[a_build], _schemas[b_build]
+    keys = []
+    for b, st in ((a_build, a_state), (b_build, b_state)):
+        key = (b, cn.state_bias(Path(st)) if rebased else 0)
+        if key not in _schemas:
+            if rebased:  # (a random bias is seen once: keep only the fixed layouts' schemas)
+                for k in [k for k in _schemas if k[1]]:
+                    if k not in keys:
+                        del _schemas[k]
+            s = cn.Schema(Path(b).resolve(), key[1])
+            _schemas[key] = (s, cn.Sites(s))
+        keys.append(key)
+    (sa, sites), (sb, _) = _schemas[keys[0]], _schemas[keys[1]]
     got = Pair(Path(a_state), sa, Path(b_state), sb, sites).scan()
     return got, time.monotonic() - t
 

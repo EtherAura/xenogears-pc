@@ -89,6 +89,7 @@
 #include "pc_backlog.h"
 #include "../../system/arena_roster.h"
 #include "versus.h"
+#include "pc_host.h"
 
 s32 battleRenderDebugAndMain(void);
 void battleSoundEffect(u8 id);
@@ -108,8 +109,6 @@ void* allocateBattleHeap(s32 size, s32 flags);
 s32 getCurrentDirectory(s32* directory, s32* offset);
 s32 isControllerConnected(s32 port);
 s32 pcPadHeldRemappedPort(s32 port); /* src/main/pad.c */
-u32 portRandSeed(void);               /* port/src/system/libc.c */
-u32 hwVSyncCount(void);               /* port/src/system: the log's vblank */
 u8 randomInRange(s32 min, s32 max);   /* src/main/game_init.c */
 void srand(u32 seed);
 extern u8* currentBattleSpecificStrings;
@@ -1293,12 +1292,9 @@ void mechaInitEnvironmentMechaMesh(s32 entity, u16 flags, void* controls, void* 
                                  s16 tpageX, s16 tpageY, s16 clutX, s16 clutY, SVECTOR* position);
 extern sBattleMechaInitData* battleMechaInitData;
 
-int pcVersusCallGearSetting(void);
-int pcVersusExitGearSetting(void);
 void callGearRelocateSlot(u8 slot);
 void callGearSwapSprite(s32 slot);
 void createGearLoadingFileRequests(s32 slot);
-void pcVersusMirrorGearHud(int slot, int inGear);
 void markEnemyDead(u8 slot);
 void clearBattleAnimationData(void);
 void sampleBattleTerrainHeight(SpriteActorCore* actor);
@@ -2268,8 +2264,6 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
 }
 
 /* ---- battleMain: the formation, the end ---- */
-
-int pcArenaApplyMatchParty(void);
 
 /* battleMain, before it copies its config: a versus battle's checkpoint and
  * formation (as battleDebugSelector loads a table). */

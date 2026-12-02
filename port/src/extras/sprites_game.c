@@ -21,6 +21,10 @@
 #include "battlefx_decode.h"
 #include "models.h"
 #include "field_mecha/mecha.h"
+#include "../game/battle/fxview.h"
+#include "../game/battle/modelsview.h"
+#include "../game/battle_fx_screen_ripple/fxview.h"
+#include "../game/field_mecha/modelsview.h"
 
 /* ---- the game code it runs ---------------------------------------------------------------- */
 
@@ -57,25 +61,8 @@ void clearShapeTransfertTableEntry(s32 index);
 void execSpritesCallbacksList1(void);
 void execSpritesCallbacksList2(void);
 TaskHeader* allocateTaskPair(s32, TaskHeader*, void (*)(TaskHeader*), void (*)(TaskHeader*), void (*)(TaskHeader*));
-void battleFxViewCamera(MATRIX* view, int scene);
-void battleFxViewStart(s32 enabled, s32 models);
-void battleFxViewModels(int (*command)(void*, int, int));
-void battleFxViewRenderModels(MATRIX*, OTag*, int, int);
 void mechaPlayAnimation_battle(u16, u16, s32);
-void* modelsBattleMecha(s32);
 void freeMecha_battle(s32);
-int modelsViewSoundStubs(void);
-s32 battleSpriteViewTerrain(SpriteActorCore* actor, SpriteActorCore* target);
-s32 battleFxViewCommands(void);
-s32 battleFxViewWobbles(void);
-void battleFxViewCapture(void (*capture)(void*), void* data);
-void battleFxViewArguments(int (*bounds)(void*, const void*, int));
-void battleFxViewBackground(uint8_t* rgb);
-void battleFxViewContext(SpriteActorCore*, SpriteActorCore*, OTag*, int);
-int battleFxViewSceneVisible(void);
-int battleFxScreenViewActive(void);
-void battleFxScreenViewStep(OTag*, int, int);
-int battleFxScreenViewState(void);
 extern s32 gDepthDivider;
 extern s32 allocateSavePointMeshDataSub0_var1; /* update tasks alive (effect sprites) */
 extern TaskHeader* spriteCallback2Var2;

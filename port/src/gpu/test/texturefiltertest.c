@@ -10,8 +10,6 @@
 #include "gpu/texture.h"
 #include "test/env.h"
 
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 void SetTile(void* p);
 static int checks;
 #include "test/check.h"

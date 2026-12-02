@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The Gentoo ebuild of a release, rendered from xenogears-pc.ebuild.in beside this file.
 
-    python packaging/gentoo_assets.py --tag v<YYYY>.<MM>.<N> --out-dir <dir>
-    python packaging/gentoo_assets.py --version <YYYY>.<MM>.<N> --out-dir <dir>
+    python packaging/gentoo_assets.py --tag v<version> --out-dir <dir>
+    python packaging/gentoo_assets.py --version <version> --out-dir <dir>
     python packaging/gentoo_assets.py --tag <tag> --out-dir <dir> --template <file>
 
-The version is the release tag without its v (CalVer vYYYY.MM.N, N from 0);
-give the tag or the version, not both. It writes
+The version is the release tag without its v (vYYYY.MM.N, then vYYYY.MM.DD.R:
+release_version.py beside this file has the rules); give the tag or the
+version, not both. It writes
 <dir>/xenogears-pc-<version>.ebuild: an ebuild's version is its file name, so
 the template holds none, and its SRC_URI is that release's
 xenogears-pc-<version>.tar.gz asset. The template is checked before anything
@@ -15,11 +16,12 @@ version written out), and the file appears whole or not at all.
 
 Nothing is built, downloaded, installed or uploaded, and no Manifest is made
 (ebuild <file> manifest does that, from the downloaded tarball). Standard
-library only; exit status 1 (and nothing written) on any bad input.
+library and release_version.py only; exit status 1 (and nothing written) on any bad input.
 """
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import re
 import sys
@@ -28,7 +30,6 @@ from pathlib import Path
 
 PACKAGE = "xenogears-pc"
 TEMPLATE = Path(__file__).resolve().parent / "xenogears-pc.ebuild.in"
-VERSION = re.compile(r"(20[0-9][0-9])\.(0[1-9]|1[0-2])\.(0|[1-9][0-9]{0,8})")  # ASCII digits only
 ANY_VERSION = re.compile(r"20[0-9][0-9]\.[0-9]{1,2}\.[0-9]+")
 PLACEHOLDER = "@TAG@"
 ANY_PLACEHOLDER = re.compile(r"@[A-Za-z0-9_]+@")
@@ -47,18 +48,36 @@ class AssetError(Exception):
     pass
 
 
+def load_release_version():
+    """packaging/release_version.py, the release version's one definition (loaded by path: python -I adds no
+    folder; and no bytecode is written beside it, into the checkout)."""
+    spec = importlib.util.spec_from_file_location("release_version", Path(__file__).resolve().parent
+                                                  / "release_version.py")
+    module = importlib.util.module_from_spec(spec)
+    dont_write, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = dont_write
+    return module
+
+
+release_version = load_release_version()
+
+
 def check_version(version: object) -> str:
-    """A release's package version, YYYY.MM.N; anything else is refused."""
-    if not isinstance(version, str) or not VERSION.fullmatch(version):
-        raise AssetError(f"version {version!r} is not YYYY.MM.N (month 01-12, N a whole number from 0)")
+    """A release's package version; anything else is refused."""
+    if not release_version.valid(version):
+        raise AssetError(f"version {version!r} is not {release_version.RULE}")
     return version
 
 
 def version_from_tag(tag: object) -> str:
-    """The package version of a release tag: vYYYY.MM.N without its v."""
-    if not isinstance(tag, str) or not tag.startswith("v") or not VERSION.fullmatch(tag[1:]):
-        raise AssetError(f"release tag {tag!r} is not vYYYY.MM.N (month 01-12, N a whole number from 0)")
-    return tag[1:]
+    """The package version of a release tag, without its v."""
+    version = release_version.version_of_tag(tag)
+    if version is None:
+        raise AssetError(f"release tag {tag!r} is not {release_version.TAG_RULE}")
+    return version
 
 
 def ebuild_name(version: str) -> str:
@@ -144,8 +163,8 @@ def make_ebuild(version: str, out_dir: Path, template: Path = TEMPLATE) -> Path:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     which = ap.add_mutually_exclusive_group(required=True)
-    which.add_argument("--tag", help="the release tag, vYYYY.MM.N")
-    which.add_argument("--version", help="the release's version, YYYY.MM.N (the tag without its v)")
+    which.add_argument("--tag", help="the release tag, vYYYY.MM.N or vYYYY.MM.DD.R")
+    which.add_argument("--version", help="the release's version, YYYY.MM.N or YYYY.MM.DD.R (the tag without its v)")
     ap.add_argument("--out-dir", type=Path, required=True, help="where xenogears-pc-<version>.ebuild is written")
     ap.add_argument("--template", type=Path, default=TEMPLATE,
                     help="the template (default: xenogears-pc.ebuild.in beside this)")

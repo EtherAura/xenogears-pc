@@ -28,6 +28,7 @@
 #include <stdlib.h>
 
 #include "system.h"
+#include "env.h"
 
 int32_t portOverlayCd(void) {
     static int forced = -2; /* -2: not read yet, -1: follow the slowdown replay */
@@ -36,8 +37,7 @@ int32_t portOverlayCd(void) {
     int on;
 
     if (forced == -2) {
-        const char* s = getenv("XG_OVERLAY_CD");
-        forced = s != NULL && s[0] != '\0' ? atoi(s) != 0 : -1;
+        forced = envFlagOr("XG_OVERLAY_CD", -1); /* -1: unset */
     }
     on = forced >= 0 ? forced : slowdownLogVBlank(&vblank);
     if (on && !told) {

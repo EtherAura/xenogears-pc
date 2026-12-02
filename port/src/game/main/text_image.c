@@ -23,13 +23,12 @@
 #include "main/memory.h"
 #include "pc_glyph.h"
 #include "pc_retail_heap.h"
+#include "pc_host.h"
+#include "pc_game.h"
 
 #define TEXT_IMAGE_COLUMN (13 * 2)
 #define MAX_IMAGE 0x800 /* the menus' images: up to 0x3C x 13 (the shop's description) */
 #define RECORDS 64
-
-u8* portHeapStart(void);
-u8* portHeapEnd(void);
 
 typedef struct {
     u8* addr;    /* a block ALLOC_TEXT_IMAGE returned, or a small image uploaded from the heap (NULL: unused) */

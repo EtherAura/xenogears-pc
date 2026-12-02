@@ -1043,7 +1043,6 @@ void battleFader_delete(sBattleFader* fader) {
     pBattleFader1 = 0;
 }
 
-int pcGameplayBattle60(void);
 /* Noah battleFader_draw */
 void battleFader_draw(TaskHeader* task) {
     POLY_F4* p = (POLY_F4*)shapeTransfertTableCurrentEntry;
@@ -1094,7 +1093,6 @@ void battleFader_draw(TaskHeader* task) {
     }
 }
 
-int pcGameplayBattle60(void);
 void battleCreateFader2(s32 duration, s32 abe, u8 r, u8 g, u8 b);
 void battleCreateFader2(s32 duration, s32 abe, u8 r, u8 g, u8 b) {
     battleFaderMode = 1;

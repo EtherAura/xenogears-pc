@@ -8,7 +8,9 @@
  *
  * so whatever a crash interrupts is finished or undone at the next start:
  * unpacking/unpacked, the .new files deleted (nothing had changed); swapping,
- * the swap finished; swapped, the .old files deleted. */
+ * the swap finished; swapped, the .old files deleted. Only by a copy whose own
+ * folder root= names: the list is in the pref folder, which any copy (and any
+ * program of the player's) can write, and never moves files elsewhere. */
 
 #include <SDL3/SDL.h>
 #include <stdarg.h>
@@ -20,7 +22,10 @@
 #include <objbase.h>
 #include <shellapi.h>
 #else
+#include <errno.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #include "update_install.h"
@@ -32,6 +37,7 @@
 #include "system/android.h"
 #endif
 #include "system/cores.h"
+#include "system/env.h"
 
 /* system/quit.c, gpu/present.c (weak: the tests have no game to quit, no picture). */
 void quitNow(void) __attribute__((weak));
@@ -99,7 +105,9 @@ static int listWrite(const char* downloads, const FileList* l) {
     return ok && SDL_RenamePath(tmp, path);
 }
 
-static int listRead(const char* downloads, FileList* l) {
+/* 1 when downloads holds a list for the copy in root; -1 when its root= is another folder (another copy's,
+ * or written by something else: never acted on); 0 when there is none, or it is damaged. */
+static int listRead(const char* downloads, const char* root, FileList* l) {
     char path[1100];
     listPath(downloads, path, sizeof path);
     memset(l, 0, sizeof *l);
@@ -114,7 +122,13 @@ static int listRead(const char* downloads, FileList* l) {
         else if (strncmp(line, "file=", 5) == 0 && line[5] != '\0' && strstr(line, "..") == NULL) listAdd(l, line + 5);
     }
     SDL_free(text);
-    return l->root[0] != '\0' && l->state[0] != '\0';
+    if (l->root[0] == '\0' || l->state[0] == '\0') return 0;
+#ifdef _WIN32
+    int same = root != NULL && root[0] != '\0' && SDL_strcasecmp(l->root, root) == 0; /* NTFS: one name in any case */
+#else
+    int same = root != NULL && root[0] != '\0' && strcmp(l->root, root) == 0;
+#endif
+    return same ? 1 : -1;
 }
 
 static void listRemove(const char* downloads) {
@@ -143,6 +157,19 @@ static int writable(const char* folder, char* why, size_t whySize) {
     return 1;
 }
 
+/* The folder of this process's copy, for a release of kind: what its archive's top folder holds (a tarball's
+ * bin/.., else the executable's own), ending in a separator; 0 when it is not known. */
+static int copyRoot(ReleaseKind kind, char* root, size_t size) {
+    const char* base = kind == RELEASE_ANDROID ? "./" : SDL_GetBasePath(); /* Android: no folder of ours to write */
+    if (base == NULL || base[0] == '\0') return 0;
+    if (kind == RELEASE_TARBALL) {
+        snprintf(root, size, "%s..%c", base, base[strlen(base) - 1]); /* bin/.. */
+    } else {
+        snprintf(root, size, "%s", base);
+    }
+    return 1;
+}
+
 int updateInstallPlace(UpdateInstallPlace* p, char* why, size_t whySize) {
     memset(p, 0, sizeof *p);
     p->kind = releaseKind();
@@ -165,8 +192,7 @@ int updateInstallPlace(UpdateInstallPlace* p, char* why, size_t whySize) {
         return 0;
     }
 #endif
-    const char* base = p->kind == RELEASE_ANDROID ? "./" : SDL_GetBasePath(); /* Android: no folder of ours to write */
-    if (base == NULL) {
+    if (!copyRoot(p->kind, p->root, sizeof p->root)) {
         say(why, whySize, "the game's folder is not known");
         return 0;
     }
@@ -181,10 +207,8 @@ int updateInstallPlace(UpdateInstallPlace* p, char* why, size_t whySize) {
     const char* name = engineThis() == ENGINE_ENHANCED ? "xenogears-enhanced" : "xenogears";
 #endif
     if (p->kind == RELEASE_TARBALL) {
-        snprintf(p->root, sizeof p->root, "%s..%c", base, base[strlen(base) - 1]); /* bin/.. */
         snprintf(p->exe, sizeof p->exe, "bin/%s%s", name, ext);
     } else {
-        snprintf(p->root, sizeof p->root, "%s", base);
         snprintf(p->exe, sizeof p->exe, "%s%s", name, ext);
     }
     char* pref = SDL_GetPrefPath(NULL, "xenogears");
@@ -198,6 +222,7 @@ int updateInstallPlace(UpdateInstallPlace* p, char* why, size_t whySize) {
     snprintf(p->platform, sizeof p->platform, "%s", updatePlatform());
     snprintf(p->base, sizeof p->base, "%s", updateBaseUrl());
     snprintf(p->fallback, sizeof p->fallback, "%s", updateFallbackUrl() != NULL ? updateFallbackUrl() : "");
+    p->seen = updateSeenDate();
     p->fetch = updatePlatformFetch(NULL);
     p->download = updatePlatformDownload();
     if (p->fetch == NULL || p->download == NULL) {
@@ -215,6 +240,126 @@ int updateInstallPlace(UpdateInstallPlace* p, char* why, size_t whySize) {
     return 1;
 }
 
+/* ---- a file held from its hash to its use ------------------------------------------------------- */
+
+/* The setup or the APK, which Windows (ShellExecuteExW) or Android (XgActivity.updateInstall) open by its
+ * path, maybe minutes after the download was checked: held open from its hash until it is used. On Windows
+ * without write or delete sharing, so nothing can change, replace or rename it meanwhile (nor rename the
+ * folders above it, which Windows refuses while a file in them is open); POSIX has no such lock, so there
+ * the held file's identity is kept. Checked again just before its use (updateInstallCheckHeld): the path
+ * still names the held file, and its bytes, read through it, still hash to the manifest's SHA-512. */
+typedef struct {
+    int open;
+#ifdef _WIN32
+    HANDLE h;
+#else
+    int fd;
+#endif
+    uint8_t sha512[64]; /* the manifest's */
+} Held;
+
+#define HASH_PIECE (1 << 16)
+
+#ifdef _WIN32
+static int widePath(const char* path, wchar_t* out, int size) {
+    return MultiByteToWideChar(CP_UTF8, 0, path, -1, out, size) != 0;
+}
+#endif
+
+static int heldOpen(Held* f, const char* path, char* why, size_t whySize) {
+    memset(f, 0, sizeof *f);
+#ifdef _WIN32
+    wchar_t w[1400];
+    if (!widePath(path, w, 1400)) {
+        say(why, whySize, "the download's path is too long");
+        return 0;
+    }
+    f->h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f->h == INVALID_HANDLE_VALUE) {
+        say(why, whySize, "cannot hold %s (another program has it open?): error %lu", path,
+            (unsigned long)GetLastError());
+        return 0;
+    }
+#else
+    f->fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (f->fd < 0) {
+        say(why, whySize, "cannot open %s: %s", path, strerror(errno));
+        return 0;
+    }
+#endif
+    f->open = 1;
+    return 1;
+}
+
+static void heldClose(Held* f) {
+    if (f->open) {
+#ifdef _WIN32
+        CloseHandle(f->h);
+#else
+        close(f->fd);
+#endif
+    }
+    memset(f, 0, sizeof *f);
+}
+
+/* Its SHA-512, read from its start through the held file. */
+static int heldHash(Held* f, uint8_t out[64]) {
+    uint8_t* buf = malloc(HASH_PIECE);
+    if (!f->open || buf == NULL) {
+        free(buf);
+        return 0;
+    }
+    crypto_sha512_ctx ctx;
+    crypto_sha512_init(&ctx);
+    int ok = 1;
+#ifdef _WIN32
+    LARGE_INTEGER zero;
+    zero.QuadPart = 0;
+    ok = SetFilePointerEx(f->h, zero, NULL, FILE_BEGIN) != 0;
+    for (DWORD n = 0; ok;) {
+        ok = ReadFile(f->h, buf, HASH_PIECE, &n, NULL) != 0;
+        if (!ok || n == 0) break;
+        crypto_sha512_update(&ctx, buf, n);
+    }
+#else
+    ok = lseek(f->fd, 0, SEEK_SET) == 0;
+    while (ok) {
+        ssize_t n = read(f->fd, buf, HASH_PIECE);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            ok = n == 0;
+            break;
+        }
+        crypto_sha512_update(&ctx, buf, (size_t)n);
+    }
+#endif
+    crypto_sha512_final(&ctx, out);
+    free(buf);
+    return ok;
+}
+
+/* 1 when path names the held file still (the same file, not one put in its place). */
+static int heldIsAt(const Held* f, const char* path) {
+    if (!f->open) return 0;
+#ifdef _WIN32
+    wchar_t w[1400];
+    if (!widePath(path, w, 1400)) return 0;
+    HANDLE now = CreateFileW(w, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (now == INVALID_HANDLE_VALUE) return 0;
+    BY_HANDLE_FILE_INFORMATION a, b;
+    int same = GetFileInformationByHandle(f->h, &a) && GetFileInformationByHandle(now, &b) &&
+               a.dwVolumeSerialNumber == b.dwVolumeSerialNumber && a.nFileIndexHigh == b.nFileIndexHigh &&
+               a.nFileIndexLow == b.nFileIndexLow;
+    CloseHandle(now);
+    return same;
+#else
+    struct stat a, b;
+    return fstat(f->fd, &a) == 0 && stat(path, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino &&
+           S_ISREG(b.st_mode);
+#endif
+}
+
 /* ---- steps 1-3 --------------------------------------------------------------------------------- */
 
 static struct {
@@ -224,6 +369,7 @@ static struct {
     UpdateInstallStatus st; /* the thread's: version and why, complete before stage is set to READY or FAILED */
     UpdateInstallPlace place;
     char setup[1300];       /* setup, android: the downloaded setup.exe or APK, run or installed as it is */
+    Held held;              /* setup, android: that file, held open from its hash to its use */
     int watch, ticks;       /* android: Android's answer looked at (XgActivity.updateInstallState) */
     SDL_Thread* asker;      /* setup: the setup's start, which waits for Windows' admin prompt */
     SDL_AtomicInt asking;   /* setup: 1 while Windows asks, then 2 started or 3 not (askWhy says) */
@@ -258,18 +404,22 @@ static int onProgress(void* user, uint64_t done, uint64_t total) {
     return !cancelled();
 }
 
-static int sha512File(const char* path, uint8_t out[64]) {
-    SDL_IOStream* io = SDL_IOFromFile(path, "rb");
-    if (io == NULL) return 0;
-    crypto_sha512_ctx ctx;
-    crypto_sha512_init(&ctx);
-    static uint8_t buf[1 << 16]; /* the one thread that hashes */
-    size_t n;
-    while ((n = SDL_ReadIO(io, buf, sizeof buf)) > 0) crypto_sha512_update(&ctx, buf, n);
-    int ok = SDL_GetIOStatus(io) == SDL_IO_STATUS_EOF;
-    SDL_CloseIO(io);
-    crypto_sha512_final(&ctx, out);
-    return ok;
+/* The held file's last check (update_install.h): before ShellExecuteExW, and before Android is handed it. */
+int updateInstallCheckHeld(char* why, size_t whySize) {
+    uint8_t sum[64];
+    if (!I.held.open) {
+        say(why, whySize, "no checked download is held");
+        return 0;
+    }
+    if (!heldIsAt(&I.held, I.setup)) {
+        say(why, whySize, "%s is no longer the file that was checked", I.setup);
+        return 0;
+    }
+    if (!heldHash(&I.held, sum) || memcmp(sum, I.held.sha512, 64) != 0) {
+        say(why, whySize, "%s changed since it was checked (SHA-512)", I.setup);
+        return 0;
+    }
+    return 1;
 }
 
 typedef struct {
@@ -356,19 +506,21 @@ static int unpackVisit(void* user, const UpdateArchiveFile* f, char* why, size_t
 
 int updateInstallPrepare(const UpdateInstallPlace* p, UpdateInstallStatus* st) {
     memset(st, 0, sizeof *st);
+    heldClose(&I.held); /* an earlier download's, given up */
     /* 1: the manifest, and this copy's asset in it */
     stage(st, INSTALL_CHECKING);
     UpdateStatus check;
     memset(&check, 0, sizeof check);
     static UpdateManifest m; /* the one install thread's */
     UpdateOutcome o = updateCheckFrom(p->fetch, p->base, p->fallback[0] ? p->fallback : NULL, p->keys, p->keyCount,
-                                      p->version, NULL, &check, &m);
+                                      p->version, NULL, p->seen, &check, &m);
     if (o != UPDATE_NEWER) {
         return fail(st, "%s", o == UPDATE_LATEST        ? "this copy is the latest release"
                               : o == UPDATE_NOT_OFFERED ? "the latest release offers no updates yet"
                                                         : check.why);
     }
     snprintf(st->version, sizeof st->version, "%s", m.version);
+    st->date = check.date; /* the manifest's date= (a test build's fixture-signed one: none) */
     const UpdateAsset* a = updateManifestAsset(&m, p->kind, p->platform);
     if (a == NULL) return fail(st, "release %s has no %s for %s", m.version, releaseKindName(p->kind), p->platform);
     if (a->size == 0 || a->size > UPDATE_ARCHIVE_MAX) return fail(st, "release %s's %s is too large", m.version, a->name);
@@ -392,17 +544,43 @@ int updateInstallPrepare(const UpdateInstallPlace* p, UpdateInstallStatus* st) {
     }
     stage(st, INSTALL_VERIFYING);
     uint8_t sum[64];
-    if (!sha512File(part, sum) || memcmp(sum, a->sha512, 64) != 0) {
-        SDL_RemovePath(part);
-        return fail(st, "the download is not the file the signed manifest names (SHA-512)");
-    }
     SDL_RemovePath(path);
-    if (!SDL_RenamePath(part, path)) return fail(st, "cannot rename %s: %s", part, SDL_GetError());
     if (p->kind == RELEASE_SETUP || p->kind == RELEASE_ANDROID) {
+        /* Run or installed by its path later: held open from here, and hashed through what is held. */
+        if (!SDL_RenamePath(part, path)) {
+            SDL_RemovePath(part);
+            return fail(st, "cannot rename %s: %s", part, SDL_GetError());
+        }
+        if (!heldOpen(&I.held, path, why, sizeof why)) {
+            SDL_RemovePath(path);
+            return fail(st, "%s", why);
+        }
+        if (!heldHash(&I.held, sum) || memcmp(sum, a->sha512, 64) != 0) {
+            heldClose(&I.held);
+            SDL_RemovePath(path);
+            return fail(st, "the download is not the file the signed manifest names (SHA-512)");
+        }
+        memcpy(I.held.sha512, a->sha512, 64);
         snprintf(I.setup, sizeof I.setup, "%s", path);
+        if (p->hashed != NULL) p->hashed(path);
         stage(st, INSTALL_READY);
         return 1;
     }
+    /* A tarball or zip: read once, and the bytes hashed are the bytes unpacked (never the file read again). */
+    size_t n = 0;
+    uint8_t* bytes = (uint8_t*)SDL_LoadFile(part, &n);
+    if (bytes != NULL) crypto_sha512(sum, bytes, n);
+    if (bytes == NULL || n != a->size || memcmp(sum, a->sha512, 64) != 0) {
+        SDL_free(bytes);
+        SDL_RemovePath(part);
+        return fail(st, "the download is not the file the signed manifest names (SHA-512)");
+    }
+    if (!SDL_RenamePath(part, path)) { /* kept until the tidy, as the record of what was installed */
+        SDL_free(bytes);
+        SDL_RemovePath(part);
+        return fail(st, "cannot rename %s: %s", part, SDL_GetError());
+    }
+    if (p->hashed != NULL) p->hashed(path);
 
     /* 3: unpacked beside the installed files */
     stage(st, INSTALL_UNPACKING);
@@ -411,12 +589,15 @@ int updateInstallPrepare(const UpdateInstallPlace* p, UpdateInstallStatus* st) {
     snprintf(list.root, sizeof list.root, "%s", p->root);
     snprintf(list.state, sizeof list.state, "unpacking");
     if (!listWrite(p->downloads, &list)) {
+        SDL_free(bytes);
         return fail(st, "cannot keep the list of files (%s%s): %s", p->downloads, LIST_NAME, SDL_GetError());
     }
     Unpack u = {p, &list, m.version, p->kind == RELEASE_TARBALL ? "share/xenogears-pc/release.txt" : "release.txt", 0,
                 0};
     char top[256];
-    int ok = updateArchiveReadFile(path, unpackVisit, &u, top, sizeof top, why, sizeof why);
+    why[0] = '\0';
+    int ok = updateArchiveRead(bytes, n, unpackVisit, &u, top, sizeof top, why, sizeof why);
+    SDL_free(bytes);
     if (ok && (!u.release || !u.exe)) {
         say(why, sizeof why, "the archive has no %s", !u.release ? u.releaseRel : p->exe);
         ok = 0;
@@ -506,7 +687,13 @@ static void undoOne(const char* root, const char* rel) {
 
 int updateInstallSwap(const UpdateInstallPlace* p, char* why, size_t whySize) {
     FileList l;
-    if (!listRead(p->downloads, &l) || strcmp(l.state, "unpacked") != 0) {
+    int found = listRead(p->downloads, p->root, &l);
+    if (found < 0) {
+        say(why, whySize, "%s%s names another folder than this copy's (%s)", p->downloads, LIST_NAME, l.root);
+        listFree(&l);
+        return 0;
+    }
+    if (found == 0 || strcmp(l.state, "unpacked") != 0) {
         listFree(&l);
         say(why, whySize, "nothing is ready to install");
         return 0;
@@ -579,6 +766,12 @@ static int setupStart(char* why, size_t whySize) {
         say(why, whySize, "the setup's path is too long");
         return 0;
     }
+    /* Held since its hash (no one could write, replace or rename it), and checked once more: what Windows
+     * starts, with the player's consent to its admin prompt, is the file the signed manifest names. */
+    if (!updateInstallCheckHeld(why, whySize)) {
+        heldClose(&I.held);
+        return 0;
+    }
     SHELLEXECUTEINFOW info;
     memset(&info, 0, sizeof info);
     info.cbSize = sizeof info;
@@ -587,8 +780,10 @@ static int setupStart(char* why, size_t whySize) {
     info.lpFile = file;
     info.lpParameters = params;
     info.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&info)) {
-        DWORD e = GetLastError();
+    BOOL started = ShellExecuteExW(&info);
+    DWORD e = started ? 0 : GetLastError();
+    heldClose(&I.held); /* started, with its own handle; or refused, and the next install downloads it again */
+    if (!started) {
         say(why, whySize, e == ERROR_CANCELLED ? "Windows did not let the setup run" : "cannot start the setup "
                                                                                       "(error %lu)", (unsigned long)e);
         return 0;
@@ -646,10 +841,10 @@ void updateInstallVBlank(void) {
     static int tested;
     if (!tested) {
         tested = 1;
-        const char* go = SDL_getenv("XG_UPDATE_TEST_INSTALL");
+        int go = envTestFlagOf(SDL_getenv("XG_UPDATE_TEST_INSTALL"));
         UpdateInstallPlace place;
         char why[256] = "";
-        if (go != NULL && go[0] == '1') {
+        if (go) {
             if (updateInstallPlace(&place, why, sizeof why) && updateInstallAllowed(why, sizeof why)) {
                 updateInstallStart(&place);
             } else {
@@ -699,8 +894,20 @@ void updateInstallVBlank(void) {
 #endif
     if (!I.wanted || SDL_GetAtomicInt(&I.stage) != INSTALL_READY) return;
     I.wanted = 0;
+    updateSawDate(I.st.date); /* the manifest the install read: newer ones only from now on */
 #ifdef __ANDROID__
     if (I.place.kind == RELEASE_ANDROID) { /* Android installs it, asking the player; this process then ends */
+        /* Android reads it by its path (XgActivity.updateInstall), in the app's own folder: checked once more
+         * through the file held since its hash, and kept held while Android reads it. */
+        if (!updateInstallCheckHeld(why, sizeof why)) {
+            fprintf(stderr, "update: install: %s\n", why);
+            snprintf(note, sizeof note, "The update stopped: %s", why);
+            if (presentShowNote != NULL) presentShowNote(note);
+            snprintf(I.st.why, sizeof I.st.why, "%s", why);
+            heldClose(&I.held);
+            SDL_SetAtomicInt(&I.stage, INSTALL_FAILED); /* the menu offers it again */
+            return;
+        }
         fprintf(stderr, "update: install: %s handed to Android\n", I.setup);
         androidActivityActionText("updateInstall", I.setup);
         I.watch = 1;
@@ -746,7 +953,14 @@ static void removeDownloads(const char* downloads) {
 
 void updateInstallTidy(const UpdateInstallPlace* p) {
     FileList l;
-    if (!listRead(p->downloads, &l)) {
+    int found = listRead(p->downloads, p->root, &l);
+    if (found < 0) { /* not this copy's: left for the copy it names (moved or renamed nothing elsewhere) */
+        fprintf(stderr, "update: %s%s is for %s, not this copy (%s): left as it is\n", p->downloads, LIST_NAME,
+                l.root, p->root[0] ? p->root : "a copy that does not install itself");
+        listFree(&l);
+        return;
+    }
+    if (found == 0) {
         listFree(&l);
         if (exists(p->downloads)) removeDownloads(p->downloads); /* a download that went no further */
         return;
@@ -817,6 +1031,8 @@ void updateInstallCleanup(void) {
 #endif
     UpdateInstallPlace p;
     memset(&p, 0, sizeof p);
+    ReleaseKind kind = releaseKind();
+    if (kind == RELEASE_TARBALL || kind == RELEASE_ZIP) copyRoot(kind, p.root, sizeof p.root); /* what unpacks */
     char* pref = SDL_GetPrefPath(NULL, "xenogears");
     if (pref == NULL) return;
     snprintf(p.downloads, sizeof p.downloads, "%supdate%c", pref, pref[strlen(pref) - 1]);

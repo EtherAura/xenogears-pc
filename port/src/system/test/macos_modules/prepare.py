@@ -7,6 +7,7 @@ linker inputs and checked restore plans belong in the public checkout.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -46,7 +47,9 @@ def prepare(game, darwin, output):
         subprocess.run([sys.executable, ROOT / "tools/pc_link.py", "--ver", "us", "--cc", "gcc", "--darwin",
                         tmp, *others, *selected["field"], *selected["battle"], "--platform", *platform],
                        check=True, cwd=ROOT)
-        (tmp / "bounds.c").write_text("\n".join(pc_link.module_bounds(modules, True)) + "\n")
+        # The module table's struct from port/src/system/portmodules.h, by its path from where bounds.c is kept.
+        header = Path(os.path.relpath(pc_link.PORT_MODULES_HEADER, output.resolve())).as_posix()
+        (tmp / "bounds.c").write_text("\n".join(pc_link.module_bounds(modules, True, header)) + "\n")
         names = ["bounds.c"]
         for module in modules:
             plan = tmp / (module + ".json")

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The Arch Linux PKGBUILD of a release, rendered from PKGBUILD.in beside this file.
 
-    python packaging/arch_assets.py --tag v<YYYY>.<MM>.<N> --sha256 dist/xenogears-pc-<version>.tar.gz.sha256 --out-dir <dir>
+    python packaging/arch_assets.py --tag v<version> --sha256 dist/xenogears-pc-<version>.tar.gz.sha256 --out-dir <dir>
     python packaging/arch_assets.py --tag <tag> --sha256 <file> --tarball <tarball> --out-dir <dir>
 
-The version is the release tag without its v (CalVer vYYYY.MM.N, N from 0).
+The version is the release tag without its v (vYYYY.MM.N, then vYYYY.MM.DD.R:
+release_version.py beside this file has the rules).
 The checksum file is the release's source tarball companion in sha256sum
 format: one line, a lowercase SHA-256 and the name xenogears-pc-<version>.tar.gz
 (the tag's tarball, never another). With --tarball, that file must have the
@@ -12,13 +13,14 @@ same name and those exact bytes. It writes <dir>/PKGBUILD: pkgver the version,
 the source that release's tarball asset, sha256sums the digest read; and it
 reads the result back to check the three agree.
 
-Nothing is built, downloaded, installed or uploaded. Standard library only;
-exit status 1 (and nothing written) on any bad input.
+Nothing is built, downloaded, installed or uploaded. Standard library and
+release_version.py only; exit status 1 (and nothing written) on any bad input.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import os
 import re
 import sys
@@ -27,7 +29,6 @@ from pathlib import Path
 
 PACKAGE = "xenogears-pc"
 TEMPLATE = Path(__file__).resolve().parent / "PKGBUILD.in"
-TAG = re.compile(r"v(20[0-9][0-9])\.(0[1-9]|1[0-2])\.(0|[1-9][0-9]*)")  # ASCII digits only
 DIGEST = re.compile(r"[0-9a-f]{64}")
 # sha256sum's line: digest, a space, then a space (text) or * (binary), then the name.
 CHECKSUM_LINE = re.compile(r"([0-9a-f]{64}) [ *]([^\s/\\]+)")
@@ -39,11 +40,29 @@ class AssetError(Exception):
     pass
 
 
+def load_release_version():
+    """packaging/release_version.py, the release version's one definition (loaded by path: python -I adds no
+    folder; and no bytecode is written beside it, into the checkout)."""
+    spec = importlib.util.spec_from_file_location("release_version", Path(__file__).resolve().parent
+                                                  / "release_version.py")
+    module = importlib.util.module_from_spec(spec)
+    dont_write, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = dont_write
+    return module
+
+
+release_version = load_release_version()
+
+
 def version_from_tag(tag: str) -> str:
-    """The package version of a release tag: vYYYY.MM.N without its v."""
-    if not isinstance(tag, str) or not TAG.fullmatch(tag):
-        raise AssetError(f"release tag {tag!r} is not vYYYY.MM.N (month 01-12, N a whole number from 0)")
-    return tag[1:]
+    """The package version of a release tag, without its v."""
+    version = release_version.version_of_tag(tag)
+    if version is None:
+        raise AssetError(f"release tag {tag!r} is not {release_version.TAG_RULE}")
+    return version
 
 
 def tarball_name(version: str) -> str:
@@ -90,8 +109,8 @@ def check_tarball(tarball: Path, version: str, digest: str) -> None:
 
 def render(template: str, version: str, digest: str) -> str:
     """The template with pkgver and sha256sums filled in, each placeholder used exactly once."""
-    if not TAG.fullmatch("v" + version):
-        raise AssetError(f"version {version!r} is not YYYY.MM.N")
+    if not release_version.valid(version):
+        raise AssetError(f"version {version!r} is not {release_version.RULE}")
     if not DIGEST.fullmatch(digest):
         raise AssetError(f"digest {digest!r} is not a lowercase SHA-256")
     for name in PLACEHOLDERS:
@@ -155,7 +174,7 @@ def make_pkgbuild(tag: str, checksum: Path, out_dir: Path, tarball: Path | None 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N")
+    ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N or vYYYY.MM.DD.R")
     ap.add_argument("--sha256", type=Path, required=True,
                     help="the release tarball's .sha256 (xenogears-pc-<version>.tar.gz.sha256)")
     ap.add_argument("--tarball", type=Path, help="the release tarball itself, checked against the .sha256")

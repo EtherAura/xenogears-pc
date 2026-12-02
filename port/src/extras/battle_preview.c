@@ -8,23 +8,13 @@
 #include "raster.h"
 #include "sprites_enemy.h"
 #include "battlefx_decode.h"
+#include "game/battle/preview.h"
 #include <setjmp.h>
 #include "system/world.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
-int battlePreviewStart(int character, int arena, int enemySet, int gear);
-void battlePreviewEnemy(int id, int gear);
-int battlePreviewPlay(int slot, int target, int kind, int id, int program, int full);
-int battlePreviewTurn(int slot, int target, const unsigned char *actions, int count, int full);
-int battlePreviewInfo(int slot, int *out);
-int battlePreviewCommands(int slot, int *types, int *flags);
-int battlePreviewActive(void);
-int battlePreviewFrame(void);
-int battlePreviewPresentation(int, int);
-void battlePreviewDump(void);
-void battlePreviewCapture(void (*capture)(void *, int, int), void *data);
 struct Change {
     uint32_t index;
     uint16_t value;

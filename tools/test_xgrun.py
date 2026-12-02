@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""tools/xgrun.py: a headless run's environment, the disc images' paths, the game in a build, the GPU lock
+shared within a process and taken from another, a test's checks. No game, GPU or disc needed."""
+
+from __future__ import annotations
+
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import xgrun  # noqa: E402
+
+
+class EnvTests(unittest.TestCase):
+    def test_headless_over_the_base_and_extra_over_that(self):
+        base = {"PATH": "/bin", "XG_SETTINGS": "mine.ini", "XG_ENGINE": "enhanced", "XG_VK_DEVICE": "2"}
+        env = xgrun.headless_env(base, XG_CLOCK="step", SDL_AUDIO_DRIVER="disk")
+        self.assertEqual(env, {"PATH": "/bin", "XG_ENGINE": "enhanced", "XG_VK_DEVICE": "2", "XG_HEADLESS": "1",
+                               "SDL_VIDEO_DRIVER": "offscreen", "SDL_AUDIO_DRIVER": "disk", "XG_SETTINGS": "none",
+                               "XG_CLOCK": "step"})
+        self.assertEqual(base["XG_SETTINGS"], "mine.ini")  # the base is not changed
+        kept = xgrun.headless_env(base, keep=("XG_VK_DEVICE",))
+        self.assertNotIn("XG_ENGINE", kept)
+        self.assertEqual((kept["XG_VK_DEVICE"], kept["PATH"]), ("2", "/bin"))
+        with patch.dict(os.environ, {"XG_TEST_FROM_HOST": "yes"}):
+            self.assertEqual(xgrun.headless_env()["XG_TEST_FROM_HOST"], "yes")
+
+    def test_game_env(self):
+        out = Path("/scratch/run")
+        env = xgrun.game_env(out, 600, base={"HOME": "/h"}, XG_BOOT_MODE="2")
+        self.assertEqual(env, {"HOME": "/h", **xgrun.HEADLESS, "XG_CLOCK": "step", "XG_QUIT_AT": "600",
+                               "XG_CARD_DIR": "/scratch/run/cards", "XG_VK_DEVICE": "1", "TMPDIR": "/scratch/run",
+                               "XG_BOOT_MODE": "2"})
+        self.assertEqual(xgrun.game_env(out, 1, base={"XG_VK_DEVICE": "nvidia"})["XG_VK_DEVICE"], "nvidia")
+        self.assertEqual(xgrun.game_env(out, 1, base={}, device="intel")["XG_VK_DEVICE"], "intel")
+        self.assertEqual(xgrun.game_env(out, 1, base={"XG_VK_DEVICE": "0"}, keep=())["XG_VK_DEVICE"], "1")
+
+
+class DiscTests(unittest.TestCase):
+    def test_names_and_paths(self):
+        self.assertEqual(xgrun.disc_name("us", 1), "Xenogears (USA) (Disc 1)")
+        self.assertEqual(xgrun.disc_name("Japan", 2), "Xenogears (Japan) (Disc 2)")
+        self.assertEqual(xgrun.disc_name("JP", "2"), "Xenogears (Japan) (Disc 2)")
+        self.assertEqual(xgrun.disc_image("jp", 1, ".bin", root=Path("/r")),
+                         Path("/r/bin/Xenogears (Japan) (Disc 1)/Xenogears (Japan) (Disc 1).bin"))
+        self.assertEqual(xgrun.disc_image("USA", 2), xgrun.ROOT / xgrun.DISCS["us2"])
+        self.assertEqual(xgrun.DISCS, {
+            "us1": "bin/Xenogears (USA) (Disc 1)/Xenogears (USA) (Disc 1).cue",
+            "us2": "bin/Xenogears (USA) (Disc 2)/Xenogears (USA) (Disc 2).cue",
+            "jp1": "bin/Xenogears (Japan) (Disc 1)/Xenogears (Japan) (Disc 1).cue",
+            "jp2": "bin/Xenogears (Japan) (Disc 2)/Xenogears (Japan) (Disc 2).cue",
+        })
+
+
+class ExecutableTests(unittest.TestCase):
+    def test_which_game(self):
+        with tempfile.TemporaryDirectory() as t:
+            b = Path(t)
+            self.assertEqual(xgrun.game_executable(b), b / "xenogears")  # none yet
+            (b / "xenogears-enhanced.exe").touch()
+            self.assertEqual(xgrun.game_executable(b), b / "xenogears-enhanced.exe")
+            self.assertEqual(xgrun.game_command(b), (["wine"] if os.name != "nt" else []) +
+                             [str(b / "xenogears-enhanced.exe")])
+            (b / "xenogears-enhanced").touch()
+            self.assertEqual(xgrun.game_command(b), [str(b / "xenogears-enhanced")])
+            (b / "xenogears").touch()
+            self.assertEqual(xgrun.game_executable(b), b / "xenogears")
+
+
+@unittest.skipIf(xgrun.fcntl is None, "the GPU lock is flock's (not on Windows)")
+class GpuLockTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.lock = Path(self.tmp.name) / "gpu.lock"
+        p = patch.dict(os.environ, XG_GPU_LOCK=str(self.lock))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def free(self) -> bool:
+        """Whether another process could take the lock now."""
+        code = ("import fcntl, os, sys; fd = os.open(sys.argv[1], os.O_RDONLY)\n"
+                "try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept BlockingIOError: sys.exit(1)")
+        return subprocess.run([sys.executable, "-c", code, str(self.lock)]).returncode == 0
+
+    def test_path(self):
+        self.assertEqual(xgrun.gpu_lock_path(), str(self.lock))
+        with patch.dict(os.environ, XG_GPU_LOCK=""):
+            self.assertEqual(xgrun.gpu_lock_path(), "/tmp/xg-intel-gpu.lock")
+
+    def test_shared_in_the_process_and_released(self):
+        with xgrun.gpu_locked():
+            self.assertTrue(self.lock.exists())
+            self.assertFalse(self.free())
+            with xgrun.gpu_locked():
+                self.assertEqual(xgrun.gpu_lock.users, 2)
+            self.assertFalse(self.free())
+        self.assertEqual(xgrun.gpu_lock.users, 0)
+        self.assertTrue(self.free())
+        with xgrun.gpu_locked(enabled=False):
+            self.assertEqual(xgrun.gpu_lock.users, 0)
+
+
+class ChecksTests(unittest.TestCase):
+    def test_lines_and_failures(self):
+        check = xgrun.Checks()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertTrue(check(1, "one"))
+            self.assertFalse(check(False, "two", "  why\n"))
+            self.assertFalse(check([], "three"))
+        self.assertEqual(out.getvalue(), "ok    one\nFAIL  two\n      why\nFAIL  three\n")
+        self.assertEqual(check.failures, ["two", "three"])
+
+
+if __name__ == "__main__":
+    unittest.main()

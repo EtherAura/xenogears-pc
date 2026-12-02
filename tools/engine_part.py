@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One engine's part of an executable with both engines (port/CMakeLists.txt XG_ENGINE=both).
 
-    tools/engine_part.py part --objcopy OBJCOPY --nm NM [--ld LD] --entry NAME --tag o|e IN OUT
+    tools/engine_part.py part --objcopy OBJCOPY --nm NM [--ld LD] --entry NAME --tag o|e|jo|je IN OUT
 
 The executable that is handed out holds the Original and the Enhanced engine. The platform layer and
 the menu are compiled against one engine's headers, so the two share no object: each engine is every
@@ -53,7 +53,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-TAGS = ("o", "e")  # the Original's, the Enhanced's (tools/state_schema.py PART_TAGS)
+# The Original's, the Enhanced's; with both releases in the one executable (XG_BOTH_RELEASES) the Japanese
+# release's two as well (tools/state_schema.py PART_TAGS).
+TAGS = ("o", "e", "jo", "je")
 BOUND = re.compile(r"^(_?_)(start|stop)_(xg)(data|bss)(_\w+)$")  # (_: a COFF name's leading underscore, none on x86-64)
 
 
@@ -99,6 +101,19 @@ def coff_ordinary_sections(src: Path, out: Path) -> int | None:
 NOT_LOADED = re.compile(r"\.(debug|zdebug|comment|stab|gnu\.debuglto|gnu\.lto|note\.GNU-stack|symtab|strtab|shstrtab)")
 
 
+JP_PART_DIRS = ("jp", "jp-enhanced")  # the Japanese release's parts' builds (port/CMakeLists.txt XG_BOTH_RELEASES)
+
+
+def is_part(obj: str, part: str) -> bool:
+    """Whether a link map's input object is that part: engine-<engine>.o, the Japanese release's (part
+    original-jp, enhanced-jp) from its build folder inside the executable's (jp/, jp-enhanced/), the US
+    release's from anywhere else."""
+    p = Path(obj)
+    japanese = part.endswith("-jp")
+    engine = part[:-3] if japanese else part
+    return p.name == f"engine-{engine}.o" and (p.parent.name in JP_PART_DIRS) == japanese
+
+
 def part_ranges(map_text: str, part: str, loaded: list[tuple[int, int]] | None = None) -> list[tuple[int, int]]:
     """Where the last link put one engine's part of an executable with both: the [start, end) address ranges
     of the input sections of engine-<part>.o in the executable's link map, merged and in order. What tells the
@@ -106,15 +121,14 @@ def part_ranges(map_text: str, part: str, loaded: list[tuple[int, int]] | None =
     loaded: no section of debugging information (NOT_LOADED), and with `loaded`, the image's own loaded sections'
     ranges, nothing outside those."""
     from payload_pe import map_spans  # (GNU ld's map lines, ELF and PE alike)
-    wanted = f"engine-{part}.o"
     if re.match(r"\s*VMA\s+LMA\s+Size\s+Align\s+Out\s+In\s+Symbol", map_text):
         # LLVM's lld (FreeBSD's linker): a table, an input section's line "VMA LMA Size Align file:(section)"
         found = sorted((int(m[1], 16), int(m[1], 16) + int(m[2], 16)) for m in re.finditer(
             r"^\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+\s+(\S.*):\((\S+)\)\s*$", map_text, re.M)
-            if int(m[1], 16) and int(m[2], 16) and Path(m[3]).name == wanted and not NOT_LOADED.match(m[4]))
+            if int(m[1], 16) and int(m[2], 16) and is_part(m[3], part) and not NOT_LOADED.match(m[4]))
     else:
         found = sorted((s.address, s.address + s.size) for s in map_spans(map_text)
-                       if Path(s.obj).name == wanted and not NOT_LOADED.match(s.section))
+                       if is_part(s.obj, part) and not NOT_LOADED.match(s.section))
     if loaded is not None:
         inside = []
         for lo, hi in found:

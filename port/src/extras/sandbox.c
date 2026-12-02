@@ -16,17 +16,7 @@
 #include "pc_wide.h"
 #include "system/hw.h"
 
-/* build/.../gen/modules.c (port/src/system/memory.c has the same view). */
-typedef struct {
-    const char* name;
-    char* dataStart;
-    char* dataEnd;
-    char* bssStart;
-    char* bssEnd;
-} PortModule;
-
-extern PortModule portModules[];
-extern const int portModuleCount;
+#include "system/portmodules.h" /* gen/modules.c: the module table */
 
 /* port/src/system/libc.c: the game's rand() seed lives in the platform layer,
  * not in a module's data, so the sandbox swaps it by hand (the sprite VM's

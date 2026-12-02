@@ -12,6 +12,7 @@
 #include "main/sound.h"
 #include "field_mecha/mecha.h"
 #include "pc_convert.h"
+#include "pc_game.h"
 
 /* ---- main executable ---- */
 extern s32 gDepthDivider; /* Noah: gDepthDivider (OT z shift) */
@@ -169,10 +170,6 @@ void initMechaAnimation(sLoadedMechas* arg0, sLoadedMechas* arg1, sMechaInitVar2
     }
 }
 
-#ifdef PLATFORM_PC
-void pcGearPoseFrame(void);
-void pcGearPoseReplayBefore(const sLoadedMechas* m);
-#endif
 s32 updateMechAnim(sLoadedMechas* arg0, sMechaInitVar2* arg1, s32 iterations, s32 oddOrEven, s32 arg4) {
     s32 updateFlag;
     s32 i;
@@ -186,9 +183,7 @@ s32 updateMechAnim(sLoadedMechas* arg0, sMechaInitVar2* arg1, s32 iterations, s3
             } else {
                 updateMechAnimSub1(arg0->m4_bones, arg0->m1C_scale);
             }
-#ifdef PLATFORM_PC
-            pcGearPoseReplayBefore(arg0);
-#endif
+            PC_ONLY(pcGearPoseReplayBefore(arg0));
             for (i = 0; i < iterations; i++) {
                 updateFlag |= updateMechAnimSub3(arg1, arg0->m4_bones, arg0->m3C_trackTag, arg0->m1C_scale);
                 updateMechAnimSub4(arg0, arg1, oddOrEven);
@@ -2173,9 +2168,7 @@ void freeMecha(s32 index) {
 
     if (loadedMechas[index] != NULL) {
         if (loadedMechas[index]->mA8_model != NULL) {
-#ifdef PLATFORM_PC
-            pcFreeModel(loadedMechas[index]->mA8_model);
-#endif
+            PC_ONLY(pcFreeModel(loadedMechas[index]->mA8_model));
             freeHeap(loadedMechas[index]->mA8_model);
             freeMechaModelBlocks(loadedMechas[index]->m0_model, 1);
         }

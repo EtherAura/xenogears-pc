@@ -9,8 +9,6 @@
 #include "pc_wide.h"
 #include "test/env.h"
 #include "pack_fixture.h"
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 void SetTile(void* p);
 static int checks;
 #include "test/check.h"

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """The Windows release assets of xenogears-pc: an NSIS setup script, a portable .zip, their .sha256.
 
-    python packaging/windows_release.py names  --tag v<YYYY>.<MM>.<N>
+    python packaging/windows_release.py names  --tag v<version>
     python packaging/windows_release.py render --tag <tag> --stage <installed dir> --out <dir>/xenogears-pc.nsi
     python packaging/windows_release.py setup  --tag <tag> --script <dir>/xenogears-pc.nsi [--makensis <exe>]
     python packaging/windows_release.py zip    --tag <tag> --stage <installed dir> --out-dir <dir>
     python packaging/windows_release.py sha256 --tag <tag> <asset> [<asset> ...]
     python packaging/windows_release.py package --tag <tag> --stage <installed dir> --out-dir <dir> [--makensis <exe>]
 
-The version is the release tag without its v (CalVer vYYYY.MM.N, N from 0),
-spelled as the tag spells it; the assets are
+The version is the release tag without its v, spelled as the tag spells it:
+vYYYY.MM.N, then vYYYY.MM.DD.R (release_version.py beside this file has the
+rules). The assets are
 
   xenogears-pc-<version>-windows-x64-setup.exe   makensis on the rendered script
   <setup>.build.json                             the makensis version that made it
@@ -19,7 +20,11 @@ spelled as the tag spells it; the assets are
 Each asset also holds release.txt beside xenogears.exe, what the in-app
 updater reads (port/src/system/release.h): "version=<version>" and
 "kind=zip" in the .zip; setup.exe writes its own at install, "kind=setup",
-and its uninstaller deletes it.
+and its uninstaller deletes it. In the .zip of a vYYYY.MM.DD.R release,
+"version=" names its legacy form, which the updaters of the earlier releases
+read when they install it, and "release=<version>" follows
+(release_version.py release_lines); setup.exe, which those updaters only
+start, writes the version itself.
 
 The stage is a folder `cmake --install` filled (the executable, the runtime
 DLLs, the licences, a README, the state schemas). It must hold xenogears.exe,
@@ -74,6 +79,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import os
 import json
 import re
@@ -86,8 +92,6 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 PACKAGE = "xenogears-pc"
-TAG = re.compile(r"v(20\d\d)\.(0[1-9]|1[0-2])\.(0|[1-9]\d*)")
-NSIS_PART_MAX = 0xFFFF  # each part of VIProductVersion is a 16-bit number
 TEMPLATE = Path(__file__).resolve().parent / "xenogears-pc-installer.nsi.in"
 REQUIRED = ("xenogears.exe", "SDL3.dll", "COPYING.txt")
 # The state schemas beside xenogears.exe (port/src/system/stateportable.c): the one executable holds both engines,
@@ -101,8 +105,10 @@ RELEASE_FILE = "release.txt"  # beside xenogears.exe: what the in-app updater re
 
 
 def release_text(version: str, kind: str) -> bytes:
-    """An asset's release.txt: the .zip's (kind zip); setup.exe writes the same with kind setup."""
-    return f"version={version}\nkind={kind}\n".encode()
+    """An asset's release.txt: the .zip's (kind zip: release_version.release_lines, as the updaters of every
+    release read them); setup.exe writes the version itself with kind setup (the installer template)."""
+    lines = release_version.release_lines(version) if kind == "zip" else [f"version={version}"]
+    return ("\n".join([*lines, f"kind={kind}"]) + "\n").encode()
 LICENSE_FILE = "COPYING.txt"
 SHORTCUTS = (("xenogears.exe", "Xenogears"),)  # the Start menu's: one, for the one executable
 PLACEHOLDERS = frozenset({"VERSION", "NSIS_VERSION", "SETUP_NAME", "LICENSE_FILE", "INSTALL_FILES",
@@ -130,16 +136,34 @@ class ReleaseError(Exception):
     pass
 
 
+def load_release_version():
+    """packaging/release_version.py, the release version's one definition (loaded by path: python -I adds no
+    folder; and no bytecode is written beside it, into the checkout)."""
+    spec = importlib.util.spec_from_file_location("release_version", Path(__file__).resolve().parent
+                                                  / "release_version.py")
+    module = importlib.util.module_from_spec(spec)
+    dont_write, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = dont_write
+    return module
+
+
+release_version = load_release_version()
+
+
 def release_names(tag: str) -> dict[str, str]:
     """The version, the NSIS version and the asset names of a release tag."""
-    m = TAG.fullmatch(tag)
-    if not m:
-        raise ReleaseError(f"release tag {tag!r} is not vYYYY.MM.N (month 01-12, N a whole number from 0)")
-    if int(m[3]) > NSIS_PART_MAX:
-        raise ReleaseError(f"release tag {tag!r}: N is above {NSIS_PART_MAX}, too large for NSIS's 16-bit version parts")
-    version = tag[1:]
+    version = release_version.version_of_tag(tag)
+    if version is None:
+        raise ReleaseError(f"release tag {tag!r} is not {release_version.TAG_RULE}")
+    try:
+        nsis = release_version.nsis_version(version)
+    except ValueError as error:
+        raise ReleaseError(f"release tag {tag!r}: {error}") from error
     base = f"{PACKAGE}-{version}-windows-x64"
-    return {"version": version, "nsis_version": f"{int(m[1])}.{int(m[2])}.{int(m[3])}.0",
+    return {"version": version, "nsis_version": nsis,
             "setup": f"{base}-setup.exe", "zip": f"{base}.zip", "folder": base}
 
 

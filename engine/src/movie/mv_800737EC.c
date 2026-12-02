@@ -10,6 +10,7 @@
 #include "main/filesystem.h"
 #include "main/debug_font.h"
 #include "movie/movie.h"
+#include "pc_game.h"
 
 void startMusicInstance(void* inst, s32 vol, s32 arg2);
 s32 getCdromFnd(void);
@@ -189,9 +190,6 @@ extern s32 movieDebugMenuCursor;
 extern s32 movieShowHeapDump;
 extern s32 D_800773B0;
 
-void portResetModule(const char* name);
-void pcMovieStartOption(void);
-
 void movieEntryPoint(void) {
     char unused[8] = "trouble";
     s32 action;
@@ -268,7 +266,7 @@ void movieEntryPoint(void) {
     } else {
         moviePadButtons = 0;
     }
-    pcMovieStartOption(); /* XG_MOVIE (port/src/game/movie/sweep.c) */
+    PC_ONLY(pcMovieStartOption()); /* XG_MOVIE (port/src/game/movie/sweep.c) */
     if (movieType.m0_type != 0xFF && !(moviePadButtons & 0x100)) {
         movieDebugMenuActive = 0;
         movieChannel = 1;

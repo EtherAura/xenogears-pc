@@ -18,6 +18,8 @@
 #include <stdlib.h>
 
 #include "system.h"
+#include "pc_host.h"
+#include "env.h"
 
 static FILE* sweepFile;
 static int sweepChecked;
@@ -30,25 +32,23 @@ int portSweepEnabled(void);
 int portSweepPictureEnabled(void) {
     static int checked, on;
     if (!checked) {
-        const char* e = getenv("XG_SWEEP_PICTURE");
         checked = 1;
-        on = e != NULL && e[0] == '1' && portSweepEnabled();
+        on = envFlag("XG_SWEEP_PICTURE") && portSweepEnabled();
     }
     return on;
 }
 
 int portSweepEnabled(void) {
     if (!sweepChecked) {
-        const char* path = getenv("XG_SWEEP_LOG");
-        const char* stop = getenv("XG_SWEEP_STOP");
+        const char* path = envText("XG_SWEEP_LOG");
         sweepChecked = 1;
-        if (path != NULL && path[0] != '\0') {
+        if (path != NULL) {
             sweepFile = fopen(path, "w");
             if (sweepFile == NULL) {
                 fprintf(stderr, "sweep: cannot write %s\n", path);
             }
         }
-        sweepStop = stop != NULL ? atol(stop) : 0;
+        sweepStop = envInt("XG_SWEEP_STOP", 0);
     }
     return sweepFile != NULL;
 }

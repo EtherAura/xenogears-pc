@@ -92,6 +92,8 @@ static char* schemaText(uint64_t shift, int layoutB) {
         "  \"50\": {\"k\": \"ptr\", \"size\": 8, \"fn\": false, \"to\": \"60\"},"
         "  \"60\": {\"k\": \"int\", \"size\": 1, \"signed\": true, \"name\": \"char\"},"
         "  \"80\": {\"k\": \"ptr\", \"size\": 8, \"fn\": false},"
+        "  \"35\": {\"k\": \"ptr\", \"size\": 8, \"fn\": false, \"to\": \"36\"},"
+        "  \"36\": {\"k\": \"struct\", \"size\": 0, \"name\": \"HwEventArg\", \"owner\": \"port\", \"fields\": []},"
         "  \"70\": {\"k\": \"ptr\", \"size\": 8, \"fn\": false, \"to\": \"%s\"},"
         "  \"%s\": {\"k\": \"struct\", \"size\": 16, \"name\": \"struct <anon>\", \"owner\": \"port\", \"fields\": ["
         "    {\"name\": \"at\", \"off\": 0, \"type\": \"20\", \"retail\": null},"
@@ -134,6 +136,9 @@ static char* schemaText(uint64_t shift, int layoutB) {
     return out;
 }
 
+/* The second queue element's argument: a number there (hw.c's events keep one), 0 by default. */
+static uint64_t queueNumber;
+
 /* Layout A's state (template 0), or a template of layout B: the same chunks, B's own bytes in another
  * order (which the converter must ignore but for their order and sizes). */
 static void stateBody(Bytes* b, int template, uint32_t safePoint) {
@@ -172,6 +177,7 @@ static void stateBody(Bytes* b, int template, uint32_t safePoint) {
         put32(queue + 0, 3);
         put64(queue + 8, 0x1000); /* &counter */
         put32(queue + 16, 0xFFFFFFFFu);
+        put64(queue + 24, queueNumber);
     }
     if (template) {
         chunk(b, "zz.raw", raw, 5);
@@ -203,8 +209,8 @@ static void expectedBody(Bytes* b, int stackless) {
     put64(data + 40, 0x2000 + SHIFT);
     put32(data + 48, 5);
     put64(data + 56, 0x10010 + SHIFT);
-    put64(data + 64, 0x10018 + SHIFT);
-    put64(data + 80, 0xDEAD0000); /* a number after all: same build only */
+    put64(data + 64, 0x10018 + SHIFT); /* (an s32* at the heap Pair's m8_p: in an object, carried) */
+    put64(data + 80, 0); /* wild: a number, which no conversion carries as a pointer (xg-89ft.6, unfit) */
     /* fresh at 72 left zero; outside every variable (the writer's 0x5A at 0x80 among them) and konst: the
      * reader's own bytes, as its template has them (a jump table follows its build's code) */
     memset(data + 4, 0xEE, 4);
@@ -222,6 +228,7 @@ static void expectedBody(Bytes* b, int stackless) {
     put32(queue + 0, 3);
     put64(queue + 8, 0x1000 + SHIFT); /* the element of B's own type: its pointer moved */
     put32(queue + 16, 0xFFFFFFFFu);
+    put64(queue + 24, queueNumber);
     chunk(b, "zz.raw", raw, 5);
     chunk(b, "mem.main.data", data, sizeof data);
     chunk(b, "mem.heap", heap, sizeof heap);
@@ -316,6 +323,8 @@ static void convertChecks(void) {
         check(ok && warningCount(r.encodeWarnings, r.encodeWarningCount,
                                  "pointer to nothing known (kept as a number: same build only)") == 1,
               "a pointer to nothing known: warned");
+        check(ok && warningCount(r.decodeWarnings, r.decodeWarningCount, "pointer to nothing known (not carried)") == 1,
+              "a pointer to nothing known: not carried (a state from elsewhere names no address)");
         stateConvertResultFree(&r);
         free(a.p);
         free(t.p);
@@ -429,6 +438,114 @@ static void convertChecks(void) {
         free(t.p);
         free(want.p);
         stateSchemaFree(sq);
+    }
+
+    /* the event queue's argument (hw.c: a pointer to struct HwEventArg, never defined) holds an address or a
+     * plain number; a conversion carries the number as it is (xg-89ft.80), from a writer whose schema has a
+     * plain pointer there (every release before it) too; a reader whose schema has a plain pointer drops it, as
+     * any pointer to nothing known (xg-89ft.6) */
+    for (int marked = 0; marked <= 1; marked++) {
+        static const char argField[] = "{\"name\": \"arg\", \"off\": 8, \"type\": \"";
+        char* tn = schemaText(SHIFT, 1);
+        char* field = strstr(tn, argField);
+        if (field && marked) memcpy(field + strlen(argField), "35", 2);
+        StateSchema* sn = field ? stateSchemaParse(tn, strlen(tn), err, sizeof err) : NULL;
+        free(tn);
+        Bytes a = {0}, t = {0}, want = {0};
+        queueNumber = 0x27d;
+        stateBody(&a, 0, 5);
+        stateBody(&t, 1, 0);
+        queueNumber = marked ? 0x27d : 0;
+        expectedBody(&want, 1);
+        queueNumber = 0;
+        StateConvertSide wa = {a.p, a.n, sa, stateRoStrings(stra)};
+        StateConvertSide wb = {t.p, t.n, sn, stateRoStrings(strb)};
+        StateConvertResult r;
+        int ok = sn && stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+        check(ok && r.size == want.n && memcmp(r.body, want.p, want.n) == 0 &&
+                  warningCount(r.decodeWarnings, r.decodeWarningCount, "pointer to nothing known (not carried)") ==
+                      (marked ? 1 : 2),
+              marked ? "a number in the event queue's argument (a pointer to HwEventArg): carried as it is"
+                     : "a number in a plain pointer of the queue: not carried");
+        if (ok) stateConvertResultFree(&r);
+        free(a.p);
+        free(t.p);
+        free(want.p);
+        stateSchemaFree(sn);
+    }
+
+    /* pointers from a state from elsewhere (xg-89ft.6): a function pointer reaches only a function of the
+     * signature its type declares where the reader's schema records signatures (xg-89ft.63: stateSchemaSigFits,
+     * the same return type where the pointer's type has no prototype); a data pointer never a function */
+    static const struct {
+        const char *field, *fn; /* the reader's signatures: the pointer's type's, func_a's */
+        int format;             /* its "signatures" (0: none, a schema from before them) */
+        int carried;
+        const char* what;
+    } sigCases[] = {
+        {"v(ps:Pair;)", "v(ps:Pair;)", 1, 1, "a function pointer to a function of its signature: carried"},
+        {"v(ps:Pair;)", "i4(pv)", 1, 1, "a function of another pointer, its return ignored: carried (the game's casts)"},
+        {"v(ps:Pair;,i4)", "v()", 1, 1, "a function of fewer parameters: carried (the game's tables of one type)"},
+        {"v(ps:Pair;)", "v(i4)", 1, 0, "a function taking an integer where the pointer passes an address: not carried"},
+        {"v(ps:Pair;)", "v(ps:Pair;,i4)", 1, 0, "a function of more parameters than the pointer passes: not carried"},
+        {"pv(ps:Pair;)", "i4(ps:Pair;)", 1, 0, "a function returning an integer where an address is read: not carried"},
+        {"v(?)", "v(i4,pi1)", 1, 1, "a function pointer without a prototype to a function of its return: carried"},
+        {"pv(?)", "i4(i4)", 1, 0, "a function pointer without a prototype to another kind of return: not carried"},
+        {"v(ps:Pair;)", NULL, 1, 0, "a function pointer to a function with no signature (a compiler's copy): not carried"},
+        {"v(ps:Pair;)", "v(i4)", 0, 1, "a schema from before signatures: function pointers not checked by them"},
+        {"v(ps:Pair;)", "v(i4)", 2, 1, "a schema of another signature format: function pointers not checked by them"},
+    };
+    for (size_t k = 0; k < sizeof sigCases / sizeof sigCases[0]; k++) {
+        int same = sigCases[k].carried;
+        char* ts = schemaText(SHIFT, 1);
+        char* fnType = strstr(ts, "\"fn\": true}");
+        char* fnRec = strstr(ts, "\"retail\": 2147614720}");
+        size_t n = strlen(ts);
+        char* with = malloc(n + 256);
+        if (fnType && fnRec && fnType < fnRec) {
+            size_t a1 = (size_t)(fnType - ts) + strlen("\"fn\": true"), a2 = (size_t)(fnRec - ts) + strlen("\"retail\": 2147614720");
+            char format[48] = "", fnSig[64] = "";
+            if (sigCases[k].format) snprintf(format, sizeof format, "\"signatures\": %d, ", sigCases[k].format);
+            if (sigCases[k].fn) snprintf(fnSig, sizeof fnSig, ", \"sig\": \"%s\"", sigCases[k].fn);
+            snprintf(with, n + 256, "{%s%.*s, \"sig\": \"%s\"%.*s%s%s", format, (int)a1 - 1, ts + 1, sigCases[k].field,
+                     (int)(a2 - a1), ts + a1, fnSig, ts + a2);
+        }
+        StateSchema* ss = fnType && fnRec ? stateSchemaParse(with, strlen(with), err, sizeof err) : NULL;
+        free(ts);
+        free(with);
+        Bytes a = {0}, t = {0};
+        stateBody(&a, 0, 5);
+        if (a.n > 18 + 16 && a.p[0] == 13 && memcmp(a.p + 1, "mem.main.data", 13) == 0) {
+            put64(a.p + 18 + 8, 0x400000); /* ptr (an s32*): func_a */
+        }
+        stateBody(&t, 1, 0);
+        StateConvertSide wa = {a.p, a.n, sa, stateRoStrings(stra)};
+        StateConvertSide wb = {t.p, t.n, ss, stateRoStrings(strb)};
+        StateConvertResult r;
+        int ok = ss && stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+        const uint8_t* data = NULL;
+        for (size_t i = 0; ok && i + 14 <= r.size; i++) {
+            if (r.body[i] == 13 && memcmp(r.body + i + 1, "mem.main.data", 13) == 0) {
+                data = r.body + i + 1 + 13 + 4;
+                break;
+            }
+        }
+        uint64_t fn = 0, ptr = 0;
+        for (int i = 7; data && i >= 0; i--) {
+            fn = fn << 8 | data[32 + i];
+            ptr = ptr << 8 | data[8 + i];
+        }
+        check(ok && data && fn == (same ? 0x400000 + SHIFT : 0) &&
+                  warningCount(r.decodeWarnings, r.decodeWarningCount,
+                               "function pointer to a function of another type (not carried)") == (same ? 0 : 1),
+              sigCases[k].what);
+        check(ok && data && ptr == 0 &&
+                  warningCount(r.decodeWarnings, r.decodeWarningCount, "data pointer to a function (not carried)") == 1,
+              "a data pointer to a function: not carried, warned");
+        if (ok) stateConvertResultFree(&r);
+        free(a.p);
+        free(t.p);
+        stateSchemaFree(ss);
     }
 
     /* a stackless state must be at a safe point */

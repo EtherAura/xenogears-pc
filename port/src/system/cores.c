@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include "settings.h"
+#include "env.h"
 
 #if defined(__linux__) && !defined(__ANDROID__)
 
@@ -164,8 +165,7 @@ void coresPinGameThread(void) {
      * wait there behind the machine's other work instead of taking an idle slow core (the 4x
      * battle's real-clock test ran its sound device dry more often, xg-hyd0). ananicy may renice
      * a xenogears process to -5 later; XG_HEADLESS still tells. */
-    const char* headless = getenv("XG_HEADLESS");
-    if (headless != NULL && headless[0] != '\0' && headless[0] != '0') return;
+    if (envFlag("XG_HEADLESS")) return;
     errno = 0;
     int nice = getpriority(PRIO_PROCESS, 0);
     if (errno == 0 && nice > 0) return;

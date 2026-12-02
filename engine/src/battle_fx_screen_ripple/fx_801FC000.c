@@ -10,6 +10,10 @@
 #include "battle_fx_screen_ripple/battle_fx_screen_ripple.h"
 #include "gte_pc.h"
 #include "battle/pc_wide_fx.h"
+#include "pc_gameplay.h"
+#include "pc_game.h"
+#include "pc_host.h"
+#include "pc_wide.h"
 
 /* main */
 TaskHeader* allocateTaskPair(s32 size, TaskHeader* owner, void (*update)(TaskHeader*), void (*draw)(TaskHeader*), void (*del)(TaskHeader*));
@@ -35,136 +39,9 @@ void freeFxScreenRipple(void* p);
 Fx08Effect* createBattleStartEffect(void);
 void runFxScreenRippleLoop(void);
 
-/*
- * The wide picture (include/pc_wide.h): the ripple covers the margins too, as
- * the battle loader's wave transition does (bld_801E7F4C.c): the capture
- * keeps the wide picture's margins (pcWideCaptureMask), the 4:3 triangles
- * sample it as before (PC_WIDE_HANDLED), and extra columns of triangles cut
- * from the margins ripple with them (each vertex's phase follows its
- * distance from the centre). The frames are not cleared (isbg 0: the
- * triangles leave trails), so the margins are kept from frame to frame
- * (pcWideKeepMargins) as VRAM keeps the 4:3 part. The extras are the PC's
- * own (no game heap), drawn only into the wide picture, and the GTE is driven
- * directly (battle/pc_wide_fx.h) and put back as the PS1 leaves it. A capture without margins leaves the frames 4:3.
- */
-#define WIDE_RIPPLE_COLS 24 /* per side, 16 pixels each: the widest margin */
-
-static struct {
-    s32 cols; /* per side; 0: none */
-    Fx08Triangle t[2][14][2 * WIDE_RIPPLE_COLS];
-} wideRipple;
-
-/* The x of margin column c: left of the screen, then right. */
-static s32 wideRippleX(s32 c) {
-    return c < wideRipple.cols ? (c - wideRipple.cols) * 16 : 0x140 + (c - wideRipple.cols) * 16;
-}
-
-/* After the capture's LoadImage. */
-static void wideRippleInit(void) {
-    RECT r = {0, 0, 0x140, 0xE0};
-    s32 i, j, c, l, k, m;
-
-    m = pcWideCaptureMask(&r, 0x2C0, 0x100);
-    wideRipple.cols = m > 0 ? (m + 15) / 16 : 0;
-    if (wideRipple.cols > WIDE_RIPPLE_COLS) {
-        wideRipple.cols = WIDE_RIPPLE_COLS;
-    }
-    for (i = 0; i != 2; i++) {
-        for (j = 0; j != 14; j++) {
-            s32 y = j << 4;
-
-            for (c = 0; c < 2 * wideRipple.cols; c++) {
-                Fx08Triangle* t = &wideRipple.t[i][j][c];
-                SVECTOR* src = i == 0 ? fxScreenRippleTriVertsTopLeft : fxScreenRippleTriVertsBottomRight;
-
-                k = wideRippleX(c) / 16;
-                for (l = 0; l != 3; l++) {
-                    SVECTOR* v = &t->m54_vertices[l];
-                    s32 d;
-
-                    v->vx = src[l].vx + (k * 16 - (i == 0 ? 155 : 149)) * 16;
-                    v->vy = src[l].vy + (y - (i == 0 ? 107 : 101)) * 16;
-                    v->vz = src[l].vz;
-                    d = pcWideSqrt(v->vx * v->vx + v->vy * v->vy);
-                    t->m6C_phase[l] = fxScreenRippleAnimatePhase ? d * 2 : d * 3 / 5;
-                }
-                for (l = 0; l != 2; l++) {
-                    POLY_GT3* poly = &t->m4_poly[l];
-
-                    SetPolyGT3(poly);
-                    SetShadeTex(poly, 0);
-                    setRGB0(poly, 0x80, 0x80, 0x80);
-                    setRGB1(poly, 0x80, 0x80, 0x80);
-                    setRGB2(poly, 0x80, 0x80, 0x80);
-                    poly->code |= 2;
-                    poly->tpage = GetTPage(2, 0, 0x2C0, 0x100);
-                    poly->u0 = i == 0 ? 0 : 16;
-                    poly->v0 = y;
-                    poly->u1 = 16;
-                    poly->v1 = i == 0 ? y : y + 16;
-                    poly->u2 = 0;
-                    poly->v2 = y + 16;
-                }
-            }
-        }
-    }
-    pcWideKeepMargins(wideRipple.cols > 0);
-}
-
-/* Inside fxScreenRipple_draw, after its loop: its matrices still set. */
-static void wideRippleDraw(Fx08Effect* e) {
-    GteState gte;
-    s32 i, j, k, c, l;
-
-    if (wideRipple.cols == 0 || pcWideView == 0) {
-        return;
-    }
-    for (i = 0; i != 2; i++) {
-        for (j = 0; j != 14; j++) {
-            for (k = 0; k != 20; k++) {
-                pcWidePrim(&e->m64_triangles[i][j][k].m4_poly[battleBssBlock.m8C84_oddOrEven], 0, PC_WIDE_HANDLED);
-            }
-        }
-    }
-    gteSave(&gte);
-    for (i = 0; i != 2; i++) {
-        for (j = 0; j != 14; j++) {
-            for (c = 0; c < 2 * wideRipple.cols; c++) {
-                Fx08Triangle* t = &wideRipple.t[i][j][c];
-                SVECTOR* v = t->m54_vertices;
-                POLY_GT3* poly = &t->m4_poly[battleBssBlock.m8C84_oddOrEven];
-                s32 flag, z;
-
-                for (l = 0; l != 3; l++) {
-                    s32 q, r;
-
-                    if (fxScreenRippleAnimatePhase) {
-                        q = getAngleCos(e->m3C_phase + t->m6C_phase[l]);
-                    } else {
-                        q = getAngleSin(t->m6C_phase[l]);
-                    }
-                    r = q * e->m40_amplitude / 4096;
-                    v[l].vz = r >> 2;
-                    r = (r >> 7) + e->m38_brightness;
-                    r = r < 0 ? 0 : r >= 0x100 ? 0xFF : r;
-                    if (l == 0) {
-                        setRGB0(poly, r, r, r);
-                    } else if (l == 1) {
-                        setRGB1(poly, r, r, r);
-                    } else {
-                        setRGB2(poly, r, r, r);
-                    }
-                }
-                z = pcWideRotTransPers3(&v[0], &v[1], &v[2], &poly->x0, &poly->x1, &poly->x2, &flag);
-                if (!(flag & 0x8000)) {
-                    AddPrim(&fxScreenRippleOT[z >> 6], poly);
-                    pcWidePrimTex(poly, 0, PC_WIDE_ONLY, wideRippleX(c));
-                }
-            }
-        }
-    }
-    gteLoad(&gte);
-}
+/* The wide picture's ripple (port/src/game/battle_fx_screen_ripple/wide_ripple.c):
+ * its state, defined here as before (battle_fx_screen_ripple.h). */
+WideRipple wideRipple;
 
 void fxScreenRipple_update(TaskHeader* task) {
     Fx08Effect* e = (Fx08Effect*)task->m4_data;
@@ -274,7 +151,7 @@ void fxScreenRipple_draw(TaskHeader* task) {
                 }
             }
         }
-        wideRippleDraw(e);
+        PC_ONLY(pcWideRippleDraw(e));
     }
     SetGeomOffset(ofx, ofy);
     SetGeomScreen(h);
@@ -432,12 +309,6 @@ Fx08Effect* initFxScreenRipple(Fx08Effect* e) {
  * Original's. The buffer's wide picture (the margins and the shifted 2D,
  * which the 4:3 pair misses) is kept and put back the same way
  * (pcWideFrameKeep/PutBack, port/src/gpu/wide.c). */
-int pcGameplayBattle60(void);
-void pcVSyncBetween(void (*draw)(void));
-void pcWideStash(int on);
-int pcWideFrameKeep(const void* rect); /* pc_wide.h */
-void pcWideFramePutBack(void);
-void hwClockHold(int on); /* port/src/system/hw.c */
 typedef struct {
     s32 phase;
     s32 amplitude;
@@ -611,7 +482,7 @@ void runFxScreenRippleLoop(void) {
     r.h = 0xE0;
     LoadImage(&r, buf);
     DrawSync(0);
-    wideRippleInit();
+    PC_ONLY(pcWideRippleInit());
     freeHeap(buf);
     battleBssBlock.m8C50_currentRenderStruct = (battleBssBlock.m8C50_currentRenderStruct == &battleBssBlock.mB70_renderStructs[0]) ? &battleBssBlock.mB70_renderStructs[1] : &battleBssBlock.mB70_renderStructs[0];
     battleBssBlock.m8C54_currentOT = battleBssBlock.m8C50_currentRenderStruct->m70_ot;
@@ -677,7 +548,7 @@ void runFxScreenRippleLoop(void) {
     freeHeap(saved0);
     freeHeap(saved1);
     DrawSync(0);
-    pcWideKeepMargins(0);
+    PC_ONLY(pcWideKeepMargins(0));
     r.x = 0;
     r.y = 0;
     r.w = 0x140;

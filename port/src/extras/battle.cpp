@@ -71,15 +71,7 @@ struct State {
 };
 State *S;
 std::vector<uint8_t> read(int dir, int file) {
-    int size = 0, e = xgDiscFileEntry(S->disc, dir, file);
-    if (e < 0 || xgDiscEntry(S->disc, e).size <= 0 || xgDiscEntry(S->disc, e).size > 8 * 1024 * 1024)
-        return {};
-    auto *p = xgDiscReadEntry(S->disc, e, &size);
-    std::vector<uint8_t> out;
-    if (p)
-        out.assign(p, p + size);
-    free(p);
-    return out;
+    return readDiscFile(S->disc, dir, file, 8 << 20);
 }
 void pause() {
     S->playing = false;
@@ -480,15 +472,13 @@ void opened() {
     S = new State;
     S->view->setInteractive(false);
     S->view->setWholeFit(false); // a battle screen: fills the focused view
-    for (int number : {1, 2}) {
-        for (int i = 0; i < 2; ++i) {
-            const char* p = cdSwapPath(i);
-            XgDisc* d = p && *p ? xgDiscOpen(p, nullptr) : nullptr;
-            bool use = d && xgDiscNumber(d) == number;
-            xgDiscClose(d);
-            if (use && image(p)) return;
-        }
+    std::vector<std::string> paths; // disc 1's first
+    for (XgDisc* d : openDriveDiscs()) {
+        paths.push_back(xgDiscPath(d));
+        xgDiscClose(d);
     }
+    for (const std::string& p : paths)
+        if (image(p.c_str())) return;
 }
 void closed() {
     pause();
@@ -719,130 +709,125 @@ bool back() {
     setFocused(false);
     return true;
 }
-bool command(const char *cmd, const char *arg) {
-    if (!strcmp(cmd, "image"))
-        return image(arg);
-    if (!strcmp(cmd, "focus")) {
-        bool on = strcmp(arg, "0") != 0;
-        setFocused(on);
-        return S->focused == on;
-    }
-    if (!strcmp(cmd, "setup")) {
-        int actor = 0, arena = 0, set = 0, gear = 0, enemy = 0;
-        if (sscanf(arg, "%d %d %d %d %d", &actor, &arena, &set, &gear, &enemy) < 3 || actor < 0 ||
-            actor >= battleActors || arena < 0 || arena >= battleArenas || set < 0 || set >= battleEnemySets ||
-            gear < 0 || gear >= battleForms || enemy < 0 || enemy >= battleEnemies)
-            return false;
-        S->character = actor;
-        S->arena = arena;
-        S->enemySet = set;
-        S->gear = gear;
-        S->enemy = enemy;
-        return build();
-    }
-    if (!strcmp(cmd, "move")) {
-        int slot = 0, target = 3, kind = 1, id = 0, program = 0, full = 1;
-        if (sscanf(arg, "%d %d %d %d %d %d", &slot, &target, &kind, &id, &program, &full) != 6 || slot < 0 ||
-            slot >= battleActors || target < 0 || target >= battleActors || kind < 0 || kind >= battleMoveKinds ||
-            id < 0 || id >= battleMoveIds || program < 0 || program >= battlePrograms || full < 0 || full > 1)
-            return false;
-        if (!build())
-            return false;
-        S->slot = slot;
-        S->target = target;
-        S->enemyActs = slot >= 3;
-        S->full = full;
-        S->allAbilities = true;
-        catalog();
-        for (int i = 0; i < int(S->moves.size()); i++)
-            if (S->moves[i].kind == kind && S->moves[i].id == id && S->moves[i].program == program) {
-                S->selected = i;
-                break;
-            }
-        return start(kind, id, program);
-    }
-    if (!strcmp(cmd, "presentation")) {
-        int slot, target, full;
-        if (sscanf(arg, "%d %d %d", &slot, &target, &full) != 3 || slot < 0 || slot >= battleActors ||
-            target < 0 || target >= battleActors || full < 0 || full > 1)
-            return false;
-        S->slot = slot;
-        S->target = target;
-        S->full = full;
-        S->enemyActs = slot >= 3;
-        pause();
-        catalog();
-        int ok = xgBattlePreviewPresentation(S->preview, slot, full);
-        refresh();
-        return ok;
-    }
-    if (!strcmp(cmd, "anim"))
-        return play(atoi(arg));
-    if (!strcmp(cmd, "seek")) {
-        seek(atoi(arg));
-        return true;
-    }
-    if (!strcmp(cmd, "step")) {
-        pause();
-        step(atoi(arg));
-        return true;
-    }
-    if (!strcmp(cmd, "arena"))
-        return background(atoi(arg));
-    if (!strcmp(cmd, "finish")) {
-        // step until the move's native sequence ends (or `arg` frames)
-        int limit = std::clamp(atoi(arg), 1, LIMIT);
-        pause();
-        while (S->frame < limit && S->preview && xgBattlePreviewActive(S->preview) && !xgBattlePreviewFailed(S->preview))
-            step(std::min(10, limit - S->frame));
-        bool done = S->preview && !xgBattlePreviewActive(S->preview) && !xgBattlePreviewFailed(S->preview);
-        const Move *m = S->selected >= 0 ? &S->moves[S->selected] : nullptr;
-        fprintf(stderr, "battle finish: actor %d form %d enemy %d/%d move %d %d %d: %s, frame %d%s, %d primitives: %s\n",
-                S->character, S->gear, S->enemySet, S->enemy, m ? m->kind : -1, m ? m->id : -1, m ? m->program : -1,
-                done ? "ended" : "running", S->frame, xgBattlePreviewFailed(S->preview) ? ", failed" : "",
-                S->preview ? xgVgpuPrimCount(xgBattlePreviewGpu(S->preview)) : 0, m ? m->label.c_str() : "");
-        return true;
-    }
-    if (!strcmp(cmd, "info")) {
-        xgBattlePreviewDump(S->preview);
-        fprintf(stderr, "battle preview: %d moves, frame %d, %d primitives, screenY %d\n",
-                int(S->moves.size()), S->frame,
-                (S->preview ? xgVgpuPrimCount(xgBattlePreviewGpu(S->preview)) : 0),
-                xgBattlePreviewScreenY(S->preview));
-        return true;
-    }
-    if (!strcmp(cmd, "catalog")) {
-        int counts[M_COUNT] = {};
-        for (const auto &m : S->moves) {
-            fprintf(stderr, "battle move: %d %d %d %s\n", m.kind, m.id, m.program, m.label.c_str());
-            counts[m.category]++;
-        }
-        fprintf(stderr,
-                "battle catalog: actor %d form %d slot %d enemy %d/%d: %d attacks, %d deathblows, %d infinity, "
-                "%d ethers, %d specials, %d turns (%d seen, %d need their battle event), %d poses, %d other animations\n",
-                S->character, S->gear, S->slot, S->enemySet, S->enemy, counts[M_ATTACK], counts[M_DEATHBLOW],
-                counts[M_INFINITY], counts[M_ETHER], counts[M_SPECIAL], counts[M_TURN], S->turnsFound, S->turnsEvent,
-                counts[M_POSE], counts[M_RAW]);
-        return true;
-    }
-    if (!strcmp(cmd, "pause")) {
-        pause();
-        return true;
-    }
-    if (!strcmp(cmd, "toggle")) {
-        toggle();
-        return true;
-    }
-    if (!strcmp(cmd, "fit")) {
-        S->view->fit();
-        return true;
-    }
-    if (!strcmp(cmd, "export")) {
-        exportPng();
-        return true;
-    }
-    return false;
+bool focused() { return S->focused; }
+bool imageVerb(const Args &a) { return image(a.text); }
+bool setupVerb(const Args &a) {
+    S->character = a.i(0);
+    S->arena = a.i(1);
+    S->enemySet = a.i(2);
+    S->gear = a.i(3);
+    S->enemy = a.i(4);
+    return build();
 }
+bool moveVerb(const Args &a) {
+    int slot = a.i(0), target = a.i(1), kind = a.i(2), id = a.i(3), program = a.i(4);
+    if (!build())
+        return false;
+    S->slot = slot;
+    S->target = target;
+    S->enemyActs = slot >= 3;
+    S->full = a.on(5);
+    S->allAbilities = true;
+    catalog();
+    for (int i = 0; i < int(S->moves.size()); i++)
+        if (S->moves[i].kind == kind && S->moves[i].id == id && S->moves[i].program == program) {
+            S->selected = i;
+            break;
+        }
+    return start(kind, id, program);
+}
+bool presentationVerb(const Args &a) {
+    S->slot = a.i(0);
+    S->target = a.i(1);
+    S->full = a.on(2);
+    S->enemyActs = S->slot >= 3;
+    pause();
+    catalog();
+    int ok = xgBattlePreviewPresentation(S->preview, S->slot, S->full);
+    refresh();
+    return ok;
+}
+bool animVerb(const Args &a) { return play(a.i()); }
+bool seekVerb(const Args &a) {
+    seek(a.i());
+    return true;
+}
+bool stepVerb(const Args &a) {
+    pause();
+    step(a.i());
+    return true;
+}
+bool arenaVerb(const Args &a) { return background(a.i()); }
+// Step until the move's native sequence ends (or `arg` frames).
+bool finishVerb(const Args &a) {
+    int limit = std::clamp(a.i(), 1, LIMIT);
+    pause();
+    while (S->frame < limit && S->preview && xgBattlePreviewActive(S->preview) && !xgBattlePreviewFailed(S->preview))
+        step(std::min(10, limit - S->frame));
+    bool done = S->preview && !xgBattlePreviewActive(S->preview) && !xgBattlePreviewFailed(S->preview);
+    const Move *m = S->selected >= 0 ? &S->moves[S->selected] : nullptr;
+    fprintf(stderr, "battle finish: actor %d form %d enemy %d/%d move %d %d %d: %s, frame %d%s, %d primitives: %s\n",
+            S->character, S->gear, S->enemySet, S->enemy, m ? m->kind : -1, m ? m->id : -1, m ? m->program : -1,
+            done ? "ended" : "running", S->frame, xgBattlePreviewFailed(S->preview) ? ", failed" : "",
+            S->preview ? xgVgpuPrimCount(xgBattlePreviewGpu(S->preview)) : 0, m ? m->label.c_str() : "");
+    return true;
+}
+bool infoVerb(const Args &) {
+    xgBattlePreviewDump(S->preview);
+    fprintf(stderr, "battle preview: %d moves, frame %d, %d primitives, screenY %d\n",
+            int(S->moves.size()), S->frame,
+            (S->preview ? xgVgpuPrimCount(xgBattlePreviewGpu(S->preview)) : 0),
+            xgBattlePreviewScreenY(S->preview));
+    return true;
+}
+bool catalogVerb(const Args &) {
+    int counts[M_COUNT] = {};
+    for (const auto &m : S->moves) {
+        fprintf(stderr, "battle move: %d %d %d %s\n", m.kind, m.id, m.program, m.label.c_str());
+        counts[m.category]++;
+    }
+    fprintf(stderr,
+            "battle catalog: actor %d form %d slot %d enemy %d/%d: %d attacks, %d deathblows, %d infinity, "
+            "%d ethers, %d specials, %d turns (%d seen, %d need their battle event), %d poses, %d other animations\n",
+            S->character, S->gear, S->slot, S->enemySet, S->enemy, counts[M_ATTACK], counts[M_DEATHBLOW],
+            counts[M_INFINITY], counts[M_ETHER], counts[M_SPECIAL], counts[M_TURN], S->turnsFound, S->turnsEvent,
+            counts[M_POSE], counts[M_RAW]);
+    return true;
+}
+bool pauseVerb(const Args &) {
+    pause();
+    return true;
+}
+bool toggleVerb(const Args &) {
+    toggle();
+    return true;
+}
+bool fitVerb(const Args &) {
+    S->view->fit();
+    return true;
+}
+bool exportVerb(const Args &) {
+    exportPng();
+    return true;
+}
+const Verb verbs[] = {
+    {verb::image, imageVerb},
+    {verb::focus, focusVerb<setFocused, focused>},
+    {kept::battle::setup, setupVerb},
+    {kept::battle::move, moveVerb},
+    {kept::battle::presentation, presentationVerb},
+    {verbSpec("anim", args(anyInteger())), animVerb},
+    {kept::battle::seek, seekVerb},
+    {verb::step, stepVerb},
+    {verbSpec("arena", args(anyInteger())), arenaVerb}, // the arena n backgrounds on
+    {verbSpec("finish", atLeast(args(anyInteger()), 0)), finishVerb},
+    {verb::info, infoVerb},
+    {verbSpec("catalog", noArgs), catalogVerb}, // the actor's moves, on stderr
+    {verb::pause, pauseVerb},
+    {verb::toggle, toggleVerb},
+    {verb::fit, fitVerb},
+    {verbSpec("export", anyText), exportVerb}, // the picture as PNG
+};
 bool bookmark(Bookmark &b) {
     if (!S->preview || !bookmarkSource(b, S->disc, "battle",
                                        S->selected >= 0 ? S->moves[S->selected].label : "Battle scene"))
@@ -868,7 +853,7 @@ View *picture() {
 }
 const Viewer viewer = {"battle", "Battle preview", "Native battle arena, actors and moves",
                        44,       opened,           closed,
-                       draw,     back,             command,
+                       draw,     back,             verbs,
                        pause,    nullptr,          bookmark,
                        picture};
 } // namespace

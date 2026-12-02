@@ -59,6 +59,7 @@
 #include "stateimage.h"
 #include "system.h"
 #include "cores.h"
+#include "env.h"
 
 int cdBootDiscNumber(void);                      /* cd/cd.h */
 uint64_t spuOutputDumpFrames(void);              /* spu/output.c */
@@ -140,6 +141,7 @@ static struct {
 typedef struct {
     uint8_t* raw; /* a delta being built, or unpacked */
     size_t size, cap;
+    int failed; /* memory ran out while building it (outOfMemory) */
 } Delta;
 
 static Delta buf;
@@ -170,11 +172,22 @@ static struct {
     uint64_t ns; /* its cost so far */
 } pend;
 
+/* Memory ran out somewhere in rewind (the game thread, a lane, the pack worker): rewind switches
+ * itself off at the next park (rewindWanted), its history dropped, with a note in the log
+ * (xg-89ft.32). Until then every step that could not get memory leaves things as they were. */
+static SDL_AtomicInt outOfMemory;
+
+static void ranOut(size_t n) {
+    if (SDL_SetAtomicInt(&outOfMemory, 1) == 0) {
+        fprintf(stderr, "rewind: out of memory (%zu bytes)\n", n);
+    }
+}
+
+/* realloc, or NULL (p kept) when memory ran out. */
 static void* xrealloc(void* p, size_t n) {
     void* q = realloc(p, n ? n : 1);
     if (q == NULL) {
-        fprintf(stderr, "rewind: out of memory (%zu bytes)\n", n);
-        abort();
+        ranOut(n);
     }
     return q;
 }
@@ -211,15 +224,16 @@ static void copySparse(uint8_t* dst, const uint8_t* src, size_t n, int dstFresh)
 }
 
 /* A chunk's buffer of at least n bytes; a large one from calloc (fresh pages
- * read as zero without being memory yet). Returns whether it is fresh. */
+ * read as zero without being memory yet). Returns whether it is fresh; -1
+ * when memory ran out (the buffer as it was). */
 static int chunkReserve(Chunk* c, size_t n) {
     if (c->cap >= n) {
         return 0;
     }
     uint8_t* fresh = calloc(1, n ? n : 1);
     if (fresh == NULL) {
-        fprintf(stderr, "rewind: out of memory (%zu bytes)\n", n);
-        abort();
+        ranOut(n);
+        return -1; /* the chunk as it was */
     }
     if (c->size > 0) {
         copySparse(fresh, c->data, c->size, 1);
@@ -231,19 +245,27 @@ static int chunkReserve(Chunk* c, size_t n) {
     return c->size == 0;
 }
 
-static void chunkSet(Chunk* c, const StateChunkRef* r, int ready) {
+/* 0 when memory ran out (the chunk then unchanged or without its tag). */
+static int chunkSet(Chunk* c, const StateChunkRef* r, int ready) {
     if (c->tag == NULL || c->tagLen != r->tagLen || memcmp(c->tag, r->tag, (size_t)r->tagLen) != 0) {
         free(c->tag);
+        c->tagLen = 0;
         c->tag = xrealloc(NULL, (size_t)r->tagLen);
+        if (c->tag == NULL) {
+            return 0;
+        }
         memcpy(c->tag, r->tag, (size_t)r->tagLen);
         c->tagLen = r->tagLen;
     }
     int fresh = c->size == 0 && c->cap < r->size;
-    chunkReserve(c, r->size);
+    if (chunkReserve(c, r->size) < 0) {
+        return 0;
+    }
     if (ready && r->size > 0) {
         copySparse(c->data, r->data, r->size, fresh);
     }
     c->size = r->size;
+    return 1;
 }
 
 static void imageFree(void) {
@@ -256,18 +278,31 @@ static void imageFree(void) {
     memset(&img, 0, sizeof img);
 }
 
-static void imageSetCount(int n) {
+/* 0 when memory ran out (the image as it was). */
+static int imageSetCount(int n) {
     if (n > img.cap) {
-        img.c = xrealloc(img.c, (size_t)n * sizeof(Chunk));
-        img.refs = xrealloc(img.refs, (size_t)n * sizeof(StateChunkRef));
+        Chunk* c = xrealloc(img.c, (size_t)n * sizeof(Chunk));
+        if (c == NULL) {
+            return 0;
+        }
+        img.c = c;
         memset(img.c + img.cap, 0, (size_t)(n - img.cap) * sizeof(Chunk));
         img.cap = n;
+        StateChunkRef* refs = xrealloc(img.refs, (size_t)n * sizeof(StateChunkRef));
+        if (refs == NULL) {
+            return 0;
+        }
+        img.refs = refs;
     }
     img.count = n;
+    return 1;
 }
 
 static void imageFrom(const StateChunkRef* r, int n) {
-    imageSetCount(n);
+    if (!imageSetCount(n)) {
+        img.valid = 0;
+        return;
+    }
     for (int i = 0; i < n; i++) {
         /* Deferred pixels may point directly at an in-flight device read.
          * Reserve their image now; copy only after stateLateFinish waits. */
@@ -280,10 +315,27 @@ static void imageFrom(const StateChunkRef* r, int n) {
 
 enum { REC_XOR = 1, REC_RESIZE = 2, REC_IMAGE = 3 };
 
-static void putTo(Delta* d, const void* p, size_t n) {
+/* Room for n more bytes in d; 0 (d failed) when memory ran out. */
+static int deltaRoom(Delta* d, size_t n) {
+    if (d->failed) {
+        return 0;
+    }
     if (d->size + n > d->cap) {
-        d->cap = (d->size + n) * 2 + (1u << 20);
-        d->raw = xrealloc(d->raw, d->cap);
+        size_t cap = (d->size + n) * 2 + (1u << 20);
+        uint8_t* raw = xrealloc(d->raw, cap);
+        if (raw == NULL) {
+            d->failed = 1;
+            return 0;
+        }
+        d->raw = raw;
+        d->cap = cap;
+    }
+    return 1;
+}
+
+static void putTo(Delta* d, const void* p, size_t n) {
+    if (!deltaRoom(d, n)) {
+        return;
     }
     memcpy(d->raw + d->size, p, n);
     d->size += n;
@@ -308,9 +360,8 @@ static void xorRun(Delta* d, int chunk, uint8_t* old, const uint8_t* now, size_t
     put32To(d, (uint32_t)chunk);
     put32To(d, (uint32_t)off);
     put32To(d, (uint32_t)len);
-    if (d->size + len > d->cap) {
-        d->cap = (d->size + len) * 2 + (1u << 20);
-        d->raw = xrealloc(d->raw, d->cap);
+    if (!deltaRoom(d, len)) {
+        return; /* (rewind goes off: its image and deltas are dropped) */
     }
     uint8_t* x = d->raw + d->size;
     for (size_t i = 0; i < len; i++) {
@@ -400,7 +451,9 @@ static int applyBack(const uint8_t* d, size_t n) {
                 return 0;
             }
             Chunk* c = &img.c[chunk];
-            chunkReserve(c, size);
+            if (chunkReserve(c, size) < 0) {
+                return 0;
+            }
             if (tail > 0) {
                 memcpy(c->data + size - tail, d + at, tail);
             }
@@ -409,7 +462,9 @@ static int applyBack(const uint8_t* d, size_t n) {
         } else if (rec == REC_IMAGE && at + 4 <= n) {
             uint32_t count = get32(d + at);
             at += 4;
-            imageSetCount((int)count);
+            if (!imageSetCount((int)count)) {
+                return 0;
+            }
             for (uint32_t i = 0; i < count; i++) {
                 if (at + 4 > n) {
                     return 0;
@@ -423,7 +478,9 @@ static int applyBack(const uint8_t* d, size_t n) {
                     return 0;
                 }
                 StateChunkRef r = {(const char*)d + at + 4, (int)tl, d + at + 8 + tl, size, 0, 1};
-                chunkSet(&img.c[i], &r, 1);
+                if (!chunkSet(&img.c[i], &r, 1)) {
+                    return 0;
+                }
                 at += 8 + tl + size;
             }
         } else {
@@ -453,6 +510,10 @@ static void push(Step step, size_t imageBytes) {
     if (ring.cap < want) {
         /* Grown in place: unrolled so the oldest is first. */
         Step* s = xrealloc(NULL, (size_t)want * sizeof(Step));
+        if (s == NULL) {
+            free(step.packed); /* (rewind goes off) */
+            return;
+        }
         for (int i = 0; i < ring.count; i++) {
             s[i] = ring.s[(ring.head + i) % ring.cap];
         }
@@ -584,7 +645,7 @@ static void lanesInit(void) {
     if (lanes.count > 0) return;
     loadSettings();
     lanes.count = cfg.lanes; /* rewind_lanes (XG_REWIND_LANES for one run) */
-    if (getenv("XG_REWIND_PACK_SYNC") != NULL && strcmp(getenv("XG_REWIND_PACK_SYNC"), "1") == 0) {
+    if (envTestFlag("XG_REWIND_PACK_SYNC")) {
         lanes.count = 1; /* the synchronous test path: no threads */
     }
     for (int l = 1; l < lanes.count; l++) {
@@ -621,8 +682,13 @@ static void lanesShutdown(void) {
 
 static void pieceAdd(Piece pc) {
     if (lanes.pieceCount == lanes.pieceCap) {
-        lanes.pieceCap = lanes.pieceCap ? lanes.pieceCap * 2 : 128;
-        lanes.piece = xrealloc(lanes.piece, (size_t)lanes.pieceCap * sizeof(*lanes.piece));
+        int cap = lanes.pieceCap ? lanes.pieceCap * 2 : 128;
+        Piece* piece = xrealloc(lanes.piece, (size_t)cap * sizeof(*lanes.piece));
+        if (piece == NULL) {
+            return; /* (rewind goes off) */
+        }
+        lanes.piece = piece;
+        lanes.pieceCap = cap;
     }
     lanes.piece[lanes.pieceCount++] = pc;
 }
@@ -638,8 +704,13 @@ static void compareChunks(const StateChunkRef* r, int n) {
         if (r[i].late) continue;
         if (r[i].stable) {
             if (packing.stableCount == packing.stableCap) {
-                packing.stableCap = packing.stableCap ? packing.stableCap * 2 : 64;
-                packing.stable = xrealloc(packing.stable, (size_t)packing.stableCap * sizeof(*packing.stable));
+                int cap = packing.stableCap ? packing.stableCap * 2 : 64;
+                Owed* stable = xrealloc(packing.stable, (size_t)cap * sizeof(*packing.stable));
+                if (stable == NULL) {
+                    continue; /* (rewind goes off) */
+                }
+                packing.stable = stable;
+                packing.stableCap = cap;
             }
             packing.stable[packing.stableCount++] = (Owed){i, r[i], 0, 0};
             continue;
@@ -712,7 +783,9 @@ static void assembleDelta(void) {
  * job owns both buffers (packing.d, buf); bytes past their size are free to write. */
 static void warmDelta(Delta* d, size_t want) {
     if (want <= d->cap) return;
-    d->raw = xrealloc(d->raw, want);
+    uint8_t* raw = xrealloc(d->raw, want);
+    if (raw == NULL) return; /* (rewind goes off) */
+    d->raw = raw;
     memset(d->raw + d->size, 0, want - d->size);
     d->cap = want;
 }
@@ -723,9 +796,13 @@ static void packDelta(void) {
             diffInto(&packing.d, packing.late[k].i, &packing.late[k].r);
         }
         packing.step.rawSize = packing.d.size;
-        packing.step.packed = xrealloc(NULL, statePackBound(packing.d.size));
-        packing.step.packedSize = statePack(packing.d.raw, packing.d.size, packing.step.packed);
-        packing.step.packed = xrealloc(packing.step.packed, packing.step.packedSize);
+        packing.step.packed = packing.d.failed ? NULL : xrealloc(NULL, statePackBound(packing.d.size));
+        packing.step.packedSize = 0;
+        if (packing.step.packed != NULL) {
+            packing.step.packedSize = statePack(packing.d.raw, packing.d.size, packing.step.packed);
+            uint8_t* fit = realloc(packing.step.packed, packing.step.packedSize ? packing.step.packedSize : 1);
+            if (fit != NULL) packing.step.packed = fit; /* (else the larger buffer stays) */
+        }
     }
     if (packing.assemble) {
         packing.own.size = 0;
@@ -760,8 +837,7 @@ static void packInit(void) {
     packing.checked = 1;
     atexit(packShutdown);
     /* Test the synchronous fallback with identical code/data addresses. */
-    const char* sync = getenv("XG_REWIND_PACK_SYNC");
-    if (!sync || strcmp(sync, "1")) {
+    if (!envTestFlag("XG_REWIND_PACK_SYNC")) {
         packing.ready = SDL_CreateSemaphore(0);
         packing.done = SDL_CreateSemaphore(0);
         if (packing.ready && packing.done)
@@ -777,6 +853,12 @@ static void packCollect(void) {
     packing.lateCount = 0;
     if (packing.hasDelta) {
         packing.hasDelta = 0;
+        if (packing.step.packed == NULL || packing.d.failed) {
+            free(packing.step.packed); /* memory ran out on its way: no step (rewind goes off) */
+            packing.step.packed = NULL;
+            ranOut(packing.d.size);
+            return;
+        }
         if (logOn()) {
             logDelta(&packing.d);
         }
@@ -860,8 +942,13 @@ static void packStart(Meta meta) {
  * queues it before packStart; the worker then owns that chunk). */
 static void packLate(int i, const StateChunkRef* r) {
     if (packing.lateCount == packing.lateCap) {
-        packing.lateCap = packing.lateCap ? packing.lateCap * 2 : 16;
-        packing.late = xrealloc(packing.late, (size_t)packing.lateCap * sizeof(*packing.late));
+        int cap = packing.lateCap ? packing.lateCap * 2 : 16;
+        Owed* late = xrealloc(packing.late, (size_t)cap * sizeof(*packing.late));
+        if (late == NULL) {
+            return; /* (rewind goes off) */
+        }
+        packing.late = late;
+        packing.lateCap = cap;
     }
     packing.late[packing.lateCount++] = (Owed){i, *r, 0, 0};
 }
@@ -913,7 +1000,10 @@ static void diffInto(Delta* d, int i, const StateChunkRef* r) {
         put32To(d, (uint32_t)c->size);
         put32To(d, (uint32_t)tail);
         putTo(d, c->data + common, tail);
-        chunkReserve(c, r->size);
+        if (chunkReserve(c, r->size) < 0) {
+            d->failed = 1; /* (rewind goes off) */
+            return;
+        }
         if (r->size > common) {
             memcpy(c->data + common, r->data + common, r->size - common);
         }
@@ -961,7 +1051,7 @@ static void logDelta(const Delta* d) {
 static int logOn(void) {
     static int on = -1;
     if (on < 0) {
-        on = getenv("XG_REWIND_LOG") != NULL;
+        on = envFlag("XG_REWIND_LOG");
     }
     return on;
 }
@@ -992,8 +1082,9 @@ static void settlePixels(int background) {
             /* Compared on the worker (the pixels stay put until the list
              * after next); its room here, as the image's size is the
              * budget's on the game thread. */
-            chunkReserve(&img.c[i], pend.r[i].size);
-            packLate(i, &pend.r[i]);
+            if (chunkReserve(&img.c[i], pend.r[i].size) >= 0) {
+                packLate(i, &pend.r[i]);
+            }
         }
     }
     if (!pend.first) {
@@ -1023,7 +1114,11 @@ static void capture(void) {
     CPU_TIME_BEGIN(CPU_STATE);
     const StateChunkRef* r;
     int n;
-    stateListChunks(&r, &n, 1);
+    if (!stateListChunks(&r, &n, 1)) {
+        ranOut(0); /* (the list could not be made: memory) */
+        CPU_TIME_END(CPU_STATE);
+        return;
+    }
     run.listNs += SDL_GetTicksNS() - t0;
     Meta now = metaNow();
     pend.r = r;
@@ -1103,8 +1198,14 @@ static int stepBack(void) {
         return 0;
     }
     if (buf.cap < step.rawSize) {
+        uint8_t* raw = xrealloc(buf.raw, step.rawSize);
+        if (raw == NULL) {
+            free(step.packed);
+            rewindReset();
+            return 0;
+        }
+        buf.raw = raw;
         buf.cap = step.rawSize;
-        buf.raw = xrealloc(buf.raw, buf.cap);
     }
     int ok = stateUnpack(step.packed, step.packedSize, buf.raw, step.rawSize) && applyBack(buf.raw, step.rawSize);
     free(step.packed);
@@ -1136,7 +1237,7 @@ static struct {
 static int held(void) {
     if (!hold.read) {
         hold.read = 1;
-        const char* e = getenv("XG_REWIND_HOLD");
+        const char* e = envText("XG_REWIND_HOLD");
         unsigned long v;
         if (e != NULL && sscanf(e, "%lu:%d", &v, &hold.frames) == 2) {
             hold.at = (uint32_t)v;
@@ -1163,7 +1264,7 @@ static struct {
 
 static void harnessParse(void) {
     harness.parsed = 1;
-    const char* e = getenv("XG_REWIND_AT");
+    const char* e = envText("XG_REWIND_AT");
     while (e != NULL && *e != '\0' && harness.count < 16) {
         unsigned long v;
         int k, n = 0;
@@ -1185,8 +1286,35 @@ int rewindEnabled(void) {
     return cfg.on;
 }
 
+/* Memory ran out: rewind off for this run (the setting stays as the player chose it), its
+ * history and image dropped. */
+static void offForMemory(void) {
+    packFinish();
+    rewindReset();
+    imageFree();
+    free(buf.raw);
+    memset(&buf, 0, sizeof buf);
+    free(packing.d.raw);
+    memset(&packing.d, 0, sizeof packing.d);
+    packing.own.size = 0;
+    packing.own.failed = 0;
+    lanes.pre.size = 0;
+    lanes.pre.failed = 0;
+    for (int l = 0; l < REWIND_LANES_MAX; l++) {
+        lanes.d[l].size = 0;
+        lanes.d[l].failed = 0;
+    }
+    SDL_SetAtomicInt(&outOfMemory, 0); /* (the player may turn it on again: a fresh start) */
+    cfg.on = 0;
+    fprintf(stderr, "rewind: out of memory: rewind is off for this run (its history dropped)\n");
+    presentShowNote("Rewind is off: out of memory");
+}
+
 int rewindWanted(uint32_t vblank) {
     loadSettings();
+    if (cfg.on && SDL_GetAtomicInt(&outOfMemory)) {
+        offForMemory();
+    }
     if (!cfg.on || !stateAvailable(NULL)) {
         return 0;
     }
@@ -1251,7 +1379,7 @@ void rewindServe(int what) {
         static int shots = -1;
         char shot[32];
         if (shots < 0) {
-            shots = getenv("XG_REWIND_SHOTS") != NULL ? 0 : -2; /* each picture shown, as rewind_<n>.png */
+            shots = envFlag("XG_REWIND_SHOTS") ? 0 : -2; /* each picture shown, as rewind_<n>.png */
         }
         if (shots >= 0) {
             snprintf(shot, sizeof shot, "rewind_%04d", shots++);

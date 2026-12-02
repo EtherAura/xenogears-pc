@@ -46,8 +46,8 @@
 #include "speedup.h"
 #include "netplay.h"
 #include "engine.h"
+#include "env.h"
 
-const char* portOption(const char* name); /* options.c */
 extern uint32_t hwGameSafePoints; /* hw.c: the game's own safe points, outside interrupt callbacks */
 
 static int ready;
@@ -254,25 +254,24 @@ static void init(void) {
         return;
     }
     ready = 1;
-    const char* path = portOption("XG_PS1TIME_LOG");
+    const char* path = envText("XG_PS1TIME_LOG");
     if (path != NULL) {
         logFile = fopen(path, "w");
         if (logFile == NULL) {
             fprintf(stderr, "ps1time: cannot write XG_PS1TIME_LOG %s\n", path);
         } else {
             fprintf(logFile, "# xenogears PS1 time log 1 (port/src/system/ps1time.c)\n");
-            const char* g = portOption("XG_PS1TIME_GTESITES");
-            siteLog = g != NULL && g[0] == '1';
+            siteLog = envFlag("XG_PS1TIME_GTESITES");
         }
     }
-    const char* sitesPath = portOption("XG_PS1TIME_SITES");
+    const char* sitesPath = envText("XG_PS1TIME_SITES");
     if (sitesPath != NULL && (sitesFile = fopen(sitesPath, "w")) != NULL) {
         ps1timeSitesOn = 1;
         atexit(writeSites);
     }
-    replaying = portOption("XG_SLOWDOWN") != NULL;
+    replaying = envText("XG_SLOWDOWN") != NULL;
     memcpy(modelMode, ps1timeModelMode, sizeof(modelMode));
-    const char* modelPath = portOption("XG_PS1TIME_MODEL");
+    const char* modelPath = envText("XG_PS1TIME_MODEL");
     if (modelPath != NULL) {
         loadModel(modelPath);
     }

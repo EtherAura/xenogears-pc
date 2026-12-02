@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Field speed in the F1 menu (xg-mrj.6): the Gameplay section's Field speed
-row (port/src/ui/sections.cpp) and the setting's entry in the menu's table
-(port/src/ui/options.cpp), CPU only, no window.
+row (port/src/ui/sections.cpp, drawn from the setting's entry in the menu's
+options table, port/src/ui/options.cpp) and that entry, CPU only, no window.
 
     python tools/test_field_speed_ui.py --ver us|jp [--build DIR]
 
 Two fixtures, built in <build>/fieldspeed-ui (removed when the run ends,
 passed or failed):
 
-  row       #includes sections.cpp whole and calls menu::gameplaySection()
-            once per scripted frame;
+  row       #includes options.cpp and sections.cpp whole and calls
+            menu::gameplaySection() once per scripted frame (opt::row and
+            opt::specRow as they are: the page's every row is laid out);
   registry  #includes options.cpp whole and drives opt::changed, the row
             reset (opt::finishPage over the row's keys) and opt::presetRows
             (a preset chosen and applied, "Save my current setup").
@@ -27,7 +28,8 @@ fixture's own (LINK_FLAGS below) with the libraries of fieldspeedtest.
 
 What is not production code (the output lists it again):
   - HAND_STUBS below: the ImGui calls of the dropdown and the presets'
-    rows, scripted; opt::row and the page calls (row fixture); hint,
+    rows, scripted; the table and the row's label (row fixture: a table
+    always opens, every other row's dropdown stays closed); hint,
     overrideNote, textLines, scale; l10nText as English.
   - Every other symbol the kept code refers to and the four C files do not
     define gets a generated stub that returns 0 and records that it ran.
@@ -44,8 +46,8 @@ What is not production code (the output lists it again):
 Negative controls: the same fixture over a copy of the production file with
 one change must build, run to the end, and fail a named behavioural check
 (a control that does not build or run is a failure of this script):
-  battle-setter    the dropdown calls battleSpeedSetChosen
-  swapped-2x-4x    the row's values are 0, 1, 4, 2
+  battle-setter    the table's field_speed setter calls battleSpeedSetChosen
+  swapped-2x-4x    the speeds' values are 0, 1, 4, 2
   no-registration  options.cpp has no field_speed entry
 
 It proves the wiring and the settings; not the menu's look, not the game.
@@ -64,6 +66,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from build_lock import folder_lock
+
 ROOT = Path(__file__).resolve().parent.parent
 UI = ROOT / "port/src/ui"
 SECTIONS = UI / "sections.cpp"
@@ -73,16 +77,18 @@ EXTRA_FLAGS = ["-fno-lto", "-ffunction-sections", "-fdata-sections", f"-I{UI}"]
 LINK_FLAGS = ["-no-pie", "-Wl,--gc-sections", "-Wl,--no-demangle", "-Wl,--wrap=fieldSpeedSetChosen",
               "-Wl,--wrap=battleSpeedSetChosen"]
 HAND_STUBS = {
-    "row": "ImGui::BeginCombo, ImGui::Selectable (the scripted dropdown), opt::row (true for Field speed only), "
-           "opt::beginPage/endPage/group, menu::hint, menu::overrideNote, menu::scale, l10nText (English)",
-    "registry": "ImGui::BeginCombo, Selectable, Button, BeginPopupModal (the scripted presets' rows), menu::hint, "
+    "row": "skin::beginCombo, skin::comboItem, skin::endCombo (the scripted dropdown, Field speed's only), "
+           "ImGui::BeginTable (true), ImGui::TextUnformatted (the labels), ImGui::GetStyle (zeroed), menu::hint and "
+           "menu::overrideNote (Field speed's kept), menu::scale, l10nText (English)",
+    "registry": "ImGui::BeginCombo, Selectable, Button, BeginPopupModal, GetIO (the scripted presets' rows), GImGui "
+                "(zeroed), menu::hint, "
                 "menu::textLines, menu::scale, l10nText (English)",
 }
 LABELS = [("Off", 0), ("1x", 1), ("2x", 2), ("4x", 4)]
 PRESETS = ["Faithful", "Enhanced 60 Hz", "Performance", "Streaming"]
 
 COMMON = r"""
-#include "@SRC@"
+@INCLUDES@
 #include <string>
 extern "C" {
 static const char* stubNames[2048];
@@ -108,20 +114,38 @@ namespace menu { float scale() { return 1.0f; } }
 
 ROW_FX = COMMON + r"""
 static struct { int click, selects, rows; std::string id, preview, labels, keys, notes, before, last, hints; } fx;
-namespace ImGui {
-bool BeginCombo(const char* label, const char* preview, ImGuiComboFlags) {
-    fx.id = label;
+// The row the page is in (options.cpp's own record of it): Field speed's dropdown, lines and note are kept.
+static bool fieldRow() { return menu::opt::pg.rowLabel == "Field speed"; }
+namespace skin {
+bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
+    if (!fieldRow()) return false; // every other row's dropdown stays closed
+    fx.id = id;
     fx.preview = preview ? preview : "(null)";
+    for (const menu::opt::Spec* s : menu::opt::pg.rowSpecs) fx.keys += (fx.keys.empty() ? "" : " ") + s->key;
     return true;
 }
-bool Selectable(const char* label, bool, ImGuiSelectableFlags, const ImVec2&) {
+bool comboItem(const char* label, bool) {
     if (!fx.labels.empty()) fx.labels += ",";
     fx.labels += label;
     return fx.selects++ == fx.click;
 }
+void endCombo() {}
+}
+namespace ImGui {
+bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) { return true; }
+ImGuiStyle& GetStyle() { static ImGuiStyle* s = (ImGuiStyle*)calloc(1, sizeof(ImGuiStyle)); return *s; }
+// A row's label (opt::row draws it): the rows in their order.
+void TextUnformatted(const char* text, const char*) {
+    if (strcmp(text, "Field speed") == 0) {
+        fx.rows++;
+        fx.before = fx.last;
+    }
+    fx.last = text;
+}
 }
 namespace menu {
 void hint(const char* fmt, ...) {
+    if (!fieldRow()) return;
     char t[2048];
     va_list ap;
     va_start(ap, fmt);
@@ -129,26 +153,16 @@ void hint(const char* fmt, ...) {
     va_end(ap);
     fx.hints += t;
 }
-void overrideNote(const char* key) { fx.notes += key; fx.notes += ","; }
-namespace opt {
-void beginPage(const char*, int, bool) {}
-void endPage() {}
-void group(const char*, int) {}
-bool row(const char* label, const char* keys, int) {
-    bool on = strcmp(label, "Field speed") == 0;
-    if (on) {
-        fx.rows++;
-        fx.keys = keys ? keys : "";
-        fx.before = fx.last;
-    }
-    fx.last = label;
-    return on;
-}
+void overrideNote(const char* key) {
+    if (!fieldRow()) return;
+    fx.notes += key;
+    fx.notes += ",";
 }
 }
 int main(int argc, char** argv) {
     for (int a = 1; a < argc; a++) {
         fx = {};
+        menu::opt::rowsNow.clear();
         fx.click = atoi(argv[a]);
         fieldSets = battleSets = 0;
         fieldLast = -1;
@@ -177,12 +191,19 @@ bool Button(const char* label, const ImVec2&) {
     return false;
 }
 bool BeginPopupModal(const char*, bool*, ImGuiWindowFlags) { return fx.pick != nullptr && menu::opt::asking >= 0; }
+// A preset's confirmation with more than ten changes scrolls, sized by the display (a zero one here).
+ImGuiIO& GetIO() { static ImGuiIO* io = (ImGuiIO*)calloc(1, sizeof(ImGuiIO)); return *io; }
 }
+// The page's end points at the cursor's row in the current window (ImGui::GetCurrentWindow, inline: a zeroed
+// context and window here).
+ImGuiContext* GImGui;
 namespace menu {
 void hint(const char*, ...) {}
 void textLines(const char* text) { fx.lines += text; fx.lines += ";"; }
 }
 int main(int argc, char** argv) {
+    GImGui = (ImGuiContext*)calloc(1, sizeof(ImGuiContext));
+    GImGui->CurrentWindow = (ImGuiWindow*)calloc(1, sizeof(ImGuiWindow));
     for (int a = 1; a < argc; a++) {
         const char* op = argv[a];
         const char* arg = strchr(op, '=') ? strchr(op, '=') + 1 : "";
@@ -193,7 +214,7 @@ int main(int argc, char** argv) {
         menu::opt::asking = -1;
         if (strncmp(op, "rowreset=", 9) == 0) {
             menu::opt::rowsNow.clear();
-            menu::opt::rowsNow.push_back({0.0f, menu::opt::specsOf(arg)});
+            menu::opt::rowsNow.push_back({0.0f, 0.0f, menu::opt::specsOf(arg)});
             result = menu::opt::finishPage(1.0f, true);
         } else if (strncmp(op, "preset=", 7) == 0) {
             fx.pick = arg;
@@ -222,16 +243,19 @@ int main(int argc, char** argv) {
 }
 """
 
+# Each fixture's program and the production files it #includes, in order (tools/test_options_table.py adds its own).
+TEMPLATES = {"row": ROW_FX, "registry": REGISTRY_FX}
+SOURCES = {"row": [OPTIONS, SECTIONS], "registry": [OPTIONS]}
+
 # name, fixture, file, the text as it is, the text instead, a check that must fail
 MUTANTS = [
-    ("battle-setter", "row", SECTIONS, "fieldSpeedSetChosen(fieldSpeeds[picked]);",
-     "battleSpeedSetChosen(fieldSpeeds[picked]);", "row: choosing 2x calls fieldSpeedSetChosen(2) once"),
-    ("swapped-2x-4x", "row", SECTIONS, "static const int fieldSpeeds[] = {0, 1, 2, 4};",
-     "static const int fieldSpeeds[] = {0, 1, 4, 2};", "row: choosing 2x saves field_speed=2"),
-    ("no-registration", "registry", OPTIONS,
-     '    add("field_speed", N_("Field speed"), [](int) { return fieldSpeedChosen(); },\n'
-     "        [](int, int v) { fieldSpeedSetChosen(v); }, 0, battleSpeedNames, 4, battleSpeedValues);\n", "",
-     "registry: the Field speed row's reset restores Off"),
+    ("battle-setter", "row", OPTIONS, "[](int, int v) { fieldSpeedSetChosen(v); }, 0, battleSpeedNames",
+     "[](int, int v) { battleSpeedSetChosen(v); }, 0, battleSpeedNames",
+     "row: choosing 2x calls fieldSpeedSetChosen(2) once"),
+    ("swapped-2x-4x", "row", OPTIONS, "static const int battleSpeedValues[] = {0, 1, 2, 4};",
+     "static const int battleSpeedValues[] = {0, 1, 4, 2};", "row: choosing 2x saves field_speed=2"),
+    ("no-registration", "registry", OPTIONS, 'add("field_speed", N_("Field speed")',
+     'add("field_speed_unused", N_("Field speed")', "registry: the Field speed row's reset restores Off"),
 ]
 
 
@@ -295,13 +319,16 @@ class Fixtures:
         if p.returncode != 0:
             raise Broken(f"compile of {src.name} failed:\n{p.stderr[-3000:]}")
 
-    def build(self, kind: str, name: str, source: Path) -> tuple[Path, int]:
-        """The fixture over `source` (the production file or a changed copy): its program and its generated stubs."""
+    def build(self, kind: str, name: str, changed: dict[Path, Path] | None = None) -> tuple[Path, int]:
+        """The fixture over its production files (SOURCES), `changed` mapping one to a changed copy: its program and
+        its generated stubs."""
         top = self.work / name
         top.mkdir(parents=True)
         fixture = top / "fixture.cpp"
-        fixture.write_text((ROW_FX if kind == "row" else REGISTRY_FX).replace("@SRC@", str(source)))
-        self.compile(self.cmd[kind], fixture, top / "fixture.o")
+        includes = "\n".join(f'#include "{(changed or {}).get(src, src)}"' for src in SOURCES[kind])
+        fixture.write_text(TEMPLATES[kind].replace("@INCLUDES@", includes))
+        cmd = self.cmd.get(kind, self.cmd["row"])  # (every fixture is compiled as the ui target's files are)
+        self.compile(cmd, fixture, top / "fixture.o")
         exe, stubs = top / "fixture", []
         for _ in range(8):
             objs = [top / "fixture.o", *self.objects]
@@ -311,11 +338,11 @@ class Fixtures:
                     f"\t.text\n\t.globl\t{s}\n\t.type\t{s}, @function\n{s}:\n\tleaq\t.Lname{i}(%rip), %rdi\n"
                     f"\tjmp\tfixtureStub\n\t.section\t.rodata\n.Lname{i}:\n\t.asciz\t\"{s}\"\n"
                     for i, s in enumerate(stubs)) + '\t.section\t.note.GNU-stack,"",@progbits\n')
-                p = run([self.cmd[kind][0], "-c", asm, "-o", top / "stubs.o"], 300)
+                p = run([cmd[0], "-c", asm, "-o", top / "stubs.o"], 300)
                 if p.returncode != 0:
                     raise Broken(f"stubs did not assemble:\n{p.stderr[-2000:]}")
                 objs.append(top / "stubs.o")
-            p = run([self.cmd[kind][0], *LINK_FLAGS, *objs, "-o", exe, *self.libs], 600, cwd=self.build_dir)
+            p = run([cmd[0], *LINK_FLAGS, *objs, "-o", exe, *self.libs], 600, cwd=self.build_dir)
             if p.returncode == 0:
                 return exe, len(stubs)
             new = sorted(set(re.findall(r"undefined (?:reference to|symbol:) [`']?([\w.$]+)", p.stderr)) - set(stubs))
@@ -361,8 +388,9 @@ def row_checks(exe: Path, work: Path, check, kind: str | None) -> str:
     ini = work / "row.ini"
     ini.unlink(missing_ok=True)
     f = play(exe, ini, ["-1"], kind)[0]
-    check(f["rows"] == "1" and f["keys"] == "field_speed" and f["before"] == "Battle speed",
-          "row: Field speed is drawn once, right after Battle speed, with the key field_speed", str(f))
+    check(f["rows"] == "1" and f["keys"] == "field_speed field_speed_key" and f["before"] == "Battle speed",
+          "row: Field speed is drawn once, right after Battle speed, with the keys field_speed and field_speed_key "
+          "(its control's binding)", str(f))
     check(f["id"] == "##field_speed" and f["labels"] == "Off,1x,2x,4x", "row: the dropdown ##field_speed lists Off, 1x, 2x, 4x",
           f"{f['id']} {f['labels']}")
     check(f["preview"] == "Off" and num(f, "fieldSets", "battleSets", "field") == (0, 0, 0) and "field_speed" not in keys(ini),
@@ -373,9 +401,13 @@ def row_checks(exe: Path, work: Path, check, kind: str | None) -> str:
                            "original speed") if w not in text]
     check(not missing, "row: the help names the field, the world map, scenes, dialogue, menus, movies, battles and Off/1x",
           f"missing {missing}: {f['hint']}")
-    promised = [w for w in ("tab", "select", "r2", "l1", "r1", "key", "chord", "button", "pitch", "tempo", "sound", "music")
-                if re.search(rf"\b{w}\b", text)]
-    check(not promised, "row: the help promises no key, chord, sound or hold", f"has {promised}")
+    # The control on the field and the world map (tools/test_field_speed.py tests it): the help names it and
+    # what Select does there meanwhile; unlike Battle speed's, it promises nothing of the sound.
+    control = [w for w in ("tab", "select + r2", "area map", "minimap") if w not in text]
+    check(not control, "row: the help names the control (Tab, Select + R2) and Select's own job there",
+          f"missing {control}: {f['hint']}")
+    promised = [w for w in ("pitch", "tempo", "sound", "music") if re.search(rf"\b{w}\b", text)]
+    check(not promised, "row: the help promises nothing of the sound", f"has {promised}")
 
     body = "# a comment\nbattle_speed=4\nfield_speed=0\nother_key=kept\n"
     ini.write_text(body)
@@ -432,14 +464,25 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
     r = play(exe, ini, ["rowreset=battle_speed battle_speed_key"], kind)[0]
     check(num(r, "result", "battle", "field", "fieldSets") == (1, 0, 4, 0) and keys(ini).get("field_speed") == "4",
           "registry: the Battle speed row's reset leaves field_speed=4")
+    # Faithful is the game as it shipped (options.cpp faithfulValues): both speeds Off, listed and set.
     ini.write_text(body)
-    for name, r in zip(PRESETS, play(exe, ini, [f"preset={p}" for p in PRESETS], kind)):
+    r = play(exe, ini, ["preset=Faithful"], kind)[0]
+    k = keys(ini)
+    check(int(r["result"]) >= 0 and num(r, "field", "battle", "fieldSets", "fieldLast", "battleSets") == (0, 0, 1, 0, 1)
+          and "Field speed: 4x -> Off" in r["lines"] and "Battle speed: 2x -> Off" in r["lines"]
+          and k.get("field_speed") == "0" and k.get("battle_speed") == "0" and k.get("other_key") == "kept",
+          "registry: preset Faithful lists Field speed: 4x -> Off and Battle speed: 2x -> Off, sets each once "
+          "through its setter and saves both 0", f"{r['lines'][:300]}; {k}")
+    # The others name neither speed.
+    ini.write_text(body)
+    others = [p for p in PRESETS if p != "Faithful"]
+    for name, r in zip(others, play(exe, ini, [f"preset={p}" for p in others], kind)):
         check(int(r["result"]) >= 0 and num(r, "field", "battle", "fieldSets", "battleSets") == (4, 2, 0, 0)
               and "Field speed" not in r["lines"] and "Battle speed" not in r["lines"],
               f"registry: preset {name} applied: field 4x and battle 2x kept, neither listed, no speed setter", r["lines"])
     k = keys(ini)
     check(k.get("field_speed") == "4" and k.get("battle_speed") == "2" and k.get("other_key") == "kept",
-          "registry: after the four presets the file still has field_speed=4, battle_speed=2, other_key", str(k))
+          f"registry: after {', '.join(others)} the file still has field_speed=4, battle_speed=2, other_key", str(k))
 
     ini.write_text("battle_speed=2\nfield_speed=2\nother_key=kept\n")
     play(exe, ini, ["savemine"], kind)
@@ -478,11 +521,18 @@ def main() -> int:
         if re.search(rf"^XG_VERSION:\w+={args.ver.upper()}$", cache, re.M) is None:
             raise Broken(f"{build_dir} is not a configured {args.ver.upper()} build")
         work.mkdir(parents=True)
+        # sections.cpp includes the header the ui target generates (port/CMakeLists.txt ui_buildinfo): a
+        # build that has not built ui yet has none. Built under the folder's lock (tools/build_lock.py).
+        with folder_lock(build_dir, "field speed ui"):
+            p = run(["cmake", "--build", build_dir, "--target", "ui_buildinfo"], 900)
+        if p.returncode != 0:
+            raise Broken(f"building ui_buildinfo in {build_dir} failed:\n{(p.stdout + p.stderr)[-2000:]}")
         fixtures = Fixtures(build_dir, work)
-        row, n = fixtures.build("row", "row", SECTIONS)
-        print(f"      row fixture: production sections.cpp, {n} generated stubs; by hand: {HAND_STUBS['row']}")
+        row, n = fixtures.build("row", "row")
+        print(f"      row fixture: production options.cpp and sections.cpp, {n} generated stubs; by hand: "
+              f"{HAND_STUBS['row']}")
         row_keys = row_checks(row, work, check, "row")
-        registry, n = fixtures.build("registry", "registry", OPTIONS)
+        registry, n = fixtures.build("registry", "registry")
         print(f"      registry fixture: production options.cpp, {n} generated stubs; by hand: {HAND_STUBS['registry']}")
         registry_checks(registry, work, check, "registry", row_keys)
         for kind in ("row", "registry"):
@@ -497,7 +547,7 @@ def main() -> int:
             try:
                 copy = work / f"{name}-{path.name}"
                 copy.write_text(text.replace(old, new))
-                exe, _ = fixtures.build(kind, name, copy)
+                exe, _ = fixtures.build(kind, name, {path: copy})
                 missed: list[str] = []
                 quiet = lambda ok, what, detail="": None if ok else missed.append(what)
                 if kind == "row":

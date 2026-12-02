@@ -1,9 +1,3 @@
-#ifndef PC_EFFECT_H
-#define PC_EFFECT_H
-
-/* Display-only counterparts of identified CPU colour effects. Native VRAM,
- * the game's RAM copy and its timing remain authoritative. */
-void pcHiresBattlingCapture(const void* rect);
-void pcHiresBattlingBlur(const void* rect);
-
-#endif
+/* The Enhanced engine compiles the Original's header: one PC hook interface for both
+ * engines (xg-89ft.43). Edit include/pc_effect.h. */
+#include "../../include/pc_effect.h"

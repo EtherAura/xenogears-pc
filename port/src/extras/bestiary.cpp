@@ -1076,13 +1076,7 @@ void opened() {
     S = new State;
     S->view->setInteractive(false);
     S->view->setWholeFit(false); // a battle screen: fills the focused view
-    for (int i = 0; i < 2; i++) {
-        const char* p = cdSwapPath(i);
-        XgDisc* d = p != nullptr && *p ? xgDiscOpen(p, nullptr) : nullptr;
-        int n = d != nullptr ? xgDiscNumber(d) : 0;
-        if (n >= 1 && n <= 2 && S->discs[n - 1] == nullptr) S->discs[n - 1] = d;
-        else xgDiscClose(d);
-    }
+    for (XgDisc* d : openDriveDiscs()) S->discs[xgDiscNumber(d) - 1] = d;
     for (auto& row : S->fieldStory) for (int& v : row) v = -1;
     settingsDescribe("extras_bestiary", "extras_bestiary: what the bestiary shows, all (default) or progress (enemies met and defeated)");
     const char* mode = settingsGet("extras_bestiary");
@@ -1165,131 +1159,134 @@ int findEntry(const char* name) {
     return -1;
 }
 
-bool command(const char* cmd, const char* arg) {
-    if (!strcmp(cmd, "wait")) {
-        while (!S->scanned) stepScan(1000);
-        if (S->entries.empty()) buildEntries();
-        return true;
-    }
-    if (!strcmp(cmd, "page")) {
-        int delta = atoi(arg);
-        if (delta != 1 && delta != -1) return false;
-        showTab((S->tab + delta + TAB_COUNT) % TAB_COUNT);
-        return true;
-    }
-    if (!strcmp(cmd, "tab")) {
-        for (int t = 0; t < TAB_COUNT; t++)
-            if (!strcmp(arg, tabIds[t])) {
-                showTab(t);
-                return true;
+bool waitVerb(const Args&) {
+    while (!S->scanned) stepScan(1000);
+    if (S->entries.empty()) buildEntries();
+    return true;
+}
+bool pageVerb(const Args& a) {
+    if (a.i() == 0) return false;
+    showTab((S->tab + a.i() + TAB_COUNT) % TAB_COUNT);
+    return true;
+}
+bool tabVerb(const Args& a) {
+    showTab(a.i());
+    return true;
+}
+bool modeVerb(const Args& a) {
+    S->progress = a.i() == 1;
+    S->rowsDirty = true;
+    S->detailFor = S->previewFor = -1;
+    return true;
+}
+bool focused() { return S->focused; }
+bool findTextVerb(const Args& a) {
+    snprintf(S->find, sizeof(S->find), "%s", a.text);
+    S->rowsDirty = true;
+    return true;
+}
+// "#n": the n-th enemy row (0 the first), headings not counted; else an enemy's name.
+bool selectVerb(const Args& a) {
+    if (S->rowsDirty) buildRows();
+    int e = -1;
+    if (a.text[0] == '#') {
+        int n = atoi(a.text + 1);
+        for (const Row& r : S->rows)
+            if (r.entry >= 0 && n-- == 0) {
+                e = r.entry;
+                break;
             }
-        return false;
+    } else {
+        e = findEntry(a.text);
     }
-    if (!strcmp(cmd, "mode")) {
-        if (strcmp(arg, "all") && strcmp(arg, "progress")) return false;
-        S->progress = !strcmp(arg, "progress");
-        S->rowsDirty = true;
-        S->detailFor = S->previewFor = -1;
-        return true;
-    }
-    if (!strcmp(cmd, "focus")) {
-        bool on = strcmp(arg, "0") != 0;
-        setFocused(on);
-        return S->focused == on;
-    }
-    if (!strcmp(cmd, "find")) {
-        snprintf(S->find, sizeof(S->find), "%s", arg);
-        S->rowsDirty = true;
-        return true;
-    }
-    if (!strcmp(cmd, "select")) {
-        if (S->rowsDirty) buildRows();
-        int e = -1;
-        if (arg[0] == '#') {
-            int n = atoi(arg + 1); // the n-th enemy row (0 the first), headings not counted
-            for (const Row& r : S->rows)
-                if (r.entry >= 0 && n-- == 0) {
-                    e = r.entry;
-                    break;
-                }
-        } else {
-            e = findEntry(arg);
+    if (e == -1) return false;
+    select(e == -2 ? -1 : e);
+    S->focusList = true;
+    return true;
+}
+bool attackVerb(const Args& a) {
+    if (S->sel < 0) return false;
+    details();
+    int n = a.i(), k = 0;
+    for (const XgBeastAttack& at : S->attacks)
+        if (at.kind != 12 && k++ == n) {
+            if (!playable(at)) return false;
+            followBattle(S->entries[S->sel], &at);
+            return true;
         }
-        if (e == -1) return false;
-        select(e == -2 ? -1 : e);
-        S->focusList = true;
-        return true;
-    }
-    if (!strcmp(cmd, "attack")) {
-        if (S->sel < 0) return false;
-        details();
-        int n = atoi(arg), k = 0;
-        for (const XgBeastAttack& a : S->attacks)
-            if (a.kind != 12 && k++ == n) {
-                if (!playable(a)) return false;
-                followBattle(S->entries[S->sel], &a);
-                return true;
-            }
-        return false;
-    }
-    if (!strcmp(cmd, "catchup")) {
-        int region = regionOf(1) ? regionOf(1) : regionOf(2);
-        fprintf(stderr, "bestiary: caught up %d\n", catchUp(region, atoi(arg)));
-        return true;
-    }
-    if (!strcmp(cmd, "info")) {
-        int named = 0, bosses = 0, placed = 0, metCount = 0;
-        for (const Entry& e : S->entries) {
-            named += !e.name.empty();
-            bosses += e.boss;
-            placed += e.story >= 0;
-            metCount += (stateOf(e) & (XG_BESTIARY_SEEN | XG_BESTIARY_CAUGHT_UP)) != 0;
-        }
-        fprintf(stderr, "bestiary: %zu entries (%d named, %d bosses, %d placed in the story, %d met) from %zu records, %zu places; mode %s\n",
-                S->entries.size(), named, bosses, placed, metCount, S->beasts.size(), S->places.size(), S->progress ? "progress" : "all");
-        if (S->sel >= 0) {
-            const Entry& e = S->entries[S->sel];
-            details();
-            fprintf(stderr, "bestiary: selected %s: %zu records, %zu places, story %d, %zu actions, state %d\n", entryName(e).c_str(),
-                    e.records.size(), e.places.size(), e.story, S->attacks.size(), stateOf(e));
-        }
-        return true;
-    }
-    if (!strcmp(cmd, "dump")) {
-        if (!S->scanned) command("wait", "");
-        FILE* f = fopen(arg, "w");
-        if (!f) return false;
-        for (const Entry& e : S->entries) {
-            const XgBeast& b = shown(e);
-            fprintf(f, "%s|story %d|boss %d|gear %d hp %d atk %d def %d agi %d eth %d edef %d hit %d eva %d|exp %d gold %d|"
-                       "drop %d%% %s, %d%% %s|weak %s%s|res %04x %04x|vis %d|",
-                    entryName(e).c_str(), e.story, e.boss, b.gear, b.hp, b.attack, b.defence, b.agility, b.ether, b.etherDefence,
-                    b.hit, b.evade, b.exp, b.gold, b.drops[0].chance, b.drops[0].name, b.drops[1].chance, b.drops[1].name,
-                    elementList(b.weakness & 0x3F).c_str(), (b.weakness & 0x40) ? " x1.8" : "", b.resist[0], b.resist[1], b.visual);
-            for (int r : e.records) fprintf(f, " d%d/s%d/t%d", S->beasts[r].disc, S->beasts[r].set, S->beasts[r].type);
-            for (int pi : e.places) {
-                const XgBeastPlace& p = S->places[pi].p;
-                if (p.kind == XG_PLACE_WORLD) fprintf(f, "\n    world %d zone %d range %d (%d/%d)", p.world, p.zone, p.range, p.weight, p.total);
-                else fprintf(f, "\n    field %d %s config %d (%d/%d)%s story %d", p.field, p.kind == XG_PLACE_FIELD_RANDOM ? "random" : "scripted",
-                             p.config, p.weight, p.total, p.randomMaybe ? " maybe" : "", S->places[pi].story);
-            }
-            XgBeastAttack attacks[48];
-            int n = xgBeastAttacks(S->discs[b.disc - 1], b.set, b.type, attacks, 48);
-            for (int i = 0; i < n; i++)
-                fprintf(f, "\n    [%d] k%d atk %d anim %d '%s' val %d pow %d el %s fl %04x", attacks[i].script, attacks[i].kind,
-                        attacks[i].attack, attacks[i].animation, attacks[i].name, attacks[i].value, attacks[i].power,
-                        elementList(attacks[i].elements & 0x3F).c_str(), attacks[i].flags);
-            fputc('\n', f);
-        }
-        fclose(f);
-        return true;
-    }
     return false;
 }
+bool catchupVerb(const Args& a) {
+    int region = regionOf(1) ? regionOf(1) : regionOf(2);
+    fprintf(stderr, "bestiary: caught up %d\n", catchUp(region, a.i()));
+    return true;
+}
+bool infoVerb(const Args&) {
+    int named = 0, bosses = 0, placed = 0, metCount = 0;
+    for (const Entry& e : S->entries) {
+        named += !e.name.empty();
+        bosses += e.boss;
+        placed += e.story >= 0;
+        metCount += (stateOf(e) & (XG_BESTIARY_SEEN | XG_BESTIARY_CAUGHT_UP)) != 0;
+    }
+    fprintf(stderr, "bestiary: %zu entries (%d named, %d bosses, %d placed in the story, %d met) from %zu records, %zu places; mode %s\n",
+            S->entries.size(), named, bosses, placed, metCount, S->beasts.size(), S->places.size(), S->progress ? "progress" : "all");
+    if (S->sel >= 0) {
+        const Entry& e = S->entries[S->sel];
+        details();
+        fprintf(stderr, "bestiary: selected %s: %zu records, %zu places, story %d, %zu actions, state %d\n", entryName(e).c_str(),
+                e.records.size(), e.places.size(), e.story, S->attacks.size(), stateOf(e));
+    }
+    return true;
+}
+bool dumpVerb(const Args& a) {
+    if (!S->scanned) waitVerb(a);
+    FILE* f = fopen(a.text, "w");
+    if (!f) return false;
+    for (const Entry& e : S->entries) {
+        const XgBeast& b = shown(e);
+        fprintf(f, "%s|story %d|boss %d|gear %d hp %d atk %d def %d agi %d eth %d edef %d hit %d eva %d|exp %d gold %d|"
+                   "drop %d%% %s, %d%% %s|weak %s%s|res %04x %04x|vis %d|",
+                entryName(e).c_str(), e.story, e.boss, b.gear, b.hp, b.attack, b.defence, b.agility, b.ether, b.etherDefence,
+                b.hit, b.evade, b.exp, b.gold, b.drops[0].chance, b.drops[0].name, b.drops[1].chance, b.drops[1].name,
+                elementList(b.weakness & 0x3F).c_str(), (b.weakness & 0x40) ? " x1.8" : "", b.resist[0], b.resist[1], b.visual);
+        for (int r : e.records) fprintf(f, " d%d/s%d/t%d", S->beasts[r].disc, S->beasts[r].set, S->beasts[r].type);
+        for (int pi : e.places) {
+            const XgBeastPlace& p = S->places[pi].p;
+            if (p.kind == XG_PLACE_WORLD) fprintf(f, "\n    world %d zone %d range %d (%d/%d)", p.world, p.zone, p.range, p.weight, p.total);
+            else fprintf(f, "\n    field %d %s config %d (%d/%d)%s story %d", p.field, p.kind == XG_PLACE_FIELD_RANDOM ? "random" : "scripted",
+                         p.config, p.weight, p.total, p.randomMaybe ? " maybe" : "", S->places[pi].story);
+        }
+        XgBeastAttack attacks[48];
+        int n = xgBeastAttacks(S->discs[b.disc - 1], b.set, b.type, attacks, 48);
+        for (int i = 0; i < n; i++)
+            fprintf(f, "\n    [%d] k%d atk %d anim %d '%s' val %d pow %d el %s fl %04x", attacks[i].script, attacks[i].kind,
+                    attacks[i].attack, attacks[i].animation, attacks[i].name, attacks[i].value, attacks[i].power,
+                    elementList(attacks[i].elements & 0x3F).c_str(), attacks[i].flags);
+        fputc('\n', f);
+    }
+    fclose(f);
+    return true;
+}
+
+const char* const modeIds[] = {"all", "progress"};
+const Verb verbs[] = {
+    {verb::wait, waitVerb},
+    {verb::page, pageVerb},
+    {verb::tab(tabIds), tabVerb},
+    {verbSpec("mode", args(word(modeIds))), modeVerb},
+    {verb::focus, focusVerb<setFocused, focused>},
+    {verbSpec("find", anyText), findTextVerb},     // the list filtered by this text
+    {verbSpec("select", anyText), selectVerb}, // "#<row>" or an enemy's name
+    {verbSpec("attack", args(anyInteger())), attackVerb}, // the selected enemy's n-th action, played
+    {verbSpec("catchup", args(anyInteger())), catchupVerb},
+    {verb::info, infoVerb},
+    {verbSpec("dump", anyText), dumpVerb}, // every entry into this file
+};
 
 const Viewer viewer = {"bestiary", "Bestiary",
                        "Every enemy: its picture, numbers, weaknesses, drops, where it appears and its attacks", 75,
-                       opened, closed, draw, back, command, suspended, resumed};
+                       opened, closed, draw, back, verbs, suspended, resumed};
 } // namespace
 
 XG_EXTRAS_VIEWER(viewer);

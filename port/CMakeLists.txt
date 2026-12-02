@@ -96,6 +96,15 @@ if(XG_DIST)
     endforeach()
 endif()
 
+# XG_TEST_HOOKS: the test hooks, the environment switches only the tests ask for (class test in
+# port/src/system/env_switches.txt: faults and fixtures). Read through env.h's envTest accessors,
+# which a build without them reads as unset without looking: the code behind them goes. Never in
+# a build to hand out (XG_DIST); OFF leaves them out of a development build too.
+option(XG_TEST_HOOKS "the test hooks' environment switches (never with XG_DIST)" ON)
+if(XG_DIST OR NOT XG_TEST_HOOKS)
+    add_compile_definitions(XG_TEST_HOOKS=0)
+endif()
+
 # XG_STATE_SCHEMA: the image's state schema (tools/state_schema.py,
 # port/src/system/stateportable.h), with which a slot this build saves loads
 # in another build of the port and another build's slot loads here. It is read
@@ -205,14 +214,32 @@ else()
 endif()
 set(XG_VERSION "US" CACHE STRING "Game version: US or JP")
 set_property(CACHE XG_VERSION PROPERTY STRINGS US JP)
+# XG_BOTH_RELEASES (xg-nt07): the one executable plays the US and the Japanese discs. The game C is
+# compiled for one release (VERSION_JP), so as with the engines the executable is parts: this US build's
+# two engines and, from two more builds inside this one (<build>/jp and <build>/jp-enhanced, XG_VERSION=JP),
+# the Japanese release's two, whose entries and section tags say so (xenogearsOriginalJpMain, xgjodata_).
+# Its main (src/launcher/engines.c) starts the starting disc's release, then the setting's engine.
+option(XG_BOTH_RELEASES "one executable with both releases' parts (US and JP; with XG_ENGINE=both)" OFF)
+if(XG_BOTH_RELEASES AND NOT XG_ENGINE_PART)
+    message(FATAL_ERROR "XG_BOTH_RELEASES: with XG_ENGINE=both (the executable of parts)")
+endif()
+if(XG_BOTH_RELEASES AND XG_VERSION STREQUAL "JP")
+    string(REPLACE "Main" "JpMain" XG_ENGINE_ENTRY "${XG_ENGINE_ENTRY}")
+    set(XG_ENGINE_TAG "j${XG_ENGINE_TAG}")
+endif()
+if(XG_BOTH_RELEASES AND XG_ENGINE STREQUAL "both" AND NOT XG_VERSION STREQUAL "US")
+    message(FATAL_ERROR "XG_BOTH_RELEASES: the build around the parts is the US one (XG_VERSION=US)")
+endif()
 
 # XG_PIE (xg-mrj.3.3): every object position-independent (-fPIC, without
 # semantic interposition: nothing replaces the program's own functions) and
 # the executable linked as a PIE, the layout an Android app's shared library
-# has; off (the default) keeps the fixed non-PIE executable. A PIE start
-# re-executes itself once without address randomisation (main.c; XG_ASLR=1
-# keeps it), so its addresses, like a non-PIE build's, are the same at every
-# run and save states load across runs.
+# has; off (the default of a development build) keeps the fixed non-PIE
+# executable. A PIE runs at a new address at every start (address space
+# randomisation, xg-89ft.12): a save state from an earlier run converts, one
+# without a safe point holds for its run only (main.c; XG_FIXED_ADDRESSES=1
+# keeps every run at the same addresses). On in every Linux build to hand out
+# (XG_DIST below).
 option(XG_PIE "position-independent code, a PIE executable (the Android layout)" OFF)
 # XG_SHARED: the game as a shared library (libxenogears.so, -Bsymbolic, only
 # its entry exported) and a small launcher executable that calls it
@@ -227,6 +254,13 @@ if(XG_ENGINE_PART AND (XG_SHARED OR ANDROID OR APPLE))
         "libraries (tools/build_android.sh).")
 endif()
 if(XG_SHARED OR APPLE)
+    set(XG_PIE ON)
+endif()
+# Linux releases (the tarball, the .deb, Arch, Gentoo: each sets XG_DIST, by
+# XG_PACKAGE_VERSION or outright) are position-independent and randomised
+# (xg-89ft.12: the state gates pass at random addresses). Windows and FreeBSD
+# keep their fixed layouts for now.
+if(XG_DIST AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
     set(XG_PIE ON)
 endif()
 if(XG_PIE)
@@ -256,229 +290,230 @@ endif()
 
 find_package(SDL3 REQUIRED CONFIG)
 
+# ---- The port's unit tests ------------------------------------------------------------------------------------
+# Every test is an executable of xg_port_test (here, the gameplay tests' xg_gameplay_test below and the menu's
+# further down) or of src/gpu/gpu.cmake and src/extras/extras.cmake, and every one is a line of port/tests.txt,
+# the list tools/port_tests.py builds and runs from: the end of this file stops the configuration when a test
+# target is not there or a name there is no target (xg-89ft.54).
+#
+#   xg_port_test(<name> <sources...> [PORT <files...>] [LIBS <libraries...>] [INCLUDES <folders...>]
+#                [DEFINES <definitions...>] [OPTIONS <options...>] [LINK_OPTIONS <options...>]
+#                [VERSION US|JP] [GC] [CXX])
+#
+# A test compiles as the platform layer does: port/src and the game's headers, PLATFORM_PC and
+# VERSION_<XG_VERSION> (VERSION: another region's, for a test of that region's code in every build),
+# -fno-strict-aliasing and the Windows bitfield layout. It is not built by default. PORT: the platform layer's
+# files it links (port/src but game/, ui/ and launcher/, and port/third_party), each compiled once for all the
+# tests, in the object library port_test_code, with those options and none of the build's own choices (its
+# folder, its engine, the updater): a test links the objects it names. Its sources: the test, and what it
+# compiles itself with its own options: a file it includes whole, the game's C, a file built for one region,
+# and the files of the tests that a tool builds again from their commands with one line changed
+# (tools/test_story_battle_speed.py, tools/test_field_speed.py). GC: each function and datum in a section of its
+# own, and the link drops what the checks never reach, callees that are missing too (on ELF hosts: GNU ld for
+# PE resolves every input section). CXX: C++17. Options and libraries that hold a list in a generator
+# expression go on the target after the call.
+add_library(port_test_code OBJECT EXCLUDE_FROM_ALL)
+target_include_directories(port_test_code PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/puff")
+target_compile_definitions(port_test_code PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
+# (each function in its own section too, for the tests that link with GC)
+target_compile_options(port_test_code PRIVATE -fno-strict-aliasing ${XG_WIN32_LAYOUT_OPTIONS}
+    -ffunction-sections -fdata-sections)
+target_link_libraries(port_test_code PRIVATE SDL3::SDL3)
+set_property(GLOBAL PROPERTY XG_PORT_TEST_CODE "")
+
+function(xg_port_test name)
+    cmake_parse_arguments(T "GC;CXX" "VERSION" "PORT;LIBS;INCLUDES;DEFINES;OPTIONS;LINK_OPTIONS" ${ARGN})
+    if(NOT T_VERSION)
+        set(T_VERSION ${XG_VERSION})
+    endif()
+    get_property(compiled GLOBAL PROPERTY XG_PORT_TEST_CODE)
+    set(objects)
+    foreach(file IN LISTS T_PORT)
+        if(NOT file MATCHES "^(src|third_party)/.*\\.c$" OR file MATCHES "^src/(game|ui|launcher)/")
+            message(FATAL_ERROR "xg_port_test(${name}): PORT ${file} is not a C file of the platform layer "
+                "(port/src but game/, ui/ and launcher/, or port/third_party), named from port/")
+        endif()
+        if(NOT file IN_LIST compiled)
+            target_sources(port_test_code PRIVATE "${file}")
+            set_property(GLOBAL APPEND PROPERTY XG_PORT_TEST_CODE "${file}")
+            list(APPEND compiled "${file}")
+        endif()
+        # Its object alone: CMake names it after the file (.../port_test_code.dir/[./]<file>.o, .obj on Windows).
+        string(REGEX REPLACE "([][+.*()^$?|\\\\])" "\\\\\\1" pattern "${file}")
+        list(APPEND objects "$<FILTER:$<TARGET_OBJECTS:port_test_code>,INCLUDE,/port_test_code\\.dir/(\\./)?${pattern}\\.(o|obj)$>")
+    endforeach()
+    add_executable(${name} EXCLUDE_FROM_ALL ${T_UNPARSED_ARGUMENTS} ${objects})
+    target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include" ${T_INCLUDES})
+    target_compile_definitions(${name} PRIVATE PLATFORM_PC VERSION_${T_VERSION} ${T_DEFINES})
+    target_compile_options(${name} PRIVATE -fno-strict-aliasing ${XG_WIN32_LAYOUT_OPTIONS} ${T_OPTIONS})
+    if(T_GC)
+        target_compile_options(${name} PRIVATE -ffunction-sections -fdata-sections)
+        target_link_options(${name} PRIVATE -Wl,--gc-sections)
+    endif()
+    if(T_LINK_OPTIONS)
+        target_link_options(${name} PRIVATE ${T_LINK_OPTIONS})
+    endif()
+    if(T_CXX)
+        target_compile_features(${name} PRIVATE cxx_std_17)
+    endif()
+    if(T_LIBS)
+        target_link_libraries(${name} PRIVATE ${T_LIBS})
+    endif()
+endfunction()
+
 # Synthetic raw images: identity, file-table bounds, pairing and rejected swaps.
-add_executable(disc_verifytest EXCLUDE_FROM_ALL src/cd/test/verifytest.c src/cd/verify.c
-    src/cd/disc.c src/cd/swap.c src/system/settings.c)
-target_include_directories(disc_verifytest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_link_libraries(disc_verifytest PRIVATE SDL3::SDL3)
+xg_port_test(disc_verifytest src/cd/test/verifytest.c
+    PORT src/cd/verify.c src/cd/disc.c src/cd/swap.c src/system/settings.c LIBS SDL3::SDL3)
 
 # The game's data from a modified disc (system/gamedata.c, xg-mrj.4.9) on synthetic images: what loads, what is
 # reported, what is refused.
-add_executable(gamedatatest EXCLUDE_FROM_ALL src/system/test/gamedatatest.c src/system/gamedata.c src/cd/verify.c
-    src/cd/disc.c src/system/settings.c src/system/perfectworks.c src/system/pwsig.c)
-target_include_directories(gamedatatest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_link_libraries(gamedatatest PRIVATE SDL3::SDL3)
+xg_port_test(gamedatatest src/system/test/gamedatatest.c PORT src/system/gamedata.c src/cd/verify.c src/cd/disc.c
+    src/system/settings.c src/system/perfectworks.c src/system/pwsig.c LIBS SDL3::SDL3)
 
 # The setup screen's discovery (images and BIOS in folders) on synthetic images.
-add_executable(disc_setuptest EXCLUDE_FROM_ALL src/cd/test/setuptest.c src/cd/setup.c src/cd/verify.c
-    src/cd/disc.c src/system/settings.c)
-target_include_directories(disc_setuptest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_link_libraries(disc_setuptest PRIVATE SDL3::SDL3)
+xg_port_test(disc_setuptest src/cd/test/setuptest.c
+    PORT src/cd/setup.c src/cd/verify.c src/cd/disc.c src/system/settings.c LIBS SDL3::SDL3)
 
-# Regional voice bundles and XA routing, using the player's original discs.
-add_executable(regional_audiotest EXCLUDE_FROM_ALL src/cd/test/regionaltest.c
-    src/cd/regional.c src/cd/disc.c src/cd/verify.c src/cd/xa.c src/system/settings.c)
-target_include_directories(regional_audiotest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(regional_audiotest PRIVATE PLATFORM_PC VERSION_US)
-target_link_libraries(regional_audiotest PRIVATE SDL3::SDL3)
+# Regional voice bundles and XA routing, using the player's original discs (regional.c's US build in every
+# build).
+xg_port_test(regional_audiotest src/cd/test/regionaltest.c src/cd/regional.c VERSION US
+    PORT src/cd/disc.c src/cd/verify.c src/cd/xa.c src/system/settings.c LIBS SDL3::SDL3)
 
 # The movies' video from another image (xg-ga3x.1), using the player's discs
 # and a translation's patched copies: movievideotest <running> <source>.
-add_executable(movievideotest EXCLUDE_FROM_ALL src/cd/test/movievideotest.c
-    src/cd/movievideo.c src/cd/disc.c src/cd/verify.c src/system/settings.c)
-target_include_directories(movievideotest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(movievideotest PRIVATE PLATFORM_PC VERSION_US)
-target_link_libraries(movievideotest PRIVATE SDL3::SDL3)
+xg_port_test(movievideotest src/cd/test/movievideotest.c VERSION US
+    PORT src/cd/movievideo.c src/cd/disc.c src/cd/verify.c src/system/settings.c LIBS SDL3::SDL3)
 
 # The CD drive's timing model on a synthetic disc and a stepped clock.
-add_executable(cd_drivetest EXCLUDE_FROM_ALL src/cd/test/drivetest.c src/cd/drive.c src/cd/disc.c
-    src/system/settings.c src/system/speedup.c)
-target_include_directories(cd_drivetest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(cd_drivetest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_link_libraries(cd_drivetest PRIVATE m SDL3::SDL3)
+xg_port_test(cd_drivetest src/cd/test/drivetest.c
+    PORT src/cd/drive.c src/cd/disc.c src/system/settings.c src/system/speedup.c LIBS m SDL3::SDL3)
 
 # Disposable files and SDL virtual devices; no game data or GPU needed.
-add_executable(card_historytest EXCLUDE_FROM_ALL src/card/test/historytest.c
-    src/card/image.c src/system/settings.c)
-target_include_directories(card_historytest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(card_historytest PRIVATE SDL3::SDL3)
-add_executable(card_biostest EXCLUDE_FROM_ALL src/card/test/biostest.c
-    src/card/bu.c src/card/fs.c src/card/image.c src/system/settings.c src/system/speedup.c)
-target_include_directories(card_biostest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(card_biostest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_link_libraries(card_biostest PRIVATE SDL3::SDL3)
-add_executable(card_speeduptest EXCLUDE_FROM_ALL src/card/test/speeduptest.c
-    src/card/bu.c src/card/fs.c src/card/image.c src/system/settings.c src/system/speedup.c)
-target_include_directories(card_speeduptest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(card_speeduptest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_link_libraries(card_speeduptest PRIVATE SDL3::SDL3)
+xg_port_test(card_historytest src/card/test/historytest.c PORT src/card/image.c src/system/settings.c
+    LIBS SDL3::SDL3)
+xg_port_test(card_biostest src/card/test/biostest.c
+    PORT src/card/bu.c src/card/fs.c src/card/image.c src/system/settings.c src/system/speedup.c LIBS SDL3::SDL3)
+xg_port_test(card_speeduptest src/card/test/speeduptest.c
+    PORT src/card/bu.c src/card/fs.c src/card/image.c src/system/settings.c src/system/speedup.c LIBS SDL3::SDL3)
 # The save reader and the party record (card/saves.c, party.c, xg-htn.35.143) on synthetic saves.
-add_executable(card_savestest EXCLUDE_FROM_ALL src/card/test/savestest.c src/card/saves.c src/card/party.c
-    src/card/fs.c src/card/mcs.c src/card/image.c src/card/savecheck.c src/system/settings.c)
-target_include_directories(card_savestest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(card_savestest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_compile_options(card_savestest PRIVATE -fno-strict-aliasing)
-target_link_libraries(card_savestest PRIVATE SDL3::SDL3)
+xg_port_test(card_savestest src/card/test/savestest.c PORT src/card/saves.c src/card/party.c src/card/fs.c
+    src/card/mcs.c src/card/image.c src/card/savecheck.c src/system/settings.c LIBS SDL3::SDL3)
 # The whole-save range check (card/savecheck.c, xg-89ft.8) on a synthetic save, and the imports it refuses.
-add_executable(card_savechecktest EXCLUDE_FROM_ALL src/card/test/savechecktest.c src/card/savecheck.c
-    src/card/saves.c src/card/fs.c src/card/mcs.c src/card/image.c src/system/settings.c)
-target_include_directories(card_savechecktest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(card_savechecktest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_compile_options(card_savechecktest PRIVATE -Wall -Wextra -Wno-unused-parameter)
-target_link_libraries(card_savechecktest PRIVATE SDL3::SDL3)
-add_executable(pad_profiletest EXCLUDE_FROM_ALL src/system/test/padtest.c
-    src/system/pad.c src/system/mouse.c src/system/touch.c src/system/rumble.c src/system/settings.c)
-target_include_directories(pad_profiletest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(pad_profiletest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_link_libraries(pad_profiletest PRIVATE SDL3::SDL3)
-add_executable(touchtest EXCLUDE_FROM_ALL src/system/test/touchtest.c src/system/touch.c src/system/settings.c)
-target_include_directories(touchtest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(touchtest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_link_libraries(touchtest PRIVATE SDL3::SDL3 m)
-add_executable(rumbletest EXCLUDE_FROM_ALL src/system/test/rumbletest.c src/system/rumble.c src/system/settings.c)
-target_include_directories(rumbletest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(rumbletest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_link_libraries(rumbletest PRIVATE SDL3::SDL3)
-add_executable(spu_outputtest EXCLUDE_FROM_ALL src/spu/test/outputtest.c src/system/settings.c)
-target_include_directories(spu_outputtest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(spu_outputtest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_link_libraries(spu_outputtest PRIVATE SDL3::SDL3)
+xg_port_test(card_savechecktest src/card/test/savechecktest.c PORT src/card/savecheck.c src/card/saves.c
+    src/card/fs.c src/card/mcs.c src/card/image.c src/system/settings.c
+    OPTIONS -Wall -Wextra -Wno-unused-parameter LIBS SDL3::SDL3)
+xg_port_test(pad_profiletest src/system/test/padtest.c PORT src/system/pad.c src/system/mouse.c src/system/touch.c
+    src/system/rumble.c src/system/settings.c LIBS SDL3::SDL3)
+xg_port_test(touchtest src/system/test/touchtest.c PORT src/system/touch.c src/system/settings.c
+    LIBS SDL3::SDL3 m)
+xg_port_test(rumbletest src/system/test/rumbletest.c PORT src/system/rumble.c src/system/settings.c LIBS SDL3::SDL3)
+xg_port_test(spu_outputtest src/spu/test/outputtest.c PORT src/system/settings.c LIBS SDL3::SDL3)
+# The arena's match rules for custom teams (system/arena_rules.c): the disc's catalog, each side's
+# cap, the teams a review needs, confirming on one machine and the online lobby's outcome.
+xg_port_test(arenarulestest src/system/test/arenarulestest.c PORT src/system/arena_rules.c LIBS SDL3::SDL3)
 # Netplay's protocol and lockstep over a loopback pair (system/netplay_core.c).
-add_executable(netplaytest EXCLUDE_FROM_ALL src/system/test/netplaytest.c src/system/netplay_core.c src/system/net.c
-    src/system/settings.c)
-target_include_directories(netplaytest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(netplaytest PRIVATE SDL3::SDL3)
-if(WIN32)
-    target_link_libraries(netplaytest PRIVATE ws2_32)
-endif()
+xg_port_test(netplaytest src/system/test/netplaytest.c PORT src/system/netplay_core.c src/system/net.c
+    src/system/settings.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
 # MDEC decoder: measured vectors; given the four disc images, retail movie frames.
-add_executable(mdectest EXCLUDE_FROM_ALL src/mdec/test/mdectest.c src/mdec/mdec.c src/mdec/vlc.c)
-target_include_directories(mdectest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(mdectest PRIVATE PLATFORM_PC)
+xg_port_test(mdectest src/mdec/test/mdectest.c PORT src/mdec/mdec.c src/mdec/vlc.c)
 # Save states (port/src/system/savestate.h): the codec on memory-like data and damaged input.
-add_executable(state_codectest EXCLUDE_FROM_ALL src/system/test/statecodectest.c src/system/statecodec.c)
-add_executable(stateschematest EXCLUDE_FROM_ALL src/system/test/stateschematest.c src/system/stateschema.c
-    src/system/json.c src/system/statecodec.c)
+xg_port_test(state_codectest src/system/test/statecodectest.c PORT src/system/statecodec.c)
+xg_port_test(stateschematest src/system/test/stateschematest.c
+    PORT src/system/stateschema.c src/system/json.c src/system/statecodec.c)
 # statecanon.py convert in C (system/stateconvert.c): two small layouts of one program; with a state pair,
 # the conversion tools/test_stateconvert_c.py compares with statecanon's.
-add_executable(stateconverttest EXCLUDE_FROM_ALL src/system/test/stateconverttest.c src/system/stateconvert.c
-    src/system/stateschema.c src/system/json.c src/system/statecodec.c)
-add_executable(rewindpacktest EXCLUDE_FROM_ALL src/system/test/rewindpacktest.c src/system/statecodec.c)
+xg_port_test(stateconverttest src/system/test/stateconverttest.c
+    PORT src/system/stateconvert.c src/system/stateschema.c src/system/json.c src/system/statecodec.c)
+xg_port_test(rewindpacktest src/system/test/rewindpacktest.c PORT src/system/statecodec.c LIBS SDL3::SDL3 m)
 # The state file's header (the engine id, region, disc, app version), thumbnail and body round trip.
-add_executable(statefiletest EXCLUDE_FROM_ALL src/system/test/statefiletest.c src/system/statefile.c
-    src/system/statecodec.c src/system/settings.c src/system/release.c)
+xg_port_test(statefiletest src/system/test/statefiletest.c PORT src/system/statefile.c src/system/statecodec.c
+    src/system/settings.c src/system/release.c third_party/monocypher/monocypher.c LIBS SDL3::SDL3 m)
 # Which release a copy is (release.c, xg-4oq.14.1): versions, release files, the state header's version.
-add_executable(releasetest EXCLUDE_FROM_ALL src/system/test/releasetest.c src/system/release.c
-    src/system/statefile.c src/system/statecodec.c src/system/settings.c)
+xg_port_test(releasetest src/system/test/releasetest.c PORT src/system/release.c src/system/statefile.c
+    src/system/statecodec.c src/system/settings.c third_party/monocypher/monocypher.c LIBS SDL3::SDL3 m)
 # A release's update manifest and its Ed25519 signature (update/update_manifest.c, xg-4oq.14.2;
 # Monocypher, port/third_party/monocypher): RFC 8032's vectors, a signed fixture, refusals.
-add_executable(updatemanifesttest EXCLUDE_FROM_ALL src/update/test/updatemanifesttest.c src/update/update_manifest.c
-    src/system/release.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c)
-target_include_directories(updatemanifesttest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher")
+xg_port_test(updatemanifesttest src/update/test/updatemanifesttest.c PORT src/update/update_manifest.c
+    src/system/release.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
+    INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher" LIBS SDL3::SDL3 m)
 # The update check (update/update_check.c, xg-4oq.14.3) with a fake fetcher: the setting, the daily
 # rule, a manifest judged (newer, latest, skipped, switched off, untrusted), no request when off.
 # With "--fetch URL" it fetches through this system's own fetcher (update_fetch.c) instead.
-add_executable(updatechecktest EXCLUDE_FROM_ALL src/update/test/updatechecktest.c src/update/update_check.c
+xg_port_test(updatechecktest src/update/test/updatechecktest.c PORT src/update/update_check.c
     src/update/update_fetch.c src/update/update_manifest.c src/system/release.c src/system/settings.c
-    third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c)
-target_include_directories(updatechecktest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher")
-if(WIN32)
-    target_link_libraries(updatechecktest PRIVATE winhttp)
-endif()
+    third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
+    INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher" LIBS SDL3::SDL3 m $<$<BOOL:${WIN32}>:winhttp>)
 # The one-click update (update/update_install.c, update_archive.c with puff, xg-4oq.14.4): zip and
 # tar.gz read and refused, the download checked, files unpacked beside a copy and swapped, undone,
 # finished after a crash, tidied; with a fake fetcher and download, in a folder of its own.
 # "--unpack ARCHIVE" lists an archive as the updater reads it (tools/test_update_install.py).
-add_executable(updateinstalltest EXCLUDE_FROM_ALL src/update/test/updateinstalltest.c src/update/update_install.c
+xg_port_test(updateinstalltest src/update/test/updateinstalltest.c PORT src/update/update_install.c
     src/update/update_archive.c src/update/update_check.c src/update/update_fetch.c src/update/update_manifest.c
     src/system/release.c src/system/settings.c src/system/engine.c third_party/puff/puff.c
-    third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c)
-target_include_directories(updateinstalltest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher"
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/puff")
+    third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
+    INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/puff"
+    LIBS SDL3::SDL3 m)
 if(WIN32)
     target_link_libraries(updateinstalltest PRIVATE winhttp ole32)
 endif()
-add_executable(seamreusetest EXCLUDE_FROM_ALL src/gpu/test/seamreusetest.c)
-add_executable(spansteptest EXCLUDE_FROM_ALL src/gpu/test/spansteptest.c)
-add_executable(battlepacingtest EXCLUDE_FROM_ALL src/system/test/battlepacingtest.c
-    src/system/libetc.c src/system/speedup.c src/system/settings.c)
+# These two include gp0.c whole and link only what their checks reach: GC drops the functions whose callees
+# (Vulkan, texture, VRAM layers) are undefined. Load-bearing: GNU ld for ELF and lld only resolve the
+# sections they keep, GNU ld for PE (MinGW) resolves every input section, so these link on ELF hosts only.
+# rewindpacktest and battlepacingtest define their unreached callees instead and link everywhere without it.
+xg_port_test(seamreusetest src/gpu/test/seamreusetest.c GC LIBS SDL3::SDL3 m)
+xg_port_test(spansteptest src/gpu/test/spansteptest.c GC LIBS SDL3::SDL3 m)
+xg_port_test(battlepacingtest src/system/test/battlepacingtest.c
+    PORT src/system/libetc.c src/system/speedup.c src/system/settings.c LIBS SDL3::SDL3 m)
 # hw.c's host presentation budget on the real clock (includes hw.c whole).
-add_executable(hostpolltest EXCLUDE_FROM_ALL src/system/test/hostpolltest.c)
+xg_port_test(hostpolltest src/system/test/hostpolltest.c LIBS SDL3::SDL3 m)
 # The game's identity in a save's free tail (gameid.c).
-add_executable(gameidtest EXCLUDE_FROM_ALL src/system/test/gameidtest.c src/system/gameid.c)
+xg_port_test(gameidtest src/system/test/gameidtest.c PORT src/system/gameid.c LIBS SDL3::SDL3 m)
 # Saves backup (system/backup.c): a folder into a .zip and back; damaged archives refused.
-add_executable(backuptest EXCLUDE_FROM_ALL src/system/test/backuptest.c src/system/backup.c)
+xg_port_test(backuptest src/system/test/backuptest.c PORT src/system/backup.c LIBS SDL3::SDL3 m)
 # Battle speed (xg-mrj.2): hw.c's audio clock, libapi.c's root counter 2 and
 # battlespeed.c's decisions (includes the three whole); gameplay.c's enemy-info
-# Select rule beside its chord.
-add_executable(battlespeedtest EXCLUDE_FROM_ALL src/system/test/battlespeedtest.c src/system/settings.c
-    src/system/gameplay.c)
+# Select rule beside its chord. (settings.c and gameplay.c compiled here:
+# tools/test_story_battle_speed.py builds its own test with these commands.)
+xg_port_test(battlespeedtest src/system/test/battlespeedtest.c src/system/settings.c src/system/gameplay.c
+    LIBS SDL3::SDL3 m)
 # The stall watchdog in the app's background (stall.c, xg-mrj.3.19): SDL's
 # lifecycle events, polls without a thread or a clock.
-add_executable(stallwatchtest EXCLUDE_FROM_ALL src/system/test/stallwatchtest.c src/system/stall.c)
+xg_port_test(stallwatchtest src/system/test/stallwatchtest.c PORT src/system/stall.c LIBS SDL3::SDL3 m)
 # The dialogue backlog's capture (backlog.c, xg-htn.57): the printer's calls
 # as dialog.c makes them, the screens, captions, its controls.
-add_executable(backlogtest EXCLUDE_FROM_ALL src/system/test/backlogtest.c src/system/backlog.c src/system/settings.c)
+xg_port_test(backlogtest src/system/test/backlogtest.c PORT src/system/backlog.c src/system/settings.c
+    LIBS SDL3::SDL3 m)
 # Save states from the gamepad (statepad.c, xg-dv76): Select+R1 and Select+L1 with the setting on,
 # and Select kept from the game as a chord's (includes statepad.c and selectchord.c whole).
-add_executable(statepadtest EXCLUDE_FROM_ALL src/system/test/statepadtest.c src/system/settings.c)
-foreach(tool rewindpacktest statefiletest releasetest updatemanifesttest updatechecktest updateinstalltest seamreusetest spansteptest battlepacingtest hostpolltest gameidtest battlespeedtest backuptest stallwatchtest backlogtest statepadtest)
-    target_include_directories(${tool} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-    target_compile_definitions(${tool} PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-    target_compile_options(${tool} PRIVATE -fno-strict-aliasing)
-    target_link_libraries(${tool} PRIVATE SDL3::SDL3 m)
-endforeach()
-# These two include gp0.c whole and link only what their checks reach:
-# --gc-sections drops the functions whose callees (Vulkan, texture, VRAM
-# layers) are undefined. Load-bearing: GNU ld for ELF and lld only resolve the
-# sections they keep, GNU ld for PE (MinGW) resolves every input section, so
-# these link on ELF hosts only. rewindpacktest and battlepacingtest define
-# their unreached callees instead and link everywhere without it.
-foreach(tool seamreusetest spansteptest)
-    target_compile_options(${tool} PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(${tool} PRIVATE -Wl,--gc-sections)
-endforeach()
-add_executable(gte_precisiontest EXCLUDE_FROM_ALL src/gte/test/precisiontest.c src/gte/gte.c src/gte/precision.c)
-target_include_directories(gte_precisiontest PRIVATE "${XG_GAME_ROOT}/include")
-target_compile_definitions(gte_precisiontest PRIVATE PLATFORM_PC)
-target_link_libraries(gte_precisiontest PRIVATE m)
-add_executable(model_geometrytest EXCLUDE_FROM_ALL src/game/main/test/geometrytest.c
-    src/game/main/render.c src/gte/gte.c src/gte/precision.c)
-target_include_directories(model_geometrytest PRIVATE "${XG_GAME_ROOT}/include")
-target_compile_definitions(model_geometrytest PRIVATE PLATFORM_PC)
-target_compile_options(model_geometrytest PRIVATE -fno-strict-aliasing)
-target_link_libraries(model_geometrytest PRIVATE m)
-add_executable(thin_geometrytest EXCLUDE_FROM_ALL src/game/main/test/thin_geometrytest.c
+xg_port_test(statepadtest src/system/test/statepadtest.c PORT src/system/settings.c LIBS SDL3::SDL3 m)
+xg_port_test(gte_precisiontest src/gte/test/precisiontest.c PORT src/gte/gte.c src/gte/precision.c LIBS m)
+# The GTE and LIBGTE against results measured in the Beetle PSX core (gte_vectors.inc, from tools/beetle_gte.py).
+xg_port_test(gte_vectortest src/gte/test/vectortest.c PORT src/gte/gte.c src/gte/precision.c src/gte/libgte.c
+    LIBS m)
+xg_port_test(model_geometrytest src/game/main/test/geometrytest.c src/game/main/render.c
+    PORT src/gte/gte.c src/gte/precision.c LIBS m)
+# (the game's C and the GTE it calls compiled here, each function in its own section)
+xg_port_test(thin_geometrytest src/game/main/test/thin_geometrytest.c
     src/game/battling/ground.c src/game/battling/shadow.c src/game/worldmap/ground.c
     "${XG_GAME_ROOT}/src/main/light.c" "${XG_GAME_ROOT}/src/battle/b_800B15D8.c"
-    src/system/memory.c src/gte/libgte.c src/gte/gte.c src/gte/precision.c)
-target_include_directories(thin_geometrytest PRIVATE "${XG_GAME_ROOT}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_compile_definitions(thin_geometrytest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_compile_options(thin_geometrytest PRIVATE -fno-strict-aliasing -ffunction-sections -fdata-sections
-    $<$<PLATFORM_ID:Windows>:-mno-ms-bitfields;-mcmodel=small;-fno-asynchronous-unwind-tables;-fno-unwind-tables>)
-target_link_options(thin_geometrytest PRIVATE -Wl,--gc-sections)
-target_link_libraries(thin_geometrytest PRIVATE m)
-add_executable(slidestacktest EXCLUDE_FROM_ALL src/game/field/test/slidestacktest.c
+    src/system/memory.c src/gte/libgte.c src/gte/gte.c src/gte/precision.c GC LIBS m)
+if(WIN32)
+    target_compile_options(thin_geometrytest PRIVATE -mcmodel=small -fno-asynchronous-unwind-tables -fno-unwind-tables)
+endif()
+xg_port_test(slidestacktest src/game/field/test/slidestacktest.c
     src/game/field/slidestack.c src/game/main/retailheap.c)
-target_include_directories(slidestacktest PRIVATE "${XG_GAME_ROOT}/include")
-target_compile_definitions(slidestacktest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-add_executable(retailheaptest EXCLUDE_FROM_ALL src/game/main/test/retailheaptest.c)
-target_include_directories(retailheaptest PRIVATE "${XG_GAME_ROOT}/include")
-target_compile_definitions(retailheaptest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-add_executable(gallery_mediatest EXCLUDE_FROM_ALL src/extras/test/mediatest.c src/extras/gallery_refs.c)
-target_include_directories(gallery_mediatest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-add_executable(gallery_battletest EXCLUDE_FROM_ALL src/extras/test/battletest.c src/extras/gallery_battle.c)
-target_include_directories(gallery_battletest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-add_executable(gallery_scenetest EXCLUDE_FROM_ALL src/extras/test/scenetest.c
-    src/extras/gallery_scene.c src/system/options.c)
-target_include_directories(gallery_scenetest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(gallery_scenetest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_link_libraries(gallery_scenetest PRIVATE SDL3::SDL3)
+xg_port_test(retailheaptest src/game/main/test/retailheaptest.c)
+xg_port_test(gallery_mediatest src/extras/test/mediatest.c PORT src/extras/gallery_refs.c)
+xg_port_test(gallery_battletest src/extras/test/battletest.c PORT src/extras/gallery_battle.c)
+xg_port_test(gallery_scenetest src/extras/test/scenetest.c PORT src/extras/gallery_scene.c src/system/options.c
+    LIBS SDL3::SDL3)
 
 # Gameplay tests drive real game C with synthetic state. xg_gameplay_code
-# compiles game files like the game; xg_gameplay_test links a test with the
-# gameplay and settings code and, off Windows, the GAME object libraries and
-# HOST sources it needs (--gc-sections drops the rest of each overlay).
+# compiles game files like the game; xg_gameplay_test is an xg_port_test of a
+# test with the gameplay and settings code (PORT: more of the platform layer)
+# and, off Windows, the GAME object libraries and HOST files of the platform
+# layer it needs (GC drops the rest of each overlay).
 function(xg_gameplay_code name)
     add_library(${name} OBJECT EXCLUDE_FROM_ALL ${ARGN})
     target_include_directories(${name} PRIVATE "${XG_GAME_ROOT}/include")
@@ -488,38 +523,35 @@ function(xg_gameplay_code name)
 endfunction()
 
 function(xg_gameplay_test name)
-    cmake_parse_arguments(T "" "" "SOURCES;GAME;HOST" ${ARGN})
-    add_executable(${name} EXCLUDE_FROM_ALL ${T_SOURCES} src/system/gameplay.c src/system/settings.c)
+    cmake_parse_arguments(T "" "" "SOURCES;PORT;GAME;HOST" ${ARGN})
+    set(game)
     if(NOT WIN32)
         foreach(lib IN LISTS T_GAME)
-            target_sources(${name} PRIVATE $<TARGET_OBJECTS:${lib}>)
+            list(APPEND game $<TARGET_OBJECTS:${lib}>)
         endforeach()
-        target_sources(${name} PRIVATE ${T_HOST})
+        list(APPEND T_PORT ${T_HOST})
     endif()
-    target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-    target_compile_definitions(${name} PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-    target_compile_options(${name} PRIVATE -fno-pie ${XG_WIN32_LAYOUT_OPTIONS})
-    target_link_options(${name} PRIVATE -Wl,--gc-sections $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
-    target_link_libraries(${name} PRIVATE SDL3::SDL3)
+    xg_port_test(${name} ${T_SOURCES} ${game} PORT src/system/gameplay.c src/system/settings.c ${T_PORT}
+        GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS SDL3::SDL3)
 endfunction()
 
 # The field/world-map encounter countdowns.
 xg_gameplay_code(gameplay_encounter_code "${XG_GAME_ROOT}/src/field/f_80078B5C.c" "${XG_GAME_ROOT}/src/worldmap/w_800736DC.c")
 # The world map's encounter timer asks for Perfect Works' half encounters and story mode (system/perfectworks.c).
-xg_gameplay_test(gameplay_encountertest SOURCES src/system/test/gameplaytest.c src/system/perfectworks.c
-    src/system/pwsig.c GAME gameplay_encounter_code)
+xg_gameplay_test(gameplay_encountertest SOURCES src/system/test/gameplaytest.c
+    PORT src/system/perfectworks.c src/system/pwsig.c GAME gameplay_encounter_code)
 
 # Perfect Works Build's battle rules (port/src/game/battle/pwb_*.c): the battle's C calls them, so the tests that
 # link the battle's C link them and the switchboard too (port/src/system/perfectworks.c).
 xg_gameplay_code(gameplay_pwb_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/pwb_rules.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/pwb_battle.c")
-set(XG_PW_TEST_SOURCES src/system/perfectworks.c src/system/pwsig.c)
+set(XG_PW_TEST_PORT src/system/perfectworks.c src/system/pwsig.c)
 
 # Enemy stats at battle load and their native HP damage/healing paths.
 xg_gameplay_code(gameplay_combat_code "${XG_GAME_ROOT}/src/battle_loader/bld_801E4048.c"
     "${XG_GAME_ROOT}/src/battle/b_80085350.c" "${XG_GAME_ROOT}/src/battle/b_80089B50.c"
     "${XG_GAME_ROOT}/src/battle/b_80079674.c" "${XG_GAME_ROOT}/src/battle/b_800769E8.c")
-xg_gameplay_test(gameplay_combattest SOURCES src/system/test/combattest.c ${XG_PW_TEST_SOURCES}
+xg_gameplay_test(gameplay_combattest SOURCES src/system/test/combattest.c PORT ${XG_PW_TEST_PORT}
     GAME gameplay_combat_code gameplay_pwb_code)
 
 # EXP and gold on the result screen.
@@ -528,14 +560,12 @@ xg_gameplay_test(gameplay_rewardtest SOURCES src/system/test/rewardtest.c GAME g
 
 # Deathblow practice in the native attack resolution.
 xg_gameplay_code(gameplay_deathblow_code "${XG_GAME_ROOT}/src/battle/b_800941A4.c")
-xg_gameplay_test(gameplay_deathblowtest SOURCES src/system/test/deathblowtest.c ${XG_PW_TEST_SOURCES}
+xg_gameplay_test(gameplay_deathblowtest SOURCES src/system/test/deathblowtest.c PORT ${XG_PW_TEST_PORT}
     GAME gameplay_deathblow_code gameplay_pwb_code)
 
 # Perfect Works Build's battle rules: the arithmetic alone, and the battle's C with them, each feature on and off
 # (the test switches the features itself).
-add_executable(pwbrulestest EXCLUDE_FROM_ALL src/game/battle/test/pwbrulestest.c src/game/battle/pwb_rules.c)
-target_include_directories(pwbrulestest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(pwbrulestest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
+xg_port_test(pwbrulestest src/game/battle/test/pwbrulestest.c src/game/battle/pwb_rules.c)
 xg_gameplay_test(gameplay_pwbattletest SOURCES src/game/battle/test/pwbattletest.c
     GAME gameplay_deathblow_code gameplay_pwb_code)
 
@@ -544,7 +574,8 @@ xg_gameplay_code(gameplay_uninterrupted_code "${CMAKE_CURRENT_SOURCE_DIR}/src/ga
 xg_gameplay_test(gameplay_uninterruptedtest SOURCES src/system/test/uninterruptedtest.c GAME gameplay_uninterrupted_code)
 
 # Disable battle flashes: additive battle fader suppression and glass-shatter brightness.
-xg_gameplay_code(gameplay_battleflashes_code "${XG_GAME_ROOT}/src/battle/b_800B15D8.c" "${XG_GAME_ROOT}/src/battle/b_800B6F0C.c")
+xg_gameplay_code(gameplay_battleflashes_code "${XG_GAME_ROOT}/src/battle/b_800B15D8.c" "${XG_GAME_ROOT}/src/battle/b_800B6F0C.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/wide_shatter.c")
 xg_gameplay_test(gameplay_battleflashestest SOURCES src/system/test/battleflashestest.c GAME gameplay_battleflashes_code)
 
 # Auto-run: the field's run button read the other way round, where the game listens to it.
@@ -567,7 +598,7 @@ xg_gameplay_test(gameplay_retrytest SOURCES src/system/test/retrytest.c GAME gam
 
 # Gauntlets: the run's plan, settings and records, and the game's side.
 xg_gameplay_code(gameplay_gauntlet_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/main/gauntlet.c")
-xg_gameplay_test(gameplay_gauntlettest SOURCES src/system/test/gauntlettest.c src/system/gauntlet.c
+xg_gameplay_test(gameplay_gauntlettest SOURCES src/system/test/gauntlettest.c PORT src/system/gauntlet.c
     GAME gameplay_gauntlet_code)
 
 # The original bug fixes in the gear shop, menus and battle.
@@ -601,18 +632,16 @@ foreach(helper computeMenuBorders disableDraw428 draw380 drawMenu2_sub drawMenu2
 endforeach()
 # The field-script corrections (the test stubs the variables and music calls).
 xg_gameplay_code(gameplay_bugfix_field_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/field/scriptfix.c")
-xg_gameplay_test(gameplay_bugfixtest SOURCES src/system/test/bugfixtest.c ${XG_PW_TEST_SOURCES} src/system/pwmenu.c
+xg_gameplay_test(gameplay_bugfixtest SOURCES src/system/test/bugfixtest.c PORT ${XG_PW_TEST_PORT} src/system/pwmenu.c
     GAME gameplay_bugfix_code gameplay_bugfix_save_code gameplay_bugfix_battle_code gameplay_bugfix_equip_code
     gameplay_bugfix_shop_code gameplay_bugfix_party_code gameplay_bugfix_field_code gameplay_pwb_code
     HOST src/gpu/prim.c)
-target_compile_options(gameplay_bugfixtest PRIVATE -ffunction-sections -fdata-sections)
 
 # Dialogue portraits.
 xg_gameplay_code(gameplay_portrait_code "${XG_GAME_ROOT}/src/field/f_8009BB0C.c" "${XG_GAME_ROOT}/src/field/f_8006FDEC.c"
     "${XG_GAME_ROOT}/src/field/f_8007DCF8.c")
-xg_gameplay_test(gameplay_portraittest SOURCES src/system/test/portraittest.c src/system/portraitfix.c
-    src/game/main/retailheap.c GAME gameplay_portrait_code HOST src/gpu/prim.c)
-target_compile_options(gameplay_portraittest PRIVATE -ffunction-sections -fdata-sections)
+xg_gameplay_test(gameplay_portraittest SOURCES src/system/test/portraittest.c src/game/main/retailheap.c
+    PORT src/system/portraitfix.c GAME gameplay_portrait_code HOST src/gpu/prim.c)
 
 foreach(module IN LISTS XG_MODULES)
     xg_game_objects(${module})
@@ -621,16 +650,12 @@ endforeach()
 # Field speed (xg-mrj.6, tools/test_field_speed.py): fieldspeed.c, battlespeed.c's
 # vblank on hw.c's clock (the test includes those two whole) and the field's
 # own movie calls in game/field/wide.c, compiled as the game's. The rest of
-# wide.c reaches the renderer: --gc-sections drops it, so this links on ELF
-# hosts only (as seamreusetest and spansteptest).
+# wide.c reaches the renderer: GC drops it, so this links on ELF hosts only (as
+# seamreusetest and spansteptest). fieldspeed.c and settings.c are compiled
+# here: tools/test_field_speed.py builds the test again from these commands.
 xg_gameplay_code(fieldspeedtest_wide "${CMAKE_CURRENT_SOURCE_DIR}/src/game/field/wide.c")
-add_executable(fieldspeedtest EXCLUDE_FROM_ALL src/system/test/fieldspeedtest.c src/system/fieldspeed.c
-    src/system/settings.c $<TARGET_OBJECTS:fieldspeedtest_wide>)
-target_include_directories(fieldspeedtest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(fieldspeedtest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_compile_options(fieldspeedtest PRIVATE -fno-pie -fno-strict-aliasing -ffunction-sections -fdata-sections)
-target_link_options(fieldspeedtest PRIVATE -Wl,--gc-sections -no-pie)
-target_link_libraries(fieldspeedtest PRIVATE SDL3::SDL3 m)
+xg_port_test(fieldspeedtest src/system/test/fieldspeedtest.c src/system/fieldspeed.c src/system/settings.c
+    $<TARGET_OBJECTS:fieldspeedtest_wide> GC OPTIONS -fno-pie LINK_OPTIONS -no-pie LIBS SDL3::SDL3 m)
 
 # Every module is linked into the executable. tools/pc_link.py generates what
 # the game C does not define on the PC: stubs for missing functions (stubs.c),
@@ -664,6 +689,10 @@ target_compile_definitions(platform PRIVATE PLATFORM_PC VERSION_${XG_VERSION} ${
 if(XG_ENGINE_PART)
     # One engine of an executable with both: its entry's name (main.c) and the other engine in this same file (engine.c).
     target_compile_definitions(platform PRIVATE XG_ENGINE_BOTH=1 XG_ENGINE_ENTRY=${XG_ENGINE_ENTRY})
+endif()
+if(XG_BOTH_RELEASES)
+    # One release of an executable with both: the other release is in this same file (engine.c).
+    target_compile_definitions(platform PRIVATE XG_BOTH_RELEASES=1)
 endif()
 # Save state slots that other builds load (port/src/system/stateportable.c), in every build since
 # canonical states' compatibility phase: the first release that writes them is the
@@ -739,22 +768,15 @@ add_library(ui OBJECT ${XG_UI_SOURCES}
     "${XG_IMGUI_DIR}/imgui_widgets.cpp" "${XG_IMGUI_DIR}/backends/imgui_impl_sdl3.cpp"
     "${XG_IMGUI_DIR}/backends/imgui_impl_vulkan.cpp")
 target_compile_features(ui PRIVATE cxx_std_17)
-add_executable(ui_motiontest EXCLUDE_FROM_ALL src/ui/test/motiontest.cpp src/ui/motion.cpp
-    "${XG_IMGUI_DIR}/imgui.cpp" "${XG_IMGUI_DIR}/imgui_draw.cpp"
+# The menu's tests (xg_port_test, above): its C++ with Dear ImGui's, no device.
+set(XG_IMGUI_TEST_SOURCES "${XG_IMGUI_DIR}/imgui.cpp" "${XG_IMGUI_DIR}/imgui_draw.cpp"
     "${XG_IMGUI_DIR}/imgui_tables.cpp" "${XG_IMGUI_DIR}/imgui_widgets.cpp")
-target_compile_features(ui_motiontest PRIVATE cxx_std_17)
-target_include_directories(ui_motiontest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_IMGUI_DIR}")
-add_executable(ui_skintest EXCLUDE_FROM_ALL src/ui/test/skintest.cpp src/ui/skin.cpp src/system/settings.c
-    "${XG_IMGUI_DIR}/imgui.cpp" "${XG_IMGUI_DIR}/imgui_draw.cpp"
-    "${XG_IMGUI_DIR}/imgui_tables.cpp" "${XG_IMGUI_DIR}/imgui_widgets.cpp")
-target_compile_features(ui_skintest PRIVATE cxx_std_17)
-target_include_directories(ui_skintest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_IMGUI_DIR}")
-target_compile_definitions(ui_skintest PRIVATE PLATFORM_PC)
-target_link_libraries(ui_skintest PRIVATE SDL3::SDL3)
+xg_port_test(ui_motiontest src/ui/test/motiontest.cpp src/ui/motion.cpp ${XG_IMGUI_TEST_SOURCES} CXX
+    INCLUDES "${XG_IMGUI_DIR}")
+xg_port_test(ui_skintest src/ui/test/skintest.cpp src/ui/skin.cpp ${XG_IMGUI_TEST_SOURCES} CXX
+    PORT src/system/settings.c INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
 # Japanese line breaking in the menus' text (xg-em4y): no ImGui, no SDL.
-add_executable(ui_textwraptest EXCLUDE_FROM_ALL src/ui/test/textwraptest.cpp src/ui/textwrap.cpp)
-target_compile_features(ui_textwraptest PRIVATE cxx_std_17)
-target_include_directories(ui_textwraptest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+xg_port_test(ui_textwraptest src/ui/test/textwraptest.cpp src/ui/textwrap.cpp CXX)
 
 target_include_directories(ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_IMGUI_DIR}" "${XG_IMGUI_DIR}/backends"
     "${CMAKE_BINARY_DIR}/gen" "${XG_GAME_ROOT}/include")
@@ -777,10 +799,14 @@ target_link_libraries(ui PRIVATE SDL3::SDL3 Vulkan::Headers)
 # off in a development build. The check is still asked before it ever runs.
 # Without it nothing of it is built.
 option(XG_UPDATER "the opt-in update check (port/src/update)" ${XG_DIST})
+# Monocypher's BLAKE2b in every build: the save states' MAC (system/statefile.c, xg-89ft.5); the
+# updater adds its Ed25519 below.
+target_sources(platform PRIVATE third_party/monocypher/monocypher.c)
+set_source_files_properties(third_party/monocypher/monocypher.c PROPERTIES COMPILE_OPTIONS "-w")
 if(XG_UPDATER)
     target_sources(platform PRIVATE src/update/update_check.c src/update/update_fetch.c
         src/update/update_manifest.c src/update/update_install.c src/update/update_archive.c
-        third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c third_party/puff/puff.c)
+        third_party/monocypher/monocypher-ed25519.c third_party/puff/puff.c)
     target_include_directories(platform PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher"
         "${CMAKE_CURRENT_SOURCE_DIR}/third_party/puff")
     # Vendored as they are (their READMEs): GCC's warnings there are for upstream, not for this build.
@@ -816,8 +842,9 @@ add_custom_target(ui_buildinfo
     VERBATIM)
 add_dependencies(ui ui_buildinfo)
 
-# The extras (port/src/extras/extras.cmake): their C joins the platform layer,
-# their C++ the menu's library; their own shaders.
+# The extras (port/src/extras/extras.cmake): their C joins the platform layer
+# (their asset readers in every build, XG_EXTRAS=OFF too), their C++ the
+# menu's library; their own shaders.
 include("${CMAKE_CURRENT_SOURCE_DIR}/src/extras/extras.cmake" OPTIONAL)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -842,6 +869,20 @@ add_custom_command(OUTPUT "${XG_L10N_HEADER}"
     DEPENDS ${XG_L10N_CATALOGS} "${XG_ROOT}/tools/l10n.py"
     VERBATIM)
 add_custom_target(ui_l10n DEPENDS "${XG_L10N_HEADER}")
+# XG_SHARED_DATA (with XG_BOTH_RELEASES): what every part would otherwise hold its own copy of, the compiled
+# shaders (tools/spv_header.py) and the interface's catalogs (tools/l10n.py embed), kept once. The parts'
+# platform and menu only declare them; xg_shared_data defines them, linked into the executable once, outside
+# the parts (and into a part's own executable, which links alone).
+if(XG_BOTH_RELEASES)
+    target_compile_definitions(platform PRIVATE XG_SHARED_DATA=1)
+    target_compile_definitions(ui PRIVATE XG_SHARED_DATA=1)
+    # (port/src/shared: no source glob takes it into platform or ui, whose parts must not hold it)
+    add_library(xg_shared_data OBJECT src/shared/spv_shared.c src/shared/l10n_shared.cpp)
+    target_include_directories(xg_shared_data PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/ui" "${XG_GPU_SHADER_OUT}"
+        "${CMAKE_BINARY_DIR}/gen")
+    target_compile_options(xg_shared_data PRIVATE ${XG_PIC_OPTIONS})
+    add_dependencies(xg_shared_data gpu_shaders ui_l10n)
+endif()
 add_dependencies(ui ui_l10n)
 # Netplay's compatibility id (tools/netplay_compat.py): a hash of the sources that decide the game,
 # made again at each build, so a Linux and a Windows build of the same game play together.
@@ -854,22 +895,13 @@ add_dependencies(platform netplay_compat)
 set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/system/netplay.c" APPEND PROPERTY INCLUDE_DIRECTORIES
     "${CMAKE_BINARY_DIR}/gen")
 # The game's text from another source (system/gametext.h): fonts, codes, packs; a US disc's round trip.
-add_executable(gametexttest EXCLUDE_FROM_ALL src/system/test/gametexttest.c src/system/gametext_font.c
-    src/system/gametext_disc.c src/system/gametext_pack.c src/system/gametext_member.c src/system/gametext_sprite.c
-    src/system/gametext_picture.c src/cd/verify.c src/cd/disc.c src/cd/swap.c
-    src/system/settings.c)
-target_include_directories(gametexttest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
-target_compile_definitions(gametexttest PRIVATE PLATFORM_PC)
-target_link_libraries(gametexttest PRIVATE SDL3::SDL3)
+xg_port_test(gametexttest src/system/test/gametexttest.c PORT src/system/gametext_font.c src/system/gametext_disc.c
+    src/system/gametext_pack.c src/system/gametext_member.c src/system/gametext_sprite.c
+    src/system/gametext_picture.c src/cd/verify.c src/cd/disc.c src/cd/swap.c src/system/settings.c LIBS SDL3::SDL3)
 # Bounded authored sprite placement, including aliased records and atomic fallback.
-add_executable(gametext_spritetest EXCLUDE_FROM_ALL src/system/test/gametext_spritetest.c
-    src/system/gametext_sprite.c)
-target_include_directories(gametext_spritetest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-add_executable(ui_l10ntest EXCLUDE_FROM_ALL src/ui/test/l10ntest.cpp src/ui/l10n.cpp src/system/settings.c)
-target_compile_features(ui_l10ntest PRIVATE cxx_std_17)
-target_include_directories(ui_l10ntest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_BINARY_DIR}/gen")
-target_compile_definitions(ui_l10ntest PRIVATE PLATFORM_PC)
-target_link_libraries(ui_l10ntest PRIVATE SDL3::SDL3)
+xg_port_test(gametext_spritetest src/system/test/gametext_spritetest.c PORT src/system/gametext_sprite.c)
+xg_port_test(ui_l10ntest src/ui/test/l10ntest.cpp src/ui/l10n.cpp CXX PORT src/system/settings.c
+    INCLUDES "${CMAKE_BINARY_DIR}/gen" LIBS SDL3::SDL3)
 add_dependencies(ui_l10ntest ui_l10n)
 if(APPLE)
     xg_darwin_linker()
@@ -1058,9 +1090,23 @@ elseif(XG_ENGINE STREQUAL "both")
     set(XG_PART_OBJECT "${CMAKE_BINARY_DIR}/engine-${XG_ENGINE_OWN}.o")
     set(XG_OTHER_BUILD "${CMAKE_BINARY_DIR}/enhanced")
     set(XG_OTHER_PART_OBJECT "${XG_OTHER_BUILD}/engine-enhanced.o")
-    set_source_files_properties("${XG_PART_OBJECT}" "${XG_OTHER_PART_OBJECT}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
-    add_executable(xenogears src/launcher/engines.c "${XG_PART_OBJECT}" "${XG_OTHER_PART_OBJECT}")
+    set(xg_more_parts)
+    if(XG_BOTH_RELEASES)
+        # The Japanese release's parts, from the builds inside this one (end of this file).
+        set(XG_JP_BUILD "${CMAKE_BINARY_DIR}/jp")
+        set(XG_JP_ENHANCED_BUILD "${CMAKE_BINARY_DIR}/jp-enhanced")
+        set(xg_more_parts "${XG_JP_BUILD}/engine-original.o" "${XG_JP_ENHANCED_BUILD}/engine-enhanced.o")
+    endif()
+    set_source_files_properties("${XG_PART_OBJECT}" "${XG_OTHER_PART_OBJECT}" ${xg_more_parts}
+        PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+    if(XG_BOTH_RELEASES)
+        list(APPEND xg_more_parts $<TARGET_OBJECTS:xg_shared_data>) # the parts' one copy of what they share
+    endif()
+    add_executable(xenogears src/launcher/engines.c "${XG_PART_OBJECT}" "${XG_OTHER_PART_OBJECT}" ${xg_more_parts})
     target_compile_options(xenogears PRIVATE ${XG_PIC_OPTIONS})
+    if(XG_BOTH_RELEASES)
+        target_compile_definitions(xenogears PRIVATE XG_BOTH_RELEASES=1)
+    endif()
 else()
     set(XG_GAME_TARGET xenogears)
     add_executable(xenogears
@@ -1075,6 +1121,9 @@ else()
         # calls the part's entry: what the payload audit reads (tools/payloadcheck.py), not handed out.
         set(XG_PART_OBJECT "${CMAKE_BINARY_DIR}/engine-${XG_ENGINE_OWN}.o")
         target_sources(xenogears PRIVATE src/launcher/alone.c)
+        if(XG_BOTH_RELEASES)
+            target_sources(xenogears PRIVATE $<TARGET_OBJECTS:xg_shared_data>) # (kept out of the part itself)
+        endif()
         set_property(SOURCE src/launcher/alone.c APPEND PROPERTY COMPILE_DEFINITIONS XG_ENGINE_ENTRY=${XG_ENGINE_ENTRY})
         set_property(SOURCE src/launcher/alone.c APPEND PROPERTY COMPILE_OPTIONS ${XG_PIC_OPTIONS})
     endif()
@@ -1088,6 +1137,13 @@ if(ANDROID)
         set_target_properties(xenogears_game PROPERTIES OUTPUT_NAME xenogears-enhanced-${XG_VERSION_LOWER})
     else()
         set_target_properties(xenogears_game PROPERTIES OUTPUT_NAME xenogears-${XG_VERSION_LOWER})
+    endif()
+elseif(XG_BOTH_RELEASES AND XG_VERSION STREQUAL "JP")
+    # A Japanese part of the executable with both releases: its schema, named after this, beside the US ones.
+    if(XG_ENGINE STREQUAL "enhanced")
+        set_target_properties(xenogears PROPERTIES OUTPUT_NAME xenogears-enhanced-jp)
+    else()
+        set_target_properties(xenogears PROPERTIES OUTPUT_NAME xenogears-jp)
     endif()
 elseif(XG_ENGINE STREQUAL "enhanced")
     set_target_properties(xenogears PROPERTIES OUTPUT_NAME xenogears-enhanced)
@@ -1136,6 +1192,29 @@ if(XG_STATE_SCHEMA)
             set(xg_schema_own_dir "${XG_DIST_BUILD_NAME}")
             set(xg_schema_other_dir "${XG_DIST_BUILD_NAME}/enhanced")
         endif()
+        # With both releases (XG_BOTH_RELEASES) the Japanese parts' two as well, from their builds inside this
+        # one, under the names their parts look for (xenogears-jp.xgschema, xenogears-enhanced-jp.xgschema).
+        set(xg_jp_schema_commands)
+        set(xg_jp_schema_files)
+        if(XG_BOTH_RELEASES)
+            foreach(xg_jp IN ITEMS "jp|original-jp|xenogears-jp" "jp-enhanced|enhanced-jp|xenogears-enhanced-jp")
+                string(REPLACE "|" ";" xg_jp "${xg_jp}")
+                list(GET xg_jp 0 xg_jp_dir)
+                list(GET xg_jp 1 xg_jp_part)
+                list(GET xg_jp 2 xg_jp_name)
+                set(xg_jp_comp "${CMAKE_BINARY_DIR}/${xg_jp_dir}")
+                if(XG_DIST)
+                    set(xg_jp_comp "${XG_DIST_BUILD_NAME}/${xg_jp_dir}")
+                endif()
+                list(APPEND xg_jp_schema_commands
+                    COMMAND Python3::Interpreter "${XG_ROOT}/tools/state_schema.py" "${CMAKE_BINARY_DIR}/${xg_jp_dir}"
+                            --image $<TARGET_FILE:xenogears> --part ${xg_jp_part} --map "$<TARGET_FILE:xenogears>.map"
+                            --comp-dir "${xg_jp_comp}" --dwarfdump "${XG_DWARFDUMP}" ${xg_schema_gcc}
+                            --ship "${CMAKE_BINARY_DIR}/${xg_jp_name}.xgschema" --quiet)
+                list(APPEND xg_jp_schema_files "${CMAKE_BINARY_DIR}/${xg_jp_name}.xgschema"
+                    "${CMAKE_BINARY_DIR}/${xg_jp_dir}/state_schema.json" "${CMAKE_BINARY_DIR}/${xg_jp_dir}/state_schema.json.gz")
+            endforeach()
+        endif()
         add_custom_command(TARGET xenogears POST_BUILD
             COMMAND Python3::Interpreter "${XG_ROOT}/tools/state_schema.py" "${CMAKE_BINARY_DIR}"
                     --image $<TARGET_FILE:xenogears> --part original --map "$<TARGET_FILE:xenogears>.map"
@@ -1145,12 +1224,13 @@ if(XG_STATE_SCHEMA)
                     --image $<TARGET_FILE:xenogears> --part enhanced --map "$<TARGET_FILE:xenogears>.map"
                     --comp-dir "${xg_schema_other_dir}" --dwarfdump "${XG_DWARFDUMP}" ${xg_schema_gcc}
                     --ship "${CMAKE_BINARY_DIR}/${XG_OTHER_STATE_SCHEMA_FILE}" --quiet
+            ${xg_jp_schema_commands}
             BYPRODUCTS "${CMAKE_BINARY_DIR}/state_schema.json" "${CMAKE_BINARY_DIR}/state_schema.json.gz"
                        "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}"
                        "${XG_OTHER_BUILD}/state_schema.json" "${XG_OTHER_BUILD}/state_schema.json.gz"
-                       "${CMAKE_BINARY_DIR}/${XG_OTHER_STATE_SCHEMA_FILE}"
+                       "${CMAKE_BINARY_DIR}/${XG_OTHER_STATE_SCHEMA_FILE}" ${xg_jp_schema_files}
             WORKING_DIRECTORY "${XG_ROOT}"
-            COMMENT "Writing the two engines' state schemas of ${xg_image_name} (tools/state_schema.py)"
+            COMMENT "Writing the engines' state schemas of ${xg_image_name} (tools/state_schema.py)"
             VERBATIM)
     elseif(NOT XG_ENGINE_PART)
         # (not for an engine's part linked alone: its schema is read from the executable with both)
@@ -1171,6 +1251,10 @@ if(XG_STATE_SCHEMA)
         install(FILES "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}" DESTINATION .)
         if(XG_OTHER_STATE_SCHEMA_FILE)
             install(FILES "${CMAKE_BINARY_DIR}/${XG_OTHER_STATE_SCHEMA_FILE}" DESTINATION .)
+        endif()
+        if(XG_BOTH_RELEASES)
+            install(FILES "${CMAKE_BINARY_DIR}/xenogears-jp.xgschema" "${CMAKE_BINARY_DIR}/xenogears-enhanced-jp.xgschema"
+                DESTINATION .)
         endif()
     endif()
 endif()
@@ -1305,6 +1389,83 @@ if(XG_MARCH)
     target_compile_options(ui PRIVATE -march=${XG_MARCH})
 endif()
 
+# Hardening (xg-89ft.11) of the port's own code: the platform layer with the extras' C (platform),
+# the menu with the extras' C++ (ui), the launcher and the Android loader. Never the game C
+# (cmake/game-modules.cmake: the PS1 compiler's semantics, and the state schema reads its layout).
+# Several compilers do some of this by themselves (Gentoo's, Arch's and Ubuntu's GCC, the Android
+# NDK's flags); here it is the same whichever builds the port:
+#   - -fstack-protector-strong only where a save state's frames get this run's guard
+#     (port/src/system/savestate.c stackGuard, relocateGuard: Linux and Android on x86-64 and
+#     AArch64, Windows and FreeBSD on x86-64). Elsewhere a state saved in another run could stop at
+#     the first restored frame that returns, so the compiler's own default stays: macOS, whose guard
+#     stackGuard reads too, has no build of the port to check it in (cmake/game-modules.cmake).
+#   - _FORTIFY_SOURCE=2 in optimised builds, unless the compiler defines it itself (perhaps at a
+#     higher level, which stays). MinGW-w64 11 and later have the checked functions in their C
+#     runtime; an older one takes them from GCC's libssp (-lssp, linked statically as the rest).
+#   - full RELRO on ELF images (-z relro -z now): the relocated pointers read-only once started.
+option(XG_HARDEN "stack protector, _FORTIFY_SOURCE and full RELRO for the port's own code" ON)
+if(XG_HARDEN AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    include(CheckCSourceCompiles)
+    set(xg_harden_compile)
+    set(xg_harden_link)
+    if(XG_STACK_PROTECTOR)
+        list(APPEND xg_harden_compile -fstack-protector-strong)
+    endif()
+    set(CMAKE_REQUIRED_QUIET ON)
+    set(CMAKE_REQUIRED_FLAGS -O2)
+    check_c_source_compiles("#ifndef _FORTIFY_SOURCE\n#error none\n#endif\nint main(void) { return 0; }"
+        XG_FORTIFY_PREDEFINED)
+    if(NOT XG_FORTIFY_PREDEFINED)
+        # A call the checks reach (a copy of unknown length into a known buffer), linked.
+        set(xg_fortify_probe "#include <stdio.h>\n#include <string.h>\nint main(int argc, char** argv) {\n"
+            "    char b[8];\n    strcpy(b, argv[argc - 1]);\n    snprintf(b, sizeof b, \"%s\", argv[0]);\n"
+            "    return b[0];\n}\n")
+        set(CMAKE_REQUIRED_FLAGS "-O2 -D_FORTIFY_SOURCE=2")
+        check_c_source_compiles("${xg_fortify_probe}" XG_FORTIFY_LINKS)
+        set(xg_fortify_lib)
+        if(NOT XG_FORTIFY_LINKS)
+            set(CMAKE_REQUIRED_LIBRARIES ssp)
+            check_c_source_compiles("${xg_fortify_probe}" XG_FORTIFY_LINKS_SSP)
+            unset(CMAKE_REQUIRED_LIBRARIES)
+            if(XG_FORTIFY_LINKS_SSP)
+                set(xg_fortify_lib ssp)
+            endif()
+        endif()
+        if(XG_FORTIFY_LINKS OR XG_FORTIFY_LINKS_SSP)
+            list(APPEND xg_harden_compile "$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-D_FORTIFY_SOURCE=2>")
+            if(xg_fortify_lib)
+                target_link_libraries(${XG_GAME_TARGET} PRIVATE ${xg_fortify_lib})
+            endif()
+        else()
+            message(STATUS "XG_HARDEN: no _FORTIFY_SOURCE (the checked functions do not link here)")
+        endif()
+    endif()
+    unset(CMAKE_REQUIRED_FLAGS)
+    unset(CMAKE_REQUIRED_QUIET)
+    if(NOT WIN32 AND NOT APPLE)
+        list(APPEND xg_harden_link -Wl,-z,relro,-z,now)
+    endif()
+    set(xg_harden_targets platform ui)
+    set(xg_harden_images ${XG_GAME_TARGET})
+    if(TARGET xenogears)
+        list(APPEND xg_harden_targets xenogears) # its own sources: the launcher (src/launcher)
+        list(APPEND xg_harden_images xenogears)
+    endif()
+    if(TARGET xgloader)
+        list(APPEND xg_harden_targets xgloader)
+        list(APPEND xg_harden_images xgloader)
+    endif()
+    list(REMOVE_DUPLICATES xg_harden_images)
+    foreach(target IN LISTS xg_harden_targets)
+        target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:${xg_harden_compile}>")
+    endforeach()
+    if(xg_harden_link)
+        foreach(target IN LISTS xg_harden_images)
+            target_link_options(${target} PRIVATE ${xg_harden_link})
+        endforeach()
+    endif()
+endif()
+
 # An executable with both engines (XG_ENGINE=both, above): each engine's part, and the
 # Enhanced's build inside this one. Here, after the link's options are all known.
 if(XG_ENGINE_PART)
@@ -1353,48 +1514,103 @@ if(XG_ENGINE_PART)
     add_custom_target(engine_part DEPENDS "${XG_PART_OBJECT}")
 endif()
 if(XG_ENGINE STREQUAL "both")
-    # The Enhanced engine's build, inside this one: this file configured again with
-    # XG_ENGINE=enhanced, this build's own options (its cache: what was given on the command
-    # line, every XG_ option, the compilers and where packages were found) and
-    # XG_ENGINE_PART=ON; its engine_part target is built at every build of this one, after
-    # this build's own part (one engine at a time), and says itself what is out of date.
+    # The other parts' builds, inside this one: this file configured again with this build's own
+    # options (its cache: what was given on the command line, every XG_ option, the compilers and
+    # where packages were found) and XG_ENGINE_PART=ON, as the Enhanced engine (<build>/enhanced), and
+    # with both releases (XG_BOTH_RELEASES) as the Japanese release's two engines (<build>/jp,
+    # <build>/jp-enhanced: XG_VERSION=JP). Each one's engine_part target is built at every build of
+    # this one, one part at a time after this build's own, and says itself what is out of date.
     get_cmake_property(xg_cache_names CACHE_VARIABLES)
-    set(xg_other_cache "# ${XG_OTHER_BUILD}: the options of the build around it (port/CMakeLists.txt XG_ENGINE=both).\n")
-    foreach(name IN LISTS xg_cache_names)
-        get_property(type CACHE "${name}" PROPERTY TYPE)
-        get_property(help CACHE "${name}" PROPERTY HELPSTRING)
-        if(type MATCHES "^(INTERNAL|STATIC)$" OR name MATCHES "^(XG_ENGINE|XG_ENGINE_PART|XG_DIST_BUILD_NAME)$")
-            continue()
-        endif()
-        if(name MATCHES "^XG_" OR help MATCHES "specified on the command line" OR name MATCHES "_DIR$" OR
-                name MATCHES "^(CMAKE_BUILD_TYPE|CMAKE_TOOLCHAIN_FILE|CMAKE_PREFIX_PATH|CMAKE_INSTALL_PREFIX|CMAKE_(C|CXX|RC)_COMPILER|CMAKE_(C|CXX|RC|EXE_LINKER)_FLAGS(_[A-Z]+)?|Python3_EXECUTABLE)$")
-            if(type STREQUAL "UNINITIALIZED")
-                set(type STRING)
-            endif()
-            string(APPEND xg_other_cache "set(${name} [==[${${name}}]==] CACHE ${type} \"\" FORCE)\n")
-        endif()
-    endforeach()
-    string(APPEND xg_other_cache "set(XG_ENGINE enhanced CACHE STRING \"\" FORCE)\n"
-        "set(XG_ENGINE_PART ON CACHE BOOL \"\" FORCE)\n")
-    if(XG_DIST)
-        string(APPEND xg_other_cache "set(XG_DIST_BUILD_NAME [==[${XG_DIST_BUILD_NAME}/enhanced]==] CACHE STRING \"\" FORCE)\n")
+    set(xg_other_builds "enhanced|enhanced|US|Enhanced engine's")
+    if(XG_BOTH_RELEASES)
+        list(APPEND xg_other_builds "jp|original|JP|Japanese release's Original" "jp-enhanced|enhanced|JP|Japanese release's Enhanced")
     endif()
-    set(xg_other_cache_file "${CMAKE_BINARY_DIR}/enhanced-options.cmake")
-    file(GENERATE OUTPUT "${xg_other_cache_file}" CONTENT "${xg_other_cache}")
-    add_custom_command(OUTPUT "${XG_OTHER_BUILD}/configured.stamp"
-        COMMAND ${CMAKE_COMMAND} -S "${CMAKE_CURRENT_SOURCE_DIR}" -B "${XG_OTHER_BUILD}" -G "${CMAKE_GENERATOR}"
-                -C "${xg_other_cache_file}"
-        COMMAND ${CMAKE_COMMAND} -E touch "${XG_OTHER_BUILD}/configured.stamp"
-        DEPENDS "${xg_other_cache_file}"
-        COMMENT "Configuring the Enhanced engine's build (${XG_OTHER_BUILD})"
-        VERBATIM)
-    add_custom_target(engine_other
-        COMMAND ${CMAKE_COMMAND} --build "${XG_OTHER_BUILD}" --target engine_part
-        DEPENDS "${XG_OTHER_BUILD}/configured.stamp"
-        BYPRODUCTS "${XG_OTHER_PART_OBJECT}"
-        COMMENT "Building the Enhanced engine's part (${XG_OTHER_BUILD})"
-        USES_TERMINAL
-        VERBATIM)
-    add_dependencies(engine_other engine_part)
-    add_dependencies(xenogears engine_part engine_other)
+    set(xg_previous engine_part)
+    set(xg_other_targets)
+    foreach(xg_spec IN LISTS xg_other_builds)
+        string(REPLACE "|" ";" xg_spec "${xg_spec}")
+        list(GET xg_spec 0 xg_dir)
+        list(GET xg_spec 1 xg_engine)
+        list(GET xg_spec 2 xg_version)
+        list(GET xg_spec 3 xg_what)
+        set(xg_build "${CMAKE_BINARY_DIR}/${xg_dir}")
+        set(xg_other_cache "# ${xg_build}: the options of the build around it (port/CMakeLists.txt XG_ENGINE=both).\n")
+        foreach(name IN LISTS xg_cache_names)
+            get_property(type CACHE "${name}" PROPERTY TYPE)
+            get_property(help CACHE "${name}" PROPERTY HELPSTRING)
+            if(type MATCHES "^(INTERNAL|STATIC)$" OR name MATCHES "^(XG_ENGINE|XG_ENGINE_PART|XG_DIST_BUILD_NAME|XG_VERSION)$")
+                continue()
+            endif()
+            if(name MATCHES "^XG_" OR help MATCHES "specified on the command line" OR name MATCHES "_DIR$" OR
+                    name MATCHES "^(CMAKE_BUILD_TYPE|CMAKE_TOOLCHAIN_FILE|CMAKE_PREFIX_PATH|CMAKE_INSTALL_PREFIX|CMAKE_(C|CXX|RC)_COMPILER|CMAKE_(C|CXX|RC|EXE_LINKER)_FLAGS(_[A-Z]+)?|Python3_EXECUTABLE)$")
+                if(type STREQUAL "UNINITIALIZED")
+                    set(type STRING)
+                endif()
+                string(APPEND xg_other_cache "set(${name} [==[${${name}}]==] CACHE ${type} \"\" FORCE)\n")
+            endif()
+        endforeach()
+        string(APPEND xg_other_cache "set(XG_ENGINE ${xg_engine} CACHE STRING \"\" FORCE)\n"
+            "set(XG_VERSION ${xg_version} CACHE STRING \"\" FORCE)\n"
+            "set(XG_ENGINE_PART ON CACHE BOOL \"\" FORCE)\n")
+        if(XG_DIST)
+            string(APPEND xg_other_cache "set(XG_DIST_BUILD_NAME [==[${XG_DIST_BUILD_NAME}/${xg_dir}]==] CACHE STRING \"\" FORCE)\n")
+        endif()
+        set(xg_other_cache_file "${CMAKE_BINARY_DIR}/${xg_dir}-options.cmake")
+        file(GENERATE OUTPUT "${xg_other_cache_file}" CONTENT "${xg_other_cache}")
+        add_custom_command(OUTPUT "${xg_build}/configured.stamp"
+            COMMAND ${CMAKE_COMMAND} -S "${CMAKE_CURRENT_SOURCE_DIR}" -B "${xg_build}" -G "${CMAKE_GENERATOR}"
+                    -C "${xg_other_cache_file}"
+            COMMAND ${CMAKE_COMMAND} -E touch "${xg_build}/configured.stamp"
+            DEPENDS "${xg_other_cache_file}"
+            COMMENT "Configuring the ${xg_what} build (${xg_build})"
+            VERBATIM)
+        # engine_other: the Enhanced engine's; engine_other_jp, engine_other_jp_enhanced: the Japanese release's.
+        string(REPLACE "-" "_" xg_target "engine_other_${xg_dir}")
+        if(xg_dir STREQUAL "enhanced")
+            set(xg_target engine_other)
+        endif()
+        add_custom_target(${xg_target}
+            COMMAND ${CMAKE_COMMAND} --build "${xg_build}" --target engine_part
+            DEPENDS "${xg_build}/configured.stamp"
+            BYPRODUCTS "${xg_build}/engine-${xg_engine}.o"
+            COMMENT "Building the ${xg_what} part (${xg_build})"
+            USES_TERMINAL
+            VERBATIM)
+        add_dependencies(${xg_target} ${xg_previous})
+        set(xg_previous ${xg_target})
+        list(APPEND xg_other_targets ${xg_target})
+    endforeach()
+    add_dependencies(xenogears engine_part ${xg_other_targets})
+endif()
+
+# The port's unit tests and port/tests.txt (xg_port_test, above): every test target of this configuration (an
+# executable not built by default: xg_port_test's and those of src/gpu/gpu.cmake and src/extras/extras.cmake)
+# is a line there, and every line is a target, but for the extras' in a build without them (XG_EXTRAS=OFF).
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tests.txt" xg_test_lines)
+set(xg_tests_listed)
+set(xg_tests_wrong)
+foreach(line IN LISTS xg_test_lines)
+    string(REGEX REPLACE "#.*" "" line "${line}")
+    string(REGEX MATCHALL "[^ \t]+" words "${line}")
+    if(NOT words)
+        continue()
+    endif()
+    list(GET words 0 name)
+    list(APPEND xg_tests_listed ${name})
+    if(NOT TARGET ${name} AND NOT ("extras" IN_LIST words AND NOT XG_EXTRAS))
+        list(APPEND xg_tests_wrong "${name}: listed, and no target")
+    endif()
+endforeach()
+get_property(xg_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(target IN LISTS xg_targets)
+    get_target_property(type ${target} TYPE)
+    get_target_property(excluded ${target} EXCLUDE_FROM_ALL)
+    if(type STREQUAL "EXECUTABLE" AND excluded AND NOT target IN_LIST xg_tests_listed)
+        list(APPEND xg_tests_wrong "${target}: a test target (an executable not built by default), not listed")
+    endif()
+endforeach()
+if(xg_tests_wrong)
+    list(JOIN xg_tests_wrong "\n  " xg_tests_wrong)
+    message(FATAL_ERROR "port/tests.txt, the list of the port's unit tests that tools/port_tests.py builds and "
+        "runs, and this configuration's test targets differ:\n  ${xg_tests_wrong}")
 endif()

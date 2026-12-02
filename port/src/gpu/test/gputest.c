@@ -5,8 +5,9 @@
  *   cmake --build build/pc/gpu --target gputest
  *   SDL_VIDEO_DRIVER=offscreen XG_HEADLESS=1 build/pc/gpu/gputest [outdir] [--frames N]
  *
- * Writes <outdir>/gputest_vram.png (default: the current directory) and
- * exits non-zero if a check fails. XG_VK_NO_INTERLOCK=1 tests the fallback.
+ * Writes <outdir>/gputest_vram.png and .bin (default: the executable's own
+ * folder, the build folder, never the current directory) and exits non-zero
+ * if a check fails. XG_VK_NO_INTERLOCK=1 tests the fallback.
  */
 
 #include <SDL3/SDL.h>
@@ -27,8 +28,6 @@
 #include "system/hw.h"
 #include "test/env.h"
 
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 void SetDrawArea(void* p, RECT* r);
 void SetDrawOffset(void* p, u16* ofs);
 void SetTexWindow(void* p, RECT* tw);
@@ -1815,7 +1814,8 @@ static void testAnisotropy(void) {
 
 int main(int argc, char** argv) {
     SDL_setenv_unsafe("XG_SPEEDUP", "1", 1);
-    const char* out = argc > 1 ? argv[1] : ".";
+    /* The folder for gputest_vram.*: the first argument unless it is --frames, else the executable's. */
+    const char* out = argc > 1 && strcmp(argv[1], "--frames") != 0 ? argv[1] : NULL;
 #ifdef __ANDROID__ /* from a shell on the device there is no activity for SDL to start with */
     if (0) {
 #else
@@ -1866,7 +1866,7 @@ int main(int argc, char** argv) {
     gpuVBlank();
     /* --frames N: keep presenting N vblanks (a window shows the test area
      * with a moving bar). */
-    for (int i = 2; i + 1 < argc; i++) {
+    for (int i = 1; i + 1 < argc; i++) {
         if (strcmp(argv[i], "--frames") == 0) {
             int frames = atoi(argv[i + 1]);
             fullEnv();
@@ -1886,8 +1886,14 @@ int main(int argc, char** argv) {
         }
     }
     char path[512];
-    snprintf(path, sizeof(path), "%s/gputest_vram", out);
+    if (out) {
+        snprintf(path, sizeof(path), "%s/gputest_vram", out);
+    } else { /* (it ends in a separator; a platform that has none: the current directory) */
+        const char* base = SDL_GetBasePath();
+        snprintf(path, sizeof(path), "%sgputest_vram", base ? base : "./");
+    }
     gpuDumpVram(path);
+    printf("VRAM written to %s.png\n", path);
     printf("%d checks, %d failures\n", checks, failures);
     gpuShutdown();
     SDL_DestroyWindow(window);

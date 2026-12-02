@@ -342,7 +342,6 @@ void updatePlayerWithStatusC000And2(void) {
 }
 
 #ifdef PLATFORM_PC
-int pcVersusMirrorSlot(int entity);
 
 /* Subtracting the entire armor term often reduces a Versus Gear hit to
  * chip damage. Use the ratio for opposing Gears in saved-party and roster
@@ -1644,8 +1643,6 @@ void battleStartPartyFixups(void) {
  * port/src/game/battle/mirror.c) is the party's too: its rows of
  * m1058_partyBattleStats are its member's. The PS1 tests the slot. */
 #ifdef PLATFORM_PC
-int pcVersusMirrorSlot(int entity);
-void pcVersusSpeedLog(int entity, int wait);
 #define PARTY_SPEED(entity) ((entity) < 3 || pcVersusMirrorSlot(entity))
 #else
 #define PARTY_SPEED(entity) ((entity) < 3)
@@ -1678,9 +1675,7 @@ u8 battleGetSlotStatusSub(u8 entity, s32 unused) {
         speed = 0xA0;
     }
     speed = 0xA5 - speed;
-#ifdef PLATFORM_PC
-    pcVersusSpeedLog(entity, speed); /* a mirror match: XG_ARENA_LOG (mirror.c) */
-#endif
+    PC_ONLY(pcVersusSpeedLog(entity, speed)); /* a mirror match: XG_ARENA_LOG (mirror.c) */
     speed -= rand() % 8 - 4;
     updatePlayerWithStatusC000And2();
     return speed;
@@ -2466,7 +2461,6 @@ s32 isBillyAmmoLoaded(u8 idx) {
  * entities it updates are AMMO_SLOT's: on player 2's turn in a mirror match
  * (port/src/game/battle/mirror.c) its copy of the party's, entities 3-5. */
 #ifdef PLATFORM_PC
-int pcVersusPartySlot(int slot);
 #define AMMO_SLOT(i) pcVersusPartySlot(i)
 #else
 #define AMMO_SLOT(i) (i)

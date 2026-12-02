@@ -29,21 +29,19 @@ from __future__ import annotations
 
 import argparse
 import re
-import struct
 import sys
 import zlib
 from pathlib import Path
+
+import png
 
 NAME = re.compile(r"^([0-9a-fA-F]{1,8})-([0-9a-fA-F]{1,8})\.png$", re.I)
 
 
 def png_header(path: Path) -> tuple[int, int, int, int] | None:
     """(width, height, bit depth, colour type) from the IHDR, None if not a PNG."""
-    head = path.read_bytes()[:33]
-    if len(head) < 33 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
-        return None
-    w, h, bits, kind = struct.unpack(">IIBB", head[16:26])
-    return w, h, bits, kind
+    head = png.header(path)
+    return None if head is None else (head.width, head.height, head.bits, head.kind)
 
 
 def canonical(n: str) -> bool:
@@ -118,11 +116,7 @@ def read_rgba(path: Path) -> tuple[int, int, bytearray]:
 
 
 def write_rgba(path: Path, w: int, h: int, px: bytes) -> None:
-    def chunk(tag: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
-    raw = b"".join(b"\0" + bytes(px[y * w * 4:(y + 1) * w * 4]) for y in range(h))
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
-                     + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+    png.write(path, w, h, px, png.RGBA, level=6)
 
 
 def marked(w: int, h: int, px: bytearray, scale: int, grid: bool = False) -> bytearray:

@@ -6,6 +6,7 @@
 #include <fstream>
 #include <cstdlib>
 #include <chrono>
+#include <cstring>
 using namespace extras;
 static int checks;
 static void check(bool ok, const char* name) { ++checks; if (!ok) { fprintf(stderr, "FAIL: %s\n", name); exit(1); } }
@@ -112,6 +113,42 @@ int main() {
             {"picture", "180"}, {"hold", "0"}, {"clip", "1 -1 3"}, {"clip", "1 0 0"}, {"start", ""}, {"wav", ""}, {"pause", ""}}) {
         gallery.target.commands = {{"image", b.image}, c}; check(!validBookmark(gallery), "reject unsafe gallery selector");
     }
+    // One boolean everywhere (verbs.h parseBool): on/1/true/yes are on, off/0/false/no off, the rest refused.
+    for (const char* word : {"on", "1", "true", "yes", "off", "0", "false", "no"}) {
+        bool on = false, expect = word[0] == 'o' ? word[1] == 'n' : strchr("1ty", word[0]) != nullptr;
+        check(parseBool(word, &on) && on == expect, "boolean words");
+    }
+    for (const char* word : {"", "2", "On", "enable", "off "}) {
+        bool on = false; check(!parseBool(word, &on), "reject other boolean words");
+    }
+    sprite.target.commands[4].argument = "on"; check(validBookmark(sprite), "looping ability bookmark, as a word");
+    sprite.target.commands[4].argument = "false"; check(validBookmark(sprite), "non-looping ability bookmark, as a word");
+    sprite.target.commands[4].argument = "0";
+    // A verb's argument read by its spec (verbs.h readArgs): fields, their fallbacks, words.
+    Args a;
+    check(readArgs(kept::maps::progress.args, "initial", a) && a.word[0] == 0, "a word in a number's place");
+    check(readArgs(kept::maps::progress.args, "12", a) && a.word[0] == -1 && a.i() == 12, "a number");
+    check(readArgs(verb::step.args, "", a) && a.given == 0 && a.i() == 1, "an optional field's fallback");
+    check(readArgs(verb::focus.args, "off", a) && !a.on() && readArgs(verb::focus.args, "", a) && a.on(), "focus on or off");
+    check(!readArgs(verb::focus.args, "maybe", a) && !readArgs(verb::info.args, "x", a), "refuse what a verb does not take");
+    // Where a script may say more than a bookmark keeps (bookmark_words.h keptAs).
+    auto map = b;
+    map.target.commands.back() = {"progress", "initial"}; check(validBookmark(map), "map from a new game's start");
+    map.target.commands.back() = {"progress", "game"}; check(!validBookmark(map), "a map never keeps the paused game's state");
+    check(readArgs(kept::maps::progress.args, "game", a) && a.word[0] == 1, "a script may start from the paused game");
+    map.target.commands.back() = {"worldtarget", "1 2"}; check(!validBookmark(map), "a bookmark keeps the whole target");
+    auto music = b; music.target = {"jukebox", {{"image", b.image}, {"play", "#12"}, {"stop", ""}}};
+    check(validBookmark(music), "a score by its number");
+    for (const char* score : {"#128", "12", "Song of Ending", "#"}) {
+        music.target.commands[1].argument = score; check(!validBookmark(music), "only a score's number is kept");
+    }
+    battle.target.commands = {{"image", b.image}, {"setup", "0 0 0"}};
+    check(!validBookmark(battle), "a bookmark keeps the whole battle setup");
+    check(readArgs(kept::battle::setup.args, "0 0 0", a) && a.given == 3 && a.i(4) == 0, "a script may leave its end out");
+    auto model = b; model.target = {"models", {{"image", b.image}, {"source", "gears"}, {"item", "0"}, {"textures", "1"},
+                                               {"edges", "off"}, {"light", "view"}, {"view", "10 20 1.5"}}};
+    check(validBookmark(model), "model bookmark with booleans as words or digits");
+    model.target.commands[3].argument = "maybe"; check(!validBookmark(model), "reject a word that is no boolean");
     std::ifstream input(file, std::ios::binary); std::vector<char> bytes((std::istreambuf_iterator<char>(input)), {}); input.close();
     auto malformed = [&](std::vector<char> data) {
         std::ofstream out(file, std::ios::binary | std::ios::trunc); out.write(data.data(), data.size()); out.close();

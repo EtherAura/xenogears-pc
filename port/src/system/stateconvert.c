@@ -21,6 +21,7 @@
  */
 
 #include "stateconvert.h"
+#include "statecodec.h" /* a body's chunks */
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -1423,8 +1424,42 @@ static int structGet(Ctx* c, const AVal* v, const char* key, int32_t hint, AVal*
     return 1;
 }
 
-/* The pointer an AV_PTR stands for. */
-static uint64_t valPointer(Ctx* c, const AVal* v) {
+/* statecanon.py NUMBER_POINTEES: a never-defined type whose pointers hold an address or a plain number, which
+ * their code checks before it uses it (xg-89ft.80: hw.c's queue keeps each event's argument so, a CD event's
+ * sequence number or a root counter's generation and index; dropped, the event never comes). */
+static int numberPointee(const StType* tt) {
+    return tt && tt->kind == ST_STRUCT && strcmp(tt->name, "HwEventArg") == 0;
+}
+
+/* Decoder.unfit: why a converted pointer of the reader's type t (canonical p, the reader's address a) is not
+ * carried (xg-89ft.6); NULL when it is. A conversion takes a state from elsewhere, so no pointer it carries
+ * names an address of the writer's choosing: a function pointer lands on a function of the reader, one of the
+ * signature its type declares where the reader's schema records signatures (stateSchemaSigFits; xg-89ft.63: a
+ * function without one, such as a compiler's copy, fits none), and a data pointer on an object the reader
+ * knows (a variable, a heap or sound-arena block, a region, constant data: never a bare number), on a
+ * function only when it is untyped (void*, char*, u8*: the game keeps callbacks so). One that does not is
+ * not carried (null, a decode warning). Where a data pointer lands in an object, the object's type is not
+ * held to the pointer's: the game's own pointers disagree with their types (heapFirstBlockData, a
+ * HeapBlock*, at a block's data; pointers into the sound arena's bytes, into a union's other view; the
+ * void* callbacks), so that check would drop pointers every conversion needs (docs: xg-89ft.6's notes). The
+ * one exception: a pointer to a numberPointee holds a number or an address by design, so a number is carried
+ * there as it is. */
+static const char* unfit(Ctx* c, const StType* t, const CPtr* p, uint64_t a) {
+    if (t->fn) {
+        if (p->kind != P_FN) return "function pointer to no known function (not carried)";
+        if (t->sig && stateSchemaSignatures(c->b.s) == ST_SIG_FORMAT && !stateSchemaSigFitsAt(c->b.s, a, t->sig)) {
+            return "function pointer to a function of another type (not carried)";
+        }
+        return NULL;
+    }
+    const StType* tt = ty(&c->b, t->to);
+    if (p->kind == P_RAW) return numberPointee(tt) ? NULL : "pointer to nothing known (not carried)";
+    if (p->kind == P_FN && tt && !(tt->kind == ST_INT && tt->size == 1)) return "data pointer to a function (not carried)";
+    return NULL;
+}
+
+/* The pointer an AV_PTR stands for: the reader's address, bounded in a conversion (unfit). */
+static uint64_t valPointer(Ctx* c, const AVal* v, const StType* t) {
     CPtr p;
     if (v->fn) {
         p.nsteps = 0;
@@ -1433,7 +1468,15 @@ static uint64_t valPointer(Ctx* c, const AVal* v) {
     } else {
         encPointer(c, v->word, 1, &p);
     }
-    return decPointer(c, &p);
+    uint64_t a = decPointer(c, &p);
+    if (a && !c->self && t) {
+        const char* why = unfit(c, t, &p, a);
+        if (why) {
+            warn(c, &c->dec, why);
+            a = 0;
+        }
+    }
+    return a;
 }
 
 static const char* shapeName(const AVal* v) {
@@ -2352,7 +2395,7 @@ static int put(Ctx* c, int32_t tid, const AVal* val, Buf* buf, int64_t off, int3
     case ST_PTR: {
         uint64_t a = 0;
         if (val->kind == AV_PTR) {
-            a = valPointer(c, val);
+            a = valPointer(c, val, t);
         } else if (val->kind != AV_NONE) {
             fail(c, "a pointer holds %s in the state", shapeName(val));
             return 0;
@@ -3739,15 +3782,10 @@ static int parseChunks(Ctx* c, const uint8_t* body, size_t size, Chunk** out, in
         fail(c, "out of memory");
         return 0;
     }
-    size_t ip = 0;
-    while (ip < size) {
-        size_t tl = body[ip];
-        if (ip + 1 + tl + 4 > size) {
-            free(k);
-            fail(c, "a damaged state body");
-            return 0;
-        }
-        uint32_t len = (uint32_t)bytesInt(body + ip + 1 + tl, 4, 0).v;
+    StateChunkIter it;
+    StateChunk chunk;
+    stateChunkBegin(&it, body, size);
+    while (stateChunkNext(&it, &chunk)) {
         if (n == cap) {
             Chunk* more = realloc(k, (size_t)cap * 2 * sizeof *k);
             if (!more) {
@@ -3758,17 +3796,16 @@ static int parseChunks(Ctx* c, const uint8_t* body, size_t size, Chunk** out, in
             k = more;
             cap *= 2;
         }
-        k[n].tag = body + ip + 1;
-        k[n].tagLen = (int)tl;
-        k[n].off = (int64_t)(ip + 1 + tl + 4);
-        k[n].size = len;
-        if ((size_t)k[n].off + len > size) {
-            free(k);
-            fail(c, "a damaged state body");
-            return 0;
-        }
+        k[n].tag = chunk.tag;
+        k[n].tagLen = chunk.tagLen;
+        k[n].off = (int64_t)(chunk.data - body);
+        k[n].size = (int64_t)chunk.size;
         n++;
-        ip += 1 + tl + 4 + len;
+    }
+    if (it.damaged) {
+        free(k);
+        fail(c, "a damaged state body");
+        return 0;
     }
     *out = k;
     *count = n;
@@ -3776,15 +3813,11 @@ static int parseChunks(Ctx* c, const uint8_t* body, size_t size, Chunk** out, in
 }
 
 static void emit(Ctx* c, Buf* out, const uint8_t* tag, int tagLen, const uint8_t* data, int64_t n) {
-    uint8_t head[4];
-    int64_t at = out->n;
-    if (!bufGrow(c, out, at + 1 + tagLen + 4 + n)) return;
-    out->p[at] = (uint8_t)tagLen;
-    memcpy(out->p + at + 1, tag, (size_t)tagLen);
-    intOut(pyUint((uint64_t)n), head, 4);
-    memcpy(out->p + at + 1 + tagLen, head, 4);
-    if (n) memcpy(out->p + at + 1 + tagLen + 4, data, (size_t)n);
-    out->n = at + 1 + tagLen + 4 + n;
+    int64_t at = out->n, head = (int64_t)STATE_CHUNK_HEAD(tagLen);
+    if (!bufGrow(c, out, at + head + n)) return;
+    stateChunkHead(out->p + at, tag, tagLen, (size_t)n);
+    if (n) memcpy(out->p + at + head, data, (size_t)n);
+    out->n = at + head + n;
 }
 
 /* Some tags repeat, including a length and payload with one name and the arenas and rows of a wide picture. */
@@ -4133,6 +4166,9 @@ int stateConvertEncode(const StateConvertSide* writer, StateConvertResult* out, 
     return ok;
 }
 
+/* The wide target's strips: as many chunks as the saving game had rows (gpu/wide.c wideStateIo). */
+#define WIDE_TARGET STATE_TAG(STATE_WIDE_PART, STATE_WIDE_TARGET)
+
 int stateConvertTemplate(const uint8_t* reader, size_t readerSize, const StateSchema* readerSchema,
                          const uint8_t* writer, size_t writerSize, uint8_t** out, size_t* outSize, char* err,
                          size_t errSize) {
@@ -4148,7 +4184,7 @@ int stateConvertTemplate(const uint8_t* reader, size_t readerSize, const StateSc
         parseChunks(c, writer, writerSize, &wc, &nw) && bufGrow(c, &body, (int64_t)readerSize + (1 << 16))) {
         for (int32_t i = 0; i < nr && !c->failed; i++) {
             const Chunk* k = &rc[i];
-            if (tagIs(k->tag, k->tagLen, "wide.wide.target")) continue;
+            if (tagIs(k->tag, k->tagLen, WIDE_TARGET)) continue;
             int32_t source = findChunk(wc, nw, k->tag, k->tagLen, chunkOccurrence(rc, i));
             int64_t size = k->size;
             PartTarget pt;
@@ -4159,22 +4195,20 @@ int stateConvertTemplate(const uint8_t* reader, size_t readerSize, const StateSc
             if (source >= 0 && !(k->tagLen >= 4 && memcmp(k->tag, "mem.", 4) == 0) && !typed) {
                 size = wc[source].size;
             }
-            int64_t at = body.n;
-            if (!bufGrow(c, &body, at + 1 + k->tagLen + 4 + size)) break;
-            body.p[at] = (uint8_t)k->tagLen;
-            memcpy(body.p + at + 1, k->tag, (size_t)k->tagLen);
-            for (int q = 0; q < 4; q++) body.p[at + 1 + k->tagLen + q] = (uint8_t)((uint64_t)size >> (8 * q));
-            uint8_t* data = body.p + at + 1 + k->tagLen + 4;
+            int64_t at = body.n, head = (int64_t)STATE_CHUNK_HEAD(k->tagLen);
+            if (!bufGrow(c, &body, at + head + size)) break;
+            stateChunkHead(body.p + at, k->tag, k->tagLen, (size_t)size);
+            uint8_t* data = body.p + at + head;
             if (size == k->size) {
                 if (size) memcpy(data, reader + k->off, (size_t)size);
             } else {
                 memset(data, 0, (size_t)size);
             }
-            body.n = at + 1 + k->tagLen + 4 + size;
-            if (source >= 0 && tagIs(k->tag, k->tagLen, "wide.wide.columns")) {
+            body.n = at + head + size;
+            if (source >= 0 && tagIs(k->tag, k->tagLen, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_COLUMNS))) {
                 /* wideStateIo reads the row count from the save, so the live game may have a different
                  * number of target strips (including none when the load is requested at boot). */
-                for (int32_t j = source + 1; j < nw && tagIs(wc[j].tag, wc[j].tagLen, "wide.wide.target"); j++) {
+                for (int32_t j = source + 1; j < nw && tagIs(wc[j].tag, wc[j].tagLen, WIDE_TARGET); j++) {
                     emit(c, &body, wc[j].tag, wc[j].tagLen, writer + wc[j].off, wc[j].size);
                 }
             }

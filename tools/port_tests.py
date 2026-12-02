@@ -4,9 +4,10 @@
     python tools/port_tests.py [--build build/pc/release] [--no-build]
                                [--no-gpu] [-k SUBSTR] [--list] [--jobs N]
 
-The tests are EXCLUDE_FROM_ALL targets in port/CMakeLists.txt plus the
-standalone SPU and CD loader tests (port/src/spu/test/build.sh,
-port/src/cd/test/build.sh). Each runs headless
+The tests are the targets port/tests.txt lists (every test executable
+port/CMakeLists.txt declares; its configuration stops when the two differ),
+each built and run as its line says, plus the standalone SPU and CD loader
+tests (port/src/spu/test/build.sh, port/src/cd/test/build.sh). Each runs headless
 (XG_SETTINGS=none, XG_HEADLESS=1, SDL offscreen video and dummy audio) with
 its own scratch directory under build/port_tests/. Only selected tests reset
 their scratch. One invocation owns an output directory at a time; a second
@@ -45,8 +46,14 @@ XG_GPU_LOCK; flock, as tools/gpu_lock.sh and the art chapters' run.sh take
 it), shared by this run's GPU tests and released whenever none is running, so
 another process's GPU jobs never run beside one of them. Not on Windows.
 
+Building takes the build folder's lock (tools/build_lock.py), as tools/gates.sh
+does, so two runs on one build never build it at once; the standalone CD and SPU
+test builds take their own folders' locks.
+
 Prints one line per test, in the same order whatever --jobs is, and a summary
-starting with 'port-tests'. Exit status: the number of failed tests.
+starting with 'port-tests'. Exit status: the number of failed tests; with -k, at
+least 1 when no test name contains the pattern or every test it selects was
+skipped (a filtered run that ran nothing proves nothing).
 """
 
 from __future__ import annotations
@@ -60,9 +67,11 @@ import re
 import shutil
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
+
+from build_lock import folder_lock
+from xgrun import disc_image, game_executable, gpu_lock, gpu_lock_path, headless_env
 
 try:
     import fcntl
@@ -134,70 +143,9 @@ def display_path(path: Path) -> Path:
     return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
 
 
-# The Intel GPU lock every headless game run on that GPU shares (tools/gpu_lock.sh, the
-# art chapters' run.sh): XG_GPU_LOCK, else this. Two jobs on the device at once from
-# different processes can reset it (xg-dby).
-GPU_LOCK = "/tmp/xg-intel-gpu.lock"
-
-
-def gpu_lock_path() -> str:
-    return os.environ.get("XG_GPU_LOCK") or GPU_LOCK
-
-
-class GpuLock:
-    """This run's hold of the GPU lock: taken while at least one GPU test runs.
-
-    The GPU tests this runner shares the device among (GPU_SLOTS) share one
-    flock; another process using the GPU (an art capture) runs before the
-    first or after the last of them, never beside one. CPU-only tests never
-    take it. Opened read-only, like tools/gpu_lock.sh: the file may belong to
-    another account, and with fs.protected_regular an O_CREAT open of it in
-    /tmp is refused. The descriptor is not inherited (O_CLOEXEC), so a test's
-    own children never hold it. No lock on Windows (no flock).
-    """
-
-    def __init__(self):
-        self.mutex = threading.Lock()  # held while waiting for the flock: other GPU tests wait behind it
-        self.users = 0
-        self.fd: int | None = None
-
-    @staticmethod
-    def take(path: str) -> int:
-        try:
-            fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
-        except FileNotFoundError:  # the first user makes it (tools/gpu_lock.sh's mode)
-            try:
-                os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o644))
-            except FileExistsError:
-                pass
-            fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        except BaseException:
-            os.close(fd)
-            raise
-        return fd
-
-    @contextmanager
-    def held(self):
-        with self.mutex:
-            if self.users == 0:
-                self.fd = self.take(gpu_lock_path())
-            self.users += 1
-        try:
-            yield
-        finally:
-            with self.mutex:
-                self.users -= 1
-                if self.users == 0:
-                    fd, self.fd = self.fd, None
-                    try:
-                        fcntl.flock(fd, fcntl.LOCK_UN)
-                    finally:
-                        os.close(fd)
-
-
-gpu_lock = GpuLock()
+# The GPU tests' hold of the Intel GPU lock is tools/xgrun.py's gpu_lock (GPU_LOCK, gpu_lock_path):
+# taken while at least one of them runs, shared by those GPU_SLOTS lets run side by side, so another
+# process's GPU job runs before the first or after the last of them; CPU-only tests never take it.
 
 # GPU tests whose own children take the GPU lock (test_battle_speed.py runs the game
 # under tools/gpu_lock.sh on the Intel GPU): holding it around them would deadlock.
@@ -334,37 +282,35 @@ EXTRAS = {
         r"battle finish: actor 0 form 1 enemy 2/0 move 6 0 0: ended"),
 }
 
-# Tests that take no arguments.
-PLAIN = [
-    "orderedgputest", "gameidtest", "card_savestest",
-    "autoresolutiontest",
-    "netplaytest", "interpolationtest", "tvcolortest",
-    "cd_drivetest", "disc_setuptest", "disc_verifytest", "distortiontest", "extras_battlefxtest",
-    "extras_battlemovestest", "extras_bookmarktest", "extras_enemyspritestest",
-    "extras_field_assetstest", "extras_fieldlocationstest",
-    "extras_field_scriptstest", "extras_manifesttest",
-    "extras_navigationtest", "extras_observetest", "extras_ratestest",
-    "extras_spritecataloguetest", "extras_writertest", "gallery_battletest",
-    "gallery_mediatest", "gallery_scenetest", "geometrytest",
-    "gte_precisiontest", "jpegtest", "mdectest", "model_geometrytest", "thin_geometrytest", "slidestacktest", "retailheaptest", "rumbletest", "touchtest", "texturecachetest", "provenancetest",
-    "gametext_spritetest",
-    "cpueffecttest", "textureedgetest", "texturefiltertest", "texturetest", "ui_l10ntest", "ui_motiontest", "ui_skintest", "ui_textwraptest", "verticaltest",
-    "state_codectest", "stateschematest", "stateconverttest", "rewindpacktest", "statefiletest", "releasetest", "updatemanifesttest", "updatechecktest", "updateinstalltest", "seamreusetest", "spansteptest", "battlepacingtest", "spu_outputtest",
-    "hostpolltest", "battlespeedtest", "backuptest", "stallwatchtest", "backlogtest", "statepadtest",
-    "pwbrulestest", "gameplay_pwbattletest",
-]
+# The test targets (port/tests.txt, whose header explains it): each target and its words, how this runner
+# runs it (one of KINDS) and "extras" for one a build without the extras lacks. port/CMakeLists.txt stops when
+# its test targets and the list differ; tools/test_port_tests.py fails when the plan below and the list do.
+TESTS_LIST = ROOT / "port" / "tests.txt"
+KINDS = ("plain", "settings", "planned", "elsewhere")
 
+
+def read_tests(path: Path = TESTS_LIST) -> dict[str, tuple[str, ...]]:
+    tests: dict[str, tuple[str, ...]] = {}
+    for n, line in enumerate(path.read_text().splitlines(), 1):
+        words = line.split("#", 1)[0].split()
+        if not words:
+            continue
+        name, *how = words
+        if not how or how[0] not in KINDS or set(how[1:]) - {"extras"} or name in tests:
+            raise ValueError(f"{path}:{n}: {line.strip()!r}: not '<target> {'|'.join(KINDS)} [extras]', "
+                             "each target once")
+        tests[name] = tuple(how)
+    return tests
+
+
+TESTS = read_tests()
+# Tests that take no arguments (plan() may run them with some as well).
+PLAIN = [t for t, how in TESTS.items() if how[0] == "plain"]
 # Settings tests: DIR check, then DIR write and DIR read in a fresh DIR.
-SETTINGS = [
-    "gameplay_autoruntest", "gameplay_bugfixtest", "gameplay_combattest", "gameplay_deathblowtest",
-    "gameplay_dialoguetest", "gameplay_encountertest", "gameplay_field60slowtest", "gameplay_gauntlettest",
-    "gameplay_retrytest",
-    "gameplay_rewardtest", "gameplay_uninterruptedtest", "gameplay_battleflashestest", "gameplay_battlejumptest",
-]
+SETTINGS = [t for t, how in TESTS.items() if how[0] == "settings"]
 
 def disc(region: str, n: int) -> Path:
-    name = f"Xenogears ({region}) (Disc {n})"
-    return ROOT / "bin" / name / f"{name}.cue"
+    return disc_image(region, n, root=ROOT)
 
 
 def build_extras(build: Path) -> bool:
@@ -497,8 +443,7 @@ class Runner:
         # The scheduler's decisions, in order (main thread): ("start" | "alone" | "retry" |
         # "recover", test, the tests running then).
         self.trace: list[tuple[str, str, frozenset]] = []
-        self.env = dict(os.environ, XG_SETTINGS="none", XG_HEADLESS="1",
-                        SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy")
+        self.env = headless_env()
 
     def scratch(self, name: str, *tests: str) -> Path:
         """Reset a fixture only if one of its consumers is selected.
@@ -766,9 +711,14 @@ class Runner:
     def plan(self) -> None:
         b = self.build
 
+        extras = build_extras(b)
         for t in PLAIN:
-            self.run(t, b / t)
+            if "extras" in TESTS[t] and not extras:
+                self.skip(t, "a build without the extras (XG_EXTRAS=OFF)")
+            else:
+                self.run(t, b / t)
         self.run("gamedatatest", b / "gamedatatest", self.scratch("gamedata", "gamedatatest"))
+        self.run("card_savechecktest", b / "card_savechecktest", self.scratch("card_savecheck", "card_savechecktest"))
 
         self.run("rewindpack-sync", b / "rewindpacktest", "sync", target="rewindpacktest")
 
@@ -831,8 +781,10 @@ class Runner:
         if (ROOT / "tools" / "ui_cel_pack.py").exists():
             # The cel HUD packager's native reads at VRAM's edges (xg-j85.25).
             self.run("ui-cel-pack", Path(sys.executable), ROOT / "tools" / "test_ui_cel_pack.py", target="test_ui_cel_pack")
-            self.run("battle-ui-metadata", Path(sys.executable), "-m", "unittest", "discover",
-                     "-s", ROOT / "tools", "-p", "test_*_metadata.py")
+            # The battle HUD's texture classes (wheel parts, submenu text, damage digits). The other
+            # test_*_metadata.py files test the link tools and run in tools/tool_tests.py.
+            self.run("battle-ui-metadata", Path(sys.executable), "-m", "unittest", "test_battle_ui_metadata",
+                     "test_damage_glyph_metadata", env=dict(self.env, PYTHONPATH=str(ROOT / "tools")))
             # Portrait registration (Perfect Works art to the sprite's framing) and the
             # faithfulness gate for redrawn portraits (synthetic sprites, no disc).
             self.run("portrait-tools", Path(sys.executable), ROOT / "tools" / "test_portrait_tools.py")
@@ -973,8 +925,9 @@ class Runner:
         else:
             built = True
             if self.wanted("cdtest") and not self.listing:
-                p = subprocess.run(["sh", str(ROOT / "port/src/cd/test/build.sh")],
-                                   capture_output=True, text=True)
+                with folder_lock(ROOT / "build/pc/cdtest", "port-tests"):
+                    p = subprocess.run(["sh", str(ROOT / "port/src/cd/test/build.sh")],
+                                       capture_output=True, text=True)
                 if p.returncode != 0:
                     self.record("cdtest", "FAIL", "build: " + (p.stderr.strip().splitlines() or ["?"])[-1])
                     built = False
@@ -986,38 +939,26 @@ class Runner:
 
         spu = ROOT / "build/pc/spu-test/spu_test"
         if self.wanted("spu_test") and not self.listing:
-            p = subprocess.run(["sh", str(ROOT / "port/src/spu/test/build.sh")],
-                               capture_output=True, text=True)
+            with folder_lock(spu.parent, "port-tests"):
+                p = subprocess.run(["sh", str(ROOT / "port/src/spu/test/build.sh")],
+                                   capture_output=True, text=True)
             if p.returncode != 0:
                 self.record("spu_test", "FAIL", "build: " + (p.stderr.strip().splitlines() or ["?"])[-1])
                 return
         self.run("spu_test", spu)
 
 
-def game_executable(build: Path) -> Path:
-    """The game in a build: the Original engine's xenogears or the Enhanced engine's
-    xenogears-enhanced (port/CMakeLists.txt XG_ENGINE; the CMake target is xenogears in both)."""
-    for name in ("xenogears", "xenogears-enhanced"):
-        if (build / name).exists() or (build / f"{name}.exe").exists():
-            return build / name
-    return build / "xenogears"
-
-
 def targets(build: Path) -> list[str]:
-    """The CMake targets this runner uses (every test and the GPU fixtures)."""
-    names = set(PLAIN) | set(SETTINGS) | {"highrefreshtest", "interpolationgputest", "transitiontest",
-        "pad_profiletest", "texturepacktest", "beetlepacktest", "portraitpacktest", "glyphtest", "glyphgputest", "celgputest", "celpacktest",
-        "texturepackgputest", "portraitgputest", "gputest", "card_biostest", "card_historytest", "card_speeduptest",
-        "presenttest", "promptgputest", "gameplay_portraittest",
-        "regional_audiotest", "slangtest", "moviepacktest", "gametexttest", "presentfiltertest",
-        "movievideotest",
-    }
+    """The CMake targets this runner builds: every test of port/tests.txt (the extras' in a build with
+    them), the ones other tools run too, and the game."""
+    extras = build_extras(build)
+    names = {t for t, how in TESTS.items() if extras or "extras" not in how}
     help_ = subprocess.run(["cmake", "--build", str(build), "--target", "help"],
                            capture_output=True, text=True).stdout
     known = set(re.findall(r"^(\w+):", help_, re.M))
     missing = sorted(names - known)
     if missing:
-        print("port-tests: targets missing from the build (stale runner?): " + " ".join(missing))
+        print("port-tests: port/tests.txt names targets the build lacks (configure it again): " + " ".join(missing))
     # The game itself, for the EXTRAS runs (a default target, so 'help' leaves it out).
     return sorted(names & known) + ["xenogears"]
 
@@ -1075,9 +1016,10 @@ def main() -> int:
 
 def run_tests(build: Path, a: argparse.Namespace) -> int:
     if not a.no_build and not a.list:
-        t = targets(build)
-        p = subprocess.run(["cmake", "--build", str(build), "--target", *t],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        with folder_lock(build, "port-tests"):  # tools/gates.sh's lock of the same folder
+            t = targets(build)
+            p = subprocess.run(["cmake", "--build", str(build), "--target", *t],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         (OUT / "build.log").write_text(p.stdout)
         if p.returncode != 0:
             print(f"port-tests: building the tests failed (see {display_path(OUT / 'build.log')})")
@@ -1091,9 +1033,13 @@ def run_tests(build: Path, a: argparse.Namespace) -> int:
         return 0
     count = {s: sum(1 for _, st, _ in r.results if st == s) for s in ("ok", "FAIL", "known", "skip")}
     aborts = [(t.name, x) for t in r.tests if t.job is not None for x in t.job.child_aborts]
+    empty = ""
+    if a.pattern is not None and not count["ok"] + count["FAIL"] + count["known"]:
+        empty = (f"; -k {a.pattern!r} ran nothing: " +
+                 ("no test name contains it" if not r.results else "every test it selects was skipped"))
     print(f"port-tests: {count['ok']} ok, {count['FAIL']} failed, {count['known']} known, "
-          f"{count['skip']} skipped" + (f"; {child_abort_note(aborts)}" if aborts else ""))
-    return count["FAIL"]
+          f"{count['skip']} skipped" + empty + (f"; {child_abort_note(aborts)}" if aborts else ""))
+    return count["FAIL"] or (1 if empty else 0)
 
 
 if __name__ == "__main__":

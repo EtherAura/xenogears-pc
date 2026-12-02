@@ -1,7 +1,5 @@
 /* Provisional file (split where JP links the code in another order). */
-#ifdef PLATFORM_PC
 #include "pc_arena.h"
-#endif
 #include "common.h"
 #include "psyq.h"
 #include "main/game_state.h"
@@ -170,8 +168,6 @@ void freeBattleRenderStruct2(u8);
 void setDamageDone(u8);
 void applyChangeToHpOrMp(u8);
 
-int pcVersusMirrorSlot(s32 entity); /* port/src/game/battle/mirror.c: player 2's copy of the party */
-
 u8 isTargetValid(u8 attacker, u8 target) {
     u8 result;
 
@@ -219,7 +215,6 @@ u8 getEntityToFace(u8 arg0) {
         targetsPerPriority[i] = 0xFF;
         sameSlot[i] = 0;
     }
-#ifdef PLATFORM_PC
     if (pcArenaRosterEnemyTeams() || pcArenaRosterMixed()) {
         count = 0;
         for (i = pcArenaRosterMixed() ? 0 : 3; i < 11; i++) {
@@ -228,9 +223,7 @@ u8 getEntityToFace(u8 arg0) {
                 numValidTarget++;
             }
         }
-    } else
-#endif
-    if (arg0 < 3) {
+    } else if (arg0 < 3) {
         for (i = 3, count = 0; i < 11; i++) {
             if (isTargetValid(arg0, i) != 0) {
                 candidates[count] = i;
@@ -550,9 +543,7 @@ u16 abilityTargetSelectionInit(u16 flags, u16 flags2, u8 self, u8 mode, u8 useSe
         flags = 0x2001;
         break;
     }
-#ifdef PLATFORM_PC
     if (pcVersusInitCommandTargets(self, flags, useSelfTargets)) return flags;
-#endif
     if (flags & 0x8000) {
         includeKO = 1;
     }
@@ -628,23 +619,19 @@ u8 abilitySelectTarget(u16 flags, u8 self, u8 useSelfTargets) {
                 setCameraVisibleEntities(characterIdToTargetBitmask(abilitySelectedTarget));
                 break;
             case 1:
-#ifdef PLATFORM_PC
                 if (pcVersusSession() == PC_VERSUS_IN) {
                     savedMask = pcVersusGroupTargets(abilitySelectedTarget, abilityTargetBitmask, 0);
                     updateCharacterBlinkingTask(savedMask);
                     setCameraVisibleEntities(savedMask);
                     break;
                 }
-#endif
                 updateCharacterBlinkingTask(abilityTargetBitmask);
                 setCameraVisibleEntities(abilityTargetBitmask);
                 break;
             case 2:
                 savedMask = abilitySelectTargetSub0();
-#ifdef PLATFORM_PC
                 if (pcVersusSession() == PC_VERSUS_IN)
                     savedMask = pcVersusGroupTargets(abilitySelectedTarget, savedMask, 1);
-#endif
                 updateCharacterBlinkingTask(savedMask);
                 setCameraVisibleEntities(savedMask);
                 break;

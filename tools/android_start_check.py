@@ -19,6 +19,12 @@ headless, on KVM) once the system has finished starting, and starts it:
                 reach kernelMain and quit by itself at that vblank. On a "load" AVD, one whose emulated
                 GPU has no Vulkan 1.3 device the game can use (the Android 13 image's), without a disc:
                 the loader must load the library and the game open its window.
+  Every start is the launcher's: no intent extras, which a release build does not take (XgActivity
+  readDevExtras: a debuggable build's only). A run's options, its region and its disc go in
+  xenogears.env in the app's own files folder (adb push; port/android/loader/xgloader.c reads it at
+  every start, in every build), and the loader must have read it. The app opens the system's folder
+  picker at each start, as no disc folder is ever chosen here; the check closes it with Back
+  (close_picker), and the game then starts with the options' disc.
   Each run changes the theme while the game is up (a fabricated overlay of one system colour, turned
   on and off, as a new wallpaper's dynamic colours change the resource overlays): the game must go
   on. Any run fails on a crash, and on the activity being made again in its process (a
@@ -79,6 +85,13 @@ SETTLE_TIMEOUT = 150 # seconds at most for that
 START_TIMEOUT = 30   # seconds for the app's process to appear
 LOAD_TIMEOUT = 60    # seconds for a load run's lines
 RUN_TIMEOUT = 420    # seconds for a game run to quit by itself
+FILES_TIMEOUT = 60   # seconds for the app to make its own files folder
+PICKER_TIMEOUT = 30  # seconds for the folder picker to come up in front of a start
+PICKER_GONE = 10     # seconds for it to go after Back
+PICKER_PRESSES = 4   # Back presses at most (one may go up a folder, or close its drawer, instead)
+ENV_FILE = "xenogears.env"  # the start options, read by port/android/loader/xgloader.c (readEnvFile)
+ENV_LINE_MAX = 2046  # characters of a line of it, its key and value (a longer one is refused whole)
+ENV_KEY_MAX = 127    # characters of a key
 
 
 class SetupError(Exception):
@@ -161,17 +174,22 @@ def missing(log: str, want: list[tuple[str, str]]) -> list[str]:
     return [why for line, why in want if line not in text]
 
 
+OPTIONS_READ = ("loader: options from ", f"the loader did not read {ENV_FILE} (the run's options)")
+
+
 def load_wants(library: str) -> list[tuple[str, str]]:
-    """What a load run must log: the loader's line, and port/src/gpu/present.c's for the window."""
-    return [(f"loader: {library} at ", f"the loader did not load {library}"),
+    """What a load run must log: the loader's lines for the options file and the library, and
+    port/src/gpu/present.c's for the window."""
+    return [OPTIONS_READ, (f"loader: {library} at ", f"the loader did not load {library}"),
             ("present: window ", "the game did not open its window")]
 
 
 def game_wants(library: str) -> list[tuple[str, str]]:
-    """What a game run must log: the loader's line, port/src/main.c's, and quit_at.c's own line for
-    the end at XG_QUIT_AT's vblank. Its "xenogears: quit" is not enough: SDL's quit when Android
-    destroyed the activity prints that too (xg-7xkb)."""
-    return [(f"loader: {library} at ", f"the loader did not load {library}"),
+    """What a game run must log: the loader's lines for the options file and the library,
+    port/src/main.c's, and quit_at.c's own line for the end at XG_QUIT_AT's vblank. Its
+    "xenogears: quit" is not enough: SDL's quit when Android destroyed the activity prints that
+    too (xg-7xkb)."""
+    return [OPTIONS_READ, (f"loader: {library} at ", f"the loader did not load {library}"),
             ("xenogears: entering kernelMain", "the game did not reach kernelMain"),
             ("quit at: vblank ", "the game did not play to its vblank and quit there (XG_QUIT_AT)")]
 
@@ -192,6 +210,79 @@ def twin_differences(apk: Path, twin: Path) -> list[str]:
             if not same:
                 diffs.append(name)
     return diffs
+
+
+# ---- the app set up over adb: its options file and the folder picker (tools/state_runtime.py too) -
+
+OPTION_KEY = re.compile(r"XG_[A-Z0-9_]+")
+
+
+def env_text(options: dict[str, str]) -> str:
+    """ENV_FILE's text for options, a KEY=VALUE line each. The loader takes XG_* keys only and never
+    its own XG_ANDROID_*, and refuses an overlong key or line: one of those here is the caller's
+    mistake (ValueError), not something to find out from a run that ignored it."""
+    lines = []
+    for key, value in options.items():
+        value = str(value)
+        if not OPTION_KEY.fullmatch(key) or key.startswith("XG_ANDROID_") or len(key) > ENV_KEY_MAX:
+            raise ValueError(f"{key}: not an option the loader takes (XG_[A-Z0-9_]+, not XG_ANDROID_*, "
+                             f"{ENV_KEY_MAX} characters at most)")
+        if "\n" in value or "\r" in value or len(key) + 1 + len(value) > ENV_LINE_MAX:
+            raise ValueError(f"{key}: its value must be one line, {ENV_LINE_MAX} characters at most with the key")
+        lines.append(f"{key}={value}\n")
+    return "".join(lines)
+
+
+def adopt_command(folder: str, *paths: str) -> str:
+    """A shell command (adb root) that gives paths adb put in the app's own folder that folder's owner and
+    SELinux context, with the app's categories, as if the app had made them. Without the context the app may
+    not read them: on Android 13 a pushed file is storage_file:s0, and its read was denied (avc, measured)."""
+    where = shlex.quote(folder)
+    what = " ".join(shlex.quote(path) for path in paths)
+    return f"chown -R $(stat -c %u:%g {where}) {what} && chcon -R $(stat -c %C {where}) {what}"
+
+
+def top_activity(dumpsys: str) -> str | None:
+    """The activity in front, "package/class", from dumpsys activity activities' topResumedActivity
+    line (ActivityRecord{HASH uUSER COMPONENT tTASK}); None when none is resumed."""
+    m = re.search(r"topResumedActivity=ActivityRecord\{([^}]*)\}", dumpsys)
+    return next((part for part in m.group(1).split() if "/" in part), None) if m else None
+
+
+def is_picker(component: str | None) -> bool:
+    """The system's document picker: DocumentsUI, Google's (com.google.android.documentsui) or AOSP's."""
+    return component is not None and component.split("/", 1)[0].endswith(".documentsui")
+
+
+def close_picker(top, back, package: str, *, timeout: float = PICKER_TIMEOUT, gone: float = PICKER_GONE,
+                 presses: int = PICKER_PRESSES, sleep=time.sleep, clock=time.monotonic) -> tuple[bool, list[str]]:
+    """Back on the system's folder picker, which XgActivity opens in front of every start until a disc
+    folder has been chosen (never on a test device: the disc is xenogears.env's XG_DISC), so that the
+    app comes to the front and its game starts. top() is the activity in front (top_activity), back()
+    presses Back. Back is pressed only while the picker is in front: on the app it would end the
+    activity before the game traps Back, and open the game's menu after. Once more only when the
+    picker is still in front GONE seconds after a press (that Back went up a folder or closed the
+    picker's drawer). (closed, problems); not closed and no problem when no picker came in TIMEOUT
+    seconds (the app had a folder, or does not ask any more)."""
+    start = clock()
+    while not is_picker(top()):
+        if clock() - start >= timeout:
+            return False, []
+        sleep(0.5)
+    now = None
+    for _ in range(presses):
+        back()
+        since = clock()
+        while True:
+            sleep(0.5)
+            now = top()
+            if now is not None and now.split("/", 1)[0] == package:
+                return True, []
+            if clock() - since >= gone:
+                break
+        if not is_picker(now):
+            return True, [f"after Back on the folder picker, {now or 'no activity'} is in front, not the app"]
+    return False, [f"the folder picker ({now}) is still in front after Back {presses} times"]
 
 
 # ---- AVDs and emulators ---------------------------------------------------------------------
@@ -377,6 +468,12 @@ class Emulator:
     def log(self) -> str:
         return self.adb_run("logcat", "-d", "-b", "main,system,crash", "-v", "threadtime", timeout=60).stdout
 
+    def top(self) -> str | None:
+        return top_activity(self.shell("dumpsys activity activities | grep -m1 topResumedActivity", timeout=30).stdout)
+
+    def back(self) -> None:
+        self.shell("input keyevent KEYCODE_BACK", timeout=30)
+
 
 # ---- the check ------------------------------------------------------------------------------
 
@@ -418,10 +515,15 @@ class Check:
         else:
             say(f"pass {avd} {what}{': ' + note if note else ''}")
 
-    def start(self, emu: Emulator, extras: list[str]) -> int | None:
+    def start_command(self) -> str:
+        """The launcher's start: no extras (a release build takes none but region; the options are
+        ENV_FILE's)."""
+        return shlex.join(["am", "start", "-n", f"{self.package}/{self.activity}"])
+
+    def start(self, emu: Emulator) -> int | None:
         emu.shell(f"am force-stop {self.package}")
         emu.adb_run("logcat", "-b", "all", "-c")
-        emu.shell(shlex.join(["am", "start", "-n", f"{self.package}/{self.activity}", *extras]))
+        emu.shell(self.start_command())
         start = time.time()
         while time.time() - start < START_TIMEOUT:
             pid = emu.pid(self.package)
@@ -440,20 +542,70 @@ class Check:
             return []
         return ["the app's process ended at once" if pids else "the app's process never appeared"]
 
-    def env(self, engine: str, *more: str) -> str:
-        return ";".join(["XG_SETTINGS=none", "XG_BIOS=none", "XG_UPDATE_CHECK=off", f"XG_ENGINE={engine}", *more])
+    def env(self, engine: str, region: str, **more: str) -> dict[str, str]:
+        """A run's options (ENV_FILE): no settings file, no BIOS, the update check off, the engine and
+        the region (the loader's XG_REGION, as the region extra would)."""
+        return {"XG_SETTINGS": "none", "XG_BIOS": "none", "XG_UPDATE_CHECK": "off", "XG_ENGINE": engine,
+                "XG_REGION": region, **more}
+
+    def owner(self, emu: Emulator) -> str | None:
+        """UID:GID of the app's own files folder, None while it does not exist."""
+        owner = emu.shell(f"stat -c %u:%g {self.files}").stdout.strip()
+        return owner if re.fullmatch(r"\d+:\d+", owner) else None
+
+    def ensure_files(self, emu: Emulator, avd: str) -> bool:
+        """The app's own files folder (Android/data/<package>/files), made by the app so that it reads
+        what adb puts there (a folder adb makes is not the app's): a start with no options and the
+        folder picker closed, until the loader has asked SDL for the folder (its first step), then
+        stopped. A failure is the AVD's ("files")."""
+        if self.owner(emu) is not None:
+            return True
+        pid = self.start(emu)
+        _, problems = close_picker(emu.top, emu.back, self.package)
+        start = time.time()
+        while self.owner(emu) is None and time.time() - start < FILES_TIMEOUT and emu.pid(self.package) is not None:
+            time.sleep(1)
+        log = emu.log()
+        emu.shell(f"am force-stop {self.package}")
+        if self.owner(emu) is not None:
+            return True
+        crashed, _ = self.judge(log, {pid})
+        self.result(avd, "files", problems + crashed + [f"the app made no {self.files}"], log)
+        return False
+
+    def options(self, emu: Emulator, avd: str, what: str, options: dict[str, str]) -> bool:
+        """The run's options as ENV_FILE in the app's own files folder, made the app's; the local copy
+        is kept beside the logs. A failure is the run's."""
+        local = self.work / f"{avd}-{what.replace(':', '-').replace(' ', '-')}.env"
+        local.write_text(env_text(options), encoding="utf-8")
+        if self.owner(emu) is None:
+            self.result(avd, what, [f"{ENV_FILE} not written: no {self.files}"], "")
+            return False
+        push = emu.adb_run("push", str(local), f"{self.files}/{ENV_FILE}", timeout=60)
+        if push.returncode != 0:
+            self.result(avd, what, [f"{ENV_FILE} not written: {(push.stdout + push.stderr).strip()[-200:]}"], "")
+            return False
+        return self.adopt(emu, avd, what, f"{self.files}/{ENV_FILE}")
+
+    def adopt(self, emu: Emulator, avd: str, what: str, path: str) -> bool:
+        """What adb put in the app's own folder made the app's (adopt_command). A failure is WHAT's."""
+        done = emu.shell(adopt_command(self.files, path) + " && echo adopted")
+        if done.stdout.strip().endswith("adopted"):
+            return True
+        self.result(avd, what, [f"{path} not made the app's: {(done.stdout + done.stderr).strip()[-200:]}"], "")
+        return False
 
     def first_start(self, emu: Emulator, avd: str) -> None:
-        pid = self.start(emu, [])
+        pid = self.start(emu)
         time.sleep(FIRST_WAIT)
         alive = emu.pid(self.package)
-        top = emu.shell("dumpsys activity activities | grep -m1 topResumedActivity").stdout.strip()
+        top = emu.top()
         log = emu.log()
         problems, pids = self.judge(log, {pid, alive})
         problems = self.gone(pid, pids) + problems
         if pid is not None and alive is None:
             problems.append(f"the app is not running {FIRST_WAIT} s after its start")
-        self.result(avd, "first start", problems, log, f"running after {FIRST_WAIT} s ({top.split()[-2] if top else '?'})")
+        self.result(avd, "first start", problems, log, f"running after {FIRST_WAIT} s ({top or '?'} in front)")
         emu.shell(f"am force-stop {self.package}")
 
     def until_window(self, emu: Emulator, pid: int | None, seen: set, timeout: float) -> str:
@@ -473,9 +625,11 @@ class Check:
         then waits on its setup screen, or on its message that there is no Vulkan device), and the
         game still there after a theme change."""
         lib = library(region, engine)
-        pid = self.start(emu, ["--es", "discs-dir", "/nonexistent", "--es", "region", region,
-                               "--es", "env", self.env(engine)])
+        if not self.options(emu, avd, f"{region}:{engine}", self.env(engine, region)):
+            return
+        pid = self.start(emu)
         seen: set = {pid}
+        _, picker = close_picker(emu.top, emu.back, self.package)
         log = self.until_window(emu, pid, seen, LOAD_TIMEOUT)
         theme = []
         if "present: window " in log and emu.pid(self.package) is not None:
@@ -485,22 +639,19 @@ class Check:
         seen.add(alive)
         log = emu.log()
         problems, pids = self.judge(log, seen)
-        problems = self.gone(pid, pids) + problems + missing(log, load_wants(lib)) + theme
+        problems = self.gone(pid, pids) + problems + picker + missing(log, load_wants(lib)) + theme
         if pid is not None and alive is None:
             problems.append("the app ended")
         self.result(avd, f"{region}:{engine}", problems, log, f"{lib} loaded, the window open, a theme change kept")
         emu.shell(f"am force-stop {self.package}")
 
+    def disc_path(self, region: str) -> str:
+        """Where the region's Disc 1 is in the app's own folder (push_discs): the run's XG_DISC."""
+        return f"{self.files}/discs/{region}/{self.discs[region].name}"
+
     def push_discs(self, emu: Emulator, avd: str) -> bool:
-        """Each region's Disc 1 into the app's own folder (files/discs/<region>), owned by the app."""
-        if emu.shell(f"test -d {self.files} && echo yes").stdout.strip() != "yes":
-            # The first start's game thread makes it (SDL's external storage path); if it did not
-            # come up behind the picker, a start without discs makes it.
-            self.start(emu, ["--es", "discs-dir", "/nonexistent", "--es", "env", self.env("original")])
-            time.sleep(10)
-            emu.shell(f"am force-stop {self.package}")
-        owner = emu.shell(f"stat -c %u:%g {self.files}").stdout.strip()
-        if not re.fullmatch(r"\d+:\d+", owner):
+        """Each region's Disc 1 into the app's own folder (files/discs/<region>), made the app's."""
+        if self.owner(emu) is None:
             self.result(avd, "discs", [f"the app made no {self.files}"], "")
             return False
         for region, disc in self.discs.items():
@@ -510,13 +661,15 @@ class Check:
             if push.returncode != 0:
                 self.result(avd, "discs", [f"adb push {disc.name}: {(push.stdout + push.stderr).strip()[-200:]}"], "")
                 return False
-        emu.shell(f"chown -R {owner} {self.files}/discs")
-        return True
+        return self.adopt(emu, avd, "discs", f"{self.files}/discs")
 
     def game_run(self, emu: Emulator, avd: str, region: str, engine: str) -> None:
-        pid = self.start(emu, ["--es", "discs-dir", f"{self.files}/discs/{region}", "--es", "region", region,
-                               "--es", "env", self.env(engine, f"XG_QUIT_AT={self.quit_at}")])
+        options = self.env(engine, region, XG_DISC=self.disc_path(region), XG_QUIT_AT=str(self.quit_at))
+        if not self.options(emu, avd, f"{region}:{engine}", options):
+            return
+        pid = self.start(emu)
         start, seen = time.time(), {pid}
+        _, picker = close_picker(emu.top, emu.back, self.package)
         # A theme change while the game plays (xg-7xkb): it must go on and still quit by itself.
         theme = ["the game's window never opened, so no theme change"]
         if "present: window " in self.until_window(emu, pid, seen, LOAD_TIMEOUT) and emu.pid(self.package):
@@ -530,7 +683,7 @@ class Check:
         running = emu.pid(self.package) is not None
         log = emu.log()
         problems, pids = self.judge(log, seen)
-        problems = self.gone(pid, pids) + problems + game_missing(log, library(region, engine)) + theme
+        problems = self.gone(pid, pids) + problems + picker + game_missing(log, library(region, engine)) + theme
         if running:
             problems.append(f"still running after {RUN_TIMEOUT} s")
         self.result(avd, f"{region}:{engine}", problems, log, f"a theme change kept, quit at vblank "
@@ -550,12 +703,13 @@ class Check:
                 return
             emu.make_theme_overlay()
             self.first_start(emu, avd)
-            if mode == "load":
-                for region, engine in self.runs:
-                    self.load_run(emu, avd, region, engine)
-            elif self.runs and self.push_discs(emu, avd):
-                for region, engine in self.runs:
-                    self.game_run(emu, avd, region, engine)
+            if self.runs and self.ensure_files(emu, avd):
+                if mode == "load":
+                    for region, engine in self.runs:
+                        self.load_run(emu, avd, region, engine)
+                elif self.push_discs(emu, avd):
+                    for region, engine in self.runs:
+                        self.game_run(emu, avd, region, engine)
             emu.adb_run("uninstall", self.package, timeout=120)
 
 

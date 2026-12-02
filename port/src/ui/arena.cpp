@@ -31,6 +31,7 @@ extern "C" {
 #include "extras/versus_list.h"
 #include "extras/bestiary_data.h"
 #include "system/arena_roster.h"
+#include "system/arena_rules.h"
 #include "system/arena.h"
 #include "system/gamedata.h"
 #include "system/netplay.h"
@@ -40,15 +41,9 @@ extern "C" {
 
 extern "C" void pcArenaLog(const char* fmt, ...); // include/pc_arena.h: XG_ARENA_LOG=1
 
-// The extras' formation list (none in a build without them).
+// The formation list (extras/versus_list.c) is in every build now (extras.cmake XG_EXTRAS_READERS);
+// weak until formationPicker's branch for a build without it, and its text, can go.
 extern "C" XgVersusScan* xgVersusScanBegin(void) __attribute__((weak));
-extern "C" int xgVersusScanStep(XgVersusScan* s, int budget) __attribute__((weak));
-extern "C" double xgVersusScanProgress(const XgVersusScan* s) __attribute__((weak));
-extern "C" int xgVersusScanResult(XgVersusScan* s, XgVersusFormation** out) __attribute__((weak));
-extern "C" void xgVersusScanFree(XgVersusScan* s) __attribute__((weak));
-extern "C" XgDisc* xgDiscOpen(const char*, const char**) __attribute__((weak));
-extern "C" void xgDiscClose(XgDisc*) __attribute__((weak));
-extern "C" int xgBeastsRead(XgDisc*, XgBeast**, int) __attribute__((weak));
 // ... and the jukebox's scores (extras/extras.h).
 extern "C" int extrasJukeboxSongCount(void) __attribute__((weak));
 extern "C" const char* extrasJukeboxSongTitle(int i, int* musicId) __attribute__((weak));
@@ -410,7 +405,7 @@ struct RosterCatalog {
 } rosterCatalog;
 
 bool loadRosterCatalog(const char* path) {
-    if (path == nullptr || xgBeastsRead == nullptr) return false;
+    if (path == nullptr) return false;
     if (rosterCatalog.disc == path) return !rosterCatalog.beasts.empty();
     rosterCatalog = {};
     rosterCatalog.disc = path;
@@ -419,27 +414,43 @@ bool loadRosterCatalog(const char* path) {
     XgBeast* read = nullptr;
     int count = xgBeastsRead(disc, &read, 0);
     for (int i = 0; i < count; i++) {
-        if (read[i].visual == 1 && read[i].hp > 0) rosterCatalog.beasts.push_back(read[i]);
-        if (read[i].visual == -1 && read[i].gear && read[i].hp > 0) rosterCatalog.gears.push_back(read[i]);
+        if (pcArenaCatalogTakes(&read[i], 0)) rosterCatalog.beasts.push_back(read[i]);
+        if (pcArenaCatalogTakes(&read[i], 1)) rosterCatalog.gears.push_back(read[i]);
     }
     free(read);
     xgDiscClose(disc);
     return !rosterCatalog.beasts.empty();
 }
 
-const XgBeast* rosterEnemy(const std::vector<XgBeast>& catalog, ArenaEnemy id) {
-    auto match = std::find_if(catalog.begin(), catalog.end(), [id](const XgBeast& beast) {
-        return beast.set == id.bank && beast.type == id.type;
-    });
-    return match == catalog.end() ? nullptr : &*match;
+ArenaCatalog rosterCatalogView() {
+    return {rosterCatalog.beasts.data(), (int)rosterCatalog.beasts.size(), rosterCatalog.gears.data(),
+            (int)rosterCatalog.gears.size()};
 }
 
-bool showRosterReview(const char* code, const XgPartyRecord& record, const XgPartyRecord& second = {}) {
-    ArenaLoadout loadout = {};
+const XgBeast* rosterEnemy(const std::vector<XgBeast>& catalog, ArenaEnemy id) {
+    return pcArenaCatalogFind(catalog.data(), (int)catalog.size(), id);
+}
+
+// A loadout's code as the review reads it, with the disc's records at hand: false where it cannot be reviewed.
+bool reviewLoadout(const char* code, ArenaLoadout* loadout) {
     int party[3];
-    if (!pcArenaLoadoutDecode(code, &loadout, party) || !loadRosterCatalog(cdSwapPath(0))) {
+    return pcArenaLoadoutDecode(code, loadout, party) && loadRosterCatalog(cdSwapPath(0));
+}
+
+// Whether a loadout can be confirmed: the disc in the drive can field it (system/arena_rules.c).
+// The same decision on both peers online: each reviews the same code against the same disc.
+bool rosterPlayable(const char* code) {
+    ArenaLoadout loadout = {};
+    if (!reviewLoadout(code, &loadout)) return false;
+    ArenaCatalog catalog = rosterCatalogView();
+    return pcArenaLoadoutPlayable(&loadout, &catalog) != 0;
+}
+
+void showRosterReview(const char* code, const XgPartyRecord& record, const XgPartyRecord& second = {}) {
+    ArenaLoadout loadout = {};
+    if (!reviewLoadout(code, &loadout)) {
         ImGui::TextUnformatted(tr("This loadout cannot be reviewed with the current disc."));
-        return false;
+        return;
     }
     if (const StageName* stage = stageName(loadout.stage)) ImGui::Text("%s %s", tr("Stage"), tr(stage->name));
     else ImGui::Text(tr("Stage %d"), loadout.stage);
@@ -448,8 +459,6 @@ bool showRosterReview(const char* code, const XgPartyRecord& record, const XgPar
         if (loadout.callGear) ImGui::TextUnformatted(tr("Enable Gear"));
         if (loadout.allowExitGear) ImGui::TextUnformatted(tr("Dismounting allowed"));
     }
-    bool valid = false;
-    for (int i = 0; i < pcArenaStageCount(); i++) valid |= pcArenaStageId(i) == loadout.stage;
     for (int side = 0; side < 2; side++) {
         ImGui::SeparatorText(tr(side == 0 ? "Player 1" : "Player 2"));
         const ArenaEnemyTeam& team = loadout.side[side];
@@ -473,7 +482,6 @@ bool showRosterReview(const char* code, const XgPartyRecord& record, const XgPar
             const XgBeast* enemy = rosterEnemy(rosterCatalog.beasts, team.enemy[i]);
             if (enemy == nullptr) {
                 ImGui::BulletText(tr("Unavailable enemy (%u.%u)"), team.enemy[i].bank, team.enemy[i].type);
-                valid = false;
                 continue;
             }
             ImGui::BulletText("%d. %s", i + 1, enemy->name[0] ? enemy->name : tr("Enemy"));
@@ -486,7 +494,6 @@ bool showRosterReview(const char* code, const XgPartyRecord& record, const XgPar
             if ((loadout.callGear || loadout.startInGear) && (team.gearSlots & (1 << i))) {
                 const XgBeast* gear = rosterEnemy(rosterCatalog.gears, team.gear[i]);
                 if (gear != nullptr) ImGui::Text(tr("Gear %s"), gear->name[0] ? gear->name : tr("Assigned"));
-                else valid = false;
             }
         }
         int types = 0, count = 0;
@@ -496,26 +503,13 @@ bool showRosterReview(const char* code, const XgPartyRecord& record, const XgPar
         }
         if (types) ImGui::Text(tr("Save items: %d types, %d total"), types, count);
     }
-    return valid;
 }
 
-void confirmLocalRoster(ArenaLoadoutReview& review, bool canApprove, SDL_JoystickID* pad, bool* held,
+// The review's Confirm on one machine: each player's Select (or a COM's side) confirms, read before it
+// is drawn (system/arena_rules.c pcArenaConfirmPoll).
+void confirmLocalRoster(ArenaLoadoutReview& review, bool canApprove, ArenaConfirmPads& pads,
                         const char*& error, bool& reviewing, void (*resumeGame)()) {
-    for (int player = 0; player < 2; player++) {
-        SDL_JoystickID device = padProfileDevice(player);
-        if (device != pad[player]) {
-            pcArenaLoadoutApprove(&review, player, 0);
-            pad[player] = device;
-            held[player] = true;
-        }
-        bool pressed = device != 0 && padGamepadHeld(device, 13); // Select in the controller profile
-        if (pressed && !held[player] && canApprove)
-            pcArenaLoadoutApprove(&review, player, !(review.ready & (1 << player)));
-        held[player] = pressed;
-        // A COM's side (xg-9rjj) has no player to confirm: it is ready with the loadout as it stands.
-        if (pcVersusComSetting(player) && canApprove && !(review.ready & (1 << player)))
-            pcArenaLoadoutApprove(&review, player, 1);
-    }
+    pcArenaConfirmPoll(&review, &pads, canApprove);
     const char* why = nullptr;
     bool available = pcArenaMatchAvailable(&why);
     markBlock();
@@ -523,7 +517,7 @@ void confirmLocalRoster(ArenaLoadoutReview& review, bool canApprove, SDL_Joystic
     ImGui::TextUnformatted(tr("Select: Confirm"));
     hint("Each player presses Select on their controller.");
     ImGui::BeginDisabled(!canApprove);
-    if (pad[0] == 0 && ImGui::Button(tr("Confirm as Player 1"))) pcArenaLoadoutApprove(&review, 0, 1);
+    if (pads.device[0] == 0 && ImGui::Button(tr("Confirm as Player 1"))) pcArenaLoadoutApprove(&review, 0, 1);
     ImGui::EndDisabled();
     ImGui::Text("%s  ·  %s", tr(review.ready & 1 ? "Player 1 ready" : "Waiting for Player 1"),
                 tr(review.ready & 2 ? "Player 2 ready" : "Waiting for Player 2"));
@@ -562,8 +556,7 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
     auto& [review, discPath, reviewing, localDraft, selected, quantities, error] = draft;
     static bool both = false;
     static char filter[64] = "";
-    static bool held[2] = {};
-    static SDL_JoystickID pad[2] = {};
+    static ArenaConfirmPads pads = {};
     int session = netplaySessionState();
     if (session != NETPLAY_IDLE && session != NETPLAY_OVER) {
         pcArenaLoadoutChanged(&review);
@@ -588,8 +581,9 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
         opt::plain();
         markBlock();
         ImGui::SeparatorText(tr("Review enemy stats"));
-        bool canConfirm = showRosterReview(localDraft, review.current.record, review.current.secondRecord);
-        confirmLocalRoster(review, canConfirm, pad, held, error, reviewing, resumeGame);
+        bool canConfirm = rosterPlayable(localDraft);
+        showRosterReview(localDraft, review.current.record, review.current.secondRecord);
+        confirmLocalRoster(review, canConfirm, pads, error, reviewing, resumeGame);
         return;
     }
     bool changed = false;
@@ -666,6 +660,13 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
     memcpy(review.current.party, party, sizeof(party));
     review.current.record = record;
     review.current.secondRecord = second;
+    int members[2] = {0, 0}; // mixed teams: the saved characters on each side, beside its enemies
+    if (mixed && online) {
+        members[ownSide] = record.m3_count;
+    } else if (mixed) {
+        members[0] = record.m3_count;
+        members[1] = second.m3_count;
+    }
     opt::row(N_("Filter by enemy"));
     ImGui::SetNextItemWidth(-1);
     ImGui::InputText("##custom-enemy-filter", filter, sizeof(filter));
@@ -678,9 +679,7 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
     for (int side = firstSide; side < sideEnd; side++) {
         opt::plain();
         ArenaEnemyTeam& team = review.current.loadout.side[side];
-        int cap = side == 0 ? 3 : 5;
-        if (mixed) cap -= (online || side == 0 ? record : second).m3_count;
-        partyOk &= team.count <= cap;
+        int cap = pcArenaSideCap(side, members[side]);
         quantities[side] = std::min(quantities[side], std::max(1, cap));
         ImGui::PushID(side);
         opt::group(side == 0 ? N_("Player 1 enemies") : N_("Player 2 enemies"));
@@ -716,11 +715,8 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
         ImGui::BeginDisabled(selected[side] < 0 || team.count + quantities[side] > cap);
         if (ImGui::Button(tr("Add"))) {
             const auto& b = beasts[selected[side]];
-            for (int i = 0; i < quantities[side]; i++) {
-                for (auto& percent : team.multiplier[team.count]) percent = 100;
-                team.enemy[team.count++] = ArenaEnemy{(unsigned char)b.set, (unsigned char)b.type};
-            }
-            changed = true;
+            changed |= pcArenaTeamAdd(&team, ArenaEnemy{(unsigned char)b.set, (unsigned char)b.type},
+                                      quantities[side], cap) != 0;
         }
         ImGui::EndDisabled();
         hint("Add the chosen enemy to this team.");
@@ -738,15 +734,7 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
             ImGui::PopID();
             hint("Remove %s from this team.", name);
             if (remove) {
-                for (int j = i + 1; j < team.count; j++) {
-                    team.enemy[j - 1] = team.enemy[j];
-                    team.gear[j - 1] = team.gear[j];
-                    memcpy(team.multiplier[j - 1], team.multiplier[j], sizeof team.multiplier[j]);
-                }
-                unsigned lower = (1u << i) - 1;
-                team.gearSlots = (team.gearSlots & lower) | ((team.gearSlots >> 1) & ~lower);
-                team.count--;
-                if (team.count == 0) memset(team.items, 0, ARENA_ROSTER_ITEMS);
+                pcArenaTeamRemove(&team, i);
                 i--;
                 changed = true;
                 continue;
@@ -847,10 +835,7 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
         pcArenaLoadoutChanged(&review);
         error = nullptr;
     }
-    bool canApprove = partyOk && (mixed ? online || (loadout.side[0].count + loadout.side[1].count != 0 &&
-                                                      (record.m3_count != 0 || loadout.side[0].count != 0) &&
-                                                      (second.m3_count != 0 || loadout.side[1].count != 0))
-                                      : loadout.side[1].count != 0 && (!both || loadout.side[0].count != 0));
+    bool canApprove = partyOk && pcArenaTeamsReady(&loadout, both, online, members) != 0;
     if (online) {
         rosterCode[0] = '\0';
         memset(loadout.side[0].items, 0, sizeof loadout.side[0].items);
@@ -863,7 +848,7 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
     if (ImGui::Button(tr("Review enemy stats"))) {
         reviewing = pcArenaLoadoutEncode(&review.current.loadout, party, localDraft) != 0;
         pcArenaLoadoutChanged(&review);
-        held[0] = held[1] = true;
+        pcArenaConfirmBegin(&pads);
     }
     ImGui::EndDisabled();
 }
@@ -1228,11 +1213,23 @@ void focusLobbyActions(const char* first, const char* second = nullptr) {
     }
 }
 
+// An online match to launch once this frame's picture is taken (arenaFinishMenuFrame): the menu
+// shatters into it.
+void launchOnline(const NetplayStart& start) {
+    nextOnlineMatch = start;
+    needsArenaPicture = launchAfterArenaPicture = true;
+}
+
 bool reviewOnlineRoster() {
-    NetplayStart agreed = {};
-    char proposal[ARENA_LOADOUT_CODE];
-    char detail[200];
-    int state = netplayRosterLobbyState(&agreed, proposal, detail, sizeof detail);
+    // The lobby read, and its outcome decided, before anything is drawn (system/arena_rules.c): when
+    // both players confirmed, each launches the agreed match. This frame still shows the agreed stats
+    // (its picture is the shatter's).
+    ArenaLobby lobby;
+    if (pcArenaLobbyPoll(&lobby)) launchOnline(lobby.agreed);
+    const int state = lobby.state;
+    const NetplayStart& agreed = lobby.agreed;
+    const char* proposal = lobby.proposal;
+    const char* detail = lobby.detail;
     if (state == NETPLAY_ROSTER_IDLE && !reviewingDraft && !rosterLobbyError) return false;
 
     markBlock();
@@ -1241,8 +1238,9 @@ bool reviewOnlineRoster() {
     if (review) {
         ImGui::SeparatorText(tr("Review enemy stats"));
         const char* roster = reviewingDraft ? draftedRoster.roster : proposal;
-        bool canConfirm = reviewingDraft ? showRosterReview(roster, draftedRoster.record)
-                                         : showRosterReview(roster, agreed.record, agreed.secondRecord);
+        bool canConfirm = rosterPlayable(roster);
+        if (reviewingDraft) showRosterReview(roster, draftedRoster.record);
+        else showRosterReview(roster, agreed.record, agreed.secondRecord);
         const char* confirm = reviewingDraft ? tr("Propose loadout") : tr("Confirm loadout");
         focusLobbyActions(canConfirm ? confirm : close, close);
         ImGui::BeginDisabled(!canConfirm);
@@ -1257,12 +1255,9 @@ bool reviewOnlineRoster() {
         ImGui::EndDisabled();
         ImGui::SameLine();
     } else if (state == NETPLAY_ROSTER_READY) {
-        // Keep the agreed stats on the last rendered frame for the shatter.
+        // Keep the agreed stats on the last rendered frame for the shatter (launched above).
         ImGui::SeparatorText(tr("Loadout confirmed"));
         showRosterReview(agreed.roster, agreed.record, agreed.secondRecord);
-        nextOnlineMatch = agreed;
-        needsArenaPicture = launchAfterArenaPicture = true;
-        netplayRosterLobbyStop();
         return true;
     } else if (state == NETPLAY_ROSTER_FAILED || rosterLobbyError) {
         ImGui::TextWrapped("%s", rosterLobbyError ? tr("The lobby could not start.") : tr(detail));
@@ -1503,8 +1498,7 @@ void onlineBlock(OnlineMatch mode) {
             draftedRoster = s;
             reviewingDraft = true;
         } else {
-            nextOnlineMatch = s;
-            needsArenaPicture = launchAfterArenaPicture = true;
+            launchOnline(s);
         }
     }
     ImGui::EndDisabled();

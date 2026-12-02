@@ -70,7 +70,7 @@ u8 openStatusMenu(void) {
             switch (gMenuContext->m338_currentSelectedSubMenuEntry) {
             case 0:
                 gMenuContext->m33C_drawFlags->mA_354Enabled = 0;
-                pcMenuChild(PC_SAFE_SUB_STATUS_EQUIP);
+                PC_ONLY(pcMenuChild(PC_SAFE_SUB_STATUS_EQUIP));
                 runEquipMenu(slot, 0, 0);
                 freeEquipMenu();
                 setupStatusMenuForCharacter3Sub2(slot, 0, 0, 0);
@@ -81,7 +81,7 @@ u8 openStatusMenu(void) {
                 gMenuContext->m33C_drawFlags->mA_354Enabled = 1;
                 break;
             case 1:
-                pcMenuChild(PC_SAFE_SUB_STATUS_ETHER);
+                PC_ONLY(pcMenuChild(PC_SAFE_SUB_STATUS_ETHER));
                 runEtherListMenu(slot, 0, 0);
                 freeEtherListMenu(0);
 #if !VERSION_JP

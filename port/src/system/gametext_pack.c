@@ -51,6 +51,7 @@
 
 #include "gametext.h"
 #include "gametext_fonts.h"
+#include "env.h"
 
 static const char* const escapeTags[16] = {"delay", "speed", "auto", "str", "ref", "name", "weapon", "b24",
                                            "b25", "num", "num1", "x6d", "snum", "closeafter", "slow", "button"};
@@ -597,8 +598,8 @@ struct GtPack {
 
 const char* gtPackDir(void) {
     static char dir[4096];
-    const char* env = SDL_getenv("XG_PACK_DIR");
-    if (env != NULL && env[0] != '\0') {
+    const char* env = envTextOf(SDL_getenv("XG_PACK_DIR"));
+    if (env != NULL) {
         if (!strcmp(env, "none")) return NULL;
         snprintf(dir, sizeof(dir), "%s", env);
         return dir;

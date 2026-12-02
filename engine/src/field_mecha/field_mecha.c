@@ -15,6 +15,7 @@
 #include "pc_convert.h"
 #include "pc_interpolation.h"
 #include "pc_gameplay.h"
+#include "pc_game.h"
 
 /* ---- main executable ---- */
 extern s32 gDepthDivider; /* Noah: gDepthDivider (OT z shift) */
@@ -364,10 +365,10 @@ void submitAllMechaBonesForRendering(sMechaInitVar4* model, sMechaBone* bones, M
             CompMatrix(sp40, &bones->m2C_boneFinalMatrix, sp00);
             SetRotMatrix(sp00);
             SetTransMatrix(sp00);
-            pcInterpolationObjectType(bones, model->m0_blocks[bones->m8_geometryId], PC_INTERP_MECHA);
+            PC_ONLY(pcInterpolationObjectType(bones, model->m0_blocks[bones->m8_geometryId], PC_INTERP_MECHA));
             submitModelForRendering(model->m0_blocks[bones->m8_geometryId], bones->m68_prims[oddOrEven], ot,
                                     renderMode);
-            pcInterpolationObject(0, 0);
+            PC_ONLY(pcInterpolationObject(0, 0));
         }
     }
 }
@@ -413,12 +414,6 @@ void freeMechaModelBlocks(sMechaInitVar4* p, s32 freeBlocks) {
 /* Noah: submitMechaForRendering. Shadow quad under the root (unless
  * m4A_flags & 1), every enabled bone's model, then the attached effects
  * (m114 cloth parts, m118 CLUT animations, m110 trails). */
-int pcGearPoseFieldActive(void); /* Enhanced, the 60 Hz field (port/src/game/battle/gearpose.c) */
-s32 pcGearPoseFor(const sLoadedMechas* m);
-MATRIX* pcGearPoseRoot(s32 s, MATRIX* game);
-MATRIX* pcGearPoseFinal(s32 s, s32 bone, MATRIX* game);
-unsigned pcGearPoseDraw(const sLoadedMechas* m, const MATRIX* view, s32 pose, int field,
-                       sLoadedMechas* const* mechas, unsigned count);
 void submitMechaForRendering(sLoadedMechas* mecha, MATRIX* m1, MATRIX* m2, s32 renderMode, s32 arg4, OTag* ot,
                    s32 oddOrEven) {
     s32 pose;
@@ -526,7 +521,7 @@ void submitMechaForRendering(sLoadedMechas* mecha, MATRIX* m1, MATRIX* m2, s32 r
                 z = z2;
             }
             z >>= gDepthDivider;
-            pcInterpolationKeyType(mecha, mecha->m0_model, 0x10000, &mecha->mB8_Polys[oddOrEven], gear ? PC_INTERP_HELD : PC_INTERP_SHADOW);
+            PC_ONLY(pcInterpolationKeyType(mecha, mecha->m0_model, 0x10000, &mecha->mB8_Polys[oddOrEven], gear ? PC_INTERP_HELD : PC_INTERP_SHADOW));
             addPrim(ot + z, &mecha->mB8_Polys[oddOrEven]);
             if (z > 0x2D8) {
                 z = 0x2D8;
@@ -567,7 +562,7 @@ void submitMechaForRendering(sLoadedMechas* mecha, MATRIX* m1, MATRIX* m2, s32 r
                 else pcInterpolationObjectType(b, model->m0_blocks[b->m8_geometryId], PC_INTERP_MECHA);
                 submitModelForRendering(model->m0_blocks[b->m8_geometryId], b->m68_prims[oddOrEven], ot,
                                         renderMode);
-                pcInterpolationObject(0, 0);
+                PC_ONLY(pcInterpolationObject(0, 0));
             }
         }
         {

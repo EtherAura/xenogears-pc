@@ -4,7 +4,7 @@
 # The executable, which holds both engines, and SDL3 go through the payload
 # audit before packaging.
 #
-#   bash packaging/build-windows-zip.sh --discs DIR --cache DIR --version vYYYY.MM.N --out OUT \
+#   bash packaging/build-windows-zip.sh --discs DIR --cache DIR --version vYYYY.MM.DD.R --out OUT \
 #       [--region us|jp] [--scratch DIR] [--installer [--makensis EXE]] [--builder ROOTFS] [--tables-out DIR]
 #
 # --discs   the folder holding the player's Disc 1 image, under the name
@@ -16,7 +16,8 @@
 #           builders get it as XG_DEPS_CACHE. Nothing is fetched: a missing or
 #           corrupt tarball is a refusal (python tools/deps.py fetch --cache DIR
 #           is a separate step, with network).
-# --version the release tag, as packaging/windows_release.py names reads it.
+# --version the release tag, as packaging/windows_release.py names reads it
+#           (vYYYY.MM.N, then vYYYY.MM.DD.R: packaging/release_version.py).
 # --out     where the assets and their checksums go (made if missing).
 #           The requested names must be free. Existing files are preserved.
 # --installer  also make setup.exe, its .sha256 and the NSIS build record.

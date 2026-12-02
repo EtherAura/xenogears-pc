@@ -48,8 +48,6 @@
 #include "psyq.h"
 #include "gpu/gpu_internal.h"
 
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 
 static uint16_t* readVram(const char* dir, int marker) {
     char path[1024];

@@ -6,10 +6,8 @@
 #include "main/dialog.h"
 #include "main/filesystem.h"
 #include "battle/battle.h"
-#ifdef PLATFORM_PC
 #include "pc_arena.h"
 extern const unsigned char* pcArenaRosterBank(int, int*, int*) __attribute__((weak));
-#endif
 #include "battle_loader/battle_loader.h"
 #include "pc_convert.h"
 #include "pc_gameplay.h"
@@ -17,8 +15,6 @@ extern const unsigned char* pcArenaRosterBank(int, int*, int*) __attribute__((we
 /* battle overlay */
 void* allocateBattleHeap(s32 size, s32 flags);
 void* allocateTextureRamForText(s32 size);
-/* party vs party: player 2's party (port/src/game/battle/mirror.c) */
-void pcVersusPartyFiles(u8** reloc);
 
 /* battle .bss */
 extern u8 battleEventMoviePending;
@@ -124,10 +120,8 @@ void batteLoaderPhase1_1(void) {
 
     battlePartyLayoutType = 0;
     battleBssBlock.m0_battleLoadDataVar2Ter = (u8*)(battleMechaInitData = battleLoadDataVar2);
-#ifdef PLATFORM_PC
     pcVersusRosterSpaceTeams();
     pcGauntletSpaceGears();
-#endif
     for (i = 0; i < 3; i++) {
         if ((battleVisualEntities[i].m2_characterId & 0x7F) != 0x7F) {
             isBattleSlotFilled.m0_isBattleSlotFilled[i] = 1;
@@ -167,13 +161,11 @@ void batteLoaderPhase1_1(void) {
     }
     for (i = 0; i < 3; i++) {
         if (battleVisualEntities[i].m2_characterId != 0x7F) {
-#ifdef PLATFORM_PC
             /* The hidden story party must not reserve the roster's three foot positions. */
             if (pcArenaRosterEnemyTeams()) {
                 battleVisualEntities[i].m1_indexInSlot = 0;
                 continue;
             }
-#endif
             if (battleVisualEntities[i].m4_isGear == 0) {
                 battleVisualEntities[i].m1_indexInSlot = battleSlotLayout[battleVisualEntities[i].m0_positionSlot][0];
                 battleSlotLayout[battleVisualEntities[i].m0_positionSlot][1] |= characterIdToTargetBitmask(battleVisualEntities[i].m1_indexInSlot);
@@ -187,7 +179,6 @@ void batteLoaderPhase1_1(void) {
     }
     for (i = 3; i < 11; i++) {
         if (battleVisualEntities[i].m2_characterId != 0x7F) {
-#ifdef PLATFORM_PC
             if ((pcArenaRosterEnemyTeams() || pcArenaRosterMixed()) && pcArenaRosterSide(i) == 0) {
                 s32 row = battleVisualEntities[i].m0_positionSlot;
                 s32 place = battleSlotLayout[row][0]++;
@@ -195,7 +186,6 @@ void batteLoaderPhase1_1(void) {
                 battleSlotLayout[row][1] |= characterIdToTargetBitmask(place);
                 continue;
             }
-#endif
             if (battleVisualEntities[i].m4_isGear == 0) {
                 battleVisualEntities[i].m1_indexInSlot = battleSlotLayout[battleVisualEntities[i].m0_positionSlot + 8][0];
                 battleSlotLayout[battleVisualEntities[i].m0_positionSlot + 8][1] |= characterIdToTargetBitmask(battleVisualEntities[i].m1_indexInSlot);
@@ -220,7 +210,6 @@ void batteLoaderPhase1_1(void) {
     }
     for (i = 3; i < 11; i++) {
         if (battleVisualEntities[i].m2_characterId != 0x7F) {
-#ifdef PLATFORM_PC
             if ((pcArenaRosterEnemyTeams() || pcArenaRosterMixed()) && pcArenaRosterSide(i) == 0) {
                 sBattleSlotPositions* row = &battleMechaInitData->m4_slotPositions[battleVisualEntities[i].m0_positionSlot];
                 s32 place = battleVisualEntities[i].m1_indexInSlot;
@@ -229,7 +218,6 @@ void batteLoaderPhase1_1(void) {
                 battleVisualEntities[i].m6_direction = 0x80;
                 continue;
             }
-#endif
             if (battleVisualEntities[i].m4_isGear == 0) {
                 battleVisualEntities[i].mA_X = battleMechaInitData->m4_slotPositions[battleVisualEntities[i].m0_positionSlot].mC_monsters[battleVisualEntities[i].m1_indexInSlot].vx;
                 battleVisualEntities[i].mC_Z = battleMechaInitData->m4_slotPositions[battleVisualEntities[i].m0_positionSlot].mC_monsters[battleVisualEntities[i].m1_indexInSlot].vy;
@@ -255,16 +243,13 @@ void loadEnemies(void) {
         unknownMonsterStatus0[i - 3].m3_removed = 0;
         if (battleBssBlock.m4_visualEntities[i].m2_characterId != 0x7F) {
             u8* p;
-#ifdef PLATFORM_PC
             s32 bank = 0, type = 0; /* set by pcArenaRosterBank when it returns a bank */
             const u8* custom = pcArenaRosterBank != NULL ? pcArenaRosterBank(i, &bank, &type) : NULL;
             if (custom != NULL) {
                 memmove(&battleEntities.m0_entities[i], custom + 0x32 + type * sizeof(sBattleEntity), sizeof(sBattleEntity));
                 pcGameplayEnemyLoaded(&battleEntities.m0_entities[i], i, bank, type);
                 p = (u8*)custom + ((const u16*)custom)[type];
-            } else
-#endif
-            {
+            } else {
                 memmove(&battleEntities.m0_entities[i], &entities[battleBssBlock.m4_visualEntities[i].m2_characterId], sizeof(sBattleEntity));
                 pcGameplayEnemyLoaded(&battleEntities.m0_entities[i], i, currentBattleConfig.m0_battleId,
                                       battleBssBlock.m4_visualEntities[i].m2_characterId);
@@ -465,7 +450,6 @@ void batteLoaderPhase2_2(void) {
     }
 }
 
-#ifdef PLATFORM_PC
 /* Retail copies a whole stats array from a file that holds fewer entries: a
  * gear's file 41 of its 42 (Noah: "the last one would be garbage data") and
  * the enemies' 98 of 200. The rest comes from the heap after the decompressed
@@ -486,7 +470,6 @@ static void pcClearPastFile(void* dst, u8* packed, u32 size) {
         bzero((u8*)dst + n, size - n);
     }
 }
-#endif
 
 void loadPartyMembers(void) {
     u16 mask;
@@ -535,18 +518,14 @@ void loadPartyMembers(void) {
             freeHeap(p);
             p = mallocAndDecompress(reloc[gear + 17], 1);
             memmove(battleEntities.m2228_mechaBattleStats[i], p, sizeof(battleEntities.m2228_mechaBattleStats[i]));
-#ifdef PLATFORM_PC
-            pcClearPastFile(battleEntities.m2228_mechaBattleStats[i], reloc[gear + 17], sizeof(battleEntities.m2228_mechaBattleStats[i]));
-#endif
+            PC_ONLY(pcClearPastFile(battleEntities.m2228_mechaBattleStats[i], reloc[gear + 17], sizeof(battleEntities.m2228_mechaBattleStats[i])));
             freeHeap(p);
         }
     }
-    pcVersusPartyFiles(reloc); /* party vs party: player 2's attack rows and the portraits (port/src/game/battle/mirror.c) */
+    PC_ONLY(pcVersusPartyFiles(reloc)); /* party vs party: player 2's attack rows and the portraits (port/src/game/battle/mirror.c) */
     p = mallocAndDecompress(reloc[4], 1);
     memmove(battleEntities.m35D8_enemiesBattleStats, p, sizeof(battleEntities.m35D8_enemiesBattleStats));
-#ifdef PLATFORM_PC
-    pcClearPastFile(battleEntities.m35D8_enemiesBattleStats, reloc[4], sizeof(battleEntities.m35D8_enemiesBattleStats));
-#endif
+    PC_ONLY(pcClearPastFile(battleEntities.m35D8_enemiesBattleStats, reloc[4], sizeof(battleEntities.m35D8_enemiesBattleStats)));
     freeHeap(p);
     p = mallocAndDecompress(reloc[3], 1);
     memmove(battleEntities.m5518_items, p, 0x300);
@@ -564,7 +543,7 @@ void loadPartyMembers(void) {
     memmove(&battleEntities.m5750_gearItems[10], p + 0x320, 0x300); /* 0x800D2500 (Noah: battle800D2500) */
     freeHeap(p);
     battleAttackNameStrings = mallocAndDecompress(reloc[38], 0);
-    freeHeap(reloc);
+    PC_ONLY(freeHeap(reloc));
     freeHeap(battleCharacterConfigFile);
     setCurrentDirectory(0xC, 1);
     playerLoadingCommands->m4_loadPtr = battleConfigFile2 = allocateBattleHeap(getFileSizeAligned(currentBattleConfig.m0_battleId * 2 + 2), 0);

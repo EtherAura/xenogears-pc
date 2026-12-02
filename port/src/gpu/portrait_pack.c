@@ -11,7 +11,9 @@
 #include "system/settings.h"
 #include "system/cputime.h"
 #include "system/hw.h"
+#include "system/env.h"
 #include "pc_wide.h"
+#include "ui/l10n.h" /* N_: the messages below are shown through tr() (sections.cpp) */
 
 #define SETS 64
 #define SLOTS 128
@@ -71,15 +73,15 @@ static void clear(void) {
 }
 static int configureSet(const char* id,char* path,size_t pathBytes,char* message,size_t messageBytes) {
     path[0]=0;
-    if (!strcmp(id,"original")) { SDL_strlcpy(message,"Original artwork",messageBytes); return 0; }
-    if (!strcmp(id,PORTRAIT_TEXTURE_PACK)) { SDL_strlcpy(message,"The texture pack's pictures",messageBytes); return 0; }
+    if (!strcmp(id,"original")) { SDL_strlcpy(message,N_("Original artwork"),messageBytes); return 0; }
+    if (!strcmp(id,PORTRAIT_TEXTURE_PACK)) { SDL_strlcpy(message,N_("The texture pack's pictures"),messageBytes); return 0; }
     int found=0; for(int i=1;i<count;++i) if(!strcmp(id,sets[i].id)) found=1;
-    if (!found) { SDL_strlcpy(message,"Selected set unavailable; using originals",messageBytes); return 0; }
+    if (!found) { SDL_strlcpy(message,N_("Selected set unavailable; using originals"),messageBytes); return 0; }
     char set[sizeof(root)+64]; snprintf(set,sizeof(set),"%s/%s",root,id);
     if (!texturePackVersionDir(set,path,pathBytes)) {
-        SDL_strlcpy(message,"Regional set unavailable; using originals",messageBytes); return 0;
+        SDL_strlcpy(message,N_("Regional set unavailable; using originals"),messageBytes); return 0;
     }
-    SDL_strlcpy(message,"Ready; missing pictures use originals",messageBytes); return 1;
+    SDL_strlcpy(message,N_("Ready; missing pictures use originals"),messageBytes); return 1;
 }
 static void load(void) { if (!loaded) portraitPackReload(); }
 void portraitPackReload(void) {
@@ -170,8 +172,7 @@ static int imageForSize(uint64_t texel,uint64_t palette,int size,int thumbnail,P
         if(!png) {
             if(found) ++stats.invalid; else { ++stats.misses; ++stats.kindMisses[kind]; }
             /* Which picture a set lacks (xg-j85.40), once: the miss is kept. */
-            const char* log=SDL_getenv("XG_TEXTURE_LOG");
-            if(log && *log && strcmp(log,"0")) fprintf(stderr,"portrait: %s %s\n",found?"invalid":"missing",path);
+            if(envLevelOf(SDL_getenv("XG_TEXTURE_LOG"))) fprintf(stderr,"portrait: %s %s\n",found?"invalid":"missing",path);
             texturePackAudit("portrait %s %s vblank %u",found?"invalid":"missing",path+strlen(root),(unsigned)hwVSyncCount());
         }
         else {
@@ -201,11 +202,6 @@ static int imageForSize(uint64_t texel,uint64_t palette,int size,int thumbnail,P
 }
 int portraitPackImage(uint64_t texel,uint64_t palette,PortraitImage* out) {
     return imageForSize(texel,palette,64,0,out);
-}
-/* Both live drawing and smooth-motion snapshots use the same independent
- * portrait resource, including its authored transparent silhouette. */
-int portraitPackSample(const DecodedTexture* d,TextureRequest patch,TextureSample* out) {
-    return portraitPackClassSample(d,patch,PC_TEX_PORTRAIT,out);
 }
 /* Whether a set holds the picture, without a lookup's miss count or log: the shifted-face probe below. */
 static int known(uint64_t texel,uint64_t palette,int size,int thumbnail) {

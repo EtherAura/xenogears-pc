@@ -403,6 +403,7 @@ int gvkHiRead(int wide, uint32_t* dst, int x, int y, int w, int h);
 /* How wide the copy of the wide target is now (1x columns). */
 int gvkHiWideWidth(void);
 int gvkHiWideHeight(void);
+int gvkHiWideSystem(void); /* 1: that copy is in system memory (device memory was short) */
 void gvkHiTrimWide(int rows);
 /* Column x1 of the wide target is about to be drawn (gp0.c, before the
  * draw): the copy grows to it. Copies and uploads say so themselves. */
@@ -565,7 +566,6 @@ int sceneWantsCopy(void);
 void hiresPrecisionTable(void);
 /* gp0.c: the depth of the packets that follow (SCENE_Z_*), while `on`. */
 void gp0SceneDepth(int on, float z);
-int gp0SceneOn(void);
 /* What the scene's polygons spanned since its walk started: the nearest and
  * farthest view depth a vertex carried (figures too; 0 when none did), and,
  * when `corners`, the scenery's four vertices farthest out along the
@@ -602,7 +602,6 @@ void sceneRangeMeasured(const float ends[6], const float used[4], int gen, int s
 /* The measure of frame `seq` of generation `gen`, if a frame context still
  * holds it: waited for and handed to sceneRangeMeasured (vk.c). */
 void gvkSceneRangeFetch(int gen, int seq);
-int gvkSceneActive(void);
 /* interpolation.c: the scene of the snapshot being recorded ended here. */
 void interpolationSceneEnd(const SceneParams* effects);
 

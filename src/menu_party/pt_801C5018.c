@@ -237,9 +237,7 @@ void loadMenuSharedResources(void) {
         loadSequence(fieldSeq);
     }
     gMenuContext->m2E4_musicSequence = fieldSeq;
-#ifdef PLATFORM_PC
-    freeHeap(menuSharedResources);
-#endif
+    PC_ONLY(freeHeap(menuSharedResources));
     freeHeap(bundle);
 }
 
@@ -881,9 +879,7 @@ void drawPartyCard(MenuContext_1E08* p, u8 drawExtra) {
     s32 i;
 
     if (p->mBE7_enabled) {
-#ifdef PLATFORM_PC
-        pcTextureClass(&p->m460_poly[p->mBE6_oddOrEven], PC_TEX_MENU_PORTRAIT);
-#endif
+        PC_ONLY(pcTextureClass(&p->m460_poly[p->mBE6_oddOrEven], PC_TEX_MENU_PORTRAIT));
         AddPrim(&gMenuContext->m1D4_currentDrawContext->m70_ot[4], &p->m460_poly[p->mBE6_oddOrEven]);
         AddPrim(&gMenuContext->m1D4_currentDrawContext->m70_ot[4], &p->m4B0_poly[p->mBE6_oddOrEven]);
         for (i = 0; i < p->mBE8_0Length; i++) {

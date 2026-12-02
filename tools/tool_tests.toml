@@ -1,0 +1,552 @@
+# The tools' own tests and checks: every tools/test_*.py, tools/test_*.sh and tools/check_*.py has an
+# entry here (tools/tool_tests.py --check, the gate tool-manifest, fails on one that has none).
+#
+#   file     the file under tools/
+#   name     the entry's name (default: the file's stem); an entry per variant (us, jp) when needed
+#   run      what runs it:
+#              "gate:NAME"        tools/gates.sh's gate NAME (the check verifies gates.sh names it)
+#              "port-tests:JOB"   tools/port_tests.py's job JOB (likewise verified)
+#              "tool-tests"       tools/tool_tests.py, which the gate tool-tests runs: every such entry
+#                                 whose needs are met
+#              "waived"           nothing; `why` says why
+#   ci       true: the public repository's CI runs it too (its "Tool tests" step; verified both ways)
+#   needs    what it cannot run without (tools/tool_tests.py skips it, saying which, when one is missing):
+#              build           a configured US build (--build; its targets below are built first)
+#              build-jp        a configured JP build (--build-jp)
+#              build-enhanced  a configured Enhanced-engine US build (--build-enhanced)
+#              schema-build    a configured build with debug information (--schema-build)
+#              disc            the US disc 1 image in bin/ (Redump name)
+#              gpu             a Vulkan device (not with --no-gpu)
+#              cc              a host C compiler (cc, gcc or clang)
+#              clang           clang
+#              sdl3            SDL3's development files (pkg-config sdl3)
+#              git             a git checkout (not a source tarball)
+#              publisher       tools/publish_decomp.py and tools/publish/ (only in the development repository)
+#              art-tools       the HD art pipeline's tools (only in the development repository)
+#            A test that finds a disc, a compiler or a tool missing by itself and skips that part
+#            needs nothing here.
+#   args     its arguments; {build}, {build_jp}, {build_enhanced}, {schema_build} are those folders,
+#            {scratch} a fresh folder of its own
+#   targets  CMake targets built in `in` (default {build}) first, holding that folder's lock
+#   timeout  seconds (default 600)
+#   known    it fails now, for this reason: a failure reads "known" and does not fail the run (a
+#            test that cannot be fixed where it fails is tracked here until it is)
+#   private  true: the file stays in the development repository (the HD art pipeline, the publisher);
+#            a public tree has no such file, and the check does not ask for it
+
+# ---- run by tools/tool_tests.py (the gate tool-tests) ------------------------------------------------------
+
+[[test]]
+file = "test_splice.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_gates_sh.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_envcheck.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_tool_tests.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_variant_diff.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_png.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_xgrun.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_l10n.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_fork_drift.py"
+run = "tool-tests"
+private = true
+
+[[test]]
+file = "test_check_link_tables.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_build_release.py"
+run = "tool-tests"
+ci = true
+
+[[test]]
+file = "test_pc_link.py"
+run = "tool-tests"
+ci = true
+
+[[test]]
+file = "test_link_tables_metadata.py"
+run = "tool-tests"
+ci = true
+
+[[test]]
+file = "test_pc_link_asmfree_metadata.py"
+run = "tool-tests"
+ci = true
+
+[[test]]
+file = "test_pc_link_asm_metadata.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_pc_link_metadata.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_pc_link_ps1_metadata.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_pc_srcdata_metadata.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_battle_speed_device_loss.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_statecheck_device_loss.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_extras_device_loss.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_ship_install.sh"
+run = "tool-tests"
+private = true
+
+[[test]]
+file = "test_android_alignment.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_android_alignment_flow.py"
+run = "tool-tests"
+args = ["--ver", "us"]
+
+[[test]]
+file = "test_pngfast_fuzz.py"
+run = "tool-tests"
+args = ["--ver", "us"]
+needs = ["cc"]
+timeout = 1200
+
+[[test]]
+file = "test_texture_png_fuzz.py"
+run = "tool-tests"
+args = ["--ver", "us"]
+needs = ["cc", "sdl3"]
+timeout = 1200
+
+[[test]]
+file = "test_update_install.py"
+run = "tool-tests"
+args = ["--exe", "{build}/updateinstalltest"]
+needs = ["build"]
+targets = ["updateinstalltest"]
+
+[[test]]
+file = "test_field_speed.py"
+name = "field_speed-us"
+run = "tool-tests"
+args = ["--ver", "us", "--build", "{build}"]
+needs = ["build"]
+timeout = 1800
+
+[[test]]
+file = "test_field_speed.py"
+name = "field_speed-jp"
+run = "tool-tests"
+args = ["--ver", "jp", "--build", "{build_jp}"]
+needs = ["build-jp"]
+timeout = 1800
+
+[[test]]
+file = "test_story_battle_speed.py"
+name = "story_battle_speed-us"
+run = "tool-tests"
+args = ["--ver", "us", "--build", "{build}"]
+needs = ["build"]
+timeout = 1800
+
+[[test]]
+file = "test_story_battle_speed.py"
+name = "story_battle_speed-jp"
+run = "tool-tests"
+args = ["--ver", "jp", "--build", "{build_jp}"]
+needs = ["build-jp"]
+timeout = 1800
+
+[[test]]
+file = "test_field_speed_ui.py"
+name = "field_speed_ui-us"
+run = "tool-tests"
+args = ["--ver", "us", "--build", "{build}"]
+needs = ["build"]
+timeout = 1800
+
+[[test]]
+file = "test_field_speed_ui.py"
+name = "field_speed_ui-jp"
+run = "tool-tests"
+args = ["--ver", "jp", "--build", "{build_jp}"]
+needs = ["build-jp"]
+timeout = 1800
+
+[[test]]
+file = "test_options_table.py"
+name = "options_table-us"
+run = "tool-tests"
+args = ["--ver", "us", "--build", "{build}"]
+needs = ["build"]
+timeout = 1800
+
+[[test]]
+file = "test_options_table.py"
+name = "options_table-jp"
+run = "tool-tests"
+args = ["--ver", "jp", "--build", "{build_jp}"]
+needs = ["build-jp"]
+timeout = 1800
+
+[[test]]
+file = "test_stateconvert_c.py"
+run = "tool-tests"
+args = ["--a", "{schema_build}"]
+needs = ["schema-build"]
+targets = ["stateconverttest"]
+in = "{schema_build}"
+timeout = 1800
+
+[[test]]
+file = "test_first_person.py"
+run = "tool-tests"
+args = ["{build_enhanced}", "{scratch}/run"]
+needs = ["build-enhanced", "disc", "gpu"]
+targets = ["xenogears"]
+in = "{build_enhanced}"
+timeout = 2400
+
+[[test]]
+file = "test_gentoo_package.py"
+run = "tool-tests"
+needs = ["publisher"]
+private = true
+
+[[test]]
+file = "test_arch_package.py"
+run = "tool-tests"
+needs = ["publisher"]
+private = true
+
+[[test]]
+file = "test_release_version.py"
+run = "tool-tests"
+needs = ["publisher", "cc"]
+private = true
+
+[[test]]
+file = "test_publish_release_arch.py"
+run = "tool-tests"
+args = ["--ver", "us"]
+needs = ["publisher"]
+private = true
+
+[[test]]
+file = "test_publish_release_source.py"
+run = "tool-tests"
+args = ["--ver", "us"]
+needs = ["publisher", "git"]
+timeout = 1800
+private = true
+
+[[test]]
+file = "check_linux_release.py"
+run = "tool-tests"
+args = ["--ver", "us"]
+needs = ["publisher", "cc"]
+timeout = 1200
+private = true
+
+[[test]]
+file = "check_windows_release.py"
+run = "tool-tests"
+args = ["--ver", "us"]
+needs = ["publisher"]
+private = true
+
+[[test]]
+file = "check_build_windows_zip.py"
+run = "tool-tests"
+args = ["--ver", "us"]
+needs = ["publisher"]
+timeout = 1200
+private = true
+
+[[test]]
+file = "test_publish_guards.py"
+run = "tool-tests"
+needs = ["publisher", "git"]
+private = true
+
+[[test]]
+file = "test_field_texture_redraw.py"
+run = "tool-tests"
+needs = ["art-tools"]
+
+# The HD art pipeline's tests (private: the public trees leave the pipeline out). Without the disc image
+# the tests that read it skip themselves.
+private = true
+
+[[test]]
+file = "test_ap_gauge_art.py"
+run = "tool-tests"
+needs = ["art-tools"]
+private = true
+
+[[test]]
+file = "test_battle_prompt_art.py"
+run = "tool-tests"
+needs = ["art-tools"]
+private = true
+
+[[test]]
+file = "test_field_sprite_doll.py"
+run = "tool-tests"
+needs = ["art-tools"]
+private = true
+
+[[test]]
+file = "test_field_sprite_extract.py"
+run = "tool-tests"
+needs = ["art-tools"]
+private = true
+
+[[test]]
+file = "test_glyph_art_pack.py"
+run = "tool-tests"
+needs = ["art-tools"]
+private = true
+
+[[test]]
+file = "test_glyph_bios_pack.py"
+run = "tool-tests"
+needs = ["art-tools"]
+private = true
+
+[[test]]
+file = "test_glyph_cel.py"
+run = "tool-tests"
+needs = ["art-tools"]
+private = true
+timeout = 1200
+
+[[test]]
+file = "test_glyph_cel_text.py"
+run = "tool-tests"
+needs = ["art-tools"]
+private = true
+
+# ---- run by tools/gates.sh's own gates ----------------------------------------------------------------------
+
+[[test]]
+file = "check_bss.py"
+run = "gate:check_bss"
+
+[[test]]
+file = "check_both_engines.py"
+run = "gate:both-engines"
+
+[[test]]
+file = "check_link_tables.py"
+run = "gate:link-tables"
+
+[[test]]
+file = "check_dav1d_mingw.py"
+run = "gate:dav1d-helper"
+
+[[test]]
+file = "check_deb_package.py"
+run = "gate:deb-package-us"
+
+[[test]]
+file = "check_deb_release_assets.py"
+run = "gate:deb-assets-us"
+private = true
+
+[[test]]
+file = "check_deb_build.py"
+run = "gate:deb-build-us"
+private = true
+
+[[test]]
+file = "check_deb_ubuntu.py"
+run = "gate:deb-ubuntu-us"
+private = true
+
+[[test]]
+file = "check_deb_container.py"
+run = "gate:deb-container-us"
+private = true
+
+[[test]]
+file = "check_deb_container_run.py"
+run = "gate:deb-container-run-us"
+private = true
+
+[[test]]
+file = "test_beetle.py"
+run = "gate:beetle-capture"
+ci = true
+
+[[test]]
+file = "test_retail_heap.py"
+run = "gate:retail-heap"
+ci = true
+
+[[test]]
+file = "test_interpolation_coverage.py"
+run = "gate:interpolation-coverage"
+ci = true
+
+[[test]]
+file = "test_payloadcheck.py"
+run = "gate:payload-tests"
+ci = true
+
+[[test]]
+file = "test_deps.py"
+run = "gate:deps-tests"
+
+[[test]]
+file = "test_android_start_check.py"
+run = "gate:android-start-tests"
+
+[[test]]
+file = "test_port_tests.py"
+run = "gate:port-runner"
+ci = true
+
+[[test]]
+file = "test_statecheck.py"
+run = "gate:state-runner"
+ci = true
+
+[[test]]
+file = "test_state_schema.py"
+run = "gate:state-schema-tests"
+
+[[test]]
+file = "test_engine_part.py"
+run = "gate:engine-part-tests"
+
+[[test]]
+file = "test_statecanon.py"
+run = "gate:statecanon-tests"
+
+[[test]]
+file = "test_state_compat.py"
+run = "gate:state-compat-tests"
+
+[[test]]
+file = "test_state_trusted_schemas.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_state_untyped.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_stateschema_c.py"
+run = "gate:stateschema-c"
+
+[[test]]
+file = "test_art_tags.py"
+run = "gate:art-tags"
+private = true
+
+[[test]]
+file = "test_chapter_row.py"
+run = "gate:chapter-row"
+private = true
+
+[[test]]
+file = "test_doll_queue.py"
+run = "gate:doll-queue"
+private = true
+
+[[test]]
+file = "test_update_manifest.py"
+run = "gate:update-manifest-tests"
+private = true
+
+[[test]]
+file = "test_apt_repo.py"
+run = "gate:apt-repo-tests"
+private = true
+
+[[test]]
+file = "test_freebsd_release.py"
+run = "gate:freebsd-release-tests"
+
+# ---- run by tools/port_tests.py ------------------------------------------------------------------------------
+private = true
+
+[[test]]
+file = "test_battle_speed.py"
+run = "port-tests:battle-speed"
+
+[[test]]
+file = "test_gametext_layout.py"
+run = "port-tests:text-wordwrap"
+
+[[test]]
+file = "test_hard_profile_ids.py"
+run = "port-tests:hard-profile-ids"
+
+[[test]]
+file = "test_high_refresh.py"
+run = "port-tests:high-refresh"
+
+[[test]]
+file = "test_portrait_tools.py"
+run = "port-tests:portrait-tools"
+private = true
+
+[[test]]
+file = "test_ui_cel_pack.py"
+run = "port-tests:ui-cel-pack"
+private = true
+
+[[test]]
+file = "test_battle_ui_metadata.py"
+run = "port-tests:battle-ui-metadata"
+private = true
+
+[[test]]
+file = "test_damage_glyph_metadata.py"
+run = "port-tests:battle-ui-metadata"
+private = true
+
+# ---- run by nothing here ---------------------------------------------------------------------------------------
+
+[[test]]
+file = "check_android_alignment.py"
+run = "waived"
+why = """a release step's check, not a test: tools/build_android.sh runs it on every APK it builds; \
+test_android_alignment.py and test_android_alignment_flow.py test it"""

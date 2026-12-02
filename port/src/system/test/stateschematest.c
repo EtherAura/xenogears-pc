@@ -67,7 +67,7 @@ static void jsonChecks(void) {
 }
 
 static const char* SCHEMA =
-    "{\"version\": \"us\", \"exe\": \"x\","
+    "{\"version\": \"us\", \"exe\": \"x\", \"signatures\": 1,"
     " \"types\": {\"10\": {\"k\": \"struct\", \"size\": 8, \"name\": \"Pair\", \"owner\": \"game\", \"fields\": ["
     "    {\"name\": \"m0_a\", \"off\": 0, \"type\": \"20\", \"retail\": 0},"
     "    {\"name\": \"m4_b\", \"off\": 4, \"type\": \"20\", \"retail\": 4, \"bits\": 3, \"bit\": 33}]},"
@@ -75,7 +75,7 @@ static const char* SCHEMA =
     "  \"30\": {\"k\": \"arr\", \"of\": \"30.d0\", \"n\": 2, \"size\": 16},"
     "  \"30.d0\": {\"k\": \"arr\", \"of\": \"40\", \"n\": 1, \"size\": 8},"
     "  \"40\": {\"k\": \"scratch\", \"size\": 8, \"name\": \"scratch64\"},"
-    "  \"50\": {\"k\": \"ptr\", \"size\": 8, \"fn\": true},"
+    "  \"50\": {\"k\": \"ptr\", \"size\": 8, \"fn\": true, \"sig\": \"v(ps:Pair;)\"},"
     "  \"60\": {\"k\": \"int\", \"size\": 8, \"name\": \"OTag\"},"
     "  \"70\": {\"k\": \"int\", \"size\": 8, \"name\": \"uptr\"},"
     "  \"80\": {\"k\": \"int\", \"size\": 8, \"name\": \"unsigned long long\"}},"
@@ -87,10 +87,11 @@ static const char* SCHEMA =
     "  {\"name\": \"pcOnly\", \"addr\": 12288, \"size\": 4, \"module\": \"field\", \"section\": \"bss\", \"retail\": null, \"platform\": null, \"tid\": \"20\"},"
     "  {\"name\": \"hw\", \"addr\": 16384, \"size\": 16, \"module\": null, \"section\": null, \"retail\": null, \"platform\": \"system/hw.c\", \"tid\": \"30\"},"
     "  {\"name\": \"untyped\", \"addr\": 20480, \"size\": 4, \"module\": null, \"section\": null, \"retail\": null, \"platform\": \"x.c\", \"tid\": null}],"
-    " \"functions\": [{\"name\": \"tick\", \"addr\": 65536, \"side\": \"game\", \"retail\": 2147491840},"
+    " \"functions\": [{\"name\": \"tick\", \"addr\": 65536, \"side\": \"game\", \"retail\": 2147491840, \"sig\": \"v(ps:Pair;)\"},"
     "  {\"name\": \"helper\", \"addr\": 65600, \"side\": \"port\", \"retail\": null}],"
     " \"symbols\": [[\"tick\", 65536, 32, \"T\"], [\"tick_alias\", 65536, 32, \"t\"], [\"folded_b\", 65700, 8, \"t\"],"
     "  [\"folded_a\", 65700, 8, \"t\"], [\"table\", 131072, 64, \"R\"], [\".LC1\", 131200, 4, \"r\"], [\"xgsrc_main_0\", 131300, 8, \"r\"]],"
+    " \"symbol_sigs\": {\"folded_b\": \"i4(i2)\", \"tick_alias\": \"v()\"},"
     " \"ro\": [[131072, 135168, 4096]],"
     " \"sections\": {\"main.data\": [8192, 9000]}, \"regions\": {\"heapArena\": [1048576, 2097152]},"
     " \"parts\": {\"hw\": \"system/hw.c\"},"
@@ -118,6 +119,44 @@ static void schemaChecks(void) {
     check(t && t->fields[1].bits == 3 && t->fields[1].bit == 33 && t->fields[0].retail == 0, "fields, a bitfield");
     check(t && t->fields[0].type == stateSchemaType(s, "20"), "a field's type");
     check(stateSchemaTypeAt(s, stateSchemaType(s, "50"))->fn == 1, "a function pointer");
+    check(stateSchemaSignatures(s) == ST_SIG_FORMAT && strcmp(stateSchemaTypeAt(s, stateSchemaType(s, "50"))->sig,
+                                                              "v(ps:Pair;)") == 0 &&
+              !stateSchemaTypeAt(s, stateSchemaType(s, "30"))->sig,
+          "signatures: their format, a function pointer type's");
+    check(strcmp(stateSchemaFuncAtAddress(s, 65536)->sig, "v(ps:Pair;)") == 0 && !stateSchemaFuncAtAddress(s, 65600)->sig,
+          "signatures: a function's, or none");
+    /* statecanon sig_fits (tools/test_statecanon.py SIG_FITS: the same table) */
+    static const struct {
+        const char *want, *have;
+        int fits;
+    } fits[] = {
+        {"v(ps:Pair;)", "v(ps:Pair;)", 1},   {"v(ps:Pair;)", "v(pv)", 1},         {"v(ps:Pair;,i4)", "v()", 1},
+        {"v(pu1,pi2,i2)", "i4(pu4)", 1},     {"v(ps:Pair;)", "v(i4)", 0},         {"v()", "v(i4)", 0},
+        {"v(i4)", "v(u1)", 1},               {"v(i4)", "v(f4)", 0},               {"v(f8)", "v(f4)", 1},
+        {"v(f4)", "v(f16)", 0},              {"v(s:Pair;)", "v(s:Pair;)", 1},     {"v(s:Pair;)", "v(s:Other;)", 0},
+        {"i4()", "v()", 0},                  {"i4()", "u1()", 1},                 {"pv()", "i8()", 0},
+        {"pv()", "ps:Pair;()", 1},           {"v(?)", "v(i4,pi1)", 1},            {"v(?)", "i4(i4)", 1},
+        {"pv(?)", "i4(i4)", 0},              {"i4(i4)", "i4(?)", 1},              {"v(?)", "v(...)", 1},
+        {"i4(pi1,...)", "i4(pi1)", 1},       {"i4(pi1)", "i4(pi1,...)", 0},       {"pFv(i4)(?)", "pFv(u4)(u1)", 1},
+        {"v(pFv(?))", "v(pFv(i4))", 1},      {"v(s:vector<a, b>;,x)", "v(s:vector<a, b>;)", 1},
+        {"v(x)", "v(pv)", 0},                {"v(ps:Pair;)", NULL, 0},            {"(?)", "(i4)", 0},
+        {"v(?", "v(?", 1},                   {"v?", "vi4", 0},                    {"v(?)x", "v(i4)x", 0},
+        {"v(i4,)", "v(i4)", 0},              {"v(q)", "v()", 0},                  {"v()", "pv()", 1},
+        {"v()", "s:Pair;()", 0},             {"v()", "f16()", 0},                 {"s:Pair;()", "s:Pair;(i4)", 0},
+    };
+    for (size_t i = 0; i < sizeof fits / sizeof fits[0]; i++) {
+        char what[120];
+        snprintf(what, sizeof what, "signatures: %s %s %s", fits[i].have ? fits[i].have : "(none)",
+                 fits[i].fits ? "fits" : "does not fit", fits[i].want);
+        check(stateSchemaSigFits(fits[i].want, fits[i].have) == fits[i].fits, what);
+    }
+    /* by address: a function's own, or (code known by its symbols alone) its names' */
+    check(stateSchemaSigFitsAt(s, 65536, "v(ps:Pair;)") && !stateSchemaSigFitsAt(s, 65536, "v(i4)"), "signatures: a function's");
+    check(!stateSchemaSigFitsAt(s, 65600, "v()"), "signatures: a function without one fits none");
+    check(stateSchemaSigFitsAt(s, 65700, "i4(i4)") && !stateSchemaSigFitsAt(s, 65700, "v(pv)") &&
+              strcmp(stateSchemaSymbolSig(s, "folded_b"), "i4(i2)") == 0 && !stateSchemaSymbolSig(s, "folded_a"),
+          "signatures: code known by its symbols alone, by its names'");
+    check(!stateSchemaSigFitsAt(s, 131072, "v()"), "signatures: no code there");
     check(stateSchemaTypeAt(s, stateSchemaType(s, "60"))->kind == ST_OTAG &&
           stateSchemaTypeAt(s, stateSchemaType(s, "70"))->kind == ST_ADDR &&
           stateSchemaTypeAt(s, stateSchemaType(s, "80"))->kind == ST_INT, "legacy MinGW integer aliases");
@@ -354,6 +393,47 @@ static void dump(const char* path, uint64_t bias) {
             const StRange* c = stateSchemaNamedConstant(s, y->addr + 1);
             printf("const %llu %s\n", (unsigned long long)(y->addr + 1), c ? c->name : "-");
         }
+    }
+    /* the signatures (xg-89ft.63): each function pointer type's, the function at each function's address, and
+     * whether a few functions fit a few types (stateSchemaSigFits) */
+    printf("signatures %lld\n", (long long)stateSchemaSignatures(s));
+    int32_t fnTypes = 0, funcCount = stateSchemaFuncCount(s);
+    for (int32_t i = 0; i < stateSchemaTypeCount(s); i++) {
+        const StType* t = stateSchemaTypeAt(s, i);
+        if (t->kind != ST_PTR || !t->fn) continue;
+        printf("sig %s %s\n", t->tid, t->sig ? t->sig : "-");
+        for (int32_t k = 0; funcCount && k < 2; k++) {
+            const StFunc* f = stateSchemaFuncAt(s, (int32_t)(((int64_t)fnTypes * (k ? 31 : 1) + k * 7) % funcCount));
+            printf("fits %s %s %d\n", t->tid, f->id, stateSchemaSigFits(t->sig, f->sig));
+        }
+        fnTypes++;
+    }
+    int32_t textCount = 0;
+    for (int32_t i = 0; i < stateSchemaSymbolCount(s); i++) {
+        const StSymbol* y = stateSchemaSymbolAt(s, i);
+        if (y->kind != 't' && y->kind != 'T' && y->kind != 'w' && y->kind != 'W') continue;
+        const char* sig = stateSchemaSymbolSig(s, y->name);
+        if (sig) printf("symsig %s %s\n", y->name, sig);
+        textCount++;
+    }
+    fnTypes = 0;
+    for (int32_t i = 0; textCount && i < stateSchemaTypeCount(s); i++) {
+        const StType* t = stateSchemaTypeAt(s, i);
+        if (t->kind != ST_PTR || !t->fn) continue;
+        int32_t want = (int32_t)(((int64_t)fnTypes++ * 31) % textCount), k = 0;
+        for (int32_t j = 0; j < stateSchemaSymbolCount(s); j++) {
+            const StSymbol* y = stateSchemaSymbolAt(s, j);
+            if (y->kind != 't' && y->kind != 'T' && y->kind != 'w' && y->kind != 'W') continue;
+            if (k++ == want) {
+                printf("fitsat %s %llu %d\n", t->tid, (unsigned long long)y->addr, stateSchemaSigFitsAt(s, y->addr, t->sig));
+                break;
+            }
+        }
+    }
+    for (int32_t i = 0; i < stateSchemaFuncCount(s); i++) {
+        const StFunc* f = stateSchemaFuncAt(s, i);
+        const StFunc* there = stateSchemaFuncAtAddress(s, f->addr);
+        printf("fnsig %llu %s\n", (unsigned long long)f->addr, there && there->sig ? there->sig : "-");
     }
     for (int32_t i = 0; i < stateSchemaFuncCount(s); i++) {
         const StFunc* f = stateSchemaFuncAt(s, i);

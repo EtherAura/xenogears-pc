@@ -92,7 +92,7 @@ u8 openGearMenu(void) {
             case 0:
                 if (gMenuContext->m33C_drawFlags->m30_partyMemberId[slot] != 7) {
                     gMenuContext->m33C_drawFlags->mA_354Enabled = 0;
-                    pcMenuChild(PC_SAFE_SUB_GEAR_EQUIP);
+                    PC_ONLY(pcMenuChild(PC_SAFE_SUB_GEAR_EQUIP));
                     runEquipMenu(slot, 0, 1);
 #if !VERSION_JP
                     RESET_PREV();
@@ -110,7 +110,7 @@ u8 openGearMenu(void) {
                 break;
             case 1:
                 if (gMenuContext->m33C_drawFlags->m30_partyMemberId[slot] != 7) {
-                    pcMenuChild(PC_SAFE_SUB_GEAR_ETHER);
+                    PC_ONLY(pcMenuChild(PC_SAFE_SUB_GEAR_ETHER));
                     runEtherListMenu(slot, 0, 1);
                     freeEtherListMenu(1);
 #if !VERSION_JP
@@ -125,7 +125,7 @@ u8 openGearMenu(void) {
                 break;
             case 2:
                 if (gMenuContext->m33C_drawFlags->m30_partyMemberId[slot] != 7) {
-                    pcMenuChild(PC_SAFE_SUB_GEAR_ETHER2);
+                    PC_ONLY(pcMenuChild(PC_SAFE_SUB_GEAR_ETHER2));
                     runEtherListMenu(slot, 0, 2);
                     freeEtherListMenu(2);
                     RESET_PREV();

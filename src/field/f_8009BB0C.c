@@ -8,6 +8,7 @@
 #include "pc_gameplay.h"
 #ifdef PLATFORM_PC
 #include "pc_gametext.h"
+#include "pc_game.h"
 #endif
 extern FieldBss_800AF880 fieldSceneState;
 
@@ -55,9 +56,6 @@ s32 getWindowWithLowestPriority(void);
 s32 allocateDialogWindow(void);
 void projectActorToScreen(s32 actor, s32* outX, s32* outY, s32 offsetY);
 void flagWindowOpenBF(s32 bit);
-#ifdef PLATFORM_PC
-void pcFieldDialogWide(s32 window, s32 ps1X, s32 wantX, s32 width);
-#endif
 
 void OP_WAIT_DIALOG(void) {
     s32 windowIndex;

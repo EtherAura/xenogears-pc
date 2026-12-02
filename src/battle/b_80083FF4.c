@@ -170,10 +170,6 @@ void freeBattleRenderStruct2(u8);
 void setDamageDone(u8);
 void applyChangeToHpOrMp(u8);
 
-#ifdef PLATFORM_PC
-int pcVersusMirrorSlot(s32 entity); /* port/src/game/battle/mirror.c: player 2's copy of the party */
-#endif
-
 u8 isTargetValid(u8 attacker, u8 target) {
     u8 result;
 

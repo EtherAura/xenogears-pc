@@ -57,6 +57,8 @@
 #include "settings.h"
 #include "spu/spu.h"
 #include "system.h"
+#include "pc_host.h"
+#include "env.h"
 
 void presentShowNote(const char* text) __attribute__((weak)); /* gpu/present.c */
 /* fieldspeed.c: the field's and the world map's factor, and its part of a
@@ -260,9 +262,9 @@ void battleSpeedVBlank(void) {
         }
     }
     if (!logChecked) {
-        const char* path = getenv("XG_BATTLE_SPEED_LOG");
+        const char* path = envText("XG_BATTLE_SPEED_LOG");
         logChecked = 1;
-        logFile = path != NULL && path[0] != '\0' ? fopen(path, "w") : NULL;
+        logFile = path != NULL ? fopen(path, "w") : NULL;
     }
     if (logFile != NULL && (battleSpeedInBattle() || factor != loggedFactor)) {
         loggedFactor = factor; /* (and the vblank the factor goes back to 1 after a battle) */

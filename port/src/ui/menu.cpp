@@ -390,8 +390,10 @@ void runStep(Step& s) {
         SDL_PushEvent(&e);
     } else if (strcmp(s.cmd, "section") == 0) {
         if (st.setup && !st.preGameSettings) {
-            for (int i = 0; i < SETUP_SECTIONS; i++) {
-                if (SDL_strncasecmp(s.arg, setupSectionNames[i], strlen(s.arg)) == 0) {
+            // The setup's pages, or the first-launch wizard's steps by name.
+            const int count = st.wizard ? (int)WIZARD_STEPS : (int)SETUP_SECTIONS;
+            for (int i = 0; i < count; i++) {
+                if (SDL_strncasecmp(s.arg, st.wizard ? wizardStepNames[i] : setupSectionNames[i], strlen(s.arg)) == 0) {
                     st.section = i;
                     st.enterContent = true;
                     st.opened = true;
@@ -423,6 +425,10 @@ void runStep(Step& s) {
         st.shot = name;
     } else if (strcmp(s.cmd, "close") == 0) {
         st.closing = true;
+    } else if (strcmp(s.cmd, "preset") == 0) {
+        if (strcmp(s.arg, "save") == 0) opt::saveMySetup();
+        else if (strcmp(s.arg, "reset") == 0) opt::resetAllToDefaults();
+        else opt::applyPresetNamed(s.arg);
     } else if (strcmp(s.cmd, "wheel") == 0) {
         // The mouse wheel, notches (positive: up), over the window.
         SDL_Event e = {};
@@ -1230,6 +1236,16 @@ void settingsClickRestore(ImGuiWindow* content) {
     st.restoreContent = false;
 }
 
+// ---- the screens -------------------------------------------------------------------------
+//
+// The window shows one of three screens a frame (drawFrame): the setup screen before a game
+// (ui.h uiDiscSetup, opened as the pre-game menu: its pages, then Settings, Start and Quit on
+// the commands' arc), the first-launch wizard (uiDiscSetup otherwise: its steps one at a time),
+// or the settings: F1 over a running game (every section, then Back, Reset and Quit) or the
+// setup screen's Settings before a game (every section, then Back to start). Each screen is a
+// function below over the same pieces: the commands' arc, or a page's pane across the panel
+// with its header bar and scroll bar, the help box under it, the message boxes and the legend.
+
 // The commands' arc in a running game: the two sections used while playing first (Save states,
 // Memory cards), then the others as the enum has them. Before a game (the setup screen's
 // Settings) the enum's own order: there is nothing to save or load yet.
@@ -1244,134 +1260,127 @@ void arcOrder(bool game, int* order) {
     }
 }
 
-void drawFrame() {
-    ImGuiIO& io = ImGui::GetIO();
-    const ImGuiStyle& style = ImGui::GetStyle();
-    float u = skin::unit();
+// A screen's commands' arc: its pages first (sections, setup pages or wizard steps), then its
+// commands.
+struct Arc {
+    int sections, entries;
+    int order[SECTION_COUNT]; // the pages in the arc's order (setup pages and steps: their own)
+    int place[SECTION_COUNT]; // where each page is on it
+};
 
-    // The pre-game / setup screen (ui.h uiDiscSetup): its pages (Presets, Discs, BIOS),
-    // plus Settings (opens all F1 sections before boot), Start and Quit on the commands' arc.
-    // Browsing full Settings before boot keeps only Back to start; a running game's arc
-    // adds Reset and Quit after Back.
-    const bool inSetup = st.setup && !st.preGameSettings;
-    const bool inWizard = inSetup && st.wizard;
-    const int sections = inSetup ? (inWizard ? (int)WIZARD_STEPS : (int)SETUP_SECTIONS) : (int)SECTION_COUNT;
-    const int extras = inSetup ? 3 : (st.preGameSettings ? 1 : 3);
-    const int entries = sections + extras;
+Arc screenArc(int sections, int commands) {
+    Arc arc;
+    arc.sections = sections;
+    arc.entries = sections + commands;
     st.section = std::clamp(st.section, 0, sections - 1);
-    // The arc's entries in order, and where each section is on it (the setup screen's own pages: as they are).
-    int order[SECTION_COUNT], place[SECTION_COUNT];
-    arcOrder(!st.setup, order);
-    for (int i = 0; i < SECTION_COUNT; i++) {
-        if (inSetup) order[i] = i;
-        place[order[i]] = i;
-    }
-    auto leaveOrReturn = [&]() {
-        if (st.preGameSettings) {
-            st.preGameSettings = false;
-            st.section = st.setupSection;
-            st.opened = st.wizard;
-            st.focusSections = !st.wizard;
-            if (st.wizard) st.enterContent = true;
-            else st.initialEntry = SETUP_SECTIONS; // focus back on Settings
-            sfx::play(sfx::BACK);
-        } else {
-            st.closing = true;
-        }
-    };
-    auto stepBack = [&]() {
-        if (inWizard) {
-            if (st.section > 0) {
-                st.section--;
-                st.resetScroll = true;
-                st.enterContent = true;
-                sfx::play(sfx::BACK);
-            } else {
-                st.closing = true;
-            }
-            return;
-        }
-        if (!inSetup && opt::popSubmenu(st.section)) {
-            st.resetScroll = true;
-            st.jumpFocus = true; // focus returns to the submenu row
-            sfx::play(sfx::BACK);
-            return;
-        }
-        st.focusSections = true;
-        st.opened = false;
+    arcOrder(!st.setup, arc.order);
+    for (int i = 0; i < SECTION_COUNT; i++) arc.place[arc.order[i]] = i;
+    return arc;
+}
+
+// Leaving a screen at its top: the settings before a game go back to the screen they were opened
+// from (the setup screen's Settings, or the wizard's step); anything else closes the menu.
+void leaveOrReturn() {
+    if (st.preGameSettings) {
+        st.preGameSettings = false;
+        st.section = st.setupSection;
+        st.opened = st.wizard;
+        st.focusSections = !st.wizard;
+        if (st.wizard) st.enterContent = true;
+        else st.initialEntry = SETUP_SECTIONS; // focus back on Settings
         sfx::play(sfx::BACK);
-    };
-
-    // F1 uses field-choice text for enabled values. Keep this local to
-    // Settings; extras viewers can still use their own list selections.
-    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
-
-    // ImGui moves focus to the pane's parent item when Esc or B leaves the
-    // pane. Pop the active submenu or return to the commands arc.
-    if (!inWizard && st.inContent && st.contentId != 0 && ImGui::GetFocusID() == st.contentId) {
-        stepBack();
+    } else {
+        st.closing = true;
     }
-    ImGuiContext& g = *ImGui::GetCurrentContext();
+}
 
-    // Leaving: F1 is taken by uiEvent; Esc, Start and B here, when nothing
-    // in the menu uses them (a list open, a field being edited, a capture,
-    // the cursor in a section).
-    bool pad = (io.BackendFlags & ImGuiBackendFlags_HasGamepad) && (io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad);
-    bool free = st.escapeFree && (inWizard || !st.inContent) && !capturing();
-    if (st.backWanted) {
-        // The legend's or header's back, clicked: pop submenu, else return to
-        // the commands arc, else leave the menu.
-        st.backWanted = false;
-        st.restoreContent = false;
-        if (inWizard) {
-            stepBack();
-        } else if (!inSetup && opt::inSubmenu(st.section)) {
-            opt::popSubmenu(st.section);
-            st.resetScroll = true;
-            st.jumpFocus = true;
-            sfx::play(sfx::BACK);
-        } else if (st.inContent || st.opened) {
-            st.focusSections = true;
-            st.opened = false;
-            sfx::play(sfx::BACK);
-        } else if (!popupOpen()) {
-            leaveOrReturn();
-        }
-    } else if (free && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-                        (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))) {
-        if (inWizard || st.opened || (!inSetup && opt::inSubmenu(st.section))) stepBack();
-        else leaveOrReturn();
-    }
-    if (pad && !capturing() && !popupOpen() && ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false)) {
-        leaveOrReturn();
-    }
-    // L1/R1: the previous and next section (at root, not inside a submenu screen or wizard).
-    auto changeSection = [&](int step) {
-        if (!inSetup) opt::clearSubmenu(st.section);
-        st.section = order[(place[st.section] + step + sections) % sections];
-        if (st.opened || st.inContent) {
-            st.enterContent = true;
-        } else {
-            st.focusSections = true;
-        }
-    };
-    if (!inWizard && (inSetup || !opt::inSubmenu(st.section)) && pad && !capturing() && !popupOpen() && !ImGui::IsAnyItemActive()) {
-        int step = ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) ? -1 : ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ? 1 : 0;
-        if (step != 0) {
-            changeSection(step);
-        }
-    }
+// The pane closed: the cursor back on the commands' arc.
+void backToArc() {
+    st.focusSections = true;
+    st.opened = false;
+    sfx::play(sfx::BACK);
+}
 
-    // A search result chosen (options.h): its section (and submenu) opens at its row.
+// Out of the section's submenu, when it is in one (the settings' sections).
+bool popSubmenu() {
+    if (!opt::popSubmenu(st.section)) return false;
+    st.resetScroll = true;
+    st.jumpFocus = true; // focus returns to the submenu row
+    sfx::play(sfx::BACK);
+    return true;
+}
+
+// The wizard's Back: the step before, or out of the wizard from its first.
+void wizardBack() {
+    if (st.section > 0) {
+        st.section--;
+        st.resetScroll = true;
+        st.enterContent = true;
+        sfx::play(sfx::BACK);
+    } else {
+        st.closing = true;
+    }
+}
+
+// Gamepad navigation is on (a capture or the buttons that opened the menu turn it off: frame()).
+bool navPad() {
+    ImGuiIO& io = ImGui::GetIO();
+    return (io.BackendFlags & ImGuiBackendFlags_HasGamepad) && (io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad);
+}
+
+// ImGui moves the focus to the pane's own item in the menu window when Esc or B leaves the pane.
+bool paneLeft() {
+    return st.inContent && st.contentId != 0 && ImGui::GetFocusID() == st.contentId;
+}
+
+// The legend's or the header's Back, clicked.
+bool backClicked() {
+    if (!st.backWanted) return false;
+    st.backWanted = false;
+    st.restoreContent = false;
+    return true;
+}
+
+// Esc or B, when nothing in the menu takes them (a list open, a field being edited, a capture:
+// st.escapeFree) and the cursor is not in the pane, unless the screen's pane takes them too.
+bool backPressed(bool pad, bool inPane) {
+    return st.escapeFree && (inPane || !st.inContent) && !capturing() &&
+           (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)));
+}
+
+// Start, which leaves the screen as Esc does at its top (not while a capture or a list has it).
+bool startPressed(bool pad) {
+    return pad && !capturing() && !popupOpen() && ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false);
+}
+
+// L1/R1: the page before (-1) or after (1); 0 none, or while a capture, a list or a control has them.
+int pageStep(bool pad) {
+    if (!pad || capturing() || popupOpen() || ImGui::IsAnyItemActive()) return 0;
+    return ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) ? -1 : ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ? 1 : 0;
+}
+
+// The page `step` before or after on the arc (L1/R1, the header's < and >): with a pane open
+// the cursor goes to its first control, else onto the arc.
+void changePage(const Arc& arc, int step) {
+    st.section = arc.order[(arc.place[st.section] + step + arc.sections) % arc.sections];
+    if (st.opened || st.inContent) {
+        st.enterContent = true;
+    } else {
+        st.focusSections = true;
+    }
+}
+
+// The settings' Search (options.h): a result chosen opens its section (and submenu) at its row;
+// Ctrl+F opens the Search page, its box taking the keys.
+void searchKeys() {
+    ImGuiIO& io = ImGui::GetIO();
     int jumpTo = 0;
-    if (!inSetup && opt::takeJump(&jumpTo)) {
+    if (opt::takeJump(&jumpTo)) {
         st.section = jumpTo;
         st.opened = true;
         st.jumpFocus = true;
     }
-    // Ctrl+F: the Search page, its box taking the keys.
-    if (!inSetup && !capturing() && !popupOpen() && !io.WantTextInput &&
-        ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) {
+    if (!capturing() && !popupOpen() && !io.WantTextInput && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) {
         opt::clearSubmenu(st.section);
         st.section = SEARCH;
         st.opened = true;
@@ -1379,41 +1388,42 @@ void drawFrame() {
         opt::focusSearch();
         sfx::play(sfx::CHOOSE);
     }
+}
 
-    // Commands follow the game's arc, but Up/Down still follow their
-    // order (with the game's held-direction repeat: stepped()). Spatial
-    // scoring can otherwise jump into the sheet beside them.
+// Where the cursor goes on the commands' arc this frame (-1: where ImGui has it): back on the
+// arc, onto the open page's entry (or the one asked for: st.initialEntry). Commands follow the
+// game's arc, but Up/Down still follow their order (with the game's held-direction repeat:
+// stepped()). Spatial scoring can otherwise jump into the sheet beside them. A page stepped
+// onto is the one shown (leavePage first: the settings close the old one's submenu).
+template <typename LeavePage> int arcCursor(const Arc& arc, bool pad, LeavePage leavePage) {
     int commandFocus = -1;
     if (st.focusSections) {
-        commandFocus = st.initialEntry >= 0 ? st.initialEntry : place[st.section];
+        commandFocus = st.initialEntry >= 0 ? st.initialEntry : arc.place[st.section];
         st.initialEntry = -1;
     }
-    if (g.NavWindow && g.NavWindow->ID == st.listWindow && st.arrowEntry >= 0 &&
-        !popupOpen() && !capturing()) {
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    if (g.NavWindow && g.NavWindow->ID == st.listWindow && st.arrowEntry >= 0 && !popupOpen() && !capturing()) {
         int step = (stepped(ImGuiKey_DownArrow) || (pad && stepped(ImGuiKey_GamepadDpadDown))) ? 1 :
                    (stepped(ImGuiKey_UpArrow) || (pad && stepped(ImGuiKey_GamepadDpadUp))) ? -1 : 0;
         if (step) {
             ImGui::NavMoveRequestCancel();
-            commandFocus = (st.arrowEntry + step + entries) % entries;
-            if (commandFocus < sections && order[commandFocus] != st.section) {
-                if (!inSetup) opt::clearSubmenu(st.section);
-                st.section = order[commandFocus];
+            commandFocus = (st.arrowEntry + step + arc.entries) % arc.entries;
+            if (commandFocus < arc.sections && arc.order[commandFocus] != st.section) {
+                leavePage();
+                st.section = arc.order[commandFocus];
             }
             st.focusSections = true;
         } else if (g.NavMoveDir == ImGuiDir_Left || g.NavMoveDir == ImGuiDir_Right) {
             ImGui::NavMoveRequestCancel();
         }
     }
+    return commandFocus;
+}
 
-    // Only the root commands' arc is visible when first opened; entering any
-    // section or nested submenu hides the root tree and opens a full-width screen.
-    const bool inSubmenu = !inSetup && opt::inSubmenu(st.section);
-    const bool showPane = inWizard || st.opened || inSubmenu;
-    const bool showArc = !showPane;
-    Layout L = layout(entries);
-    ImRect pane = L.sheet, help = L.help, foot = L.foot;
-    st.pane = pane;
-
+// The menu's window over the whole display. It holds the commands' arc (st.listWindow: its
+// cursor is the red arrow); its draw list is returned.
+ImDrawList* beginScreenWindow() {
+    ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
     ImGui::SetNextWindowSize(io.DisplaySize, ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -1424,119 +1434,88 @@ void drawFrame() {
                      ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImGui::PopStyleVar();
     st.listWindow = ImGui::GetCurrentWindow()->ID;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
+    return ImGui::GetWindowDrawList();
+}
 
-    // The section list on the commands' arc: no scroll bar; uses the animated
-    // Xenogears dialog arrow above/below whenever entries are off-screen.
-    const int vis = std::min(entries, L.visibleCommands);
-    const int maxTop = std::max(0, entries - vis);
-    if (showArc) {
-        st.arcTop = std::clamp(st.arcTop, 0, maxTop);
-        if (maxTop > 0 && !popupOpen() && !capturing()) {
-            if (io.MouseWheel != 0.0f) {
-                st.arcTop = std::clamp(st.arcTop - (int)lroundf(io.MouseWheel), 0, maxTop);
-            }
-            static int arcStickWait;
-            float rstick = ImGui::GetKeyData(ImGuiKey_GamepadRStickDown)->AnalogValue -
-                           ImGui::GetKeyData(ImGuiKey_GamepadRStickUp)->AnalogValue;
-            if (!st.inContent && fabsf(rstick) > 0.35f) {
-                if (arcStickWait <= 0) {
-                    st.arcTop = std::clamp(st.arcTop + (rstick > 0 ? 1 : -1), 0, maxTop);
-                    arcStickWait = 6;
-                } else {
-                    --arcStickWait;
-                }
+int arcStickWait; // frames until the right stick scrolls the arc again
+
+// The commands' arc, when no pane is open: no scroll bar; the entries from st.arcTop that fit,
+// the animated Xenogears dialog arrow above or below whenever entries are off-screen (clickable
+// for mouse users), the mouse wheel and the right stick scrolling it, and the red arrow where the
+// cursor was when this frame began (a move shows next frame, as the game's:
+// updateCursorPolysLocation after the input). name(i) is entry i's name; command(i) runs a
+// command chosen (i >= arc.sections). A page chosen opens, and the section follows the cursor
+// (leavePage first).
+template <typename Name, typename Command, typename LeavePage>
+void drawArc(const Arc& arc, const Layout& L, ImDrawList* dl, int commandFocus, Name name, Command command,
+             LeavePage leavePage) {
+    ImGuiIO& io = ImGui::GetIO();
+    const float u = L.u;
+    const int vis = std::min(arc.entries, L.visibleCommands);
+    const int maxTop = std::max(0, arc.entries - vis);
+    st.arcTop = std::clamp(st.arcTop, 0, maxTop);
+    if (maxTop > 0 && !popupOpen() && !capturing()) {
+        if (io.MouseWheel != 0.0f) {
+            st.arcTop = std::clamp(st.arcTop - (int)lroundf(io.MouseWheel), 0, maxTop);
+        }
+        float rstick = ImGui::GetKeyData(ImGuiKey_GamepadRStickDown)->AnalogValue -
+                       ImGui::GetKeyData(ImGuiKey_GamepadRStickUp)->AnalogValue;
+        if (!st.inContent && fabsf(rstick) > 0.35f) {
+            if (arcStickWait <= 0) {
+                st.arcTop = std::clamp(st.arcTop + (rstick > 0 ? 1 : -1), 0, maxTop);
+                arcStickWait = 6;
             } else {
-                arcStickWait = 0;
+                --arcStickWait;
             }
+        } else {
+            arcStickWait = 0;
         }
-        int keep = commandFocus >= 0 ? commandFocus : -1;
-        if (keep >= 0) {
-            if (keep < st.arcTop) st.arcTop = keep;
-            if (keep >= st.arcTop + vis) st.arcTop = keep - vis + 1;
+    }
+    if (commandFocus >= 0) {
+        if (commandFocus < st.arcTop) st.arcTop = commandFocus;
+        if (commandFocus >= st.arcTop + vis) st.arcTop = commandFocus - vis + 1;
+    }
+    if (maxTop > 0) {
+        if (st.arcTop > 0) {
+            ImVec2 topPt = L.command(0);
+            float cx = topPt.x + 18 * u, cy = topPt.y - 10 * u;
+            dl->PushClipRectFullScreen();
+            skin::scrollArrow(dl, ImVec2(cx, cy), true);
+            dl->PopClipRect();
+            ImGui::SetCursorScreenPos(ImVec2(cx - 10 * u, cy - 6 * u));
+            ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+            if (ImGui::InvisibleButton("##arc_up", ImVec2(20 * u, 12 * u))) {
+                st.arcTop = std::max(0, st.arcTop - 1);
+                sfx::play(sfx::MOVE);
+            }
+            ImGui::PopItemFlag();
         }
-        // Xenogears dialog box arrow indicators (also clickable for mouse users).
-        if (maxTop > 0) {
-            if (st.arcTop > 0) {
-                ImVec2 topPt = L.command(0);
-                float cx = topPt.x + 18 * u, cy = topPt.y - 10 * u;
-                dl->PushClipRectFullScreen();
-                skin::scrollArrow(dl, ImVec2(cx, cy), true);
-                dl->PopClipRect();
-                ImGui::SetCursorScreenPos(ImVec2(cx - 10 * u, cy - 6 * u));
-                ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-                if (ImGui::InvisibleButton("##arc_up", ImVec2(20 * u, 12 * u))) {
-                    st.arcTop = std::max(0, st.arcTop - 1);
-                    sfx::play(sfx::MOVE);
-                }
-                ImGui::PopItemFlag();
+        if (st.arcTop + vis < arc.entries) {
+            ImVec2 botPt = L.command(vis - 1);
+            float cx = botPt.x + 18 * u, cy = botPt.y + 15 * u;
+            dl->PushClipRectFullScreen();
+            skin::scrollArrow(dl, ImVec2(cx, cy), false);
+            dl->PopClipRect();
+            ImGui::SetCursorScreenPos(ImVec2(cx - 10 * u, cy - 6 * u));
+            ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+            if (ImGui::InvisibleButton("##arc_down", ImVec2(20 * u, 12 * u))) {
+                st.arcTop = std::min(maxTop, st.arcTop + 1);
+                sfx::play(sfx::MOVE);
             }
-            if (st.arcTop + vis < entries) {
-                ImVec2 botPt = L.command(vis - 1);
-                float cx = botPt.x + 18 * u, cy = botPt.y + 15 * u;
-                dl->PushClipRectFullScreen();
-                skin::scrollArrow(dl, ImVec2(cx, cy), false);
-                dl->PopClipRect();
-                ImGui::SetCursorScreenPos(ImVec2(cx - 10 * u, cy - 6 * u));
-                ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-                if (ImGui::InvisibleButton("##arc_down", ImVec2(20 * u, 12 * u))) {
-                    st.arcTop = std::min(maxTop, st.arcTop + 1);
-                    sfx::play(sfx::MOVE);
-                }
-                ImGui::PopItemFlag();
-            }
+            ImGui::PopItemFlag();
         }
     }
     int arrowWas = st.arrowEntry;
     st.arrowEntry = -1;
-    for (int slot = 0; slot < vis && showArc; slot++) {
+    for (int slot = 0; slot < vis; slot++) {
         int i = st.arcTop + slot;
         bool focused;
-        const char* name = nullptr;
-        if (inSetup) {
-            if (i < sections) name = tr(kSetupNames[i]);
-            else if (i == sections) name = tr("Settings");
-            else if (i == sections + 1) name = tr("Start");
-            else name = tr("Quit");
-        } else if (i < sections) {
-            name = tr(listNames[order[i]]);
-        } else if (st.preGameSettings) {
-            name = tr("Back to start"); // i == sections
-        } else if (i == sections) {
-            name = tr("Back");
-        } else if (i == sections + 1) {
-            name = tr(NC_("the game", "Reset"));
-        } else {
-            name = tr("Quit");
-        }
-        if (i >= sections) {
-            if (listEntry(i, name, false, L.command(slot), st.inContent, &focused)) {
-                if (inSetup) {
-                    if (i == sections) {
-                        st.preGameSettings = true;
-                        st.section = 0;
-                        st.opened = false;
-                        st.focusSections = true;
-                        st.arcTop = 0;
-                        sfx::play(sfx::CHOOSE);
-                    } else if (i == sections + 1) {
-                        if (setupStart()) st.closing = true;
-                    } else {
-                        st.closing = true; // Quit
-                    }
-                } else if (st.preGameSettings) {
-                    leaveOrReturn(); // Back to start
-                } else if (i == sections) {
-                    leaveOrReturn(); // Back
-                } else if (i == sections + 1) {
-                    st.resetAsk = true; // Reset: confirm first
-                } else {
-                    st.quitAsk = true; // Quit: confirm first
-                }
-            }
-        } else if (listEntry(i, name, st.section == order[i], L.command(slot), st.inContent, &focused)) {
-            if (st.section != order[i] && !inSetup) opt::clearSubmenu(st.section);
-            st.section = order[i];
+        const char* entry = name(i);
+        if (i >= arc.sections) {
+            if (listEntry(i, entry, false, L.command(slot), st.inContent, &focused)) command(i);
+        } else if (listEntry(i, entry, st.section == arc.order[i], L.command(slot), st.inContent, &focused)) {
+            if (st.section != arc.order[i]) leavePage();
+            st.section = arc.order[i];
             st.enterContent = true;
             st.opened = true;
             sfx::play(sfx::CHOOSE);
@@ -1547,37 +1526,100 @@ void drawFrame() {
         if (i == commandFocus) {
             ImGui::FocusItem(); // the cursor, without choosing
         }
-        if (i >= sections) {
+        if (i >= arc.sections) {
             continue;
         }
         if (focused && !st.focusSections && !st.enterContent && !st.jumpFocus) {
-            if (st.section != order[i] && !inSetup) opt::clearSubmenu(st.section);
-            st.section = order[i]; // the section follows the cursor
+            if (st.section != arc.order[i]) leavePage();
+            st.section = arc.order[i]; // the section follows the cursor
         }
     }
-    // The arrow where the cursor was when this frame began (a move shows
-    // next frame, as the game's: updateCursorPolysLocation after the input).
     int arrowSlot = arrowWas - st.arcTop;
-    if (arrowWas >= 0 && arrowSlot >= 0 && arrowSlot < vis && showArc && !st.inContent) {
+    if (arrowWas >= 0 && arrowSlot >= 0 && arrowSlot < vis && !st.inContent) {
         skin::sprite(dl, skin::SPRITE_ARROW, L.command(arrowSlot));
     }
-    st.focusSections = false;
-    ImGuiWindow* content = nullptr;
-    float rightStick = ImGui::GetKeyData(ImGuiKey_GamepadRStickDown)->AnalogValue -
-                       ImGui::GetKeyData(ImGuiKey_GamepadRStickUp)->AnalogValue;
-    int headerStep = 0;
-    if (!showPane) {
-        st.inContent = false;
-        st.contentId = 0;
-        st.shownSection = -1;
-        settingsHelp.reset();
-        st.currentBlockTall = false;
-        helpText = tr("Choose a section to open it.");
-    } else {
+}
 
-    // Header bar at the top of the pane: clickable < Back (when in a submenu
-    // or full-width Game mode), breadcrumb title, and clickable < / > section
-    // steppers on the right.
+// No pane open (the commands' arc): nothing of a page's.
+void noPane() {
+    st.inContent = false;
+    st.contentId = 0;
+    st.shownSection = -1;
+    settingsHelp.reset();
+    st.currentBlockTall = false;
+    helpText = tr("Choose a section to open it.");
+}
+
+// What a pane's header bar says: its back control, its title, and on the right the section
+// steppers (at a section's or a setup page's top) or the wizard's step count.
+struct PaneTitle {
+    const char* back;     // "< Back", "< Quit"
+    const char* title;    // the page's name
+    const char* subTitle; // its submenu's (nullptr: at its top)
+    const char* steps;    // the wizard's "step/steps" (nullptr: the steppers, at the top)
+};
+
+// The header bar at the top of the pane: the clickable back (< Back: st.backWanted), the
+// breadcrumb title, and the clickable < and > section steppers on the right (hidden on a
+// submenu's screen and in the wizard, which shows its step there). The steppers' click: -1, 1.
+int paneHeader(const ImRect& pane, float u, float headH, const PaneTitle& t) {
+    ImGuiIO& io = ImGui::GetIO();
+    int step = 0;
+    float hy = pane.Min.y + kListTop * u;
+    float hx = pane.Min.x + kListText * u;
+    ImVec2 bsz = ImGui::CalcTextSize(t.back);
+    ImRect br(ImVec2(hx - 2 * u, hy - u), ImVec2(hx + bsz.x + 4 * u, hy + bsz.y + u));
+    bool bHov = !popupOpen() && ImGui::IsMousePosValid() && br.Contains(io.MousePos);
+    st.paneDrawList->AddText(ImVec2(hx, hy), ImGui::GetColorU32(bHov ? skin::textWarning : skin::textHint), t.back);
+    if (bHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) st.backWanted = true;
+    hx += bsz.x + 10 * u;
+    float titleMaxX = pane.Max.x - 10 * u;
+    if (t.subTitle == nullptr && t.steps == nullptr) {
+        const char* prevTxt = "<";
+        const char* nextTxt = ">";
+        ImVec2 psz = ImGui::CalcTextSize(prevTxt), nsz = ImGui::CalcTextSize(nextTxt);
+        float rx = pane.Max.x - 10 * u;
+        ImRect nr(ImVec2(rx - nsz.x - 4 * u, hy - u), ImVec2(rx + 2 * u, hy + nsz.y + u));
+        bool nHov = !popupOpen() && ImGui::IsMousePosValid() && nr.Contains(io.MousePos);
+        st.paneDrawList->AddText(ImVec2(rx - nsz.x, hy),
+                                 ImGui::GetColorU32(nHov ? skin::textWarning : skin::textHint), nextTxt);
+        if (nHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) step = 1;
+        rx -= nsz.x + 12 * u;
+        ImRect pr(ImVec2(rx - psz.x - 4 * u, hy - u), ImVec2(rx + 2 * u, hy + psz.y + u));
+        bool pHov = !popupOpen() && ImGui::IsMousePosValid() && pr.Contains(io.MousePos);
+        st.paneDrawList->AddText(ImVec2(rx - psz.x, hy),
+                                 ImGui::GetColorU32(pHov ? skin::textWarning : skin::textHint), prevTxt);
+        if (pHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) step = -1;
+        titleMaxX = rx - psz.x - 8 * u;
+    }
+    char headerText[256];
+    if (t.steps != nullptr) {
+        float stepX = titleMaxX - ImGui::CalcTextSize(t.steps).x;
+        st.paneDrawList->AddText(ImVec2(stepX, hy), ImGui::GetColorU32(skin::textHint), t.steps);
+        titleMaxX = stepX - 8 * u;
+        snprintf(headerText, sizeof headerText, "%s", t.title);
+    } else if (t.subTitle != nullptr) {
+        snprintf(headerText, sizeof headerText, "%s > %s", t.title, t.subTitle);
+        if (hx + ImGui::CalcTextSize(headerText).x > titleMaxX) {
+            snprintf(headerText, sizeof headerText, "%s", t.subTitle);
+        }
+    } else {
+        snprintf(headerText, sizeof headerText, "%s", t.title);
+    }
+    if (titleMaxX > hx) {
+        st.paneDrawList->PushClipRect(ImVec2(hx, hy - 2 * u), ImVec2(titleMaxX, hy + headH), false);
+        st.paneDrawList->AddText(ImVec2(hx, hy), IM_COL32_WHITE, headerText);
+        st.paneDrawList->PopClipRect();
+    }
+    return step;
+}
+
+// A page's pane across the panel (a section, a setup page or a wizard step): its box and header
+// bar (paneHeader: *headerStep, its steppers' click), and its child window, scrolled to the top
+// when the page changes, by the right stick when its description fits (or a long licence block is
+// open), its cursor put where the row asks or on the first control. The page is drawn into the
+// returned window, then finishRows and endPane.
+ImGuiWindow* beginPane(const ImRect& pane, float u, float rightStick, const PaneTitle& title, int* headerStep) {
     float headH = std::max(16.0f * u, skin::rowHeight());
     ImGui::SetCursorScreenPos(ImVec2(pane.Min.x + 8 * u, pane.Min.y + headH + 2 * u));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2((kListText - 8) * u, (kListTop - 2) * u));
@@ -1585,75 +1627,14 @@ void drawFrame() {
     ImGui::BeginChild("content", ImVec2(pane.GetWidth() + 4 * u, pane.GetHeight() - headH - 4 * u),
                       ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
     ImGui::PopStyleVar();
-    content = ImGui::GetCurrentWindow();
+    ImGuiWindow* content = ImGui::GetCurrentWindow();
     smoothScrollEnd(content);
     settingsClickRestore(content);
     // The box, its header bar and the scrolled contents in this draw list.
     st.paneDrawList = content->DrawList;
     st.paneDrawList->PushClipRectFullScreen();
     skin::box(st.paneDrawList, pane.Min, pane.Max);
-    {
-        const char* secTitle = tr(inWizard ? wizardStepNames[st.section]
-                                           : inSetup ? setupSectionNames[st.section]
-                                                     : sectionNames[st.section]);
-        const char* subTitle = !inSetup ? opt::submenuTitle(st.section) : nullptr;
-        bool showBackBtn = true;
-        float hy = pane.Min.y + kListTop * u;
-        float hx = pane.Min.x + kListText * u;
-        if (showBackBtn) {
-            const char* backTxt = (inWizard && st.section == 0) ? tr("< Quit") : tr("< Back");
-            ImVec2 bsz = ImGui::CalcTextSize(backTxt);
-            ImRect br(ImVec2(hx - 2 * u, hy - u), ImVec2(hx + bsz.x + 4 * u, hy + bsz.y + u));
-            bool bHov = !popupOpen() && ImGui::IsMousePosValid() && br.Contains(io.MousePos);
-            st.paneDrawList->AddText(ImVec2(hx, hy),
-                                     ImGui::GetColorU32(bHov ? skin::textWarning : skin::textHint), backTxt);
-            if (bHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) st.backWanted = true;
-            hx += bsz.x + 10 * u;
-        }
-        // Clickable < and > prev/next section controls on root section screens
-        // (hidden on dedicated submenu screens and inside the first-run wizard).
-        float titleMaxX = pane.Max.x - 10 * u;
-        if (subTitle == nullptr && !inWizard) {
-            const char* prevTxt = "<";
-            const char* nextTxt = ">";
-            ImVec2 psz = ImGui::CalcTextSize(prevTxt), nsz = ImGui::CalcTextSize(nextTxt);
-            float rx = pane.Max.x - 10 * u;
-            ImRect nr(ImVec2(rx - nsz.x - 4 * u, hy - u), ImVec2(rx + 2 * u, hy + nsz.y + u));
-            bool nHov = !popupOpen() && ImGui::IsMousePosValid() && nr.Contains(io.MousePos);
-            st.paneDrawList->AddText(ImVec2(rx - nsz.x, hy),
-                                     ImGui::GetColorU32(nHov ? skin::textWarning : skin::textHint), nextTxt);
-            if (nHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) headerStep = 1;
-            rx -= nsz.x + 12 * u;
-            ImRect pr(ImVec2(rx - psz.x - 4 * u, hy - u), ImVec2(rx + 2 * u, hy + psz.y + u));
-            bool pHov = !popupOpen() && ImGui::IsMousePosValid() && pr.Contains(io.MousePos);
-            st.paneDrawList->AddText(ImVec2(rx - psz.x, hy),
-                                     ImGui::GetColorU32(pHov ? skin::textWarning : skin::textHint), prevTxt);
-            if (pHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) headerStep = -1;
-            titleMaxX = rx - psz.x - 8 * u;
-        }
-
-        char headerText[256];
-        if (inWizard) {
-            char step[24];
-            snprintf(step, sizeof step, "%d/%d", st.section + 1, (int)WIZARD_STEPS);
-            float stepX = titleMaxX - ImGui::CalcTextSize(step).x;
-            st.paneDrawList->AddText(ImVec2(stepX, hy), ImGui::GetColorU32(skin::textHint), step);
-            titleMaxX = stepX - 8 * u;
-            snprintf(headerText, sizeof headerText, "%s", secTitle);
-        } else if (subTitle != nullptr) {
-            snprintf(headerText, sizeof headerText, "%s > %s", secTitle, subTitle);
-            if (hx + ImGui::CalcTextSize(headerText).x > titleMaxX) {
-                snprintf(headerText, sizeof headerText, "%s", subTitle);
-            }
-        } else {
-            snprintf(headerText, sizeof headerText, "%s", secTitle);
-        }
-        if (titleMaxX > hx) {
-            st.paneDrawList->PushClipRect(ImVec2(hx, hy - 2 * u), ImVec2(titleMaxX, hy + headH), false);
-            st.paneDrawList->AddText(ImVec2(hx, hy), IM_COL32_WHITE, headerText);
-            st.paneDrawList->PopClipRect();
-        }
-    }
+    *headerStep = paneHeader(pane, u, headH, title);
     st.paneDrawList->PopClipRect();
     skin::focusWindow(); // the JP game's cursor band (none in the US game)
     if (st.shownSection != st.section || st.resetScroll) {
@@ -1664,7 +1645,6 @@ void drawFrame() {
         st.shownSection = st.section;
         st.resetScroll = false;
     }
-    // When the description fits (or a long licence block is open), the right stick scrolls the pane.
     if (st.inContent && (settingsHelp.overflow() <= 0.0f || st.currentBlockTall) && fabsf(rightStick) > 0.2f) {
         ImGui::SetScrollY(ImGui::GetScrollY() + rightStick * 6.0f * u);
         smooth.snap = true; // already smooth: the stick's own motion
@@ -1687,154 +1667,122 @@ void drawFrame() {
     }
     blocks.resize(0);
     settingsHelp.begin();
-    if (inSetup) {
-        drawSetupSection(st.section, st.wizard);
-    } else if (st.section != EXTRAS || !canOpenExtras()) {
-        drawSection(st.section);
+    return content;
+}
+
+// After the page is drawn: the row under the cursor (or the mouse), and Square (or Delete) on a
+// changed row putting it back to its defaults (options.h) where the screen's pages have defaults.
+void finishRows(ImGuiWindow* content, bool resets) {
+    ImGuiContext& g = *GImGui;
+    ImGuiIO& io = ImGui::GetIO();
+    float y = -FLT_MAX;
+    if (g.NavWindow == content && g.NavId && g.NavCursorVisible) {
+        y = ImGui::WindowRectRelToAbs(content, content->NavRectRel[g.NavLayer]).GetCenter().y;
+    } else if (ImGui::IsWindowHovered() && ImGui::IsMousePosValid()) {
+        y = io.MousePos.y;
     }
-    helpText = settingsHelp.finish();
-    if (!inSetup && opt::takeSubmenuEnter()) {
-        st.resetScroll = true;
-        st.enterContent = true;
-        st.opened = true;
-    }
-    {
-        // Square (or Delete) on a changed row: back to its defaults (options.h).
-        float y = -FLT_MAX;
-        if (g.NavWindow == content && g.NavId && g.NavCursorVisible) {
-            y = ImGui::WindowRectRelToAbs(content, content->NavRectRel[g.NavLayer]).GetCenter().y;
-        } else if (ImGui::IsWindowHovered() && ImGui::IsMousePosValid()) {
-            y = io.MousePos.y;
-        }
-        bool reset = !inSetup && !capturing() && !io.WantTextInput && !popupOpen() && !ImGui::IsAnyItemActive() &&
-                     (st.squarePressed || ImGui::IsKeyPressed(ImGuiKey_Delete, false));
-        opt::finishPage(y, reset);
-    }
-    if (helpText.empty()) {
-        Legend keys = legend();
-        char text[256];
-        if (inSetup) {
-            snprintf(text, sizeof(text), "%s", tr("Choose Presets, Settings, Discs or BIOS, then Start. Quit leaves "
-                                                  "without starting the game."));
-        } else {
-            snprintf(text, sizeof(text), tr("Up and Down select a setting. Left and Right adjust sliders. %s returns to the commands."),
-                     keys.back[0] != '\0' ? keys.back : tr("Back"));
-        }
-        helpText = text;
-    }
+    bool reset = resets && !capturing() && !io.WantTextInput && !popupOpen() && !ImGui::IsAnyItemActive() &&
+                 (st.squarePressed || ImGui::IsKeyPressed(ImGuiKey_Delete, false));
+    opt::finishPage(y, reset);
+}
+
+// The pane's end: scrolled to the cursor's block, and whether the cursor is in it.
+void endPane(ImGuiWindow* content, float u) {
     ImGui::Dummy(ImVec2(0, 2 * u));
     scrollToBlock(content, ImGui::GetCursorScreenPos().y);
     scrollPastControls(content);
     st.inContent = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
     ImGui::EndChild();
     st.contentId = ImGui::GetItemID();
-    if (headerStep != 0) {
-        changeSection(headerStep);
-        sfx::play(sfx::MOVE);
-    }
-    } // showPane: the pane
+}
 
-    // The scroll bar: the thumb as long as the part shown, where it is; the
-    // mouse may drag it or click the track.
-    if (showPane) {
-        float trackH = pane.GetHeight(), inner = trackH - 16 * u;
-        float total = content->ContentSize.y + content->WindowPadding.y * 2, view = content->Size.y;
-        float shown = total > view ? view / total : 1.0f;
-        float thumbH = floorf(fmaxf(8 * u, inner * shown) / u) * u;
-        float maxScroll = content->ScrollMax.y;
-        float thumbY = maxScroll > 0 ? floorf((inner - thumbH) * (content->Scroll.y / maxScroll) / u) * u : 0.0f;
-        if (maxScroll > 0) {
-            st.paneDrawList->PushClipRectFullScreen();
-            skin::scrollBar(st.paneDrawList, pane.Min, trackH, thumbY, thumbH);
-            st.paneDrawList->PopClipRect();
-            ImGui::SetCursorScreenPos(pane.Min);
-            ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-            ImGui::InvisibleButton("##scroll", ImVec2(8 * u, trackH));
-            ImGui::PopItemFlag();
-            if (ImGui::IsItemActive()) {
-                // The thumb's middle follows the mouse.
-                float at = (io.MousePos.y - pane.Min.y - 8 * u - thumbH / 2) / fmaxf(1.0f, inner - thumbH);
-                ImGui::SetScrollY(content, fminf(1.0f, fmaxf(0.0f, at)) * maxScroll);
-                smooth.snap = true;
-            }
+// The pane's scroll bar: the thumb as long as the part shown, where it is; the mouse may drag it
+// or click the track.
+void paneScrollBar(const ImRect& pane, ImGuiWindow* content, float u) {
+    ImGuiIO& io = ImGui::GetIO();
+    float trackH = pane.GetHeight(), inner = trackH - 16 * u;
+    float total = content->ContentSize.y + content->WindowPadding.y * 2, view = content->Size.y;
+    float shown = total > view ? view / total : 1.0f;
+    float thumbH = floorf(fmaxf(8 * u, inner * shown) / u) * u;
+    float maxScroll = content->ScrollMax.y;
+    float thumbY = maxScroll > 0 ? floorf((inner - thumbH) * (content->Scroll.y / maxScroll) / u) * u : 0.0f;
+    if (maxScroll > 0) {
+        st.paneDrawList->PushClipRectFullScreen();
+        skin::scrollBar(st.paneDrawList, pane.Min, trackH, thumbY, thumbH);
+        st.paneDrawList->PopClipRect();
+        ImGui::SetCursorScreenPos(pane.Min);
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        ImGui::InvisibleButton("##scroll", ImVec2(8 * u, trackH));
+        ImGui::PopItemFlag();
+        if (ImGui::IsItemActive()) {
+            // The thumb's middle follows the mouse.
+            float at = (io.MousePos.y - pane.Min.y - 8 * u - thumbH / 2) / fmaxf(1.0f, inner - thumbH);
+            ImGui::SetScrollY(content, fminf(1.0f, fmaxf(0.0f, at)) * maxScroll);
+            smooth.snap = true;
         }
     }
+}
 
-    bool helpClicked = showPane && settingsHelp.draw(helpText, help.Min, help.Max, u,
-                                                    st.currentBlockTall ? 0.0f : rightStick);
+// A message box over the menu (nextModal: in the middle, framed as the game's), when open: its
+// contents follow, then ImGui::EndPopup.
+bool beginMessage(const char* id) {
+    nextModal();
+    bool open = ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
+                                                        ImGuiWindowFlags_NoSavedSettings);
+    modalStyleEnd();
+    if (open) skin::frameWindow(true);
+    return open;
+}
+
+// Esc or B in a message box: its Back or Cancel.
+bool messageCancelled(bool pad) {
+    return ImGui::IsKeyPressed(ImGuiKey_Escape, false) || (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false));
+}
+
+// The help box under the pane: the description at the cursor (helpText), and all of it in a
+// message box (H, Triangle, or a click on the box).
+void helpBox(bool showPane, const ImRect& help, float u, float rightStick, bool pad) {
+    ImGuiIO& io = ImGui::GetIO();
+    bool helpClicked = showPane && settingsHelp.draw(helpText, help.Min, help.Max, u, st.currentBlockTall ? 0.0f : rightStick);
     if (!capturing() && !io.WantTextInput && !popupOpen() && (helpClicked || st.helpWanted ||
         ImGui::IsKeyPressed(ImGuiKey_H, false) || (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)))) {
         ImGui::OpenPopup("Option help");
     }
     st.helpWanted = false;
-    nextModal();
-    bool helpOpen = ImGui::BeginPopupModal("Option help", nullptr, ImGuiWindowFlags_AlwaysAutoResize |
-                                           ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);
-    modalStyleEnd();
-    if (helpOpen) {
-        skin::frameWindow(true);
+    if (beginMessage("Option help")) {
         textLines(helpText.c_str());
-        if (ImGui::Button(tr("Back")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-            (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) ImGui::CloseCurrentPopup();
+        if (ImGui::Button(tr("Back")) || messageCancelled(pad)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
-    // Reset and Quit, chosen on the commands' arc: each asks once, as the
-    // game's message box does (both lose progress since the last save).
-    if (st.resetAsk) {
-        ImGui::OpenPopup("##reset-ask");
-        st.resetAsk = false;
-    }
-    nextModal();
-    bool resetOpen = ImGui::BeginPopupModal("##reset-ask", nullptr, ImGuiWindowFlags_AlwaysAutoResize |
-                                            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);
-    modalStyleEnd();
-    if (resetOpen) {
-        skin::frameWindow(true);
-        textLines(tr("Reset the game now? It starts over from the beginning, and progress since your last save is lost."));
-        if (ImGui::Button(tr(NC_("the game", "Reset")))) {
-            st.resetWanted = true;
-            st.closing = true;
-            sfx::play(sfx::CHOOSE);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-            (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) {
-            sfx::play(sfx::BACK);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-    if (st.quitAsk) {
-        ImGui::OpenPopup("##quit-ask");
-        st.quitAsk = false;
-    }
-    nextModal();
-    bool quitOpen = ImGui::BeginPopupModal("##quit-ask", nullptr, ImGuiWindowFlags_AlwaysAutoResize |
-                                           ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);
-    modalStyleEnd();
-    if (quitOpen) {
-        skin::frameWindow(true);
-        textLines(tr("Quit the game now? Progress since your last save is lost."));
-        if (ImGui::Button(tr("Quit"))) {
-            st.quitWanted = true;
-            st.closing = true;
-            sfx::play(sfx::CHOOSE);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-            (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) {
-            sfx::play(sfx::BACK);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-    if (inSetup) drawSetupModals();
-    noteSettingsClick();
+}
 
-    // The controls of the menu itself for the way of playing in use
-    // (legend()); shorter where the window is narrow.
+// A question as the game's message box asks it (*ask: open it now), with `choice` and Cancel:
+// true when the choice is taken.
+bool askBox(const char* id, bool* ask, const char* question, const char* choice, bool pad) {
+    if (*ask) {
+        ImGui::OpenPopup(id);
+        *ask = false;
+    }
+    if (!beginMessage(id)) return false;
+    textLines(question);
+    bool chosen = ImGui::Button(choice);
+    if (chosen) {
+        sfx::play(sfx::CHOOSE);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Cancel")) || messageCancelled(pad)) {
+        sfx::play(sfx::BACK);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+    return chosen;
+}
+
+// The controls of the menu itself for the way of playing in use (legend()); shorter where the
+// window is narrow. pageKeys: L1/R1 change the page here; resetKeys: a changed row can be reset.
+void drawLegend(const ImRect& foot, float u, bool pageKeys, bool resetKeys) {
+    ImGuiIO& io = ImGui::GetIO();
     ImDrawList* fl = ImGui::GetWindowDrawList();
     Legend keys = legend();
     struct Part {
@@ -1854,8 +1802,8 @@ void drawFrame() {
     enum { VARIANTS = 5 };
     Part variants[VARIANTS][5] = {};
     // On a changed setting the reset keys join the legend (no Reset button on the row).
-    const char* reset = !inSetup && st.inContent && opt::cursorRowChanged() ? resetText() : "";
-    const char* section = inWizard ? "" : keys.section;
+    const char* reset = resetKeys && st.inContent && opt::cursorRowChanged() ? resetText() : "";
+    const char* section = pageKeys ? keys.section : "";
     part(variants[0][0], keys.choose, tr("choose"));
     part(variants[0][1], keys.back, tr("back"));
     part(variants[0][2], keys.move, tr("move"), section[0] == '\0' && reset[0] == '\0');
@@ -1910,8 +1858,258 @@ void drawFrame() {
     fl->PopClipRect();
     fl->AddText(ImVec2(foot.Max.x - helpWidth - 4*u, y), ImGui::GetColorU32(ImGuiCol_Text), helpLabel);
     if (clicked(ImVec2(foot.Max.x - helpWidth - 4 * u, y), helpLabel)) st.helpWanted = true;
-    (void)style;
+}
+
+float rightStickY() {
+    return ImGui::GetKeyData(ImGuiKey_GamepadRStickDown)->AnalogValue -
+           ImGui::GetKeyData(ImGuiKey_GamepadRStickUp)->AnalogValue;
+}
+
+// What the setup screen and the wizard's help box say where the page says nothing at the cursor.
+std::string setupIdleHelp() {
+    char text[256];
+    snprintf(text, sizeof(text), "%s", tr("Choose Presets, Settings, Discs or BIOS, then Start. Quit leaves "
+                                          "without starting the game."));
+    return text;
+}
+
+// The setup screen before a game (ui.h uiDiscSetup, opened as the pre-game menu): its pages
+// (Discs, BIOS, Presets: sections.cpp drawSetupSection) on the commands' arc, then Settings (every
+// section before the game: drawSettingsScreen), Start and Quit. No submenus, search or resets.
+void drawSetupScreen() {
+    const float u = skin::unit();
+    const Arc arc = screenArc(SETUP_SECTIONS, 3);
+    auto samePage = [] {}; // its pages have no submenus to close
+    if (paneLeft()) backToArc();
+    const bool pad = navPad();
+    if (backClicked()) {
+        if (st.inContent || st.opened) {
+            backToArc();
+        } else if (!popupOpen()) {
+            leaveOrReturn();
+        }
+    } else if (backPressed(pad, false)) {
+        if (st.opened) backToArc();
+        else leaveOrReturn();
+    }
+    if (startPressed(pad)) leaveOrReturn();
+    if (int step = pageStep(pad)) changePage(arc, step);
+    int commandFocus = arcCursor(arc, pad, samePage);
+
+    const bool showPane = st.opened;
+    Layout L = layout(arc.entries);
+    st.pane = L.sheet;
+    ImDrawList* dl = beginScreenWindow();
+    if (showPane) {
+        st.arrowEntry = -1;
+    } else {
+        auto name = [&](int i) -> const char* {
+            if (i < arc.sections) return tr(kSetupNames[i]);
+            if (i == arc.sections) return tr("Settings");
+            if (i == arc.sections + 1) return tr("Start");
+            return tr("Quit");
+        };
+        auto command = [&](int i) {
+            if (i == arc.sections) { // Settings: every section, before the game
+                st.preGameSettings = true;
+                st.section = 0;
+                st.opened = false;
+                st.focusSections = true;
+                st.arcTop = 0;
+                sfx::play(sfx::CHOOSE);
+            } else if (i == arc.sections + 1) {
+                if (setupStart()) st.closing = true;
+            } else {
+                st.closing = true; // Quit
+            }
+        };
+        drawArc(arc, L, dl, commandFocus, name, command, samePage);
+    }
+    st.focusSections = false;
+    const float rightStick = rightStickY();
+    if (!showPane) {
+        noPane();
+    } else {
+        int headerStep = 0;
+        ImGuiWindow* content =
+            beginPane(L.sheet, u, rightStick, {tr("< Back"), tr(setupSectionNames[st.section]), nullptr, nullptr}, &headerStep);
+        drawSetupSection(st.section, false);
+        helpText = settingsHelp.finish();
+        finishRows(content, false);
+        if (helpText.empty()) helpText = setupIdleHelp();
+        endPane(content, u);
+        if (headerStep != 0) {
+            changePage(arc, headerStep);
+            sfx::play(sfx::MOVE);
+        }
+        paneScrollBar(L.sheet, content, u);
+    }
+    helpBox(showPane, L.help, u, rightStick, pad);
+    drawSetupModals();
+    noteSettingsClick();
+    drawLegend(L.foot, u, true, false);
     ImGui::End();
+}
+
+// The first-launch wizard (ui.h uiDiscSetup, not opened as the pre-game menu): its steps one at a
+// time in the pane (sections.cpp drawSetupSection), the step count in its header; Back is the step
+// before, and from the first leaves. No arc and no section keys.
+void drawWizardScreen() {
+    const float u = skin::unit();
+    const Arc arc = screenArc(WIZARD_STEPS, 3);
+    const bool pad = navPad();
+    if (backClicked() || backPressed(pad, true)) wizardBack();
+    if (startPressed(pad)) leaveOrReturn();
+
+    Layout L = layout(arc.entries);
+    st.pane = L.sheet;
+    beginScreenWindow();
+    st.arrowEntry = -1;
+    st.focusSections = false;
+    const float rightStick = rightStickY();
+    char steps[24];
+    snprintf(steps, sizeof steps, "%d/%d", st.section + 1, (int)WIZARD_STEPS);
+    int headerStep = 0; // (no steppers)
+    ImGuiWindow* content = beginPane(L.sheet, u, rightStick,
+                                     {st.section == 0 ? tr("< Quit") : tr("< Back"), tr(wizardStepNames[st.section]),
+                                      nullptr, steps},
+                                     &headerStep);
+    drawSetupSection(st.section, true);
+    helpText = settingsHelp.finish();
+    finishRows(content, false);
+    if (helpText.empty()) helpText = setupIdleHelp();
+    endPane(content, u);
+    paneScrollBar(L.sheet, content, u);
+    helpBox(true, L.help, u, rightStick, pad);
+    drawSetupModals();
+    noteSettingsClick();
+    drawLegend(L.foot, u, false, false);
+    ImGui::End();
+}
+
+// The settings: F1 over a running game (its sections, the two used while playing first; then
+// Back, Reset and Quit, each asked once), or the setup screen's Settings before a game (the
+// sections in their own order, then Back to start). Sections have submenus, Search (and Ctrl+F)
+// and resettable rows; the Extras section opens the extras where they can open.
+void drawSettingsScreen() {
+    const float u = skin::unit();
+    const Arc arc = screenArc(SECTION_COUNT, st.preGameSettings ? 1 : 3);
+    auto leavePage = [] { opt::clearSubmenu(st.section); }; // another section: this one's submenu closes
+    auto stepBack = [] {
+        if (!popSubmenu()) backToArc();
+    };
+    if (paneLeft()) stepBack();
+    const bool pad = navPad();
+    if (backClicked()) {
+        if (popSubmenu()) {
+        } else if (st.inContent || st.opened) {
+            backToArc();
+        } else if (!popupOpen()) {
+            leaveOrReturn();
+        }
+    } else if (backPressed(pad, false)) {
+        if (st.opened || opt::inSubmenu(st.section)) stepBack();
+        else leaveOrReturn();
+    }
+    if (startPressed(pad)) leaveOrReturn();
+    if (!opt::inSubmenu(st.section)) {
+        if (int step = pageStep(pad)) {
+            leavePage();
+            changePage(arc, step);
+        }
+    }
+    searchKeys();
+    int commandFocus = arcCursor(arc, pad, leavePage);
+
+    // Only the commands' arc shows when the menu opens; a section or one of its submenus is a
+    // full-width screen instead.
+    const bool showPane = st.opened || opt::inSubmenu(st.section);
+    Layout L = layout(arc.entries);
+    st.pane = L.sheet;
+    ImDrawList* dl = beginScreenWindow();
+    if (showPane) {
+        st.arrowEntry = -1;
+    } else {
+        // Before a game, Back to start alone (st.preGameSettings as it is now).
+        auto name = [&](int i) -> const char* {
+            if (i < arc.sections) return tr(listNames[arc.order[i]]);
+            if (st.preGameSettings) return tr("Back to start"); // i == sections
+            if (i == arc.sections) return tr("Back");
+            if (i == arc.sections + 1) return tr(NC_("the game", "Reset"));
+            return tr("Quit");
+        };
+        auto command = [&](int i) {
+            if (st.preGameSettings || i == arc.sections) {
+                leaveOrReturn(); // Back to start, Back
+            } else if (i == arc.sections + 1) {
+                st.resetAsk = true; // Reset: confirm first
+            } else {
+                st.quitAsk = true; // Quit: confirm first
+            }
+        };
+        drawArc(arc, L, dl, commandFocus, name, command, leavePage);
+    }
+    st.focusSections = false;
+    const float rightStick = rightStickY();
+    if (!showPane) {
+        noPane();
+    } else {
+        int headerStep = 0;
+        ImGuiWindow* content = beginPane(
+            L.sheet, u, rightStick, {tr("< Back"), tr(sectionNames[st.section]), opt::submenuTitle(st.section), nullptr},
+            &headerStep);
+        if (st.section != EXTRAS || !canOpenExtras()) drawSection(st.section);
+        helpText = settingsHelp.finish();
+        if (opt::takeSubmenuEnter()) {
+            st.resetScroll = true;
+            st.enterContent = true;
+            st.opened = true;
+        }
+        finishRows(content, true);
+        if (helpText.empty()) {
+            Legend keys = legend();
+            char text[256];
+            snprintf(text, sizeof(text), tr("Up and Down select a setting. Left and Right adjust sliders. %s returns to the commands."),
+                     keys.back[0] != '\0' ? keys.back : tr("Back"));
+            helpText = text;
+        }
+        endPane(content, u);
+        if (headerStep != 0) {
+            leavePage();
+            changePage(arc, headerStep);
+            sfx::play(sfx::MOVE);
+        }
+        paneScrollBar(L.sheet, content, u);
+    }
+    helpBox(showPane, L.help, u, rightStick, pad);
+    // Reset and Quit, chosen on the commands' arc: each asks once, as the game's message box does
+    // (both lose progress since the last save).
+    if (askBox("##reset-ask", &st.resetAsk,
+               tr("Reset the game now? It starts over from the beginning, and progress since your last save is lost."),
+               tr(NC_("the game", "Reset")), pad)) {
+        st.resetWanted = true;
+        st.closing = true;
+    }
+    if (askBox("##quit-ask", &st.quitAsk, tr("Quit the game now? Progress since your last save is lost."), tr("Quit"),
+               pad)) {
+        st.quitWanted = true;
+        st.closing = true;
+    }
+    noteSettingsClick();
+    drawLegend(L.foot, u, true, true);
+    ImGui::End();
+}
+
+void drawFrame() {
+    // F1 uses field-choice text for enabled values. Keep this local to
+    // Settings; extras viewers can still use their own list selections.
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+    if (st.setup && !st.preGameSettings) {
+        if (st.wizard) drawWizardScreen();
+        else drawSetupScreen();
+    } else {
+        drawSettingsScreen();
+    }
     ImGui::PopStyleColor();
 }
 
@@ -2905,6 +3103,10 @@ extern "C" int uiDiscSetup(const char* region, int flags, char* chosen, unsigned
         snprintf(chosen, size, "%s", discSetupChosen());
     }
     return discSetupAccepted();
+}
+
+extern "C" int uiDiscSetupReleaseSwitch(char* folder, unsigned long size) {
+    return discSetupReleaseSwitch(folder, size) ? 1 : 0;
 }
 
 #ifdef XG_UPDATER

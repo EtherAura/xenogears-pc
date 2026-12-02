@@ -39,6 +39,7 @@
 #include "gte.h"
 #include "pc_geometry.h"
 #include "worldmap/worldmap.h"
+#include "pc_game.h"
 
 #define SCRATCH ((u8*)PSX_SCRATCH(0x1F800000))
 #define WM_SCRATCH ((sWorldmapScratch*)PSX_SCRATCH(0x1F800000))

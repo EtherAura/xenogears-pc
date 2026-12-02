@@ -7,6 +7,7 @@
 #include "main/memory.h"
 #include "pc_gameplay.h"
 #include "pc_gametext.h"
+#include "pc_game.h"
 extern FieldBss_800AF880 fieldSceneState;
 
 /* Sizes belong to the same two temporary buffers as the native batch. */
@@ -51,7 +52,6 @@ s32 getWindowWithLowestPriority(void);
 s32 allocateDialogWindow(void);
 void projectActorToScreen(s32 actor, s32* outX, s32* outY, s32 offsetY);
 void flagWindowOpenBF(s32 bit);
-void pcFieldDialogWide(s32 window, s32 ps1X, s32 wantX, s32 width);
 
 void OP_WAIT_DIALOG(void) {
     s32 windowIndex;

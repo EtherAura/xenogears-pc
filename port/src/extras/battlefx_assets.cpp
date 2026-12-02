@@ -1,4 +1,5 @@
 #include "battlefx_assets.h"
+#include "viewer.h"
 #include <cstdio>
 #include <cstdlib>
 #include <set>
@@ -14,19 +15,7 @@ void modelsBattleExtraFile(int operand, int param, int* file);
 namespace extras {
 namespace {
 std::vector<uint8_t> read(XgDisc* disc, int dir, int file, bool compressed = false) {
-    int entry = xgDiscFileEntry(disc, dir, file), size = 0;
-    if (entry < 0 || xgDiscEntry(disc, entry).size <= 0 || xgDiscEntry(disc, entry).size > 8 * 1024 * 1024)
-        return {};
-    uint8_t* bytes = xgDiscReadEntry(disc, entry, &size);
-    if (bytes && compressed) {
-        uint8_t* unpacked = xgLzssDecompress(bytes, size, &size);
-        free(bytes);
-        bytes = unpacked;
-    }
-    std::vector<uint8_t> out;
-    if (bytes && size > 0) out.assign(bytes, bytes + size);
-    free(bytes);
-    return out;
+    return readDiscFile(disc, dir, file, 8 << 20, compressed);
 }
 uint32_t word(const std::vector<uint8_t>& data, size_t at) {
     return at + 4 <= data.size() ? tablesRd32(data.data() + at) : 0;

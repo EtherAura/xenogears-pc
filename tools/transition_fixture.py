@@ -11,9 +11,10 @@ from pathlib import Path
 import sys
 from splice import top_level_items, function_name
 
+# (the wide picture's pieces they call are port/src/game/field/wide_transition.c,
+# which the test links beside the fixture: port/src/gpu/gpu.cmake)
 FUNCTIONS = {
-    'wideCaptureReady', 'wideEffectFrame', 'wideEffectDone',
-    'wideTransitionStrips', 'wideFadeGrid', 'renderScreenTransitionPoly',
+    'renderScreenTransitionPoly',
     'setupScreenTransitionPoly', 'fadeTransitionGridCorner',
     'renderTransitionFadeGrid', 'initTransitionFadeGrid', 'freeTransitionFadeGrid',
 }

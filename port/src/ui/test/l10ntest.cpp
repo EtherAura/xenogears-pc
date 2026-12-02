@@ -2,7 +2,9 @@
 // player's catalogs (one overriding the built-in, one a new language), the
 // entries a catalog may not use (printf conversions that differ, fuzzy, an
 // ImGui id), id suffixes, a word's senses (NC_), the English fallback without
-// the game's font, and locale selection and the missing-string log. Runs in the current directory (l10ntest/).
+// the game's font, and locale selection and the missing-string log. Its files go
+// in the folder named by its argument, else in a new folder in the system's
+// temporary folder, removed when every check passes.
 
 #include "ui/l10n.h"
 
@@ -15,6 +17,8 @@ extern "C" {
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
+#include <filesystem>
 #include <string>
 
 static bool gameFont = true;
@@ -25,14 +29,15 @@ bool native() { return gameFont; }
 static int checks, failures;
 #include "test/check.h"
 
+// The folder the test's files go in (UTF-8), and a file in it.
+static std::string dir;
+static std::string at(const char* name) { return dir + "/" + name; }
+
 static void write(const std::string& path, const char* text) {
-    FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) {
-        std::fprintf(stderr, "l10ntest: cannot write %s\n", path.c_str());
+    if (!SDL_SaveFile(path.c_str(), text, std::strlen(text))) {
+        std::fprintf(stderr, "l10ntest: cannot write %s: %s\n", path.c_str(), SDL_GetError());
         std::exit(2);
     }
-    std::fputs(text, f);
-    std::fclose(f);
 }
 
 static int language(const char* code) {
@@ -41,15 +46,33 @@ static int language(const char* code) {
     return -1;
 }
 
-int main() {
-    SDL_CreateDirectory("l10ntest");
-    SDL_setenv_unsafe("XG_SETTINGS", "l10ntest/settings.ini", 1);
-    write("l10ntest/settings.ini", "ui_language=en\ntext_dialogue=disc\n");
-    write("l10ntest/ja.po",
+int main(int argc, char** argv) {
+    std::filesystem::path temporary;
+    if (argc > 1) {
+        dir = argv[1];
+    } else {
+        std::error_code error;
+        temporary = std::filesystem::temp_directory_path(error);
+        if (error) {
+            std::fprintf(stderr, "l10ntest: no temporary folder (%s); name a folder as the argument\n",
+                         error.message().c_str());
+            return 2;
+        }
+        temporary /= "xg-l10ntest-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        auto name = temporary.u8string();
+        dir.assign(name.begin(), name.end());
+    }
+    if (!SDL_CreateDirectory(dir.c_str())) {
+        std::fprintf(stderr, "l10ntest: cannot make %s: %s\n", dir.c_str(), SDL_GetError());
+        return 2;
+    }
+    SDL_setenv_unsafe("XG_SETTINGS", at("settings.ini").c_str(), 1);
+    write(at("settings.ini"), "ui_language=en\ntext_dialogue=disc\n");
+    write(at("ja.po"),
           "msgid \"\"\nmsgstr \"Language: ja\\n\"\n\n"
           "# a player's correction of a built-in entry\n"
           "msgid \"Display\"\nmsgstr \"表示\"\n");
-    write("l10ntest/it.po",
+    write(at("it.po"),
           "msgid \"\"\nmsgstr \"\"\n\"Language: it-CH\\n\"\n\"X-Language-Name: Italiano (Svizzera)\\n\"\n\n"
           "msgid \"Audio\"\nmsgstr \"Suono\"\n\n"
           "#, c-format\nmsgid \"Slot %d: %s\"\nmsgstr \"Slot %s: %d\"\n\n"
@@ -61,10 +84,10 @@ int main() {
           "msgid \"Sleep\"\nmsgstr \"Attesa\"\n\n"
           "msgid \"Stop\"\nmsgstr \"Ferma\"\n\n"
           "#~ msgid \"Old\"\n#~ msgstr \"Vecchio\"\n");
-    std::remove("l10ntest/missing.txt");
-    SDL_setenv_unsafe("XG_LANG_DIR", "l10ntest", 1);
+    SDL_RemovePath(at("missing.txt").c_str());
+    SDL_setenv_unsafe("XG_LANG_DIR", dir.c_str(), 1);
     SDL_setenv_unsafe("XG_UI_LANGUAGE", "ja_JP", 1);
-    SDL_setenv_unsafe("XG_L10N_MISSING", "l10ntest/missing.txt", 1);
+    SDL_setenv_unsafe("XG_L10N_MISSING", at("missing.txt").c_str(), 1);
     SDL_SetHint(SDL_HINT_PREFERRED_LOCALES, "fr_CA");
 
     int ja = language("ja"), it = language("it-CH"), fr = language("fr");
@@ -144,7 +167,7 @@ int main() {
     // A reload keeps the chosen language and the texts handed out.
     const char* before = tr("Audio");
     const char* beforeLabel = tr("Audio##test");
-    write("l10ntest/it.po", "msgid \"\"\nmsgstr \"Language: it-CH\\n\"\n\nmsgid \"Audio\"\nmsgstr \"Musica\"\n");
+    write(at("it.po"), "msgid \"\"\nmsgstr \"Language: it-CH\\n\"\n\nmsgid \"Audio\"\nmsgstr \"Musica\"\n");
     l10nReload();
     EXPECT(l10nLanguage() == language("it-CH"));
     EXPECT(!std::strcmp(tr("Audio"), "Musica"));
@@ -187,7 +210,7 @@ int main() {
     SDL_SetHint(SDL_HINT_PREFERRED_LOCALES, "ja_JP");
     l10nLocaleChanged();
     EXPECT(l10nLanguage() == fr);
-    char* saved = static_cast<char*>(SDL_LoadFile("l10ntest/settings.ini", nullptr));
+    char* saved = static_cast<char*>(SDL_LoadFile(at("settings.ini").c_str(), nullptr));
     EXPECT(saved && std::strstr(saved, "ui_language=fr") && std::strstr(saved, "text_dialogue=disc"));
     SDL_free(saved);
 
@@ -198,13 +221,9 @@ int main() {
     EXPECT(tr(lit) == lit);
 
     // The missing log: each English string without a translation, once.
-    FILE* f = std::fopen("l10ntest/missing.txt", "rb");
-    EXPECT(f != nullptr);
-    if (f) {
-        char text[4096] = {0};
-        size_t n = std::fread(text, 1, sizeof text - 1, f);
-        std::fclose(f);
-        text[n] = '\0';
+    char* text = static_cast<char*>(SDL_LoadFile(at("missing.txt").c_str(), nullptr));
+    EXPECT(text != nullptr);
+    if (text) {
         EXPECT(std::strstr(text, unknown) != nullptr);
         int count = 0;
         for (const char* p = text; (p = std::strstr(p, unknown)) != nullptr; p++) count++;
@@ -217,8 +236,15 @@ int main() {
         EXPECT(std::strstr(text, "##y") == nullptr);
         EXPECT(std::strstr(text, "\nNo such\\nlines\n") != nullptr);
         EXPECT(std::strstr(text, "No such\nlines") == nullptr);
+        SDL_free(text);
     }
 
     std::printf("l10ntest: %d checks, %d failed\n", checks, failures);
+    if (failures)
+        std::printf("l10ntest: its files are in %s\n", dir.c_str());
+    else if (!temporary.empty()) {
+        std::error_code error;
+        std::filesystem::remove_all(temporary, error);
+    }
     return failures != 0;
 }

@@ -15,7 +15,9 @@
 #include "pc_interpolation.h"
 #include "pc_camera.h"
 #include "pc_speedup.h"
+#include "pc_game.h"
 #include "pc_scene.h"
+#include "pc_host.h"
 
 extern sWorldmapState* gWorldmapState;
 extern sWorldmapModel* worldmapModels;
@@ -91,7 +93,6 @@ extern MATRIX worldmapMainMatrix2;
  * First-person look: worldmap_taskGround_update draws from eye level and then
  * rebuilds the game's matrix, so it keeps the eye-level one here
  * (pcWmEyeMatrix), and that frame focuses where the view's centre is. */
-void hwClockHold(int on); /* port/src/system/hw.c */
 static MATRIX pcWmEyeMatrix;
 static s32 pcWmEyeFrame; /* this frame's scene was drawn from eye level */
 static void pcWorldmapSceneDepth(OTag* ot) {
@@ -254,7 +255,6 @@ void allocateWorldmapData(void);
 void callAllWorlmapObjects(void);
 void resetInputs(void);
 void worldmapMainLoop(void);
-void pcFieldVSync(void); /* port/src/system/libetc.c */
 s32 pcWm60On(void);
 s32 pcWm60OffTick(void);
 s32 pcWm60Half(s32 step);
@@ -320,7 +320,7 @@ void worldmapEntryPoint(void) {
     VSync(0);
     VSyncCallback(vsyncCallback);
     InitGeom();
-    pcInterpolationScene(); /* nothing of the field before carries over */
+    PC_ONLY(pcInterpolationScene()); /* nothing of the field before carries over */
     isWorldMapOverlayLoaded = 1;
     if (gameState.m2320_worldmapMode == 0) {
         gameState.m231A_fieldID = 0x400;
@@ -985,9 +985,6 @@ void pcWm60CamFinish(void);
  * the picture's DrawOTag) the PS1 does after the second vblank, so its time
  * is spent there (hwClockDefer, hwClockSettle at the next tick's start or
  * when the frame between's vblank is spent here). */
-void hwClockHold(int on);
-void hwClockDefer(int on);
-void hwClockSettle(void);
 static s32 pcWm60Deferring;
 static void pcWm60DeferEnd(void) {
     if (pcWm60Deferring) {
@@ -1251,7 +1248,7 @@ void worldmapMainLoop(void) {
                     if (worldMapGearMode < 4) {
                         pcWm60Settle();
                         pcFirstPersonEnd();
-                        pcTransitionMenu(1); /* Speedup transitions: the main menu's way in */
+                        PC_ONLY(pcTransitionMenu(1)); /* Speedup transitions: the main menu's way in */
                         worldmapPrepareEnterMenu();
                         menuToEnter = 0;
                         useDebugMenuList = 0;
@@ -1268,7 +1265,7 @@ void worldmapMainLoop(void) {
                         }
                         worldmapFlushCacheAndSync();
                         worldmapRestoreAfterMenu();
-                        pcTransitionMenu(0); /* the world map has the screen back */
+                        PC_ONLY(pcTransitionMenu(0)); /* the world map has the screen back */
                     } else if (worldMapGearMode < 8) {
                         continueWorldmapLoop = 0;
                         exitWorldMapMode = 0;
@@ -1810,60 +1807,8 @@ void initWorldmapGraphics(void) {
     SetFogNearFar(a, 0xE80, worldmapMinimapScale);
 }
 
-/*
- * The wide picture of worldmapFadeIn (include/pc_wide.h): its strips show
- * the screen captured at (0x2C0, 0x100). When that capture has a wide copy
- * with this frame's margins, the strips are drawn from it and pieces beside
- * them show its margins (the fade overlay reaches them by itself); without
- * one (the screen before was 4:3) the frame stays 4:3.
- */
+/* The wide picture's pieces of worldmapFadeIn (port/src/game/worldmap/wide_fade.c). */
 static POLY_FT4 worldmapFadeWidePieces[2][9];
-
-static void worldmapFadeWide(OTag* ot, POLY_FT4* ft4, s32 buf) {
-    POLY_FT4* p = worldmapFadeWidePieces[buf];
-    s32 m = pcWideView;
-    s32 side;
-    s32 end;
-    s32 x0;
-    s32 x1;
-    s32 i;
-    s32 top;
-    s32 bottom;
-
-    if (!pcWideCaptureLines(0x2C0, 0x100, &top, &bottom) ||
-        (m == 0 && top == 0 && bottom == 0) || pcWideCaptureMargin(0x2C0, 0x100) != m) {
-        return;
-    }
-    for (i = 0; i < 3; i++) {
-        pcWidePrim(&ft4[i], 0, PC_WIDE_HANDLED);
-    }
-    for (side = 0; side < 2; side++) {
-        end = side == 0 ? 0 : 0x140 + m;
-        for (x0 = side == 0 ? -m : 0x140; x0 < end; x0 = x1, p++) {
-            x1 = x0 + 0x80 < end ? x0 + 0x80 : end;
-            *p = ft4[0];
-            p->x0 = p->x2 = x0;
-            p->x1 = p->x3 = x1;
-            p->u0 = p->u2 = 0;
-            p->u1 = p->u3 = x1 - x0;
-            p->y0 = p->y1 = -top;
-            p->v0 = p->v1 = 0;
-            p->v2 = p->v3 = ft4[0].v2 + top;
-            addPrim(ot, p);
-            /* Texel u of the piece is the capture's column x0 + u. */
-            pcWidePrimTex2D(p, 0, PC_WIDE_ONLY | PC_WIDE_HANDLED, x0, -top);
-        }
-    }
-    for (i = 0; top > 0 && i < 3; i++, p++) {
-        *p = ft4[i];
-        p->y0 = p->y1 = -top;
-        p->y2 = p->y3 = 0;
-        p->v0 = p->v1 = 0;
-        p->v2 = p->v3 = top;
-        addPrim(ot, p);
-        pcWidePrimTex2D(p, 0, PC_WIDE_ONLY | PC_WIDE_HANDLED, 0, -top);
-    }
-}
 
 /* worldmapFadeIn (FT4 xy store order found by search; count loop is while (--count != -1)) */
 void worldmapFadeIn(s32 count, s32 start, s32 step, s32 abr) {
@@ -1972,7 +1917,7 @@ void worldmapFadeIn(s32 count, s32 start, s32 step, s32 abr) {
         addPrim(rs->m70_OT + 1, &ft4[0]);
         addPrim(rs->m70_OT + 1, &ft4[1]);
         addPrim(rs->m70_OT + 1, &ft4[2]);
-        worldmapFadeWide(rs->m70_OT + 1, ft4, odd);
+        PC_ONLY(pcWorldmapFadeWide(rs->m70_OT + 1, ft4, worldmapFadeWidePieces[odd]));
         odd ^= 1;
         setRGB0(&g4[odd], i, i, i);
         setRGB1(&g4[odd], i, i, i);

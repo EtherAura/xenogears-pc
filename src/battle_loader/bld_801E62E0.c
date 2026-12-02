@@ -83,11 +83,6 @@ void createBattleSpriteActor(u32 entity, s32 visualBufferIndex, s32 animationId)
 void setupPlayerSpriteLoadingCommands(LoadingBatchCommand* commands);
 void startPlayableCharactersJumpToPosition(void);
 void createBattlePlayerSpriteActors(void);
-#ifdef PLATFORM_PC
-/* a mirror match: player 2's copy of the party (port/src/game/battle/mirror.c) */
-int pcVersusMirrorSlot(s32 entity);
-void pcVersusMirrorSprites(void);
-#endif
 void mainBattleSpriteCallback_phase6(TaskHeader* task);
 void mainBattleSpriteCallback_phase5(TaskHeader* task);
 void mainBattleSpriteCallback_phase4(TaskHeader* task);
@@ -338,9 +333,7 @@ void createBattlePlayerSpriteActors(void) {
 #endif
         }
     }
-#ifdef PLATFORM_PC
-    pcVersusMirrorSprites(); /* a mirror match: player 2's members, as these (mirror.c) */
-#endif
+    PC_ONLY(pcVersusMirrorSprites()); /* a mirror match: player 2's members, as these (mirror.c) */
     if (currentBattleLoaderTransitionEffect == 0) {
         for (i = 0; i != 3; i++) {
             core = battleBssBlock.m8C8C_spriteActorCores[i];
@@ -385,9 +378,7 @@ void mainBattleSpriteCallback_phase5(TaskHeader* task) {
 void mainBattleSpriteCallback_phase4(TaskHeader* task) {
     if ((s16)waitForMusic(0) == 0) {
         freeHeap(((sBattleSpriteLoaderTask*)task)->m28_texture);
-#ifdef PLATFORM_PC
-        pcVersusDeployMirrorGears();
-#endif
+        PC_ONLY(pcVersusDeployMirrorGears());
         startPlayableCharactersJumpToPosition();
         setTaskUpdateFunction(task, mainBattleSpriteCallback_phase5);
     }

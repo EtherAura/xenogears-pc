@@ -17,9 +17,31 @@ typedef struct {
     int music;
 } PortStartRequest;
 
+/* A netplay session's start (system/netplay.c): the boot's options for the
+ * session, in place of the environment's XG_BOOT_MODE, XG_FIELD, XG_PARTY,
+ * XG_GAMESTATE and XG_VERSUS (system/options.c), applied at every boot while
+ * it is set, as those are. The music is none (XG_MUSIC: a start's music reads
+ * the disc, and one side's alone would part the two). -1 is none, as the
+ * option set empty; PORT_START_ENVIRONMENT keeps the environment's option. */
+#define PORT_START_ENVIRONMENT (-2)
+typedef struct {
+    int mode;     /* the game mode, 0-6 (XG_BOOT_MODE) */
+    int field;    /* the field, 0-729 (XG_FIELD) */
+    int party[3]; /* character ids, 255 an empty slot (XG_PARTY): party[0] -1 or PORT_START_ENVIRONMENT */
+    int progress; /* field variable 0, the story's progress (XG_GAMESTATE 0x1930) */
+    int table, config; /* the versus battle asked for (XG_VERSUS): table -1 or PORT_START_ENVIRONMENT */
+} PortSessionStart;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* NULL: the environment's options again. */
+void portSetSessionStart(const PortSessionStart* start);
+/* 1 and the one set (into *out unless NULL), or 0. */
+int portSessionStart(PortSessionStart* out);
+/* The versus battle asked for from the start (system/arena.c): 0 none; 1 and *table, *config
+ * (unless NULL); 2 a mirror match (XG_VERSUS=mirror); -1 one asked that cannot be read. */
+int portStartVersus(int* table, int* config);
 int portRequestStart(const PortStartRequest* request);
 void portRequestSoftReset(void);
 /* Remains active across the replay's field changes, until the next reset. */

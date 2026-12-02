@@ -5,6 +5,7 @@
 #include <string.h>
 #include "texture.h"
 #include "gpu.h"
+#include "../system/env.h"
 
 typedef struct {
     int used;
@@ -609,7 +610,7 @@ static void edgeLog(uint32_t frame) {
     static int log = -1;
     static uint32_t logged, summary;
     static TextureSampleStats before;
-    if (log < 0) { const char* e = getenv("XG_TEXTURE_LOG"); log = e && *e && strcmp(e, "0"); }
+    if (log < 0) log = envLevel("XG_TEXTURE_LOG") != 0;
     if (!log || frame == logged) return;
     TextureSampleStats now; textureSampleStats(&now);
     if (now.made < before.made || now.hits < before.hits) memset(&before, 0, sizeof(before)); /* reset */

@@ -34,6 +34,8 @@
 #include "netplay.h"
 #include "pc_wide.h"
 #include "settings.h"
+#include "pc_host.h"
+#include "pc_speedup.h"
 
 void presentShowNote(const char* text) __attribute__((weak)); /* gpu/present.c */
 

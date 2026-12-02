@@ -8,7 +8,7 @@
 #include "arena.h"
 #include "arena_roster.h"
 #include "cd/cd.h"
-#include "extras/disc.h"
+#include "extras/disc.h"          /* the extras' asset readers, in every build (extras.cmake) */
 #include "extras/files.h"
 #include "extras/sprites_enemy.h"
 #include "pc_arena.h"
@@ -49,14 +49,6 @@ typedef struct {
 static RosterAssets roster;
 extern int netplayActive(void) __attribute__((weak));
 
-/* The asset reader belongs to Extras. Minimal builds keep the stock arena. */
-extern XgDisc* xgDiscOpen(const char*, const char**) __attribute__((weak));
-extern void xgDiscClose(XgDisc*) __attribute__((weak));
-extern int xgDiscFileEntry(const XgDisc*, int, int) __attribute__((weak));
-extern uint8_t* xgDiscReadEntry(XgDisc*, int, int*) __attribute__((weak));
-extern int xgEnemySpriteGet(const uint8_t*, int, int, XgEnemySprite*) __attribute__((weak));
-extern int xgTimParse(const uint8_t*, int, XgTim*) __attribute__((weak));
-
 static unsigned u16le(const uint8_t* p) { return p[0] | (unsigned)p[1] << 8; }
 static unsigned u32le(const uint8_t* p) { return u16le(p) | u16le(p + 2) << 16; }
 
@@ -83,7 +75,6 @@ static void loadPortrait(XgDisc* disc, RosterType* type) {
         ArtSize = BattleSize - 2 * Rim
     };
 
-    if (xgTimParse == NULL) return;
     for (unsigned i = 0; i < sizeof(portraits) / sizeof(portraits[0]); i++) {
         if (type->enemy.bank != portraits[i].bank || type->enemy.type != portraits[i].type) continue;
         int entry = xgDiscFileEntry(disc, 4, portraits[i].file);
@@ -315,7 +306,6 @@ static int prepare(RosterAssets* a, const ArenaLoadout* loadout, const char* pat
                 return refused(why, "Enemy stat multipliers must be between 25 and 400 percent.");
         }
     }
-    if (xgDiscOpen == NULL || xgEnemySpriteGet == NULL) return refused(why, "The roster uses the Extras disc reader.");
     XgDisc* disc = path == NULL ? NULL : xgDiscOpen(path, NULL);
     if (disc == NULL) return refused(why, "The current Xenogears disc could not be read.");
     a->loadout = *loadout;
@@ -344,26 +334,6 @@ static int prepare(RosterAssets* a, const ArenaLoadout* loadout, const char* pat
     for (int i = 0; i < a->typeCount; i++) loadPortrait(disc, &a->types[i]);
     xgDiscClose(disc);
     return packVisuals(a, why);
-}
-
-void pcArenaLoadoutChanged(ArenaLoadoutReview* review) { review->ready = 0; }
-
-int pcArenaLoadoutReady(const ArenaLoadoutReview* review) {
-    if (review->ready != 3) return 0;
-    return memcmp(&review->current, &review->approved[0], sizeof(review->current)) == 0 &&
-           memcmp(&review->current, &review->approved[1], sizeof(review->current)) == 0;
-}
-
-int pcArenaLoadoutApprove(ArenaLoadoutReview* review, int player, int approve) {
-    if (player < 0 || player > 1) return 0;
-    unsigned mask = 1u << player;
-    if (approve) {
-        memcpy(&review->approved[player], &review->current, sizeof(review->current));
-        review->ready |= mask;
-    } else {
-        review->ready &= ~mask;
-    }
-    return pcArenaLoadoutReady(review);
 }
 
 static int validLoadout(const ArenaLoadout* loadout, const int party[3]) {

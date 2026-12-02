@@ -14,6 +14,7 @@
 
 #include "cd.h"
 #include "system/system.h"
+#include "pc_host.h"
 
 void cdFieldNotOnDisc(int field) {
     fprintf(stderr, "cd: field %d is only a placeholder on this disc (disc %d): the PS1 stops here too\n", field,

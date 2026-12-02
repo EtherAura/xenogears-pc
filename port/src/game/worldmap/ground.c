@@ -14,6 +14,7 @@
 #include "pc_geometry.h"
 #include "pc_wide.h"
 #include "pc_interpolation.h"
+#include "pc_game.h"
 
 #define SCRATCH ((u8*)PSX_SCRATCH(0x1F800000))
 

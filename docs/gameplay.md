@@ -111,6 +111,13 @@ save folder's `schemas/` directory. Use the same disc region and engine in
 the destination build. Slots marked **This version only** need the original
 build. Ordinary memory card saves travel as a single `.mcd` or `.mcr` image.
 
+A save state is a snapshot of the game's memory, so loading one is as trusted
+as running a program. The port loads states saved by your own installation
+exactly as they were. A state from anywhere else (another computer, an older
+install, a download) is converted and resumes from the last safe point before
+it was saved; one that cannot be converted (saved during a movie, a prompt or
+a memory card access) is refused.
+
 ![Rewind](img/clip-rewind.webp)
 
 Rewind keeps the last 30 seconds: hold R, or Select + L2, to go back; let go

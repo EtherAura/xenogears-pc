@@ -420,7 +420,6 @@ const char* gp0InterpolationTextureReason(const DecodedTexture* d) {
     return NULL;
 }
 int gp0InterpolationCaptureSafe(void) { return !cacheDirty; }
-int gp0InterpolationTextureSafe(const DecodedTexture* d) { return gp0InterpolationTextureReason(d) == NULL; }
 
 /* XG_GP0_PROBE: mark each vertical blank in the probe's output. */
 void gp0ProbeVBlank(uint32_t vblank) {
@@ -1061,8 +1060,6 @@ void gp0SceneSpan(SceneSpan* out) {
     out->corners = gp.sceneCorners;
     memcpy(out->corner, gp.sceneCorner, sizeof(out->corner));
 }
-
-int gp0SceneOn(void) { return gp.sceneOn; }
 
 int gp0SceneRects(VRect* narrow, VRect* wide, int inset[2]) {
     if (gp.clipX1 < gp.clipX0 || gp.clipY1 < gp.clipY0 || gp.clipX0 < 0 || gp.clipY0 < 0 ||

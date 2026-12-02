@@ -18,17 +18,16 @@
 #include "cd/cd.h"
 #include "cd/regional.h"
 #include "cd/verify.h"
-#include "extras/gallery.h"
+#include "extras/gallery.h" /* the field script walker (gallery_refs.c), in every build (extras.cmake) */
 #include "gametext.h"
 #include "savestate.h"
 #include "settings.h"
+#include "env.h"
 
 /* The game's: the current field's dialogue (field.c f_8006FDEC.c) and map. */
 extern u8* rawFieldDialogBundle;
 extern s32 fieldMapNumber;
 
-/* The extras' field script walker (gallery_refs.c), when the build has it. */
-uint8_t* xgFieldScriptWalk(const XgFieldScript* s) __attribute__((weak));
 
 int pcGameTextOn;
 
@@ -117,7 +116,7 @@ void pcGameTextInit(void) {
     gameTextInit();
     /* XG_TEXT_EXPORT=this, other or image: write that text pack now (headless runs, tests). */
     static int exported;
-    const char* want = SDL_getenv("XG_TEXT_EXPORT");
+    const char* want = envTextOf(SDL_getenv("XG_TEXT_EXPORT"));
     if (!exported && want != NULL && (!strcmp(want, "this") || !strcmp(want, "other") || !strcmp(want, "image"))) {
         exported = 1;
         char id[64], why[512];
@@ -632,7 +631,7 @@ static int fieldCount, fieldCap;
 /* The dialogue ops' texts in the order the script reaches them (the field
  * VM: D2, D3, 03, F5 take the text at +1, D4 and FC at +2). */
 static int dialogueOps(const uint8_t* section5, int size, int* out, int cap) {
-    if (xgFieldScriptWalk == NULL || section5 == NULL || size < 0x84) return -1;
+    if (section5 == NULL || size < 0x84) return -1;
     uint32_t actors = section5[0x80] | section5[0x81] << 8 | section5[0x82] << 16 | (uint32_t)section5[0x83] << 24;
     uint32_t at = 0x84 + actors * 64;
     if (actors == 0 || actors > 256 || at >= (uint32_t)size) return -1;
@@ -731,7 +730,7 @@ static SourceTable* fieldSource(FieldText* f, int src) {
 
 /* The game's table is the current field's (the retail one's fingerprint). */
 static FieldText* currentField(const u8* table) {
-    if (logOn < 0) logOn = SDL_getenv("XG_TEXT_LOG") != NULL;
+    if (logOn < 0) logOn = envFlagOf(SDL_getenv("XG_TEXT_LOG"));
     if (table == NULL || table != rawFieldDialogBundle) return NULL;
     FieldText* f = fieldText(currentDisc(), (int)(fieldMapNumber & 0x3FFF));
     if (f == NULL || !f->known || f->retail != gtFingerprint(table, -1)) return NULL;

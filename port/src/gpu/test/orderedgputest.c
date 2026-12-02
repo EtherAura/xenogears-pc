@@ -9,7 +9,6 @@
 #include "gpu/gpu_internal.h"
 #include "gpu/ordered.h"
 #include "test/env.h"
-int gpuInit(SDL_Window*);void gpuShutdown(void);
 static int checks,compact;
 #include "test/check.h"
 #define SIDE 40
@@ -228,6 +227,47 @@ static int msaaAcrossGroups(void) {
     return 0;
 }
 
+/* What a device may lack, forced (each read as the device is made, or as the
+ * copy's images are): with a small list arena (XG_ORDERED_TEST_CAPACITY: more
+ * bands and groups per batch), and with the copy's images in system memory
+ * (XG_TEST_NATIVE_IMAGE_SYSTEM: device memory short), the lists still draw
+ * what serialized draws do; without the fallback at all (XG_ORDERED_TEST_FAIL:
+ * no compute queue, or no room for the lists) it is unavailable, said so, and
+ * the split batches draw the same again. */
+static int restart(const char* name,const char* value) {
+    gpuShutdown();CHECK(testSetEnv(name,value)==0);CHECK(gpuInit(NULL));gpuVBlank();return 0;
+}
+static int pressure(void) {
+    enum { N = 2 };
+    size_t size=(size_t)SIDE*SIDE*N*N*4;
+    uint16_t native[2][SIDE*SIDE],other[SIDE*SIDE];
+    uint32_t* copy[2]={malloc(size),malloc(size)};uint32_t* check=malloc(size);
+    CHECK(copy[0]&&copy[1]&&check);
+    CHECK(restart("XG_ORDERED_TEST_CAPACITY","103")==0);
+    for(int wide=0;wide<2;wide++) {
+        CHECK(run(0,wide,N,0,0,0,native[wide],copy[wide])==0);
+        CHECK(run(1,wide,N,0,0,0,other,check)==0);
+        CHECK(!memcmp(native[wide],other,sizeof(other)));CHECK(!memcmp(copy[wide],check,size));
+    }
+    CHECK(testSetEnv("XG_ORDERED_TEST_CAPACITY","0")==0);
+    CHECK(restart("XG_TEST_NATIVE_IMAGE_SYSTEM","1")==0);
+    for(int wide=0;wide<2;wide++) {
+        CHECK(run(1,wide,N,0,0,0,other,check)==0);
+        CHECK(!memcmp(native[wide],other,sizeof(other)));CHECK(!memcmp(copy[wide],check,size));
+    }
+    CHECK(testSetEnv("XG_TEST_NATIVE_IMAGE_SYSTEM","0")==0);
+    CHECK(restart("XG_ORDERED_TEST_FAIL","1")==0);
+    gpuSetOrderingMode(GPU_ORDERING_FALLBACK);
+    CHECK(!gvkOrderedWrites());CHECK(gpuOrderingStatus()==GPU_ORDERING_FALLBACK_UNAVAILABLE);
+    for(int wide=0;wide<2;wide++) {
+        CHECK(run(0,wide,N,0,0,0,other,check)==0);
+        CHECK(!memcmp(native[wide],other,sizeof(other)));CHECK(!memcmp(copy[wide],check,size));
+    }
+    CHECK(restart("XG_ORDERED_TEST_FAIL","0")==0);
+    gpuSetOrderingMode(GPU_ORDERING_AUTO);
+    free(copy[0]);free(copy[1]);free(check);return 0;
+}
+
 int main(int argc,char** argv) {
     compact=argc>1&&strcmp(argv[1],"--compact")==0;
     CHECK(planner()==0);
@@ -279,5 +319,6 @@ int main(int argc,char** argv) {
     CHECK(gvkOrderedWrites());
     CHECK(gpuOrderingStatus() == automatic);
     CHECK(!gvkOrderedOverflow());
+    CHECK(pressure()==0);
     gpuShutdown();SDL_Quit();printf("orderedgputest: %d checks passed\n",checks);return 0;
 }

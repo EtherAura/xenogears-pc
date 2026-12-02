@@ -26,8 +26,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-int gpuInit(SDL_Window*);
-void gpuShutdown(void);
 void SetTile(void*);
 void setupScreenDistortion(s32);
 void updateAndRenderScreenDistortion(void);

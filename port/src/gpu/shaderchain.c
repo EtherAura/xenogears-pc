@@ -31,6 +31,18 @@
  *
  * The compiler is Khronos glslang (XG_HAVE_GLSLANG, an optional build
  * component); without it a preset cannot be used and the menu says so.
+ *
+ * Whatever the device refuses (memory, objects) fails the preset as one that
+ * does not compile: an error for the menu, and the picture without a preset.
+ * A refusal while drawing (new pictures for a new size) turns the preset off
+ * from that frame on (broken) until it is chosen again; what that frame has
+ * already recorded is freed with the preset, never under it. The preset's
+ * sizes are held to the device's limits: a LUT larger than the largest image
+ * it makes, push constants or a uniform block larger than it takes, a second
+ * uniform block, a texture at the block's binding or outside set 0 are
+ * refused. XG_TEST_SHADER_FAIL=N (slangtest): the Nth of the checked Vulkan
+ * calls after a preset starts loading is refused (VK_ERROR_OUT_OF_DEVICE_MEMORY,
+ * the call not made), to try each way out.
  */
 
 #define VK_NO_PROTOTYPES
@@ -49,6 +61,7 @@
 #include <string.h>
 
 #include "system/settings.h"
+#include "system/env.h"
 
 #ifdef XG_HAVE_GLSLANG
 #include <glslang/Include/glslang_c_interface.h>
@@ -62,7 +75,8 @@
 
 #define SC_INSTANCE_FUNCS(X)              \
     X(vkGetPhysicalDeviceMemoryProperties) \
-    X(vkGetPhysicalDeviceFormatProperties)
+    X(vkGetPhysicalDeviceFormatProperties) \
+    X(vkGetPhysicalDeviceProperties)
 
 #define SC_FUNCS(X)                  \
     X(vkCreateImage)                 \
@@ -179,11 +193,13 @@ typedef struct {
     int ready;
     ShaderChainDevice dev;
     VkPhysicalDeviceMemoryProperties memProps;
+    uint32_t maxImage, maxPush, maxUniform; /* the device's limits: image side, push constants, uniform block */
 
     char path[1024];
     char error[512];
     SlangPreset preset;
     int loaded; /* preset holds the in-use chain, pipelines made */
+    int broken; /* the device refused something while drawing: off until the preset is loaded again */
     Pass pass[SLANG_MAX_PASSES + 1]; /* + the stretch pass, when the last one has its own scale */
     int passes; /* the preset's, plus the stretch */
     int stretch;
@@ -222,6 +238,21 @@ static void scError(const char* fmt, ...) {
     fprintf(stderr, "shader: %s\n", sc.error);
 }
 
+/* XG_TEST_SHADER_FAIL (the header): which checked call is refused, and the calls so far. */
+static int failAt, failCount;
+
+static void failReset(void) {
+    failAt = (int)envTestIntOf(SDL_getenv("XG_TEST_SHADER_FAIL"), 0);
+    failCount = 0;
+}
+
+static int failNow(void) {
+    return failAt > 0 && ++failCount == failAt;
+}
+
+/* A Vulkan call whose result is checked (refused instead of made under XG_TEST_SHADER_FAIL). */
+#define VK_TRY(call) (failNow() ? VK_ERROR_OUT_OF_DEVICE_MEMORY : (call))
+
 /* ---- compile ---- */
 
 #ifdef XG_HAVE_GLSLANG
@@ -259,8 +290,12 @@ static uint32_t* compile(const char* source, int fragment, const char* path, siz
     } else {
         glslang_program_SPIRV_generate(program, in.stage);
         *words = glslang_program_SPIRV_get_size(program);
-        out = malloc(*words * sizeof(uint32_t));
-        glslang_program_SPIRV_get(program, out);
+        out = *words > 0 ? malloc(*words * sizeof(uint32_t)) : NULL;
+        if (out != NULL) {
+            glslang_program_SPIRV_get(program, out);
+        } else {
+            scError("%s (%s): no SPIR-V (%zu words)", path, fragment ? "fragment" : "vertex", *words);
+        }
     }
     glslang_program_delete(program);
     glslang_shader_delete(shader);
@@ -293,6 +328,44 @@ static uint32_t memoryType(uint32_t bits, VkMemoryPropertyFlags want) {
         }
     }
     return UINT32_MAX;
+}
+
+/* The largest side of an image the chain makes: the device's, at most 16384. */
+static int imageLimit(void) {
+    return sc.maxImage > 0 && sc.maxImage < 16384 ? (int)sc.maxImage : 16384;
+}
+
+/* A buffer in host-visible, coherent memory, mapped at *map: 1, or 0 with *map NULL and what was
+ * made in *buffer and *memory (VK_NULL_HANDLE otherwise) for the caller to destroy. */
+static int hostBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer* buffer, VkDeviceMemory* memory,
+                      void** map) {
+    VkDevice d = sc.dev.device;
+    *map = NULL;
+    *memory = VK_NULL_HANDLE;
+    VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bi.size = size;
+    bi.usage = usage;
+    if (VK_TRY(vkCreateBuffer(d, &bi, NULL, buffer)) != VK_SUCCESS) {
+        *buffer = VK_NULL_HANDLE;
+        return 0;
+    }
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(d, *buffer, &req);
+    VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize = req.size;
+    ai.memoryTypeIndex =
+        memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (ai.memoryTypeIndex == UINT32_MAX || VK_TRY(vkAllocateMemory(d, &ai, NULL, memory)) != VK_SUCCESS) {
+        *memory = VK_NULL_HANDLE;
+        return 0;
+    }
+    void* at = NULL;
+    if (VK_TRY(vkBindBufferMemory(d, *buffer, *memory, 0)) != VK_SUCCESS ||
+        VK_TRY(vkMapMemory(d, *memory, 0, VK_WHOLE_SIZE, 0, &at)) != VK_SUCCESS || at == NULL) {
+        return 0;
+    }
+    *map = at;
+    return 1;
 }
 
 static void barrier(VkCommandBuffer cmd) {
@@ -350,12 +423,14 @@ static void texFree(Tex* t) {
     memset(t, 0, sizeof(*t));
 }
 
-/* An image in GENERAL layout (recorded into cmd), cleared to black. */
+/* An image in GENERAL layout (recorded into cmd), cleared to black: 1, or 0 with nothing made
+ * and nothing recorded. */
 static int texMake(Tex* t, VkCommandBuffer cmd, int w, int h, VkFormat format, int mipmaps) {
     texFree(t);
     VkDevice d = sc.dev.device;
-    w = w < 1 ? 1 : w > 16384 ? 16384 : w;
-    h = h < 1 ? 1 : h > 16384 ? 16384 : h;
+    int limit = imageLimit();
+    w = w < 1 ? 1 : w > limit ? limit : w;
+    h = h < 1 ? 1 : h > limit ? limit : h;
     t->w = w;
     t->h = h;
     t->format = format;
@@ -371,8 +446,9 @@ static int texMake(Tex* t, VkCommandBuffer cmd, int w, int h, VkFormat format, i
     ii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vkCreateImage(d, &ii, NULL, &t->image) != VK_SUCCESS) {
+    if (VK_TRY(vkCreateImage(d, &ii, NULL, &t->image)) != VK_SUCCESS) {
         t->image = VK_NULL_HANDLE;
+        texFree(t);
         return 0;
     }
     VkMemoryRequirements req;
@@ -380,21 +456,32 @@ static int texMake(Tex* t, VkCommandBuffer cmd, int w, int h, VkFormat format, i
     VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = req.size;
     ai.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(d, &ai, NULL, &t->memory) != VK_SUCCESS) {
+    if (ai.memoryTypeIndex == UINT32_MAX || VK_TRY(vkAllocateMemory(d, &ai, NULL, &t->memory)) != VK_SUCCESS) {
         t->memory = VK_NULL_HANDLE;
         texFree(t);
         return 0;
     }
-    vkBindImageMemory(d, t->image, t->memory, 0);
+    if (VK_TRY(vkBindImageMemory(d, t->image, t->memory, 0)) != VK_SUCCESS) {
+        texFree(t);
+        return 0;
+    }
     VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = t->image;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
     vi.format = format;
     vi.subresourceRange = (VkImageSubresourceRange){VK_IMAGE_ASPECT_COLOR_BIT, 0, (uint32_t)t->levels, 0, 1};
-    vkCreateImageView(d, &vi, NULL, &t->view);
+    if (VK_TRY(vkCreateImageView(d, &vi, NULL, &t->view)) != VK_SUCCESS) {
+        t->view = VK_NULL_HANDLE;
+        texFree(t);
+        return 0;
+    }
     if (t->levels > 1) {
         vi.subresourceRange.levelCount = 1;
-        vkCreateImageView(d, &vi, NULL, &t->attach);
+        if (VK_TRY(vkCreateImageView(d, &vi, NULL, &t->attach)) != VK_SUCCESS) {
+            t->attach = VK_NULL_HANDLE;
+            texFree(t);
+            return 0;
+        }
     } else {
         t->attach = t->view;
     }
@@ -424,6 +511,8 @@ static void texMipmaps(VkCommandBuffer cmd, Tex* t) {
     }
 }
 
+/* The sampler of a filter, wrap and mipmapping (made once per chain): VK_NULL_HANDLE when the
+ * device refuses it (load makes every one a preset reads, samplersMake). */
 static VkSampler sampler(int linear, int wrap, int mipmap) {
     VkSampler* s = &sc.samplers[linear != 0][wrap & 3][mipmap != 0];
     if (*s == VK_NULL_HANDLE) {
@@ -436,7 +525,9 @@ static VkSampler sampler(int linear, int wrap, int mipmap) {
         si.addressModeU = si.addressModeV = si.addressModeW = modes[wrap & 3];
         si.maxLod = mipmap ? VK_LOD_CLAMP_NONE : 0.0f;
         si.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
-        vkCreateSampler(sc.dev.device, &si, NULL, s);
+        if (VK_TRY(vkCreateSampler(sc.dev.device, &si, NULL, s)) != VK_SUCCESS) {
+            *s = VK_NULL_HANDLE;
+        }
     }
     return *s;
 }
@@ -478,26 +569,25 @@ static int loadLut(VkCommandBuffer cmd, Tex* t, const SlangTexture* src, VkBuffe
         return 0;
     }
     int w = rgba->w, h = rgba->h;
+    /* the image holds it whole, or it is refused (texMake would make a smaller one than the copy) */
+    if (w > imageLimit() || h > imageLimit()) {
+        SDL_DestroySurface(rgba);
+        scError("texture %s: %dx%d is larger than this device's images (%d)", src->name, w, h, imageLimit());
+        return 0;
+    }
     if (!texMake(t, cmd, w, h, VK_FORMAT_R8G8B8A8_UNORM, src->mipmap)) {
         SDL_DestroySurface(rgba);
         scError("texture %s: no device memory for %dx%d", src->name, w, h);
         return 0;
     }
-    VkDevice d = sc.dev.device;
-    VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bi.size = (VkDeviceSize)w * h * 4;
-    bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    vkCreateBuffer(d, &bi, NULL, staging);
-    VkMemoryRequirements req;
-    vkGetBufferMemoryRequirements(d, *staging, &req);
-    VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    ai.allocationSize = req.size;
-    ai.memoryTypeIndex =
-        memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    vkAllocateMemory(d, &ai, NULL, stagingMem);
-    vkBindBufferMemory(d, *staging, *stagingMem, 0);
-    uint8_t* map;
-    vkMapMemory(d, *stagingMem, 0, VK_WHOLE_SIZE, 0, (void**)&map);
+    /* (load destroys the staging buffer, made or not, after the device has done the copy) */
+    void* mapped = NULL;
+    if (!hostBuffer((VkDeviceSize)w * h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staging, stagingMem, &mapped)) {
+        SDL_DestroySurface(rgba);
+        scError("texture %s: no memory to copy its %dx%d in", src->name, w, h);
+        return 0;
+    }
+    uint8_t* map = mapped;
     for (int y = 0; y < h; y++) {
         memcpy(map + (size_t)y * w * 4, (const uint8_t*)rgba->pixels + (size_t)y * rgba->pitch, (size_t)w * 4);
     }
@@ -748,7 +838,7 @@ static VkPipeline makePipeline(Pass* p, VkFormat format) {
     gi.pDynamicState = &ds;
     gi.layout = p->layout;
     VkPipeline pipe = VK_NULL_HANDLE;
-    if (vkCreateGraphicsPipelines(sc.dev.device, VK_NULL_HANDLE, 1, &gi, NULL, &pipe) != VK_SUCCESS) {
+    if (VK_TRY(vkCreateGraphicsPipelines(sc.dev.device, VK_NULL_HANDLE, 1, &gi, NULL, &pipe)) != VK_SUCCESS) {
         return VK_NULL_HANDLE;
     }
     return pipe;
@@ -820,12 +910,44 @@ static int passMake(int i, const char* vsrc, const char* fsrc, const char* path)
     VkShaderModuleCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     si.codeSize = vn * 4;
     si.pCode = vw;
-    vkCreateShaderModule(d, &si, NULL, &p->vs);
-    si.codeSize = fn * 4;
-    si.pCode = fw;
-    vkCreateShaderModule(d, &si, NULL, &p->fs);
+    VkResult made = VK_TRY(vkCreateShaderModule(d, &si, NULL, &p->vs));
+    if (made != VK_SUCCESS) {
+        p->vs = VK_NULL_HANDLE;
+    } else {
+        si.codeSize = fn * 4;
+        si.pCode = fw;
+        made = VK_TRY(vkCreateShaderModule(d, &si, NULL, &p->fs));
+        if (made != VK_SUCCESS) {
+            p->fs = VK_NULL_HANDLE;
+        }
+    }
     free(vw);
     free(fw);
+    if (made != VK_SUCCESS) {
+        scError("%s: the device would not take its shaders (%d)", path, (int)made);
+        return 0;
+    }
+    /* what the pipeline layout below can hold: one uniform block, everything in set 0, the
+     * device's sizes (and the 256 bytes of push constants passPrepare writes) */
+    if ((rv.ubo.present && rv.ubo.set != 0) || (rf.ubo.present && rf.ubo.set != 0)) {
+        scError("%s: its uniform block is not in set 0", path);
+        return 0;
+    }
+    if (rv.ubo.present && rf.ubo.present && rv.ubo.binding != rf.ubo.binding) {
+        scError("%s: two uniform blocks (bindings %u and %u)", path, rv.ubo.binding, rf.ubo.binding);
+        return 0;
+    }
+    uint32_t uboSize = rv.ubo.size > rf.ubo.size ? rv.ubo.size : rf.ubo.size;
+    if ((rv.ubo.present || rf.ubo.present) && sc.maxUniform > 0 && uboSize > sc.maxUniform) {
+        scError("%s: a uniform block of %u bytes, more than this device takes (%u)", path, uboSize, sc.maxUniform);
+        return 0;
+    }
+    uint32_t pushSize = rv.push.size > rf.push.size ? rv.push.size : rf.push.size;
+    uint32_t pushMax = sc.maxPush > 0 && sc.maxPush < 256 ? sc.maxPush : 256;
+    if ((rv.push.present || rf.push.present) && pushSize > pushMax) {
+        scError("%s: %u bytes of push constants, more than this device takes (%u)", path, pushSize, pushMax);
+        return 0;
+    }
     /* the uniform block and push constants, both stages' members together */
     if (rv.ubo.present || rf.ubo.present) {
         p->hasUbo = 1;
@@ -850,7 +972,16 @@ static int passMake(int i, const char* vsrc, const char* fsrc, const char* path)
                     b = &p->binding[j];
                 }
             }
+            if (sp->set != 0 || (p->hasUbo && sp->binding == p->uboBinding)) {
+                scError("%s: texture %s is %s", path, sp->name,
+                        sp->set != 0 ? "not in set 0" : "at the uniform block's binding");
+                return 0;
+            }
             if (b == NULL) {
+                if (p->bindings == SPV_MAX_SAMPLERS) {
+                    scError("%s: more than %d textures", path, SPV_MAX_SAMPLERS);
+                    return 0;
+                }
                 b = &p->binding[p->bindings++];
                 memset(b, 0, sizeof(*b));
                 snprintf(b->name, sizeof(b->name), "%s", sp->name);
@@ -881,28 +1012,32 @@ static int passMake(int i, const char* vsrc, const char* fsrc, const char* path)
     VkDescriptorSetLayoutCreateInfo li = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     li.bindingCount = (uint32_t)nb;
     li.pBindings = lb;
-    vkCreateDescriptorSetLayout(d, &li, NULL, &p->setLayout);
+    made = VK_TRY(vkCreateDescriptorSetLayout(d, &li, NULL, &p->setLayout));
+    if (made != VK_SUCCESS) {
+        p->setLayout = VK_NULL_HANDLE;
+        scError("%s: the device would not make its descriptor set layout (%d)", path, (int)made);
+        return 0;
+    }
     VkPushConstantRange pr = {p->pushStages, 0, p->pushSize};
     VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pli.setLayoutCount = 1;
     pli.pSetLayouts = &p->setLayout;
     pli.pushConstantRangeCount = p->pushSize > 0 ? 1 : 0;
     pli.pPushConstantRanges = &pr;
-    vkCreatePipelineLayout(d, &pli, NULL, &p->layout);
+    made = VK_TRY(vkCreatePipelineLayout(d, &pli, NULL, &p->layout));
+    if (made != VK_SUCCESS) {
+        p->layout = VK_NULL_HANDLE;
+        scError("%s: the device would not make its pipeline layout (%d)", path, (int)made);
+        return 0;
+    }
     for (int f = 0; f < FRAMES && p->hasUbo; f++) {
-        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bi.size = p->uboSize > 0 ? p->uboSize : 16;
-        bi.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-        vkCreateBuffer(d, &bi, NULL, &p->ubuf[f]);
-        VkMemoryRequirements req;
-        vkGetBufferMemoryRequirements(d, p->ubuf[f], &req);
-        VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        ai.allocationSize = req.size;
-        ai.memoryTypeIndex =
-            memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        vkAllocateMemory(d, &ai, NULL, &p->umem[f]);
-        vkBindBufferMemory(d, p->ubuf[f], p->umem[f], 0);
-        vkMapMemory(d, p->umem[f], 0, VK_WHOLE_SIZE, 0, (void**)&p->umap[f]);
+        void* map = NULL;
+        if (!hostBuffer(p->uboSize > 0 ? p->uboSize : 16, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &p->ubuf[f], &p->umem[f],
+                        &map)) {
+            scError("%s: no memory for its uniform block", path);
+            return 0; /* (load's unload frees what was made) */
+        }
+        p->umap[f] = map;
     }
     return 1;
 }
@@ -914,8 +1049,15 @@ static const char stretchSource[] =
     "layout(set = 0, binding = 0) uniform sampler2D Source;\n";
 
 static void waitDevice(void) {
-    if(sc.dev.waitIdle)sc.dev.waitIdle(sc.dev.user);
-    else vkDeviceWaitIdle(sc.dev.device);
+    if (sc.dev.waitIdle) {
+        sc.dev.waitIdle(sc.dev.user);
+    } else {
+        VkResult r = vkDeviceWaitIdle(sc.dev.device);
+        if (r != VK_SUCCESS) {
+            /* (a lost device: what it ran has ended all the same, and its objects may go) */
+            fprintf(stderr, "shader: the device did not go idle (%d)\n", (int)r);
+        }
+    }
 }
 
 /* present_shader_native: the presets that take the picture at the PS1's
@@ -974,12 +1116,16 @@ static void unload(void) {
     sc.stretch = 0;
     sc.picW = sc.picH = sc.vpW = sc.vpH = 0;
     sc.unknownLogged = 0;
+    sc.broken = 0;
 }
+
+static int samplersMake(int i);
 
 /* Load sc.path (compile, make pipelines and LUTs) with a one-shot command
  * buffer of the caller's (the LUT uploads); 1 when it is in use. */
 static int load(VkCommandBuffer cmd) {
     unload();
+    failReset();
     sc.error[0] = '\0';
     sc.native = nativeEntry(settingsGet(NATIVE_KEY), sc.path) != NULL;
     if (sc.path[0] == '\0') {
@@ -1037,14 +1183,31 @@ static int load(VkCommandBuffer cmd) {
     dpi.maxSets = (uint32_t)sc.passes * FRAMES;
     dpi.poolSizeCount = 2;
     dpi.pPoolSizes = ps;
-    vkCreateDescriptorPool(sc.dev.device, &dpi, NULL, &sc.pool);
+    VkResult made = VK_TRY(vkCreateDescriptorPool(sc.dev.device, &dpi, NULL, &sc.pool));
+    if (made != VK_SUCCESS) {
+        sc.pool = VK_NULL_HANDLE;
+        scError("%s: the device would not make its descriptor pool (%d)", sc.path, (int)made);
+        unload();
+        return 0;
+    }
     for (int i = 0; i < sc.passes; i++) {
         for (int f = 0; f < FRAMES; f++) {
             VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
             ai.descriptorPool = sc.pool;
             ai.descriptorSetCount = 1;
             ai.pSetLayouts = &sc.pass[i].setLayout;
-            vkAllocateDescriptorSets(sc.dev.device, &ai, &sc.pass[i].sets[f]);
+            made = VK_TRY(vkAllocateDescriptorSets(sc.dev.device, &ai, &sc.pass[i].sets[f]));
+            if (made != VK_SUCCESS) {
+                sc.pass[i].sets[f] = VK_NULL_HANDLE;
+                scError("%s: the device would not give its descriptor sets (%d)", sc.path, (int)made);
+                unload();
+                return 0;
+            }
+        }
+        if (!samplersMake(i)) {
+            scError("%s: the device would not make its samplers", sc.preset.pass[i < n ? i : n - 1].path);
+            unload();
+            return 0;
         }
         if (!sc.pass[i].direct) {
             sc.pass[i].pipeline = makePipeline(&sc.pass[i], sc.pass[i].format);
@@ -1126,30 +1289,32 @@ void shaderChainVulkanReady(const ShaderChainDevice* dev) {
         sc.paramsKey = keys[i][1];
         sc.dev = *dev;
         vkGetPhysicalDeviceMemoryProperties(dev->physical, &sc.memProps);
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(dev->physical, &props);
+        sc.maxImage = props.limits.maxImageDimension2D;
+        sc.maxPush = props.limits.maxPushConstantsSize;
+        sc.maxUniform = props.limits.maxUniformBufferRange;
         static const float quad[4][6] = {{0, 0, 0, 1, 0, 0}, {1, 0, 0, 1, 1, 0}, {0, 1, 0, 1, 0, 1}, {1, 1, 0, 1, 1, 1}};
-        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bi.size = sizeof(quad);
-        bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-        vkCreateBuffer(dev->device, &bi, NULL, &sc.vbuf);
-        VkMemoryRequirements req;
-        vkGetBufferMemoryRequirements(dev->device, sc.vbuf, &req);
-        VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        ai.allocationSize = req.size;
-        ai.memoryTypeIndex =
-            memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        vkAllocateMemory(dev->device, &ai, NULL, &sc.vmem);
-        vkBindBufferMemory(dev->device, sc.vbuf, sc.vmem, 0);
-        void* map;
-        vkMapMemory(dev->device, sc.vmem, 0, VK_WHOLE_SIZE, 0, &map);
-        memcpy(map, quad, sizeof(quad));
-        sc.ready = 1;
+        void* map = NULL;
+        failReset();
+        if (hostBuffer(sizeof(quad), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &sc.vbuf, &sc.vmem, &map)) {
+            memcpy(map, quad, sizeof(quad));
+            sc.ready = 1;
+        } else {
+            /* no chain on this device: its setting kept, nothing drawn (shaderChainSetPath before the device) */
+            if (sc.vbuf) vkDestroyBuffer(dev->device, sc.vbuf, NULL);
+            if (sc.vmem) vkFreeMemory(dev->device, sc.vmem, NULL);
+            sc.vbuf = VK_NULL_HANDLE;
+            sc.vmem = VK_NULL_HANDLE;
+            scError("no device memory for shader presets: none is drawn");
+        }
         const char* path = settingsGet(sc.key);
         if (i == 0) {
             snprintf(sc.path, sizeof(sc.path), "%s", path != NULL ? path : "");
         } else {
             readMovieSetting(path);
         }
-        if (sc.path[0] != '\0') {
+        if (sc.ready && sc.path[0] != '\0') {
             load(dev->beginOneShot(dev->user));
         }
     }
@@ -1201,7 +1366,7 @@ int shaderChainUse(int movie) {
 }
 
 int shaderChainActive(void) {
-    return sc.ready && sc.loaded;
+    return sc.ready && sc.loaded && !sc.broken;
 }
 
 int shaderChainWantsNative(void) {
@@ -1239,8 +1404,9 @@ static void outputSize(int i, int srcW, int srcH, int* w, int* h) {
             break;
         }
     }
-    *w = dims[0] < 1 ? 1 : dims[0];
-    *h = dims[1] < 1 ? 1 : dims[1];
+    /* (as large as texMake makes them: the next pass reads this size) */
+    *w = dims[0] < 1 ? 1 : dims[0] > imageLimit() ? imageLimit() : dims[0];
+    *h = dims[1] < 1 ? 1 : dims[1] > imageLimit() ? imageLimit() : dims[1];
 }
 
 VkImageView shaderChainBegin(VkCommandBuffer cmd, int picW, int picH, int vpW, int vpH) {
@@ -1257,21 +1423,26 @@ VkImageView shaderChainBegin(VkCommandBuffer cmd, int picW, int picH, int vpW, i
         sc.picH = picH;
         sc.vpW = vpW;
         sc.vpH = vpH;
-        for (int i = 0; i < sc.historyCount; i++) {
-            texMake(&sc.history[i], cmd, picW, picH, VK_FORMAT_R8G8B8A8_UNORM, sc.preset.pass[0].mipmap);
+        int ok = 1;
+        for (int i = 0; ok && i < sc.historyCount; i++) {
+            ok = texMake(&sc.history[i], cmd, picW, picH, VK_FORMAT_R8G8B8A8_UNORM, sc.preset.pass[0].mipmap);
         }
         int w = picW, h = picH;
-        for (int i = 0; i < sc.passes; i++) {
+        for (int i = 0; ok && i < sc.passes; i++) {
             Pass* p = &sc.pass[i];
             outputSize(i, w, h, &p->w, &p->h);
             if (!p->direct) {
-                texMake(&p->out[0], cmd, p->w, p->h, p->format, p->mipmapped);
-                if (p->feedback) {
-                    texMake(&p->out[1], cmd, p->w, p->h, p->format, p->mipmapped);
-                }
+                ok = texMake(&p->out[0], cmd, p->w, p->h, p->format, p->mipmapped) &&
+                     (!p->feedback || texMake(&p->out[1], cmd, p->w, p->h, p->format, p->mipmapped));
             }
             w = p->w;
             h = p->h;
+        }
+        if (!ok) {
+            /* off from here on; what cmd already holds of it stays until the next load or unload */
+            scError("%s: no device memory for its pictures (%dx%d, into %dx%d)", sc.path, picW, picH, vpW, vpH);
+            sc.broken = 1;
+            return VK_NULL_HANDLE;
         }
     }
     return sc.history[sc.frame % sc.historyCount].attach;
@@ -1316,6 +1487,31 @@ static void samplingFor(int self, int kind, int index, int* linear, int* wrap, i
     *linear = sp->filter > 0;
     *wrap = sp->wrap;
     *mip = sp->mipmap;
+}
+
+/* The texture pass i reads at its binding b, and the sampler it reads it with (mip: mipmapped,
+ * when the texture has its levels). */
+static void bindingRead(int i, const Binding* bd, int* kind, int* index, int* linear, int* wrap, int* mip) {
+    *kind = bd->kind;
+    *index = bd->index;
+    if (i >= sc.preset.passes) {
+        *kind = TEX_OUTPUT; /* the stretch pass reads the last pass */
+        *index = sc.preset.passes - 1;
+    }
+    samplingFor(i, *kind, *index, linear, wrap, mip);
+}
+
+/* Every sampler pass i may read with (passPrepare), made at the load: 0 when the device refuses one. */
+static int samplersMake(int i) {
+    const Pass* p = &sc.pass[i];
+    for (int b = 0; b < p->bindings; b++) {
+        int kind, index, linear, wrap, mip;
+        bindingRead(i, &p->binding[b], &kind, &index, &linear, &wrap, &mip);
+        if (sampler(linear, wrap, 0) == VK_NULL_HANDLE || (mip && sampler(linear, wrap, 1) == VK_NULL_HANDLE)) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static void writeValue(uint8_t* dst, const Member* m, int self, int outW, int outH) {
@@ -1385,8 +1581,8 @@ static void writeValue(uint8_t* dst, const Member* m, int self, int outW, int ou
     }
 }
 
-/* Pass i's uniforms and descriptors for this frame context. */
-static void passPrepare(int i, int ctx, uint8_t* push) {
+/* Pass i's uniforms and descriptors for this frame context: 0 (its descriptors not written) without a sampler. */
+static int passPrepare(int i, int ctx, uint8_t* push) {
     Pass* p = &sc.pass[i];
     int outW = p->w, outH = p->h;
     if (p->hasUbo) {
@@ -1416,15 +1612,14 @@ static void passPrepare(int i, int ctx, uint8_t* push) {
     }
     for (int b = 0; b < p->bindings; b++) {
         const Binding* bd = &p->binding[b];
-        int kind = bd->kind, index = bd->index;
-        if (i >= sc.preset.passes) {
-            kind = TEX_OUTPUT; /* the stretch pass reads the last pass */
-            index = sc.preset.passes - 1;
-        }
-        int linear, wrap, mip;
-        samplingFor(i, kind, index, &linear, &wrap, &mip);
+        int kind, index, linear, wrap, mip;
+        bindingRead(i, bd, &kind, &index, &linear, &wrap, &mip);
         const Tex* t = texFor(i, kind, index);
-        ii[b] = (VkDescriptorImageInfo){sampler(linear, wrap, mip && t->levels > 1), t->view, VK_IMAGE_LAYOUT_GENERAL};
+        VkSampler s = sampler(linear, wrap, mip && t->levels > 1); /* made at the load (samplersMake) */
+        if (s == VK_NULL_HANDLE) {
+            return 0;
+        }
+        ii[b] = (VkDescriptorImageInfo){s, t->view, VK_IMAGE_LAYOUT_GENERAL};
         w[n] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w[n].dstSet = p->sets[ctx];
         w[n].dstBinding = bd->binding;
@@ -1434,6 +1629,7 @@ static void passPrepare(int i, int ctx, uint8_t* push) {
         n++;
     }
     vkUpdateDescriptorSets(sc.dev.device, (uint32_t)n, w, 0, NULL);
+    return 1;
 }
 
 
@@ -1466,12 +1662,15 @@ void shaderChainRun(VkCommandBuffer cmd, int ctx) {
     uint8_t push[256];
     for (int i = 0; i < sc.passes; i++) {
         Pass* p = &sc.pass[i];
+        if (!passPrepare(i, ctx, p->direct ? sc.finalPush : push)) {
+            scError("%s: a sampler is missing", sc.path); /* (samplersMake made each one) */
+            sc.broken = 1;
+            return;
+        }
         if (p->direct) {
-            passPrepare(i, ctx, sc.finalPush);
             sc.finalCtx = ctx;
             break;
         }
-        passPrepare(i, ctx, push);
         VkRenderingAttachmentInfo att = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         att.imageView = p->out[p->cur].attach;
         att.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
@@ -1511,6 +1710,8 @@ void shaderChainFinal(VkCommandBuffer cmd, VkFormat format, const int dest[4], c
         }
         pipe = makePipeline(p, format);
         if (pipe == VK_NULL_HANDLE) {
+            scError("%s: the device would not make its last pass's pipeline for the window", sc.path);
+            sc.broken = 1;
             return;
         }
         p->finals[p->finalCount].format = format;

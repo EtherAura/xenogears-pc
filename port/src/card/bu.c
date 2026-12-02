@@ -38,6 +38,7 @@
 #include "card.h"
 #include "../system/invariants.h"
 #include "../system/savestate.h"
+#include "../system/env.h"
 
 /* Weak: the card unit tests (card_biostest, card_speeduptest) link bu.c
  * without the game and its invariants log. */
@@ -89,6 +90,9 @@ static void cardLog(int level, const char* fmt, ...) {
 }
 
 static void complete(void* arg) {
+    if ((uptr)arg >= sizeof accesses / sizeof accesses[0]) {
+        return; /* no slot of a queue a state from elsewhere brought (hw.c HwEventArg) */
+    }
     int slot = (int)(uptr)arg;
     Access* a = &accesses[slot];
     Card* c = &cards[slot];
@@ -288,8 +292,8 @@ static int parseDevice(const char* path, const char** name) {
 void InitCARD(s32 padEnable) {
     hwSafePoint();
     cardImagesInit();
-    fast = getenv("XG_CARD_FAST") != NULL && atoi(getenv("XG_CARD_FAST")) != 0;
-    logLevel = getenv("XG_CARD_LOG") != NULL ? atoi(getenv("XG_CARD_LOG")) : 0;
+    fast = envFlag("XG_CARD_FAST");
+    logLevel = (int)envLevel("XG_CARD_LOG");
     cardLog(1, "InitCARD");
     started = 0;
     timeoutSlot = -1;

@@ -47,6 +47,8 @@
 #include "savestate.h"
 #include "system.h"
 #include "world.h"
+#include "pc_host.h"
+#include "env.h"
 
 /* port/src/gpu: presents the display area at each vblank (weak: the GPU layer
  * may not be in the build). */
@@ -93,11 +95,18 @@ extern void battleSpeedVBlank(void) __attribute__((weak));
 #define SPIN_MAX 0.0015           /* ... and at most this long (a coarse host timer) */
 #define MAX_BACKLOG 0.25          /* a periodic interrupt further behind than this skips ahead */
 
+/* An event's argument as the queue keeps it: an address, or a plain number for most events (a CD event's
+ * sequence number, a root counter's generation and index, a card slot, the MDEC's generation), which each
+ * handler checks before it uses it. The type is never defined: its name tells a conversion that a number
+ * here is carried as it is, where one in any other pointer is dropped (xg-89ft.80; tools/statecanon.py
+ * NUMBER_POINTEES, stateconvert.c unfit). Older builds wrote the same bytes as a void*. */
+struct HwEventArg;
+
 typedef struct {
     double at;
     uint64_t seq;
     HwEvent fn;
-    void* arg;
+    struct HwEventArg* arg;
 } Pending;
 
 static SDL_Mutex* queueLock;
@@ -843,7 +852,7 @@ int hwSetSteppedClock(int on, double now) {
 }
 
 int hwInit(void) {
-    const char* clock = getenv("XG_CLOCK");
+    const char* clock = envText("XG_CLOCK");
 
     quitInit();
     stallInit();

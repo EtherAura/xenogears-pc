@@ -10,9 +10,7 @@
 #include "main/game_state.h"
 #include "worldmap/worldmap.h"
 #include "mapsview.h"
-
-/* port/src/game/main/mapsview.c */
-void mapsStartKernel(void);
+#include "pc_game.h"
 
 /* main */
 void allocateShapeTransfert(s32 size, s32 flags);

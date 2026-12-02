@@ -40,9 +40,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from xgrun import disc_image
+
 ROOT = Path(__file__).resolve().parent.parent
 EXE = ROOT / 'build/pc/enhanced/xenogears-enhanced'
-DISC = ROOT / 'bin/Xenogears (USA) (Disc 1)/Xenogears (USA) (Disc 1).cue'
+DISC = disc_image('us', 1, root=ROOT)
 STORY = ROOT / 'work/art/field-tex/story-points.txt'
 
 # the engine's grid (freecam.c sweepPitch / sweepZoom / SWEEP_HEADINGS / SWEEP_HOLD)

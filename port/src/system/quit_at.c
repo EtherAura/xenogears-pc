@@ -25,6 +25,7 @@
 #include "savestate.h"
 #include "system.h"
 #include "cores.h"
+#include "env.h"
 
 #define FALLBACK_POLL_MS 50
 #define FALLBACK_GRACE_POLLS 20 /* a second past the end before the fallback steps in */
@@ -74,11 +75,11 @@ static int fallback(void* arg) {
 }
 
 __attribute__((constructor)) static void quitAtInit(void) {
-    const char* s = getenv("XG_QUIT_AT");
-    if (s == NULL || s[0] == '\0' || atol(s) <= 0) {
+    long at = envInt("XG_QUIT_AT", 0);
+    if (at <= 0) {
         return;
     }
-    quitAt = (uint32_t)atol(s);
+    quitAt = (uint32_t)at;
     /* The first vblank's time as hwInit will queue it (the 240-line NTSC
      * period from 0). Queued before it, this runs first there and queues
      * itself again behind it; at any other time it finds its place the same

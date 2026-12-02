@@ -4,74 +4,23 @@
     python tools/texturecheck.py [--build build/pc/release] [--no-build]
                                 [--cpu-only] [--device N] [--no-interlock]
 
-No disc images or settings changes are needed. Temporary GPU runs serialize
-with the feature GPU lock. PNG/key verification uses Python's standard library.
+No disc images or settings changes are needed. The GPU runs hold the Intel
+GPU lock (tools/xgrun.py, as tools/port_tests.py's GPU tests). PNG/key
+verification uses Python's standard library (tools/png.py).
 """
 from __future__ import annotations
 
 import argparse
 from collections import defaultdict
-from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import struct
 import subprocess
 import tempfile
-import zlib
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def read_png(path: Path) -> tuple[int, int, bytes]:
-    data = path.read_bytes()
-    assert data[:8] == b"\x89PNG\r\n\x1a\n", path
-    at, packed = 8, []
-    while at < len(data):
-        length, kind = struct.unpack_from(">I4s", data, at)
-        body = data[at + 8:at + 8 + length]
-        crc, = struct.unpack_from(">I", data, at + 8 + length)
-        assert zlib.crc32(kind + body) == crc, path
-        if kind == b"IHDR":
-            w, h, depth, color, compression, filtering, interlace = struct.unpack(">IIBBBBB", body)
-            assert depth == 8 and color in (2, 6) and compression == filtering == interlace == 0, path
-            channels = 4 if color == 6 else 3
-        if kind == b"IDAT":
-            packed.append(body)
-        at += length + 12
-    raw = zlib.decompress(b"".join(packed))
-    stride = w * channels
-    assert len(raw) == h * (stride + 1), path
-    previous = bytearray(stride)
-    out = bytearray()
-    for y in range(h):
-        kind = raw[y * (stride + 1)]
-        assert kind in range(5), path
-        row = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
-        for i in range(stride):
-            a = row[i - channels] if i >= channels else 0
-            b = previous[i]
-            c = previous[i - channels] if i >= channels else 0
-            prediction = 0
-            if kind == 1:
-                prediction = a
-            elif kind == 2:
-                prediction = b
-            elif kind == 3:
-                prediction = (a + b) // 2
-            elif kind == 4:
-                p = a + b - c
-                da, db, dc = abs(p - a), abs(p - b), abs(p - c)
-                prediction = a if da <= db and da <= dc else b if db <= dc else c
-            row[i] = (row[i] + prediction) & 255
-        if channels == 4:
-            out.extend(row)
-        else:
-            for x in range(w):
-                out.extend(row[x * 3:x * 3 + 3])
-                out.append(255)
-        previous = row
-    return w, h, bytes(out)
+from png import rgba as read_png
+from xgrun import ROOT, gpu_locked, headless_env
 
 
 def key(data: bytes) -> str:
@@ -134,19 +83,6 @@ def verify_glyph_dump(directory: Path) -> list[dict]:
     return records
 
 
-@contextmanager
-def gpu_lock():
-    if os.name == "nt":
-        yield
-        return
-    import fcntl
-    path = ROOT / "work/agents/feature-gpu.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=ROOT / "build/pc/release")
@@ -159,8 +95,7 @@ def main() -> None:
     targets = ["texturecachetest", "texturepacktest", "glyphtest"] + ([] if args.cpu_only else ["texturetest", "texturefiltertest", "texturepackgputest", "glyphgputest"])
     if not args.no_build:
         subprocess.run(["cmake", "--build", str(build), "--target", *targets, "-j", "4"], check=True)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("XG_")}
-    env.update(SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy", XG_HEADLESS="1", XG_SETTINGS="none")
+    env = headless_env(keep=())
     if args.device is not None:
         env["XG_VK_DEVICE"] = str(args.device)
     if args.no_interlock:
@@ -181,7 +116,7 @@ def main() -> None:
     if not args.cpu_only:
         with tempfile.TemporaryDirectory(prefix="xg-textures-") as temp:
             directory = Path(temp) / "textures-é"
-            with gpu_lock():
+            with gpu_locked():
                 subprocess.run([str(build / ("texturepackgputest" + suffix)), str(Path(temp) / "pack-é")], env=env, check=True, timeout=60)
                 subprocess.run([str(build / ("glyphgputest" + suffix)), str(Path(temp) / "glyphs-é")], env=env, check=True, timeout=60)
                 subprocess.run([str(build / ("texturetest" + suffix)), str(directory)], env=env, check=True, timeout=60)

@@ -84,12 +84,10 @@ extern BattlingMenu battlingMenus[8];
 void playBattlingSfx(s32 id);
 void startBattlingGearSelect(s32 mode); /* src/battling/bl_8007E528.c */
 void softReboot(void); /* src/main/kernel.c */
-int pcArenaBattlingModeAsked(int* comLevel); /* platform (system/arena.c) */
 
 /* ---- the music ---- */
 
 #define ARENA_SONG 0x0B /* Battling's own (the reception loads it before op 0xBF) */
-int pcStartIsolatedMusic(s32 id, s32 wave, s32 flags);
 
 /* The players chose a song other than Battling's own: Battling's speed-up of
  * its music while the Gears load (tempo 0x158 behind the fire, back to 0x100
@@ -143,7 +141,6 @@ void setBattlingTextScale(s32 scale);
 void setBattlingTextBlinkYellow(s32 on);
 void printBattlingText(u8* str);
 s32 getBattlingTextWidth(u8* str);
-void pcWideBattlingGlyphs(s32 first, s32 count, s32 side); /* wide.c */
 
 static POLY_FT4 promptGlyphs[2][PROMPT_GLYPHS];
 

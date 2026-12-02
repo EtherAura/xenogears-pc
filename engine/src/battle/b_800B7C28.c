@@ -10,18 +10,15 @@
 #include "main/memory.h"
 #include "main/filesystem.h"
 #include "battle/battle.h"
-#ifdef PLATFORM_PC
 #include "pc_arena.h"
-#endif
 
 #include "battle_loader/battle_loader.h"
 #include "pc_gameplay.h"
-s32 battlePreviewAbility(s32);
-s32 battlePreviewAbilityLimit(s32);
-s32 battlePreviewHide(SpriteActorCore*);
 #include "pollhost.h"
 #include "stack.h"
 #include "gte.h"
+#include "pc_game.h"
+#include "pc_host.h"
 
 extern u8 loadingFXFramentVar1;
 extern s32 backupCameraMode;
@@ -1501,7 +1498,6 @@ sBattleSpriteActor* allocateBattleSpriteActor(AnimationBundle* bundle, s16 clutX
     return task;
 }
 
-void pcMouseBattleSprite(const void* actor, SVECTOR* v); /* port/src/system/mouse_battle.c */
 /* Noah battleSpriteRender (unused VECTOR local reserves a 16-byte frame slot) */
 void battleSpriteRender(TaskHeader* arg0) {
     SVECTOR v;
@@ -1523,7 +1519,7 @@ void battleSpriteRender(TaskHeader* arg0) {
             ot = 0;
         }
         actor->m2E_otIndex = ot;
-        pcMouseBattleSprite(actor, &v); /* where it is on the screen: a click can choose it (mouse_battle.c) */
+        PC_ONLY(pcMouseBattleSprite(actor, &v)); /* where it is on the screen: a click can choose it (mouse_battle.c) */
         if (ot - 1U < 0xFFF) {
             VECTOR unused; /* unused: reserves retail's 16-byte frame slot after flag */
             renderSpriteActor(actor, &characterRenderingOT[ot]);
@@ -1777,13 +1773,10 @@ void finalizeBattleMechaLoading(sBattleMechaLoaderTask* arg0) {
     s32 i;
     u32 mask;
 
-#ifdef PLATFORM_PC
     i = pcVersusPartyGearTextureSlot(arg0->m1C_entity);
     if (i >= 0) {
         battleMechaTextureSlotsUsed |= 1u << i;
-    } else
-#endif
-    {
+    } else {
         for (i = 0, mask = 1; i != 3; i++, mask <<= 1) {
             if ((battleMechaTextureSlotsUsed & mask) == 0) {
                 battleMechaTextureSlotsUsed |= mask;
@@ -1911,8 +1904,6 @@ static MATRIX pcBattle60Current;
 SVECTOR pcBattle60DrawnEye;       /* what the frame was drawn from (the oracle's BR line) */
 SVECTOR pcBattle60DrawnAt;
 extern MATRIX currentRenderingMatrix;
-int pcGameplayBattle60(void);
-void hwClockHold(int on); /* port/src/system/hw.c */
 
 s32 pcBattle60CameraStep(void); /* b_800A8B0C.c */
 void pcBattle60SceneBegin(void) {
@@ -2535,12 +2526,10 @@ void updateCharacterBlinkColor(TaskHeader* arg0) {
     s32 phase;
     s32 c;
 
-#ifdef PLATFORM_PC
     if (pcVersusPrivateSelection()) {
         task->m20_phase++;
         return;
     }
-#endif
     actor = task->m1C_actor;
     phase = task->m20_phase << 6;
     c = getAngleCos(phase) + 0x1000;
@@ -2586,10 +2575,9 @@ void updateTargetSelectionMarkerSub0Sub1(void) {
         actor = battleBssBlock.m8C8C_spriteActorCores[battleBssBlock.mA72_currentEntity];
         task->m1C_actor = actor;
         task->m24_entity = battleBssBlock.mA72_currentEntity;
-#ifdef PLATFORM_PC
-        if (!pcVersusPrivateSelection())
-#endif
-        actor->m2B_code &= ~1;
+        if (!pcVersusPrivateSelection()) {
+            actor->m2B_code &= ~1;
+        }
     }
 }
 
@@ -2648,10 +2636,9 @@ void drawSpinningEnemySelectionCursor(TaskHeader* arg0) {
     ScaleMatrixL(&m, &scale);
     SetRotMatrix(&m);
     SetTransMatrix(&m);
-#ifdef PLATFORM_PC
-    if (!pcVersusPrivateSelection())
-#endif
-    renderCustomPolyBuffer(cursor->m64_customPolySubBuffer, cursor->m5C_buffer[battleBssBlock.m8C84_oddOrEven], characterRenderingOT, 0, 0, 0);
+    if (!pcVersusPrivateSelection()) {
+        renderCustomPolyBuffer(cursor->m64_customPolySubBuffer, cursor->m5C_buffer[battleBssBlock.m8C84_oddOrEven], characterRenderingOT, 0, 0, 0);
+    }
 }
 
 /* Noah updateSpinningEnemySelectionCursor */

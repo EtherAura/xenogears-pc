@@ -4,7 +4,7 @@
 /* Explicit allocation provenance for address-only retail metadata. Unknown
  * requests stop new predictions; neither the host heap nor its sizes change. */
 #ifdef PLATFORM_PC
-#include "common.h"
+#include <common.h> /* <>: the including engine's own (engine/include forwards here) */
 enum { PC_HEAP_UNKNOWN = -1, PC_HEAP_NATIVE_ONLY = -2 };
 s32 pcHeapRequest(s32 nativeSize, s32 retailSize);
 s32 pcHeapRequestBytes(s32 size);

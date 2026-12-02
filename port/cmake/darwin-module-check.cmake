@@ -32,3 +32,4 @@ add_custom_command(OUTPUT "${XG_GEN_DIR}/imports.s"
             "${XG_MODULE_METADATA}/field.c" "${XG_MODULE_METADATA}/battle.c" VERBATIM)
 add_executable(darwin_module_check "${XG_GEN_DIR}/imports.s" "${XG_CHECK_DIR}/game_reset.c" src/system/memory.c
     "${XG_MODULE_METADATA}/bounds.c" ${objects} ${copies})
+target_include_directories(darwin_module_check PRIVATE "${XG_ROOT}/include") # memory.c's pc_host.h (xg-89ft.43)

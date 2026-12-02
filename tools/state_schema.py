@@ -63,20 +63,24 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import engine_part  # noqa: E402 (part_ranges: one engine's half of an image with both)
 import statecheck as sc  # noqa: E402 (game_library)
-from statecanon import HEAP_ALIAS_SPECS, STATE_ALIAS_KINDS, state_hash  # noqa: E402
+from statecanon import HEAP_ALIAS_SPECS, SIG_FORMAT, STATE_ALIAS_KINDS, state_hash  # noqa: E402
 KEEP_TAGS = {
     "DW_TAG_compile_unit", "DW_TAG_structure_type", "DW_TAG_union_type", "DW_TAG_class_type", "DW_TAG_typedef",
     "DW_TAG_base_type", "DW_TAG_pointer_type", "DW_TAG_array_type", "DW_TAG_subrange_type",
     "DW_TAG_enumeration_type", "DW_TAG_const_type", "DW_TAG_volatile_type", "DW_TAG_member",
     "DW_TAG_variable", "DW_TAG_subprogram", "DW_TAG_subroutine_type", "DW_TAG_restrict_type",
+    "DW_TAG_formal_parameter", "DW_TAG_unspecified_parameters",  # (a function's own: signatures, fn_sig)
 }
 KEEP_ATTRS = {
     "DW_AT_name", "DW_AT_byte_size", "DW_AT_type", "DW_AT_data_member_location", "DW_AT_location",
     "DW_AT_low_pc", "DW_AT_upper_bound", "DW_AT_count", "DW_AT_bit_size", "DW_AT_data_bit_offset",
     "DW_AT_specification", "DW_AT_abstract_origin", "DW_AT_decl_file", "DW_AT_declaration", "DW_AT_external",
     "DW_AT_linkage_name", "DW_AT_encoding", "DW_AT_bit_offset", "DW_AT_producer", "DW_AT_comp_dir",
+    "DW_AT_prototyped", "DW_AT_language",
 }
-PART_TAGS = {"original": "o", "enhanced": "e"}  # tools/engine_part.py's, in a part's section names
+PARAM_TAGS = ("DW_TAG_formal_parameter", "DW_TAG_unspecified_parameters")
+# tools/engine_part.py's, in a part's section names (the Japanese release's parts: an image with both releases)
+PART_TAGS = {"original": "o", "enhanced": "e", "original-jp": "jo", "enhanced-jp": "je"}
 TAG_RE = re.compile(r"^0x([0-9a-f]+):(\s+)(DW_TAG_\w+|NULL)")
 ATTR_RE = re.compile(r"^\s+(DW_AT_\w+)\s+\((.*)\)\s*$")
 FIELD_TAG = re.compile(r"^m([0-9A-Fa-f]+)(?:_|$)")  # m1C_actor, and m15D8 (no name yet)
@@ -552,7 +556,9 @@ def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS, comp_dir: str 
                 skip_cu = False
                 stack.clear()
                 cu_off, cu_ours = off, comp_dir is None
-            if skip_cu or tag not in keep:
+            if skip_cu or tag not in keep or (tag in PARAM_TAGS and not (
+                    stack and dies.get(stack[-1][1], {}).get("tag") in ("DW_TAG_subprogram", "DW_TAG_subroutine_type"))):
+                # (a parameter only as a function's or a function type's own child: an inlined call's are not)
                 cur = None
                 stack.append((depth, -1))
                 continue
@@ -1227,6 +1233,117 @@ class Types:
         return 0
 
 
+# ---- function signatures (xg-89ft.63) ------------------------------------------------------------------
+# A state names the functions its pointers hold ({"fn": identity}), and a conversion carries a function pointer
+# only onto a function of the signature the pointer's type declares (statecanon.py Decoder.unfit and sig_fits,
+# stateconvert.c unfit). A signature is text, the same for one prototype in every compile unit (a type's DWARF
+# offset is not), in the schema's format "signatures" (statecanon.py SIG_FORMAT):
+#   SIG    = TYPE "(" PARAMS ")"                  the return type, then the parameters
+#   PARAMS = "" | "?" | TYPE {"," TYPE} ["," "..."] | "..."     none (void), or no prototype ("?": K&R, any)
+#   TYPE   = "v"                                  void
+#          | ("i" | "u" | "f" | "b" | "c") BYTES  an integer by its sign (char and enums too), a float, a boolean,
+#                                                 a complex number
+#          | "p" TYPE                             a pointer
+#          | "a" [COUNT] TYPE                     an array, a dimension each (int (*)[2][3] is "pa2a3i4")
+#          | "s:" NAME ";" | "n:" NAME ";"       a struct or union by its tag, else the typedef that names it
+#          | "F" SIG                              a function type (a pointer's target)
+#          | "x"                                  a type the schema does not describe
+# Typedefs and qualifiers (const, volatile, restrict, _Atomic) are looked through: s32 and int are one type.
+SIG_STRIP = ("DW_TAG_typedef", "DW_TAG_const_type", "DW_TAG_volatile_type", "DW_TAG_restrict_type",
+             "DW_TAG_atomic_type")
+# A compiler's copies of a function for its own calls, with parameters of their own (GCC's IPA-SRA, constant
+# propagation and split-off parts, LLVM's specialisations; by their symbols): no pointer's target, and the DWARF's
+# prototype (their abstract origin's) is not theirs, so they record none
+CLONE_NAME = re.compile(r"\.(isra|constprop|part|cold|specialized)(\.\d+)?(\.|$)")
+
+
+def sig_type(dies: dict, off, depth: int = 0) -> str:
+    """A type as a signature writes it (the grammar above)."""
+    if off is None:
+        return "v"
+    named = None  # the innermost typedef's name: an unnamed struct's
+    for _ in range(64):
+        d = dies.get(off)
+        if d is None:
+            return "x"
+        if d["tag"] not in SIG_STRIP:
+            break
+        if d["tag"] == "DW_TAG_typedef":
+            named = d["attrs"].get("DW_AT_name")
+        off = d["attrs"].get("DW_AT_type")
+        if off is None:
+            return "v"
+    else:
+        return "x"
+    tag, a = d["tag"], d["attrs"]
+    if depth > 16:
+        return "x"
+    if tag == "DW_TAG_enumeration_type" and "DW_AT_encoding" not in a and a.get("DW_AT_type") is not None:
+        return sig_type(dies, a["DW_AT_type"], depth + 1)  # (clang: by its underlying type)
+    if tag in ("DW_TAG_base_type", "DW_TAG_enumeration_type"):
+        enc = str(a.get("DW_AT_encoding", "DW_ATE_unsigned" if tag == "DW_TAG_enumeration_type" else ""))
+        kind = ("c" if "complex" in enc else "f" if "float" in enc else "b" if "boolean" in enc else
+                "u" if "unsigned" in enc or "UTF" in enc else "i" if "signed" in enc else "x")
+        return f"{kind}{a.get('DW_AT_byte_size', 0)}"
+    if tag == "DW_TAG_pointer_type":
+        return "p" + sig_type(dies, a.get("DW_AT_type"), depth + 1)
+    if tag == "DW_TAG_array_type":
+        dims = ""
+        for c in d["children"]:
+            s = dies[c]["attrs"]
+            n = s.get("DW_AT_count")
+            if not isinstance(n, int) and isinstance(s.get("DW_AT_upper_bound"), int):
+                n = s["DW_AT_upper_bound"] + 1
+            dims += "a" + (str(n) if isinstance(n, int) and 0 <= n < 1 << 32 else "")
+        return (dims or "a") + sig_type(dies, a.get("DW_AT_type"), depth + 1)
+    if tag in ("DW_TAG_structure_type", "DW_TAG_class_type", "DW_TAG_union_type"):
+        name = a.get("DW_AT_name") or named or f"<{a.get('DW_AT_byte_size', 0)}>"
+        return f"{'n' if tag == 'DW_TAG_union_type' else 's'}:{name};"
+    if tag == "DW_TAG_subroutine_type":
+        s = fn_sig(dies, off, depth + 1)
+        return "F" + s if s is not None else "x"
+    return "x"
+
+
+def fn_sig(dies: dict, off, depth: int = 0) -> str | None:
+    """The signature of a function type's or a function's entry: a function's as its abstract origin (LTO, an
+    out-of-line copy of an inlined function) and its declaration (DW_AT_specification) declare it, the parameters
+    those of the last of them with a prototype. None where the DWARF does not say: a function type only GCC's
+    reading of a clang image's declarations names (ImageTypes.new: no unit)."""
+    chain, seen = [], set()
+    while off in dies and off not in seen and len(chain) < 8:
+        seen.add(off)
+        d = dies[off]
+        chain.append(d)
+        off = d["attrs"].get("DW_AT_abstract_origin", d["attrs"].get("DW_AT_specification"))
+    if not chain or (chain[0]["tag"] == "DW_TAG_subroutine_type" and chain[0]["parent"] is None):
+        return None
+    ret = next((d["attrs"]["DW_AT_type"] for d in chain if d["attrs"].get("DW_AT_type") is not None), None)
+    ret = sig_type(dies, ret, depth)
+    unit = chain[-1]
+    for _ in range(64):  # (the most abstract entry's compile unit: an LTO partition's says C whatever it holds)
+        if unit["tag"] == "DW_TAG_compile_unit" or unit["parent"] not in dies:
+            break
+        unit = dies[unit["parent"]]
+    # (C++ has no unprototyped functions, and its DWARF never says DW_AT_prototyped)
+    cxx = "plus_plus" in str(unit["attrs"].get("DW_AT_language", ""))
+    protos = [d for d in chain if cxx or d["attrs"].get("DW_AT_prototyped")]
+    if not protos:
+        return ret + "(?)"
+    params = []
+    for c in protos[-1]["children"]:
+        p = dies[c]
+        if p["tag"] == "DW_TAG_unspecified_parameters":
+            params.append("...")
+        elif p["tag"] == "DW_TAG_formal_parameter":
+            t, n = p["attrs"].get("DW_AT_type"), 0
+            while t is None and n < 8 and p["attrs"].get("DW_AT_abstract_origin") in dies:
+                p = dies[p["attrs"]["DW_AT_abstract_origin"]]
+                t, n = p["attrs"].get("DW_AT_type"), n + 1
+            params.append(sig_type(dies, t, depth))
+    return f"{ret}({','.join(params)})"
+
+
 def pe_debug(name: str) -> bool:
     """A PE section of debug information: .debug_*, .zdebug_*, or a long name left without its string table."""
     return name.startswith((".debug", ".zdebug")) or re.fullmatch(r"/\d+", name) is not None
@@ -1403,7 +1520,7 @@ def main() -> int:
             modsec.append((lo, hi, m.group(2), m.group(1)))
     modsec.sort()
     if not modsec:
-        both = not args.part and any(re.match(r"xg[oe](data|bss)_", n) for n in secs)
+        both = not args.part and any(re.match(r"xgj?[oe](data|bss)_", n) for n in secs)
         print(f"state_schema: {exe} has no xg{tag}data_/xg{tag}bss_ sections " +
               ("(an image with both engines: name one with --part)" if both else
                "(not that engine's image?)" if args.part else "(a PE image without long section names?)"),
@@ -1420,7 +1537,7 @@ def main() -> int:
             return 1
         ranges = engine_part.part_ranges(map_file.read_text(errors="replace"), args.part, loaded_ranges(exe))
         if not ranges:
-            print(f"state_schema: {map_file}: no section of engine-{args.part}.o (not the link map of an image with "
+            print(f"state_schema: {map_file}: no section of the {args.part} part (not the link map of an image with "
                   "both engines?)", file=sys.stderr)
             return 1
 
@@ -1661,7 +1778,11 @@ def main() -> int:
                     for mod, names in retail.items():
                         if name in names:
                             ra = names[name]; break
-                funcs.append({"name": name, "addr": a["DW_AT_low_pc"], "side": side, "retail": ra})
+                f = {"name": name, "addr": a["DW_AT_low_pc"], "side": side, "retail": ra}
+                sig = fn_sig(dies, off)
+                if sig is not None:
+                    f["sig"] = sig
+                funcs.append(f)
 
     # ---- heap allocation sites in the game C (static count) --------------------------------------
     alloc_re = re.compile(r"\b(allocateHeap|allocateBattleHeap|allocateTextureRamForText|allocateHeapForEntity)\s*\(")
@@ -1768,6 +1889,9 @@ def main() -> int:
             target = dies.get(types.strip(a.get("DW_AT_type")))
             fn = bool(target and target["tag"] == "DW_TAG_subroutine_type")
             table[key] = {"k": "ptr", "size": 8, "fn": fn}
+            sig = fn_sig(dies, types.strip(a.get("DW_AT_type"))) if fn else None
+            if sig is not None:
+                table[key]["sig"] = sig
             if not fn:
                 table[key]["to"] = tid(a.get("DW_AT_type")) if a.get("DW_AT_type") is not None else None
         elif tag == "DW_TAG_array_type":
@@ -1924,6 +2048,34 @@ def main() -> int:
         for row in syms:
             if not row[2]:
                 row[2] = sized.get((re.sub(r"\.lto_priv\.\d+$", "", row[0]), row[1]), 0)
+    # a compiler's copy of a function (CLONE_NAME: every name at its address one) has parameters of its own
+    text_names = defaultdict(list)
+    for row in syms:
+        if row[3] in "tTwW":
+            text_names[row[1]].append(row[0])
+    clones = 0
+    for f in funcs:
+        names = text_names.get(f["addr"])
+        if names and all(CLONE_NAME.search(n) for n in names):
+            clones += f.pop("sig", None) is not None
+    # A function LTO left without an entry of its own (no DW_AT_low_pc: its code under its symbol, its prototype in
+    # its unit's abstract entry): its signature by its symbol's name, where every abstract entry of that name (no
+    # address, not a declaration) has one signature. A compiler's copy has none.
+    abstract = defaultdict(set)
+    for off, d in dies.items():
+        a = d["attrs"]
+        if d["tag"] == "DW_TAG_subprogram" and "DW_AT_low_pc" not in a and not a.get("DW_AT_declaration") and \
+                isinstance(a.get("DW_AT_name"), str):
+            abstract[a["DW_AT_name"]].add(fn_sig(dies, off))
+    in_funcs = {f["addr"] for f in funcs}
+    symbol_sigs = {}
+    for addr, names in text_names.items():
+        if addr in in_funcs:
+            continue
+        for n in names:
+            sigs = abstract.get(re.sub(r"\.lto_priv\.\d+$", "", n), set())
+            if not CLONE_NAME.search(n) and len(sigs) == 1 and None not in sigs:
+                symbol_sigs[n] = next(iter(sigs))
     # ---- the state rules (include/pc_state.h; docs/CANONICAL_STATES.md 17.2) ---------------------------------
     # each struct's schema entries by its names (its own, its typedefs'), one entry per compile unit
     struct_keys = defaultdict(set)
@@ -1960,6 +2112,11 @@ def main() -> int:
         "regions": {v["name"]: [v["addr"], v["addr"] + v["size"]] for v in variables
                     if v["name"] in ("heapArena", "gameStack", "pcScratchpad")},
         "functions": funcs, "allocation_sites": site_list,
+        # the format of the signatures function pointer types and functions carry ("sig": fn_sig): a function
+        # pointer converts onto a function of its signature only (statecanon.py sig_fits); absent before them
+        "signatures": SIG_FORMAT,
+        # the signatures of functions known by their symbols alone (LTO left them no entry of their own), by name
+        "symbol_sigs": symbol_sigs,
         # PC_HEAP_OF and PC_STATE_AT's types by the hash a block's header (HeapBlock mC_pcType) or a range keeps
         "heap_types": heap_types, "counted": counted,
         # a union member's live view by another member's value (PC_STATE_UNION): struct tid -> rule
@@ -1971,6 +2128,13 @@ def main() -> int:
         "portable": portable_why is None, **({"portable_why": portable_why} if portable_why else {}),
         # what statecanon.py once read from the executable: symbol names and addresses, constant data's ranges
         "symbols": syms, "ro": read_only(exe)}
+    fn_types = [t_ for t_ in table.values() if t_.get("k") == "ptr" and t_.get("fn")]
+    print(f"  signatures (format {SIG_FORMAT}): {sum('sig' in t_ for t_ in fn_types)} of {len(fn_types)} function "
+          f"pointer types, {sum('sig' in f for f in funcs)} of {len(funcs)} functions ({clones} compiler's copies of "
+          f"a function without; unprototyped: {sum(t_.get('sig', '').endswith('(?)') for t_ in fn_types)} types, "
+          f"{sum(f.get('sig', '').endswith('(?)') for f in funcs)} functions); {len(symbol_sigs)} of the "
+          f"{sum(len(v) for k, v in text_names.items() if k not in in_funcs)} names of code without an entry of its "
+          "own, by their abstract entries")
     report.close()
     text = json.dumps(schema).encode()  # (json.dumps: the C encoder; the same bytes as json.dump)
     write_new(out, gzip.compress(text, mtime=0))

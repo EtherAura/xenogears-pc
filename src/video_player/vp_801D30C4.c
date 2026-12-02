@@ -6,15 +6,8 @@
 #include "psyq.h"
 #include "main/memory.h"
 #include "main/filesystem.h"
+#include "pc_host.h"
 #ifdef PLATFORM_PC
-void regionalMovieBegin(int lba);
-void regionalMovieEnd(void);
-void regionalMovieFrame(int frame);
-/* port/src/gpu/moviepack.h: a texture pack's pictures for the movies' frames */
-void moviePackBegin(int disc, int stream, int first);
-void moviePackFrame(int frame, int x0, int y0, int x1, int y1, int rgb24);
-void moviePackSlice(int frame, int x0, int y0, int x1, int y1, int fx0, int fy0, int fx1, int fy1, int rgb24);
-void moviePackEnd(void);
 s32 getCurrentDiscNumber(void);
 #include "pc_pwrules.h"
 /* the movie's file and directory (startStrPlayback), for Perfect Works' subtitles */

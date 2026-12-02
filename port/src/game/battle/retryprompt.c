@@ -25,9 +25,9 @@
 #include "main/dialog.h"
 #include "battle/battle.h"
 #include "pc_backlog.h"
+#include "pc_gameplay.h"
+#include "pc_game.h"
 
-s32 pcRetryAvailable(void); /* port/src/game/main/retry.c */
-void pcRetryArm(void);
 s32 pcPadHeldRemapped(void); /* src/main/pad.c */
 s32 battleRenderDebugAndMain(void);
 

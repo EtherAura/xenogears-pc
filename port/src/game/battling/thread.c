@@ -23,10 +23,11 @@
 #include "psyq.h"
 #include "battling/battling.h"
 #include "pc_state.h"
+#include "pc_arena.h"
+#include "pc_host.h"
+#include "pc_game.h"
 
 void battlingMainTask(void);
-void pcArenaBattlingStart(void); /* include/pc_arena.h */
-void pcArenaBattlingMusic(void);
 s32 VSync(s32 mode);
 
 extern s32 battlingGpuTime; /* the VSync count at the last DrawSync */
@@ -142,10 +143,6 @@ __asm__(".text\n"
         "    popq %rbx\n"
         "    popq %rbp\n"
         "    ret\n");
-
-/* The executable's image, which the TEB names while the game runs (all its
- * stacks are static arrays in it: gamestack.c). */
-void portGameStackBounds(uptr* low, uptr* high);
 
 /* A stack whose first switch "returns" into start(), as if called. */
 static void* newStack(u8* base, uptr size, void (*start)(void)) {

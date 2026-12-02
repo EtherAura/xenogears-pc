@@ -7,6 +7,7 @@
 #include "main/dialog.h"
 #include "main/debug_font.h"
 #include "battle/battle.h"
+#include "pc_arena.h"
 
 extern sBattle800cdd40 partyBattleStats[3];
 extern sBattle800CEF10 mechaBattleStats[3];
@@ -63,10 +64,6 @@ extern u16 newPadButtonForDialogs;                        /* pad 0 newly pressed
 extern u16 newPadButtonForField;                        /* pad 0 pressed with auto-repeat */
 extern u16 newPadButtonForDialogs2; /* pad 1 newly pressed */
 extern u16 newPadButtonForField2;   /* pad 1 pressed with auto-repeat */
-int pcVersusMirrorPad2(void);       /* port/src/game/battle/mirror.c */
-int pcComTurnOn(void);              /* port/src/game/battle/com.c: a COM's command loop runs, */
-u8 pcComBattleButton(u8 button);    /* and its button for this frame */
-int pcVersusEnemyItemPad2(void);    /* port/src/game/battle/versus.c */
 extern u8 battleIsPaused;
 extern u8 battleInputButton;
 s32 isControllerConnected(s32);
@@ -173,7 +170,6 @@ void freeBattleRenderStruct2(u8);
 void setDamageDone(u8);
 void applyChangeToHpOrMp(u8);
 
-int pcVersusRandom(int lo, int hi, int* out); /* port/src/game/battle/versus.c */
 u16 getRandomValueInRange(s32 arg0, u16 arg1) {
     u16 lo = arg0;
     u16 hi = arg1;

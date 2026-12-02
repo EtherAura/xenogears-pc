@@ -53,4 +53,17 @@ extern FieldScreenEffects fieldScreenEffects;
  * global g_frameOddOrEven itself. */
 void updateScreenEffectSlots(OTag* ot, s32 oddOrEven);
 
+#ifdef PLATFORM_PC
+/* The wide picture's pieces of the distortion (port/src/game/field/wide_distort.c)
+ * and of the transition strips and fade grid (wide_transition.c): the state
+ * they keep, defined in the matched files as before (f_800A47D4.c,
+ * f_800A55B8.c). */
+extern s32 wideReady, wideMargins, wideTop, wideBottom, wideOrigin, widePiece;
+#define WIDE_GRID_COLS 18 /* per side: 268 / 16, rounded up */
+extern s16 wideGridColors[4][16][20 + 2 * WIDE_GRID_COLS];
+extern s32 wideEffectBlocked, wideEffectDrawn;
+extern u16 wideStripsBuf[(0x140 + 2 * 0x200) * 0x100];
+extern s32 wideStripsMargin, wideStripsTop, wideStripsBottom, wideStripsSaved;
+#endif
+
 #endif /* FIELD_SCREEN_EFFECTS_H */

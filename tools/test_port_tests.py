@@ -168,6 +168,13 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(line.strip(), "locked")
         return process
 
+    def assert_ran(self, result):
+        """A run of '-k no-such-test' that got the output lock: it ran, found nothing to run, and fails
+        for that alone (FilterTests), not for a busy output folder."""
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("-k 'no-such-test' ran nothing: no test name contains it", result.stdout)
+        self.assertNotIn("is in use", result.stderr)
+
     @staticmethod
     def stop(process):
         if process.poll() is None:
@@ -198,7 +205,7 @@ class RunnerTests(unittest.TestCase):
         self.holder()
         other = self.root / "another output"
         result = self.cli(other, "-k", "no-such-test")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_ran(result)
         self.assertIn(str(P.display_path(other)), result.stdout)
         self.assertTrue((other / ".lock").exists())
         self.assertFalse((self.root / "unused-gates").exists())
@@ -209,17 +216,17 @@ class RunnerTests(unittest.TestCase):
         inode = lock.stat().st_ino
         self.stop(owner)
         result = self.cli(None, "-k", "no-such-test")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_ran(result)
         self.assertEqual(lock.stat().st_ino, inode)
         again = self.cli(None, "-k", "no-such-test")
-        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assert_ran(again)
 
     def test_exception_releases_lock(self):
         with self.assertRaisesRegex(RuntimeError, "interrupted"):
             with P.output_lock():
                 raise RuntimeError("interrupted")
         result = self.cli(None, "-k", "no-such-test")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_ran(result)
 
     def test_gates_output_fallback(self):
         gates = self.root / "gates output"
@@ -228,7 +235,9 @@ class RunnerTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(Path(P.__file__).resolve()), "--build", str(self.build),
                                  "--no-build", "-k", "no-such-test"],
                                 env=env, capture_output=True, text=True, timeout=10)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        # A filter that runs nothing fails the run (FilterTests), whatever its output folder.
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("-k 'no-such-test' ran nothing: no test name contains it", result.stdout)
         self.assertTrue((gates / "port_tests/.lock").exists())
         self.assertFalse(self.out.exists())
 
@@ -693,6 +702,82 @@ class SchedulerTests(unittest.TestCase):
         for pair in (("cdtest", "cdtest-check"), ("card_historytest", "card_historytest-restart"),
                      ("gameplay_combattest-write", "gameplay_combattest-read")):
             self.assertTrue(jobs[pair[0]].resources & jobs[pair[1]].resources, pair)
+
+
+class FilterTests(unittest.TestCase):
+    """-k that runs nothing is no pass (xg-89ft.19): no test name containing the pattern, or every
+    test it selects skipped, exits 1 and says why on the summary line; one that runs a test is judged
+    as any run is."""
+    exe = SchedulerTests.exe
+
+    def setUp(self):
+        SchedulerTests.setUp(self)
+
+    def suite(self, pattern, plan, children=None):
+        args = argparse.Namespace(no_build=True, list=False, no_gpu=False, pattern=pattern, jobs=1)
+        stdout = io.StringIO()
+        with patch.object(P.Runner, "plan", lambda runner: plan(runner)), \
+                patch.object(P.subprocess, "run", side_effect=children or Children()), redirect_stdout(stdout):
+            code = P.run_tests(self.build, args)
+        return code, stdout.getvalue().splitlines()[-1]
+
+    def plan(self, runner):
+        runner.run("alpha", self.exe("alphatest"))
+        runner.skip("alpha-disc", "needs a disc image")
+        runner.skip("beta-disc", "needs a disc image")
+
+    def test_no_match_fails(self):
+        code, line = self.suite("gamma", self.plan)
+        self.assertEqual(code, 1)
+        self.assertEqual(line, "port-tests: 0 ok, 0 failed, 0 known, 0 skipped; -k 'gamma' ran nothing: "
+                               "no test name contains it")
+
+    def test_every_match_skipped_fails(self):
+        code, line = self.suite("-disc", self.plan)
+        self.assertEqual(code, 1)
+        self.assertEqual(line, "port-tests: 0 ok, 0 failed, 0 known, 2 skipped; -k '-disc' ran nothing: "
+                               "every test it selects was skipped")
+
+    def test_a_match_that_runs_is_judged_as_usual(self):
+        self.assertEqual(self.suite("alpha", self.plan), (0, "port-tests: 1 ok, 0 failed, 0 known, 1 skipped"))
+        code, line = self.suite("alpha", self.plan, Children(codes={"alpha": 1}))
+        self.assertEqual((code, line), (1, "port-tests: 0 ok, 1 failed, 0 known, 1 skipped"))
+
+    def test_no_pattern_with_nothing_run_is_not_a_filter_failure(self):
+        self.assertEqual(self.suite(None, lambda runner: runner.skip("beta-disc", "needs a disc image")),
+                         (0, "port-tests: 0 ok, 0 failed, 0 known, 1 skipped"))
+
+
+@unittest.skipIf(P.fcntl is None, "the build lock is flock's here (msvcrt's byte lock on Windows)")
+class BuildLockTests(unittest.TestCase):
+    """The build of the tests holds the build folder's lock (tools/build_lock.py, xg-89ft.25), the one
+    tools/gates.sh takes around its own cmake runs of the same folder."""
+
+    def setUp(self):
+        SchedulerTests.setUp(self)
+
+    def test_cmake_build_runs_holding_the_folders_lock(self):
+        seen = []
+
+        def run(argv, **kwargs):
+            if argv[:2] == ["cmake", "--build"]:
+                with (self.build / ".build.lock").open("a+") as other:
+                    try:
+                        P.fcntl.flock(other, P.fcntl.LOCK_EX | P.fcntl.LOCK_NB)
+                        seen.append("free")
+                        P.fcntl.flock(other, P.fcntl.LOCK_UN)
+                    except BlockingIOError:
+                        seen.append("held")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        args = argparse.Namespace(no_build=False, list=False, no_gpu=False, pattern=None, jobs=1)
+        self.out.mkdir()  # (main()'s output lock makes it)
+        with patch.object(P, "targets", lambda build: ["xenogears"]), patch.object(P.subprocess, "run", run), \
+                patch.object(P.Runner, "plan", lambda runner: None), redirect_stdout(io.StringIO()):
+            self.assertEqual(P.run_tests(self.build, args), 0)
+        self.assertEqual(seen, ["held"])
+        # Released afterwards: another build of the folder goes on.
+        with (self.build / ".build.lock").open("a+") as other:
+            P.fcntl.flock(other, P.fcntl.LOCK_EX | P.fcntl.LOCK_NB)
 
 
 # What the port prints before abort() when the Vulkan device is lost (port/src/gpu/vk.c).
@@ -1720,6 +1805,92 @@ class JobsOption(unittest.TestCase):
                 self.assertIn("--jobs", result.stderr)
         self.assertEqual(P.job_count("1"), 1)
         self.assertEqual(P.job_count(str(P.MAX_JOBS)), P.MAX_JOBS)
+
+
+class ListTests(unittest.TestCase):
+    """port/tests.txt, the one list of the port's test targets (xg-89ft.54): port/CMakeLists.txt checks its
+    targets against it at configure time; here, without a build, the plan against it. Every target the plan
+    runs from the build is listed, and every listed one runs as its line says: plain ones with no arguments,
+    settings ones as check, write and read, planned ones only with arguments or an environment of their own,
+    others (elsewhere) not here."""
+
+    exe = SchedulerTests.exe
+
+    def setUp(self):
+        SchedulerTests.setUp(self)
+
+    def plan(self):
+        """The whole plan, every fixture and executable there (empty stand-ins), none run."""
+        patch.object(P, "ROOT", self.root).start()
+        for reg in ("USA", "Japan"):
+            for n in (1, 2):
+                P.disc(reg, n).parent.mkdir(parents=True, exist_ok=True)
+                P.disc(reg, n).touch()
+            for kind in ("menu", "battle"):
+                vram = self.root / f"work/regional/button-vram-{reg}-{kind}.bin"
+                vram.parent.mkdir(parents=True, exist_ok=True)
+                vram.touch()
+        for cut in ("us-d1", "us-d2", "jp-d1", "jp-d2"):
+            mapping = self.root / "work/issue-portraits" / cut / "portrait-mapping.bin"
+            mapping.parent.mkdir(parents=True, exist_ok=True)
+            mapping.touch()
+        for exe in ("build/pc/spu-test/spu_test", "build/pc/cdtest/cdtest"):
+            (self.root / exe).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / exe).touch()
+        for name in [*P.TESTS, "xenogears"]:
+            self.exe(name)
+        runner = P.Runner(self.build, gpu=True, pattern=None, listing=False, jobs=1)
+        with patch.object(P.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+                redirect_stdout(io.StringIO()):
+            runner.plan()
+        self.env = runner.env
+        return [t.job for t in runner.tests if t.job], [t.name for t in runner.tests if not t.job]
+
+    def test_the_list_reads(self):
+        self.assertEqual(len(P.TESTS), len(set(P.TESTS)))
+        self.assertTrue(P.PLAIN and P.SETTINGS)
+        self.assertEqual(set(P.PLAIN) | set(P.SETTINGS) | {t for t, how in P.TESTS.items() if how[0] != "plain"
+                                                           and how[0] != "settings"}, set(P.TESTS))
+        bad = self.root / "bad.txt"
+        for line in ("gputest", "gputest sometimes", "gputest plain gpu", "a plain\na planned"):
+            bad.write_text(line + "\n")
+            with self.assertRaises(ValueError, msg=line):
+                P.read_tests(bad)
+        bad.write_text("# a comment\n\nx plain extras  # and one here\ny elsewhere\n")
+        self.assertEqual(P.read_tests(bad), {"x": ("plain", "extras"), "y": ("elsewhere",)})
+
+    def test_the_plan_runs_the_list(self):
+        jobs, skipped = self.plan()
+        self.assertEqual([n for n in skipped if n not in ("ui-cel-pack", "battle-ui-metadata", "portrait-tools")],
+                         [], "a test skipped with every fixture there")
+        from_build = {Path(j.argv[0]).name for j in jobs if Path(j.argv[0]).parent == self.build}
+        self.assertEqual(from_build - set(P.TESTS) - {"xenogears"}, set(),
+                         "the plan runs targets port/tests.txt does not list")
+        used = {j.key for j in jobs} | from_build
+        plain = {Path(j.argv[0]).name for j in jobs
+                 if Path(j.argv[0]).parent == self.build and len(j.argv) == 1 and j.env is self.env}
+        names = {j.name for j in jobs}
+        for target, how in P.TESTS.items():
+            with self.subTest(target=target, how=how[0]):
+                if how[0] == "elsewhere":
+                    self.assertNotIn(target, used)
+                    continue
+                self.assertIn(target, used, "listed, and the plan runs it nowhere")
+                self.assertEqual(target in plain, how[0] == "plain")
+                if how[0] == "settings":
+                    self.assertLessEqual({f"{target}-check", f"{target}-write", f"{target}-read"}, names)
+
+    def test_a_build_without_the_extras_skips_theirs(self):
+        (self.build / "CMakeCache.txt").write_text("XG_VERSION:STRING=US\nXG_EXTRAS:BOOL=OFF\n")
+        extras = {t for t, how in P.TESTS.items() if "extras" in how}
+        self.assertTrue(extras)
+        jobs, skipped = self.plan()
+        self.assertEqual(extras & {j.name for j in jobs}, set())
+        self.assertLessEqual(extras, set(skipped))
+        help_ = "\n".join(f"{t}: phony" for t in P.TESTS) + "\n"
+        with patch.object(P.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=help_)):
+            built = P.targets(self.build)
+        self.assertEqual(set(built), set(P.TESTS) - extras | {"xenogears"})
 
 
 if __name__ == "__main__":

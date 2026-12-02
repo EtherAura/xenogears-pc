@@ -67,6 +67,8 @@
 #include "common.h"
 #include "gpu_internal.h"
 #include "../system/savestate.h"
+#include "../system/env.h"
+#include "../system/statecodec.h" /* the wide part's tags, which the state readers find */
 #include "texture.h"
 #include "pc_wide.h"
 #include "pc_geometry.h"
@@ -188,17 +190,14 @@ void wideReset(void) {
     memset(&wd, 0, sizeof(wd));
     pcWideView = pcWideCull = pcVerticalCull = 0;
     wideSlotsLive = 0;
-    const char* e = getenv("XG_WIDE_MODES");
-    parseModes(e != NULL && e[0] != '\0' ? e : wideReadyDefault);
-    e = getenv("XG_WIDE_GUARD");
-    wd.guard = e != NULL && e[0] != '\0' ? atoi(e) : 128;
+    const char* e = envText("XG_WIDE_MODES");
+    parseModes(e != NULL ? e : wideReadyDefault);
+    wd.guard = (int)envInt("XG_WIDE_GUARD", 128);
     if (wd.guard < 0) {
         wd.guard = 0;
     }
-    e = getenv("XG_WIDE_LOG");
-    wd.log = e != NULL && e[0] != '\0' && strcmp(e, "0") != 0;
-    e = getenv("XG_WIDE_NOSHIFT");
-    wd.noShift = e != NULL && e[0] != '\0' && strcmp(e, "0") != 0;
+    wd.log = envFlag("XG_WIDE_LOG");
+    wd.noShift = envFlag("XG_WIDE_NOSHIFT");
     wd.kind = PC_WIDE_KERNEL;
 }
 
@@ -301,8 +300,8 @@ static void optOutParse(const char* s) {
 const char* pcWideOptOut(int kind, int id) {
     if (!optOut.loaded) {
         optOut.loaded = 1;
-        const char* e = getenv("XG_WIDE_OPTOUT");
-        if (e == NULL || e[0] == '\0') {
+        const char* e = envText("XG_WIDE_OPTOUT");
+        if (e == NULL) {
             optOutParse(optOutBuiltin);
         } else if (strcmp(e, "none") != 0) {
             FILE* f = fopen(e, "rb");
@@ -1959,9 +1958,9 @@ static void wideStateIoImpl(XgState* s, int fallback) {
         memset(head + offsetof(__typeof__(wd), slot), 0, sizeof wd.slot);
         memset(head + offsetof(__typeof__(wd), slotAge), 0, sizeof wd.slotAge);
         memset(head + offsetof(__typeof__(wd), view), 0, sizeof wd.view);
-        xgStateIo(s, "wd.head", head, headSize);
+        xgStateIo(s, STATE_WIDE_HEAD, head, headSize);
     } else {
-        xgStateIo(s, "wd.head", &wd, headSize);
+        xgStateIo(s, STATE_WIDE_HEAD, &wd, headSize);
     }
     if (xgStateLoading(s)) {
         wd.guard = guard;
@@ -2025,14 +2024,14 @@ static void wideStateIoImpl(XgState* s, int fallback) {
     int saving = xgStateSaving(s);
     size_t rows = xgStateLen(s, "wide.rows", saving && !fallback && (wideActive() || wideSlotsLive) ? STATE_WIDE_ROWS : 0);
     int columns = fallback ? 0 : gvkWideUsedWidth();
-    xgStateIo(s, "wide.columns", &columns, sizeof columns);
+    xgStateIo(s, STATE_WIDE_COLUMNS, &columns, sizeof columns);
     if (xgStateLoading(s)) gvkRestoreWideWidth(columns);
     uint16_t* px = rows > 0 ? malloc(strip * sizeof(uint16_t)) : NULL;
     for (size_t y = 0; y < rows && y < STATE_WIDE_ROWS; y += STATE_WIDE_STRIP) {
         if (px != NULL && saving && !xgStateLate(s, 1, 0, (int)y, WIDE_W, STATE_WIDE_STRIP, px, WIDE_W)) {
             gvkReadWide(px, 0, (int)y, WIDE_W, STATE_WIDE_STRIP);
         }
-        xgStateIo(s, "wide.target", px, px != NULL ? strip * sizeof(uint16_t) : 0);
+        xgStateIo(s, STATE_WIDE_TARGET, px, px != NULL ? strip * sizeof(uint16_t) : 0);
         if (px != NULL && xgStateLoading(s)) {
             VRect r = {0, (int)y, WIDE_W - 1, (int)y + STATE_WIDE_STRIP - 1};
             gvkRestoreWide(r, px, WIDE_W);

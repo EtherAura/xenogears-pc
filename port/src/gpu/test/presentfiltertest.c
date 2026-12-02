@@ -30,8 +30,6 @@
 #include "gpu/gpu.h"
 #include "gpu/gpu_internal.h"
 
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 
 static int checks, failures;
 #include "test/check.h"

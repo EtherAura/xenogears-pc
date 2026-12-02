@@ -3,6 +3,7 @@
  */
 
 #include "audiotap.h"
+#include "system/env.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -26,8 +27,8 @@ static struct {
 static FILE* recording(void) {
     if (!tap.checked) {
         tap.checked = 1;
-        const char* path = getenv("XG_EXTRAS_AUDIO_DUMP");
-        if (path != NULL && path[0] != '\0') {
+        const char* path = envText("XG_EXTRAS_AUDIO_DUMP");
+        if (path != NULL) {
             tap.dump = fopen(path, "wb");
             if (tap.dump == NULL) {
                 fprintf(stderr, "extras: cannot write XG_EXTRAS_AUDIO_DUMP %s\n", path);

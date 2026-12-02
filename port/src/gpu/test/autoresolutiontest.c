@@ -10,8 +10,6 @@
 #include <stdio.h>
 #include <string.h>
 
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 void SetTile(void* p);
 static int checks;
 #include "test/check.h"

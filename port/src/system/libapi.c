@@ -84,9 +84,15 @@ void DeliverEvent(uint32_t cls, int32_t spec) {
     }
 }
 
-/* An EvMdINTR event delivered while disabled, now enabled: run it as an interrupt. */
+/* An EvMdINTR event delivered while disabled, now enabled: run it as an interrupt. arg is one of events[]
+ * (EnableEvent); a state converted from elsewhere carries whatever number its queue held (hw.c HwEventArg),
+ * so it is checked before it is used. */
 static void deliverPending(void* arg) {
-    Event* e = arg;
+    uptr at = (uptr)arg - (uptr)events;
+    if (at >= sizeof events || at % sizeof events[0] != 0) {
+        return;
+    }
+    Event* e = &events[at / sizeof events[0]];
     if (e->pending && e->status == EVST_ACTIVE) {
         e->pending = 0;
         runHandler(e);
@@ -235,6 +241,9 @@ static u32 counterPeriod(int n) {
 static void counterInterrupt(void* arg) {
     uptr v = (uptr)arg;
     int n = (int)(v & 3);
+    if (n >= (int)(sizeof counters / sizeof counters[0])) {
+        return; /* no counter of a queue a state from elsewhere brought (hw.c HwEventArg) */
+    }
     RootCounter* c = &counters[n];
 
     if ((uint32_t)(v >> 2) != c->generation || !c->irqEnabled) {

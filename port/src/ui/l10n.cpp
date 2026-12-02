@@ -21,11 +21,17 @@
 
 extern "C" {
 #include "system/settings.h"
+#include "system/env.h"
 }
 
 namespace skin {
 bool native(); // skin.cpp: the game's font is the menu's (else ImGui's own: Latin only)
 }
+
+// The built-in catalogs: this file's own, or with both releases in one executable the one copy all its parts
+// share (XG_SHARED_DATA, l10n_shared.cpp). At file scope: the shared copy has external linkage.
+#include "l10n_builtin.h"
+#include "l10n_catalogs.h"
 
 namespace {
 
@@ -36,17 +42,6 @@ const char* const BUILD_LANGUAGE = "ja";
 const char* const BUILD_LANGUAGE = "en";
 #endif
 
-struct L10nPair {
-    const char* english;
-    const char* text;
-};
-struct L10nBuiltin {
-    const char* code;
-    const char* name;
-    const L10nPair* pairs;
-    int count;
-};
-#include "l10n_catalogs.h"
 
 struct Language {
     std::string code, name;
@@ -263,9 +258,9 @@ bool sameCode(std::string_view a, std::string_view b) {
 
 // The player's catalogs: <save folder>/lang/*.po (XG_LANG_DIR overrides).
 void readPlayerCatalogs() {
-    const char* env = SDL_getenv("XG_LANG_DIR");
+    const char* env = envTextOf(SDL_getenv("XG_LANG_DIR"));
     std::string dir;
-    if (env != nullptr && env[0] != '\0') {
+    if (env != nullptr) {
         if (!strcmp(env, "none")) return;
         dir = env;
         if (dir.back() != '/' && dir.back() != '\\') dir += '/';
@@ -393,8 +388,8 @@ void init() {
         settingsDescribe("ui_language", "ui_language: auto (default, uses system language preferences), or a catalog "
                                         "code such as en, fr, pt-BR, or zh-Hant");
         load();
-        const char* log = SDL_getenv("XG_L10N_MISSING");
-        if (log != nullptr && log[0] != '\0') st.missingLog = fopen(log, "a");
+        const char* log = envTextOf(SDL_getenv("XG_L10N_MISSING"));
+        if (log != nullptr) st.missingLog = fopen(log, "a");
     });
 }
 

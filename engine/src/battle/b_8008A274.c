@@ -7,10 +7,8 @@
 #include "main/dialog.h"
 #include "main/debug_font.h"
 #include "battle/battle.h"
-#ifdef PLATFORM_PC
 #include "pc_arena.h"
 #include "main/sound.h"
-#endif
 
 extern sBattle800cdd40 partyBattleStats[3];
 extern sBattle800CEF10 mechaBattleStats[3];
@@ -171,8 +169,6 @@ void freeBattleRenderStruct2(u8);
 void setDamageDone(u8);
 void applyChangeToHpOrMp(u8);
 
-void pcVersusViewTick(void); /* port/src/game/battle/mirror.c: player 2's status bar, a vblank on */
-
 /* 72 263 260] */
 void battleUpdateInputs_mode1(u8 arg0) {
     sBattleVar0* p;
@@ -204,7 +200,7 @@ void battleUpdateInputs_mode1(u8 arg0) {
             }
         }
     }
-    pcVersusViewTick(); /* a mirror match: player 2's status bar's time bar steps and highlight, as above */
+    PC_ONLY(pcVersusViewTick()); /* a mirror match: player 2's status bar's time bar steps and highlight, as above */
     switch (battleMenuScrollRequest) {
     case 1:
     case 3:
@@ -418,14 +414,12 @@ void battleUpdateInputs(s32 arg0) {
 }
 
 void battleSoundEffect(u8 id) {
-#ifdef PLATFORM_PC
     /* Both peers schedule the same cue. Only the player choosing hears the
      * menu clicks (4C-4F) and the start-of-turn chime (5A). */
     if (((id >= 0x4C && id <= 0x4F) || id == 0x5A) && pcVersusPrivateSelection()) {
         pcPlaySoundEffectAtVolume((gBattleCurrentSoundEffectSeq->u14.m14_id << 16) | id, 0);
         return;
     }
-#endif
     playSoundEffect((gBattleCurrentSoundEffectSeq->u14.m14_id << 16) | id);
 }
 

@@ -634,9 +634,7 @@ void executeBattleCode_copyMonsterToSlot(u8 dest, u8 idx, u8 target) {
     unknownMonsterStatus0[dest - 3].m0_hasWhenAttackedScript = unknownMonsterStatus0[src - 3].m0_hasWhenAttackedScript;
     unknownMonsterStatus0[dest - 3].m1_hasEndOfTurnScript = unknownMonsterStatus0[src - 3].m1_hasEndOfTurnScript;
     memmove(&battleEntities.m0_entities[dest], &battleEntities.m0_entities[src], 0x170);
-#ifdef PLATFORM_PC
-    pcGameplayEnemyCopied(dest, src);
-#endif
+    PC_ONLY(pcGameplayEnemyCopied(dest, src));
     battleCurrentDamages[battleVar2->m2DA_indexInBattleVar48].m3A_animationParam = src;
     battleCurrentDamages[battleVar2->m2DA_indexInBattleVar48].m47_battleAnimationToPlay = 0xFB;
     battleCurrentDamages[battleVar2->m2DA_indexInBattleVar48].m23_battleEntityIndex = dest;

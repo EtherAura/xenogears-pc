@@ -11,10 +11,15 @@
  * The other executable is looked for beside this one (SDL_GetBasePath: a
  * distributed folder holds both), then, for a build run from the repository,
  * in the sibling build directory (build/pc/release and build/pc/enhanced,
- * -jp for the JP builds). POSIX replaces the process (execv: same pid, same
- * standard streams, the harness's timeouts and signals still land); Windows
- * starts the other executable with the same arguments and inherited streams,
- * waits for it and exits with its code.
+ * -jp for the JP builds). At the start, with nothing of the game running yet,
+ * POSIX replaces the process (execv: same pid, same standard streams, the
+ * harness's timeouts and signals still land); Windows starts the other
+ * executable with the launch arguments and inherited streams, waits for it and
+ * exits with its code. A restart later (the setup screen, F1 > System >
+ * Engine) is a quit (quit.c): what runs is shut down, the exit handlers write
+ * what they keep, and the other engine starts as a new process that waits for
+ * this one's end (engineStartAfter, engineWaitForStarter). What each passes on
+ * is engine.h's carry list.
  *
  * One executable with both engines (port/CMakeLists.txt XG_ENGINE=both, the
  * build that is handed out; XG_ENGINE_BOTH here): each engine is a part of the
@@ -55,13 +60,29 @@
 #include "android.h"
 #include "net.h"
 #include "settings.h"
+#include "system.h"
+#include "env.h"
+
+/* This part's release and the other one's (XG_RELEASE_PICK's words). */
+#ifdef VERSION_JP
+#define OTHER_RELEASE "us"
+#define THIS_RELEASE "jp"
+#else
+#define OTHER_RELEASE "jp"
+#define THIS_RELEASE "us"
+#endif
 
 #ifndef XG_ENGINE_ENHANCED
 #define XG_ENGINE_ENHANCED 0
 #endif
 
-static int argcSaved;
-static char** argvSaved;
+static int launchCount;       /* engineInit: the launch arguments as given (the start's hand-over) */
+static char** launchArgs;
+static int carryCount;        /* the same without the one-shot options (a restart's) */
+static char** carryArgs;
+static int restartInto = -1;  /* engineRestart: the engine the quit then starts */
+static int restartSetup;      /* engineRestartRelease: the other release's setup screen, on this folder */
+static char restartFolder[4096];
 static char note[1024];
 static char found[4096];
 
@@ -97,7 +118,7 @@ static int exists(const char* path) {
 }
 
 #if defined(XG_ENGINE_BOTH) && !defined(__ANDROID__)
-/* This executable's own file: both engines are in it. By its real name where the system has one
+/* This executable's own file: both engines are in it (and with XG_BOTH_RELEASES both releases). By its real name where the system has one
  * (Linux: /proc/self/exe's target; started as /proc/self/exe the process would be called "exe"). */
 static const char* selfExecutable(void) {
     static char self[4096];
@@ -118,7 +139,7 @@ static const char* selfExecutable(void) {
 const char* engineExecutable(int e) {
 #ifdef __ANDROID__
     /* The engine's game library, when the app carries it. */
-    const char* carried = SDL_getenv("XG_ANDROID_ENGINES");
+    const char* carried = envTextOf(SDL_getenv("XG_ANDROID_ENGINES"));
     if (carried == NULL || strstr(carried, engineName(e)) == NULL) return NULL;
 #ifdef VERSION_JP
     snprintf(found, sizeof found, "libxenogears-%sjp.so", e == ENGINE_ENHANCED ? "enhanced-" : "");
@@ -213,10 +234,47 @@ char* enginePackDir(const char* name, char* out, unsigned long size) {
 #endif
 }
 
-void engineInit(int argc, char** argv) {
-    argcSaved = argc;
-    argvSaved = argv;
+/* main's options that act once (main.c): --setup opens the setup screen, --menu the pre-game menu. */
+static int oneShot(const char* arg) {
+    return strcmp(arg, "--setup") == 0 || strcmp(arg, "--menu") == 0;
 }
+
+void engineInit(int argc, char** argv) {
+    /* Copies of the pointers: main takes its options off its own (netplayArgs writes into it), and an
+     * executable with both engines frees the copy it gave this entry (launcher/engines.c). */
+    char** both = argc > 0 ? calloc(2 * ((size_t)argc + 1), sizeof *both) : NULL;
+    if (both == NULL) return; /* a hand-over then passes no arguments */
+    launchArgs = both;
+    carryArgs = both + argc + 1;
+    launchArgs[launchCount++] = carryArgs[carryCount++] = argv[0];
+    /* main's options come first, before the disc (main.c), and none come after --netplay's
+     * (netplayArgs refuses them): the carry list leaves only main's one-shot ones out. */
+    int options = argc > 1 && strcmp(argv[1], "--netplay") != 0;
+    for (int i = 1; i < argc; i++) {
+        launchArgs[launchCount++] = argv[i];
+        if (options && oneShot(argv[i])) continue;
+        if (options && strcmp(argv[i], "--state") == 0 && i + 1 < argc) {
+            carryArgs[carryCount++] = argv[i++];
+            launchArgs[launchCount++] = argv[i];
+        } else if (options && strcmp(argv[i], "--extras") != 0) {
+            options = 0; /* the disc, or what main refuses */
+        }
+        carryArgs[carryCount++] = argv[i];
+    }
+}
+
+#ifndef __ANDROID__ /* the app's restart takes its arguments from its intent */
+/* A new process's argument list: exe, then args after its first (count in all); exe alone when
+ * engineInit had none. NULL without memory; the caller frees it. */
+static const char** argumentsFor(const char* exe, char* const* args, int count) {
+    if (args == NULL) count = 1;
+    const char** list = calloc((size_t)count + 1, sizeof *list);
+    if (list == NULL) return NULL;
+    list[0] = exe;
+    for (int i = 1; i < count; i++) list[i] = args[i];
+    return list;
+}
+#endif
 
 const char* engineNote(void) {
     return note;
@@ -233,10 +291,8 @@ static void handOver(const char* exe, int e) {
     (void)exe;
     androidRestart(); /* the app again, in a new process: its loader picks the library */
 #elif defined(_WIN32)
-    const char** args = calloc((size_t)argcSaved + 1, sizeof *args);
+    const char** args = argumentsFor(exe, launchArgs, launchCount);
     if (args == NULL) return;
-    args[0] = exe;
-    for (int i = 1; i < argcSaved; i++) args[i] = argvSaved[i];
     SDL_Environment* env = SDL_CreateEnvironment(true);
     SDL_PropertiesID props = SDL_CreateProperties();
     if (env == NULL || props == 0) {
@@ -262,18 +318,16 @@ static void handOver(const char* exe, int e) {
     SDL_DestroyProcess(p);
     exit(code);
 #else
-    char** args = calloc((size_t)argcSaved + 1, sizeof *args);
+    const char** args = argumentsFor(exe, launchArgs, launchCount);
     if (args == NULL) return;
-    args[0] = (char*)exe;
-    for (int i = 1; i < argcSaved; i++) args[i] = argvSaved[i];
     setenv("XG_ENGINE_LAUNCHED", "1", 1);
 #ifdef XG_ENGINE_BOTH
     char picked[32] = "";
-    const char* pick = getenv("XG_ENGINE_PICK");
+    const char* pick = envText("XG_ENGINE_PICK");
     if (pick != NULL) snprintf(picked, sizeof picked, "%s", pick);
     setenv("XG_ENGINE_PICK", engineName(e), 1);
 #endif
-    execv(exe, args);
+    execv(exe, (char* const*)args);
 #ifdef XG_ENGINE_BOTH
     if (picked[0] != '\0') setenv("XG_ENGINE_PICK", picked, 1);
     else unsetenv("XG_ENGINE_PICK");
@@ -288,7 +342,7 @@ int enginePass(void) {
     int want = engineSetting();
     /* Whoever picked this engine on purpose (XG_ENGINE_PICK: a restart into it, a game's child)
      * is not passed on; engineRedirect then says why the setting's engine is not running. */
-    const char* pick = getenv("XG_ENGINE_PICK");
+    const char* pick = envText("XG_ENGINE_PICK");
     int picked = pick != NULL && SDL_strcasecmp(pick, engineName(engineThis())) == 0;
     if (want < 0 || want == engineThis() || picked) {
         if (!picked) { /* staying: what this game starts runs this engine too */
@@ -310,12 +364,13 @@ int enginePass(void) {
 int engineStartAfter(const char* exe) {
 #ifdef __ANDROID__
     (void)exe;
+    androidRestart(); /* the app again, in a new process: this one ends there */
     return 0;
 #else
-    const char** args = calloc((size_t)argcSaved + 1, sizeof *args);
+    /* The other release's setup screen (engineRestartRelease): --setup alone, its starting disc saved. */
+    static char* const setupArgs[] = {"xenogears", "--setup"};
+    const char** args = restartSetup ? argumentsFor(exe, setupArgs, 2) : argumentsFor(exe, carryArgs, carryCount);
     if (args == NULL) return 0;
-    args[0] = exe;
-    for (int i = 1; i < argcSaved; i++) args[i] = argvSaved[i];
     char pid[32];
 #ifdef _WIN32
     snprintf(pid, sizeof pid, "%lu", (unsigned long)GetCurrentProcessId());
@@ -328,6 +383,15 @@ int engineStartAfter(const char* exe) {
     if (env != NULL && props != 0) {
         SDL_SetEnvironmentVariable(env, "XG_ENGINE_LAUNCHED", "1", true);
         SDL_SetEnvironmentVariable(env, "XG_WAIT_FOR_PID", pid, true);
+#ifdef XG_ENGINE_BOTH
+        /* A restart into the other engine: this file again, as that engine (launcher/engines.c);
+         * anything else started here runs this one (enginePass set it in this process). */
+        if (restartInto >= 0) SDL_SetEnvironmentVariable(env, "XG_ENGINE_PICK", engineName(restartInto), true);
+#endif
+        if (restartSetup) {
+            SDL_SetEnvironmentVariable(env, "XG_RELEASE_PICK", OTHER_RELEASE, true);
+            if (restartFolder[0]) SDL_SetEnvironmentVariable(env, "XG_SETUP_FOLDER", restartFolder, true);
+        }
         SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args);
         SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
         SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
@@ -347,9 +411,8 @@ int engineStartAfter(const char* exe) {
 }
 
 void engineWaitForStarter(void) {
-    const char* v = getenv("XG_WAIT_FOR_PID");
-    if (v == NULL || v[0] == '\0') return;
-    long pid = strtol(v, NULL, 10);
+    long pid = envInt("XG_WAIT_FOR_PID", -1);
+    if (pid < 0) return;
 #ifdef _WIN32
     HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
     if (h != NULL) {
@@ -372,14 +435,14 @@ void engineRedirect(void) {
     if (want < 0 || want == engineThis()) return;
 #ifdef __ANDROID__
     /* The loader was asked for this engine and loaded the other: a restart would do the same. */
-    const char* asked = SDL_getenv("XG_ANDROID_ENGINE_ASKED");
+    const char* asked = envTextOf(SDL_getenv("XG_ANDROID_ENGINE_ASKED"));
     if (asked != NULL && SDL_strcasecmp(asked, engineName(want)) == 0) {
         snprintf(note, sizeof note, "The %s engine is not part of this app", engineTitle(want));
         fprintf(stderr, "engine: %s; running the %s engine\n", note, engineTitle(engineThis()));
         return;
     }
 #endif
-    if (SDL_getenv("XG_ENGINE_LAUNCHED") != NULL) {
+    if (envFlagOf(SDL_getenv("XG_ENGINE_LAUNCHED"))) {
         snprintf(note, sizeof note, "Started by the %s engine: staying here", engineTitle(engineThis()));
         fprintf(stderr, "engine: %s\n", note);
         return;
@@ -404,12 +467,56 @@ void engineRedirect(void) {
     fprintf(stderr, "engine: %s; running the %s engine\n", note, engineTitle(engineThis()));
 }
 
+/* quit.c's quitRequestStart (system.h), weak: tests link this file without the quit
+ * (updateinstalltest, the pack tests). */
+#pragma weak quitRequestStart
+
+/* ---- the other release (US <-> JP) ------------------------------------------------------------ */
+
+const char* engineOtherRelease(void) {
+#if defined(XG_BOTH_RELEASES) && !defined(__ANDROID__)
+    return selfExecutable(); /* both releases are parts of this file (launcher/engines.c) */
+#else
+    return NULL;
+#endif
+}
+
+int engineReleasePass(void) {
+#if defined(XG_BOTH_RELEASES) && !defined(__ANDROID__)
+    /* Whoever picked this release on purpose (XG_RELEASE_PICK: a restart into it, the launcher's
+     * hand-over) is not passed on: this release's setup then says the disc is not its own. */
+    const char* pick = envText("XG_RELEASE_PICK");
+    if (pick != NULL && SDL_strcasecmp(pick, THIS_RELEASE) == 0) return 0;
+    fprintf(stderr, "engine: the starting disc is the %s release's\n", OTHER_RELEASE);
+    settingsAbandon(); /* the other release's part reads and keeps the settings from here on */
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+int engineRestartRelease(const char* setupFolder) {
+    const char* exe = engineOtherRelease();
+    if (exe == NULL || quitRequestStart == NULL) return 0;
+    settingsSave();
+    fprintf(stderr, "engine: the %s release's setup, %s\n", OTHER_RELEASE, exe);
+    restartSetup = 1;
+    snprintf(restartFolder, sizeof restartFolder, "%s", setupFolder ? setupFolder : "");
+    quitRequestStart(exe);
+    return 1;
+}
+
 int engineRestart(int e) {
     const char* exe = engineExecutable(e);
-    if (exe == NULL) return 0;
+    if (exe == NULL || quitRequestStart == NULL) {
+        fprintf(stderr, "engine: the %s engine cannot be started from here; running the %s engine\n", engineTitle(e),
+                engineTitle(engineThis()));
+        return 0;
+    }
     engineSetSetting(e);
-    settingsSave();
+    settingsSave(); /* now: should the quit not come, the choice still holds at the next launch */
     fprintf(stderr, "engine: restarting into the %s engine, %s\n", engineTitle(e), exe);
-    handOver(exe, e);
-    return 0;
+    restartInto = e;
+    quitRequestStart(exe);
+    return 1;
 }

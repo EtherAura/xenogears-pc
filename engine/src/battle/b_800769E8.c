@@ -3,9 +3,7 @@
  * battle.cpp: battleSetupStringInPolyFT4*, setupStringsForMonsterNames,
  * executeBattleCode_*). 0x800769E8-0x80079674; gcc-2.6.3-psx, ASPSX 2.34.
  */
-#ifdef PLATFORM_PC
 #include "pc_arena.h"
-#endif
 #include "common.h"
 #include "pc_gameplay.h"
 #include "psyq.h"
@@ -502,16 +500,10 @@ void executeBattleCode_finalizeDamageEntry(u8 entity, u8 idx) {
 }
 
 void executeBattleCode_showMonsterName(u8 idx, u8 entity) {
-#ifdef PLATFORM_PC
     if (battleTickMain_var0 >= sizeof(previousEntityTurn.m8_nameLabels) / sizeof(previousEntityTurn.m8_nameLabels[0])) return;
-#endif
     if (battleTickMain_var0 < 9) {
         previousEntityTurn.m8_nameLabels[battleTickMain_var0].m5E_currentMonsterNameStringWidth = renderString(
-#ifdef PLATFORM_PC
             pcVersusMoveText(entity, idx),
-#else
-            getDialogParamPointer(currentBattleSpecificStrings, battleScriptContext[idx].m3_nameIndex),
-#endif
             previousEntityTurn.m8_nameLabels[battleTickMain_var0].m58_ramBufferFromMonsterName, 0x39, battleTickMain_var0 & 1);
         loadImageSync(&previousEntityTurn.m8_nameLabels[battleTickMain_var0].m50_monsterNameVRamRect, previousEntityTurn.m8_nameLabels[battleTickMain_var0].m58_ramBufferFromMonsterName);
         battleCurrentDamages[battleVar2->m2DA_indexInBattleVar48].m23_battleEntityIndex = entity;
@@ -592,9 +584,7 @@ void executeBattleCode_playAnimation(u8 entity, u8 idx, u8 target) {
 }
 
 void executeBattleCode_setMonsterRestoreMask(u8 entity, u8 idx, u8 target) {
-#ifdef PLATFORM_PC
     if (pcArenaRosterActive()) return; /* the match keeps its approved slots */
-#endif
     bBattleTickMode0 = battleScriptContext[idx].m6_mask;
 }
 
@@ -610,9 +600,7 @@ void executeBattleCode_copyMonsterToSlot(u8 dest, u8 idx, u8 target) {
     s32 i;
     u8 src;
 
-#ifdef PLATFORM_PC
     if (pcArenaRosterActive()) return; /* the match keeps its approved slots */
-#endif
     for (i = 0; i < 11; i++) {
         if (bitmaskCharacterCheck(battleScriptContext[idx].m6_mask, i)) {
             src = i;
@@ -627,7 +615,7 @@ void executeBattleCode_copyMonsterToSlot(u8 dest, u8 idx, u8 target) {
     unknownMonsterStatus0[dest - 3].m0_hasWhenAttackedScript = unknownMonsterStatus0[src - 3].m0_hasWhenAttackedScript;
     unknownMonsterStatus0[dest - 3].m1_hasEndOfTurnScript = unknownMonsterStatus0[src - 3].m1_hasEndOfTurnScript;
     memmove(&battleEntities.m0_entities[dest], &battleEntities.m0_entities[src], 0x170);
-    pcGameplayEnemyCopied(dest, src);
+    PC_ONLY(pcGameplayEnemyCopied(dest, src));
     battleCurrentDamages[battleVar2->m2DA_indexInBattleVar48].m3A_animationParam = src;
     battleCurrentDamages[battleVar2->m2DA_indexInBattleVar48].m47_battleAnimationToPlay = 0xFB;
     battleCurrentDamages[battleVar2->m2DA_indexInBattleVar48].m23_battleEntityIndex = dest;

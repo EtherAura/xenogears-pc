@@ -21,9 +21,8 @@ int movieVideoAvailable(void);
 /* Open a WebM file with an AV1 video track; NULL and err when it cannot. */
 MovieVideo* movieVideoOpen(const char* path, char* err, size_t errCap);
 void movieVideoClose(MovieVideo* v);
-/* Its frames, their size, frame i's time from the first frame's (ns). */
+/* Its frames, frame i's time from the first frame's (ns). */
 int movieVideoFrames(const MovieVideo* v);
-void movieVideoSize(const MovieVideo* v, int* w, int* h);
 int64_t movieVideoTime(const MovieVideo* v, int i);
 /* The frame shown at time t (ns from the first frame): the last one that
  * starts at or before it; -1 before the first. */

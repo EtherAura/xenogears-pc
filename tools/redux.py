@@ -54,8 +54,10 @@ import subprocess
 import sys
 import time
 import urllib.parse
-import zlib
 from pathlib import Path
+
+import png
+import xgrun
 
 
 def _find_root() -> Path:
@@ -71,7 +73,6 @@ HERE = Path(__file__).resolve().parent
 DEFAULT_BIN = ROOT / "tools/toolchain/pcsx-redux/bin/pcsx-redux"
 DEFAULT_RUNDIR = ROOT / "work/redux"
 HARNESS_LUA = HERE / "redux_harness.lua"
-DISC_NAMES = {"us": "USA", "jp": "Japan"}
 SESSION = "redux.json"
 MAX_REQUEST_LINE = 200   # PCSX-Redux parses each 256-byte read's URL on its own
 
@@ -122,15 +123,7 @@ def resolve_address(text: str, ver: str, modules: list[str]) -> int:
 # ---------------------------------------------------------------------- png --
 
 def write_png(path: Path, width: int, height: int, rgb_rows: list[bytes]) -> None:
-    def chunk(tag: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
-
-    raw = b"".join(b"\x00" + row for row in rgb_rows)
-    png = (b"\x89PNG\r\n\x1a\n"
-           + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(raw, 6))
-           + chunk(b"IEND", b""))
-    path.write_bytes(png)
+    png.write(path, width, height, rgb_rows, png.RGB, level=6)
 
 
 _BGR555 = None
@@ -391,8 +384,7 @@ def pid_alive(pid: int) -> bool:
 
 
 def disc_image(ver: str, disc: int) -> Path:
-    name = f"Xenogears ({DISC_NAMES[ver]}) (Disc {disc})"
-    return ROOT / "bin" / name / f"{name}.cue"
+    return xgrun.disc_image(ver, disc, root=ROOT)
 
 
 def start(rundir: Path = DEFAULT_RUNDIR, port: int = 8095, iso: Path | None = None, bios: Path | None = None,
@@ -651,7 +643,7 @@ def _screenshot(client: Redux, path: Path) -> str:
     if not data.startswith(b"\x89PNG"):
         raise ReduxError("not a PNG")
     path.write_bytes(data)
-    w, h = struct.unpack(">II", data[16:24])
+    w, h = png.header(data)[:2]
     return f"{w}x{h} (0x0 until the GPU shows something)"
 
 
@@ -689,7 +681,7 @@ def _bp_roundtrip(client: Redux, addr: int) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--rundir", type=Path, default=DEFAULT_RUNDIR, help="run directory (default work/redux)")
-    ap.add_argument("--ver", choices=sorted(DISC_NAMES), default="us")
+    ap.add_argument("--ver", choices=sorted(xgrun.REGIONS), default="us")
     ap.add_argument("--redux-bin", type=Path, default=Path(os.environ.get("PCSX_REDUX", DEFAULT_BIN)))
     sub = ap.add_subparsers(dest="cmd", required=True)
 

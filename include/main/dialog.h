@@ -75,6 +75,18 @@ typedef struct {
     /* 0x8C */ DialogQueue* m8C_queue;
 } DialogWindow18; /* 0x90 */
 
+#ifdef PLATFORM_PC
+/* The text each window prints, for the button symbols
+ * (port/src/game/main/dialog_buttons.c; defined in dialog.c). */
+#define PC_BUTTON_TEXTS 8
+typedef struct {
+    const DialogWindow18* window;
+    const u8* text;
+} PcDialogButtonText;
+extern PcDialogButtonText pcButtonText[PC_BUTTON_TEXTS];
+extern u32 pcButtonTextNext;
+#endif
+
 /* Globals (bss outside dialog.c; Noah names in comments). */
 extern u16 textSpriteMode0;          /* textSpriteMode0 (CLUT for even lines) */
 extern u16 textSpriteMode1;          /* textSpriteMode1 (CLUT for odd lines) */

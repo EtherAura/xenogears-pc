@@ -18,6 +18,7 @@
 #include "field_mecha/mecha.h"
 #include "pc_gameplay.h"
 #include "pc_perfectworks.h"
+#include "pc_game.h"
 
 extern s32 continueWorldmapLoop;
 extern s32 exitWorldMapMode;
@@ -295,9 +296,6 @@ typedef struct {
     /* 0x4C */ s32 m4C_flag;
 } SkyScratch;
 
-void pcWideWorldmapSkyBand(s32 band, SVECTOR* v, POLY_G4* p);
-void pcWideWorldmapCloudBand(SVECTOR* v, POLY_FT4* left, POLY_FT4* right, OTag* ot);
-
 /* sky gradient render (RotTransPers4) */
 void drawWorldmapSkyGradient(void) {
     s32 i;
@@ -318,7 +316,7 @@ void drawWorldmapSkyGradient(void) {
         z = RotTransPers4(&v[0], &v[1], &v[2], &v[3], (s32*)&p->x0, (s32*)&p->x1, (s32*)&p->x2, (s32*)&p->x3,
                           &sp->m48_p, &sp->m4C_flag);
         if (sp->m4C_flag >= 0) {
-            pcInterpolationKeyType(worldmapSkyGradientPolys, worldmapSkyGradientPolys, i, p, PC_INTERP_MODEL);
+            PC_ONLY(pcInterpolationKeyType(worldmapSkyGradientPolys, worldmapSkyGradientPolys, i, p, PC_INTERP_MODEL));
             addPrim(&pCurrentWorldmapRenderingStruct->m70_OT[z >> gDepthDivider], p);
             /* Pieces beside the band for the wide picture (port/src/game/worldmap/wide.c). */
             pcWideWorldmapSkyBand(i, v, p);
@@ -473,7 +471,7 @@ void worldmapRenderMinimap(void) {
         gte_ldv3(&v[0], &v[1], &v[2]);
         gte_rtpt();
         gte_stsxy3(&p->x0, &p->x1, &p->x2);
-        pcInterpolationKeyType(worldmapMinimapRadar, worldmapMinimapRadar, i, p, PC_INTERP_MODEL);
+        PC_ONLY(pcInterpolationKeyType(worldmapMinimapRadar, worldmapMinimapRadar, i, p, PC_INTERP_MODEL));
         addPrim(pCurrentWorldmapRenderingStruct->m70_OT, p);
     }
     addPrim(pCurrentWorldmapRenderingStruct->m70_OT, &worldmapMinimapDrTpage);
@@ -1037,7 +1035,7 @@ s32 rollWorldmapRandomEncounter(VECTOR* pos, s32 scenario) {
     } while (r > 0);
     battleConfigs = worldmapFile1Buffer_2C_data[zone]->m0_battleSetup;
     requestedBattleConfig = k;
-    pcGameplayRandomBattle(k); /* a random battle, for the reward settings */
+    PC_ONLY(pcGameplayRandomBattle(k)); /* a random battle, for the reward settings */
     return 1;
 }
 
@@ -1135,7 +1133,7 @@ void runWorldmapPause(void) {
     resumeMusic();
     DrawSync(0);
     VSync(0);
-    pcWideKeepMargins(0);
+    PC_ONLY(pcWideKeepMargins(0));
     setRECT(&rect, 0, 0, 0x140, 0xD8);
     MoveImage(&rect, 0, 0xD8);
     PutDispEnv(&worldmapRenderingStructs[worldmapOddOrEven].m5C_DispEnv);
@@ -1179,7 +1177,7 @@ void waitWorldmapControllerReconnect(void) {
     resumeMusic();
     DrawSync(0);
     VSync(0);
-    pcWideKeepMargins(0);
+    PC_ONLY(pcWideKeepMargins(0));
     setRECT(&rect, 0, 0, 0x140, 0xD8);
     MoveImage(&rect, 0, 0xD8);
     PutDispEnv(&worldmapRenderingStructs[worldmapOddOrEven].m5C_DispEnv);
@@ -1247,7 +1245,6 @@ void pcWm60Cut(void);
 void pcWm60ParticlesBefore(void);
 void pcWm60ParticlesMid(void);
 void pcWm60ParticlesAfter(void);
-void portWorldmapSweepRender(s32 frame, s32 tick);
 static void pcWm60SceneBegin(s32 offTick) {
     if (!offTick) {
         pcWm60SceneTicked();

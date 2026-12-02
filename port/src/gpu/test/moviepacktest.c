@@ -32,8 +32,6 @@
 #include "gpu/webm.h"
 #include "test/env.h"
 
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 
 static int checks, failures;
 #include "test/check.h"

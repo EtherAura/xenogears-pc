@@ -84,7 +84,8 @@ def build(tmp, objects_only):
 
     if objects_only:
         return
-    (tmp / "bounds.inc").write_text("\n".join(pc_link.module_bounds(["field", "battle"], True)))
+    (tmp / "bounds.inc").write_text("\n".join(pc_link.module_bounds(["field", "battle"], True,
+                                                                    pc_link.PORT_MODULES_HEADER.as_posix())))
     (tmp / "copies.inc").write_text("".join(copy_rows))
     source = tmp / "source.bin"
     source.write_bytes(b"".join(images.values()))

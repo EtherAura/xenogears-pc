@@ -144,7 +144,7 @@ s32 processBattleEnvTextures(sptr* textures) {
     battleEnvTextureRectY = minY;
     battleEnvTextureRectW = maxX - minX;
     battleEnvTextureRectH = maxY - minY;
-    freeHeap(textures);
+    PC_ONLY(freeHeap(textures));
     return battleEnvTextureRectW * battleEnvTextureRectH;
 }
 

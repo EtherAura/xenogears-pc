@@ -50,6 +50,7 @@
 
 #include "cd/cd_internal.h"
 #include "files.h"
+#include "system/env.h"
 
 #define USER_SIZE 2048
 #define FORM2_SIZE 2336 /* a stream's size counts its sectors so */
@@ -240,7 +241,7 @@ static void scanStream(XgGalleryScan* sc, int discIndex, int s) {
     Disc* d = &sc->discs[discIndex];
     int lba = 0, size = 0, group = 0;
     int found = xgDiscGameLookup(d->disc, MOVIE_DIR, s + 2, &lba, &size, &group);
-    if (getenv("XG_GALLERY_LOG") != NULL) {
+    if (envFlag("XG_GALLERY_LOG")) {
         fprintf(stderr, "gallery: disc %d stream %d: lookup %d lba %d size %d\n", discIndex + 1, s, found, lba, size);
     }
     if (!found || size <= 0) {

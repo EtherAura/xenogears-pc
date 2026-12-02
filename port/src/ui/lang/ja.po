@@ -7869,9 +7869,12 @@ msgstr "(変更 %d 件)"
 
 #: port/src/ui/options.cpp
 msgid ""
-"Restores every port setting to its default value (disc paths, BIOS and "
-"saves stay untouched)."
-msgstr "移植版の設定をすべて標準の値に戻します(ディスクのパス、BIOS、セーブはそのままです)。"
+"Restores every setting whose description says it is changed from the "
+"default, except Fullscreen. Disc and BIOS images, pack folders, the "
+"interface language and saves stay as they are."
+msgstr ""
+"標準から変わっていると説明に出ている設定を、フルスクリーンを除いてすべて標準に戻します。ディスクと BIOS "
+"のイメージ、パックのフォルダ、設定画面の言語、セーブはそのままです。"
 
 #: port/src/ui/options.cpp
 #, c-format
@@ -8408,13 +8411,11 @@ msgstr ""
 "ハードウェアによる描画順序の制御を常に優先します。ほかの GPU "
 "では「自動」が高速タイル読み出し、次にコンピュートによる順序制御を選びます。代替処理には GPU メモリーを約 24 MiB 使用します。"
 
-#: port/src/ui/sections.cpp
-msgid "Sleep"
-msgstr "スリープ"
+#~ msgid "Sleep"
+#~ msgstr "スリープ"
 
-#: port/src/ui/sections.cpp
-msgid "Spin"
-msgstr "スピン"
+#~ msgid "Spin"
+#~ msgstr "スピン"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11144,10 +11145,6 @@ msgid "Disc images"
 msgstr "ディスクイメージ"
 
 #: port/src/ui/sections.cpp
-msgid "Disc setup"
-msgstr "ディスク設定"
-
-#: port/src/ui/sections.cpp
 msgid "Game setup"
 msgstr "ゲーム設定"
 
@@ -11193,15 +11190,6 @@ msgstr "なし"
 #, c-format
 msgid "%s Disc %d: %s"
 msgstr "%s ディスク %d: %s"
-
-#: port/src/ui/sections.cpp
-#, c-format
-msgid "Disc %d is ready for swapping."
-msgstr "ディスク %d も入れ替えに使えます。"
-
-#: port/src/ui/sections.cpp
-msgid "Choose which disc to start with."
-msgstr "最初に使うディスクを選びます。"
 
 #: port/src/ui/sections.cpp
 msgid "Browse or type a folder path and press Enter."
@@ -11270,15 +11258,6 @@ msgid ""
 msgstr "ムービーの音声と字幕です。日本語音声の字幕は、このメニューの言語で表示されます。"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Japanese voices need your Japanese discs: none was found beside your discs. "
-"Put them in the disc folder, or add them later under F1 > Audio > Japanese "
-"audio."
-msgstr ""
-"日本語音声には日本語版ディスクが必要ですが、お使いのディスクのそばに見つかりませんでした。ディスクのフォルダに入れるか、あとで F1 > サウンド > "
-"日本語版の音声 で追加してください。"
-
-#: port/src/ui/sections.cpp
 msgid "Your Japanese discs were found."
 msgstr "日本語版ディスクが見つかりました。"
 
@@ -11310,15 +11289,6 @@ msgstr "イメージフォルダ"
 msgctxt "button"
 msgid "Search"
 msgstr "検索"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The folder your Xenogears images are in: it and the folders directly in it "
-"are searched (a folder for each disc is fine). Browse lists folders here; "
-"Search finds the images."
-msgstr ""
-"ゼノギアスのイメージがあるフォルダ: "
-"そのフォルダと、すぐ下のフォルダを探します(ディスクごとのフォルダでも大丈夫)。「選ぶ」でここのフォルダを一覧し、「検索」でイメージを探します。"
 
 #: port/src/ui/sections.cpp
 msgid "Found"
@@ -11574,6 +11544,10 @@ msgid "This version only"
 msgstr "このバージョンのみ"
 
 #: port/src/ui/states.cpp
+msgid "This run only"
+msgstr "この起動中のみ"
+
+#: port/src/ui/states.cpp
 #, c-format
 msgid "Loads from %d s earlier"
 msgstr "%d 秒前からロード"
@@ -11671,26 +11645,59 @@ msgstr ""
 msgid ""
 "A save state is the whole game at a moment: loading it goes back there "
 "exactly. Loading never changes the memory cards: saves made since stay on "
-"them, and the game reads the cards again. A slot saves at once, anywhere, "
-"and loads exactly in this version. Other compatible versions resume it from "
-"the last point they can, a little earlier (in a movie or a long scene: from "
-"before it). Older saves marked \"This version only\" load in the build that "
-"saved them. Keep long-term progress on memory cards."
+"them, and the game reads the cards again. A slot saves at once, anywhere. A "
+"state this installation saved loads exactly as it was. One from anywhere "
+"else (another computer, another version, a download) is converted and "
+"resumes from the last point it can, a little earlier (in a movie or a long "
+"scene: from before it), or is refused if it cannot be converted: a state is "
+"as trusted as a program. Older saves marked \"This version only\" load in "
+"the build that saved them. Keep long-term progress on memory cards."
 msgstr ""
 "ステートセーブはある瞬間のゲーム全体です: ロードするとそのときへそのままもどります。ロードでメモリーカードは変わりません: "
-"その後のセーブはカードに残り、ゲームはカードを読み直します。スロットへはどこでもすぐにセーブでき、このバージョンではそのままロードできます。互換性のあるほかのバージョンでは、再開できる最後の地点(少し前)から再開します(ムービーや長いシーンの途中なら、その前から)。「このバージョンのみ」と表示される古いステートは、セーブしたビルドでロードできます。長く残す進み具合はメモリーカードにセーブしてください。"
+"その後のセーブはカードに残り、ゲームはカードを読み直します。スロットへはどこでもすぐにセーブできます。このインストールでセーブしたステートは、そのままロードできます。ほかの場所(別のコンピューター、別のバージョン、ダウンロード)から来たステートは変換して、再開できる最後の地点(少し前)から再開します(ムービーや長いシーンの途中なら、その前から)。変換できないものは使えません: ステートのロードには、プログラムの実行と同じだけの信用が必要です。「このバージョンのみ」と表示される古いステートは、セーブしたビルドでロードできます。長く残す進み具合はメモリーカードにセーブしてください。"
 
 #: port/src/ui/states.cpp
 msgid ""
 "A save state is the whole game at a moment: loading it goes back there "
 "exactly. Loading never changes the memory cards: saves made since stay on "
-"them, and the game reads the cards again. States load only in the build of "
-"the port that saved them: after the port is updated or rebuilt, older "
-"states are refused. Keep long-term progress on memory cards."
+"them, and the game reads the cards again. A slot saves at once, anywhere. A "
+"state saved since the game was started loads exactly as it was. One saved "
+"before that, or anywhere else (another computer, another version, a "
+"download), is converted and resumes from the last point it can, a little "
+"earlier (in a movie or a long scene: from before it), or is refused if it "
+"cannot be converted: a state is as trusted as a program. Saves marked "
+"\"This run only\" load only until the game is closed. Keep long-term "
+"progress on memory cards."
 msgstr ""
 "ステートセーブはある瞬間のゲーム全体です: ロードするとそのときへそのままもどります。ロードでメモリーカードは変わりません: "
-"その後のセーブはカードに残り、ゲームはカードを読み直します。ステートはセーブした移植版のビルドでだけロードできます: "
-"移植版を更新またはビルドし直すと、前のステートは使えません。長く残す進み具合はメモリーカードにセーブしてください。"
+"その後のセーブはカードに残り、ゲームはカードを読み直します。スロットへはどこでもすぐにセーブできます。ゲームを起動してからセーブしたステートは、そのままロードできます。それより前にセーブしたものや、ほかの場所(別のコンピューター、別のバージョン、ダウンロード)から来たステートは変換して、再開できる最後の地点(少し前)から再開します(ムービーや長いシーンの途中なら、その前から)。変換できないものは使えません: ステートのロードには、プログラムの実行と同じだけの信用が必要です。「この起動中のみ」と表示されるステートは、ゲームを終了するまでしかロードできません。長く残す進み具合はメモリーカードにセーブしてください。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save state is the whole game at a moment: loading it goes back there "
+"exactly. Loading never changes the memory cards: saves made since stay on "
+"them, and the game reads the cards again. States load only in the "
+"installation and build of the port that saved them: after the port is "
+"updated or rebuilt, older states are refused, and so is a state from "
+"another computer or a download (a state is as trusted as a program). Keep "
+"long-term progress on memory cards."
+msgstr ""
+"ステートセーブはある瞬間のゲーム全体です: ロードするとそのときへそのままもどります。ロードでメモリーカードは変わりません: "
+"その後のセーブはカードに残り、ゲームはカードを読み直します。ステートはセーブした移植版のインストールとビルドでだけロードできます: "
+"移植版を更新またはビルドし直すと前のステートは使えず、別のコンピューターから来たものやダウンロードしたものも使えません(ステートのロードには、プログラムの実行と同じだけの信用が必要です)。長く残す進み具合はメモリーカードにセーブしてください。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save state is the whole game at a moment: loading it goes back there "
+"exactly. Loading never changes the memory cards: saves made since stay on "
+"them, and the game reads the cards again. States load only until the game "
+"is closed: after that they are refused, and so is a state from another "
+"computer or a download (a state is as trusted as a program). Keep long-term "
+"progress on memory cards."
+msgstr ""
+"ステートセーブはある瞬間のゲーム全体です: ロードするとそのときへそのままもどります。ロードでメモリーカードは変わりません: "
+"その後のセーブはカードに残り、ゲームはカードを読み直します。ステートはゲームを終了するまでしかロードできません: "
+"そのあとは使えず、別のコンピューターから来たものやダウンロードしたものも使えません(ステートのロードには、プログラムの実行と同じだけの信用が必要です)。長く残す進み具合はメモリーカードにセーブしてください。"
 
 #: port/src/ui/states.cpp
 msgid "Last load"
@@ -12232,13 +12239,6 @@ msgstr "ゲームがディスク %d を求めています。"
 msgid "The game asks for the other disc."
 msgstr "ゲームがもう一方のディスクを求めています。"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"It is not in your disc folder. Put its image there, or choose a folder that "
-"holds both discs, then start the game again: it finds the disc then."
-msgstr ""
-"ディスクのフォルダにありません。そこにイメージを置くか、両方のディスクがあるフォルダを選んでから、ゲームを起動しなおしてください。そのときにディスクが見つかります。"
-
 #: port/src/ui/sections.cpp port/src/ui/sections.cpp
 msgid "Not now"
 msgstr "あとで"
@@ -12582,3 +12582,251 @@ msgstr "Perfect Works 自体のプログラムが説明書どおりに動かな�
 #: port/src/ui/sections.cpp
 msgid "It plays as Perfect Works: its data, and its features as the port's own code."
 msgstr "Perfect Works として動きます。データはディスクから、機能は移植版自身のコードで動きます。"
+
+#: port/src/extras/export_provenance.h
+#, c-format
+msgid "Export saved; manifest unavailable: %s"
+msgstr "書き出しを保存しました。manifest は書けませんでした: %s"
+
+#: port/src/gpu/hires.c
+msgid "Reduced scene scale requires GPU ordering."
+msgstr "3D シーンの描画倍率を下げるには「GPU の描画順」が必要です。"
+
+#: port/src/gpu/hires.c
+msgid "MSAA is available above 1x Resolution."
+msgstr "MSAA は解像度が 1 倍より大きいときに使えます。"
+
+#: port/src/gpu/hires.c
+msgid "The current renderer cannot use this MSAA setting."
+msgstr "現在のレンダラーはこの MSAA の設定を使えません。"
+
+#: port/src/gpu/hires.c
+msgid "Anisotropic filtering is available above 1x Resolution."
+msgstr "異方性フィルタリングは解像度が 1 倍より大きいときに使えます。"
+
+#: port/src/gpu/portrait_pack.c
+msgid "Original artwork"
+msgstr "オリジナルの画像"
+
+#: port/src/gpu/portrait_pack.c
+msgid "The texture pack's pictures"
+msgstr "テクスチャパックの画像"
+
+#: port/src/gpu/portrait_pack.c
+msgid "Selected set unavailable; using originals"
+msgstr "選んだセットがありません。オリジナルを使います"
+
+#: port/src/gpu/portrait_pack.c
+msgid "Regional set unavailable; using originals"
+msgstr "このディスクの地域に合うセットがありません。オリジナルを使います"
+
+#: port/src/gpu/portrait_pack.c
+msgid "Ready; missing pictures use originals"
+msgstr "準備ができました。ない画像はオリジナルを使います"
+
+#: port/src/ui/states.cpp
+msgid "Please wait for the current save, load or mode change."
+msgstr "今のセーブ、ロード、モードの切り替えが終わるまでお待ちください。"
+
+#: port/src/ui/states.cpp
+msgid "Not during the slowdown replay or with XG_OVERLAY_CD"
+msgstr "スローダウンのリプレイ中と XG_OVERLAY_CD のときは使えません"
+
+#: port/src/ui/states.cpp
+msgid "Needs the game on its own stack (not in this build)"
+msgstr "ゲームが専用のスタックで動く必要があります(このビルドにはありません)"
+
+#: port/src/ui/states.cpp
+msgid "Not available on this platform yet"
+msgstr "このプラットフォームではまだ使えません"
+
+#: port/src/ui/states.cpp
+msgid "Save states are off during an online session"
+msgstr "オンラインセッション中はステートセーブを使えません"
+
+#: port/src/ui/states.cpp
+msgid "Save states are off while your game is suspended for an extra mode"
+msgstr "おまけモードのために元のゲームを止めているあいだは、ステートセーブを使えません"
+
+#: port/src/ui/states.cpp
+msgid "Save states need the game on its own stack (not in this build)"
+msgstr "ステートセーブには、ゲームが専用のスタックで動く必要があります(このビルドにはありません)"
+
+#: port/src/ui/states.cpp
+msgid "Save states are not available on this platform yet"
+msgstr "このプラットフォームではまだステートセーブを使えません"
+
+#: port/src/ui/gametext.cpp port/src/ui/gametext.cpp
+msgid "Another translation..."
+msgstr "ほかの翻訳..."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The language of the game's dialogue, menus, names, battle labels and movie "
+"subtitles. Japanese is offered once your Japanese discs are in the disc "
+"folder."
+msgstr "ゲームの会話、メニュー、名前、バトルの文字、ムービーの字幕の言語です。日本語版ディスクがディスクのフォルダにあると、日本語を選べます。"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The language of the game's dialogue, menus, names, battle labels and movie "
+"subtitles. English is offered once your US discs are in the disc folder."
+msgstr "ゲームの会話、メニュー、名前、バトルの文字、ムービーの字幕の言語です。US 版ディスクがディスクのフォルダにあると、英語を選べます。"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"A translation whose discs are in the disc folder is listed by name. Another "
+"translation... takes its images from elsewhere."
+msgstr "ディスクのフォルダにディスクがある翻訳は、名前で一覧に出ます。「ほかの翻訳...」では、別の場所のイメージを使えます。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your unpatched US discs. For Japanese voices, put your unpatched Japanese "
+"discs here too. A translation's discs can go here as well."
+msgstr ""
+"パッチを当てていない US "
+"版ディスクです。日本語音声を使うなら、パッチを当てていない日本語版ディスクもここに入れてください。翻訳のディスクもここに置けます。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your unpatched Japanese discs. A translation's discs can go here as well."
+msgstr "パッチを当てていない日本語版ディスクです。翻訳のディスクもここに置けます。"
+
+#: port/src/ui/sections.cpp
+msgid "English voices, subtitles of the Japanese script"
+msgstr "英語音声、日本語の台本の字幕"
+
+#: port/src/ui/sections.cpp
+msgid "The voices in battle."
+msgstr "バトル中のボイスです。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Choose Japanese Disc %d; selected %s Disc %d."
+msgstr "日本語版ディスク %d を選んでください。選ばれたのは %s のディスク %d です。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Japanese Disc %d saved."
+msgstr "日本語版ディスク %d を保存しました。"
+
+#: port/src/ui/sections.cpp
+msgid "Translation"
+msgstr "翻訳"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "This is Disc %d, not Disc %d."
+msgstr "これはディスク %d で、ディスク %d ではありません。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Disc %d: %s."
+msgstr "ディスク %d: %s。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Disc %d can be read for its text."
+msgstr "ディスク %d の文字を読めます。"
+
+#: port/src/ui/sections.cpp
+msgid "Use this translation"
+msgstr "この翻訳を使う"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "The game's text: %s."
+msgstr "ゲームの文字: %s。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A translation's discs, or copies of your discs with its patch applied. The "
+"game still starts from your unpatched discs: these give only its text, font "
+"and labels. Game text language lists it once it is used."
+msgstr ""
+"翻訳のディスク、またはパッチを当てたディスクのコピーです。ゲームはこれまでどおりパッチを当てていないディスクから始まり、これらからは文字、フォント、ラベルだけを読みます。一度使うと「ゲーム内の言語」に出ます。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The folder your Xenogears images are in: it and the folders in it are "
+"searched, three levels down (a folder for each disc is fine). Browse lists "
+"folders here; Search finds the images."
+msgstr ""
+"ゼノギアスのイメージがあるフォルダ: そのフォルダと、その下のフォルダを 3 "
+"段まで探します(ディスクごとのフォルダでも大丈夫)。「選ぶ」でここのフォルダを一覧し、「検索」でイメージを探します。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"Only a translation's discs are in %s (%s). Put your unpatched Japanese "
+"discs in this folder too: the game starts from them, and the translation is "
+"chosen under Game text language."
+msgstr ""
+"%s "
+"には翻訳のディスクしかありません(%s)。パッチを当てていない日本語版ディスクもこのフォルダに入れてください。ゲームはそこから始まり、翻訳は「ゲーム内の言語」で選びます。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"Only a translation's discs are in %s (%s). Put your unpatched US discs in "
+"this folder too: the game starts from them, and the translation is chosen "
+"under Game text language."
+msgstr ""
+"%s には翻訳のディスクしかありません(%s)。パッチを当てていない US "
+"版ディスクもこのフォルダに入れてください。ゲームはそこから始まり、翻訳は「ゲーム内の言語」で選びます。"
+
+#: port/src/ui/sections.cpp
+msgid "Discs and languages"
+msgstr "ディスクと言語"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The disc a new game starts on. Loading a save from the other disc puts that "
+"disc in by itself."
+msgstr "新しいゲームを始めるディスクです。もう一方のディスクのセーブをロードすると、そのディスクに自動で入れ替わります。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"This disc is %s. A translation usually looks best chosen under Game text "
+"language while the game starts from your unpatched discs."
+msgstr ""
+"このディスクは %s です。翻訳はたいてい、ゲームをパッチを当てていないディスクから始め、「ゲーム内の言語」で選ぶほうがきれいに表示されます。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Japanese voices need your unpatched Japanese discs: put them in the disc "
+"folder above, or add them later under F1 > Audio > Japanese audio."
+msgstr ""
+"日本語音声には、パッチを当てていない日本語版ディスクが必要です。上のディスクのフォルダに入れるか、あとで F1 > サウンド > 日本語版の音声 "
+"で追加してください。"
+
+#: port/src/ui/sections.cpp
+msgid "Control scheme"
+msgstr "ボタンの配置"
+
+#: port/src/ui/sections.cpp
+msgid "US: Cross confirms"
+msgstr "US 式: ×で決定"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese: Circle confirms"
+msgstr "日本式: ○で決定"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Which button confirms and which cancels, with Triangle and Square to match. "
+"F1 > Controls changes it later."
+msgstr "決定とキャンセルのボタンです。△と□もそれに合わせます。あとで F1 > 操作 で変えられます。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A Japanese disc starts the Japanese release: the setup opens again for it, "
+"with its languages."
+msgstr "日本語版ディスクを選ぶと日本語版が起動し、その言語の設定画面がもう一度開きます。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A US disc starts the US release: the setup opens again for it, with its "
+"languages."
+msgstr "US 版ディスクを選ぶと US 版が起動し、その言語の設定画面がもう一度開きます。"

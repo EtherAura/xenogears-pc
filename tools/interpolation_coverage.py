@@ -16,17 +16,17 @@ from bisect import bisect_right
 from collections import Counter
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import struct
 import subprocess
-import zlib
 
+import png
 import statecheck
 from hirescheck import png_rows
 from xenofs import Disc
+from xgrun import headless_env
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELD_COUNT = 730  # Our disc catalogue: port/src/extras/mapfield.h.
@@ -46,28 +46,10 @@ def sha256(path: Path) -> str:
 def png_signature(path: Path):
     """PNG filtering is reversible. Equal filter sequences let us compare
     filtered bytes directly; different sequences require decoded pixels."""
-    data = path.read_bytes()
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError(f"{path}: not a PNG")
-    at, packed, size = 8, [], None
-    while at < len(data):
-        length, kind = struct.unpack_from(">I4s", data, at)
-        body = data[at + 8:at + 8 + length]
-        crc, = struct.unpack_from(">I", data, at + 8 + length)
-        if zlib.crc32(kind + body) != crc:
-            raise ValueError(f"{path}: PNG checksum mismatch")
-        if kind == b"IHDR":
-            w, h, depth, colour, compression, filtering, interlace = struct.unpack(">IIBBBBB", body)
-            if not w or not h or (depth, colour, compression, filtering, interlace) != (8, 2, 0, 0, 0):
-                raise ValueError(f"{path}: expected non-interlaced RGB8 capture")
-            size = w, h
-        if kind == b"IDAT":
-            packed.append(body)
-        at += length + 12
-    if size is None:
-        raise ValueError(f"{path}: missing PNG header")
-    raw = zlib.decompress(b"".join(packed))
-    w, h = size
+    head, raw = png.stream(path)  # (each chunk's checksum checked)
+    w, h = head.width, head.height
+    if not w or not h or (head.bits, head.kind, head.interlace) != (8, png.RGB, 0):
+        raise ValueError(f"{path}: expected non-interlaced RGB8 capture")
     if len(raw) != h * (w * 3 + 1):
         raise ValueError(f"{path}: PNG scanline size mismatch")
     filters = raw[::w * 3 + 1]
@@ -179,10 +161,9 @@ def probe(args) -> int:
                "XG_TEXTURE_PACK", "XG_PRESENT_SHADER"}
     if set(options) - allowed:
         raise ValueError("unsupported fixture option: " + ", ".join(sorted(set(options) - allowed)))
-    env = {k: v for k, v in os.environ.items() if not k.startswith("XG_")}
+    env = headless_env(keep=())
     env.update(options)
-    env.update(XG_HEADLESS="1", SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy", XG_SETTINGS="none",
-               XG_CLOCK="step", XG_FIELD=str(args.field), XG_INTERPOLATION="1", XG_INTERPOLATION_LOG="1",
+    env.update(XG_CLOCK="step", XG_FIELD=str(args.field), XG_INTERPOLATION="1", XG_INTERPOLATION_LOG="1",
                XG_DUMP_PRESENT=str(out / "present"), XG_DUMP_FRAMES=str(out / "native"),
                XG_DUMP_RANGE=f"{args.start}-{args.frames}", XG_AUDIO_DUMP=str(out / "audio.pcm"),
                XG_PAD_SCRIPT=str(pad),

@@ -10,8 +10,6 @@
 
 static int checks;
 #include "test/check.h"
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 void SetTile(void* p);
 static void quad(POLY_FT4* p, int tpage, int clut) {
     SetPolyFT4(p); SetShadeTex(p, 1);

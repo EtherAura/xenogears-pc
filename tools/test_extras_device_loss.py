@@ -30,6 +30,9 @@ import port_tests as P
 GALLERY = "extras-visuals-gallery"
 GAMEPAD = "extras-gallery-gamepad"
 PARTNERS = ("gallery_battletest", "gallery_mediatest", "gallery_scenetest")
+# The pattern 'gallery' also names the movie captions' check, which needs all four disc images: with only
+# this test's disc 1 stand-in the plan reports it skipped and never runs it.
+SUBTITLES = "gallery-subtitles"
 LOST = "vulkan: vkQueueSubmit(gpu.queue, 1, &submit, frame->fence) failed (-4) at port/src/gpu/vk.c:1871"
 # Output satisfying each EXTRAS entry's pattern (checked against P.EXTRAS in setUp).
 OK_TEXT = {
@@ -366,7 +369,8 @@ class ExtrasDeviceLossTests(unittest.TestCase):
     def shared(self, runs: list[str], launches: int = 2):
         config = {GALLERY: runs, GAMEPAD: ["ok"], **{p: ["partner"] for p in PARTNERS}}
         r = self.suite("gallery", 4, config)
-        self.assertEqual([t.name for t in r.tests], [*PARTNERS, GALLERY, GAMEPAD])
+        self.assertEqual([t.name for t in r.tests if t.name != SUBTITLES], [*PARTNERS, GALLERY, GAMEPAD])
+        self.assertEqual(self.result(r, SUBTITLES)[0], "skip")
         self.assertEqual(r.trace[0], ("start", GALLERY, frozenset()))
         self.assertEqual({(e, n) for e, n, _ in r.trace[1:4]}, {("start", p) for p in PARTNERS})
         self.assertIn(("retry", GALLERY, frozenset()), r.trace)
@@ -399,7 +403,7 @@ class ExtrasDeviceLossTests(unittest.TestCase):
         self.assertEqual(detail, f"{self.lost()}; lost again on every recovery rerun alone (2 of 2): "
                                  f"shared {self.lost('.shared.log')}; lost {self.lost('.lost2.log')}")
         self.assertIn(LOST, self.log(GALLERY))
-        self.assertEqual(r.tests[3].job.device_lost, [LOST] * 3)
+        self.assertEqual(next(t for t in r.tests if t.name == GALLERY).job.device_lost, [LOST] * 3)
         self.assertEqual(self.recovers(r), [GALLERY, GALLERY])
         self.assert_paused([1, 2])
         self.assert_not_kept_alone()

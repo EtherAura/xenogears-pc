@@ -12,8 +12,6 @@
 #include "system/prompt.h"
 #include "gpu/shaders/prompt.glsl"
 #include "test/env.h"
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 static int checks, mapping[8], drawSprite;
 #include "test/check.h"
 int pcPadPromptGlyph(int slot) { return mapping[slot]; }

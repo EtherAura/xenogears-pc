@@ -10,6 +10,7 @@
 #include "system/hw.h"
 #include "system/settings.h"
 #include "system/cputime.h"
+#include "system/env.h"
 
 #define CEL_SPRITES 1024 /* across the 2x, 4x and 8x sets and their language sets: a 57-sprite library is 171 lines */
 #define CEL_BYTES (32u*1024u*1024u)
@@ -173,7 +174,7 @@ static int readSprite(CelSprite* s) {
     bytes+=(size_t)s->w*s->h*s->scale*s->scale;s->revision=UINT64_C(0x3000000000000000)|++revision;return 1;
 }
 static void kept(TextureRequest p,int x,int y,const CelSprite* s,const char* why) {
-    if(logMode<0){const char* e=SDL_getenv("XG_TEXTURE_LOG");logMode=e && *e && strcmp(e,"0");}
+    if(logMode<0)logMode=envLevelOf(SDL_getenv("XG_TEXTURE_LOG"))!=0;
     if(!logMode && !texturePackAuditing())return;
     uint64_t k=((uint64_t)p.tpage<<48 | (uint64_t)p.clut<<32 | (uint64_t)(uint16_t)p.u<<16 | (uint16_t)p.v)*UINT64_C(0x9E3779B97F4A7C15);
     k^=((uint64_t)p.w<<9 | (uint64_t)p.h | (uint64_t)(s?s-sprites+1:0)<<18)*UINT64_C(0xBF58476D1CE4E5B9);

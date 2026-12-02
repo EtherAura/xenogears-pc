@@ -15,6 +15,7 @@
 #include "system/release.h"
 #include "system/settings.h"
 #include "system/cores.h"
+#include "system/env.h"
 
 /* system/netplay.c, gpu/present.c (weak: the tests have neither). */
 int netplayActive(void) __attribute__((weak));
@@ -31,6 +32,7 @@ static struct {
     SDL_AtomicInt done;
     UpdateFetch fetch;
     char base[512], fallback[512], current[16], skip[16];
+    long long seen; /* update_manifest_date when the check started */
     unsigned look; /* vblanks until the daily rule is looked at again */
     char url[512];
 } U;
@@ -75,15 +77,18 @@ static const uint8_t TEST_KEY[1][32] = {{
 #endif
 
 static UpdateOutcome judge(const char* text, size_t n, const char* sig, size_t sigSize, const uint8_t (*keys)[32],
-                           int keyCount, const char* current, const char* skip, UpdateStatus* st, UpdateManifest* out) {
+                           int keyCount, const char* current, const char* skip, long long seen, UpdateStatus* st,
+                           UpdateManifest* out) {
     char why[200] = "";
     st->version[0] = st->page[0] = st->why[0] = '\0';
+    st->date = 0;
     int trusted = keys != NULL
                       ? updateSignatureCheck((const uint8_t*)text, n, sig, sigSize, keys, keyCount, why, sizeof why)
                       : updateSignatureTrusted((const uint8_t*)text, n, sig, sigSize, why, sizeof why);
+    int fixture = 0; /* trusted through the test build's FIXTURE key only */
 #ifdef XG_UPDATER_TEST
     if (!trusted && keys == NULL) {
-        trusted = updateSignatureCheck((const uint8_t*)text, n, sig, sigSize, TEST_KEY, 1, why, sizeof why);
+        trusted = fixture = updateSignatureCheck((const uint8_t*)text, n, sig, sigSize, TEST_KEY, 1, why, sizeof why);
     }
 #endif
     if (!trusted) {
@@ -97,7 +102,20 @@ static UpdateOutcome judge(const char* text, size_t n, const char* sig, size_t s
     }
     copy(st->version, sizeof st->version, m.version);
     copy(st->page, sizeof st->page, m.page);
+    st->date = fixture ? 0 : m.date; /* a fixture's date is never kept: real manifests are judged by real ones */
     if (out != NULL) *out = m;
+    /* An older signed manifest than one already read: a host serving it again (a replay) to offer a release
+     * that a later one replaced. One without a date is older than any dated one. */
+    if (m.date < seen) {
+        if (m.date == 0) {
+            snprintf(st->why, sizeof st->why, "the manifest of %s has no date, and this copy has read one made at %lld",
+                     m.version, seen);
+        } else {
+            snprintf(st->why, sizeof st->why, "the manifest of %s, made at %lld, is older than one this copy has read "
+                     "(made at %lld)", m.version, m.date, seen);
+        }
+        return st->outcome = UPDATE_REFUSED;
+    }
     if (!m.updates) {
         snprintf(st->why, sizeof st->why, "the latest release, %s, offers no updates yet", m.version);
         return st->outcome = UPDATE_NOT_OFFERED;
@@ -105,6 +123,11 @@ static UpdateOutcome judge(const char* text, size_t n, const char* sig, size_t s
     if (updateVersionCompare(m.version, current) <= 0) {
         snprintf(st->why, sizeof st->why, "%s is the latest release (this is %s)", m.version, current);
         return st->outcome = UPDATE_LATEST;
+    }
+    if (m.min[0] != '\0' && updateVersionCompare(m.min, current) > 0) {
+        snprintf(st->why, sizeof st->why, "%s is out, but updates copies from %s on only (this is %s): its page has it",
+                 m.version, m.min, current);
+        return st->outcome = UPDATE_REFUSED;
     }
     if (skip != NULL && strcmp(skip, m.version) == 0) {
         snprintf(st->why, sizeof st->why, "%s is out, and skipped (this is %s)", m.version, current);
@@ -115,8 +138,8 @@ static UpdateOutcome judge(const char* text, size_t n, const char* sig, size_t s
 }
 
 UpdateOutcome updateJudge(const char* text, size_t n, const char* sig, size_t sigSize, const uint8_t (*keys)[32],
-                          int keyCount, const char* current, const char* skip, UpdateStatus* st) {
-    return judge(text, n, sig, sigSize, keys, keyCount, current, skip, st, NULL);
+                          int keyCount, const char* current, const char* skip, long long seen, UpdateStatus* st) {
+    return judge(text, n, sig, sigSize, keys, keyCount, current, skip, seen, st, NULL);
 }
 
 /* One file: its size, or the outcome's negative (st's why set). */
@@ -138,8 +161,10 @@ static long fetchOne(UpdateFetch fetch, const char* base, const char* name, char
 }
 
 UpdateOutcome updateCheckManifest(UpdateFetch fetch, const char* base, const uint8_t (*keys)[32], int keyCount,
-                                  const char* current, const char* skip, UpdateStatus* st, UpdateManifest* out) {
+                                  const char* current, const char* skip, long long seen, UpdateStatus* st,
+                                  UpdateManifest* out) {
     st->version[0] = st->page[0] = '\0';
+    st->date = 0;
     if (fetch == NULL) {
         snprintf(st->why, sizeof st->why, "nothing to fetch with");
         return st->outcome = UPDATE_NO_FETCHER;
@@ -162,7 +187,7 @@ UpdateOutcome updateCheckManifest(UpdateFetch fetch, const char* base, const uin
         if (sn < 0) {
             st->outcome = sn == -UPDATE_NO_MANIFEST ? UPDATE_UNTRUSTED : UPDATE_FAILED;
         } else {
-            judge(text, (size_t)n, sig, (size_t)sn, keys, keyCount, current, skip, st, out);
+            judge(text, (size_t)n, sig, (size_t)sn, keys, keyCount, current, skip, seen, st, out);
         }
         if (st->outcome != UPDATE_UNTRUSTED) break;
         /* A release published between the two requests pairs one release's manifest with the next one's
@@ -175,7 +200,7 @@ UpdateOutcome updateCheckManifest(UpdateFetch fetch, const char* base, const uin
 
 UpdateOutcome updateCheckWith(UpdateFetch fetch, const char* base, const uint8_t (*keys)[32], int keyCount,
                               const char* current, const char* skip, UpdateStatus* st) {
-    return updateCheckManifest(fetch, base, keys, keyCount, current, skip, st, NULL);
+    return updateCheckManifest(fetch, base, keys, keyCount, current, skip, 0, st, NULL);
 }
 
 /* No answer from a folder: the request failed, or the manifest is not there. An untrusted or unreadable
@@ -185,13 +210,13 @@ static int unanswered(UpdateOutcome o) {
 }
 
 UpdateOutcome updateCheckFrom(UpdateFetch fetch, const char* base, const char* fallback, const uint8_t (*keys)[32],
-                              int keyCount, const char* current, const char* skip, UpdateStatus* st,
+                              int keyCount, const char* current, const char* skip, long long seen, UpdateStatus* st,
                               UpdateManifest* out) {
-    UpdateOutcome o = updateCheckManifest(fetch, base, keys, keyCount, current, skip, st, out);
+    UpdateOutcome o = updateCheckManifest(fetch, base, keys, keyCount, current, skip, seen, st, out);
     if (fallback == NULL || fallback[0] == '\0' || !unanswered(o)) return o;
     UpdateStatus first = *st;
     char why[sizeof st->why];
-    o = updateCheckManifest(fetch, fallback, keys, keyCount, current, skip, st, out);
+    o = updateCheckManifest(fetch, fallback, keys, keyCount, current, skip, seen, st, out);
     if (!unanswered(o)) {
         snprintf(why, sizeof why, "%.200s (from the backup address)", st->why);
         copy(st->why, sizeof st->why, why);
@@ -207,7 +232,7 @@ UpdateOutcome updateCheckFrom(UpdateFetch fetch, const char* base, const char* f
 
 const char* updateBlocked(void) {
     if (releaseKind() == RELEASE_DEV) return "a development build, which never checks";
-    if (SDL_getenv("XG_HEADLESS") != NULL) return "a headless run";
+    if (envFlagOf(SDL_getenv("XG_HEADLESS"))) return "a headless run";
     if (netplayActive != NULL && netplayActive()) return "an online session";
     return NULL;
 }
@@ -217,6 +242,22 @@ static long long lastCheck(void) {
     return v != NULL ? strtoll(v, NULL, 10) : 0;
 }
 
+long long updateSeenDate(void) {
+    const char* v = settingsGet("update_manifest_date");
+    long long seen = v != NULL ? strtoll(v, NULL, 10) : 0;
+    return seen > 0 ? seen : 0;
+}
+
+void updateSawDate(long long date) {
+    if (date <= updateSeenDate()) return;
+    char text[32];
+    snprintf(text, sizeof text, "%lld", date);
+    settingsDescribe("update_manifest_date", "update_manifest_date: the newest date of an update manifest this copy has "
+                                             "read (seconds since 1970, UTC); an older one is refused");
+    settingsSet("update_manifest_date", text);
+    settingsSave();
+}
+
 int updateDue(long long now) {
     if (updateSetting() != UPDATE_ON || updateBlocked() != NULL) return 0;
     long long last = lastCheck();
@@ -224,14 +265,14 @@ int updateDue(long long now) {
 }
 
 int updateShouldAsk(void) {
-    if (SDL_getenv("XG_UPDATE_ASK") != NULL) return 1; /* the question's screenshots */
+    if (envFlagOf(SDL_getenv("XG_UPDATE_ASK"))) return 1; /* the question's screenshots */
     return updateSetting() == UPDATE_ASK && updateBlocked() == NULL &&
            (T.fetch != NULL || updatePlatformFetch(NULL) != NULL);
 }
 
 const char* updateBaseUrl(void) {
     if (U.url[0] != '\0') return U.url;
-    const char* env = SDL_getenv("XG_UPDATE_URL");
+    const char* env = envTextOf(SDL_getenv("XG_UPDATE_URL"));
     if (env != NULL && SDL_strncmp(env, "https://", 8) == 0 && strlen(env) + 2 < sizeof U.url) {
         size_t n = strlen(env);
         snprintf(U.url, sizeof U.url, "%s%s", env, env[n - 1] == '/' ? "" : "/");
@@ -264,7 +305,7 @@ static void init(void) {
     if (U.inited) return;
     U.inited = 1;
     U.status.checkedAt = lastCheck();
-    const char* show = SDL_getenv("XG_UPDATE_SHOW");
+    const char* show = envTextOf(SDL_getenv("XG_UPDATE_SHOW"));
     if (show != NULL && releaseVersionValid(show)) {
         copy(U.status.available, sizeof U.status.available, show);
         tagPage(U.status.availablePage, sizeof U.status.availablePage, show);
@@ -310,6 +351,8 @@ static void apply(const UpdateStatus* r) {
     copy(s->version, sizeof s->version, r->version);
     copy(s->page, sizeof s->page, r->page);
     copy(s->why, sizeof s->why, r->why);
+    s->date = r->date;
+    updateSawDate(r->date); /* a trusted manifest's, when newer (one refused as stale never is) */
     switch (r->outcome) {
     case UPDATE_NEWER:
         copy(s->available, sizeof s->available, r->version);
@@ -350,7 +393,7 @@ static void take(void) {
 static int SDLCALL checkThread(void* unused) {
     (void)unused;
     updateCheckFrom(U.fetch, U.base, U.fallback[0] ? U.fallback : NULL, T.keys, T.keyCount, U.current,
-                    U.skip[0] ? U.skip : NULL, &U.pending, NULL);
+                    U.skip[0] ? U.skip : NULL, U.seen, &U.pending, NULL);
     SDL_SetAtomicInt(&U.done, 1);
     return 0;
 }
@@ -382,6 +425,7 @@ int updateStart(int force) {
     copy(U.fallback, sizeof U.fallback, updateFallbackUrl());
     copy(U.current, sizeof U.current, releaseVersion());
     copy(U.skip, sizeof U.skip, settingsGet("update_skip"));
+    U.seen = updateSeenDate();
     fprintf(stderr, "update: checking %s%s (%s)\n", U.base, UPDATE_MANIFEST_NAME, name);
     SDL_SetAtomicInt(&U.done, 0);
     U.thread = hostThreadCreate(checkThread, "xg-update", NULL);

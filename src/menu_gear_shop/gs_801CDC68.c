@@ -170,15 +170,6 @@ void initMenuContext454GearShop(u8 arg0);
 void loadGearShopData(u8 arg0);
 extern s32 gearShopSwitchArrowX[]; /* x of the two arrows */
 void initGearShopCameraTween(void);
-/* gear model rotation animated by initGearShopCameraTween (from -> to); 0x801D9050 */
-typedef struct {
-    /* 0x00 */ s32 m0_from[3];
-    /* 0x0C */ s32 mC_to[3];
-    /* 0x18 */ s32 m18_step[3];
-    /* 0x24 */ s32 m24_offset[3];
-    /* 0x30 */ u8 m30_reversed[3];
-    /* 0x33 */ u8 m33_stepsPerFrame;
-} GearShopRotation;
 extern GearShopRotation gearShopCameraTween;
 extern s32 gearShopSelectedIndex; /* selected gear (index among the m30C flags), gearShopAvailableCount = count */
 extern u8 gearShopGearId;  /* gear number shown */

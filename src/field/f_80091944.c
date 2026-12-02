@@ -388,9 +388,7 @@ s32 walkAndChangeField(s32 angle, s32 mode, s32 x, s32 z) {
             fieldChangePrevented = 0;
             setVar(2, var);
             fieldMapNumber = map;
-#ifdef PLATFORM_PC
-            pcTransitionRoom(pcPlayerFree); /* from the exit's request to the new room's control */
-#endif
+            PC_ONLY(pcTransitionRoom(pcPlayerFree)); /* from the exit's request to the new room's control */
         }
         a = pCurrentFieldEntity->m50_modelRotation.vy + angle - 0x400;
         targetX = pCurrentFieldScriptActor->m60_interactionOffset.vx + FP_INT(pCurrentFieldScriptActor->m20_position.vx) + ((getAngleSin(a) * 0x28) >> 12);
@@ -556,9 +554,7 @@ void OP_CHANGE_FIELD_WHEN_READY2(void) {
             fieldChangePrevented = 0;
             setVar(2, var);
             fieldMapNumber = map;
-#ifdef PLATFORM_PC
-            pcTransitionRoom(pcPlayerFree); /* from the exit's request to the new room's control */
-#endif
+            PC_ONLY(pcTransitionRoom(pcPlayerFree)); /* from the exit's request to the new room's control */
             OP_CHANGE_FIELD_WHEN_READY_Sub();
         }
         g_breakCurrentScript = 1;

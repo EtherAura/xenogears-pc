@@ -11,8 +11,6 @@
 #include "gpu/texture.h"
 #include "gpu/interpolation.h"
 #include "pc_interpolation.h"
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 static int checks;
 #include "test/check.h"
 static int png(const char* path,int w,int h,int index) {

@@ -1,5 +1,6 @@
 #include "entity_names.h"
 #include "field_locations.h"
+#include "viewer.h"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -12,13 +13,7 @@ extern "C" {
 namespace extras {
 namespace {
 std::vector<uint8_t> read(XgDisc* d, int dir, int file, bool compressed = false) {
-    int e = xgDiscFileEntry(d, dir, file), n = 0;
-    if (e < 0 || xgDiscEntry(d, e).size <= 0 || xgDiscEntry(d, e).size > 8 * 1024 * 1024) return {};
-    auto* p = xgDiscReadEntry(d, e, &n);
-    if (p && compressed) { auto* q = xgLzssDecompress(p, n, &n); free(p); p = q; }
-    std::vector<uint8_t> out;
-    if (p && n > 0) out.assign(p, p + n);
-    free(p); return out;
+    return readDiscFile(d, dir, file, 8 << 20, compressed);
 }
 unsigned word(const std::vector<uint8_t>& b, size_t o) { return o + 2 <= b.size() ? tablesRd16(b.data() + o) : 0; }
 unsigned dword(const std::vector<uint8_t>& b, size_t o) { return o + 4 <= b.size() ? tablesRd32(b.data() + o) : 0; }

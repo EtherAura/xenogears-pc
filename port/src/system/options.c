@@ -13,18 +13,24 @@
  *
  *   XG_PRESET=a,b    named presets (below)
  *   XG_PARTY=a,b,c   the party: character ids in m1D34_currentParty (255 =
- *                    empty slot), also added to the m1D30 member bits
+ *                    empty slot), also added to the m1D30 member bits; ids
+ *                    0-10, each once, the first not empty (as portRequestStart
+ *                    takes them); fewer than three leave the rest empty
  *   XG_GAMESTATE=... any fields: "OFF[:SIZE]=VALUE" items separated by
  *                    commas; OFF is the byte offset in gameState, SIZE 1, 2
  *                    (default) or 4 bytes, numbers decimal or 0x hex. Field
  *                    script variable n is at 0x1930 + 2n.
- *   XG_FIELD=n       start the field mode in field n (m231A_fieldID); on its
- *                    own it implies XG_BOOT_MODE=1
+ *   XG_FIELD=n       start the field mode in field n (0-729, m231A_fieldID); on
+ *                    its own it implies XG_BOOT_MODE=1
  *   XG_MUSIC=n       the music (id 0-254) already playing as that first field
  *                    starts, as if the field before had played it: a field
  *                    whose script plays none keeps it (field 13 plays 0, the
  *                    Lahan theme, in the story). Unset: none, the game's own
  *                    silence after a cold start (portStartMusic, xg-xukn).
+ *
+ * A party, field or music that is not a number in its range is named on
+ * stderr and left out (the game keeps its own value), never cut to the
+ * field's width.
  *
  * Presets:
  *   disc2            field variable 82 (the current disc, 0 or 1) = 1, as the
@@ -45,6 +51,11 @@
  * A Battle arena match (system/arena.c pcArenaBootMode, pcArenaStartState)
  * arms its own start the same way, for the soft resets of the match: its
  * mode and game state then take the place of these options.
+ *
+ * An online session (system/netplay.c) sets its start (start.h
+ * PortSessionStart: the mode, field, party, story progress and versus battle
+ * its terms decide) in place of XG_BOOT_MODE, XG_FIELD, XG_PARTY,
+ * XG_GAMESTATE and XG_VERSUS, with no music, for every boot until it lets go.
  */
 
 #include <stdio.h>
@@ -55,20 +66,94 @@
 #include "main/game_state.h"
 #include "start.h"
 #include "savestate.h"
+#include "env.h"
 
 /* Texture-dump context only; the renderer does not depend on game structs. */
 int gpuTextureField(void) { return gameState.m231A_fieldID; }
 
-static int envSet(const char* name) {
-    const char* s = getenv(name);
-    return s != NULL && s[0] != '\0';
-}
-
 /* The text of a start option, or NULL when it is unset or empty (for game-side
  * option readers compiled without libc, e.g. port/src/game/worldmap/start.c). */
 const char* portOption(const char* name) {
-    const char* s = getenv(name);
-    return s != NULL && s[0] != '\0' ? s : NULL;
+    return envText(name);
+}
+
+/* An online session's start (start.h), in place of the environment's options while set. */
+static struct {
+    int set;
+    PortSessionStart s;
+} session;
+
+void portSetSessionStart(const PortSessionStart* start) {
+    session.set = start != NULL;
+    if (start != NULL) session.s = *start;
+}
+
+int portSessionStart(PortSessionStart* out) {
+    if (session.set && out != NULL) *out = session.s;
+    return session.set;
+}
+
+/* The session's value of an option, or PORT_START_ENVIRONMENT: the environment's. */
+static int sessionOr(const int* value) {
+    return session.set ? *value : PORT_START_ENVIRONMENT;
+}
+
+int portStartVersus(int* table, int* config) {
+    int t = sessionOr(&session.s.table), c = session.s.config;
+    if (t == PORT_START_ENVIRONMENT) {
+        const char* s = envText("XG_VERSUS");
+        if (s == NULL) return 0;
+        if (strcmp(s, "mirror") == 0) return 2;
+        if (sscanf(s, "%d,%d", &t, &c) != 2) return -1;
+    } else if (t < 0) {
+        return 0;
+    }
+    if (table != NULL) *table = t;
+    if (config != NULL) *config = c;
+    return 1;
+}
+
+/* A start's field ids and party character ids (the extras' starts and XG_FIELD, XG_PARTY). */
+#define START_FIELD_MAX 729
+#define START_PARTY_MAX 10
+
+/* A party's three ids: each 0-10 once, or 255 for an empty slot; and a leader, as
+ * portRequestStart asks (slot 0 carries the field's player actor). */
+static int partyValid(const int party[3]) {
+    int members = 0;
+    for (int i = 0; i < 3; i++) {
+        int id = party[i];
+        if (id == 255) {
+            continue;
+        }
+        if (id < 0 || id > START_PARTY_MAX || (members & (1 << id))) {
+            return 0;
+        }
+        members |= 1 << id;
+    }
+    return party[0] != 255;
+}
+
+/* XG_PARTY's ids: 1 when s holds one to three of them (a valid party), with the missing
+ * slots empty (255); an empty item is an empty slot too ("0,,2"). */
+static int parseParty(const char* s, int party[3]) {
+    for (int i = 0; i < 3; i++) {
+        party[i] = 255;
+    }
+    for (int i = 0; i < 3 && *s != '\0'; i++) {
+        if (*s == ',') {
+            s++;
+            continue;
+        }
+        char* end;
+        long id = strtol(s, &end, 0);
+        if (end == s || (*end != ',' && *end != '\0') || id < 0 || id > 255) {
+            return 0;
+        }
+        party[i] = (int)id;
+        s = *end == ',' ? end + 1 : end;
+    }
+    return *s == '\0' && partyValid(party); /* no fourth id */
 }
 
 /* The extras' start request (see above). */
@@ -84,18 +169,18 @@ int netplayRefuses(const char* what) __attribute__((weak)); /* system/netplay.c:
 
 int portRequestStart(const PortStartRequest* request) {
     if (netplayRefuses != NULL && netplayRefuses("a start from the extras")) return 0; /* one side alone: apart */
-    if (request == NULL || request->field < 0 || request->field > 729 ||
+    if (request == NULL || request->field < 0 || request->field > START_FIELD_MAX ||
         request->entry < 0 || request->entry > 255 || request->progress < 0 || request->progress > 0x7fff ||
         request->disc < 1 || request->disc > 2 || request->variableCount < 0 ||
         request->variableCount > PORT_START_VARIABLES || request->music < 0 || request->music > 0xFF) return 0;
     /* OP_INIT_ENTITY_PC assigns the player/camera actor only to party slot
      * zero. An empty leader leaves that setup missing, even with followers. */
-    if (request->party[0] < 0 || request->party[0] > 10) return 0;
+    if (request->party[0] < 0 || request->party[0] > START_PARTY_MAX) return 0;
     int members = 0;
     for (int i = 0; i < 3; i++) {
         int id = request->party[i];
         if (id == 255) continue;
-        if (id < 0 || id > 10 || (members & (1 << id))) return 0;
+        if (id < 0 || id > START_PARTY_MAX || (members & (1 << id))) return 0;
         members |= 1 << id;
     }
     for (int i = 0; i < request->variableCount; i++) {
@@ -176,12 +261,20 @@ int portBootMode(void) {
     if (pcArenaBootMode != NULL && pcArenaBootMode() >= 0) {
         return pcArenaBootMode();
     }
-    const char* s = getenv("XG_BOOT_MODE");
-    if (s == NULL || s[0] == '\0') {
-        return envSet("XG_FIELD") ? 1 : -1;
+    int mode = sessionOr(&session.s.mode);
+    if (mode == PORT_START_ENVIRONMENT) {
+        const char* s = envText("XG_BOOT_MODE");
+        if (s != NULL) {
+            mode = atoi(s);
+            return mode >= 0 && mode <= 6 ? mode : -1;
+        }
+        mode = -1;
     }
-    int mode = atoi(s);
-    return mode >= 0 && mode <= 6 ? mode : -1;
+    if (mode < 0) { /* none: a field asked for implies the field mode */
+        int field = sessionOr(&session.s.field);
+        return (field == PORT_START_ENVIRONMENT ? envText("XG_FIELD") != NULL : field >= 0) ? 1 : -1;
+    }
+    return mode <= 6 ? mode : -1;
 }
 
 static void poke(unsigned long off, int size, unsigned long value) {
@@ -256,8 +349,8 @@ void portStartState(void) {
         (pcArenaStartState != NULL && pcArenaStartState())) {
         return; /* the extra mode has its own start */
     }
-    const char* s = getenv("XG_MUSIC");
-    if (s != NULL && s[0] != '\0') {
+    const char* s = session.set ? NULL : envText("XG_MUSIC"); /* a session's start plays none */
+    if (s != NULL) {
         char* end;
         long id = strtol(s, &end, 0);
         if (end != s && *end == '\0' && id >= 0 && id < 0xFF) {
@@ -266,29 +359,53 @@ void portStartState(void) {
             fprintf(stderr, "options: XG_MUSIC: expected a music id 0-254, not '%s'\n", s);
         }
     }
-    s = getenv("XG_PRESET");
+    s = envText("XG_PRESET");
     while (s != NULL && *s != '\0') {
         const char* end = strchr(s, ',');
         size_t len = end != NULL ? (size_t)(end - s) : strlen(s);
         preset(s, len);
         s = end != NULL ? end + 1 : NULL;
     }
-    s = getenv("XG_PARTY");
-    if (s != NULL && s[0] != '\0') {
-        for (int i = 0; i < 3; i++) {
-            char* end;
-            long id = strtol(s, &end, 0);
-            gameState.m1D34_currentParty[i] = end != s ? (u8)id : 0xFF;
-            if (end != s && id >= 0 && id < 16) {
-                gameState.m1D30_partyMemberBitField |= 1 << id;
+    int party[3] = {session.s.party[0], session.s.party[1], session.s.party[2]};
+    int partyAsked = sessionOr(&session.s.party[0]) >= 0;
+    s = sessionOr(&session.s.party[0]) == PORT_START_ENVIRONMENT ? envText("XG_PARTY") : NULL;
+    if (s != NULL || partyAsked) {
+        if (s != NULL ? parseParty(s, party) : partyValid(party)) {
+            for (int i = 0; i < 3; i++) {
+                gameState.m1D34_currentParty[i] = (u8)party[i];
+                if (party[i] != 255) {
+                    gameState.m1D30_partyMemberBitField |= 1 << party[i];
+                }
             }
-            s = *end == ',' ? end + 1 : end;
+        } else if (s != NULL) {
+            fprintf(stderr, "options: XG_PARTY: expected one to three character ids 0-%d, each once, 255 for an "
+                    "empty slot after the first, not '%s'\n", START_PARTY_MAX, s);
+        } else {
+            fprintf(stderr, "options: the session's party %d,%d,%d is no party\n", party[0], party[1], party[2]);
         }
     }
-    pokeList(getenv("XG_GAMESTATE"));
-    s = getenv("XG_FIELD");
-    if (s != NULL && s[0] != '\0') {
-        gameState.m231A_fieldID = (u16)strtol(s, NULL, 0);
+    int progress = sessionOr(&session.s.progress);
+    if (progress == PORT_START_ENVIRONMENT) {
+        pokeList(envText("XG_GAMESTATE"));
+    } else if (progress >= 0) {
+        poke(0x1930, 2, (unsigned long)progress); /* field variable 0, as XG_GAMESTATE=0x1930=<progress> */
+    }
+    int field = sessionOr(&session.s.field);
+    s = field == PORT_START_ENVIRONMENT ? envText("XG_FIELD") : NULL;
+    if (s != NULL || field >= 0) {
+        long id = field;
+        if (s != NULL) {
+            char* end;
+            id = strtol(s, &end, 0);
+            if (end == s || *end != '\0') id = -1;
+        }
+        if (id >= 0 && id <= START_FIELD_MAX) {
+            gameState.m231A_fieldID = (u16)id;
+        } else if (s != NULL) {
+            fprintf(stderr, "options: XG_FIELD: expected a field id 0-%d, not '%s'\n", START_FIELD_MAX, s);
+        } else {
+            fprintf(stderr, "options: the session's field %d is no field\n", field);
+        }
     }
 }
 

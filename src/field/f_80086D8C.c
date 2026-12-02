@@ -109,6 +109,7 @@
 #include "main/sound.h"
 #include "field/field.h"
 #include "field/screen_effects.h"
+#include "pc_host.h"
 
 extern s16 g_menuOpenArgFromScript;
 extern s16 wideImageSpritesVisible;
@@ -2575,10 +2576,6 @@ void OPX_A0(void) {
     g_breakCurrentScript = 1;
     pCurrentFieldScriptActor->mCC_scriptPC += 0xC;
 }
-
-#ifdef PLATFORM_PC
-int pcRegionalFieldMovieMusic(s32 field, s32 stream);
-#endif
 
 void OP_SET_2D_BACKGROUND(void) {
     s32 temp;

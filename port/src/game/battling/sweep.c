@@ -10,6 +10,8 @@
 #include "common.h"
 #include "psyq.h"
 #include "battling/battling.h"
+#include "pc_host.h"
+#include "pc_game.h"
 
 extern BattlingGear battlingGear1;
 extern BattlingGear battlingGear2;
@@ -19,9 +21,6 @@ extern s32 battlingGameMode;
 extern s32 battlingRoundWinner;
 extern s32 battlingFrameCounter;
 extern s16 battlingVsyncInterval;
-int portSweepEnabled(void);
-void portSweepLog(const char* tag, const int* values, int count);
-u32 portRandSeed(void);
 
 void portBattlingSweepFrame(void) {
     int v[6 + 2 * 12 + 1];

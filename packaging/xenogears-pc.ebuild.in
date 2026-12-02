@@ -1,8 +1,8 @@
 # The Gentoo ebuild of the Xenogears PC port, for a local overlay. This copy
 # was rendered for release @TAG@ by packaging/gentoo_assets.py, which names it
 # xenogears-pc-<version>.ebuild; nothing here is changed by hand for a release.
-# The version is the file's name alone (the release tag without its v,
-# vYYYY.MM.N), and the source is that release's xenogears-pc-<version>.tar.gz
+# The version is the file's name alone (the release tag without its v:
+# vYYYY.MM.N through November 2026, then vYYYY.MM.DD.R), and the source is that release's xenogears-pc-<version>.tar.gz
 # asset: git archive of the tag, everything under xenogears-pc-<version>/.
 #
 # The package has no game data: the port reads the player's own disc. Like

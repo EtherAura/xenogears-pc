@@ -23,9 +23,8 @@
 #include "common.h"
 #include "battle/battle.h"
 #include "versus.h"
-
-void battleSpeedBattleFrame(int wait, unsigned int text); /* port/src/system/battlespeed.c */
-s32 pcBattleRetryShown(void);                             /* retryprompt.c */
+#include "pc_game.h"
+#include "pc_host.h"
 
 void pcBattleSpeedFrame(void) {
     s32 wait = 0;

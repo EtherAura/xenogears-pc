@@ -23,13 +23,15 @@
 #include "field_mecha/mecha.h"
 #include "gte_pc.h"
 #include "pc_interpolation.h"
+#include "pc_gameplay.h"
+#include "pc_host.h"
+#include "pc_game.h"
 
 /* The halfway pose's own work is the PC's: the game's GTE registers and
  * scratchpad as the game left them, and no time on the stepped clock (the
  * game's timing, its sound among it, stays the Original's; xg-hbc.19.2). */
 static GteState gteKept;
 static u8 scratchKept[0x400];
-void hwClockHold(int on); /* system/hw.c: the PS1 does none of this */
 static void keep(void) {
     hwClockHold(1);
     gteSave(&gteKept);
@@ -41,8 +43,6 @@ static void putBack(void) {
     hwClockHold(0);
 }
 
-int interpolationEnabled(void); /* gpu/interpolation.c */
-int pcGameplayBattle60(void);    /* system/gameplay.c: the Enhanced engine's 60 Hz battle (battle60) */
 MATRIX* MulMatrix2(MATRIX* m0, MATRIX* m1); /* PsyQ libgte (port/src/gte/libgte.c), as the game C declares it */
 s32 updateMechAnimSub1_battle(sMechaBone* bones, s32 scale);
 s32 updateMechAnimSub2_battle(sMechaBone* bones, s32 scale);

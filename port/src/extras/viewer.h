@@ -5,9 +5,10 @@
 //   #include "viewer.h"
 //   namespace {
 //   void draw(const extras::Area& a) { ... ImGui and extras:: helpers ... }
+//   const extras::Verb verbs[] = {{extras::verb::info, info}, ...}; // verbs.h
 //   const extras::Viewer viewer = {
 //       "sprites", "Sprite viewer", "Field and battle sprites, frame by frame", 20,
-//       opened, closed, draw, back, command};
+//       opened, closed, draw, back, verbs};
 //   }
 //   XG_EXTRAS_VIEWER(viewer);
 //
@@ -38,6 +39,9 @@
 #include <cstdint>
 #include <vector>
 #include "navigation.h"
+#include "verbs.h"
+
+typedef struct XgDisc XgDisc; // disc.h
 
 namespace menu { class OptionHelp; }
 
@@ -62,9 +66,10 @@ struct Viewer {
     void (*closed)();  // left: free what it holds (may be null)
     void (*draw)(const Area& area);
     bool (*back)();    // Esc / B: true when it used it (may be null)
-    // XG_EXTRAS_SCRIPT's "do <cmd> <arg>" while it is open: true when known
-    // (may be null). For headless tests: select things, export, take views.
-    bool (*command)(const char* cmd, const char* arg);
+    // Its commands (verbs.h): XG_EXTRAS_SCRIPT's "do <cmd> <arg>" while it is open, the links
+    // that open an asset in it and the bookmarks it restores (viewerCommand). For headless
+    // tests: select things, export, take views.
+    Verbs verbs;
     // Optional audio/timer hooks for linked navigation. Suspended viewers
     // retain their state until Back, Home or leaving the extras.
     void (*suspended)() = nullptr;
@@ -85,6 +90,8 @@ struct ViewerRegistration {
 // Registered engines used by the visual library. Public navigation still
 // goes through follow(); ordinary section entry creates a fresh instance.
 const Viewer* registeredViewer(const char* id);
+// `cmd arg` by viewer v's verbs (verbs.h runVerb): true when taken.
+bool viewerCommand(const Viewer* v, const char* cmd, const char* arg);
 bool viewerShortcuts(); // no picker, popup, active widget or text entry
 bool visualReturn();
 bool visualFollow(const ViewerTarget& target);
@@ -129,6 +136,17 @@ bool commandPopup(const char* id); // native frame; pair with ImGui::EndPopup
 // 3 back, 4 refused).
 void sound(int s);
 
+// The discs in the drive and its other disc (cd/swap.c), opened (disc.h xgDiscOpen): disc 1
+// and disc 2, each once (the drive's first); those that cannot be read left out. The extras'
+// one disc opener (xg-89ft.50). DISCS_BY_NUMBER: disc 1 first; DISCS_AS_IN_DRIVE: the drive's
+// disc first. The caller closes them.
+enum DiscOrder { DISCS_BY_NUMBER, DISCS_AS_IN_DRIVE };
+std::vector<XgDisc*> openDriveDiscs(DiscOrder order = DISCS_BY_NUMBER);
+// File `file` (from 1) of directory `dir` as bytes (disc.h xgDiscReadFile): none when the disc
+// has no such file, or it is empty or over `cap` bytes. lzss: unpacked (files.h
+// xgLzssDecompress), none when it is no stream.
+std::vector<uint8_t> readDiscFile(XgDisc* d, int dir, int file, int cap, bool lzss = false);
+
 // The extras' own label sizes: a line of the game's text, in window pixels.
 float lineHeight();
 
@@ -160,8 +178,8 @@ void leaveIntoGame();
 // along the bottom. Back (Esc, B, a right click, the bar's Back) returns to
 // the list as it was left: the same row selected, the same scroll, the cursor
 // on that row (listItem puts it back; other lists call focusRestoreHere).
-// Script commands are the viewer's own: "do focus" / "do focus 0" by
-// convention, the asset commands unchanged.
+// Script commands: "do focus" / "do focus off" (verbs.h verb::focus, handled
+// by focusVerb), the asset commands unchanged.
 //
 //   if (S->focused) {
 //       FocusLayout f = focusLayout(a, 1);

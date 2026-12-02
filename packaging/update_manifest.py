@@ -2,7 +2,8 @@
 """A release's update manifest and its signature: what the in-app updater reads.
 
     python packaging/update_manifest.py names
-    python packaging/update_manifest.py make   --tag v<YYYY>.<MM>.<N> --assets DIR --out DIR [--updates off|on]
+    python packaging/update_manifest.py make   --tag v<version> --assets DIR --out DIR [--updates off|on]
+                                               [--date SECONDS] [--min VERSION]
     python packaging/update_manifest.py sign   --manifest FILE --key KEY.pem
     python packaging/update_manifest.py verify --manifest FILE --pubkey HEX [--pubkey HEX ...]
     python packaging/update_manifest.py keygen --out KEY.pem
@@ -17,6 +18,19 @@ releases/latest/download/<name> always gives the latest release's:
 make writes the manifest from the release's assets in --assets: the Linux
 tarball, the .deb, the Windows .zip and setup.exe and the two APKs, each that
 is there, with its size and SHA-512 (an asset's .sha256 beside it must agree).
+The release is named as release_version.py's release_lines name it: version=
+in the form the updaters of every release read (for a vYYYY.MM.DD.R release its
+legacy YYYY.MM.N: the updaters of the earlier releases refuse a whole manifest
+whose version= they cannot read), then release= the version itself, which the
+later updaters read instead. Both are under the signature.
+date= is when the manifest was made, in seconds since 1970 (UTC): now, or
+--date. An updater keeps the newest date it has read and refuses an older
+manifest, so a host cannot serve an earlier release's signed manifest again
+once a later one was read; make manifests in release order, and never make
+one for a release that a later one replaced. min= (--min, none unless given)
+is the lowest release that may install this one: an updater older than it
+refuses the manifest. Both are read only by the updaters made after them; the
+earlier ones pass over keys they do not know.
 --updates is the switch the app obeys, off unless given: off until a release's
 save states load in every other canonical release's, both ways (xg-4oq.14.7).
 sign signs it with the release's Ed25519 key, a PEM file (PKCS#8, encrypted or
@@ -44,12 +58,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # the release helpers beside this one (python -I adds no folder)
 
 import linux_release  # noqa: E402
+import release_version  # noqa: E402
 import windows_release  # noqa: E402
 
 PACKAGE = "xenogears-pc"
@@ -60,6 +76,7 @@ PASSPHRASE = "XG_UPDATE_KEY_PASSPHRASE"
 ED25519_SPKI = bytes.fromhex("302a300506032b6570032100")  # SubjectPublicKeyInfo of an Ed25519 key, before its 32 bytes
 ABIS = ("arm64-v8a", "x86_64")  # packaging/build-android-release.sh
 HEX64 = re.compile(r"[0-9a-f]{64}")
+SECONDS = re.compile(r"[1-9][0-9]{0,11}")  # date=: what port/src/update/update_manifest.c reads
 
 
 class ManifestError(Exception):
@@ -86,18 +103,26 @@ def sidecar_agrees(path: Path, sha256: str) -> None:
         raise ManifestError(f"{sidecar.name} is not the SHA-256 of {path.name}; nothing written")
 
 
-def manifest_text(tag: str, assets: Path, updates: str) -> bytes:
+def manifest_text(tag: str, assets: Path, updates: str, date: int | None = None, floor: str | None = None) -> bytes:
+    """The manifest: made at date (seconds since 1970; None: now), for copies from floor on (None: any)."""
     if updates not in ("off", "on"):
         raise ManifestError(f"--updates {updates!r} is not off or on")
+    date = int(time.time()) if date is None else date
+    if not SECONDS.fullmatch(str(date)):
+        raise ManifestError(f"--date {date!r} is not a time in seconds since 1970")
+    if floor is not None and not release_version.valid(floor):
+        raise ManifestError(f"--min {floor!r} is not {release_version.RULE}")
     if not assets.is_dir():
         raise ManifestError(f"--assets {assets}: not a folder")
     try:
         listed = assets_of(tag)
     except (linux_release.ReleaseError, windows_release.ReleaseError) as error:
         raise ManifestError(str(error)) from error
-    version = tag[1:]
+    if floor is not None and release_version.order(floor) > release_version.order(tag[1:]):
+        raise ManifestError(f"--min {floor} is after the release itself ({tag[1:]})")
     lines = ["# xenogears-pc's update manifest: what the in-app updater reads (port/src/update/update_manifest.h).",
-             "format=1", f"version={version}", f"page={REPO}/releases/tag/{tag}",
+             "format=1", *release_version.release_lines(tag[1:]), f"date={date}",
+             *([f"min={floor}"] if floor is not None else []), f"page={REPO}/releases/tag/{tag}",
              f"download={REPO}/releases/download/{tag}/", f"updates={updates}"]
     for kind, platform, name in listed:
         path = assets / name
@@ -229,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--assets", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--updates", default="off")
+    p.add_argument("--date", help="when it is made, in seconds since 1970 (default: now)")
+    p.add_argument("--min", help="the lowest release that may install it (default: any)")
     for name in ("sign", "verify", "keygen", "public"):
         p = sub.add_parser(name)
         p.add_argument("--openssl")
@@ -248,7 +275,9 @@ def main(argv: list[str] | None = None) -> int:
         elif a.command == "make":
             if not a.out.is_dir():
                 raise ManifestError(f"--out {a.out}: not a folder")
-            text = manifest_text(a.tag, a.assets, a.updates)
+            if a.date is not None and not SECONDS.fullmatch(a.date):
+                raise ManifestError(f"--date {a.date!r} is not a time in seconds since 1970")
+            text = manifest_text(a.tag, a.assets, a.updates, None if a.date is None else int(a.date), a.min)
             write_new(a.out / MANIFEST, text)
             print(a.out / MANIFEST)
         elif a.command == "sign":

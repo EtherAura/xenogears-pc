@@ -82,16 +82,6 @@ typedef struct {
     s32 feedback;
 } SndReverbAttr;
 
-/* SPU transfer queue entry (8 entries at loadWdsSub0SubVar1), 0x14 bytes. */
-typedef struct SpuXfer {
-    /* 0x00 */ u16 m0_mode;
-    /* 0x02 */ u16 m2;
-    /* 0x04 */ u8* m4_src;
-    /* 0x08 */ s32 m8_spuAddr;
-    /* 0x0C */ s32 mC_size;
-    /* 0x10 */ void (*m10_callback)(void);
-} SpuXfer;
-
 extern s16 musicStatusFlag;   /* musicStatusFlag */
 extern s32 audioTickEvent;   /* audio tick event */
 extern s32 sendSamplesSpuAddr;   /* SPU transfer address */
@@ -1477,28 +1467,18 @@ s32 setSoundEffectVoiceCount(s32 n) {
 }
 
 /* Noah: playSoundEffect. */
-#ifdef PLATFORM_PC
 void pcPlaySoundEffectAtVolume(s32 id, u32 volume) {
-#else
-void playSoundEffect(s32 id) {
-#endif
     if (musicStatusFlag & 0x800) {
         /* A separate statement keeps retail's full-word load: written inline
          * in the s16 argument, the front end narrows the read to lhu. */
         s32 ch = numMaxSoundEffectInstances - 2;
         playSoundEffectVar0 = 2;
-#ifdef PLATFORM_PC
         playSoundEffectSub(ch | 0x8000, id, volume, 0x4000);
-#else
-        playSoundEffectSub(ch | 0x8000, id, 0x6000, 0x4000);
-#endif
     }
 }
-#ifdef PLATFORM_PC
 void playSoundEffect(s32 id) {
     pcPlaySoundEffectAtVolume(id, 0x6000);
 }
-#endif
 
 void playSoundEffectFixedSlot(s32 id) {
     if (musicStatusFlag & 0x800) {

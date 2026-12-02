@@ -5,10 +5,15 @@
  *   - sends stdout and stderr to logcat (tag "xenogears"): an app's are
  *     /dev/null otherwise, and the port reports on stderr;
  *   - applies the start options: the lines KEY=VALUE of xenogears.env in the
- *     app's external files folder (Android/data/<package>/files), which adb
- *     can write, then the activity's arguments "--env KEY=VALUE" (am start
- *     --es env "KEY=VALUE;KEY=VALUE"): an app has no environment of its own,
- *     and the port reads its XG_* options there (port/src/system/options.c);
+ *     app's external files folder (Android/data/<package>/files), then the
+ *     activity's arguments "--env KEY=VALUE;KEY=VALUE": an app has no
+ *     environment of its own, and the port reads its XG_* options there
+ *     (port/src/system/options.c). The file is the test route, in every build:
+ *     only the app, adb (adb push xenogears.env /sdcard/Android/data/<package>/files/)
+ *     and the player's computer over USB can write that folder, no other app.
+ *     The activity passes "--env" only in a debuggable build (XgActivity
+ *     testBuild: its intent's extras can come from any app). Either way only
+ *     XG_* keys are taken, and not XG_ANDROID_*, which this loader sets itself;
  *   - takes the disc images the activity opened in the player's disc folder
  *     ("--image FD:NAME", "--bios FD:NAME": Storage Access Framework file
  *     descriptors, read in place through /proc/self/fd/FD), reads each
@@ -78,8 +83,10 @@
  * (hex) picks another, 0 none. The reservation is address space only. */
 #if defined(__aarch64__)
 #define LOAD_ADDRESS 0x5800000000ull
-#else
+#elif defined(__x86_64__)
 #define LOAD_ADDRESS 0x200000000000ull
+#else
+#error "the app's ABIs are arm64-v8a and x86_64: a 64-bit address space for the reservation"
 #endif
 #define LOAD_RESERVE (1ull << 30)
 #define THREAD_STACK_AT (1ull << 20)
@@ -132,6 +139,16 @@ static void logToLogcat(void) {
 
 /* ---- start options ---------------------------------------------------------- */
 
+/* A key the options may set: XG_ and capitals, digits or '_' after it, but none of the
+ * loader's own (XG_ANDROID_FILES, _NAME_<FD>, _ENGINES...: what it tells the game). */
+static int optionKey(const char* key) {
+    if (strncmp(key, "XG_", 3) != 0 || key[3] == '\0' || strncmp(key, "XG_ANDROID_", 11) == 0) return 0;
+    for (const char* c = key + 3; *c != '\0'; c++) {
+        if (!((*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '_')) return 0;
+    }
+    return 1;
+}
+
 static void setOption(const char* line) {
     while (*line == ' ' || *line == '\t') line++;
     if (*line == '#' || *line == '\0') return;
@@ -139,21 +156,43 @@ static void setOption(const char* line) {
     if (eq == NULL || eq == line) return;
     char key[128];
     size_t k = (size_t)(eq - line);
-    if (k >= sizeof key) return;
+    if (k >= sizeof key) {
+        fprintf(stderr, "loader: an option's key of %zu characters refused\n", k);
+        return;
+    }
     memcpy(key, line, k);
     key[k] = '\0';
     while (k > 0 && (key[k - 1] == ' ' || key[k - 1] == '\t')) key[--k] = '\0';
+    if (!optionKey(key)) {
+        fprintf(stderr, "loader: %s refused: an option is an XG_* key, and not the loader's own XG_ANDROID_*\n", key);
+        return;
+    }
     setenv(key, eq + 1, 1);
     fprintf(stderr, "loader: %s set\n", key);
 }
 
 static void readEnvFile(const char* folder) {
     char path[1024];
-    snprintf(path, sizeof path, "%s/xenogears.env", folder);
+    if (snprintf(path, sizeof path, "%s/xenogears.env", folder) >= (int)sizeof path) {
+        fprintf(stderr, "loader: the files folder's path is too long for its options file\n");
+        return;
+    }
     FILE* f = fopen(path, "r");
     if (f == NULL) return;
     char line[2048];
+    int number = 0;
     while (fgets(line, sizeof line, f) != NULL) {
+        number++;
+        size_t n = strlen(line);
+        if (n == sizeof line - 1 && line[n - 1] != '\n' && !feof(f)) {
+            /* longer than the buffer: the whole line refused (its rest is no line of its own) */
+            int c;
+            while ((c = fgetc(f)) != EOF && c != '\n') {
+            }
+            fprintf(stderr, "loader: %s line %d refused: longer than %zu characters\n", path, number,
+                    sizeof line - 2);
+            continue;
+        }
         line[strcspn(line, "\r\n")] = '\0';
         setOption(line);
     }
@@ -163,9 +202,11 @@ static void readEnvFile(const char* folder) {
 
 /* "KEY=VALUE;KEY=VALUE" from one argument. */
 static void setOptions(const char* list) {
-    char copy[4096];
-    snprintf(copy, sizeof copy, "%s", list);
-    for (char* item = strtok(copy, ";"); item != NULL; item = strtok(NULL, ";")) setOption(item);
+    char* copy = strdup(list);
+    if (copy == NULL) return;
+    char* save = NULL;
+    for (char* item = strtok_r(copy, ";", &save); item != NULL; item = strtok_r(NULL, ";", &save)) setOption(item);
+    free(copy);
 }
 
 /* ---- the engine ---------------------------------------------------------------- */
@@ -343,22 +384,41 @@ static const char* imageFor(int region, int disc) {
 
 static void* reservation;
 
+/* XG_LOAD_ADDRESS: hexadecimal (0x optional), 0 for none; one that is not a whole number, not
+ * page-aligned or runs past the address space is refused and LOAD_ADDRESS taken. */
+static uint64_t loadAddress(void) {
+    const char* pick = getenv("XG_LOAD_ADDRESS");
+    if (pick == NULL || pick[0] == '\0') return LOAD_ADDRESS;
+    char* end = NULL;
+    errno = 0;
+    unsigned long long v = strtoull(pick, &end, 16);
+    long page = sysconf(_SC_PAGESIZE);
+    if (pick[0] == '-' || errno != 0 || end == pick || *end != '\0' || (page > 0 && v % (unsigned long long)page != 0) ||
+        v > UINTPTR_MAX - LOAD_RESERVE) {
+        fprintf(stderr, "loader: XG_LOAD_ADDRESS %s refused (a page-aligned hexadecimal address, or 0): 0x%llx instead\n",
+                pick, (unsigned long long)LOAD_ADDRESS);
+        return LOAD_ADDRESS;
+    }
+    return v;
+}
+
 /* The reservation at the fixed address (or, taken, anywhere), the library in
  * it above the padding, the thread's own stack mapped at its top. */
 static void* loadGame(const char* name) {
-    uint64_t want = LOAD_ADDRESS;
-    const char* pick = getenv("XG_LOAD_ADDRESS");
-    if (pick != NULL && pick[0] != '\0') want = strtoull(pick, NULL, 16);
+    uint64_t want = loadAddress();
     void* at = MAP_FAILED;
     if (want != 0) {
         at = mmap((void*)(uintptr_t)want, LOAD_RESERVE, PROT_NONE,
                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+        int why = errno;
         if (at != MAP_FAILED && at != (void*)(uintptr_t)want) {
-            munmap(at, LOAD_RESERVE); /* a kernel that took the address as a hint */
+            munmap(at, LOAD_RESERVE); /* a kernel that took the address as a hint: something is there */
             at = MAP_FAILED;
+            why = EEXIST;
         }
         if (at == MAP_FAILED) {
-            fprintf(stderr, "loader: 0x%llx is taken: save states hold for this run only\n", (unsigned long long)want);
+            fprintf(stderr, "loader: no reservation at 0x%llx (%s): save states hold for this run only\n",
+                    (unsigned long long)want, strerror(why));
         }
     }
     if (at == MAP_FAILED) {
@@ -372,6 +432,7 @@ static void* loadGame(const char* name) {
     if (mmap(base + THREAD_STACK_AT, THREAD_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
              -1, 0) == MAP_FAILED) {
         fprintf(stderr, "loader: no stack for the game thread: %s\n", strerror(errno));
+        munmap(base, LOAD_RESERVE);
         return NULL;
     }
     android_dlextinfo info = {0};
@@ -381,6 +442,7 @@ static void* loadGame(const char* name) {
     void* h = android_dlopen_ext(name, RTLD_NOW | RTLD_LOCAL, &info);
     if (h == NULL) {
         fprintf(stderr, "loader: %s: %s\n", name, dlerror());
+        munmap(base, LOAD_RESERVE);
         return NULL;
     }
     fprintf(stderr, "loader: %s at %p\n", name, (void*)(base + LIBRARY_AT));

@@ -46,6 +46,8 @@ typedef struct {
     unsigned char ready;
 } ArenaLoadoutReview;
 
+/* The review (arena_rules.c, with the menu's other match rules: arena_rules.h): both players approve
+ * the current choice; any change takes the approvals back. */
 void pcArenaLoadoutChanged(ArenaLoadoutReview* review);
 int pcArenaLoadoutReady(const ArenaLoadoutReview* review);
 int pcArenaLoadoutApprove(ArenaLoadoutReview* review, int player, int approve);

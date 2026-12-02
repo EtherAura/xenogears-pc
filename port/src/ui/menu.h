@@ -68,6 +68,7 @@ void gameLookFrom(const char* image);
 bool discSetupNoDisc();          // true while no disc image is open yet
 bool discSetupCommand(const char* command, const char* argument);
 bool discSetupAccepted();
+bool discSetupReleaseSwitch(char* folder, unsigned long size); // closed for the other release's disc
 const char* discSetupChosen();   // without a disc open: the starting image chosen
 bool capturing();                // waiting for a key or button to bind (Esc and B are taken)
 bool captureEvent(const SDL_Event* e); // while capturing: every input event; true when used
@@ -145,11 +146,20 @@ bool shaderLookFrame();
 void moviePackRows();
 // gametext.cpp: System's game text sources.
 void gameTextRows();
+// gametext.cpp, for the setup wizard: the Game text language row with the other
+// release looked for beside `startingImage` (nothing is in the drive yet), the
+// translations `found` in the disc folder by name (chosen: saved and used), and
+// Another translation... (`*entering`: the wizard shows the fields for its
+// images); and a translation's images saved as `name` and chosen as the game's
+// text (false, and why in `message`, when a disc does not read as its number).
+struct FoundTranslation { std::string name, paths[2]; }; // found in the setup's disc folder
+void gameTextLanguageRow(const char* startingImage, const std::vector<FoundTranslation>& found, bool* entering);
+bool gameTextUseTranslation(const char* name, const char* disc1, const char* disc2, char* message, size_t size);
 // gametext.cpp: the movies' Subtitles row (the port's caption tracks, a text
 // pack's, or a saved translation's movies whose subtitles are in the picture:
 // cd/movievideo.h) and the Japanese translation track's caption language.
 void subtitleTrackRow();
-void captionLanguageRow();
+void captionLanguageRow(bool wizard = false); // wizard: the setup wizard's (no setting keys)
 // updates.cpp (a build with the updater, XG_UPDATER): System's Updates group, and
 // the question before the game (ui.h uiAskUpdates): its opening, and each of its
 // frames (true to close).

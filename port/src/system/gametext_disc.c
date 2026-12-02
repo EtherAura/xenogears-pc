@@ -88,6 +88,24 @@ int gtImageAtelierFrench(const GtImage* im) { return im && im->info.atelierFrenc
 int gtImageJ2cChinese(const GtImage* im) { return im && im->info.j2cChinese; }
 int gtImageMegeraRussian(const GtImage* im) { return im && im->info.megeraRussian; }
 
+/* An edition's identity without reading the image whole: its release and disc, its file table and
+ * directories (a file grown, shrunk or moved) and its font (a translation's own letters), FNV-1a 64.
+ * The same image by another path, or a copy of it, has the same; a translation almost always differs. */
+uint64_t gtImageIdentity(GtImage* im) {
+    if (im == NULL) return 0;
+    uint64_t h = 0xCBF29CE484222325ull;
+    const uint8_t head[3] = {(uint8_t)im->info.disc, (uint8_t)im->info.region[0], (uint8_t)im->info.region[1]};
+    const struct { const uint8_t* p; size_t n; } parts[] = {
+        {head, sizeof head}, {im->table, sizeof im->table}, {im->dirs, sizeof im->dirs}};
+    for (size_t k = 0; k < sizeof parts / sizeof parts[0]; k++)
+        for (size_t i = 0; i < parts[k].n; i++) h = (h ^ parts[k].p[i]) * 0x100000001B3ull;
+    int size = 0;
+    uint8_t* font = gtImageFont(im, &size);
+    for (int i = 0; font != NULL && i < size; i++) h = (h ^ font[i]) * 0x100000001B3ull;
+    free(font);
+    return h;
+}
+
 /* Megera's executable gives its Cyrillic lower case (codes 93 to B6) the narrow width: its getDialogFontCharacterWidth
  * jumps to a check of its own at 0x800180FC, after the game's (codes below the header's narrow count). */
 void gtImageFontWidths(const GtImage* im, GtFont* f) {

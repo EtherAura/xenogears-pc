@@ -14,14 +14,13 @@
 #include "common.h"
 #include "psyq.h"
 #include "field/field.h"
+#include "pc_host.h"
+#include "pc_game.h"
 
 #define SWEEP_MAX_ACTORS 64
 #define SWEEP_HEADER 11
 #define SWEEP_PER_ACTOR 7
 
-int portSweepEnabled(void);
-void portSweepLog(const char* tag, const int* values, int count);
-u32 portRandSeed(void);
 extern FieldBss_800AF880 fieldSceneState;
 extern s32 fieldMapNumber;
 
@@ -101,7 +100,6 @@ void portFieldSweepFrame(void) {
  * windows, distortion, Gears and transition strips as drawn, the scale, DIP
  * and SCRZ, the scene objects, then per actor its drawn position, sprite
  * frame and facing. The Original never calls this. */
-int portSweepPictureEnabled(void);
 int portFieldPictureEnabled(void) {
     return portSweepPictureEnabled();
 }

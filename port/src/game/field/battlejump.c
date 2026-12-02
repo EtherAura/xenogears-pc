@@ -21,6 +21,7 @@
 #include "common.h"
 #include "field/field.h"
 #include "pc_gameplay.h"
+#include "pc_game.h"
 
 extern s32 bBattleSequenceInitialized;
 extern s32 fieldBattleMusicPending;

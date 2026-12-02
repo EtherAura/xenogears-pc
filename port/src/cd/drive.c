@@ -42,6 +42,7 @@ extern void movieVideoSector(int lba, unsigned char raw[2352]) __attribute__((we
 #include "system/hw.h"
 #include "../system/savestate.h"
 #include "../system/speedup.h"
+#include "../system/env.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -1025,19 +1026,13 @@ uint8_t driveMode(void) {
 /* ---- the disc ---- */
 
 static void readSettings(void) {
-    const char* speed = getenv("XG_CD_SPEED");
-    if (speed != NULL && speed[0] != '\0') {
-        double f = atof(speed);
-        if (f >= 1.0 && f <= 1000.0) {
-            speedFactor = f;
-        } else {
-            fprintf(stderr, "cd: XG_CD_SPEED=%s ignored (1..1000)\n", speed);
-        }
+    double f = envNumber("XG_CD_SPEED", -1.0); /* -1: unset */
+    if (f >= 1.0 && f <= 1000.0) {
+        speedFactor = f;
+    } else if (f != -1.0) {
+        fprintf(stderr, "cd: XG_CD_SPEED=%g ignored (1..1000)\n", f);
     }
-    const char* log = getenv("XG_CD_LOG");
-    if (log != NULL) {
-        cdLogLevel = atoi(log);
-    }
+    cdLogLevel = (int)envLevel("XG_CD_LOG");
 }
 
 int cdOpenDisc(const char* cuePath) {

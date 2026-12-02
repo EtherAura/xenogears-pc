@@ -19,6 +19,18 @@ static int checks;
 
 static uint32_t clock_;
 uint32_t hwVSyncCount(void) { return clock_; }
+/* The boss scan (extras/gauntlet_bosses.c) is not linked here: it finds no disc. */
+XgGauntletScan* xgGauntletScanBegin(void) { return NULL; }
+int xgGauntletScanStep(XgGauntletScan* s, int budget) {
+    (void)s, (void)budget;
+    return 1;
+}
+int xgGauntletScanResult(XgGauntletScan* s, PcGauntletBoss** out) {
+    (void)s;
+    *out = NULL;
+    return 0;
+}
+void xgGauntletScanFree(XgGauntletScan* s) { (void)s; }
 #ifdef _WIN32
 int pcGauntletGameRoster(unsigned char* ids, unsigned char* hasGear, unsigned char* names, unsigned char* party) {
     (void)ids, (void)hasGear, (void)names, (void)party;

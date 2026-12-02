@@ -116,7 +116,6 @@ char* heapTypeNames[] = {
     "SOUND",       "MES FONT",    "MES SYSDATA", "LsFONT",      "DelayFree",
 };
 
-#ifdef PLATFORM_PC
 /* The end of the heap block whose bytes hold p (its next block's header), or
  * NULL when p is in no block (port/src/game/main/lzss.c bounds its reads). */
 u8* pcHeapBlockEnd(const void* p) {
@@ -130,7 +129,6 @@ u8* pcHeapBlockEnd(const void* p) {
     }
     return NULL;
 }
-#endif
 
 /* Usable size of an allocation. */
 s32 getAllocationSize(HeapBlock* data) {
@@ -198,7 +196,7 @@ done:
 }
 
 void resetHeapTraceState(void) {
-    pcHeapOwner(10);
+    PC_ONLY(pcHeapOwner(10));
     setDebugFontBuffer(0);
     heapNextAllocType = 0x20;
     currentHeapUser = 10;
@@ -250,7 +248,7 @@ s32 getHeapUser(void) {
 }
 
 void setHeapUser(s32 user) {
-    pcHeapOwner(user);
+    PC_ONLY(pcHeapOwner(user));
     currentHeapUser = user;
 }
 
@@ -376,7 +374,7 @@ end:
 #if VERSION_JP
     if (heapAllowFailure != 0) {
         if (none) {
-            pcHeapAllocated(0, nativeSize, retailSize, mode);
+            PC_ONLY(pcHeapAllocated(0, nativeSize, retailSize, mode));
             return 0;
         }
     } else if (none) {
@@ -385,7 +383,7 @@ end:
 #else
     if (none) {
         if (heapAllowFailure != 0) {
-            pcHeapAllocated(0, nativeSize, retailSize, mode);
+            PC_ONLY(pcHeapAllocated(0, nativeSize, retailSize, mode));
             return 0;
         }
         bootGame(0x82);
@@ -434,14 +432,14 @@ HeapBlock* shrinkAllocation(HeapBlock* p, u32 size) {
     HeapBlock* hdr;
     HeapBlock* next;
     HeapBlock* nb;
-    pcHeapShrink(p, size);
+    PC_ONLY(pcHeapShrink(p, size));
     next = p[-1].m0_next;
     hdr = p - 1;
     if ((uptr)next - (uptr)hdr - 2 * HEAP_HEADER <= size + 2 * HEAP_HEADER) {
         return 0;
     }
     nb = (HeapBlock*)((u8*)p + size);
-    pcStateForget(nb, next); /* typed ranges past the new end */
+    PC_ONLY(pcStateForget(nb, next)); /* typed ranges past the new end */
     nb->m0_next = next;
     heapNeedsMerge = 1;
     nb->m4_user = 0;
@@ -455,7 +453,7 @@ HeapBlock* shrinkAllocation(HeapBlock* p, u32 size) {
 
 void mergeFreeHeapBlocks(void) {
     HeapBlock* blk;
-    pcHeapMerge();
+    PC_ONLY(pcHeapMerge());
     for (blk = heapFirstBlockData - 1; blk->m4_user != 1; blk = blk->m0_next - 1) {
         while (blk->m4_user == 0 && blk->m0_next[-1].m4_user == 0) {
             blk->m0_next = blk->m0_next[-1].m0_next;
@@ -465,17 +463,17 @@ void mergeFreeHeapBlocks(void) {
 }
 
 void flagAllocation(void* p) {
-    pcHeapPin(p, 1);
+    PC_ONLY(pcHeapPin(p, 1));
     ((HeapBlock*)p)[-1].m4_pinned = 1;
 }
 
 void unflagAllocation(void* p) {
-    pcHeapPin(p, 0);
+    PC_ONLY(pcHeapPin(p, 0));
     ((HeapBlock*)p)[-1].m4_pinned = 0;
 }
 
 void unpinAllocation(HeapBlock* p) {
-    pcHeapPin(p, 0);
+    PC_ONLY(pcHeapPin(p, 0));
     p[-1].m4_pinned = 0;
 }
 
@@ -530,7 +528,7 @@ void freeAllHeap(void) {
         blk = blk->m0_next - 1;
         freeHeap(cur + 1);
     }
-    pcHeapAllFreed();
+    PC_ONLY(pcHeapAllFreed());
 }
 
 void forceFreeAllHeap(void) {
@@ -582,7 +580,7 @@ s32 getLargestFreeHeapBlock(void) {
 }
 
 void resetMemoryAllocStats(s32 user, sptr names) {
-    pcHeapOwner(user);
+    PC_ONLY(pcHeapOwner(user));
     currentHeapUser = user;
     /* The table has 10 entries: user 10 (resetDefaultMemoryAllocStats, just
      * after resetHeap) writes the PS1's next word, the delayed-free list

@@ -606,9 +606,7 @@ void OP_UPDATE_CHARACTER(void) {
                 checkForRandomEncounter();
             }
             playerCanRun = 1;
-#ifdef PLATFORM_PC
-            pcTransitionRoom(0); /* Speedup transitions: a new room's player can move */
-#endif
+            PC_ONLY(pcTransitionRoom(0)); /* Speedup transitions: a new room's player can move */
             if (pCurrentFieldScriptActor->m14_currentTriangleFlag & 0x400000) {
                 if (pCurrentFieldScriptActor->m68_oldPosition[0] == FP_INT(pCurrentFieldScriptActor->m20_position.vx) &&
                     pCurrentFieldScriptActor->m68_oldPosition[1] == FP_INT(pCurrentFieldScriptActor->m20_position.vy) &&
@@ -686,6 +684,26 @@ s32 setupActorToFieldEntryID(s32 entry) {
     if (pCurrentFieldScriptFile[0] != 0xFF) {
         return 0;
     }
+#ifdef PLATFORM_PC
+    if (rawFieldScriptData != NULL) {
+        /* The entry number is field variable 1 (and 42, which a menu's return copies through gameState
+         * m2320, f_80078B5C.c:788), so a save sets it, and port/src/card/savecheck.c has no bound to hold it
+         * to (xg-89ft.64). The arrival records run from byte 1 of the script code, and no field says how many
+         * it has: they end at or before its first routine, but the game itself reads past them (field 290's
+         * script sends the party to field 308's entry 1, and 308 has one record: the code after it is read as
+         * the second). So a
+         * record is taken wherever the PS1 would read one that works: inside the script's own heap block
+         * (heap.c getAllocationSize), its walkmesh byte one of the field's layers (fieldSceneState
+         * m2D4_numWalkMesh; past them it indexes the four layers' tables beyond what was loaded). Any other,
+         * which the PS1 reads from the heap beyond or follows into stale tables: entry 0, the first record. */
+        s32 size = (s32)((u8*)((HeapBlock*)rawFieldScriptData)[-1].m0_next - (u8*)rawFieldScriptData) - HEAP_HEADER;
+        s32 end = size - (s32)(pCurrentFieldScriptFile - (u8*)rawFieldScriptData);
+
+        if (entry < 0 || entry > (end - 8) / 7 || pCurrentFieldScriptFile[entry * 7 + 5] >= fieldSceneState.m2D4_numWalkMesh) {
+            entry = 0;
+        }
+    }
+#endif
     offset = entry * 7;
     pCurrentFieldScriptActor->m10_walkmeshId = pCurrentFieldScriptFile[offset + 5];
     setCurrentActor2DPosition(readS16FromScriptFile(offset + 1), readS16FromScriptFile(offset + 3));

@@ -30,8 +30,6 @@
 #include "gpu/gpu.h"
 #include "gpu/gpu_internal.h"
 
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 
 static void readRect(int x, int y, int w, int h, FILE* out) {
     VPiece pieces[4];

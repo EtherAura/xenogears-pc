@@ -1,5 +1,5 @@
 /*
- * The save states' compression (statecodec.h). Greedy LZ77: each position's
+ * The save states' compression and a body's chunks (statecodec.h). Greedy LZ77: each position's
  * first four bytes are looked up in a hash table of the positions seen; a
  * hit within 64 KB is extended as far as it goes. Long stretches without a
  * hit are crossed in growing steps, so data that does not pack costs little.
@@ -255,29 +255,74 @@ int stateUnpack(const uint8_t* in, size_t size, uint8_t* out, size_t rawSize) {
     return op == rawSize;
 }
 
+/* ---- a body's chunks ---- */
+
+void stateChunkBegin(StateChunkIter* it, const uint8_t* body, size_t size) {
+    it->body = body;
+    it->size = size;
+    it->pos = 0;
+    it->damaged = 0;
+}
+
+int stateChunkNext(StateChunkIter* it, StateChunk* c) {
+    size_t at = it->pos, size = it->size;
+    if (it->damaged || at >= size) {
+        return 0;
+    }
+    size_t tagLen = it->body[at];
+    if (size - at < STATE_CHUNK_HEAD(tagLen)) {
+        it->damaged = 1;
+        return 0;
+    }
+    size_t data = at + STATE_CHUNK_HEAD(tagLen);
+    size_t bytes = get32(it->body + data - 4);
+    if (bytes > size - data) {
+        it->damaged = 1;
+        return 0;
+    }
+    c->tag = it->body + at + 1;
+    c->tagLen = (int)tagLen;
+    c->data = it->body + data;
+    c->size = bytes;
+    c->at = at;
+    it->pos = data + bytes;
+    return 1;
+}
+
+size_t stateChunkHead(uint8_t* out, const uint8_t* tag, int tagLen, size_t size) {
+    out[0] = (uint8_t)tagLen;
+    memcpy(out + 1, tag, (size_t)tagLen);
+    put32(out + 1 + tagLen, (uint32_t)size);
+    return STATE_CHUNK_HEAD(tagLen);
+}
+
+int stateChunkIs(const StateChunk* c, const char* tag) {
+    size_t n = strlen(tag);
+    return (size_t)c->tagLen == n && memcmp(c->tag, tag, n) == 0;
+}
+
+/* The wide part's chunks from its first to wide.full give way to wide.full's bytes: the exact
+ * chunks it holds, in the same format. */
 size_t stateUnwrapWideBody(uint8_t* body, size_t size) {
-    static const char first[] = "wide.wd.head";
-    static const char full[] = "wide." STATE_WIDE_FULL_CHUNK;
+    static const char first[] = STATE_TAG(STATE_WIDE_PART, STATE_WIDE_HEAD);
+    static const char full[] = STATE_TAG(STATE_WIDE_PART, STATE_WIDE_FULL_CHUNK);
+    static const char part[] = STATE_WIDE_PART ".";
     size_t start = SIZE_MAX;
-    for (size_t at = 0; at < size;) {
-        size_t tagSize = body[at];
-        if (size - at < 1 + tagSize + 4) return 0;
-        const uint8_t* tag = body + at + 1;
-        size_t data = at + 1 + tagSize + 4;
-        size_t bytes = get32(body + data - 4);
-        if (bytes > size - data) return 0;
-        size_t next = data + bytes;
-        if (tagSize == sizeof first - 1 && !memcmp(tag, first, tagSize)) {
-            start = at;
-        } else if (tagSize == sizeof full - 1 && !memcmp(tag, full, tagSize)) {
-            if (start == SIZE_MAX || !bytes) return 0;
-            memmove(body + start, body + data, bytes);
-            memmove(body + start + bytes, body + next, size - next);
-            return start + bytes + size - next;
-        } else if (tagSize < 5 || memcmp(tag, "wide.", 5)) {
+    StateChunkIter it;
+    StateChunk c;
+    stateChunkBegin(&it, body, size);
+    while (stateChunkNext(&it, &c)) {
+        if (stateChunkIs(&c, first)) {
+            start = c.at;
+        } else if (stateChunkIs(&c, full)) {
+            size_t data = (size_t)(c.data - body), next = it.pos;
+            if (start == SIZE_MAX || !c.size) return 0;
+            memmove(body + start, body + data, c.size);
+            memmove(body + start + c.size, body + next, size - next);
+            return start + c.size + size - next;
+        } else if ((size_t)c.tagLen < sizeof part - 1 || memcmp(c.tag, part, sizeof part - 1)) {
             start = SIZE_MAX;
         }
-        at = next;
     }
     return 0;
 }

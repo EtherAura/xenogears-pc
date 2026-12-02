@@ -38,4 +38,18 @@ typedef struct {
     /* 0x64 */ Fx08Triangle m64_triangles[2][14][20];
 } Fx08Effect;
 
+#ifdef PLATFORM_PC
+/* The ripple's wide pieces (port/src/game/battle_fx_screen_ripple/wide_ripple.c):
+ * extra columns of triangles cut from the capture's margins. The state is
+ * defined in fx_801FC000.c, as before. */
+#define WIDE_RIPPLE_COLS 24 /* per side, 16 pixels each: the widest margin */
+
+typedef struct {
+    s32 cols; /* per side; 0: none */
+    Fx08Triangle t[2][14][2 * WIDE_RIPPLE_COLS];
+} WideRipple;
+
+extern WideRipple wideRipple;
+#endif
+
 #endif

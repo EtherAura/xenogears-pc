@@ -19,8 +19,6 @@
 #include "main/sound.h"
 #include "psyq/libspu.h"
 
-typedef u8* (*SeqOpcode)(u8* p, SoundInstance* inst, SoundTrack* ch);
-
 u8* seqOP_0_restAndNoteOff(u8* p, SoundInstance* inst, SoundTrack* ch);
 u8* seqOP_1_hold(u8* p, SoundInstance* inst, SoundTrack* ch);
 u8* seqOP_unused(u8* p, SoundInstance* inst, SoundTrack* ch);

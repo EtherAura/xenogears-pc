@@ -711,7 +711,6 @@ void applyGearWeaponStats(MenuContext_330* ctx, u8 gearId) {
     }
 }
 
-#ifdef PLATFORM_PC
 /* Use the selected pilot's abilities when rebuilding a Versus Gear. */
 void pcVersusRebuildGearStats(MenuContext_330* ctx, u8 gearId, u8 pilot) {
     u8 previousPilot = gearPilotIds[gearId];
@@ -721,7 +720,6 @@ void pcVersusRebuildGearStats(MenuContext_330* ctx, u8 gearId, u8 pilot) {
     applyGearAccessoryBonuses(ctx, gearId);
     gearPilotIds[gearId] = previousPilot;
 }
-#endif
 
 /* gear value from accessory weight: max(0, (m44/120 - m75) / 2) */
 u8 computeGearAgilityPenalty(u8 gearId) {
@@ -1257,9 +1255,7 @@ void renderSaveTitleImage(s32 slot) {
     s32 row;
     s32 bit;
     RECT rect;
-#ifdef PLATFORM_PC
     u32 drawn = 0; /* the characters composed on the image's shown row */
-#endif
 
     bits = allocateHeap(PC_HEAP_BYTES(0x100), 1);
     image = allocateHeap(PC_HEAP_BYTES(0x1000), 1);
@@ -1289,11 +1285,9 @@ void renderSaveTitleImage(s32 slot) {
                     image[row * 64 + bit / 4 + (nChars % 16) * 4 + (nChars / 16) * 1024] |= bits[row * 16 + bit] << ((bit % 4) * 4);
                 }
             }
-#ifdef PLATFORM_PC
             if (nChars >= 16) {
                 drawn |= 1u << (nChars - 16);
             }
-#endif
         }
         str++;
         nBytes++;
@@ -1311,7 +1305,6 @@ void renderSaveTitleImage(s32 slot) {
     rect.h = 0x20;
     LoadImage(&rect, image);
     DrawSync(0);
-#ifdef PLATFORM_PC
     /* Enhanced text: each character of the shown row (the quads of
      * setupSaveTitleGlyphQuads read v F0h..FFh of this image) is a glyph
      * piece keyed by its narrowed BIOS bits, so a glyph pack made from the
@@ -1321,7 +1314,6 @@ void renderSaveTitleImage(s32 slot) {
             pcGlyphTile(GetTPage(0, 0, 0x140, 0x80), row * 16, 0xF0, 12, 16);
         }
     }
-#endif
     freeHeap(bits);
     freeHeap(image);
 }

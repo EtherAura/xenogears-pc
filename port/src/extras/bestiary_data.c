@@ -13,12 +13,7 @@
 static uint32_t rd32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static int rd16(const uint8_t* p) { return p[0] | p[1] << 8; }
 
-static uint8_t* readFile(XgDisc* d, int dir, int file, int* size) {
-    int e = xgDiscFileEntry(d, dir, file);
-    *size = 0;
-    if (e < 0 || xgDiscEntry(d, e).size <= 0 || xgDiscEntry(d, e).size > (8 << 20)) return NULL;
-    return xgDiscReadEntry(d, e, size);
-}
+#define MAX_READ (8 << 20) /* the largest file read here */
 
 static uint64_t fnv(uint64_t h, const uint8_t* p, size_t n) {
     for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
@@ -86,7 +81,7 @@ int xgBeastItemName(XgDisc* d, int category, int item, char* out, int outSize) {
         text = NULL;
         textSize = 0;
         int size = 0;
-        uint8_t* raw = readFile(d, 1, 7, &size);
+        uint8_t* raw = xgDiscReadFile(d, 1, 7, MAX_READ, &size);
         if (raw) text = xgLzssDecompress(raw, size, &textSize);
         free(raw);
         cachedDisc = d;
@@ -99,7 +94,7 @@ int xgBeastItemName(XgDisc* d, int category, int item, char* out, int outSize) {
 int xgBeastSetString(XgDisc* d, int set, int i, char* out, int outSize) {
     int size = 0;
     out[0] = '\0';
-    uint8_t* b = readFile(d, 0x0D, 2 + 2 * set, &size);
+    uint8_t* b = xgDiscReadFile(d, 0x0D, 2 + 2 * set, MAX_READ, &size);
     int ok = b && size >= 0x32 && tableString(b, size, rd16(b + 0x30), i, tablesRegionOf(d), out, outSize);
     free(b);
     return ok;
@@ -147,8 +142,8 @@ int xgBeastsRead(XgDisc* d, XgBeast** out, int count) {
     int files = xgDiscDirFiles(d, 0x0D);
     for (int set = 0; 3 + 2 * set < files; set++) {
         int size = 0, vsize = 0;
-        uint8_t* b = readFile(d, 0x0D, 2 + 2 * set, &size);
-        uint8_t* v = readFile(d, 0x0D, 3 + 2 * set, &vsize);
+        uint8_t* b = xgDiscReadFile(d, 0x0D, 2 + 2 * set, MAX_READ, &size);
+        uint8_t* v = xgDiscReadFile(d, 0x0D, 3 + 2 * set, MAX_READ, &vsize);
         int types = b ? typeCount(b, size) : 0;
         if (types > 0) {
             XgBeast* grown = realloc(*out, sizeof(XgBeast) * (size_t)(count + types));
@@ -204,7 +199,7 @@ static uint8_t* attackTable(XgDisc* d, int* size) {
         table = NULL;
         tableSize = 0;
         int n = 0;
-        uint8_t* b = readFile(d, 0x0C, 3, &n);
+        uint8_t* b = xgDiscReadFile(d, 0x0C, 3, MAX_READ, &n);
         if (b && n >= 20 && rd32(b) > 4) {
             uint32_t at = rd32(b + 4 + 4 * 3), end = rd32(b + 4 + 4 * 4);
             if (at < (uint32_t)n && end <= (uint32_t)n && end > at)
@@ -233,7 +228,7 @@ static void attackFields(XgDisc* d, XgBeastAttack* a) {
 
 int xgBeastAttacks(XgDisc* d, int set, int type, XgBeastAttack* out, int max) {
     int size = 0, n = 0;
-    uint8_t* b = readFile(d, 0x0D, 2 + 2 * set, &size);
+    uint8_t* b = xgDiscReadFile(d, 0x0D, 2 + 2 * set, MAX_READ, &size);
     if (!b || type < 0 || type >= typeCount(b, size)) {
         free(b);
         return 0;
@@ -354,7 +349,7 @@ static uint8_t* fieldSection(const uint8_t* a, int size, int k, int* out) {
 int xgBeastFieldPlaces(XgDisc* d, int field, XgBeastPlace* out, int max, int* story) {
     int n = 0, size = 0, number = xgDiscNumber(d);
     *story = -1;
-    uint8_t* a = readFile(d, 4, 0xB8 + 2 * field, &size);
+    uint8_t* a = xgDiscReadFile(d, 4, 0xB8 + 2 * field, MAX_READ, &size);
     if (a == NULL || size < 0x190) {
         free(a);
         return 0;
@@ -424,7 +419,7 @@ int xgBeastFieldPlaces(XgDisc* d, int field, XgBeastPlace* out, int max, int* st
 
 int xgBeastWorldPlaces(XgDisc* d, int world, XgBeastPlace* out, int max) {
     int n = 0, size = 0, number = xgDiscNumber(d);
-    uint8_t* raw = readFile(d, 0x24, 0x2B + 0x0B * world + 1, &size);
+    uint8_t* raw = xgDiscReadFile(d, 0x24, 0x2B + 0x0B * world + 1, MAX_READ, &size);
     int asize = 0;
     uint8_t* a = raw ? xgLzssDecompress(raw, size, &asize) : NULL;
     free(raw);

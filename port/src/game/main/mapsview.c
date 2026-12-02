@@ -8,6 +8,7 @@
 #include "main/filesystem.h"
 #include "main/memory.h"
 #include "main/sound.h"
+#include "pc_game.h"
 
 void initKernelGlobals(void);
 void initGameState(void);

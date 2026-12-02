@@ -23,12 +23,9 @@ extern "C" {
 #include "cd/cd.h"
 }
 
-// The disc scanner is available in builds with Extras.
+// The boss scan (extras/gauntlet_bosses.c, system/gauntlet.h) is in every build now (extras.cmake
+// XG_EXTRAS_READERS); weak until the page's branch for a build without it, and its text, can go.
 extern "C" XgGauntletScan* xgGauntletScanBegin(void) __attribute__((weak));
-extern "C" int xgGauntletScanStep(XgGauntletScan* s, int budget) __attribute__((weak));
-extern "C" int xgGauntletScanDiscs(const XgGauntletScan* s) __attribute__((weak));
-extern "C" int xgGauntletScanResult(XgGauntletScan* s, PcGauntletBoss** out) __attribute__((weak));
-extern "C" void xgGauntletScanFree(XgGauntletScan* s) __attribute__((weak));
 
 namespace menu {
 

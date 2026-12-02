@@ -195,7 +195,7 @@ def main() -> int:
     ap.add_argument("--source", type=Path, required=True, help="the generated public port tree (mounted read-only)")
     ap.add_argument("--build-dir", type=Path, required=True, help="an existing, empty folder for the build")
     ap.add_argument("--out-dir", type=Path, required=True, help="an existing folder for the package set")
-    ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N")
+    ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N or vYYYY.MM.DD.R")
     ap.add_argument("--image", required=True, help="a builder image already in the runtime's local store")
     ap.add_argument("--runtime", default="docker", help="the container runtime command (default: docker)")
     args = ap.parse_args()

@@ -33,36 +33,64 @@ const char* engineExecutable(int e);
  * returns out. */
 char* enginePackDir(const char* name, char* out, unsigned long size);
 
-/* main: remember the arguments; then, when the setting asks for the other
- * engine and its executable exists, start it in this process's place with
- * the same arguments (never from a process that was started this way). Returns
- * only when staying with this engine; engineNote says why when the player asked
- * for the other one. */
+/* main, before it takes its own options off them: the launch arguments as given. Every hand-over
+ * passes them on through one carry list:
+ *   carried    --extras, --state FILE, --netplay with its own options (netplay.c netplayArgs), the disc
+ *   one-shot   --setup and --menu: acted on by the engine that reads them
+ * The start's hand-over (enginePass, engineRedirect: before main has read any of them) passes all of
+ * them; a start after a quit (engineStartAfter: engineRestart's, an update's) passes the carried ones,
+ * in their order. Android has no
+ * command line: the app's arguments come from its intent, which a restart gives the new process again
+ * (XgActivity.restartApp). */
 void engineInit(int argc, char** argv);
+
+/* main, at the start: when the setting asks for the other engine and its executable exists, start it
+ * in this process's place with the launch arguments (never from a process that was started this way).
+ * Returns only when staying with this engine; engineNote says why when the player asked for the other
+ * one. */
 void engineRedirect(void);
 const char* engineNote(void);
 
 /* An executable with both engines: what an engine's entry returns to the
  * executable's main (port/src/launcher/engines.c) when the setting names the
  * other engine and nothing of the game has started yet; main then calls the
- * other engine's entry with the same arguments, in the same process.
+ * other engine's entry with the launch arguments, in the same process.
  * enginePass says whether to (always 0 in a build of one engine); it leaves
  * the settings to the other engine (settingsAbandon). */
 #define ENGINE_PASS 0x58474550
 int enginePass(void);
 
-/* The settings menu: save the settings and start engine e now (this process
- * ends; whatever was not saved in the game is lost). 0 when it cannot. */
+/* The settings menu's restart (F1 > System > Engine), and the setup screen's (main.c): engine e saved
+ * as the setting, then the game quits as it does from its menu, at the game thread's next safe point
+ * (quit.c: a save state being written finishes, the settings and memory cards are written, the GPU,
+ * window and audio are released), and engine e starts with the carry list (engineStartAfter). 1 when
+ * that quit is asked for; 0 when engine e cannot be started (no executable). */
 int engineRestart(int e);
 
-/* After an update (update/update_install.c, through quit.c quitAndStart):
- * start exe with this run's arguments and do not wait; the caller then ends.
- * The new process (XG_WAIT_FOR_PID) waits for this one to be gone,
- * engineWaitForStarter at the top of main, so the exit handlers' writes (the
- * memory cards, settings.ini) are done before it reads anything. 1 when it
- * started. */
+/* The end of a quit that starts something (quit.c, once the rest has shut down): an update's
+ * executable (update/update_install.c, through quitAndStart) or the engine engineRestart chose. Start
+ * exe with the carry list and do not wait; the caller then ends. The new process (XG_WAIT_FOR_PID)
+ * waits for this one to be gone, engineWaitForStarter at the top of main, so the exit handlers'
+ * writes (the memory cards, settings.ini, a save state) are done before it reads anything. Android:
+ * the app again (androidRestart), called once the exit handlers have run. 1 when it started. */
 int engineStartAfter(const char* exe);
 void engineWaitForStarter(void);
+
+/* The other release (the US release's is the Japanese one, and the other way round): each part plays only
+ * its own release's discs (the game C is compiled for one), so an executable with both releases
+ * (XG_BOTH_RELEASES, port/src/launcher/engines.c) holds both releases' parts. engineOtherRelease: this
+ * file, when it holds the other release too; NULL otherwise (a build of one release, Android). */
+const char* engineOtherRelease(void);
+/* main, at the start, when the starting disc is the other release's: 1 when this executable holds that
+ * release and nothing picked this one on purpose (XG_RELEASE_PICK); main then returns RELEASE_PASS and the
+ * launcher starts the other release's entry with the launch arguments (the settings left to it,
+ * settingsAbandon). 0 otherwise: this release's setup says the disc is not its own. */
+#define RELEASE_PASS 0x58475250
+int engineReleasePass(void);
+/* The setup screen chose a starting disc of the other release (saved as disc and disc2): the game quits
+ * as engineRestart's does, and this file starts again as the other release (XG_RELEASE_PICK) on its setup
+ * screen (--setup alone) on setupFolder (XG_SETUP_FOLDER). 0 when it does not hold the other release. */
+int engineRestartRelease(const char* setupFolder);
 
 #ifdef __cplusplus
 }

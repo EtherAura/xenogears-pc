@@ -29,9 +29,8 @@
 #include "common.h"
 #include "menu/menu.h"
 #include "menu/shop.h"
+#include "pc_host.h"
 
-const char* portOption(const char* name);
-u32 hwVSyncCount(void);
 int printf(const char* fmt, ...);
 
 /* The parts of a menu. */

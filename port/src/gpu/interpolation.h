@@ -42,7 +42,6 @@ void interpolationSourceChanging(VRect rect);
 void gp0InterpolationCache(uint32_t* words);
 /* Private scratch: the native sampler, with no native register/cache writes. */
 int gp0InterpolationSpans(const HiVertex* v, int32_t* rows, VRect* box);
-void interpolationUnsupported(void);
 void interpolationReject(const char* reason);
 void interpolationReport(const char* event, const char* reason, double vblank, double alpha);
 /* Select the completed snapshot for the displayed framebuffer. */
@@ -66,7 +65,6 @@ const TextureSample* interpolationPackPage(unsigned index);
 const char* interpolationStatus(void);
 
 /* gp0.c: exclude feedback and a stale native cached CLUT. */
-int gp0InterpolationTextureSafe(const DecodedTexture* decoded);
 const char* gp0InterpolationTextureReason(const DecodedTexture* decoded);
 int gp0InterpolationCaptureSafe(void);
 void gp0InterpolationTransitionBounds(HiVertex* triangle);

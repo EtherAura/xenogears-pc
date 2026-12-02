@@ -78,9 +78,12 @@ folder (for example `build/pc/release-jp`).
 ![The setup screen](img/building-setup.png)
 
 `--setup` opens the setup screen. Choose the folder with your images (it
-finds both discs) and, optionally, a PS1 BIOS. Without a BIOS only the save
-names on the memory card screens and some scrolling text stay blank. Later
-starts use the saved paths.
+finds both discs, also in folders three levels down) and, optionally, a PS1
+BIOS. Without a BIOS only the save names on the memory card screens and some
+scrolling text stay blank. The same page sets the languages: the game's text
+or a translation, the movies' voices and subtitles, and the battle voices
+([Translations and mods](translations.md#choose-a-translation)). Later starts
+use the saved paths.
 
 Settings, memory cards and save states are kept in
 `~/.local/share/xenogears/` (Windows: `%APPDATA%\xenogears\`).
@@ -136,10 +139,11 @@ compilers). The builds run inside them, offline.
 
 ```bash
 bash build-release.sh --fetch-only --cache release-cache
-bash build-release.sh --discs bin --cache release-cache --version YYYY.MM.N --out release
+bash build-release.sh --discs bin --cache release-cache --version YYYY.MM.DD.R --out release
 ```
 
-The second command uses the US Disc 1 image and builds offline. It writes
+The second command uses the US Disc 1 image and builds offline. The version is
+YYYY.MM.N through 2026.11.40, and YYYY.MM.DD.R from 2026.12.01.0. It writes
 the Linux tarball, the Ubuntu amd64 `.deb`, and the Windows installer and
 ZIP once their payload audits pass. Every package holds one `xenogears`
 executable with both engines.

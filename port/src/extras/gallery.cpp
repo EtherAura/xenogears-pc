@@ -53,6 +53,7 @@
 #include "ui/skin.h"
 #include "viewer.h"
 #include "bookmark_source.h"
+#include "bookmark_words.h"
 #include "entity_names.h"
 #include "export_provenance.h"
 
@@ -64,6 +65,7 @@ extern "C" {
 #include "system/gamestack.h"
 #include "system/savestate.h"
 #include "system/stateimage.h"
+#include "system/env.h"
 #include "disc.h"
 #include "files.h"
 #include "gallery.h"
@@ -490,7 +492,7 @@ void runMovie() {
     }
     int vsyncs = 1;
     double queued = xgMovieAudioQueued();
-    if (getenv("XG_EXTRAS_SCRIPT") == nullptr && queued >= 0) {
+    if (envText("XG_EXTRAS_SCRIPT") == nullptr && queued >= 0) {
         /* The audio device's clock keeps the pace (the frames' may differ). */
         vsyncs = queued < 0.05 ? 2 : queued > 0.25 ? 0 : 1;
     }
@@ -1250,15 +1252,7 @@ void opened() {
         kept = Kept();
         kept.paths[0] = paths[0];
         kept.paths[1] = paths[1];
-        for (int i = 0; i < 2; i++) {
-            XgDisc* d = paths[i].empty() ? nullptr : xgDiscOpen(paths[i].c_str(), nullptr);
-            int n = d != nullptr ? xgDiscNumber(d) : 0;
-            if (n >= 1 && n <= 2 && kept.discs[n - 1] == nullptr) {
-                kept.discs[n - 1] = d;
-            } else {
-                xgDiscClose(d);
-            }
-        }
+        for (XgDisc* d : openDriveDiscs()) kept.discs[xgDiscNumber(d) - 1] = d;
         if (kept.discs[0] != nullptr || kept.discs[1] != nullptr) {
             kept.scan = xgScanBegin(kept.discs[0], kept.discs[1]);
         }
@@ -1707,195 +1701,212 @@ bool page(int delta) {
     return true;
 }
 
-bool command(const char* cmd, const char* arg) {
-    if (!strcmp(cmd, "image")) return selectImage(arg);
-    if (!strcmp(cmd, "focus")) {
-        bool on = strcmp(arg, "0") != 0;
-        setFocused(on);
-        return S->focused == on;
-    }
-    if (!strcmp(cmd, "media")) {
-        int field, pc; char tail;
-        return sscanf(arg, "%d %d %c", &field, &pc, &tail) == 2 && field >= 0 && field <= 729 && pc >= 0 && selectMedia(field, pc);
-    }
-    if (!strcmp(cmd, "clip")) {
-        int stream, offset, frame; char tail;
-        if (sscanf(arg, "%d %d %d %c", &stream, &offset, &frame, &tail) != 3 || stream < 0 || offset < 0 || frame < 1) return false;
-        while (S->scan && !S->scanned) stepScan(1000);
-        for (int i = 0; S->scan && i < xgScanMovieCount(S->scan); ++i) {
-            const auto* m = xgScanMovie(S->scan, i);
-            if ((!S->sourceDisc || m->disc == S->sourceDisc) && m->stream == stream && m->offset == offset) {
-                S->hasMedia = false; S->tab = S->wantTab = TAB_MOVIES; return playMovie(i, frame);
-            }
+bool focused() { return S->focused; }
+bool imageVerb(const Args& a) { return selectImage(a.text); }
+bool mediaVerb(const Args& a) { return selectMedia(a.i(0), a.i(1)); }
+bool clipVerb(const Args& a) {
+    int stream = a.i(0), offset = a.i(1), frame = a.i(2);
+    while (S->scan && !S->scanned) stepScan(1000);
+    for (int i = 0; S->scan && i < xgScanMovieCount(S->scan); ++i) {
+        const auto* m = xgScanMovie(S->scan, i);
+        if ((!S->sourceDisc || m->disc == S->sourceDisc) && m->stream == stream && m->offset == offset) {
+            S->hasMedia = false; S->tab = S->wantTab = TAB_MOVIES; return playMovie(i, frame);
         }
-        return false;
-    }
-    if (!strcmp(cmd, "hold")) return holdFrame(atoi(arg));
-    if (!strcmp(cmd,"portraitset")) {
-        if(!portraitPackSelect(arg)) return false;
-        logEvent("gallery: portrait set %s",portraitPackSelected()); return true;
-    }
-    if (!strcmp(cmd,"portraitview")) {
-        const char* modes[]={"original","upscaled","compare"};
-        for(int i=0;i<3;++i) if(!strcmp(arg,modes[i])) { S->portraitView=i; portraitLook(); logEvent("gallery: portrait view %s",arg); return true; }
-        return false;
-    }
-    if (!strcmp(cmd, "clut")) {
-        int v = atoi(arg); if (!S->tim.bpp || v < 0 || v >= (xgTimClutCount(&S->tim) > 0 ? xgTimClutCount(&S->tim) : 1)) return false;
-        S->clut = v; decodePicture(); return true;
-    }
-    if (!strcmp(cmd, "zero")) {
-        if (strcmp(arg, "0") && strcmp(arg, "1")) return false;
-        if (!S->tim.bpp) return false;
-        S->zeroClear = !strcmp(arg, "1"); decodePicture(); return true;
-    }
-    if (!strcmp(cmd, "page")) {
-        int delta = atoi(arg);
-        return (delta == 1 || delta == -1) && page(delta);
-    }
-    if (strcmp(cmd, "tab") == 0) {
-        for (int t = 0; t < TAB_COUNT; t++) {
-            if (strcmp(arg, tabNames[t]) == 0) {
-                S->wantTab = t;
-                return true;
-            }
-        }
-        return false;
-    }
-    if (strcmp(cmd, "wait") == 0) {
-        while (S->scan != nullptr && !S->scanned) {
-            stepScan(1000);
-        }
-        return true;
-    }
-    if (strcmp(cmd, "info") == 0) {
-        const auto* movie = S->tab == TAB_MOVIES ? xgScanMovie(S->scan, S->movieSel) : nullptr;
-        XgDisc* d = movie ? S->discs[movie->disc - 1] : pictureDisc();
-        fprintf(stderr, "gallery: selection %s disc %d image %s movie %d frame %d picture %d field %d pc %d\n",
-            d ? xgDiscRegion(d) : "?", d ? xgDiscNumber(d) : 0, d ? xgDiscPath(d) : "", S->movieSel, S->frame, S->picSel,
-            S->hasMedia ? S->media.field : -1, S->hasMedia ? S->media.pc : -1);
-        fprintf(stderr, "gallery: tab %s paused %d\n", tabNames[S->tab], S->paused);
-        if (S->sceneSel >= 0) fprintf(stderr, "gallery: start scene %d field %d entrance %d story %d party %d,%d,%d verified %d override %d\n",
-            S->sceneSel, S->start.field, S->start.entry, S->start.progress,
-            S->start.party[0], S->start.party[1], S->start.party[2],
-            xgScenePresetMatches(selectedScenePreset(), &S->start), S->overrideStart);
-        return true;
-    }
-    if (strcmp(cmd, "list") == 0) {
-        listAll();
-        return true;
-    }
-    if (strcmp(cmd, "movie") == 0 && S->scanned) {
-        S->hasMedia = false; return playMovie(atoi(arg), 1);
-    }
-    if (!strcmp(cmd, "toggle")) {
-        if (S->tab == TAB_MOVIES && S->movieSel >= 0) {
-            if (S->player && xgMoviePlaying(S->player)) { S->paused = !S->paused; if (S->paused) xgMovieAudioStop(); }
-            else playMovie(S->movieSel, S->hasMedia ? S->clipFirst : 1);
-        }
-        return true;
-    }
-    if (!strcmp(cmd, "step")) {
-        if (S->tab == TAB_MOVIES && S->movieSel >= 0) holdFrame(S->frame + 1);
-        return true;
-    }
-    if (strcmp(cmd, "pause") == 0) {
-        S->paused = !S->paused;
-        if (S->paused) xgMovieAudioStop();
-        return true;
-    }
-    if (strcmp(cmd, "stop") == 0) {
-        stopMovie();
-        return true;
-    }
-    if (!strcmp(cmd, "subtitles")) {
-        if (strlen(arg) != 1 || arg[0] < '0' || arg[0] > '3') return false;
-        setSubtitleTrack(atoi(arg));
-        return true;
-    }
-    if (!strcmp(cmd, "sounds")) {
-        if (strlen(arg) != 1 || arg[0] < '0' || arg[0] > '2') return false;
-        setSoundLevel(atoi(arg));
-        return true;
-    }
-    if (!strcmp(cmd, "caption")) {
-        // What the movie pane draws now and what it goes by: the list's movie, the
-        // frame shown, the player's movie as its world knows it, both tracks' captions.
-        const XgMovieEntry* m = xgScanMovie(S->scan, S->playing);
-        int id[5];
-        int known = xgMovieIdentity(S->player, id);
-        auto quoted = [](const char* text) {
-            if (!text) return std::string("none");
-            std::string q = "\"";
-            for (const char* c = text; *c; c++) q += *c == '\n' ? std::string("\\n") : std::string(1, *c); // one line
-            return q + "\"";
-        };
-        fprintf(stderr, "gallery: caption movie %d disc %d stream %d lba %d frame %d playing %d paused %d track %d "
-                        "player %d japanese %d disc %d clip %d lba %d frame %d us %s jp %s drawn %s\n",
-                S->playing, m ? m->disc : 0, m ? m->stream : -1, m ? m->lba : -1, S->frame,
-                S->player != nullptr && xgMoviePlaying(S->player), S->paused, subtitleTrack(),
-                known, id[0], id[1], id[2], id[3], id[4], quoted(xgMovieCaption(S->player, 1)).c_str(),
-                quoted(xgMovieCaption(S->player, 2)).c_str(), quoted(movieCaption()).c_str());
-        return true;
-    }
-    if (strcmp(cmd, "seek") == 0 && S->movieSel >= 0) {
-        return playMovie(S->movieSel, atoi(arg));
-    }
-    if (strcmp(cmd, "frame") == 0) {
-        exportFrame();
-        return true;
-    }
-    if (strcmp(cmd, "wav") == 0) {
-        exportAudio();
-        return true;
-    }
-    if (strcmp(cmd, "picture") == 0) {
-        int n = atoi(arg);
-        if (n < 0 || n >= (int)S->pics.size()) {
-            return false;
-        }
-        bool ok = showPicture(n); if (ok) { S->tab = S->wantTab = TAB_PICTURES; decodePicture(); } return ok;
-    }
-    if (strcmp(cmd, "png") == 0 && S->picSel >= 0) {
-        return exportPicture(S->picSel, S->clut);
-    }
-    if (strcmp(cmd, "pngall") == 0 && S->picSel >= 0) {
-        exportKind();
-        return true;
-    }
-    if (strcmp(cmd, "scene") == 0 && S->scanned) {
-        selectScene(atoi(arg));
-        return true;
-    }
-    if (!strcmp(cmd, "override") && S->sceneSel >= 0) {
-        if (strcmp(arg, "0") && strcmp(arg, "1")) return false;
-        S->overrideStart = !strcmp(arg, "1"); S->confirm = false;
-        if (!S->overrideStart) selectScene(S->sceneSel);
-        return true;
-    }
-    if (strcmp(cmd, "party") == 0 && S->sceneSel >= 0) {
-        if (!S->overrideStart) { error("Enable the scene override before changing its party."); return false; }
-        int a, b, c;
-        if (sscanf(arg, "%d %d %d", &a, &b, &c) != 3) return false;
-        S->start.party[0] = a; S->start.party[1] = b; S->start.party[2] = c;
-        return true;
-    }
-    if (strcmp(cmd, "variable") == 0 && S->sceneSel >= 0) {
-        if (!S->overrideStart) { error("Enable the scene override before changing its flags."); return false; }
-        int index, value;
-        if (sscanf(arg, "%d %d", &index, &value) != 2 || S->start.variableCount >= PORT_START_VARIABLES) return false;
-        S->start.variables[S->start.variableCount++] = {index, value};
-        return true;
-    }
-    if (strcmp(cmd, "start") == 0 && S->sceneSel >= 0) {
-        startScene();
-        return true;
     }
     return false;
 }
+bool holdVerb(const Args& a) { return holdFrame(a.i()); }
+bool portraitSetVerb(const Args& a) {
+    if (!portraitPackSelect(a.text)) return false;
+    logEvent("gallery: portrait set %s", portraitPackSelected());
+    return true;
+}
+const char* const portraitViewIds[] = {"original", "upscaled", "compare"};
+bool portraitViewVerb(const Args& a) {
+    S->portraitView = a.i();
+    portraitLook();
+    logEvent("gallery: portrait view %s", a.text);
+    return true;
+}
+bool clutVerb(const Args& a) {
+    int v = a.i();
+    if (!S->tim.bpp || v >= (xgTimClutCount(&S->tim) > 0 ? xgTimClutCount(&S->tim) : 1)) return false;
+    S->clut = v; decodePicture(); return true;
+}
+bool zeroVerb(const Args& a) {
+    if (!S->tim.bpp) return false;
+    S->zeroClear = a.on(); decodePicture(); return true;
+}
+bool pageVerb(const Args& a) { return a.i() != 0 && page(a.i()); }
+bool tabVerb(const Args& a) {
+    S->wantTab = a.i();
+    return true;
+}
+bool waitVerb(const Args&) {
+    while (S->scan != nullptr && !S->scanned) {
+        stepScan(1000);
+    }
+    return true;
+}
+bool infoVerb(const Args&) {
+    const auto* movie = S->tab == TAB_MOVIES ? xgScanMovie(S->scan, S->movieSel) : nullptr;
+    XgDisc* d = movie ? S->discs[movie->disc - 1] : pictureDisc();
+    fprintf(stderr, "gallery: selection %s disc %d image %s movie %d frame %d picture %d field %d pc %d\n",
+        d ? xgDiscRegion(d) : "?", d ? xgDiscNumber(d) : 0, d ? xgDiscPath(d) : "", S->movieSel, S->frame, S->picSel,
+        S->hasMedia ? S->media.field : -1, S->hasMedia ? S->media.pc : -1);
+    fprintf(stderr, "gallery: tab %s paused %d\n", tabNames[S->tab], S->paused);
+    if (S->sceneSel >= 0) fprintf(stderr, "gallery: start scene %d field %d entrance %d story %d party %d,%d,%d verified %d override %d\n",
+        S->sceneSel, S->start.field, S->start.entry, S->start.progress,
+        S->start.party[0], S->start.party[1], S->start.party[2],
+        xgScenePresetMatches(selectedScenePreset(), &S->start), S->overrideStart);
+    return true;
+}
+bool listVerb(const Args&) {
+    listAll();
+    return true;
+}
+bool movieVerb(const Args& a) {
+    if (!S->scanned) return false;
+    S->hasMedia = false; return playMovie(a.i(), 1);
+}
+bool toggleVerb(const Args&) {
+    if (S->tab == TAB_MOVIES && S->movieSel >= 0) {
+        if (S->player && xgMoviePlaying(S->player)) { S->paused = !S->paused; if (S->paused) xgMovieAudioStop(); }
+        else playMovie(S->movieSel, S->hasMedia ? S->clipFirst : 1);
+    }
+    return true;
+}
+bool stepVerb(const Args&) {
+    if (S->tab == TAB_MOVIES && S->movieSel >= 0) holdFrame(S->frame + 1);
+    return true;
+}
+bool pauseVerb(const Args&) { // paused or going on again
+    S->paused = !S->paused;
+    if (S->paused) xgMovieAudioStop();
+    return true;
+}
+bool stopVerb(const Args&) {
+    stopMovie();
+    return true;
+}
+bool subtitlesVerb(const Args& a) {
+    setSubtitleTrack(a.i());
+    return true;
+}
+bool soundsVerb(const Args& a) {
+    setSoundLevel(a.i());
+    return true;
+}
+bool captionVerb(const Args&) {
+    // What the movie pane draws now and what it goes by: the list's movie, the
+    // frame shown, the player's movie as its world knows it, both tracks' captions.
+    const XgMovieEntry* m = xgScanMovie(S->scan, S->playing);
+    int id[5];
+    int known = xgMovieIdentity(S->player, id);
+    auto quoted = [](const char* text) {
+        if (!text) return std::string("none");
+        std::string q = "\"";
+        for (const char* c = text; *c; c++) q += *c == '\n' ? std::string("\\n") : std::string(1, *c); // one line
+        return q + "\"";
+    };
+    fprintf(stderr, "gallery: caption movie %d disc %d stream %d lba %d frame %d playing %d paused %d track %d "
+                    "player %d japanese %d disc %d clip %d lba %d frame %d us %s jp %s drawn %s\n",
+            S->playing, m ? m->disc : 0, m ? m->stream : -1, m ? m->lba : -1, S->frame,
+            S->player != nullptr && xgMoviePlaying(S->player), S->paused, subtitleTrack(),
+            known, id[0], id[1], id[2], id[3], id[4], quoted(xgMovieCaption(S->player, 1)).c_str(),
+            quoted(xgMovieCaption(S->player, 2)).c_str(), quoted(movieCaption()).c_str());
+    return true;
+}
+bool seekVerb(const Args& a) { return S->movieSel >= 0 && playMovie(S->movieSel, a.i()); }
+bool frameVerb(const Args&) {
+    exportFrame();
+    return true;
+}
+bool wavVerb(const Args&) {
+    exportAudio();
+    return true;
+}
+bool pictureVerb(const Args& a) {
+    int n = a.i();
+    if (n >= (int)S->pics.size()) {
+        return false;
+    }
+    bool ok = showPicture(n); if (ok) { S->tab = S->wantTab = TAB_PICTURES; decodePicture(); } return ok;
+}
+bool pngVerb(const Args&) { return S->picSel >= 0 && exportPicture(S->picSel, S->clut); }
+bool pngAllVerb(const Args&) {
+    if (S->picSel < 0) return false;
+    exportKind();
+    return true;
+}
+bool sceneVerb(const Args& a) {
+    if (!S->scanned) return false;
+    selectScene(a.i());
+    return true;
+}
+bool overrideVerb(const Args& a) {
+    if (S->sceneSel < 0) return false;
+    S->overrideStart = a.on(); S->confirm = false;
+    if (!S->overrideStart) selectScene(S->sceneSel);
+    return true;
+}
+bool partyVerb(const Args& a) {
+    if (S->sceneSel < 0) return false;
+    if (!S->overrideStart) { error("Enable the scene override before changing its party."); return false; }
+    S->start.party[0] = a.i(0); S->start.party[1] = a.i(1); S->start.party[2] = a.i(2);
+    return true;
+}
+bool variableVerb(const Args& a) {
+    if (S->sceneSel < 0) return false;
+    if (!S->overrideStart) { error("Enable the scene override before changing its flags."); return false; }
+    if (S->start.variableCount >= PORT_START_VARIABLES) return false;
+    S->start.variables[S->start.variableCount++] = {a.i(0), a.i(1)};
+    return true;
+}
+bool startVerb(const Args&) {
+    if (S->sceneSel < 0) return false;
+    startScene();
+    return true;
+}
+
+const Verb verbs[] = {
+    {verb::image, imageVerb},
+    {verb::focus, focusVerb<setFocused, focused>},
+    {kept::gallery::media, mediaVerb},   // the movie or picture a field script plays at this pc
+    {kept::gallery::clip, clipVerb},     // a movie by its stream and sector offset, from a frame
+    {kept::gallery::hold, holdVerb},     // the movie held at a frame
+    {verbSpec("portraitset", anyText), portraitSetVerb},
+    {verbSpec("portraitview", args(word(portraitViewIds))), portraitViewVerb},
+    {kept::gallery::clut, clutVerb},
+    {kept::gallery::zero, zeroVerb},     // colour 0 drawn transparent
+    {verb::page, pageVerb},
+    {verb::tab(tabNames), tabVerb},
+    {verb::wait, waitVerb},
+    {verb::info, infoVerb},
+    {verbSpec("list", noArgs), listVerb}, // every movie, picture and scene, on stderr
+    {verbSpec("movie", args(anyInteger())), movieVerb},
+    {verb::toggle, toggleVerb},
+    {verb::step, stepVerb},              // the next frame, held
+    {verb::pause, pauseVerb},
+    {verbSpec("stop", noArgs), stopVerb},
+    {verbSpec("subtitles", args(integer(0, 3))), subtitlesVerb},
+    {verbSpec("sounds", args(integer(0, 2))), soundsVerb},
+    {verbSpec("caption", noArgs), captionVerb}, // what the movie pane draws, on stderr
+    {verbSpec("seek", args(anyInteger())), seekVerb},
+    {verbSpec("frame", noArgs), frameVerb},     // the frame shown as PNG
+    {verbSpec("wav", noArgs), wavVerb},         // the movie's sound
+    {kept::gallery::picture, pictureVerb},
+    {verbSpec("png", noArgs), pngVerb},
+    {verbSpec("pngall", noArgs), pngAllVerb},
+    {verbSpec("scene", args(anyInteger())), sceneVerb},
+    {verbSpec("override", args(boolean())), overrideVerb},
+    {verbSpec("party", repeat(anyInteger(), 3)), partyVerb},
+    {verbSpec("variable", repeat(anyInteger(), 2)), variableVerb},
+    {verbSpec("start", noArgs), startVerb},
+};
 
 const Viewer viewer = {"gallery", "Gallery", "Movies, portraits, event pictures and cutscenes", 60,
-                       opened, closed, draw, back, command, suspended, resumed, bookmark, nullptr, thumbnail};
+                       opened, closed, draw, back, verbs, suspended, resumed, bookmark, nullptr, thumbnail};
 
 } // namespace
 

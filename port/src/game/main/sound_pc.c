@@ -15,6 +15,7 @@
 #include "main/sound.h"
 #include "main/filesystem.h"
 #include "main/memory.h"
+#include "pc_arena.h"
 
 #define WDS_DISC_HEADER 0x30 /* the instruments' offset in the disc header */
 #define WDS_DISC_LINK 0x2C   /* the link slot: the fields before it are the same on the PC */

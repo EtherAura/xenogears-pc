@@ -77,6 +77,7 @@
 #include "gte_pc.h"
 #include "system/settings.h"
 #include "system/engine.h"
+#include "system/env.h"
 #include "pc_effect.h"
 #include "pc_wide.h"
 #include "ui/l10n.h"
@@ -200,8 +201,8 @@ static void load(void) {
     if (s != NULL && SDL_strcasecmp(s, colorNames[hr.color]) != 0) {
         fprintf(stderr, "hires: upscale_color '%s' unknown (true, 15dither1x, 15ditherhi, raw); using true\n", s);
     }
-    const char* d = getenv("XG_DUMP_HIRES");
-    hr.dump = d != NULL && d[0] != '\0' && strcmp(d, "0") != 0;
+    const char* d = envText("XG_DUMP_HIRES");
+    hr.dump = d != NULL && strcmp(d, "0") != 0;
     for (const char* p = d; hr.dump && strchr(d, '-') != NULL && *p != '\0' && hr.dumpRanges < 32;) {
         char* end;
         uint32_t* r = hr.dumpRange[hr.dumpRanges];

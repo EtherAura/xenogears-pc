@@ -116,6 +116,7 @@
 #include "pc_scene.h"
 #include "pc_wide.h"
 #include "system/engine.h"
+#include "system/env.h"
 #include "system/hw.h"
 #include "system/settings.h"
 
@@ -406,29 +407,21 @@ static void load(void) {
                                                 "the depth of field focuses on the speaker and softens the room a little more");
     s = settingsGet("depth_of_field_dialogue");
     sc.dialogue = !(s != NULL && (strcmp(s, "off") == 0 || strcmp(s, "0") == 0));
-    const char* e = getenv("XG_DOF_DEBUG");
-    sc.debug = e != NULL && e[0] == '1' ? 1 : e != NULL && e[0] == '2' ? 2 : 0;
-    e = getenv("XG_DOF_LOG");
-    sc.log = e != NULL && e[0] == '1';
-    e = getenv("XG_DOF_BAND");
-    if (e != NULL && e[0] != '\0') {
-        sc.bandOverride = (float)atof(e);
+    long debug = envLevel("XG_DOF_DEBUG");
+    sc.debug = debug == 1 || debug == 2 ? (int)debug : 0;
+    sc.log = envFlag("XG_DOF_LOG");
+    double band = envNumber("XG_DOF_BAND", -1.0);
+    if (band != -1.0) {
+        sc.bandOverride = (float)band;
         sc.haveBand = 1;
     }
-    e = getenv("XG_DOF_RADIUS");
-    sc.radiusOverride = e != NULL && e[0] != '\0' ? (float)atof(e) : -1.0f;
-    e = getenv("XG_DOF_GAIN");
-    sc.gainOverride = e != NULL && e[0] != '\0' ? (float)atof(e) : -1.0f;
-    e = getenv("XG_DOF_LOOKAT");
-    sc.lookAtOnly = e != NULL && e[0] == '1';
-    e = getenv("XG_TILT_RADIUS");
-    sc.tiltOverride = e != NULL && e[0] != '\0' ? (float)atof(e) : -1.0f;
-    e = getenv("XG_LIGHTING_GAIN");
-    sc.lightingTimes = e != NULL && e[0] != '\0' ? (float)atof(e) : 1.0f;
-    e = getenv("XG_GLOW_GAIN");
-    sc.glowTimes = e != NULL && e[0] != '\0' ? (float)atof(e) : 1.0f;
-    e = getenv("XG_SHAFTS_GAIN");
-    sc.shaftsTimes = e != NULL && e[0] != '\0' ? (float)atof(e) : 1.0f;
+    sc.radiusOverride = (float)envNumber("XG_DOF_RADIUS", -1.0);
+    sc.gainOverride = (float)envNumber("XG_DOF_GAIN", -1.0);
+    sc.lookAtOnly = envFlag("XG_DOF_LOOKAT");
+    sc.tiltOverride = (float)envNumber("XG_TILT_RADIUS", -1.0);
+    sc.lightingTimes = (float)envNumber("XG_LIGHTING_GAIN", 1.0);
+    sc.glowTimes = (float)envNumber("XG_GLOW_GAIN", 1.0);
+    sc.shaftsTimes = (float)envNumber("XG_SHAFTS_GAIN", 1.0);
 
     settingsDescribe("lighting", "lighting: off (default), subtle, medium or strong: light from above, shade in "
                                  "corners and light from bright spots on the scenery in fields (the Enhanced engine)");
@@ -512,13 +505,36 @@ static void load(void) {
                                             "too (the sun on their sunward side, shade at their feet, glow), as part of lighting");
     s = settingsGet("lighting_characters");
     sc.characterPart = !(s != NULL && (strcmp(s, "off") == 0 || strcmp(s, "0") == 0));
-    e = getenv("XG_LIGHT_DEBUG");
-    sc.lightDebug = e != NULL && e[0] == '1';
-    e = getenv("XG_LIGHT_GAIN");
-    if (e != NULL && e[0] != '\0') {
-        sc.lightGain = (float)atof(e);
+    sc.lightDebug = envFlag("XG_LIGHT_DEBUG");
+    double gain = envNumber("XG_LIGHT_GAIN", -1.0);
+    if (gain != -1.0) {
+        sc.lightGain = (float)gain;
         sc.haveLightGain = 1;
     }
+}
+
+/* Each level setting's settings.ini key and where its level is kept. The getters below
+ * (sceneDof, sceneGlow, ...) are what the scene draws: every level is 0 in the Original
+ * engine. sceneLevelSetting is the level as set, in either engine: what the settings menu
+ * shows, compares with a preset and keeps in My setup (ui/options.cpp, xg-89ft.27). */
+static const struct {
+    const char* key;
+    int* level;
+} levelKeys[] = {
+    {"depth_of_field", &sc.level}, {"tilt_shift", &sc.tiltShift}, {"lighting", &sc.lighting},
+    {"glow", &sc.glow},            {"shadows", &sc.shadows},      {"fog", &sc.fog},
+    {"color_grade", &sc.grade},    {"sun_glare", &sc.glare},      {"particles", &sc.particles},
+    {"vignette", &sc.vignette},    {"contrast_keep", &sc.keep},   {"matte", &sc.matte},
+    {"film_grain", &sc.grain},     {"bokeh", &sc.bokeh},          {"metal_sheen", &sc.sheen},
+    {"water_glints", &sc.glints},  {"light_shafts", &sc.shafts},  {"cloud_shadows", &sc.clouds},
+};
+
+int sceneLevelSetting(const char* key) {
+    load();
+    for (size_t i = 0; i < sizeof levelKeys / sizeof levelKeys[0]; i++) {
+        if (strcmp(key, levelKeys[i].key) == 0) return *levelKeys[i].level;
+    }
+    return -1;
 }
 
 int sceneDof(void) {

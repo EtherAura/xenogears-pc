@@ -199,7 +199,7 @@ s32 readSaveTitleFrame(char* name, void* buf) {
         return -1;
     }
     func_80040564(fd);
-    pcCardSaveTitleRead(name, buf); /* the fields the save screen indexes with (pc_card.h) */
+    PC_ONLY(pcCardSaveTitleRead(name, buf)); /* the fields the save screen indexes with (pc_card.h) */
     return 0;
 }
 
@@ -1034,7 +1034,7 @@ u8 loadGameFromMemoryCard(void) {
             goto freeBuffer;
         checksumOk:
             p = buffer + 0x100;
-            pcGameIdLoadTail(p); /* the save's game id, in its free tail */
+            PC_ONLY(pcGameIdLoadTail(p)); /* the save's game id, in its free tail */
             loadSharedMenuData2(1);
             applyLoadedSaveGame((s32*)p);
             loadSharedMenuData2(0x11);
@@ -1423,7 +1423,7 @@ u8 saveGameToMemoryCard(u8 arg0) {
 #else
                     buildSaveSummary((MenuSaveSummary*)buffer, port, number2);
 #endif
-                    pcGameIdSaveTail(buffer); /* the game's id into the free tail, under the sum */
+                    PC_ONLY(pcGameIdSaveTail(buffer)); /* the game's id into the free tail, under the sum */
                     q = buffer;
                     sum = 0;
                     for (i = 0; i < 0x1EFF; i++) {
@@ -2075,7 +2075,7 @@ void transformAndAddPrim(s32 count, SVECTOR* verts, POLY_FT4* polys, s32 oddOrEv
         RotTransPers4(&verts[i * 4 + 0], &verts[i * 4 + 1], &verts[i * 4 + 2], &verts[i * 4 + 3],
                       (s32*)&polys[i * 2 + oddOrEven].x0, (s32*)&polys[i * 2 + oddOrEven].x1,
                       (s32*)&polys[i * 2 + oddOrEven].x2, (s32*)&polys[i * 2 + oddOrEven].x3, &depth, &flag);
-        pcTextureClassDefault(&polys[i * 2 + oddOrEven], PC_TEX_TEXT);
+        PC_ONLY(pcTextureClassDefault(&polys[i * 2 + oddOrEven], PC_TEX_TEXT));
         AddPrim(&gMenuContext->m1D4_currentDrawContext->m70_ot[4], &polys[i * 2 + oddOrEven]);
     }
 }
@@ -2085,7 +2085,7 @@ void drawMultiPolys(s32 count, POLY_FT4* polys, s32 oddOrEven) {
     s32 i;
 
     for (i = 0; i < count; i++) {
-        pcTextureClassDefault(&polys[i * 2 + oddOrEven], PC_TEX_TEXT);
+        PC_ONLY(pcTextureClassDefault(&polys[i * 2 + oddOrEven], PC_TEX_TEXT));
         AddPrim(&gMenuContext->m1D4_currentDrawContext->m70_ot[4], &polys[i * 2 + oddOrEven]);
     }
 }
@@ -2140,7 +2140,7 @@ void drawCharacterInfoCards(void) {
     for (i = 0; i < 3; i++) {
         card = gMenuContext->m39C_infoCards[i];
         if (gMenuContext->m33C_drawFlags->m0_isInfoCardEnabled[i] != 0) {
-            pcTextureClass(&card->m0_portraitPoly[card->m1270_oddOrEven], PC_TEX_MENU_PORTRAIT);
+            PC_ONLY(pcTextureClass(&card->m0_portraitPoly[card->m1270_oddOrEven], PC_TEX_MENU_PORTRAIT));
             AddPrim(&gMenuContext->m1D4_currentDrawContext->m70_ot[4], &card->m0_portraitPoly[card->m1270_oddOrEven]);
             MENU_TEXT_PRIM(&gMenuContext->m1D4_currentDrawContext->m70_ot[4], &card->m50_NamePoly[card->m1270_oddOrEven]);
             drawMultiPolys(card->m1279_FixedStringLength, card->mA0_FixedStrings[0], card->m1270_oddOrEven);
@@ -2530,7 +2530,7 @@ void drawMenu_34C(void) {
                     drawMultiPolys(gMenuContext->m34C_saveScreen->mA98_slots[i].m875_maxMpLength, gMenuContext->m34C_saveScreen->mA98_slots[i].m780_maxMp[0],
                                   gMenuContext->m34C_saveScreen->mA98_slots[i].m877_oddOrEven);
                     /* retail bug: every slot's name uses slot 0's m877_oddOrEven */
-                    pcTextureClass(&gMenuContext->m34C_saveScreen->mA98_slots[i].m0_name[gMenuContext->m34C_saveScreen->mA98_slots[0].m877_oddOrEven], PC_TEX_MENU_THUMB_PORTRAIT);
+                    PC_ONLY(pcTextureClass(&gMenuContext->m34C_saveScreen->mA98_slots[i].m0_name[gMenuContext->m34C_saveScreen->mA98_slots[0].m877_oddOrEven], PC_TEX_MENU_THUMB_PORTRAIT));
                     AddPrim(&gMenuContext->m1D4_currentDrawContext->m70_ot[4],
                             &gMenuContext->m34C_saveScreen->mA98_slots[i].m0_name[gMenuContext->m34C_saveScreen->mA98_slots[0].m877_oddOrEven]);
                     MENU_TEXT_PRIM(&gMenuContext->m1D4_currentDrawContext->m70_ot[4],

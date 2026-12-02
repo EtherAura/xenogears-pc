@@ -10,6 +10,7 @@
 #include "battle/battle.h"
 #include "pc_convert.h"
 #include "modelsview.h"
+#include "pc_game.h"
 
 /* battle (b_800A8B0C.c) */
 void mechaInitForBattle(void);

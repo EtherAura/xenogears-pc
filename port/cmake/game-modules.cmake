@@ -9,6 +9,26 @@
 # states cover.
 set(XG_GAME_OPTIONS -std=gnu89 -nostdinc -fno-builtin -funsigned-char -fwrapv -fno-strict-aliasing -fcommon
     -fno-zero-initialized-in-bss -fno-data-sections -fno-function-sections ${XG_PIC_OPTIONS})
+# Stack canaries in the game C too (xg-89ft.11, the user's choice of), whatever the
+# toolchain's default, where a save state's frames get this run's guard (port/src/system/savestate.c
+# stackGuard, relocateGuard): Linux and Android on x86-64 and AArch64 (the thread block's guard, or
+# glibc's global on AArch64), Windows and FreeBSD on x86-64 (the global __stack_chk_guard that
+# MinGW-w64's runtime and FreeBSD's libc set per process; xg-89ft.72). None elsewhere: a state saved
+# in another run would stop at its first restored return. macOS's guard is a global stackGuard reads
+# as well, but no build of the port there checks it (its one configuration is the module check,
+# cmake/darwin-module-check.cmake, whose checked inputs are compiled without). XG_HARDEN is declared
+# here as well as with the rest of the hardening (port/CMakeLists.txt), which comes later and gives
+# the platform layer the same XG_STACK_PROTECTOR.
+option(XG_HARDEN "stack protector, _FORTIFY_SOURCE and full RELRO for the port's own code" ON)
+set(XG_STACK_PROTECTOR OFF)
+if(XG_HARDEN AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND
+        ((CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|aarch64|arm64)$")
+         OR (CMAKE_SYSTEM_NAME MATCHES "^(Windows|FreeBSD)$" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")))
+    set(XG_STACK_PROTECTOR ON)
+    list(APPEND XG_GAME_OPTIONS -fstack-protector-strong)
+elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    list(APPEND XG_GAME_OPTIONS -fno-stack-protector)
+endif()
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     list(APPEND XG_GAME_OPTIONS -fpermissive -w)
 else()

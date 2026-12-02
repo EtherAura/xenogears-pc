@@ -7827,9 +7827,10 @@ msgstr "（已變更 %d 項）"
 
 #: port/src/ui/options.cpp
 msgid ""
-"Restores every port setting to its default value (disc paths, BIOS and "
-"saves stay untouched)."
-msgstr "將移植版的所有設定還原為預設值（光碟路徑、BIOS 與存檔不受影響）。"
+"Restores every setting whose description says it is changed from the "
+"default, except Fullscreen. Disc and BIOS images, pack folders, the "
+"interface language and saves stay as they are."
+msgstr "將說明中顯示已與預設值不同的每項設定還原為預設值，「全螢幕」除外。光碟與 BIOS 映像檔、資源包資料夾、介面語言與存檔維持不變。"
 
 #: port/src/ui/options.cpp
 #, c-format
@@ -8361,13 +8362,11 @@ msgid ""
 msgstr ""
 "硬體排序一律優先。在其他 GPU 上，「自動」會優先使用加速的圖塊讀取，其次是有序運算。有序備援約使用 24 MiB 的 GPU 記憶體。"
 
-#: port/src/ui/sections.cpp
-msgid "Sleep"
-msgstr "休眠"
+#~ msgid "Sleep"
+#~ msgstr "休眠"
 
-#: port/src/ui/sections.cpp
-msgid "Spin"
-msgstr "空轉"
+#~ msgid "Spin"
+#~ msgstr "空轉"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11038,10 +11037,6 @@ msgid "Disc images"
 msgstr "光碟映像檔"
 
 #: port/src/ui/sections.cpp
-msgid "Disc setup"
-msgstr "光碟設定"
-
-#: port/src/ui/sections.cpp
 msgid "Game setup"
 msgstr "遊戲設定"
 
@@ -11086,15 +11081,6 @@ msgstr "未選擇"
 #, c-format
 msgid "%s Disc %d: %s"
 msgstr "%s 光碟 %d：%s"
-
-#: port/src/ui/sections.cpp
-#, c-format
-msgid "Disc %d is ready for swapping."
-msgstr "光碟 %d 已可供換片。"
-
-#: port/src/ui/sections.cpp
-msgid "Choose which disc to start with."
-msgstr "選擇要從哪一片光碟開始。"
 
 #: port/src/ui/sections.cpp
 msgid "Browse or type a folder path and press Enter."
@@ -11163,13 +11149,6 @@ msgid ""
 msgstr "影片的配音與字幕。日語配音的字幕以本選單的語言顯示。"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Japanese voices need your Japanese discs: none was found beside your discs. "
-"Put them in the disc folder, or add them later under F1 > Audio > Japanese "
-"audio."
-msgstr "日語配音需要你的日版光碟：在你的光碟旁邊沒有找到。請把它們放進光碟資料夾，或稍後在 F1 > 音訊 > 日語音訊 中新增。"
-
-#: port/src/ui/sections.cpp
 msgid "Your Japanese discs were found."
 msgstr "已找到你的日版光碟。"
 
@@ -11201,15 +11180,6 @@ msgstr "映像檔資料夾"
 msgctxt "button"
 msgid "Search"
 msgstr "搜尋"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The folder your Xenogears images are in: it and the folders directly in it "
-"are searched (a folder for each disc is fine). Browse lists folders here; "
-"Search finds the images."
-msgstr ""
-"存放 Xenogears "
-"映像檔的資料夾：會搜尋該資料夾及其下一層的資料夾（每片光碟各放一個資料夾也可以）。「瀏覽」會在此列出資料夾；「搜尋」則會找出映像檔。"
 
 #: port/src/ui/sections.cpp
 msgid "Found"
@@ -11462,6 +11432,10 @@ msgid "This version only"
 msgstr "僅限此版本"
 
 #: port/src/ui/states.cpp
+msgid "This run only"
+msgstr "僅限本次執行"
+
+#: port/src/ui/states.cpp
 #, c-format
 msgid "Loads from %d s earlier"
 msgstr "從 %d 秒前載入"
@@ -11554,23 +11528,53 @@ msgstr "選擇欄位即可載入、儲存或刪除。有外框的欄位是目前
 msgid ""
 "A save state is the whole game at a moment: loading it goes back there "
 "exactly. Loading never changes the memory cards: saves made since stay on "
-"them, and the game reads the cards again. A slot saves at once, anywhere, "
-"and loads exactly in this version. Other compatible versions resume it from "
-"the last point they can, a little earlier (in a movie or a long scene: from "
-"before it). Older saves marked \"This version only\" load in the build that "
-"saved them. Keep long-term progress on memory cards."
+"them, and the game reads the cards again. A slot saves at once, anywhere. A "
+"state this installation saved loads exactly as it was. One from anywhere "
+"else (another computer, another version, a download) is converted and "
+"resumes from the last point it can, a little earlier (in a movie or a long "
+"scene: from before it), or is refused if it cannot be converted: a state is "
+"as trusted as a program. Older saves marked \"This version only\" load in "
+"the build that saved them. Keep long-term progress on memory cards."
 msgstr ""
-"即時存檔是遊戲在某一刻的完整狀態：載入後會精確地回到那一刻。載入絕不會變更記憶卡：之後所做的存檔仍留在卡上，遊戲也會重新讀取記憶卡。欄位可隨時隨地立即儲存，並在此版本中精確載入。其他相容的版本則會從它們所能接續的最後一個時間點繼續，會稍早一些（在影片或較長的場面中：從其開始之前）。標示為「僅限此版本」的較舊即時存檔只能在儲存它的組建中載入。長期的進度請保存在記憶卡上。"
+"即時存檔是遊戲在某一刻的完整狀態：載入後會精確地回到那一刻。載入絕不會變更記憶卡：之後所做的存檔仍留在卡上，遊戲也會重新讀取記憶卡。欄位可隨時隨地立即儲存。由這份安裝儲存的即時存檔會按原樣精確載入。來自其他地方的即時存檔（其他電腦、其他版本、下載而來）會先轉換，再從所能接續的最後一個時間點繼續，會稍早一些（在影片或較長的場面中：從其開始之前）；無法轉換的則會被拒絕：載入即時存檔與執行程式一樣需要信任。標示為「僅限此版本」的較舊即時存檔只能在儲存它的組建中載入。長期的進度請保存在記憶卡上。"
 
 #: port/src/ui/states.cpp
 msgid ""
 "A save state is the whole game at a moment: loading it goes back there "
 "exactly. Loading never changes the memory cards: saves made since stay on "
-"them, and the game reads the cards again. States load only in the build of "
-"the port that saved them: after the port is updated or rebuilt, older "
-"states are refused. Keep long-term progress on memory cards."
+"them, and the game reads the cards again. A slot saves at once, anywhere. A "
+"state saved since the game was started loads exactly as it was. One saved "
+"before that, or anywhere else (another computer, another version, a "
+"download), is converted and resumes from the last point it can, a little "
+"earlier (in a movie or a long scene: from before it), or is refused if it "
+"cannot be converted: a state is as trusted as a program. Saves marked "
+"\"This run only\" load only until the game is closed. Keep long-term "
+"progress on memory cards."
 msgstr ""
-"即時存檔是遊戲在某一刻的完整狀態：載入後會精確地回到那一刻。載入絕不會變更記憶卡：之後所做的存檔仍留在卡上，遊戲也會重新讀取記憶卡。即時存檔只能在儲存它的移植版組建中載入：移植版更新或重新組建後，舊的即時存檔會被拒絕。長期的進度請保存在記憶卡上。"
+"即時存檔是遊戲在某一刻的完整狀態：載入後會精確地回到那一刻。載入絕不會變更記憶卡：之後所做的存檔仍留在卡上，遊戲也會重新讀取記憶卡。欄位可隨時隨地立即儲存。自遊戲啟動以來儲存的即時存檔會按原樣精確載入。在此之前儲存的，或來自其他地方的即時存檔（其他電腦、其他版本、下載而來）會先轉換，再從所能接續的最後一個時間點繼續，會稍早一些（在影片或較長的場面中：從其開始之前）；無法轉換的則會被拒絕：載入即時存檔與執行程式一樣需要信任。標示為「僅限本次執行」的即時存檔只能在關閉遊戲之前載入。長期的進度請保存在記憶卡上。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save state is the whole game at a moment: loading it goes back there "
+"exactly. Loading never changes the memory cards: saves made since stay on "
+"them, and the game reads the cards again. States load only in the "
+"installation and build of the port that saved them: after the port is "
+"updated or rebuilt, older states are refused, and so is a state from "
+"another computer or a download (a state is as trusted as a program). Keep "
+"long-term progress on memory cards."
+msgstr ""
+"即時存檔是遊戲在某一刻的完整狀態：載入後會精確地回到那一刻。載入絕不會變更記憶卡：之後所做的存檔仍留在卡上，遊戲也會重新讀取記憶卡。即時存檔只能在儲存它的那份移植版安裝與組建中載入：移植版更新或重新組建後，舊的即時存檔會被拒絕，來自其他電腦或下載而來的即時存檔也一樣（載入即時存檔與執行程式一樣需要信任）。長期的進度請保存在記憶卡上。"
+
+#: port/src/ui/states.cpp
+msgid ""
+"A save state is the whole game at a moment: loading it goes back there "
+"exactly. Loading never changes the memory cards: saves made since stay on "
+"them, and the game reads the cards again. States load only until the game "
+"is closed: after that they are refused, and so is a state from another "
+"computer or a download (a state is as trusted as a program). Keep long-term "
+"progress on memory cards."
+msgstr ""
+"即時存檔是遊戲在某一刻的完整狀態：載入後會精確地回到那一刻。載入絕不會變更記憶卡：之後所做的存檔仍留在卡上，遊戲也會重新讀取記憶卡。即時存檔只能在關閉遊戲之前載入：之後會被拒絕，來自其他電腦或下載而來的即時存檔也一樣（載入即時存檔與執行程式一樣需要信任）。長期的進度請保存在記憶卡上。"
 
 #: port/src/ui/states.cpp
 msgid "Last load"
@@ -12102,12 +12106,6 @@ msgstr "遊戲要求放入光碟 %d。"
 msgid "The game asks for the other disc."
 msgstr "遊戲要求放入另一片光碟。"
 
-#: port/src/ui/sections.cpp
-msgid ""
-"It is not in your disc folder. Put its image there, or choose a folder that "
-"holds both discs, then start the game again: it finds the disc then."
-msgstr "它不在你的光碟資料夾中。請將它的映像檔放到那裡，或選擇一個同時包含兩片光碟的資料夾，然後重新啟動遊戲：之後就會找到這片光碟。"
-
 #: port/src/ui/sections.cpp port/src/ui/sections.cpp
 msgid "Not now"
 msgstr "稍後再說"
@@ -12442,3 +12440,242 @@ msgstr "當 Perfect Works 自身的程式與其文件描述不符時,按文件�
 #: port/src/ui/sections.cpp
 msgid "It plays as Perfect Works: its data, and its features as the port's own code."
 msgstr "按 Perfect Works 執行:其資料,以及由移植版自己的程式碼實現的功能。"
+
+#: port/src/extras/export_provenance.h
+#, c-format
+msgid "Export saved; manifest unavailable: %s"
+msgstr "匯出已儲存；資訊清單無法使用：%s"
+
+#: port/src/gpu/hires.c
+msgid "Reduced scene scale requires GPU ordering."
+msgstr "降低畫面渲染比例需要開啟「GPU 排序」。"
+
+#: port/src/gpu/hires.c
+msgid "MSAA is available above 1x Resolution."
+msgstr "解析度高於 1x 時才能使用 MSAA。"
+
+#: port/src/gpu/hires.c
+msgid "The current renderer cannot use this MSAA setting."
+msgstr "目前的渲染器無法使用此 MSAA 設定。"
+
+#: port/src/gpu/hires.c
+msgid "Anisotropic filtering is available above 1x Resolution."
+msgstr "解析度高於 1x 時才能使用非等向性過濾。"
+
+#: port/src/gpu/portrait_pack.c
+msgid "Original artwork"
+msgstr "原版美術圖"
+
+#: port/src/gpu/portrait_pack.c
+msgid "The texture pack's pictures"
+msgstr "材質包中的圖片"
+
+#: port/src/gpu/portrait_pack.c
+msgid "Selected set unavailable; using originals"
+msgstr "所選套組無法使用；改用原版"
+
+#: port/src/gpu/portrait_pack.c
+msgid "Regional set unavailable; using originals"
+msgstr "該套組沒有此地區的版本；改用原版"
+
+#: port/src/gpu/portrait_pack.c
+msgid "Ready; missing pictures use originals"
+msgstr "已就緒；缺少的圖片使用原版"
+
+#: port/src/ui/states.cpp
+msgid "Please wait for the current save, load or mode change."
+msgstr "請等待目前的儲存、載入或模式切換完成。"
+
+#: port/src/ui/states.cpp
+msgid "Not during the slowdown replay or with XG_OVERLAY_CD"
+msgstr "減速重播期間或使用 XG_OVERLAY_CD 時無法使用"
+
+#: port/src/ui/states.cpp
+msgid "Needs the game on its own stack (not in this build)"
+msgstr "需要遊戲在自己的堆疊上執行（此組建不支援）"
+
+#: port/src/ui/states.cpp
+msgid "Not available on this platform yet"
+msgstr "此平台尚不支援"
+
+#: port/src/ui/states.cpp
+msgid "Save states are off during an online session"
+msgstr "線上連線期間無法使用即時存檔"
+
+#: port/src/ui/states.cpp
+msgid "Save states are off while your game is suspended for an extra mode"
+msgstr "遊戲因額外模式而暫停時，無法使用即時存檔"
+
+#: port/src/ui/states.cpp
+msgid "Save states need the game on its own stack (not in this build)"
+msgstr "即時存檔需要遊戲在自己的堆疊上執行（此組建不支援）"
+
+#: port/src/ui/states.cpp
+msgid "Save states are not available on this platform yet"
+msgstr "此平台尚不支援即時存檔"
+
+#: port/src/ui/gametext.cpp port/src/ui/gametext.cpp
+msgid "Another translation..."
+msgstr "其他翻譯..."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The language of the game's dialogue, menus, names, battle labels and movie "
+"subtitles. Japanese is offered once your Japanese discs are in the disc "
+"folder."
+msgstr "遊戲的對話、選單、名稱、戰鬥標籤和影片字幕所用的語言。你的日版光碟放進光碟資料夾後，即可選擇日文。"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The language of the game's dialogue, menus, names, battle labels and movie "
+"subtitles. English is offered once your US discs are in the disc folder."
+msgstr "遊戲的對話、選單、名稱、戰鬥標籤和影片字幕所用的語言。你的美版光碟放進光碟資料夾後，即可選擇英文。"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"A translation whose discs are in the disc folder is listed by name. Another "
+"translation... takes its images from elsewhere."
+msgstr "光碟在光碟資料夾中的翻譯會依名稱列出。「其他翻譯...」可使用其他位置的映像檔。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your unpatched US discs. For Japanese voices, put your unpatched Japanese "
+"discs here too. A translation's discs can go here as well."
+msgstr "你未套用修正檔的美版光碟。如需日語配音，也請把未套用修正檔的日版光碟放在這裡。翻譯的光碟也可以放在這裡。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your unpatched Japanese discs. A translation's discs can go here as well."
+msgstr "你未套用修正檔的日版光碟。翻譯的光碟也可以放在這裡。"
+
+#: port/src/ui/sections.cpp
+msgid "English voices, subtitles of the Japanese script"
+msgstr "英語配音，日文劇本字幕"
+
+#: port/src/ui/sections.cpp
+msgid "The voices in battle."
+msgstr "戰鬥中的語音。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Choose Japanese Disc %d; selected %s Disc %d."
+msgstr "請選擇日版光碟 %d；目前選擇的是 %s 光碟 %d。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Japanese Disc %d saved."
+msgstr "日版光碟 %d 已儲存。"
+
+#: port/src/ui/sections.cpp
+msgid "Translation"
+msgstr "翻譯"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "This is Disc %d, not Disc %d."
+msgstr "這是光碟 %d，不是光碟 %d。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Disc %d: %s."
+msgstr "光碟 %d：%s。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Disc %d can be read for its text."
+msgstr "可以讀取光碟 %d 的文字。"
+
+#: port/src/ui/sections.cpp
+msgid "Use this translation"
+msgstr "使用這個翻譯"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "The game's text: %s."
+msgstr "遊戲文字：%s。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A translation's discs, or copies of your discs with its patch applied. The "
+"game still starts from your unpatched discs: these give only its text, font "
+"and labels. Game text language lists it once it is used."
+msgstr ""
+"翻譯的光碟，或套用其修正檔的光碟副本。遊戲仍從你未套用修正檔的光碟啟動：這些光碟只提供其文字、字型和標籤。使用後，它會出現在「遊戲文字語言」中。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The folder your Xenogears images are in: it and the folders in it are "
+"searched, three levels down (a folder for each disc is fine). Browse lists "
+"folders here; Search finds the images."
+msgstr ""
+"存放 Xenogears "
+"映像檔的資料夾：會搜尋該資料夾及其下方最多三層的資料夾（每片光碟各放一個資料夾也可以）。「瀏覽」會在此列出資料夾；「搜尋」則會找出映像檔。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"Only a translation's discs are in %s (%s). Put your unpatched Japanese "
+"discs in this folder too: the game starts from them, and the translation is "
+"chosen under Game text language."
+msgstr "%s 中只有某個翻譯的光碟（%s）。請把未套用修正檔的日版光碟也放進這個資料夾：遊戲從它們啟動，翻譯則在「遊戲文字語言」中選擇。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"Only a translation's discs are in %s (%s). Put your unpatched US discs in "
+"this folder too: the game starts from them, and the translation is chosen "
+"under Game text language."
+msgstr "%s 中只有某個翻譯的光碟（%s）。請把未套用修正檔的美版光碟也放進這個資料夾：遊戲從它們啟動，翻譯則在「遊戲文字語言」中選擇。"
+
+#: port/src/ui/sections.cpp
+msgid "Discs and languages"
+msgstr "光碟和語言"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The disc a new game starts on. Loading a save from the other disc puts that "
+"disc in by itself."
+msgstr "新遊戲從這片光碟開始。讀取另一片光碟的存檔時，會自動換上那片光碟。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"This disc is %s. A translation usually looks best chosen under Game text "
+"language while the game starts from your unpatched discs."
+msgstr "這片光碟是 %s。翻譯通常在「遊戲文字語言」中選擇、並讓遊戲從未套用修正檔的光碟啟動時，顯示效果最好。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Japanese voices need your unpatched Japanese discs: put them in the disc "
+"folder above, or add them later under F1 > Audio > Japanese audio."
+msgstr "日語配音需要你未套用修正檔的日版光碟：請把它們放進上方的光碟資料夾，或稍後在 F1 > 音訊 > 日語音訊 中新增。"
+
+#: port/src/ui/sections.cpp
+msgid "Control scheme"
+msgstr "按鍵配置"
+
+#: port/src/ui/sections.cpp
+msgid "US: Cross confirms"
+msgstr "美版：× 確認"
+
+#: port/src/ui/sections.cpp
+msgid "Japanese: Circle confirms"
+msgstr "日版：○ 確認"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Which button confirms and which cancels, with Triangle and Square to match. "
+"F1 > Controls changes it later."
+msgstr "哪個按鈕確認、哪個取消，△ 與 □ 也隨之調整。之後可在 F1 > 操作 中變更。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A Japanese disc starts the Japanese release: the setup opens again for it, "
+"with its languages."
+msgstr "選擇日版光碟會啟動日版：設定會為它重新開啟，並提供日版的語言選項。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"A US disc starts the US release: the setup opens again for it, with its "
+"languages."
+msgstr "選擇美版光碟會啟動美版：設定會為它重新開啟，並提供美版的語言選項。"

@@ -16,8 +16,10 @@
 #include "pc_gameplay.h"
 #include "pc_camera.h"
 #include "pc_scene.h"
+#include "pc_game.h"
+#include "pc_host.h"
 
-void func_80284EA4(void); /* debugger overlay */
+void updateFieldDebugMouseCamera(void); /* debugger overlay */
 s32 checkCameraCollision(VECTOR* pos, SVECTOR* line, s16* out);
 s32 getAngleSin(s32 angle);
 s32 getAngleCos(s32 angle);
@@ -50,7 +52,6 @@ extern s32 fieldMouseState[5]; /* mouse state (getMouseState) */
 s32 loadInputFromVSyncBuffer(void);
 void resetInputs(void);
 s32 getMouseState(s32 port, s32* out);
-void portFieldSweepFrame(void); /* port/src/game/field/sweep.c */
 extern s32 fieldProfileTimestamp;
 extern s32 fieldCpuTime;
 extern s32 paletteFadeUploadPending;
@@ -61,7 +62,6 @@ extern s32 dialogWindowFlag2;
 void updateCamera(void);
 void renderObjects(void);
 static void pcFieldShiftBegin(s32 which); /* Enhanced, xg-hbc.19.3 (below) */
-int pcGameplayField60Slow(void); /* port/src/system/gameplay.c */
 void pcFieldSpriteSteps(s32 second);
 void executeSpriteBytecode2(SpriteActorCore* actor);
 static s32 pcFieldSecondDue; /* xg-hbc.19.3: the native frame's second sprite step is still to take */
@@ -75,7 +75,6 @@ void pcFieldScriptMoveBefore(void);
 void pcFieldScriptMoveAfter(void);
 
 s32 pcFieldSplit(s32 d);
-void pcGameplaySetSpritePrecise(int on); /* port/src/system/gameplay.c (main/sprite_actor.c) */
 s32 pcFieldSubFrames(void);
 s32 pcFieldOffTick(void);
 s32 pcFieldScriptBack(s32 i, VECTOR* back);
@@ -87,11 +86,11 @@ static s32 pcFieldMechaActors;
 static s32 pcFieldPicShift[PC_FIELD_SCRIPT_ACTORS][3];
 static void pcFieldShiftEnd(s32 which);
 void updateParticles(void);
-void func_80281450(void);
+void renderFieldDebugLines(void);
 void updateAndRenderScreenDistortion(void);
 void renderDebugCameraDigits(void);
 void drawWideImageSprites(void);
-void func_80281400(void);
+void renderFieldDebugText(void);
 void updateDelayedFrees(void);
 void shapeTransfert(void);
 void executeFieldMoveImageCommands(void);
@@ -108,11 +107,7 @@ void setAmbientColorFixed(u16 r, u16 g, u16 b);
 void updateDynamicVertices(void* dyn);
 s32 isObjectOcluded(sFieldEntitySub0* sub);
 extern s32 fieldMapNumber;
-void pcFieldWideObject(sFieldEntitySub0* sub, MATRIX* proj, OTag* ot);
-void pcFieldWideMirror(sFieldEntitySub0* sub, MATRIX* proj, OTag* ot, OTag* under, s32 mesh);
-s32 pcFieldNpcMargin(void);
 void pcFieldWideFrameStart(void);
-void pcFieldWideCover(OTag* ot, const DRAWENV* draw, const DRAWENV* clear, const DISPENV* disp); /* port/src/game/field/wide.c */
 s32 submitModelForRendering(ModelBlock* b, u8* prims, OTag* ot, s32 renderMode);
 /* Retail calls it with four arguments: the fifth is whatever the stack holds.
  * After a field load (initFieldData -> doPCCollisionCheckAfterLoading, the
@@ -152,7 +147,7 @@ MATRIX* MulMatrix2(MATRIX* m0, MATRIX* m1);
 void RotTrans(SVECTOR* v0, VECTOR* v1, s32* flag);
 void AddPrims(void* ot, void* p0, void* p1);
 void spriteActorSetColor(SpriteActorCore* actor, s32 r, s32 g, s32 b);
-void func_802815B0(void);
+void updateFieldDebugLineMatrices(void);
 extern s32 fieldDebugDisable;
 extern s32 g_frameOddOrEven;
 extern sFieldRenderContext* pCurrentFieldRenderingContext;
@@ -169,7 +164,7 @@ extern s32 fieldMovieDisplayBuffer;
 void setupObjectRenderModesSub0(sFieldEntitySub0* sub);
 void updateMechasPosForField(void);
 void renderMechas(MATRIX* m, MechaFieldArgs2* args, OTag* ot, s32 oddOrEven, s32 arg4);
-void func_80281B00(const char* name);
+void logFieldRenderingEvent(const char* name);
 void renderBackgroundPoly(void* poly, SVECTOR* eye, SVECTOR* at, MATRIX* m, OTag* ot, s32 oddOrEven);
 void updateFieldInputs(void);
 #define PC_FIELD_TURN_SLOTS 129
@@ -258,7 +253,7 @@ void setProjectionMatrixForField(void) {
     SetRotMatrix(&fieldSceneState.m1E4_projectionMatrix);
     SetTransMatrix(&fieldSceneState.m1E4_projectionMatrix);
     if (fieldDebugDisable == 0) {
-        func_802815B0();
+        updateFieldDebugLineMatrices();
     }
 }
 
@@ -428,7 +423,7 @@ void updateCameraDolly(void) {
         fieldSceneState.m164_cameraRotationBetweenEyeAndAt.vy = fieldSceneState.m18C_opA0_var0;
     }
     if (fieldDebugDisable == 0) {
-        func_80284EA4();
+        updateFieldDebugMouseCamera();
     }
 }
 
@@ -1007,7 +1002,7 @@ static int updateFieldEntitiesForView(MATRIX* gameCamera, MATRIX* gameProjection
         }
     }
     if (fieldDebugDisable == 0) {
-        func_80281B00("MATRIX    ");
+        logFieldRenderingEvent("MATRIX    ");
     }
     return looking;
 }
@@ -1057,7 +1052,7 @@ void setupFieldRenderingContext(void) {
 }
 
 void clearFieldOrderingTable(void) {
-    pcFieldWideFrameStart(); /* src/field/f_800A55B8.c */
+    PC_ONLY(pcFieldWideFrameStart()); /* src/field/f_800A55B8.c */
     setupFieldRenderingContext();
     ClearOTagR(pCurrentFieldRenderingContext->mCC_OT, 0x1000);
     if (fieldUseGroundOT != 0) {
@@ -1421,7 +1416,7 @@ void renderObjects(void) {
         gte_SetRotMatrix(&proj);
         gte_SetTransMatrix(&proj);
         if (isObjectOcluded(sub) == 0 || force == 1) {
-            pcInterpolationObject(e, sub->m4_pModelBlock);
+            PC_ONLY(pcInterpolationObject(e, sub->m4_pModelBlock));
             gte_SetRotMatrix(&proj);
             gte_SetTransMatrix(&proj);
             if (!(e->m58_flags & 0x8000)) {
@@ -1431,7 +1426,7 @@ void renderObjects(void) {
             } else {
                 submitModelForRendering(sub->m4_pModelBlock, sub->m8_primBuffers[g_frameOddOrEven], pCurrentFieldRenderingContext->m40D0_secondaryOT, sub->m12_renderMode);
             }
-            pcInterpolationObject(0, 0);
+            PC_ONLY(pcInterpolationObject(0, 0));
         }
         else if (pcWideCull != 0 || pcVerticalCull != 0) {
             /* Off the 4:3 screen: drawn into the wide picture only, if it
@@ -1465,11 +1460,10 @@ void renderObjects(void) {
         pcSceneryFade((s16)sf, sf >> 16, (s16)sh, sh >> 16, df >> gDepthDivider);
     }
     if (fieldDebugDisable == 0) {
-        func_80281B00("MODEL     ");
+        logFieldRenderingEvent("MODEL     ");
     }
 }
 
-void pcGearPoseField(int on); /* port/src/game/battle/gearpose.c */
 /* The actor each loaded Gear stands for this frame (renderFieldCharacterSprites
  * hands the Gears their places in that order), and the part of the actor's
  * scripted step the frame has not reached, in the root's whole units. */
@@ -1509,7 +1503,7 @@ void renderMechasInField(void) {
             pcGearPoseField(0);
         }
         if (fieldDebugDisable == 0) {
-            func_80281B00("GEAR      ");
+            logFieldRenderingEvent("GEAR      ");
         }
     }
 }
@@ -1558,7 +1552,6 @@ void pcFieldSpriteSteps(s32 second) {
 extern TaskHeader* spriteCallback2Var2; /* main/task.c: the update tasks */
 void savePointCallback8(TaskHeader* task);        /* main/sprite_actor.c: a sprite task's update */
 void savePointCallback8Counted(TaskHeader* task); /* ... counted */
-s32 portFieldPictureEnabled(void);
 void pcFieldPicAdd(int slot, int value);
 #define PC_FIELD_TASKS 64
 #define PC_FIELD_TASK_CUT (0x80 << 16)
@@ -1698,7 +1691,7 @@ static void renderChars(MATRIX* gameProjection, int hideLeader) {
         renderCharShadows(pCurrentFieldRenderingContext->mCC_OT, g_frameOddOrEven);
         pcFieldShiftEnd(2);
         if (fieldDebugDisable == 0) {
-            func_80281B00("CHAR      ");
+            logFieldRenderingEvent("CHAR      ");
         }
     }
 }
@@ -1824,8 +1817,6 @@ void pcFieldPreviewDrop(void); /* f_8008083C.c */
  * between (none, past N), and the ticks keep the Original's vblanks. The
  * frames between are work the PS1 does not do: they take no stepped-clock
  * time (hwClockHold, held from here to the frame's wait, updateAndRenderField). */
-void hwClockHold(int on); /* port/src/system/hw.c */
-void pcVSyncFlipMark(void); /* port/src/system/libetc.c */
 static s32 pcFieldHeld;
 void pcFieldClockRelease(void) {
     if (pcFieldHeld) {
@@ -2094,8 +2085,6 @@ s32 pcFieldOffTick(void) {
  * distortion, Gears), in world terms where it can (the camera moves every
  * frame anyway), so work/field60b/cadence.py can tell which quantities still
  * step every other frame. Host-side only; the game never reads it. */
-s32 portFieldPictureEnabled(void);
-void portFieldSweepPicture(const s32* v, s32 n);
 /* Give these explicit initializers so the MinGW module link keeps their alignment for
  * the vectorized copies in pcFieldPicHold. */
 u32 pcFieldPic[PC_FIELD_PIC_COUNT] = {0};
@@ -2281,7 +2270,7 @@ void updateAndRenderField(void) {
                               pCurrentFieldRenderingContext->m0_drawEnv.clip.h);
     fieldProfileTimestamp = VSync(1);
     start = VSync(-1);
-    gtePrecisionBeginDraw();
+    PC_ONLY(gtePrecisionBeginDraw());
     looking = updateFieldEntitiesForView(&gameCamera, &gameProjection);
     if (!pcFieldOffTick()) {
         /* Enhanced (xg-hbc.19.3): the actors' attached sounds (start, stop, volume and pan by
@@ -2290,11 +2279,11 @@ void updateAndRenderField(void) {
     }
     if (pcFieldDrawPrecise) pcFieldDrawInstall(&gameCamera, &gameProjection); /* Enhanced (xg-ugy.9): drawn from here */
     if (fieldDebugDisable == 0) {
-        func_80281B00("SEFFECT   ");
+        logFieldRenderingEvent("SEFFECT   ");
     }
     updateScreenEffectSlots(pCurrentFieldRenderingContext->m80D4_uiOT, g_frameOddOrEven);
     if (fieldDebugDisable == 0) {
-        func_80281B00("MESSAGE   ");
+        logFieldRenderingEvent("MESSAGE   ");
     }
     renderCompass();
     gtePrecisionViewOffset(pcFieldDrawPrecise ? pcDrawOffset : NULL); /* Enhanced (xg-ugy.9): the world drawn from the camera */
@@ -2305,7 +2294,7 @@ void updateAndRenderField(void) {
     renderChars(looking || pcFieldDrawPrecise ? &gameProjection : NULL, looking);
     updateParticles();
     if (fieldDebugDisable == 0) {
-        func_80281450();
+        renderFieldDebugLines();
     }
     updateAndRenderScreenDistortion();
     STACK_RESTORE();
@@ -2315,8 +2304,8 @@ void updateAndRenderField(void) {
     drawWideImageSprites();
     gtePrecisionViewOffset(NULL);
     if (fieldDebugDisable == 0) {
-        func_80281400();
-        func_80281B00("FntPrint  ");
+        renderFieldDebugText();
+        logFieldRenderingEvent("FntPrint  ");
     }
     fieldCpuTime = VSync(1);
     DrawSync(0);
@@ -2375,7 +2364,7 @@ void updateAndRenderField(void) {
     }
     shapeTransfert();
     if (fieldDebugDisable == 0) {
-        func_80281B00("ShapeTrans");
+        logFieldRenderingEvent("ShapeTrans");
     }
     executeFieldMoveImageCommands();
     if (paletteFadeUploadPending != 0) {
@@ -2383,7 +2372,7 @@ void updateAndRenderField(void) {
         paletteFadeUploadPending = 0;
     }
     if (fieldDebugDisable == 0) {
-        func_80281B00("LineScroll");
+        logFieldRenderingEvent("LineScroll");
     }
     if (g_updateAllEntitiesSub2Var0 == 0) {
         if (fieldUseGroundOT != 0) {
@@ -2704,7 +2693,7 @@ void renderCharShadows(OTag* ot, s32 oddOrEven) {
                                       &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven].x2, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven].x3,
                                       &p, &flag);
                     otz >>= gDepthDivider;
-                    pcInterpolationKeyType(e, e->m8_2dSprite, 0x10000, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven], PC_INTERP_SHADOW);
+                    PC_ONLY(pcInterpolationKeyType(e, e->m8_2dSprite, 0x10000, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven], PC_INTERP_SHADOW));
                     addPrim(ot + otz, &((FieldQuad*)e->m8_2dSprite)->m20_poly[oddOrEven]);
                     /* Enhanced (xg-rgcf.5.2): where the shadow lies, for the display copy's cast shadows */
                     pcSceneFigure(m.t[0], m.t[1], m.t[2]);
@@ -2842,7 +2831,7 @@ void doPCCollisionCheckAfterLoading(void) {
     s32 slot;
     SpriteActorCore* sprite;
 
-    pcSlideEdgePartyInit(PC_SLIDE_PARTY_FIRST, fieldSceneState.m28C_totalObjects);
+    PC_ONLY(pcSlideEdgePartyInit(PC_SLIDE_PARTY_FIRST, fieldSceneState.m28C_totalObjects));
     EntityMoveCheck1(op9DVar1.mE8_playerControlledActor, fieldSceneState.m290_actorArray[op9DVar1.mE8_playerControlledActor].m4C_scriptEntity->m20_position.vy >> 16, &fieldSceneState.m290_actorArray[op9DVar1.mE8_playerControlledActor],
                      fieldSceneState.m290_actorArray[op9DVar1.mE8_playerControlledActor].m4C_scriptEntity);
     for (i = 0; i < g_totalActors; i++) {

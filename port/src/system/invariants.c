@@ -45,6 +45,7 @@
 #include "hw.h"
 #include "invariants.h"
 #include "system.h"
+#include "env.h"
 
 extern sWorldmapState* gWorldmapState;
 
@@ -63,9 +64,9 @@ static uint64_t fnv(uint64_t h, const void* data, size_t n) {
 
 static FILE* file(void) {
     if (!opened) {
-        const char* path = getenv("XG_INVARIANT_LOG");
+        const char* path = envText("XG_INVARIANT_LOG");
         opened = 1;
-        if (path != NULL && path[0] != '\0') {
+        if (path != NULL) {
             logFile = fopen(path, "w");
             if (logFile == NULL) {
                 fprintf(stderr, "invariants: cannot write XG_INVARIANT_LOG %s\n", path);

@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "update_check.h"
+#include "system/env.h"
 
 #define AGENT "xenogears-pc"
 
@@ -100,8 +101,7 @@ static long testRequest(const char* dir, const char* url, Sink* sink, char* why,
         say(why, whySize, "HTTP 404 (%s)", path);
         return -2;
     }
-    const char* pause = SDL_getenv("XG_UPDATE_TEST_DELAY"); /* ms after each 64 KB: the progress seen */
-    Uint32 ms = pause != NULL ? (Uint32)SDL_atoi(pause) : 0;
+    Uint32 ms = (Uint32)envTestIntOf(SDL_getenv("XG_UPDATE_TEST_DELAY"), 0); /* ms after each 64 KB: the progress seen */
     for (size_t at = 0; at < n; at += 65536) {
         if (!sinkPut(sink, bytes + at, n - at < 65536 ? n - at : 65536)) {
             SDL_free(bytes);
@@ -116,8 +116,8 @@ static long testRequest(const char* dir, const char* url, Sink* sink, char* why,
 
 static long requestAny(const char* url, Sink* sink, int download, char* why, size_t whySize) {
 #ifdef XG_UPDATER_TEST
-    const char* dir = SDL_getenv("XG_UPDATE_TEST_DIR");
-    if (dir != NULL && dir[0] != '\0') return testRequest(dir, url, sink, why, whySize);
+    const char* dir = envTestTextOf(SDL_getenv("XG_UPDATE_TEST_DIR"));
+    if (dir != NULL) return testRequest(dir, url, sink, why, whySize);
 #endif
     return request(url, sink, download, why, whySize);
 }

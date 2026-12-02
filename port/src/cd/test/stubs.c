@@ -82,3 +82,13 @@ double slowdownCdHold(double at, int32_t lba) { (void)lba; return at; }
 double slowdownCdFirst(void) { return -1; }
 void slowdownCdDelivered(void) {}
 void slowdownCdComplete(int status) { (void)status; }
+
+/* cd/pwsubs.c (a modified disc's own movie subtitles): no mod's features here, and no display. */
+int pcPerfectWorks(int feature) {
+    (void)feature;
+    return 0;
+}
+
+const void* gpuDisplay(void) {
+    return NULL;
+}

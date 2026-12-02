@@ -8,6 +8,7 @@
 #include "main/filesystem.h"
 #include "main/debug_font.h"
 #include "movie/movie.h"
+#include "pc_game.h"
 
 void startMusicInstance(void* inst, s32 vol, s32 arg2);
 s32 getCdromFnd(void);
@@ -345,15 +346,9 @@ s32 moviePlaybackLoop(void) {
     return 0;
 }
 
-#ifdef PLATFORM_PC
-void portMovieSweepFrame(s32 frame);
-#endif
-
 void handleMovieFrame(u16 frame, s32 arg1, u16 arg2) {
     movieCurrentFrame = frame;
-#ifdef PLATFORM_PC
-    portMovieSweepFrame(frame); /* XG_SWEEP_LOG (port/src/game/movie/sweep.c) */
-#endif
+    PC_ONLY(portMovieSweepFrame(frame)); /* XG_SWEEP_LOG (port/src/game/movie/sweep.c) */
     if (strSingleSliceMode == 1) {
         if (arg2 != movieImageY) {
             movieDrawBufferIndex = 0;

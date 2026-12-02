@@ -13,8 +13,6 @@
 #include "gpu/gpu.h"
 #include "test/env.h"
 
-int gpuInit(SDL_Window* window);
-void gpuShutdown(void);
 static int checks;
 static void captured(void* user, const uint32_t* words, int count) {
     (void)words; *(int*)user += count;

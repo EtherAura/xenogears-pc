@@ -6,7 +6,9 @@ the configuration's engine (XG_ENGINE, which Build.play adds for such an executa
 runner hands the whole of it to the game: Wine through the host's environment, the Windows and FreeBSD
 guests and a native runner with the case's other options. For a package of the releases with an executable
 per engine there is no XG_ENGINE to hand on, and the executable named is the engine. Android's app picks
-one of its two libraries per region by XG_ENGINE, which its runner sets itself for every run.
+one of its two libraries per region by XG_ENGINE, which its runner sets itself for every run. The app takes
+a run's options, region and discs from xenogears.env in its own files folder, as any build does (a release
+build takes none from the intent), and its runner closes the folder picker the app opens at each start.
 """
 from __future__ import annotations
 
@@ -23,10 +25,20 @@ import time
 import uuid
 from pathlib import Path, PureWindowsPath
 
+import android_start_check as asc
 import state_corpus as cs
 
 ANDROID_PACKAGE = "io.github.etheraura.xgport"
 ANDROID_ACTIVITY = f"{ANDROID_PACKAGE}/.XgActivity"
+# The app's own external files folder, which only it (and adb) can write: the loader reads xenogears.env there.
+ANDROID_FILES = f"/sdcard/Android/data/{ANDROID_PACKAGE}/files"
+ANDROID_FILES_TIMEOUT = 60  # seconds for the app to make that folder
+
+
+def unread_options(log: str) -> bool:
+    """The Android loader went on to the game library without xenogears.env (it says "options from" once it
+    has read it): the run would play with no disc and none of its options."""
+    return re.search(r"(?m)^loader: \S+\.so at ", log) is not None and "loader: options from " not in log
 
 
 def wine_runner(exe: Path, config: dict):
@@ -276,7 +288,60 @@ class Android:
         if abi is None or abi[1] != self.abi or uid is None:
             raise cs.CorpusError(f"{apk}: installed package did not report the {self.abi} ABI and app UID")
         self.uid = uid[1]
+        self.ensure_files()
         self.installed = apk
+
+    def top(self) -> str | None:
+        return asc.top_activity(self.shell("dumpsys activity activities | grep -m1 topResumedActivity", check=False))
+
+    def back(self):
+        self.shell("input", "keyevent", "KEYCODE_BACK", check=False)
+
+    def launch(self):
+        """The app started as the launcher starts it, with no extras (a release build takes none but region:
+        the run's options are xenogears.env's), and the system's folder picker it opens at each start (no disc
+        folder is ever chosen on this device) closed with Back, so that the game starts."""
+        launched = self.shell("am", "start", "-W", "-n", ANDROID_ACTIVITY)
+        if "Status: ok" not in launched:
+            raise cs.CorpusError(f"{self.command[-1]}: Android did not launch: {launched.strip()}")
+        _, problems = asc.close_picker(self.top, self.back, ANDROID_PACKAGE)
+        # Not in front because the game has already ended (a short case) is for finish to judge, not a setup fault.
+        if problems and self.shell("pidof", ANDROID_PACKAGE, check=False).strip():
+            raise cs.CorpusError(f"{self.command[-1]}: {'; '.join(problems)}")
+
+    def files_owner(self) -> str | None:
+        """UID:GID of the app's own files folder (ANDROID_FILES), None while it does not exist."""
+        owner = self.shell(f"stat -c %u:%g {ANDROID_FILES}", check=False).strip()
+        return owner if re.fullmatch(r"\d+:\d+", owner) else None
+
+    def ensure_files(self):
+        """ANDROID_FILES, made by the app so that it reads what adb puts there (a folder adb makes is not the
+        app's): one start with no options, until the loader has asked SDL for the folder, then stopped."""
+        if self.files_owner() is not None:
+            return
+        self.shell("am", "force-stop", ANDROID_PACKAGE)
+        try:
+            self.launch()
+            deadline = time.monotonic() + ANDROID_FILES_TIMEOUT
+            while self.files_owner() is None and time.monotonic() < deadline:
+                time.sleep(1)
+        finally:
+            self.shell("am", "force-stop", ANDROID_PACKAGE, check=False)
+        if self.files_owner() is None:
+            raise cs.CorpusError(f"{self.command[-1]}: the app made no {ANDROID_FILES}")
+
+    def write_env(self, options: dict, stage: Path):
+        """The run's options as xenogears.env in the app's own files folder, made the app's (its owner and
+        SELinux context: android_start_check.adopt_command)."""
+        local = stage / asc.ENV_FILE
+        try:
+            local.write_text(asc.env_text(options))
+        except ValueError as error:
+            raise cs.CorpusError(f"{asc.ENV_FILE}: {error}") from error
+        if self.files_owner() is None:
+            raise cs.CorpusError(f"{self.command[-1]}: no {ANDROID_FILES} for {asc.ENV_FILE}")
+        self.adb("push", str(local), f"{ANDROID_FILES}/{asc.ENV_FILE}")
+        self.shell(asc.adopt_command(ANDROID_FILES, f"{ANDROID_FILES}/{asc.ENV_FILE}"))
 
     def disc(self, cue: Path) -> str:
         guest = f"{self.root}/discs/{cue.parent.name}"
@@ -303,7 +368,8 @@ class Android:
         local_cards = out / "cards"
         local_cards.mkdir(exist_ok=True)
         # A single runner owns the device. Each case gets its own paths and the
-        # Android loader reads the same launch environment as an ordinary app.
+        # Android loader reads the same launch environment as an ordinary app:
+        # xenogears.env in the app's own files folder, in every build.
         with tempfile.TemporaryDirectory(prefix="xg-android-", dir=out) as temporary:
             name = Path(temporary).name
             raw = f"{self.root}/{name}"
@@ -313,20 +379,19 @@ class Android:
                 self.adb("push", str(local_cards) + "/.", f"{raw}/cards")
                 self.adb("push", env["XG_PAD_SCRIPT"], f"{raw}/pad.txt")
                 self.prepare_guest_files()
-                options = {**env, "XG_ENGINE": engine, "XG_HEADLESS": "1", "XG_CLOCK": "step",
+                options = {**env, "XG_ENGINE": engine, "XG_REGION": region, "XG_HEADLESS": "1", "XG_CLOCK": "step",
                            "XG_SETTINGS": "none", "XG_QUIT_AT": str(quit_at), "XG_BIOS": "none",
                            "XG_STATE_DIR": f"{raw}/states", "XG_CARD_DIR": f"{raw}/cards",
                            "XG_PAD_SCRIPT": f"{raw}/pad.txt", "XG_INVARIANT_LOG": f"{raw}/invariants.log",
                            "XG_SWEEP_LOG": f"{raw}/sweep.log", "XG_DISC": self.disc(image),
                            "XG_DISC2": self.disc(Path(env["XG_DISC2"]))}
+                self.write_env(options, Path(temporary))
                 self.shell("am", "force-stop", ANDROID_PACKAGE)
-                launched = self.shell("am", "start", "-W", "-n", ANDROID_ACTIVITY,
-                                      "--es", "region", region, "--es", "discs-dir", f"{self.root}/discs",
-                                      "--es", "env", ";".join(f"{k}={v}" for k, v in options.items()))
-                if "Status: ok" not in launched:
-                    raise cs.CorpusError(f"{apk}: Android did not launch: {launched.strip()}")
+                self.launch()
                 pid, log = self.finish()
                 (out / "port.log").write_text(log)
+                if unread_options(log):
+                    raise cs.CorpusError(f"{apk}: the app did not read {ANDROID_FILES}/{asc.ENV_FILE} (port.log)")
                 for what in ("invariants.log", "sweep.log"):
                     self.adb("pull", f"{raw}/{what}", str(out / what), check=False)
                 self.adb("pull", f"{raw}/states/.", str(local_states))
@@ -351,7 +416,7 @@ class Android:
                 return 124
             finally:
                 self.shell("am", "force-stop", ANDROID_PACKAGE, check=False)
-                self.shell("rm", "-rf", raw, check=False)
+                self.shell("rm", "-rf", raw, f"{ANDROID_FILES}/{asc.ENV_FILE}", check=False)
 
     def finish(self) -> tuple[str, str]:
         deadline = time.monotonic() + self.timeout
@@ -363,7 +428,7 @@ class Android:
                 pid = active
             if pid:
                 log = self.adb("logcat", "-d", "--pid", pid, "-v", "raw", "-s", "xenogears:V")
-                if "loader: the game returned " in log:
+                if "loader: the game returned " in log or unread_options(log):
                     return pid, log
                 if active != pid:
                     # The library can exit before the final buffered log

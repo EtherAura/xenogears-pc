@@ -78,11 +78,6 @@ int movieVideoFrames(const MovieVideo* v) {
     return v->webm.frames;
 }
 
-void movieVideoSize(const MovieVideo* v, int* w, int* h) {
-    *w = v->webm.width;
-    *h = v->webm.height;
-}
-
 int64_t movieVideoTime(const MovieVideo* v, int i) {
     return v->webm.frame[i].timeNs - v->webm.frame[0].timeNs;
 }
@@ -275,11 +270,6 @@ void movieVideoClose(MovieVideo* v) {
 int movieVideoFrames(const MovieVideo* v) {
     (void)v;
     return 0;
-}
-
-void movieVideoSize(const MovieVideo* v, int* w, int* h) {
-    (void)v;
-    *w = *h = 0;
 }
 
 int64_t movieVideoTime(const MovieVideo* v, int i) {

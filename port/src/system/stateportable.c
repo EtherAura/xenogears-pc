@@ -29,29 +29,19 @@
 #define XG_STATE_SCHEMA_NAME "xenogears.xgschema"
 #endif
 
-/* gen/modules.c (savestate.c has the same view). */
-typedef struct {
-    const char* name;
-    char* dataStart;
-    char* dataEnd;
-    char* bssStart;
-    char* bssEnd;
-} PortModule;
-extern PortModule portModules[];
-extern const int portModuleCount;
+#include "portmodules.h" /* gen/modules.c: the module table */
 unsigned char* portHeapStart(void);
 unsigned char* portHeapEnd(void);
 extern unsigned char pcScratchpad[]; /* system/memory.c */
 void pcResumeGame(void);             /* port/src/game/main/statetypes.c */
 
-/* This build's schema: read once (the first portable save or conversion), then kept. Written on a
- * save's worker thread or on the main thread with no worker running (savestate.c finishes the write
- * before a conversion), so never by two at once. */
+/* This build's schema: read once (the first portable save, conversion or slot list that needs it),
+ * then kept; read on a save's worker thread or on the main thread, once (init). */
 static struct {
     int known;           /* path worked out (statePortableOn, on the main thread) */
     char path[1100];     /* "": none (none there, XG_STATE_SCHEMA=none, no base path) */
     char looked[1100];   /* where it was looked for (the messages) */
-    int tried;
+    SDL_InitState init;  /* read (ownSchema) */
     StateSchema* schema; /* NULL: none or unusable (why) */
     uint64_t hash;       /* stateHash of the file's bytes */
     int filed;           /* filed in the save folder (or found there) */
@@ -215,8 +205,7 @@ static const StateSchema* ownSchema(char* why, size_t size) {
     snprintf(why, size, "slots that other versions load come in a later release");
     return NULL;
 #endif
-    if (!own.tried) {
-        own.tried = 1;
+    if (SDL_ShouldInit(&own.init)) {
         const char* path = ownPath();
         size_t n = 0;
         uint8_t* json = path[0] != '\0' ? readSchema(path, &n) : NULL;
@@ -254,11 +243,62 @@ static const StateSchema* ownSchema(char* why, size_t size) {
         if (own.schema == NULL) {
             fprintf(stderr, "state: portable slots off: %s\n", own.why);
         }
+        SDL_SetInitialized(&own.init, true);
     }
     if (own.schema == NULL) {
         snprintf(why, size, "%s", own.why);
     }
     return own.schema;
+}
+
+/* ---- the schemas a conversion takes (xg-89ft.6) ----------------------------------------------- */
+
+/*
+ * A portable state names the schema of the build that wrote it (its trailer), filed in the save
+ * folder. The converter reads the writer's body through that schema, so a schema that came with a
+ * state from elsewhere would let the state say what its bytes are. A conversion takes only:
+ *   this build's own schema (beside the executable, not the save folder's copy);
+ *   a published release's, known by its BLAKE2b digest built into this build
+ *     (stateschemas_released.h, written by tools/state_trusted_schemas.py);
+ *   one this installation filed itself (its MAC beside it: statefile.h stateSchemaFileWrite).
+ * Any other is refused, with a message.
+ */
+typedef struct {
+    uint64_t hash;      /* stateHash of the JSON: the name a trailer gives */
+    const char* digest; /* BLAKE2b-256 of the JSON, in hex: what it is */
+} ReleasedSchema;
+
+static const ReleasedSchema released[] = {
+#define XG_RELEASED_SCHEMA(hash, digest, what) {hash, digest},
+#include "stateschemas_released.h"
+#undef XG_RELEASED_SCHEMA
+    {0, NULL},
+};
+
+/* Why a writer's schema (its JSON, named hash) may be read, or NULL when it may not: a published
+ * release's, or one this installation filed (filed: its MAC is valid). */
+static const char* schemaTrusted(uint64_t hash, const uint8_t* json, size_t n, int filed) {
+    if (filed) {
+        return "filed by this installation";
+    }
+    uint8_t d[STATE_MAC_SIZE];
+    char hex[2 * STATE_MAC_SIZE + 1];
+    stateDigest(json, n, d);
+    for (int i = 0; i < STATE_MAC_SIZE; i++) {
+        snprintf(hex + 2 * i, 3, "%02x", d[i]);
+    }
+    for (const ReleasedSchema* r = released; r->digest != NULL; r++) {
+        if (r->hash == hash && strcmp(r->digest, hex) == 0) {
+            return "a published release's";
+        }
+    }
+    return NULL;
+}
+
+/* Whether hash names this build's own schema (read, and usable). */
+static int ownHashIs(uint64_t hash) {
+    char why[300];
+    return ownSchema(why, sizeof why) != NULL && own.hash == hash;
 }
 
 /* The read-only ranges as this process has them (the schema rebased by its load bias: its own addresses). */
@@ -315,8 +355,18 @@ static int fileSchema(char* why, size_t size) {
         return 0;
     }
     if (SDL_GetPathInfo(path, NULL)) {
-        own.filed = 1;
-        return 1;
+        uint8_t* there = NULL;
+        size_t thereSize = 0;
+        int trusted = 0;
+        char err[200];
+        int ok = stateSchemaFileReadTrusted(path, &there, &thereSize, &trusted, err, sizeof err) && trusted;
+        free(there);
+        if (ok) {
+            own.filed = 1;
+            return 1;
+        }
+        /* filed by an older build (no MAC) or by another hand: this build's own written in its place, under
+         * this installation's MAC (a later build of it then trusts it) */
     }
     size_t n = 0;
     uint8_t* json = readSchema(ownPath(), &n);
@@ -417,6 +467,9 @@ int statePortableCanLoad(const StateHeader* h, const char* path, char* why, size
         snprintf(why, whySize, "saved by %s: this build has no state schema, so it cannot convert states", writer);
         return 0;
     }
+    if (ownHashIs(hash)) {
+        return 1; /* this build's schema: its own copy, not the folder's */
+    }
     if (!stateSchemaFilePath(hash, schema, sizeof schema) || !SDL_GetPathInfo(schema, NULL)) {
         snprintf(why, whySize, "saved by %s: the schema of that version is missing from the save folder "
                  "(schemas/%016llx.xgschema)", writer, (unsigned long long)hash);
@@ -433,7 +486,7 @@ static void logWarnings(const char* side, const StateConvertWarning* w, int32_t 
 
 int statePortableConvert(const StateHeader* h, const uint8_t* body, const char* path, const uint8_t* now,
                          size_t nowSize, StateConvertResult* out, char* why, size_t whySize) {
-    char writer[64], err[300], schemaPath[1100];
+    char writer[64], err[300], schemaPath[1100] = "";
     memset(out, 0, sizeof(*out));
     if (!statePortableCanLoad(h, path, why, whySize)) {
         return 0;
@@ -454,9 +507,26 @@ int statePortableConvert(const StateHeader* h, const uint8_t* body, const char* 
         snprintf(why, whySize, "saved by %s, which this one cannot read: %s", writer, err);
         return 0;
     }
-    stateSchemaFilePath(p.schemaHash, schemaPath, sizeof schemaPath);
-    if (!stateSchemaFileRead(schemaPath, &json, &n, err, sizeof err) || stateHash(json, n, 0) != p.schemaHash) {
+    const char* trust = NULL;
+    int filed = 0;
+    if (p.schemaHash == own.hash) {
+        /* this build's own: from where this build has it, never the folder's copy */
+        json = readSchema(ownPath(), &n);
+        if (json == NULL || stateHash(json, n, 0) != own.hash) {
+            snprintf(why, whySize, "saved by %s: this build's schema (%s) changed since it was read", writer, ownPath());
+        } else {
+            trust = "this build's";
+        }
+    } else if (!stateSchemaFilePath(p.schemaHash, schemaPath, sizeof schemaPath) ||
+               !stateSchemaFileReadTrusted(schemaPath, &json, &n, &filed, err, sizeof err) ||
+               stateHash(json, n, 0) != p.schemaHash) {
         snprintf(why, whySize, "saved by %s: its schema in the save folder (%s) is damaged", writer, schemaPath);
+    } else if ((trust = schemaTrusted(p.schemaHash, json, n, filed)) == NULL) {
+        snprintf(why, whySize, "saved by %s: its schema (schemas/%016llx.xgschema) is not one this installation "
+                 "trusts: neither a published release's nor one it saved", writer, (unsigned long long)p.schemaHash);
+    }
+    if (trust == NULL) {
+        /* (why says it) */
     } else if ((theirs = stateSchemaParseAt((const char*)json, n, h->imageBias, err, sizeof err)) == NULL) {
         snprintf(why, whySize, "saved by %s: its schema cannot be read: %s", writer, err);
     } else if (strcmp(stateSchemaVersion(theirs), SCHEMA_VERSION) != 0) {
@@ -489,10 +559,10 @@ int statePortableConvert(const StateHeader* h, const uint8_t* body, const char* 
     }
     if (ok) {
         fprintf(stderr,
-                "state: converting %s: saved by build %02x%02x%02x%02x... (schema %016llx, safe point 0x%x, "
+                "state: converting %s: saved by build %02x%02x%02x%02x... (schema %016llx, %s, safe point 0x%x, "
                 "%u strings) in %.0f ms: %d encode and %d decode warnings\n",
                 path, h->buildId[0], h->buildId[1], h->buildId[2], h->buildId[3], (unsigned long long)p.schemaHash,
-                (unsigned)p.safePoint, p.stringCount, (double)(SDL_GetTicksNS() - t0) * 1e-6,
+                trust, (unsigned)p.safePoint, p.stringCount, (double)(SDL_GetTicksNS() - t0) * 1e-6,
                 (int)out->encodeWarningCount, (int)out->decodeWarningCount);
         logWarnings("encode", out->encodeWarnings, out->encodeWarningCount);
         logWarnings("decode", out->decodeWarnings, out->decodeWarningCount);

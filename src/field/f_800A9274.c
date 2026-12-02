@@ -21,7 +21,7 @@ extern s32 cameraDeltaTan;
 extern s32 isBackBufferRamCopyEnabled;
 extern s32 fieldDebugDisable;
 extern MATRIX g_currentProjectionMatrix;
-void func_80281B00(const char* name);
+void logFieldRenderingEvent(const char* name);
 void createRotationMatrix(SVECTOR* rot, MATRIX* m);
 void RotTrans(SVECTOR* v0, VECTOR* v1, s32* flag);
 VECTOR* ApplyRotMatrix(SVECTOR* v0, VECTOR* v1);
@@ -200,10 +200,10 @@ void updateParticles(void) {
         }
     }
     if (fieldDebugDisable == 0) {
-        func_80281B00("PARTICLE  ");
+        logFieldRenderingEvent("PARTICLE  ");
     }
     if (0) {
-        func_80281B00(""); /* retail keeps this unreferenced "" after the name */
+        logFieldRenderingEvent(""); /* retail keeps this unreferenced "" after the name */
     }
 }
 
@@ -505,9 +505,7 @@ void spawnParticle(sParticleConfig* cfg, sParticle* p, s32* wait) {
     s32 angle;
     s32 idx;
 
-#ifdef PLATFORM_PC
-    pcInterpolationLifetime(p);
-#endif
+    PC_ONLY(pcInterpolationLifetime(p));
     p->m0_isActive = 1;
     p->m2_life2 = cfg->m56_psWait + *wait;
     *wait += cfg->m56_psWait;

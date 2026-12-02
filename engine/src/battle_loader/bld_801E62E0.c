@@ -78,8 +78,6 @@ void setupPlayerSpriteLoadingCommands(LoadingBatchCommand* commands);
 void startPlayableCharactersJumpToPosition(void);
 void createBattlePlayerSpriteActors(void);
 /* a mirror match: player 2's copy of the party (port/src/game/battle/mirror.c) */
-int pcVersusMirrorSlot(s32 entity);
-void pcVersusMirrorSprites(void);
 void mainBattleSpriteCallback_phase6(TaskHeader* task);
 void mainBattleSpriteCallback_phase5(TaskHeader* task);
 void mainBattleSpriteCallback_phase4(TaskHeader* task);
@@ -184,7 +182,6 @@ void loadBattleSpriteVram(sBattleSpriteConfigs* config) {
                 }
             }
         } else {
-#ifdef PLATFORM_PC
             s32 spriteX, spriteY;
 
             if (pcArenaRosterSpriteLocation(k, &spriteX, &spriteY)) {
@@ -194,9 +191,7 @@ void loadBattleSpriteVram(sBattleSpriteConfigs* config) {
                 battleBssBlock.m8D24_visualBuffers[currentSlot].m0_spriteData = (void*)(entry->m0_spriteControlOffset + base);
                 battleBssBlock.m8D24_visualBuffers[currentSlot].m6_vramY = spriteY;
                 battleBssBlock.m8D24_visualBuffers[currentSlot].m4_vramX = spriteX;
-            } else
-#endif
-            {
+            } else {
                 if (entry->m4_spriteDataOffset < 8) {
                     spriteSlot = entry->m4_spriteDataOffset;
                 } else {
@@ -306,14 +301,12 @@ void createBattlePlayerSpriteActors(void) {
 
     for (i = 0; i != 3; i++) {
         s32 id = battleBssBlock.m4_visualEntities[i].m2_characterId;
-#ifdef PLATFORM_PC
         if (id < 0x11 && battleBssBlock.m4_visualEntities[i].m4_isGear != 0 && pcVersusPartyExitEnabled()) {
             /* Keep a sprite texture location for Gear pilots who can dismount. */
             battleBssBlock.m8D24_visualBuffers[i].m6_vramY = 0x1C0;
             battleBssBlock.m8D24_visualBuffers[i].m4_vramX = battleSpriteX + 0x100;
             battleSpriteX += battleSpriteWidthPerCharacter[id];
         }
-#endif
         if (id < 0x11 && battleBssBlock.m4_visualEntities[i].m4_isGear == 0) {
             battleBssBlock.m8D24_visualBuffers[i].m6_vramY = 0x1C0;
             battleBssBlock.m8D24_visualBuffers[i].m4_vramX = battleSpriteX + 0x100;
@@ -323,12 +316,10 @@ void createBattlePlayerSpriteActors(void) {
             core->m7C_extra->m0 = battlePartyFileMapping[id][1];
             freeHeap(core->m20_object->m2C_subSpriteBuffer);
             core->m20_object->m2C_subSpriteBuffer = allocateHeap(0x300, 0);
-#ifdef PLATFORM_PC
             core->m20_object->m30_subSprites = core->m20_object->m2C_subSpriteBuffer;
-#endif
         }
     }
-    pcVersusMirrorSprites(); /* a mirror match: player 2's members, as these (mirror.c) */
+    PC_ONLY(pcVersusMirrorSprites()); /* a mirror match: player 2's members, as these (mirror.c) */
     if (currentBattleLoaderTransitionEffect == 0) {
         for (i = 0; i != 3; i++) {
             core = battleBssBlock.m8C8C_spriteActorCores[i];
@@ -373,9 +364,7 @@ void mainBattleSpriteCallback_phase5(TaskHeader* task) {
 void mainBattleSpriteCallback_phase4(TaskHeader* task) {
     if ((s16)waitForMusic(0) == 0) {
         freeHeap(((sBattleSpriteLoaderTask*)task)->m28_texture);
-#ifdef PLATFORM_PC
-        pcVersusDeployMirrorGears();
-#endif
+        PC_ONLY(pcVersusDeployMirrorGears());
         startPlayableCharactersJumpToPosition();
         setTaskUpdateFunction(task, mainBattleSpriteCallback_phase5);
     }

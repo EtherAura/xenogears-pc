@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""tools/state_untyped.py without the game: the words its scan takes for pointers that moved between two layouts,
+32-bit ones of fixed layouts below 4 GiB and 64-bit ones of a position-independent build loaded at two random
+addresses (--aslr, xg-89ft.12), and the --aslr configuration's checks."""
+from __future__ import annotations
+
+import struct
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, main
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import state_untyped as su  # noqa: E402
+
+
+def pair(lo: int, hi: int, shift: int) -> su.Pair:
+    """A Pair as far as candidates() reads it: the image's bounds in a and the shift to b."""
+    p = object.__new__(su.Pair)
+    p.image, p.shift = (lo, hi), shift
+    p.width = 8 if hi > 0xFFFFFFFF else 4
+    return p
+
+
+class CandidatesTest(TestCase):
+    def test_fixed_layouts_32_bit_words(self):
+        p = pair(0x400000, 0x2000000, 0x1000000)
+        a = struct.pack("<IIQ", 7, 0x401234, 0x500000)
+        b = struct.pack("<IIQ", 7, 0x1401234, 0x1500000)  # both moved; the 64-bit one by its low half
+        self.assertEqual(p.candidates(a, b), [(4, 0x401234), (8, 0x500000)])
+
+    def test_random_addresses_64_bit_words(self):
+        bias_a, bias_b = 0x55D1F2A00000, 0x7F3A5C400000
+        lo, hi = bias_a + 0x400000, bias_a + 0x2000000
+        p = pair(lo, hi, bias_b - bias_a)
+        self.assertEqual(p.width, 8)
+        moved = bias_a + 0x401234
+        a = struct.pack("<QQQB", 7, moved, 0x1234, 0) + struct.pack("<Q", bias_a + 0x500000)  # the last unaligned
+        b = struct.pack("<QQQB", 7, moved + bias_b - bias_a, 0x1234, 0) + struct.pack("<Q", bias_b + 0x500000)
+        self.assertEqual(p.candidates(a, b), [(8, moved), (25, bias_a + 0x500000)])
+
+    def test_a_negative_shift(self):
+        bias_a, bias_b = 0x7F3A5C400000, 0x55D1F2A00000
+        p = pair(bias_a, bias_a + 0x1000000, bias_b - bias_a)
+        a = struct.pack("<Q", bias_a + 0x10)
+        b = struct.pack("<Q", bias_b + 0x10)
+        self.assertEqual(p.candidates(a, b), [(0, bias_a + 0x10)])
+
+    def test_words_outside_the_image_or_not_moved_are_not_candidates(self):
+        bias_a, bias_b = 0x55D1F2A00000, 0x7F3A5C400000
+        p = pair(bias_a, bias_a + 0x1000000, bias_b - bias_a)
+        heap = 0x7FFF00001000  # (moved by another amount, outside the image)
+        a = struct.pack("<QQ", bias_a + 0x20, heap)
+        b = struct.pack("<QQ", bias_a + 0x20, heap + 0x40)
+        self.assertEqual(p.candidates(a, b), [])
+
+
+class AslrConfigTest(TestCase):
+    def test_a_fixed_build_is_refused(self):
+        with TemporaryDirectory() as t:
+            exe = Path(t) / "xenogears"
+            exe.write_bytes(b"\x7fELF\x02\x01\x01" + bytes(9) + (2).to_bytes(2, "little") + bytes(46))
+            (Path(t) / "state_schema.json").write_text('{"version":"us"}')
+            with self.assertRaises(su.ScanError) as e:
+                su.randomised(Path(t))
+            self.assertIn("not position-independent", str(e.exception))
+
+    def test_schemas_rebased_by_each_states_bias(self):
+        """--aslr scans each pair with both schemas rebased by their states' biases; a fixed layout's once."""
+        made = []
+
+        class FakeSchema:
+            def __init__(self, build, bias=0):
+                made.append((build.name, bias))
+
+        class FakePair:
+            def __init__(self, *a):
+                pass
+
+            def scan(self):
+                return []
+
+        su._schemas.clear()
+        biases = {"a1": 0x55D1F2A00000, "b1": 0x7F3A5C400000, "a2": 0x5612AB400000, "b2": 0x7F0000000000}
+        with patch.object(su.cn, "Schema", FakeSchema), patch.object(su.cn, "Sites", lambda s: None), \
+                patch.object(su.cn, "state_bias", lambda p: biases[p.name]), patch.object(su, "Pair", FakePair):
+            su.scan_pair("/b/pie", "/b/pie", "a1", "b1", True)
+            su.scan_pair("/b/pie", "/b/pie", "a2", "b2", True)
+            self.assertEqual(made, [("pie", biases[k]) for k in ("a1", "b1", "a2", "b2")])
+            self.assertEqual(len(su._schemas), 2)  # (the earlier pair's dropped)
+            made.clear()
+            su._schemas.clear()
+            su.scan_pair("/b/schema", "/b/schema2", "a1", "b1")
+            su.scan_pair("/b/schema", "/b/schema2", "a2", "b2")
+            self.assertEqual(made, [("schema", 0), ("schema2", 0)])
+        su._schemas.clear()
+
+
+if __name__ == "__main__":
+    main()

@@ -923,6 +923,102 @@ class PlatformPackagesTest(TestCase):
                 self.assertEqual(game[-2:], (f"{folder}/xenogears", "/guest/discs/jp1/disc1.cue"))
 
 
+class AndroidRunnerTest(TestCase):
+    """The Android runner sets the app up as a release build allows (xg-89ft.61): the run's options, region and
+    discs in xenogears.env in the app's own files folder, a start with no extras, the folder picker closed."""
+
+    PICKER = "com.google.android.documentsui/com.android.documentsui.picker.PickActivity"
+    LOG = ("loader: XG_DISC set\nloader: options from /storage/emulated/0/Android/data/io.github.etheraura.xgport/"
+           "files/xenogears.env\nloader: libxenogears-enhanced-us.so at 0x200001000000\n"
+           "quit at: vblank 10 (XG_QUIT_AT)\nloader: the game returned 0\n")
+
+    def device(self, root: Path, log: str):
+        sent, envs, state = [], [], {"files": False, "picker": False}
+        top = "  topResumedActivity=ActivityRecord{1a2b u0 %s t9}"
+
+        def adb(*args, check=True, timeout=120):
+            sent.append(args)
+            if args[0] == "push" and args[2].endswith("/xenogears.env"):
+                envs.append(Path(args[1]).read_text())
+            if args[0] != "shell":
+                return ""
+            command = args[1]
+            if command.startswith("am start"):
+                state["picker"] = True
+                return "Starting: Intent { cmp=io.github.etheraura.xgport/.XgActivity }\nStatus: ok\n"
+            if command == "input keyevent KEYCODE_BACK":
+                state["picker"], state["files"] = False, True  # the game starts: SDL makes the folder
+                return ""
+            if "topResumedActivity" in command:
+                return top % (self.PICKER if state["picker"] else f"{sr.ANDROID_PACKAGE}/.XgActivity")
+            if command.startswith("stat -c %u:%g"):
+                return "10123:1078\n" if state["files"] else "stat: No such file or directory\n"
+            if command.startswith("dumpsys package"):
+                return "    userId=10123\n    primaryCpuAbi=x86_64\n"
+            if command.startswith("pidof"):
+                return "4242\n"
+            return ""
+
+        def logcat(*args, check=True, timeout=120):
+            return log if args[0] == "logcat" else adb(*args, check=check, timeout=timeout)
+
+        android = object.__new__(sr.Android)
+        android.abi, android.command, android.timeout = "x86_64", ["adb", "-s", "emulator-5600"], 5
+        android.installed, android.discs = None, set()
+        android.root = f"/data/user/0/{sr.ANDROID_PACKAGE}/files/xg-state-gate"
+        android.adb = logcat
+        for disc in ("us1", "us2"):
+            put(root / disc / "disc.bin")
+            put(root / disc / "disc.cue", 'FILE "disc.bin" BINARY\n  TRACK 01 MODE2/2352\n')
+        env = {"XG_STATE_DIR": str(root / "run" / "states"), "XG_PAD_SCRIPT": str(put(root / "pad.txt", "0 0000\n")),
+               "XG_DISC2": str(root / "us2" / "disc.cue"), "XG_FIELD": "13"}
+        return android, sent, envs, env
+
+    def test_options_in_the_apps_own_folder_and_no_extras(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            android, sent, envs, env = self.device(root, self.LOG)
+            code = android.play(put(root / "app.apk"), "us", "enhanced", root / "run", root / "us1" / "disc.cue", 10, env)
+            self.assertEqual(code, 0)
+            starts = [c[1] for c in sent if c[0] == "shell" and c[1].startswith("am start")]
+            self.assertEqual(starts, [f"am start -W -n {sr.ANDROID_ACTIVITY}"] * 2)  # the folder made, then the run
+            self.assertEqual(len(envs), 1)
+            lines = dict(line.split("=", 1) for line in envs[0].splitlines())
+            guest = f"{android.root}/discs"
+            self.assertEqual({k: lines[k] for k in ("XG_ENGINE", "XG_REGION", "XG_DISC", "XG_DISC2", "XG_QUIT_AT",
+                                                    "XG_FIELD", "XG_SETTINGS")},
+                             {"XG_ENGINE": "enhanced", "XG_REGION": "us", "XG_DISC": f"{guest}/us1/disc.cue",
+                              "XG_DISC2": f"{guest}/us2/disc.cue", "XG_QUIT_AT": "10", "XG_FIELD": "13",
+                              "XG_SETTINGS": "none"})
+            env_file = f"{sr.ANDROID_FILES}/xenogears.env"
+            shells = [c[1] for c in sent if c[0] == "shell"]
+            # The app's own: the folder's owner and SELinux context (Android 13 denies the app a pushed file).
+            self.assertIn(sr.asc.adopt_command(sr.ANDROID_FILES, env_file), shells)
+            self.assertTrue(any(s.startswith("rm -rf ") and s.endswith(env_file) for s in shells))
+            # Back went to the picker only: as many presses as starts, each while the picker was in front.
+            self.assertEqual(shells.count("input keyevent KEYCODE_BACK"), 2)
+
+    def test_options_not_read(self):
+        unread = "\n".join(line for line in self.LOG.splitlines() if "options from" not in line)
+        self.assertTrue(sr.unread_options(unread))
+        self.assertFalse(sr.unread_options(self.LOG))
+        self.assertFalse(sr.unread_options(""))
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            android, _, _, env = self.device(root, unread)
+            with self.assertRaisesRegex(cs.CorpusError, "did not read .*xenogears.env"):
+                android.play(put(root / "app.apk"), "us", "enhanced", root / "run", root / "us1" / "disc.cue", 10, env)
+
+    def test_an_option_the_loader_refuses_is_refused_before_the_run(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            android, sent, _, env = self.device(root, self.LOG)
+            env["SDL_AUDIO_DRIVER"] = "dummy"
+            with self.assertRaisesRegex(cs.CorpusError, "SDL_AUDIO_DRIVER: not an option"):
+                android.play(put(root / "app.apk"), "us", "enhanced", root / "run", root / "us1" / "disc.cue", 10, env)
+            self.assertEqual(len([c for c in sent if c[0] == "shell" and c[1].startswith("am start")]), 1)
+
+
 class GateTest(TestCase):
     def test_vacuous(self):
         with TemporaryDirectory() as t:
@@ -1039,6 +1135,78 @@ class GateTest(TestCase):
             self.assertEqual(sorted(x for x in seen if x[0] == "new"), sorted(
                 [("new", f"us-{engine}", "/one/bin/xenogears", engine) for engine in BOTH]
                 + [("new", f"us-{engine}", f"/nowhere/v2026.12.0/us-{engine}", None) for engine in BOTH]))
+
+
+class AslrTest(TestCase):
+    """--aslr (xg-89ft.12): the new builds' runs at random addresses, and a randomised writer's corpus read by its
+    image."""
+
+    LINE = "state: schema 0123456789abcdef (/b/xenogears.xgschema, image {}, load bias {:x}) read in 40 ms\n"
+
+    def test_every_run_has_a_bias_of_its_own(self):
+        r = state_compat.Randomised()
+        self.assertIn("no run of the new builds named its load bias", r.problems()[0])
+        r.biases = [0x55D1F2A00000, 0x5612AB400000, 0x7F3A5C400000]
+        self.assertEqual(r.problems(), [])
+        self.assertIn("3 runs of the new builds at 3 load biases (0x55d1f2a00000 to 0x7f3a5c400000)", r.line())
+        r.biases.append(0)
+        self.assertIn("1 run of the new builds at the link address", r.problems()[0])
+        r.biases = [0x555555554000] * 3
+        self.assertEqual(r.problems(), ["--aslr: 2 runs of the new builds at an address another run had: "
+                                        "randomisation is off"])
+
+    def test_the_runner_notes_each_runs_bias(self):
+        r = state_compat.Randomised()
+        b = cs.Build("us", "original", Path("/new/xenogears"), None)
+        b.runner = r.runner(b)
+        biases = iter([0x55D1F2A00000, None])
+
+        def fake_run(exe, out, image, quit_at, env, *a, **k):
+            self.assertEqual(exe, Path("/new/xenogears"))
+            self.assertNotIn("XG_FIXED_ADDRESSES", env)
+            bias = next(biases)
+            put(out / "port.log", "" if bias is None else self.LINE.format("ab" * 16, bias))
+            return 0
+
+        with TemporaryDirectory() as t, patch.object(cs, "run_game", side_effect=fake_run):
+            self.assertEqual(b.play(Path(t) / "a", Path("/disc.cue"), 10, {}), 0)
+            self.assertEqual(b.play(Path(t) / "b", Path("/disc.cue"), 10, {}), 0)
+        self.assertEqual((r.biases, r.silent), ([0x55D1F2A00000], 1))
+
+    def test_a_randomised_writers_corpus_is_read_by_its_image(self):
+        """A corpus whose writer ran at a random address and recorded no image (state_corpus.py release of a
+        position-independent tarball): its build id is that address's, its schemas name the image."""
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            d = write_corpus(root / "corpora", "v2026.12.0", {"us-original": ("77" * 16, ["field"])})
+            m = json.loads((d / "manifest.json").read_text())
+            self.assertEqual(state_compat.writer_image(d, m, "us-original"), "77" * 16)  # (no image in the schema)
+            text = b'{"version": "us", "exe": "xenogears", "image": {"format": "elf", "id": "' + b"aa" * 16 + b'"}}'
+            (d / "us-original" / "schemas" / f"{'11' * 8}.xgschema").write_bytes(cs.sc.schema_file(text))
+            self.assertEqual(state_compat.writer_image(d, m, "us-original"), "aa" * 16)
+            m["configs"]["us-original"]["image_id"] = "cc" * 16  # (its own record first)
+            self.assertEqual(state_compat.writer_image(d, m, "us-original"), "cc" * 16)
+            new = write_corpus(root, "new", {"us-original": ("bb" * 16, ["field"])})
+            builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), None)}
+            with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")), \
+                    patch.object(cs.ReleaseCache, "executable", side_effect=lambda rel, e, *a: Path(e["path"])), \
+                    patch.object(cs, "image_id", return_value="aa" * 16):
+                r = state_compat.run(root / "corpora", new, builds, work=root / "w", quiet=True,
+                                     directions=("backward",))
+            self.assertTrue(r.passed, r.line())
+
+    def test_the_mode_takes_only_position_independent_builds(self):
+        with TemporaryDirectory() as t:
+            exe = put(Path(t) / "b" / "xenogears", b"\x7fELF\x02\x01\x01" + bytes(9) + (2).to_bytes(2, "little")
+                      + bytes(46))
+            put(Path(t) / "b" / "state_schema.json", schema_of("us"))
+            out = io.StringIO()
+            with patch.object(sys, "argv", ["state_compat.py", "--aslr", "--new", str(exe.parent),
+                                            "--corpora", str(Path(t) / "none")]), \
+                    patch.object(state_compat.sc, "randomisation_off", return_value=None), \
+                    patch("sys.stdout", out):
+                self.assertEqual(state_compat.main(), 1)
+            self.assertIn("is not position-independent", out.getvalue())
 
 
 class KeptExecutablesTest(TestCase):

@@ -36,7 +36,10 @@
              SDL's own template leaves out mcc, mnc, touchscreen, density, colorMode and assetsPaths.
              The game draws everything itself, so nothing it shows needs the activity made again.
              assetsPaths is a bit the system compares, honoured on Android 13 although named in
-             later SDKs (tools/android_start_check.py changes a theme overlay in every run). -->
+             later SDKs (tools/android_start_check.py changes a theme overlay in every run).
+             Exported for the launcher (and USB_DEVICE_ATTACHED), so any app can start it with any
+             extras: XgActivity takes its development extras (env, discs-dir...) in a debuggable
+             build only, and the other activities are not exported. -->
         <activity android:name=".XgActivity"
             android:label="@string/app_name"
             android:alwaysRetainTaskState="true"

@@ -28,8 +28,8 @@
  */
 #include "common.h"
 #include "main/game_state.h"
-
-const char* portOption(const char* name);
+#include "pc_host.h"
+#include "pc_game.h"
 
 /* A number at *s (decimal, 0x hex, a leading '-'); *s moves past it. */
 static s32 parseNumber(const char** s) {

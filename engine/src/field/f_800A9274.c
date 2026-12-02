@@ -6,6 +6,7 @@
 #include "main/memory.h"
 #include "field/field.h"
 #include "pc_interpolation.h"
+#include "pc_game.h"
 extern FieldBss_800AF880 fieldSceneState;
 
 extern u8 activeParticleEffectsTable[0x40];
@@ -22,7 +23,7 @@ extern s32 cameraDeltaTan;
 extern s32 isBackBufferRamCopyEnabled;
 extern s32 fieldDebugDisable;
 extern MATRIX g_currentProjectionMatrix;
-void func_80281B00(const char* name);
+void logFieldRenderingEvent(const char* name);
 void createRotationMatrix(SVECTOR* rot, MATRIX* m);
 void RotTrans(SVECTOR* v0, VECTOR* v1, s32* flag);
 VECTOR* ApplyRotMatrix(SVECTOR* v0, VECTOR* v1);
@@ -209,10 +210,10 @@ void updateParticles(void) {
         }
     }
     if (fieldDebugDisable == 0) {
-        func_80281B00("PARTICLE  ");
+        logFieldRenderingEvent("PARTICLE  ");
     }
     if (0) {
-        func_80281B00(""); /* retail keeps this unreferenced "" after the name */
+        logFieldRenderingEvent(""); /* retail keeps this unreferenced "" after the name */
     }
 }
 
@@ -295,7 +296,6 @@ s32 interpolateParticleColor(s32 value, s32 step) {
 }
 
 void pcFieldPicParticle(const void* p, s32 x, s32 y, s32 z); /* f_80072140.c, the oracle */
-s32 pcFieldWideKeepsClear(void); /* port/src/game/field/wide.c (xg-3hyf) */
 void projectAndRenderParticle(sParticle* p, MATRIX* proj, s16 angle, s32 sort, VECTOR* scale, s32 attachMode) {
     MATRIX m;
     MATRIX local;
@@ -590,7 +590,7 @@ void spawnParticle(sParticleConfig* cfg, sParticle* p, s32* wait) {
     s32 angle;
     s32 idx;
 
-    pcInterpolationLifetime(p);
+    PC_ONLY(pcInterpolationLifetime(p));
     p->m0_isActive = 1;
     p->m2_life2 = cfg->m56_psWait + *wait;
     *wait += cfg->m56_psWait;
