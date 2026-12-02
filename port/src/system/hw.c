@@ -426,7 +426,73 @@ static void unlockQueue(void) {
     SDL_UnlockMutex(queueLock);
 }
 
+/* The queue's handlers (HW_EVENT_HANDLER), known before main (this file's at hwInit). Read without a lock
+ * (each set before the count that covers it); added under a spin lock of their own (no SDL call in a
+ * constructor). */
+static HwEvent handlers[64];
+static _Atomic int handlerCount;
+static atomic_flag handlerLock = ATOMIC_FLAG_INIT;
+
+static int isHandler(HwEvent fn) {
+    int n = atomic_load_explicit(&handlerCount, memory_order_acquire);
+    for (int i = 0; i < n; i++) {
+        if (handlers[i] == fn) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void hwEventHandler(HwEvent fn) {
+    while (atomic_flag_test_and_set_explicit(&handlerLock, memory_order_acquire)) {
+    }
+    if (fn != NULL && !isHandler(fn)) {
+        int n = atomic_load_explicit(&handlerCount, memory_order_relaxed);
+        if (n == (int)(sizeof handlers / sizeof *handlers)) {
+            fprintf(stderr, "hwEventHandler: more than %d event handlers\n", n);
+            abort();
+        }
+        handlers[n] = fn;
+        atomic_store_explicit(&handlerCount, n + 1, memory_order_release);
+    }
+    atomic_flag_clear_explicit(&handlerLock, memory_order_release);
+}
+
+/* A state's queue as loaded, without the entries of a function that is no handler (none, or any other function a
+ * converted state named): the rest a min-heap again. How many were dropped. */
+static int dropStrangers(void) {
+    int kept = 0;
+    for (int i = 0; i < queueCount; i++) {
+        if (isHandler(queue[i].fn)) {
+            queue[kept++] = queue[i];
+        }
+    }
+    int dropped = queueCount - kept;
+    queueCount = kept;
+    for (int top = dropped ? kept / 2 - 1 : -1; top >= 0; top--) { /* (Floyd's: sift each parent down) */
+        Pending p = queue[top];
+        int i = top;
+        for (;;) {
+            int child = i * 2 + 1;
+            if (child >= kept) break;
+            if (child + 1 < kept && before(&queue[child + 1], &queue[child])) child++;
+            if (!before(&queue[child], &p)) break;
+            queue[i] = queue[child];
+            i = child;
+        }
+        queue[i] = p;
+    }
+    return dropped;
+}
+
 void hwScheduleAt(double at, HwEvent fn, void* arg) {
+    if (!isHandler(fn)) { /* (a file's own new handler: named for its states' sake) */
+        static _Atomic int told;
+        if (!atomic_exchange(&told, 1)) {
+            fprintf(stderr, "hw: an event's function has no HW_EVENT_HANDLER: a state holding it loads without it\n");
+        }
+        hwEventHandler(fn);
+    }
     lockQueue();
     if (queueCount == queueCap) {
         queueCap = queueCap ? queueCap * 2 : 64;
@@ -839,6 +905,10 @@ uint32_t hwWaitVSyncSince(uint32_t previous) {
 
 /* Switch at a parked game boundary. Save states restore the virtual time
  * for either clock. Outside the match, resume the clock the player chose. */
+int hwSteppedClock(void) {
+    return stepClock;
+}
+
 int hwSetSteppedClock(int on, double now) {
     int before = stepClock;
     stepClock = on;
@@ -864,6 +934,9 @@ int hwInit(void) {
     lockQueue();
     unlockQueue();
     nextVBlank = hwVSyncPeriod();
+    /* (this file's handler named here, not by a constructor: a test that links hw.c for its clock alone, with
+     * unused functions collected, would keep vblankInterrupt and need its callees) */
+    hwEventHandler(vblankInterrupt);
     hwScheduleAt(nextVBlank, vblankInterrupt, NULL);
     padInit();
     if (stepClock) {
@@ -1017,6 +1090,12 @@ void hwStateIo(XgState* s) {
     xgStateIo(s, "queue", queue, (size_t)count * sizeof(*queue));
     if (xgStateLoading(s)) {
         queueCount = count;
+        /* Dropped, not refused: the bytes come only now, the parts before restored already (the checking pass
+         * sees no bytes), and such an entry could only call what no queue calls. */
+        int dropped = dropStrangers();
+        if (dropped) {
+            fprintf(stderr, "hw: %d of the state's %d queued events name no event handler: dropped\n", dropped, count);
+        }
         noteEarliest();
     }
     unlockQueue();

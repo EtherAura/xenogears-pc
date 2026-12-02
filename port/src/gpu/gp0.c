@@ -34,6 +34,7 @@
 #include "gte_pc.h"
 #include "pc_geometry.h"
 #include "system/cputime.h"
+#include "../system/env.h"
 #include "../system/savestate.h"
 #include "../system/ps1time.h"
 
@@ -179,10 +180,8 @@ static void exactSummary(void) {
 }
 static int exactUsed(void) {
     if (exactOn < 0) {
-        const char* e = getenv("XG_BATCH_EXACT");
-        exactOn = !(e && *e == '0');
-        const char* l = getenv("XG_BATCH_LOG");
-        if (l && *l == '1') atexit(exactSummary);
+        exactOn = envFlagOr("XG_BATCH_EXACT", 1);
+        if (envFlag("XG_BATCH_LOG")) atexit(exactSummary);
     }
     return exactOn;
 }
@@ -466,7 +465,7 @@ void gp0Reset(void) {
     nativeClear(&gp.batchRead, &gp.batchReadExact);
     tilesClear(&gp.batchWideWritten);
     tilesClear(&gp.batchWideRead);
-    const char* p = getenv("XG_GP0_PROBE");
+    const char* p = envText("XG_GP0_PROBE");
     if (p != NULL) {
         sscanf(p, "%d,%d", &probeX, &probeY);
     }
@@ -923,8 +922,7 @@ static int readsThisFrame(uint32_t tex, uint32_t uvMin, uint32_t uvMax) {
      * (default 8; 0: the exact test only, for comparing). */
     static int margin = -1;
     if (margin < 0) {
-        const char* e = getenv("XG_DOF_OWN_MARGIN");
-        margin = e != NULL && *e != '\0' ? atoi(e) : 8;
+        margin = (int)envInt("XG_DOF_OWN_MARGIN", 8);
         if (margin < 0) margin = 0;
     }
     if (margin == 0 || x0 < gp.clipX0 - margin || x1 > gp.clipX1 + margin || y0 < gp.clipY0 - margin ||
@@ -1127,7 +1125,7 @@ static int portraitTrimLow(const PVertex* v, int axis) {
     int64_t gx = dt1 * dy2 - dt2 * dy1, gy = dx1 * dt2 - dx2 * dt1; /* the gradient times area */
     if (area != 0 && (gx == 0) != (gy == 0)) return ((gx ? gx : gy) < 0) != (area < 0);
     static int report = -1, reported;
-    if (report < 0) { const char* e = getenv("XG_TEXTURE_LOG"); report = e && *e && strcmp(e, "0"); }
+    if (report < 0) report = envLevel("XG_TEXTURE_LOG") != 0;
     /* A collapsed face (open/close animations) draws nothing: no note. */
     if (report && area != 0 && reported < 32) {
         ++reported;
@@ -1398,8 +1396,7 @@ static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uin
      * in a magenta-clear sweep. Only the display copy changes. */
     static int probeSolid = -1;
     if (probeSolid < 0) {
-        const char* value = getenv("XG_GEOMETRY_PROBE_SOLID");
-        probeSolid = value != NULL && strcmp(value, "1") == 0;
+        probeSolid = envFlag("XG_GEOMETRY_PROBE_SOLID");
     }
     /* Projected surfaces sample where their geometry covers the display;
      * sprites and UI retain their native texel block alignment. */
@@ -1481,8 +1478,7 @@ static void hiQuad(float x0, float y0, float x1, float y1, float u0, float v0, f
     if (mode & DRAW_FILL) {
         static int probe = -1;
         if (probe < 0) {
-            const char* value = getenv("XG_GEOMETRY_PROBE_CLEAR");
-            probe = value != NULL && strcmp(value, "1") == 0;
+            probe = envFlag("XG_GEOMETRY_PROBE_CLEAR");
         }
         if (probe) { r = b = 248; g = 0; }
     }
@@ -2464,8 +2460,7 @@ static int plainHiReplay(void) {
 static void cacheWalkReads(const SelfDraw* s, const ReadSet* reads, ReadSet* walk) {
     static int exact = -1;
     if (exact < 0) {
-        const char* e = getenv("XG_CACHE_WALK_READS");
-        exact = !(e && *e == '0');
+        exact = envFlagOr("XG_CACHE_WALK_READS", 1);
     }
     *walk = *reads;
     if (!exact || !s->spans || reads->n == 0) return;
@@ -3206,7 +3201,7 @@ static const SpritePose* spritePoseTimed(const void* actor, uint64_t key, const 
     if (poseActors[slot].prev && now - poseActors[slot].changed < (half ? half : 1)) {
         const SpritePose* tween = texturePoseGet(spritePoseTween(poseActors[slot].prev, key));
         static int log = -1;
-        if (log < 0) { const char* e = getenv("XG_TEXTURE_LOG"); log = e && *e && strcmp(e, "0"); }
+        if (log < 0) log = envLevel("XG_TEXTURE_LOG") != 0;
         if (log) fprintf(stderr, "sprite pose: in-between %016llx -> %016llx %s\n", (unsigned long long)poseActors[slot].prev,
                          (unsigned long long)key, tween ? "drawn" : "not in the library");
         if (tween) return tween;
@@ -3221,7 +3216,7 @@ int textureReplacementsShown(void) __attribute__((weak));
 static int spritePose(PoseGroup* g, uint32_t mode, const PVertex* colour) {
     if (!g) return 0;
     static int log = -1;
-    if (log < 0) { const char* e = getenv("XG_TEXTURE_LOG"); log = e && *e ? atoi(e) ? atoi(e) : strcmp(e, "0") != 0 : 0; }
+    if (log < 0) { long level = envLevel("XG_TEXTURE_LOG"); log = level < 0 ? 1 : (int)level; } /* below 0: on, as 1 */
     if (!g->computed) {
         g->computed = 1;
         g->key = spritePoseKey(g, NULL);

@@ -173,6 +173,7 @@ typedef struct {
     const uint16_t* uni;
     int uniCount, entries;
     int disc;
+    const GtExportFilter* filter; /* or NULL: every table */
     /* disc 1's tables (key, fingerprint): disc 2 writes only those that differ */
     struct {
         GtKey key;
@@ -213,6 +214,9 @@ static void exportTable(void* user, const GtKey* key, const uint8_t* table, int 
             if (!memcmp(&e->seen[i].key, key, sizeof(*key)) && e->seen[i].fp == fp) return;
         }
     }
+    /* a table the running release numbers otherwise is left out (its reader keeps the disc's text) */
+    const GtExportFilter* f = e->filter;
+    if (f != NULL && f->tableOk != NULL && !f->tableOk(e->disc, key, &t, f->user)) return;
     char prefix[64];
     gtKeyName(key, e->disc, prefix, sizeof(prefix));
     Buf* b = e->file[key->kind];
@@ -245,8 +249,8 @@ static int writeFile(const char* dir, const char* name, const Buf* b) {
  * decoded with `font` and its characters `uni`; pack.ini names `fontName`
  * as the font of its <g:N>. */
 static int exportPack(GtImage* images[2], const char* dir, const char* name, const char* language,
-                      int (*fieldOk)(int disc, int field, void* user), void* user, const GtFont* fontIn,
-                      const uint16_t* uni, int uniCount, const char* fontName, char* why, size_t size) {
+                      const GtExportFilter* filter, const GtFont* fontIn, const uint16_t* uni, int uniCount,
+                      const char* fontName, char* why, size_t size) {
     GtImage* any = images[0] ? images[0] : images[1];
     const char* region = gtImageRegion(any);
     GtFont font = *fontIn;
@@ -261,6 +265,7 @@ static int exportPack(GtImage* images[2], const char* dir, const char* name, con
     e.font = &font;
     e.uni = uni;
     e.uniCount = uniCount;
+    e.filter = filter;
     for (int k = 0; k < GT_KINDS; k++) e.file[k] = &files[k];
     e.file[GT_KIND_BATTLE_SET] = &files[GT_KIND_BATTLE_COMMON]; /* one battle.txt */
     Buf* field = &files[GT_KINDS];
@@ -270,7 +275,7 @@ static int exportPack(GtImage* images[2], const char* dir, const char* name, con
         gtImageTables(images[d], exportTable, &e);
         for (int n = 0; n < 730; n++) {
             int bytes;
-            if (fieldOk != NULL && !fieldOk(e.disc, n, user)) continue;
+            if (filter != NULL && filter->fieldOk != NULL && !filter->fieldOk(e.disc, n, filter->user)) continue;
             uint8_t* blob = gtFieldSection(images[d], n, 7, &bytes);
             GtTable t;
             if (blob == NULL || !gtTableParse(blob, bytes, &t)) {
@@ -324,8 +329,8 @@ static int exportPack(GtImage* images[2], const char* dir, const char* name, con
     return 1;
 }
 
-int gameTextExport(GtImage* disc1, GtImage* disc2, const char* dir, const char* name,
-                   int (*fieldOk)(int disc, int field, void* user), void* user, char* why, size_t size) {
+int gameTextExport(GtImage* disc1, GtImage* disc2, const char* dir, const char* name, const GtExportFilter* filter,
+                   char* why, size_t size) {
     GtImage* images[2] = {disc1, disc2};
     GtImage* any = disc1 ? disc1 : disc2;
     if (any == NULL) {
@@ -343,8 +348,8 @@ int gameTextExport(GtImage* disc1, GtImage* disc2, const char* dir, const char* 
     }
     const uint16_t* uni = unicodeOf(region, &uniCount);
     int jp = !strcmp(region, "JP");
-    int ok = exportPack(images, dir, name, jp ? "ja" : "en", fieldOk, user, &font, uni, uniCount, jp ? "jp" : "us",
-                        why, size);
+    int ok = exportPack(images, dir, name, jp ? "ja" : "en", filter, &font, uni, uniCount, jp ? "jp" : "us", why,
+                        size);
     free(fontData);
     return ok;
 }
@@ -535,8 +540,7 @@ static int writeBytes(const char* dir, const char* name, const uint8_t* data, in
 }
 
 int gameTextExportImage(GtImage* disc1, GtImage* disc2, const GtFont* base, const uint16_t* baseUni, int baseUniCount,
-                        const char* dir, const char* name, int (*fieldOk)(int disc, int field, void* user), void* user,
-                        char* why, size_t size) {
+                        const char* dir, const char* name, const GtExportFilter* filter, char* why, size_t size) {
     GtImage* images[2] = {disc1, disc2};
     GtImage* any = disc1 ? disc1 : disc2;
     if (any == NULL) {
@@ -558,7 +562,7 @@ int gameTextExportImage(GtImage* disc1, GtImage* disc2, const GtFont* base, cons
     ok = ok && writeBytes(dir, "font.bin", fontData, fontSize) && writeFontMap(dir, from, &font, uni) &&
          gtFontSheet(&font, dir, "font.png");
     if (ok) {
-        ok = exportPack(images, dir, name, "und", fieldOk, user, &font, uni, font.count, "pack", why, size);
+        ok = exportPack(images, dir, name, "und", filter, &font, uni, font.count, "pack", why, size);
     } else {
         snprintf(why, size, "Cannot write the pack's font in %s.", dir);
     }

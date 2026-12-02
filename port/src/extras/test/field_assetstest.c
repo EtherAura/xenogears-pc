@@ -3,7 +3,7 @@
 #include <string.h>
 
 static int checks;
-#include "../../test/check.h" /* no port/src on this test's include path */
+#include "test/check.h"
 static void wr32(unsigned char* p, unsigned n) {
     p[0] = n; p[1] = n >> 8; p[2] = n >> 16; p[3] = n >> 24;
 }

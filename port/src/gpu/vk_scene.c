@@ -9,6 +9,7 @@
  */
 
 #include "vk_internal.h"
+#include "system/env.h"
 
 #include "hires_depth.vert.spv.h"
 #define hiresDepthVertSpv xgSpv_hires_depth_vert
@@ -249,7 +250,7 @@ int sceneMakeNow(int now) {
     vkGetPhysicalDeviceFormatProperties(vk.physical, VK_FORMAT_R16G16B16A16_SFLOAT, &fp);
     VkFormatFeatureFlags needs = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
                                  VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-    if (!compute || (fp.optimalTilingFeatures & needs) != needs || envFlag("XG_SCENE_TEST_FAIL")) {
+    if (!compute || (fp.optimalTilingFeatures & needs) != needs || envTestFlag("XG_SCENE_TEST_FAIL")) {
         gpuLog("scene: the depth of field and the lighting need a compute queue and 16-bit float storage images: not available");
         return 0;
     }
@@ -528,7 +529,7 @@ int sceneLightImages(int w, int h) {
         ii.tiling = VK_IMAGE_TILING_OPTIMAL; ii.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE; ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         int ok = (uint32_t)iw <= vk.limits.maxImageDimension2D && (uint32_t)ih <= vk.limits.maxImageDimension2D &&
-                 !envFlag("XG_SCENE_TEST_FAIL_LIGHT") &&
+                 !envTestFlag("XG_SCENE_TEST_FAIL_LIGHT") &&
                  vkCreateImage(vk.device, &ii, NULL, &vk.scene.lightWork[i]) == VK_SUCCESS;
         if (ok) {
             VkMemoryRequirements req;
@@ -864,7 +865,7 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
         /* The sprites in the light (xg-rgcf.5.19): after the shade is
          * smoothed (9), each sprite pixel's part, on the PS1's grid. */
         static int perPass = -1; /* XG_GPU_TIMING_PASSES: each pass its own kind (lp<n>) */
-        if (perPass < 0) perPass = getenv("XG_GPU_TIMING_PASSES") != NULL;
+        if (perPass < 0) perPass = envFlag("XG_GPU_TIMING_PASSES");
         if (pass == 10 && figures && surface) {
             int pq = perPass ? (gtStop(cmd, q), gtStart(cmd, GT_LP0 + 24)) : -1;
             c.pass = 24;

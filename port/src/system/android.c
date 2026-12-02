@@ -358,8 +358,8 @@ int androidCutouts(float* rects, int max, float* w, float* h) {
     return n;
 }
 
-void androidActivityActionText(const char* method, const char* arg) {
-    activityCall(method, "(Ljava/lang/String;)V", arg, NULL);
+int androidActivityActionText(const char* method, const char* arg) {
+    return activityCall(method, "(Ljava/lang/String;)V", arg, NULL);
 }
 
 const char* androidActivityText(const char* method, char* out, size_t size) {

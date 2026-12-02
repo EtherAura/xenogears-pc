@@ -12,8 +12,9 @@
  * costing the moment and the picture only. This installation's MAC (xg-89ft.5):
  * a state it writes carries it and reads back trusted; a changed byte, a
  * damaged tag, a state without one or another installation's (a key of its
- * own) is not trusted; the key file is the user's alone; a filed schema's MAC
- * beside it, trusted until it changes. */
+ * own) is not trusted; the key file is the user's alone, one cut short is
+ * replaced, and processes making the first key at once all keep the one that
+ * wins; a filed schema's MAC beside it, trusted until it changes. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -262,7 +263,35 @@ static void macChecks(const char* path, const char* base, const char* self, cons
     snprintf(cmd, sizeof cmd, "XG_STATE_KEY='%s' '%s' --write '%s'", key, self, other);
     CHECK(system(cmd) == 0);
     CHECK(stat(key, &st) == 0 && (st.st_mode & 077) == 0);
+    /* a key file shorter than a key (a crash while one was written in place) is replaced, and the
+     * new key kept: the next run trusts what this one wrote */
+    for (int n = 0; n < 2; n++) {
+        static const uint8_t cut[10] = {1, 2, 3};
+        put(key, cut, n == 0 ? 0 : sizeof cut);
+        chmod(key, 0600);
+        snprintf(cmd, sizeof cmd, "XG_STATE_KEY='%s' '%s' --write '%s'", key, self, other);
+        CHECK(system(cmd) == 0);
+        CHECK(SDL_GetPathInfo(key, &info) && info.size == 32);
+        snprintf(cmd, sizeof cmd, "XG_STATE_KEY='%s' '%s' --trusted '%s'", key, self, other);
+        CHECK(system(cmd) == 0);
+    }
     SDL_RemovePath(other);
+    SDL_RemovePath(key);
+    /* the first key, made by several processes at once (xg-89ft.86): one makes it, every other one
+     * takes that one, so each one's state is trusted by the key file left */
+    enum { RACERS = 8 };
+    snprintf(cmd, sizeof cmd,
+             "p=; for i in 0 1 2 3 4 5 6 7; do XG_STATE_KEY='%s' '%s' --write '%s'-$i & p=\"$p $!\"; done; s=0; "
+             "for q in $p; do wait $q || s=1; done; exit $s",
+             key, self, other);
+    CHECK(system(cmd) == 0);
+    CHECK(SDL_GetPathInfo(key, &info) && info.size == 32);
+    for (int i = 0; i < RACERS; i++) {
+        snprintf(cmd, sizeof cmd, "XG_STATE_KEY='%s' '%s' --trusted '%s'-%d", key, self, other, i);
+        CHECK(system(cmd) == 0);
+        snprintf(cmd, sizeof cmd, "%s-%d", other, i);
+        SDL_RemovePath(cmd);
+    }
     SDL_RemovePath(key);
 #else
     (void)base;
@@ -282,6 +311,9 @@ int main(int argc, char** argv) {
         h.bodyHash = stateHash(b, sizeof b, 0);
         char why[256];
         return stateFileWrite(argv[2], &h, NULL, b, why, sizeof why) ? 0 : 1;
+    }
+    if (argc > 2 && strcmp(argv[1], "--trusted") == 0) { /* macChecks: does this run's key trust it */
+        return imageTrusted(argv[2]) == 1 ? 0 : 1;
     }
     if (argc > 1 && strcmp(argv[1], "--image") == 0) { /* for tools/state_schema.py's identity of this file */
         printf("image %s bias %llx build %s path %s\n", stateImageIdText(), (unsigned long long)stateImageBias(),

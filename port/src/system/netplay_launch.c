@@ -16,7 +16,6 @@
 #include "settings.h"
 #include "spu/output.h"
 #include "system.h"
-#include "ui/ui.h"
 
 static struct {
     SDL_Mutex* lock;

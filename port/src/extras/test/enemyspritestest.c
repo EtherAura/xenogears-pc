@@ -3,7 +3,7 @@
 #include <string.h>
 
 static int checks, failures;
-#include "../../test/check.h" /* no port/src on this test's include path */
+#include "test/check.h"
 static void put32(uint8_t* p, unsigned n) {
     for (int i = 0; i < 4; i++) p[i] = (uint8_t)(n >> (8 * i));
 }

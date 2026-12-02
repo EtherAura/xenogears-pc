@@ -46,7 +46,13 @@ extern "C" {
 #include "system/battlespeed.h"
 #include "system/fieldspeed.h"
 #include "system/backlog.h"
+#include "system/gametext.h"
 #include "system/perfectworks.h"
+#ifdef XG_UPDATER
+#include "update/update_check.h"
+#endif
+int diagnosticsOverlay(void); /* port/src/ui/diagnostics.cpp: the performance overlay (perf_overlay) */
+void diagnosticsSetOverlay(int on);
 int pcFreeCameraEnabled(void); /* port/src/system/freecam.c */
 void pcFreeCameraSet(int on);
 int pcFreeCameraWallTransparency(void);
@@ -215,6 +221,27 @@ int storedFilter(int kind) {
 void keySet(const char* key, int v) {
     settingsSetInt(key, v);
     settingsSave();
+}
+// A game text category's source (text_dialogue...) as settings.ini words it (system/gametext.c):
+// disc, other, image or pack:<id>.
+template <int C>
+const char* sourceText() {
+    static std::string v;
+    int source = gameTextSource(C);
+    const char* pack = gameTextPack(C);
+    v = source == GT_SOURCE_OTHER   ? "other"
+        : source == GT_SOURCE_IMAGE ? "image"
+        : source == GT_SOURCE_PACK  ? std::string("pack:") + (pack != nullptr ? pack : "")
+                                    : "disc";
+    return v.c_str();
+}
+template <int C>
+void setSourceText(const char* v) {
+    if (v == nullptr) v = "";
+    if (strcmp(v, "other") == 0) gameTextSetSource(C, GT_SOURCE_OTHER, nullptr);
+    else if (strcmp(v, "image") == 0) gameTextSetSource(C, GT_SOURCE_IMAGE, nullptr);
+    else if (strncmp(v, "pack:", 5) == 0 && v[5] != '\0') gameTextSetSource(C, GT_SOURCE_PACK, v + 5);
+    else gameTextSetSource(C, GT_SOURCE_DISC, nullptr);
 }
 
 std::vector<Spec>& table() {
@@ -625,27 +652,53 @@ std::vector<Spec>& table() {
                 settingsSave();
             },
             "");
-    addText("present_movie_shader", N_("Movie shader"),
-            [] {
-                shaderChainEdit(1);
-                int mode = shaderChainMovieMode();
-                return mode == 2 ? shaderChainPath() : mode == 1 ? "none" : "same";
-            },
-            [](const char* v) {
-                shaderChainEdit(1);
-                shaderChainSetPath(v);
-            },
-            "same");
-    // Kept for each shader preset (shaders.cpp's rows).
-    known("present_shader_native", N_("Shader picture"));
+    // The movies' shader: the picture's, none, the built-in smoothing (named here: the row's list,
+    // shaders.cpp, takes them, after them its own preset's path), or a preset's path.
+    static const char* const movieShaderTexts[] = {"same", "none", "builtin:movie-smooth.slangp"};
+    static const char* const movieShaderNames[] = {N_("As the picture"), NC_("movie shader", "None"),
+                                                   N_("Smooth (built in)")};
+    Spec& movieShader = addText("present_movie_shader", N_("Movie shader"),
+                                [] {
+                                    shaderChainEdit(1);
+                                    int mode = shaderChainMovieMode();
+                                    return mode == 2 ? shaderChainPath() : mode == 1 ? "none" : "same";
+                                },
+                                [](const char* v) {
+                                    shaderChainEdit(1);
+                                    shaderChainSetPath(v);
+                                },
+                                "same");
+    movieShader.texts = movieShaderTexts;
+    movieShader.names = movieShaderNames;
+    movieShader.count = 3;
+    // The picture the preset in use takes (shaders.cpp's Shader picture), kept for each preset in a
+    // list (present_shader_native: the paths of those at the PS1's resolution): the row and Reset
+    // all change the preset in use's; My setup leaves it, as its value belongs to that preset.
+    static const char* const shaderPictures[] = {N_("Upscaled"), N_("PS1 resolution")};
+    add("present_shader_native", N_("Shader picture"),
+        [](int) {
+            shaderChainEdit(0);
+            return shaderChainNative();
+        },
+        [](int, int v) {
+            shaderChainEdit(0);
+            shaderChainSetNative(v);
+            settingsSave();
+        },
+        0, shaderPictures)
+        .describe({N_("What this preset is given: the picture at the Resolution setting, or that picture averaged down "
+                      "to the PlayStation's own resolution. CRT presets draw a scanline for each of its lines; scalers "
+                      "and sharpeners usually suit the upscaled picture. Kept for each preset.")})
+        .mine = false;
+    // Each preset's parameters, kept as the player moved them (shaders.cpp's rows; Defaults there).
     known("present_shader_params", N_("Parameters"));
     known("present_movie_shader_params", N_("Movie parameters"));
     // TV colour (gpu/tvcolor.h): Display > TV colour
     add("tv_color", N_("TV colour"), [](int) { return presentTvColorOn(); },
         [](int, int v) { presentSetTvColorOn(v); }, 0)
         .describe({N_("The picture's colours as a CRT television showed them: the set's own white, phosphors and knobs. "
-                      "With a shader preset, the preset is given the picture in these colours. The Faithful preset turns "
-                      "it on.")});
+                      "With a shader preset, the preset is given the picture in these colours. The Faithful and "
+                      "Enhanced presets turn it on.")});
     add("tv_white", N_("White point"), [](int) { return presentTvWhite(); },
         [](int, int v) { presentSetTvWhite(v); }, 9300, nullptr)
         .unit = " K";
@@ -737,7 +790,13 @@ std::vector<Spec>& table() {
     known("sprite_packs", N_("Sprite packs"));
     known("glyph_packs", N_("Glyph packs"));
     known("texture_dump", N_("Discovery"));
-    known("dump_png_uncompressed", N_("Uncompressed discovery PNGs"));
+    add("dump_png_uncompressed", N_("Uncompressed discovery PNGs"), [](int) { return moviePackDumpStored(); },
+        [](int, int v) {
+            moviePackSetDumpStored(v);
+            settingsSave();
+        },
+        0)
+        .describe({N_("Discovery writes uncompressed PNGs for textures and movie frames (faster to read back).")});
     // Audio
     add("volume", N_("Volume"), [](int) { return keyInt("volume", 100); },
         [](int, int v) {
@@ -799,11 +858,36 @@ std::vector<Spec>& table() {
         [](int, int v) { regionalSetInventedSpoken(v); }, 0, invented, 2)
         .describe({N_("Lines in the game's invented language: as the English script spells them, or as the Japanese "
                       "voice says them (Japanese translation track).")});
-    // The game text's language and sources (gametext.cpp): the player's, left by Reset all.
-    known("text_dialogue", N_("Dialogue"));
-    known("text_battle", N_("Battle text"));
-    known("text_menus", N_("Game menus"));
-    known("text_names", N_("Names, items"));
+    // The game text's sources, a category each (gametext.cpp's rows; system/gametext.h): the disc's,
+    // the other release's, the text image's or a pack's, and its pictures with text: the player's
+    // choice of language, which Reset all and My setup leave as they leave the interface's.
+    static const char* const sourceTexts[] = {"disc", "other", "image"};
+    static const char* const sourceNamesUs[] = {N_("Disc"), N_("Japanese"), N_("Text image")};
+    static const char* const sourceNamesJp[] = {N_("Disc"), N_("English"), N_("Text image")};
+    const char* otherRegion = gameTextOtherRegion();
+    const bool otherJp = otherRegion == nullptr || strcmp(otherRegion, "JP") == 0;
+    auto textSource = [&](const char* key, const char* label, const char* (*get)(), void (*set)(const char*)) {
+        Spec& s = addText(key, label, get, set, "disc");
+        s.texts = sourceTexts;
+        s.names = otherJp ? sourceNamesUs : sourceNamesJp;
+        s.count = 3;
+        s.rowOnly();
+    };
+    textSource("text_dialogue", N_("Dialogue"), sourceText<GT_DIALOGUE>, setSourceText<GT_DIALOGUE>);
+    textSource("text_battle", N_("Battle text"), sourceText<GT_BATTLE>, setSourceText<GT_BATTLE>);
+    textSource("text_menus", N_("Game menus"), sourceText<GT_MENUS>, setSourceText<GT_MENUS>);
+    textSource("text_names", N_("Names, items"), sourceText<GT_NAMES>, setSourceText<GT_NAMES>);
+    static const char* const pictureKeys[2] = {"text_battle_pictures", "text_menus_pictures"};
+    static const int pictureKinds[2] = {GT_BATTLE, GT_MENUS};
+    for (int i = 0; i < 2; i++) {
+        Spec& s = add(pictureKeys[i], N_("Pictures with text"), [](int c) { return gameTextPictures(c); },
+                      [](int c, int v) { gameTextSetPictures(c, v); }, 0);
+        s.arg = pictureKinds[i];
+        s.describe({N_("The word pictures (menu and battle labels) from the same source: its own, or the pack's "
+                       "pictures. From the next menu or battle.")})
+            .rowOnly();
+    }
+    // The text images chosen (files).
     known("text_image1", N_("Text images"));
     known("text_image2", N_("Text images"));
     // Controls
@@ -1154,14 +1238,18 @@ std::vector<Spec>& table() {
                       "for you.")});
     // Saves
     add("state_buttons", N_("Save state buttons"), [](int) { return stateButtonsOn() != 0 ? 1 : 0; },
-        [](int, int v) { stateButtonsSet(v); }, 0);
+        [](int, int v) { stateButtonsSet(v); }, 0)
+        .describe({N_("On a gamepad: Select+R1 saves to the selected slot and Select+L1 loads it. While this is on, "
+                      "Select alone reaches the game when you let go of it, not when you press it.")});
     add("rewind", N_("Rewind"),
         [](int) {
             RewindStats s;
             rewindStats(&s);
             return s.on != 0 ? 1 : 0;
         },
-        [](int, int v) { rewindSetOn(v); }, 0);
+        [](int, int v) { rewindSetOn(v); }, 0)
+        .describe({N_("Hold R (F10 when R plays a button) or Select+L2 on a gamepad to go back; let go to play on "
+                      "from there.")});
     static const char* const secondNames[] = {"10 s", "30 s", "60 s", "120 s"};
     static const int secondValues[] = {10, 30, 60, 120};
     add("rewind_seconds", N_("How far back"),
@@ -1170,7 +1258,8 @@ std::vector<Spec>& table() {
             rewindStats(&s);
             return s.seconds;
         },
-        [](int, int v) { rewindSetSeconds(v); }, 30, secondNames, 4, secondValues);
+        [](int, int v) { rewindSetSeconds(v); }, 30, secondNames, 4, secondValues)
+        .describe({N_("The seconds of play rewind keeps (with Rewind on). 30 s by default.")});
     static const char* const intervalNames[] = {"1", "2", "4"};
     static const int intervalValues[] = {1, 2, 4};
     add("rewind_interval", N_("Capture every N frames"),
@@ -1179,14 +1268,17 @@ std::vector<Spec>& table() {
             rewindStats(&s);
             return s.interval;
         },
-        [](int, int v) { rewindSetInterval(v); }, 2, intervalNames, 3, intervalValues);
+        [](int, int v) { rewindSetInterval(v); }, 2, intervalNames, 3, intervalValues)
+        .describe({N_("A capture every N frames: 1 goes back most smoothly, 4 costs least. 2 by default.")});
     add("rewind_budget", N_("Rewind memory"),
         [](int) {
             RewindStats s;
             rewindStats(&s);
             return s.budget;
         },
-        [](int, int v) { rewindSetBudget(v); }, 256, budgetNames, 4, budgetValues);
+        [](int, int v) { rewindSetBudget(v); }, 256, budgetNames, 4, budgetValues)
+        .describe({N_("The memory rewind takes at most: when it is full, the oldest captures go first. 256 MB by "
+                      "default.")});
     add("rewind_lanes", N_("Compare threads"),
         [](int) {
             RewindStats s;
@@ -1194,6 +1286,8 @@ std::vector<Spec>& table() {
             return s.lanes;
         },
         [](int, int v) { rewindSetLanes(v); }, 4, intervalNames, 3, intervalValues)
+        .describe({N_("Threads comparing the game's memory at a capture (the game's own thread one of them): more "
+                      "make a capture shorter on a CPU with cores to spare. 4 by default.")})
         .mine = false;
     // The memory cards in the slots and the discs (images chosen; Saves, System > Discs and BIOS).
     known("card1", N_("Image"));
@@ -1218,11 +1312,30 @@ std::vector<Spec>& table() {
         0)
         .describe({N_("While the window is minimised the game waits as while this menu is open: its clock stands still "
                       "and the sound fades out and back. A handheld's suspend and an app switch always pause it.")});
-    // The update check (updates.cpp): the player's choice of contact, and the version skipped.
+    // The update check (updates.cpp, a build with the updater): the player's choice of contact, which
+    // Reset all and My setup leave; and the version skipped.
+#ifdef XG_UPDATER
+    static const char* const updateNames[] = {N_("Ask at the next start"), N_("Once a day"), N_("Never")};
+    add("update_check", N_("Check for updates"), [](int) { return (int)updateSetting(); },
+        [](int, int v) {
+            updateSetSetting((UpdateSetting)v);
+            if (v == UPDATE_ON) updateStart(0); // due at once when never checked (or a day ago)
+        },
+        UPDATE_ASK, updateNames, 3)
+        .describe({N_("Once a day at most, the game asks GitHub for the latest release's update file and its signature "
+                      "(two small files), or the project's site (exodus.agartha.digital) if GitHub does not answer; "
+                      "nothing about you is sent. A new version shows here and in a corner note. Ask: the question "
+                      "before the game, at the next start.")})
+        .rowOnly();
+#else
     known("update_check", N_("Check for updates"));
+#endif
     known("update_skip", N_("New version"));
     // Diagnostics (diagnostics.cpp): the overlay and its hotkeys.
-    known("perf_overlay", N_("Performance overlay"));
+    static const char* const overlayNames[] = {N_("Off"), N_("On: a panel in the corner")};
+    add("perf_overlay", N_("Performance overlay"), [](int) { return diagnosticsOverlay(); },
+        [](int, int v) { diagnosticsSetOverlay(v); }, 0, overlayNames)
+        .alsoKeys("perf_overlay_key");
     known("perf_overlay_key", N_("Performance overlay"));
     known("perf_log_key", N_("Performance log"));
     known("replacements_ab_key", N_("Compare replacements"));
@@ -1774,12 +1887,17 @@ bool row(const char* label, const char* keys, int flags) {
     }
     if (isChanged) {
         // The description's first line: what it was, and how to get it back.
+        // (Each default once: a row of several settings, Game text language's four, says Disc once.)
         std::string defaults;
+        std::vector<std::string> said;
         for (const Spec* s : specs) {
             if (!s->isChanged()) continue;
-            if (!defaults.empty()) defaults += ", ";
             std::string d = s->showDefault();
-            defaults += d.empty() ? std::string(tr("none")) : d;
+            if (d.empty()) d = tr("none");
+            if (std::find(said.begin(), said.end(), d) != said.end()) continue;
+            said.push_back(d);
+            if (!defaults.empty()) defaults += ", ";
+            defaults += d;
         }
         hint("Changed from the default (%s): %s resets it.", defaults.c_str(), resetKeysText());
     }
@@ -2003,18 +2121,20 @@ void searchPage(void (*drawPage)(int section), int sections) {
         float width = ImGui::GetContentRegionAvail().x;
         ImGui::SetNextWindowPos(ImVec2(-30000.0f, -30000.0f), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(width, 60000.0f), ImGuiCond_Always);
-        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
         ImGui::Begin("##settings index", nullptr,
                      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDecoration |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
                          ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoBackground);
+        // Transparent from here, not before Begin: a window begun at alpha 0 skips its items, so no row's
+        // table opens and no description (hint) would reach the index.
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
         entries.clear();
         mode = MODE_INDEX;
         for (int s = 0; s < sections; s++) drawPage(s);
         mode = MODE_NORMAL;
         pg.active = false;
-        ImGui::End();
         ImGui::PopStyleVar();
+        ImGui::End();
         indexReady = true;
         indexLanguage = l10nLanguage();
         fprintf(stderr, "ui: search index: %d rows\n", (int)entries.size());
@@ -2204,7 +2324,7 @@ constexpr PresetValue enhancedValues[] = {
     {"scale", 0, nullptr},
     {"widefill", 1, nullptr},
     {"hdr_output", 1, nullptr},
-    {"hdr_paper_white", 168, nullptr},
+    {"hdr_paper_white", 126, nullptr},
     {"upscale", 9, nullptr},
     {"scene_msaa", 2, nullptr},          // 4x samples
     {"texture_anisotropy", 3, nullptr},  // 8x filtering
@@ -2236,7 +2356,16 @@ constexpr PresetValue enhancedValues[] = {
     {"light_shafts", 2, nullptr},
     {"cloud_shadows", 2, nullptr},
     {"present_filter", 0, nullptr},
-    {"tv_color", 0, nullptr},
+    // a CRT set's colours, as Faithful's: Display > TV colour's Consumer TV (9300 K, a CRT's phosphors,
+    // the knobs in the middle)
+    {"tv_color", 1, nullptr},
+    {"tv_white", 9300, nullptr},
+    {"tv_phosphors", 0, nullptr},
+    {"tv_tint", 0, nullptr},
+    {"tv_saturation", 100, nullptr},
+    {"tv_red", 100, nullptr},
+    {"tv_green", 100, nullptr},
+    {"tv_blue", 100, nullptr},
     {"present_movie_filter", 4, nullptr},
     {"upscale_cpu_effects", 1, nullptr},
     {"upscale_large", 0, nullptr},
@@ -2539,13 +2668,13 @@ const std::vector<Preset>& presets() {
                  faithful()});
     p.push_back({N_("Enhanced (Normal Mode)"),
                  N_("The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded vertical framing, "
-                    "9x resolution, original artwork, 60 Hz modes, full HD-2D scene "
+                    "9x resolution, a CRT television's colours, original artwork, 60 Hz modes, full HD-2D scene "
                     "effects, free and first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
                     "vanilla 100% encounter rate and rewards."),
                  enhanced(false, false)});
     p.push_back({N_("Enhanced (Hard Mode)"),
                  N_("The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded vertical framing, "
-                    "9x resolution, original artwork, 60 Hz modes, full HD-2D scene "
+                    "9x resolution, a CRT television's colours, original artwork, 60 Hz modes, full HD-2D scene "
                     "effects, free and first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
                     "Hard difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning."),
                  enhanced(true, false)});
@@ -2686,11 +2815,11 @@ void applyChanges(int preset, const std::vector<Change>& changes) {
 // "Reset all to defaults": every setting the table knows, a device's own too (HDR, MSAA, the
 // touch pad: "Save my current setup" leaves those), each row that shows its own Reset. It leaves
 // the window (Fullscreen, and its size: not tracked), the settings only their own rows reset
-// (rowOnly: the Beetle PSX pack's order, Perfect Works), and the keys the table names without
-// tracking them, whose rows have no Reset either (xg-89ft.29): the interface language, the disc,
-// BIOS, text and movie source images, the packs' folders, the game text's languages, the speed and
-// overlay keys, the update check (sections.cpp, gametext.cpp, diagnostics.cpp, movies.cpp,
-// shaders.cpp and updates.cpp rows), and the saves.
+// (rowOnly: the game text's sources and their pictures, the update check, the Beetle PSX pack's
+// order, Perfect Works), and the keys the table names without tracking them, whose rows have no
+// Reset either (xg-89ft.29): the interface language, the disc, BIOS, text and movie source images,
+// the packs' folders, the hotkeys, the version skipped, a shader preset's parameters, and the saves.
+// Its row's description names them (resetAllRow).
 int resetAllChanged() {
     int n = 0;
     for (const Spec& s : table()) {
@@ -2914,8 +3043,9 @@ void resetAllRow() {
             ImGui::Text(tr("(%d changed)"), changedTotal);
             ImGui::PopStyleColor();
         }
-        hint("Restores every setting whose description says it is changed from the default, except Fullscreen. "
-             "Disc and BIOS images, pack folders, the interface language and saves stay as they are.");
+        hint("Restores every setting whose description says it is changed from the default, except Fullscreen, the "
+             "game text's language and sources, the update check and the Perfect Works settings. Disc and BIOS "
+             "images, pack folders and their order, the interface language and saves stay as they are.");
     }
     if (indexing()) return;
     closeTable();

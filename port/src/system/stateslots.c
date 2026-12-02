@@ -45,7 +45,12 @@ static SDL_AtomicInt serial; /* stateSerial */
 static SDL_Thread* worker;
 static Job* job;
 static SDL_AtomicInt jobDone;
+static SDL_AtomicInt jobGivenUp; /* the quit stopped waiting for the job (stateWriteQuit): it writes no file */
 static char jobNote[400];
+
+/* How long quitting waits for a write under way (stateWriteQuit): inside quit.c's QUIT_GRACE_MS (3 s)
+ * for the whole shutdown, with time to spare for the rest of it. */
+#define QUIT_WAIT_MS 2000
 
 /* The state the last save over a slot replaced ("before the last save", STATE_REPLACED): one
  * file, slot<n>.replaced.xgs, its name saying the slot it was in. */
@@ -118,7 +123,11 @@ static int workerMain(void* arg) {
      * place (keepReplaced). */
     int over = j->slot >= 1 && SDL_GetPathInfo(j->path, NULL);
     snprintf(fresh, sizeof fresh, "%s.new", j->path);
-    int ok = (!j->portable || carried) &&
+    int givenUp = SDL_GetAtomicInt(&jobGivenUp) != 0; /* (no file begun once the quit has stopped waiting) */
+    if (givenUp) {
+        snprintf(why, sizeof why, "the game quit before it was written");
+    }
+    int ok = (!j->portable || carried) && !givenUp &&
              stateFileWriteExact(over ? fresh : j->path, &j->header, j->thumb, j->body, carried ? &portable : NULL,
                                  j->exact != NULL ? &j->exactHeader : NULL, j->exact, why, sizeof why);
     if (ok && over && !keepReplaced(j, fresh, why, sizeof why)) {
@@ -176,8 +185,51 @@ static void finishJob(int wait) {
     SDL_SetAtomicInt(&jobDone, 0);
 }
 
-static void finishAtExit(void) {
+/* Quitting while a write is under way (a slot saved just before the quit: its portable trailer, its
+ * packing and its flush to the disk can take a second or more on a busy machine). The quit waits for
+ * it, at most QUIT_WAIT_MS, so that the slot holds the whole new state or still the one before. Run
+ * at exit (finishAtExit; a shutdown step before SDL_Quit may call it first), polling the job: quit.c
+ * has run SDL_Quit by then, after which SDL3 treats the thread as an invalid object and SDL_WaitThread
+ * returns at once (workers.c). That is how the exit used to cut a slot's write short, leaving only its
+ * .tmp, after printing the job's note before the worker had written it (an empty "state: " line) and
+ * freeing the job under it. A write still under way when the wait ends is given up: it begins no
+ * file, its partial one goes (the worker's rename of it then fails, or came first and the slot is
+ * whole; a .tmp left anyway, open on Windows or begun just after, goes at the next start:
+ * stateSlotsRecover), and the slot keeps what it held. */
+void stateWriteQuit(void) {
+    if (job == NULL) {
+        return;
+    }
+    if (SDL_GetAtomicInt(&jobDone) == 0) {
+        fprintf(stderr, "state: quitting while %s is being written: waiting for it (at most %d ms)\n", job->what,
+                QUIT_WAIT_MS);
+        uint64_t t0 = SDL_GetTicks(); /* (both readings on one side of SDL_Quit: it resets the count) */
+        while (SDL_GetAtomicInt(&jobDone) == 0 && SDL_GetTicks() - t0 < QUIT_WAIT_MS) {
+            SDL_Delay(5);
+        }
+        unsigned long long waited = (unsigned long long)(SDL_GetTicks() - t0);
+        if (SDL_GetAtomicInt(&jobDone) == 0) {
+            SDL_SetAtomicInt(&jobGivenUp, 1);
+            char part[1120];
+            snprintf(part, sizeof part, "%s.tmp", job->path);
+            SDL_RemovePath(part);
+            snprintf(part, sizeof part, "%s.new.tmp", job->path);
+            SDL_RemovePath(part);
+            fprintf(stderr, "state: %s still being written after %llu ms: given up\n", job->what, waited);
+            if (strcmp(job->what, "undo") != 0) {
+                stateNote("State not saved (%s): the game quit before it was written", job->what);
+            }
+            job = NULL; /* (the worker's until the process ends: never freed under it) */
+            worker = NULL;
+            return;
+        }
+        fprintf(stderr, "state: %s written %llu ms into the quit\n", job->what, waited);
+    }
     finishJob(1);
+}
+
+static void finishAtExit(void) {
+    stateWriteQuit();
 }
 
 /* A write's job, the one before finished first; NULL when out of memory. */
@@ -320,6 +372,22 @@ static int recoverSlot(int slot) {
     return 1;
 }
 
+/* A write a crash, a power loss or a quit that stopped waiting cut short (stateWriteQuit) leaves its
+ * partial file, slot<n>.xgs.tmp (slot<n>.xgs.new.tmp for a save over a state; undo.xgs.tmp): never
+ * renamed into place, it is no state, and it goes here, before this run writes any. */
+static void dropPartial(int slot) {
+    char path[1100], part[1120];
+    if (!stateSlotPath(slot, path, sizeof path)) {
+        return;
+    }
+    for (int k = 0; k < 2; k++) {
+        snprintf(part, sizeof part, k == 0 ? "%s.tmp" : "%s.new.tmp", path);
+        if (SDL_GetPathInfo(part, NULL) && SDL_RemovePath(part)) {
+            fprintf(stderr, "state: removed %s, a write cut short\n", part);
+        }
+    }
+}
+
 void stateSlotsRecover(void) {
     static int done;
     if (done) {
@@ -327,7 +395,9 @@ void stateSlotsRecover(void) {
     }
     done = 1;
     int changed = 0;
+    dropPartial(0); /* (the undo state's) */
     for (int slot = 1; slot <= STATE_SLOTS; slot++) {
+        dropPartial(slot);
         changed |= recoverSlot(slot);
     }
     if (changed) {

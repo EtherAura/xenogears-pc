@@ -22,6 +22,7 @@
 
 #include "savestate.h"
 #include "savestate_internal.h"
+#include "env.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -63,9 +64,7 @@ static int anchorOn(void) {
     return 0;
 #else
     if (anchor.on == 0) {
-        const char* e = getenv("XG_STATE_ANCHOR");
-        anchor.on = (e != NULL && e[0] != '\0' && atoi(e) == 0) || getenv("XG_SLOWDOWN") != NULL || !statePortableOn()
-                        ? -1 : 1;
+        anchor.on = !envFlagOr("XG_STATE_ANCHOR", 1) || envText("XG_SLOWDOWN") != NULL || !statePortableOn() ? -1 : 1;
     }
     return anchor.on > 0;
 #endif
@@ -118,7 +117,10 @@ static int anchorDue(void) {
         if (since >= 0 && since < ANCHOR_EVERY) {
             return 0;
         }
-        if (since >= 0 && since < ANCHOR_LATEST && had < 2 * anchor.cost + 0.001) {
+        /* Its cost is real time; the stepped clock's frames (the state tools' runs) are judged by their
+         * virtual time alone, so the anchor falls on the same vblanks in every run however loaded the host. */
+        double cost = hwSteppedClock() ? 0.0 : anchor.cost;
+        if (since >= 0 && since < ANCHOR_LATEST && had < 2 * cost + 0.001) {
             return 0; /* a frame with no room for it: a later one */
         }
     }

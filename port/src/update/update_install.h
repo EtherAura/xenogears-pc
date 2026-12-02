@@ -12,10 +12,11 @@
  *   2. downloading: into <pref folder>/update/ (the size the manifest gives,
  *      then its SHA-512; a different file is deleted). The bytes hashed are the
  *      bytes used (xg-89ft.13): a tarball or zip is read once, hashed and
- *      unpacked from memory; the setup or APK, which Windows or Android open
- *      by its path later, is held open from its hash to its use (on Windows
- *      without write or delete sharing) and checked again just before:
- *      the path still names the held file, its bytes still the manifest's;
+ *      unpacked from memory; the setup (Windows opens it by its path later)
+ *      or APK (Android is handed the held file itself, xg-89ft.78) is held
+ *      open from its hash to its use (on Windows without write or delete
+ *      sharing) and checked again just before: the path still names the held
+ *      file, its bytes still the manifest's;
  *   3. unpacking (tarball, zip): every file of the archive written beside the
  *      installed one as <name>.new (update_archive.c), after the archive's own
  *      release.txt is found to name that version and this copy's kind, and the
@@ -27,7 +28,8 @@
  *      executable with the same arguments. Setup: the new setup.exe is
  *      started silently ("/S /UPDATE=<executable>": Windows asks for admin),
  *      the game quits, and the setup starts it again when it is done.
- *      Android: the APK handed to XgActivity.updateInstall (a PackageInstaller
+ *      Android: the APK handed to XgActivity.updateInstall as a duplicate of
+ *      the held file's descriptor, never by its path (a PackageInstaller
  *      session): Android asks the player, checks the APK's signing key is the
  *      app's own, and replaces the app, ending this process; a refusal or a
  *      failure comes back as a corner note (XgActivity.updateInstallState);
@@ -122,9 +124,9 @@ void updateInstallVBlank(void);
 int updateInstallPrepare(const UpdateInstallPlace* place, UpdateInstallStatus* st);
 int updateInstallSwap(const UpdateInstallPlace* place, char* why, size_t whySize);
 void updateInstallTidy(const UpdateInstallPlace* place);
-/* A setup or APK that step 2 made READY, just before Windows or Android opens it by its path: 1 when that
- * path still names the file held open since its hash and its bytes still hash to the manifest's SHA-512;
- * 0 with why (then it is not used). */
+/* A setup or APK that step 2 made READY, just before Windows opens the setup by its path or Android is handed
+ * the held APK: 1 when the path still names the file held open since its hash and its bytes, read through it,
+ * still hash to the manifest's SHA-512; 0 with why (then it is not used). */
 int updateInstallCheckHeld(char* why, size_t whySize);
 
 #ifdef __cplusplus

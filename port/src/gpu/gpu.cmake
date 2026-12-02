@@ -10,20 +10,18 @@
 # port/src/shared/spv_shared.c).
 #
 #   cmake --build build/pc/<you> --target gputest   # port/src/gpu/test: primitive tests
+#
+# Its tests are xg_port_test's (port/CMakeLists.txt): a test of a few of its
+# files links them from port_test_code (PORT); the programs that run the whole
+# layer link it from gpu_test_code (below), compiled once for all of them.
 
 find_package(Vulkan REQUIRED COMPONENTS glslc)
 target_link_libraries(platform PRIVATE Vulkan::Headers)
 
 set(XG_GPU_DIR "${CMAKE_CURRENT_LIST_DIR}")
-add_executable(interpolationtest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/interpolation_core.c"
-               "${XG_GPU_DIR}/test/interpolationtest.c")
-target_include_directories(interpolationtest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_ROOT}/include")
-target_link_libraries(interpolationtest PRIVATE m)
+xg_port_test(interpolationtest src/gpu/test/interpolationtest.c PORT src/gpu/interpolation_core.c LIBS m)
 # TV colour's matrices (tvcolor.c, xg-bdf9): no device needed.
-add_executable(tvcolortest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/tvcolor.c" "${XG_GPU_DIR}/test/tvcolortest.c")
-target_compile_features(tvcolortest PRIVATE c_std_11)
-target_include_directories(tvcolortest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(tvcolortest PRIVATE m)
+xg_port_test(tvcolortest src/gpu/test/tvcolortest.c PORT src/gpu/tvcolor.c LIBS m)
 set(XG_GPU_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/gpu_shaders")
 set(XG_GPU_SHADER_INCS)
 # Pieces the shaders #include (filters.glsl): every shader is rebuilt when one changes.
@@ -153,80 +151,55 @@ foreach(name IN LISTS XG_GPU_SHADER_NAMES)
 endforeach()
 file(GENERATE OUTPUT "${XG_GPU_SHADER_OUT}/xg_spv_all.h" CONTENT "${xg_spv_all}")
 
-add_executable(texturecachetest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/texture.c" "${XG_GPU_DIR}/vram.c"
-               "${XG_GPU_DIR}/test/texturecachetest.c")
-target_compile_features(texturecachetest PRIVATE c_std_11)
-target_include_directories(texturecachetest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-
-add_executable(provenancetest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/texture.c" "${XG_GPU_DIR}/vram.c"
-               "${XG_GPU_DIR}/test/provenancetest.c")
-target_compile_features(provenancetest PRIVATE c_std_11)
-target_include_directories(provenancetest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+xg_port_test(texturecachetest src/gpu/test/texturecachetest.c PORT src/gpu/texture.c src/gpu/vram.c)
+xg_port_test(provenancetest src/gpu/test/provenancetest.c PORT src/gpu/texture.c src/gpu/vram.c)
 
 # The JPEG decoder (jpeg.c: the shader presets' JPEG pictures) on known pictures and damaged data.
-add_executable(jpegtest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/jpeg.c" "${XG_GPU_DIR}/test/jpegtest.c")
-target_compile_features(jpegtest PRIVATE c_std_11)
-target_compile_definitions(jpegtest PRIVATE XG_ROOT="${XG_ROOT}")
-target_include_directories(jpegtest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(jpegtest PRIVATE m)
+xg_port_test(jpegtest src/gpu/test/jpegtest.c PORT src/gpu/jpeg.c DEFINES XG_ROOT="${XG_ROOT}" LIBS m)
 
-add_executable(texturepacktest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/texture.c" "${XG_GPU_DIR}/vram.c"
-               "${XG_GPU_DIR}/texture_pack.c" "${XG_GPU_DIR}/texture_beetle.c" "${XG_GPU_DIR}/texture_dump.c" "${XG_GPU_DIR}/pngfast.c"
-               "${XG_GPU_DIR}/test/texturepacktest.c"
-               "${XG_GPU_DIR}/../system/settings.c" "${XG_GPU_DIR}/../system/engine.c"
-               "${XG_GPU_DIR}/../system/cputime.c")
-target_compile_features(texturepacktest PRIVATE c_std_11)
-target_compile_definitions(texturepacktest PRIVATE VERSION_${XG_VERSION})
-target_include_directories(texturepacktest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(texturepacktest PRIVATE SDL3::SDL3)
-
-add_executable(portraitpacktest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/texture.c" "${XG_GPU_DIR}/vram.c"
-               "${XG_GPU_DIR}/texture_pack.c" "${XG_GPU_DIR}/texture_beetle.c" "${XG_GPU_DIR}/texture_dump.c" "${XG_GPU_DIR}/pngfast.c"
-               "${XG_GPU_DIR}/portrait_pack.c" "${XG_GPU_DIR}/test/portraitpacktest.c"
-               "${XG_GPU_DIR}/../system/settings.c" "${XG_GPU_DIR}/../system/engine.c"
-               "${XG_GPU_DIR}/../system/cputime.c")
-target_compile_features(portraitpacktest PRIVATE c_std_11)
-target_compile_definitions(portraitpacktest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_include_directories(portraitpacktest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_ROOT}/include")
-target_link_libraries(portraitpacktest PRIVATE SDL3::SDL3)
-
+# The texture packs without a GPU: texture.c and vram.c with the pack layer and the settings.
+set(XG_GPU_PACK_TEST_PORT src/gpu/texture.c src/gpu/vram.c src/gpu/texture_pack.c src/gpu/texture_beetle.c
+    src/gpu/texture_dump.c src/gpu/pngfast.c src/system/settings.c src/system/engine.c src/system/cputime.c)
+xg_port_test(texturepacktest src/gpu/test/texturepacktest.c PORT ${XG_GPU_PACK_TEST_PORT} LIBS SDL3::SDL3)
+xg_port_test(portraitpacktest src/gpu/test/portraitpacktest.c PORT ${XG_GPU_PACK_TEST_PORT} src/gpu/portrait_pack.c
+    LIBS SDL3::SDL3)
 # Beetle PSX HW packs without a GPU: upload names, ownership, palettes, the folder's rules,
 # samples (one image, composites), precedence against the texture pack, the A/B.
-add_executable(beetlepacktest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/texture.c" "${XG_GPU_DIR}/vram.c"
-               "${XG_GPU_DIR}/texture_pack.c" "${XG_GPU_DIR}/texture_beetle.c" "${XG_GPU_DIR}/texture_dump.c"
-               "${XG_GPU_DIR}/pngfast.c" "${XG_GPU_DIR}/test/beetlepacktest.c"
-               "${XG_GPU_DIR}/../system/settings.c" "${XG_GPU_DIR}/../system/engine.c"
-               "${XG_GPU_DIR}/../system/cputime.c")
-target_compile_features(beetlepacktest PRIVATE c_std_11)
-target_compile_definitions(beetlepacktest PRIVATE VERSION_${XG_VERSION})
-target_include_directories(beetlepacktest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(beetlepacktest PRIVATE SDL3::SDL3)
-
+xg_port_test(beetlepacktest src/gpu/test/beetlepacktest.c PORT ${XG_GPU_PACK_TEST_PORT} LIBS SDL3::SDL3)
 # Cel HUD libraries without a GPU: sprites.txt parsing, budget, outcome counts.
-add_executable(celpacktest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/texture.c" "${XG_GPU_DIR}/vram.c"
-               "${XG_GPU_DIR}/texture_pack.c" "${XG_GPU_DIR}/texture_beetle.c" "${XG_GPU_DIR}/texture_dump.c" "${XG_GPU_DIR}/pngfast.c"
-               "${XG_GPU_DIR}/texture_cel.c" "${XG_GPU_DIR}/test/celpacktest.c"
-               "${XG_GPU_DIR}/../system/settings.c" "${XG_GPU_DIR}/../system/engine.c"
-               "${XG_GPU_DIR}/../system/cputime.c")
-target_compile_features(celpacktest PRIVATE c_std_11)
-target_compile_definitions(celpacktest PRIVATE VERSION_${XG_VERSION})
-target_include_directories(celpacktest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(celpacktest PRIVATE SDL3::SDL3)
-
-add_executable(glyphtest EXCLUDE_FROM_ALL "${XG_GPU_DIR}/texture.c" "${XG_GPU_DIR}/vram.c"
-               "${XG_GPU_DIR}/texture_pack.c" "${XG_GPU_DIR}/texture_beetle.c" "${XG_GPU_DIR}/texture_dump.c" "${XG_GPU_DIR}/texture_glyph.c"
-               "${XG_GPU_DIR}/pngfast.c"
-               "${XG_GPU_DIR}/test/glyphtest.c" "${XG_GPU_DIR}/../system/settings.c" "${XG_GPU_DIR}/../system/engine.c"
-               "${XG_GPU_DIR}/../system/cputime.c")
-target_compile_features(glyphtest PRIVATE c_std_11)
-target_compile_definitions(glyphtest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_include_directories(glyphtest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_ROOT}/include")
-target_link_libraries(glyphtest PRIVATE SDL3::SDL3)
+xg_port_test(celpacktest src/gpu/test/celpacktest.c PORT ${XG_GPU_PACK_TEST_PORT} src/gpu/texture_cel.c
+    LIBS SDL3::SDL3)
+xg_port_test(glyphtest src/gpu/test/glyphtest.c PORT ${XG_GPU_PACK_TEST_PORT} src/gpu/texture_glyph.c
+    LIBS SDL3::SDL3)
 
 # Packets are read and written through the game's punned views (P_TAG, OTag,
 # GP0 words), as the game code itself is compiled: no strict aliasing.
 file(GLOB XG_GPU_SOURCES CONFIGURE_DEPENDS "${XG_GPU_DIR}/*.c")
 set_source_files_properties(${XG_GPU_SOURCES} PROPERTIES COMPILE_OPTIONS -fno-strict-aliasing)
+
+# The whole GPU layer for the test programs that run it, compiled once for all of them as xg_port_test compiles
+# (port/src, the game's headers, PLATFORM_PC, VERSION_<XG_VERSION>, no strict aliasing, each function in its
+# own section for the programs that link with GC, and on MinGW no unwind tables, whose records keep what GC
+# would drop), with the shaders and the optional glslang and dav1d as in the game.
+add_library(gpu_test_code OBJECT EXCLUDE_FROM_ALL ${XG_GPU_SOURCES})
+add_dependencies(gpu_test_code gpu_shaders)
+target_include_directories(gpu_test_code PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include"
+    "${XG_GPU_SHADER_OUT}")
+target_compile_definitions(gpu_test_code PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
+target_compile_options(gpu_test_code PRIVATE -fno-strict-aliasing ${XG_WIN32_LAYOUT_OPTIONS}
+    -ffunction-sections -fdata-sections $<$<BOOL:${MINGW}>:-fno-asynchronous-unwind-tables;-fno-unwind-tables>)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(gpu_test_code PRIVATE -Wall -Wextra -Wno-unused-parameter)
+endif()
+target_link_libraries(gpu_test_code PRIVATE SDL3::SDL3 Vulkan::Headers)
+if(XG_GLSLANG_LIBS)
+    target_compile_definitions(gpu_test_code PRIVATE XG_HAVE_GLSLANG=1)
+    target_link_libraries(gpu_test_code PRIVATE ${XG_GLSLANG_LIBS})
+endif()
+if(XG_DAV1D_LIBS)
+    target_compile_definitions(gpu_test_code PRIVATE XG_HAVE_DAV1D=1)
+    target_include_directories(gpu_test_code PRIVATE "${XG_DAV1D_INCLUDE}")
+endif()
 
 # Test programs (not part of `all`): the GPU layer with a minimal clock.
 #   gputest      primitives with known results (test/gputest.c)
@@ -250,15 +223,10 @@ foreach(tool celgputest orderedgputest cpueffecttest highrefreshtest interpolati
             "${XG_GPU_DIR}/../spu/reverb.c" "${XG_GPU_DIR}/../spu/tables.c"
             "${XG_GPU_DIR}/../spu/cdin.c")
     endif()
-    add_executable(${tool} EXCLUDE_FROM_ALL ${XG_GPU_SOURCES} "${XG_GPU_DIR}/test/${tool}.c" ${clock}
-                   "${XG_GPU_DIR}/../system/settings.c" "${XG_GPU_DIR}/../system/engine.c" "${XG_GPU_DIR}/../system/speedup.c"
-                   "${XG_GPU_DIR}/../gte/precision.c" "${XG_GPU_DIR}/../system/cputime.c")
+    xg_port_test(${tool} "${XG_GPU_DIR}/test/${tool}.c" ${clock} $<TARGET_OBJECTS:gpu_test_code>
+        PORT src/system/settings.c src/system/engine.c src/system/speedup.c src/gte/precision.c src/system/cputime.c
+        INCLUDES "${XG_GPU_SHADER_OUT}" DEFINES XG_ROOT="${XG_ROOT}" LIBS SDL3::SDL3 Vulkan::Headers m)
     add_dependencies(${tool} gpu_shaders)
-    target_compile_features(${tool} PRIVATE c_std_11)
-    target_include_directories(${tool} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_ROOT}/include" "${XG_GPU_SHADER_OUT}")
-    target_compile_definitions(${tool} PRIVATE PLATFORM_PC VERSION_${XG_VERSION} XG_ROOT="${XG_ROOT}")
-    target_compile_options(${tool} PRIVATE -fno-strict-aliasing)
-    target_link_libraries(${tool} PRIVATE SDL3::SDL3 Vulkan::Headers m)
     if(XG_GLSLANG_LIBS)
         # shader presets (shaderchain.c) with the compiler, as in the game
         target_compile_definitions(${tool} PRIVATE XG_HAVE_GLSLANG=1)

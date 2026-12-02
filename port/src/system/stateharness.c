@@ -5,6 +5,7 @@
 
 #include "savestate.h"
 #include "savestate_internal.h"
+#include "env.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,13 +55,13 @@ static void harnessParseSaves(const char* e, int safe) {
 
 static void harnessParse(void) {
     harness.parsed = 1;
-    harnessParseSaves(getenv("XG_STATE_SAVE"), 0);
-    harnessParseSaves(getenv("XG_STATE_SAVE_SAFE"), 1);
-    const char* e = getenv("XG_STATE_LOAD");
-    if (e != NULL && e[0] != '\0') {
+    harnessParseSaves(envText("XG_STATE_SAVE"), 0);
+    harnessParseSaves(envText("XG_STATE_SAVE_SAFE"), 1);
+    const char* e = envText("XG_STATE_LOAD");
+    if (e != NULL) {
         snprintf(harness.load, sizeof harness.load, "%s", e);
     }
-    for (e = getenv("XG_STATE_SLOT_SAVE"); e != NULL && *e != '\0' && harness.slotSaveCount < 16;) {
+    for (e = envText("XG_STATE_SLOT_SAVE"); e != NULL && *e != '\0' && harness.slotSaveCount < 16;) {
         unsigned long v, slot;
         int n = 0;
         if (sscanf(e, "%lu:%lu%n", &v, &slot, &n) < 2 || n == 0) {
@@ -71,8 +72,8 @@ static void harnessParse(void) {
         harness.slotSaveCount++;
         e = e[n] == ',' ? e + n + 1 : NULL;
     }
-    e = getenv("XG_STATE_SLOT_LOAD");
-    if (e != NULL && e[0] != '\0') {
+    e = envText("XG_STATE_SLOT_LOAD");
+    if (e != NULL) {
         unsigned long v, slot;
         if (sscanf(e, "%lu:%lu", &v, &slot) == 2) {
             harness.slotLoadAt = (uint32_t)v;
@@ -81,8 +82,8 @@ static void harnessParse(void) {
             harness.slotLoad = (int)slot;
         }
     }
-    e = getenv("XG_STATE_EVERY");
-    if (e != NULL && e[0] != '\0') {
+    e = envText("XG_STATE_EVERY");
+    if (e != NULL) {
         unsigned long v;
         int n = 0;
         if (sscanf(e, "%lu:%n", &v, &n) >= 1 && n > 0 && v > 0) {
@@ -132,7 +133,6 @@ void stateHarnessCheck(uint32_t vblank) {
 }
 
 int stateHarnessReload(void) {
-    const char* again = getenv("XG_STATE_RELOAD");
-    return again != NULL && atoi(again) != 0;
+    return envFlag("XG_STATE_RELOAD");
 }
 

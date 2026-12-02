@@ -41,10 +41,7 @@ extern "C" {
 
 extern "C" void pcArenaLog(const char* fmt, ...); // include/pc_arena.h: XG_ARENA_LOG=1
 
-// The formation list (extras/versus_list.c) is in every build now (extras.cmake XG_EXTRAS_READERS);
-// weak until formationPicker's branch for a build without it, and its text, can go.
-extern "C" XgVersusScan* xgVersusScanBegin(void) __attribute__((weak));
-// ... and the jukebox's scores (extras/extras.h).
+// The jukebox's scores (extras/extras.h): weak, a build without the extras has none.
 extern "C" int extrasJukeboxSongCount(void) __attribute__((weak));
 extern "C" const char* extrasJukeboxSongTitle(int i, int* musicId) __attribute__((weak));
 extern "C" void extrasJukeboxPreview(int musicId) __attribute__((weak));
@@ -855,11 +852,6 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
 
 const XgVersusFormation* formationPicker(FormationChoice& choice) {
     opt::row(N_("Enemy formation"));
-    if (xgVersusScanBegin == nullptr) {
-        ImGui::TextUnformatted(tr("Unavailable"));
-        hint("Not in this build (it reads the battles with the extras).");
-        return nullptr;
-    }
     const char* path = cdSwapPath(0);
     if (formations.disc != (path ? path : "")) { // another disc in the drive: its tables
         if (formations.scan != nullptr) xgVersusScanFree(formations.scan);

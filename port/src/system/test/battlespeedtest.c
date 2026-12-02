@@ -12,7 +12,10 @@
  *   - the controller: off changes nothing; on, battle frames run at the
  *     chosen factor with N-1 of N pictures withheld, 1x while the battle
  *     waits for the player and for the first frames of a new name, and when
- *     the battle frames stop; the control steps 1, 2, 4 and only in a battle.
+ *     the battle frames stop; the control steps 1, 2, 4 and only in a battle;
+ *   - hw.c's event queue from a state (xg-89ft.88): the handlers are known
+ *     before main (HW_EVENT_HANDLER), and an entry naming another function
+ *     (a crafted or converted state's) is dropped, the rest a heap still.
  */
 #include <math.h>
 
@@ -51,6 +54,102 @@ static double tickAt[4096];
 static void audioTick(void) {
     if (ticks < 4096) tickAt[ticks] = hwAudioTime(hwNow());
     ticks++;
+}
+
+/* A state of hw.c's part, each chunk's place kept by its tag (savestate.c's format aside). */
+struct XgState {
+    int loading;
+    size_t at;
+    unsigned char bytes[1 << 16];
+    struct {
+        char tag[32];
+        size_t at, n;
+    } chunks[64];
+    int count;
+};
+int xgStateLoading(const XgState* s) { return s->loading; }
+int xgStateSaving(const XgState* s) { return !s->loading; }
+void xgStateIo(XgState* s, const char* tag, void* p, size_t n) {
+    if (s->at + n > sizeof s->bytes || s->count == 64) abort();
+    if (s->loading) {
+        memcpy(p, s->bytes + s->at, n);
+    } else {
+        snprintf(s->chunks[s->count].tag, sizeof s->chunks[0].tag, "%s", tag);
+        s->chunks[s->count].at = s->at;
+        s->chunks[s->count++].n = n;
+        memcpy(s->bytes + s->at, p, n);
+    }
+    s->at += n;
+}
+size_t xgStateLen(XgState* s, const char* tag, size_t n) {
+    size_t v = n;
+    xgStateIo(s, tag, &v, sizeof v);
+    return v;
+}
+static void stateSave(XgState* s) {
+    memset(s, 0, sizeof *s);
+    hwStateIo(s);
+}
+static void stateLoad(XgState* s) {
+    s->loading = 1;
+    s->at = 0;
+    hwStateIo(s);
+}
+static Pending* stateQueue(XgState* s, int* n) {
+    for (int i = 0; i < s->count; i++) {
+        if (strcmp(s->chunks[i].tag, "queue") == 0) {
+            *n = (int)(s->chunks[i].n / sizeof(Pending));
+            return (Pending*)(s->bytes + s->chunks[i].at);
+        }
+    }
+    *n = 0;
+    return NULL;
+}
+
+/* A function of the handlers' type that queues nothing: a crafted state's. */
+static int strangerRan;
+static void stranger(void* arg) {
+    (void)arg;
+    strangerRan++;
+}
+
+/* The queue of a state that names `stranger` and no function at all: those
+ * two entries dropped on load, the rest delivered in their order; a state of
+ * handlers alone loads as it was. The queue as it was after. */
+static int queueFromState(void) {
+    static XgState was, crafted;
+    stateSave(&was);
+    int n0;
+    Pending* q0 = stateQueue(&was, &n0);
+    CHECK(q0 != NULL && n0 == queueCount && n0 >= 1);
+    double t = hwNow() + 100; /* (nothing of these runs: the queue goes back before the clock moves) */
+    for (int i = 0; i < 6; i++) {
+        hwScheduleAt(t + (i % 3), i % 2 ? counterInterrupt : deliverPending, NULL);
+    }
+    stateSave(&crafted);
+    int n;
+    Pending* q = stateQueue(&crafted, &n);
+    CHECK(q != NULL && n == n0 + 6);
+    int strangers = 0;
+    for (int i = 0; i < n; i++) {
+        if (q[i].at >= t && strangers < 2) {
+            q[i].fn = strangers++ ? NULL : stranger;
+        }
+    }
+    CHECK(strangers == 2 && !isHandler(stranger) && !isHandler(NULL));
+    stateLoad(&crafted);
+    CHECK(queueCount == n - 2);
+    Pending last = {-INFINITY, 0, NULL, NULL}, e;
+    int popped = 0;
+    while (popDue(INFINITY, &e)) {
+        CHECK(isHandler(e.fn) && e.fn != stranger && !before(&e, &last));
+        last = e;
+        popped++;
+    }
+    CHECK(popped == n - 2 && strangerRan == 0);
+    stateLoad(&was);
+    CHECK(queueCount == n0 && memcmp(queue, q0, (size_t)n0 * sizeof *queue) == 0);
+    return 0;
 }
 
 static int vblanks(int n) {
@@ -93,11 +192,13 @@ static void setEnv(const char* key, const char* value) {
 }
 
 int main(void) {
+    /* the queue's handlers, named before main (HW_EVENT_HANDLER): none of libapi.c's is queued yet */
+    CHECK(isHandler(counterInterrupt) && isHandler(deliverPending));
     setEnv("XG_CLOCK", "step");
     setEnv("XG_SETTINGS", "none");
     setEnv("XG_BATTLE_SPEED", "");
     CHECK(SDL_Init(0));
-    CHECK(hwInit() && stepClock);
+    CHECK(hwInit() && stepClock && isHandler(vblankInterrupt)); /* (hw.c's own, named there) */
     /* The battle of these checks is a random one, the saved speed's (xg-mrj.7:
      * a scripted one keeps a speed of its own, storyspeedtest.c). */
     pcGameplaySetBattleClass(GAMEPLAY_BATTLE_RANDOM);
@@ -112,6 +213,7 @@ int main(void) {
     s32 ev = OpenEvent(0xF2000002, 2, 0x1000, (void*)audioTick);
     CHECK(SetRCnt(0xF2000002, 0x44E8, 0x1000) && StartRCnt(0xF2000002));
     CHECK(EnableEvent((u32)ev));
+    if (queueFromState()) return 1;
 
     /* Off: battle frames change nothing (no factor, no picture withheld). */
     int fourx, shown;

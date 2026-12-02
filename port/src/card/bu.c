@@ -120,6 +120,7 @@ static void complete(void* arg) {
     }
     a->state = ACC_DONE;
 }
+HW_EVENT_HANDLER(complete)
 
 /* What the card answers, and when (frames after now). */
 static double execute(int slot) {

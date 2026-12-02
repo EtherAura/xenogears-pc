@@ -36,12 +36,20 @@
 //     if (opt::specRow("depth_of_field_focus", sceneDof() == 0)) hint(...);  // greyed, a status after
 //     if (opt::settingRow("volume")) { ...a slider...; hint("..."); }
 //
+// Every file's rows do so (sections.cpp, gametext.cpp, shaders.cpp, ...; tools/test_options_table.py
+// holds them to it). row() itself is for a row of no setting (a status, a button), and for a row
+// showing several settings under a label of its own, none of theirs (Game text language: the four
+// text sources at once; Diagnostics' Audio target): its keys give it the changed marker and the
+// reset.
+//
 // The Search page draws every section's page with a filter: a row shows when
 // its label, its description (gathered from its hint() lines by an indexing
 // pass over the sections, drawn into an invisible window) or one of its keys
 // holds the words typed, and with "Only changed" when it differs from the
 // default. Choosing a result's heading, or Enter in the search box, opens the
-// row's section at it (takeJump).
+// row's section at it (takeJump). The index is drawn, not read from the
+// table: a row's section, submenu and group, the rows of no setting, and the
+// lines a row of its own control writes are known only where a page draws them.
 //
 // Presets (System > Presets): one-click sets of values for the settings the
 // table knows, applied after a confirmation listing what changes; "Save my
@@ -75,7 +83,8 @@ void endPage();
 // end) belongs to it. A collapsed group's heading is a line the cursor can
 // choose to open and close it.
 void group(const char* heading, int flags = 0);
-// A setting's row: false when it is not shown (skip its controls).
+// A row of no setting, or of several under a label of its own (above): false when it is not shown
+// (skip its controls).
 bool row(const char* label, const char* keys = nullptr, int flags = 0);
 // A setting's row from the table (options.cpp): its label and badges, a drop-down of its values'
 // names (Off and On for a yes/no one) set through the table's setter, then its description (and

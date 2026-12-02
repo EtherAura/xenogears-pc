@@ -254,6 +254,7 @@ static void swapEvent(void* arg) {
         presentShowNote(numbers[0] == 2 ? "Disc 2 is in" : numbers[0] == 1 ? "Disc 1 is in" : "The other disc is in");
     }
 }
+HW_EVENT_HANDLER(swapEvent)
 
 void cdSwapNoteCommand(uint8_t com) {
     if (com == CDC_STOP) {

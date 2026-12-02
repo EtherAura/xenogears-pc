@@ -210,6 +210,9 @@ StRange stateSchemaSectionAt(const StateSchema* s, int32_t i);
 StRange stateSchemaRegion(const StateSchema* s, const char* name);
 /* the platform file of a host part ("hw" -> "system/hw.c"), NULL if none */
 const char* stateSchemaPartFile(const StateSchema* s, const char* part);
+/* k 0: that file; k >= 1: the k-th other file whose variables the part's tags name ("part_more": a StateIo the
+ * part's calls, "battlespeed" -> "system/fieldspeed.c"); NULL after the last */
+const char* stateSchemaPartFileAt(const StateSchema* s, const char* part, int32_t k);
 
 const StHeapType* stateSchemaHeapType(const StateSchema* s, uint32_t hash);
 int32_t stateSchemaHeapTypeCount(const StateSchema* s);

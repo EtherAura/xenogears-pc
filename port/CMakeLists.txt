@@ -239,7 +239,11 @@ endif()
 # randomisation, xg-89ft.12): a save state from an earlier run converts, one
 # without a safe point holds for its run only (main.c; XG_FIXED_ADDRESSES=1
 # keeps every run at the same addresses). On in every Linux build to hand out
-# (XG_DIST below).
+# (XG_DIST below). On Windows, where MinGW's x86-64 code is position-
+# independent whatever the options (no base relocation falls in code; -fPIC
+# moves a few inlining choices of the link-time-optimised platform layer,
+# frames, logs and sound unchanged), it links the executable relocatable at a
+# high-entropy random base (the Windows link below).
 option(XG_PIE "position-independent code, a PIE executable (the Android layout)" OFF)
 # XG_SHARED: the game as a shared library (libxenogears.so, -Bsymbolic, only
 # its entry exported) and a small launcher executable that calls it
@@ -258,9 +262,12 @@ if(XG_SHARED OR APPLE)
 endif()
 # Linux releases (the tarball, the .deb, Arch, Gentoo: each sets XG_DIST, by
 # XG_PACKAGE_VERSION or outright) are position-independent and randomised
-# (xg-89ft.12: the state gates pass at random addresses). Windows and FreeBSD
-# keep their fixed layouts for now.
-if(XG_DIST AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+# (xg-89ft.12: the state gates pass at random addresses), and so is the
+# Windows release (the zip and the setup: a high-entropy random base; under
+# Wine, moved above 4 GB, a field, a battle, Battling and the world map
+# converted their slots between two addresses and loaded them raw at their
+# own, frames and logs equal). FreeBSD keeps its fixed layout for now.
+if(XG_DIST AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND NOT ANDROID)
     set(XG_PIE ON)
 endif()
 if(XG_PIE)
@@ -292,9 +299,9 @@ find_package(SDL3 REQUIRED CONFIG)
 
 # ---- The port's unit tests ------------------------------------------------------------------------------------
 # Every test is an executable of xg_port_test (here, the gameplay tests' xg_gameplay_test below and the menu's
-# further down) or of src/gpu/gpu.cmake and src/extras/extras.cmake, and every one is a line of port/tests.txt,
-# the list tools/port_tests.py builds and runs from: the end of this file stops the configuration when a test
-# target is not there or a name there is no target (xg-89ft.54).
+# further down, and those of src/gpu/gpu.cmake and src/extras/extras.cmake), and every one is a line of
+# port/tests.txt, the list tools/port_tests.py builds and runs from: the end of this file stops the configuration
+# when a test target is not there or a name there is no target (xg-89ft.54).
 #
 #   xg_port_test(<name> <sources...> [PORT <files...>] [LIBS <libraries...>] [INCLUDES <folders...>]
 #                [DEFINES <definitions...>] [OPTIONS <options...>] [LINK_OPTIONS <options...>]
@@ -307,8 +314,9 @@ find_package(SDL3 REQUIRED CONFIG)
 # tests, in the object library port_test_code, with those options and none of the build's own choices (its
 # folder, its engine, the updater): a test links the objects it names. Its sources: the test, and what it
 # compiles itself with its own options: a file it includes whole, the game's C, a file built for one region,
-# and the files of the tests that a tool builds again from their commands with one line changed
-# (tools/test_story_battle_speed.py, tools/test_field_speed.py). GC: each function and datum in a section of its
+# C++, and the files of the tests that a tool builds again from their commands with one line changed
+# (tools/test_story_battle_speed.py, tools/test_field_speed.py); or an object library's objects (the GPU layer
+# whole: gpu_test_code, src/gpu/gpu.cmake). GC: each function and datum in a section of its
 # own, and the link drops what the checks never reach, callees that are missing too (on ELF hosts: GNU ld for
 # PE resolves every input section). CXX: C++17. Options and libraries that hold a list in a generator
 # expression go on the target after the call.
@@ -1296,12 +1304,22 @@ if(XG_DIST AND NOT XG_SHARED AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
     endif()
 endif()
 if(WIN32)
-    # Low addresses as on Linux: a fixed image base far below the scratchpad
-    # (0x1F800000), never relocated. Linux's 8 MB main stack. The C and GCC
-    # runtimes linked in, so only SDL3.dll ships beside the executable:
+    # Where the image sits. XG_PIE (xg-89ft.12): relocatable (a dynamic base,
+    # with its base relocations) and high-entropy, so the system's address
+    # randomisation places it anywhere in the 64-bit space, above 4 GB, at a
+    # new address after each boot; its preferred base is MinGW's own for such
+    # an image, 0x140000000, above 4 GB too, where Wine keeps it. Its states
+    # hold the load bias as on Linux (statefile.c imageBiasInit). Without it, a
+    # development build's fixed layout: image base 0x400000, never relocated.
+    # Linux's 8 MB main stack. The C and GCC runtimes linked in, so only
+    # SDL3.dll ships beside the executable:
     #   cmake --install <build> --prefix <folder>   (tools/build_windows.sh)
-    target_link_options(xenogears PRIVATE -Wl,--image-base,0x400000 -Wl,--disable-dynamicbase
-        -Wl,--disable-high-entropy-va -Wl,--stack,0x800000 -static
+    if(XG_PIE)
+        set(xg_win_image -Wl,--dynamicbase -Wl,--high-entropy-va -Wl,--image-base,0x140000000)
+    else()
+        set(xg_win_image -Wl,--image-base,0x400000 -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va)
+    endif()
+    target_link_options(xenogears PRIVATE ${xg_win_image} -Wl,--stack,0x800000 -static
         "-Wl,-Map,$<TARGET_FILE:xenogears>.map")
     # A GUI program (-mwindows): a start from Explorer or the Start menu opens no console window
     # beside the game (xg-l5p4). A start from a terminal still logs there:
@@ -1584,7 +1602,7 @@ if(XG_ENGINE STREQUAL "both")
 endif()
 
 # The port's unit tests and port/tests.txt (xg_port_test, above): every test target of this configuration (an
-# executable not built by default: xg_port_test's and those of src/gpu/gpu.cmake and src/extras/extras.cmake)
+# executable not built by default: xg_port_test's, here and in src/gpu/gpu.cmake and src/extras/extras.cmake)
 # is a line there, and every line is a target, but for the extras' in a build without them (XG_EXTRAS=OFF).
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tests.txt" xg_test_lines)
 set(xg_tests_listed)

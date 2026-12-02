@@ -10,7 +10,7 @@
 #include "system/mouse.h"
 #include "system/settings.h"
 #include "system/system.h"
-#include "ui/ui.h"
+#include "system/uihooks.h"
 #include "test/env.h"
 #include "gpu/shaders/prompt.glsl"
 
@@ -18,9 +18,13 @@ void hwSafePoint(void) {}
 uint32_t hwVSyncCount(void) { return 0; }
 int slowdownLogVBlank(int64_t* n) { return 0; }
 int slowdownBiosMissed(void) { return 0; }
+/* the settings menu (system/uihooks.h): none here */
 void uiRequestToggle(void) {}
 int uiEvent(const SDL_Event* e) { return 0; }
 int uiVBlank(void) { return 0; }
+int uiIsOpen(void) { return 0; }
+int diagnosticsHotkey(int scancode, int mod) { return 0; }
+int shaderPresetHotkey(int scancode, int mod) { return 0; }
 void quitNow(void) { exit(3); }
 int cdSwapRequest(void) { return 0; }
 void presentShowNote(const char* s) {}

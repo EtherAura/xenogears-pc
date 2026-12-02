@@ -71,11 +71,13 @@ step through them, See the picture moves the menu out of the way while you
 do, and Shift+F5 and Ctrl+F5 step to the next and the previous while you
 play. Each preset keeps its own parameters.
 
-Recommended lists the CRT presets CRT-Royale, CRT-Lottes and
-CRT-Guest-Advanced NTSC when the shader folder has them, each with
-settings made for Xenogears: flat, no tube border, the picture at the PS1's
-resolution, a stronger CRT than their defaults. Use its settings puts them
-back after you change them. F1 > Display > Shaders > Recommended.
+Recommended lists nine CRT presets from the crispest to the most blurred
+(CRT-Geom, CRT-Easymode, CRT-Hyllian, CRT-Lottes, CRT-Royale,
+CRT-Guest-Advanced, CRT-Consumer, CRT-Guest-Advanced NTSC and NewPixie)
+when the shader folder has them, each in a Sharp, a Standard and a Soft
+variant, with settings made for Xenogears: flat, no tube border, the picture
+at the PS1's resolution. Use its settings puts them back after you change
+them. F1 > Display > Shaders > Recommended.
 
 ## TV colour
 
@@ -86,8 +88,8 @@ phosphors, its tint and colour knobs, and a drive for each of its three
 beams. TV colour puts the picture through all of that before any shader, so
 a CRT preset is given the picture in a set's colours too. Television sets
 them all at once: Consumer TV, Studio monitor, or Worn TV, an old set whose
-red has faded, as photographs of CRTs often show them (Shevat's lavender
-barrier turns blue). The Faithful preset turns it on.
+red has faded and green halved, as photographs of CRTs often show them (Shevat's lavender
+barrier turns blue). The Faithful and Enhanced presets turn it on.
 F1 > Display > TV colour.
 
 ## Depth of field

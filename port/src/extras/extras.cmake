@@ -26,8 +26,9 @@ foreach(reader disc files sandbox vgpu tables tables_battle tables_sound sprites
 endforeach()
 target_sources(platform PRIVATE ${XG_EXTRAS_READERS})
 
-# -DXG_EXTRAS=OFF leaves the rest out: main.c, vk.c and the menu reach them
-# through weak symbols, so the port builds and runs without them.
+# -DXG_EXTRAS=OFF leaves the rest out: main.c (which also adds their GPU
+# overlay), the menu and the Battle arena reach them through weak symbols, so
+# the port builds and runs without them.
 option(XG_EXTRAS "Build the extras (port/src/extras)" ON)
 if(NOT XG_EXTRAS)
     return()
@@ -60,69 +61,51 @@ add_custom_target(extras_shaders DEPENDS ${XG_EXTRAS_SHADER_INCS})
 add_dependencies(ui extras_shaders)
 target_include_directories(ui PRIVATE "${XG_EXTRAS_SHADER_OUT}")
 
-# The writers on known data (not part of `all`): test/writertest.c.
-add_executable(extras_writertest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/writertest.c" "${XG_EXTRAS_DIR}/writers.c")
-target_link_libraries(extras_writertest PRIVATE SDL3::SDL3 m)
+# The extras' tests (xg_port_test, port/CMakeLists.txt; not part of `all`): their C files from port_test_code
+# (PORT), their C++ files compiled by each test.
+
+# The writers on known data: test/writertest.c.
+xg_port_test(extras_writertest src/extras/test/writertest.c PORT src/extras/writers.c LIBS SDL3::SDL3 m)
 
 # Compare the viewers' rates and export default with the actual runtime clock.
-# Only the clock/rate functions are retained; no disc or game is needed.
-add_executable(extras_ratestest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/ratestest.c"
-    "${XG_EXTRAS_DIR}/tables.c" "${CMAKE_CURRENT_SOURCE_DIR}/src/system/hw.c")
-target_include_directories(extras_ratestest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_ROOT}/include")
-target_compile_definitions(extras_ratestest PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
-target_compile_options(extras_ratestest PRIVATE -ffunction-sections -fdata-sections
-    $<$<BOOL:${WIN32}>:-fno-asynchronous-unwind-tables;-fno-unwind-tables>)
-target_link_options(extras_ratestest PRIVATE -Wl,--gc-sections)
-target_link_libraries(extras_ratestest PRIVATE SDL3::SDL3 m)
+# Only the clock/rate functions are retained; no disc or game is needed (tables.c
+# and hw.c compiled here, with the test's options: on Windows without unwind tables).
+xg_port_test(extras_ratestest src/extras/test/ratestest.c src/extras/tables.c src/system/hw.c GC
+    LIBS SDL3::SDL3 m)
+target_compile_options(extras_ratestest PRIVATE $<$<BOOL:${WIN32}>:-fno-asynchronous-unwind-tables;-fno-unwind-tables>)
 
 # Battle effect payload bounds and commands requiring unavailable context.
-add_executable(extras_enemyspritestest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/enemyspritestest.c"
-    "${XG_EXTRAS_DIR}/sprites_enemy.c")
-target_include_directories(extras_enemyspritestest PRIVATE "${XG_EXTRAS_DIR}")
+xg_port_test(extras_enemyspritestest src/extras/test/enemyspritestest.c PORT src/extras/sprites_enemy.c
+    INCLUDES "${XG_EXTRAS_DIR}")
 
-add_executable(extras_battlefxtest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/battlefxtest.c"
-    "${XG_EXTRAS_DIR}/battlefx_decode.c")
-target_include_directories(extras_battlefxtest PRIVATE "${XG_EXTRAS_DIR}")
+xg_port_test(extras_battlefxtest src/extras/test/battlefxtest.c PORT src/extras/battlefx_decode.c
+    INCLUDES "${XG_EXTRAS_DIR}")
 
 # Navigation lifecycle, ownership and rollback without a disc image or GPU.
-add_executable(extras_navigationtest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/navigationtest.cpp"
-    "${XG_EXTRAS_DIR}/navigation.cpp")
-target_include_directories(extras_navigationtest PRIVATE "${XG_EXTRAS_DIR}")
-target_compile_features(extras_navigationtest PRIVATE cxx_std_17)
+xg_port_test(extras_navigationtest src/extras/test/navigationtest.cpp src/extras/navigation.cpp CXX
+    INCLUDES "${XG_EXTRAS_DIR}")
 
-add_executable(extras_field_assetstest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/field_assetstest.c"
-    "${XG_EXTRAS_DIR}/field_assets.c")
-target_include_directories(extras_field_assetstest PRIVATE "${XG_EXTRAS_DIR}")
+xg_port_test(extras_field_assetstest src/extras/test/field_assetstest.c PORT src/extras/field_assets.c
+    INCLUDES "${XG_EXTRAS_DIR}")
 
-add_executable(extras_bookmarktest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/bookmarktest.cpp"
-    "${XG_EXTRAS_DIR}/bookmarks.cpp" "${XG_EXTRAS_DIR}/verbs.cpp")
-target_include_directories(extras_bookmarktest PRIVATE "${XG_EXTRAS_DIR}")
-target_compile_features(extras_bookmarktest PRIVATE cxx_std_17)
+xg_port_test(extras_bookmarktest src/extras/test/bookmarktest.cpp src/extras/bookmarks.cpp src/extras/verbs.cpp CXX
+    INCLUDES "${XG_EXTRAS_DIR}")
 
-add_executable(extras_spritecataloguetest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/spritecataloguetest.cpp"
-    "${XG_EXTRAS_DIR}/sprites_catalogue.cpp")
-target_include_directories(extras_spritecataloguetest PRIVATE "${XG_EXTRAS_DIR}")
-target_compile_features(extras_spritecataloguetest PRIVATE cxx_std_17)
+xg_port_test(extras_spritecataloguetest src/extras/test/spritecataloguetest.cpp src/extras/sprites_catalogue.cpp CXX
+    INCLUDES "${XG_EXTRAS_DIR}")
 
-add_executable(extras_fieldlocationstest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/fieldlocationstest.cpp"
-    "${XG_EXTRAS_DIR}/field_locations.cpp")
-target_include_directories(extras_fieldlocationstest PRIVATE "${XG_EXTRAS_DIR}")
-target_compile_features(extras_fieldlocationstest PRIVATE cxx_std_17)
+xg_port_test(extras_fieldlocationstest src/extras/test/fieldlocationstest.cpp src/extras/field_locations.cpp CXX
+    INCLUDES "${XG_EXTRAS_DIR}")
 
-add_executable(extras_manifesttest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/manifesttest.cpp"
-    "${XG_EXTRAS_DIR}/export_manifest.cpp")
-target_include_directories(extras_manifesttest PRIVATE "${XG_EXTRAS_DIR}")
-target_compile_features(extras_manifesttest PRIVATE cxx_std_17)
+xg_port_test(extras_manifesttest src/extras/test/manifesttest.cpp src/extras/export_manifest.cpp CXX
+    INCLUDES "${XG_EXTRAS_DIR}")
 
-add_executable(extras_observetest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/observetest.c" "${XG_EXTRAS_DIR}/observe.c")
-target_include_directories(extras_observetest PRIVATE "${XG_EXTRAS_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/../include")
-target_compile_definitions(extras_observetest PRIVATE PLATFORM_PC)
+xg_port_test(extras_observetest src/extras/test/observetest.c PORT src/extras/observe.c INCLUDES "${XG_EXTRAS_DIR}")
 
-add_executable(extras_field_scriptstest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/field_scriptstest.c" "${XG_EXTRAS_DIR}/gallery_refs.c")
-target_include_directories(extras_field_scriptstest PRIVATE "${XG_EXTRAS_DIR}")
+xg_port_test(extras_field_scriptstest src/extras/test/field_scriptstest.c PORT src/extras/gallery_refs.c
+    INCLUDES "${XG_EXTRAS_DIR}")
 
 # The battle's move selection read from made-up command, level-up and
 # script data (battle_moves.c).
-add_executable(extras_battlemovestest EXCLUDE_FROM_ALL "${XG_EXTRAS_DIR}/test/battlemovestest.c"
-    "${XG_EXTRAS_DIR}/battle_moves.c")
-target_include_directories(extras_battlemovestest PRIVATE "${XG_EXTRAS_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+xg_port_test(extras_battlemovestest src/extras/test/battlemovestest.c PORT src/extras/battle_moves.c
+    INCLUDES "${XG_EXTRAS_DIR}")

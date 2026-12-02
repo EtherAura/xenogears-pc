@@ -280,7 +280,7 @@ int gpuHdrActive(void);
 void gpuHdrDisplayChanged(void);
 #define GPU_HDR_PAPER_WHITE_MIN 80
 #define GPU_HDR_PAPER_WHITE_MAX 600
-#define GPU_HDR_PAPER_WHITE_DEFAULT 200
+#define GPU_HDR_PAPER_WHITE_DEFAULT 126
 #define GPU_HDR_HIGHLIGHT_DEFAULT 25
 int gpuHdrPaperWhite(void);
 void gpuSetHdrPaperWhite(int nits);

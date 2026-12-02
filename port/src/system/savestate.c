@@ -26,6 +26,7 @@
 #include "engine.h"
 #include "savestate.h"
 #include "savestate_internal.h"
+#include "env.h"
 
 #include <SDL3/SDL.h>
 #include <stdarg.h>
@@ -634,8 +635,7 @@ void stateNote(const char* fmt, ...) {
 int stateLogOn(void) {
     static int on = -1;
     if (on < 0) {
-        const char* e = getenv("XG_STATE_LOG");
-        on = e != NULL && atoi(e) != 0;
+        on = envFlag("XG_STATE_LOG");
     }
     return on;
 }
@@ -717,7 +717,7 @@ void stateFillHeader(StateHeader* h, size_t bodySize, const uint8_t* body) {
     }
     h->discId = stateDiscIdentity(NULL);
     snprintf(h->discName, sizeof h->discName, "%s", portDataDiscName());
-    const char* clock = getenv("XG_CLOCK");
+    const char* clock = envText("XG_CLOCK");
     h->flags = clock != NULL && strcmp(clock, "step") == 0 ? STATE_FLAG_STEPPED : 0;
     h->dumpFrames = spuOutputDumpFrames();
     h->thumbW = STATE_THUMB_W;
@@ -1143,7 +1143,7 @@ int stateRestartAvailable(const char** why) {
         if (why) *why = "Please wait for the current save, load or mode change.";
         return 0;
     }
-    if (getenv("XG_SLOWDOWN") != NULL || portOverlayCd()) {
+    if (envText("XG_SLOWDOWN") != NULL || portOverlayCd()) {
         if (why) *why = "Not during the slowdown replay or with XG_OVERLAY_CD";
         return 0;
     }
@@ -1335,7 +1335,8 @@ int stateAddressesMove(void) {
     if (k == 0) {
         k = 2;
         if (stateImageBias() == 0) {
-            k = 1; /* at its link addresses: a fixed executable (Linux without XG_PIE, Windows) */
+            k = 1; /* at its link addresses: a fixed executable (a build without XG_PIE), or a Windows release
+                      at its preferred base (Windows moves an image once per boot, not per run) */
         }
 #if defined(__linux__) && !defined(__ANDROID__)
         int now = personality(0xffffffff);
@@ -1376,8 +1377,6 @@ void stateRequestDropSave(int slot) {
 }
 
 /* ---- the park and the serve ----------------------------------------------------------- */
-
-int vramBookkeepingHeld(void) __attribute__((weak)); /* port/src/gpu/vram.c */
 
 static int parkAllowed(void);
 
@@ -1424,7 +1423,7 @@ static int parkAllowed(void) {
         return 0; /* not the game's own world: later */
     }
     int quiet = req.kind == REQ_REWIND || req.kind == REQ_ANCHOR; /* nothing the player asked for */
-    if (getenv("XG_SLOWDOWN") != NULL || portOverlayCd() || (netplayActive != NULL && netplayActive())) {
+    if (envText("XG_SLOWDOWN") != NULL || portOverlayCd() || (netplayActive != NULL && netplayActive())) {
         if (!quiet) {
             stateNote("Save states are off during the slowdown replay, XG_OVERLAY_CD and online sessions");
         }
@@ -1436,7 +1435,7 @@ static int parkAllowed(void) {
      * taken now would hold the picture's tile generations and wide arena, and one put back now
      * would be undone by that put-back (xg-9mlq). Later, as for a card access. */
     if (cardBusy(0) || cardBusy(1) || portSavedModuleOnHeap() ||
-        (vramBookkeepingHeld != NULL && vramBookkeepingHeld())) {
+        vramBookkeepingHeld()) {
         if (quiet) {
             req.kind = REQ_NONE; /* no capture now (the next park tries again) */
         }

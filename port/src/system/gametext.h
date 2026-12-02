@@ -39,7 +39,9 @@
  * first entry) from the retail images. The same table of the source gives
  * the entry of the same index, for a field only where the two releases'
  * scripts open their dialogue windows with the same texts in the same order
- * (measured, US and JP: 923 of 935 fields; the others keep the disc's text). Its
+ * (measured, US and JP: 923 of 935 fields; the others keep the disc's text),
+ * for another table only where it has as many entries as the running one
+ * (gtTableFits: all but battle set 152, which keeps the disc's text). Its
  * glyphs become the running font's where that font has the same picture
  * (kana, Latin, signs), else codes FF C0..FE xx (no disc has them) that bring
  * the source font's glyph along (pcGameTextGlyph). Anything that does not
@@ -120,6 +122,9 @@ typedef struct {
 int gtTableParse(const uint8_t* base, int size, GtTable* out); /* 1: a valid table */
 int gtTableParseAnyOrder(const uint8_t* base, int size, GtTable* out); /* offsets may go back */
 int gtImageTableParse(const GtImage* image, const uint8_t* base, int size, GtTable* out); /* the image's rule */
+/* The source's table numbers its texts as a running table of `entries` does
+ * (as many entries; battle set 152 does not: gametext_disc.c). */
+int gtTableFits(int entries, const GtTable* source);
 const uint8_t* gtTableEntry(const GtTable* table, int index, int* length);
 /* Its fingerprint: the header and offsets (to 132 bytes) and the first
  * entry up to its end code (256 bytes at most). size < 0: unknown (a
@@ -194,10 +199,16 @@ struct GtLayout {
 void gtLayoutParse(const char* ini, GtLayout* out);
 
 /* Write the text of the images (a release's two discs; either may be NULL)
- * as a pack in `dir`: pack.ini and one UTF-8 file per kind; fieldOk (or
- * NULL: all) says which fields' dialogue goes in. */
-int gameTextExport(GtImage* disc1, GtImage* disc2, const char* dir, const char* name,
-                   int (*fieldOk)(int disc, int field, void* user), void* user, char* why, size_t size);
+ * as a pack in `dir`: pack.ini and one UTF-8 file per kind; fieldOk and
+ * tableOk (or NULL: all) say which fields' dialogue and which other tables
+ * go in. */
+typedef struct {
+    int (*fieldOk)(int disc, int field, void* user);
+    int (*tableOk)(int disc, const GtKey* key, const GtTable* table, void* user);
+    void* user;
+} GtExportFilter;
+int gameTextExport(GtImage* disc1, GtImage* disc2, const char* dir, const char* name, const GtExportFilter* filter,
+                   char* why, size_t size);
 /* F1: the running release's text (which 0) or the other release's (1, only
  * the fields whose scripts fit this release's) as a pack in the pack folder:
  * <region>-<language>; its id in `id`. which 2: the text images' (a
@@ -285,7 +296,6 @@ uint16_t* gtDerivedUnicode(const GtFont* font, const GtFont* base, const uint16_
  * characters known by the base font's pictures, the rest <g:N> of the pack's
  * font. Source window sizes retain the game's script precedence. */
 int gameTextExportImage(GtImage* disc1, GtImage* disc2, const GtFont* base, const uint16_t* baseUni, int baseUniCount,
-                        const char* dir, const char* name, int (*fieldOk)(int disc, int field, void* user), void* user,
-                        char* why, size_t size);
+                        const char* dir, const char* name, const GtExportFilter* filter, char* why, size_t size);
 
 #endif

@@ -94,7 +94,8 @@ static const char* SCHEMA =
     " \"symbol_sigs\": {\"folded_b\": \"i4(i2)\", \"tick_alias\": \"v()\"},"
     " \"ro\": [[131072, 135168, 4096]],"
     " \"sections\": {\"main.data\": [8192, 9000]}, \"regions\": {\"heapArena\": [1048576, 2097152]},"
-    " \"parts\": {\"hw\": \"system/hw.c\"},"
+    " \"parts\": {\"hw\": \"system/hw.c\", \"speed\": \"system/battlespeed.c\"},"
+    " \"part_more\": {\"speed\": [\"system/fieldspeed.c\", 7, \"system/other.c\"], \"hw\": \"system/no.c\"},"
     " \"heap_types\": {\"479b06ef\": {\"name\": \"Pair\", \"spec\": {\"tid\": \"10\"}},"
     "  \"00000002\": {\"name\": \"PC_PRIMS\", \"spec\": \"prims\"}, \"00000003\": {\"name\": \"Pair[1]\", \"spec\": {\"tid\": \"10\", \"one\": true}},"
     "  \"2a8dc9ca\": {\"name\": \"uptr\", \"spec\": null}, \"00000004\": {\"name\": \"sptr\", \"spec\": null},"
@@ -202,6 +203,13 @@ static void schemaChecks(void) {
     check(strcmp(stateSchemaExe(s), "x") == 0, "the schema's executable");
     check(stateSchemaSection(s, "main.data").hi == 9000 && stateSchemaRegion(s, "heapArena").lo == 1048576, "sections, regions");
     check(strcmp(stateSchemaPartFile(s, "hw"), "system/hw.c") == 0 && !stateSchemaPartFile(s, "x"), "host parts");
+    /* the files a part's StateIo reaches besides its own (statecanon part_more): strings in a list only */
+    check(strcmp(stateSchemaPartFileAt(s, "speed", 0), "system/battlespeed.c") == 0 &&
+              strcmp(stateSchemaPartFileAt(s, "speed", 1), "system/fieldspeed.c") == 0 &&
+              strcmp(stateSchemaPartFileAt(s, "speed", 2), "system/other.c") == 0 &&
+              !stateSchemaPartFileAt(s, "speed", 3) && !stateSchemaPartFileAt(s, "hw", 1) &&
+              !stateSchemaPartFileAt(s, "x", 0),
+          "a part's other files");
     const StHeapType* h = stateSchemaHeapType(s, 0x479b06ef);
     check(h && h->spec == ST_SPEC_TYPE && h->type == pair && !h->one, "a heap type");
     check(stateSchemaHeapType(s, 2)->spec == ST_SPEC_PRIMS && stateSchemaHeapType(s, 3)->one, "prims, PC_HEAP_ONE");

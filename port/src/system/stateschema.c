@@ -220,6 +220,7 @@ struct StateSchema {
     int32_t regionCount;
     StRange* parts;   /* name, and the file in lo as a pointer */
     const char** partFiles;
+    const char*** partMore; /* "part_more": each part's other files, NULL after the last (statecanon part_more) */
     int32_t partCount;
     StHeapType* heapTypes;
     int32_t heapTypeCount;
@@ -938,11 +939,25 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
         s->partCount = jsonCount(d, parts);
         s->parts = arenaAlloc(&s->arena, (size_t)s->partCount * sizeof *s->parts + 1);
         s->partFiles = arenaAlloc(&s->arena, (size_t)s->partCount * sizeof *s->partFiles + 1);
-        ok = ok && s->parts && s->partFiles;
+        s->partMore = arenaAlloc(&s->arena, (size_t)s->partCount * sizeof *s->partMore + 1);
+        ok = ok && s->parts && s->partFiles && s->partMore;
+        JsonRef more = jsonGet(d, root, "part_more"); /* (absent in a schema from before it: no other files) */
         i = 0;
         for (JsonRef r = jsonFirst(d, parts); ok && r != JSON_NONE; r = jsonNext(d, r), i++) {
             s->parts[i].name = arenaString(&s->arena, jsonKey(d, r));
             s->partFiles[i] = arenaString(&s->arena, jsonString(d, r));
+            JsonRef files = jsonType(d, more) == JSON_OBJECT && s->parts[i].name ?
+                                jsonGet(d, more, s->parts[i].name) : JSON_NONE;
+            int32_t n = jsonType(d, files) == JSON_ARRAY ? jsonCount(d, files) : 0;
+            s->partMore[i] = arenaAlloc(&s->arena, ((size_t)n + 1) * sizeof **s->partMore);
+            ok = s->partMore[i] != NULL;
+            int32_t k = 0;
+            for (JsonRef f = n ? jsonFirst(d, files) : JSON_NONE; ok && f != JSON_NONE; f = jsonNext(d, f)) {
+                if (jsonType(d, f) != JSON_STRING) continue; /* (statecanon: strings only) */
+                s->partMore[i][k] = arenaString(&s->arena, jsonString(d, f));
+                ok = s->partMore[i][k++] != NULL;
+            }
+            if (ok) s->partMore[i][k] = NULL;
         }
         if (!ok && err && errSize) snprintf(err, errSize, "out of memory");
     } else if (s && err && errSize) {
@@ -1219,10 +1234,16 @@ int32_t stateSchemaSectionCount(const StateSchema* s) { return s->sectionCount; 
 StRange stateSchemaSectionAt(const StateSchema* s, int32_t i) { return s->sections[i]; }
 StRange stateSchemaRegion(const StateSchema* s, const char* name) { return findRange(s->regions, s->regionCount, name); }
 
-const char* stateSchemaPartFile(const StateSchema* s, const char* part) {
+const char* stateSchemaPartFile(const StateSchema* s, const char* part) { return stateSchemaPartFileAt(s, part, 0); }
+
+const char* stateSchemaPartFileAt(const StateSchema* s, const char* part, int32_t k) {
     for (int32_t i = 0; i < s->partCount; i++) {
         if (strcmp(s->parts[i].name, part) == 0) {
-            return s->partFiles[i];
+            if (k == 0) return s->partFiles[i];
+            for (int32_t j = 0; k > 0 && s->partMore[i][j]; j++) {
+                if (--k == 0) return s->partMore[i][j];
+            }
+            return NULL;
         }
     }
     return NULL;

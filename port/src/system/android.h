@@ -29,8 +29,9 @@ void androidRestart(void);
  * view, *w x *h (XgActivity.cutoutRects); their count, or -1 before the activity has had its
  * window's insets. For the touch pad (touch.c). */
 int androidCutouts(float* rects, int max, float* w, float* h);
-/* XgActivity's method(String arg), no result: e.g. "copyPack", "texture". */
-void androidActivityActionText(const char* method, const char* arg);
+/* XgActivity's method(String arg), no result: e.g. "copyPack", "texture". 1 when the activity has
+ * the method and it returned without an exception (it took arg), else 0. */
+int androidActivityActionText(const char* method, const char* arg);
 /* Start the session Activity and give its status file's path. */
 int androidStartNetplay(const char* const* args, const char* const options[4], const char* region,
                         char* status, size_t size);

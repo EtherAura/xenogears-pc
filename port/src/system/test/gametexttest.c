@@ -3,9 +3,12 @@
  * fonts, codes, the glyphs a source brings, text between two fonts, tables,
  * fingerprints, pack text (tags) and packs on disk; given the retail images
  * (bin/, as tools/port_tests.py passes them), a pack of the US discs' text
- * written and read back must give every text's bytes exactly.
+ * written and read back must give every text's bytes exactly; with both
+ * releases' images, which tables they number alike. A translation's images,
+ * when given (never in bin/): Atelier's French battle words, Helsionium's
+ * German status labels on the US and the JP menu tables.
  *
- *   gametexttest DIR [US-DISC1 [JP-DISC1]]
+ *   gametexttest DIR [US-DISC1 [JP-DISC1 [ATELIER-DISC1|- [HELSIONIUM-DISC1]]]]
  */
 
 #include <SDL3/SDL.h>
@@ -21,6 +24,7 @@ int cdChangeDisc(const char* p) { (void)p; return 0; }
 int cdInsertDisc(const char* p) { (void)p; return 0; }
 double hwNow(void) { return 0; }
 void hwScheduleAt(double when, void (*callback)(void*), void* arg) { (void)when; (void)callback; (void)arg; }
+void hwEventHandler(void (*fn)(void*)) { (void)fn; } /* (swap.c's HW_EVENT_HANDLER) */
 
 /* What gametext_picture.c reaches for in gametext.c: the running release's
  * images (set by pictureExport), no source, no game heap. */
@@ -272,6 +276,66 @@ static void tables(void) {
     const uint8_t field[] = {2, 0, 0, 0, 18, 0, 16, 0, 20, 0, 8, 0, 20, 3, 20, 3, 0x20, 0, 0x21, 0, 0x22, 0};
     CHECK(gtTableParseAnyOrder(field, (int)sizeof(field), &tab) && tab.count == 3);
     CHECK(gtTableEntry(&tab, 1, &len) == field + 16 && gtTableEntry(&tab, 2, &len) == field + 20);
+    /* a source's table fits a running one of as many entries; an empty or unread one never */
+    CHECK(gtTableParse(t, (int)sizeof(t), &tab) && gtTableFits(4, &tab));
+    CHECK(!gtTableFits(3, &tab) && !gtTableFits(5, &tab) && !gtTableFits(4, NULL));
+    tab.count = 0;
+    CHECK(!gtTableFits(0, &tab));
+}
+
+/* The two releases' text tables, disc 1: each key's entries in US and JP. */
+typedef struct {
+    GtKey key[512];
+    int entries[512], count;
+} ReleaseTables;
+
+static void keepEntries(void* user, const GtKey* key, const uint8_t* table, int size) {
+    ReleaseTables* r = user;
+    GtTable t;
+    if (r->count < 512 && gtTableParse(table, size, &t)) {
+        r->key[r->count] = *key;
+        r->entries[r->count++] = t.count;
+    }
+}
+
+/* What the per-table check relies on (gtTableFits): on the retail images,
+ * every text table of the US release has as many entries as the JP one but
+ * battle set 152 (US 61, JP 64), which a source of the other release leaves
+ * to the disc. */
+static void releaseTables(const char* usPath, const char* jpPath) {
+    char why[512];
+    GtImage* us = gtImageOpen(usPath, why, sizeof(why));
+    GtImage* jp = gtImageOpen(jpPath, why, sizeof(why));
+    if (us == NULL || jp == NULL || strcmp(gtImageRegion(us), "US") || strcmp(gtImageRegion(jp), "JP")) {
+        printf("gametexttest: no US and JP disc 1 images: the release tables are skipped\n");
+        gtImageClose(us);
+        gtImageClose(jp);
+        return;
+    }
+    static ReleaseTables a, b;
+    memset(&a, 0, sizeof(a));
+    memset(&b, 0, sizeof(b));
+    gtImageTables(us, keepEntries, &a);
+    gtImageTables(jp, keepEntries, &b);
+    CHECK(a.count > 100 && a.count == b.count);
+    int matched = 0, misfits = 0, set152 = 0;
+    for (int i = 0; i < a.count; i++) {
+        for (int j = 0; j < b.count; j++) {
+            if (memcmp(&a.key[i], &b.key[j], sizeof(GtKey))) continue;
+            matched++;
+            GtTable source = {NULL, 0, a.entries[i]};
+            if (!gtTableFits(b.entries[j], &source)) {
+                misfits++;
+                set152 += a.key[i].kind == GT_KIND_BATTLE_SET && a.key[i].file == 152 && a.entries[i] == 61 &&
+                          b.entries[j] == 64;
+            }
+        }
+    }
+    CHECK(matched == a.count && misfits == 1 && set152 == 1);
+    printf("gametexttest: %d tables in both releases, %d numbered otherwise (battle set 152: %d)\n", matched, misfits,
+           set152);
+    gtImageClose(us);
+    gtImageClose(jp);
 }
 
 static void findTestPack(void* found, const char* id, const char* name) {
@@ -444,7 +508,7 @@ static int roundTrip(const char* dir, const char* discPath) {
     char id[8];
     snprintf(id, sizeof(id), "%s", !strcmp(region, "JP") ? "jp" : "us");
     snprintf(pdir, sizeof(pdir), "%s/packs/%s", dir, id);
-    CHECK(gameTextExport(us, NULL, pdir, region, NULL, NULL, why, sizeof(why)));
+    CHECK(gameTextExport(us, NULL, pdir, region, NULL, why, sizeof(why)));
     GtPack* pack = gtPackLoad(id, why, sizeof(why));
     CHECK(pack != NULL);
     int fontSize, uniCount;
@@ -459,8 +523,7 @@ static int roundTrip(const char* dir, const char* discPath) {
     char imageId[32];
     snprintf(imageId, sizeof(imageId), "%s-image", id);
     snprintf(pdir, sizeof(pdir), "%s/packs/%s", dir, imageId);
-    CHECK(gameTextExportImage(us, NULL, &font, enc.toUni, enc.toUniCount, pdir, region,
-                              NULL, NULL, why, sizeof(why)));
+    CHECK(gameTextExportImage(us, NULL, &font, enc.toUni, enc.toUniCount, pdir, region, NULL, why, sizeof(why)));
     GtPack* imagePack = gtPackLoad(imageId, why, sizeof(why));
     CHECK(imagePack != NULL);
     gtPackLayout(imagePack, &layout);
@@ -619,9 +682,49 @@ static void pictureExport(const char* dir, const char* discPath, const char* ate
     gtImageClose(im);
 }
 
+/* Helsionium's German status labels (gametext_picture.c readStatusLabels), as
+ * a text image's pack keeps them, on the US and on the JP menu table: the
+ * patch's own sprites, and on the JP table its repeated pieces left out. */
+static void germanStatus(const char* dir, const char* usPath, const char* jpPath, const char* germanPath) {
+    char why[512], out[4096], path[4096];
+    GtImage* de = gtImageOpen(germanPath, why, sizeof(why));
+    CHECK(de != NULL && !strcmp(gtImageRegion(de), "US"));
+    const char* running[2] = {usPath, jpPath};
+    for (int jp = 0; jp < 2 && de != NULL; jp++) {
+        GtImage* im = gtImageOpen(running[jp], why, sizeof(why));
+        CHECK(im != NULL && !strcmp(gtImageRegion(im), jp ? "JP" : "US"));
+        if (im == NULL) continue;
+        retailImages[0] = im;
+        snprintf(out, sizeof(out), "%s/german-status-%s", dir, jp ? "jp" : "us");
+        snprintf(path, sizeof(path), "%s/pictures/menu/1/1/3.member", out);
+        SDL_RemovePath(path);
+        CHECK(gtPictureExport(de, NULL, out, 1) > 0);
+        size_t bytes = 0;
+        uint8_t* file = SDL_LoadFile(path, &bytes);
+        s32 labels[PC_STATUS_LABEL_COUNT];
+        CHECK(file != NULL && bytes > 32 && pcGameTextStatusLabels(file + 32, labels));
+        if (file != NULL && bytes > 32 && pcGameTextStatusLabels(file + 32, labels)) {
+            /* "Level" "Erfahr." "Nächster Level", then a Gear's */
+            static const s32 top[13] = {0x47, 0x48, 0x4D, 0x4E, 0x4F, 0x49, 0x4A, 0x4B, 0x4C, 0x4C, 0x47, 0x48, 0x48};
+            for (int g = 0; g < 2; g++) {
+                for (int i = 0; i < 13; i++) {
+                    s32 want = jp && (i == 9 || i == 12) ? 0xFFFF : top[i];
+                    CHECK(labels[g * 24 + i] == want);
+                }
+            }
+            /* a Gear's two repeats of label 39 at its own place */
+            CHECK(labels[44] == (jp ? 0xFFFF : 0x3E) && labels[45] == (jp ? 0xFFFF : 0x3E) && labels[39] == 0x3E);
+        }
+        SDL_free(file);
+        retailImages[0] = NULL;
+        gtImageClose(im);
+    }
+    gtImageClose(de);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: gametexttest DIR [US-DISC1 [JP-DISC1 [ATELIER-DISC1]]]\n");
+        fprintf(stderr, "usage: gametexttest DIR [US-DISC1 [JP-DISC1 [ATELIER-DISC1|- [HELSIONIUM-DISC1]]]]\n");
         return 2;
     }
     SDL_CreateDirectory(argv[1]);
@@ -635,7 +738,9 @@ int main(int argc, char** argv) {
     pictureSnapshots();
     statusLabels();
     for (int i = 2; i < argc && i <= 3; i++) roundTrip(argv[1], argv[i]); /* US disc 1, JP disc 1 */
-    if (argc > 2) pictureExport(argv[1], argv[2], argc > 4 ? argv[4] : NULL);
+    if (argc > 3) releaseTables(argv[2], argv[3]);
+    if (argc > 2) pictureExport(argv[1], argv[2], argc > 4 && strcmp(argv[4], "-") ? argv[4] : NULL);
+    if (argc > 5) germanStatus(argv[1], argv[2], argv[3], argv[5]);
     snapshotCapacity();
     printf("gametexttest: %d checks, %d failed\n", checks, failed);
     return failed != 0;

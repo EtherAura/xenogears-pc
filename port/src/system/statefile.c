@@ -20,6 +20,7 @@
 #define _CRT_RAND_S /* rand_s: the system's random source (the state key) */
 #endif
 #include "statefile.h"
+#include "env.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -69,13 +70,65 @@ static const IMAGE_NT_HEADERS* peHeaders(const unsigned char** base) {
     return (const IMAGE_NT_HEADERS*)(*base + dos->e_lfanew);
 }
 
-static int computeId(uint64_t* a, uint64_t* b) {
+/* The executable's section table, whole (peTableInit): -1 when it could not be had. */
+static const IMAGE_SECTION_HEADER* peTable;
+static int peCount = -1;
+
+/* The table as loaded where the headers' pages hold it all, else read from the executable's file: the loader
+ * maps the headers only up to the first section, and an unstripped executable of many sections (both engines
+ * with their debug sections: 97) has a table running past it, the end of it then the code's bytes (the image
+ * id wrong: "read from another image", and the build id and stateImageReadable read garbage). The file's COFF
+ * header and the entries the pages do hold must be the loaded ones (the same file; not the optional header,
+ * whose ImageBase a loader may set to where it put the image). Before main, on one thread. */
+static void peTableInit(void) {
     const unsigned char* base;
     const IMAGE_NT_HEADERS* nt = peHeaders(&base);
     const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    int n = nt->FileHeader.NumberOfSections;
+    size_t at = (size_t)((const unsigned char*)sec - base), size = (size_t)n * sizeof *sec;
+    size_t mapped = nt->OptionalHeader.SizeOfHeaders;
+    if (n > 0 && sec[0].VirtualAddress < mapped) {
+        mapped = sec[0].VirtualAddress; /* (the table is in address order: the first section is the lowest) */
+    }
+    if (at + size <= mapped) {
+        peTable = sec;
+        peCount = n;
+        return;
+    }
+    wchar_t path[1024];
+    DWORD len = GetModuleFileNameW(NULL, path, (DWORD)(sizeof path / sizeof path[0]));
+    HANDLE f = len > 0 && len < sizeof path / sizeof path[0]
+                   ? CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL)
+                   : INVALID_HANDLE_VALUE;
+    unsigned char* bytes = f != INVALID_HANDLE_VALUE ? malloc(at + size) : NULL;
+    DWORD got = 0;
+    size_t coff = (size_t)((const unsigned char*)&nt->FileHeader - base);
+    size_t held = mapped > at ? (mapped - at) / sizeof *sec : 0; /* (the entries the pages do hold) */
+    int ok = bytes != NULL && at + size <= 0xFFFFFFFFu && ReadFile(f, bytes, (DWORD)(at + size), &got, NULL) &&
+             got == at + size && memcmp(bytes + coff, &nt->FileHeader, sizeof nt->FileHeader) == 0 &&
+             memcmp(bytes + at, sec, held * sizeof *sec) == 0;
+    if (f != INVALID_HANDLE_VALUE) {
+        CloseHandle(f);
+    }
+    if (ok) {
+        peTable = (const IMAGE_SECTION_HEADER*)(bytes + at);
+        peCount = n;
+    } else {
+        free(bytes);
+    }
+}
+
+static int computeId(uint64_t* a, uint64_t* b) {
+    const unsigned char* base;
+    peHeaders(&base);
+    const IMAGE_SECTION_HEADER* sec = peTable;
+    if (peCount < 0) {
+        return 0;
+    }
     uint64_t imageBase = (uint64_t)(uintptr_t)base;
     idMix(a, b, &imageBase, sizeof(imageBase));
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+    for (int i = 0; i < peCount; i++) {
         uint32_t where[3] = {sec[i].VirtualAddress, sec[i].Misc.VirtualSize, sec[i].Characteristics};
         idMix(a, b, sec[i].Name, 8);
         idMix(a, b, where, sizeof(where));
@@ -93,10 +146,13 @@ static int computeId(uint64_t* a, uint64_t* b) {
 static int computeImageId(uint64_t* a, uint64_t* b) {
     const unsigned char* base;
     const IMAGE_NT_HEADERS* nt = peHeaders(&base);
-    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    const IMAGE_SECTION_HEADER* sec = peTable;
+    if (peCount < 0) {
+        return 0;
+    }
     uint64_t preferred = (uint64_t)nt->OptionalHeader.ImageBase;
     idMix(a, b, &preferred, sizeof(preferred));
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+    for (int i = 0; i < peCount; i++) {
         if (sec[i].Characteristics & IMAGE_SCN_MEM_DISCARDABLE) {
             continue;
         }
@@ -115,15 +171,16 @@ __attribute__((constructor)) static void imageBiasInit(void) {
     const unsigned char* base;
     const IMAGE_NT_HEADERS* nt = peHeaders(&base);
     imageBias = (uintptr_t)base - (uintptr_t)nt->OptionalHeader.ImageBase;
+    peTableInit();
 }
 
 /* Whether [lo, hi) lies in one readable section of this executable as loaded. */
 int stateImageReadable(uint64_t lo, uint64_t hi) {
     const unsigned char* base;
-    const IMAGE_NT_HEADERS* nt = peHeaders(&base);
-    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    peHeaders(&base);
+    const IMAGE_SECTION_HEADER* sec = peTable;
     if (hi < lo) return 0;
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+    for (int i = 0; i < peCount; i++) {
         uint64_t at = (uint64_t)(uintptr_t)base + sec[i].VirtualAddress;
         if ((sec[i].Characteristics & IMAGE_SCN_MEM_READ) && lo >= at && hi <= at + sec[i].Misc.VirtualSize) {
             return 1;
@@ -285,7 +342,7 @@ const char* stateAppVersion(void) {
     if (!known) {
         known = 1;
         char full[128];
-        const char* v = getenv("XG_APP_VERSION");
+        const char* v = envText("XG_APP_VERSION");
         snprintf(full, sizeof full, "%s", v != NULL ? v : "");
         char* dot = strstr(full, ".changes"); /* a development build's mark: no room for it */
         if (dot != NULL) *dot = '\0';
@@ -567,8 +624,8 @@ static int randomBytes(uint8_t* out, size_t n) {
 
 /* Where the key file is; 0 for none (XG_STATE_KEY=none, or no folder). */
 static int keyPath(char* out, size_t size) {
-    const char* env = getenv("XG_STATE_KEY");
-    if (env != NULL && env[0] != '\0') {
+    const char* env = envText("XG_STATE_KEY");
+    if (env != NULL) {
         if (strcmp(env, "none") == 0) {
             return 0;
         }
@@ -605,7 +662,8 @@ static int keyPath(char* out, size_t size) {
 
 #ifndef _WIN32
 /* The key file's 32 bytes, when it is a regular file of the user's that no one else may read or
- * write. 1 read; 0 none there; -1 there but unusable (why). */
+ * write. 1 read; 0 none there; -1 there but unusable (why); -2 shorter than a key (why): damaged,
+ * or another process's that it is still writing (keyWrite's in-place way). */
 static int keyRead(const char* path, uint8_t key[KEY_SIZE], const char** why) {
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
@@ -613,13 +671,14 @@ static int keyRead(const char* path, uint8_t key[KEY_SIZE], const char** why) {
         return errno == ENOENT ? 0 : -1;
     }
     struct stat st;
-    int got = 0;
+    int got = 0, cut = 0;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
         *why = "it is not a file";
     } else if (st.st_uid != geteuid() || (st.st_mode & 077) != 0) {
         *why = "others may read or change it";
     } else if (st.st_size != KEY_SIZE) {
         *why = "it is damaged";
+        cut = st.st_size < KEY_SIZE;
     } else {
         while (got < KEY_SIZE) {
             ssize_t r = read(fd, key + got, (size_t)(KEY_SIZE - got));
@@ -629,23 +688,65 @@ static int keyRead(const char* path, uint8_t key[KEY_SIZE], const char** why) {
         *why = got == KEY_SIZE ? "" : "it cannot be read";
     }
     close(fd);
-    return got == KEY_SIZE ? 1 : -1;
+    return got == KEY_SIZE ? 1 : cut ? -2 : -1;
 }
 
-/* A new key file (only the user may read it), made whole and flushed before it takes its name;
- * `replace`: over one that is there. 1 made; 0 another process made one first (read that one). */
-static int keyWrite(const char* path, const uint8_t key[KEY_SIZE], int replace) {
-    char tmp[1150];
-    snprintf(tmp, sizeof tmp, "%s.%ld.tmp", path, (long)getpid());
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+/* keyRead, giving a key file shorter than a key half a second to be finished by the process
+ * writing it in place (keyWrite) before it counts as damaged. 1 read; 0 none there; -1 unusable. */
+static int keyReadSettled(const char* path, uint8_t key[KEY_SIZE], const char** why) {
+    int r = keyRead(path, key, why);
+    for (int wait = 0; r == -2 && wait < 50; wait++) {
+        SDL_Delay(10);
+        r = keyRead(path, key, why);
+    }
+    return r == -2 ? -1 : r;
+}
+
+/* The key into fd, which only the user may read, flushed; closes fd (none: 0). */
+static int keyFill(int fd, const uint8_t key[KEY_SIZE]) {
     if (fd < 0) {
         return 0;
     }
     int ok = fchmod(fd, 0600) == 0 && write(fd, key, KEY_SIZE) == KEY_SIZE && fsync(fd) == 0;
-    ok = close(fd) == 0 && ok;
-    /* link() fails when the name is taken: of two processes making the first key, one wins */
-    ok = ok && (replace ? rename(tmp, path) == 0 : link(tmp, path) == 0);
-    unlink(tmp);
+    return close(fd) == 0 && ok;
+}
+
+#if defined(__linux__) && defined(RENAME_NOREPLACE) && (!defined(__ANDROID__) || __ANDROID_API__ >= 30)
+#define KEY_NOREPLACE 1 /* renameat2 (glibc 2.28, Android 11) */
+#endif
+
+/* A new key file (only the user may read it); `replace`: over the one that is there. 1 made; 0 not
+ * (another process made one first: read that one). Of two processes making the first key, one
+ * wins: the key, made whole and flushed under a name of its own, takes the file's name only while
+ * no file has it (renameat2 RENAME_NOREPLACE; not link(), which SELinux refuses an Android app,
+ * xg-89ft.86). Where that cannot be (another system, or a file system without it), the key is
+ * written in place into a file only one process can create (O_EXCL); a reader that meets it short
+ * waits for it (keyReadSettled), and one a crash left short is replaced at the next start. */
+static int keyWrite(const char* path, const uint8_t key[KEY_SIZE], int replace) {
+    int ok = 0, taken = 0;
+#ifdef KEY_NOREPLACE
+    int whole = 1;
+#else
+    int whole = replace;
+#endif
+    if (whole) {
+        char tmp[1150];
+        snprintf(tmp, sizeof tmp, "%s.%ld.tmp", path, (long)getpid());
+        ok = keyFill(open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600), key);
+        if (ok && replace) {
+            ok = rename(tmp, path) == 0;
+        }
+#ifdef KEY_NOREPLACE
+        else if (ok) {
+            ok = renameat2(AT_FDCWD, tmp, AT_FDCWD, path, RENAME_NOREPLACE) == 0;
+            taken = !ok && errno == EEXIST;
+        }
+#endif
+        unlink(tmp);
+    }
+    if (!ok && !replace && !taken) {
+        ok = keyFill(open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600), key);
+    }
     if (ok) {
         stateFileSyncFolder(path);
     }
@@ -680,7 +781,7 @@ static void keyLoad(void) {
         SDL_free(data);
 #else
         const char* why = "";
-        int r = keyRead(path, mac.key, &why); /* (a key file appears whole: keyWrite) */
+        int r = keyReadSettled(path, mac.key, &why);
         if (r == 1) {
             mac.persistent = 1;
         } else if (randomBytes(mac.key, KEY_SIZE)) {
@@ -689,7 +790,7 @@ static void keyLoad(void) {
             }
             if (keyWrite(path, mac.key, r == -1)) {
                 mac.persistent = 1;
-            } else if (r == 0 && keyRead(path, mac.key, &why) == 1) {
+            } else if (r == 0 && keyReadSettled(path, mac.key, &why) == 1) {
                 mac.persistent = 1; /* another process's, made meanwhile */
             }
         }
@@ -1359,9 +1460,9 @@ const char* stateDir(void) {
     static int known;
     if (!known) {
         known = 1;
-        const char* env = getenv("XG_STATE_DIR");
+        const char* env = envText("XG_STATE_DIR");
         const char* settings = settingsPath();
-        if (env != NULL && env[0] != '\0') {
+        if (env != NULL) {
             snprintf(dir, sizeof dir, "%s", env);
         } else if (settings != NULL && settings[0] != '\0') {
             snprintf(dir, sizeof dir, "%s", settings);

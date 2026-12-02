@@ -126,7 +126,7 @@
 #   state-compat save states between releases (tools/state_compat.py, xg-htn.60.5): every
 #               earlier canonical release's corpus ($XG_STATE_CORPORA, default
 #               work/state-corpus: made by tools/state_corpus.py release) loads in the
-#               US, Enhanced and JP builds above, and those builds' own corpus (made in
+#               state gates' builds (below), and those builds' own corpus (made in
 #               $XG_STATE_COMPAT_WORK) loads in each earlier release's executables (its
 #               Linux tarball, cached in /mnt/Games/scratch/xg-release-cache): no refusal,
 #               no crash, the invariant and sweep logs of 600 vblanks the writer's. Passes
@@ -134,17 +134,27 @@
 #               1-1.5 min per earlier release run in full: the first canonical release and the
 #               $XG_STATE_COMPAT_FULL (3) most recent, the ones between sampled
 #               ($XG_STATE_COMPAT_SAMPLE, 8 cases per configuration and direction, about 15 s
-#               each); skipped when no build has a state schema
+#               each); skipped without release corpora, and as the state gates' builds say
 #   state-untyped pointers no annotation types (tools/state_untyped.py, xg-ety3): each corpus
-#               case (tools/state_corpus.py's) saved in two layouts 16 MiB apart (build/pc/schema
-#               and schema2 for the US Original, $XG_UNTYPED_LAYOUTS/<config>-a and -b for the
-#               US Enhanced, JP Original and JP Enhanced: work/canon/untyped_layouts.sh), each
-#               built first; every word that moves by the shift where the converter would not
-#               move it, and the source's allocations of pointer-holding types that name none.
-#               Zero findings is the pass (reviewed leftovers: tools/state_untyped_allow.txt).
-#               A full run is about 4 min (128 cases); the gate samples
-#               $XG_STATE_UNTYPED_SAMPLE (10) cases per configuration, the three battle command
-#               menus always (about 1.5 min); "all" for every case. Skipped without layouts
+#               case (tools/state_corpus.py's) saved twice by each of the state gates' builds,
+#               each run at an address of its own (--aslr: the shift is the difference of the
+#               two load biases); every word that moves by the shift where the converter would
+#               not move it, and the source's allocations of pointer-holding types that name
+#               none. Zero findings is the pass (reviewed leftovers:
+#               tools/state_untyped_allow.txt). The gate samples $XG_STATE_UNTYPED_SAMPLE (10)
+#               cases per configuration, the three battle command menus always; "all" for every
+#               case. The fixed layouts 16 MiB apart (build/pc/schema and schema2,
+#               work/canon/untyped_layouts.sh) are tools/state_untyped.py without --aslr, by hand.
+#               Skipped as the state gates' builds say
+#               The state gates' builds (xg-89ft.12): build/pc/gates-pie (US Original),
+#               gates-pie-enhanced (US Enhanced) and gates-pie-jp (JP Original), Release with
+#               extras and -DXG_PIE=ON: position-independent, as every Linux release is, so each
+#               run of them lands where the system's address randomisation puts it, as a
+#               player's does (the two tools' --aslr checks that). Configured on first use and
+#               built here, holding each folder's lock, only for a state gate that runs. Both
+#               gates skip where address randomisation is off (kernel.randomize_va_space 0,
+#               setarch -R), where a build is not configured, or where none has a state schema;
+#               a build that does not link fails both
 #   payload-android  the payload gate on each Android game library built in
 #               build/android (tools/build_android.sh); skipped when none is
 #   beetle-capture frame-boundary capture regressions, without a core or discs
@@ -199,8 +209,9 @@
 #               are met here (tools/tool_tests.py: a configured build, the disc images, a C
 #               compiler...); the ones it cannot run are listed as skipped, with the tests
 #   configure, configure-jp, configure-updater, configure-enhanced, configure-enhanced-jp,
-#   configure-both  only on a failure: the gates' own build could not be configured (every
-#               gate on it then skips)
+#   configure-both, configure-pie, configure-pie-enhanced, configure-pie-jp  only on a
+#               failure: the gates' own build could not be configured (every gate on it then
+#               skips)
 #
 # Every configure and cmake --build of a build folder here (and in tools/port_tests.py and
 # tools/tool_tests.py) holds that folder's lock (tools/build_lock.py): runs that share one
@@ -358,6 +369,54 @@ no_build() {
     fi
 }
 
+# pie_build SUFFIX DIR CMAKE_OPTION...: one of the state gates' position-independent builds (below), configured
+# on first use (configure_default: a failure is the gate configure-pieSUFFIX's) and built holding its lock (the
+# gates run what is there). DIR joins pie_ready when it links; else pie_skip (not configured) or pie_fail (it
+# did not link) says why, each keeping its first reason.
+pie_build() {
+    local suffix=$1 dir=$2 log line
+    shift 2
+    log="$OUT/pie-build$suffix.txt"
+    configure_default "configure-pie$suffix" "$dir" -DCMAKE_BUILD_TYPE=Release -DXG_EXTRAS=ON -DXG_PIE=ON "$@"
+    if [ ! -f "$dir/CMakeCache.txt" ]; then
+        [ -n "$pie_skip" ] || pie_skip=$(no_build "$dir" "-pie$suffix")
+    elif locked "$dir" cmake --build "$dir" --target xenogears > "$log" 2>&1; then
+        pie_ready+=("$dir")
+    else
+        line=$(grep -m1 -E 'error:|undefined reference' "$log" || grep -m1 '^pc_link:' "$log" || grep -m1 'FAILED' "$log" ||
+            tail -1 "$log")
+        [ -n "$pie_fail" ] || pie_fail="build: $(cut -c1-200 <<< "$line") (${log#"$ROOT"/})"
+    fi
+}
+
+# pie_builds: the state gates' builds (PIE_BUILD, PIE_BUILD_ENHANCED, PIE_BUILD_JP) made ready for the state
+# gates that run: none where nothing is randomised (kernel.randomize_va_space 0, setarch -R: statecheck.py
+# randomisation_off), where both skip, and none for state-compat alone without release corpora ($corpora).
+pie_builds() {
+    local off
+    off=$(cd tools && "$PY" -c 'import statecheck as s; print(s.randomisation_off() or "")' 2> /dev/null)
+    if [ -n "$off" ]; then
+        pie_skip="address randomisation is off here ($off); the state gates run at random addresses"
+    elif want state-untyped || compgen -G "$corpora/*/manifest.json" > /dev/null; then
+        pie_build "" "$PIE_BUILD" -DXG_VERSION=US
+        pie_build -enhanced "$PIE_BUILD_ENHANCED" -DXG_VERSION=US -DXG_ENGINE=enhanced
+        pie_build -jp "$PIE_BUILD_JP" -DXG_VERSION=JP
+    fi
+}
+
+# pie_unready NAME: when the state gate NAME cannot run on those builds, its verdict (a skip, or a failure when
+# one did not link) and status 0; else status 1.
+pie_unready() {
+    if [ -n "$pie_fail" ]; then
+        record "$1" 1 "$pie_fail"
+    elif [ -n "$pie_skip" ]; then
+        skip "$1" "$pie_skip"
+    else
+        return 1
+    fi
+    return 0
+}
+
 if [ "$NINJA" = 1 ] && want ninja; then
     if command -v ninja > /dev/null && [ -f build.ninja ]; then
         flock "$LOCK" ninja ${XG_YIELD_JOBS:+-j "$XG_YIELD_JOBS"} > "$OUT/ninja.txt" 2>&1
@@ -447,7 +506,7 @@ gate tool-manifest "$PY" tools/tool_tests.py --check
 # The default test build is the gates' own (the tests build the executable
 # too, and build/pc/release is the user's launcher).
 if [ "$TESTS" = 1 ] && [ -z "${XG_TEST_BUILD:-}" ] &&
-    want port-tests payload statevars tailcheck state-compat tool-tests; then
+    want port-tests payload statevars tailcheck tool-tests; then
     configure_default configure "$TEST_BUILD" -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US -DXG_EXTRAS=ON
 fi
 
@@ -507,7 +566,7 @@ fi
 
 # The JP executable: pc_link with the JP symbol files and layouts (only a JP
 # build runs it), then its payload.
-if [ "$TESTS" = 1 ] && [ -z "${XG_TEST_BUILD_JP:-}" ] && want port-jp payload-jp tailcheck state-compat tool-tests; then
+if [ "$TESTS" = 1 ] && [ -z "${XG_TEST_BUILD_JP:-}" ] && want port-jp payload-jp tailcheck tool-tests; then
     configure_default configure-jp "$TEST_BUILD_JP" -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=JP -DXG_EXTRAS=ON
 fi
 if [ "$TESTS" = 1 ] && [ -f "$TEST_BUILD_JP/CMakeCache.txt" ] && want port-jp payload-jp; then
@@ -555,7 +614,7 @@ fi
 
 # The Enhanced engine (engine/, docs/ENGINE_PLAN.md): the game C the other builds never
 # compile, with its own copies of the headers. It links, then the payload gate on it.
-if [ "$TESTS" = 1 ] && [ -z "${XG_ENHANCED_BUILD:-}" ] && want enhanced payload-enhanced tailcheck state-compat tool-tests; then
+if [ "$TESTS" = 1 ] && [ -z "${XG_ENHANCED_BUILD:-}" ] && want enhanced payload-enhanced tailcheck tool-tests; then
     configure_default configure-enhanced "$ENHANCED_BUILD" -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US -DXG_EXTRAS=ON \
         -DXG_ENGINE=enhanced
 fi
@@ -636,15 +695,29 @@ else
     skip stubcheck "no configured build in $TEST_BUILD, $TEST_BUILD_JP or $ENHANCED_BUILD"
 fi
 
-# Canonical save states between releases: the builds above (each with its state_schema.json) against
-# every earlier canonical release's corpus, both ways. Its runs and the builds' corpus in scratch of
-# this output folder's own, off the root disk when there is room for it elsewhere. Where the corpora
-# are (a release made them here), the whole canonical history must be: --require-history, as the
-# publisher's verify runs it; a checkout without them (another clone, a worktree, the public tree)
-# skips, saying so, rather than passing on nothing.
+# The state gates' own builds (xg-89ft.12): position-independent (-DXG_PIE=ON), as every Linux release is, so
+# that each run of them lands where the system's address randomisation puts it, as a player's does, which both
+# tools' --aslr checks. One engine each, as the builds above: US Original, US Enhanced, JP Original (pie_builds).
+PIE_BUILD=build/pc/gates-pie
+PIE_BUILD_ENHANCED=build/pc/gates-pie-enhanced
+PIE_BUILD_JP=build/pc/gates-pie-jp
+pie_ready=()
+pie_skip=""
+pie_fail=""
+corpora="${XG_STATE_CORPORA:-work/state-corpus}"
+if [ "$TESTS" = 1 ] && want state-compat state-untyped; then
+    pie_builds
+fi
+
+# Canonical save states between releases: the state gates' builds (each with its state_schema.json), at random
+# addresses, against every earlier canonical release's corpus, both ways. Its runs and the builds' corpus in
+# scratch of this output folder's own, off the root disk when there is room for it elsewhere. Where the corpora
+# are (a release made them here), the whole canonical history must be: --require-history, as the publisher's
+# verify runs it; a checkout without them (another clone, a worktree, the public tree) skips, saying so, rather
+# than passing on nothing.
 if [ "$TESTS" = 1 ] && want state-compat; then
     compat_new=()
-    for b in "$TEST_BUILD" "$ENHANCED_BUILD" "$TEST_BUILD_JP"; do
+    for b in "${pie_ready[@]}"; do
         [ -f "$b/state_schema.json" ] && compat_new+=(--new "$b")
     done
     compat_work="${XG_STATE_COMPAT_WORK:-}"
@@ -655,21 +728,23 @@ if [ "$TESTS" = 1 ] && want state-compat; then
             compat_work="$OUT/state-compat"
         fi
     fi
-    corpora="${XG_STATE_CORPORA:-work/state-corpus}"
-    if [ ${#compat_new[@]} -eq 0 ]; then
-        skip state-compat "no build with a state schema in $TEST_BUILD, $ENHANCED_BUILD or $TEST_BUILD_JP"
-    elif ! compgen -G "$corpora/*/manifest.json" > /dev/null; then
+    if ! compgen -G "$corpora/*/manifest.json" > /dev/null; then
         skip state-compat "no release corpora in $corpora (tools/state_corpus.py release makes them; XG_STATE_CORPORA)"
+    elif pie_unready state-compat; then
+        :
+    elif [ ${#compat_new[@]} -eq 0 ]; then
+        skip state-compat "no build with a state schema in $PIE_BUILD, $PIE_BUILD_ENHANCED or $PIE_BUILD_JP"
     else
-        gate state-compat "$PY" tools/state_compat.py --corpora "$corpora" --require-history \
+        gate state-compat "$PY" tools/state_compat.py --aslr --corpora "$corpora" --require-history \
             "${compat_new[@]}" --work "$compat_work" --sample "${XG_STATE_COMPAT_SAMPLE:-8}" \
             --full "${XG_STATE_COMPAT_FULL:-3}" \
             --report "$OUT/state-compat.json"
     fi
 fi
 
-# Pointers in untyped memory across two layouts (each layout built first), a sample of the corpus'
-# cases unless XG_STATE_UNTYPED_SAMPLE=all; its runs in scratch of this output folder's own.
+# Pointers in untyped memory: each of the state gates' builds (each with its state_schema.json.gz) against itself,
+# its two runs of a case at two random addresses, a sample of the corpus' cases unless
+# XG_STATE_UNTYPED_SAMPLE=all; its runs in scratch of this output folder's own.
 if [ "$TESTS" = 1 ] && want state-untyped; then
     untyped_sample=(--sample "${XG_STATE_UNTYPED_SAMPLE:-10}")
     [ "${XG_STATE_UNTYPED_SAMPLE:-}" = all ] && untyped_sample=()
@@ -678,8 +753,18 @@ if [ "$TESTS" = 1 ] && want state-untyped; then
     else
         untyped_work="$OUT/state-untyped"
     fi
-    gate state-untyped "$PY" tools/state_untyped.py --build "${untyped_sample[@]}" --work "$untyped_work" \
-        --report "$OUT/state-untyped.json"
+    untyped_builds=()
+    for b in "${pie_ready[@]}"; do
+        [ -f "$b/state_schema.json.gz" ] && untyped_builds+=(--aslr "$b")
+    done
+    if pie_unready state-untyped; then
+        :
+    elif [ ${#untyped_builds[@]} -eq 0 ]; then
+        skip state-untyped "no build with a state schema in $PIE_BUILD, $PIE_BUILD_ENHANCED or $PIE_BUILD_JP"
+    else
+        gate state-untyped "$PY" tools/state_untyped.py "${untyped_builds[@]}" "${untyped_sample[@]}" \
+            --work "$untyped_work" --report "$OUT/state-untyped.json"
+    fi
 fi
 
 # The Android game libraries (tools/build_android.sh), when built in this tree: what an APK

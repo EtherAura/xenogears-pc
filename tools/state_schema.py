@@ -526,6 +526,29 @@ def parse_value(v: str):
     return v
 
 
+# clang names a lambda's type and an unnamed struct by where it is ("(lambda at /home/.../port/src/ui/l10n.cpp:12:3)"),
+# in the type's name and in every function and signature naming it (xg-89ft.87)
+PLACE_NAME = re.compile(r"\(((?:lambda|unnamed|anonymous)[\w ]*) at (/[^:()]*)")
+
+
+def dist_path(path: str, build: str) -> str:
+    """A source's absolute path as a build to hand out names it (port/CMakeLists.txt XG_DIST's -ffile-prefix-map):
+    the build folder's as build/, the repository's and the home's relative to them (a home shorter than /home/x
+    left alone, as there). A development build's schema then names a lambda as that one's does, with no path of
+    this machine in it, which --verify refuses."""
+    home = os.path.expanduser("~")
+    for prefix, to in ((build, "build/"), (str(ROOT), ""), (home if len(home) > 6 else "", "")):
+        for p in dict.fromkeys((prefix.rstrip("/"), real_path(prefix) if prefix else "")):
+            if p and path.startswith(p + "/"):
+                return to + path[len(p) + 1:]
+    return path
+
+
+def place_names(name: str, build: str) -> str:
+    """A name with the places clang writes in it ("(lambda at /home/...:12:3)") as dist_path has them."""
+    return PLACE_NAME.sub(lambda p: f"({p.group(1)} at {dist_path(p.group(2), build)}", name) if " at /" in name else name
+
+
 def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS, comp_dir: str | None = None) -> dict:
     """offset -> {tag, attrs, children, parent}; only the tags (keep) and attributes a schema needs, and only
     the compile units of this repository (the game C, the port) and of the build (the generated sources, gen/,
@@ -584,6 +607,8 @@ def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS, comp_dir: str 
                 # by its real path: a tree reached through a symbolic link (a worktree parked on another disk)
                 # names its files by the link, and ROOT and the build are resolved
                 v = real_path(v)
+            elif a.group(1) == "DW_AT_name" and isinstance(v, str):
+                v = place_names(v, gen)
             cur["attrs"][a.group(1)] = v
             if cur["tag"] == "DW_TAG_compile_unit" and a.group(1) == "DW_AT_comp_dir" and comp_dir is not None:
                 cu_ours = (real_path(v) if isinstance(v, str) and v.startswith("/") else v) == comp_dir
@@ -1025,12 +1050,21 @@ def nm_tool(exe: Path) -> list[str]:
 def symbols(exe: Path) -> list[list]:
     """Every defined symbol, [name, address, size, nm kind]: a state names functions and constants by them,
     and a build converting another build's state has only that build's schema (no executable). COFF symbols
-    have no sizes (0 here; the variables' from DWARF are filled in by main)."""
+    have no sizes (0 here; the variables' from DWARF are filled in by main). Not a thread's variable (ELF STT_TLS:
+    disc.c's _Thread_local lastError), whose value is an offset into each thread's block, no address of the image
+    (nm shows it as one: lastError.lto_priv.0 at 0)."""
+    tls = set()
+    if not is_pe(exe):  # (MinGW's thread variables are emulated: __emutls_v.<name>, an ordinary variable)
+        for line in subprocess.run(["readelf", "-sW", str(exe)], capture_output=True, text=True).stdout.splitlines():
+            f = line.split()
+            if len(f) >= 8 and f[3] == "TLS" and f[0].endswith(":"):
+                tls.add((f[7], int(f[1], 16)))
     rows = []
     for line in subprocess.run(nm_tool(exe) + ["-n", "-S", "--defined-only", str(exe)], capture_output=True,
                                text=True).stdout.splitlines():
         m = re.match(r"([0-9a-f]+) (?:([0-9a-f]+) )?(\S) (\S+)$", line)
-        if m and m.group(3) != "N":  # (COFF: symbols of the debug sections, which stripping removes)
+        # (N, COFF: symbols of the debug sections, which stripping removes)
+        if m and m.group(3) != "N" and (m.group(4), int(m.group(1), 16)) not in tls:
             rows.append([m.group(4), int(m.group(1), 16), int(m.group(2) or "0", 16), m.group(3)])
     return rows
 
@@ -1626,14 +1660,20 @@ def main() -> int:
         rel = f.split("/port/src/", 1)[1] if "/port/src/" in f else None
         variables.append({"name": name, "addr": addr, "type": a.get("DW_AT_type"), "size": types.size(a.get("DW_AT_type")),
                           "module": mod, "section": kind, "file": f, "platform": rel,
+                          "external": a.get("DW_AT_external") is True,
                           "retail": retail_of(mod, name) if mod else None, "const": is_const(a.get("DW_AT_type"))})
 
     # The generated sources define the asm-defined data as byte arrays (gen/: u8 gameState[0x2358]); the
     # headers declare their real types. A declaration's type of the same size is the one to encode by.
     # (A clang image's: GCC's reading of the game C, as the image's own types: clang_declared.)
+    # Only a global's: an extern declaration (DW_AT_declaration) names it in every file, and a definition is
+    # retyped by one only when it is a global itself (DW_AT_external). A static of the same name in another
+    # file is another variable: LTO's abstract entry of one (no location either: ui/sections.cpp's
+    # const char* names[2]) once made Battling's static u8 names[2][8] two pointers (xg-89ft.89).
     declared = gcc_declared if gcc_declared is not None else defaultdict(list)
     for off, d in dies.items() if gcc_declared is None else ():
-        if d["tag"] == "DW_TAG_variable" and "DW_AT_location" not in d["attrs"] and d["attrs"].get("DW_AT_name"):
+        if d["tag"] == "DW_TAG_variable" and d["attrs"].get("DW_AT_declaration") is True and \
+                "DW_AT_location" not in d["attrs"] and d["attrs"].get("DW_AT_name"):
             t = d["attrs"].get("DW_AT_type")
             if t is not None:
                 declared[d["attrs"]["DW_AT_name"]].append(t)
@@ -1675,6 +1715,8 @@ def main() -> int:
     retyped = 0
     for v in variables:
         t = v["defined"] = v["type"]
+        if not v["external"]:  # (a static: its own definition's type)
+            continue
         st = dies.get(types.strip(t)) if t is not None else None
         if st is not None and st["tag"] == "DW_TAG_base_type":
             for cand in declared.get(v["name"], []):
@@ -2031,6 +2073,23 @@ def main() -> int:
     for pname, fn in re.findall(r'\{"(\w+)",\s*(\w+StateIo)\}', parts_src):
         if fn in io_decl:
             part_files[pname] = io_decl[fn]
+    # A part's StateIo may call another file's (battleSpeedStateIo: fieldSpeedStateIo), whose variables are saved
+    # under the part's tags ("battlespeed.fieldMovie"): the files a part's tags also name variables of, in the
+    # order they are reached. No other file's: a tag naming none of theirs (a local copy saved, quit_at.c's at) is
+    # no variable of the schema's (statecanon.py part_target), not one of that name elsewhere (xg-89ft.89).
+    part_more = {}
+    for pname, file in part_files.items():
+        seen, todo = [file], [file]
+        while todo:
+            path = ROOT / "port/src" / todo.pop(0)
+            text = path.read_text(errors="replace") if path.is_file() else ""
+            for fn in re.findall(r"\b(\w+StateIo)\s*\(\s*\w+\s*\)\s*;", text):
+                f2 = io_decl.get(fn)
+                if f2 is not None and f2 not in seen:
+                    seen.append(f2)
+                    todo.append(f2)
+        if len(seen) > 1:
+            part_more[pname] = seen[1:]
 
     syms = symbols(exe)
     if ranges is not None:  # one engine's of an image with both: the names its part of the image defines
@@ -2107,6 +2166,8 @@ def main() -> int:
          **({"const": True} if v["const"] else {})}
         for v in variables if v["module"] or v["platform"]],
         "types": table, "type_names": type_names, "parts": part_files, "retyped": retyped,
+        # the other files whose variables a part's tags name, by part (a part absent, or a schema without it: none)
+        "part_more": part_more,
         # where a raw state's memory chunks sit in this build (statecanon.py reads them by these)
         "sections": {f"{mod}.{kind}": [lo, hi] for lo, hi, mod, kind in modsec},
         "regions": {v["name"]: [v["addr"], v["addr"] + v["size"]] for v in variables

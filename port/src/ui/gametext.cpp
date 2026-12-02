@@ -281,7 +281,7 @@ bool moviesFrom(const ImagePair& pair) {
 } // namespace
 
 void subtitleTrackRow() {
-    if (!opt::row("Subtitles", "cutscene_subtitles movie_video movie_image1 movie_image2")) return;
+    if (!opt::settingRow("cutscene_subtitles", "movie_video movie_image1 movie_image2")) return;
     const bool captionText = regionalCaptionsAvailable() != 0;
     const bool packText = gameTextPackHasMovies() != 0;
     if (!imagesRead && !opt::indexing()) readImages();
@@ -349,7 +349,7 @@ void subtitleTrackRow() {
 
 void captionLanguageRow(bool wizard) {
     const int count = regionalCaptionLanguageCount();
-    if (count == 0 || !opt::row("Caption language", wizard ? nullptr : "cutscene_caption_language")) return;
+    if (count == 0 || !(wizard ? opt::row("Caption language") : opt::settingRow("cutscene_caption_language"))) return;
     // The translated tracks by their names in the interface's catalogs.
     auto name = [](const char* code) -> std::string {
         if (!strcmp(code, "en")) return "English";
@@ -391,19 +391,14 @@ bool gameTextUseTranslation(const char* name, const char* disc1, const char* dis
 }
 
 void gameTextRows() {
-    static const char* const labels[GT_CATEGORIES] = {N_("Dialogue"), N_("Battle text"), N_("Game menus"),
-                                                      N_("Names, items")};
+    // Each category's setting (text_<gameTextCategoryKey>), in GT_* order: the options table has them.
+    static const char* const sourceKeys[GT_CATEGORIES] = {"text_dialogue", "text_battle", "text_menus", "text_names"};
     if (!packsRead) readPacks();
     languageSelector();
     opt::group(N_("Individual text settings"), opt::COLLAPSED);
     // The other release's language, in this menu's.
     const char* other = !strcmp(gameTextOtherRegion(), "JP") ? tr("Japanese") : tr("English");
     for (int c = 0; c < GT_CATEGORIES; c++) {
-        char rowKey[32];
-        snprintf(rowKey, sizeof rowKey, "text_%s", gameTextCategoryKey(c));
-        if (!opt::row(labels[c], rowKey)) continue; // the row translates its label
-        ImGui::PushID(c);
-        ImGui::PushID("gametext");
         // Disc, the other release, the text image, then the packs.
         int source = gameTextSource(c), now = 0;
         if (source == GT_SOURCE_OTHER) now = 1;
@@ -411,6 +406,15 @@ void gameTextRows() {
         for (int p = 0; p < (int)packs.size() && source == GT_SOURCE_PACK; p++) {
             if (!strcmp(packs[p].id.c_str(), gameTextPack(c))) now = 3 + p;
         }
+        if (!opt::settingRow(sourceKeys[c])) {
+            // Its pictures' row alone: a search finds it, a collapsed group counts it when changed.
+            if (now != 0 && gameTextHasPictures(c)) {
+                opt::specRow(c == GT_BATTLE ? "text_battle_pictures" : "text_menus_pictures");
+            }
+            continue;
+        }
+        ImGui::PushID(c);
+        ImGui::PushID("gametext");
         const char* preview = now == 0 ? tr("Disc") : now == 1 ? other : now == 2 ? tr("Text image") : packs[now - 3].name.c_str();
         if (skin::beginCombo("##source", preview)) {
             for (int i = 0; i < 3 + (int)packs.size(); i++) {
@@ -443,9 +447,7 @@ void gameTextRows() {
                 if (layout.windows == GT_WINDOWS_GROW) hint("The dialogue windows grow to fit the pack's text.");
             }
         }
-        char key[32];
-        snprintf(key, sizeof key, "text_%s", gameTextCategoryKey(c));
-        overrideNote(key);
+        overrideNote(sourceKeys[c]);
         if (c == GT_CATEGORIES - 1) { // (the four rows' common description: the last one's)
             hint("The game's own text from the other release's disc or a text pack, per kind: field and world map "
                  "dialogue, battle names, the menu's words, item and ability names. A text that does not fit (a few "
@@ -453,28 +455,16 @@ void gameTextRows() {
             hint("The other release's discs: text_other_disc1 and 2 in settings.ini, the Japanese discs of Audio (US "
                  "build), or images beside the game's.");
         }
-        if (now != 0 && gameTextHasPictures(c) && opt::row("Pictures with text")) {
-            bool pictures = gameTextPictures(c);
-            static const char* const offOn[] = {N_("Off"), N_("On")};
-            ImGui::PushID(c);
-            if (skin::beginCombo("##pictures", tr(offOn[pictures ? 1 : 0]))) {
-                for (int i = 0; i < 2; i++) {
-                    bool sel = (pictures ? 1 : 0) == i;
-                    if (skin::comboItem(tr(offOn[i]), sel) && !sel) gameTextSetPictures(c, i == 1);
-                    if (sel) ImGui::SetItemDefaultFocus();
-                }
-                skin::endCombo();
-            }
-            ImGui::PopID();
-            hint("The word pictures (menu and battle labels) from the same source: its own, or the pack's "
-                 "pictures. From the next menu or battle.");
+        // The category's pictures with text (the menus' and the battles'): the options table's row.
+        if (now != 0 && gameTextHasPictures(c)) {
+            opt::specRow(c == GT_BATTLE ? "text_battle_pictures" : "text_menus_pictures");
         }
     }
 
     // The text images: a translation patch the player applied to their own
     // image, read for its text only (system/gametext.h).
     opt::group(N_("Translation sources"), opt::COLLAPSED);
-    if (opt::row("Text images", "text_image1 text_image2")) {
+    if (opt::settingRow("text_image1", "text_image2")) {
     if (!imagePathsRead) {
         for (int d = 0; d < 2; d++) {
             char key[32];

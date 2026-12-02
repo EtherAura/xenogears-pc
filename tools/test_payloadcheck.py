@@ -375,4 +375,77 @@ class DistTests(unittest.TestCase):
         self.assertEqual(got['port/src/ui/skin.cpp'], 'port')
 
 
+FIRST = bytes.fromhex('11223344556677889aabbccdeeff0102')
+SECOND = bytes.fromhex('0a0b0c0d1a1b1c1d2a2b2c2d3a3b3c3d')
+
+
+class PoolTests(unittest.TestCase):
+    """Link-time optimisation's merged constant pool: two objects' 16-byte constants side by side, a
+    retail run across both that no object holds a window of (xg-89ft.91)."""
+
+    def setUp(self):
+        scratch = ROOT / 'work/payload-tests'
+        scratch.mkdir(parents=True, exist_ok=True)
+        self.tmp = tempfile.TemporaryDirectory(prefix='pool-', dir=scratch)
+        self.build = Path(self.tmp.name)
+        self.allow = self.build / 'allow.txt'
+        (self.build / 'CMakeCache.txt').write_text('XG_VERSION:STRING=US\n')
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def link(self):
+        objs = []
+        for name, value in (('first', FIRST), ('second', SECOND)):
+            source = self.build / f'{name}.s'
+            words = ', '.join(f'0x{int.from_bytes(value[i:i + 4], "little"):08x}' for i in range(0, 16, 4))
+            entry = '.globl entry\nentry: ret\n' if name == 'first' else ''
+            source.write_text(f'.text\n{entry}.section .rodata.cst16,"aM",@progbits,16\n.p2align 4\n.long {words}\n')
+            obj = self.build / f'CMakeFiles/platform.dir/src/extras/{name}.c.o'
+            obj.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(['cc', '-c', str(source), '-o', str(obj)], check=True, capture_output=True)
+            objs.append(str(obj))
+        exe = self.build / 'xenogears'
+        subprocess.run(['cc', '-nostdlib', '-no-pie', '-Wl,-e,entry', '-Wl,--build-id=none', *objs, '-o', str(exe)],
+                       check=True, capture_output=True)
+        return exe
+
+    def audit(self, exe, retail, allow):
+        self.allow.write_text(allow)
+        log = io.StringIO()
+        with patch.object(P, 'ALLOW', self.allow), patch.object(P, 'retail_images', return_value={'synthetic': retail}), \
+             patch('sys.argv', ['payloadcheck', '--build', str(self.build), '--exe', str(exe), '--ver', 'us', '-v']), \
+             redirect_stdout(log):
+            code = P.main()
+        return code, log.getvalue()
+
+    def test_pool_constants_attributed_to_their_objects(self):
+        exe = self.link()
+        data = exe.read_bytes()
+        at = data.find(FIRST + SECOND)
+        self.assertGreaterEqual(at, 0, 'the linker did not merge the pools side by side')
+        retail = bytes(8) + FIRST[8:] + SECOND[:12] + bytes(8)
+        code, log = self.audit(exe, retail, '')
+        self.assertEqual(code, 1, log)
+        self.assertIn('port/src/extras/first.c', log); self.assertIn('port/src/extras/second.c', log)
+        self.assertNotIn('no object holds these bytes', log)
+        code, log = self.audit(exe, retail, 'port/src/extras/first.c 8 # a\nport/src/extras/second.c 12 # b\n')
+        self.assertEqual(code, 0, log)
+        code, log = self.audit(exe, retail, 'port/src/extras/first.c 7 # a\nport/src/extras/second.c 12 # b\n')
+        self.assertEqual(code, 1, log); self.assertIn('over budget: port/src/extras/first.c: 8 bytes', log)
+
+    def test_bytes_entry_keeps_precedence(self):
+        exe = self.link()
+        run = FIRST[8:] + SECOND[:12]
+        code, log = self.audit(exe, bytes(8) + run + bytes(8), f'bytes:{run.hex()} 20 # merged pool\n')
+        self.assertEqual(code, 0, log)
+        self.assertNotIn('port/src/extras/first.c', log)
+
+    def test_constant_pools_reads_only_mergeable_constants(self):
+        exe = self.link()
+        obj = self.build / 'CMakeFiles/platform.dir/src/extras/first.c.o'
+        self.assertEqual(P.constant_pools(obj.read_bytes()), [(16, FIRST)])
+        self.assertEqual(P.constant_pools(b'MZ' + bytes(100)), [])
+        self.assertEqual(P.constant_pools(b'\x7fELF' + bytes(10)), [])
+
+
 if __name__ == '__main__': unittest.main()

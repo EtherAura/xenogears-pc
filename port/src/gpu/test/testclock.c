@@ -66,6 +66,14 @@ void pcTextImageUploaded(const void* data, int bytes) {
     (void)bytes;
 }
 
+/* The settings menu (system/uihooks.h): none here, so no performance overlay
+ * over the present pass's corner note (present.c). */
+int diagnosticsOverlayText(char* out, int size) {
+    (void)out;
+    (void)size;
+    return 0;
+}
+
 #ifdef __ANDROID__
 /* The test programs run from a shell on the device, without the app: its
  * packs folder (port/src/system/android.c) is the working directory. */

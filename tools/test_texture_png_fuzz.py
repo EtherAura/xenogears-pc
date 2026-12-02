@@ -83,8 +83,8 @@ def env() -> dict[str, str]:
 
 def common_flags(ver: str) -> list[str]:
     cflags, _ = pngfast.sdl_flags()
-    # the definitions of port/src/gpu/gpu.cmake's texturepacktest (no PLATFORM_PC: texture_pack.c and pngfast.c
-    # have no PLATFORM_PC code, and without it vram.c and texture_dump.c link without the renderer)
+    # VERSION_<ver>, and no PLATFORM_PC: neither these files nor their headers test it (port/src/gpu/gpu.cmake's
+    # texturepacktest, an xg_port_test, defines it, as every port test does)
     return ["-std=gnu11", "-O1", "-g", *pngfast.SANITIZE, "-Wall", "-Wextra", f"-DVERSION_{ver.upper()}",
             "-I", str(SRC), *cflags]
 

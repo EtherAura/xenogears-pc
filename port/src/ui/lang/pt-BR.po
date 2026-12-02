@@ -5332,10 +5332,6 @@ msgid "Unavailable"
 msgstr "Indisponível"
 
 #: port/src/ui/arena.cpp
-msgid "Not in this build (it reads the battles with the extras)."
-msgstr "Não disponível nesta build (ela lê as batalhas com os extras)."
-
-#: port/src/ui/arena.cpp
 msgid "Reading the battles"
 msgstr "Lendo as batalhas"
 
@@ -6341,9 +6337,8 @@ msgstr ""
 msgid "Dialogue"
 msgstr "Diálogo"
 
-#: port/src/ui/diagnostics.cpp
-msgid "Menu"
-msgstr "Menu"
+#~ msgid "Menu"
+#~ msgstr "Menu"
 
 #: port/src/ui/diagnostics.cpp port/src/ui/gametext.cpp port/src/ui/sections.cpp port/src/ui/shaders.cpp
 msgid "Use"
@@ -6765,10 +6760,6 @@ msgstr ""
 #: port/src/ui/gauntlet.cpp
 msgid "Quit after this fight"
 msgstr "Sair após esta luta"
-
-#: port/src/ui/gauntlet.cpp
-msgid "Not in this build (it reads the bosses with the extras)."
-msgstr "Não disponível nesta build (ela lê os chefes com os extras)."
 
 #: port/src/ui/gauntlet.cpp
 msgid "Reading bosses from the discs..."
@@ -8049,15 +8040,17 @@ msgstr "Aprimorado (Modo Normal)"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, original artwork, 60 Hz modes, full HD-2D "
-"scene effects, free and first-person camera, Speedup, bug fixes, enemy info "
-"and battle retry, with vanilla 100% encounter rate and rewards."
+"vertical framing, 9x resolution, a CRT television's colours, original "
+"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
+"camera, Speedup, bug fixes, enemy info and battle retry, with vanilla 100% "
+"encounter rate and rewards."
 msgstr ""
 "A configuração Aprimorada na dificuldade Normal: 16:9 widescreen com "
-"enquadramento vertical expandido, resolução 9x, arte original, modos de 60 "
-"Hz, efeitos de cena HD-2D completos, câmera livre e em primeira pessoa, "
-"Aceleração, correções de bugs, informações dos inimigos e repetição de "
-"batalhas, com a taxa de encontros e as recompensas originais de 100%."
+"enquadramento vertical expandido, resolução 9x, cores de uma TV CRT, arte "
+"original, modos de 60 Hz, efeitos de cena HD-2D completos, câmera livre e "
+"em primeira pessoa, Aceleração, correções de bugs, informações dos inimigos "
+"e repetição de batalhas, com a taxa de encontros e as recompensas originais "
+"de 100%."
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Hard Mode)"
@@ -8066,17 +8059,17 @@ msgstr "Aprimorado (Modo Difícil)"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, original artwork, 60 Hz modes, full HD-2D "
-"scene effects, free and first-person camera, Speedup, bug fixes, enemy info "
-"and battle retry, with Hard difficulty, 26% encounter rate and 300% EXP, "
-"gold and deathblow learning."
+"vertical framing, 9x resolution, a CRT television's colours, original "
+"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
+"camera, Speedup, bug fixes, enemy info and battle retry, with Hard "
+"difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning."
 msgstr ""
 "A configuração Aprimorada na dificuldade Difícil: 16:9 widescreen com "
-"enquadramento vertical expandido, resolução 9x, arte original, modos de 60 "
-"Hz, efeitos de cena HD-2D completos, câmera livre e em primeira pessoa, "
-"Aceleração, correções de bugs, informações dos inimigos e repetição de "
-"batalhas, com dificuldade Difícil, taxa de encontros de 26% e 300% de EXP, "
-"ouro e aprendizado de Deathblows."
+"enquadramento vertical expandido, resolução 9x, cores de uma TV CRT, arte "
+"original, modos de 60 Hz, efeitos de cena HD-2D completos, câmera livre e "
+"em primeira pessoa, Aceleração, correções de bugs, informações dos inimigos "
+"e repetição de batalhas, com dificuldade Difícil, taxa de encontros de 26% "
+"e 300% de EXP, ouro e aprendizado de Deathblows."
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Normal Mode, Undub)"
@@ -8277,13 +8270,15 @@ msgstr "(alteradas: %d)"
 #: port/src/ui/options.cpp
 msgid ""
 "Restores every setting whose description says it is changed from the "
-"default, except Fullscreen. Disc and BIOS images, pack folders, the "
-"interface language and saves stay as they are."
+"default, except Fullscreen, the game text's language and sources, the "
+"update check and the Perfect Works settings. Disc and BIOS images, pack "
+"folders and their order, the interface language and saves stay as they are."
 msgstr ""
 "Restaura o padrão de cada configuração cuja descrição diz que ela foi "
-"alterada em relação ao padrão, exceto Tela cheia. As imagens dos discos e "
-"da BIOS, as pastas de pacotes, o idioma da interface e os jogos salvos "
-"ficam como estão."
+"alterada em relação ao padrão, exceto Tela cheia, o idioma e as fontes do "
+"texto do jogo, a verificação de atualizações e as configurações do Perfect "
+"Works. As imagens dos discos e da BIOS, as pastas de pacotes e sua ordem, o "
+"idioma da interface e os jogos salvos ficam como estão."
 
 #: port/src/ui/options.cpp
 #, c-format
@@ -13396,21 +13391,21 @@ msgstr "TV desgastada"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"9300 K with the red beam weak and green a little: an old set as photographs "
-"of one show it. Shevat's lavender barrier turns blue."
+"9300 K with the red beam faded and the green at half: an old set as "
+"photographs of one show it. Shevat's lavender barrier turns blue."
 msgstr ""
-"9300 K com o feixe vermelho fraco e o verde um pouco enfraquecido: uma TV "
+"9300 K com o feixe vermelho enfraquecido e o verde pela metade: uma TV "
 "velha como aparece em fotos. A barreira cor de lavanda de Shevat fica azul."
 
 #: port/src/ui/sections.cpp
 msgid ""
 "The picture's colours as a CRT television showed them: the set's own white, "
 "phosphors and knobs. With a shader preset, the preset is given the picture "
-"in these colours. The Faithful preset turns it on."
+"in these colours. The Faithful and Enhanced presets turn it on."
 msgstr ""
 "As cores da imagem como uma TV CRT as mostrava: o branco, os fósforos e os "
 "ajustes do próprio aparelho. Com um preset de shader, o preset recebe a "
-"imagem nessas cores. O preset Fiel ativa esta opção."
+"imagem nessas cores. Os presets Fiel e Aprimorado ativam esta opção."
 
 #: port/src/ui/sections.cpp
 msgid "Television"
@@ -13464,10 +13459,51 @@ msgid "An RGB monitor: a slot mask, little halation."
 msgstr "Um monitor RGB: máscara de fendas, pouco halo."
 
 #: port/src/ui/shaders.cpp
-msgid "A hard scanline and a shadow mask, less bloom than its own default."
+msgid "Hard scanlines and a shadow mask."
+msgstr "Scanlines marcadas e máscara de sombra."
+
+#: port/src/ui/shaders.cpp
+msgid "The classic CRT shader: round beams and a dot mask."
+msgstr "O shader CRT clássico: feixes redondos e máscara de pontos."
+
+#: port/src/ui/shaders.cpp
+msgid "Fine scanlines and a faint mask over clean pixels."
+msgstr "Scanlines finas e uma máscara suave sobre pixels limpos."
+
+#: port/src/ui/shaders.cpp
+msgid "A broadcast monitor's aperture grille."
+msgstr "A grade de abertura de um monitor de estúdio."
+
+#: port/src/ui/shaders.cpp
+msgid "An RGB monitor with halation and bloom: wide, glowing beams."
+msgstr "Um monitor RGB com halo e bloom: feixes largos e brilhantes."
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"A consumer TV over RGB: soft beams, a slight convergence error, some glow."
 msgstr ""
-"Scanlines marcadas e máscara de sombra, com menos bloom que o padrão do "
-"próprio preset."
+"Uma TV doméstica via RGB: feixes suaves, um leve erro de convergência, um "
+"pouco de brilho."
+
+#: port/src/ui/shaders.cpp
+msgid "The blurriest: soft focus and ghosting, a worn set on a poor cable."
+msgstr ""
+"O mais borrado: foco suave e fantasmas, uma TV gasta com um cabo ruim."
+
+#: port/src/ui/shaders.cpp
+msgctxt "shader variant"
+msgid "Sharp"
+msgstr "Nítido"
+
+#: port/src/ui/shaders.cpp
+msgctxt "shader variant"
+msgid "Standard"
+msgstr "Padrão"
+
+#: port/src/ui/shaders.cpp
+msgctxt "shader variant"
+msgid "Soft"
+msgstr "Suave"
 
 #: port/src/ui/shaders.cpp
 msgid ""
@@ -13495,13 +13531,14 @@ msgstr ""
 
 #: port/src/ui/shaders.cpp
 msgid ""
-"CRT presets with Xenogears' settings: flat, no tube border, the PS1's "
-"resolution, a stronger CRT than their defaults. With TV colour on (Display "
-"> TV colour) they show a set's colours too."
+"CRT presets from crisp to blurred, each sharp, standard or soft, with "
+"Xenogears' settings: flat, no tube border, the PS1's resolution. With TV "
+"colour on (Display > TV colour) they show a set's colours too."
 msgstr ""
-"Presets de CRT com configurações para Xenogears: planos, sem borda de tubo, "
-"na resolução do PS1, um CRT mais forte que o padrão deles. Com Cor de TV "
-"ativada (Tela > Cor de TV), eles também mostram as cores de uma TV."
+"Presets de CRT do mais nítido ao mais borrado, cada um nítido, padrão ou "
+"suave, com configurações para Xenogears: planos, sem borda de tubo, na "
+"resolução do PS1. Com Cor de TV ativada (Tela > Cor de TV), eles também "
+"mostram as cores de uma TV."
 
 #: port/src/ui/sections.cpp
 msgid "Perfect Works"

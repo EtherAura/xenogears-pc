@@ -3,7 +3,7 @@
 #include <string.h>
 #include <limits.h>
 static int checks;
-#include "../../test/check.h" /* no port/src on this test's include path */
+#include "test/check.h"
 static void u32(uint8_t* p, unsigned n) {
     p[0] = n;
     p[1] = n >> 8;

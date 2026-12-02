@@ -384,7 +384,7 @@ int dropdown(const char* id, const char* const* names, int count, int value) {
 }
 
 void replacementsRow() {
-    if (!opt::row(N_("Compare replacements"), "replacements_ab_key")) return;
+    if (!opt::settingRow("replacements_ab_key")) return;
     static const char* const names[] = {N_("Shown"), N_("Hidden: the original pictures")};
     int v = textureReplacementsShown() ? 0 : 1;
     int c = dropdown("##diag_ab", names, 2, v);
@@ -428,6 +428,18 @@ void audioRows() {
 } // namespace
 
 // ---- the C side ------------------------------------------------------------------------------
+
+// The overlay's setting (perf_overlay), for the options table (options.cpp): its row, the changed
+// marker and the resets.
+extern "C" int diagnosticsOverlay(void) {
+    init();
+    return s.overlay ? 1 : 0;
+}
+
+extern "C" void diagnosticsSetOverlay(int on) {
+    init();
+    setOverlay(on != 0);
+}
 
 // The extras (port/src/extras/shell.cpp, their own event loop): the A/B key is a viewer's
 // Stock / Enhanced there. 1 when the key is replacements_ab_key.
@@ -501,17 +513,13 @@ extern "C" int diagnosticsOverlayText(char* out, int size) {
 void diagnosticsPerfRows() {
     init();
     readKeys();
-    if (opt::row(N_("Performance overlay"), "perf_overlay perf_overlay_key")) {
-        static const char* const names[] = {N_("Off"), N_("On: a panel in the corner")};
-        int v = s.overlay ? 1 : 0;
-        int c = dropdown("##diag_overlay", names, 2, v);
-        if (c != v) setOverlay(c == 1);
+    // The options table's row (Off, On), naming the hotkey's setting too; the hotkey said after it.
+    if (opt::specRow("perf_overlay")) {
         hint("Over the game while this menu is closed: the last second's frame time, the CPU's time and its parts, "
              "the GPU's time and the wait for it, the audio queue, underruns and the pack decodes. Hotkey: %s "
              "(perf_overlay_key).", s.overlayKey.text);
-        overrideNote("perf_overlay");
     }
-    if (opt::row(N_("Performance log"), "perf_log_key")) {
+    if (opt::settingRow("perf_log_key")) {
         char label[96];
         snprintf(label, sizeof(label), "%s###diag_log", s.log != nullptr ? tr("Stop recording") : tr("Start recording"));
         if (!opt::indexing() && ImGui::Button(label)) {
@@ -852,8 +860,8 @@ void reloadLibrary(int lib) {
     for (PackInfo& p : libs) p.scanned = false;
 }
 
-void portraitChoice(const char* label, const char* key, const char* id, const char* selected, int (*select)(const char*)) {
-    if (!opt::row(label, key)) return;
+void portraitChoice(const char* key, const char* id, const char* selected, int (*select)(const char*)) {
+    if (!opt::settingRow(key)) return;
     std::vector<const char*> names;
     int value = 0;
     for (int i = 0; i < portraitPackCount(); i++) {
@@ -894,11 +902,11 @@ void library(int lib) {
         hint("Counted from the pack's files when this page first showed, and after each reload.");
     }
     if (lib == LIB_PORTRAITS) {
-        portraitChoice(N_("Dialogue"), "portrait_set", "##diag_dialogue", portraitPackSelected(), portraitPackSelect);
-        portraitChoice(N_("Menu"), "menu_portrait_set", "##diag_menu", portraitMenuPackSelected(), portraitMenuPackSelect);
-        portraitChoice(N_("Battle"), "battle_portrait_set", "##diag_battle", portraitBattlePackSelected(), portraitBattlePackSelect);
+        portraitChoice("portrait_set", "##diag_dialogue", portraitPackSelected(), portraitPackSelect);
+        portraitChoice("menu_portrait_set", "##diag_menu", portraitMenuPackSelected(), portraitMenuPackSelect);
+        portraitChoice("battle_portrait_set", "##diag_battle", portraitBattlePackSelected(), portraitBattlePackSelect);
         if (!p.status.empty() && opt::plain()) hint("%s", p.status.c_str());
-    } else if (opt::row(N_("Use"), libKeys[lib])) {
+    } else if (opt::settingRow(libKeys[lib])) {
         static const char* const names[] = {N_("On"), N_("Off")};
         int v = p.on ? 0 : 1;
         char id[32];

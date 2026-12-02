@@ -4,11 +4,9 @@
 
 #include <stdio.h>
 
-#include "imgui.h"
 #include "l10n.h"
 #include "menu.h"
 #include "options.h"
-#include "skin.h"
 
 extern "C" {
 #include "gpu/gpu.h"
@@ -18,34 +16,12 @@ extern "C" {
 
 namespace menu {
 
-namespace {
-bool offOnCombo(const char* id, bool* value) {
-    static const char* const names[] = {N_("Off"), N_("On")};
-    bool changed = false;
-    if (skin::beginCombo(id, tr(names[*value ? 1 : 0]))) {
-        for (int i = 0; i < 2; i++) {
-            bool sel = (*value ? 1 : 0) == i;
-            if (skin::comboItem(tr(names[i]), sel) && !sel) {
-                *value = i == 1;
-                changed = true;
-            }
-            if (sel) ImGui::SetItemDefaultFocus();
-        }
-        skin::endCombo();
-    }
-    return changed;
-}
-} // namespace
-
-// The Packs section's rows (options.h).
+// The Packs section's rows (options.h): the two settings' rows from the options table, what the
+// last movie found after them.
 void moviePackRows() {
     MoviePackStats s;
     moviePackStats(&s);
-    if (opt::row("Pack movies", "movie_replacements")) {
-        bool on = moviePackEnabled() != 0;
-        if (offOnCombo("##movie_replacements", &on)) {
-            moviePackSetEnabled(on);
-        }
+    if (opt::specRow("movie_replacements")) {
         if (s.disc > 0) {
             hint(s.active && s.w > 0 ? "Last movie: %s" : "Last movie: %s.", s.message);
             if (s.active && s.w > 0) {
@@ -65,17 +41,9 @@ void moviePackRows() {
              "own movie (timing, music, voices). The field's movie backgrounds need upscaling. Discovery writes the "
              "original frames there.",
              texturePackVersion(), movieVideoAvailable() ? "" : ": not in this build");
-        overrideNote("movie_replacements");
     }
-    if (opt::row("Uncompressed discovery PNGs", "dump_png_uncompressed")) {
-        bool stored = moviePackDumpStored() != 0;
-        if (offOnCombo("##dump_png_uncompressed", &stored)) {
-            moviePackSetDumpStored(stored);
-        }
-        if (s.dumped > 0) {
-            hint("%llu movie frames written by discovery.", (unsigned long long)s.dumped);
-        }
-        hint("Discovery writes uncompressed PNGs for textures and movie frames (faster to read back).");
+    if (opt::specRow("dump_png_uncompressed") && s.dumped > 0) {
+        hint("%llu movie frames written by discovery.", (unsigned long long)s.dumped);
     }
 }
 

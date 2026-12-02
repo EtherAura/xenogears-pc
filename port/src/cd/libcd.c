@@ -176,6 +176,7 @@ static void dmaEvent(void* arg) {
         cbData();
     }
 }
+HW_EVENT_HANDLER(dmaEvent)
 
 /* One step of a busy-wait: let interrupts in (hwYield delivers them, or lets
  * time pass where it cannot). Inside an interrupt callback, or with interrupts

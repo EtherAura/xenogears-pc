@@ -4,6 +4,7 @@
  */
 
 #include "stateportable.h"
+#include "env.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -58,8 +59,8 @@ static struct {
 static const char* ownPath(void) {
     if (!own.known) {
         own.known = 1;
-        const char* env = getenv("XG_STATE_SCHEMA");
-        if (env != NULL && env[0] != '\0') {
+        const char* env = envText("XG_STATE_SCHEMA");
+        if (env != NULL) {
             int none = strcmp(env, "none") == 0;
             snprintf(own.looked, sizeof own.looked, "%s", none ? "XG_STATE_SCHEMA=none" : env);
             if (!none && SDL_GetPathInfo(env, NULL)) {

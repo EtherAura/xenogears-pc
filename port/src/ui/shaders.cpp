@@ -13,7 +13,8 @@
 //   present_shader_prev_key  the previous one (default Ctrl+F5)
 // No preset ships with the port: the presets are the player's.
 // Recommended (xg-zcfn) lists some well-known CRT presets found in the folder,
-// each with the settings the port's own CRT videos use (only those numbers ship).
+// crisp to blurred, each in three variants with the port's settings (only those
+// numbers ship).
 
 #include <SDL3/SDL.h>
 #include <ctype.h>
@@ -323,65 +324,85 @@ const char* backKeysText() {
 
 // ---- recommended presets (xg-zcfn) -----------------------------------------------------------
 
-// Some well-known CRT presets with the settings the port's CRT Shorts were
-// made with (xg-4vy1.15): flat (no curvature), no tube border, the picture at
-// the PS1's resolution, the CRT stronger than the presets' defaults. Guest's
-// own colour stage is left off (CP -1, WP 0): TV colour (Display > TV colour)
-// gives a set's colours before the preset. Found in the shader folder by file
-// name; only the parameters are the port's.
-struct Recommended {
-    const char* file;   // the preset's file name
-    const char* name;   // as listed (its author's name for it)
-    const char* about;  // N_()
-    const char* params; // name=value;...
+// Some well-known CRT presets, from the crispest to the most blurred, each in
+// three variants (Sharp, Standard, Soft), with the port's settings: flat (no
+// curvature), no tube border, the picture at the PS1's resolution. Standard is
+// the look of the port's CRT Shorts (xg-4vy1.15), made sharper;
+// Soft keeps the earlier, softer numbers. Guest's own colour stage is left off
+// (CP -1, WP 0): TV colour (Display > TV colour) gives a set's colours before
+// the preset. Royale's simulated CRT gamma is 2.0 against the display's 2.2:
+// at its own 2.5 the extra contrast deepened warm colours and shadows to red. Found in the shader
+// folder by file name; only the parameters are the port's.
+struct RecommendedShader {
+    const char* file;        // the preset's file name
+    const char* name;        // as listed (its author's name for it)
+    const char* about;       // N_()
+    const char* common;      // name=value;... in every variant
+    const char* variants[3]; // Sharp, Standard, Soft: the rest (each variant names the same parameters)
 };
-const Recommended recommended[] = {
+const RecommendedShader shaders[] = {
+    {"crt-geom.slangp", "CRT-Geom", N_("The classic CRT shader: round beams and a dot mask."),
+     "CURVATURE=0;cornersize=0.001;interlace_detect=0;scanline_weight=0.3;DOTMASK=0.3",
+     {"SHARPER=3", "SHARPER=2", "SHARPER=1"}},
+    {"crt-easymode.slangp", "CRT-Easymode", N_("Fine scanlines and a faint mask over clean pixels."),
+     "SHARPNESS_V=1.0;MASK_STRENGTH=0.3;SCANLINE_STRENGTH=1.0;BRIGHT_BOOST=1.25",
+     {"SHARPNESS_H=1.0", "SHARPNESS_H=0.8", "SHARPNESS_H=0.5"}},
+    {"crt-hyllian.slangp", "CRT-Hyllian", N_("A broadcast monitor's aperture grille."), "h_curvature=0;GLOW_ENABLE=0",
+     {"SHARPNESS_HACK=3;SCANLINES_SHAPE=0", "SHARPNESS_HACK=2;SCANLINES_SHAPE=1", "SHARPNESS_HACK=1;SCANLINES_SHAPE=1"}},
+    {"crt-lottes.slangp", "CRT-Lottes", N_("Hard scanlines and a shadow mask."),
+     "warpX=0;warpY=0;maskDark=0.4;maskLight=1.5;shadowMask=2",
+     {"hardScan=-16;hardPix=-6;bloomAmount=0;brightBoost=1.3",
+      "hardScan=-14;hardPix=-5;bloomAmount=0.05;brightBoost=1.25",
+      "hardScan=-12;hardPix=-3;bloomAmount=0.15;brightBoost=1.15"}},
     {"crt-royale.slangp", "CRT-Royale", N_("An RGB monitor: a slot mask, little halation."),
-     "geom_mode_runtime=0;border_size=0.0000001;border_darkness=0;border_compress=1;halation_weight=0.1;"
-     "bloom_excess=0.08;diffusion_weight=0.08;mask_type=1;mask_triad_size_desired=6;beam_min_sigma=0.02;"
-     "beam_max_sigma=0.3;levels_contrast=1.0;interlace_detect_toggle=0"},
-    {"crt-lottes.slangp", "CRT-Lottes", N_("A hard scanline and a shadow mask, less bloom than its own default."),
-     "warpX=0;warpY=0;hardScan=-14;hardPix=-3;maskDark=0.4;maskLight=1.5;shadowMask=2;brightBoost=1.15;"
-     "bloomAmount=0.15"},
+     "geom_mode_runtime=0;border_size=0.0000001;border_darkness=0;border_compress=1;mask_type=1;"
+     "mask_triad_size_desired=3;beam_min_sigma=0.02;crt_gamma=2.0;levels_contrast=1.0;interlace_detect_toggle=0",
+     {"halation_weight=0;bloom_excess=0;diffusion_weight=0;beam_max_sigma=0.2;beam_horiz_sigma=0.18",
+      "halation_weight=0.02;bloom_excess=0;diffusion_weight=0.02;beam_max_sigma=0.24;beam_horiz_sigma=0.25",
+      "halation_weight=0.1;bloom_excess=0.08;diffusion_weight=0.08;beam_max_sigma=0.3;beam_horiz_sigma=0.35"}},
+    {"crt-guest-advanced.slangp", "CRT-Guest-Advanced", N_("An RGB monitor with halation and bloom: wide, glowing beams."),
+     "CP=-1;WP=0;warpX=0;warpY=0;csize=0;bsize1=0;interm=0;maskstr=0.5",
+     {"h_sharp=9;s_sharp=1.0;halation=0;bloom=0;glow=0", "h_sharp=6.5;s_sharp=0.7;halation=0.05;bloom=0.05;glow=0.03",
+      "h_sharp=5.2;s_sharp=0.5;halation=0.15;bloom=0.2;glow=0.08"}},
+    {"crt-consumer.slangp", "CRT-Consumer",
+     N_("A consumer TV over RGB: soft beams, a slight convergence error, some glow."),
+     "warpx=0;warpy=0;corner=0;inter=0;nois=0",
+     {"PRE_SCALE=3.0;blurx=0;blury=0;glow_str=0.1", "PRE_SCALE=2.0;blurx=0.25;blury=-0.1;glow_str=0.3",
+      "PRE_SCALE=1.5;blurx=0.5;blury=-0.2;glow_str=0.5"}},
     {"crt-guest-advanced-ntsc.slangp", "CRT-Guest-Advanced NTSC",
      N_("A consumer TV over composite video: colour bleeding into its neighbours, soft scanlines."),
-     "CP=-1;WP=0;wp_saturation=1.0;cust_artifacting=1.0;cust_fringing=1.0;warpX=0;warpY=0;csize=0;bsize1=0;"
-     "scanline1=6;scanline2=8;beam_min=1.3;beam_max=1.0;maskstr=0.5;shadowMask=0;halation=0.15;bloom=0.2;"
-     "glow=0.08;interm=0"},
+     "CP=-1;WP=0;wp_saturation=1.0;warpX=0;warpY=0;csize=0;bsize1=0;scanline1=6;scanline2=8;beam_min=1.3;"
+     "beam_max=1.0;maskstr=0.5;shadowMask=0;interm=0",
+     {"cust_artifacting=0.3;cust_fringing=0.3;h_sharp=8;s_sharp=1.0;halation=0;bloom=0;glow=0",
+      "cust_artifacting=0.5;cust_fringing=0.5;h_sharp=7;s_sharp=1.0;halation=0.05;bloom=0.05;glow=0.02",
+      "cust_artifacting=1.0;cust_fringing=1.0;h_sharp=5.2;s_sharp=0.5;halation=0.15;bloom=0.2;glow=0.08"}},
+    {"newpixie-crt.slangp", "NewPixie", N_("The blurriest: soft focus and ghosting, a worn set on a poor cable."),
+     "curvature=0.0001;vignette=0;scanroll=0;wiggle_toggle=0;use_frame=0",
+     {"blur_x=0.5;blur_y=0.5;ghosting=0.5", "blur_x=1;blur_y=1;ghosting=1", "blur_x=2;blur_y=2;ghosting=1.5"}},
 };
-constexpr int RECOMMENDED = (int)(sizeof(recommended) / sizeof(recommended[0]));
+constexpr int VARIANTS = 3;
+const char* const variantNames[VARIANTS] = {NC_("shader variant", "Sharp"), NC_("shader variant", "Standard"),
+                                            NC_("shader variant", "Soft")};
+// recommended[r]: shader r / VARIANTS, variant r % VARIANTS.
+constexpr int RECOMMENDED = (int)(sizeof(shaders) / sizeof(shaders[0])) * VARIANTS;
+const RecommendedShader& recommendedShader(int r) { return shaders[r / VARIANTS]; }
 
 // The folder's preset for recommended[r] (-1: not there), one in a crt subfolder first.
 int recommendedIndex(int r) {
     int found = -1;
     for (size_t i = 0; i < lib.presets.size(); i++) {
         const Preset& p = lib.presets[i];
-        if (SDL_strcasecmp((p.name + ".slangp").c_str(), recommended[r].file) != 0) continue;
+        if (SDL_strcasecmp((p.name + ".slangp").c_str(), recommendedShader(r).file) != 0) continue;
         if (found < 0 || SDL_strcasecmp(lib.groups[p.group].c_str(), "crt") == 0) found = (int)i;
     }
     return found;
 }
 
-// Which of them the picture's preset is (-1: none), by its file name.
-int recommendedInUse() {
-    shaderChainEdit(0);
-    const char* path = shaderChainPath();
-    const char* base = path;
-    for (const char* c = path; *c != '\0'; c++) {
-        if (*c == '/' || *c == '\\') base = c + 1;
-    }
-    for (int r = 0; r < RECOMMENDED; r++) {
-        if (SDL_strcasecmp(base, recommended[r].file) == 0) return r;
-    }
-    return -1;
-}
-
-// How many of recommended[r]'s parameters the picture's preset has otherwise
-// (each as the preset clamps it); apply: set them.
-int recommendedParams(int r, bool apply) {
-    shaderChainEdit(0);
+// How many of the parameters in `list` (name=value;...) the picture's preset has
+// otherwise (each as the preset clamps it); apply: set them.
+int paramsDiffer(const char* list, bool apply) {
     int differ = 0;
-    for (const char* s = recommended[r].params; *s != '\0';) {
+    for (const char* s = list; *s != '\0';) {
         const char* end = strchr(s, ';');
         if (end == nullptr) end = s + strlen(s);
         const char* eq = (const char*)memchr(s, '=', (size_t)(end - s));
@@ -404,6 +425,34 @@ int recommendedParams(int r, bool apply) {
     return differ;
 }
 
+// How many of recommended[r]'s parameters the picture's preset has otherwise; apply: set them.
+int recommendedParams(int r, bool apply) {
+    shaderChainEdit(0);
+    const RecommendedShader& sh = recommendedShader(r);
+    return paramsDiffer(sh.common, apply) + paramsDiffer(sh.variants[r % VARIANTS], apply);
+}
+
+// Which of them the picture's preset is (-1: none): by its file name, then the
+// variant whose parameters it has, or the nearest one when it was changed since.
+int recommendedInUse() {
+    shaderChainEdit(0);
+    const char* path = shaderChainPath();
+    const char* base = path;
+    for (const char* c = path; *c != '\0'; c++) {
+        if (*c == '/' || *c == '\\') base = c + 1;
+    }
+    int best = -1, bestDiffer = 0;
+    for (int r = 0; r < RECOMMENDED; r++) {
+        if (SDL_strcasecmp(base, recommendedShader(r).file) != 0) continue;
+        int differ = recommendedParams(r, false);
+        if (best < 0 || differ < bestDiffer) {
+            best = r;
+            bestDiffer = differ;
+        }
+    }
+    return best;
+}
+
 // The preset in use is recommended[r] as recommended: its parameters, the PS1's resolution.
 bool recommendedAsSet(int r) {
     shaderChainEdit(0);
@@ -417,22 +466,31 @@ void useRecommended(int r) {
     recommendedParams(r, true);
 }
 
+// "CRT-Lottes (Sharp)": recommended[r] as the row shows it.
+const char* recommendedLabel(int r) {
+    static char text[128];
+    snprintf(text, sizeof text, "%s (%s)", recommendedShader(r).name, tr(variantNames[r % VARIANTS]));
+    return text;
+}
+
 void recommendedRow(bool available) {
     int found = 0;
-    for (int r = 0; r < RECOMMENDED; r++) found += recommendedIndex(r) >= 0;
+    for (int r = 0; r < RECOMMENDED; r += VARIANTS) found += recommendedIndex(r) >= 0;
     if (found == 0 || !opt::row("Recommended")) return;
     int inUse = recommendedInUse();
     ImGui::BeginDisabled(!available);
-    const char* preview = inUse >= 0 ? recommended[inUse].name : tr(NC_("shader preset", "None chosen"));
+    const char* preview = inUse >= 0 ? recommendedLabel(inUse) : tr(NC_("shader preset", "None chosen"));
     if (skin::beginCombo("##shader_recommended", preview)) {
         for (int r = 0; r < RECOMMENDED; r++) {
             int at = recommendedIndex(r);
+            if (r % VARIANTS == 0) ImGui::SeparatorText(recommendedShader(r).name); // each shader's variants under it
             ImGui::PushID(r);
             ImGui::BeginDisabled(at < 0);
-            if (skin::comboItem(recommended[r].name, r == inUse) && at >= 0) {
+            if (skin::comboItem(tr(variantNames[r % VARIANTS]), r == inUse) && at >= 0) {
                 choose(at, false);
                 useRecommended(r);
             }
+            if (r == inUse) ImGui::SetItemDefaultFocus(); // the list opens on the one in use
             ImGui::EndDisabled();
             ImGui::PopID();
         }
@@ -442,12 +500,12 @@ void recommendedRow(bool available) {
         if (ImGui::Button(tr("Use its settings"))) useRecommended(inUse); // (its own line, as the preset row's buttons)
     }
     ImGui::EndDisabled();
-    if (inUse >= 0) hint("%s", tr(recommended[inUse].about));
+    if (inUse >= 0) hint("%s", tr(recommendedShader(inUse).about));
     if (inUse >= 0 && !recommendedAsSet(inUse)) {
         hint("Its parameters or picture differ from the recommended ones: Use its settings puts them back.");
     }
-    hint("CRT presets with Xenogears' settings: flat, no tube border, the PS1's resolution, a stronger CRT than "
-         "their defaults. With TV colour on (Display > TV colour) they show a set's colours too.");
+    hint("CRT presets from crisp to blurred, each sharp, standard or soft, with Xenogears' settings: flat, no tube "
+         "border, the PS1's resolution. With TV colour on (Display > TV colour) they show a set's colours too.");
 }
 
 // Shader folder, Recommended, Subfolder and Shader preset (the picture's chain).
@@ -467,7 +525,7 @@ void folderRows(bool available) {
         snprintf(dirText, sizeof(dirText), "%s", set.c_str());
         dirSeen = set;
     }
-    if (opt::row("Shader folder", DIR_KEY)) {
+    if (opt::settingRow(DIR_KEY)) {
         ImGui::BeginDisabled(!available);
         if (folderPicker("shader_dir", dirText, sizeof(dirText), FOLDER_TAG, N_("Use"))) {
             settingsSet(DIR_KEY, dirText);
@@ -605,28 +663,13 @@ const char* pathRow(int which, const char* offLabel) {
 }
 
 // Which picture the picture's preset is given (xg-6hu2), kept for each preset
-// (present_shader_native): the upscaled one, or the PS1's resolution.
+// (present_shader_native): the upscaled one, or the PS1's resolution. The
+// options table's row (its values, its description).
 void pictureRow() {
     shaderChainEdit(0);
-    if (shaderChainPasses() == 0 || !opt::row("Shader picture", "present_shader_native")) {
-        return;
+    if (shaderChainPasses() > 0) {
+        opt::specRow("present_shader_native");
     }
-    ImGui::PushID("shaderpicture");
-    static const char* const pictures[2] = {N_("Upscaled"), N_("PS1 resolution")};
-    int native = shaderChainNative();
-    for (int i = 0; i < 2; i++) {
-        if (i > 0) {
-            ImGui::SameLine();
-        }
-        if (ImGui::RadioButton(tr(pictures[i]), native == i) && native != i) {
-            shaderChainEdit(0);
-            shaderChainSetNative(i);
-        }
-    }
-    hint("What this preset is given: the picture at the Resolution setting, or that picture averaged down to "
-         "the PlayStation's own resolution. CRT presets draw a scanline for each of its lines; scalers and "
-         "sharpeners usually suit the upscaled picture. Kept for each preset.");
-    ImGui::PopID();
 }
 
 // The state of chain `which` (shaderChainEdit chosen), the picture's choice of
@@ -651,7 +694,7 @@ void stateAndParams(int which, bool rowShown) {
     if (n == 0) {
         return;
     }
-    if (!opt::row(which ? "Movie parameters" : "Parameters", which ? "present_movie_shader_params" : "present_shader_params")) {
+    if (!opt::settingRow(which ? "present_movie_shader_params" : "present_shader_params")) {
         return;
     }
     hint("The preset's own parameters, as its author named them. Defaults puts them all back.");
@@ -781,7 +824,7 @@ void shaderPresetRows() {
     bool available = shaderChainAvailable() != 0;
     folderRows(available);
 
-    bool shaderShown = opt::row("Shader", "present_shader");
+    bool shaderShown = opt::settingRow("present_shader");
     if (shaderShown) {
     ImGui::PushID("shader");
     ImGui::BeginDisabled(!available);
@@ -809,7 +852,7 @@ void shaderPresetRows() {
     static bool ownChosen; // "Its own" picked, its preset not chosen yet
     static const char builtin[] = "builtin:movie-smooth.slangp";
     int shown = 0;
-    bool movieShown = opt::row("Movie shader", "present_movie_shader");
+    bool movieShown = opt::settingRow("present_movie_shader");
     if (movieShown) {
     ImGui::PushID("movieshader");
     ImGui::BeginDisabled(!available);
@@ -817,9 +860,11 @@ void shaderPresetRows() {
     int mode = shaderChainMovieMode();
     bool smooth = mode == 2 && strcmp(shaderChainPath(), builtin) == 0;
     shown = smooth ? 3 : mode == 2 || ownChosen ? 2 : mode;
-    // A drop-down, as every setting's choices are (four on one line run off a 960-wide window)
-    static const char* const modes[4] = {N_("As the picture"), NC_("movie shader", "None"),
-                                         N_("Smooth (built in)"), N_("Its own")};
+    // A drop-down, as every setting's choices are (four on one line run off a 960-wide window): the
+    // options table's names of same, none and the built-in smoothing (tools/test_options_table.py
+    // holds them to that order), then a preset of their own.
+    const char* const* names = opt::namesOf("present_movie_shader", nullptr);
+    const char* const modes[4] = {names[0], names[1], names[2], N_("Its own")};
     static const int modeOf[4] = {0, 1, 3, 2}; // `shown` for each, in the list's order
     int at = 0;
     for (int k = 0; k < 4; k++) {

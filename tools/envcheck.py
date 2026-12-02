@@ -74,11 +74,6 @@ RAW = {
     "port/android/": "the Android loader and app: their own processes, before the game (no env.h)",
     "port/src/game/": "game-side port C: portOption (built without the C library's headers)",
     "port/src/system/libetc.c": "built with the PsyQ headers: portOption",
-    "port/src/gpu/vk.c": "not on env.h yet (its own envFlag reads any value but 0 as on)",
-    "port/src/gpu/gp0.c": "not on env.h yet",
-    "port/src/system/savestate.c": "the save states (being split into files): not on env.h yet",
-    "port/src/system/state": "the save states' other files (statefile.c, stateportable.c, the parts "
-                             "split from savestate.c): not on env.h yet",
     "port/src/system/release.c": "not on env.h yet",
     "port/src/ui/menu.cpp": "not on env.h yet",
 }
@@ -217,7 +212,7 @@ def line_of(text: str, offset: int) -> int:
 def scan_c(path: str, text: str, scan: Scan, program: bool) -> None:
     code, literals = c_tokens(text)
     scan.build_names.update(m.group(0) for m in NAME.finditer(code) if m.group(0) != "XG_")
-    # An accessor's name in a file without env.h is a function of the file's own (gpu/vk.c's envFlag).
+    # An accessor's name in a file without env.h is a function of the file's own.
     own = INCLUDES_ENV.search(text) is None
     for start, lit in literals:
         found = list(names_in(lit))

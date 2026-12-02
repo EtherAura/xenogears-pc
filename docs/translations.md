@@ -122,12 +122,9 @@ tested this way:
 - The names the game keeps in your save, the characters' and the Gears',
   stay in Japanese: in the menus, and where a line names them. With US
   discs they stay in English.
-- One boss battle numbers its messages differently in the Japanese release.
-  There, its countdown and the messages after it show the wrong lines.
-- Status labels that a translation left in English show in Japanese. With
-  German, the top row of the status screen (Level, Erfahr., Nächster Level)
-  is drawn in the wrong places. Set **Pictures with text** to **Off** under
-  **Individual text settings → Game menus** to keep the Japanese row.
+- One boss battle numbers its messages differently in the Japanese release;
+  its messages stay in Japanese there.
+- Status labels that a translation left in English show in Japanese.
 - Translated movies were not tested with Japanese discs.
 
 737's Chinese, made from the Japanese release, showed its dialogue,

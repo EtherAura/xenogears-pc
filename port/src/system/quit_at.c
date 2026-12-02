@@ -55,6 +55,7 @@ static void endEvent(void* arg) {
     queuedAt = at;
     hwScheduleAt(at, endEvent, arg);
 }
+HW_EVENT_HANDLER(endEvent)
 
 static int fallback(void* arg) {
     int past = 0;
@@ -85,6 +86,8 @@ __attribute__((constructor)) static void quitAtInit(void) {
      * itself again behind it; at any other time it finds its place the same
      * way. */
     queuedAt = hwVSyncPeriod();
+    /* named here as well: this constructor may run before HW_EVENT_HANDLER's below */
+    hwEventHandler(endEvent);
     hwScheduleAt(queuedAt, endEvent, NULL);
     SDL_Thread* t = hostThreadCreate(fallback, "quit at", NULL);
     if (t != NULL) {

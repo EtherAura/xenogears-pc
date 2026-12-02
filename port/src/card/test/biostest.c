@@ -15,6 +15,7 @@ double hwNow(void) { return 0; }
 double hwVSyncPeriod(void) { return 1.0 / 60; }
 uint32_t hwVSyncCount(void) { return 0; }
 void hwScheduleAt(double at, HwEvent fn, void* arg) { fn(arg); }
+void hwEventHandler(HwEvent fn) { (void)fn; } /* (bu.c's HW_EVENT_HANDLER) */
 void DeliverEvent(uint32_t ev, int32_t spec) {}
 void InitCARD(s32 padEnable);
 s32 func_80040534(char* path, s32 mode);

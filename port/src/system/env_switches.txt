@@ -107,7 +107,7 @@ XG_EXTRAS_AUDIO_DUMP              developer path   the extras' audio written to 
 XG_EXTRAS_OPEN                    developer text   open this extras viewer when the extras first open (browser...)
 XG_EXTRAS_SCRIPT                  developer path   the extras driven from a script (headless runs; the clock from the frame count)
 XG_FIELD                          developer text   a field id 0-729 (checked): the field mode starts there; alone it implies XG_BOOT_MODE=1
-XG_FIXED_ADDRESSES                developer flag   the same addresses at every run (a position-independent build re-runs itself without randomisation; tools comparing memory across runs)
+XG_FIXED_ADDRESSES                developer flag   the same addresses at every run (Linux: a position-independent build re-runs itself without randomisation; tools comparing memory across runs. Windows has no such switch: build with -DXG_PIE=OFF)
 XG_FIXTURE_EXIT                   tool      int    check_deb_container.py: its fixture's exit status
 XG_FIXTURE_LOG                    tool      path   check_deb_container.py: its fixture's log
 XG_FONT_SOURCE                    tool      path   test_damage_glyph_metadata.py: the font source to read
@@ -143,14 +143,13 @@ XG_GRADLE                         tool      path   build_android.sh: the Gradle 
 XG_HEADLESS                       developer flag   no window, no dialogs and no gamepads (tests and tools)
 XG_HIRES_STATS                    developer flag   a line per hi-res pass
 XG_HOST_STEP                      developer flag   records the host's display grid on the stepped clock (presentation dumps)
-XG_INTERPOLATION_ORDERED          developer flag   interpolation through the ordered path
 XG_INVARIANT_LOG                  developer path   the game state's invariants written to this file (tools/engine_diff.py)
 XG_L10N_MISSING                   developer path   the menu's strings with no translation appended to this file
 XG_LANG_DIR                       player    path   the menu's player catalogs from this folder instead of <save folder>/lang
 XG_LIGHTING_GAIN                  developer number the lighting multiplied by this
 XG_LIGHT_DEBUG                    developer flag   the lighting's debug picture
 XG_LIGHT_GAIN                     developer number the light's gain
-XG_LOAD_ADDRESS                   developer int    the Android loader: where it loads the game library (hexadecimal, 0x optional; 0 none)
+XG_LOAD_ADDRESS                   developer int    the Android loader: a fixed address for the game library (hexadecimal, 0x optional); unset or 0: the system's choice
 XG_MENU_WIDE_LOG                  developer flag   the menu's parts on screen logged (wide-screen work)
 XG_MOUSE_LOG                      developer flag   the mouse's events and decisions on stderr
 XG_MOVIE                          developer text   <n>: the movie mode's first start plays movie n (sweeps)
@@ -193,6 +192,7 @@ XG_QUIT_AT                        developer int    quit cleanly right after this
 XG_REDUX_TOKEN                    tool      text   redux.py: the session token it passes its Lua harness
 XG_RELEASE_CACHE                  tool      path   state_corpus.py: the release tarballs' cache
 XG_RELEASE_FILE                   developer path   the release file, instead of the one beside the executable (none: none)
+XG_RELEASE_PICK                   handoff   text   the launcher or a restart: the release to start (us, jp) in an executable carrying both (XG_BOTH_RELEASES)
 XG_REWIND_AT                      developer text   <vblank>:<captures>[,...]: rewind that many captures at that vblank
 XG_REWIND_HOLD                    developer text   <vblank>:<frames>: hold the rewind input from that vblank
 XG_REWIND_LOG                     developer flag   rewind's captures and steps logged
@@ -206,6 +206,7 @@ XG_SCHEMA_BUILD                   tool      path   gates.sh: the build with debu
 XG_SCRIPT_TRACE                   developer flag   the extras' observer traces the field scripts
 XG_SDL3_SOURCE                    tool      path   build_android.sh: SDL3's source folder
 XG_SETTINGS                       player    path   another settings file (none: none read or written)
+XG_SETUP_FOLDER                   handoff   path   a restart into the other release's setup: the folder the first one searched for discs
 XG_SHAFTS_GAIN                    developer number the light shafts multiplied by this
 XG_SLANG_TRY_NOSAVE               test      flag   slangtest: no pictures written
 XG_SLOWDOWN                       developer path   the slowdown replay: the VSync log (tools/beetle.py) the run follows
@@ -238,21 +239,14 @@ XG_STUB_PREFIX                    tool      path   check_dav1d_mingw.py: its stu
 XG_SWEEP_LOG                      developer path   the game-side sweep collectors' lines written to this file
 XG_SWEEP_PICTURE                  developer flag   with XG_SWEEP_LOG: the picture lines too
 XG_SWEEP_STOP                     developer int    quit after the n-th sweep frame line
-XG_TEST_ALL_INTERLOCK             test      flag   every batch through the interlock path
 XG_TEST_BUILD                     tool      path   gates.sh: the tests' US build
 XG_TEST_BUILD_JP                  tool      path   gates.sh: the tests' JP build
-XG_TEST_DIRECT_PRESENT            test      flag   the direct presentation path
 XG_TEST_FROM_HOST                 tool      text   test_xgrun.py: a variable of the caller's that a headless run keeps
-XG_TEST_FULL_BARRIERS             test      flag   full barriers between passes
 XG_TEST_HI_HEAP_PERCENT           test      int    the device heap's fill faked at n percent
 XG_TEST_HI_WIDE_GROW_FAIL         test      int    the wide hi-res canvas's growth fails at stage n
-XG_TEST_IMMEDIATE_RESOLVE         test      flag   resolves at once instead of deferred
 XG_TEST_INTERPOLATION_ALLOC_FAIL  test      int    interpolation's allocations fail at stage n
 XG_TEST_INTERPOLATION_SPILL       test      flag   interpolation's cache spills
 XG_TEST_NATIVE_IMAGE_SYSTEM       test      flag   native images in system memory
-XG_TEST_PRESENT_COPY_ALLOC_FAIL   test      int    the presentation copy's n-th image fails to allocate
-XG_TEST_PRESENT_SYNC              test      flag   the presentation synchronous
-XG_TEST_SERIAL_REPLAY             test      flag   the GPU replay serial
 XG_TEST_SHADER_FAIL               test      int    the shader chain's n-th compilation fails
 XG_TEXDUMP                        developer path   the setting texture_dump's old name (texture_dump wins)
 XG_TEXTURE_LOG                    developer level  texture and sprite pose diagnostics on stderr: 1 the lines, 2 more

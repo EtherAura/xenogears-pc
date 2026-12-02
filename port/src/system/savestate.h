@@ -173,6 +173,10 @@ void stateVBlankPoint(void);
 void stateSafePark(void);
 /* gamestack.c, on the host side of a park. */
 void stateServe(void);
+/* Quitting (at exit; a shutdown step before SDL_Quit may call it first): a save's file still being
+ * written is waited for, a bounded time, so that its slot holds the whole new state or still the one
+ * before (stateslots.c). */
+void stateWriteQuit(void);
 
 /* ---- requests (keys, F1 > States, the harness) ------------------------- */
 

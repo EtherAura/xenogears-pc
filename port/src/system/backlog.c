@@ -32,6 +32,7 @@
 #include "pc_wide.h"
 #include "settings.h"
 #include "system.h"
+#include "uihooks.h" /* the settings menu, which shows the backlog: uiRequestBacklog */
 
 /* ---- the setting (host) ---- */
 
@@ -266,9 +267,6 @@ void pcBacklogLine(const void* window, const void* image, int stride, int x, int
 
 /* ---- the controls (host) ---- */
 
-/* port/src/ui/menu.cpp (weak: programs without the menu). */
-extern void uiRequestBacklog(void) __attribute__((weak));
-
 int backlogHoldsSelect(void) {
     return backlogChosen() && screenKind() >= 0;
 }
@@ -283,15 +281,14 @@ static unsigned lastButtons;
 void backlogPad(unsigned buttons) {
     unsigned down = buttons & ~lastButtons, chord = PAD_SELECT | PAD_SQUARE;
     lastButtons = buttons;
-    if ((buttons & chord) == chord && (down & chord) && !(buttons & PAD_START) && backlogChosen() &&
-        uiRequestBacklog != NULL) {
+    if ((buttons & chord) == chord && (down & chord) && !(buttons & PAD_START) && backlogChosen()) {
         uiRequestBacklog();
     }
 }
 
 int backlogKey(int scancode, int mod) {
     (void)mod;
-    if (scancode != SDL_SCANCODE_H || !backlogChosen() || uiRequestBacklog == NULL) {
+    if (scancode != SDL_SCANCODE_H || !backlogChosen()) {
         return 0;
     }
     uiRequestBacklog();

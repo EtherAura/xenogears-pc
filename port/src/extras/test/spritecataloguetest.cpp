@@ -3,7 +3,7 @@
 #include <vector>
 
 static int checks, failures;
-#include "../../test/check.h" /* no port/src on this test's include path */
+#include "test/check.h"
 static void put16(std::vector<uint8_t>& b, int at, unsigned n) { b[at] = uint8_t(n); b[at + 1] = uint8_t(n >> 8); }
 static void put32(std::vector<uint8_t>& b, int at, unsigned n) { put16(b, at, n); put16(b, at + 2, n >> 16); }
 static std::vector<uint8_t> bundle() {

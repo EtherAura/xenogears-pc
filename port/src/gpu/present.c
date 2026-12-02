@@ -60,7 +60,7 @@
  *                   Wayland, where a program cannot see or set it)
  *   tv_color=0|1    TV colour (tvcolor.h, xg-bdf9): the picture's colours as
  *                   a CRT set showed them, before any shader preset (default
- *                   0; the Faithful preset turns it on): tv_white (kelvin,
+ *                   0; the Faithful and Enhanced presets turn it on): tv_white (kelvin,
  *                   default 9300), tv_phosphors (crt or display), tv_tint
  *                   (degrees), tv_saturation, tv_red, tv_green, tv_blue
  *                   (percent)
@@ -88,6 +88,7 @@
 #include "gpu_internal.h"
 #include "system/settings.h"
 #include "system/env.h"
+#include "system/uihooks.h" /* the settings menu: diagnosticsOverlayText */
 #include "tvcolor.h"
 
 #define NOTE_VBLANKS 120
@@ -751,10 +752,6 @@ static int rasterLines(const char* text, int maxChars, uint32_t* bits, int cap, 
     return words;
 }
 
-/* port/src/ui/diagnostics.cpp: the performance overlay's lines, 0 when it is
- * off (weak: the GPU layer's test programs have no settings menu). */
-extern int diagnosticsOverlayText(char* out, int size) __attribute__((weak));
-
 static void note(const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -957,7 +954,7 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
     pr.lastTargetW = W;
     pr.lastTargetH = H;
 
-    if (bits != NULL && cap > 0 && diagnosticsOverlayText != NULL) {
+    if (bits != NULL && cap > 0) {
         char panel[1024];
         int at = 0;
         if (pr.noteLeft > 0 && pr.note[0] != '\0') {

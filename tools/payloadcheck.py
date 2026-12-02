@@ -23,6 +23,13 @@ executable's symbol at that place, else by the objects that hold its bytes):
               tools/payload_allow.txt holds them (toolchain runtimes linked into
               the image without objects of ours, as the NDK's libunwind)
 
+Link-time optimisation merges the platform layer's constants (vector lanes,
+bounds) into one pool, where two objects' constants can stand side by side
+and no object holds a window across them. Bytes left unexplained that way
+(and held by no "bytes:<hex>" entry) go to the object whose own mergeable
+constant section (.rodata.cst4/8/16/32; the platform layer's objects are fat,
+port/CMakeLists.txt XG_LTO) holds the aligned constant they lie in.
+
 A 16-byte window counts only when it carries information: at least 4 distinct
 byte values and at least 4 non-zero bytes. Windows of zeros with a few small
 numbers, or of a few repeated values, turn up in any executable by
@@ -67,6 +74,7 @@ import argparse
 import bisect
 import fnmatch
 import re
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -189,6 +197,37 @@ def runs(offsets: list[int], n: int) -> list[tuple[int, int]]:
             out[-1] = (out[-1][0], max(out[-1][1], o + n))
         else:
             out.append((o, o + n))
+    return out
+
+
+POOL_SIZES = (32, 16, 8, 4)  # the constant sizes a merged pool holds, the largest (most telling) first
+
+
+def constant_pools(blob: bytes) -> list[tuple[int, bytes]]:
+    """(entry size, contents) of an ELF object's mergeable constant sections (SHF_MERGE without
+    SHF_STRINGS, entries of POOL_SIZES bytes: .rodata.cst4/8/16/32), whose entries the linker may
+    merge with other objects' into one pool. Nothing for any other file (COFF objects)."""
+    if len(blob) < 52 or blob[:4] != b"\x7fELF" or blob[4] not in (1, 2) or blob[5] not in (1, 2):
+        return []
+    e = "<" if blob[5] == 1 else ">"
+    if blob[4] == 2:
+        if len(blob) < 64:
+            return []
+        offset, = struct.unpack_from(e + "Q", blob, 0x28)
+        stride, count = struct.unpack_from(e + "HH", blob, 0x3A)
+        layout, want = e + "IIQQQQIIQQ", 64
+    else:
+        offset, = struct.unpack_from(e + "I", blob, 0x20)
+        stride, count = struct.unpack_from(e + "HH", blob, 0x2E)
+        layout, want = e + "IIIIIIIIII", 40
+    if stride != want or offset + stride * count > len(blob):
+        return []
+    out = []
+    for index in range(1, count):
+        _, kind, flags, _, start, size, _, _, _, entry = struct.unpack_from(layout, blob, offset + stride * index)
+        if kind == 1 and flags & 0x30 == 0x10 and entry in POOL_SIZES and size % entry == 0 and \
+                start + size <= len(blob):
+            out.append((entry, blob[start:start + size]))
     return out
 
 
@@ -333,11 +372,13 @@ def audit() -> int:
         if end - start >= n:
             found.append((start, end))
 
-    # The build's objects: their symbols (to name what the executable's symbol at a run is) and
-    # the retail windows each holds (for bytes outside any symbol: merged strings, constants).
+    # The build's objects: their symbols (to name what the executable's symbol at a run is), the
+    # retail windows each holds (for bytes outside any symbol: merged strings, constants) and the
+    # entries of their mergeable constant sections (for a pool that link-time optimisation merged).
     def evidence(folder: Path, objs):
         defined: dict[tuple[str, int], list[tuple[str, str]]] = {}
         holder: dict[bytes, list[tuple[str, str]]] = {}
+        pooled: dict[tuple[int, bytes], list[tuple[str, str]]] = {}
         # A game module's objects bring into the executable what its linked object (modules/<m>.o)
         # still holds: the module link zeroes their retail bytes (tools/pc_srcdata.py), so only the
         # windows that object holds count for them.
@@ -361,7 +402,14 @@ def audit() -> int:
                 w = blob[i:i + n]
                 if keep is None or w in keep:
                     holder.setdefault(w, []).append((cat, src))
-        return defined, holder
+            # (Not the game C's: it is never link-time optimised, so its windows find its constants.)
+            if not target.startswith("game_"):
+                for size, pool in constant_pools(blob):
+                    for k in range(0, len(pool), size):
+                        holders = pooled.setdefault((size, pool[k:k + size]), [])
+                        if (cat, src) not in holders:
+                            holders.append((cat, src))
+        return defined, holder, pooled
 
     objs = sdl3_objects(build) if a.sdl3 else objects(build)
     if a.sdl3 and not objs:
@@ -370,8 +418,8 @@ def audit() -> int:
     # its own engine's objects (scopes: the engine's name, the address ranges of its part in the image, its
     # evidence); a run in neither half is explained by none (NONE).
     both = not a.sdl3 and cache_value(build, "XG_ENGINE") == "both"
-    NONE: tuple[dict, dict] = ({}, {})
-    scopes: list[tuple[str, list[tuple[int, int]] | None, tuple[dict, dict]]] = []
+    NONE: tuple[dict, dict, dict] = ({}, {}, {})
+    scopes: list[tuple[str, list[tuple[int, int]] | None, tuple[dict, dict, dict]]] = []
     part_texts: dict[str, tuple[str, Path]] = {}
     if both:
         image_map = build / ("xenogears.exe.map" if pe else "xenogears.map")
@@ -443,11 +491,11 @@ def audit() -> int:
     def attribute(start: int, end: int) -> dict[tuple[str, str, str], int]:
         """Bytes of an executable run by (category, source, symbol or '-'): the whole run to the
         object that defines the symbol covering most of it; else each byte to the best object
-        holding a window over it ('other' when none does)."""
+        holding a window over it, or the aligned pool constant it lies in ('other' when none does)."""
         if a.sdl3:
             return {("other", "no object holds these bytes", "-"): end - start}
         which = scope_at(start)
-        defined, holder = scopes[which][2] if which >= 0 else NONE
+        defined, holder, pooled = scopes[which][2] if which >= 0 else NONE
         sec = next((x for x in secs if x[0] <= start < x[0] + x[1]), None)
         if sec is None:
             # Outside every section with contents: the symbol and string tables, which objdump -h
@@ -492,6 +540,22 @@ def audit() -> int:
                 i = j
             else:
                 i += 1
+        # Still unexplained (and not a "bytes:<hex>" entry's, which keeps them as before): a
+        # constant pool that link-time optimisation merged. Each byte to an object whose own pool
+        # holds the aligned constant it lies in, the largest such constant first.
+        if None in best and pooled and byte_entry(data[start:end]) is None:
+            foff, size, vma = sec[0], sec[1], sec[2]
+            for i in range(end - start):
+                if best[i] is not None:
+                    continue
+                at = vma + start + i - foff
+                for width in POOL_SIZES:
+                    lo = at - at % width - vma + foff
+                    if lo >= foff and lo + width <= foff + size:
+                        hs = pooled.get((width, data[lo:lo + width]))
+                        if hs:
+                            best[i] = min(hs, key=lambda cs: (rank[cs[0]], cs[1]))
+                            break
         out: dict[tuple[str, str, str], int] = {}
         for h in best:
             k = (h[0], h[1], "-") if h else ("other", "no object holds these bytes", "-")
@@ -501,6 +565,14 @@ def audit() -> int:
     allow = load_allow("pe" if pe else "elf" if mapped_elf else "")
     if a.sdl3:
         allow = [entry for entry in allow if entry[3] and entry[0].startswith("library/")]
+    # Bytes no object explains, held by a "bytes:<hex>" entry: allowed under that entry.
+    byte_entries = [(pat, budget, why) for pat, budget, why, strict in allow if pat.startswith("bytes:")]
+
+    def byte_entry(run: bytes) -> tuple[str, int, str] | None:
+        """The "bytes:<hex>" entry whose bytes hold this run (its zero padding left out)."""
+        run = run.strip(b"\0")
+        return next((x for x in byte_entries if run in bytes.fromhex(x[0][6:])), None)
+
     # by (scope, category, source, symbol): (start, end, bytes of the run here). The scope: 0, or in an executable
     # with both engines the engine's (scope_at), each with allowances of its own
     per: dict[tuple[int, str, str, str], list[tuple[int, int, int]]] = {}
@@ -548,12 +620,9 @@ def audit() -> int:
     strict_used: dict[tuple[int, str], tuple[int, int]] = {}
     totals = {k: [0, 0] for k in ("generated", "src", "allowed", "port", "library", "other", "names")}
     report = []
-    # Bytes no object explains, held by a "bytes:<hex>" entry: allowed under that entry.
-    byte_entries = [(pat, budget, why) for pat, budget, why, strict in allow if pat.startswith("bytes:")]
     for which in sorted({k[0] for k in per}):
         for s, e, nb in per.pop((which, "other", "no object holds these bytes", "-"), []):
-            run = data[s:e].strip(b"\0")
-            e_ = next((x for x in byte_entries if run in bytes.fromhex(x[0][6:])), None)
+            e_ = byte_entry(data[s:e])
             key = (which, "port", e_[0], "-") if e_ else (which, "other", "no object holds these bytes", "-")
             per.setdefault(key, []).append((s, e, nb))
 

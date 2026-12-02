@@ -11,7 +11,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import statecanon as cn
 
 
-BIASES = (0, 0x7F3A_5C40_0000, 0x5800000000 - 0x400000)  # none, a Linux PIE's, Android's reserved address
+BIASES = (0, 0x7F3A_5C40_0000, 0x5800000000 - 0x400000)  # none, a Linux PIE's, a low one (XG_LOAD_ADDRESS's arm64
+# suggestion: the Android loader's fixed address before xg-89ft.78, the system's choice since)
 
 
 def reference(build: Path, bias: int = 0) -> list[str]:

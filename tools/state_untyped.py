@@ -590,7 +590,10 @@ def save_case(build: corpus.Build, case: corpus.Case, work: Path) -> tuple[Path,
     saved = re.search(r"state: saving \S*slot1\.xgs at vblank (\d+)", log)
     slot = states / "slot1.xgs"
     if not saved or not slot.is_file():
-        raise ScanError(f"{build.exe.parent.name}: no slot saved (asked at {case.asked})")
+        reason = next((line.removeprefix("state: ") for line in reversed(corpus.state_lines(log))
+                       if "State not saved" in line or "waiting for a safe point" in line), "")
+        raise ScanError(f"{build.exe.parent.name}: no slot saved (asked at {case.asked})"
+                        + (f": {reason}" if reason else ""))
     trailer = sc.read_trailer(slot)
     if trailer is None:
         raise ScanError(f"{build.exe.parent.name}: the slot saved at {saved.group(1)} is not portable (no safe point)")

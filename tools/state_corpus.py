@@ -537,8 +537,9 @@ _said = threading.Lock()
 
 
 def disc_path(region: str, disc: str, discs: Path | None = None) -> Path:
+    """A disc image's path, absolute (the game runs in its own folder: run_game)."""
     rel = Path(sc.DISCS[region + disc])
-    return (discs / rel.relative_to("bin")) if discs else ROOT / rel
+    return (discs.absolute() / rel.relative_to("bin")) if discs else ROOT / rel
 
 
 def run_game(exe: Path, out: Path, image: Path, quit_at: int, env: dict, timeout: int = 300,
@@ -546,7 +547,12 @@ def run_game(exe: Path, out: Path, image: Path, quit_at: int, env: dict, timeout
     """statecheck.run_port's run, for one executable named outright (a release's bin/ can hold one per engine):
     headless, the stepped clock, no settings, cards of its own, no frame or sound dumps unless env asks. The
     engine of an executable with both is env's to name (Build.play does: call that, not this, for a Build); a
-    run of one that names none is refused, since it would be the Original's whatever was meant."""
+    run of one that names none is refused, since it would be the Original's whatever was meant.
+
+    The game runs in out (its cwd), so a relative path it is handed would be read from there: the executable,
+    out and the image are made absolute here, and the callers make absolute every path they put in env
+    (check_load, make_case; a relative one there is meant to be in out: XG_INVARIANT_LOG's)."""
+    exe, out, image = Path(exe).absolute(), Path(out).absolute(), Path(image).absolute()
     out.mkdir(parents=True, exist_ok=True)
     (out / "cards").mkdir(exist_ok=True)
     e = xgrun.game_env(out, quit_at, keep=KEEP_ENV)
@@ -643,7 +649,12 @@ def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path |
                   comparison; --tolerate N lets positions differ by N units, as engine_diff's does).
 
     Frames and sound are not compared: releases may draw and mix differently on purpose (the Enhanced
-    engine above all); the game's state may not change."""
+    engine above all); the game's state may not change.
+
+    corpus and work may be relative (gates.sh passes --corpora work/state-corpus): they are made absolute
+    before the game, which runs in its own folder, is handed paths in them (its pad script above all: one it
+    cannot open leaves the reader without the writer's input, and its continuation diverges)."""
+    corpus, work = Path(corpus).absolute(), Path(work).absolute()
     case_dir = corpus / rec["dir"]
     v, end = rec["vblank"], rec["vblank"] + rec["run"]
     states = work / "states"
@@ -718,7 +729,9 @@ def sha256(path: Path) -> str:
 
 def make_case(build: Build, case: Case, work: Path, discs: Path | None, verify: bool) -> dict:
     """Run the writer to the case's moment and on to V + RUN; the record and its files in work/out, or
-    CorpusError with why."""
+    CorpusError with why. work may be relative: made absolute before the game, in its own folder, gets paths
+    in it (check_load)."""
+    work = Path(work).absolute()
     shutil.rmtree(work, ignore_errors=True)
     out = work / "out"
     out.mkdir(parents=True)
@@ -805,13 +818,18 @@ def make_case(build: Build, case: Case, work: Path, discs: Path | None, verify: 
         "sweep": {"lines": len((out / "sweep.log").read_text().splitlines()), "sha256": sha256(out / "sweep.log")},
         "seconds": round(seconds, 1),
     }
-    if build.runner is not None:
-        # The raw state ID includes the load address (and on Windows a
-        # different set of PE fields). Use the runtime's schema image ID for
-        # artifact identity and allow a relocated image to convert its slot.
+    if build.runner is not None or header["image"]:
+        # The slot's build id holds the writer's load bias (statefile.c stateImageId; on Windows also a
+        # different set of PE fields): a position-independent writer (XG_PIE: every Linux release, xg-89ft.12)
+        # runs at a new address at every start. So the record names the image the game read its schema for,
+        # checked against the executable: the writer's own build at another address knows the slot for its own
+        # (check_load), and state_compat.py the corpus for its executable's (writer_image). A run another way
+        # (a runner: a package on its platform) is always recorded so.
         match = re.search(r"(?m)^state: schema .*\bimage ([0-9a-f]{32}), load bias ", log)
         if match is None or match[1] != build.image_id():
-            raise CorpusError(f"{where}: the runtime did not use the expected packaged image")
+            raise CorpusError(f"{where}: the runtime did not use the expected packaged image ("
+                              + (f"it ran {match[1]}, {build.exe.name} is {build.image_id()}" if match else
+                                 f"no schema line names it; load bias {header['image']:#x}") + ")")
         rec["image_id"] = match[1]
     (work / "schema").mkdir()
     shutil.copyfile(schema, work / "schema" / schema.name)

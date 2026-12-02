@@ -241,88 +241,25 @@ bool slotCell(int i, bool selected, bool newest, float w, float h, int* cursor) 
     return pressed;
 }
 
-// One setting's choices in a drop-down list (the menu's style for a few
-// named values); returns the chosen value.
-int listRow(const char* id, const int* values, const char* const* names, int count, int value) {
-    int now = -1;
-    for (int i = 0; i < count; i++) {
-        if (values[i] == value) now = i;
-    }
-    int out = value;
-    if (skin::beginCombo(id, now >= 0 ? tr(names[now]) : tr("Custom"))) {
-        for (int i = 0; i < count; i++) {
-            if (skin::comboItem(tr(names[i]), now == i)) out = values[i];
-            if (now == i) ImGui::SetItemDefaultFocus();
-        }
-        skin::endCombo();
-    }
-    return out;
-}
-
 // Rewind (port/src/system/rewind.h): on or off (the Save states group), how
-// far back, how often, how much memory (its Advanced group).
+// far back, how often, how much memory (its Advanced group, greyed while it
+// is off): the options table's rows, what rewind keeps now after the first.
 void rewindRow(const RewindStats& st) {
-    if (!opt::row("Rewind", "rewind")) return;
-    static const int offOnValues[] = {0, 1};
-    static const char* const offOn[] = {"Off", "On"};
-    int on = listRow("##rewind", offOnValues, offOn, 2, st.on != 0);
-    if (on != (st.on != 0)) {
-        sfx::play(sfx::CHOOSE);
-        rewindSetOn(on);
-    }
-    hint("Hold R (F10 when R plays a button) or Select+L2 on a gamepad to go back; let go to play on from there.");
+    if (!opt::specRow("rewind")) return;
     if (st.on) {
         hint("Kept now: %.1f s in %.0f MB; a capture takes %.1f ms of the game's time (at worst %.1f).", st.kept,
              (double)st.bytes / 1048576.0, st.captureMs, st.worstMs);
     } else {
         hint("Off: nothing is kept and the game runs as without it. On, each capture costs a few milliseconds.");
     }
-    overrideNote("rewind");
 }
 
 void rewindSettings(const RewindStats& st) {
     opt::group("Advanced", opt::COLLAPSED);
-    static const int seconds[] = {10, 30, 60, 120};
-    static const char* const secondNames[] = {"10 s", "30 s", "60 s", "120 s"};
-    if (opt::row("How far back", "rewind_seconds")) {
-        ImGui::BeginDisabled(!st.on);
-        int v = listRow("##seconds", seconds, secondNames, 4, st.seconds);
-        if (v != st.seconds) rewindSetSeconds(v);
-        ImGui::EndDisabled();
-        hint("The seconds of play rewind keeps (with Rewind on). 30 s by default.");
-        overrideNote("rewind_seconds");
-    }
-    static const int intervals[] = {1, 2, 4};
-    static const char* const intervalNames[] = {"1", "2", "4"};
-    if (opt::row("Capture every N frames", "rewind_interval")) {
-        ImGui::BeginDisabled(!st.on);
-        int v = listRow("##interval", intervals, intervalNames, 3, st.interval);
-        if (v != st.interval) rewindSetInterval(v);
-        ImGui::EndDisabled();
-        hint("A capture every N frames: 1 goes back most smoothly, 4 costs least. 2 by default.");
-        overrideNote("rewind_interval");
-    }
-    static const int budgets[] = {128, 256, 512, 1024};
-    static const char* const budgetNames[] = {"128 MB", "256 MB", "512 MB", "1 GB"};
-    if (opt::row("Rewind memory", "rewind_budget")) {
-        ImGui::BeginDisabled(!st.on);
-        int v = listRow("##budget", budgets, budgetNames, 4, st.budget);
-        if (v != st.budget) rewindSetBudget(v);
-        ImGui::EndDisabled();
-        hint("The memory rewind takes at most: when it is full, the oldest captures go first. 256 MB by default.");
-        overrideNote("rewind_budget");
-    }
-    static const int laneCounts[] = {1, 2, 4};
-    static const char* const laneNames[] = {"1", "2", "4"};
-    if (opt::row("Compare threads", "rewind_lanes")) {
-        ImGui::BeginDisabled(!st.on);
-        int v = listRow("##lanes", laneCounts, laneNames, 3, st.lanes);
-        if (v != st.lanes) rewindSetLanes(v);
-        ImGui::EndDisabled();
-        hint("Threads comparing the game's memory at a capture (the game's own thread one of them): more make a "
-             "capture shorter on a CPU with cores to spare. 4 by default.");
-        overrideNote("rewind_lanes");
-    }
+    opt::specRow("rewind_seconds", !st.on);
+    opt::specRow("rewind_interval", !st.on);
+    opt::specRow("rewind_budget", !st.on);
+    opt::specRow("rewind_lanes", !st.on);
 }
 
 bool beginModal(const char* name) {
@@ -512,18 +449,7 @@ void statesSection() {
                  "state back in its slot. Shift+F7.");
         }
     }
-    if (opt::row("Save state buttons", "state_buttons")) {
-        static const int offOnValues[] = {0, 1};
-        static const char* const offOn[] = {"Off", "On"};
-        int on = listRow("##state_buttons", offOnValues, offOn, 2, stateButtonsOn() != 0);
-        if (on != (stateButtonsOn() != 0)) {
-            sfx::play(sfx::CHOOSE);
-            stateButtonsSet(on);
-        }
-        hint("On a gamepad: Select+R1 saves to the selected slot and Select+L1 loads it. While this is on, Select "
-             "alone reaches the game when you let go of it, not when you press it.");
-        overrideNote("state_buttons");
-    }
+    opt::specRow("state_buttons");
 #ifdef __ANDROID__
     // An update leaves the earlier version's states: kept (that version loads them), marked,
     // and deleted here on request (system/android.c says so once after the update).

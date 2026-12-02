@@ -630,7 +630,7 @@ typedef struct {
     /* Diagnostic switches, read once at gvkInit: checked per batch or
      * picture. No test changes them while the device is up. */
     struct {
-        int interpolationLog; /* XG_INTERPOLATION_LOG: smooth motion's decisions */
+        int interpolationLog; /* the interpolation_log setting (XG_INTERPOLATION_LOG), as interpolation.c reads it: smooth motion's decisions */
         int hiresStats; /* XG_HIRES_STATS=1: a line per hi-res pass (gtHarvest) */
         int stats;      /* XG_VK_STATS=1: a line per vblank (batches, passes, submissions, readbacks), per readback, and the totals */
     } env;
@@ -714,7 +714,6 @@ extern GvkAutoTime autoTime;
 void deviceLost(void);
 void vkFailed(VkResult r, const char* call, const char* file, int line);
 void deviceIdle(int how);
-int envFlag(const char* name);
 /* Memory, buffers and images. */
 uint32_t findMemory(uint32_t typeBits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags fallback);
 int tryHostBufferMemory(HostBuffer* b, VkDeviceSize size, VkBufferUsageFlags usage, int cached, int system);

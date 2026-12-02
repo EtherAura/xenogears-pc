@@ -23,20 +23,33 @@ pad's, Perfect Works' and the captions' rows are drawn too.
 
 Checks:
   keys     every key a row of sections.cpp or options.cpp names is in the table, and every key a row
-           of the menu's other files names (its literal keys, read from those sources here);
+           of the menu's other files names (opt::row, opt::specRow and opt::settingRow: their literal
+           keys, read from those sources here);
   presets  every key a built-in preset sets, and each of Faithful's defaults, is a setting the table
            tracks, and a value a preset sets is one the setting names, when it has names;
-  labels   every row that names a key carries the label the table gives its first key;
-  names    every drop-down entry under a row is a value name of one of the row's settings;
+  labels   every row that names a key carries the label the table gives its first key; in the other
+           files (read here), an opt::row() names keys only as a row of several settings under a
+           label of its own, none of theirs (a row of one setting, or with its first key's label,
+           is an opt::specRow or opt::settingRow, which take the label from the table);
+  names    every drop-down entry under a row is a value name of one of the row's settings; every
+           key an opt::specRow() of the other files names is a tracked setting with value names
+           (the drop-down it draws), update_check only in a build with the updater (updates.cpp
+           is built only there); the movie shader's names are its values same, none and the
+           built-in smoothing, in the order shaders.cpp's list takes them;
   table    every tracked setting has a label, and its default is one of its values when it has
-           names and a fixed default.
+           names and a fixed default;
+  index    options.cpp begins the Search page's index window before it turns transparent (read
+           here: a window begun at alpha 0 skips its items, so no row's table would open and no
+           description reach the index; the fixture's tables are scripted and cannot see it).
 
 Negative controls: the fixture over a copy of a production file with one change must build, run to
 the end, and fail the named check (a control that does not build or run is a failure):
   missing-key    the table has no dialogue_backlog
   literal-label  sections.cpp's Dialogue backlog row is row("Backlog", "dialogue_backlog")
   drifted-names  sections.cpp's Colour row lists names of its own
-  preset-typo    Faithful sets tv_tnt
+  preset-typo    Faithful sets engine 7, no engine (every key it sets others set too: a misspelt key would not build)
+and, read from a changed copy's text (no build), one for the other files:
+  literal-row    movies.cpp's Pack movies row is opt::row("Pack movies", "movie_replacements")
 
 It proves the table's coverage and the rows' wiring to it; not the menu's look. x86-64 only (the
 generated stubs are assembly). Exit 0 when everything held.
@@ -125,6 +138,11 @@ int main(int argc, char** argv) {
     for (const Preset& p : presets())
         for (const PresetValue& v : p.values) printf("preset\t%s\t%s\t%d\t%s\n", p.name, v.key, v.value, v.text ? v.text : "");
     for (const char* key : faithfulAtDefault) printf("default\t%s\n", key);
+#ifdef XG_UPDATER
+    printf("updater\t1\n");
+#else
+    printf("updater\t0\n");
+#endif
     for (int a = 1; a < argc; a++) {
         const Spec* s = findSpec(argv[a]);
         printf("known\t%s\t%d\n", argv[a], s != nullptr ? 1 : 0);
@@ -140,6 +158,8 @@ fx.TEMPLATES["table"] = TABLE_FX.replace("@SKIN_DATA@", SKIN_DATA.group(0) if SK
 fx.SOURCES["table"] = [OPTIONS, SECTIONS]
 
 OWN = {OPTIONS.name, SECTIONS.name}
+MOVIES = UI / "movies.cpp"
+LITERAL_ROW = ('opt::specRow("movie_replacements")', 'opt::row("Pack movies", "movie_replacements")')
 
 MUTANTS = [
     ("missing-key", OPTIONS, 'add("dialogue_backlog", N_("Dialogue backlog")',
@@ -149,29 +169,47 @@ MUTANTS = [
     ("drifted-names", SECTIONS, '        int nc = opt::valueChoice("upscale_color", c);\n',
      '        static const char* const own[] = {"True colour", "15-bit", "15-bit fine", "Raw eight-bit"};\n'
      '        int nc = choice("##upcolor", own, 4, c);\n', "names: every drop-down entry"),
-    ("preset-typo", OPTIONS, '    {"tv_tint", 0, nullptr},\n', '    {"tv_tnt", 0, nullptr},\n',
+    ("preset-typo", OPTIONS, '    {"engine", ENGINE_ORIGINAL, nullptr},', '    {"engine", 7, nullptr},',
      "presets: every key a built-in preset sets"),
 ]
 
 
 # ---- the other files' rows: their literal keys ---------------------------------------------------
 
-def other_row_keys() -> tuple[dict[str, list[str]], list[str]]:
-    """key -> where, for every literal key an opt::row() call of port/src/ui names outside options.cpp and
-    sections.cpp (an argument naming a string constant or a table of strings of its file counts as its
-    strings); and the calls whose keys are computed (not read here)."""
+# Each row function of options.h: the arguments (from 1) that name keys.
+ROW_KEYS = {"row": (2,), "specRow": (1,), "settingRow": (1, 2)}
+
+
+class Call:
+    """An opt::row(), opt::specRow() or opt::settingRow() call of a file other than options.cpp and sections.cpp:
+    its literal label (row's first argument; None when it has no literal) and its keys, in order."""
+
+    def __init__(self, file: str, kind: str, label: str | None, keys: list[str], updater: bool):
+        self.file, self.kind, self.label, self.keys, self.updater = file, kind, label, keys, updater
+
+
+def other_row_keys(texts: dict[str, str] | None = None) -> tuple[dict[str, list[str]], list[str], list[Call]]:
+    """key -> where, for every literal key an opt::row(), opt::specRow() or opt::settingRow() call of port/src/ui
+    names outside options.cpp and sections.cpp (an argument naming a string constant or a table of strings of its
+    file counts as its strings); the calls whose keys are computed (not read here); and every call with its label
+    and keys. texts: a file's text instead of the one on disk (by its name), for the controls."""
     keys: dict[str, list[str]] = {}
     computed: list[str] = []
+    calls: list[Call] = []
     for path in sorted(UI.glob("*.cpp")):
         if path.name in OWN:
             continue
-        text = path.read_text(encoding="utf-8")
+        text = (texts or {}).get(path.name) or path.read_text(encoding="utf-8")
+        # A file built only with the updater (updates.cpp): its whole text under #ifdef XG_UPDATER.
+        updater = re.search(r"^#ifdef XG_UPDATER\b", text.split("#include", 1)[0], re.M) is not None
         toks = list(l10n.tokens(text))
         tables = l10n.arrays(toks)
         consts = dict(re.findall(r'const char (\w+)\[\] = "([^"]*)";', text))
-        for k in range(len(toks) - 3):
-            if toks[k] != ("id", "opt") or toks[k + 3] != ("id", "row") or toks[k + 4] != ("p", "("):
+        for k in range(len(toks) - 4):
+            if (toks[k] != ("id", "opt") or toks[k + 3][0] != "id" or toks[k + 3][1] not in ROW_KEYS
+                    or toks[k + 4] != ("p", "(")):
                 continue
+            fn = toks[k + 3][1]
             depth, arg, j, begin, spans = 0, 1, k + 5, k + 5, []
             while j < len(toks):
                 kind, v = toks[j]
@@ -186,8 +224,11 @@ def other_row_keys() -> tuple[dict[str, list[str]], list[str]]:
                     arg, begin = arg + 1, j + 1
                 j += 1
             spans.append((arg, begin, j))
+            label, named = None, []
             for n, a, b in spans:
-                if n != 2 or a >= b:
+                if fn == "row" and n == 1:
+                    label = next((t[1] for t in toks[a:b] if t[0] == "str"), None)
+                if n not in ROW_KEYS[fn] or a >= b:
                     continue
                 found = []
                 for t in toks[a:b]:
@@ -199,11 +240,13 @@ def other_row_keys() -> tuple[dict[str, list[str]], list[str]]:
                         for s in l10n.array_at(tables, t[1], a):
                             found += s.split()
                 if found:
+                    named += found
                     for key in found:
                         keys.setdefault(key, []).append(path.name)
                 elif not (b == a + 1 and toks[a] == ("id", "nullptr")):
                     computed.append(f"{path.name}: {' '.join(str(t[1]) for t in toks[a:b])}")
-    return keys, computed
+            calls.append(Call(path.name, fn, label, named, updater))
+    return keys, computed, calls
 
 
 # ---- the fixture's records -----------------------------------------------------------------------
@@ -211,6 +254,7 @@ def other_row_keys() -> tuple[dict[str, list[str]], list[str]]:
 class Records:
     def __init__(self, out: str):
         self.rows, self.specs, self.presets, self.defaults, self.known = [], {}, [], [], {}
+        self.updater = False
         for line in out.splitlines():
             f = line.split("\t")
             if f[0] == "row" and len(f) == 7:
@@ -227,9 +271,23 @@ class Records:
                 self.defaults.append(f[1])
             elif f[0] == "known" and len(f) == 3:
                 self.known[f[1]] = f[2] == "1"
+            elif f[0] == "updater" and len(f) == 2:
+                self.updater = f[1] == "1"
 
 
-def checks(rec: Records, others: dict[str, list[str]], check) -> None:
+def other_label_check(rec: Records, calls: list[Call], check) -> None:
+    """labels, in the other files: an opt::row() naming keys is a row of several settings under a label none of
+    theirs."""
+    rows = [c for c in calls if c.kind == "row" and c.keys]
+    bad = [f"{c.file}: row({c.label!r}, {' '.join(c.keys)!r})" for c in rows
+           if len(c.keys) == 1 or c.label is None or rec.specs.get(c.keys[0], {}).get("label") == c.label]
+    check(not bad and len(calls) >= 30,
+          f"labels: in the other files every opt::row() that names keys names several settings under a label of "
+          f"its own ({len(rows)} such rows among {len(calls)} row calls); a row of one setting takes its label from "
+          f"the table (opt::specRow, opt::settingRow)", "; ".join(bad))
+
+
+def checks(rec: Records, others: dict[str, list[str]], calls: list[Call], check) -> None:
     keyed = [r for r in rec.rows if r["keys"]]
     missing = sorted({k for r in keyed for k in r["keys"] if k not in rec.specs})
     check(len(keyed) >= 150 and not missing,
@@ -259,6 +317,7 @@ def checks(rec: Records, others: dict[str, list[str]], check) -> None:
              for r in keyed if r["keys"][0] in rec.specs and rec.specs[r["keys"][0]]["label"] != r["label"]]
     check(not wrong, f"labels: every row that names a key carries its first key's label in the table "
                      f"({len(keyed)} rows)", "; ".join(wrong))
+    other_label_check(rec, calls, check)
 
     listed = [r for r in keyed if r["items"]]
     drift = []
@@ -268,6 +327,21 @@ def checks(rec: Records, others: dict[str, list[str]], check) -> None:
     check(len(listed) >= 60 and not drift,
           f"names: every drop-down entry under a setting's row is a value name of the row's settings "
           f"({len(listed)} rows, {sum(len(r['items']) for r in listed)} entries)", "; ".join(drift))
+    drawn = [c for c in calls if c.kind == "specRow" and (rec.updater or not c.updater)]
+    bad = []
+    for c in drawn:  # (each key a ?: may name)
+        for key in c.keys or ["(computed)"]:
+            s = rec.specs.get(key)
+            if s is None or not s["tracked"] or s["text"] or not s["names"]:
+                bad.append(f"{c.file}: specRow({key})")
+    check(len(drawn) >= 10 and not bad,
+          f"names: every key an opt::specRow() of the other files names is a tracked setting with value names "
+          f"({len(drawn)} rows{'' if rec.updater else '; not updates.cpp, which a build without the updater lacks'})",
+          "; ".join(bad))
+    movie = rec.specs.get("present_movie_shader", {})
+    check(movie.get("values") == ["same", "none", "builtin:movie-smooth.slangp"] and len(movie.get("names", [])) == 3,
+          "names: the movie shader's names are of same, none and builtin:movie-smooth.slangp, in that order "
+          "(shaders.cpp's list)", str(movie))
 
     bad = []
     for key, s in rec.specs.items():
@@ -295,7 +369,7 @@ def main() -> int:
         if not ok:
             failed.append(what)
 
-    others, computed = other_row_keys()
+    others, computed, calls = other_row_keys()
     print(f"      the other files' rows: {len(others)} literal keys; computed (not read here): "
           + ("; ".join(computed) if computed else "none"))
     work = build_dir / "options-table"
@@ -322,7 +396,24 @@ def main() -> int:
 
         exe, n = fixtures.build("table", "table")
         print(f"      table fixture: production options.cpp and sections.cpp, {n} generated stubs")
-        checks(records(exe), others, check)
+        rec = records(exe)
+        checks(rec, others, calls, check)
+        text = OPTIONS.read_text(encoding="utf-8")
+        begin, clear = text.find('ImGui::Begin("##settings index"'), text.find("PushStyleVar(ImGuiStyleVar_Alpha, 0.0f)")
+        check(0 <= begin < clear, "index: the Search page's index window is begun before it turns transparent "
+                                  "(its rows' tables open, their descriptions reach the index)",
+              f"Begin at {begin}, the transparency at {clear}")
+
+        # The other files' control: read from a changed copy's text, checked against this build's table.
+        text = MOVIES.read_text(encoding="utf-8")
+        if text.count(LITERAL_ROW[0]) != 1:
+            check(False, f"control literal-row: its line is in {MOVIES.relative_to(ROOT)} once")
+        else:
+            _, _, changed = other_row_keys({MOVIES.name: text.replace(*LITERAL_ROW)})
+            missed: list[str] = []
+            other_label_check(rec, changed, lambda ok, what, detail="": None if ok else missed.append(what))
+            check(bool(missed), "control literal-row: movies.cpp's Pack movies row as opt::row(\"Pack movies\", "
+                                "\"movie_replacements\") fails labels in the other files", "")
 
         for name, path, old, new, must in MUTANTS:
             text = path.read_text()
@@ -334,7 +425,7 @@ def main() -> int:
                 copy.write_text(text.replace(old, new))
                 exe, _ = fixtures.build("table", name, {path: copy})
                 missed: list[str] = []
-                checks(records(exe), others, lambda ok, what, detail="": None if ok else missed.append(what))
+                checks(records(exe), others, calls, lambda ok, what, detail="": None if ok else missed.append(what))
                 hit = [m for m in missed if m.startswith(must)]
                 check(bool(hit), f"control {name}: built, ran to the end and failed {len(missed)} check(s), among "
                                  f"them: {hit[0] if hit else must + ' (NOT failed)'}", "; ".join(missed))

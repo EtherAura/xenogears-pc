@@ -3584,8 +3584,11 @@ static int partTarget(const Side* s, const uint8_t* tag, int n, PartTarget* out)
     char* name = expr;
     char* next = strchr(name, '.');
     if (next) *next++ = 0;
-    int32_t vi = stateSchemaPlatformVar(s->s, file, name);
-    if (vi == ST_NONE) vi = stateSchemaVarNamed(s->s, name);
+    /* the part's file's, or a file's whose StateIo the part's calls: never another of that name (xg-89ft.89) */
+    int32_t vi = ST_NONE;
+    for (int32_t k = 0; vi == ST_NONE && (file = stateSchemaPartFileAt(s->s, buf, k)) != NULL; k++) {
+        vi = stateSchemaPlatformVar(s->s, file, name);
+    }
     if (vi == ST_NONE) return 0;
     int32_t tid = stateSchemaVarAt(s->s, vi)->type;
     int64_t off = 0;

@@ -489,7 +489,9 @@ def gate(args) -> int:
         readers = {}
         for key, info in current["configs"].items():
             exe = cache.executable(args.tag, info["executable"], linux / args.tag)
-            if cs.image_id(exe) != info["build"]:
+            # A position-independent release (every Linux one, xg-89ft.12) wrote its corpus at a random address:
+            # its build id holds that load bias, and the corpus records the executable's image id beside it.
+            if cs.image_id(exe) != info.get("image_id", info["build"]):
                 raise cs.CorpusError(f"{args.tag}: wrong Linux executable for {key}")
             readers[key] = cs.record_build(info, exe)
         runtimes = {"linux-x86_64": (None, linux / args.tag, readers)}

@@ -92,3 +92,13 @@ int pcPerfectWorks(int feature) {
 const void* gpuDisplay(void) {
     return NULL;
 }
+
+/* cd/regional.c's "auto" caption language (ui/l10n.h): the menu's, English here. */
+int l10nLanguage(void) {
+    return 0;
+}
+
+const char* l10nLanguageCode(int i) {
+    (void)i;
+    return "en";
+}

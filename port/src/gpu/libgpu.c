@@ -91,6 +91,10 @@ __attribute__((weak)) void hwScheduleAt(double at, HwEvent fn, void* arg) {
     gpuWarnOnce("hwScheduleAt", "gpu: no hwScheduleAt (port/src/system): events dropped");
 }
 
+__attribute__((weak)) void hwEventHandler(HwEvent fn) {
+    (void)fn;
+}
+
 __attribute__((weak)) void hwSafePoint(void) {
 }
 
@@ -334,6 +338,7 @@ static void selfVBlank(void* arg) {
     }
     hwScheduleAt(g.nextVBlank, selfVBlank, NULL);
 }
+HW_EVENT_HANDLER(selfVBlank)
 
 /* ---- init ------------------------------------------------------------------------------------ */
 
@@ -386,6 +391,7 @@ static void drawDone(void* arg) {
         g.drawSyncCallback();
     }
 }
+HW_EVENT_HANDLER(drawDone)
 
 /* pcGpuQuiet(1): a picture the Enhanced engine draws and takes away again
  * (the 60 Hz Battling's picture between, between.c): no drawing pending

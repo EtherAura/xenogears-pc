@@ -265,6 +265,9 @@ class Schema:
         self.sections = {k: tuple(v) for k, v in s["sections"].items()}
         self.regions = {k: tuple(v) for k, v in s["regions"].items()}
         self.parts = s["parts"]
+        # the other files a part's tags name variables of (state_schema.py part_more: a StateIo another calls)
+        more = s.get("part_more") if isinstance(s.get("part_more"), dict) else {}
+        self.part_more = {k: [f for f in v if isinstance(f, str)] for k, v in more.items() if isinstance(v, list)}
         # the state rules (docs/CANONICAL_STATES.md 17.2): absent in a schema from before them (revision 0)
         self.rules = s.get("rules") or {"language": RULES_LANGUAGE, "revision": 0, "list": []}
         self.by_id = {v["id"]: v for v in self.vars}
@@ -1485,13 +1488,16 @@ def raw_bytes(schema: "Schema", tid, depth=0) -> int:
 
 def part_target(schema: Schema, tag: str):
     """A host part's chunk tag ("gpu.gp.cmdAddr": part gpu, XG_STATE_VAR(s, gp.cmdAddr)) to the platform
-    variable and member path it saves, or None."""
+    variable and member path it saves, or None. The variable is the part's file's, or a file's whose StateIo the
+    part's calls (part_more), never another of that name: a tag naming a local copy (quit_at.c's double at) is
+    none of the schema's, and its bytes go as they are (xg-89ft.89)."""
     part, _, expr = tag.partition(".")
     file = schema.parts.get(part)
     if not file or not re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", expr):
         return None
     names = expr.split(".")
-    var = schema.platform.get((file, names[0])) or schema.by_name.get(names[0])
+    var = next((schema.platform[(f, names[0])] for f in [file, *schema.part_more.get(part, [])]
+                if (f, names[0]) in schema.platform), None)
     if var is None:
         return None
     tid = var["tid"]; off = 0; path = []

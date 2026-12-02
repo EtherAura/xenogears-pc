@@ -192,18 +192,41 @@ def mutate(raw: dict) -> dict:
     return s
 
 
-def with_rules(raw: dict, everything: bool) -> dict:
+def part_structs(raw: dict, tags) -> set:
+    """The structs whose members host parts' tags name ("gp0.gp.clutKey": gp's type), in a raw schema: a converter
+    finds those members by name (statecanon part_target), as a host part's tag names them."""
+    platform = {(v["platform"], v["name"]): v for v in raw["variables"] if v.get("platform")}
+    out = set()
+    for tag in tags:
+        part, _, expr = tag.partition(".")
+        names = expr.split(".")
+        if part not in raw.get("parts", {}) or len(names) < 2:
+            continue
+        files = [raw["parts"][part], *raw.get("part_more", {}).get(part, [])]
+        var = next((platform[(f, names[0])] for f in files if (f, names[0]) in platform), None)
+        tid = var.get("tid") if var is not None else None
+        for m in names[1:]:
+            t = raw["types"].get(tid, {})
+            if t.get("k") != "struct":
+                break
+            out.add(tid)
+            tid = next((f["type"] for f in t["fields"] if f["name"] == m), None)
+    return out
+
+
+def with_rules(raw: dict, everything: bool, tags=()) -> dict:
     """B's schema as a later build's that renamed things and says so in its rules (revision 2): the last member of
-    every 7th struct (not one a counted array or a union rule names), every 11th game variable with a retail address
-    (another one now), every 13th function; with everything, also every 5th heap type, values maps (swapping 0 and 1)
-    on every 9th struct's first integer member, a reset, a default, removed members and a rule of a kind no converter
-    knows."""
+    every 7th struct (not one a counted array or a union rule names, nor one whose members the host parts' tags name),
+    every 11th game variable with a retail address (another one now), every 13th function; with everything, also every
+    5th heap type, values maps (swapping 0 and 1) on every 9th struct's first integer member, a reset, a default, removed
+    members and a rule of a kind no converter knows."""
     s = copy.deepcopy(raw)
     types = s["types"]; rules = []
     ruled = {r["name"] for r in list(s.get("counted", {}).values()) + list(s.get("unions", {}).values())}
-    # the structs a converter reads by their members' names in its own schema (statecanon state_ranges): a rename
-    # there is the converter's to follow, not a rule's
-    by_name = set()
+    # the structs a converter reads by their members' names in its own schema (statecanon state_ranges), and those
+    # a host part's tag names members of (gp0's "gp0.gp.clutKey", part_structs): a rename there is the converter's
+    # to follow, not a rule's (a state's tags are its build's)
+    by_name = part_structs(s, tags)
     for v in s["variables"]:
         if v["name"] == "pcStateRanges" and v.get("tid") in types:
             by_name.add(v["tid"])
@@ -373,8 +396,10 @@ def main() -> int:
     if args.rules:
         RN, RA = tmp / "b-renamed", tmp / "b-rules"
         raw = json.load(gzip.open(B / "state_schema.json.gz", "rt"))
-        write_schema(RN, with_rules(raw, False))
-        write_schema(RA, with_rules(raw, True))
+        tags = {tag for _, (a, t) in pairs for state in (a, t) for tag, _, _ in sc.chunks(body_of(state))
+                if not tag.startswith("mem.")}
+        write_schema(RN, with_rules(raw, False, tags))
+        write_schema(RA, with_rules(raw, True, tags))
         for name, (a, t) in pairs:
             cases.append((f"{name} into B renamed (its rules forward)", a, A, t, RN, (a, A, t, B)))
             cases.append((f"{name} B renamed into A (its rules backward)", t, RN, a, A, (t, B, a, A)))

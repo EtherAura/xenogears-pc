@@ -6,6 +6,7 @@ directions (xg-htn.60.5); what an executable with both engines is to them and to
 one engine: its two configurations, their schemas, the engine each run names."""
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import io
@@ -681,6 +682,44 @@ class CheckLoadTest(TestCase):
         self.assertTrue(got.ok)
         self.assertEqual(got.notes, ["3 decode warnings", "4 values not carried"])
 
+    def test_relative_paths_reach_the_game_from_its_own_folder(self):
+        """The game runs in its own folder (run_game's cwd), and the gate gives the corpora relative to the tool's
+        (gates.sh: --corpora work/state-corpus): every path a load hands the game must work from the game's
+        folder. A relative pad script did not ('pad: cannot open work/state-corpus/...'), so every
+        forward load ran without the writer's input and its continuation diverged."""
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            corpus = write_corpus(root, "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
+            rec = cs.read_manifest(corpus)["cases"][0]
+            seen = {}
+
+            def game(command, env, cwd, stdout, **_):
+                seen.update(command=command, env=env, cwd=cwd)
+                here = Path(cwd).absolute()  # where the game is: every path it is handed is read from there
+                for key in ("XG_PAD_SCRIPT", "XG_STATE_DIR", "XG_CARD_DIR", "TMPDIR"):
+                    self.assertTrue((here / env[key]).exists(), f"{key}={env[key]} from {here}")
+                self.assertTrue((here / env["XG_STATE_DIR"] / "slot1.xgs").is_file())
+                stdout.write(self.LOADED)
+                (here / "invariants.log").write_text("v 1001 m 1 gs 1\nv 1002 m 1 gs 2\n")
+                (here / "sweep.log").write_text("F 1001 0\n")
+                return subprocess.CompletedProcess(command, 0)
+
+            put(root / "discs" / Path(cs.sc.DISCS["us1"]).relative_to("bin"), b"cue")
+            put(root / "discs" / Path(cs.sc.DISCS["us2"]).relative_to("bin"), b"cue")
+            put(root / "bin" / "xenogears", b"\x7fELF")
+            # Every path relative to this process's folder, as gates.sh's are to the checkout's.
+            with contextlib.chdir(root), patch.object(cs.subprocess, "run", side_effect=game), \
+                    patch.object(cs, "image_id", return_value="bb" * 16):
+                reader = cs.Build("us", "original", Path("bin/xenogears"), None)
+                got = cs.check_load(reader, Path(corpus.name), rec, Path("w"), discs=Path("discs"))
+            self.assertTrue(got.ok, got.problems)
+            here = Path(seen["cwd"])
+            self.assertTrue(here.is_absolute())
+            self.assertTrue(Path(seen["env"]["XG_DISC2"]).is_absolute() and Path(seen["env"]["XG_DISC2"]).is_file())
+            exe, image = seen["command"][-2:]  # (after nice, ionice and timeout)
+            self.assertTrue(Path(exe).is_absolute() and os.path.samefile(exe, root / "bin" / "xenogears"))
+            self.assertTrue(Path(image).is_absolute() and Path(image).is_file())
+
 
 class PlatformGateTest(TestCase):
     def test_missing_runtime_case_rejects_historical_corpus(self):
@@ -1194,6 +1233,43 @@ class AslrTest(TestCase):
                 r = state_compat.run(root / "corpora", new, builds, work=root / "w", quiet=True,
                                      directions=("backward",))
             self.assertTrue(r.passed, r.line())
+
+    def test_a_writer_away_from_its_link_address_records_its_image(self):
+        """make_case of a position-independent writer run the plain way, no runner (state_corpus.py release of a
+        Linux tarball, the gate's builds): its slot's build id holds its load bias, so the case records the
+        image the game read its schema for; a writer at its link address (bias 0) is known by its build id
+        alone; a run of another image than the executable's, or one that names none, is refused."""
+        def writer(bias: int, image: str | None):
+            def game(exe, out, disc, quit_at, env):
+                states = Path(env["XG_STATE_DIR"])
+                put(states / "slot1.xgs", BothEnginesTest.state(0))
+                put(states / "schemas" / f"{'11' * 8}.xgschema", b"XGSCHEMA")
+                put(out / "invariants.log", "v 1006 m 1 gs 1\nv 1007 m 1 gs 2\n")
+                put(out / "port.log", (self.LINE.format(image, bias) if image else "")
+                    + "state: saving slot1.xgs at vblank 1005\nstate: State saved (slot 1)\n")
+                return 0
+            header = {"build": "77" * 16, "image": bias, "mode": 1, "place": 2, "label": "Lahan", "vblank": 1005}
+            return (patch.object(cs, "run_game", side_effect=game),
+                    patch.object(cs.sc, "read_state", return_value=(header, b"")))
+
+        def make(bias: int, image: str | None) -> dict:
+            run, state = writer(bias, image)
+            with run, state, patch.object(cs.sc, "exact_section", return_value=None), \
+                    patch.object(cs.sc, "read_trailer", return_value={"schemaHash": "11" * 8, "safePoint": 0x101,
+                                                                      "strings": {}}), \
+                    patch.object(cs, "image_id", return_value="aa" * 16):
+                return cs.make_case(cs.Build("us", "original", Path(t) / "xenogears", None), case, Path(t) / "work",
+                                    None, verify=False)
+
+        case = cs.find_cases(["f2"], "us")[0]
+        with TemporaryDirectory() as t:
+            rec = make(0x55D1F2A00000, "aa" * 16)
+            self.assertEqual((rec["build"], rec["image_id"]), ("77" * 16, "aa" * 16))
+            self.assertNotIn("image_id", make(0, "aa" * 16))
+            with self.assertRaisesRegex(cs.CorpusError, "us-original/f2: .* ran b{32}, xenogears is a{32}"):
+                make(0x7F3A5C400000, "bb" * 16)
+            with self.assertRaisesRegex(cs.CorpusError, "no schema line names it; load bias 0x7f3a5c400000"):
+                make(0x7F3A5C400000, None)
 
     def test_the_mode_takes_only_position_independent_builds(self):
         with TemporaryDirectory() as t:

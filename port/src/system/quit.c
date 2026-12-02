@@ -59,6 +59,7 @@ extern void* __dso_handle;
 #define SECOND_SIGNAL_MS 500         /* a signal this soon after the first is the same request */
 
 void rewindShutdown(void) __attribute__((weak));
+void stateWriteQuit(void) __attribute__((weak)); /* stateslots.c: a save's file still being written */
 void workersShutdown(void) __attribute__((weak)); /* workers.c: the helper threads, before SDL_Quit */
 void updateShutdown(void) __attribute__((weak));  /* update/update_check.c (XG_UPDATER): its check's thread */
 
@@ -218,6 +219,8 @@ static void processEnd(void) {
  * closes the window and the audio output. The other steps do nothing for what never started.
  * ending: the process ends next (quitNow), so the watchdog times the shutdown from here. */
 static void shutdownAll(int gpu, int ending) {
+    step = "save state write"; /* (before quitting: the shutdown's own grace starts after it) */
+    if (stateWriteQuit) stateWriteQuit();
     step = "rewind shutdown";
     if (rewindShutdown) rewindShutdown();
     step = "workers shutdown";

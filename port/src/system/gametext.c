@@ -1024,6 +1024,7 @@ typedef struct {
     GtKey key;
     int category;
     int disc;
+    int entries;            /* the running release's table's */
     SourceTable* source[2]; /* per source; NULL until first asked */
     int tried[2];
 } KnownTable;
@@ -1044,10 +1045,12 @@ static void addKnown(void* user, const GtKey* key, const uint8_t* table, int siz
     }
     KnownTable* k = &known[knownCount++];
     memset(k, 0, sizeof(*k));
+    GtTable t;
     k->fingerprint = gtFingerprint(table, size);
     k->key = *key;
     k->category = category;
     k->disc = disc;
+    k->entries = gtTableParse(table, size, &t) ? t.count : 0;
 }
 
 static void buildKnown(void) {
@@ -1100,6 +1103,16 @@ static SourceTable* knownSource(KnownTable* k, int src) {
         k->source[src] = calloc(1, sizeof(*k->source[src]));
         if (k->source[src] != NULL) sourceTableSet(k->source[src], src, o, blob, size, 0);
         else free(blob);
+        SourceTable* s = k->source[src];
+        if (s != NULL && s->table.count > 0 && !gtTableFits(k->entries, &s->table)) {
+            /* its texts are numbered otherwise (battle set 152 between the releases): the disc's, as a field whose
+             * scripts differ keeps its dialogue */
+            char name[64];
+            gtKeyName(&k->key, k->disc, name, sizeof(name));
+            fprintf(stderr, "gametext: %s: the disc's text (the %s's table has %d entries, this release's %d)\n", name,
+                    src == SRC_IMAGE ? "text image" : "other release", s->table.count, k->entries);
+            s->table.count = 0;
+        }
     }
     return k->source[src];
 }
@@ -1453,6 +1466,25 @@ static int imageFieldFits(int disc, int field, void* user) {
     return r != NULL && t != NULL && gtSameDialogue(r, t, field);
 }
 
+/* A source's table numbers its texts as this release's table of that key
+ * does (gtTableFits), on that disc or else the other; a table this release
+ * does not have goes in (nothing asks for it). */
+static int tableFits(int disc, const GtKey* key, const GtTable* table, void* user) {
+    (void)user;
+    buildKnown();
+    const KnownTable* found = NULL;
+    for (int i = 0; i < knownCount; i++) {
+        const KnownTable* k = &known[i];
+        if (k->key.kind != key->kind || k->key.file != key->file || k->key.member != key->member) continue;
+        if (found == NULL || k->disc == disc) found = k;
+    }
+    if (found == NULL || gtTableFits(found->entries, table)) return 1;
+    char name[64];
+    gtKeyName(key, disc, name, sizeof(name));
+    fprintf(stderr, "gametext: %s left out (%d entries, this release's %d)\n", name, table->count, found->entries);
+    return 0;
+}
+
 /* The text images' text as a private pack with their own font (gametext.h). */
 static int exportTextImage(char* id, size_t idSize, char* why, size_t size) {
     GtImage* d1 = textImage(1);
@@ -1506,7 +1538,8 @@ static int exportTextImage(char* id, size_t idSize, char* why, size_t size) {
     SDL_CreateDirectory(dir);
     snprintf(packPath, sizeof(packPath), "%s/%s", dir, id);
     snprintf(name, sizeof(name), "Text image %s", file);
-    int ok = gameTextExportImage(d1, d2, base, baseUni, baseCount, packPath, name, imageFieldFits, NULL, why, size);
+    const GtExportFilter filter = {imageFieldFits, tableFits, NULL};
+    int ok = gameTextExportImage(d1, d2, base, baseUni, baseCount, packPath, name, &filter, why, size);
     free(ownData);
     return ok;
 }
@@ -1548,7 +1581,8 @@ int gameTextExportPack(int which, char* id, size_t idSize, char* why, size_t siz
     SDL_CreateDirectory(dir);
     snprintf(path, sizeof(path), "%s/%s", dir, id);
     const char* name = jp ? "JP text" : "US text";
-    if (!gameTextExport(d1, d2, path, name, which ? otherFieldFits : NULL, NULL, why, size)) return 0;
+    const GtExportFilter filter = {otherFieldFits, tableFits, NULL};
+    if (!gameTextExport(d1, d2, path, name, which ? &filter : NULL, why, size)) return 0;
     /* this release's pictures with text too (the other release's are cut
      * by its own sprite tables: they would not fit this one's) */
     int pictures = which ? 0 : gtPictureExport(d1, d2, path, 0);

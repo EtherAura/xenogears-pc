@@ -104,7 +104,7 @@
 #include "netplay.h"
 #include "system.h"
 #include "touch.h"
-#include "ui/ui.h"
+#include "uihooks.h" /* the settings menu: uiRequestToggle, uiEvent, uiVBlank, its sections' hotkeys */
 #include "gpu/shaders/prompt.glsl"
 #include "pc_perfectworks.h"
 #include "pc_pad.h"
@@ -769,13 +769,6 @@ int padDeviceEvent(const SDL_Event* event) {
     return 0;
 }
 
-/* port/src/ui/diagnostics.cpp: its hotkeys (the performance overlay, its log, the
- * replacements' A/B comparison: settings.ini keys), ahead of these; 1 when it took
- * the key. Weak: programs without the settings menu. */
-extern int diagnosticsHotkey(int scancode, int mod) __attribute__((weak));
-/* ui/shaders.cpp: the next and the previous preset in the shader folder
- * (present_shader_next_key, present_shader_prev_key). */
-extern int shaderPresetHotkey(int scancode, int mod) __attribute__((weak));
 /* battlespeed.c: the in-battle battle speed control, its key and its pad
  * button (weak: pad tests link this file without it). */
 extern int battleSpeedKey(int scancode, int mod) __attribute__((weak));
@@ -798,10 +791,8 @@ static void keyDown(SDL_Scancode key, SDL_Keymod mod) {
         return;
     }
 #endif
-    if (diagnosticsHotkey != NULL && diagnosticsHotkey((int)key, (int)mod)) {
-        return;
-    }
-    if (shaderPresetHotkey != NULL && shaderPresetHotkey((int)key, (int)mod)) {
+    /* the menu's sections' keys (uihooks.h: diagnostics.cpp's, shaders.cpp's), ahead of these */
+    if (diagnosticsHotkey((int)key, (int)mod) || shaderPresetHotkey((int)key, (int)mod)) {
         return;
     }
     if (battleSpeedKey != NULL && battleSpeedKey((int)key, (int)mod)) {

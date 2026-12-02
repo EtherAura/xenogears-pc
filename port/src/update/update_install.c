@@ -242,12 +242,13 @@ int updateInstallPlace(UpdateInstallPlace* p, char* why, size_t whySize) {
 
 /* ---- a file held from its hash to its use ------------------------------------------------------- */
 
-/* The setup or the APK, which Windows (ShellExecuteExW) or Android (XgActivity.updateInstall) open by its
- * path, maybe minutes after the download was checked: held open from its hash until it is used. On Windows
- * without write or delete sharing, so nothing can change, replace or rename it meanwhile (nor rename the
- * folders above it, which Windows refuses while a file in them is open); POSIX has no such lock, so there
- * the held file's identity is kept. Checked again just before its use (updateInstallCheckHeld): the path
- * still names the held file, and its bytes, read through it, still hash to the manifest's SHA-512. */
+/* The setup or the APK, used maybe minutes after the download was checked: held open from its hash until it
+ * is used. Windows opens the setup by its path (ShellExecuteExW), so there it is held without write or delete
+ * sharing, and nothing can change, replace or rename it meanwhile (nor rename the folders above it, which
+ * Windows refuses while a file in them is open). Android is handed the held file itself (a duplicate of its
+ * descriptor: XgActivity.updateInstall), never its path; POSIX has no such lock, so there the held file's
+ * identity is kept. Checked again just before its use (updateInstallCheckHeld): the path still names the
+ * held file, and its bytes, read through it, still hash to the manifest's SHA-512. */
 typedef struct {
     int open;
 #ifdef _WIN32
@@ -546,7 +547,8 @@ int updateInstallPrepare(const UpdateInstallPlace* p, UpdateInstallStatus* st) {
     uint8_t sum[64];
     SDL_RemovePath(path);
     if (p->kind == RELEASE_SETUP || p->kind == RELEASE_ANDROID) {
-        /* Run or installed by its path later: held open from here, and hashed through what is held. */
+        /* Run by its path (setup) or installed through the held file (APK) later: held open from here, and
+         * hashed through what is held. */
         if (!SDL_RenamePath(part, path)) {
             SDL_RemovePath(part);
             return fail(st, "cannot rename %s: %s", part, SDL_GetError());
@@ -897,9 +899,26 @@ void updateInstallVBlank(void) {
     updateSawDate(I.st.date); /* the manifest the install read: newer ones only from now on */
 #ifdef __ANDROID__
     if (I.place.kind == RELEASE_ANDROID) { /* Android installs it, asking the player; this process then ends */
-        /* Android reads it by its path (XgActivity.updateInstall), in the app's own folder: checked once more
-         * through the file held since its hash, and kept held while Android reads it. */
-        if (!updateInstallCheckHeld(why, sizeof why)) {
+        /* Checked once more through the file held since its hash, then handed over as that very file, never
+         * by its path (xg-89ft.78): XgActivity.updateInstall gets a duplicate of the held descriptor, which it
+         * owns from then on, reads at offsets of its own (pread: the shared file offset is left alone) into
+         * Android's installer session, and closes. The held file stays open here as before. */
+        int fd = -1;
+        if (updateInstallCheckHeld(why, sizeof why)) {
+            fd = fcntl(I.held.fd, F_DUPFD_CLOEXEC, 0);
+            if (fd < 0) snprintf(why, sizeof why, "cannot hand over %s: %s", I.setup, strerror(errno));
+        }
+        char arg[16];
+        if (fd >= 0) {
+            snprintf(arg, sizeof arg, "%d", fd);
+            fprintf(stderr, "update: install: %s handed to Android (descriptor %d)\n", I.setup, fd);
+            if (!androidActivityActionText("updateInstall", arg)) {
+                close(fd); /* the activity did not take it */
+                fd = -1;
+                snprintf(why, sizeof why, "the app's activity did not take %s", I.setup);
+            }
+        }
+        if (fd < 0) {
             fprintf(stderr, "update: install: %s\n", why);
             snprintf(note, sizeof note, "The update stopped: %s", why);
             if (presentShowNote != NULL) presentShowNote(note);
@@ -908,8 +927,6 @@ void updateInstallVBlank(void) {
             SDL_SetAtomicInt(&I.stage, INSTALL_FAILED); /* the menu offers it again */
             return;
         }
-        fprintf(stderr, "update: install: %s handed to Android\n", I.setup);
-        androidActivityActionText("updateInstall", I.setup);
         I.watch = 1;
         I.ticks = 0;
         return;

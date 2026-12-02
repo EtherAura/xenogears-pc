@@ -30,8 +30,9 @@ and are never in the set.
 the system's address randomisation puts them, as players run them: each of their runs (the new corpus' writers,
 its self-checks and the forward loads) reads its load bias from the game's log, and the gate fails unless every
 one ran away from its link address and no two at the same place. The new corpus then records each case's image
-(state_corpus.py make_case's runner path), since a randomised writer's build id holds its load bias. An earlier
-corpus written that way without the record is read by the image its schemas name.
+(state_corpus.py make_case records it for every writer away from its link address, a nonzero load bias in the
+slot's header, as for every run through a runner), since a randomised writer's build id holds its load bias. An
+earlier corpus written that way without the record is read by the image its schemas name.
 
 A configuration only one side has (the new build is US only, or a release's JP executables were not kept)
 is listed as not covered. Prints one line per load and one summary line starting "state-compat:"; exit 0

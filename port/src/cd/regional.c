@@ -5,15 +5,12 @@
 #include "verify.h"
 #include "setup.h"
 #include "system/settings.h"
+#include "system/uihooks.h" /* the settings menu: the interface's language, for the captions' default */
 #include "../system/savestate.h"
 #include "pc_host.h"
 /* system/backlog.c (weak: programs that link this file without it). */
 extern void backlogCaption(const char* utf8) __attribute__((weak));
 extern int netplayActive(void) __attribute__((weak));
-/* ui/l10n.cpp (weak, as above): the interface's language, for the caption
- * language's default. */
-extern int l10nLanguage(void) __attribute__((weak));
-extern const char* l10nLanguageCode(int i) __attribute__((weak));
 /* movievideo.c (weak: the regional test links without it). */
 extern void movieVideoBegin(int disc, int clip, int lba, int sectors, int clips) __attribute__((weak));
 extern void movieVideoEnd(void) __attribute__((weak));
@@ -481,7 +478,7 @@ static const char* phraseIn(int language, const char* english) {
  * -1 for the English (captionsJapanese). */
 static int captionLanguageIndex(void) {
     const char* code=regionalCaptionLanguage();
-    if (!strcmp(code,"auto")) code=l10nLanguage && l10nLanguageCode ? l10nLanguageCode(l10nLanguage()) : NULL;
+    if (!strcmp(code,"auto")) code=l10nLanguageCode(l10nLanguage());
     for (int i=0;code && i<LANGUAGES;i++) if (!strcmp(code,captionsJapaneseLanguages[i].code)) return i;
     return -1;
 }

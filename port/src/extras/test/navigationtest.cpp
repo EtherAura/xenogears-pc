@@ -7,7 +7,7 @@
 
 using namespace extras;
 static int checks;
-#include "../../test/check.h" /* no port/src on this test's include path */
+#include "test/check.h"
 
 struct Host : NavigationHost {
     std::map<std::string, int> state;

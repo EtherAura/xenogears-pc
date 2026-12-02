@@ -201,6 +201,7 @@
 #include "speedup.h"
 #include "stateimage.h"
 #include "system.h"
+#include "uihooks.h" /* the settings menu: uiNetplayNotice */
 #if defined(__has_include)
 #if __has_include("netplay_compat.h")
 #include "netplay_compat.h" /* the build's (port/CMakeLists.txt netplay_compat) */
@@ -282,7 +283,6 @@ static int approvedParty[3], cardsRead;
 static int handshakeCancelled(void) { return SDL_GetAtomicInt(&cancelled); }
 static void leaveMenuSession(void);
 
-void uiNetplayNotice(const char* text, int wait); /* ui/menu.cpp */
 void gpuPresentMenu(const char* shot);           /* gpu/libgpu.c: the last picture again */
 
 /* ---- the settings that change the game ---- */

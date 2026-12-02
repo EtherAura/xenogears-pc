@@ -181,6 +181,7 @@ static void hwEvent(void* arg) {
         }
     }
 }
+HW_EVENT_HANDLER(hwEvent)
 
 /* The controller raises one interrupt at a time: nothing follows a command
  * before its acknowledge. */

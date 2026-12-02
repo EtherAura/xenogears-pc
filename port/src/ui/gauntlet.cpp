@@ -23,10 +23,6 @@ extern "C" {
 #include "cd/cd.h"
 }
 
-// The boss scan (extras/gauntlet_bosses.c, system/gauntlet.h) is in every build now (extras.cmake
-// XG_EXTRAS_READERS); weak until the page's branch for a build without it, and its text, can go.
-extern "C" XgGauntletScan* xgGauntletScanBegin(void) __attribute__((weak));
-
 namespace menu {
 
 namespace {
@@ -192,10 +188,6 @@ void gauntletSection(void (*resumeGame)()) {
             resumeGame();
         }
         records();
-        return;
-    }
-    if (xgGauntletScanBegin == nullptr) {
-        hint("Not in this build (it reads the bosses with the extras).");
         return;
     }
     scanBosses();

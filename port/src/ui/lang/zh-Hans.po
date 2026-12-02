@@ -5072,10 +5072,6 @@ msgid "Unavailable"
 msgstr "不可用"
 
 #: port/src/ui/arena.cpp
-msgid "Not in this build (it reads the battles with the extras)."
-msgstr "此构建版本中不可用（它依靠附加内容的功能读取战斗）。"
-
-#: port/src/ui/arena.cpp
 msgid "Reading the battles"
 msgstr "正在读取战斗"
 
@@ -5993,9 +5989,8 @@ msgstr "在此页面首次显示时以及每次重新加载后，根据资源包
 msgid "Dialogue"
 msgstr "对话"
 
-#: port/src/ui/diagnostics.cpp
-msgid "Menu"
-msgstr "菜单"
+#~ msgid "Menu"
+#~ msgstr "菜单"
 
 #: port/src/ui/diagnostics.cpp port/src/ui/gametext.cpp port/src/ui/sections.cpp port/src/ui/shaders.cpp
 msgid "Use"
@@ -6369,10 +6364,6 @@ msgstr "本轮挑战将在这场战斗后结束；随后游戏会恢复到挑战
 #: port/src/ui/gauntlet.cpp
 msgid "Quit after this fight"
 msgstr "本场战斗后退出"
-
-#: port/src/ui/gauntlet.cpp
-msgid "Not in this build (it reads the bosses with the extras)."
-msgstr "此构建版本中不可用（它依靠附加内容的功能读取 Boss）。"
 
 #: port/src/ui/gauntlet.cpp
 msgid "Reading bosses from the discs..."
@@ -7627,11 +7618,12 @@ msgstr "增强（标准模式）"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, original artwork, 60 Hz modes, full HD-2D "
-"scene effects, free and first-person camera, Speedup, bug fixes, enemy info "
-"and battle retry, with vanilla 100% encounter rate and rewards."
+"vertical framing, 9x resolution, a CRT television's colours, original "
+"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
+"camera, Speedup, bug fixes, enemy info and battle retry, with vanilla 100% "
+"encounter rate and rewards."
 msgstr ""
-"标准难度的增强配置：16:9 宽屏加扩展纵向取景、9x 分辨率、原版美术、各 60 Hz 模式、全套 HD-2D "
+"标准难度的增强配置：16:9 宽屏加扩展纵向取景、9x 分辨率、CRT 电视的色彩、原版美术、各 60 Hz 模式、全套 HD-2D "
 "特效、自由镜头与第一人称视角、加速、Bug 修复、敌人信息和战败重试，遇敌率和奖励保持原版的 100%。"
 
 #: port/src/ui/options.cpp
@@ -7641,12 +7633,12 @@ msgstr "增强（困难模式）"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, original artwork, 60 Hz modes, full HD-2D "
-"scene effects, free and first-person camera, Speedup, bug fixes, enemy info "
-"and battle retry, with Hard difficulty, 26% encounter rate and 300% EXP, "
-"gold and deathblow learning."
+"vertical framing, 9x resolution, a CRT television's colours, original "
+"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
+"camera, Speedup, bug fixes, enemy info and battle retry, with Hard "
+"difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning."
 msgstr ""
-"困难难度的增强配置：16:9 宽屏加扩展纵向取景、9x 分辨率、原版美术、各 60 Hz 模式、全套 HD-2D "
+"困难难度的增强配置：16:9 宽屏加扩展纵向取景、9x 分辨率、CRT 电视的色彩、原版美术、各 60 Hz 模式、全套 HD-2D "
 "特效、自由镜头与第一人称视角、加速、Bug 修复、敌人信息和战败重试，并采用困难难度、26% 遇敌率以及 300% 的经验值、金钱和必杀技习得。"
 
 #: port/src/ui/options.cpp
@@ -7827,9 +7819,12 @@ msgstr "（%d 项已更改）"
 #: port/src/ui/options.cpp
 msgid ""
 "Restores every setting whose description says it is changed from the "
-"default, except Fullscreen. Disc and BIOS images, pack folders, the "
-"interface language and saves stay as they are."
-msgstr "将说明中显示已更改的每项设置恢复为默认值，“全屏”除外。光盘与 BIOS 镜像、资源包文件夹、界面语言和存档保持不变。"
+"default, except Fullscreen, the game text's language and sources, the "
+"update check and the Perfect Works settings. Disc and BIOS images, pack "
+"folders and their order, the interface language and saves stay as they are."
+msgstr ""
+"将说明中显示已更改的每项设置恢复为默认值，“全屏”、游戏文本的语言与来源、检查更新以及 Perfect Works 的设置除外。光盘与 BIOS "
+"镜像、资源包文件夹及其顺序、界面语言和存档保持不变。"
 
 #: port/src/ui/options.cpp
 #, c-format
@@ -12263,16 +12258,17 @@ msgstr "老旧电视"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"9300 K with the red beam weak and green a little: an old set as photographs "
-"of one show it. Shevat's lavender barrier turns blue."
-msgstr "9300 K，红色电子束偏弱，绿色也稍弱：老电视在照片里的样子。Shevat 的淡紫色屏障会变成蓝色。"
+"9300 K with the red beam faded and the green at half: an old set as "
+"photographs of one show it. Shevat's lavender barrier turns blue."
+msgstr "9300 K，红色电子束很弱，绿色只剩一半：老电视在照片里的样子。Shevat 的淡紫色屏障会变成蓝色。"
 
 #: port/src/ui/sections.cpp
 msgid ""
 "The picture's colours as a CRT television showed them: the set's own white, "
 "phosphors and knobs. With a shader preset, the preset is given the picture "
-"in these colours. The Faithful preset turns it on."
-msgstr "CRT 电视所呈现的画面色彩：电视自身的白色、荧光粉和旋钮。使用着色器预设时，预设拿到的是这种色彩的画面。“忠实原版”预设会开启此项。"
+"in these colours. The Faithful and Enhanced presets turn it on."
+msgstr ""
+"CRT 电视所呈现的画面色彩：电视自身的白色、荧光粉和旋钮。使用着色器预设时，预设拿到的是这种色彩的画面。“忠实原版”和“增强”预设会开启此项。"
 
 #: port/src/ui/sections.cpp
 msgid "Television"
@@ -12319,8 +12315,48 @@ msgid "An RGB monitor: a slot mask, little halation."
 msgstr "RGB 监视器：槽状荫罩，光晕很少。"
 
 #: port/src/ui/shaders.cpp
-msgid "A hard scanline and a shadow mask, less bloom than its own default."
-msgstr "锐利的扫描线与荫罩，泛光比它自身的默认值少。"
+msgid "Hard scanlines and a shadow mask."
+msgstr "锐利的扫描线与荫罩。"
+
+#: port/src/ui/shaders.cpp
+msgid "The classic CRT shader: round beams and a dot mask."
+msgstr "经典 CRT 着色器：圆形电子束与点状荫罩。"
+
+#: port/src/ui/shaders.cpp
+msgid "Fine scanlines and a faint mask over clean pixels."
+msgstr "清爽的像素上叠加细扫描线和淡淡的荫罩。"
+
+#: port/src/ui/shaders.cpp
+msgid "A broadcast monitor's aperture grille."
+msgstr "广播监视器的条纹状荫罩。"
+
+#: port/src/ui/shaders.cpp
+msgid "An RGB monitor with halation and bloom: wide, glowing beams."
+msgstr "带光晕和泛光的 RGB 监视器：宽而发光的电子束。"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"A consumer TV over RGB: soft beams, a slight convergence error, some glow."
+msgstr "通过 RGB 连接的家用电视：电子束柔和，略有会聚偏差，带一点辉光。"
+
+#: port/src/ui/shaders.cpp
+msgid "The blurriest: soft focus and ghosting, a worn set on a poor cable."
+msgstr "最模糊的一个：焦点柔和并带重影，像旧电视接了质量差的线缆。"
+
+#: port/src/ui/shaders.cpp
+msgctxt "shader variant"
+msgid "Sharp"
+msgstr "清晰"
+
+#: port/src/ui/shaders.cpp
+msgctxt "shader variant"
+msgid "Standard"
+msgstr "标准"
+
+#: port/src/ui/shaders.cpp
+msgctxt "shader variant"
+msgid "Soft"
+msgstr "柔和"
 
 #: port/src/ui/shaders.cpp
 msgid ""
@@ -12344,12 +12380,12 @@ msgstr "参数或画面与推荐设置不同：“使用推荐设置”可将其
 
 #: port/src/ui/shaders.cpp
 msgid ""
-"CRT presets with Xenogears' settings: flat, no tube border, the PS1's "
-"resolution, a stronger CRT than their defaults. With TV colour on (Display "
-"> TV colour) they show a set's colours too."
+"CRT presets from crisp to blurred, each sharp, standard or soft, with "
+"Xenogears' settings: flat, no tube border, the PS1's resolution. With TV "
+"colour on (Display > TV colour) they show a set's colours too."
 msgstr ""
-"为 Xenogears 调好设置的 CRT 预设：平面、无显像管边框、PS1 分辨率、CRT 效果比各自的默认值更强。开启“电视色彩”（显示 > "
-"电视色彩）后，它们也会呈现电视的色彩。"
+"从清晰到模糊的 CRT 预设，各有清晰、标准、柔和三种，均为 Xenogears 调好设置：平面、无显像管边框、PS1 分辨率。开启“电视色彩”（显示 "
+"> 电视色彩）后，它们也会呈现电视的色彩。"
 
 #: port/src/ui/sections.cpp
 msgid "Perfect Works"

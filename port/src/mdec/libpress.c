@@ -174,11 +174,13 @@ static void interrupt(void* arg) {
         outCallback();
     }
 }
+HW_EVENT_HANDLER(interrupt)
 
 static void completed(void* arg) {
     (void)arg;
     advance();
 }
+HW_EVENT_HANDLER(completed)
 
 /* A transfer completes at `at`: what polls the hardware sees it then, and its
  * callback runs CALLBACK_DELAY later. */

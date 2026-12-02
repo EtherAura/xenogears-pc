@@ -123,12 +123,11 @@
  */
 
 #include "gpu/gpu.h" /* GpuOverlayDevice */
+#include "system/uihooks.h" /* what the layers below the menu call: uiRequestToggle, uiEvent, uiVBlank... */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-union SDL_Event;
 
 /* Before kernelMain: the pre-game / setup screen (sections.cpp): presets,
  * full settings access, disc images (a folder searched, or the images
@@ -155,17 +154,6 @@ int uiDiscSetupReleaseSwitch(char* folder, unsigned long size);
  * answer is written to settings.ini; Esc or the cancel button leaves it for the
  * next start. F1 > System > Updates changes it later. */
 void uiAskUpdates(void);
-
-/* port/src/system/pad.c */
-void uiRequestToggle(void);             /* F1, gamepad Guide or L3+R3 */
-void uiRequestBacklog(void);            /* the dialogue backlog (system/backlog.h): opens it, or closes it */
-int uiEvent(const union SDL_Event* e);  /* every event the pump takes: 1 when the menu used it */
-int uiVBlank(void);                     /* after the vblank's pump: runs the menu if it was asked
-                                         * for, until it closes; 1 if it ran */
-int uiIsOpen(void);
-/* Online status on the last game picture, with native window art.
- * wait: show a confirmation before returning. NULL clears a status. */
-void uiNetplayNotice(const char* text, int wait);
 
 /* The menu as one of the GPU layer's overlays (gpu.h GpuOverlay; main.c adds
  * it): the device it draws with (given once it exists), its part of the

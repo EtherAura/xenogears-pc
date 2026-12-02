@@ -67,6 +67,7 @@ void etcVBlank(void) {
     if (callbacks<nativeLimit && !(callbacks%2)) draw(40+(int)(callbacks%40));
 }
 void pcTextImageUploaded(const void* p, int bytes) { (void)p; (void)bytes; }
+int diagnosticsOverlayText(char* out, int size) { (void)out; (void)size; return 0; } /* no settings menu (system/uihooks.h) */
 void cdGetAudioMix(uint8_t atv[4]) { memset(atv, 0, 4); }
 void cdSwapBytes(void* a, void* b, size_t n) {
     uint8_t* x = a; uint8_t* y = b;

@@ -456,14 +456,26 @@ static int recordLength(const uint8_t* table, int size, int k, const uint8_t** r
     return length;
 }
 
+/* The menu's sprite table has 385 sprites in both releases. */
 enum { US_MENU_GLYPHS = 385, MENU_OFFSETS_END = 4 + 2 * US_MENU_GLYPHS };
 static const uint8_t statusLabelTag[] = "xgmenu01";
 #define STATUS_LABEL_BYTES (sizeof(statusLabelTag) - 1 + 2 * PC_STATUS_LABEL_COUNT)
 
 /* Helsionium 1.03 uses its own glyph IDs at the original coordinates. Read
  * those IDs from the patch's menu overlay on the player's disc. The two US
- * discs share each of these layouts. */
-static int readStatusLabels(GtImage* image, uint16_t labels[PC_STATUS_LABEL_COUNT]) {
+ * discs share each of these layouts.
+ *
+ * On the JP table (`japanese`, measured): the sprites of the patch's own
+ * labels are the same records in the US, JP and patched tables (they cut the
+ * patch's letters), so its IDs serve there too. The JP release places the
+ * labels where the US one does but for the weight's (beside its own weight
+ * figures, where they stay) and two of the top row: the US release (and the
+ * patch) draws labels 9 and 12 (33 and 36 for a Gear) a second time at the
+ * place of the one before, where the JP one's 8-glyph "next level" puts them
+ * 8 pixels further. A repeat is left out there: at the JP place it would
+ * show again beside itself ("Nächstererlevelel"); the others (44 and 45, at
+ * the place of 39 in both releases) draw nothing new either. */
+static int readStatusLabels(GtImage* image, int japanese, uint16_t labels[PC_STATUS_LABEL_COUNT]) {
     enum { LABEL_POSITIONS = 0x24B60, LABEL_GLYPHS = 0x2539C,
            LABEL_TABLE_BYTES = 4 * PC_STATUS_LABEL_COUNT };
     int size;
@@ -472,8 +484,15 @@ static int readStatusLabels(GtImage* image, uint16_t labels[PC_STATUS_LABEL_COUN
         gtSpriteFingerprint(overlay + LABEL_POSITIONS, 2 * LABEL_TABLE_BYTES) == UINT64_C(0x8b8bc8a937c6ba5e) &&
         gtSpriteFingerprint(overlay + LABEL_GLYPHS, LABEL_TABLE_BYTES) == UINT64_C(0xf8b370de4e4d8aa8);
     if (matched) {
-        for (int i = 0; i < PC_STATUS_LABEL_COUNT; i++)
+        const uint8_t* x = overlay + LABEL_POSITIONS;
+        const uint8_t* y = x + LABEL_TABLE_BYTES;
+        for (int i = 0; i < PC_STATUS_LABEL_COUNT; i++) {
             labels[i] = (uint16_t)rd32(overlay + LABEL_GLYPHS + 4 * i);
+            for (int j = i - i % 24; japanese && j < i; j++) { /* a character's labels, then a Gear's */
+                if (labels[j] == labels[i] && rd32(x + 4 * j) == rd32(x + 4 * i) && rd32(y + 4 * j) == rd32(y + 4 * i))
+                    labels[i] = 0xFFFF;
+            }
+        }
     }
     free(overlay);
     return matched;
@@ -514,13 +533,16 @@ static uint8_t* fittedSprites(const uint8_t* disc, int discSize, const uint8_t* 
     int atelierBattle = discSize == 45032 && srcSize == 42120 &&
             gtSpriteFingerprint(disc, discSize) == UINT64_C(0xd346070744937f43) &&
             gtSpriteFingerprint(src, srcSize) == UINT64_C(0x0a47aa88894a4f19);
+    /* Helsionium's German status labels, on the US menu table or the JP one */
     uint16_t statusLabels[PC_STATUS_LABEL_COUNT];
-    int germanMenu = n == US_MENU_GLYPHS && m == US_MENU_GLYPHS &&
-            discSize == 23623 && srcSize == 21580 && srcImageSize == 41730 &&
-            gtSpriteFingerprint(disc, discSize) == UINT64_C(0x940f39a88c1e94db) &&
+    uint64_t discPrint = gtSpriteFingerprint(disc, discSize);
+    int usMenu = discSize == 23623 && discPrint == UINT64_C(0x940f39a88c1e94db);
+    int jpMenu = discSize == 22003 && discPrint == UINT64_C(0xd41e7c3a159cc61a);
+    int germanMenu = n == US_MENU_GLYPHS && m == US_MENU_GLYPHS && (usMenu || jpMenu) &&
+            srcSize == 21580 && srcImageSize == 41730 &&
             gtSpriteFingerprint(src, srcSize) == UINT64_C(0xb514429d2eed1280) &&
             gtSpriteFingerprint(srcImage, srcImageSize) == UINT64_C(0xf5ff3953e7e65428) &&
-            readStatusLabels(image, statusLabels);
+            readStatusLabels(image, jpMenu, statusLabels);
     uint8_t* out = malloc(65536);
     if (out == NULL) return NULL;
     uint32_t o = 4 + 2 * n;

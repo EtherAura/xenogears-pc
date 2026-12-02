@@ -35,6 +35,7 @@ void hwScheduleAt(double at, HwEvent fn, void* arg) {
     if (queued == 32) exit(3);
     queue[queued].at = at; queue[queued].fn = fn; queue[queued++].arg = arg;
 }
+void hwEventHandler(HwEvent fn) { (void)fn; } /* (bu.c's HW_EVENT_HANDLER) */
 void DeliverEvent(uint32_t ev, int32_t spec) { events++; lastSpec = spec; }
 void hwYield(void) {
     if (++yields > 10000) exit(3);

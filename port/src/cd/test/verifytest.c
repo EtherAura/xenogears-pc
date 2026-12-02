@@ -25,6 +25,7 @@ void hwScheduleAt(double when, void (*callback)(void*), void* arg) {
     (void)when;
     callback(arg); /* the next safe point: at once */
 }
+void hwEventHandler(void (*fn)(void*)) { (void)fn; } /* (swap.c's HW_EVENT_HANDLER) */
 static uint8_t image[80 * 2352];
 static uint8_t* sector(int i) {
     return image + i * 2352 + 24;

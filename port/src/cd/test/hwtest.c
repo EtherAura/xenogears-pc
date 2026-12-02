@@ -39,6 +39,8 @@ void hwScheduleAt(double at, HwEvent fn, void* arg) {
     pending[i] = (Pending){ at, fn, arg };
 }
 
+void hwEventHandler(HwEvent fn) { (void)fn; } /* (drive.c's, libcd.c's and swap.c's HW_EVENT_HANDLER) */
+
 static int deliver(void) {
     if (delivering || masked) {
         return 0;

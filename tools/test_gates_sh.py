@@ -5,6 +5,9 @@ gates.sh's own matches(), want(), record(), skip() and gate(), and its parsing o
 are taken from the script unchanged and run by bash over stand-in tools: a skipped gate reads skip and is
 counted, never ok; a required gate that skips fails; a tool that says "<tool>: skipped: <why>" is a skip;
 --only runs the gates it names, with or without their -us/-jp, and its patterns are never file names.
+The state gates' builds (pie_builds) are position-independent, built only for a state gate that runs and
+never where address randomisation is off: both gates then skip (a required one fails); they fail when one
+of the builds does not link.
 build_lock.py (gates.sh's locked()) runs a command holding a folder's lock, waits for another holder,
 passes the command's exit status on, and lets a command it runs take the same folder again.
 """
@@ -21,7 +24,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 GATES = ROOT / "tools" / "gates.sh"
 LOCK = ROOT / "tools" / "build_lock.py"
-FUNCS = ("matches", "want", "record", "skip", "gate", "locked", "configure_default", "no_build")
+FUNCS = ("matches", "want", "record", "skip", "gate", "locked", "configure_default", "no_build", "pie_build",
+         "pie_builds", "pie_unready")
 
 
 def gates_parts() -> str:
@@ -121,18 +125,26 @@ class ConfigureDefault(unittest.TestCase):
         tools.mkdir()
         (tools / "build_lock.py").write_text(LOCK.read_text())
         (tools / "pc_sources.py").write_text("import os, sys; sys.exit(int(os.environ.get('SOURCES_FAIL', '0')))\n")
+        # statecheck.randomisation_off: why nothing is randomised here (ASLR_OFF), else None
+        (tools / "statecheck.py").write_text("import os\n\n\ndef randomisation_off():\n"
+                                             "    return os.environ.get('ASLR_OFF')\n")
         bin_ = self.dir / "bin"
         bin_.mkdir()
-        cmake = bin_ / "cmake"  # -S port -B DIR -G Ninja ...: a cache, or "CMake Error" and 1
-        cmake.write_text('#!/bin/sh\n[ -n "$CMAKE_FAIL" ] && { echo "CMake Error: no SDL3"; exit 1; }\n'
+        # -S port -B DIR -G Ninja ...: a cache, or "CMake Error" and 1; --build DIR ...: noted in DIR.builds, and
+        # a compile error and 1 for the folder BUILD_FAIL names
+        cmake = bin_ / "cmake"
+        cmake.write_text('#!/bin/sh\nif [ "$1" = --build ]; then echo "$@" >> "$2.builds"\n'
+                         '  [ "$2" = "$BUILD_FAIL" ] && { echo "FAILED: xenogears"; echo "x.c:1: error: broke"; '
+                         'exit 1; }\n  exit 0; fi\n'
+                         '[ -n "$CMAKE_FAIL" ] && { echo "CMake Error: no SDL3"; exit 1; }\n'
                          'echo "$@" > "$4.args"; mkdir -p "$4" && : > "$4/CMakeCache.txt"\n')
         cmake.chmod(0o755)
         (self.dir / "out").mkdir()
         self.env = {**os.environ, "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}", "OUT": str(self.dir / "out")}
 
-    def run_gates(self, body: str, **env: str) -> list[str]:
+    def run_gates(self, body: str, only: str = "", require: str = "", **env: str) -> list[str]:
         script = "\n".join([
-            "set -uo pipefail", f"PY={sys.executable!r}", 'ROOT="$PWD"', "ONLY=''", "REQUIRE=''",
+            "set -uo pipefail", f"PY={sys.executable!r}", 'ROOT="$PWD"', f"ONLY={only!r}", f"REQUIRE={require!r}",
             "failed=0", "skipped=0", "summary=()", "recorded=()", gates_parts(), body,
             'printf "%s\\n" "${summary[@]}"', 'echo "failed=$failed skipped=$skipped"'])
         p = subprocess.run(["bash", "-c", script], cwd=self.dir, env={**self.env, **env},
@@ -158,6 +170,64 @@ class ConfigureDefault(unittest.TestCase):
         out = self.run_gates(body, SOURCES_FAIL="1")
         self.assertEqual(out[0][:20], "FAIL  configure-jp  ")
         self.assertFalse((self.dir / "build/jp.args").exists())  # no cmake after pc_sources.py failed
+
+    # The state gates' builds as gates.sh names them, here; then what each state gate makes of them.
+    PIE = ('PIE_BUILD=build/pie; PIE_BUILD_ENHANCED=build/pie-enhanced; PIE_BUILD_JP=build/pie-jp; '
+           'corpora=corpora; pie_ready=(); pie_skip=""; pie_fail=""; pie_builds; echo "ready=${pie_ready[*]}"; ')
+    VERDICTS = ("pie_unready state-compat || echo state-compat runs; "
+                "pie_unready state-untyped || echo state-untyped runs")
+
+    def test_the_state_gates_builds_are_position_independent(self):
+        out = self.run_gates(self.PIE + self.VERDICTS)
+        self.assertEqual(out, ["ready=build/pie build/pie-enhanced build/pie-jp", "state-compat runs",
+                               "state-untyped runs", "", "failed=0 skipped=0"])  # ("": no gate recorded)
+        common = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DXG_EXTRAS=ON", "-DXG_PIE=ON"]
+        for name, own in (("pie", ["-DXG_VERSION=US"]), ("pie-jp", ["-DXG_VERSION=JP"]),
+                          ("pie-enhanced", ["-DXG_VERSION=US", "-DXG_ENGINE=enhanced"])):
+            folder = f"build/{name}"
+            self.assertEqual((self.dir / f"{folder}.args").read_text().split(),
+                             ["-S", "port", "-B", folder, *common, *own])
+            self.assertEqual((self.dir / f"{folder}.builds").read_text().split(),
+                             ["--build", folder, "--target", "xenogears"])
+            self.assertTrue((self.dir / folder / ".build.lock").is_file())  # built holding the folder's lock
+        self.run_gates(self.PIE)  # configured once, built at every run
+        self.assertEqual((self.dir / "build/pie.builds").read_text().count("--build"), 2)
+
+    def test_state_compat_alone_builds_nothing_without_release_corpora(self):
+        self.assertEqual(self.run_gates(self.PIE, only="state-compat"), ["ready=", "", "failed=0 skipped=0"])
+        self.assertFalse((self.dir / "build/pie.args").exists())
+        (self.dir / "corpora/r1").mkdir(parents=True)
+        (self.dir / "corpora/r1/manifest.json").write_text("{}")
+        self.assertEqual(self.run_gates(self.PIE, only="state-compat")[0],
+                         "ready=build/pie build/pie-enhanced build/pie-jp")
+        self.assertEqual(self.run_gates(self.PIE, only="state-untyped", ASLR_OFF="")[0][:15], "ready=build/pie")
+
+    def test_without_address_randomisation_both_skip_and_nothing_is_built(self):
+        off = "kernel.randomize_va_space is 0"
+        why = f"address randomisation is off here ({off}); the state gates run at random addresses"
+        out = self.run_gates(self.PIE + self.VERDICTS, ASLR_OFF=off)
+        self.assertEqual(out, ["ready=", f"skip  state-compat   {why}", f"skip  state-untyped  {why}",
+                               "failed=0 skipped=2"])
+        self.assertFalse((self.dir / "build/pie.args").exists())
+        out = self.run_gates(self.PIE + self.VERDICTS, require="state-compat", ASLR_OFF=off)
+        self.assertEqual(out[1:], [f"FAIL  state-compat   required, but skipped: {why}",
+                                   f"skip  state-untyped  {why}", "failed=1 skipped=1"])
+
+    def test_a_build_that_does_not_link_fails_both_gates(self):
+        out = self.run_gates(self.PIE + self.VERDICTS, BUILD_FAIL="build/pie-jp")
+        self.assertEqual(out, ["ready=build/pie build/pie-enhanced",
+                               "FAIL  state-compat   build: x.c:1: error: broke (out/pie-build-jp.txt)",
+                               "FAIL  state-untyped  build: x.c:1: error: broke (out/pie-build-jp.txt)",
+                               "failed=2 skipped=0"])
+
+    def test_a_build_not_configured_skips_both_gates(self):
+        out = self.run_gates(self.PIE + self.VERDICTS, CMAKE_FAIL="1")
+        why = "no configured build in build/pie (its configure failed: see the gate configure-pie)"
+        self.assertEqual(out, ["ready=",
+                               "FAIL  configure-pie  CMake Error: no SDL3 (out/configure-pie.txt)",
+                               "FAIL  configure-pie-enhanced CMake Error: no SDL3 (out/configure-pie-enhanced.txt)",
+                               "FAIL  configure-pie-jp CMake Error: no SDL3 (out/configure-pie-jp.txt)",
+                               f"skip  state-compat   {why}", f"skip  state-untyped  {why}", "failed=3 skipped=2"])
 
 
 class BuildLockCli(unittest.TestCase):

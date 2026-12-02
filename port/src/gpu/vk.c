@@ -29,6 +29,7 @@
  */
 
 #include "vk_internal.h"
+#include "system/env.h"
 
 static void endNativeBatch(void);
 static void hiWideGrow(int rows);
@@ -233,11 +234,6 @@ void vkFailed(VkResult r, const char* call, const char* file, int line) {
 
 
 /* ---- helpers ---------------------------------------------------------------- */
-
-int envFlag(const char* name) {
-    const char* v = getenv(name);
-    return v != NULL && v[0] != '\0' && strcmp(v, "0") != 0;
-}
 
 uint32_t findMemory(uint32_t typeBits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags fallback) {
     for (int pass = 0; pass < 2; pass++) {
@@ -756,7 +752,7 @@ static int createInstance(int wantSurface) {
         }
         vk.extendedColorSpace = enableExtendedColorSpace(exts, &extCount);
     }
-    if(wantSurface && getenv("XG_PRESENT_TIMING_LOG"))exts[extCount++]=VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
+    if(wantSurface && envText("XG_PRESENT_TIMING_LOG"))exts[extCount++]=VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
     const char* layers[1];
     uint32_t layerCount = 0;
     int validation = envFlag("XG_VK_VALIDATION");
@@ -890,10 +886,7 @@ static int createDevice(void) {
      * device 0 (atoi), so "XG_VK_DEVICE=Intel" ran on the NVIDIA GPU here
      * unnoticed (xg-htn.35.74). A device asked for and not found is an error,
      * never another device. */
-    const char* pick = getenv("XG_VK_DEVICE");
-    if (pick != NULL && pick[0] == '\0') {
-        pick = NULL;
-    }
+    const char* pick = envText("XG_VK_DEVICE");
     int pickNumber = pick != NULL && strspn(pick, "0123456789") == strlen(pick);
     int best = -1;
     DeviceChoice bestChoice = {0};
@@ -991,7 +984,7 @@ static int createDevice(void) {
     timingEnabled=0;
     VkPhysicalDevicePresentTimingFeaturesEXT tf={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT};
     VkPhysicalDevicePresentId2FeaturesKHR idf={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR,.pNext=&tf};
-    if(getenv("XG_PRESENT_TIMING_LOG") && vk.surface && hasDeviceExtension(vk.physical,VK_EXT_PRESENT_TIMING_EXTENSION_NAME) &&
+    if(envText("XG_PRESENT_TIMING_LOG") && vk.surface && hasDeviceExtension(vk.physical,VK_EXT_PRESENT_TIMING_EXTENSION_NAME) &&
         hasDeviceExtension(vk.physical,VK_KHR_PRESENT_ID_2_EXTENSION_NAME) && hasDeviceExtension(vk.physical,VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) {
         VkPhysicalDeviceFeatures2 query={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,.pNext=&idf};vkGetPhysicalDeviceFeatures2(vk.physical,&query);
         timingEnabled=tf.presentTiming&&idf.presentId2;
@@ -1081,7 +1074,8 @@ static int createDevice(void) {
                         : vk.tileImage ? "no interlock, tile image reads (batches split on overlap without the ordered fallback)"
                                        : "no interlock (batches split on overlap)");
     vk.limits = props.limits;
-    const char* timing = getenv("XG_GPU_TIMING");
+    const char* timing = envText("XG_GPU_TIMING");
+    int timingAsked = timing != NULL && strcmp(timing, "0") != 0;
     { /* Cap timing can be enabled later in F1, independently of diagnostics. */
         uint32_t nq = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(vk.physical, &nq, NULL);
@@ -1090,10 +1084,10 @@ static int createDevice(void) {
         uint32_t bits = qf[vk.queueFamily].timestampValidBits;
         free(qf);
         if (bits == 0 || props.limits.timestampPeriod <= 0) {
-            if (timing != NULL && timing[0] != '\0' && strcmp(timing, "0") != 0)
+            if (timingAsked)
                 gpuLog("vulkan: GPU timing unavailable on this queue");
         } else {
-            if (timing != NULL && timing[0] != '\0' && strcmp(timing, "0") != 0)
+            if (timingAsked)
                 gt.on = strcmp(timing, "summary") == 0 ? 2 : 1;
             gt.nsPerTick = props.limits.timestampPeriod;
             gt.mask = bits >= 64 ? ~0ull : (1ull << bits) - 1;
@@ -2156,12 +2150,12 @@ static int orderedMake(void) {
     vkGetPhysicalDeviceQueueFamilyProperties(vk.physical,&n,props);
     int compute=vk.queueFamily<n&&(props[vk.queueFamily].queueFlags&VK_QUEUE_COMPUTE_BIT)!=0;
     free(props);
-    if(!compute||envFlag("XG_ORDERED_TEST_FAIL"))return 0; /* (orderedgputest: no fallback) */
+    if(!compute||envTestFlag("XG_ORDERED_TEST_FAIL"))return 0; /* (orderedgputest: no fallback) */
     vk.orderedCapacity=ORDERED_CAPACITY;
     /* Small bounded arenas exercise horizontal and vertical partitioning in
      * tests (orderedgputest). Production uses 24 MiB, independent of render resolution. */
-    const char* cap=getenv("XG_ORDERED_TEST_CAPACITY");
-    if(cap) {unsigned long c=strtoul(cap,NULL,10);if(c>=ORDERED_TRIANGLES&&c<=ORDERED_CAPACITY)vk.orderedCapacity=(uint32_t)c;}
+    long cap=envTestInt("XG_ORDERED_TEST_CAPACITY",0);
+    if(cap>=ORDERED_TRIANGLES&&cap<=(long)ORDERED_CAPACITY)vk.orderedCapacity=(uint32_t)cap;
     VkDeviceSize bytes=(VkDeviceSize)vk.orderedCapacity*16+32+16*ORDERED_TRIANGLES;
     if(bytes>vk.limits.maxStorageBufferRange)return 0;
     VkBufferUsageFlags usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -2319,7 +2313,7 @@ int gpuHdrPaperWhite(void) {
     return SDL_clamp(nits, GPU_HDR_PAPER_WHITE_MIN, GPU_HDR_PAPER_WHITE_MAX);
 }
 void gpuSetHdrPaperWhite(int nits) {
-    settingsDescribe("hdr_paper_white", "HDR paper white in nits (default 200)");
+    settingsDescribe("hdr_paper_white", "HDR paper white in nits (default 126)");
     settingsSetInt("hdr_paper_white", SDL_clamp(nits, GPU_HDR_PAPER_WHITE_MIN, GPU_HDR_PAPER_WHITE_MAX));
     settingsSave();
     vk.held.valid = 0;
@@ -3161,8 +3155,8 @@ static void keepDestroy(void) {
 int dofScale(int n) {
     static int forced = -1;
     if (forced < 0) {
-        const char* e = getenv("XG_DOF_SCALE");
-        forced = e != NULL && atoi(e) > 0 ? atoi(e) : 0;
+        long e = envInt("XG_DOF_SCALE", 0);
+        forced = e > 0 ? (int)e : 0;
     }
     if (forced > 0) return forced;
     return n > 3 ? (n + 2) / 3 : 1;
@@ -3272,7 +3266,7 @@ int createImage32(VkImage* image, VkDeviceMemory* memory, VkImageView* view, int
 
 /* XG_TEST_NATIVE_IMAGE_SYSTEM=1 (orderedgputest): as if device memory were short. */
 static int createNativeImage32(VkImage* image, VkDeviceMemory* memory, VkImageView* view, int w, int h) {
-    if (!envFlag("XG_TEST_NATIVE_IMAGE_SYSTEM") && createImage32(image,memory,view,w,h)) return 1;
+    if (!envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM") && createImage32(image,memory,view,w,h)) return 1;
     if (!createImage32Memory(image,memory,view,w,h,1)) return 0;
     gpuLog("hires: %dx%d native storage in compatible system memory; retaining every enhanced pixel",w,h);
     return 2;
@@ -3486,8 +3480,8 @@ static void hiWideExhausted(int n, int w, int h) {
  * budget (VK_EXT_memory_budget: every process's use), or -1 without the
  * extension. XG_TEST_HI_HEAP_PERCENT=n fakes the fill for tests. */
 int deviceHeapPercent(VkDeviceSize extra) {
-    const char* test = getenv("XG_TEST_HI_HEAP_PERCENT");
-    if (test) return atoi(test);
+    long fake = envTestInt("XG_TEST_HI_HEAP_PERCENT", -1);
+    if (fake >= 0) return (int)fake;
     if (!vk.memoryBudget) return -1;
     VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
     VkPhysicalDeviceMemoryProperties2 props = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &budget};
@@ -3652,9 +3646,8 @@ static void hiWideGrowBody(int rows) {
     /* Deterministic pressure tests fail only the overlapping allocation
      * (1, or 2 through system memory); 3 also fails the allocation after
      * the old canvas is released, 4 its host staging copy. */
-    const char* test = getenv("XG_TEST_HI_WIDE_GROW_FAIL");
-    int fail = old && test ? atoi(test) : 0;
-    if (fail < 3 && (vk.hiWideSystem || envFlag("XG_TEST_NATIVE_IMAGE_SYSTEM"))) fail = 2;
+    int fail = old ? (int)envTestInt("XG_TEST_HI_WIDE_GROW_FAIL", 0) : 0;
+    if (fail < 3 && (vk.hiWideSystem || envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM"))) fail = 2;
     int system = 0;
     if (fail || !createImage32(&image, &memory, &view, w * n, h * n)) {
         if (!vk.hiWideSystem) interpolationColdSystem();
@@ -4335,6 +4328,42 @@ int hiBatchDisjoint(const HiVertex* v,uint32_t count) {
     return 1;
 }
 
+/* The fragment shader interlock orders the fragments of one framebuffer
+ * pixel. A triangle with another raster shift (HiVertex.rasterShift)
+ * reaches the same pixel of the copy from another framebuffer pixel, so
+ * the interlock leaves the two unordered: a ClearImage's fill could land
+ * after the sprite drawn over it (interpolationgputest's projected HUD,
+ * xg-0y3p). One pass keeps each shift's triangles in a box of 1x pixels,
+ * a pixel wider on each side for rounding; a triangle whose box meets a
+ * box of another shift starts the next pass, after the barrier between
+ * passes. */
+#define HI_SHIFT_BOXES 8
+typedef struct {
+    int count;
+    struct { uint32_t shift; float x0, y0, x1, y1; } box[HI_SHIFT_BOXES];
+} HiShiftBoxes;
+
+/* Adds triangle t to the pass, or 0: it needs a pass of its own. */
+static int hiShiftBoxesAdd(HiShiftBoxes* s, const HiVertex* t) {
+    float x0 = fminf(t[0].x, fminf(t[1].x, t[2].x)) - 1, x1 = fmaxf(t[0].x, fmaxf(t[1].x, t[2].x)) + 1;
+    float y0 = fminf(t[0].y, fminf(t[1].y, t[2].y)) - 1, y1 = fmaxf(t[0].y, fmaxf(t[1].y, t[2].y)) + 1;
+    int own = -1;
+    for (int i = 0; i < s->count; i++) {
+        if (s->box[i].shift == t[0].rasterShift) own = i;
+        else if (!(x1 < s->box[i].x0 || s->box[i].x1 < x0 || y1 < s->box[i].y0 || s->box[i].y1 < y0)) return 0;
+    }
+    if (own < 0) {
+        if (s->count == HI_SHIFT_BOXES) return 0;
+        own = s->count++;
+        s->box[own].shift = t[0].rasterShift;
+        s->box[own].x0 = x0; s->box[own].y0 = y0; s->box[own].x1 = x1; s->box[own].y1 = y1;
+        return 1;
+    }
+    s->box[own].x0 = fminf(s->box[own].x0, x0); s->box[own].y0 = fminf(s->box[own].y0, y0);
+    s->box[own].x1 = fmaxf(s->box[own].x1, x1); s->box[own].y1 = fmaxf(s->box[own].y1, y1);
+    return 1;
+}
+
 /* upscale_large=half (hires.c): runs of triangles covering at least half a
  * screen are rasterised at N/2, each fragment writing its 2x2 block (the
  * COARSE shaders): a quarter of the invocations for the arena, the Gears
@@ -4435,9 +4464,11 @@ static void tileHiPass(FrameCtx* f, int wide, const HiVertex* v, VkDeviceSize of
     int n = vk.hiN;
     int iw = wide ? vk.hiWideW * n : VRAM_W * n, ih = wide ? vk.hiWideH * n : VRAM_H * n;
     OrderedBox box = tileHiBounds(wide, v, count, n, iw < tw ? iw : tw, ih < th ? ih : th);
+    /* At 1x (c->n is vk.hiN) the unitScale build draws the same pixels with
+     * the scale a constant, as tileHiDepthPass's. */
     VkPipeline pipeline = wide ? vk.tileHiWideDraw : vk.tileHiDraw;
     if (n == 1 && vk.tileUnit[0][wide]) pipeline = vk.tileUnit[0][wide];
-    tilePass(f, wide ? vk.hiWideView : vk.hiVramView, VK_NULL_HANDLE, wide ? vk.tileHiWideDraw : vk.tileHiDraw,
+    tilePass(f, wide ? vk.hiWideView : vk.hiVramView, VK_NULL_HANDLE, pipeline,
              vk.hiLayout, offset, 0, count, box, tw, th, c, sizeof(*c));
 }
 
@@ -4910,9 +4941,12 @@ static void drawHiBatch(FrameCtx* f, int wide) {
         int coarse = runScale < n;
         int msaa = samples && hiSceneTriangle(src + first);
         uint32_t end = first + 3;
+        HiShiftBoxes shifts = {0};
+        hiShiftBoxesAdd(&shifts, src + first);
         while (end < count && (!anyCoarse || coarseMark[end / 3] == coarseMark[first / 3]) &&
                (!samples || hiSceneTriangle(src + end) == msaa) &&
-               (!msaa || src[end].rasterShift == src[first].rasterShift)) end += 3;
+               (!msaa || src[end].rasterShift == src[first].rasterShift) &&
+               hiShiftBoxesAdd(&shifts, src + end)) end += 3;
         uint32_t run = end - first;
         if (first > 0) rasterBarrier(f->cmd); /* the earlier run's pixels, in order */
         int q = gtStart(f->cmd, wide ? GT_HIWIDE : GT_HIRES);
@@ -5509,13 +5543,13 @@ int gvkInit(void* sdlWindow) {
     memset(&vk, 0, sizeof(vk));
     vk.window = sdlWindow;
     vk.thread = SDL_GetCurrentThreadID(); /* the game's (deviceLost) */
-    vk.env.interpolationLog = getenv("XG_INTERPOLATION_LOG") != NULL;
-    vk.env.hiresStats = getenv("XG_HIRES_STATS") != NULL && atoi(getenv("XG_HIRES_STATS")) > 0;
+    vk.env.interpolationLog = settingsBool("interpolation_log", 0); /* as interpolation.c reads it */
+    vk.env.hiresStats = envFlag("XG_HIRES_STATS");
     vk.env.stats = envFlag("XG_VK_STATS");
     int headless = envFlag("XG_HEADLESS") || sdlWindow == NULL;
     {
-        const char* turn = getenv("XG_VK_ROTATE"); /* pre-rotation's test: degrees clockwise */
-        vk.rotateForced = turn != NULL && turn[0] != '\0' ? (atoi(turn) / 90) & 3 : -1;
+        long turn = envInt("XG_VK_ROTATE", LONG_MIN); /* pre-rotation's test: degrees clockwise */
+        vk.rotateForced = turn != LONG_MIN ? (int)(turn / 90) & 3 : -1;
         vk.rotate = vk.rotateForced > 0 ? vk.rotateForced : 0;
     }
     if (!loadLoader()) {
@@ -5612,10 +5646,9 @@ int gvkInit(void* sdlWindow) {
     }
     vk.needBarrier = 1;
     vk.lastAcquire = vk.lastPresent = PRESENT_NOT_TRIED;
-    const char* stall = getenv("XG_PRESENT_STALL");
-    vk.stallBase = stall != NULL && stall[0] != '\0' ? atoi(stall) : 120;
+    vk.stallBase = (int)envInt("XG_PRESENT_STALL", 120);
     vk.stallLimit = vk.stallBase;
-    const char* test = getenv("XG_PRESENT_TEST");
+    const char* test = envTestText("XG_PRESENT_TEST");
     if (test != NULL && strncmp(test, "leak@", 5) == 0) {
         char* end;
         vk.testLeakAt = (uint32_t)strtoul(test + 5, &end, 10);

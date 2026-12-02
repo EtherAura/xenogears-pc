@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 static int checks;
-#include "../../test/check.h" /* no port/src on this test's include path */
+#include "test/check.h"
 int main(void) {
     uint8_t code[] = {0x02,0,0,0,0,0,12,0,0x05,13,0,0,0,0x0D};
     uint16_t roots[1][32] = {{0}};

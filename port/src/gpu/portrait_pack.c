@@ -13,7 +13,7 @@
 #include "system/hw.h"
 #include "system/env.h"
 #include "pc_wide.h"
-#include "ui/l10n.h" /* N_: the messages below are shown through tr() (sections.cpp) */
+#include "system/l10n.h" /* N_: the messages below are shown through tr() (sections.cpp) */
 
 #define SETS 64
 #define SLOTS 128

@@ -253,6 +253,7 @@ gpu/vram.c stampTiles derived per-tile stamp summaries, dropped on load with the
 gpu/wide.c kindWhy derived text a view's reason points at
 gpu/wide.c last host environment switches
 gpu/wide.c optOut host environment switches
+gpu/wide.c pcMirrorScope derived set only around pcFieldWideMirror's one model submission (game/field/wide.c, as pcWideOnlyScope), where no VSync wait or safe point comes: 0 wherever a state is taken or put back
 gpu/wide.c pcVerticalCull state
 gpu/wide.c pcWideCull state
 gpu/wide.c pcWideOnlyScope state
@@ -277,8 +278,10 @@ gte/gte.c cmdShift derived only inside a command
 gte/gte.c ctrlRegs state
 gte/gte.c dataRegs state
 gte/gte.c flag derived only inside a command
+gte/gte.c lightingCommand derived only inside a command (NCS to NCDT, CC, CDP)
 gte/gte.c precise state
 gte/gte.c reported host logging
+gte/gte.c rgbLit derived which colour FIFO entries a lighting command made: the metal sheen's marks (xg-rgcf.5.30), the picture's alone, never the game's; the next commands refill it
 gte/gte.c unrReady derived with unrTable
 gte/gte.c unrTable derived a table built on first use
 gte/libgte.c cosTable derived a table built on first use
@@ -291,6 +294,9 @@ gte/libgte.c sqrtTables derived a table built on first use
 gte/libgte.c tablesReady derived with the tables
 gte/precision.c enabled host enhanced geometry or field interpolation setting
 gte/precision.c entries derived projection metadata: cleared on load (precisionStateLoaded)
+gte/precision.c litAddr derived the colour words the game lit in this scene and the one before (gteLitRecord): the metal sheen's marks (xg-rgcf.5.30), the picture's alone, recorded again as each scene is built; a load leaves the loading run's own for its first scene
+gte/precision.c litEpoch derived counts drawn scenes for litAddr's marks
+gte/precision.c litWhen derived the scene of each of litAddr's marks
 gte/precision.c epoch derived reset on load
 gte/precision.c pendingDraws derived reset on load
 gte/precision.c viewOffset derived the field's drawn view's fraction, set for each draw (xg-ugy.9)
@@ -368,13 +374,18 @@ system/arena.c envSaves host scratch of XG_ARENA_MATCH's party vs party (the car
 system/arena.c envSides host scratch of XG_ARENA_MATCH's party vs party (the two records, handed to the match)
 system/arena.c saves host scratch of XG_ARENA_MATCH's team items (the cards' saves, read once)
 system/arena.c gameSeen host whether a game was loaded since the boot (the match's party picker); a match's own leaves it
+system/arena.c haveMenuPicture host whether menuPicture holds the menu's picture
+system/arena.c holdMenuIntro host a match's opening hold (pcArenaHoldBattleIntro: the shatter's buffers left to draw), set only as an arena match, an extra mode or an online session boots, when states are off (savestate.c stateAvailable)
 system/arena.c keptState host the kept game's gameState for a match's start (its members, Battling's records)
 system/arena.c keyboardOn derived set from the restored session on load
+system/arena.c menuPicture host the F1 menu's picture, captured as it closes on an arena or online match (ui/arena.cpp arenaFinishMenuFrame) for that match's opening shatter: the host's window, never the game's
 system/arena.c on host environment and settings
 system/arena.c parsed host environment (XG_ARENA_MATCH)
 system/arena.c pending state
 system/arena.c perspective host this machine's player in an online session (netplay.c): which side's bar it shows, never the game's
 system/arena.c perspectiveEnv host environment (XG_VERSUS_VIEW)
+system/arena.c picture derived pcArenaUploadMenuShatter's scratch, filled and uploaded within the call
+system/arena_roster.c roster host the custom teams match's loadout and the enemy banks, pictures and items loaded for it (pcArenaRosterStart, an online session's): in effect only while that match runs (pcArenaRosterActive), when states are off (savestate.c stateAvailable)
 system/arena.c versusConfig state
 system/arena.c versusEnvRead host environment and settings
 system/arena.c versusMirror state
@@ -421,12 +432,12 @@ system/gameplay.c dialogHideLines derived set and cleared around one window's te
 system/gameplay.c spritePrecise derived set and cleared within one field frame (xg-hbc.19.3)
 system/gameplay.c field60Checked host the field60 experiment setting, read once (xg-hbc.6)
 system/gameplay.c field60On host the field60 experiment setting, read once (xg-hbc.6)
-system/gameplay.c field60SlowChecked host the field60slow setting, read once (xg-hbc.19.3)
-system/gameplay.c field60SlowOn host the field60slow setting, read once (xg-hbc.19.3)
+system/gameplay.c field60SlowChecked host the field60slow setting, read once (xg-hbc.19.3; Enhanced builds only)
+system/gameplay.c field60SlowOn host the field60slow setting, read once (xg-hbc.19.3; Enhanced builds only)
 system/gameplay.c worldmap60Checked host the worldmap60 setting, read once (xg-hbc.19.1)
 system/gameplay.c worldmap60On host the worldmap60 setting, read once (xg-hbc.19.1)
-system/gameplay.c battle60Checked host the battle60 setting, read once (xg-hbc.19.2)
-system/gameplay.c battle60On host the battle60 setting, read once (xg-hbc.19.2)
+system/gameplay.c battle60Checked host the battle60 setting, read once (xg-hbc.19.2; read in Enhanced builds only, an Original build drops it)
+system/gameplay.c battle60On host the battle60 setting, read once (xg-hbc.19.2; read in Enhanced builds only, an Original build drops it)
 system/gameplay.c autoSince state
 
 system/gameid.c gameId state the running game's identity (its records follow it)
@@ -473,6 +484,9 @@ system/hw.c audioBaseA state the audio clock's anchor (battle speed)
 system/hw.c audioBaseV state the audio clock's anchor (battle speed)
 system/hw.c clockRate host real-time clock and host side
 system/hw.c gameSpeed state battle speed: game seconds per audio second
+system/hw.c handlerCount host the event queue's handlers (HW_EVENT_HANDLER): this build's code, named at startup
+system/hw.c handlerLock host the event queue's handlers (HW_EVENT_HANDLER): this build's code, named at startup
+system/hw.c handlers host the event queue's handlers (HW_EVENT_HANDLER): this build's code, named at startup
 system/hw.c earliestBits derived the heap's top event time for the spin wait, kept under the lock (noteEarliest; set again after a load)
 system/hw.c clockHold derived nesting count around Enhanced-only extra drawing, zero between frames (xg-hbc.19.2)
 system/hw.c clockDefer derived nesting count around the 60 Hz world map tick's work after its vblank, zero at every park (its VSync waits end it first: pcWm60Settle) (xg-hbc.19.1)
@@ -499,6 +513,7 @@ system/hw.c startAt host real-time clock and host side
 system/hw.c startNs host real-time clock and host side
 system/hw.c stepClock host real-time clock and host side
 system/hw.c stepNow state the virtual time is saved; the real clock is re-anchored on it
+system/hw.c told host whether hwScheduleAt said once that a handler was queued without HW_EVENT_HANDLER
 system/hw.c vblankCount state
 system/hw.c spinWait host the vsync_wait setting
 system/krom.c * host the BIOS font image
@@ -561,7 +576,7 @@ system/pad.c camIn host the free camera's stick and keys this frame
 system/pad.c camSet host the player's camera settings (settings.ini camera_*), read again when a setting changes
 system/pad.c cameraScript host XG_CAMERA_SCRIPT's lines (a harness script, found by the vblank count)
 system/pad.c cameraScriptCount host XG_CAMERA_SCRIPT's lines (a harness script, found by the vblank count)
-system/pad.c chordHeld host the first-person look chord's edge (Enhanced builds; live input, as camIn)
+system/pad.c chordHeld host the first-person look chord's edge (Enhanced builds only; live input, as camIn)
 system/pad.c padLog host the pad log file
 system/pad.c padLogChecked host the pad log file
 system/pad.c padLogLast host the pad log file

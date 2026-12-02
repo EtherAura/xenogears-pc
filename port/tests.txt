@@ -1,5 +1,5 @@
-# The port's unit tests: every test target port/CMakeLists.txt declares (xg_port_test there, add_executable
-# in src/gpu/gpu.cmake and src/extras/extras.cmake), one per line, and nothing else (xg-89ft.54).
+# The port's unit tests: every test target port/CMakeLists.txt declares (xg_port_test, there and in
+# src/gpu/gpu.cmake and src/extras/extras.cmake), one per line, and nothing else (xg-89ft.54).
 #
 # The configuration stops when a test target is not here or a name here is no target (port/CMakeLists.txt,
 # at its end). tools/port_tests.py builds every one and runs them as their line says; tools/test_port_tests.py

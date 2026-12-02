@@ -75,8 +75,9 @@ void extrasJukeboxEnd(void);
 int extrasJukeboxSongCount(void);
 const char* extrasJukeboxSongTitle(int i, int* musicId);
 void extrasJukeboxPreview(int musicId);
-/* port/src/gpu/vk.c, as for the settings menu (ui/ui.h): the device, the
- * extras' part of the present pass, and their end before the device's. */
+/* Their GPU overlay (gpu.h GpuOverlay; main.c adds it after the settings
+ * menu's, ui/ui.h): the device, the extras' part of the present pass, and
+ * their end before the device's. */
 void extrasVulkanReady(const UiVulkan* dev);
 void extrasRecord(void* cmd, int w, int h, int format);
 void extrasVulkanShutdown(void);

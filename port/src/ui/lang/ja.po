@@ -5103,10 +5103,6 @@ msgid "Unavailable"
 msgstr "利用不可"
 
 #: port/src/ui/arena.cpp
-msgid "Not in this build (it reads the battles with the extras)."
-msgstr "このビルドにはありません(バトルはおまけで読みます)。"
-
-#: port/src/ui/arena.cpp
 msgid "Reading the battles"
 msgstr "バトルを読んでいます"
 
@@ -6024,9 +6020,8 @@ msgstr "このページを最初に表示したときと、再読込のたびに
 msgid "Dialogue"
 msgstr "会話"
 
-#: port/src/ui/diagnostics.cpp
-msgid "Menu"
-msgstr "メニュー"
+#~ msgid "Menu"
+#~ msgstr "メニュー"
 
 #: port/src/ui/diagnostics.cpp port/src/ui/gametext.cpp port/src/ui/sections.cpp port/src/ui/shaders.cpp
 msgid "Use"
@@ -6406,10 +6401,6 @@ msgstr "この戦いで挑戦は終わり、ゲームは始める前の状態に
 #: port/src/ui/gauntlet.cpp
 msgid "Quit after this fight"
 msgstr "この戦いの後でやめる"
-
-#: port/src/ui/gauntlet.cpp
-msgid "Not in this build (it reads the bosses with the extras)."
-msgstr "このビルドにはありません(ボスはおまけで読みます)。"
 
 #: port/src/ui/gauntlet.cpp
 msgid "Reading bosses from the discs..."
@@ -7665,11 +7656,13 @@ msgstr "強化版(ノーマル)"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, original artwork, 60 Hz modes, full HD-2D "
-"scene effects, free and first-person camera, Speedup, bug fixes, enemy info "
-"and battle retry, with vanilla 100% encounter rate and rewards."
+"vertical framing, 9x resolution, a CRT television's colours, original "
+"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
+"camera, Speedup, bug fixes, enemy info and battle retry, with vanilla 100% "
+"encounter rate and rewards."
 msgstr ""
-"難易度ノーマルの強化設定: 縦の表示範囲を拡張した 16:9 ワイド、解像度 9 倍、オリジナルの画像、60 Hz のモード、HD-2D "
+"難易度ノーマルの強化設定: 縦の表示範囲を拡張した 16:9 ワイド、解像度 9 倍、ブラウン管テレビの色、オリジナルの画像、60 Hz "
+"のモード、HD-2D "
 "のエフェクトすべて、自由カメラとファーストパーソン視点、高速化、不具合修正、敵の情報、負けたらやり直し。エンカウント率と報酬は原作どおりの 100% "
 "です。"
 
@@ -7680,12 +7673,13 @@ msgstr "強化版(ハード)"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, original artwork, 60 Hz modes, full HD-2D "
-"scene effects, free and first-person camera, Speedup, bug fixes, enemy info "
-"and battle retry, with Hard difficulty, 26% encounter rate and 300% EXP, "
-"gold and deathblow learning."
+"vertical framing, 9x resolution, a CRT television's colours, original "
+"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
+"camera, Speedup, bug fixes, enemy info and battle retry, with Hard "
+"difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning."
 msgstr ""
-"難易度ハードの強化設定: 縦の表示範囲を拡張した 16:9 ワイド、解像度 9 倍、オリジナルの画像、60 Hz のモード、HD-2D "
+"難易度ハードの強化設定: 縦の表示範囲を拡張した 16:9 ワイド、解像度 9 倍、ブラウン管テレビの色、オリジナルの画像、60 Hz "
+"のモード、HD-2D "
 "のエフェクトすべて、自由カメラとファーストパーソン視点、高速化、不具合修正、敵の情報、負けたらやり直し。難易度はハード、エンカウント率は "
 "26%、経験値、ゴールド、必殺技の習得は 300% です。"
 
@@ -7870,11 +7864,12 @@ msgstr "(変更 %d 件)"
 #: port/src/ui/options.cpp
 msgid ""
 "Restores every setting whose description says it is changed from the "
-"default, except Fullscreen. Disc and BIOS images, pack folders, the "
-"interface language and saves stay as they are."
+"default, except Fullscreen, the game text's language and sources, the "
+"update check and the Perfect Works settings. Disc and BIOS images, pack "
+"folders and their order, the interface language and saves stay as they are."
 msgstr ""
-"標準から変わっていると説明に出ている設定を、フルスクリーンを除いてすべて標準に戻します。ディスクと BIOS "
-"のイメージ、パックのフォルダ、設定画面の言語、セーブはそのままです。"
+"標準から変わっていると説明に出ている設定を、フルスクリーン、ゲーム内の言語とテキストの読み込み元、アップデート確認、Perfect Works "
+"の設定を除いてすべて標準に戻します。ディスクと BIOS のイメージ、パックのフォルダとその優先順、設定画面の言語、セーブはそのままです。"
 
 #: port/src/ui/options.cpp
 #, c-format
@@ -12412,19 +12407,19 @@ msgstr "古びたテレビ"
 
 #: port/src/ui/sections.cpp
 msgid ""
-"9300 K with the red beam weak and green a little: an old set as photographs "
-"of one show it. Shevat's lavender barrier turns blue."
+"9300 K with the red beam faded and the green at half: an old set as "
+"photographs of one show it. Shevat's lavender barrier turns blue."
 msgstr ""
-"9300 K で、赤のビームが弱く、緑も少し弱いテレビ: 古いテレビを写した写真のとおりの色です。シェバトのラベンダー色のバリアが青くなります。"
+"9300 K で、赤のビームが弱まり、緑も半分になったテレビ: 古いテレビを写した写真のとおりの色です。シェバトのラベンダー色のバリアが青くなります。"
 
 #: port/src/ui/sections.cpp
 msgid ""
 "The picture's colours as a CRT television showed them: the set's own white, "
 "phosphors and knobs. With a shader preset, the preset is given the picture "
-"in these colours. The Faithful preset turns it on."
+"in these colours. The Faithful and Enhanced presets turn it on."
 msgstr ""
 "ブラウン管テレビが映したとおりの絵の色: "
-"テレビ本来の白、原色、つまみ。シェーダーのプリセットを使うときは、この色にした絵をプリセットに渡します。プリセット「原作どおり」でオンになります。"
+"テレビ本来の白、原色、つまみ。シェーダーのプリセットを使うときは、この色にした絵をプリセットに渡します。プリセット「原作どおり」と「強化版」でオンになります。"
 
 #: port/src/ui/sections.cpp
 msgid "Television"
@@ -12474,8 +12469,48 @@ msgid "An RGB monitor: a slot mask, little halation."
 msgstr "RGB モニター: スロットマスク、ハレーションは少なめ。"
 
 #: port/src/ui/shaders.cpp
-msgid "A hard scanline and a shadow mask, less bloom than its own default."
-msgstr "硬い走査線とシャドウマスク、ブルームはプリセットの初期設定より少なめ。"
+msgid "Hard scanlines and a shadow mask."
+msgstr "硬い走査線とシャドウマスク。"
+
+#: port/src/ui/shaders.cpp
+msgid "The classic CRT shader: round beams and a dot mask."
+msgstr "定番の CRT シェーダー: 丸いビームとドットマスク。"
+
+#: port/src/ui/shaders.cpp
+msgid "Fine scanlines and a faint mask over clean pixels."
+msgstr "きれいな画素に細い走査線とうすいマスク。"
+
+#: port/src/ui/shaders.cpp
+msgid "A broadcast monitor's aperture grille."
+msgstr "放送用モニターのアパーチャーグリル。"
+
+#: port/src/ui/shaders.cpp
+msgid "An RGB monitor with halation and bloom: wide, glowing beams."
+msgstr "ハレーションとブルームのある RGB モニター: 太く光るビーム。"
+
+#: port/src/ui/shaders.cpp
+msgid ""
+"A consumer TV over RGB: soft beams, a slight convergence error, some glow."
+msgstr "RGB 接続の家庭用テレビ: やわらかいビーム、わずかな色ずれ、少しのグロー。"
+
+#: port/src/ui/shaders.cpp
+msgid "The blurriest: soft focus and ghosting, a worn set on a poor cable."
+msgstr "いちばんぼやけた見た目: ピントがぼけて残像があり、古いテレビを質の悪いケーブルでつないだよう。"
+
+#: port/src/ui/shaders.cpp
+msgctxt "shader variant"
+msgid "Sharp"
+msgstr "くっきり"
+
+#: port/src/ui/shaders.cpp
+msgctxt "shader variant"
+msgid "Standard"
+msgstr "標準"
+
+#: port/src/ui/shaders.cpp
+msgctxt "shader variant"
+msgid "Soft"
+msgstr "やわらか"
 
 #: port/src/ui/shaders.cpp
 msgid ""
@@ -12499,12 +12534,12 @@ msgstr "パラメーターか、プリセットに渡す絵がおすすめとち
 
 #: port/src/ui/shaders.cpp
 msgid ""
-"CRT presets with Xenogears' settings: flat, no tube border, the PS1's "
-"resolution, a stronger CRT than their defaults. With TV colour on (Display "
-"> TV colour) they show a set's colours too."
+"CRT presets from crisp to blurred, each sharp, standard or soft, with "
+"Xenogears' settings: flat, no tube border, the PS1's resolution. With TV "
+"colour on (Display > TV colour) they show a set's colours too."
 msgstr ""
-"ゼノギアス用の設定にした CRT プリセット: 平面、ブラウン管のふちなし、PS1 の解像度、それぞれの初期設定より強い CRT "
-"効果。「テレビの色」がオン(「画面」>「テレビの色」)なら、テレビの色も再現します。"
+"くっきりからぼやけまで、それぞれくっきり・標準・やわらかの 3 種類がある、ゼノギアス用の設定にした CRT プリセット: "
+"平面、ブラウン管のふちなし、PS1 の解像度。「テレビの色」がオン(「画面」>「テレビの色」)なら、テレビの色も再現します。"
 
 #: port/src/ui/sections.cpp
 msgid "Perfect Works"

@@ -306,6 +306,23 @@ int gtImageTableParse(const GtImage* im, const uint8_t* base, int size, GtTable*
     return im != NULL && im->info.j2cChinese ? gtTableParseAnyOrder(base, size, t) : gtTableParse(base, size, t);
 }
 
+/* A source's table numbers its texts as the running release's table does when
+ * it has as many entries. Measured on the four retail images: every text
+ * table has as many entries in both releases but battle set 152 (0D/152, the
+ * Urobolus fight), where JP counts down from 5 (entries 11 to 16) and US from
+ * 2 (11 to 13), so every later text is 3 entries later in JP (64 entries, US
+ * 61); the tables with as many entries hold the same texts in the same order
+ * (their codes differ only in line breaks, a name escape, and descriptions
+ * one release leaves blank). Each translation image here (German, Spanish,
+ * French, Italian, Russian; 737's Chinese) has its base release's counts, but
+ * the Chinese world map list: one list of 41 places for every world map,
+ * where the last two (24/209, 24/220) have 40, the 27th of them standing for
+ * two places, the rest one earlier. A table that does not fit keeps the
+ * disc's texts. */
+int gtTableFits(int entries, const GtTable* source) {
+    return source != NULL && source->count > 0 && source->count == entries;
+}
+
 /* Entry `index`: from its offset to the table's end (4 KB at most); where
  * it ends is for a reader of its codes to find (an escape's operand or a
  * two-byte character's second byte may be 0, the end code). */

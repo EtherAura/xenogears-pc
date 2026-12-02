@@ -32,6 +32,8 @@
 #ifndef PORT_UI_L10N_H
 #define PORT_UI_L10N_H
 
+#include "system/l10n.h" /* N_, NC_ and L10N_CONTEXT_END (below), for port C under the menu too */
+
 #if defined(__GNUC__) || defined(__clang__)
 #define L10N_FORMAT_ARG __attribute__((format_arg(1)))
 #else
@@ -55,9 +57,8 @@ const char* l10nTextIn(const char* context, const char* english);
  * is written in English: an export, a log), any other string as it is. */
 const char* l10nPlain(const char* english);
 
-/* Marks a string for extraction where it is not translated at once (a
+/* N_(s) marks a string for extraction where it is not translated at once (a
  * table of names translated where they are shown). */
-#define N_(s) s
 
 /* A word with more than one sense in the interface ("Sleep" the status and
  * "Sleep" the way of waiting): NC_("status", "Sleep") names the sense. The
@@ -65,9 +66,7 @@ const char* l10nPlain(const char* english);
  * helper that takes an N_() string: l10nText() never shows the context, looks
  * the pair up first (a PO entry with msgctxt "status") and falls back to the
  * word alone. Give the context to the rarer sense and leave the common one
- * plain. */
-#define L10N_CONTEXT_END "\004"
-#define NC_(context, s) context L10N_CONTEXT_END s
+ * plain. (N_, NC_ and L10N_CONTEXT_END are defined in system/l10n.h.) */
 
 /* The languages: 0 is English; then the built-in ones, then the player's. */
 int l10nLanguageCount(void);

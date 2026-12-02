@@ -52,6 +52,7 @@ extern "C" {
 #include "pc_wide.h"
 #include "spu/output.h"
 #include "system/engine.h"
+#include "system/env.h"
 #include "system/gamedata.h"
 #include "system/perfectworks.h"
 #include "system/pad.h"
@@ -760,9 +761,9 @@ const TvLook tvLooks[] = {
     {N_("Studio monitor"), N_("6500 K (D65) and a CRT's phosphors: a broadcast monitor's colours."), 6500, 0, 0, 100,
      {100, 100, 100}},
     {N_("Worn TV"),
-     N_("9300 K with the red beam weak and green a little: an old set as photographs of one show it. Shevat's "
+     N_("9300 K with the red beam faded and the green at half: an old set as photographs of one show it. Shevat's "
         "lavender barrier turns blue."),
-     9300, 0, 0, 100, {60, 85, 100}},
+     9300, 0, 0, 100, {30, 50, 100}},
 };
 
 void tvColorRows() {
@@ -3687,7 +3688,7 @@ void discSetupOpened(const char* region, bool noDisc, bool startupMenu) {
         if (!setup.biosOk) setup.biosMessage.text[0] = '\0';
     }
     // The other release's setup screen, opened for a starting disc of this one: the folder it searched.
-    const char* searched = SDL_getenv("XG_SETUP_FOLDER");
+    const char* searched = envText("XG_SETUP_FOLDER");
     if (searched != nullptr && searched[0]) snprintf(setup.imageDir, sizeof setup.imageDir, "%s", searched);
     if (setup.first[0]) verifySetup();
     else if (setup.imageDir[0]) searchImages();

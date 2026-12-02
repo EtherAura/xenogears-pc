@@ -5,8 +5,8 @@
  * The Battle arena's versus formations from the disc in the drive
  * (versus_list.c): the battle debug selector's battle tables, every config
  * with an enemy and no battle event, once each, named after its enemies.
- * The menu (port/src/ui/arena.cpp) reaches these through weak symbols: a
- * build without the extras has no list.
+ * The menu (port/src/ui/arena.cpp) reads it; it is in every build, with the
+ * extras or without them (extras.cmake XG_EXTRAS_READERS).
  */
 
 #ifdef __cplusplus

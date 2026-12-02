@@ -891,7 +891,9 @@ public class XgActivity extends SDLActivity {
     // ---- the in-app update's install (port/src/update/update_install.c, xg-4oq.14.5) -------
     //
     // The game downloads the newer release's APK into its own folder and checks it against the
-    // signed manifest; then updateInstall hands it to Android through a PackageInstaller session.
+    // signed manifest; then updateInstall hands it to Android through a PackageInstaller session,
+    // read through the file the game has held open since it hashed it (a duplicate descriptor of
+    // it, never the path, which could name another file by then: xg-89ft.78).
     // Android asks the player to confirm (the first time an install from this app is also to be
     // allowed: updateCanInstall, updateAllowInstalls), checks that the APK is signed with this
     // app's own key, and replaces the app, which ends this process; the player opens it again.
@@ -944,9 +946,13 @@ public class XgActivity extends SDLActivity {
         return updateState;
     }
 
-    public void updateInstall(String apk) {
+    // fd: the number of a descriptor of the checked APK (update_install.c: a duplicate of the held
+    // one), this activity's from the moment this returns: installUpdate closes it. Pure Java here
+    // (the game's stack, above); the descriptor is only adopted and read on the install's thread.
+    public void updateInstall(String fd) {
+        int descriptor = Integer.parseInt(fd); // a number that is not one: the game keeps and closes it
         updateState = "installing";
-        runOnUiThread(() -> new Thread(() -> installUpdate(apk), "xg-update-apk").start());
+        runOnUiThread(() -> new Thread(() -> installUpdate(descriptor), "xg-update-apk").start());
     }
 
     private final android.content.BroadcastReceiver updateReceiver = new android.content.BroadcastReceiver() {
@@ -972,34 +978,47 @@ public class XgActivity extends SDLActivity {
         }
     };
 
-    private void installUpdate(String apk) {
-        try {
+    private void installUpdate(int descriptor) {
+        // Read from its start at offsets of our own (pread): the game's held descriptor shares the
+        // file offset with this duplicate, and its last hash left it at the end.
+        try (ParcelFileDescriptor apk = ParcelFileDescriptor.adoptFd(descriptor)) {
             if (!updateReceiving) {
                 registerReceiver(updateReceiver, new android.content.IntentFilter(UPDATE_STATUS),
                         Context.RECEIVER_NOT_EXPORTED);
                 updateReceiving = true;
             }
-            File file = new File(apk);
+            long size = apk.getStatSize();
+            if (size <= 0) {
+                throw new java.io.IOException("the held APK has no size (descriptor " + descriptor + ")");
+            }
             android.content.pm.PackageInstaller installer = getPackageManager().getPackageInstaller();
             android.content.pm.PackageInstaller.SessionParams params = new android.content.pm.PackageInstaller.SessionParams(
                     android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             params.setAppPackageName(getPackageName());
-            params.setSize(file.length());
+            params.setSize(size);
             // Without asking again, where Android allows it: this app updating itself once it is the
             // app that installed it (Android 12 and later).
             params.setRequireUserAction(android.content.pm.PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
             int id = installer.createSession(params);
             try (android.content.pm.PackageInstaller.Session session = installer.openSession(id)) {
-                try (java.io.InputStream in = new java.io.FileInputStream(file);
-                     java.io.OutputStream out = session.openWrite("xenogears.apk", 0, file.length())) {
+                try (java.io.OutputStream out = session.openWrite("xenogears.apk", 0, size)) {
                     byte[] chunk = new byte[1 << 16];
-                    for (int n; (n = in.read(chunk)) > 0; ) out.write(chunk, 0, n);
+                    for (long at = 0; at < size; ) {
+                        int n = android.system.Os.pread(apk.getFileDescriptor(), chunk, 0,
+                                (int) Math.min(chunk.length, size - at), at);
+                        if (n <= 0) {
+                            throw new java.io.IOException("the held APK ended at " + at + " of " + size + " bytes");
+                        }
+                        out.write(chunk, 0, n);
+                        at += n;
+                    }
                     session.fsync(out);
                 }
                 Intent status = new Intent(UPDATE_STATUS).setPackage(getPackageName());
                 android.app.PendingIntent sender = android.app.PendingIntent.getBroadcast(this, id, status,
                         android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_MUTABLE);
-                Log.i(TAG, "update: installing " + apk + " (" + file.length() + " bytes, session " + id + ")");
+                Log.i(TAG, "update: installing the held APK (descriptor " + descriptor + ", " + size
+                        + " bytes, session " + id + ")");
                 session.commit(sender.getIntentSender());
             }
         } catch (Exception e) {

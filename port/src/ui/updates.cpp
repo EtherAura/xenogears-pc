@@ -46,23 +46,6 @@ void sameLineFor(const char* label) {
     if (ImGui::GetContentRegionAvail().x < w) ImGui::NewLine();
 }
 
-// The setting's three states as the game's menus show choices (sections.cpp's
-// choice): on one line, the chosen one marked; a drop-down list where the line
-// is too narrow.
-int settingChoice(int value) {
-    static const char* const names[] = {N_("Ask at the next start"), N_("Once a day"), N_("Never")};
-    ImGui::PushID("update_check");
-    if (skin::beginCombo("##list", tr(names[value]))) {
-        for (int i = 0; i < 3; i++) {
-            if (skin::comboItem(tr(names[i]), value == i)) value = i;
-            if (value == i) ImGui::SetItemDefaultFocus();
-        }
-        skin::endCombo();
-    }
-    ImGui::PopID();
-    return value;
-}
-
 // A time as the player's clock shows it ("YYYY-MM-DD HH:MM").
 void localTime(long long t, char* out, size_t size) {
     time_t when = (time_t)t;
@@ -260,7 +243,7 @@ void updatesRows() {
     UpdateSetting setting = updateSetting();
 
     // A newer version: first, where it is seen.
-    if (s->available[0] != '\0' && opt::row("New version", "update_skip")) {
+    if (s->available[0] != '\0' && opt::settingRow("update_skip")) {
         ImGui::PushStyleColor(ImGuiCol_Text, skin::textGood);
         wrappedText(tr("Xenogears PC port %s is out (this is %s)."), s->available,
                            releaseVersion()[0] ? releaseVersion() : tr("a development build"));
@@ -293,17 +276,10 @@ void updatesRows() {
         }
     }
 
-    if (opt::row("Check for updates", "update_check")) {
-        int chosen = settingChoice((int)setting);
-        if (chosen != (int)setting) {
-            updateSetSetting((UpdateSetting)chosen);
-            setting = (UpdateSetting)chosen;
-            if (setting == UPDATE_ON) updateStart(0); // due at once when never checked (or a day ago)
-        }
-        hint("Once a day at most, the game asks GitHub for the latest release's update file and its signature "
-             "(two small files), or the project's site (exodus.agartha.digital) if GitHub does not answer; nothing "
-             "about you is sent. A new version shows here and in a corner note. Ask: the question before the game, "
-             "at the next start.");
+    // The setting (the options table's update_check: its values, its description, the check started at
+    // once when it turns on), then why no check runs.
+    if (opt::specRow("update_check")) {
+        setting = updateSetting();
         if (blocked != nullptr) {
             colouredText(skin::textWarning, tr(releaseKind() == RELEASE_DEV
                                                    ? "This is a development build: it never checks."
@@ -313,7 +289,6 @@ void updatesRows() {
             wrappedText(tr("No check is possible: %s."), fetcher);
             ImGui::PopStyleColor();
         }
-        overrideNote("update_check");
     }
 
     if (opt::row("Last check")) {

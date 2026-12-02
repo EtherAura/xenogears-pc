@@ -98,6 +98,7 @@ static void deliverPending(void* arg) {
         runHandler(e);
     }
 }
+HW_EVENT_HANDLER(deliverPending)
 
 s32 OpenEvent(u32 cls, s32 spec, s32 mode, void* func) {
     hwSafePoint();
@@ -258,6 +259,7 @@ static void counterInterrupt(void* arg) {
     hwScheduleAt(counterEventAt(n, c->nextIrq), counterInterrupt, arg);
     DeliverEvent(EV_CLASS_RCNT(n), EV_SPEC_INT);
 }
+HW_EVENT_HANDLER(counterInterrupt)
 
 static void reprogram(int n) {
     RootCounter* c = &counters[n];

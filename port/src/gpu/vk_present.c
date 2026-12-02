@@ -9,6 +9,7 @@
  */
 
 #include "vk_internal.h"
+#include "system/env.h"
 
 #include "present.vert.spv.h"
 #define presentVertSpv xgSpv_present_vert
@@ -801,7 +802,7 @@ int createSwapchain(void) {
         VkResult tr=timingDomains(vk.device,swapchain,&td,NULL);
         if(tr==VK_SUCCESS && td.timeDomainCount && timingQueueSize(vk.device,swapchain,256)==VK_SUCCESS) {
             timingDomain=ids[0];for(unsigned i=0;i<td.timeDomainCount;i++)if(domains[i]==VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR)timingDomain=ids[i];
-            if(!timingFile)timingFile=fopen(getenv("XG_PRESENT_TIMING_LOG"),"w");
+            if(!timingFile)timingFile=fopen(envText("XG_PRESENT_TIMING_LOG"),"w");
             if(!timingFile) { timingEnabled=0;gpuWarnOnce("present-timing-file","vulkan: could not open the requested presentation timing log"); }
             else gpuLog("present timing: enabled domain=%llu stages=%x",(unsigned long long)timingDomain,timingStages);
         } else timingEnabled=0;
@@ -862,8 +863,7 @@ static void recreateSwapchain(void) {
  * 1 ms). Not zero: with a zero timeout Wayland drivers never read the
  * compositor's buffer releases, and every image stays busy. */
 static uint64_t acquireTimeout(void) {
-    const char* e = getenv("XG_VK_ACQUIRE_US");
-    return (e != NULL && e[0] != '\0' ? (uint64_t)atoll(e) : 1000) * 1000;
+    return (uint64_t)envInt("XG_VK_ACQUIRE_US", 1000) * 1000;
 }
 
 /* XG_PRESENT_LOG=1: a line per vblank (libgpu.c) and every stall recovery. */
@@ -1933,8 +1933,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
 static void steppedHostPictures(const GpuDisplay* d, uint32_t vblank) {
     static int on = -1;
     if (on < 0) {
-        const char* e = getenv("XG_HOST_STEP");
-        on = e != NULL && e[0] == '1';
+        on = envFlag("XG_HOST_STEP");
     }
     if (!on || hostPresent.realtime || !hostPresent.dump || !interpolationEnabled() || !dumpPresentWanted(vblank))
         return;

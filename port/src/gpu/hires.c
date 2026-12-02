@@ -80,7 +80,7 @@
 #include "system/env.h"
 #include "pc_effect.h"
 #include "pc_wide.h"
-#include "ui/l10n.h"
+#include "system/l10n.h" /* N_: the messages below are shown through tr() (sections.cpp) */
 
 /* system/battlespeed.c: the game speed now, 1 outside battles and while a
  * battle holds 1x (weak: the GPU tests link no battle speed). */

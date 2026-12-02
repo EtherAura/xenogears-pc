@@ -8,6 +8,7 @@
  */
 
 #include "vk_internal.h"
+#include "system/env.h"
 
 void interpolationSets(void) {
     for (int k = 0; k < FRAMES; k++) {
@@ -114,7 +115,7 @@ static int interpolationImages(int w, int h, int n, int wide, int capture, int f
     int sh = wide ? (fh > 256 ? fh : 256) : ch;
     /* XG_TEST_INTERPOLATION_SPILL=1 (interpolationgputest): no room for the workspace at all while
      * the wide canvas is on the device, which then moves to system memory (failed: below). */
-    int spill = envFlag("XG_TEST_INTERPOLATION_SPILL") && vk.hiWide && !vk.hiWideSystem;
+    int spill = envTestFlag("XG_TEST_INTERPOLATION_SPILL") && vk.hiWide && !vk.hiWideSystem;
     /* A larger move needs only a larger scratch image, whose contents never
      * outlive one replay: grow it alone (or rebuild everything when even
      * that fails) and keep the captured endpoints. */
@@ -128,8 +129,7 @@ static int interpolationImages(int w, int h, int n, int wide, int capture, int f
     vk.interpolationW = vk.interpolationH = vk.interpolationN = 0;
     vk.interpolationCanvasW = cw; vk.interpolationCanvasH = ch;
     vk.interpolationSourceW = sw; vk.interpolationSourceH = sh;
-    const char* failText = getenv("XG_TEST_INTERPOLATION_ALLOC_FAIL");
-    int failStage = failText ? atoi(failText) : 0;
+    int failStage = (int)envTestInt("XG_TEST_INTERPOLATION_ALLOC_FAIL", 0);
     if (spill) goto failed;
     if (!createImage32(&vk.interpolationCache, &vk.interpolationCacheMemory, &vk.interpolationCacheView,5,257) ||
         failStage == 1 ||
@@ -865,11 +865,13 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                  * copy. A list would append and resolve a node for every
                  * expanded pixel and cost more on the sampled scene. */
                 int useLists = orderedReplay && !coarse && (!inScene || vk.orderedDepthState > 0);
+                /* An interlocked pass orders only the triangles of one raster
+                 * shift (vk.c hiShiftBoxesAdd): another shift starts a pass. */
                 if (vk.interlock || useLists || msaa) while (end < limit) {
                     const HiVertex* next = vk.interpolationVertices + end;
                     if ((!nativePrefix && (next->sample[3] & (INTERP_SAMPLE_EVOLVING | INTERP_SAMPLE_NATIVE_CACHE))) ||
                         ((reduced || samples) && hiSceneTriangle(next) != scene) ||
-                        (msaa && next->rasterShift != v->rasterShift)) break;
+                        ((msaa || !useLists) && next->rasterShift != v->rasterShift)) break;
                     end += 3;
                 }
                 VkPipeline pipeline = coarse ? (f->wide ? vk.hiWideCoarsePipeline : vk.hiCoarsePipeline)

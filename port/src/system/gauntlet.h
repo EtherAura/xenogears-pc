@@ -69,7 +69,7 @@ typedef struct {
     unsigned char party[3];       /* the current party (0xFF none) */
 } PcGauntletRoster;
 
-/* ---- the boss list (port/src/extras/gauntlet_bosses.c; weak: none without the extras) ---- */
+/* ---- the boss list (port/src/extras/gauntlet_bosses.c, in every build: extras.cmake XG_EXTRAS_READERS) ---- */
 typedef struct XgGauntletScan XgGauntletScan;
 XgGauntletScan* xgGauntletScanBegin(void);       /* NULL: no disc image */
 int xgGauntletScanStep(XgGauntletScan* s, int budget); /* 1 when done */

@@ -20,6 +20,7 @@
 #include "system.h"
 #include "pc_host.h"
 #include "env.h"
+#include "../gpu/gpu.h"
 
 static FILE* sweepFile;
 static int sweepChecked;
@@ -52,8 +53,6 @@ int portSweepEnabled(void) {
     }
     return sweepFile != NULL;
 }
-
-void gpuTraceNote(const char* text); /* port/src/gpu/libgpu.c, XG_GPU_TRACE */
 
 void portSweepLog(const char* tag, const int* values, int count) {
     if (!portSweepEnabled()) {

@@ -55,6 +55,7 @@ void hwScheduleAt(double at, HwEvent fn, void* arg) {
     queue[i].fn = fn;
     queue[i].arg = arg;
 }
+void hwEventHandler(HwEvent fn) { (void)fn; } /* (drive.c's HW_EVENT_HANDLER) */
 
 /* Run the clock to `t`, delivering every event at its own time. */
 static void advanceTo(double t) {

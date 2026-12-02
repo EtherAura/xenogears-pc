@@ -41,6 +41,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from xgrun import Checks
+
 ROOT = Path(__file__).resolve().parent.parent
 # packaging/ at a public tree's root; tools/publish/repo-port/packaging/ in the development repository
 _PACKAGING = ROOT / "packaging"
@@ -60,14 +62,7 @@ SCHEMAS = ("usr/share/xenogears-pc/xenogears.xgschema", "usr/share/xenogears-pc/
 LICENCES = {"COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt"}
 OPTIONAL_LICENCES = {"LICENSE-glslang.txt": "glslang", "LICENSE-dav1d.txt": "dav1d"}
 
-failures: list[str] = []
-
-
-def check(ok: bool, what: str) -> bool:
-    print(f"{'ok  ' if ok else 'FAIL'}  {what}")
-    if not ok:
-        failures.append(what)
-    return ok
+check = Checks()
 
 
 def run(argv: list[str], cwd: Path = ROOT, quiet: bool = False) -> subprocess.CompletedProcess:
@@ -294,8 +289,8 @@ def main() -> int:
 def report(dependencies_proven: bool | None, required: bool = False) -> int:
     if dependencies_proven is False and required:
         check(False, "--require-deps: Depends proven on this host")
-    if failures:
-        print(f"check_deb_package: {len(failures)} check(s) failed")
+    if check.failures:
+        print(f"check_deb_package: {len(check.failures)} check(s) failed")
         return 1
     note = {True: "Depends proven", False: "Depends NOT proven on this host", None: "Depends not checked"}
     print(f"check_deb_package: all checks pass ({note[dependencies_proven]})")

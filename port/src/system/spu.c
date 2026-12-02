@@ -119,6 +119,7 @@ static void raiseIrq(void* arg) {
         irqCallback();
     }
 }
+HW_EVENT_HANDLER(raiseIrq)
 
 static void powerOn(void) {
     if (!powered) {
@@ -193,6 +194,7 @@ static void transferDone(void* arg) {
         DeliverEvent(EV_CLASS_SPU, EV_SPEC_COMP);
     }
 }
+HW_EVENT_HANDLER(transferDone)
 
 /* A DMA transfer completes later, through the transfer interrupt; a manual
  * (I/O) write is done when the call returns and calls nothing. An access to

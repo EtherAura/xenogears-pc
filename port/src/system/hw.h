@@ -43,6 +43,8 @@ typedef void (*HwEvent)(void* arg);
 /* Seconds since startup (the virtual clock follows real time). */
 double hwNow(void);
 int hwSetSteppedClock(int on, double now);
+/* Whether the clock is stepped (XG_CLOCK=step, a netplay session): virtual time only. */
+int hwSteppedClock(void);
 
 /* Real time only: the virtual clock runs `rate` seconds per real second from
  * now on (1 by default; displaylock.c's lock of the vblank to the display
@@ -81,8 +83,17 @@ void hwSetDisplayTiming(int interlaced, int dotClocks);
 
 /* Queue fn(arg) to run on the game thread at the first safe point at or
  * after time `at` (hwNow() units). Events due at the same time run in the
- * order they were queued. */
+ * order they were queued. fn is one of the queue's handlers (below). */
 void hwScheduleAt(double at, HwEvent fn, void* arg);
+
+/* The queue's handlers: each function a file queues is named once in that
+ * file, at file scope after it, HW_EVENT_HANDLER(fn) (no semicolon), and a
+ * state's queue keeps no entry of any other function: hwStateIo drops it (a
+ * converted state's entry can name any function of the type, xg-89ft.88).
+ * Registered before main, by a constructor (hw.c's own vblank at hwInit). */
+void hwEventHandler(HwEvent fn);
+#define HW_EVENT_HANDLER(fn) \
+    __attribute__((constructor)) static void hwEventHandler_##fn(void) { hwEventHandler(fn); }
 
 /* Deliver every event that is due. Every platform entry point the game calls
  * starts with this. Re-entrant calls (a callback calling a platform function)

@@ -31,12 +31,17 @@
  *     app carries it; else the Original's), tells the game which engines the
  *     app carries for that region and which one was asked for
  *     (XG_ANDROID_ENGINES, XG_ANDROID_ENGINE_ASKED: port/src/system/engine.c,
- *     where a change of engine restarts the app), loads it at a fixed reserved
- *     address
- *     (android_dlopen_ext into a reservation of our own, as Linux PIE builds
- *     run at fixed addresses: save states hold addresses and load only where
- *     they were made; port/src/system/statefile.c), or anywhere if that
- *     address is taken (states then stay within the run);
+ *     where a change of engine restarts the app), loads it into a reservation
+ *     of our own (android_dlopen_ext) wherever the system puts that, as Linux
+ *     releases run at randomised addresses (xg-89ft.12; a save state from a
+ *     run at another address converts, port/src/system/stateportable.h, and
+ *     one without a safe point holds for its run only). An app's process is
+ *     the zygote's fork, whose layout is chosen once per boot: the address
+ *     moves with each boot and, by a few MB to tens of MB, with what was
+ *     mapped before it, and may repeat (the Android 16 emulator, xg-89ft.78:
+ *     six starts of two apps between 0x78fb9c400000 and 0x78fb9f800000, two
+ *     of them at the same address).
+ *     XG_LOAD_ADDRESS, a developer's switch, asks for a fixed address instead;
  *   - runs the library's xenogearsMain (port/src/main.c) with the remaining
  *     arguments on a thread of its own, whose stack lies BELOW the library
  *     in the same reservation. The game switches to stacks of its own
@@ -77,18 +82,21 @@
 
 #define TAG "xenogears"
 
-/* Where the game library goes: below the executables (app_process at about
- * two thirds of the address space) and far below the top-down mappings, in
- * a 39-bit (arm64) and a 47-bit (x86-64) address space alike. XG_LOAD_ADDRESS
- * (hex) picks another, 0 none. The reservation is address space only. */
-#if defined(__aarch64__)
-#define LOAD_ADDRESS 0x5800000000ull
-#elif defined(__x86_64__)
-#define LOAD_ADDRESS 0x200000000000ull
-#else
+/* The reservation is address space only, wherever mmap puts it (the system's
+ * randomisation). XG_LOAD_ADDRESS (hex) asks for a fixed address: the same
+ * addresses at every start, for tools that compare memory across runs (a
+ * suggestion, from before xg-89ft.12, that suits a 39-bit (arm64) and a
+ * 47-bit (x86-64) address space alike: 0x5800000000 on arm64, 0x200000000000
+ * on x86-64, below app_process and far below the top-down mappings). */
+#if !defined(__aarch64__) && !defined(__x86_64__)
 #error "the app's ABIs are arm64-v8a and x86_64: a 64-bit address space for the reservation"
 #endif
 #define LOAD_RESERVE (1ull << 30)
+/* The reservation's start where the system chooses it: 2 MB-aligned, as the fixed address was. The
+ * library's LOAD segments are aligned to 16 KB (p_align, for 16 KB-page devices), and an ELF load
+ * bias is a multiple of that; a 4 KB-page kernel's mmap gives 4 KB-aligned addresses (the Android 13
+ * emulator: 0x724bbf536000, xg-89ft.78). */
+#define LOAD_ALIGN (2ull << 20)
 #define THREAD_STACK_AT (1ull << 20)
 #define THREAD_STACK (8ull << 20)
 #define LIBRARY_AT (16ull << 20)
@@ -384,26 +392,39 @@ static const char* imageFor(int region, int disc) {
 
 static void* reservation;
 
-/* XG_LOAD_ADDRESS: hexadecimal (0x optional), 0 for none; one that is not a whole number, not
- * page-aligned or runs past the address space is refused and LOAD_ADDRESS taken. */
+/* XG_LOAD_ADDRESS: hexadecimal (0x optional); unset, empty or 0: none (the system's choice). One
+ * that is not a whole number, not page-aligned or runs past the address space is refused: none. */
 static uint64_t loadAddress(void) {
     const char* pick = getenv("XG_LOAD_ADDRESS");
-    if (pick == NULL || pick[0] == '\0') return LOAD_ADDRESS;
+    if (pick == NULL || pick[0] == '\0') return 0;
     char* end = NULL;
     errno = 0;
     unsigned long long v = strtoull(pick, &end, 16);
     long page = sysconf(_SC_PAGESIZE);
     if (pick[0] == '-' || errno != 0 || end == pick || *end != '\0' || (page > 0 && v % (unsigned long long)page != 0) ||
         v > UINTPTR_MAX - LOAD_RESERVE) {
-        fprintf(stderr, "loader: XG_LOAD_ADDRESS %s refused (a page-aligned hexadecimal address, or 0): 0x%llx instead\n",
-                pick, (unsigned long long)LOAD_ADDRESS);
-        return LOAD_ADDRESS;
+        fprintf(stderr, "loader: XG_LOAD_ADDRESS %s refused (a page-aligned hexadecimal address, or 0): the "
+                "system's choice instead\n", pick);
+        return 0;
     }
     return v;
 }
 
-/* The reservation at the fixed address (or, taken, anywhere), the library in
- * it above the padding, the thread's own stack mapped at its top. */
+/* LOAD_RESERVE of address space where the system puts it, its start aligned to LOAD_ALIGN: a mapping
+ * LOAD_ALIGN wider, the parts outside the aligned range given back. */
+static void* reserveAnywhere(void) {
+    void* wide = mmap(NULL, LOAD_RESERVE + LOAD_ALIGN, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (wide == MAP_FAILED) return MAP_FAILED;
+    uintptr_t lo = (uintptr_t)wide;
+    uintptr_t start = (lo + LOAD_ALIGN - 1) & ~(uintptr_t)(LOAD_ALIGN - 1);
+    if (start > lo) munmap(wide, start - lo);
+    munmap((void*)(start + LOAD_RESERVE), lo + LOAD_ALIGN - start); /* the rest above it */
+    return (void*)start;
+}
+
+/* The reservation where the system puts it (or at XG_LOAD_ADDRESS; taken,
+ * anywhere), the library in it above the padding, the thread's own stack
+ * below the library. */
 static void* loadGame(const char* name) {
     uint64_t want = loadAddress();
     void* at = MAP_FAILED;
@@ -417,13 +438,11 @@ static void* loadGame(const char* name) {
             why = EEXIST;
         }
         if (at == MAP_FAILED) {
-            fprintf(stderr, "loader: no reservation at 0x%llx (%s): save states hold for this run only\n",
+            fprintf(stderr, "loader: no reservation at 0x%llx (%s): the system's choice instead\n",
                     (unsigned long long)want, strerror(why));
         }
     }
-    if (at == MAP_FAILED) {
-        at = mmap(NULL, LOAD_RESERVE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    }
+    if (at == MAP_FAILED) at = reserveAnywhere();
     if (at == MAP_FAILED) {
         fprintf(stderr, "loader: no address space for the game: %s\n", strerror(errno));
         return NULL;

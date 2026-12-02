@@ -862,8 +862,14 @@ def platform_unit(job: tuple) -> dict:
         m = re.search(r"fatal error: '([^']+)' file not found", p.stderr)
         if p.returncode == 0 or not m or "/" in m.group(1):
             break
-        # A generated header (the GPU's compiled shaders): an empty stand-in.
-        Path(stubdir, m.group(1)).write_text("{0}\n")
+        # A generated header: a compiled shader's (<name>.spv.h, tools/spv_header.py) declares its array
+        # xgSpv_<name, dots as underscores>; any other (an included word list) stands in as one word.
+        header = m.group(1)
+        if header.endswith(".spv.h"):
+            ident = header[: -len(".spv.h")].replace(".", "_")
+            Path(stubdir, header).write_text(f"static const unsigned int xgSpv_{ident}[1] = {{0}};\n")
+        else:
+            Path(stubdir, header).write_text("{0}\n")
     if p.returncode != 0:
         return {"path": path, "error": p.stderr[-2000:]}
     funcs: dict[str, dict] = {}

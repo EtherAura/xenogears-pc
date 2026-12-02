@@ -1,0 +1,57 @@
+#ifndef PORT_SYSTEM_UIHOOKS_H
+#define PORT_SYSTEM_UIHOOKS_H
+
+/*
+ * The settings menu's functions that the layers below it call (port/src/ui,
+ * C++, defined there with C linkage), all in one header: a file below ui/
+ * includes this, not ui/ui.h and not a declaration of its own. The menu's
+ * header (ui/ui.h) includes it too, so the menu's definitions are checked
+ * against the same declarations.
+ *
+ * Plain calls: every program that links the platform layer links the menu
+ * (port/CMakeLists.txt). A unit test that links a caller without the menu
+ * defines what that caller reaches (system/test: padtest.c, touchtest.c,
+ * backlogtest.c; gpu/test/testclock.c; cd/test/regionaltest.c).
+ */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+union SDL_Event;
+
+/* ui/menu.cpp: opening, closing and running the menu (system/pad.c, touch.c,
+ * backlog.c) */
+void uiRequestToggle(void);             /* F1, gamepad Guide or L3+R3, the touch pad's menu button */
+void uiRequestBacklog(void);            /* the dialogue backlog (system/backlog.h): opens it, or closes it */
+int uiEvent(const union SDL_Event* e);  /* every event the pump takes: 1 when the menu used it */
+int uiVBlank(void);                     /* after the vblank's pump: runs the menu if it was asked
+                                         * for, until it closes; 1 if it ran */
+int uiIsOpen(void);
+
+/* ui/menu.cpp: online status on the last game picture, with native window art
+ * (system/netplay.c). wait: show a confirmation before returning. NULL clears
+ * a status. */
+void uiNetplayNotice(const char* text, int wait);
+
+/* Keys the menu's sections take ahead of the pad's own (system/pad.c); 1 when
+ * the key was taken. */
+int diagnosticsHotkey(int scancode, int mod);  /* ui/diagnostics.cpp: the performance overlay, its log, the
+                                                * replacements' A/B comparison (settings.ini keys) */
+int shaderPresetHotkey(int scancode, int mod); /* ui/shaders.cpp: the next and the previous preset in the
+                                                * shader folder (present_shader_next_key, _prev_key) */
+
+/* ui/diagnostics.cpp: the performance overlay's lines into out (size bytes), 0
+ * when it is off (gpu/present.c, over the corner note). */
+int diagnosticsOverlayText(char* out, int size);
+
+/* ui/l10n.cpp (ui/l10n.h has them with the rest of the languages): the
+ * interface's language, the captions' default (cd/regional.c). */
+int l10nLanguage(void);               /* the chosen one: 0 English, then the catalogs */
+const char* l10nLanguageCode(int i);  /* "en", "ja", ... */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PORT_SYSTEM_UIHOOKS_H */

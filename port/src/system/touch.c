@@ -55,16 +55,15 @@
 #include "settings.h"
 #include "touch.h"
 #include "env.h"
+#include "uihooks.h" /* the settings menu: uiIsOpen, uiRequestToggle */
 
-/* port/src/system/pad.c and port/src/ui: weak, so tests link this file alone. */
+/* port/src/system/pad.c: weak, so tests link this file alone. */
 extern void padHotkey(int scancode, int mod) __attribute__((weak));
 extern int padCameraFeatures(void) __attribute__((weak)); /* 1 the free camera, 2 the first-person view allowed, 4 on */
 extern void padFirstPerson(void) __attribute__((weak));
 /* system/android.c: the display cutouts' rectangles (x0 y0 x1 y1 each) in the pixels of a view
  * of *w x *h; their count, or -1 while the activity has not reported its window's yet. */
 extern int androidCutouts(float* rects, int max, float* w, float* h) __attribute__((weak));
-extern void uiRequestToggle(void) __attribute__((weak));
-extern int uiIsOpen(void) __attribute__((weak));
 extern unsigned hwVSyncCount(void) __attribute__((weak));
 
 #define B_L2 0x0001
@@ -522,7 +521,7 @@ static void fingerDown(SDL_FingerID id, float x, float y) {
     fingers[f].x = x;
     fingers[f].y = y;
     /* at the touch, as a key; not while the settings menu is open (the game's camera) */
-    if (i >= 0 && cs[i].kind == TOUCH_VIEW && padFirstPerson != NULL && !(uiIsOpen != NULL && uiIsOpen())) {
+    if (i >= 0 && cs[i].kind == TOUCH_VIEW && padFirstPerson != NULL && !uiIsOpen()) {
         padFirstPerson();
     }
 }
@@ -553,7 +552,7 @@ static void fingerUp(SDL_FingerID id, float x, float y, int cancelled) {
         int n = buildLayout(cs, MAX_CONTROLS, winW, winH);
         int i = hit(cs, n, x, y, 0);
         if (i < 0 || cs[i].kind != k || cs[i].hotkey != fingers[f].hotkey) continue; /* lifted elsewhere */
-        if (k == TOUCH_MENU && uiRequestToggle != NULL) {
+        if (k == TOUCH_MENU) {
             uiRequestToggle();
         } else if (k == TOUCH_HOTKEYS) {
             rowOpen = !rowOpen;
@@ -742,7 +741,7 @@ static void runScript(void) {
         e.tfinger.fingerID = (SDL_FingerID)(s->finger + 1);
         e.tfinger.x = s->x;
         e.tfinger.y = s->y;
-        if (uiIsOpen != NULL && uiIsOpen()) continue; /* the menu takes its own script (XG_UI_SCRIPT) */
+        if (uiIsOpen()) continue; /* the menu takes its own script (XG_UI_SCRIPT) */
         touchEvent(&e);
     }
 }

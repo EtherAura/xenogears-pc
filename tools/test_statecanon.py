@@ -461,6 +461,25 @@ def sig_checks(states, a, b, doc, check) -> None:
               f"{'carried' if carried else 'not carried'} ({dict(dec.warn)})")
 
 
+def part_checks(a, check) -> None:
+    """A host part's tag names a variable of the part's file or of a file whose StateIo the part's calls (the schema's
+    part_more), never another file's of that name (xg-89ft.89: quit_at.c's local double "quitat.at" was typed as
+    extras/models.cpp's at, a pointer, and dropped as one)."""
+    s = copy.deepcopy(a)
+    va, vb = [v for v in s.vars if v.get("tid") in s.types][:2]
+    s.parts = {"quitat": "system/quit_at.c", "speed": "system/battlespeed.c"}
+    s.part_more = {"speed": ["system/fieldspeed.c"]}
+    s.platform = {("extras/models.cpp", "at"): va, ("system/fieldspeed.c", "fieldMovie"): vb}
+    s.by_name = {"at": va, "fieldMovie": vb}
+    check(cn.part_target(s, "quitat.at") is None, "a part's tag naming another file's variable: none of the schema's")
+    pt = cn.part_target(s, "speed.fieldMovie")
+    check(pt is not None and pt[0] is vb and pt[1] == [] and pt[3] == 0, "a variable of a file the part's StateIo reaches")
+    check(cn.part_target(s, "speed.at") is None and cn.part_target(s, "quitat.fieldMovie") is None,
+          "another part's file, or one no part reaches: none")
+    s.part_more = {}
+    check(cn.part_target(s, "speed.fieldMovie") is None, "a schema without part_more: the part's own file only")
+
+
 def number_checks(states, a, b, doc, check) -> None:
     """A pointer to struct HwEventArg (never defined; hw.c's event queue) holds an address or a plain number: a
     conversion carries the number as it is (xg-89ft.80; the crosscheck shows it in b's bytes), where a pointer to
@@ -543,6 +562,7 @@ def main() -> int:
         lines, st = cn.crosscheck(states[0], a, states[1], b)
         check(st["checked"] > 0 and not lines, "decoded into build b as b has it:\n" + "\n".join(lines))
         number_checks(states, a, b, doc, check)
+        part_checks(a, check)
         sig_checks(states, a, b, doc, check)
         doc2 = json.loads(json.dumps(doc))
         body, dec = cn.decode(doc2, a, states[0])
