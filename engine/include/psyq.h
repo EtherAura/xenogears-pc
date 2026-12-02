@@ -417,14 +417,16 @@ void SwExitCriticalSection(void);
 void StartPAD(void);
 void StopPAD(void);
 /* The PC uses the host C library: its own signatures, so platform code can
- * include these headers next to the system's. */
-int sprintf(char* buf, const char* fmt, ...);
-void bzero(void* p, __SIZE_TYPE__ n);
+ * include these headers next to the system's. Each name is in parentheses:
+ * a fortified C library (FreeBSD's _FORTIFY_SOURCE) defines these as
+ * function-like macros, which a declaration must not expand. */
+int (sprintf)(char* buf, const char* fmt, ...);
+void (bzero)(void* p, __SIZE_TYPE__ n);
 void* (memchr)(const void* s, int c, __SIZE_TYPE__ n);
-void* memcpy(void* dst, const void* src, __SIZE_TYPE__ n);
-void* memmove(void* dst, const void* src, __SIZE_TYPE__ n);
-void* memset(void* dst, int c, __SIZE_TYPE__ n);
-__SIZE_TYPE__ strlen(const char* s);
+void* (memcpy)(void* dst, const void* src, __SIZE_TYPE__ n);
+void* (memmove)(void* dst, const void* src, __SIZE_TYPE__ n);
+void* (memset)(void* dst, int c, __SIZE_TYPE__ n);
+__SIZE_TYPE__ (strlen)(const char* s);
 int abs(int x);
 /* LIBCARD */
 void InitCARD(s32 pad_enable);

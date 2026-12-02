@@ -284,7 +284,8 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
     def one(task):
         direction, what, reader, corpus, rec, wdir = task
         try:
-            got = cs.check_load(reader, corpus, rec, wdir, discs, tolerate, logs, keep)
+            got = cs.check_load(reader, corpus, rec, wdir, discs, tolerate, logs, keep,
+                                same_install=direction == "backward")
         except Exception as error:  # noqa: BLE001 (a load that could not be run is a failed load)
             got = cs.Loaded(False, [f"could not run: {error}"], [])
         entry = {"direction": direction, "what": what, "case": rec["id"], "ok": got.ok, "problems": got.problems,

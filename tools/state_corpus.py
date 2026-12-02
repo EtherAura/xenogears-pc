@@ -626,8 +626,27 @@ def forced_at_quit(log: str) -> str | None:
     return m.group(1) if m else None
 
 
+SCHEMA_MAC_DOMAIN = b"xenogears-pc state schema 1\0"   # statefile.c MAC_SCHEMA, with its NUL
+
+
+def file_schema_mac(key_file: Path, schema: Path) -> Path:
+    """A new installation key in key_file and schema's MAC by it beside the schema, as statefile.c
+    schemaMacWrite files a schema: "XGSMAC\\0\\0", u32 1, u32 0, keyed BLAKE2b-256 over the domain and
+    the schema file's bytes. Returns key_file (for XG_STATE_KEY)."""
+    key = os.urandom(32)
+    key_file.write_bytes(key)
+    key_file.chmod(0o600)
+    if schema.is_file():
+        h = hashlib.blake2b(key=key, digest_size=32)
+        h.update(SCHEMA_MAC_DOMAIN)
+        h.update(schema.read_bytes())
+        schema.with_name(schema.name + ".mac").write_bytes(b"XGSMAC\0\0" + struct.pack("<II", 1, 0) + h.digest())
+    return key_file
+
+
 def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path | None = None,
-               tolerate: int = 0, logs: tuple = ("invariants", "sweep"), keep: bool = False) -> Loaded:
+               tolerate: int = 0, logs: tuple = ("invariants", "sweep"), keep: bool = False,
+               same_install: bool = False) -> Loaded:
     """Load one corpus case in a reader and hold it to the writer's continuation. The definition of "the
     invariants hold for 600 vblanks" (docs/CANONICAL_STATES.md 9.3) used by the corpus' own verification
     and by the state-compat gate:
@@ -651,6 +670,13 @@ def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path |
     Frames and sound are not compared: releases may draw and mix differently on purpose (the Enhanced
     engine above all); the game's state may not change.
 
+    same_install: the slot as another build of the reader's own installation left it, the writer's schema
+    filed with that installation's MAC (statefile.c: a key in the settings folder, XG_STATE_KEY here, and
+    <hash>.xgschema.mac beside the schema). A newer build's slot loaded in an older release (state_compat's
+    backward direction) is only ever that: no release lists a later build's schema (stateschemas_released.h),
+    so a release that checks schemas takes one only by its installation's MAC. Without it (the forward
+    direction, another platform's slot) the reader has only its list of published releases' schemas.
+
     corpus and work may be relative (gates.sh passes --corpora work/state-corpus): they are made absolute
     before the game, which runs in its own folder, is handed paths in them (its pad script above all: one it
     cannot open leaves the reader without the writer's input, and its continuation diverges)."""
@@ -670,6 +696,8 @@ def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path |
         shutil.copyfile(case_dir / "slot1.xgs", states / "slot1.xgs")
         if schema.is_file():
             shutil.copyfile(schema, states / "schemas" / schema.name)
+        if same_install:
+            env["XG_STATE_KEY"] = str(file_schema_mac(work / "state.key", states / "schemas" / schema.name))
         t0 = time.monotonic()
         # Quit one vblank later: XG_QUIT_AT ends the run right after that vblank's handlers, before its park
         # writes the vblank's log lines.

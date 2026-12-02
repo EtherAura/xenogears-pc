@@ -573,10 +573,13 @@ class CheckLoadTest(TestCase):
     """check_load's verdicts, the game replaced by a fake that writes what a reader would."""
 
     def run_load(self, log: str, code: int = 0, inv: str | None = None, reader_id: str = "bb" * 16,
-                 writer_image_id: str | None = None, runs: list[tuple[str, int, str]] | None = None):
-        """runs: the game's (port log, exit code, sweep log) for each run in turn, instead of log and code."""
+                 writer_image_id: str | None = None, runs: list[tuple[str, int, str]] | None = None,
+                 same_install: bool = False):
+        """runs: the game's (port log, exit code, sweep log) for each run in turn, instead of log and code.
+        self.filed: what each run found of the installation: (its key, the schema's .mac), or None."""
         runs = list(runs) if runs is not None else [(log, code, "F 1001 0\n")]
         self.runs = 0
+        self.filed = []
         with TemporaryDirectory() as t:
             root = Path(t)
             corpus = write_corpus(root, "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
@@ -590,6 +593,13 @@ class CheckLoadTest(TestCase):
                 self.assertTrue((Path(env["XG_STATE_DIR"]) / "slot1.xgs").is_file())
                 self.assertTrue((Path(env["XG_STATE_DIR"]) / "schemas" / f"{'11' * 8}.xgschema").is_file())
                 self.assertFalse((out / "port.log").exists(), "a run again starts from a clean folder")
+                schema = Path(env["XG_STATE_DIR"]) / "schemas" / f"{'11' * 8}.xgschema"
+                mac = schema.with_name(schema.name + ".mac")
+                if "XG_STATE_KEY" in env:
+                    self.filed.append((Path(env["XG_STATE_KEY"]).read_bytes(), schema.read_bytes(), mac.read_bytes()))
+                else:
+                    self.assertFalse(mac.exists())
+                    self.filed.append(None)
                 run_log, run_code, sweep = runs[min(self.runs, len(runs) - 1)]
                 self.runs += 1
                 out.mkdir(parents=True, exist_ok=True)
@@ -601,7 +611,7 @@ class CheckLoadTest(TestCase):
 
             with patch.object(cs, "run_game", side_effect=fake), patch.object(cs, "image_id", return_value=reader_id):
                 reader = cs.Build("us", "original", Path("/x/xenogears"), None)
-                return cs.check_load(reader, corpus, rec, root / "w")
+                return cs.check_load(reader, corpus, rec, root / "w", same_install=same_install)
 
     LOADED = "state: converting ...\nstate: Loaded slot 1 (Field 8), converted from another build of the port\n"
     # the quit watchdog's forced exit after XG_QUIT_AT (port/src/system/quit.c), as a starved run on a busy host
@@ -622,6 +632,23 @@ class CheckLoadTest(TestCase):
             got = self.run_load(f"state: converting ...\nstate: {line}\n")
             self.assertTrue(got.ok, got.problems)
             self.assertEqual(got.how, "converted")
+
+    def test_same_install_files_the_schema_with_a_key(self):
+        # state_compat's backward loads: a newer build's slot in an older release, as one installation has it
+        # (statefile.c schemaMacWrite): a key for XG_STATE_KEY and the schema's MAC by it; a key of its own per run
+        got = self.run_load("", runs=[(self.FORCED, 1, "F 10"), (self.LOADED, 0, "F 1001 0\n")], same_install=True)
+        self.assertTrue(got.ok, got.problems)
+        self.assertEqual(len(self.filed), 2)
+        for key, schema, mac in self.filed:
+            self.assertEqual(len(key), 32)
+            tag = hashlib.blake2b(b"xenogears-pc state schema 1\0" + schema, key=key, digest_size=32).digest()
+            self.assertEqual(mac, b"XGSMAC\0\0" + struct.pack("<II", 1, 0) + tag)
+        self.assertNotEqual(self.filed[0][0], self.filed[1][0])
+
+    def test_forward_has_no_key(self):
+        # without it (forward loads, another platform's slot) the reader has only its list of released schemas
+        self.assertTrue(self.run_load(self.LOADED).ok)
+        self.assertEqual(self.filed, [None])
 
     def test_refused(self):
         got = self.run_load("state: Cannot load slot 1: saved by version X, which this one cannot read\n")
@@ -1077,8 +1104,10 @@ class GateTest(TestCase):
                                              "us-enhanced": ("dd" * 16, ["field"])})
             seen = []
 
-            def fake(reader, corpus, rec, work, *a):
+            def fake(reader, corpus, rec, work, *a, same_install=False):
                 seen.append((reader.exe.name, corpus.name, rec["id"]))
+                # a backward load is the reader's own installation's (check_load same_install), a forward one not
+                self.assertEqual(same_install, corpus.name == "new")
                 return cs.Loaded(rec["case"] != "f4", [] if rec["case"] != "f4" else ["exit -11"], [], "converted")
 
             builds = {"us-original": cs.Build("us", "original", Path("/new/xenogears"), None),
@@ -1113,7 +1142,7 @@ class GateTest(TestCase):
                 write_corpus(root / "corpora", rel, {"us-original": ("aa" * 16, ["field", "f2", "f4"])})
             seen = []
 
-            def fake(reader, corpus, rec, work, *a):
+            def fake(reader, corpus, rec, work, *a, **k):
                 seen.append(corpus.name)
                 return cs.Loaded(True, [], [], "converted")
 
@@ -1157,7 +1186,7 @@ class GateTest(TestCase):
             builds = {c: cs.Build("us", c.split("-")[1], Path("/new/xenogears"), None, both=True) for c in both}
             seen = []
 
-            def fake(reader, corpus, rec, work, *a):
+            def fake(reader, corpus, rec, work, *a, **k):
                 seen.append((corpus.name, rec["config"], str(reader.exe), reader.engine_env().get("XG_ENGINE")))
                 return cs.Loaded(True, [], [], "converted")
 
