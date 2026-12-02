@@ -1,5 +1,6 @@
 **[Xenogears PC](Home.md)**
 
+- [FAQ](faq.md)
 - [Building](building.md)
 - [Android](android.md)
 - [Display](display.md)
@@ -11,6 +12,7 @@
 
 **[日本語](Home-ja.md)**
 
+- [FAQ](faq-ja.md)
 - [ビルド方法](building-ja.md)
 - [Android](android-ja.md)
 - [画面表示](display-ja.md)

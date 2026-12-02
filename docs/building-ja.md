@@ -55,6 +55,7 @@ build/pc/release/xenogears --setup
 
 日本版では `jp` と `-DXG_VERSION=JP` を使い、専用のビルドフォルダー（例: `build/pc/release-jp`）に分けてビルドします。
 
+<a id="first-start"></a>
 ## 初回起動
 
 ![セットアップ画面](img/building-setup.png)

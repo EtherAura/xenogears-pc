@@ -62,6 +62,7 @@ xenogears --card format 1
 
 カードの指定には `1`、`2`、または 128 KB カードイメージのパスを渡します。カードのパスは `settings.ini` の `card1` と `card2`、および環境変数 `XG_CARD1`、`XG_CARD2`、`XG_CARD_DIR` でも設定できます。
 
+<a id="save-states-and-rewind"></a>
 ## ステートセーブと巻きもどし
 
 ![F1 > ステートセーブ](img/gameplay-states.png)
@@ -115,6 +116,7 @@ F1 > ステートセーブ（Save states）には 10 個の絵が一度に並び
 
 北米版で、お手持ちの日本版ディスクのバトルボイスとカットシーンの音声を使えます。F1 > サウンド > Japanese audio。
 
+<a id="other-settings"></a>
 ## そのほかの設定
 
 | 設定 | 内容 |
