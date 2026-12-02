@@ -1539,7 +1539,9 @@ if(XG_ENGINE STREQUAL "both")
     # <build>/jp-enhanced: XG_VERSION=JP). Each one's engine_part target is built at every build of
     # this one, one part at a time after this build's own, and says itself what is out of date.
     get_cmake_property(xg_cache_names CACHE_VARIABLES)
-    set(xg_other_builds "enhanced|enhanced|US|Enhanced engine's")
+    # The Enhanced engine of this build's own release (a JP build's is JP: the release's local JP build of both
+    # engines); with both releases the Japanese release's two are added below.
+    set(xg_other_builds "enhanced|enhanced|${XG_VERSION}|Enhanced engine's")
     if(XG_BOTH_RELEASES)
         list(APPEND xg_other_builds "jp|original|JP|Japanese release's Original" "jp-enhanced|enhanced|JP|Japanese release's Enhanced")
     endif()
