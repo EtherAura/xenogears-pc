@@ -3909,7 +3909,10 @@ void controlSchemeRow() {
     const int now = jpBuild != swapped ? 1 : 0; // 0 the US layout, 1 the Japanese one
     static const char* const schemes[] = {N_("US: Cross confirms"), N_("Japanese: Circle confirms")};
     const int chosen = listChoice("##control_scheme", schemes, 2, now);
-    if (chosen >= 0 && chosen != now) padSetRegionalControls(game, jpBuild ? chosen == 0 : chosen == 1);
+    if (chosen >= 0 && chosen != now) {
+        padSetRegionalControls(game, jpBuild ? chosen == 0 : chosen == 1);
+        setupButtonsFollowPad(); // the setup's own Choose and Back too, from now on
+    }
     hint("Which button confirms and which cancels, with Triangle and Square to match. F1 > Controls changes it "
          "later.");
 }

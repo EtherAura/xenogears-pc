@@ -630,9 +630,16 @@ void feedButtons(bool quiet) {
     ImGuiIO& io = ImGui::GetIO();
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     bool typing = io.WantTextInput;
+    // Confirm and cancel swapped since the last frame (the Control scheme row, F1 > Controls): the button that
+    // chose the swap is still held and now means the other one, which is no press (Cross held after choosing
+    // the Japanese layout would go Back). A release still reaches ImGui.
+    static const char* lastConfirm = nullptr;
+    const char* confirm = menuConfirmButton();
+    const bool swapped = lastConfirm != nullptr && strcmp(confirm, lastConfirm) != 0;
+    lastConfirm = confirm;
     for (int i = 0; i < NAV_BUTTONS; i++) {
         bool down = buttonHeld(padButton(navButtons[i].button), typing);
-        if (down != navDown[i] && !quiet) {
+        if (down != navDown[i] && !quiet && !(swapped && down)) {
             io.AddKeyEvent(navButtons[i].key, down);
         }
         navDown[i] = down;
@@ -2751,6 +2758,14 @@ bool lookAvailable() {
 
 bool padHeld(const char* button) {
     return buttonHeld(padButton(button), ImGui::GetIO().WantTextInput);
+}
+
+// The player chose the buttons in the setup itself (its Control scheme row): unlike a preset's change, Choose
+// and Back follow that choice at once (feedButtons keeps the press that chose it from counting again).
+void setupButtonsFollowPad() {
+    if (!st.setup) return;
+    st.setupConfirmButton = padConfirmButton();
+    st.setupCancelButton = padCancelButton();
 }
 
 bool enteredSection() {

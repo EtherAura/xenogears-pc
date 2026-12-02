@@ -92,6 +92,7 @@ bool enteredSection();
 bool menuReopen();
 void setMenuReopen(bool on);
 bool padHeld(const char* button); // a PS1 button ("select", "square", "confirm"...) held: its keys, gamepads, touch pad
+void setupButtonsFollowPad();     // the setup's Choose and Back take the game's buttons as they are now (Control scheme)
 // The dialogue backlog (backlog.cpp; system/backlog.h): the menu opened as
 // it (uiRequestBacklog), and each of its frames: true to close.
 void backlogOpened();
