@@ -90,8 +90,10 @@ def build(tmp, objects_only):
     source = tmp / "source.bin"
     source.write_bytes(b"".join(images.values()))
     exe = tmp / "module-reset"
+    # memory.c's headers: the fixture's (tmp: portmodules.h), the platform layer's (beside memory.c) and the
+    # game's shared ones (include/: pc_host.h, which both engines' game C and the port include).
     run("xcrun", "clang", "-arch", "arm64", "-Wall", "-Werror", "-Wl,-dead_strip", "-I", tmp,
-        HERE / "reset.c", SYSTEM / "memory.c", *objects, "-o", exe)
+        "-I", HERE.parents[4] / "include", HERE / "reset.c", SYSTEM / "memory.c", *objects, "-o", exe)
     run("file", exe)
     run("codesign", "--verify", "--strict", exe)
     wanted = payloadcheck.windows(images, pc_srcdata.MIN)
