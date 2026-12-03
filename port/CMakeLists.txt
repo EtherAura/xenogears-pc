@@ -710,7 +710,9 @@ endif()
 # slot is "This version only", as in the releases before.
 option(XG_PORTABLE_SLOTS "save state slots that other builds load" ${XG_STATE_SCHEMA})
 if(XG_DIST AND (NOT XG_PORTABLE_SLOTS OR NOT XG_STATE_SCHEMA))
-    message(FATAL_ERROR "Release builds require XG_PORTABLE_SLOTS and XG_STATE_SCHEMA")
+    message(FATAL_ERROR "Release builds require XG_PORTABLE_SLOTS and XG_STATE_SCHEMA. "
+        "Reused build directories keep cached OFF values. Reconfigure with "
+        "-DXG_PORTABLE_SLOTS=ON -DXG_STATE_SCHEMA=ON, or use a fresh build directory with those options.")
 endif()
 if(NOT XG_PORTABLE_SLOTS)
     target_compile_definitions(platform PRIVATE XG_PORTABLE_SLOTS_OFF=1)

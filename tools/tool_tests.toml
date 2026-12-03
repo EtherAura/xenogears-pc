@@ -45,6 +45,12 @@ file = "test_gates_sh.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_stale_build_inputs.py"
+run = "tool-tests"
+# The fixture reports a suite skip if CMake 3.25+, Ninja or c++ is unavailable.
+needs = ["cc"]
+
+[[test]]
 file = "test_envcheck.py"
 run = "tool-tests"
 

@@ -802,11 +802,18 @@ done
 if [ ${#android_libs[@]} -gt 0 ] && want payload-android; then
     : > "$OUT/payload-android.txt"
     st=0
+    stale=0
     for lib in "${android_libs[@]}"; do
         echo "== $lib" >> "$OUT/payload-android.txt"
+        if ! "$PY" tools/android_payload_current.py "$lib" "$OUT" >> "$OUT/payload-android.txt" 2>&1; then
+            echo "stale or unverifiable Android library: $lib" >> "$OUT/payload-android.txt"
+            stale=$((stale + 1))
+            st=1
+            continue
+        fi
         "$PY" tools/payloadcheck.py --build "$(dirname "$lib")" --exe "$lib" >> "$OUT/payload-android.txt" 2>&1 || st=1
     done
-    record payload-android "$st" "$(grep -c '^payload ok' "$OUT/payload-android.txt") of ${#android_libs[@]} Android libraries hold no retail module data"
+    record payload-android "$st" "$(grep -c '^payload ok' "$OUT/payload-android.txt") of ${#android_libs[@]} Android libraries hold no retail module data; $stale stale or unverifiable (see $OUT/payload-android.txt)"
 elif [ ${#android_libs[@]} -eq 0 ]; then
     skip payload-android "no Android libraries in build/android (tools/build_android.sh)"
 fi

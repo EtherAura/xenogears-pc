@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Exercise the release cache guard and Android payload gate on disposable builds."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+GUARD = "Release builds require XG_PORTABLE_SLOTS and XG_STATE_SCHEMA"
+AFTER_GUARD = "fixture reached the include after the release guard"
+
+
+class StaleBuildInputs(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="xg-stale-inputs-", dir=ROOT)
+        self.addCleanup(temp.cleanup)
+        self.tree = Path(temp.name)
+
+    def write(self, name, contents):
+        path = self.tree / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
+        return path
+
+    def run_tool(self, *args, env=None):
+        return subprocess.run(
+            [str(ROOT / "tools/yield.sh"), *map(str, args)], cwd=self.tree,
+            env={**(os.environ if env is None else env), "GIT_OPTIONAL_LOCKS": "0"},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
+        )
+
+    def test_release_refuses_reused_off_cache_and_names_the_cure(self):
+        self.write("port/CMakeLists.txt", (ROOT / "port/CMakeLists.txt").read_text())
+        self.write("build/pc/sources.cmake", "")
+        self.write("port/cmake/game-modules.cmake", "")
+        sdl = self.write("sdl/SDL3Config.cmake", "add_library(SDL3::SDL3 INTERFACE IMPORTED)\n")
+        self.write("port/src/gpu/gpu.cmake", f'message(FATAL_ERROR "{AFTER_GUARD}")\n')
+        configure = [
+            "cmake", "-S", "port", "-B", "build/reused", "-G", "Ninja",
+            f"-DSDL3_DIR={sdl.parent}", "-DXG_GLSLANG=OFF", "-DXG_DAV1D=OFF",
+        ]
+        seed = self.run_tool(*configure, "-DXG_DIST=OFF", "-DXG_STATE_SCHEMA=OFF")
+        self.assertIn(AFTER_GUARD, seed.stdout)
+        cache = self.tree / "build/reused/CMakeCache.txt"
+        self.assertIn("XG_PORTABLE_SLOTS:BOOL=OFF", cache.read_text())
+        release = self.run_tool(*configure, "-DXG_DIST=ON")
+        self.assertNotEqual(release.returncode, 0)
+        diagnostic = " ".join(release.stdout.split())
+        for wording in (GUARD, "cached OFF", "-DXG_PORTABLE_SLOTS=ON",
+                        "-DXG_STATE_SCHEMA=ON", "fresh build directory"):
+            self.assertIn(wording, diagnostic)
+        self.assertNotIn(AFTER_GUARD, release.stdout)
+
+        schema_on = ["-DXG_STATE_SCHEMA=ON", f"-DXG_DWARFDUMP={shutil.which('cmake')}"]
+        slots_off = self.run_tool(*configure, "-DXG_DIST=ON", *schema_on)
+        self.assertNotEqual(slots_off.returncode, 0)
+        self.assertIn(GUARD, " ".join(slots_off.stdout.split()))
+        self.assertNotIn(AFTER_GUARD, slots_off.stdout)
+
+        schema_off = self.run_tool(*configure, "-DXG_DIST=ON", "-DXG_STATE_SCHEMA=OFF",
+                                   "-DXG_PORTABLE_SLOTS=ON")
+        self.assertNotEqual(schema_off.returncode, 0)
+        self.assertIn(GUARD, " ".join(schema_off.stdout.split()))
+        self.assertNotIn(AFTER_GUARD, schema_off.stdout)
+
+        fixed = self.run_tool(*configure, "-DXG_DIST=ON", *schema_on, "-DXG_PORTABLE_SLOTS=ON")
+        self.assertIn(AFTER_GUARD, fixed.stdout)
+        self.assertNotIn(GUARD, fixed.stdout)
+
+    def test_android_gate_checks_only_current_libraries(self):
+        # Use the port's target definitions and generators with small inputs.
+        port_cmake = (ROOT / "port/CMakeLists.txt").read_text()
+        producers = "\n".join(
+            re.search(rf"^add_custom_target\({name}\n.*?^    VERBATIM\)", port_cmake,
+                      re.M | re.S)[0]
+            for name in ("ui_buildinfo", "netplay_compat")
+        )
+        for file in ("port/cmake/buildinfo.cmake", "tools/netplay_compat.py"):
+            self.write(file, (ROOT / file).read_text())
+        license_file = self.write("imgui/LICENSE.txt", "fixture license\n")
+        self.write("port/COPYING", "fixture port license\n")
+        self.write("port/third_party/jukebox-font/LICENSE.txt", "fixture font license\n")
+        netplay_input = self.write("include/fixture.h", "#define FIXTURE 1\n")
+        cmakelists = self.write("port/CMakeLists.txt", f"""\
+cmake_minimum_required(VERSION 3.25)
+project(payload_fixture C CXX)
+set(XG_ROOT "${{CMAKE_CURRENT_SOURCE_DIR}}/..")
+set(XG_VERSION US)
+set(XG_ENGINE_OWN original)
+set(XG_IMGUI_DIR "{license_file.parent}")
+set(Python3_EXECUTABLE "{sys.executable}")
+{producers}
+file(GLOB sources CONFIGURE_DEPENDS "*.c")
+add_library(ui OBJECT ui.cpp)
+add_library(platform OBJECT platform.cxx)
+add_dependencies(ui ui_buildinfo)
+add_dependencies(platform netplay_compat)
+set_property(TARGET ui platform PROPERTY POSITION_INDEPENDENT_CODE ON)
+target_include_directories(ui PRIVATE "${{CMAKE_BINARY_DIR}}/gen")
+target_include_directories(platform PRIVATE "${{CMAKE_BINARY_DIR}}/gen")
+add_library(xenogears_game SHARED ${{sources}} $<TARGET_OBJECTS:ui> $<TARGET_OBJECTS:platform>)
+set_target_properties(xenogears_game PROPERTIES OUTPUT_NAME xenogears-us)
+""")
+        ui_source = self.write("port/ui.cpp", '#include "ui_buildinfo.h"\nconst char *rev() { return XG_BUILD_REV; }\n')
+        self.write("port/platform.cxx", '#include "netplay_compat.h"\n'
+                   'unsigned long long compat() { return XG_NETPLAY_COMPAT; }\n')
+        source = self.write("port/game.c", "int fixture(void) { return 0; }\n")
+        build = "build/android/fixture-us"
+        lib = f"{build}/libxenogears-us.so"
+        for command in (("cmake", "-S", "port", "-B", build, "-G", "Ninja"),
+                        ("ninja", "-C", build, "xenogears_game")):
+            result = self.run_tool(*command)
+            self.assertEqual(result.returncode, 0, result.stdout)
+
+        artifacts = [self.tree / build / name for name in
+                     ("gen/ui_buildinfo.h", "gen/netplay_compat.h", Path(lib).name)]
+        before = [(path.read_bytes(), path.stat().st_mtime_ns) for path in artifacts]
+        repeat = self.run_tool("ninja", "-C", build, "-v", "xenogears_game")
+        self.assertEqual(repeat.returncode, 0, repeat.stdout)
+        self.assertIn("buildinfo.cmake", repeat.stdout)
+        self.assertIn("netplay_compat.py", repeat.stdout)
+        self.assertEqual(before, [(path.read_bytes(), path.stat().st_mtime_ns) for path in artifacts])
+
+        shutil.copyfile(ROOT / "tools/gates.sh", self.tree / "tools/gates.sh")
+        shutil.copyfile(ROOT / "tools/android_payload_current.py", self.tree / "tools/android_payload_current.py")
+        self.write("tools/payloadcheck.py", f"""\
+import os
+import sys
+assert sys.argv[1:] == ["--build", {build!r}, "--exe", {lib!r}], sys.argv
+print("fixture payload checker reached")
+if os.environ["FIXTURE_PAYLOAD_FAIL"] == "1":
+    sys.exit(1)
+print("payload ok")
+""")
+        out = self.tree / "gate-logs"
+
+        def snapshot():
+            return {p: (p.stat().st_mtime_ns, p.read_bytes())
+                    for p in (self.tree / build).rglob("*") if p.is_file()}
+
+        def gate(fail=False):
+            before = snapshot()
+            env = {**os.environ, "XG_GATES_OUT": str(out), "XG_GATES_ONLY": "",
+                   "XG_GATES_REQUIRE": "", "XG_BUILD_LOCK": str(self.tree / "build.lock"),
+                   "FIXTURE_PAYLOAD_FAIL": str(int(fail))}
+            result = self.run_tool("bash", "tools/gates.sh", "--only", "payload-android",
+                                   "--no-ninja", "--no-tests", env=env)
+            self.assertEqual(before, snapshot(), "freshness probe modified the build")
+            return result, (out / "payload-android.txt").read_text()
+
+        result, log = gate()
+        self.assertEqual(result.returncode, 0, result.stdout + log)
+        self.assertIn("ok    payload-android", result.stdout)
+        self.assertIn("payload ok", log)
+
+        result, log = gate(fail=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout + log)
+        self.assertIn("FAIL  payload-android", result.stdout)
+        self.assertIn("fixture payload checker reached", log)
+
+        def rejects(reason, diagnostic):
+            with self.subTest(reason=reason):
+                result, log = gate()
+                self.assertNotEqual(result.returncode, 0, result.stdout + log)
+                self.assertIn("FAIL  payload-android", result.stdout)
+                self.assertIn("stale or unverifiable Android library", log)
+                self.assertNotIn("fixture payload checker reached", log)
+                self.assertNotIn("payload ok", log)
+                self.assertIn(diagnostic, log)
+
+        for path, producer in ((license_file, "ui_buildinfo"), (netplay_input, "netplay_compat")):
+            original = path.read_bytes()
+            path.write_bytes(original + b"// changed\n")
+            rejects(producer, f"{producer} would change")
+            path.write_bytes(original)
+
+        added = self.write("port/added.c", "int added(void) { return 1; }\n")
+        rejects("glob", "CMake glob inputs changed")
+        added.unlink()
+        for path, reason, diagnostic in ((source, "source", "Building C object"),
+                                         (ui_source, "source with generator dependency", "Building CXX object"),
+                                         (artifacts[0], "header newer than consumers", "Building CXX object"),
+                                         (cmakelists, "configure", "Re-running CMake")):
+            original = path.stat()
+            newer = (self.tree / lib).stat().st_mtime_ns + 1_000_000_000
+            os.utime(path, ns=(original.st_atime_ns, newer))
+            rejects(reason, diagnostic)
+            os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+        cache = self.tree / build / "CMakeCache.txt"
+        original = cache.read_text()
+        cache.write_text(original.replace(f"INTERNAL={self.tree}/port", "INTERNAL=/wrong-tree"))
+        rejects("mismatched metadata", "missing or mismatched CMake/Ninja build metadata")
+        cache.write_text(original)
+        (self.tree / build / "build.ninja").unlink()
+        rejects("missing metadata", "missing or mismatched CMake/Ninja build metadata")
+
+
+if __name__ == "__main__":
+    missing = [tool for tool in ("cmake", "ninja", "c++") if not shutil.which(tool)]
+    if "cmake" not in missing:
+        version = subprocess.check_output(["cmake", "--version"], text=True)
+        match = re.search(r"^cmake version (\d+)\.(\d+)", version)
+        if not match or tuple(map(int, match.groups())) < (3, 25):
+            missing.append("CMake 3.25+")
+    if missing:
+        print(f"test_stale_build_inputs: skipped: needs {', '.join(missing)}")
+        sys.exit(0)
+    unittest.main()

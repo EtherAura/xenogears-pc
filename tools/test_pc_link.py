@@ -76,7 +76,9 @@ class GameHostImports(unittest.TestCase):
     def test_rejects_game_imports_with_or_without_platform_definition(self):
         cases = [("getenv", "src/main/reader.c", ".o"),
                  ("setenv", "engine/src/main/writer.c", ".o"),
-                 ("fopen", "port/src/game/main/files.c", ".obj")]
+                 ("fopen", "port/src/game/main/files.c", ".obj"),
+                 ("unsetenv", "engine/src/main/unset.c", ".o"),
+                 ("putenv", "port/src/game/main/environment.c", ".obj")]
         for name, source, suffix in cases:
             for host_defs in ((), (name,)):
                 with self.subTest(name=name, host_definition=bool(host_defs)):
@@ -89,14 +91,18 @@ class GameHostImports(unittest.TestCase):
 
     def test_host_imports_and_valid_game_imports_pass(self):
         game = self.game_object("src/main/caller.c", ".o")
-        self.assertEqual(self.link(game, imports=("strlen",), host_imports=("getenv", "setenv", "fopen")), 0)
+        self.assertEqual(self.link(game, imports=("strlen",),
+                                   host_imports=("getenv", "setenv", "fopen", "unsetenv", "putenv")), 0)
         stub_entries = (self.root / "gen/stubs.txt").read_text().splitlines()
         self.assertEqual([line for line in stub_entries if not line.startswith("#")], [])
 
     def test_game_definition_can_supply_the_import(self):
         game = self.game_object("src/main/caller.c", ".o")
-        self.assertEqual(self.link(game, imports=("getenv",), game_defs=("getenv",)), 0)
-        self.assertIn("getenv", (self.root / "gen/field.exports").read_text().splitlines())
+        names = ("getenv", "unsetenv", "putenv")
+        self.assertEqual(self.link(game, imports=names, game_defs=names), 0)
+        exports = (self.root / "gen/field.exports").read_text().splitlines()
+        for name in names:
+            self.assertIn(name, exports)
 
 
 class PlatformExports(unittest.TestCase):
