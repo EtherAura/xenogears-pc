@@ -784,6 +784,16 @@ xg_port_test(ui_motiontest src/ui/test/motiontest.cpp src/ui/motion.cpp ${XG_IMG
     INCLUDES "${XG_IMGUI_DIR}")
 xg_port_test(ui_skintest src/ui/test/skintest.cpp src/ui/skin.cpp ${XG_IMGUI_TEST_SOURCES} CXX
     PORT src/system/settings.c INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
+# The first-run question and its real settings, with no window, device or fetch.
+xg_port_test(updatequestiontest src/ui/test/updatequestiontest.cpp src/ui/updates.cpp
+    ${XG_IMGUI_TEST_SOURCES} CXX DEFINES XG_UPDATER=1
+    PORT src/update/update_check.c src/update/update_fetch.c src/update/update_manifest.c src/update/update_install.c
+    src/update/update_archive.c src/system/release.c src/system/settings.c src/system/engine.c third_party/puff/puff.c
+    third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
+    INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3 m)
+if(WIN32)
+    target_link_libraries(updatequestiontest PRIVATE winhttp ole32)
+endif()
 # Japanese line breaking in the menus' text (xg-em4y): no ImGui, no SDL.
 xg_port_test(ui_textwraptest src/ui/test/textwraptest.cpp src/ui/textwrap.cpp CXX)
 

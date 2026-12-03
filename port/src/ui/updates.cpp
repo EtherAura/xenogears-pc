@@ -220,7 +220,10 @@ bool drawUpdateQuestion() {
         fprintf(stderr, "update: the player chose never\n");
         done = true;
     }
-    if (!done && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) {
+    sameLineFor("Cancel");
+    bool cancel = ImGui::Button(tr("Cancel"));
+    if (!done && (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                 ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) {
         fprintf(stderr, "update: the question is left for the next start\n");
         sfx::play(sfx::BACK);
         done = true;

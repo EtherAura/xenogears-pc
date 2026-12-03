@@ -127,4 +127,5 @@ ui_textwraptest             plain
 updatechecktest             plain
 updateinstalltest           plain
 updatemanifesttest          plain
+updatequestiontest          plain
 verticaltest                plain
