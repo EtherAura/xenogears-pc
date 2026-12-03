@@ -145,7 +145,9 @@ first fight, Weltall against the Musha Mk100s.
 
 Japanese controls in the US version (Circle confirms) or US controls in the
 Japanese version, key and gamepad bindings, mouse.
-F1 > Controls.
+F1 > Controls. The first setup asks which buttons confirm and cancel, starting
+on Circle for Japanese discs or a Japanese system; presets leave your choice
+alone.
 
 **Auto-run**, on the same page: the party runs in fields without a button held,
 on foot or in a Gear. Hold the run button (the game's Cancel) to walk, and to

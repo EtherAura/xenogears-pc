@@ -116,6 +116,8 @@
 #               disc as each engine (XG_ENGINE=original, enhanced, and none) it runs that
 #               engine to its quit vblank (tools/check_both_engines.py: the engine named in
 #               a save state's header); skipped without the disc or an explicit build
+#   both-engines-config-jp  configure a JP build with both engines and check the
+#               Enhanced sub-build's cache (no game compilation or disc boot)
 #   tailcheck   tables the C declares shorter than the PS1 data at their label, which
 #               the PC link cuts at the declared size (tools/tailcheck.py, xg-htn.35.154):
 #               each gets a PC fix or a reason in tools/tailcheck_allow.txt; in the US,
@@ -674,6 +676,30 @@ if [ "$TESTS" = 1 ] && [ -f "$BOTH_BUILD/CMakeCache.txt" ] && want both-engines;
     fi
 elif [ "$TESTS" = 1 ]; then
     skip both-engines "$(no_build "$BOTH_BUILD" -both)"
+fi
+
+# Configure the Enhanced part with the same generated cache initializer as the release build.
+if [ "$TESTS" = 1 ] && want both-engines-config-jp; then
+    jp_both_build=build/pc/gates-both-config-jp
+    jp_both_log="$OUT/both-engines-config-jp.txt"
+    # Refresh the generated initializer on every run so it reflects the current CMake source.
+    if ! { "$PY" tools/pc_sources.py && locked "$jp_both_build" cmake -S port -B "$jp_both_build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=JP -DXG_EXTRAS=ON -DXG_ENGINE=both -DXG_BOTH_RELEASES=OFF; \
+        } > "$jp_both_log" 2>&1; then
+        record both-engines-config-jp 1 "JP both-engines configure failed ($jp_both_log)"
+    elif ! locked "$jp_both_build/enhanced" cmake -S port -B "$jp_both_build/enhanced" -G Ninja \
+            -C "$jp_both_build/enhanced-options.cmake" >> "$jp_both_log" 2>&1; then
+        record both-engines-config-jp 1 "Enhanced configure failed ($jp_both_log)"
+    else
+        jp_enhanced_cache="$jp_both_build/enhanced/CMakeCache.txt"
+        if grep -qx 'XG_VERSION:STRING=JP' "$jp_enhanced_cache" &&
+           grep -qx 'XG_ENGINE:STRING=enhanced' "$jp_enhanced_cache" &&
+           grep -qx 'XG_ENGINE_PART:BOOL=ON' "$jp_enhanced_cache"; then
+            record both-engines-config-jp 0 "Enhanced engine part configured with XG_VERSION=JP"
+        else
+            record both-engines-config-jp 1 "expected a JP Enhanced engine part ($jp_enhanced_cache)"
+        fi
+    fi
 fi
 
 # The PS1 data past tables of a declared size, which the PC link leaves out (pc_link writes each

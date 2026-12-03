@@ -3661,6 +3661,16 @@ void sectionsOpened(bool keepPlace) {
     cardMsg.text[0] = biosMsg.text[0] = discMsg.text[0] = aspectMsg.text[0] = '\0';
 }
 
+// The system's first language is Japanese (SDL's preferred locales, as Automatic's interface language reads them).
+static bool systemJapanese() {
+    int count = 0;
+    SDL_Locale** locales = SDL_GetPreferredLocales(&count);
+    const bool japanese = locales != nullptr && count > 0 && locales[0]->language != nullptr &&
+                          SDL_strcasecmp(locales[0]->language, "ja") == 0;
+    SDL_free(locales);
+    return japanese;
+}
+
 void discSetupOpened(const char* region, bool noDisc, bool startupMenu) {
     setup = {};
     setup.noDisc = noDisc;
@@ -3692,6 +3702,10 @@ void discSetupOpened(const char* region, bool noDisc, bool startupMenu) {
     if (searched != nullptr && searched[0]) snprintf(setup.imageDir, sizeof setup.imageDir, "%s", searched);
     if (setup.first[0]) verifySetup();
     else if (setup.imageDir[0]) searchImages();
+    // The control scheme before the player chooses one: the Japanese layout on a Japanese system.
+    // (The Japanese release starts on it anyway, and switchRelease takes Japanese discs there.)
+    if (strcmp(gameTextOtherRegion(), "JP") == 0 && settingsGet("jp_controls_us") == nullptr && systemJapanese())
+        padSetRegionalControls(0, 1);
 }
 bool discSetupAccepted() { return setup.accepted; }
 bool discSetupReleaseSwitch(char* folder, unsigned long size) {
@@ -3793,8 +3807,10 @@ void switchRelease(const CdSetupImage& f, const char* partner) {
         const char* value = settingsGet(key);
         if (value != nullptr && !strcmp(value, "other")) settingsSet(key, "disc");
     }
-    // The buttons as the player has them: each release's setting swaps in the other's layout (pad.h).
-    padSetRegionalControls(toJapanese ? 1 : 0, !padRegionalControls(toJapanese ? 0 : 1));
+    // The buttons as the player chose them: each release's setting swaps in the other's layout (pad.h). None chosen
+    // yet: the new release's own, so Japanese discs start on the Japanese layout.
+    if (settingsGet(toJapanese ? "jp_controls_us" : "us_controls_jp") != nullptr)
+        padSetRegionalControls(toJapanese ? 1 : 0, !padRegionalControls(toJapanese ? 0 : 1));
     // The release left behind becomes the other release's discs there: the English text of the JP release
     // (text_other_disc<n>), or the Japanese voices and text of the US release (japanese_disc<n>).
     for (int i = 0; i < 2 && setup.valid; i++) {
@@ -3900,7 +3916,9 @@ void battleVoicesRow(const char* startingImage);
 std::vector<FoundTranslation> foundTranslations();
 
 // The buttons at the first setup: the US layout (Cross confirms) or the Japanese one (Circle confirms), whichever
-// release runs: the setting swaps in the other release's layout (pad.h padRegionalControls, F1 > Controls).
+// release runs: the setting swaps in the other release's layout (pad.h padRegionalControls, F1 > Controls). The
+// setup's own Choose and Back follow a change at once (menu.cpp menuConfirmButton); it starts on the Japanese
+// layout for Japanese discs and on a Japanese system (discSetupOpened, switchRelease).
 void controlSchemeRow() {
     if (!row("Control scheme")) return;
     const bool jpBuild = strcmp(gameTextOtherRegion(), "JP") != 0;
@@ -3909,10 +3927,7 @@ void controlSchemeRow() {
     const int now = jpBuild != swapped ? 1 : 0; // 0 the US layout, 1 the Japanese one
     static const char* const schemes[] = {N_("US: Cross confirms"), N_("Japanese: Circle confirms")};
     const int chosen = listChoice("##control_scheme", schemes, 2, now);
-    if (chosen >= 0 && chosen != now) {
-        padSetRegionalControls(game, jpBuild ? chosen == 0 : chosen == 1);
-        setupButtonsFollowPad(); // the setup's own Choose and Back too, from now on
-    }
+    if (chosen >= 0 && chosen != now) padSetRegionalControls(game, jpBuild ? chosen == 0 : chosen == 1);
     hint("Which button confirms and which cancels, with Triangle and Square to match. F1 > Controls changes it "
          "later.");
 }

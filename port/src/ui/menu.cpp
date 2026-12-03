@@ -109,8 +109,6 @@ struct State {
     bool extrasFailed;    // the Extras hub could not initialize this time
     bool startupMenu;    // opened via UI_SETUP_STARTUP (menu_on_startup / --menu)
     bool wizard;         // first-launch step-by-step setup wizard (when !startupMenu)
-    const char* setupConfirmButton;
-    const char* setupCancelButton;
     bool helpWanted, backWanted; // the legend's help and back, clicked
     bool resetScroll;    // reset content pane scroll on submenu transition
     bool restoreContent;         // a click on nothing took the cursor out of the section: back to it
@@ -551,12 +549,14 @@ struct NavButton {
     const char* button; // pad.h's name
     ImGuiKey key;
 };
+// The game's convention as it is now: no preset changes it (options.cpp: the player's own), so the setup's Choose
+// and Back follow its Control scheme row at once, as the menu follows F1 > Controls.
 const char* menuConfirmButton() {
-    return st.setup ? st.setupConfirmButton : padConfirmButton();
+    return padConfirmButton();
 }
 
 const char* menuCancelButton() {
-    return st.setup ? st.setupCancelButton : padCancelButton();
+    return padCancelButton();
 }
 
 const NavButton navButtons[] = {
@@ -2760,14 +2760,6 @@ bool padHeld(const char* button) {
     return buttonHeld(padButton(button), ImGui::GetIO().WantTextInput);
 }
 
-// The player chose the buttons in the setup itself (its Control scheme row): unlike a preset's change, Choose
-// and Back follow that choice at once (feedButtons keeps the press that chose it from counting again).
-void setupButtonsFollowPad() {
-    if (!st.setup) return;
-    st.setupConfirmButton = padConfirmButton();
-    st.setupCancelButton = padCancelButton();
-}
-
 bool enteredSection() {
     return st.entered;
 }
@@ -3098,10 +3090,6 @@ extern "C" int uiDiscSetup(const char* region, int flags, char* chosen, unsigned
     if (!st.scriptLoaded) { st.scriptLoaded = true; loadScript(); }
     bool startup = (flags & UI_SETUP_STARTUP) != 0;
     discSetupOpened(region, (flags & UI_SETUP_NO_DISC) != 0, startup);
-    // Presets can change the game's button convention. Keep Choose and
-    // Back on their opening buttons until this setup session ends.
-    st.setupConfirmButton = padConfirmButton();
-    st.setupCancelButton = padCancelButton();
     st.setup = true;
     st.startupMenu = startup;
     st.wizard = !startup;

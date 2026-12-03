@@ -891,14 +891,18 @@ std::vector<Spec>& table() {
     known("text_image1", N_("Text images"));
     known("text_image2", N_("Text images"));
     // Controls
+    // Controls: the player's own convention, as the first setup chose it (sections.cpp controlSchemeRow), like the
+    // bindings: no preset sets it, My setup does not keep it and Reset all leaves it.
     add("jp_controls_us", N_("JP controls (US)"), [](int) { return padRegionalControls(0); },
         [](int, int v) { padSetRegionalControls(0, v); }, 0)
         .titled(N_("Japanese controls in the US version"))
-        .describe({N_("Circle confirms, Cross cancels; Triangle and Square follow the Japanese convention too.")});
+        .describe({N_("Circle confirms, Cross cancels; Triangle and Square follow the Japanese convention too.")})
+        .rowOnly();
     add("us_controls_jp", N_("US controls (JP)"), [](int) { return padRegionalControls(1); },
         [](int, int v) { padSetRegionalControls(1, v); }, 0)
         .titled(N_("US controls in the Japanese version"))
-        .describe({N_("Cross confirms, Circle cancels. Your keyboard and controller bindings stay independent.")});
+        .describe({N_("Cross confirms, Circle cancels. Your keyboard and controller bindings stay independent.")})
+        .rowOnly();
     add("auto_run", N_("Auto-run"), [](int) { return pcGameplayAutoRunSetting(); },
         [](int, int v) { pcGameplaySetAutoRun(v); }, 0)
         .describe({N_("The party runs in fields without a button held, on foot or in a Gear. Hold the run button (Cancel) "
@@ -2271,8 +2275,6 @@ constexpr PresetValue faithfulValues[] = {
     {"cutscene_subtitles", 0, nullptr},
     {"cutscene_sound_captions", 0, nullptr},
     {"cutscene_lyrics", 0, nullptr},
-    {"jp_controls_us", 0, nullptr},
-    {"us_controls_jp", 0, nullptr},
     {"auto_run", 0, nullptr},
     {"vibration", RUMBLE_GAME, nullptr},
     {"original_bug_fixes", 0, nullptr},
@@ -2406,8 +2408,6 @@ constexpr PresetValue enhancedValues[] = {
     {"cutscene_sound_captions", 0, nullptr},
     {"cutscene_lyrics", 0, nullptr},
     {"cutscene_invented_language", 0, nullptr},
-    {"jp_controls_us", 1, nullptr},
-    {"us_controls_jp", 0, nullptr},
     {"auto_run", 0, nullptr},
     {"pad_background", 0, nullptr},
     {"pad_stick_dpad", 1, nullptr},
@@ -2772,7 +2772,7 @@ std::vector<Change> changesOf(int preset) {
     } else {
         for (const auto& kv : mine()) {
             const Spec* s = findSpec(kv.first.c_str());
-            if (s == nullptr) continue;
+            if (s == nullptr || !s->mine) continue; // (a My setup saved before the setting left it)
             consider(s, atoi(kv.second.c_str()), kv.second.c_str());
         }
     }

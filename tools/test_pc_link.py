@@ -2,13 +2,17 @@
 """Ownership checks for platform references to generated module data, the
 copy lists that fill the generated data from the player's disc, the layout
 probes, and the one-object-per-PS1-address check."""
+import contextlib
+import io
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import DEFAULT, patch
 
 import subprocess
 
+import pc_link
 from pc_link import (SEPARATE, Image, ProbeError, alias_declarations, coresident, copy_runs, data_residues,
                      export_platform_symbols, fnv1a64, overlapping_storage, pointers_outside, probe_flags,
                      probe_sizes, relayout, shadowing_stubs, short_tails)
@@ -26,6 +30,73 @@ class LibraryNames(unittest.TestCase):
 
     def test_game_names_pass(self):
         self.assertEqual(shadowing_stubs(["func_80071D08", "func_802811EC", "battlingMainNotThere"], {}), [])
+
+
+class GameHostImports(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
+        (self.root / "config").mkdir()
+        (self.root / "config/handwritten.yaml").touch()
+        self.nm = self.enterContext(patch.multiple(
+            pc_link, ROOT=self.root,
+            load_images=lambda ver: ({}, {}), scan_data_labels=lambda ver: {},
+            sdk_functions=lambda root: set(), disc_files=lambda ver: {},
+            module_bss=lambda ver: {}, module_images=lambda ver: EXTENTS,
+            ps1_c_objects=lambda *args: [], array_alignment_promise=lambda objs: 0,
+            nm=DEFAULT,
+        ))["nm"]
+
+    def game_object(self, source, suffix, module="main"):
+        path = self.root / source
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        cmake_source = "/" + source.removeprefix("port/") if source.startswith("port/") else str(path)
+        return f"CMakeFiles/game_{module}.dir{cmake_source}{suffix}"
+
+    def link(self, game, imports=(), host_imports=(), host_defs=(), game_defs=()):
+        host = "CMakeFiles/platform.dir/src/system/native.c.o"
+        host_undefined = {name: [host] for name in host_imports}
+        game_undefined = {name: [game] for name in imports}
+        symbols = {
+            (game,): (set(), game_undefined, set(), {}, game_undefined),
+            (host,): (set(host_defs), host_undefined, set(), {}, host_undefined),
+        }
+        objects = [game]
+        if game_defs:
+            provider = self.game_object("src/field/provider.c", ".o", "field")
+            symbols[(provider,)] = (set(game_defs), {}, set(), {}, {})
+            objects.append(provider)
+        self.nm.side_effect = lambda objs: symbols[tuple(objs)]
+        out = self.root / "gen"
+        argv = ["pc_link.py", str(out), *objects, "--platform", host]
+        with patch("sys.argv", argv), patch.object(pc_link, "GAME_FLAGS", ["-Iinclude"]), \
+             contextlib.redirect_stdout(io.StringIO()):
+            return pc_link.link()
+
+    def test_rejects_game_imports_with_or_without_platform_definition(self):
+        cases = [("getenv", "src/main/reader.c", ".o"),
+                 ("setenv", "engine/src/main/writer.c", ".o"),
+                 ("fopen", "port/src/game/main/files.c", ".obj")]
+        for name, source, suffix in cases:
+            for host_defs in ((), (name,)):
+                with self.subTest(name=name, host_definition=bool(host_defs)):
+                    game = self.game_object(source, suffix)
+                    with self.assertRaises(SystemExit) as error:
+                        self.link(game, imports=(name,), host_defs=host_defs)
+                    self.assertIn(f"{source}{suffix}: forbidden host import {name}", str(error.exception))
+                    self.assertNotIn(str(self.root), str(error.exception))
+                    self.assertFalse((self.root / "gen/stubs.c").exists())
+
+    def test_host_imports_and_valid_game_imports_pass(self):
+        game = self.game_object("src/main/caller.c", ".o")
+        self.assertEqual(self.link(game, imports=("strlen",), host_imports=("getenv", "setenv", "fopen")), 0)
+        stub_entries = (self.root / "gen/stubs.txt").read_text().splitlines()
+        self.assertEqual([line for line in stub_entries if not line.startswith("#")], [])
+
+    def test_game_definition_can_supply_the_import(self):
+        game = self.game_object("src/main/caller.c", ".o")
+        self.assertEqual(self.link(game, imports=("getenv",), game_defs=("getenv",)), 0)
+        self.assertIn("getenv", (self.root / "gen/field.exports").read_text().splitlines())
 
 
 class PlatformExports(unittest.TestCase):
