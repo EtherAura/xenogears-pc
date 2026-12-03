@@ -50,6 +50,59 @@ static int checks;
 #ifndef _WIN32
 void computeShopPreviewStats(MenuContext_330*, u8);
 
+#if !VERSION_JP
+u8 swapEquippedItem(u8, u8, u8, u8);
+
+static int testAccessoryBlankConfirm(void) {
+    enum { ACCESSORY = 7, ACCESSORY_KIND = 1 };
+    MenuContext_330 itemData = {0};
+    MenuContext_360 equipment = {0};
+    MenuContext_33C drawFlags = { .m30_partyMemberId = {0, 0xFF, 0xFF} };
+    MenuContext fixture = {
+        .m330_itemData = &itemData,
+        .m360_equipment = &equipment,
+        .m33C_drawFlags = &drawFlags,
+    };
+    MenuContext* savedMenu = gMenuContext;
+    GameState savedState = gameState;
+    u8 savedCandidate = equipCandidateIds[0];
+
+    CHECK(!pcGameplayOriginalBugFixes());
+    gMenuContext = &fixture;
+    memset(&gameState, 0, sizeof(gameState));
+    memcpy(gameState.m1D34_currentParty, drawFlags.m30_partyMemberId,
+           sizeof(gameState.m1D34_currentParty));
+    gameState.m1D30_partyMemberBitField = 1;
+    u8* slot = &gameState.m26C_party[0].m74_accessorySlots[0];
+    *slot = ACCESSORY;
+
+    backupEquipment(0, 0);
+    equipCandidateIds[0] = 0; /* The leading blank is already selected. */
+    setEquipmentSlotItem(0, ACCESSORY_KIND, 0, 0, 0, 0);
+    u8 previewItem = *slot;
+    swapEquippedItem(0, ACCESSORY_KIND, 0, 0);
+    u8 confirmedItem = *slot;
+    int stacks = 0;
+    int quantity = 0;
+    for (size_t i = 0; i < sizeof(gameState.m1EC8_inventory2Ids); ++i) {
+        if (gameState.m1EC8_inventory2Ids[i] == ACCESSORY) {
+            ++stacks;
+            quantity += gameState.m1E00_inventory2Counts[i];
+        }
+    }
+
+    equipCandidateIds[0] = savedCandidate;
+    gameState = savedState;
+    gMenuContext = savedMenu;
+
+    CHECK(previewItem == 0);
+    CHECK(confirmedItem == 0);
+    CHECK(stacks == 1 && quantity == 1);
+    puts("US one-member accessory blank confirm: empty slot and one accessory returned");
+    return 0;
+}
+#endif
+
 /* Called with the option off, before the equipment cases populate gameState. */
 static int testFrameRepairFuelCost(void) {
     enum { FRAME_HP_COMMAND = 37 };
@@ -1208,6 +1261,9 @@ int main(int argc, char** argv) {
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "yes"); CHECK(pcGameplayOriginalBugFixes());
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "off"); CHECK(!pcGameplayOriginalBugFixes());
 #ifndef _WIN32
+#if !VERSION_JP
+        CHECK(testAccessoryBlankConfirm() == 0);
+#endif
         CHECK(testFrameRepairFuelCost() == 0);
 #endif
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "invalid"); CHECK(!pcGameplayOriginalBugFixes());
