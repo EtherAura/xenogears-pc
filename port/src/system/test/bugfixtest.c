@@ -50,6 +50,48 @@ static int checks;
 #ifndef _WIN32
 void computeShopPreviewStats(MenuContext_330*, u8);
 
+/* Called with the option off, before the equipment cases populate gameState. */
+static int testFrameRepairFuelCost(void) {
+    enum { FRAME_HP_COMMAND = 37 };
+    BattleBss_800CCCE8 fixture = {0};
+    BattleBss_800CCCE8* savedBattleEntities = pBattleEntities;
+    sBattleEntity* savedEntity = battleGetSlotStatusSub_currentBattleEntity;
+    GameStateGear* savedGear = battleGetSlotStatusSub_currentBattleEntityGear;
+    u8 savedPartyCount = battlePartyMemberCount;
+    u8 savedCharacters[sizeof(battleCharacters)];
+    memcpy(savedCharacters, battleCharacters, sizeof(savedCharacters));
+
+    pBattleEntities = &fixture;
+    memset(battleCharacters, 0x7f, sizeof(battleCharacters));
+    battleCharacters[0] = 0;
+    const sBattleEntity gear = {
+        .mA4_gear = { .m64_maxHp = 36000, .m4F_frameRepairLevel = 27 },
+    };
+    fixture.m0_entities[0] = gear;
+    initPartyBattleStats();
+    u16 costOff = fixture.m2228_mechaBattleStats[0][FRAME_HP_COMMAND].m24_fuelCost;
+
+    int enabled = testSetEnv("XG_ORIGINAL_BUG_FIXES", "on") == 0 && pcGameplayOriginalBugFixes();
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.m0_entities[0] = gear;
+    initPartyBattleStats();
+    u16 costOn = fixture.m2228_mechaBattleStats[0][FRAME_HP_COMMAND].m24_fuelCost;
+
+    int restored = testSetEnv("XG_ORIGINAL_BUG_FIXES", "off");
+    memcpy(battleCharacters, savedCharacters, sizeof(savedCharacters));
+    battlePartyMemberCount = savedPartyCount;
+    battleGetSlotStatusSub_currentBattleEntityGear = savedGear;
+    battleGetSlotStatusSub_currentBattleEntity = savedEntity;
+    pBattleEntities = savedBattleEntities;
+
+    CHECK(restored == 0);
+    CHECK(enabled);
+    CHECK(costOff == 21600);
+    CHECK(costOn == costOff);
+    puts("Frame HP fuel cost: 21600 with original bug fixes off and on");
+    return 0;
+}
+
 static int testShopAttackPreview(void) {
     MenuContext_330 shop = {0}, status = {0};
     const GameStateCharacter stats = {
@@ -1165,6 +1207,9 @@ int main(int argc, char** argv) {
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "true"); CHECK(pcGameplayOriginalBugFixes());
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "yes"); CHECK(pcGameplayOriginalBugFixes());
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "off"); CHECK(!pcGameplayOriginalBugFixes());
+#ifndef _WIN32
+        CHECK(testFrameRepairFuelCost() == 0);
+#endif
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "invalid"); CHECK(!pcGameplayOriginalBugFixes());
 #ifndef _WIN32
         context.m8_gearFrames = &frame; context.mC_gearEngines = &engine;
