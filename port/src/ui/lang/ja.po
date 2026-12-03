@@ -10254,15 +10254,15 @@ msgstr ""
 "の数だけ時間をかけます(処理時間のモデルによるもので、待機中のギア戦闘は 3 vblank "
 "ごとに新しい画面になります)。ゲームの速度は変わりません。オリジナルエンジンのみです。高速化、戦闘速度、フィールド速度、オンラインのときは働きません。オフ: ゲームが求める画面をすべて、PC が描ける速さで描きます。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
 "Fixes Gear-shop Ether amp, Billy's ammo elements on equipment/status "
-"refresh, missing/stray portrait pixels on the next portrait load, Def UP, a "
+"refresh, Billy's item shop attack preview, missing/stray portrait pixels on the next portrait load, Def UP, a "
 "name's final 's' (US), the shop's Buy/Sell/Exit arrow (US), MP for EP in "
 "the party menu, field sound loops a menu cut off, and a jump pressed just "
 "as a random battle comes (the battle then starts when you land)."
 msgstr ""
-"ギアショップのエーテルアンプ、装備やステータス更新時のビリーの弾の属性、次の顔グラフィック読み込み時の欠けたり余分なピクセル、防御 "
+"ギアショップのエーテルアンプ、装備やステータス更新時のビリーの弾の属性、アイテムショップでのビリーの攻撃力表示、次の顔グラフィック読み込み時の欠けたり余分なピクセル、防御 "
 "UP、名前の最後の「s」(US 版)、ショップの買う/売る/出るの矢印(US 版)、パーティメニューの EP が MP "
 "になる表示、メニューで途切れるフィールドのループ音、ランダムバトルが始まる時に押したジャンプ(バトルは着地してから始まります)を修正します。"
 

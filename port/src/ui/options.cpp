@@ -1159,9 +1159,10 @@ std::vector<Spec>& table() {
                       "desktop; submission rate does not measure visible refreshes.")});
     add("original_bug_fixes", N_("Original-game bug fixes"), [](int) { return pcGameplayOriginalBugFixes(); },
         [](int, int v) { pcGameplaySetOriginalBugFixes(v); }, 0)
-        .describe({N_("Fixes Gear-shop Ether amp, Billy's ammo elements on equipment/status refresh, missing/stray "
-                      "portrait pixels on the next portrait load, Def UP, a name's final 's' (US), the shop's "
-                      "Buy/Sell/Exit arrow (US), MP for EP in the party menu, field sound loops a menu cut off, and a "
+        .describe({N_("Fixes Gear-shop Ether amp, Billy's ammo elements on equipment/status refresh, Billy's item shop "
+                      "attack preview, missing/stray portrait pixels on the next portrait load, Def UP, a name's "
+                      "final 's' (US), the shop's Buy/Sell/Exit arrow (US), MP for EP in the party menu, field sound "
+                      "loops a menu cut off, and a "
                       "jump pressed just as a random battle comes (the battle then starts when you land).")});
     // A Perfect Works Build disc (system/perfectworks.h): its rows show only with one in the drive.
     add("perfect_works", N_("Perfect Works"), [](int) { return perfectWorksSetting(); },

@@ -10,6 +10,9 @@
 #include "pollhost.h"
 #include "main/game_state.h"
 #include "main/dialog.h"
+#ifdef PLATFORM_PC
+#include "pc_gameplay.h"
+#endif
 
 extern u16 shopMenu2Bitmask[];
 extern MenuContext* gMenuContext;
@@ -363,6 +366,11 @@ void computeShopPreviewStats(MenuContext_330* ctx, u8 charId) {
         ctx->mB8_computedStats[0] = c->m4_weaponSlots[0].m0_weaponPower + (c->m58_attack + c->m28_attackBonus);
     }
     ctx->mB8_computedStats[0] = c->m4_weaponSlots[0].m0_weaponPower + (c->m58_attack + c->m28_attackBonus); /* sic: overrides the branch above */
+#ifdef PLATFORM_PC
+    if (c->m56_battleCommandLoadout == 4 && pcGameplayOriginalBugFixes()) {
+        ctx->mB8_computedStats[0] = (c->m4_weaponSlots[0].m0_weaponPower + c->m4_weaponSlots[3].m0_weaponPower) * 6 / 10;
+    }
+#endif
     ctx->mB8_computedStats[1] = c->m5E_hitPercentage + c->m2E_hitBonus;
     ctx->mB8_computedStats[2] = c->m2D_accessoryDefence + (c->m59_defence + c->m29_defenceBonus);
     ctx->mB8_computedStats[3] = c->m5F_evadePercentage + c->m2F_evadeBonus;

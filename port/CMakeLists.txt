@@ -620,8 +620,9 @@ endforeach()
 xg_gameplay_code(gameplay_bugfix_battle_code "${XG_GAME_ROOT}/src/battle/b_800941A4.c" "${XG_GAME_ROOT}/src/battle/b_800B7C28.c")
 xg_gameplay_code(gameplay_bugfix_equip_code "${XG_GAME_ROOT}/src/menu/m_801DE29C.c")
 xg_gameplay_code(gameplay_bugfix_shop_code "${XG_GAME_ROOT}/src/menu_shop/sh_801C5040.c"
+    "${XG_GAME_ROOT}/src/menu_shop/sh_801CC720.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/game/field/sfxkeep.c")
-foreach(helper initMenuContext_1DE0 setupMenuContext364 setupMenuContext4E0)
+foreach(helper completeShopSale findInventoryCount initMenuContext_1DE0 setupMenuContext364 setupMenuContext4E0)
     target_compile_definitions(gameplay_bugfix_shop_code PRIVATE ${helper}=shop_${helper})
 endforeach()
 xg_gameplay_code(gameplay_bugfix_party_code "${XG_GAME_ROOT}/src/menu_party/pt_801C5018.c")

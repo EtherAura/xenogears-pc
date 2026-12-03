@@ -10169,15 +10169,16 @@ msgstr ""
 "才顯示一個新畫面）。遊戲的速度不變。僅限原版引擎；使用「加速」、「戰鬥速度」、「場景速度」與線上遊玩時，此功能會保持關閉。關閉：遊戲要求的每個畫面都以 "
 "PC 能繪製的最快速度顯示。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
 "Fixes Gear-shop Ether amp, Billy's ammo elements on equipment/status "
-"refresh, missing/stray portrait pixels on the next portrait load, Def UP, a "
+"refresh, Billy's item shop attack preview, missing/stray portrait pixels on "
+"the next portrait load, Def UP, a "
 "name's final 's' (US), the shop's Buy/Sell/Exit arrow (US), MP for EP in "
 "the party menu, field sound loops a menu cut off, and a jump pressed just "
 "as a random battle comes (the battle then starts when you land)."
 msgstr ""
-"修正機甲商店的 Ether amp、裝備/狀態更新時 Billy 彈藥的屬性、下次載入頭像時缺少或多餘的頭像像素、Def "
+"修正機甲商店的 Ether amp、裝備/狀態更新時 Billy 彈藥的屬性、道具商店中 Billy 的攻擊力預覽、下次載入頭像時缺少或多餘的頭像像素、Def "
 "UP、名稱結尾的「s」（美版）、商店的 Buy/Sell/Exit 箭頭（美版）、隊伍選單中將 EP 誤寫為 "
 "MP、被選單切斷的場景循環音效，以及隨機戰鬥來臨瞬間按下跳躍的問題（戰鬥會改在落地時開始）。"
 

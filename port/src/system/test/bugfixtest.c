@@ -48,6 +48,38 @@ static int checks;
 #include "test/check.h"
 
 #ifndef _WIN32
+void computeShopPreviewStats(MenuContext_330*, u8);
+
+static int testShopAttackPreview(void) {
+    MenuContext_330 shop = {0}, status = {0};
+    const GameStateCharacter stats = {
+        .m4_weaponSlots = { [0].m0_weaponPower = 31, [3].m0_weaponPower = 47 },
+        .m56_battleCommandLoadout = 4,
+        .m58_attack = 23,
+        .m28_attackBonus = 5,
+        .m59_defence = 19,
+        .m29_defenceBonus = 7,
+        .m2D_accessoryDefence = 3,
+    };
+    int was = pcGameplayOriginalBugFixes();
+    gameState.m26C_party[4] = stats;
+    gameState.m26C_party[0] = stats;
+    gameState.m26C_party[0].m56_battleCommandLoadout = 0;
+    setupStatusMenuForCharacter2(&status, 4);
+    CHECK(status.mB8_computedStats[0] == 46); /* (31 + 47) * 6 / 10 truncates 46.8. */
+    for (int enabled = 0; enabled < 2; ++enabled) {
+        testSetEnv("XG_ORIGINAL_BUG_FIXES", enabled ? "on" : "off");
+        computeShopPreviewStats(&shop, 4);
+        CHECK(shop.mB8_computedStats[0] == (enabled ? status.mB8_computedStats[0] : 59));
+        CHECK(shop.mB8_computedStats[2] == 29);
+        computeShopPreviewStats(&shop, 0);
+        CHECK(shop.mB8_computedStats[0] == 59); /* 31 + 23 + 5 */
+        CHECK(shop.mB8_computedStats[2] == 29);
+    }
+    testSetEnv("XG_ORIGINAL_BUG_FIXES", was ? "on" : "off");
+    return 0;
+}
+
 sBattleConfig currentBattleConfig;
 u8 battleCameraVar0;
 s32 battleCameraMode, battleCameraModeInterpolation;
@@ -1214,6 +1246,7 @@ int main(int argc, char** argv) {
                 CHECK(gear->m54_accessoryEtherAmp == 0 && context.m9C_gearStats.m18_etherAmp == 12);
             }
         }
+        CHECK(testShopAttackPreview() == 0);
         CHECK(testBilly() == 0);
         CHECK(testDeusCamera() == 0);
         CHECK(testShopCursor() == 0);
