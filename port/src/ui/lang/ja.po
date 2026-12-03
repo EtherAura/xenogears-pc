@@ -12865,3 +12865,8 @@ msgid ""
 "A US disc starts the US release: the setup opens again for it, with its "
 "languages."
 msgstr "US 版ディスクを選ぶと US 版が起動し、その言語の設定画面がもう一度開きます。"
+#: port/src/ui/sections.cpp
+msgid ""
+"Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
+"Off shows the last four digits."
+msgstr "フレーム HP 回復に必要な燃料を、10,000 以上でもすべてのけたを表示します。オフでは下 4 けたを表示します。"

@@ -14010,3 +14010,8 @@ msgid ""
 msgstr ""
 "Un disco americano inicia la versión americana: la configuración se abre de "
 "nuevo para ella, con sus idiomas."
+#: port/src/ui/sections.cpp
+msgid ""
+"Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
+"Off shows the last four digits."
+msgstr "Muestra el coste completo de combustible de la reparación de PV del armazón, incluso a partir de 10 000. Al desactivarlo, se ven las últimas cuatro cifras."

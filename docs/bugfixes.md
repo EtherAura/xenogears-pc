@@ -13,6 +13,9 @@ bug of the US release only.
 
 ## Battles
 
+- **Frame HP repair fuel.** The battle command list shows the full fuel cost
+  of Frame HP repair, including costs of 10,000 or more. With the fix off,
+  it shows the last four digits.
 - **Def UP works.** It sets a status that the original damage formula never
   checks, so it did nothing. It now raises physical defence by half, as Eth
   Def UP does for ether defence.

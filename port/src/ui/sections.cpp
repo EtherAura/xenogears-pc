@@ -2601,7 +2601,10 @@ void gameplaySection() {
     opt::specRow("field_speed");
     opt::specRow("speedup_transitions");
     opt::specRow("ps1_frame_rate");
-    opt::specRow("original_bug_fixes");
+    if (opt::specRow("original_bug_fixes")) {
+        hint("Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
+             "Off shows the last four digits.");
+    }
     // Perfect Works Build on the disc (system/perfectworks.h, xg-mrj.4): its features as the port's own code.
     if (perfectWorksOnDisc()) {
         if (opt::specRow("perfect_works")) {

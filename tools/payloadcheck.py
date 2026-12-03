@@ -23,6 +23,9 @@ executable's symbol at that place, else by the objects that hold its bytes):
               tools/payload_allow.txt holds them (toolchain runtimes linked into
               the image without objects of ours, as the NDK's libunwind)
 
+The reviewed Battling menu label counts as allowed where the audit attributes
+all 18 bytes to port/src/ui/l10n.cpp. Any other matched bytes use the usual rules.
+
 Link-time optimisation merges the platform layer's constants (vector lanes,
 bounds) into one pool, where two objects' constants can stand side by side
 and no object holds a window across them. Bytes left unexplained that way
@@ -72,7 +75,9 @@ from __future__ import annotations
 
 import argparse
 import bisect
+from collections.abc import Iterator
 import fnmatch
+from itertools import groupby
 import re
 import struct
 import subprocess
@@ -84,6 +89,8 @@ import payload_pe
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOW = ROOT / "tools" / "payload_allow.txt"
+BATTLING_LABEL = b"PLAYER1 VS PLAYER2"
+BATTLING_SOURCE = ("port", "port/src/ui/l10n.cpp")
 
 
 def build_version(build: Path) -> str | None:
@@ -488,27 +495,32 @@ def audit() -> int:
                         return index
         return -1
 
-    def attribute(start: int, end: int) -> dict[tuple[str, str, str], int]:
-        """Bytes of an executable run by (category, source, symbol or '-'): the whole run to the
+    def attribute(start: int, end: int) -> Iterator[tuple[int, int, tuple[str, str, str]]]:
+        """(start, end, attribution) spans of an executable run: the whole run to the
         object that defines the symbol covering most of it; else each byte to the best object
-        holding a window over it, or the aligned pool constant it lies in ('other' when none does)."""
+        holding a window over it, or the aligned pool constant it lies in ('other' when none does).
+        Each attribution is (category, source, symbol or '-')."""
         if a.sdl3:
-            return {("other", "no object holds these bytes", "-"): end - start}
+            yield start, end, ("other", "no object holds these bytes", "-")
+            return
         which = scope_at(start)
         defined, holder, pooled = scopes[which][2] if which >= 0 else NONE
         sec = next((x for x in secs if x[0] <= start < x[0] + x[1]), None)
         if sec is None:
             # Outside every section with contents: the symbol and string tables, which objdump -h
             # leaves out (identifiers of our own source, the SDK's function names).
-            return {("names", "symbol and string tables", "-"): end - start}
+            yield start, end, ("names", "symbol and string tables", "-")
+            return
         if not sec[4]:
             # Not loaded: the symbol table's names (identifiers of our own source; the SDK's
             # function names are debug strings in the retail executable too), notes, comments.
-            return {("names", sec[3], "-"): end - start}
+            yield start, end, ("names", sec[3], "-")
+            return
         sym = symbol_over(start, end)
         if sym is not None and (sym[0], sym[1]) in defined:
             cat, src = min(defined[(sym[0], sym[1])], key=lambda cs: (rank[cs[0]], cs[1]))
-            return {(cat, src, sym[0]): end - start}
+            yield start, end, (cat, src, sym[0])
+            return
         # Bytes outside any symbol (merged strings and constants): each to the object that holds
         # the most of this run's windows among those holding a window over it.
         votes: dict[tuple[str, str], int] = {}
@@ -556,11 +568,12 @@ def audit() -> int:
                         if hs:
                             best[i] = min(hs, key=lambda cs: (rank[cs[0]], cs[1]))
                             break
-        out: dict[tuple[str, str, str], int] = {}
-        for h in best:
+        at = start
+        for h, group in groupby(best):
             k = (h[0], h[1], "-") if h else ("other", "no object holds these bytes", "-")
-            out[k] = out.get(k, 0) + 1
-        return out
+            stop = at + sum(1 for _ in group)
+            yield at, stop, k
+            at = stop
 
     allow = load_allow("pe" if pe else "elf" if mapped_elf else "")
     if a.sdl3:
@@ -591,10 +604,25 @@ def audit() -> int:
             else:
                 pieces = origins.pieces(address + start - offset, data[start:end])
         for lo, hi, key in pieces:
-            attrs = {key: hi - lo} if key else attribute(start + lo, start + hi)
-            which = scope_at(start + lo)
+            first, stop = start + lo, start + hi
+            which = scope_at(first)
+            spans = [(first, stop, key)] if key else attribute(first, stop)
+            attrs: dict[tuple[str, str, str], int] = {}
+            for left, right, k in spans:
+                nbytes = right - left
+                if k[:2] == BATTLING_SOURCE:
+                    # The embedded translations repeat a reviewed menu label. Only deduct
+                    # complete occurrences within this attributed span, after origin checks.
+                    at = data.find(BATTLING_LABEL, left, right)
+                    while at >= 0:
+                        after = at + len(BATTLING_LABEL)
+                        per.setdefault((which, "allowed", k[1], k[2]), []).append((at, after, after - at))
+                        nbytes -= after - at
+                        at = data.find(BATTLING_LABEL, after, right)
+                if nbytes:
+                    attrs[k] = attrs.get(k, 0) + nbytes
             for k, nbytes in attrs.items():
-                per.setdefault((which, *k), []).append((start + lo, start + hi, nbytes))
+                per.setdefault((which, *k), []).append((first, stop, nbytes))
 
     def source_part(pat: str) -> str:
         return pat if pat.startswith("bytes:") else pat.split(":", 1)[0]
@@ -633,7 +661,7 @@ def audit() -> int:
     for (which, cat, src, sym), rs in sorted(per.items()):
         nbytes = sum(b for _, _, b in rs)
         kind = cat
-        note = ""
+        note = "reviewed Battling menu label" if cat == "allowed" else ""
         if cat in ("port", "src", "library"):
             e = entry_for(src, sym)
             if e is not None:

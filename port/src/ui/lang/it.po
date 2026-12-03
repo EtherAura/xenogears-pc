@@ -14031,3 +14031,8 @@ msgid ""
 msgstr ""
 "Un disco USA avvia l'edizione USA: la configurazione si riapre per essa, "
 "con le sue lingue."
+#: port/src/ui/sections.cpp
+msgid ""
+"Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
+"Off shows the last four digits."
+msgstr "Mostra il costo completo in carburante della riparazione dei PV del telaio, anche da 10.000 in su. Se disattivato, mostra le ultime quattro cifre."

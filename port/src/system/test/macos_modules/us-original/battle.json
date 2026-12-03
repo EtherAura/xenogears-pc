@@ -4,7 +4,7 @@
 {"name":"src/battle/b_80080AE4.c.o","sections":[]},
 {"name":"src/battle/b_80083FF4.c.o","sections":[]},
 {"name":"src/battle/b_80085350.c.o","sections":[]},
-{"name":"src/battle/b_8008B478.c.o","sections":[{"copies":[],"name":"__TEXT,__cstring","relocs":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sha256":"bca6e8ce36bfa38c9d652b22179f70534dd65b13de28827f0361a6b23522da7c","size":20,"symbol":null}]},
+{"name":"src/battle/b_8008B478.c.o","sections":[{"copies":[],"name":"__TEXT,__cstring","relocs":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sha256":"bca6e8ce36bfa38c9d652b22179f70534dd65b13de28827f0361a6b23522da7c","size":20,"symbol":null},{"copies":[],"name":"__TEXT,__literal8","relocs":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sha256":"8ba10b1eb9bcc14adf51d495b47be257718295e81de8877b71e88f1e3eb328d0","size":8,"symbol":null}]},
 {"name":"src/battle/b_800941A4.c.o","sections":[]},
 {"name":"src/battle/b_8009E268.c.o","sections":[]},
 {"name":"src/battle/b_8009EBA8.c.o","sections":[{"copies":[],"name":"__TEXT,__cstring","relocs":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sha256":"137bc95df6e0c1b45c09fd99d206630cdc66e7c47830e00cf7ea59b52994d775","size":182,"symbol":null}]},

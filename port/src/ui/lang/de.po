@@ -13970,3 +13970,8 @@ msgid ""
 msgstr ""
 "Eine US-Disc startet die US-Fassung: Die Einrichtung öffnet sich dafür neu, "
 "mit deren Sprachen."
+#: port/src/ui/sections.cpp
+msgid ""
+"Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
+"Off shows the last four digits."
+msgstr "Zeigt die vollen Treibstoffkosten der Frame-HP-Reparatur auch ab 10.000 an. Aus zeigt die letzten vier Stellen."

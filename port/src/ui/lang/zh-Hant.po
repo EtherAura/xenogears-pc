@@ -12715,3 +12715,8 @@ msgid ""
 "A US disc starts the US release: the setup opens again for it, with its "
 "languages."
 msgstr "選擇美版光碟會啟動美版：設定會為它重新開啟，並提供美版的語言選項。"
+#: port/src/ui/sections.cpp
+msgid ""
+"Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
+"Off shows the last four digits."
+msgstr "機體 HP 修復消耗的燃料達到 10,000 時也會完整顯示。關閉後僅顯示後四位。"

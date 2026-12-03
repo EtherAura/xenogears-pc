@@ -11,6 +11,7 @@
 #include "main/dialog.h"
 #include "main/game_state.h"
 #include "pc_perfectworks.h"
+#include "pc_gameplay.h"
 #include "pc_pwbattle.h"
 
 extern void battleRenderDebugAndMain(void);
@@ -2048,6 +2049,10 @@ void setupGearSpecialMenu(u8 entity, u8* ids, u16* costs) {
     s32 off;
     u16* img;
 
+#ifdef PLATFORM_PC
+    /* Slot 0 is Frame HP (command 37 in the Gear command table). */
+    int wideRepairCost = ids[0] != 0xFF && costs[0] >= 10000 && pcGameplayOriginalBugFixes();
+#endif
     div[0] = 1000;
     div[1] = 100;
     div[2] = 10;
@@ -2084,8 +2089,22 @@ void setupGearSpecialMenu(u8 entity, u8* ids, u16* costs) {
         rectClearCost.h = 0x10;
         loadImageSync(&rectClearCost, blankTextImage);
         started = 0;
+#ifdef PLATFORM_PC
+        if (i == 0 && ids[0] != 0xFF && costs[0] >= 10000) {
+            if (wideRepairCost) {
+                RECT leading = {0x3C0, 0x102, 6, 13};
+                loadImageSync(&leading, itemLabelsIds[costs[0] / 10000].m0_image);
+            }
+            /* Keep all four low digits, even if the leading digit is hidden. */
+            started = 1;
+            costs[0] %= 10000;
+        }
+#endif
         for (j = 0; j < 3; j++) {
             rectDigit.x = j * 2 + 0x3C0;
+#ifdef PLATFORM_PC
+            rectDigit.x += wideRepairCost * 2;
+#endif
             rectDigit.y = i * 16 + 0x102;
             rectDigit.w = 6;
             rectDigit.h = 0xD;
@@ -2099,6 +2118,9 @@ void setupGearSpecialMenu(u8 entity, u8* ids, u16* costs) {
             }
         }
         rectLast.x = 0x3C6;
+#ifdef PLATFORM_PC
+        rectLast.x += wideRepairCost * 2;
+#endif
         rectLast.y = i * 16 + 0x102;
         rectLast.w = 6;
         rectLast.h = 0xD;
@@ -2115,7 +2137,16 @@ void setupGearSpecialMenu(u8 entity, u8* ids, u16* costs) {
     freeHeap(blankTextImage);
     battleVar0->mA230_menuPanel->m0_polys[0][D_800CCB04.m30_battleOddOrEven].clut = textSpriteMode0;
     setupMenuPolyFT4(&battleVar0->mA230_menuPanel->m0_polys[0][D_800CCB04.m30_battleOddOrEven], 0x94, 0x54, 0, 0, 0x60, 0x40);
+#ifdef PLATFORM_PC
+    /* Each 16-line row already clears 27 VRAM words. The fifth 6-word
+     * upload ends at word 14, and the 40-texel quad samples only 10 words.
+     * Extend left to the edge of the name quad, keeping the right edge
+     * and the other rows' digit positions. */
+    setupMenuPolyFT4(&battleVar0->mA230_menuPanel->m0_polys[2][D_800CCB04.m30_battleOddOrEven],
+                     0xFC - wideRepairCost * 8, 0x54, 0, 0, 0x20 + wideRepairCost * 8, 0x40);
+#else
     setupMenuPolyFT4(&battleVar0->mA230_menuPanel->m0_polys[2][D_800CCB04.m30_battleOddOrEven], 0xFC, 0x54, 0, 0, 0x20, 0x40);
+#endif
     battleVar0->mA230_menuPanel->m668_oddOrEven = D_800CCB04.m30_battleOddOrEven;
     battleVar0->mA230_menuPanel->m669_drawEPCost = 1;
     battleVar1->mB7_openMenuType = 4;

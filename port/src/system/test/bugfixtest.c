@@ -1,4 +1,4 @@
-/* Exercise native equipment, save and battle paths for original-game fixes. */
+/* Exercise native equipment, item, save and battle paths for original-game fixes. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -102,6 +102,37 @@ static int testAccessoryBlankConfirm(void) {
     return 0;
 }
 #endif
+
+static int testFieldItemHealingOff(void) {
+    enum { FIRST_ITEM = 57, LAST_ITEM = 59, MAX_HP = 600, LOW_HP = 200 };
+    MenuUsableItem items[LAST_ITEM + 1] = {
+        [57] = { .m8_amount = 1, .mA_flags = 0x8000 },
+        [58] = { .m8_amount = 2, .mA_flags = 0x8000 },
+        [59] = { .m8_amount = 3, .mA_flags = 0x8000 },
+    };
+    const int expectedHealing[] = {50, 100, 150};
+    MenuContext_330 itemData = { .m1C_usableItems = items };
+    GameStateCharacter* character = &gameState.m26C_party[0];
+    GameStateCharacter savedCharacter = *character;
+
+    CHECK(!pcGameplayOriginalBugFixes());
+    for (u8 itemId = FIRST_ITEM; itemId <= LAST_ITEM; ++itemId) {
+        *character = (GameStateCharacter){ .m4C_HP = LOW_HP, .m4E_MaxHP = MAX_HP };
+        applyItemToCharacter(&itemData, 0, itemId);
+        int healed = character->m4C_HP - LOW_HP;
+
+        character->m4C_HP = MAX_HP - 25;
+        applyItemToCharacter(&itemData, 0, itemId);
+        int cappedHp = character->m4C_HP;
+        int maxHp = character->m4E_MaxHP;
+        *character = savedCharacter;
+
+        CHECK(healed == expectedHealing[itemId - FIRST_ITEM]);
+        CHECK(cappedHp == MAX_HP && maxHp == MAX_HP);
+    }
+    puts("Field items 57/58/59 with original bug fixes off: healed 50/100/150 HP and capped each at max HP");
+    return 0;
+}
 
 /* Called with the option off, before the equipment cases populate gameState. */
 static int testFrameRepairFuelCost(void) {
@@ -1261,6 +1292,7 @@ int main(int argc, char** argv) {
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "yes"); CHECK(pcGameplayOriginalBugFixes());
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "off"); CHECK(!pcGameplayOriginalBugFixes());
 #ifndef _WIN32
+        CHECK(testFieldItemHealingOff() == 0);
 #if !VERSION_JP
         CHECK(testAccessoryBlankConfirm() == 0);
 #endif

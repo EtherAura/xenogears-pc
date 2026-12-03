@@ -3,6 +3,7 @@ D_800AFB10
 DollySet
 DollyStop
 EntityMoveCheck0Var0
+createParticleEffect
 fieldCpuTime
 fieldDebugDisable
 fieldDebugPageToggle
@@ -16,6 +17,9 @@ g_frameOddOrEven
 g_padButtonForField
 g_playerControlledActor
 g_totalActors
+getCameraDirection
+getPlayerCharacterDir
+getVariable
 isFogSetup
 mapsFieldActor
 mapsFieldDraw
@@ -44,10 +48,15 @@ pcSlideEdgeStack
 rawFieldDialogBundle
 rawFieldScriptData
 renderCharsDisabled
+saveFieldStateToSaveBlock
 sceneDIP
 sceneSCRZ
 sceneScale
+setInitialEncounterData
+setupObjectRenderModes
+setupRGBCalcMode
 signalFieldMechaAnimEvent
+stopParticleEffect
 totalObjects
 updateCharacterVar1
 updateEntityEventCode3Var1

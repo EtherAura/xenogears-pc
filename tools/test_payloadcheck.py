@@ -101,12 +101,39 @@ class AuditTests(unittest.TestCase):
             PE.record(exe)
         return exe,archive,table
 
-    def run_audit(self, exe, *options):
+    def run_audit(self, exe, *options, retail=PAYLOAD):
         log = io.StringIO()
-        with patch.object(P,'ALLOW',self.allow), patch.object(P,'retail_images',return_value={'synthetic':PAYLOAD}), \
+        with patch.object(P,'ALLOW',self.allow), patch.object(P,'retail_images',return_value={'synthetic':retail}), \
              patch('sys.argv',['payloadcheck','--build',str(self.build),'--exe',str(exe),'--ver','us',*options]), redirect_stdout(log):
             code = P.main()
         return code, log.getvalue()
+
+    def test_battling_label_requires_exact_bytes_and_source(self):
+        label = b'PLAYER1 VS PLAYER2'
+        self.allow.write_text('port/src/ui/* 96 # existing UI budget\n')
+        (self.build / 'CMakeCache.txt').write_text('XG_DIST:BOOL=ON\n')
+        cases = (
+            ('l10n.cpp', label, 0, 'allowed 24/432'),
+            ('other.cpp', label, 1, 'over budget: port/src/ui/other.cpp: 432 bytes'),
+            (None, label, 1, 'unknown mapped input:'),
+            ('l10n.cpp', PAYLOAD, 1, 'over budget: port/src/ui/l10n.cpp: 1920 bytes'),
+            ('l10n.cpp', b'ab' + label + b'xyz', 1, 'over budget: port/src/ui/l10n.cpp: 120 bytes'),
+        )
+        for source, match, expected, message in cases:
+            with self.subTest(source=source, match=match):
+                repeated = (match + bytes(32)) * 24
+                body = ','.join(map(str, repeated))
+                path = 'unknown.obj' if source is None else f'CMakeFiles/ui.dir/src/ui/{source}.obj'
+                obj = self.compile(path, f'const unsigned char catalog[] = {{ {body} }}; void entry(void) {{}}')
+                exe = self.build / 'catalog.exe'
+                subprocess.run([MINGW, '-nostdlib', '-Wl,-e,entry', f'-Wl,-Map,{exe}.map',
+                                str(obj), '-o', str(exe)], check=True, capture_output=True)
+                PE.record(exe)
+                code, log = self.run_audit(exe, '--dist', retail=match)
+                self.assertEqual(code, expected, log)
+                self.assertIn(message, log)
+                if source is None:
+                    self.assertIn('other 24/432', log)
 
     def rule(self, budget=80):
         self.allow.write_text(f'pe library/libfixture.a/tables.obj:knownTable {budget} # synthetic library constant\n')
