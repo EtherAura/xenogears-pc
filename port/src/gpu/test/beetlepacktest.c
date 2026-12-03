@@ -210,6 +210,58 @@ int main(int argc, char** argv) {
     texturePackBeetleStats(&bs);
     CHECK(bs.files == 7); /* the leading zero, the subfolder and '<upload>.png' are not names */
 
+    /* Uploads beyond capacity stay native until a tracked texel releases a slot. */
+    {
+        enum { capacity = 8191 };
+        BeetleStats stats;
+        uint32_t crc;
+        int ux, uy;
+        uint16_t replacement = capacity + 1;
+        int extraX = capacity % VRAM_W;
+        int extraY = capacity / VRAM_W;
+
+        beetleTrackReset();
+        for (int i = 0; i < capacity; ++i) {
+            uint16_t texel = (uint16_t)(i + 1);
+            load(i % VRAM_W, i / VRAM_W, 1, 1, &texel);
+        }
+        beetleStats(&stats);
+        CHECK(stats.slots == capacity);
+
+        load(extraX, extraY, 1, 1, &replacement);
+        CHECK(!owner(extraX, extraY, &crc, &ux, &uy));
+        beetleStats(&stats);
+        CHECK(stats.slots == capacity);
+
+        /* Allocation happens before the overwritten owner is released. */
+        CHECK(owner(0, 0, &crc, &ux, &uy));
+        load(0, 0, 1, 1, &replacement);
+        CHECK(!owner(0, 0, &crc, &ux, &uy));
+        beetleStats(&stats);
+        CHECK(stats.slots == capacity - 1);
+
+        /* Consume the overwrite's freed slot before testing fill. */
+        load(extraX, extraY, 1, 1, &replacement);
+        CHECK(owner(extraX, extraY, &crc, &ux, &uy) &&
+              crc == beetleCrc(&replacement, 1) && ux == 0 && uy == 0);
+        beetleStats(&stats);
+        CHECK(stats.slots == capacity);
+
+        CHECK(owner(1, 0, &crc, &ux, &uy));
+        fill(1, 0, 1, 1);
+        CHECK(!owner(1, 0, &crc, &ux, &uy));
+        beetleStats(&stats);
+        CHECK(stats.slots == capacity - 1);
+
+        uint16_t reused = capacity + 2;
+        load(0, extraY + 1, 1, 1, &reused);
+        CHECK(owner(0, extraY + 1, &crc, &ux, &uy) &&
+              crc == beetleCrc(&reused, 1) && ux == 0 && uy == 0);
+        beetleStats(&stats);
+        CHECK(stats.slots == capacity);
+        beetleTrackReset();
+    }
+
     /* Ownership: per halfword, the last upload wins; a fill lets go; a copy takes the source's places. */
     {
         uint16_t B = 0x5555;
