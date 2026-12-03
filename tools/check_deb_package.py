@@ -183,6 +183,19 @@ def debian_host() -> bool:
     return bool(libc) and dpkg_owner(libc) is not None
 
 
+def control_fields(info: str) -> dict[str, str]:
+    r"""Read top-level control fields from dpkg-deb -I output.
+
+    >>> metadata = (" Package: example\n Version: 1.2.3\n"
+    ...             " Architecture: amd64\n Depends: libvulkan1\n")
+    >>> control_fields(metadata)
+    {'Package': 'example', 'Version': '1.2.3', 'Architecture': 'amd64', 'Depends': 'libvulkan1'}
+    >>> control_fields(metadata + " Description: Example package\n  Version: 9.9.9\n")["Version"]
+    '1.2.3'
+    """
+    return dict(re.findall(r"^ ([\w-]+): (.*)$", info, re.M))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--ver", choices=("us", "jp"), default="us")
@@ -257,7 +270,7 @@ def main() -> int:
                 with tarfile.open(fileobj=io.BytesIO(tree.stdout)) as tar:
                     tar.extractall(unpacked, filter="data")
                 verify_schema(Path(unpacked), exe_rel, set(entries), "the .deb", stripped=True)
-        control = dict(re.findall(r"^\s*([\w-]+): (.*)$", info.stdout, re.M))
+        control = control_fields(info.stdout)
         check(control.get("Package") == PACKAGE, f"Package: {control.get('Package')}")
         check(control.get("Version") == version, f"Version: {control.get('Version')}")
         check(control.get("Architecture") == cpack.get("CPACK_DEBIAN_PACKAGE_ARCHITECTURE"),
