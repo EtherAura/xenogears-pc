@@ -88,6 +88,71 @@ static int named(char* out, size_t n, const char* fmt, uint32_t a, uint32_t b) {
 }
 static const uint8_t RED[4] = {255, 0, 0, 255}, GREEN[4] = {0, 255, 0, 255}, BLUE[4] = {0, 0, 255, 255};
 
+static int emptyFile(const char* path) {
+    SDL_IOStream* io = SDL_IOFromFile(path, "wb");
+    return io && SDL_CloseIO(io);
+}
+
+static SDL_EnumerationResult SDLCALL countCaseNames(void* user, const char* dirname, const char* name) {
+    (void)dirname;
+    int* count = user;
+    if (!strcmp(name, "a000-1.png") || !strcmp(name, "A000-1.PNG")) ++*count;
+    return SDL_ENUM_CONTINUE;
+}
+
+static int testIndexGrowth(const char* scratch) {
+    enum { BULK_NAMES = 600 };
+    char pack[3000], path[3400];
+    snprintf(pack, sizeof(pack), "%s/beetle-growth", scratch);
+    CHECK(SDL_CreateDirectory(pack));
+    for (unsigned i = 0; i < BULK_NAMES; ++i) {
+        snprintf(path, sizeof(path), "%s/%x-1.png", pack, 0xa000u + i);
+        CHECK(emptyFile(path));
+    }
+
+    /* Probe the alternate spelling before writing it, then verify both directory entries. */
+    snprintf(path, sizeof(path), "%s/A000-1.PNG", pack);
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(path, &info)) {
+        CHECK(emptyFile(path));
+        int count = 0;
+        CHECK(SDL_EnumerateDirectory(pack, countCaseNames, &count) && count == 2);
+        puts("beetle packs: case pair present");
+    } else {
+        puts("beetle packs: case pair unavailable on case-insensitive filesystem");
+    }
+
+    snprintf(path, sizeof(path), "%s/100000001-1.png", pack);
+    CHECK(emptyFile(path));
+    snprintf(path, sizeof(path), "%s/a-b-c.png", pack);
+    CHECK(emptyFile(path));
+    snprintf(path, sizeof(path), "%s/b000-1.png", pack);
+    CHECK(SDL_CreateDirectory(path));
+
+    /* Distinct 15-bit uploads use palette 0, disjoint from the bulk keys. */
+    static const uint16_t uploads[][32 * 16] = {{1}, {2}, {3}};
+    const uint8_t* const colors[] = {RED, GREEN, BLUE};
+    for (size_t i = 0; i < SDL_arraysize(uploads); ++i) {
+        snprintf(path, sizeof(path), "%s/%x-0.png", pack, beetleCrc(uploads[i], 32 * 16));
+        CHECK(png(path, 32, 16, colors[i], NULL, 0));
+    }
+
+    texturePackBeetleSetRoot(pack);
+    BeetlePackStats stats;
+    texturePackBeetleStats(&stats);
+    /* The case pair shares one bulk key and the malformed names and directory contribute none. */
+    CHECK(stats.files == BULK_NAMES + SDL_arraysize(uploads));
+
+    TextureRequest request = {(uint16_t)(896 / 64 | 2 << 7), 0, 0, 0, 0, 32, 16, 0, 0};
+    for (size_t i = 0; i < SDL_arraysize(uploads); ++i) {
+        load(896, 0, 32, 16, uploads[i]);
+        TextureSample sample;
+        CHECK(texturePackSample(textureCacheGet(request), request, 0, &sample) &&
+              sample.scale == 1 && sample.rgba && !memcmp(sample.rgba, colors[i], 4));
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     CHECK(argc >= 3);
     CHECK(testSetEnv("XG_SETTINGS", argv[2]) == 0);
@@ -277,6 +342,7 @@ int main(int argc, char** argv) {
         texturePackBeetleSetFirst(0);
         CHECK(texturePackSample(d, r, 0, &s) && s.scale == 1);
     }
+    if (testIndexGrowth(argv[1])) return 1;
     /* Off: no tracking, no samples. */
     texturePackBeetleSetRoot("");
     CHECK(!texturePackBeetleEnabled() && !beetleTrackEnabled());
