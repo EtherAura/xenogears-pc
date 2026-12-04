@@ -1341,7 +1341,9 @@ target_link_libraries(ui_searchtest PRIVATE $<TARGET_PROPERTY:${XG_GAME_TARGET},
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_SHADER_PROBE)
     target_link_options(ui_searchtest PRIVATE
-        -Wl,--wrap=shaderChainAvailable -Wl,--wrap=shaderChainEdit -Wl,--wrap=enginePackDir)
+        -Wl,--wrap=shaderChainAvailable -Wl,--wrap=shaderChainEdit -Wl,--wrap=enginePackDir
+        -Wl,--wrap=_ZN4skin10beginComboEPKcS1_if -Wl,--wrap=_ZN4skin9comboItemEPKcb
+        -Wl,--wrap=_ZN4skin8endComboEv)
 endif()
 if(TARGET xg_shared_data)
     target_sources(ui_searchtest PRIVATE $<TARGET_OBJECTS:xg_shared_data>)

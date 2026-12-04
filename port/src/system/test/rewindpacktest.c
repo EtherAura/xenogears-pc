@@ -10,8 +10,11 @@ int settingsBool(const char* key, int def) { (void)key; return def; }
 void settingsSetInt(const char* key, int value) { (void)key; (void)value; }
 int settingsSave(void) { return 1; }
 void stateLateFinish(void) {}
-/* rewind.c's other callees (capture, restore, the rewind screen, the input
- * harness): the packing paths under test never reach them. Defined here, not
+/* The branch-capture fixture supplies one live chunk and synthetic metadata. */
+static const StateChunkRef* captureChunk;
+static uint32_t captureVblank;
+
+/* Define rewind.c's callees here, even when the fixtures never reach them, not
  * left to --gc-sections, because MinGW's ld resolves references from the
  * sections it collects too (port/CMakeLists.txt). */
 static void notReached(const char* name) {
@@ -21,10 +24,10 @@ static void notReached(const char* name) {
 int cpuTimingOn;
 void cpuTimeBegin(int kind) { (void)kind; notReached("cpuTimeBegin"); }
 void cpuTimeEnd(int kind) { (void)kind; notReached("cpuTimeEnd"); }
-int cdBootDiscNumber(void) { notReached("cdBootDiscNumber"); return 0; }
-uint64_t spuOutputDumpFrames(void) { notReached("spuOutputDumpFrames"); return 0; }
+int cdBootDiscNumber(void) { if (!captureChunk) notReached("cdBootDiscNumber"); return 1; }
+uint64_t spuOutputDumpFrames(void) { if (!captureChunk) notReached("spuOutputDumpFrames"); return 0; }
 void spuOutputPause(int on) { (void)on; notReached("spuOutputPause"); }
-uint32_t hwVSyncCount(void) { notReached("hwVSyncCount"); return 0; }
+uint32_t hwVSyncCount(void) { if (!captureChunk) notReached("hwVSyncCount"); return captureVblank; }
 void hwPausedFrame(void) { notReached("hwPausedFrame"); }
 void gpuPresentMenu(const char* shot) { (void)shot; notReached("gpuPresentMenu"); }
 void presentShowNote(const char* text) { (void)text; notReached("presentShowNote"); }
@@ -32,9 +35,10 @@ SDL_Scancode padKey(int button, int slot) { (void)button; (void)slot; notReached
 void padPumpEvents(void) { notReached("padPumpEvents"); }
 int stateAvailable(const char** why) { (void)why; notReached("stateAvailable"); return 0; }
 int stateListChunks(const StateChunkRef** chunks, int* count, int late) {
-    (void)chunks; (void)count; (void)late;
-    notReached("stateListChunks");
-    return 0;
+    if (!captureChunk || !late) notReached("stateListChunks");
+    *chunks = captureChunk;
+    *count = 1;
+    return 1;
 }
 int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_t dumpFrames, char* why,
                        size_t whySize) {
@@ -79,6 +83,50 @@ static int checkUnchangedCapture(void) {
         CHECK(img.meta.vblank == vblanks[i]);
     }
     CHECK(ring.count == 0 && ring.bytes == 0);
+    CHECK(!stepBack());
+    return 0;
+}
+
+static int checkBranchCapture(void) {
+    static const uint8_t frames[][4] = {
+        {1, 2, 3, 4},
+        {5, 6, 7, 8},
+        {9, 10, 11, 12},
+        {13, 14, 15, 16},
+    };
+    static const uint32_t vblanks[] = {10, 12, 14, 16};
+    StateChunkRef chunk = {
+        .tag = "test.live", .tagLen = sizeof("test.live") - 1,
+        .size = sizeof(frames[0]),
+    };
+    rewindReset();
+    CHECK(!packing.thread);
+    captureChunk = &chunk;
+    for (int i = 0; i < 3; i++) {
+        chunk.data = frames[i];
+        captureVblank = vblanks[i];
+        rewindServe(REWIND_CAPTURE);
+        rewindSettle();
+    }
+    CHECK(stepBack());
+    CHECK(img.valid && img.count == 1 && img.c[0].size == sizeof(frames[1]));
+    CHECK(!memcmp(img.c[0].data, frames[1], sizeof(frames[1])));
+    CHECK(img.meta.vblank == vblanks[1]);
+
+    chunk.data = frames[3];
+    captureVblank = vblanks[3];
+    rewindServe(REWIND_CAPTURE);
+    rewindSettle();
+    captureChunk = NULL;
+    CHECK(img.valid && img.count == 1 && img.c[0].size == sizeof(frames[3]));
+    CHECK(!memcmp(img.c[0].data, frames[3], sizeof(frames[3])));
+    CHECK(img.meta.vblank == vblanks[3]);
+    for (int i = 1; i >= 0; i--) {
+        CHECK(stepBack());
+        CHECK(img.valid && img.count == 1 && img.c[0].size == sizeof(frames[i]));
+        CHECK(!memcmp(img.c[0].data, frames[i], sizeof(frames[i])));
+        CHECK(img.meta.vblank == vblanks[i]);
+    }
     CHECK(!stepBack());
     return 0;
 }
@@ -225,6 +273,7 @@ int main(int argc, char** argv) {
     rewindReset();
     if (checkUnchangedCapture()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkBudgetEviction()) return 1;
+    if (envTestFlag("XG_REWIND_PACK_SYNC") && checkBranchCapture()) return 1;
     rewindReset();
     /* Shutdown may encounter a just-started job and is idempotent before
      * SDL_Quit; the registered exit handler will run once more afterward. */

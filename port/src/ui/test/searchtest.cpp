@@ -13,14 +13,30 @@ void shaderPresetRows();
 
 namespace {
 
+int failures;
+
+void expect(bool ok, const char* description) {
+    printf("%s: %s\n", ok ? "PASS" : "FAIL", description);
+    failures += !ok;
+}
+
 #ifdef XG_UI_SEARCH_SHADER_PROBE
 int compilerAvailable;
 int pictureEdits;
 
-int visibleShaderEdits(int available) {
+struct MovieCombo {
+    bool pickNone = false;
+    bool open = false;
+    int rows = 0;
+    int selectedItems = 0;
+    std::string preview;
+    std::string selected;
+};
+
+MovieCombo* movieCombo;
+
+void drawShaderRows() {
     using namespace menu;
-    compilerAvailable = available;
-    pictureEdits = 0;
     ImGui::NewFrame();
     ImGui::SetNextWindowSize(ImVec2(800, 650));
     ImGui::Begin("Visible shader settings");
@@ -29,7 +45,51 @@ int visibleShaderEdits(int available) {
     opt::endPage();
     ImGui::End();
     ImGui::EndFrame();
+}
+
+int visibleShaderEdits(int available) {
+    compilerAvailable = available;
+    pictureEdits = 0;
+    drawShaderRows();
     return pictureEdits;
+}
+
+MovieCombo drawMovieCombo(bool pickNone = false) {
+    MovieCombo combo;
+    combo.pickNone = pickNone;
+    movieCombo = &combo;
+    drawShaderRows();
+    movieCombo = nullptr;
+    return combo;
+}
+
+void checkMovieShader() {
+    constexpr char picture[] = "fixture-picture.slangp";
+    constexpr char smooth[] = "builtin:movie-smooth.slangp";
+    settingsSet("present_shader", picture);
+    shaderChainEdit(1);
+    shaderChainSetPath(smooth);
+    compilerAvailable = 1;
+
+    const char* initialSetting = settingsGet("present_movie_shader");
+    expect(initialSetting && strcmp(initialSetting, smooth) == 0,
+           "Movie shader starts with the built-in preset setting");
+    const MovieCombo initial = drawMovieCombo();
+    expect(initial.rows == 1 && initial.preview == "Smooth (built in)",
+           "##movie_shader initially previews Smooth (built in)");
+    expect(initial.selectedItems == 1 && initial.selected == "Smooth (built in)",
+           "##movie_shader initially marks Smooth (built in) selected");
+
+    drawMovieCombo(true);
+    const char* movieSetting = settingsGet("present_movie_shader");
+    expect(movieSetting && strcmp(movieSetting, "none") == 0,
+           "selecting None writes present_movie_shader=none");
+    const char* pictureSetting = settingsGet("present_shader");
+    expect(pictureSetting && strcmp(pictureSetting, picture) == 0,
+           "selecting None preserves present_shader=fixture-picture.slangp");
+
+    const MovieCombo next = drawMovieCombo();
+    expect(next.rows == 1 && next.preview == "None", "##movie_shader next previews None");
 }
 #endif
 
@@ -74,34 +134,42 @@ extern "C" char* __wrap_enginePackDir(const char*, char* out, unsigned long size
     snprintf(out, size, "./ui-search-no-pack-folder");
     return out;
 }
+
+// Wrap the C++ skin entry points by their Linux linker symbols. Only the
+// scripted Movie shader combo bypasses the real widgets.
+extern "C" bool __real__ZN4skin10beginComboEPKcS1_if(const char*, const char*, ImGuiComboFlags, float);
+extern "C" bool __wrap__ZN4skin10beginComboEPKcS1_if(const char* id, const char* preview,
+                                                   ImGuiComboFlags flags, float width) {
+    if (!movieCombo || strcmp(id, "##movie_shader") != 0)
+        return __real__ZN4skin10beginComboEPKcS1_if(id, preview, flags, width);
+    ++movieCombo->rows;
+    movieCombo->preview = preview;
+    movieCombo->open = true;
+    return true;
+}
+
+extern "C" bool __real__ZN4skin9comboItemEPKcb(const char*, bool);
+extern "C" bool __wrap__ZN4skin9comboItemEPKcb(const char* label, bool selected) {
+    if (!movieCombo || !movieCombo->open) return __real__ZN4skin9comboItemEPKcb(label, selected);
+    if (selected) {
+        ++movieCombo->selectedItems;
+        movieCombo->selected = label;
+    }
+    return movieCombo->pickNone && strcmp(label, "None") == 0;
+}
+
+extern "C" void __real__ZN4skin8endComboEv();
+extern "C" void __wrap__ZN4skin8endComboEv() {
+    if (movieCombo && movieCombo->open) movieCombo->open = false;
+    else __real__ZN4skin8endComboEv();
+}
 #endif
 
-int main() {
+void checkSearch() {
     using namespace menu;
     const bool baseline = SDL_getenv("XG_SEARCH_TEST_BASELINE") != nullptr;
-    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_SETTINGS", "none", true);
-    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_PACK_DIR", "none", true);
-    ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.DisplaySize = ImVec2(1024, 768);
-    unsigned char* pixels;
-    int width, height;
-    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
-
-    settingsSet("card1", "none");
-    settingsSet("card2", "none");
-    for (const char* key : {"texture_pack", "beetle_pack", "ui_packs", "portrait_packs", "glyph_packs", "sprite_packs"}) {
-        settingsSet(key, "none");
-    }
-    settingsSet("present_shader_dir", "./build/ui-search-no-shader-folder");
     shaderChainEdit(1);
     shaderChainSetPath("builtin:movie-smooth.slangp"); // No device, so this only updates the in-memory selection.
-    int failures = 0;
-    auto expect = [&](bool ok, const char* description) {
-        printf("%s: %s\n", ok ? "PASS" : "FAIL", description);
-        failures += !ok;
-    };
 
     queueSearchTestImport();
     frame(SEARCH, "threshold");
@@ -163,6 +231,36 @@ int main() {
     expect(matched(CAMERA, "Camera stick", "Invert horizontal"), "camera_invert_x -> Invert horizontal");
     frame(SEARCH, "qzxv-no-such-setting");
     expect(opt::matches == 0, "nonsense query has no matches");
+}
+
+int main(int argc, char** argv) {
+    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_SETTINGS", "none", true);
+    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_PACK_DIR", "none", true);
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1024, 768);
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+
+    settingsSet("card1", "none");
+    settingsSet("card2", "none");
+    for (const char* key : {"texture_pack", "beetle_pack", "ui_packs", "portrait_packs", "glyph_packs", "sprite_packs"}) {
+        settingsSet(key, "none");
+    }
+    settingsSet("present_shader_dir", "./build/ui-search-no-shader-folder");
+
+#ifdef XG_UI_SEARCH_SHADER_PROBE
+    const bool movieOnly = argc == 2 && strcmp(argv[1], "--movie-shader") == 0;
+    if (!movieOnly) checkSearch();
+    // Run last so the scripted settings and shader state cannot affect Search.
+    checkMovieShader();
+#else
+    (void)argc;
+    (void)argv;
+    checkSearch();
+#endif
 
     ImGui::DestroyContext();
     return failures != 0;
