@@ -505,11 +505,15 @@ void pcGameplaySetTextSpeed(int speed) {
 }
 
 int pcGameplayTextHold(void) {
+    const char* value = settingsGet("text_hold_fast");
+    if (value != NULL && value[0] >= '2' && value[0] <= '4' && value[1] == '\0') {
+        return value[0] - '0';
+    }
     return settingsBool("text_hold_fast", 0);
 }
 
 void pcGameplaySetTextHold(int enabled) {
-    settingsDescribe("text_hold_fast", "Dialogue text: holding the confirm button shows it at once (0/1)");
+    settingsDescribe("text_hold_fast", "Dialogue text while holding confirm: 0=off, 1=instant, 2..4=steps per frame");
     settingsSetInt("text_hold_fast", enabled != 0);
     settingsSave();
 }
@@ -569,12 +573,14 @@ void pcGameplayDialogueText(const void* window, const unsigned char* text, int l
 
 int pcGameplayDialogueSteps(const void* window, int confirmHeld) {
     int speed = pcGameplayTextSpeed();
-    int hold = confirmHeld && pcGameplayTextHold();
-    if (speed == 1 && !hold) return 0;
+    int hold = confirmHeld ? pcGameplayTextHold() : 0;
+    if (hold == 1) speed = 0;
+    else if (speed != 0 && hold > speed) speed = hold;
+    if (speed == 1) return 0;
     for (unsigned i = 0; i < 8; i++) {
         if (dialogueWindows[i].window == window) {
             if (dialogueWindows[i].timed) return 0;
-            return hold || speed == 0 ? 1000 : speed - 1;
+            return speed == 0 ? 1000 : speed - 1;
         }
     }
     return 0; /* a string started before the hook saw it: original pace */

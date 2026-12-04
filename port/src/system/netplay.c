@@ -329,7 +329,7 @@ static void logicList(NpSession* s) {
     logicAdd(s, "deathblow_learning", 0, 1000, K_INT, pcGameplayDeathblowLearning());
     logicAdd(s, "battle_retry", 0, 1, K_BOOL, pcGameplayBattleRetry() != 0);
     logicAdd(s, "text_speed", 0, 8, K_TEXT_SPEED, pcGameplayTextSpeed());
-    logicAdd(s, "text_hold_fast", 0, 1, K_BOOL, pcGameplayTextHold() != 0);
+    logicAdd(s, "text_hold_fast", 0, 4, K_INT, pcGameplayTextHold());
     logicAdd(s, "text_auto_advance", 0, 10, K_INT, pcGameplayTextAutoAdvance());
     logicAdd(s, "arena_versus_gears", 0, 1, K_BOOL, pcVersusGearsSetting() != 0);
     logicAdd(s, "arena_versus_call_gear", 0, 1, K_BOOL, pcVersusCallGearSetting() != 0);

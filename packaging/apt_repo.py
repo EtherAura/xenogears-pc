@@ -164,6 +164,7 @@ def control_text(deb: bytes) -> str:
 def parse_control(text: str) -> list[tuple[str, str]]:
     """Fields in order, a field's continuation lines kept (with their leading space)."""
     fields: list[tuple[str, str]] = []
+    seen: set[str] = set()
     for line in text.rstrip("\n").split("\n"):
         if line[:1] in (" ", "\t"):
             if not fields:
@@ -174,6 +175,10 @@ def parse_control(text: str) -> list[tuple[str, str]]:
             name, value = line.split(":", 1)
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", name):
                 raise RepoError(f"a control field's name is not one ({name[:40]!r})")
+            key = name.lower()
+            if key in seen:
+                raise RepoError(f"duplicate control field {name}")
+            seen.add(key)
             fields.append((name, value.strip()))
         elif line.strip():
             raise RepoError(f"a control line is not a field ({line[:40]!r})")
@@ -198,8 +203,8 @@ def packages_text(deb_path: Path) -> bytes:
     want = f"{PACKAGE}_{version}_amd64.deb"
     if deb_path.name != want:
         raise RepoError(f"{deb_path.name} is not named {want}")
-    for name in ("Filename", "Size", "MD5sum", "SHA1", "SHA256", "SHA512"):
-        if name in get:
+    for name, _ in fields:
+        if name.lower() in {"filename", "size", "md5sum", "sha1", "sha256", "sha512"}:
             raise RepoError(f"the package's own control has {name}, which only an index has")
     lines = [f"{name}: {value}" for name, value in fields if name != "Description"]
     lines += [f"Filename: {want}", f"Size: {len(deb)}", f"SHA256: {hashlib.sha256(deb).hexdigest()}",
