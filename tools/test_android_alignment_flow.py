@@ -4,7 +4,9 @@
     python tools/test_android_alignment_flow.py --ver us
     python tools/test_android_alignment_flow.py --ver us --script OTHER.sh   # e.g. a pre-change copy
 
-The build script is never run: it is read, its wiring is checked in place
+The parser test runs a temporary copy of the checked-in builder to verify
+rejection before setup. --script selects the source for the alignment checks,
+which read its text and check its wiring in place
 (the checker invoked on the selected variant's arm64-v8a APK, one APK per ABI
 since xg-mrj.3.21's follow-up, after Gradle and before the release signature
 check, readelf required, failure fatal; the variant's earlier APKs removed
@@ -161,6 +163,49 @@ class Wiring(unittest.TestCase):
         self.assertTrue(any("order" in p for p in verify_wiring(moved)), verify_wiring(moved))
 
 
+class ArgumentParsing(unittest.TestCase):
+    def test_unknown_option_exits_before_setup(self):
+        bash = shutil.which("bash")
+        dirname = shutil.which("dirname")
+        self.assertIsNotNone(bash)
+        self.assertIsNotNone(dirname)
+
+        with tempfile.TemporaryDirectory(prefix="xg-android-parser-", dir=ROOT) as tmp:
+            root = Path(tmp)
+            builder = root / "tools/build_android.sh"
+            builder.parent.mkdir()
+            shutil.copyfile(SCRIPT, builder)
+
+            commands = root / "commands"
+            commands.mkdir()
+            (commands / "dirname").symlink_to(Path(dirname).resolve())
+            marker = root / "realpath-called"
+            realpath = commands / "realpath"
+            realpath.write_text('#!/bin/sh\n: > "$REALPATH_MARKER"\nexit 1\n')
+            realpath.chmod(0o755)
+
+            # realpath is the first external setup command on the default debug path.
+            out = root / "build/android"
+            result = subprocess.run(
+                [str(Path(bash).resolve()), str(builder), "--fixture-unknown-option"],
+                cwd=root,
+                env={
+                    "PATH": str(commands),
+                    "HOME": str(root / "home"),
+                    "ANDROID_HOME": str(root / "missing-sdk"),
+                    "XG_SDL3_SOURCE": str(root / "missing-sdl"),
+                    "XG_GRADLE": str(root / "missing-gradle"),
+                    "REALPATH_MARKER": str(marker),
+                },
+                capture_output=True, text=True, timeout=TIMEOUT,
+            )
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertEqual(result.stderr, "build_android.sh: unknown option --fixture-unknown-option\n")
+            self.assertEqual(result.stdout, "")
+            self.assertFalse(marker.exists(), "builder reached realpath setup")
+            self.assertFalse(out.exists(), "builder created its output directory")
+
+
 class Snippets(unittest.TestCase):
     """The wiring's own lines, run by bash on fixture APKs (labelled so in their names)."""
 
@@ -293,7 +338,8 @@ class Snippets(unittest.TestCase):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--ver", choices=("us", "jp"), default="us", help="a label: the wiring is the same for both")
-    ap.add_argument("--script", type=Path, default=SCRIPT, help="the build script to read (never run)")
+    ap.add_argument("--script", type=Path, default=SCRIPT,
+                    help="source for alignment wiring checks and snippet runs (parser uses the checked-in builder)")
     args, rest = ap.parse_known_args()
     text = args.script.read_text()
     print(f"[{args.ver}] {args.script}: alignment wiring, fixture APKs only (no Android build)")
