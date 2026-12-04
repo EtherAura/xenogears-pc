@@ -115,6 +115,17 @@ class CheckLinkTables(unittest.TestCase):
             self.assertIn("link tables ok: 1 files", out)
             self.assertIn("2 module images, runs of >= 16 bytes", out)
 
+    def test_clean_jp_table_batch(self):
+        first = self.table("jp-first.json", facts_like(self.jp))
+        second = self.table("jp-second.json", facts_like(self.jp, b"  "))
+        rc, out = self.run_cli("jp", first, second)
+        self.assertEqual(rc, 0, out)
+        lines = out.splitlines()
+        self.assertIn("retail module data in link tables (JP): 2 module images, runs of >= 16 bytes", lines)
+        for path in (first, second):
+            self.assertEqual(lines.count(f"  ok         {path}: {path.stat().st_size} bytes, no retail run"), 1, out)
+        self.assertIn("link tables ok: 2 files, 0 with retail runs (0 runs/0 bytes), 0 unreadable or empty", lines)
+
     def test_exact_16_byte_run(self):
         piece = self.us.ovl[0x40:0x50]
         self.assertTrue(payloadcheck.informative(piece))

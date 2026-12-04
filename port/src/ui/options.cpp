@@ -179,9 +179,10 @@ const char* const offOn[] = {N_("Off"), N_("On")};
 const char* const appearanceNames[] = {N_("Original"), N_("Linear"),        N_("Edge"),   N_("Upscaled 2x"),
                                        N_("Upscaled 4x"), N_("Texture pack"), N_("Enhanced text"), N_("Cel 2x"),
                                        N_("Cel 4x"),   N_("Cel 8x")};
-const char* const upscaleNames[] = {N_("Auto (from the window)"), N_("1x (PS1 resolution)"), N_("2x"), N_("3x"),
+const char* const upscaleNames[] = {N_("Auto (GPU limit)"), N_("1x (PS1 resolution)"), N_("2x"), N_("3x"),
                                     N_("4x"), N_("5x"), N_("6x"), N_("7x"), N_("8x"), N_("9x"), N_("10x"),
-                                    N_("11x"), N_("12x")};
+                                    N_("11x"), N_("12x"), N_("Fit to display")};
+static_assert(IM_COUNTOF(upscaleNames) == HIRES_UPSCALE_FIT + 1);
 const char* const filterNames[] = {N_("Nearest"), N_("Linear"), N_("Sharp"), N_("Bicubic"), N_("xBR (edges)")};
 const char* const movieFilterNames[] = {N_("Same as the filter"), N_("Nearest"), N_("Linear"),
                                         N_("Sharp"), N_("Bicubic"), N_("xBR (edges)")};
@@ -327,7 +328,7 @@ std::vector<Spec>& table() {
         s.mine = false;
     }
     add("upscale", N_("Resolution"), [](int) { return hiresUpscale(); }, [](int, int v) { hiresSetUpscale(v); }, 1,
-        upscaleNames, 13);
+        upscaleNames, IM_COUNTOF(upscaleNames));
     add("scene_render_scale", N_("Scene render scale"), [](int) { return hiresSceneScale(); },
         [](int, int v) { hiresSetSceneScale(v); }, 0, sceneScaleNames, IM_COUNTOF(sceneScaleNames)).mine = false;
     add("scene_msaa", N_("Scene MSAA"), [](int) { return hiresSceneMsaa() / 2; },
@@ -2389,7 +2390,7 @@ constexpr PresetValue enhancedValues[] = {
     {"widefill", 1, nullptr},
     {"hdr_output", 1, nullptr},
     {"hdr_paper_white", 126, nullptr},
-    {"upscale", 9, nullptr},
+    {"upscale", HIRES_UPSCALE_FIT, nullptr},
     {"scene_msaa", 0, nullptr},
     {"texture_anisotropy", 3, nullptr},  // 8x filtering
     {"vsync_wait", 1, nullptr},
@@ -2730,14 +2731,14 @@ const std::vector<Preset>& presets() {
                  faithful()});
     p.push_back({N_("Enhanced (Normal Mode)"),
                  N_("The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded vertical framing, "
-                    "9x resolution, a CRT television's colours, original artwork, 60 Hz modes, full HD-2D scene "
-                    "effects, free and first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
+                    "resolution matched to the display, a CRT television's colours, original artwork, 60 Hz modes, "
+                    "full HD-2D scene effects, free and first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
                     "vanilla 100% encounter rate and rewards."),
                  enhanced(false, false)});
     p.push_back({N_("Enhanced (Hard Mode)"),
                  N_("The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded vertical framing, "
-                    "9x resolution, a CRT television's colours, original artwork, 60 Hz modes, full HD-2D scene "
-                    "effects, free and first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
+                    "resolution matched to the display, a CRT television's colours, original artwork, 60 Hz modes, "
+                    "full HD-2D scene effects, free and first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
                     "Hard difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning."),
                  enhanced(true, false)});
     p.push_back({N_("Enhanced (Normal Mode, Undub)"),

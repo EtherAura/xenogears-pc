@@ -20,6 +20,7 @@ import argparse
 import bisect
 import hashlib
 import importlib.util
+import os
 import re
 import shutil
 import subprocess
@@ -170,6 +171,37 @@ def split_inputs(mod: Module, paths: Path) -> list[Path]:
     ]
 
 
+def uses_linkfill(segments: list) -> bool:
+    for segment in segments:
+        if isinstance(segment, dict):
+            kind = segment.get("type", "")
+            if uses_linkfill(segment.get("subsegments") or []):
+                return True
+        else:
+            kind = segment[1] if isinstance(segment, list) and len(segment) > 1 else ""
+        if str(kind).removeprefix(".") == "linkfill":
+            return True
+    return False
+
+
+def linkfill_source(configs: list[Path]) -> Path | None:
+    options = {}
+    enabled = False
+    for path in configs:
+        if path.is_file():
+            config = yaml.safe_load(path.read_bytes()) or {}
+            options.update(config.get("options", {}))
+            enabled = enabled or uses_linkfill(config.get("segments", []))
+
+    extensions = options.get("extensions_path")
+    if enabled and extensions is not None:
+        # Splat merges scalar options in config order and resolves paths from
+        # base_path relative to the first config's directory.
+        base = Path(os.path.normpath(configs[0].parent / options["base_path"]))
+        return Path(os.path.normpath(base / extensions)) / "linkfill.py"
+    return None
+
+
 def split(mod: Module, force: bool) -> tuple[Module, bool, str]:
     """Run splat for one module unless its inputs are unchanged."""
     paths = paths_yaml(mod)
@@ -183,7 +215,11 @@ def split(mod: Module, force: bool) -> tuple[Module, bool, str]:
         return mod, False, f"missing {retail.relative_to(ROOT)}; run tools/extract.py {mod.version}"
 
     h = hashlib.sha256(SPLAT_CACHE_VERSION.encode())
-    for f in configs + symbol_files:
+    inputs = configs + symbol_files
+    extension = linkfill_source(configs)
+    if extension is not None:
+        inputs.append(extension)
+    for f in inputs:
         h.update(f.name.encode())
         h.update(f.read_bytes() if f.is_file() else b"<missing>")
     with retail.open("rb") as target:
@@ -194,6 +230,8 @@ def split(mod: Module, force: bool) -> tuple[Module, bool, str]:
     if not force and stamp.is_file() and stamp.read_text() == key and (ROOT / mod.linker_script).is_file():
         return mod, True, "unchanged"
 
+    # A failed split can leave the old linker script but no assembly.
+    stamp.unlink(missing_ok=True)
     for f in symbol_files[:1]:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.touch()

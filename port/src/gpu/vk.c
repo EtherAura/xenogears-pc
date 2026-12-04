@@ -58,6 +58,8 @@ static void hiWideGrow(int rows);
 #define hiresInterlockFragSpv xgSpv_hires_interlock_frag
 #include "hires_wide.frag.spv.h"
 #define hiresWideFragSpv xgSpv_hires_wide_frag
+#include "hires_shared_interlock.frag.spv.h"
+#include "hires_shared_depth_interlock.frag.spv.h"
 #include "hires_wide_interlock.frag.spv.h"
 #define hiresWideInterlockFragSpv xgSpv_hires_wide_interlock_frag
 #include "hires_coarse.vert.spv.h"
@@ -98,6 +100,15 @@ static void hiWideGrow(int rows);
 #include "hires_wide_direct.frag.spv.h"
 #define hiresWideDirectFragSpv xgSpv_hires_wide_direct_frag
 #include "direct.comp.spv.h"
+#include "draw_direct.frag.spv.h"
+#include "draw_wide_direct.frag.spv.h"
+#include "direct_native.comp.spv.h"
+#include "hires_direct_coarse.frag.spv.h"
+#include "hires_direct_coarse_depth.frag.spv.h"
+#include "hires_wide_direct_coarse.frag.spv.h"
+#include "hires_wide_direct_coarse_depth.frag.spv.h"
+#include "direct_coarse.comp.spv.h"
+#include "direct_coarse_depth.comp.spv.h"
 #define directCompSpv xgSpv_direct_comp
 #include "hires_direct_depth.frag.spv.h"
 #include "hires_wide_direct_depth.frag.spv.h"
@@ -1284,8 +1295,8 @@ static void createSet(FrameCtx* f) {
 
 VkPipeline createPipeline(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int draw,
                                  VkFormat colorFormat) {
-    /* 7: the native draw with VRAM as its colour attachment (drawTile), optional like 3;
-     * 8: the wide draw with the wide target as its attachment (tileWidePass), optional like 4. */
+    /* 7: native draw with a colour attachment (drawTile or nativeDirect), optional like 3;
+     * 8: wide draw with a colour attachment (tileWidePass or nativeDirect), optional like 4. */
     int attached = draw == 0 || draw == 7 || draw == 8;
     if(draw==7)draw=3;
     if(draw==8)draw=4;
@@ -1380,12 +1391,36 @@ VkPipeline createPipeline(const uint32_t* vs, size_t vsSize, const uint32_t* fs,
  * thread's; the scene's own build passes `depth` to createHiPipelineDepth,
  * as it may run on a thread of its own: sceneBuild). */
 static int hiPipelineDepth;
+enum { HI_PIPELINE_SHARED = 7 };
+#define HI_SHARED_MIN_PAIRS 256u
+#define HI_SHARED_WIDE UINT32_C(0x40000000)
+#define HI_SHARED_BOTH UINT32_C(0x80000000)
+
+typedef struct {
+    int32_t scale, color;
+    int32_t viewport[2], wideArea[2], ditherOrigin[2], rasterScale, pad;
+    int32_t nativeDepthOrigin[2], nativeDepthSize[2];
+    int32_t wideDepthOrigin[2], wideDepthSize[2], nativeArea[2];
+} HiSharedConstants;
+_Static_assert(offsetof(HiSharedConstants, nativeDepthOrigin) == 40 &&
+               offsetof(HiSharedConstants, wideDepthOrigin) == 56 &&
+               offsetof(HiSharedConstants, nativeArea) == 72 &&
+               sizeof(HiSharedConstants) == 80, "hires.frag shared push constants");
+
+static struct {
+    VkPipelineLayout layout;
+    VkPipeline pipeline[2];
+    uint64_t nextPacket, packet;
+    int wideRetained;
+} hiShared;
 static VkPipeline makeHiPipeline(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int vertices,
-                                int depth, VkBool32 unitScale, VkSampleCountFlagBits samples) {
+                                int depth, VkBool32 unitScale, VkSampleCountFlagBits samples, VkBool32 priority) {
     /* 5: optional like 3, with the copy (R32_UINT) as its colour attachment (tileHiPass);
      * 6: the same with the scene's depth plane (R32_UINT) as a second one (tileHiDepthPass). */
     int attached = vertices == 5 ? 1 : vertices == 6 ? 2 : 0;
     if(attached)vertices=3;
+    int shared = vertices == HI_PIPELINE_SHARED;
+    if (shared) vertices = 3;
     int optional = vertices >= 3;
     if(optional)vertices-=2;
     VkShaderModule vm = shaderModule(vs, vsSize);
@@ -1403,6 +1438,8 @@ static VkPipeline makeHiPipeline(const uint32_t* vs, size_t vsSize, const uint32
     uint32_t sampleCount = (uint32_t)samples;
     VkSpecializationMapEntry sampleEntry = {1, 0, sizeof(sampleCount)};
     VkSpecializationInfo sampleSpec = {1, &sampleEntry, sizeof(sampleCount), &sampleCount};
+    VkSpecializationInfo prioritySpec = {1, &unitEntry, sizeof(priority), &priority};
+    if (priority) stages[0].pSpecializationInfo = &prioritySpec;
     if (unitScale) stages[1].pSpecializationInfo = &unitSpec;
     if (samples > VK_SAMPLE_COUNT_1_BIT) stages[1].pSpecializationInfo = &sampleSpec;
     VkVertexInputBindingDescription binding = {0, sizeof(HiVertex), VK_VERTEX_INPUT_RATE_VERTEX};
@@ -1458,6 +1495,11 @@ static VkPipeline makeHiPipeline(const uint32_t* vs, size_t vsSize, const uint32
     VkPipelineRenderingCreateInfo ri = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     ri.colorAttachmentCount = (uint32_t)attached;
     ri.pColorAttachmentFormats = colorFormats;
+    ri.depthAttachmentFormat = priority ? VK_FORMAT_D16_UNORM : VK_FORMAT_UNDEFINED;
+    VkPipelineDepthStencilStateCreateInfo depthState = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = priority, .depthWriteEnable = priority, .depthCompareOp = VK_COMPARE_OP_LESS,
+    };
     VkGraphicsPipelineCreateInfo gi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     gi.pNext = &ri;
     gi.stageCount = 2;
@@ -1467,9 +1509,10 @@ static VkPipeline makeHiPipeline(const uint32_t* vs, size_t vsSize, const uint32
     gi.pViewportState = &vp;
     gi.pRasterizationState = &rs;
     gi.pMultisampleState = &ms;
+    gi.pDepthStencilState = priority ? &depthState : NULL;
     gi.pColorBlendState = &cb;
     gi.pDynamicState = &ds;
-    gi.layout = vk.hiLayout;
+    gi.layout = shared ? hiShared.layout : vk.hiLayout;
     VkPipeline p = VK_NULL_HANDLE;
     VkResult result=vkCreateGraphicsPipelines(vk.device,VK_NULL_HANDLE,1,&gi,NULL,&p);
     if(!optional) { VK_CHECK(result); }
@@ -1483,13 +1526,41 @@ static VkPipeline makeHiPipeline(const uint32_t* vs, size_t vsSize, const uint32
 }
 VkPipeline createHiPipelineDepth(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize,
                                         int vertices, int depth) {
-    return makeHiPipeline(vs, vsSize, fs, fsSize, vertices, depth, VK_FALSE, VK_SAMPLE_COUNT_1_BIT);
+    return makeHiPipeline(vs, vsSize, fs, fsSize, vertices, depth, VK_FALSE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
 }
 
 static VkPipeline createHiPipeline(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int vertices) {
     return createHiPipelineDepth(vs, vsSize, fs, fsSize, vertices, hiPipelineDepth);
 }
 
+
+static void hiSharedInit(void) {
+    if (!vk.interlock || vk.limits.maxPerStageDescriptorStorageImages < 9 ||
+        vk.limits.maxDescriptorSetStorageImages < 9) return;
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(vk.physical, &props);
+    if (!envFlagOr("XG_VK_HI_SHARED", props.vendorID == 0x8086)) return;
+
+    VkDescriptorSetLayout sets[] = {vk.setLayout, vk.movieSetLayout, vk.movieSetLayout};
+    VkPushConstantRange push = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                0, sizeof(HiSharedConstants)};
+    VkPipelineLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 3, .pSetLayouts = sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
+    if (vkCreatePipelineLayout(vk.device, &layout, NULL, &hiShared.layout) != VK_SUCCESS) {
+        hiShared.layout = VK_NULL_HANDLE;
+        return;
+    }
+    hiShared.pipeline[0] = makeHiPipeline(hiresVertSpv, sizeof(hiresVertSpv),
+        xgSpv_hires_shared_interlock_frag, sizeof(xgSpv_hires_shared_interlock_frag),
+        HI_PIPELINE_SHARED, 0, VK_FALSE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
+    hiShared.pipeline[1] = makeHiPipeline(hiresDepthVertSpv, sizeof(hiresDepthVertSpv),
+        xgSpv_hires_shared_depth_interlock_frag, sizeof(xgSpv_hires_shared_depth_interlock_frag),
+        HI_PIPELINE_SHARED, 1, VK_FALSE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
+    if (!hiShared.pipeline[0] && !hiShared.pipeline[1]) {
+        vkDestroyPipelineLayout(vk.device, hiShared.layout, NULL);
+        hiShared.layout = VK_NULL_HANDLE;
+    }
+}
 
 /* ---- command recording ------------------------------------------------------------ */
 
@@ -1709,6 +1780,7 @@ static GpuVertex wideBuf[WIDE_MAX];
 static HiVertex hiBuf[HI_MAX];
 static HiVertex hiWideBuf[HI_MAX];
 static void drawHiBatch(FrameCtx* f, int wide);
+static void drawOrderedNative(FrameCtx* f, const GpuVertex* src, VkDeviceSize offset, uint32_t count, int wide);
 static void wideTouch(int x1);
 
 /* Vertex bytes the batch will still add at its end. */
@@ -1960,7 +2032,7 @@ static void drawWideBatch(FrameCtx* f) {
         VkDeviceSize offset=f->vertexUsed;
         memcpy(f->vertices.map+offset,wideBuf,(size_t)vk.wideCount*sizeof(GpuVertex));
         if(vk.tileWideDraw)tileWidePass(f,wideBuf,(uint32_t)(offset/sizeof(GpuVertex)),vk.wideCount);
-        else drawOrdered(f,wideBuf,sizeof(GpuVertex),offset,0,vk.wideCount,1,1,WIDE_W,WIDE_H,1,NULL,0,f->set,VK_NULL_HANDLE,NULL,NULL);
+        else drawOrderedNative(f,wideBuf,offset,vk.wideCount,1);
         f->vertexUsed+=(size_t)vk.wideCount*sizeof(GpuVertex);vk.wideCount=0;
         vk.wideScanned=0;vk.wideDependent=0;
         gtStop(f->cmd,q);return;
@@ -2020,8 +2092,11 @@ static int wideNativeIndependent(void) {
     return !vk.wideDependent;
 }
 
+static int drawHiSharedBatch(FrameCtx* f);
+
 static void finishBatch(int nativeOnly) {
     int keepWide = nativeOnly && wideIndependentOfNative();
+    if (hiShared.layout && keepWide && vk.hiWideCount) hiShared.wideRetained = 1;
     int keepWideNative = nativeOnly && wideNativeIndependent();
     if (!vk.rendering) {
         if (vk.device != VK_NULL_HANDLE) {
@@ -2042,7 +2117,8 @@ static void finishBatch(int nativeOnly) {
         if(vk.orderedEnabled && vk.tileDraw) {
             drawTile(f,vk.batchFirst,count);
         } else if(vk.orderedEnabled) {
-            drawOrdered(f,f->vertices.map+vk.batchFirst*sizeof(GpuVertex),sizeof(GpuVertex),0,vk.batchFirst,count,1,1,VRAM_W,VRAM_H,0,NULL,0,f->set,VK_NULL_HANDLE,NULL,NULL);
+            VkDeviceSize offset = (VkDeviceSize)vk.batchFirst * sizeof(GpuVertex);
+            drawOrderedNative(f, (const GpuVertex*)(f->vertices.map + offset), offset, count, 0);
         } else {
             VkRenderingInfo ri={.sType=VK_STRUCTURE_TYPE_RENDERING_INFO,
                 .renderArea={{0,0},{VRAM_W,VRAM_H}},.layerCount=1};
@@ -2062,6 +2138,7 @@ static void finishBatch(int nativeOnly) {
     vk.rendering=0;vk.needBarrier=1;
     resFlush(f);
     if (vk.wideCount && !keepWideNative) drawWideBatch(f);
+    if (hiShared.layout && !keepWide && drawHiSharedBatch(f)) return;
     if (vk.hiCount) drawHiBatch(f,0);
     if (vk.hiWideCount && !keepWide) drawHiBatch(f,1);
 }
@@ -2195,12 +2272,28 @@ static int deviceBuffer(VkBuffer* b, VkDeviceMemory* m, VkDeviceSize size, VkBuf
 static void hiDirectDestroy(void) {
     VkPipeline* pipelines[] = {&vk.direct.draw[0][0], &vk.direct.draw[1][0], &vk.direct.draw[0][1], &vk.direct.draw[1][1],
                                &vk.direct.copy[0], &vk.direct.copy[1],
+                               &vk.direct.nativeDraw[0], &vk.direct.nativeDraw[1], &vk.direct.nativeCopy,
                                &vk.direct.smoothDraw[0][0], &vk.direct.smoothDraw[1][0], &vk.direct.smoothDraw[0][1],
                                &vk.direct.smoothDraw[1][1], &vk.direct.smoothCopy[0], &vk.direct.smoothCopy[1]};
     for (size_t i = 0; i < sizeof(pipelines) / sizeof(*pipelines); i++) {
         if (*pipelines[i]) vkDestroyPipeline(vk.device, *pipelines[i], NULL);
         *pipelines[i] = VK_NULL_HANDLE;
     }
+    for (int depth = 0; depth < 2; depth++) {
+        if (vk.direct.coarseCopy[depth]) vkDestroyPipeline(vk.device, vk.direct.coarseCopy[depth], NULL);
+        for (int wide = 0; wide < 2; wide++) {
+            if (vk.direct.coarseDraw[wide][depth]) vkDestroyPipeline(vk.device, vk.direct.coarseDraw[wide][depth], NULL);
+        }
+    }
+    for (int smooth = 0; smooth < 2; smooth++) {
+        for (int wide = 0; wide < 2; wide++) {
+            for (int depth = 0; depth < 2; depth++) {
+                VkPipeline pipeline = vk.direct.priorityDraw[smooth][wide][depth];
+                if (pipeline) vkDestroyPipeline(vk.device, pipeline, NULL);
+            }
+        }
+    }
+    destroyImage(&vk.direct.priorityImage, &vk.direct.priorityMemory, &vk.direct.priorityView);
     if (vk.direct.copyLayout) vkDestroyPipelineLayout(vk.device, vk.direct.copyLayout, NULL);
     if (vk.direct.pool) vkDestroyDescriptorPool(vk.device, vk.direct.pool, NULL);
     if (vk.direct.setLayout) vkDestroyDescriptorSetLayout(vk.device, vk.direct.setLayout, NULL);
@@ -2208,9 +2301,83 @@ static void hiDirectDestroy(void) {
     destroyImage(&vk.direct.depthImage, &vk.direct.depthMemory, &vk.direct.depthView);
     for (size_t i = 0; i < sizeof(vk.direct.retired) / sizeof(vk.direct.retired[0]); i++)
         destroyImage(&vk.direct.retired[i].image, &vk.direct.retired[i].memory, &vk.direct.retired[i].view);
-    uint64_t passes = vk.direct.passes;
+    uint64_t passes = vk.direct.passes, priorityPasses = vk.direct.priorityPasses;
+    uint64_t coarsePasses = vk.direct.coarsePasses, nativePasses = vk.direct.nativePasses;
     memset(&vk.direct, 0, sizeof(vk.direct));
     vk.direct.passes = passes;
+    vk.direct.priorityPasses = priorityPasses;
+    vk.direct.coarsePasses = coarsePasses;
+    vk.direct.nativePasses = nativePasses;
+}
+
+static void hiPriorityMake(void) {
+    VkPhysicalDeviceProperties device;
+    vkGetPhysicalDeviceProperties(vk.physical, &device);
+    /* The extra depth attachment pays for itself on the Radeon ordered path.
+     * The override also allows comparing both variants on the same device. */
+    if (!envFlagOr("XG_VK_DIRECT_PRIORITY", device.vendorID == 0x1002)) return;
+    VkFormatProperties format;
+    vkGetPhysicalDeviceFormatProperties(vk.physical, VK_FORMAT_D16_UNORM, &format);
+    if (!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) return;
+    struct Stage { const uint32_t* code; size_t bytes; };
+#define PRIORITY_STAGE(name) {name, sizeof(name)}
+    static const struct Stage vertex[2][2][2] = {
+        {{PRIORITY_STAGE(hiresVertSpv), PRIORITY_STAGE(hiresDepthVertSpv)},
+         {PRIORITY_STAGE(hiresWideVertSpv), PRIORITY_STAGE(hiresWideDepthVertSpv)}},
+        {{PRIORITY_STAGE(xgSpv_hires_smooth_vert), PRIORITY_STAGE(xgSpv_hires_depth_smooth_vert)},
+         {PRIORITY_STAGE(xgSpv_hires_wide_smooth_vert), PRIORITY_STAGE(xgSpv_hires_wide_depth_smooth_vert)}},
+    };
+    static const struct Stage fragment[2][2][2] = {
+        {{PRIORITY_STAGE(hiresDirectFragSpv), PRIORITY_STAGE(xgSpv_hires_direct_depth_frag)},
+         {PRIORITY_STAGE(hiresWideDirectFragSpv), PRIORITY_STAGE(xgSpv_hires_wide_direct_depth_frag)}},
+        {{PRIORITY_STAGE(xgSpv_hires_direct_smooth_frag), PRIORITY_STAGE(xgSpv_hires_direct_depth_smooth_frag)},
+         {PRIORITY_STAGE(xgSpv_hires_wide_direct_smooth_frag), PRIORITY_STAGE(xgSpv_hires_wide_direct_depth_smooth_frag)}},
+    };
+#undef PRIORITY_STAGE
+    for (int smooth = 0; smooth < 2; smooth++) {
+        for (int wide = 0; wide < 2; wide++) {
+            for (int depth = 0; depth < 2; depth++) {
+                struct Stage v = vertex[smooth][wide][depth], f = fragment[smooth][wide][depth];
+                vk.direct.priorityDraw[smooth][wide][depth] = makeHiPipeline(
+                    v.code, v.bytes, f.code, f.bytes, depth ? 6 : 5, depth, VK_FALSE, VK_SAMPLE_COUNT_1_BIT, VK_TRUE);
+            }
+        }
+    }
+}
+
+static void hiDirectCoarseMake(void) {
+    vk.direct.coarseState = 1;
+    struct Stage { const uint32_t* code; size_t bytes; };
+#define COARSE_STAGE(name) {name, sizeof(name)}
+    static const struct Stage vertex[2][2] = {
+        {COARSE_STAGE(hiresCoarseVertSpv), COARSE_STAGE(hiresCoarseDepthVertSpv)},
+        {COARSE_STAGE(hiresWideCoarseVertSpv), COARSE_STAGE(hiresWideCoarseDepthVertSpv)},
+    };
+    static const struct Stage fragment[2][2] = {
+        {COARSE_STAGE(xgSpv_hires_direct_coarse_frag), COARSE_STAGE(xgSpv_hires_direct_coarse_depth_frag)},
+        {COARSE_STAGE(xgSpv_hires_wide_direct_coarse_frag), COARSE_STAGE(xgSpv_hires_wide_direct_coarse_depth_frag)},
+    };
+    static const struct Stage compute[2] = {
+        COARSE_STAGE(xgSpv_direct_coarse_comp), COARSE_STAGE(xgSpv_direct_coarse_depth_comp),
+    };
+#undef COARSE_STAGE
+    for (int depth = 0; depth < 2; depth++) {
+        VkShaderModule module = shaderModule(compute[depth].code, compute[depth].bytes);
+        VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = vk.direct.copyLayout};
+        ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = module, .pName = "main"};
+        VkResult result = vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &vk.direct.coarseCopy[depth]);
+        vkDestroyShaderModule(vk.device, module, NULL);
+        if (result != VK_SUCCESS) {
+            vkDestroyPipeline(vk.device, vk.direct.coarseCopy[depth], NULL);
+            vk.direct.coarseCopy[depth] = VK_NULL_HANDLE;
+            continue;
+        }
+        for (int wide = 0; wide < 2; wide++) {
+            struct Stage v = vertex[wide][depth], f = fragment[wide][depth];
+            vk.direct.coarseDraw[wide][depth] = createHiPipelineDepth(v.code, v.bytes, f.code, f.bytes, depth ? 6 : 5, depth);
+        }
+    }
 }
 
 /* With the ordered fallback's own pipelines (orderedMake). XG_VK_NO_DIRECT=1
@@ -2227,7 +2394,7 @@ static void hiDirectMake(void) {
         .bindingCount = 2, .pBindings = bindings};
     if (vkCreateDescriptorSetLayout(vk.device, &di, NULL, &vk.direct.setLayout) != VK_SUCCESS) vk.direct.setLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout sets[3] = {vk.setLayout, vk.direct.setLayout, vk.movieSetLayout};
-    VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 40};
+    VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 56};
     VkPipelineLayoutCreateInfo li = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     li.setLayoutCount = 3; li.pSetLayouts = sets;
     li.pushConstantRangeCount = 1; li.pPushConstantRanges = &range;
@@ -2277,7 +2444,28 @@ static void hiDirectMake(void) {
         gpuLog("vulkan: no direct passes on this device; every primitive takes the lists");
         return;
     }
+    VkPhysicalDeviceProperties device;
+    vkGetPhysicalDeviceProperties(vk.physical, &device);
+    bool radeon = device.vendorID == 0x1002;
+    if (envFlagOr("XG_VK_NATIVE_DIRECT", radeon)) {
+        vk.direct.nativeDraw[0] = createPipeline(drawVertSpv, sizeof(drawVertSpv),
+            xgSpv_draw_direct_frag, sizeof(xgSpv_draw_direct_frag), 7, VK_FORMAT_R32_UINT);
+        vk.direct.nativeDraw[1] = createPipeline(drawWideVertSpv, sizeof(drawWideVertSpv),
+            xgSpv_draw_wide_direct_frag, sizeof(xgSpv_draw_wide_direct_frag), 8, VK_FORMAT_R32_UINT);
+        VkShaderModule module = shaderModule(xgSpv_direct_native_comp, sizeof(xgSpv_direct_native_comp));
+        VkComputePipelineCreateInfo ci = {
+            .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = vk.direct.copyLayout,
+            .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                      .module = module, .pName = "main"},
+        };
+        if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &vk.direct.nativeCopy) != VK_SUCCESS)
+            vk.direct.nativeCopy = VK_NULL_HANDLE;
+        vkDestroyShaderModule(vk.device, module, NULL);
+    }
     vk.direct.state = 1;
+    hiPriorityMake();
+    vk.direct.coarseState = envFlagOr("XG_VK_DIRECT_COARSE", radeon) ? 0 : -1;
+    if (vk.direct.coarseState == 0 && hiresSceneScale()) hiDirectCoarseMake();
     vk.direct.smooth = vk.direct.smoothDraw[0][0] && vk.direct.smoothDraw[1][0] && vk.direct.smoothDraw[0][1] &&
                        vk.direct.smoothDraw[1][1] && vk.direct.smoothCopy[0] && vk.direct.smoothCopy[1] &&
                        vk.direct.draw[0][1] && vk.direct.draw[1][1] && vk.direct.copy[1];
@@ -2382,12 +2570,12 @@ static int orderedMake(void) {
         vk.tileHiDraw=createHiPipeline(hiresVertSpv,sizeof(hiresVertSpv),hires_tile_fragSpv,sizeof(hires_tile_fragSpv),5);
     if (vk.tileHiDraw && !vk.tileUnit[0][0])
         vk.tileUnit[0][0] = makeHiPipeline(hiresVertSpv, sizeof(hiresVertSpv),
-            hires_tile_fragSpv, sizeof(hires_tile_fragSpv), 5, 0, VK_TRUE, VK_SAMPLE_COUNT_1_BIT);
+            hires_tile_fragSpv, sizeof(hires_tile_fragSpv), 5, 0, VK_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
     if(others&&!vk.tileHiWideDraw)
         vk.tileHiWideDraw=createHiPipeline(hiresWideVertSpv,sizeof(hiresWideVertSpv),hires_wide_tile_fragSpv,sizeof(hires_wide_tile_fragSpv),5);
     if (vk.tileHiWideDraw && !vk.tileUnit[0][1])
         vk.tileUnit[0][1] = makeHiPipeline(hiresWideVertSpv, sizeof(hiresWideVertSpv),
-            hires_wide_tile_fragSpv, sizeof(hires_wide_tile_fragSpv), 5, 0, VK_TRUE, VK_SAMPLE_COUNT_1_BIT);
+            hires_wide_tile_fragSpv, sizeof(hires_wide_tile_fragSpv), 5, 0, VK_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
     VkShaderModule module=shaderModule(ordered_compSpv,sizeof(ordered_compSpv));
     VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage=(VkPipelineShaderStageCreateInfo){.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=module,.pName="main"};
@@ -2432,11 +2620,11 @@ int orderedDepthMake(void) {
         vk.tileHiDepthDraw=createHiPipeline(hiresDepthVertSpv,sizeof(hiresDepthVertSpv),hires_tile_depth_fragSpv,sizeof(hires_tile_depth_fragSpv),6);
         if (vk.tileHiDepthDraw && !vk.tileUnit[1][0])
             vk.tileUnit[1][0] = makeHiPipeline(hiresDepthVertSpv, sizeof(hiresDepthVertSpv),
-                hires_tile_depth_fragSpv, sizeof(hires_tile_depth_fragSpv), 6, 1, VK_TRUE, VK_SAMPLE_COUNT_1_BIT);
+                hires_tile_depth_fragSpv, sizeof(hires_tile_depth_fragSpv), 6, 1, VK_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
         vk.tileHiWideDepthDraw=createHiPipeline(hiresWideDepthVertSpv,sizeof(hiresWideDepthVertSpv),hires_wide_tile_depth_fragSpv,sizeof(hires_wide_tile_depth_fragSpv),6);
         if (vk.tileHiWideDepthDraw && !vk.tileUnit[1][1])
             vk.tileUnit[1][1] = makeHiPipeline(hiresWideDepthVertSpv, sizeof(hiresWideDepthVertSpv),
-                hires_wide_tile_depth_fragSpv, sizeof(hires_wide_tile_depth_fragSpv), 6, 1, VK_TRUE, VK_SAMPLE_COUNT_1_BIT);
+                hires_wide_tile_depth_fragSpv, sizeof(hires_wide_tile_depth_fragSpv), 6, 1, VK_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
         hiPipelineDepth=0;
         if(!vk.tileHiDepthDraw||!vk.tileHiWideDepthDraw) {
             if(vk.tileHiDepthDraw)vkDestroyPipeline(vk.device,vk.tileHiDepthDraw,NULL);
@@ -4118,6 +4306,8 @@ static int hiConfigure(int n, int color) {
     gvkGpuTimeReset();
     gvkHiEffectReset();
     deviceIdle(DEVICE_IDLE_FLUSH);
+    destroyImage(&vk.direct.priorityImage, &vk.direct.priorityMemory, &vk.direct.priorityView);
+    vk.direct.priorityW = vk.direct.priorityH = vk.direct.priorityRefused = 0;
     destroyImage(&vk.hiEffect,&vk.hiEffectMemory,&vk.hiEffectView);
     vk.hiEffectW=vk.hiEffectH=0;
     destroyImage(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView);
@@ -4296,6 +4486,25 @@ static uint32_t hiWriteSpanSample(FrameCtx* f, const TextureSample* sample, size
     return base;
 }
 
+static uint64_t hiSharedPackets[2][HI_MAX / 3];
+
+void gvkHiPacketBegin(void) {
+    hiShared.packet = ++hiShared.nextPacket;
+}
+
+void gvkHiPacketEnd(void) {
+    hiShared.packet = 0;
+}
+
+int gvkHiSharedEnabled(void) {
+    return hiShared.layout != VK_NULL_HANDLE;
+}
+
+static void hiSharedNote(int wide, uint32_t first, uint32_t count) {
+    if (!hiShared.layout) return;
+    for (uint32_t i = 0; i < count / 3; ++i) hiSharedPackets[wide][first / 3 + i] = hiShared.packet;
+}
+
 static void hiDrawTexture(const HiVertex* v, int n, int wide, const TextureSample* sample, int filter,
                           int captured, int face, const TextureSample* packMips) {
     if (vk.hiN == 0 || n <= 0 || (wide && vk.hiWide == VK_NULL_HANDLE)) return;
@@ -4387,6 +4596,7 @@ static void hiDrawTexture(const HiVertex* v, int n, int wide, const TextureSampl
         // role. Carry the separate, optionally resident lower mip chain.
         if (packMips) dst[k].wideEdge = mipRef;
     }
+    hiSharedNote(wide, wide ? vk.hiWideCount : vk.hiCount, (uint32_t)n);
     if (wide) vk.hiWideCount += (uint32_t)n; else vk.hiCount += (uint32_t)n;
 }
 void gvkHiDrawTexture(const HiVertex* v,int n,int wide,const TextureSample* sample,int filter) {hiDrawTexture(v,n,wide,sample,filter,0,0,NULL);}
@@ -4400,6 +4610,7 @@ int gvkHiSealFace(const HiVertex src[3], unsigned perimeter, int depth, int wide
     uint32_t* count = wide ? &vk.hiWideCount : &vk.hiCount;
     HiVertex* dst = (wide ? hiWideBuf : hiBuf) + *count;
     int n = gp0SealTriangle(src, dst, perimeter, depth);
+    hiSharedNote(wide, *count, (uint32_t)n);
     if (vk.orderedEnabled) noteFaceBounds(wide, *count, dst, n, 1);
     *count += n;
     return 1;
@@ -4799,7 +5010,7 @@ static VkPipeline hiMsaaCompileDraw(int samples, int ordered, int depth, int coa
     Stage vs = (ordered ? orderedVertex : vertex)[depth][coarse][wide];
     Stage fs = (ordered ? orderedFragment : fragment)[depth][coarse][wide];
     return makeHiPipeline(vs.code, vs.bytes, fs.code, fs.bytes, 3, depth, VK_FALSE,
-                          (VkSampleCountFlagBits)samples);
+                          (VkSampleCountFlagBits)samples, VK_FALSE);
 }
 
 /* Compile the saved settings during startup. The worker owns its results
@@ -5032,16 +5243,18 @@ static int hiDirectClass(const HiVertex* t) {
 }
 
 /* One scratch image (R32_UINT: a colour attachment the copy back reads). */
-static int hiDirectImage(int w, int h, VkImage* image, VkDeviceMemory* memory, VkImageView* view) {
+static int hiDirectImage(int w, int h, VkFormat format, VkImage* image, VkDeviceMemory* memory, VkImageView* view) {
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.imageType = VK_IMAGE_TYPE_2D;
-    ii.format = VK_FORMAT_R32_UINT;
+    ii.format = format;
     ii.extent = (VkExtent3D){(uint32_t)w, (uint32_t)h, 1};
     ii.mipLevels = 1;
     ii.arrayLayers = 1;
     ii.samples = VK_SAMPLE_COUNT_1_BIT;
     ii.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+    int priority = format == VK_FORMAT_D16_UNORM;
+    ii.usage = priority ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT :
+                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
     ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     *image = VK_NULL_HANDLE; *memory = VK_NULL_HANDLE; *view = VK_NULL_HANDLE;
@@ -5056,8 +5269,9 @@ static int hiDirectImage(int w, int h, VkImage* image, VkDeviceMemory* memory, V
         VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image = *image;
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        vi.format = VK_FORMAT_R32_UINT;
+        vi.format = format;
         vi.subresourceRange = colorRange;
+        if (priority) vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
         if (vkCreateImageView(vk.device, &vi, NULL, view) != VK_SUCCESS) *view = VK_NULL_HANDLE;
     }
     if (*view != VK_NULL_HANDLE) return 1;
@@ -5089,8 +5303,8 @@ static int hiDirectScratch(VkCommandBuffer cmd, int w, int h, int depth) {
     VkImage image, depthImage = VK_NULL_HANDLE;
     VkDeviceMemory memory, depthMemory = VK_NULL_HANDLE;
     VkImageView view, depthView = VK_NULL_HANDLE;
-    int made = hiDirectImage(w, h, &image, &memory, &view);
-    if (made && depth && !hiDirectImage(w, h, &depthImage, &depthMemory, &depthView)) made = 0;
+    int made = hiDirectImage(w, h, VK_FORMAT_R32_UINT, &image, &memory, &view);
+    if (made && depth && !hiDirectImage(w, h, VK_FORMAT_R32_UINT, &depthImage, &depthMemory, &depthView)) made = 0;
     if (!made || !hiDirectSet(view, depthView)) {
         destroyImage(&image, &memory, &view);
         destroyImage(&depthImage, &depthMemory, &depthView);
@@ -5115,11 +5329,130 @@ static int hiDirectScratch(VkCommandBuffer cmd, int w, int h, int depth) {
     return 1;
 }
 
+/* Actual scene depth is still stored in the R32_UINT colour attachment.
+ * This transient D16 image holds only the primitive rank. Reusing it for
+ * another pass clears the new pass's bounds before drawing. */
+static int hiPriorityScratch(VkCommandBuffer cmd, int w, int h) {
+    if (vk.direct.priorityW >= w && vk.direct.priorityH >= h) return 1;
+    if (vk.direct.priorityRefused) return 0;
+    int slot = 0;
+    if (vk.direct.priorityImage) {
+        int slots = (int)(sizeof(vk.direct.retired) / sizeof(*vk.direct.retired));
+        while (slot < slots && vk.direct.retired[slot].image != VK_NULL_HANDLE) slot++;
+        if (slot == slots) return 0;
+    }
+    w = ((w > vk.direct.priorityW ? w : vk.direct.priorityW) + 255) & ~255;
+    h = ((h > vk.direct.priorityH ? h : vk.direct.priorityH) + 255) & ~255;
+    VkImage image;
+    VkDeviceMemory memory;
+    VkImageView view;
+    if ((uint64_t)w * h * 2 > HI_DIRECT_BYTES / 2 || !hiDirectImage(w, h, VK_FORMAT_D16_UNORM, &image, &memory, &view)) {
+        vk.direct.priorityRefused = 1;
+        return 0;
+    }
+    if (vk.direct.priorityImage) {
+        vk.direct.retired[slot].image = vk.direct.priorityImage;
+        vk.direct.retired[slot].memory = vk.direct.priorityMemory;
+        vk.direct.retired[slot].view = vk.direct.priorityView;
+        vk.direct.retired[slot].pending = (1u << FRAMES) - 1;
+    }
+    vk.direct.priorityImage = image;
+    vk.direct.priorityMemory = memory;
+    vk.direct.priorityView = view;
+    vk.direct.priorityW = w;
+    vk.direct.priorityH = h;
+    VkImageMemoryBarrier2 barrier = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+        .dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        .dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = image,
+        .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1},
+    };
+    VkDependencyInfo dep = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier,
+    };
+    vkCmdPipelineBarrier2(cmd, &dep);
+    return 1;
+}
+
+/* The native shader's opaque and unchecked writes can use attachment
+ * ordering as the display copies do. A uint scratch word distinguishes all
+ * 16-bit native words, including 0xffff, from an untouched pixel. */
+static int nativeDirect(FrameCtx* f, const GpuVertex* v, VkDeviceSize offset, uint32_t count, int wide) {
+    int w = wide ? WIDE_W : VRAM_W, h = wide ? WIDE_H : VRAM_H;
+    OrderedBox box = orderedBatchBounds(v, sizeof(*v), count, 1, w, h, 0);
+    if (box.x0 >= box.x1 || box.y0 >= box.y1) return 1;
+    VkCommandBuffer cmd = f->cmd;
+    if (!hiDirectScratch(cmd, box.x1, box.y1, 0)) return 0;
+    fullBarrier(cmd);
+    VkRenderingAttachmentInfo color = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView = vk.direct.view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        .clearValue.color.uint32 = {UINT32_MAX, 0, 0, 0},
+    };
+    VkRenderingInfo ri = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+        .renderArea = {{box.x0, box.y0}, {(uint32_t)(box.x1 - box.x0), (uint32_t)(box.y1 - box.y0)}},
+        .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &color,
+    };
+    vkCmdBeginRendering(cmd, &ri);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.direct.nativeDraw[wide]);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.pipelineLayout, 0, 1, &f->set, 0, NULL);
+    vkCmdBindVertexBuffers(cmd, 0, 1, &f->vertices.buffer, &offset);
+    VkViewport viewport = {0, 0, (float)w, (float)h, 0, 1};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &ri.renderArea);
+    vkCmdDraw(cmd, count, 1, 0, 0);
+    vkCmdEndRendering(cmd);
+    fullBarrier(cmd);
+    struct { int32_t x, y, w, h; uint32_t wide, strips; } copy = {
+        box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0, (uint32_t)wide, 0,
+    };
+    VkDescriptorSet sets[2] = {f->set, vk.direct.set};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.direct.nativeCopy);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.direct.copyLayout, 0, 2, sets, 0, NULL);
+    vkCmdPushConstants(cmd, vk.direct.copyLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(copy), &copy);
+    vkCmdDispatch(cmd, ((uint32_t)copy.w + 7) / 8, ((uint32_t)copy.h + 7) / 8, 1);
+    fullBarrier(cmd);
+    vk.direct.nativePasses++;
+    return 1;
+}
+
+static int nativeDirectOpaque(const GpuVertex* v) {
+    return (v->mode & (DRAW_SEMI | DRAW_CHECK_MASK)) == 0;
+}
+
+static void drawOrderedNative(FrameCtx* f, const GpuVertex* src, VkDeviceSize offset, uint32_t count, int wide) {
+    enum { MIN_DIRECT_VERTICES = 12 };
+    int w = wide ? WIDE_W : VRAM_W, h = wide ? WIDE_H : VRAM_H;
+    if (count < MIN_DIRECT_VERTICES || !vk.direct.nativeDraw[wide] || !vk.direct.nativeCopy) {
+        drawOrdered(f, src, sizeof(*src), offset, 0, count, 1, 1, w, h, wide, NULL, 0, f->set, VK_NULL_HANDLE, NULL, NULL);
+        return;
+    }
+    for (uint32_t start = 0; start < count;) {
+        uint32_t end = start;
+        int direct = count - start >= 3 && nativeDirectOpaque(src + start);
+        while (count - end >= 3 && nativeDirectOpaque(src + end) == direct) end += 3;
+        if (count - end < 3) end = count; /* the rasterizer ignores incomplete triangles */
+        uint32_t n = end - start;
+        VkDeviceSize at = offset + (VkDeviceSize)start * sizeof(*src);
+        if (!direct || n < MIN_DIRECT_VERTICES || !nativeDirect(f, src + start, at, n, wide))
+            drawOrdered(f, src + start, sizeof(*src), at, 0, n, 1, 1, w, h, wide, NULL, 0, f->set, VK_NULL_HANDLE, NULL, NULL);
+        start = end;
+    }
+}
+
 /* What hiDirectSegment gathers of one pass's triangles for its box: as
  * tileHiBounds' general case (orderedBatchBounds within hiBatchScissor). */
 typedef struct {
     float lo[2], hi[2];
     int whole;    /* a vertex not finite, or with no positive W: the target */
+    int tinyW;    /* reject synthetic depths that could lose precision */
     int unclipped; /* a fill or resolved words: the shader's clip does not hold them */
     int left, top, right, bottom; /* the clip rectangles' union, 1x pixels, inclusive */
 } HiDirectBounds;
@@ -5132,6 +5465,7 @@ static void hiDirectNote(HiDirectBounds* b, const HiVertex* t) {
             b->lo[0] = fminf(b->lo[0], v->x); b->hi[0] = fmaxf(b->hi[0], v->x);
             b->lo[1] = fminf(b->lo[1], v->y); b->hi[1] = fmaxf(b->hi[1], v->y);
         }
+        if (v->w < 0.000244140625f) b->tinyW = 1;
         if (v->mode & (DRAW_FILL | DRAW_RESOLVED)) { b->unclipped = 1; continue; }
         int left = (int)(v->clipMin & 65535), top = (int)(v->clipMin >> 16);
         int right = (int)(v->clipMax & 65535), bottom = (int)(v->clipMax >> 16);
@@ -5170,7 +5504,7 @@ static OrderedBox hiDirectBox(const HiDirectBounds* b, int n, int w, int h) {
  * target's origin), so the triangles cover the pixels they cover there. */
 static void hiDirectPass(FrameCtx* f, VkDescriptorSet target, VkDescriptorSet depthSet, int wide, VkDeviceSize offset,
                          uint32_t count, OrderedBox box, int tw, int th, const HiDrawConstants* c, int strips,
-                         int smooth) {
+                         int smooth, int priority) {
     if (!count || box.x1 <= box.x0 || box.y1 <= box.y0) return;
     VkCommandBuffer cmd = f->cmd;
     int depth = depthSet != VK_NULL_HANDLE; /* its triangles give the scene a depth: the second image takes it */
@@ -5188,8 +5522,20 @@ static void hiDirectPass(FrameCtx* f, VkDescriptorSet target, VkDescriptorSet de
     ri.layerCount = 1;
     ri.colorAttachmentCount = depth ? 2 : 1;
     ri.pColorAttachments = color;
+    VkRenderingAttachmentInfo orderAttachment = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView = vk.direct.priorityView,
+        .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        .clearValue.depthStencil = {1.0f, 0},
+    };
+    if (priority) ri.pDepthAttachment = &orderAttachment;
     vkCmdBeginRendering(cmd, &ri);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, (smooth ? vk.direct.smoothDraw : vk.direct.draw)[wide][depth]);
+    const int coarse = c->rasterScale < c->n;
+    VkPipeline pipeline = coarse ? vk.direct.coarseDraw[wide][depth] : priority ? vk.direct.priorityDraw[smooth][wide][depth] :
+        (smooth ? vk.direct.smoothDraw : vk.direct.draw)[wide][depth];
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    if (priority) vk.direct.priorityPasses++;
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.hiLayout, 0, 1, &target, 0, NULL);
     vkCmdBindVertexBuffers(cmd, 0, 1, &f->vertices.buffer, &offset);
     VkViewport viewport = {0, 0, (float)tw, (float)th, 0, 1};
@@ -5199,16 +5545,17 @@ static void hiDirectPass(FrameCtx* f, VkDescriptorSet target, VkDescriptorSet de
     vkCmdDraw(cmd, count, 1, 0, 0);
     vkCmdEndRendering(cmd);
     fullBarrier(cmd);
-    struct { int32_t x, y, w, h; uint32_t wide, strips; int32_t depth[4]; } copy = {
+    struct { int32_t x, y, w, h; uint32_t wide, strips; int32_t depth[4], n, raster, ditherX, ditherY; } copy = {
         box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0, (uint32_t)wide, (uint32_t)strips,
-        {c->depthX, c->depthY, c->depthW, c->depthH}};
+        {c->depthX, c->depthY, c->depthW, c->depthH}, c->n, c->rasterScale, c->ditherX, c->ditherY};
     VkDescriptorSet sets[3] = {target, vk.direct.set, depthSet};
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, (smooth ? vk.direct.smoothCopy : vk.direct.copy)[depth]);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, (coarse ? vk.direct.coarseCopy : smooth ? vk.direct.smoothCopy : vk.direct.copy)[depth]);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.direct.copyLayout, 0, depth ? 3 : 2, sets, 0, NULL);
-    vkCmdPushConstants(cmd, vk.direct.copyLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, depth ? 40 : 24, &copy);
+    vkCmdPushConstants(cmd, vk.direct.copyLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, coarse ? 56 : depth ? 40 : 24, &copy);
     vkCmdDispatch(cmd, ((uint32_t)copy.w + 7) / 8, ((uint32_t)copy.h + 7) / 8, 1);
     fullBarrier(cmd);
     vk.direct.passes++;
+    if (coarse) vk.direct.coarsePasses++;
 }
 
 /* A segment: triangles of kinds 1 to 3 (hiDirectClass) in the batch's
@@ -5233,42 +5580,85 @@ static int hiDirectSegment(FrameCtx* f, VkDescriptorSet target, VkDescriptorSet 
                            VkDeviceSize offset, uint32_t triangles, const uint8_t* kind, int bw, int bh, int tw,
                            int th, const HiDrawConstants* c, int smooth) {
     HiDirectBounds bounds[2];
+    const int raster = c->rasterScale, coarse = raster < c->n;
+    if (coarse) smooth = 0;
     uint32_t count[2] = {0, 0};
+    int depth = depthSet != VK_NULL_HANDLE;
+    int canShare = !coarse && !smooth && vk.direct.priorityDraw[0][wide][depth];
     for (int i = 0; i < 2; i++)
-        bounds[i] = (HiDirectBounds){{INFINITY, INFINITY}, {-INFINITY, -INFINITY}, 0, 0, INT_MAX, INT_MAX, -1, -1};
+        bounds[i] = (HiDirectBounds){{INFINITY, INFINITY}, {-INFINITY, -INFINITY}, 0, 0, 0, INT_MAX, INT_MAX, -1, -1};
     for (uint32_t i = 0; i < triangles; i++) {
         int strip = (kind[i] & 3) == 3;
-        hiDirectNote(&bounds[strip], v + 3 * i);
+        const HiVertex* t = v + 3 * i;
+        /* A fill can uncover a pixel, and a feedback texture can see
+         * a face's new word in the same segment. Keep those passes apart. */
+        if (canShare && ((kind[i] & 3) == 1 ||
+            (strip && (t->sample[3] || ((t->mode & DRAW_TEXTURED) && ((t->tex >> 7) & 3u) >= 2u)))))
+            canShare = 0;
+        hiDirectNote(&bounds[strip], t);
         count[strip]++;
     }
     OrderedBox box[2];
     int w = 0, h = 0;
     for (int i = 0; i < 2; i++) {
-        box[i] = count[i] ? hiDirectBox(&bounds[i], c->n, bw, bh) : (OrderedBox){0, 0, 0, 0};
+        box[i] = count[i] ? hiDirectBox(&bounds[i], raster, bw / c->n * raster, bh / c->n * raster) : (OrderedBox){0, 0, 0, 0};
         if (box[i].x1 <= box[i].x0 || box[i].y1 <= box[i].y0) continue;
         if (box[i].x1 > w) w = box[i].x1;
         if (box[i].y1 > h) h = box[i].y1;
     }
     if (!w || !h) return 1; /* nothing of it inside its draw area */
     if (!hiDirectScratch(f->cmd, w, h, depthSet != VK_NULL_HANDLE)) return 0;
-    if (count[1]) {
-        /* The faces first, in order; the strips behind them, last to first. */
+    int facePriority = !coarse && count[0] >= 8 && !bounds[0].whole && !bounds[0].tinyW && vk.direct.priorityDraw[smooth][wide][depth];
+    int stripPriority = !coarse && count[1] >= 8 && !bounds[1].whole && !bounds[1].tinyW && vk.direct.priorityDraw[0][wide][depth];
+    if ((facePriority || stripPriority) && !hiPriorityScratch(f->cmd, w, h)) facePriority = stripPriority = 0;
+    if (count[1] || facePriority) {
+        /* Give the winning face or strip the nearest depth, so a pixel
+         * already written can reject later fragments. A discarded texel
+         * must leave depth alone, so the shader does not force early tests.
+         * With no depth attachment draw in the opposite order. */
         HiVertex* out = (HiVertex*)(f->vertices.map + offset);
-        uint32_t face = 0, strip = triangles;
-        for (uint32_t i = 0; i < triangles; i++)
-            memcpy(out + 3 * (size_t)((kind[i] & 3) == 3 ? --strip : face++), v + 3 * i, 3 * sizeof(*v));
+        uint32_t face = 0, strip = 0;
+        for (uint32_t i = 0; i < triangles; i++) {
+            uint32_t at;
+            if ((kind[i] & 3) == 3) {
+                at = stripPriority ? count[0] + strip : triangles - 1 - strip;
+                strip++;
+            } else {
+                at = facePriority ? count[0] - 1 - face : face;
+                face++;
+            }
+            memcpy(out + 3 * (size_t)at, v + 3 * i, 3 * sizeof(*v));
+        }
     }
-    /* (The strips are not smoothed: they fill what the faces left between them.) */
-    hiDirectPass(f, target, depthSet, wide, offset, count[0] * 3, box[0], tw, th, c, 0, smooth);
+    if (canShare && facePriority && stripPriority &&
+        box[0].x0 < box[0].x1 && box[0].y0 < box[0].y1 &&
+        box[1].x0 < box[1].x1 && box[1].y0 < box[1].y1) {
+        OrderedBox merged = {
+            box[0].x0 < box[1].x0 ? box[0].x0 : box[1].x0,
+            box[0].y0 < box[1].y0 ? box[0].y0 : box[1].y0,
+            w, h,
+        };
+        int64_t mergedPixels = (int64_t)(merged.x1 - merged.x0) * (merged.y1 - merged.y0);
+        int64_t separatePixels = (int64_t)(box[0].x1 - box[0].x0) * (box[0].y1 - box[0].y0) +
+                                 (int64_t)(box[1].x1 - box[1].x0) * (box[1].y1 - box[1].y0);
+        if (mergedPixels <= separatePixels) {
+            /* Every face already sorts before every strip in the scratch
+             * draw. The strip shader rejects coverage from older passes. */
+            hiDirectPass(f, target, depthSet, wide, offset, triangles * 3, merged, tw, th, c, 0, 0, 1);
+            return 1;
+        }
+    }
+    /* The strips fill what the faces left between them. */
+    if (coarse) { tw = c->targetW; th = c->targetH; }
+    hiDirectPass(f, target, depthSet, wide, offset, count[0] * 3, box[0], tw, th, c, 0, smooth, facePriority);
     hiDirectPass(f, target, depthSet, wide, offset + (VkDeviceSize)count[0] * 3 * sizeof(*v), count[1] * 3, box[1], tw,
-                 th, c, 1, 0);
+                 th, c, 1, 0, stripPriority);
     return 1;
 }
 
 /* A run of triangles on the lists' devices (a live batch's, drawHiBatch; a
- * replay's, vk_interpolation.c), at full raster scale and without
- * multisampling: its segments through direct passes, everything between
- * them through the lists, in the run's order. `count` vertices at `at` of
+ * replay's, vk_interpolation.c), without multisampling: its segments through
+ * direct passes, everything between them through the lists, in the run's order. `count` vertices at `at` of
  * the frame's buffer (v: the same ones) into target's copy (set 0 of the
  * passes: the frame's, or a replay canvas's), whose image is bw x bh; the
  * viewport tw x th and constants c as the lists take them; depthSet, the
@@ -5287,16 +5677,17 @@ static int hiDirectSegment(FrameCtx* f, VkDescriptorSet target, VkDescriptorSet 
 void hiDirectRun(FrameCtx* f, VkDescriptorSet target, VkDescriptorSet depthSet, int wide, const HiVertex* v,
                  VkDeviceSize at, uint32_t count, int tw, int th, int bw, int bh, const HiDrawConstants* c, int smooth) {
     static uint8_t kind[HI_MAX / 3];
-    int n = c->n;
+    int n = c->n, coarse = c->rasterScale < n;
     uint32_t triangles = count / 3;
     if (triangles > HI_MAX / 3) { /* (no run is: the batch buffers hold HI_MAX vertices) */
-        drawOrdered(f, v, sizeof(*v), at, 0, count, n, n, tw, th, wide ? 3 : 2, c, sizeof(*c), target, depthSet,
+        drawOrdered(f, v, sizeof(*v), at, 0, count, n, c->rasterScale, tw, th, wide ? 3 : 2, c, sizeof(*c), target, depthSet,
                     &c->depthX, NULL);
         return;
     }
     /* Bit 2: the triangle gives the scene a depth. A fill that did (none does) and, where the depth
      * passes were not made, any triangle that does: the lists. */
-    int depthPasses = vk.direct.draw[wide][1] != VK_NULL_HANDLE && vk.direct.copy[1] != VK_NULL_HANDLE;
+    int depthPasses = coarse ? vk.direct.coarseDraw[wide][1] && vk.direct.coarseCopy[1] :
+                               vk.direct.draw[wide][1] && vk.direct.copy[1];
     for (uint32_t i = 0; i < triangles; i++) {
         int k = hiDirectClass(v + 3 * i), deep = depthSet != VK_NULL_HANDLE && v[3 * i].z != SCENE_Z_NONE;
         kind[i] = (uint8_t)(!deep ? k : k >= 2 && depthPasses ? k | 4 : 0);
@@ -5316,11 +5707,160 @@ void hiDirectRun(FrameCtx* f, VkDescriptorSet target, VkDescriptorSet depthSet, 
         if (!kind[first] || end - first <= 2 ||
             !hiDirectSegment(f, target, deep ? depthSet : VK_NULL_HANDLE, wide, run, offset, end - first, kind + first,
                              bw < tw ? bw : tw, bh < th ? bh : th, tw, th, c, smooth))
-            drawOrdered(f, run, sizeof(*run), offset, 0, (end - first) * 3, n, n, tw, th, wide ? 3 : 2, c, sizeof(*c),
+            drawOrdered(f, run, sizeof(*run), offset, 0, (end - first) * 3, n, c->rasterScale, tw, th, wide ? 3 : 2, c, sizeof(*c),
                         target, depthSet, &c->depthX, NULL);
         first = end;
     }
     /* A trailing vertex or two (never a whole triangle) is the lists' to ignore, as before. */
+}
+
+/* The two write streams are independent only without high-res feedback.
+ * Interlock orders by framebuffer pixel, so separate raster shifts also
+ * need disjoint native color and depth footprints. */
+static int hiSharedBatchSafe(const HiVertex* vertices, uint32_t count, int wide) {
+    HiShiftBoxes shifts = {0};
+    for (uint32_t i = 0; i < count; i += 3) {
+        const HiVertex* v = vertices + i;
+        const uint32_t tpage = v->tex & 0xffffu;
+        if ((v->sample[3] & (INTERP_SAMPLE_CAPTURE | INTERP_SAMPLE_EVOLVING | INTERP_SAMPLE_NATIVE_CACHE)) ||
+            ((v->mode & DRAW_TEXTURED) && !v->sample[3] && ((tpage >> 7) & 3) >= 2 &&
+             (tpage & ~0x60u) != 0x8180u)) return 0;
+        if (wide && v->rasterShift) return 0;
+        for (int j = 0; j < 3; ++j) {
+            if (v[j].rasterShift != v->rasterShift || !isfinite(v[j].x) ||
+                !isfinite(v[j].y) || !isfinite(v[j].w) || v[j].w <= 0) return 0;
+        }
+        if (!wide && !hiShiftBoxesAdd(&shifts, v)) return 0;
+    }
+    return 1;
+}
+
+static int hiSharedVertex(const HiVertex* a, const HiVertex* b, uint32_t shift) {
+    int sx = rasterShiftX(a), sy = rasterShiftY(a);
+    if (a->rasterShift != shift || a->x + (float)sx != b->x || a->y + (float)sy != b->y ||
+        a->w != b->w || a->z != b->z || a->u != b->u || a->v != b->v || a->r != b->r || a->g != b->g || a->b != b->b ||
+        a->mode != b->mode || a->tex != b->tex || a->texWindow != b->texWindow || a->uvMin != b->uvMin || a->uvMax != b->uvMax ||
+        a->wideTex || b->wideTex || a->sample[3] || b->sample[3] || (a->mode & (DRAW_FILL | DRAW_RESOLVED)) ||
+        ((a->mode & DRAW_TEXTURED) && ((a->tex >> 7) & 3) >= 2)) return 0;
+
+    /* The wide frame can include margins, but must own the native clip's
+     * translated rectangle. Each copy still tests its own clip. */
+    return (int)(a->clipMin & 65535u) + sx >= (int)(b->clipMin & 65535u) &&
+           (int)(a->clipMin >> 16) + sy >= (int)(b->clipMin >> 16) &&
+           (int)(a->clipMax & 65535u) + sx <= (int)(b->clipMax & 65535u) &&
+           (int)(a->clipMax >> 16) + sy <= (int)(b->clipMax >> 16);
+}
+
+static void hiSharedCopy(HiVertex** to, const HiVertex* from, uint32_t count, uint32_t mode) {
+    memcpy(*to, from, (size_t)count * sizeof(*from));
+    if (mode) for (uint32_t i = 0; i < count; ++i) (*to)[i].mode |= mode;
+    *to += count;
+}
+
+static int drawHiSharedBatch(FrameCtx* f) {
+    static struct { uint32_t narrow, wide; } pairs[HI_MAX / 3];
+    int n = vk.hiN, depth = vk.scene.active;
+    uint32_t nc = vk.hiCount, wc = vk.hiWideCount;
+    if (n < 2 || nc < 3 * HI_SHARED_MIN_PAIRS || wc < 3 * HI_SHARED_MIN_PAIRS || nc % 3 || wc % 3 ||
+        vk.orderedEnabled || hiShared.wideRetained || !hiShared.pipeline[depth] ||
+        (depth && vk.scene.targets != 2) || !vk.hiWide || hiresSceneScaleNow() != n || hiresSceneMsaaNow() ||
+        (!(n & 1) && n >= 4 && hiresCoarseLarge())) return 0;
+
+    int ww = vk.hiWideW * n, wh = WIDE_H * n;
+    int nw = VRAM_W * n > ww ? VRAM_W * n : ww, nh = (VRAM_H + 256) * n;
+    if ((uint32_t)nw > vk.limits.maxFramebufferWidth || (uint32_t)wh > vk.limits.maxFramebufferHeight) return 0;
+    /* Reuse the exact viewport of each original full-resolution draw.
+     * Picking a different power of two can move perspective seam edges. */
+    int vw = hiViewportSize(ww), vh = hiViewportSize(wh);
+    if (hiViewportSize(nw) != vw || !hiSharedBatchSafe(hiBuf, nc, 0) || !hiSharedBatchSafe(hiWideBuf, wc, 1)) return 0;
+
+    uint32_t paired = 0, nextWide = 0;
+    for (uint32_t i = 0; i < nc; i += 3) {
+        uint64_t packet = hiSharedPackets[0][i / 3];
+        if (!packet) continue;
+        while (nextWide < wc && hiSharedPackets[1][nextWide / 3] < packet) nextWide += 3;
+        const HiVertex* a = hiBuf + i;
+        for (uint32_t j = nextWide; j < wc && hiSharedPackets[1][j / 3] == packet; j += 3) {
+            const HiVertex* b = hiWideBuf + j;
+            if (!hiSharedVertex(a, b, a->rasterShift) || !hiSharedVertex(a + 1, b + 1, a->rasterShift) ||
+                !hiSharedVertex(a + 2, b + 2, a->rasterShift)) continue;
+            pairs[paired].narrow = i;
+            pairs[paired++].wide = j;
+            nextWide = j + 3;
+            break;
+        }
+    }
+    /* Each pair removes one rasterized triangle. Keep the normal passes
+     * when this would save less than a quarter of their total triangles. */
+    if (paired < HI_SHARED_MIN_PAIRS || paired * 12 < nc + wc) return 0;
+
+    VkRect2D narrowClip = hiBatchScissor(hiBuf, nc, n, nw, nh);
+    VkRect2D wideClip = hiBatchScissor(hiWideBuf, wc, n, ww, wh);
+    VkRect2D clip;
+    if (!narrowClip.extent.width || !narrowClip.extent.height) clip = wideClip;
+    else if (!wideClip.extent.width || !wideClip.extent.height) clip = narrowClip;
+    else {
+        int nx = narrowClip.offset.x, ny = narrowClip.offset.y;
+        int wx = wideClip.offset.x, wy = wideClip.offset.y;
+        int nr = nx + (int)narrowClip.extent.width, nb = ny + (int)narrowClip.extent.height;
+        int wr = wx + (int)wideClip.extent.width, wb = wy + (int)wideClip.extent.height;
+        clip.offset = (VkOffset2D){nx < wx ? nx : wx, ny < wy ? ny : wy};
+        clip.extent = (VkExtent2D){(nr > wr ? nr : wr) - clip.offset.x, (nb > wb ? nb : wb) - clip.offset.y};
+    }
+    if (clip.offset.x < 0 || clip.offset.y < 0) return 0;
+
+    VkDeviceSize offset = f->vertexUsed;
+    HiVertex* dst = (HiVertex*)(f->vertices.map + offset);
+    uint32_t ni = 0, wi = 0;
+    for (uint32_t i = 0; i < paired; ++i) {
+        uint32_t a = pairs[i].narrow, b = pairs[i].wide;
+        /* Preserve submission order within each image. Twin triangles carry
+         * the wide clip in fields their indexed textures never read. */
+        hiSharedCopy(&dst, hiBuf + ni, a - ni, 0);
+        hiSharedCopy(&dst, hiWideBuf + wi, b - wi, HI_SHARED_WIDE);
+        hiSharedCopy(&dst, hiBuf + a, 3, HI_SHARED_BOTH);
+        for (int v = 0; v < 3; ++v) {
+            (dst - 3)[v].wideTex = hiWideBuf[b + v].clipMin;
+            (dst - 3)[v].wideEdge = hiWideBuf[b + v].clipMax;
+        }
+        ni = a + 3;
+        wi = b + 3;
+    }
+    hiSharedCopy(&dst, hiBuf + ni, nc - ni, 0);
+    hiSharedCopy(&dst, hiWideBuf + wi, wc - wi, HI_SHARED_WIDE);
+
+    HiSharedConstants c = {.scale = n, .color = vk.hiColor, .viewport = {vw, vh}, .wideArea = {ww, wh},
+                           .rasterScale = n, .nativeArea = {nw, nh}};
+    if (depth) {
+        sceneSets(f, SCENE_NARROW);
+        sceneSets(f, SCENE_WIDE);
+        VRect a = vk.scene.rect[SCENE_NARROW], b = vk.scene.rect[SCENE_WIDE];
+        c.nativeDepthOrigin[0] = a.x0 * n; c.nativeDepthOrigin[1] = a.y0 * n;
+        c.nativeDepthSize[0] = (a.x1 - a.x0 + 1) * n; c.nativeDepthSize[1] = (a.y1 - a.y0 + 1) * n;
+        c.wideDepthOrigin[0] = b.x0 * n; c.wideDepthOrigin[1] = b.y0 * n;
+        c.wideDepthSize[0] = (b.x1 - b.x0 + 1) * n; c.wideDepthSize[1] = (b.y1 - b.y0 + 1) * n;
+    }
+    VkCommandBuffer cmd = f->cmd;
+    rasterBarrier(cmd);
+    int query = gtStart(cmd, GT_HIRES);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hiShared.pipeline[depth]);
+    vkCmdBindVertexBuffers(cmd, 0, 1, &f->vertices.buffer, &offset);
+    VkDescriptorSet sets[] = {f->set, f->sceneDepthSet[SCENE_NARROW], f->sceneDepthSet[SCENE_WIDE]};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hiShared.layout, 0, depth ? 3 : 1, sets, 0, NULL);
+    VkViewport viewport = {0, 0, (float)vw, (float)vh, 0, 1};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .layerCount = 1, .renderArea = {{0, 0}, {nw, wh}}};
+    vkCmdBeginRendering(cmd, &ri);
+    vkCmdSetScissor(cmd, 0, 1, &clip);
+    vkCmdPushConstants(cmd, hiShared.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(c), &c);
+    uint32_t count = nc + wc - paired * 3;
+    vkCmdDraw(cmd, count, 1, 0, 0);
+    vkCmdEndRendering(cmd);
+    gtStop(cmd, query);
+    f->vertexUsed += (size_t)count * sizeof(HiVertex);
+    f->vertexUsed = (f->vertexUsed + sizeof(GpuVertex) - 1) / sizeof(GpuVertex) * sizeof(GpuVertex);
+    vk.hiCount = vk.hiWideCount = vk.hiWideScanned = vk.hiWideDependent = 0;
+    return 1;
 }
 
 static void drawHiBatch(FrameCtx* f, int wide) {
@@ -5341,6 +5881,7 @@ static void drawHiBatch(FrameCtx* f, int wide) {
         if ((uint32_t)rh > vk.limits.maxFramebufferHeight) rh = th;
     }
     if (wide) {
+        hiShared.wideRetained = 0;
         vk.hiWideCount = 0;
         vk.hiWideScanned = 0; vk.hiWideDependent = 0;
     } else {
@@ -5405,8 +5946,9 @@ static void drawHiBatch(FrameCtx* f, int wide) {
                     draw.rasterScale = raster;
                     draw.targetW = hiViewportSize(tw / n * raster);
                     draw.targetH = hiViewportSize(th / n * raster);
+                    if (vk.direct.state > 0 && vk.direct.coarseState == 0) hiDirectCoarseMake();
                 }
-                if (!coarse && vk.direct.state > 0)
+                if (vk.direct.state > 0 && (!coarse || (vk.direct.coarseDraw[wide][0] && vk.direct.coarseCopy[0])))
                     hiDirectRun(f, f->set, depthSet, wide, v, at, run, tw, th, wide ? vk.hiWideW * n : VRAM_W * n,
                                 wide ? vk.hiWideH * n : VRAM_H * n, &draw, hiresSceneEdgesNow());
                 else
@@ -6104,6 +6646,7 @@ int gvkInit(void* sdlWindow) {
     vi.image = vk.wide;
     VK_CHECK(vkCreateImageView(vk.device, &vi, NULL, &vk.wideView));
     createLayouts();
+    hiSharedInit();
     if (vk.interlock) hiMsaaPrepare(0, 0); /* this backend is already known */
     writeEffectSet();
     if (vk.interlock) {
@@ -6237,6 +6780,9 @@ void gvkShutdown(void) {
     }
     if(vk.orderedPasses)gpuLog("vulkan: ordered fallback %llu bounded passes",(unsigned long long)vk.orderedPasses);
     if(vk.tilePasses)gpuLog("vulkan: %llu tile image passes",(unsigned long long)vk.tilePasses);
+    if (vk.direct.priorityPasses) gpuLog("vulkan: %llu primitive-depth passes", (unsigned long long)vk.direct.priorityPasses);
+    if (vk.direct.coarsePasses) gpuLog("vulkan: %llu coarse direct passes", (unsigned long long)vk.direct.coarsePasses);
+    if (vk.direct.nativePasses) gpuLog("vulkan: %llu native direct passes", (unsigned long long)vk.direct.nativePasses);
     if(vk.direct.passes)gpuLog("vulkan: %llu direct passes beside the lists",(unsigned long long)vk.direct.passes);
     if(vk.env.stats)gpuLog("vulkan: %llu native batches, %llu submissions, %llu readbacks",(unsigned long long)vk.statBatches,
            (unsigned long long)vk.statSubmits,(unsigned long long)vk.statReadbacks);
@@ -6324,6 +6870,9 @@ void gvkShutdown(void) {
     vkDestroyBuffer(vk.device, vk.msaa.scratch, NULL);
     vkFreeMemory(vk.device, vk.msaa.memory, NULL);
     memset(&vk.msaa, 0, sizeof(vk.msaa));
+    for (int depth = 0; depth < 2; ++depth) vkDestroyPipeline(vk.device, hiShared.pipeline[depth], NULL);
+    vkDestroyPipelineLayout(vk.device, hiShared.layout, NULL);
+    memset(&hiShared, 0, sizeof(hiShared));
     vkDestroyPipelineLayout(vk.device, vk.hiLayout, NULL);
     destroyImage(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView);
     destroyImage(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView);

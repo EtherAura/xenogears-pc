@@ -1,0 +1,104 @@
+/* Exercise the native equipment menu's on-foot candidate builder. */
+#ifdef PLATFORM_PC
+#include <string.h>
+#include "main/dialog.h"
+#include "main/game_state.h"
+#include "main/memory.h"
+#include "menu/menu.h"
+
+enum {
+    PARTY_SLOT = 1, BILLY = 4, OTHER_CHARACTER = 1,
+    BILLY_MASK = 1 << BILLY, OTHER_MASK = 1 << OTHER_CHARACTER,
+    SUBSLOT = 1, MATCHING_TYPE = 4, OTHER_TYPE = 3,
+    EQUIPPED_ID = 70, OTHER_EQUIPPED_ID = 71, CANDIDATE_CAPACITY = 200,
+};
+
+static MenuWeaponStats weapons[OTHER_EQUIPPED_ID + 1] = {
+    [12] = { .m0_equipMask = BILLY_MASK | OTHER_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [13] = { .m0_equipMask = OTHER_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [14] = { .m0_equipMask = BILLY_MASK, .m6_slotType = { 5 } },
+    [49] = { .m0_equipMask = BILLY_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [50] = { .m0_equipMask = BILLY_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [51] = { .m0_equipMask = BILLY_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [52] = { .m0_equipMask = BILLY_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [53] = { .m0_equipMask = BILLY_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [54] = { .m0_equipMask = BILLY_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [55] = { .m0_equipMask = BILLY_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [56] = { .m0_equipMask = BILLY_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [57] = { .m0_equipMask = BILLY_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [58] = { .m0_equipMask = OTHER_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [59] = { .m0_equipMask = BILLY_MASK, .m6_slotType = { OTHER_TYPE, MATCHING_TYPE } },
+    [60] = { .m0_equipMask = BILLY_MASK | OTHER_MASK, .m6_slotType = { MATCHING_TYPE } },
+    [EQUIPPED_ID] = { .m6_slotType = { MATCHING_TYPE } },
+    [OTHER_EQUIPPED_ID] = { .m6_slotType = { OTHER_TYPE } },
+};
+static MenuAccessoryStats accessories[1];
+static MenuContext_330 itemData = { .m0_weaponStats = weapons, .m4_accessoryData = accessories };
+static MenuContext_33C drawFlags = { .m30_partyMemberId = { 0, BILLY, 0 } };
+static MenuContext_360 equipment = { .m29C_backup6A = { OTHER_EQUIPPED_ID, EQUIPPED_ID } };
+static MenuContext_434 equipMenu;
+static MenuContext menuContext = {
+    .m330_itemData = &itemData,
+    .m33C_drawFlags = &drawFlags,
+    .m360_equipment = &equipment,
+    .m434_equipMenu = &equipMenu,
+};
+
+GameState gameState;
+MenuContext* gMenuContext = &menuContext;
+u8 equipCandidateIds[CANDIDATE_CAPACITY];
+u8 equipCandidateCounts[CANDIDATE_CAPACITY];
+u16 menu2Bitmask[16] = { [BILLY] = BILLY_MASK, [OTHER_CHARACTER] = OTHER_MASK };
+u32 menu2Bitmask32[32];
+
+s32 buildEquipCandidateList(u8 slot, s32 page, s32 kind, u8 isSlot, u8 isGear);
+
+/* The builder draws the page after filtering. Supply headless presentation stubs. */
+static u16 textImage[0x3F6 / sizeof(u16)];
+static u8 emptyName[1];
+void* pcAllocTextImage(s32 size) { return textImage; }
+s32 freeHeap(void* ptr) { return 0; }
+u8* getWeaponName(s32 idx) { return emptyName; }
+u8* getAccessoryName(s32 idx) { return emptyName; }
+u8* getGearWeaponName(s32 idx) { return emptyName; }
+u8* getGearAccessoryName(s32 idx) { return emptyName; }
+void decodeCharacterCodes(u16* codes, u8* out, u32 count) { out[0] = 0; }
+s32 renderString(u8* text, u16* image, s16 width, s32 odd) { return 0; }
+void LoadImage(RECT* rect, void* data) {}
+s32 DrawSync(s32 mode) { return 0; }
+void initMenuContext_1DE0(MenuContext_4E0* label, s32 index, s32 startY, u8 mode) {}
+void setupCharacterNameLabel(MenuContext_4E0* label, u8 slot, u8 isGear, u8 pos) {}
+
+static int checks;
+#include "test/check.h"
+
+int main(void) {
+    static const u8 inventoryIds[] = { 60, 13, 49, 58, 50, 14, 59, 12, 57, 51, 56, 52, 55, 53, 54 };
+    static const u8 inventoryCounts[] = { 9, 8, 17, 6, 15, 4, 3, 2, 19, 10, 11, 12, 13, 14, 16 };
+    static const u8 weaponIds[CANDIDATE_CAPACITY] = { 49, 12 };
+    static const u8 weaponCounts[CANDIDATE_CAPACITY] = { 17, 2 };
+    static const u8 subslotIds[CANDIDATE_CAPACITY] = { 60, 50, 57, 51, 56, 52, 55, 53, 54 };
+    static const u8 subslotCounts[CANDIDATE_CAPACITY] = { 9, 15, 19, 10, 11, 12, 13, 14, 16 };
+    static const u8 empty[CANDIDATE_CAPACITY];
+
+    memcpy(gameState.m1D9C_inventory1Ids, inventoryIds, sizeof(inventoryIds));
+    memcpy(gameState.m1D38_inventory1Counts, inventoryCounts, sizeof(inventoryCounts));
+
+    CHECK(buildEquipCandidateList(PARTY_SLOT, 0, 0, 0, 0) == 0);
+    CHECK(memcmp(equipCandidateIds, weaponIds, sizeof(weaponIds)) == 0);
+    CHECK(memcmp(equipCandidateCounts, weaponCounts, sizeof(weaponCounts)) == 0);
+
+    CHECK(buildEquipCandidateList(PARTY_SLOT, 0, SUBSLOT, 1, 0) == 1);
+    CHECK(memcmp(equipCandidateIds, subslotIds, sizeof(subslotIds)) == 0);
+    CHECK(memcmp(equipCandidateCounts, subslotCounts, sizeof(subslotCounts)) == 0);
+
+    memset(gameState.m1D9C_inventory1Ids, 0, sizeof(gameState.m1D9C_inventory1Ids));
+    memset(gameState.m1D38_inventory1Counts, 0, sizeof(gameState.m1D38_inventory1Counts));
+    CHECK(buildEquipCandidateList(PARTY_SLOT, 0, SUBSLOT, 1, 0) == 0);
+    CHECK(memcmp(equipCandidateIds, empty, sizeof(empty)) == 0);
+    CHECK(memcmp(equipCandidateCounts, empty, sizeof(empty)) == 0);
+
+    printf("equip candidates: %d checks passed\n", checks);
+    return 0;
+}
+#endif

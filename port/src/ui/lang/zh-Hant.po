@@ -5795,6 +5795,14 @@ msgstr "玩家 2 的存檔"
 msgid "Player 1's save"
 msgstr "玩家 1 的存檔"
 
+#: port/src/ui/arena_save_label.h
+msgid "Side 1's save (COM)"
+msgstr "第 1 方的存檔 (COM)"
+
+#: port/src/ui/arena_save_label.h
+msgid "Side 2's save (COM)"
+msgstr "第 2 方的存檔 (COM)"
+
 #: port/src/ui/arena_saves.cpp
 msgid ""
 "Choose a save: the members come as it has them (levels, equipment, "
@@ -6732,8 +6740,12 @@ msgid "Cel 8x"
 msgstr "賽璐珞 8x"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Auto (from the window)"
-msgstr "自動（依視窗大小）"
+msgid "Auto (GPU limit)"
+msgstr "自動（GPU 上限）"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Fit to display"
+msgstr "配合顯示大小"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "1x (PS1 resolution)"
@@ -7618,12 +7630,12 @@ msgstr "強化（標準模式）"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, a CRT television's colours, original "
-"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
-"camera, Speedup, bug fixes, enemy info and battle retry, with vanilla 100% "
-"encounter rate and rewards."
+"vertical framing, resolution matched to the display, a CRT television's "
+"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free and "
+"first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
+"vanilla 100% encounter rate and rewards."
 msgstr ""
-"標準難度的強化配置：16:9 寬螢幕搭配擴展的垂直取景、9x 解析度、CRT 電視的色彩、原版美術、60 Hz 模式、完整的 HD-2D "
+"標準難度的強化配置：16:9 寬螢幕搭配擴展的垂直取景、配合顯示大小的解析度、CRT 電視的色彩、原版美術、60 Hz 模式、完整的 HD-2D "
 "畫面特效、自由鏡頭與第一人稱視角、加速、錯誤修正、敵人資訊與戰敗重試，遇敵率與獎勵維持原版的 100%。"
 
 #: port/src/ui/options.cpp
@@ -7633,12 +7645,13 @@ msgstr "強化（困難模式）"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, a CRT television's colours, original "
-"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
-"camera, Speedup, bug fixes, enemy info and battle retry, with Hard "
-"difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning."
+"vertical framing, resolution matched to the display, a CRT television's "
+"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free and "
+"first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
+"Hard difficulty, 26% encounter rate and 300% EXP, gold and deathblow "
+"learning."
 msgstr ""
-"困難難度的強化配置：16:9 寬螢幕搭配擴展的垂直取景、9x 解析度、CRT 電視的色彩、原版美術、60 Hz 模式、完整的 HD-2D "
+"困難難度的強化配置：16:9 寬螢幕搭配擴展的垂直取景、配合顯示大小的解析度、CRT 電視的色彩、原版美術、60 Hz 模式、完整的 HD-2D "
 "畫面特效、自由鏡頭與第一人稱視角、加速、錯誤修正、敵人資訊與戰敗重試，並採用困難難度、26% 遇敵率，以及 300% 的經驗值、金錢與必殺技習得。"
 
 #: port/src/ui/options.cpp
@@ -7964,8 +7977,9 @@ msgid "Render scale"
 msgstr "渲染比例"
 
 #: port/src/ui/sections.cpp
-msgid "1x uses the PS1 resolution. Auto adapts to the window."
-msgstr "1x 使用 PS1 的解析度。「自動」會依視窗調整。"
+msgid ""
+"1x uses the PS1 resolution. Fit to display adapts to the window size."
+msgstr "1x 使用 PS1 的解析度。「配合顯示大小」會依視窗大小調整解析度。"
 
 #: port/src/ui/sections.cpp
 msgid "PS1 resolution, with subpixel geometry in the displayed picture."
@@ -7984,9 +7998,12 @@ msgstr "以 %dx 的 PS1 解析度繪製於遊戲不會讀取的畫面副本中�
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Auto: as many times as the window's height holds PS1 lines (4x in a "
-"1868x965 window, 9x at 4K)."
-msgstr "自動：視窗高度可容納幾倍的 PS1 掃描線數就用幾倍（1868x965 的視窗為 4x，4K 為 9x）。"
+"Fits the window and can reduce the scale to meet the Auto GPU limit."
+msgstr "依視窗大小調整解析度，並可降低倍率以符合自動 GPU 上限。"
+
+#: port/src/ui/sections.cpp
+msgid "Fits the window within the GPU's resolution limits."
+msgstr "在 GPU 解析度限制內，依視窗大小調整解析度。"
 
 #: port/src/ui/sections.cpp
 msgctxt "display"
@@ -9625,13 +9642,11 @@ msgid ""
 "restore all bindings."
 msgstr "選擇按鍵或按鈕即可重新指派。「預設按鍵」與「預設手把對應」會還原所有對應。"
 
-#: port/src/ui/sections.cpp
-msgid "F1 menu"
-msgstr "F1 選單"
+#~ msgid "F1 menu"
+#~ msgstr "F1 選單"
 
-#: port/src/ui/sections.cpp
-msgid "Mouse controls"
-msgstr "滑鼠操作"
+#~ msgid "Mouse controls"
+#~ msgstr "滑鼠操作"
 
 #: port/src/ui/sections.cpp
 msgid ""

@@ -125,6 +125,21 @@ class ImageTests(unittest.TestCase):
 
 
 class SyntheticModuleTests(unittest.TestCase):
+    def test_unnamed_run_crosses_data_sections(self):
+        layout = V.Layout("synthetic", "fixture")
+        layout.ok = True
+        layout.sections = [(4096, 4, ".rodata", "fixture"), (4100, 4, ".data", "fixture")]
+        layout._sec_starts = [4096, 4100]
+        layout._starts = []
+
+        rec = V.compare_module("fixture", {"vram": 4096}, b"abcdefgh", b"abcXYfgh",
+                               layout, V.PortCopies(None), want_asm=False)
+
+        self.assertEqual(
+            [(row["section"], row["object"], row["offset"], row["bytes"]) for row in rec["data"]],
+            [(".rodata", "fixture", 3, 1), (".data", "fixture", 4, 1)],
+        )
+
     def test_shorter_module_keeps_prefix_edit(self):
         layout = V.Layout("synthetic", "synthetic")
         layout.ok = True

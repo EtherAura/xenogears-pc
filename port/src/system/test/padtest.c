@@ -14,8 +14,9 @@
 #include "test/env.h"
 #include "gpu/shaders/prompt.glsl"
 
+static uint32_t testVSyncCount;
 void hwSafePoint(void) {}
-uint32_t hwVSyncCount(void) { return 0; }
+uint32_t hwVSyncCount(void) { return testVSyncCount; }
 int slowdownLogVBlank(int64_t* n) { return 0; }
 int slowdownBiosMissed(void) { return 0; }
 /* the settings menu (system/uihooks.h): none here */
@@ -133,7 +134,7 @@ int main(int argc, char** argv) {
     if (strncmp(argv[2], "script", 6) == 0) {
         snprintf(path, sizeof(path), "%s/input.pad", argv[1]);
         FILE* f = fopen(path, "w");
-        CHECK(f != NULL && fprintf(f, "0 0080\n") > 0 && fclose(f) == 0);
+        CHECK(f != NULL && fprintf(f, "0 0080\n2 0000\n3 0040\n4 1020\n8 2000\n") > 0 && fclose(f) == 0);
         testSetEnv("XG_PAD_SCRIPT", path);
     }
     if (strcmp(argv[2], "script2") == 0) {
@@ -181,6 +182,31 @@ int main(int argc, char** argv) {
         CHECK(padStickDeadzone() == 0);
         padSelectProfile(1);
         CHECK(padStickDeadzone() == 95);
+
+        padSelectProfile(0);
+        padSetGamepadInput(4, PAD_INPUT_RIGHT_TRIGGER); /* Cross takes over the trigger on PlayStation. */
+        uint8_t first[8] = {0}, second[8] = {0};
+        CHECK(SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"));
+        InitPAD(first, sizeof(first), second, sizeof(second));
+        StartPAD();
+        padVBlank(); /* clear the startup input latch with both pads released */
+
+        CHECK(SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MAX));
+        CHECK(SDL_SetJoystickVirtualAxis(xj, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MAX));
+        SDL_UpdateJoysticks();
+        padVBlank();
+        /* The low button byte is active-low: L2, R2 and Cross are bits 0, 1 and 6. */
+        const uint8_t l2 = 0x01, r2 = 0x02, cross = 0x40;
+        const uint8_t triggerActions = l2 | r2 | cross;
+        CHECK((first[3] & triggerActions) == (l2 | r2));
+        CHECK((second[3] & triggerActions) == cross);
+
+        CHECK(SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN));
+        CHECK(SDL_SetJoystickVirtualAxis(xj, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN));
+        SDL_UpdateJoysticks();
+        padVBlank();
+        CHECK((first[3] & triggerActions) == triggerActions);
+        CHECK((second[3] & triggerActions) == triggerActions);
         printf("pad settings.ini (%s): %d checks passed\n", argv[2], checks);
         SDL_Quit(); return 0;
     }
@@ -301,6 +327,19 @@ int main(int argc, char** argv) {
             padSetKeyboardPort(0);
         } else {
             CHECK(buttons == 0x0080 && second[0] == 0xff);
+            testVSyncCount = 1;
+            padVBlank();
+            buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
+            CHECK(buttons == 0x0080);
+            testVSyncCount = 2;
+            padVBlank();
+            buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
+            CHECK(buttons == 0x0000);
+            /* Both crossed rows are due on this poll, while row 8 is still in the future. */
+            testVSyncCount = 6;
+            padVBlank();
+            buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
+            CHECK(buttons == 0x1020);
         }
         printf("pad scripted isolation (%s): %d checks passed\n", argv[2], checks);
         SDL_Quit(); return 0;
@@ -416,11 +455,76 @@ int main(int argc, char** argv) {
     /* An edit-profile selection does not change the active pad's prompts. */
     padSelectProfile(0);
     CHECK(padActionGlyph("cross")==PAD_GLYPH_A && padInputGlyph(SDL_GAMEPAD_BUTTON_EAST)==PAD_GLYPH_CIRCLE);
+
+    /* A late release from the previous pad leaves the Xbox supplying prompts. */
+    SDL_Event button = {0};
+    button.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    button.gbutton.button = SDL_GAMEPAD_BUTTON_SOUTH;
+    button.gbutton.down = true;
+    button.gbutton.which = ps;
+    padDeviceEvent(&button);
+    CHECK(padActionGlyph("cross") == PAD_GLYPH_CIRCLE && !strcmp(padActionLabel("cross"), "Circle"));
+    button.gbutton.which = xbox;
+    padDeviceEvent(&button);
+    CHECK(padActionGlyph("cross") == PAD_GLYPH_A && !strcmp(padActionLabel("cross"), "A"));
+    button.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+    button.gbutton.down = false;
+    button.gbutton.which = ps;
+    padDeviceEvent(&button);
+    CHECK(padActionGlyph("cross") == PAD_GLYPH_A && !strcmp(padActionLabel("cross"), "A"));
+    CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox);
+
     SDL_Event axis={0}; axis.type=SDL_EVENT_GAMEPAD_AXIS_MOTION;
     axis.gaxis.which=ps; axis.gaxis.axis=SDL_GAMEPAD_AXIS_LEFTX; axis.gaxis.value=8192;
     padDeviceEvent(&axis); CHECK(padActionGlyph("cross")==PAD_GLYPH_A);
     axis.gaxis.value=8193; padDeviceEvent(&axis); CHECK(padActionGlyph("cross")==PAD_GLYPH_CIRCLE);
     notify(SDL_EVENT_GAMEPAD_BUTTON_DOWN,xbox);
+    CHECK(padActionGlyph("cross") == PAD_GLYPH_A && !strcmp(padActionLabel("cross"), "A"));
+
+    /* Trigger pulls hand off prompts, and neutral events leave ownership alone. */
+    SDL_Event trigger = {0};
+    trigger.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    trigger.gaxis.which = ps;
+    trigger.gaxis.axis = SDL_GAMEPAD_AXIS_LEFT_TRIGGER;
+    trigger.gaxis.value = 16000;
+    padDeviceEvent(&trigger);
+    CHECK(padActionGlyph("cross") == PAD_GLYPH_CIRCLE);
+    trigger.gaxis.value = 0;
+    padDeviceEvent(&trigger);
+    CHECK(padActionGlyph("cross") == PAD_GLYPH_CIRCLE);
+    trigger.gaxis.which = xbox;
+    trigger.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    trigger.gaxis.value = 16000;
+    padDeviceEvent(&trigger);
+    CHECK(padActionGlyph("cross") == PAD_GLYPH_A);
+    trigger.gaxis.which = ps;
+    trigger.gaxis.axis = SDL_GAMEPAD_AXIS_LEFT_TRIGGER;
+    trigger.gaxis.value = 0;
+    padDeviceEvent(&trigger);
+    CHECK(padActionGlyph("cross") == PAD_GLYPH_A);
+
+    SDL_JoystickID extra = device("Extra gamepad", 0xc0de, 0x0001, "ps4");
+    CHECK(extra != 0 && extra != ps && extra != xbox);
+    notify(SDL_EVENT_GAMEPAD_ADDED, extra);
+    CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox);
+
+    button.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    button.gbutton.down = true;
+    button.gbutton.which = extra;
+    padDeviceEvent(&button);
+    CHECK(padActionGlyph("cross") == PAD_GLYPH_A && !strcmp(padActionLabel("cross"), "A"));
+    CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox);
+
+    notify(SDL_EVENT_GAMEPAD_BUTTON_DOWN, xbox);
+    CHECK(padActionGlyph("cross") == PAD_GLYPH_A && !strcmp(padActionLabel("cross"), "A"));
+    axis.gaxis.which = extra;
+    axis.gaxis.value = 30000;
+    padDeviceEvent(&axis);
+    CHECK(padActionGlyph("cross") == PAD_GLYPH_A && !strcmp(padActionLabel("cross"), "A"));
+    CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox);
+    notify(SDL_EVENT_GAMEPAD_REMOVED, extra);
+    CHECK(SDL_DetachVirtualJoystick(extra));
+
     /* All glyphs preserve the other packed dialogue plane and row padding. */
     for (int glyph=4;glyph<PAD_GLYPH_COUNT;++glyph) for (int odd=0;odd<2;++odd) {
         unsigned short pixels[13*5]; for (int i=0;i<13*5;++i) pixels[i]=0xa55a;
@@ -452,14 +556,23 @@ int main(int argc, char** argv) {
     SDL_SetJoystickVirtualAxis(xj, SDL_GAMEPAD_AXIS_LEFTX, 20000);
     SDL_UpdateJoysticks();
     CHECK(!padGamepadHeld(xbox, 3));
-    /* The instance ID changes on reconnect; the profile key must not. */
+    /* Removing the active PlayStation leaves the Xbox supplying prompts. */
+    CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox);
+    notify(SDL_EVENT_GAMEPAD_BUTTON_DOWN, ps);
+    CHECK(padActionGlyph("cross")==PAD_GLYPH_CIRCLE && !strcmp(padActionLabel("cross"),"Circle"));
     SDL_CloseJoystick(pj);
     CHECK(SDL_DetachVirtualJoystick(ps));
     notify(SDL_EVENT_GAMEPAD_REMOVED, ps);
     CHECK(padActionGlyph("cross")==PAD_GLYPH_A);
+    CHECK(!strcmp(padActionLabel("cross"), "A"));
+    CHECK(padProfileDevice(0) == 0 && padProfileDevice(1) == xbox);
+    /* On reconnect, prompts follow the first occupied slot before any input. */
     SDL_JoystickID again = device("Polish PlayStation", 0xc0de, 0x0001, "ps4");
     CHECK(again != 0 && again != ps);
     notify(SDL_EVENT_GAMEPAD_ADDED, again);
+    CHECK(padProfileDevice(0) == again && padProfileDevice(1) == xbox);
+    CHECK(padActionGlyph("cross")==PAD_GLYPH_CIRCLE && !strcmp(padActionLabel("cross"),"Circle"));
+    /* The saved profile also follows the device across instance IDs. */
     padSelectProfile(0);
     CHECK(padGamepadInput(4) == SDL_GAMEPAD_BUTTON_EAST && padStickDeadzone() == 25);
     if (strcmp(argv[2], "read") == 0) {

@@ -10,8 +10,9 @@ int settingsBool(const char* key, int def) { (void)key; return def; }
 void settingsSetInt(const char* key, int value) { (void)key; (void)value; }
 int settingsSave(void) { return 1; }
 void stateLateFinish(void) {}
-/* The branch-capture fixture supplies one live chunk and synthetic metadata. */
-static const StateChunkRef* captureChunk;
+/* Capture fixtures supply live chunks and synthetic metadata. */
+static const StateChunkRef* captureChunks;
+static int captureCount;
 static uint32_t captureVblank;
 
 /* Define rewind.c's callees here, even when the fixtures never reach them, not
@@ -24,10 +25,10 @@ static void notReached(const char* name) {
 int cpuTimingOn;
 void cpuTimeBegin(int kind) { (void)kind; notReached("cpuTimeBegin"); }
 void cpuTimeEnd(int kind) { (void)kind; notReached("cpuTimeEnd"); }
-int cdBootDiscNumber(void) { if (!captureChunk) notReached("cdBootDiscNumber"); return 1; }
-uint64_t spuOutputDumpFrames(void) { if (!captureChunk) notReached("spuOutputDumpFrames"); return 0; }
+int cdBootDiscNumber(void) { if (!captureChunks) notReached("cdBootDiscNumber"); return 1; }
+uint64_t spuOutputDumpFrames(void) { if (!captureChunks) notReached("spuOutputDumpFrames"); return 0; }
 void spuOutputPause(int on) { (void)on; notReached("spuOutputPause"); }
-uint32_t hwVSyncCount(void) { if (!captureChunk) notReached("hwVSyncCount"); return captureVblank; }
+uint32_t hwVSyncCount(void) { if (!captureChunks) notReached("hwVSyncCount"); return captureVblank; }
 void hwPausedFrame(void) { notReached("hwPausedFrame"); }
 void gpuPresentMenu(const char* shot) { (void)shot; notReached("gpuPresentMenu"); }
 void presentShowNote(const char* text) { (void)text; notReached("presentShowNote"); }
@@ -35,9 +36,9 @@ SDL_Scancode padKey(int button, int slot) { (void)button; (void)slot; notReached
 void padPumpEvents(void) { notReached("padPumpEvents"); }
 int stateAvailable(const char** why) { (void)why; notReached("stateAvailable"); return 0; }
 int stateListChunks(const StateChunkRef** chunks, int* count, int late) {
-    if (!captureChunk || !late) notReached("stateListChunks");
-    *chunks = captureChunk;
-    *count = 1;
+    if (!captureChunks || !late) notReached("stateListChunks");
+    *chunks = captureChunks;
+    *count = captureCount;
     return 1;
 }
 int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_t dumpFrames, char* why,
@@ -101,7 +102,8 @@ static int checkBranchCapture(void) {
     };
     rewindReset();
     CHECK(!packing.thread);
-    captureChunk = &chunk;
+    captureChunks = &chunk;
+    captureCount = 1;
     for (int i = 0; i < 3; i++) {
         chunk.data = frames[i];
         captureVblank = vblanks[i];
@@ -117,7 +119,8 @@ static int checkBranchCapture(void) {
     captureVblank = vblanks[3];
     rewindServe(REWIND_CAPTURE);
     rewindSettle();
-    captureChunk = NULL;
+    captureChunks = NULL;
+    captureCount = 0;
     CHECK(img.valid && img.count == 1 && img.c[0].size == sizeof(frames[3]));
     CHECK(!memcmp(img.c[0].data, frames[3], sizeof(frames[3])));
     CHECK(img.meta.vblank == vblanks[3]);
@@ -126,6 +129,108 @@ static int checkBranchCapture(void) {
         CHECK(img.valid && img.count == 1 && img.c[0].size == sizeof(frames[i]));
         CHECK(!memcmp(img.c[0].data, frames[i], sizeof(frames[i])));
         CHECK(img.meta.vblank == vblanks[i]);
+    }
+    CHECK(!stepBack());
+    return 0;
+}
+
+static int checkCaptureAfterReset(void) {
+    static const uint8_t frames[][4] = {
+        {1, 2, 3, 4},
+        {5, 6, 7, 8},
+        {9, 10, 11, 12},
+        {21, 22, 23, 24},
+        {25, 26, 27, 28},
+    };
+    static const uint32_t vblanks[] = {10, 12, 14, 30, 32};
+    StateChunkRef chunk = {
+        .tag = "test.live", .tagLen = sizeof("test.live") - 1,
+        .size = sizeof(frames[0]),
+    };
+    rewindReset();
+    CHECK(!packing.thread);
+    captureChunks = &chunk;
+    captureCount = 1;
+    for (int i = 0; i < 3; i++) {
+        chunk.data = frames[i];
+        captureVblank = vblanks[i];
+        rewindServe(REWIND_CAPTURE);
+        rewindSettle();
+    }
+    CHECK(stepBack());
+    CHECK(img.valid && img.count == 1 && img.c[0].size == chunk.size);
+    CHECK(!memcmp(img.c[0].data, frames[1], chunk.size));
+    CHECK(img.meta.vblank == vblanks[1] && ring.count == 1);
+
+    rewindReset();
+    CHECK(!stepBack());
+    chunk.data = frames[3];
+    captureVblank = vblanks[3];
+    rewindServe(REWIND_CAPTURE);
+    rewindSettle();
+    CHECK(img.valid && img.count == 1 && img.c[0].size == chunk.size);
+    CHECK(!memcmp(img.c[0].data, frames[3], chunk.size));
+    CHECK(img.meta.vblank == vblanks[3]);
+    CHECK(!stepBack());
+
+    chunk.data = frames[4];
+    captureVblank = vblanks[4];
+    rewindServe(REWIND_CAPTURE);
+    rewindSettle();
+    captureChunks = NULL;
+    captureCount = 0;
+    CHECK(stepBack());
+    CHECK(img.valid && img.count == 1 && img.c[0].size == chunk.size);
+    CHECK(img.c[0].tagLen == chunk.tagLen);
+    CHECK(!memcmp(img.c[0].tag, chunk.tag, chunk.tagLen));
+    CHECK(!memcmp(img.c[0].data, frames[3], chunk.size));
+    CHECK(img.meta.vblank == vblanks[3]);
+    CHECK(!stepBack());
+    return 0;
+}
+
+static int checkChangedChunkSet(void) {
+    static const uint8_t live[][4] = {
+        {1, 2, 3, 4},
+        {7, 8, 9, 10},
+        {13, 14, 15, 16},
+    };
+    static const uint8_t extra[][2] = {{5, 6}, {11, 12}};
+    static const uint32_t vblanks[] = {10, 12, 14};
+    static const int counts[] = {2, 2, 1};
+    StateChunkRef chunks[] = {
+        {.tag = "test.live", .tagLen = sizeof("test.live") - 1, .size = sizeof(live[0])},
+        {.tag = "test.extra", .tagLen = sizeof("test.extra") - 1, .size = sizeof(extra[0])},
+    };
+    rewindReset();
+    imageFree(); /* Discard the earlier budget fixture's synthetic image charge. */
+    CHECK(!packing.thread);
+    captureChunks = chunks;
+    for (int i = 0; i < 3; i++) {
+        chunks[0].data = live[i];
+        chunks[1].data = i < 2 ? extra[i] : NULL;
+        captureCount = counts[i];
+        captureVblank = vblanks[i];
+        rewindServe(REWIND_CAPTURE);
+        rewindSettle();
+    }
+    captureChunks = NULL;
+    captureCount = 0;
+
+    /* The whole-image step restores the dropped chunk before the older
+     * same-layout delta restores both chunks' earlier bytes. */
+    for (int i = 2; i >= 0; i--) {
+        if (i < 2) {
+            CHECK(stepBack());
+        }
+        CHECK(img.valid && img.count == counts[i]);
+        CHECK(img.meta.vblank == vblanks[i]);
+        for (int j = 0; j < counts[i]; j++) {
+            CHECK(img.c[j].tagLen == chunks[j].tagLen);
+            CHECK(!memcmp(img.c[j].tag, chunks[j].tag, chunks[j].tagLen));
+            CHECK(img.c[j].size == chunks[j].size);
+            CHECK(!memcmp(img.c[j].data, j == 0 ? live[i] : extra[i], chunks[j].size));
+        }
     }
     CHECK(!stepBack());
     return 0;
@@ -194,6 +299,84 @@ static int checkBudgetEviction(void) {
     CHECK(ring.count == 0 && ring.bytes == 0);
     CHECK(!stepBack());
     CHECK(img.meta.vblank == vblanks[1]);
+    return 0;
+}
+
+static int checkIntervalResetAndDisable(void) {
+    static const uint8_t frames[][4] = {{1, 2, 3, 4}, {1, 9, 3, 4}, {1, 9, 8, 4}};
+    StateChunkRef chunk = {
+        .tag = "test.live", .tagLen = sizeof("test.live") - 1,
+        .data = frames[0], .size = sizeof(frames[0]),
+    };
+    RewindStats stats;
+    rewindReset();
+    imageFree();
+    CHECK(cfg.interval == 2);
+    buf.size = 0;
+    put32(1);
+    packStart((Meta){10, 0, 1});
+    rewindStats(&stats);
+    CHECK(ring.count == 1 && ring.bytes > 0 && stats.kept == 2 / 60.0);
+
+    put32(2);
+    packStart((Meta){12, 0, 1});
+    /* The worker cannot collect its result into the ring. In sync mode,
+     * leave the pack queued so the setter drains it synchronously. */
+    if (packing.thread) {
+        packKick();
+        CHECK(packing.active);
+    }
+    CHECK(packing.hasDelta && ring.count == 1);
+    rewindSetInterval(5);
+    CHECK(ring.count == 0 && ring.bytes == 0);
+    rewindStats(&stats); /* Drain anything the setter left behind. */
+    CHECK(!packing.active && !packing.hasDelta);
+    CHECK(ring.count == 0 && ring.bytes == 0 && stats.kept == 0);
+
+    captureChunks = &chunk;
+    captureCount = 1;
+    captureVblank = 20;
+    rewindServe(REWIND_CAPTURE);
+    rewindSettle();
+    CHECK(img.valid && img.meta.vblank == 20 && ring.count == 0);
+    chunk.data = frames[1];
+    captureVblank = 25;
+    rewindServe(REWIND_CAPTURE);
+    rewindSettle();
+    captureChunks = NULL;
+    captureCount = 0;
+    rewindStats(&stats);
+    CHECK(stats.interval == 5 && stats.kept == 5 / 60.0);
+    CHECK(ring.count == 1 && ring.s[ring.head].meta.vblank == 20);
+
+    rewindSetOn(1);
+    captureChunks = &chunk;
+    captureCount = 1;
+    chunk.data = frames[2];
+    captureVblank = 30;
+    rewindServe(REWIND_CAPTURE);
+    settlePixels(1); /* Settle the capture and queue its delta for packing. */
+    CHECK(img.valid && img.count == 1 && img.bytes > 0 && img.c && img.refs);
+    CHECK(img.meta.vblank == 30 && img.c[0].size == sizeof(frames[2]));
+    CHECK(!memcmp(img.c[0].data, frames[2], sizeof(frames[2])));
+    CHECK(ring.count == 1 && ring.bytes > 0);
+    CHECK(packing.hasDelta && packing.d.size > 0 && !packing.active);
+    /* Only the main thread collects the result. Sync mode leaves the delta
+     * queued for the setter, while the worker may finish before it runs. */
+    if (packing.thread) {
+        packKick();
+        CHECK(packing.active && packing.hasDelta);
+    }
+    rewindSetOn(0);
+    CHECK(!cfg.on && !packing.active && !packing.hasDelta && !packing.step.packed);
+    CHECK(!pend.active && !run.haveCapture && ring.count == 0 && ring.bytes == 0);
+    CHECK(!img.valid && !img.count && !img.bytes && !img.c && !img.refs);
+
+    rewindSetOn(1);
+    CHECK(cfg.on && ring.count == 0 && ring.bytes == 0 && !img.valid);
+    CHECK(!stepBack());
+    captureChunks = NULL;
+    captureCount = 0;
     return 0;
 }
 
@@ -274,6 +457,9 @@ int main(int argc, char** argv) {
     if (checkUnchangedCapture()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkBudgetEviction()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkBranchCapture()) return 1;
+    if (envTestFlag("XG_REWIND_PACK_SYNC") && checkChangedChunkSet()) return 1;
+    if (envTestFlag("XG_REWIND_PACK_SYNC") && checkCaptureAfterReset()) return 1;
+    if (checkIntervalResetAndDisable()) return 1;
     rewindReset();
     /* Shutdown may encounter a just-started job and is idempotent before
      * SDL_Quit; the registered exit handler will run once more afterward. */

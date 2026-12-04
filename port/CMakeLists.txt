@@ -593,6 +593,8 @@ function(xg_gameplay_test name)
         GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS SDL3::SDL3)
 endfunction()
 
+xg_port_test(fieldcompasstest src/game/field/test/fieldcompasstest.c)
+
 # The field selector and the port GTE it calls, with a synthetic walkmesh.
 xg_gameplay_code(fieldwalkmesh_code "${XG_GAME_ROOT}/src/field/f_80078B5C.c")
 xg_port_test(fieldwalkmeshtest src/game/field/test/fieldwalkmeshtest.c
@@ -600,11 +602,65 @@ xg_port_test(fieldwalkmeshtest src/game/field/test/fieldwalkmeshtest.c
     src/gte/libgte.c src/gte/gte.c src/gte/precision.c
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
 
+# Field talk dispatch with synthetic actors and script slots.
+xg_gameplay_code(fieldaction_code "${XG_GAME_ROOT}/src/field/f_8008083C.c")
+xg_port_test(fieldactiontest src/game/field/test/fieldactiontest.c
+    $<TARGET_OBJECTS:fieldaction_code>
+    src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
+
+# Field-script flag predicates with the real opcode and operand readers.
+xg_gameplay_code(fieldflagbranch_code "${XG_GAME_ROOT}/src/field/f_800A19B0.c"
+    "${XG_GAME_ROOT}/src/field/f_800AA9DC.c")
+xg_port_test(fieldflagbranchtest src/game/field/test/fieldflagbranchtest.c
+    $<TARGET_OBJECTS:fieldflagbranch_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
 # The field/world-map encounter countdowns.
 xg_gameplay_code(gameplay_encounter_code "${XG_GAME_ROOT}/src/field/f_80078B5C.c" "${XG_GAME_ROOT}/src/worldmap/w_800736DC.c")
 # The world map's encounter timer asks for Perfect Works' half encounters and story mode (system/perfectworks.c).
 xg_gameplay_test(gameplay_encountertest SOURCES src/system/test/gameplaytest.c
     PORT src/system/perfectworks.c src/system/pwsig.c GAME gameplay_encounter_code)
+
+# Re-arming field dialogue choices with a reused window and actor.
+xg_gameplay_code(gameplay_fieldchoicereset_code "${XG_GAME_ROOT}/src/field/f_8009BB0C.c"
+    "${XG_GAME_ROOT}/src/field/f_8007DCF8.c" "${XG_GAME_ROOT}/src/main/dialog.c")
+xg_port_test(gameplay_fieldchoiceresettest src/system/test/fieldchoiceresettest.c
+    $<TARGET_OBJECTS:gameplay_fieldchoicereset_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Confirm an open field choice and read it back through the waiting opcode.
+xg_port_test(gameplay_fieldchoiceconfirmtest src/system/test/fieldchoiceconfirmtest.c
+    $<TARGET_OBJECTS:gameplay_fieldchoicereset_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
+        -Wl,--wrap=addDialogWindowsToOTSub2 -Wl,--wrap=updateAndRenderTextForDialogWindow)
+
+# Wrap an open field choice and check its absolute text highlight.
+xg_port_test(gameplay_fieldchoicewraptest src/system/test/fieldchoicewraptest.c
+    $<TARGET_OBJECTS:gameplay_fieldchoicereset_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
+        -Wl,--wrap=addDialogWindowsToOTSub2 -Wl,--wrap=updateAndRenderTextForDialogWindow)
+
+# Consumable recipient selection with synthetic party slots.
+xg_gameplay_code(gameplay_menuitemrecipient_code "${XG_GAME_ROOT}/src/menu/m_801D3674.c")
+xg_port_test(gameplay_menuitemrecipienttest src/system/test/menuitemrecipienttest.c
+    $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Consumable picker confirm and cancel with synthetic items and party state.
+xg_gameplay_code(gameplay_menuitempicker_code "${XG_GAME_ROOT}/src/menu/m_801D9F98.c"
+    "${XG_GAME_ROOT}/src/menu/m_801E3088.c" "${XG_GAME_ROOT}/src/menu/m_801C65F4.c")
+xg_port_test(gameplay_menuitempickertest src/system/test/menuitempickertest.c
+    $<TARGET_OBJECTS:gameplay_menuitempicker_code> $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
+    PORT src/system/pwmenu.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
+    -Wl,--wrap=menuDraw -Wl,--wrap=iniMenuContext364And380 -Wl,--wrap=processLoadSaveMenuSub7Sub0)
+
+# On-foot weapon candidate eligibility with synthetic inventory and equipment.
+xg_gameplay_code(gameplay_equipcandidates_code "${XG_GAME_ROOT}/src/menu/m_801DE29C.c"
+    "${XG_GAME_ROOT}/src/menu/m_801C65F4.c")
+xg_gameplay_test(gameplay_equipcandidatestest SOURCES src/system/test/equipcandidatestest.c
+    GAME gameplay_equipcandidates_code)
 
 # Ground location-entry decisions with synthetic exit rows and input edges.
 xg_gameplay_code(gameplay_worldmapentryinput_code "${XG_GAME_ROOT}/src/worldmap/w_800907F4.c")
@@ -621,18 +677,22 @@ xg_gameplay_code(gameplay_pwb_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/
     "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/pwb_battle.c")
 set(XG_PW_TEST_PORT src/system/perfectworks.c src/system/pwsig.c)
 
-# Enemy stats at battle load, native HP damage/healing, initial waits, turn eligibility, and Attack targets.
+# Enemy stats at battle load, native HP damage/healing, turn timing, and Attack and Item targets.
 xg_gameplay_code(gameplay_combat_code "${XG_GAME_ROOT}/src/battle_loader/bld_801E4048.c"
     "${XG_GAME_ROOT}/src/battle/b_80085350.c" "${XG_GAME_ROOT}/src/battle/b_80089B50.c"
     "${XG_GAME_ROOT}/src/battle/b_80079674.c" "${XG_GAME_ROOT}/src/battle/b_800769E8.c"
     "${XG_GAME_ROOT}/src/battle/b_80070E2C.c" "${XG_GAME_ROOT}/src/battle/b_800941A4.c"
     "${XG_GAME_ROOT}/src/battle/b_80083FF4.c" "${XG_GAME_ROOT}/src/battle/b_80080AE4.c")
+if(NOT WIN32)
+    target_sources(gameplay_combat_code PRIVATE "${XG_GAME_ROOT}/src/battle/b_8008B478.c")
+endif()
 xg_gameplay_test(gameplay_combattest SOURCES src/system/test/combattest.c PORT ${XG_PW_TEST_PORT}
     GAME gameplay_combat_code gameplay_pwb_code HOST src/gte/libgte.c)
 if(NOT WIN32)
     target_link_options(gameplay_combattest PRIVATE -Wl,--wrap=rand
         -Wl,--wrap=freeBattleVar1_AE -Wl,--wrap=freeBattleVar1_96
-        -Wl,--wrap=removeTargetSelectionCursors)
+        -Wl,--wrap=removeTargetSelectionCursors -Wl,--wrap=removeBillyWindow
+        -Wl,--wrap=battleRenderDebugAndMain)
 endif()
 
 # EXP and gold on the result screen.

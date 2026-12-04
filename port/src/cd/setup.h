@@ -43,6 +43,16 @@ int cdSetupDiscover(const char* region, const char* const* near, int count, char
 int cdSetupFindBios(const char* dir, char* out, size_t size);
 int cdSetupIsBios(const char* path);
 int cdVerifyCommand(int argc, char** argv, const char* region);
+#ifndef __ANDROID__
+enum { PLAYLIST_PATH_SIZE = 4096 };
+typedef struct CdPlaylist {
+    char paths[2][PLAYLIST_PATH_SIZE];
+    CdImageInfo info[2];
+} CdPlaylist;
+int cdIsPlaylist(const char* path);
+/* Resolve and verify in playlist order. A NULL region accepts either release. */
+int cdResolvePlaylist(const char* path, const char* region, CdPlaylist* pair);
+#endif
 /* Store paths independently of the working directory on the next launch. */
 int cdSetupPath(const char* path, char* out, size_t size);
 #endif

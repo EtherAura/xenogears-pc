@@ -713,10 +713,11 @@ class Runner:
 
         extras = build_extras(b)
         for t in PLAIN:
+            name = "field-compass" if t == "fieldcompasstest" else t
             if "extras" in TESTS[t] and not extras:
-                self.skip(t, "a build without the extras (XG_EXTRAS=OFF)")
+                self.skip(name, "a build without the extras (XG_EXTRAS=OFF)")
             else:
-                self.run(t, b / t)
+                self.run(name, b / t)
         self.run("gamedatatest", b / "gamedatatest", self.scratch("gamedata", "gamedatatest"))
         self.run("shaderpresettest", b / "shaderpresettest", self.scratch("shaderpresettest"))
         self.run("card_savechecktest", b / "card_savechecktest", self.scratch("card_savecheck", "card_savechecktest"))
@@ -741,6 +742,10 @@ class Runner:
         d = self.scratch("autoresolution-settings", "autoresolution-write", "autoresolution-reload") / "settings.ini"
         self.run("autoresolution-write", b / "autoresolutiontest", "write", d, target="autoresolutiontest")
         self.run("autoresolution-reload", b / "autoresolutiontest", "read", d, target="autoresolutiontest")
+
+        d = self.scratch("fit-resolution-settings", "fit-resolution-write", "fit-resolution-reload") / "settings.ini"
+        self.run("fit-resolution-write", b / "autoresolutiontest", "write-fit", d, target="autoresolutiontest")
+        self.run("fit-resolution-reload", b / "autoresolutiontest", "read-fit", d, target="autoresolutiontest")
 
         for t in SETTINGS:
             self.run(f"{t}-check", b / t, self.scratch(f"{t}/check", f"{t}-check"), "check", target=t)

@@ -3,7 +3,7 @@
 every key a row names and every key a preset sets is the table's, and a setting's row takes its
 label and its value names from it. CPU only, no window.
 
-    python tools/test_options_table.py --ver us|jp [--build DIR]
+    python tools/test_options_table.py --ver us|jp [--build DIR] [--menu-size-only]
 
 One fixture, built in <build>/options-table (removed when the run ends, passed or failed), by the
 machinery of tools/test_field_speed_ui.py (the ui target's flags, settings.c, gameplay.c,
@@ -47,9 +47,20 @@ Checks:
            its own setting, and the output apply callback sees the new ceiling and unchanged base.
   VSync    Display > Advanced previews and selects the saved wait mode, calls the setter once
            when changed, and reloads the synthetic preference written by the setter stub.
+  Subtitles  An unavailable saved video source previews Off and is selected again when eligible,
+             without changing any settings on either draw.
+  Menu sizes  Custom percentages preview verbatim. Each dropdown saves its own size, and the
+              two settings reload and restore independently.
+  Settings mode  The mode switch preserves saved settings and filters Search and stale routes.
+                 Both modes draw the same retained panes in synthetic game and restricted contexts.
+  No-disc Hotkeys  Configured pad labels use the pad translation context and keep their action
+                   pairings. English fallback, native glyphs and keyboard-only prompts still work.
+  Setup wizard  Performance sets render scale to 2x. Editing it to Fit to display persists
+                the choice while fullscreen stays On and its setter is never called.
 
 Negative controls: the fixture over a copy of a production file with one change must build, run to
 the end, and fail the named check (a control that does not build or run is a failure):
+  old-simple-filter  Simple hides the Save states, Memory cards and Extras sections
   missing-key    the table has no dialogue_backlog
   literal-label  sections.cpp's Dialogue backlog row is row("Backlog", "dialogue_backlog")
   drifted-names  sections.cpp's Colour row lists names of its own
@@ -81,6 +92,10 @@ OPTIONS, SECTIONS = fx.OPTIONS, fx.SECTIONS
 TABLE_FX = fx.COMMON + r"""
 #include <map>
 #include <vector>
+#ifdef MODE_PROBE
+#include <fstream>
+#include <iterator>
+#endif
 // The index's rows whose controls are drawn, and their drop-downs' entries.
 static std::map<size_t, std::vector<std::string>> entriesOf;
 static std::string holdPreview, holdSelected;
@@ -97,6 +112,16 @@ static bool pressEnter, modeCombo;
 static int modeClick = -1, modeItem;
 static std::string modePreview;
 static bool reportControls;
+static bool subtitleCombo;
+static std::string subtitlePreview;
+static std::vector<std::string> subtitleSelected;
+static int savedPairComparison;
+static int videoModeCalls, videoImageCalls, captionCalls;
+static bool reportPanes, statesAvailable, cardInUse;
+static int extrasFallbackCalls;
+static std::vector<bool> paneDisabled;
+static bool hotkeysTable, localizedPad, nativePad, havePad;
+static std::vector<std::string> hotkeyCells;
 #endif
 static bool drawn() {
     using namespace menu::opt;
@@ -109,9 +134,11 @@ namespace skin {
 bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
 #ifdef MODE_PROBE
     if (reportControls) printf("control\t%s\t%s\n", id, preview);
+    subtitleCombo = strcmp(id, "##subtitles") == 0;
+    if (subtitleCombo) subtitlePreview = preview;
     modeCombo = menu::opt::mode == menu::opt::MODE_NORMAL && !strcmp(id, "##settings_mode");
     if (modeCombo) modePreview = preview;
-    return modeCombo;
+    return modeCombo || subtitleCombo;
 #else
     holdCombo = drawn() && strcmp(id, "##text_hold_fast") == 0;
     if (holdCombo) holdPreview = preview;
@@ -122,6 +149,10 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
 }
 bool comboItem(const char* label, bool selected) {
 #ifdef MODE_PROBE
+    if (subtitleCombo) {
+        if (selected) subtitleSelected.push_back(label);
+        return false;
+    }
     return modeCombo && modeItem++ == modeClick;
 #else
     if (drawn()) entriesOf[menu::opt::entries.size() - 1].push_back(label);
@@ -133,7 +164,12 @@ bool comboItem(const char* label, bool selected) {
     return holdCombo && holdItem++ == holdClick;
 #endif
 }
-void endCombo() { holdCombo = waitCombo = false; }
+void endCombo() {
+    holdCombo = waitCombo = false;
+#ifdef MODE_PROBE
+    subtitleCombo = false;
+#endif
+}
 bool sliderInt(const char* id, int* value, int lo, int hi, const char* format, ImGuiSliderFlags, int) {
     if (!audioProbe || strcmp(id, "##latency_max") != 0) return false;
     printf("audio-slider\t%s\t%s\t%d\t%d\t%d\t%s\n",
@@ -144,8 +180,9 @@ bool sliderInt(const char* id, int* value, int lo, int hi, const char* format, I
 }
 }
 namespace ImGui {
-bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) {
+bool BeginTable([[maybe_unused]] const char* id, int, ImGuiTableFlags, const ImVec2&, float) {
 #ifdef MODE_PROBE
+    hotkeysTable = strcmp(id, "menu_hotkeys") == 0;
     return true;
 #else
     return audioProbe || drawn();
@@ -155,13 +192,52 @@ bool IsItemDeactivatedAfterEdit() { return false; }
 #ifdef MODE_PROBE
 bool InputTextWithHint(const char* id, const char*, char*, size_t, ImGuiInputTextFlags,
                        ImGuiInputTextCallback, void*) { return pressEnter && !strcmp(id, "##query"); }
+void TextUnformatted(const char* text, const char*) {
+    if (reportPanes) printf("pane_text\t%s\n", text);
+}
+void BeginDisabled(bool disabled) {
+    if (reportPanes) paneDisabled.push_back(disabled || (!paneDisabled.empty() && paneDisabled.back()));
+}
+void EndDisabled() {
+    if (reportPanes) paneDisabled.pop_back();
+}
+bool Button(const char* label, const ImVec2&) {
+    if (reportPanes && !strcmp(label, "Default image"))
+        printf("pane_text\tDefault image disabled=%d\n", !paneDisabled.empty() && paneDisabled.back());
+    return false;
+}
+ImGuiContext* GetCurrentContext() {
+    static ImGuiContext* context = (ImGuiContext*)calloc(1, sizeof(ImGuiContext));
+    return context;
+}
+ImDrawList* GetWindowDrawList() {
+    static ImDrawList list(nullptr);
+    return &list;
+}
 #endif
 ImGuiStyle& GetStyle() { static ImGuiStyle* s = (ImGuiStyle*)calloc(1, sizeof(ImGuiStyle)); return *s; }
 ImGuiIO& GetIO() { static ImGuiIO* io = (ImGuiIO*)calloc(1, sizeof(ImGuiIO)); return *io; }
 }
+#ifdef MODE_PROBE
+void wrappedText(const char* fmt, ...) {
+    if (!hotkeysTable) return;
+    char text[256];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(text, sizeof text, fmt, args);
+    va_end(args);
+    hotkeyCells.emplace_back(text);
+}
+#endif
 namespace menu {
 void hint(const char*, ...) {}
 void overrideNote(const char*) {}
+#ifdef MODE_PROBE
+void textLines(const char* text) {
+    if (reportPanes) printf("pane_text\t%s\n", text);
+}
+void arenaFallback(void (*)()) { ++extrasFallbackCalls; }
+#endif
 }
 extern "C" {
 const char* presentAspectText(void) { return "4:3tv"; }
@@ -185,6 +261,44 @@ void hwSetSpinWait(int on) {
     settingsSet("vsync_wait", on ? "spin" : "sleep");
 }
 #ifdef MODE_PROBE
+const char* padConfirmButton(void) { return "circle"; }
+const char* padCancelButton(void) { return "cross"; }
+const char* padActionLabel(const char* button) {
+    if (!havePad) return nullptr;
+    if (strcmp(button, "circle") == 0) return "Back";
+    if (strcmp(button, "cross") == 0) return "Circle";
+    if (strcmp(button, "start") == 0) return "Start";
+    return nullptr;
+}
+const char* l10nTextIn(const char* context, const char* english) {
+    if (localizedPad && english && strcmp(context, "pad") == 0) {
+        if (strcmp(english, "Back") == 0) return "Bouton retour";
+        if (strcmp(english, "Circle") == 0) return "Rond";
+        if (strcmp(english, "Start") == 0) return "Bouton démarrer";
+    }
+    return english;
+}
+Card cards[2]{};
+int stateAvailable(const char** why) {
+    if (!statesAvailable) *why = "Synthetic unavailable state";
+    return statesAvailable;
+}
+int stateSelectedSlot() { return 1; }
+void rewindStats(RewindStats* stats) { *stats = {}; }
+int cardBusy(int) { return cardInUse; }
+const char* movieVideoSource(int disc) {
+    if (disc == 1) return settingsGet("movie_image1");
+    if (disc == 2) return settingsGet("movie_image2");
+    return nullptr;
+}
+int movieVideoProbe(const char* path) {
+    if (!strcmp(path, "saved-one") || !strcmp(path, "saved-two")) return savedPairComparison;
+    return !strcmp(path, "other-one") || !strcmp(path, "other-two");
+}
+int regionalSubtitlesEnabled(void) { return settingsInt("cutscene_subtitles", 0); }
+void movieVideoSetMode(int) { ++videoModeCalls; }
+void movieVideoSetImages(const char*, const char*) { ++videoImageCalls; }
+void regionalSetSubtitles(int) { ++captionCalls; }
 const PortDataReport* portDataReport(void) { static PortDataReport report{}; return &report; }
 const char* gameTextOtherRegion(void) {
 #if defined(VERSION_US)
@@ -201,12 +315,85 @@ static std::string clean(std::string s) {
 }
 #ifdef MODE_PROBE
 namespace menu { @SECTION_DATA@ }
+namespace skin {
+bool native() { return nativePad; }
+const char* actionGlyph(const char* button) {
+    if (strcmp(button, "circle") == 0) return "O";
+    if (strcmp(button, "cross") == 0) return "X";
+    if (strcmp(button, "start") == 0) return ">";
+    return nullptr;
+}
+}
+
+static int hotkeysProbe() {
+    menu::setup.noDisc = true;
+    for (int layout = 0; layout < 4; ++layout) {
+        localizedPad = layout != 0;
+        nativePad = layout == 2;
+        havePad = layout < 2;
+        hotkeyCells.clear();
+        menu::hotkeysSection();
+        for (size_t i = 1; i < hotkeyCells.size(); i += 2) {
+            const auto& action = hotkeyCells[i];
+            if (action == "choose" || action == "back; from the list, leave this menu")
+                printf("%d\t%s\t%s\n", layout, action.c_str(), hotkeyCells[i - 1].c_str());
+        }
+    }
+    return 0;
+}
+
+static std::string subtitleIniBytes() {
+    std::ifstream in(getenv("XG_SETTINGS"), std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+static int subtitleProbe() {
+    menu::images = {
+        {"Saved translation", {"saved-one", "saved-two"}, 3},
+        {"Other translation", {"other-one", "other-two"}, 3},
+    };
+    menu::imagesRead = true;
+    const std::string original = subtitleIniBytes();
+    for (int comparison : {0, 1}) {
+        savedPairComparison = comparison;
+        subtitlePreview.clear();
+        subtitleSelected.clear();
+        menu::subtitleTrackRow();
+        printf("subtitles\t%d\t%s", comparison, subtitlePreview.c_str());
+        for (const auto& label : subtitleSelected) printf("\t%s", label.c_str());
+        printf("\nsettings\t%s\t%s\t%s\t%s\n",
+               menu::setting("cutscene_subtitles"), menu::setting("movie_video"),
+               menu::setting("movie_image1"), menu::setting("movie_image2"));
+        printf("writes\t%d\t%d\t%d\t%d\n",
+               videoModeCalls, videoImageCalls, captionCalls, subtitleIniBytes() != original);
+    }
+    return 0;
+}
+
 static void search(const char* words) {
     using namespace menu::opt;
     snprintf(query, sizeof query, "%s", words);
     pressEnter = true;
     menu::drawSection(menu::SEARCH);
     pressEnter = false;
+}
+
+static void retainedPanes() {
+    using namespace menu;
+    for (const char* context : {"running", "restricted", "no disc"}) {
+        setup.noDisc = strcmp(context, "no disc") == 0;
+        statesAvailable = strcmp(context, "running") == 0;
+        cardInUse = strcmp(context, "restricted") == 0;
+        for (int section : {STATES, CARDS, EXTRAS}) {
+            opt::rowsNow.clear();
+            extrasFallbackCalls = 0;
+            printf("pane\t%s\t%s\t%d\n", context, sectionNames[section], settingsSectionVisible(section));
+            reportPanes = true;
+            drawSection(section);
+            reportPanes = false;
+            printf("pane_end\t%d\n", extrasFallbackCalls);
+        }
+    }
 }
 
 static int modeProbe(int click) {
@@ -256,6 +443,7 @@ static int modeProbe(int click) {
     printf("stale_section\t%d\t%d\n", settingsSectionVisible(AUDIO), !rowsNow.empty());
     for (int s = 0; s < SECTION_COUNT; s++)
         if (settingsSectionVisible(s)) printf("section\t%s\n", sectionNames[s]);
+    retainedPanes();
     return 0;
 }
 #endif
@@ -263,6 +451,8 @@ static int modeProbe(int click) {
 int main(int argc, char** argv) {
     using namespace menu::opt;
 #ifdef MODE_PROBE
+    if (argc == 2 && strcmp(argv[1], "--no-disc-hotkeys") == 0) return hotkeysProbe();
+    if (argc == 1) return subtitleProbe();
     return modeProbe(argc == 2 ? atoi(argv[1]) : -1);
 #endif
     if (argc == 2 && strcmp(argv[1], "--audio-ceiling") == 0) {
@@ -289,7 +479,8 @@ int main(int argc, char** argv) {
         const Entry& e = entries[i];
         std::string items;
         for (const std::string& it : entriesOf[i]) items += (items.empty() ? "" : "|") + clean(it);
-        std::string section = e.section == menu::AUDIO ? "Audio" : std::to_string(e.section);
+        std::string section = e.section == menu::AUDIO ? "Audio" :
+                              e.section == menu::CONTROLS ? "Controls" : std::to_string(e.section);
         printf("row\t%s\t%s\t%s\t%s\t%s\t%s\n", section.c_str(), clean(e.submenu).c_str(), clean(e.group).c_str(),
                clean(e.label).c_str(), clean(e.keys).c_str(), items.c_str());
     }
@@ -325,9 +516,227 @@ fx.TEMPLATES["table"] = TABLE_FX.replace("@SKIN_DATA@", SKIN_DATA.group(0) if SK
 fx.SOURCES["table"] = [OPTIONS, SECTIONS]
 SECTION_DATA = re.search(r"^const char\* const sectionNames\[SECTION_COUNT\] = \{[^}]*\};",
                          (UI / "menu.cpp").read_text(encoding="utf-8"), re.M)
-fx.TEMPLATES["mode"] = "#define MODE_PROBE\n" + fx.TEMPLATES["table"].replace(
+# This private helper has the same name in sections.cpp and states.cpp.
+fx.TEMPLATES["mode"] = (
+    "#define MODE_PROBE\n#define beginModal statesBeginModal\n"
+    f'#include "{UI / "states.cpp"}"\n'
+    "#undef beginModal\n"
+) + fx.TEMPLATES["table"].replace(
     "@SECTION_DATA@", SECTION_DATA.group(0) if SECTION_DATA else "#error no sectionNames")
 fx.SOURCES["mode"] = [OPTIONS, SECTIONS, UI / "gametext.cpp"]
+
+WIZARD_FX = fx.COMMON + r"""
+static const char* clickCombo;
+static const char* clickItem;
+static const char* activeCombo;
+static bool applyPreset, presetPopup, reportChoices;
+static int fullscreenCalls;
+static char windowToken;
+static SDL_Window* const fakeWindow = reinterpret_cast<SDL_Window*>(&windowToken);
+
+namespace skin {
+@SKIN_DATA@
+const ImVec4 textHint{}, textError{}, textGood{};
+bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
+    bool observe = reportChoices && (!strcmp(id, "##upscale") || !strcmp(id, "##fullscreen"));
+    if (observe) printf("preview\t%s\t%s\n", id, preview);
+    if (!observe && (!clickCombo || strcmp(clickCombo, id))) return false;
+    activeCombo = id;
+    return true;
+}
+bool comboItem(const char* label, bool selected) {
+    if (reportChoices && selected) printf("selected\t%s\t%s\n", activeCombo, label);
+    return clickCombo && !strcmp(clickCombo, activeCombo) && !strcmp(clickItem, label);
+}
+void endCombo() { activeCombo = nullptr; }
+}
+
+ImGuiContext* GImGui;
+namespace ImGui {
+bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) { return true; }
+ImGuiStyle& GetStyle() { return GImGui->Style; }
+ImGuiIO& GetIO() { return GImGui->IO; }
+ImVec2 GetContentRegionAvail() { return ImVec2(400, 300); }
+ImVec2 GetCursorScreenPos() { return ImVec2(); }
+ImVec2 CalcTextSize(const char*, const char*, bool, float) { return ImVec2(); }
+bool OpenPopup(const char* id, ImGuiPopupFlags) {
+    return presetPopup = !strcmp(id, "##presetask");
+}
+bool BeginPopupModal(const char* id, bool*, ImGuiWindowFlags) {
+    return presetPopup && !strcmp(id, "##presetask");
+}
+void CloseCurrentPopup() { presetPopup = false; }
+bool Button(const char* label, const ImVec2&) {
+    return presetPopup && applyPreset && !strcmp(label, "Apply");
+}
+}
+namespace menu {
+SDL_Window* window() { return fakeWindow; }
+void hint(const char*, ...) {}
+void overrideNote(const char*) {}
+void textLines(const char*) {}
+}
+extern "C" {
+SDL_Window* presentWindow(void) { return fakeWindow; }
+SDL_WindowFlags SDLCALL SDL_GetWindowFlags(SDL_Window* window) {
+    return window == fakeWindow ? SDL_WINDOW_FULLSCREEN : 0;
+}
+int presentSetFullscreen(int) { ++fullscreenCalls; return 1; }
+}
+
+static void reportSettings() {
+    const char* upscale = settingsGet("upscale");
+    printf("settings\t%s\t%d\t%d\n", upscale ? upscale : "(unset)",
+           settingsInt("fullscreen", -1), fullscreenCalls);
+}
+
+int main() {
+    GImGui = (ImGuiContext*)calloc(1, sizeof(ImGuiContext));
+    GImGui->CurrentWindow = (ImGuiWindow*)calloc(1, sizeof(ImGuiWindow));
+    clickCombo = "##preset";
+    clickItem = "Performance";
+    menu::setupWizardStep2();
+
+    clickCombo = clickItem = nullptr;
+    applyPreset = true;
+    reportChoices = true;
+    printf("Performance\n");
+    menu::setupWizardStep2();
+    reportSettings();
+
+    applyPreset = reportChoices = false;
+    clickCombo = "##upscale";
+    clickItem = "Fit to display";
+    menu::setupWizardStep2();
+
+    clickCombo = clickItem = nullptr;
+    reportChoices = true;
+    printf("Fit to display\n");
+    menu::setupWizardStep2();
+    reportSettings();
+    return 0;
+}
+"""
+fx.TEMPLATES["wizard"] = WIZARD_FX.replace("@SKIN_DATA@", SKIN_DATA.group(0) if SKIN_DATA else "#error no menuPointerNames")
+fx.SOURCES["wizard"] = [OPTIONS, SECTIONS]
+
+MENU_SIZE_FX = fx.COMMON + r"""
+static const char* comboId;
+static std::string clickId, clickLabel;
+
+namespace skin {
+@SIZE_DEFINITIONS@
+
+bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
+    if (strcmp(id, "##menuscale") && strcmp(id, "##menufontscale")) return false;
+    comboId = id;
+    printf("preview\t%s\t%s\n", id, preview);
+    return true;
+}
+bool comboItem(const char* label, bool selected) {
+    if (selected) printf("selected\t%s\t%s\n", comboId, label);
+    if (clickId != comboId || clickLabel != label) return false;
+    printf("click\t%s\t%s\n", comboId, label);
+    return true;
+}
+void endCombo() { comboId = nullptr; }
+float valueWidth() { return 120.0f; }
+int unitFor(int, int) { return 2; }
+float menuUnitFor(int, int) { return 2.0f; }
+}
+namespace ImGui {
+ImVec2 CalcTextSize(const char*, const char*, bool, float) { return ImVec2(0, 0); }
+void SetNextItemWidth(float) {}
+void SetItemDefaultFocus() {}
+void SetScrollHereY(float) {}
+}
+namespace menu {
+SDL_Window* window() { return nullptr; }
+void hint(const char*, ...) {}
+void overrideNote(const char*) {}
+}
+extern "C" bool SDLCALL SDL_GetWindowSizeInPixels(SDL_Window*, int* w, int* h) {
+    *w = 960;
+    *h = 600;
+    return true;
+}
+
+static void changed(const char* stage) {
+    printf("%s\t%d\t%d\n", stage, menu::opt::changed("menu_scale"), menu::opt::changed("menu_font_scale"));
+}
+
+int main(int argc, char** argv) {
+    if (argc == 2) {
+        changed("before");
+        menu::opt::reset(argv[1]);
+        changed("after");
+    } else if (argc == 1 || argc == 3) {
+        if (argc == 3) {
+            clickId = argv[1];
+            clickLabel = argv[2];
+        }
+        menu::menuLookRows();
+    } else {
+        return 2;
+    }
+    return 0;
+}
+"""
+fx.SOURCES["menu-size"] = [OPTIONS, SECTIONS]
+
+
+def menu_size_checks(fixtures: fx.Fixtures, work: Path, check) -> None:
+    skin_source = (UI / "skin.cpp").read_text(encoding="utf-8")
+    definitions = re.findall(
+        r"^(?:int (?:scalePercent|fontScalePercent)\(\)|"
+        r"void (?:setScalePercent|setFontScalePercent)\(int \w+\)) \{\n.*?^\}",
+        skin_source, re.M | re.S,
+    )
+    if len(definitions) != 4:
+        raise fx.Broken("expected four size getter/setter definitions in skin.cpp")
+    fx.TEMPLATES["menu-size"] = MENU_SIZE_FX.replace("@SIZE_DEFINITIONS@", "\n\n".join(definitions))
+    exe, _ = fixtures.build("menu-size", "menu-size")
+    ini = work / "menu-size.ini"
+    env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+    menu_id, font_id = "##menuscale", "##menufontscale"
+
+    def probe(*args: str) -> list[str]:
+        p = fx.run([exe, *args], 120, env=env)
+        if p.returncode != 0:
+            raise fx.Broken(f"menu size {args}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        return p.stdout.splitlines()
+
+    def stored() -> tuple[str | None, str | None]:
+        keys = fx.keys(ini)
+        return keys.get("menu_scale"), keys.get("menu_font_scale")
+
+    original = b"# Custom menu sizes\nmenu_scale=137\nmenu_font_scale=113\n"
+    ini.write_bytes(original)
+    lines = probe()
+    check(lines == [f"preview\t{menu_id}\t137%", f"preview\t{font_id}\t113%"],
+          "Menu sizes idle: exact custom previews and no selected items", repr(lines))
+    check(ini.is_file() and ini.read_bytes() == original, "Menu sizes idle: original INI bytes")
+
+    for combo, label, expected in ((menu_id, "140%", ("140", "113")), (font_id, "120%", ("140", "120"))):
+        lines = probe(combo, label)
+        clicks = [line for line in lines if line.startswith("click\t")]
+        actual = (clicks, stored())
+        check(actual == ([f"click\t{combo}\t{label}"], expected),
+              f"Menu sizes: {combo} selects {label} and saves its own setting", repr(actual))
+
+    lines = probe()
+    check(lines == [
+        f"preview\t{menu_id}\t140%", f"selected\t{menu_id}\t140%",
+        f"preview\t{font_id}\t120%", f"selected\t{font_id}\t120%",
+    ], "Menu sizes reload: saved previews and selected items in a fresh process", repr(lines))
+
+    for key, expected, changed in (("menu_scale", ("100", "120"), "0\t1"),
+                                   ("menu_font_scale", ("140", "100"), "1\t0")):
+        ini.write_bytes(b"menu_scale=140\nmenu_font_scale=120\n")
+        actual = (probe(key), stored())
+        check(actual == (["before\t1\t1", f"after\t{changed}"], expected),
+              f"Menu sizes restore: {key} resets its value and clears its changed status", repr(actual))
+
 
 OWN = {OPTIONS.name, SECTIONS.name}
 MOVIES = UI / "movies.cpp"
@@ -572,6 +981,121 @@ def audio_checks(rec: Records, check) -> None:
           "Audio index: all four Japanese audio rows appear once under Japanese audio", repr(japanese))
 
 
+def controls_checks(rec: Records, check) -> None:
+    rows = [r for r in rec.rows if r["section"] == "Controls"]
+    mouse = [
+        ("menu_mouse", "Mouse in F1 menu"),
+        ("menu_pointer", "Mouse pointer"),
+        ("mouse_game", "Mouse in the game"),
+        ("mouse_point", "Click menu entries"),
+        ("mouse_target", "Click battle targets"),
+        ("mouse_camera", "Drag to turn camera"),
+    ]
+    moved = [r for r in rows if r["group"] == "Mouse" or any(
+        key in r["keys"] or label == r["label"] for key, label in mouse)]
+    identities = [(tuple(r["keys"]), r["label"]) for r in rows]
+    check(len(identities) == len(set(identities)), "Controls index: no duplicate rows", repr(identities))
+    check([(r["keys"], r["label"]) for r in moved] == [([key], label) for key, label in mouse],
+          "Controls index: same six Mouse rows and keys in order", repr(moved))
+    routes = [(r["submenu"], r["group"]) for r in moved]
+    check(routes == [("", "Mouse")] * len(mouse),
+          "Controls index: all six Mouse rows are directly under Controls > Mouse", repr(routes))
+    neighbors = [(r["submenu"], r["group"], r["label"], " ".join(r["keys"]))
+                 for r in rows if r not in moved]
+    check(neighbors == [
+        ("", "Controller", "JP controls (US)", "jp_controls_us"),
+        ("", "Controller", "US controls (JP)", "us_controls_jp"),
+        ("", "Controller", "Auto-run", "auto_run"),
+        ("", "Controller", "Controller profile", ""),
+        ("", "Controller", "Background input", "pad_background"),
+        ("", "Controller", "Left stick as D-pad", "pad_stick_dpad"),
+        ("", "Controller", "Stick dead zone", "pad_stick_deadzone"),
+        ("", "Vibration", "Vibration", "vibration"),
+        ("", "Vibration", "Vibration strength", "vibration_strength"),
+        ("touch", "Touch pad", "Touch pad", "touch_pad"),
+        ("touch", "Touch pad", "Layout", "touch_pad_layout"),
+        ("touch", "Touch pad", "Touch opacity", "touch_pad_opacity"),
+        ("touch", "Touch pad", "Touch size", "touch_pad_size"),
+    ], "Controls index: neighboring rows keep their membership and routes", repr(neighbors))
+
+
+def no_disc_hotkeys_checks(exe: Path, work: Path, check) -> None:
+    env = {"XG_SETTINGS": str(work / "no-disc-hotkeys.ini"), "PATH": "/usr/bin:/bin"}
+    p = fx.run([exe, "--no-disc-hotkeys"], 120, env=env)
+    if p.returncode != 0:
+        raise fx.Broken(f"no-disc Hotkeys probe: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    lines = p.stdout.splitlines()
+    for layout, (case, choose, back) in enumerate((
+        ("English fallback", "Back/Enter", "Circle/Esc/Start"),
+        ("localized pad labels", "Bouton retour/Enter", "Rond/Esc/Bouton démarrer"),
+        ("native glyphs", "O/Enter", "X/Esc/>"),
+        ("no controller", "Enter", "Esc"),
+    )):
+        observed = [line for line in lines if line.startswith(f"{layout}\t")]
+        check(observed == [
+            f"{layout}\tback; from the list, leave this menu\t{back}",
+            f"{layout}\tchoose\t{choose}",
+        ], f"No-disc Hotkeys {case}: choose and back bindings", repr(observed))
+
+
+def subtitle_checks(exe: Path, work: Path, check) -> None:
+    ini = work / "subtitle-source.ini"
+    original = (
+        b"# Saved subtitle video source\n"
+        b"cutscene_subtitles=0\nmovie_video=image\nmovie_image1=saved-one\nmovie_image2=saved-two\n"
+    )
+    ini.write_bytes(original)
+    env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+    p = fx.run([exe], 120, env=env)
+    if p.returncode != 0:
+        raise fx.Broken(f"subtitle source probe: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    lines = p.stdout.splitlines()
+    for comparison, case, label in (
+        (0, "unavailable saved source", "Off"),
+        (1, "eligible saved source", "Saved translation (in the picture)"),
+    ):
+        observed = lines[3 * comparison:3 * comparison + 3]
+        check(observed == [
+            f"subtitles\t{comparison}\t{label}\t{label}",
+            "settings\t0\timage\tsaved-one\tsaved-two",
+            "writes\t0\t0\t0\t0",
+        ], f"Subtitles {case}: preview and selection, unchanged settings and INI, no setter calls",
+            repr(observed))
+    check(ini.is_file() and ini.read_bytes() == original, "Subtitles: original INI bytes after both draws")
+
+
+def wizard_render_scale_checks(fixtures: fx.Fixtures, work: Path, check) -> None:
+    hires = ROOT / "port/src/gpu/hires.c"
+    cmd, _ = fx.statement(fixtures.build_dir, "platform", hires)
+    obj = work / "hires.c.o"
+    fixtures.compile(cmd, hires, obj)
+    exe, _ = fixtures.build("wizard", "wizard", extra_objects=(obj,))
+    ini = work / "wizard.ini"
+    ini.write_text("upscale=1\nfullscreen=1\n", encoding="utf-8")
+    env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+    p = fx.run([exe], 120, env=env)
+    if p.returncode != 0:
+        raise fx.Broken(f"setup wizard probe: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    lines = p.stdout.splitlines()
+    for offset, phase, label, value in (
+        (0, "Performance", "2x", "2"),
+        (6, "Fit to display", "Fit to display", "fit"),
+    ):
+        observed = lines[offset:offset + 6]
+        check(observed == [
+            phase,
+            "preview\t##fullscreen\tOn",
+            "selected\t##fullscreen\tOn",
+            f"preview\t##upscale\t{label}",
+            f"selected\t##upscale\t{label}",
+            f"settings\t{value}\t1\t0",
+        ], f"Setup wizard {phase}: {label} preview and selection, fullscreen On, zero fullscreen calls",
+              repr(observed))
+    stored = fx.keys(ini)
+    check((stored.get("upscale"), stored.get("fullscreen")) == ("fit", "1"),
+          "Setup wizard: INI persists upscale=fit and fullscreen=1", repr(stored))
+
+
 def mode_checks(exe: Path, work: Path, check) -> None:
     ini = work / "mode.ini"
     advanced_setting = {"text_hold_fast": "4", "pause_minimized": "1"}
@@ -582,10 +1106,12 @@ def mode_checks(exe: Path, work: Path, check) -> None:
         ("", "Preset", ""), ("", "Settings mode", ""),
         ("discs", "Current disc", ""), ("discs", "Other disc", "disc2"),
     }
+    retained_sections = {"Save states", "Memory cards", "Extras"}
     full_routes = None
+    advanced_panes = None
 
     def probe(case, click, before, after, stored):
-        nonlocal full_routes
+        nonlocal full_routes, advanced_panes
         env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
         with folder_lock(work.parent, "options table mode probe"):
             p = fx.run([exe, str(click)], 120, env=env)
@@ -604,7 +1130,7 @@ def mode_checks(exe: Path, work: Path, check) -> None:
               str((rows.get("before"), rows.get("switch"), fx.keys(ini))))
         if after:
             check(len(routes) == len(simple_routes) and set(routes) == simple_routes
-                  and sections == {"Display", "Language & text", "System", "Search", "Presets"}
+                  and sections - retained_sections == {"Display", "Language & text", "System", "Search", "Presets"}
                   and rows.get("disc_pane") == ["2"]
                   and controls == {"##fullscreen", "##upscale", "##game-language", "##preset"},
                   f"mode {case}: Simple index, pane controls and section navigation", str((routes, sections, controls,
@@ -616,6 +1142,29 @@ def mode_checks(exe: Path, work: Path, check) -> None:
                   and ("advanced", "Pause when minimised", "pause_minimized") in routes
                   and ("", "Settings mode", "") in routes,
                   f"mode {case}: Advanced registration and section navigation", str((len(routes), sections)))
+        panes = {}
+        for line in lines:
+            if line[0] == "pane":
+                context, name, visible_pane = line[1:]
+                pane = panes[context, name] = [visible_pane]
+            elif line[0] in ("pane_text", "pane_end"):
+                pane.append(line[1])
+        if advanced_panes is None:
+            advanced_panes = panes
+        check(sections >= retained_sections and panes == advanced_panes
+              and "New save" in panes.get(("running", "Save states"), [])
+              and "Card in" in panes.get(("running", "Memory cards"), [])
+              and panes.get(("running", "Extras")) == ["1", "1"],
+              f"mode {case}: retained gameplay panes and section navigation", repr(panes))
+        check("Save states" in panes.get(("restricted", "Save states"), [])
+              and "New save" not in panes.get(("restricted", "Save states"), [])
+              and "Default image disabled=0" in panes.get(("running", "Memory cards"), [])
+              and "Default image disabled=1" in panes.get(("restricted", "Memory cards"), [])
+              and all(panes.get(("no disc", name)) == ["1", message, "0"] for name, message in (
+                  ("Save states", "Save states become available once the game is running."),
+                  ("Memory cards", "Memory cards become available once a disc image is selected."),
+                  ("Extras", "Extras become available once a disc image is selected."))),
+              f"mode {case}: retained pane availability guards", repr(panes))
         visible = "0" if after else "1"
         check(rows.get("text_search") == [visible, visible] and rows.get("system_search") == [visible, visible]
               and rows.get("disc_search") == ["1", "1"]
@@ -637,6 +1186,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ver", choices=("us", "jp"), default="us")
     ap.add_argument("--build", help="a configured build of that version (default build/pc/gates[-jp])")
+    ap.add_argument("--menu-size-only", action="store_true", help="run only the menu and font size probe")
     ap.add_argument("--keep", action="store_true", help="keep <build>/options-table (the fixtures, for a debugger)")
     args = ap.parse_args()
     build_dir = Path(args.build).resolve() if args.build else ROOT / "build/pc" / ("gates" if args.ver == "us" else "gates-jp")
@@ -647,9 +1197,10 @@ def main() -> int:
         if not ok:
             failed.append(what)
 
-    others, computed, calls = other_row_keys()
-    print(f"      the other files' rows: {len(others)} literal keys; computed (not read here): "
-          + ("; ".join(computed) if computed else "none"))
+    def result() -> int:
+        print(f"options table ({args.ver}): " + ("passed" if not failed else f"{len(failed)} FAILED"))
+        return 1 if failed else 0
+
     work = build_dir / "options-table"
     shutil.rmtree(work, ignore_errors=True)
     try:
@@ -664,6 +1215,13 @@ def main() -> int:
         if p.returncode != 0:
             raise fx.Broken(f"building ui_buildinfo in {build_dir} failed:\n{(p.stdout + p.stderr)[-2000:]}")
         fixtures = fx.Fixtures(build_dir, work)
+        menu_size_checks(fixtures, work, check)
+        if args.menu_size_only:
+            return result()
+
+        others, computed, calls = other_row_keys()
+        print(f"      the other files' rows: {len(others)} literal keys; computed (not read here): "
+              + ("; ".join(computed) if computed else "none"))
 
         def records(exe: Path, ini: str = "table.ini", *probe: str) -> Records:
             env = {"XG_SETTINGS": str(work / ini), "PATH": "/usr/bin:/bin"}
@@ -678,6 +1236,7 @@ def main() -> int:
         rec = records(exe)
         checks(rec, others, calls, check)
         audio_checks(rec, check)
+        controls_checks(rec, check)
         ini = "audio-ceiling.ini"
         (work / ini).write_text("audio_latency=63\naudio_latency_max=187\n", encoding="utf-8")
         audio_draw = records(exe, ini, "--audio-ceiling").audio_draw
@@ -689,9 +1248,26 @@ def main() -> int:
               "Audio ceiling edit: apply once with ceiling 233 and base 63, retained after drawing",
               repr(audio_draw))
         mode_exe, _ = fixtures.build("mode", "mode")
+        no_disc_hotkeys_checks(mode_exe, work, check)
         mode_checks(mode_exe, work, check)
-        old = '    return mode && !strcmp(mode, "simple");'
+        subtitle_checks(mode_exe, work, check)
+        wizard_render_scale_checks(fixtures, work, check)
         source = SECTIONS.read_text(encoding="utf-8")
+        retained = "section == SEARCH || section == PRESETS || simpleGameplayPane(section);"
+        if source.count(retained) != 1:
+            check(False, "control old-simple-filter: its line is present once")
+        else:
+            copy = work / "old-simple-filter-sections.cpp"
+            copy.write_text(source.replace(retained, "section == SEARCH || section == PRESETS;"), encoding="utf-8")
+            old_exe, _ = fixtures.build("mode", "old-simple-filter", {SECTIONS: copy})
+            missed = []
+            mode_checks(old_exe, work, lambda ok, what, detail="": None if ok else missed.append(what))
+            check(set(missed) == {
+                f"mode {case}: {assertion}"
+                for case in ("select Simple", "reload Simple")
+                for assertion in ("retained gameplay panes and section navigation", "retained pane availability guards")
+            }, "control old-simple-filter: only retained Simple panes and availability checks fail", "; ".join(missed))
+        old = '    return mode && !strcmp(mode, "simple");'
         if source.count(old) != 1:
             check(False, "control always-advanced: its line is present once")
         else:
@@ -771,8 +1347,7 @@ def main() -> int:
         if not args.keep:
             shutil.rmtree(work, ignore_errors=True)
 
-    print(f"options table ({args.ver}): " + ("passed" if not failed else f"{len(failed)} FAILED"))
-    return 1 if failed else 0
+    return result()
 
 
 if __name__ == "__main__":

@@ -1,7 +1,148 @@
 #include "../setup.h"
+#include "../cd.h"
+#include "../cd_internal.h"
+#include "system/engine.h"
+#include "system/gamedata.h"
+#include "system/hw.h"
+#include "system/settings.h"
+#include "ui/ui.h"
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+int desktopUS(int argc, char** argv);
+int desktopJP(int argc, char** argv);
+
+static const char* savedOther;
+static const char* swapMode;
+static int allowReleasePass;
+static int windowCalls;
+static int playlistLaunch;
+static const char* dataPath;
+
+/* No real settings store or window. The drive, resolver and swap code are
+ * linked as in the port. The synthetic discs stop short of module data. */
+const char* settingsGet(const char* key) {
+    if (!strcmp(key, "disc2")) return savedOther;
+    if (!strcmp(key, "disc_swap")) return swapMode;
+    if (!strcmp(key, "disc")) return "unusable saved starting image.bin";
+    return NULL;
+}
+int settingsBool(const char* key, int def) {
+    return !strcmp(key, "menu_on_startup") ? playlistLaunch : def;
+}
+void settingsDescribe(const char* key, const char* value) { (void)key; (void)value; }
+void settingsSet(const char* key, const char* value) { (void)key; (void)value; abort(); }
+int settingsSave(void) { abort(); }
+bool SDLCALL __wrap_SDL_Init(SDL_InitFlags flags) { (void)flags; ++windowCalls; return true; }
+SDL_Window* presentCreateWindow(const char* title) { (void)title; return (SDL_Window*)&windowCalls; }
+int portDataLoad(const char* path, char* why, size_t size) {
+    (void)why;
+    (void)size;
+    /* Copy while main's selected path is live. */
+    static char selected[4096];
+    SDL_strlcpy(selected, path, sizeof selected);
+    dataPath = selected;
+    return 1;
+}
+int gpuInit(SDL_Window* window) { (void)window; return 1; }
+int hwInit(void) { return 1; }
+void engineInit(int argc, char** argv) { (void)argc; (void)argv; }
+int enginePass(void) { return 0; }
+int engineReleasePass(void) { return allowReleasePass; }
+void engineRedirect(void) {}
+void engineWaitForStarter(void) {}
+int engineSetting(void) { abort(); }
+int engineThis(void) { abort(); }
+int engineRestart(int engine) { (void)engine; abort(); }
+int engineRestartRelease(const char* path) { (void)path; abort(); }
+int netplayArgs(int* argc, char*** argv) { (void)argc; (void)argv; return 0; }
+int netplayConnect(const char* path) { (void)path; abort(); }
+void quitShutdown(int gpu) { (void)gpu; }
+void quitNow(void) { abort(); }
+int cardCommand(int argc, char** argv) { (void)argc; (void)argv; abort(); }
+int portDataNotice(char* text, size_t size) { (void)text; (void)size; return 0; }
+const PortDataReport* portDataReport(void) { abort(); }
+const char* portDataRegionName(void) { abort(); }
+void presentShowNote(const char* text) { (void)text; }
+void gpuOverlayAdd(const GpuOverlay* overlay) { (void)overlay; }
+void uiVulkanReady(const UiVulkan* dev) { (void)dev; }
+void uiRecord(void* cmd, int w, int h, int format, const int* movieRect) {
+    (void)cmd; (void)w; (void)h; (void)format; (void)movieRect;
+}
+int uiIsOpen(void) { return 0; }
+void uiVulkanShutdown(void) {}
+int uiDiscSetup(const char* region, int flags, char* chosen, unsigned long size) {
+    (void)region; (void)flags; (void)chosen; (void)size; abort();
+}
+int uiDiscSetupReleaseSwitch(char* folder, unsigned long size) { (void)folder; (void)size; abort(); }
+void releaseLog(void) {}
+void regionalInit(void) {}
+void portModulesInit(void) {}
+void kromInit(const char* path) { (void)path; }
+const char* kromPath(void) { return playlistLaunch ? NULL : "synthetic BIOS"; }
+void stateRememberBoot(void) {}
+void gpuPrepareSceneMsaa(void) {}
+void portStartPrepare(void) { abort(); }
+void portSoftReset(void) { abort(); }
+void texturePackPrepare(void) {}
+int texturePackLibraries(void) { return 0; }
+void gpuPackPrepare(void) {}
+void uiPrepare(void) {}
+void coresPinGameThread(void) {}
+void hwGameStart(void) {}
+void kernelMain(void) { abort(); }
+void gameStackRun(void (*entry)(void)) { (void)entry; }
+
+double hwNow(void) { return 0; }
+void hwScheduleAt(double at, HwEvent fn, void* arg) { (void)at; fn(arg); }
+void hwEventHandler(HwEvent fn) { (void)fn; }
+void cdInterrupt(int type, const uint8_t* response, int count) { (void)type; (void)response; (void)count; }
+int speedupEnabled(void) { return 0; }
+void xaSubmitSector(const uint8_t* raw) { (void)raw; abort(); }
+int cdReadyCallbackSet(void) { return 0; }
+double slowdownCdHold(double at, int32_t lba) { (void)lba; return at; }
+
+static int driveNumber(void) {
+    uint8_t raw[CD_RAW_SECTOR];
+    return cdReadRawSector(23, raw) ? raw[24 + 3] - '0' : 0;
+}
+
+static int launch(int argc, char** argv) {
+    if (argc != 6) return 2;
+    savedOther = argv[3];
+    swapMode = argv[4];
+    allowReleasePass = !strcmp(argv[2], "handoff");
+    playlistLaunch = cdIsPlaylist(argv[5]);
+    SDL_setenv_unsafe("XG_HEADLESS", "0", 1);
+    SDL_setenv_unsafe("XG_STARTUP_DONE", "0", 1);
+    char* args[] = {argv[0], argv[5], NULL};
+    int result = !strcmp(argv[2], "JP") ? desktopJP(2, args) : desktopUS(2, args);
+    if (result == RELEASE_PASS && allowReleasePass) {
+        if (windowCalls || cdSwapPath(0) || cdSwapPath(1) || driveNumber() || dataPath) abort();
+        puts("release handoff");
+        result = desktopJP(2, args);
+    }
+    printf("startup %d, drive %d\n", windowCalls, driveNumber());
+    if (result == 0) {
+        if (!cdSwapPath(0) || !cdSwapPath(1) || !dataPath) abort();
+        printf("first %s\nother %s\ndata %s\nother number %d, automatic %d\n",
+               cdSwapPath(0), cdSwapPath(1), dataPath, cdSwapOtherNumber(), cdSwapAutomatic());
+        cdSwapNoteCommand(CDC_STOP);
+        for (int i = 0; i < 4; i++) cdSwapNoteCommand(CDC_NOP);
+        printf("after polls %d\n", driveNumber());
+        if (!cdSwapAutomatic() && cdSwapRequest() != 1) abort();
+        if (!cdSwapPath(0) || !cdSwapPath(1)) abort();
+        printf("after swap %d\nfirst %s\nother %s\n",
+               driveNumber(), cdSwapPath(0), cdSwapPath(1));
+    } else if (cdSwapPath(0) || cdSwapPath(1) || driveNumber() || dataPath) {
+        abort();
+    }
+    return result;
+}
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
+    if (!strcmp(argv[1], "launch")) return launch(argc, argv);
     return cdVerifyCommand(argc - 2, argv + 2, strcmp(argv[1], "any") == 0 ? NULL : argv[1]);
 }

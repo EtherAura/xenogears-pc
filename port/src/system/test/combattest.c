@@ -72,6 +72,45 @@ u8 getEntityToFace(u8 attacker);
 u8 selectNewSlotByDirection(u8 inputSlot, u8 direction);
 void removeBattleCursorDuringAttack(u8 attacker);
 
+#ifdef PLATFORM_PC
+u8 battleInputButton;
+u8 newBattleInputButton2;
+static unsigned battleSoundRequests;
+static u8 lastBattleSound;
+
+void battleSoundEffect2(u8 id) {
+    battleSoundRequests++;
+    lastBattleSound = id;
+}
+
+static int defendEscapeGate(u8 escapeEntry, u8 expectedMenu, unsigned expectedSounds, u8 expectedSound) {
+    enum { OTHER = 0, ACTOR = 1, ESCAPE_COMMAND = 8, DEFEND_MENU = 3 };
+    enum { ACTION_PENDING = 0, REMAINING_AP = 4, TARGET = 5 };
+
+    memset(&nativeBattleVars, 0, sizeof(nativeBattleVars));
+    battleSoundRequests = 0;
+    lastBattleSound = 0;
+    battleInputButton = 2;
+    newBattleInputButton2 = 0;
+    nativeBattleVars.m2D3_currentEntityTurn = ACTOR;
+    nativeBattleVars.m2DD_currentActiveBattleMenu = DEFEND_MENU;
+    nativeBattleVars.m2DE_actionDone = ACTION_PENDING;
+    nativeBattleVars.m2D4_remainingAP = REMAINING_AP;
+    nativeBattleVars.m2E8_currentTarget = TARGET;
+    nativeBattleVars.m0_entityMenus[ACTOR].m1C_isCommandEnabled[ESCAPE_COMMAND] = escapeEntry;
+    nativeBattleVars.m0_entityMenus[OTHER].m1C_isCommandEnabled[ESCAPE_COMMAND] = !escapeEntry;
+
+    drawCircleMenuDefend(ACTOR);
+    CHECK(nativeBattleVars.m2DD_currentActiveBattleMenu == expectedMenu);
+    CHECK(battleSoundRequests == expectedSounds);
+    CHECK(lastBattleSound == expectedSound);
+    CHECK(nativeBattleVars.m2DE_actionDone == ACTION_PENDING);
+    CHECK(nativeBattleVars.m2D4_remainingAP == REMAINING_AP);
+    CHECK(nativeBattleVars.m2E8_currentTarget == TARGET);
+    return 0;
+}
+#endif
+
 /* Story battle fixture: arena routing, mirror stats and logging are inactive. */
 int pcArenaRosterEnemyTeams(void) { return 0; }
 int pcArenaRosterMixed(void) { return 0; }
@@ -89,9 +128,147 @@ u8 pcBattleCharacter(u32 entity) { (void)entity; return 0; }
 void __wrap_freeBattleVar1_AE(void) {}
 void __wrap_freeBattleVar1_96(void) {}
 void __wrap_removeTargetSelectionCursors(void) {}
-void updateCharacterBlinkingTask(u16 mask) { (void)mask; }
-void setCameraVisibleEntities(s32 mask) { (void)mask; }
-void removeBillyWindow(u8 entity, u8 mode) { (void)entity; (void)mode; }
+static u16 blinkMask;
+static s32 cameraMask;
+static u16 previousBlinkMask;
+static s32 previousCameraMask;
+void updateCharacterBlinkingTask(u16 mask) { previousBlinkMask = blinkMask; blinkMask = mask; }
+void setCameraVisibleEntities(s32 mask) { previousCameraMask = cameraMask; cameraMask = mask; }
+void __wrap_removeBillyWindow(u8 entity, u8 mode) { (void)entity; (void)mode; }
+
+#ifdef PLATFORM_PC
+static sBattleVar1 nativeBattleDisplay;
+sBattleVar1* battleVar1 = &nativeBattleDisplay;
+static sBattle800c3e24 nativeTargetCursor;
+sBattle800c3e24* battleG3 = &nativeTargetCursor;
+sBattleItemList battleEffectBF;
+sBattle800D2204 D_800D2204[256];
+u8 battleAmmoItemIds[48];
+u8 battleAmmoItemCounts[48];
+u8 abilitySelectedTarget;
+u16 abilityTargetBitmask;
+u8 useItemInSlot(u8 entity, u8 col, u8 row, u8 mode);
+
+int pcVersusEnemyItemMenu(void) { return 0; }
+int pcVersusEnemyItemTarget(u8 entity, u16 flags) { (void)entity; (void)flags; return -1; }
+int pcVersusInitCommandTargets(u8 actor, u16 flags, int useSelfTargets) {
+    (void)actor; (void)flags; (void)useSelfTargets;
+    return 0;
+}
+int pcVersusSession(void) { return PC_VERSUS_IDLE; }
+int pcVersusPartySlot(int slot) { return slot; }
+u16 pcVersusGroupTargets(u8 selected, u16 eligible, int rowOnly) {
+    (void)selected; (void)eligible; (void)rowOnly;
+    abort();
+}
+
+static int targetChoiceButton = -1;
+static unsigned targetChoiceReads;
+
+void __wrap_battleRenderDebugAndMain(void) {
+    if (targetChoiceButton < 0 || targetChoiceReads != 0) {
+        fputs("Unexpected battle target input pump call\n", stderr);
+        abort();
+    }
+    battleInputButton = targetChoiceButton;
+    targetChoiceReads++;
+}
+
+static int itemTargetReopen(void) {
+    enum { FIRST_ALLY = 0, SECOND_ALLY = 1, ACTOR = 2, PRIOR_TARGET = 3 };
+    enum { ITEM = 1, COUNT = 3, ROW = 1, COL = 1, SLOT = ROW * 2 + COL };
+    enum { ITEM_MENU = 2, SAME_POSITION_GROUP = 2, REMAINING_AP = 4, DAMAGE_INDEX = 1 };
+    enum { CONFIRM_BUTTON = 4, CANCEL_BUTTON = 5 };
+    const int buttons[] = { CANCEL_BUTTON, CONFIRM_BUTTON };
+    const u16 groupMask = (1u << FIRST_ALLY) | (1u << SECOND_ALLY);
+    const u16 priorBlink = 1u << PRIOR_TARGET;
+    const s32 priorCamera = priorBlink | (1u << ACTOR);
+    sBattleVar48 savedDamages[32];
+
+    memset(&nativeBattleDisplay, 0, sizeof(nativeBattleDisplay));
+    memset(&nativeBattleVars, 0, sizeof(nativeBattleVars));
+    memset(&nativeTargetCursor, 0, sizeof(nativeTargetCursor));
+    memset(&battleEntities, 0, sizeof(battleEntities));
+    memset(&isBattleSlotFilled, 0, sizeof(isBattleSlotFilled));
+    memset(battleVisualEntities, 0, sizeof(battleVisualEntities));
+    memset(apConfigArray, 0, sizeof(apConfigArray));
+    memset(&battleEffectBF, 0, sizeof(battleEffectBF));
+    memset(D_800D2204, 0, sizeof(D_800D2204));
+    memset(battleCurrentDamages, 0, sizeof(battleCurrentDamages));
+    battleCurrentDamages[0].m16_targetBitMask = priorBlink;
+    memcpy(savedDamages, battleCurrentDamages, sizeof(savedDamages));
+    memset(targetsPerPriority, 0xff, sizeof(targetsPerPriority));
+    numValidTarget = 0;
+    abilitySelectedTarget = 0xff;
+    abilityTargetBitmask = 0;
+
+    for (int slot = FIRST_ALLY; slot <= PRIOR_TARGET; slot++) {
+        isBattleSlotFilled.m0_isBattleSlotFilled[slot] = 1;
+        battleEntities.m0_entities[slot].m0_base.m4C_HP = 100;
+    }
+    /* The caster is eligible but stands apart from the two grouped allies. */
+    battleVisualEntities[FIRST_ALLY].m0_positionSlot = 1;
+    battleVisualEntities[SECOND_ALLY].m0_positionSlot = 1;
+
+    battleEffectBF.m42_ids[SLOT] = ITEM;
+    battleEffectBF.m12_counts[SLOT] = COUNT;
+    D_800D2204[ITEM].m0_targetFlags = SAME_POSITION_GROUP;
+    nativeBattleDisplay.mB7_openMenuType = ITEM_MENU;
+    nativeBattleDisplay.m9C_renderBA8 = 1;
+    nativeBattleDisplay.m9D_render1E68 = 1;
+    nativeBattleDisplay.m9E_render27C8 = 1;
+    nativeBattleDisplay.mB0_isDialogWindowInitialized[0] = 1;
+    nativeBattleDisplay.mB0_isDialogWindowInitialized[1] = 1;
+    nativeBattleVars.m2D3_currentEntityTurn = ACTOR;
+    nativeBattleVars.m0_entityMenus[ACTOR].m3C_currentTarget = PRIOR_TARGET;
+    nativeBattleVars.m2E8_currentTarget = PRIOR_TARGET;
+    nativeBattleVars.m2D4_remainingAP = REMAINING_AP;
+    nativeBattleVars.m2DA_indexInBattleVar48 = DAMAGE_INDEX;
+    cameraMask = priorCamera;
+    blinkMask = priorBlink;
+    previousCameraMask = 0;
+    previousBlinkMask = 0;
+    battleInputButton = 8;
+    /* Reopen the same slot using the battle and menu state left by cancel. */
+    for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
+        int confirm = buttons[i] == CONFIRM_BUTTON;
+        targetChoiceButton = buttons[i];
+        targetChoiceReads = 0;
+
+        u8 result = useItemInSlot(ACTOR, COL, ROW, 0);
+        targetChoiceButton = -1;
+
+        CHECK(targetChoiceReads == 1);
+        CHECK(result == confirm);
+        CHECK(nativeBattleDisplay.mC6_isTargetSelectionCursorVisible == confirm);
+        CHECK(nativeBattleDisplay.mB7_openMenuType == (confirm ? 0 : ITEM_MENU));
+        CHECK(nativeBattleDisplay.m9C_renderBA8 == !confirm);
+        CHECK(nativeBattleDisplay.m9D_render1E68 == !confirm);
+        CHECK(nativeBattleDisplay.m9E_render27C8 == !confirm);
+        CHECK(nativeBattleDisplay.mB0_isDialogWindowInitialized[0] == !confirm);
+        CHECK(nativeBattleDisplay.mB0_isDialogWindowInitialized[1] == !confirm);
+        CHECK(cameraMask == (confirm ? groupMask : priorCamera));
+        CHECK(blinkMask == (confirm ? groupMask : priorBlink));
+        if (confirm) {
+            CHECK(abilitySelectedTarget == FIRST_ALLY);
+            CHECK(abilityTargetBitmask == groupMask);
+        } else {
+            CHECK(previousCameraMask == groupMask);
+            CHECK(previousBlinkMask == groupMask);
+        }
+        CHECK(battleEffectBF.m42_ids[SLOT] == ITEM);
+        CHECK(battleEffectBF.m12_counts[SLOT] == COUNT);
+        CHECK(nativeBattleVars.m2D4_remainingAP == REMAINING_AP);
+        CHECK(nativeBattleVars.m2DA_indexInBattleVar48 == DAMAGE_INDEX);
+        CHECK(memcmp(battleCurrentDamages, savedDamages, sizeof(savedDamages)) == 0);
+        CHECK(nativeBattleVars.m2DE_actionDone == 0);
+        CHECK(nativeBattleVars.m2DB_turnEnded == 0);
+        printf("Item target %s: %u scripted input consumed\n",
+               confirm ? "reopen and confirm" : "cancel", targetChoiceReads);
+    }
+    return 0;
+}
+#endif
 
 static int zeroWaitJitter;
 int __real_rand(void);
@@ -230,16 +407,16 @@ static int initialWait(void) {
 }
 
 static int turnEligibility(void) {
-    enum { NORMAL, HALF_SPEED, BLOCKED, READY, DISABLED };
+    enum { NORMAL, HALF_SPEED, BLOCKED, READY, DISABLED, TWO_TICKS, BLOCKED_WORD2 };
     const s16 waits[][11] = {
-        {1, 1, 1, 7, 9},
-        {0, 1, 1, 7, 9},
-        {0, 0, 1, 7, 9},
+        {1, 1, 1, 7, 9, 2, 1},
+        {0, 1, 1, 7, 9, 1, 1},
+        {0, 0, 1, 7, 9, 0, 1},
     };
     const u8 ready[][11] = {
-        {0, 0, 0, 1, 0xff},
-        {1, 0, 0, 1, 0xff},
-        {1, 1, 0, 1, 0xff},
+        {0, 0, 0, 1, 0xff, 0, 0},
+        {1, 0, 0, 1, 0xff, 0, 0},
+        {1, 1, 0, 1, 0xff, 1, 0},
     };
     const s16 halfSpeedToggle[] = {0, 1, 0};
 
@@ -248,13 +425,14 @@ static int turnEligibility(void) {
     memset(&battleEntities, 0, sizeof(battleEntities));
     memset(&isBattleSlotFilled, 0, sizeof(isBattleSlotFilled));
     memset(&battleSlotStatusVar0, 0, sizeof(battleSlotStatusVar0));
-    for (int i = NORMAL; i <= DISABLED; i++) {
+    for (int i = NORMAL; i <= BLOCKED_WORD2; i++) {
         isBattleSlotFilled.m0_isBattleSlotFilled[i] = 1;
     }
     memcpy(battleSlotStatusVar0.m16_numTicksBeforeReady, waits[0], sizeof waits[0]);
     memcpy(isEntityReadyForBattle, ready[0], sizeof ready[0]);
     battleEntities.m0_entities[HALF_SPEED].m0_base.m7C_statusFlags[0] = 0x1000;
     battleEntities.m0_entities[BLOCKED].m0_base.m7C_statusFlags[0] = 0x80;
+    battleEntities.m0_entities[BLOCKED_WORD2].m0_base.m7C_statusFlags[2] = 0x1000;
 
     for (int call = 0; call < 3; call++) {
         makeBattleTimeProgress = call != 0;
@@ -594,6 +772,11 @@ int main(int argc, char** argv) {
         CHECK(attackTargetEligibility() == 0);
         CHECK(attackTargetDirection() == 0);
         CHECK(attackTargetHandoff() == 0);
+#ifdef PLATFORM_PC
+        CHECK(defendEscapeGate(1, 3, 1, 0x4F) == 0);
+        CHECK(defendEscapeGate(0, 9, 0, 0) == 0);
+        CHECK(itemTargetReopen() == 0);
+#endif
 #endif
     }
     printf("combat %s: %d checks passed\n", argv[2], checks);

@@ -84,6 +84,19 @@ class Check(Base):
     def test_whole(self):
         self.assertEqual(self.problems(), [])
 
+    def test_load_names(self):
+        self.manifest.write_text("""
+[[test]]
+file = "test_ok.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_ok.py"
+run = "tool-tests"
+name = "test_ok_variant"
+""")
+        self.assertEqual([entry["name"] for entry in T.load(self.manifest)], ["test_ok", "test_ok_variant"])
+
     def test_a_file_without_an_entry(self):
         (self.tools / "check_new.py").touch()
         self.assertEqual(self.problems(), ["tools/check_new.py: in no entry of tool_tests.toml (say what runs it, "

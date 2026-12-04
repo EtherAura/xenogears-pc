@@ -518,16 +518,18 @@ def resolve_builds(path: Path, region: str | None = None, region_default: str | 
                     continue
                 for engine in engines:
                     schema = executable_schema(exe, engine, japanese_part=reg == "jp")
-                    if reg == "jp" and schema is not None:
+                    if schema is not None:
                         try:
                             version = schema_version(schema)
                         except (struct.error, ValueError, IndexError, ZeroDivisionError):
                             # Leave unreadable packed metadata to the existing schema checks.
                             version = None
                         if version is not None and version != reg:
-                            if region == "jp":
-                                raise CorpusError(f"{exe}: its {engine} JP schema is of a different region "
-                                                  f"({schema.name}: {version})")
+                            mismatch = (f"its {engine} {reg.upper()} schema is of a different region "
+                                        f"({schema.name}: {version})")
+                            if region:
+                                raise CorpusError(f"{exe}: {mismatch}")
+                            print(f"state_corpus: {exe}: skipping {reg}-{engine}: {mismatch}", file=sys.stderr)
                             continue
                     builds.append(Build(reg, engine, exe, schema, source.copy(), both=True, both_releases=True))
             continue

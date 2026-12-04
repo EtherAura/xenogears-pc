@@ -41,8 +41,8 @@
 // primitive's for every pixel, as it orders any attachment's writes. Only
 // for fragments whose word is the same over any pixel (opaque faces, fills)
 // and for seam strips, whose one question for the pixel under them the
-// copy back asks (direct.comp). One pixel a fragment, at the copy's own
-// position: not with COARSE. With DEPTH as well (a registered scene's
+// copy back asks (direct.comp). At reduced scale the copy expands each fragment
+// across its full-resolution footprint. With DEPTH as well (a registered scene's
 // batch) a second scratch attachment takes the depth the fragment gives the
 // scene, kept and copied back with its word.
 // With SMOOTH as well (the scene's edges smoothed without multisampling, vk.c
@@ -137,9 +137,14 @@ layout(push_constant) uniform Hi {
     ivec2 wideSize;
     ivec2 ditherOrigin;
     int rasterScale; // samples per native pixel in the COARSE build
-#if defined(DEPTH) || defined(MSAA)
+#if defined(DEPTH) || defined(MSAA) || defined(FUSED)
     ivec2 depthOrigin; // the depth image's pixel (0, 0) in the target (hi-res pixels)
     ivec2 depthSize;   // its size
+#endif
+#ifdef FUSED
+    ivec2 wideDepthOrigin;
+    ivec2 wideDepthSize;
+    ivec2 nativeArea;
 #endif
 #ifdef MSAA
     int sampleX;
@@ -173,6 +178,10 @@ layout(constant_id = 0) const bool unitScale = false;
 // Built with DEPTH only while a registered scene is drawn: without it this
 // shader is the one it always was.
 layout(set = 1, binding = 0, r32ui) uniform coherent uimage2D sceneDepth;
+
+#ifdef FUSED
+layout(set = 2, binding = 0, r32ui) uniform coherent uimage2D wideSceneDepth;
+#endif
 layout(location = 14) noperspective in float vInvZ;
 const uint DEPTH_SHARP = 0u;
 const uint DEPTH_FAR = 0xFFFFFFFFu;
@@ -647,6 +656,13 @@ uint hiPixel(uint dst, ivec2 pp, ivec2 q, uint mode, bool resolved, uint fill, b
     return color | maskOut | coverage | emission;
 }
 
+#ifdef FUSED
+bool ownsClip(ivec2 q, uint low, uint high) {
+    return all(greaterThanEqual(q, ivec2(low & 65535u, low >> 16))) &&
+           all(lessThanEqual(q, ivec2(high & 65535u, high >> 16)));
+}
+#endif
+
 void main() {
     bool evolving = (vSample.w & 0x100000u) != 0u;
     bool cachedCapture = (vSample.w & 0x400000u) != 0u;
@@ -672,6 +688,14 @@ void main() {
     const ivec2 extent = ivec2(1);
     const float step = 1.0;
     vec2 nativeAt = vec2(q * n + vRasterShift) + 0.5;
+#endif
+#ifdef FUSED
+    const uint WIDE_ONLY = 0x40000000u, TWIN = 0x80000000u;
+    bool isWideOnly = (vMode & WIDE_ONLY) != 0u;
+    bool isTwin = (vMode & TWIN) != 0u;
+    ivec2 wp = ivec2(gl_FragCoord.xy);
+    ivec2 wq = wp / n;
+    if (isTwin) nativeAt = vec2(wq * n) + 0.5;
 #endif
     // Texture coordinates and colour as the PS1 samples them, centred on
     // each 1x pixel's block: the PS1 takes them at its sample point (the
@@ -702,6 +726,9 @@ void main() {
         }
     }
     uint mode = vMode;
+#ifdef FUSED
+    mode &= 0x3fffffffu;
+#endif
 #ifdef SMOOTH
     // The nearest of the triangle's edges, measured from the pixel's centre
     // along the axis the edge is steeper to, and the neighbour on that axis
@@ -756,6 +783,14 @@ void main() {
     }
     uint semiMode = (mode >> 3) & 3u;
     bool write = spanInside && !replayed;
+#ifdef FUSED
+    bool bypassClip = resolved || (mode & DRAW_FILL) != 0u;
+    bool writeNative = !isWideOnly && all(lessThan(wp, pc.nativeArea)) &&
+        (bypassClip || (all(greaterThanEqual(p, ivec2(0))) && ownsClip(q, vClipMin, vClipMax)));
+    bool writeWide = (isWideOnly || isTwin) && all(lessThan(wp, pc.wideSize)) &&
+        (bypassClip || ownsClip(wq, isTwin ? vWideTex : vClipMin, isTwin ? vWideEdge : vClipMax));
+    write = write && (writeNative || writeWide);
+#endif
     bool semi = (mode & DRAW_SEMI) != 0u;
     bool dithered = (mode & DRAW_DITHER) != 0u;
     bool raw = pc.color == 3; // 8-bit fronts everywhere
@@ -771,6 +806,7 @@ void main() {
         dithered = false;
         maskOut = resolved ? resolvedWord&MASK : 0u;
     } else {
+#ifndef FUSED
         ivec2 cmin = ivec2(vClipMin & 0xFFFFu, vClipMin >> 16);
         ivec2 cmax = ivec2(vClipMax & 0xFFFFu, vClipMax >> 16);
         if (any(lessThan(q, cmin)) || any(greaterThan(q, cmax))) {
@@ -780,7 +816,18 @@ void main() {
             write = false;
 #endif
         }
+#endif
+#if defined(DIRECT) && !defined(COARSE) && !defined(SMOOTH)
+        // Earlier passes have already committed their coverage. In a
+        // shared pass, the current faces win by rank.
+        if (write && (mode & DRAW_FRINGE) != 0u && (imageLoad(DST, p).r & COVERED) != 0u)
+            discard;
+#endif
+#ifdef FUSED
+        if (write && (mode & DRAW_TEXTURED) != 0u) {
+#else
         if ((mode & DRAW_TEXTURED) != 0u) {
+#endif
             // The texel in hi-res texel units (texel * N + sub-texel).
             ivec2 h = ivec2(floor(uvAt * float(n)));
             ivec2 lo = ivec2(int(vUVMin << 16) >> 16, int(vUVMin) >> 16);
@@ -949,15 +996,63 @@ void main() {
     // opaque face, a fill or a seam strip is the same over any (vk.c
     // hiDirectClass keeps every other kind on the lists).
     if (!write) discard;
+#ifdef COARSE
+    // Display-grid dither varies within the footprint. Carry the input
+    // channels untouched so the copy back can quantize each output pixel.
+    if (dithered && pc.color == 2) {
+        uint covered = (mode & (DRAW_SURFACE | DRAW_FRINGE)) != 0u ? COVERED : 0u;
+        outPixel = pack8(front8) | maskOut | covered | 0x4000000u;
+    } else
+#endif
     outPixel = hiPixel(0u, p, q, mode, resolved, fill, raw, semi, semiMode, dithered, front8, front5, maskOut, emission);
 #ifdef SMOOTH
     outPixel |= smoothing << 26;
 #endif
 #ifdef DEPTH
     // The depth the lists carry with this operation (above), or none (direct.comp NONE: no depth is that word).
+#ifdef COARSE
+    // A footprint can cross the depth image's border. The copy clips each pixel.
+    outDepth = vInvZ != 0.0 ? depthWord() : 0xFFFFFFFFu;
+#else
     ivec2 zp = p - pc.depthOrigin;
     outDepth = vInvZ != 0.0 && all(greaterThanEqual(zp, ivec2(0))) && all(lessThan(zp, pc.depthSize)) ? depthWord() : 0xFFFFFFFFu;
 #endif
+#endif
+#elif defined(FUSED)
+    BEGIN_ORDERED();
+    if (write && writeNative) {
+        uint dst = imageLoad(hiVram, p).r;
+        if (hiKeeps(dst, mode)) {
+            imageStore(hiVram, p, uvec4(hiPixel(dst, p, q, mode, resolved, fill, raw, semi, semiMode,
+                                               dithered, front8, front5, maskOut, emission)));
+#ifdef DEPTH
+            ivec2 dp = p - pc.depthOrigin;
+            if (all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.depthSize))) {
+                if (vInvZ != 0.0 && !semi && textCover >= 1.0)
+                    imageStore(sceneDepth, dp, uvec4(depthWord()));
+                else if (semi && depthWets())
+                    imageStore(sceneDepth, dp, uvec4(depthUnder(imageLoad(sceneDepth, dp).r, true, semiMode)));
+            }
+#endif
+        }
+    }
+    if (write && writeWide) {
+        uint dst = imageLoad(hiWide, wp).r;
+        if (hiKeeps(dst, mode)) {
+            imageStore(hiWide, wp, uvec4(hiPixel(dst, wp, wq, mode, resolved, fill, raw, semi, semiMode,
+                                                dithered, front8, front5, maskOut, emission)));
+#ifdef DEPTH
+            ivec2 dp = wp - pc.wideDepthOrigin;
+            if (all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.wideDepthSize))) {
+                if (vInvZ != 0.0 && !semi && textCover >= 1.0)
+                    imageStore(wideSceneDepth, dp, uvec4(depthWord()));
+                else if (semi && depthWets())
+                    imageStore(wideSceneDepth, dp, uvec4(depthUnder(imageLoad(wideSceneDepth, dp).r, true, semiMode)));
+            }
+#endif
+        }
+    }
+    END_ORDERED();
 #else
     BEGIN_ORDERED();
     if (write) for (int by = 0; by < extent.y; by++) for (int bx = 0; bx < extent.x; bx++) {

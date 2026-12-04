@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <SDL3/SDL.h>
 #include "pc_gameplay.h"
 #include "system/gameplay.h"
 #include "system/settings.h"
@@ -23,13 +24,43 @@ int main(int argc, char** argv) {
     char path[1200]; snprintf(path, sizeof(path), "%s/dialogue.ini", argv[1]);
     testSetEnv("XG_SETTINGS", path);
     if (!strcmp(argv[2], "write")) {
+        static const char seeded[] = "; Keep this note\n\nfuture_option=alpha=beta\ntext_speed=2\n";
+        CHECK(SDL_SaveFile(path, seeded, sizeof seeded - 1));
+        CHECK(pcGameplayTextSpeed() == 2);
         pcGameplaySetTextSpeed(0);
         pcGameplaySetTextHold(1);
         pcGameplaySetTextAutoAdvance(3);
         CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() == 1 && pcGameplayTextAutoAdvance() == 3);
+
+        char tmp[sizeof path + sizeof ".tmp"];
+        snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+        size_t beforeSize, afterSize;
+        void* before = SDL_LoadFile(path, &beforeSize);
+        CHECK(before != NULL && beforeSize > 0);
+        /* A directory in place of the temporary file blocks opening it for writing. */
+        CHECK(SDL_CreateDirectory(tmp));
+        settingsSet("dialogue_test_retry", "saved");
+        int failedSave = settingsSave();
+        void* after = SDL_LoadFile(path, &afterSize);
+        int unchanged = after != NULL && beforeSize == afterSize && memcmp(before, after, beforeSize) == 0;
+        SDL_free(after);
+        SDL_free(before);
+        int removed = SDL_RemovePath(tmp);
+        CHECK(failedSave == 0);
+        CHECK(unchanged);
+        CHECK(removed);
+        CHECK(settingsSave() == 1);
     } else if (!strcmp(argv[2], "read")) {
         CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() == 1 && pcGameplayTextAutoAdvance() == 3);
         CHECK(settingsGet("text_speed") && !strcmp(settingsGet("text_speed"), "instant"));
+        static const char preserved[] = "; Keep this note\n\nfuture_option=alpha=beta\n";
+        size_t savedSize;
+        void* saved = SDL_LoadFile(path, &savedSize);
+        CHECK(saved != NULL && savedSize >= sizeof preserved - 1);
+        CHECK(memcmp(saved, preserved, sizeof preserved - 1) == 0);
+        SDL_free(saved);
+        const char* retried = settingsGet("dialogue_test_retry");
+        CHECK(retried && !strcmp(retried, "saved"));
         pcGameplaySetTextSpeed(4);
         CHECK(pcGameplayTextSpeed() == 4);
     } else {
@@ -116,9 +147,22 @@ int main(int argc, char** argv) {
             CHECK(pcGameplayDialogueSteps(&windowA, 0) == 2);
         }
 
+        /* A host term also takes precedence over an active environment override. */
+        testSetEnv("XG_TEXT_SPEED", "1");
+        CHECK(testSetEnv("XG_TEXT_HOLD_FAST", "3") == 0);
+        CHECK(pcGameplayTextHold() == 3);
+        CHECK(pcGameplayDialogueSteps(&windowA, 1) == 2);
+        settingsPin("text_hold_fast", "6");
+        CHECK(pcGameplayTextHold() == 6);
+        CHECK(pcGameplayDialogueSteps(&windowA, 1) == 5);
+        CHECK(pcGameplayDialogueSteps(&windowA, 0) == 0);
+        settingsUnpinAll();
+        CHECK(pcGameplayTextHold() == 3);
+        CHECK(pcGameplayDialogueSteps(&windowA, 1) == 2);
+        CHECK(testSetEnv("XG_TEXT_HOLD_FAST", "on") == 0);
+
         /* Session terms pin the host's numeric value over a local setting. */
         settingsSetInt("text_hold_fast", 4);
-        testSetEnv("XG_TEXT_SPEED", "1");
         static const char* const terms[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8"};
         static const int extraSteps[] = {0, 1000, 1, 2, 3, 4, 5, 6, 7};
         for (int i = 0; i < (int)(sizeof terms / sizeof terms[0]); i++) {

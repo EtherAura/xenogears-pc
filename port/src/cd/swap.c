@@ -47,6 +47,19 @@
 #include "system/hw.h"
 #include "system/settings.h"
 #include "../system/savestate.h"
+#ifndef __ANDROID__
+#include "setup.h"
+
+/* Available only during the startup drive open, which calls cdSwapInit. */
+static const CdPlaylist* openingPlaylist;
+
+int cdSwapOpenPlaylist(const CdPlaylist* pair, int (*openDisc)(const char*)) {
+    openingPlaylist = pair;
+    int ok = openDisc(pair->paths[0]);
+    openingPlaylist = NULL;
+    return ok;
+}
+#endif
 
 #define AUTO_POLLS 4 /* the game polls every 1 to 3 vblanks: 4 polls are 70-200 ms */
 #define MAX_PATH_LEN 4096
@@ -112,7 +125,6 @@ static int findOther(void) {
 void cdSwapInit(const char* firstDisc) {
     settingsDescribe("disc2", "disc2: the other disc's image (empty: the image of the other disc found beside the first one)");
     settingsDescribe("disc_swap", "disc_swap: auto (swap discs when the game asks) or manual (F2 or the menu only)");
-    const char* env = settingsGet("disc2");
     const char* how = settingsGet("disc_swap");
 
     manualOnly = how != NULL && strcmp(how, "manual") == 0;
@@ -120,8 +132,18 @@ void cdSwapInit(const char* firstDisc) {
     paths[1][0] = '\0';
     numbers[0] = numbers[1] = 0;
     settled = missing = 0;
-    if (env == NULL || env[0] == '\0' || strcmp(env, firstDisc) == 0 || !takeOther(env, "disc2")) {
-        findOther();
+#ifndef __ANDROID__
+    if (openingPlaylist) {
+        snprintf(paths[1], sizeof paths[1], "%s", openingPlaylist->paths[1]);
+        numbers[0] = openingPlaylist->info[0].disc;
+        numbers[1] = openingPlaylist->info[1].disc;
+    } else
+#endif
+    {
+        const char* env = settingsGet("disc2");
+        if (env == NULL || env[0] == '\0' || strcmp(env, firstDisc) == 0 || !takeOther(env, "disc2")) {
+            findOther();
+        }
     }
     if (paths[1][0] != '\0') {
         fprintf(stderr, "cd: the other disc: %s\n", paths[1]);

@@ -562,9 +562,15 @@ const char* padInputLabel(int input) {
     return inputLabelFor(port >= 0 ? gamepads[port] : NULL, input);
 }
 
-static int promptPort(void) {
+static int gamepadPort(SDL_JoystickID id) {
     for (int i=0;i<2;++i)
-        if (gamepads[i] && SDL_GetGamepadID(gamepads[i]) == promptPad) return i;
+        if (gamepads[i] && SDL_GetGamepadID(gamepads[i]) == id) return i;
+    return -1;
+}
+
+static int promptPort(void) {
+    int port = gamepadPort(promptPad);
+    if (port >= 0) return port;
     return gamepads[0] != NULL ? 0 : gamepads[1] != NULL ? 1 : -1;
 }
 
@@ -754,14 +760,14 @@ int padDeviceEvent(const SDL_Event* event) {
         removeGamepad(event->gdevice.which);
         if (promptPad == event->gdevice.which) promptPad=0;
     } else if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-        promptPad=event->gbutton.which;
+        if (gamepadPort(event->gbutton.which) >= 0) promptPad=event->gbutton.which;
     } else if (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+        int port = gamepadPort(event->gaxis.which);
+        if (port < 0) return 0;
         int value=event->gaxis.value, axis=event->gaxis.axis;
         int threshold=TRIGGER_THRESHOLD;
-        for (int i=0;i<2;++i) if (padProfileDevice(i)==event->gaxis.which) {
-            if (axis==SDL_GAMEPAD_AXIS_LEFTX || axis==SDL_GAMEPAD_AXIS_LEFTY)
-                threshold=stickThreshold(&profiles[i]);
-        }
+        if (axis==SDL_GAMEPAD_AXIS_LEFTX || axis==SDL_GAMEPAD_AXIS_LEFTY)
+            threshold=stickThreshold(&profiles[port]);
         if ((axis >= SDL_GAMEPAD_AXIS_LEFT_TRIGGER && value>TRIGGER_THRESHOLD) ||
             (axis < SDL_GAMEPAD_AXIS_LEFT_TRIGGER && (value>threshold || value<-threshold)))
             promptPad=event->gaxis.which;

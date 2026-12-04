@@ -331,6 +331,10 @@ int wideMargin(void) {
     return wd.m;
 }
 
+int pcFieldCompassViewOffset(PcFieldCompassAnchor anchor) {
+    return pcFieldCompassOffset(anchor, pcWideView, wd.disp.w, wd.disp.clocks);
+}
+
 /* M for a display: the w:h frame's width in GPU clocks, less the picture's,
  * halved, in pixels. */
 static int marginFor(const GpuDisplay* d) {

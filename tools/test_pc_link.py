@@ -53,18 +53,17 @@ class GameHostImports(unittest.TestCase):
         cmake_source = "/" + source.removeprefix("port/") if source.startswith("port/") else str(path)
         return f"CMakeFiles/game_{module}.dir{cmake_source}{suffix}"
 
-    def link(self, game, imports=(), host_imports=(), host_defs=(), game_defs=()):
+    def link(self, game, imports=(), host_imports=(), host_defs=(), game_defs=(), providers=()):
         host = "CMakeFiles/platform.dir/src/system/native.c.o"
         host_undefined = {name: [host] for name in host_imports}
         game_undefined = {name: [game] for name in imports}
         symbols = {
-            (game,): (set(), game_undefined, set(), {}, game_undefined),
+            (game,): (set(game_defs), game_undefined, set(), {}, game_undefined),
             (host,): (set(host_defs), host_undefined, set(), {}, host_undefined),
         }
         objects = [game]
-        if game_defs:
-            provider = self.game_object("src/field/provider.c", ".o", "field")
-            symbols[(provider,)] = (set(game_defs), {}, set(), {}, {})
+        for provider, definitions in providers:
+            symbols[(provider,)] = (set(definitions), {}, set(), {}, {})
             objects.append(provider)
         self.nm.side_effect = lambda objs: symbols[tuple(objs)]
         out = self.root / "gen"
@@ -80,7 +79,9 @@ class GameHostImports(unittest.TestCase):
                  ("unsetenv", "engine/src/main/unset.c", ".o"),
                  ("putenv", "port/src/game/main/environment.c", ".obj"),
                  ("fdopen", "src/main/streams.c", ".o"),
-                 ("freopen", "port/src/game/main/streams.c", ".obj")]
+                 ("freopen", "port/src/game/main/streams.c", ".obj"),
+                 ("fopen64", "src/main/large_files.c", ".o"),
+                 ("freopen64", "engine/src/main/large_streams.c", ".o")]
         for name, source, suffix in cases:
             for host_defs in ((), (name,)):
                 with self.subTest(name=name, host_definition=bool(host_defs)):
@@ -96,17 +97,34 @@ class GameHostImports(unittest.TestCase):
         game = self.game_object("src/main/caller.c", ".o")
         self.assertEqual(self.link(game, imports=("strlen",),
                                    host_imports=("getenv", "setenv", "fopen", "unsetenv", "putenv",
-                                                 "fdopen", "freopen")), 0)
+                                                 "fdopen", "freopen", "fopen64", "freopen64")), 0)
         stub_entries = (self.root / "gen/stubs.txt").read_text().splitlines()
         self.assertEqual([line for line in stub_entries if not line.startswith("#")], [])
 
     def test_game_definition_can_supply_the_import(self):
         game = self.game_object("src/main/caller.c", ".o")
-        names = ("getenv", "unsetenv", "putenv", "fdopen", "freopen")
-        self.assertEqual(self.link(game, imports=names, game_defs=names), 0)
+        provider = self.game_object("src/field/provider.c", ".o", "field")
+        names = ("getenv", "unsetenv", "putenv", "fdopen", "freopen", "fopen64", "freopen64")
+        self.assertEqual(self.link(game, imports=names, providers=((provider, names),)), 0)
         exports = (self.root / "gen/field.exports").read_text().splitlines()
         for name in names:
             self.assertIn(name, exports)
+
+    def test_platform_imports_keep_same_basename_objects_in_separate_modules(self):
+        main = self.game_object("src/main/shared.c", ".o")
+        field = self.game_object("src/field/shared.c", ".o", "field")
+        main_fn, field_fn = "mainSharedFunction", "fieldSharedFunction"
+        self.assertEqual(self.link(main, game_defs=(main_fn,), host_imports=(main_fn, field_fn),
+                                   providers=((field, (field_fn,)),)), 0)
+        self.nm.assert_any_call([main])
+        self.nm.assert_any_call([field])
+
+        main_exports = (self.root / "gen/main.exports").read_text().splitlines()
+        field_exports = (self.root / "gen/field.exports").read_text().splitlines()
+        self.assertIn(main_fn, main_exports)
+        self.assertNotIn(field_fn, main_exports)
+        self.assertIn(field_fn, field_exports)
+        self.assertNotIn(main_fn, field_exports)
 
 
 class PlatformExports(unittest.TestCase):

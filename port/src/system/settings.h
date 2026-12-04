@@ -85,4 +85,10 @@ void settingsShaderPresetFree(SettingsShaderPreset* preset);
  * As with settingsSet, use settingsSave to flush the change to disk. */
 int settingsShaderPresetAdd(const char* name, const char* file, const char* params, int native);
 
+/* Replace the preset named oldName in place. Names are case-sensitive and
+ * name may equal oldName. Returns 1 on success, or 0 with no change if the
+ * target is missing or pinned, the list is malformed, the new name collides,
+ * or the input or settings store is invalid. Call settingsSave to persist it. */
+int settingsShaderPresetUpdate(const char* oldName, const char* name, const char* file, const char* params, int native);
+
 #endif /* PORT_SETTINGS_H */

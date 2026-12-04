@@ -198,6 +198,59 @@ int main() {
         EXPECT(foundBevel && foundRed);
     }
 
+    // Arrows and D-pad directions edit a focused slider without activating it.
+    {
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        const char* slider = "Menu size";
+        const char* button = "Reset";
+        int value = 8;
+        auto frame = [&](const char* focused = nullptr) {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(io.DisplaySize);
+            ImGui::Begin("sliderpane", nullptr, ImGuiWindowFlags_NoDecoration);
+            if (focused) {
+                const ImGuiContext& g = *ImGui::GetCurrentContext();
+                EXPECTF(g.NavCursorVisible && g.NavWindow == g.CurrentWindow &&
+                            g.NavId == ImGui::GetID(focused), "expected focus on %s", focused);
+                EXPECT(g.ActiveId == 0);
+            }
+            bool edited = skin::sliderInt(slider, &value, 0, 10, "%d", ImGuiSliderFlags_None, 3);
+            ImGui::Button(button);
+            ImGui::End();
+            ImGui::Render();
+            finishTextures();
+            return edited;
+        };
+        auto tap = [&](ImGuiKey key, const char* focused, int expectedValue, bool expectedEdit) {
+            io.AddKeyEvent(key, true);
+            bool edited = frame(focused);
+            EXPECTF(edited == expectedEdit && value == expectedValue,
+                    "%s: value %d (expected %d), edited %d (expected %d)",
+                    ImGui::GetKeyName(key), value, expectedValue, edited, expectedEdit);
+            io.AddKeyEvent(key, false);
+            EXPECT(!frame() && value == expectedValue);
+        };
+
+        // Let ImGui assign default focus to the first row and show the nav cursor.
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        EXPECT(!frame());
+        EXPECT(!frame());
+        ImGui::SetNavCursorVisible(true);
+        tap(ImGuiKey_LeftArrow, slider, 5, true);
+        tap(ImGuiKey_RightArrow, slider, 8, true);
+        tap(ImGuiKey_GamepadDpadLeft, slider, 5, true);
+        tap(ImGuiKey_GamepadDpadRight, slider, 8, true);
+        tap(ImGuiKey_GamepadDpadRight, slider, 10, true);
+        tap(ImGuiKey_GamepadDpadRight, slider, 10, false);
+
+        // Move off the bound so an accidental edit on the button would change the value.
+        tap(ImGuiKey_LeftArrow, slider, 7, true);
+        tap(ImGuiKey_DownArrow, slider, 7, false);
+        tap(ImGuiKey_RightArrow, button, 7, false);
+    }
+
     ImGui::DestroyContext(ctx);
     std::printf("skintest: %d checks, %d failed\n", checks, failures);
     return failures != 0;

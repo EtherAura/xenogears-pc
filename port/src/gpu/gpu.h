@@ -326,7 +326,8 @@ GpuOrderingStatus gpuOrderingStatus(void);
 
 /* The hi-res copy (hires.c): upscale= and upscale_color= in settings.ini,
  * written at once, applied from the next picture. */
-int hiresUpscale(void);          /* 1 exact (default), 0 auto, 2..12 */
+enum { HIRES_UPSCALE_AUTO = 0, HIRES_UPSCALE_FIT = 13 };
+int hiresUpscale(void);          /* 1 exact (default), 2..12 fixed, or one of the modes above */
 void hiresSetUpscale(int v);
 int hiresGpuBudget(void);       /* Auto GPU budget in ms; 0 disabled (default), 1..50 */
 void hiresSetGpuBudget(int ms);

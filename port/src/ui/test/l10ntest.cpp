@@ -75,6 +75,7 @@ int main(int argc, char** argv) {
     write(at("it.po"),
           "msgid \"\"\nmsgstr \"\"\n\"Language: it-CH\\n\"\n\"X-Language-Name: Italiano (Svizzera)\\n\"\n\n"
           "msgid \"Audio\"\nmsgstr \"Suono\"\n\n"
+          "msgid \"Scratch Action\"\nmsgstr \"Azione\"\n\n"
           "#, c-format\nmsgid \"Slot %d: %s\"\nmsgstr \"Slot %s: %d\"\n\n"
           "#, fuzzy\nmsgid \"Back\"\nmsgstr \"Indietro\"\n\n"
           "msgid \"Cancel\"\nmsgstr \"Annulla##x\"\n\n"
@@ -135,6 +136,10 @@ int main(int argc, char** argv) {
     l10nSetLanguage(it);
     EXPECT(l10nSerial() != serial);
     EXPECT(!std::strcmp(tr("Audio"), "Suono"));
+    const char* firstAction = tr("Scratch Action##first");
+    const char* secondAction = tr("Scratch Action##second");
+    EXPECT(!std::strcmp(firstAction, "Azione##first"));
+    EXPECT(!std::strcmp(secondAction, "Azione##second"));
     EXPECT(!std::strcmp(tr("Slot %d: %s"), "Slot %d: %s")); // conversions differ
     EXPECT(!std::strcmp(tr("Back"), "Back"));               // fuzzy
     EXPECT(!std::strcmp(tr("Cancel"), "Cancel"));           // an id in the translation

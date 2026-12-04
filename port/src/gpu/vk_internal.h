@@ -621,6 +621,19 @@ typedef struct {
          * faces with a depth through the second of each (hires.frag DIRECT DEPTH,
          * direct.comp DEPTH), where those were made */
         VkPipeline draw[2][2], copy[2];
+        VkPipeline nativeDraw[2], nativeCopy;
+        uint64_t nativePasses;
+        VkPipeline priorityDraw[2][2][2]; /* smooth, wide, scene depth */
+        VkImage priorityImage;
+        VkDeviceMemory priorityMemory;
+        VkImageView priorityView;
+        int priorityW, priorityH, priorityRefused;
+        uint64_t priorityPasses;
+        /* The scene's raster cap: draw into a smaller grid, then expand its
+         * fragments into the full copy. Pipelines are optional. */
+        VkPipeline coarseDraw[2][2], coarseCopy[2];
+        int coarseState; /* -1 disabled, 0 not tried, 1 tried */
+        uint64_t coarsePasses;
         /* The same with the scene's edges smoothed (hires.frag SMOOTH, direct.comp SMOOTH):
          * a pass's faces through these when gvkSceneEdges says so. smooth: all six were made. */
         VkPipeline smoothDraw[2][2], smoothCopy[2];

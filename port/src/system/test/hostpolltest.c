@@ -119,9 +119,20 @@ int main(void) {
     int gaps = audioGaps;
     hwGameStart();
     CHECK(audioGaps == gaps + 1);
+
+    /* Display Lock can rebase the clock immediately before the first
+     * present stalls. A gap starting before the new anchor must not wrap
+     * the virtual clock or expire every event in the queue. */
+    SDL_Delay(16);
+    hwSetClockRate(1.002);
+    SDL_Delay((Uint32)(MAX_BACKLOG * 1000) + 10);
+    gapCheck();
+    CHECK(audioGaps == gaps + 2);
+    CHECK(fabs(hwNow() - startAt) < 0.1);
+
     hwSetSteppedClock(1, hwNow());
     hwGameStart();
-    CHECK(audioGaps == gaps + 1);
+    CHECK(audioGaps == gaps + 2);
 
     SDL_Quit();
     printf("Host presentation budget: %d checks passed (%d timers)\n", checks, fired);

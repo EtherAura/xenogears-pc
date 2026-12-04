@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+using menu::NewStateSave;
 using menu::StateDeletePrompt;
 using menu::StateSlotAction;
 using menu::StateSlotActions;
@@ -103,11 +104,38 @@ static void checkDecline() {
            "a later selection and frame should not repeat the declined Delete");
 }
 
+static void checkNewSave(bool slot8Filled, int expectedSlot, const char* step) {
+    Fixture fixture;
+    constexpr int slotCount = 10;
+    struct {
+        bool filled;
+        int savedAt;
+    } slots[slotCount + 1]{};
+    for (int slot = 1; slot <= slotCount; ++slot) {
+        slots[slot] = {true, 100 + slot};
+    }
+    slots[4].savedAt = 10;
+    if (!slot8Filled) slots[8] = {false, 0};
+
+    const NewStateSave newSave(slotCount, [&](int slot) { return slots[slot].filled; },
+                              [&](int slot) { return slots[slot].savedAt; });
+    expect(newSave.destination() == expectedSlot, step);
+    newSave.activate([&](int slot) { fixture.selected = slot; }, [&](int slot) {
+        expect(fixture.selected == slot, "New save should select the destination before requesting Save");
+        fixture.requests.emplace_back(StateSlotAction::Save, slot);
+    });
+    expect(fixture.requests.size() == 1 &&
+               fixture.requests.front() == std::make_pair(StateSlotAction::Save, expectedSlot),
+           step);
+}
+
 int main() {
     checkAvailability();
     checkDispatch(StateSlotAction::Load, "Load should request slot 7 exactly once");
     checkDispatch(StateSlotAction::Save, "Save should request slot 7 exactly once");
     checkDispatch(StateSlotAction::Delete, "confirming Delete should request slot 7 exactly once");
     checkDecline();
+    checkNewSave(false, 8, "New save should request the empty slot 8 exactly once");
+    checkNewSave(true, 4, "New save should request the oldest slot 4 exactly once");
     std::puts("ui_state_slot_actionstest: ok");
 }

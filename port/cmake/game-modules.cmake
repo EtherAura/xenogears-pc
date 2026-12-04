@@ -63,7 +63,17 @@ function(xg_game_objects module)
     add_library(game_${module} OBJECT ${XG_SOURCES_${module}} ${XG_PORT_GAME_${module}})
     target_include_directories(game_${module} PRIVATE "${XG_GAME_ROOT}/include")
     target_compile_definitions(game_${module} PRIVATE PLATFORM_PC VERSION_${XG_VERSION} _LANGUAGE_C)
-    target_compile_options(game_${module} PRIVATE ${XG_GAME_OPTIONS})
+    set(module_options ${XG_GAME_OPTIONS})
+    if(NOT ANDROID AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        # GCC's -w also silences the desktop format-security error. Keep it
+        # on retail inputs, scoped to this target when tests reuse the source.
+        list(REMOVE_ITEM module_options -w)
+        if(XG_SOURCES_${module})
+            set_property(SOURCE ${XG_SOURCES_${module}} APPEND PROPERTY COMPILE_OPTIONS
+                "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,game_${module}>:-w>")
+        endif()
+    endif()
+    target_compile_options(game_${module} PRIVATE ${module_options})
 endfunction()
 
 function(xg_link_module module)

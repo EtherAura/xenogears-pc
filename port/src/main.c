@@ -56,7 +56,6 @@ void kernelMain(void);
 void portModulesInit(void);
 int hwInit(void);
 void hwGameStart(void);
-int cdOpenDisc(const char* cuePath);
 void portSoftReset(void);
 int cardCommand(int argc, char** argv);
 void kromInit(const char* discPath);
@@ -280,6 +279,9 @@ int main(int argc, char** argv) {
         return cdVerifyCommand(argc - 2, argv + 2, BUILD_REGION);
     if (argc > 1 && SDL_strcmp(argv[1], "--help") == 0) {
         puts("Usage: xenogears [--setup] [--menu] [--extras] [--state FILE] [disc.cue]\n"
+#ifndef __ANDROID__
+             "       xenogears PLAYLIST.m3u[8]\n"
+#endif
              "       xenogears --verify-discs FIRST.cue [OTHER.cue]\n"
              "--setup: choose, verify and save the starting and other disc\n"
              "--menu: open the pre-game menu (presets, settings, discs, BIOS) before starting\n"
@@ -339,8 +341,22 @@ int main(int argc, char** argv) {
     const char* savedDisc = settingsGet("disc");
     setup |= argc == 1 && (savedDisc == NULL || savedDisc[0] == 0) && cdSetupInteractive();
     const char* disc = argc > 1 ? argv[1] : defaultDisc();
-    /* A starting disc of the other release (US or JP): that release's part plays it, when this executable
-     * holds it (system/engine.h engineReleasePass); without it, this one's setup says the disc is not its own. */
+    int fromPlaylist = 0;
+#ifndef __ANDROID__
+    CdPlaylist playlist;
+    fromPlaylist = argc > 1 && !setup && !extras && !netplay && cdIsPlaylist(disc);
+    if (fromPlaylist) {
+        if (!cdResolvePlaylist(disc, NULL, &playlist)) return 1;
+        if (SDL_strcmp(playlist.info[0].region, BUILD_REGION) != 0) {
+            if (engineReleasePass()) return RELEASE_PASS;
+            fprintf(stderr, "disc verification: %s contains %s images; this game build requires %s images.\n",
+                    disc, playlist.info[0].region, BUILD_REGION);
+            return 1;
+        }
+    } else
+#endif
+    /* A direct image of the other release can also pass to that release's part.
+     * If unavailable, the ordinary disc setup handles the region mismatch. */
     if (!extras && !netplay && disc != NULL && disc[0] != '\0') {
         CdImageInfo info;
         char why[256];
@@ -395,9 +411,19 @@ int main(int argc, char** argv) {
 
     /* The starting image (cd/setup.h): valid, or the setup screen (from an
      * image found elsewhere, or with none: then before the disc opens). */
-    char selected[4096];
+    char setupImage[4096];
+    const char* selected = setupImage;
     const char* region = extras ? NULL : BUILD_REGION;
-    int first = cdSetupFirst(window, disc, region, selected);
+    int first;
+#ifndef __ANDROID__
+    if (fromPlaylist) {
+        selected = playlist.paths[0];
+        first = CD_SETUP_OK;
+    } else
+#endif
+    {
+        first = cdSetupFirst(window, disc, region, setupImage);
+    }
     int setupFlags = 0;
     setup |= first == CD_SETUP_FOUND;
     if (first == 0 || !hwInit()) {
@@ -411,7 +437,7 @@ int main(int argc, char** argv) {
             return mainEnd(1);
         }
         mainPhase = MAIN_GPU;
-        if (!uiDiscSetup(region, UI_SETUP_NO_DISC, selected, sizeof selected)) {
+        if (!uiDiscSetup(region, UI_SETUP_NO_DISC, setupImage, sizeof setupImage)) {
             startChosenRelease();
             return mainEnd(0);
         }
@@ -419,7 +445,16 @@ int main(int argc, char** argv) {
         SDL_setenv_unsafe("XG_STARTUP_DONE", "1", 1); /* do not reopen the startup menu on this same launch */
         startChosenEngine(); /* the setup screen chose the other engine */
     }
-    if (!cdOpenDisc(selected) || !loadGameData(window, selected, extras)) {
+    int opened;
+#ifndef __ANDROID__
+    if (fromPlaylist) {
+        opened = cdSwapOpenPlaylist(&playlist, cdOpenDisc);
+    } else
+#endif
+    {
+        opened = cdOpenDisc(selected);
+    }
+    if (!opened || !loadGameData(window, selected, extras)) {
         return mainEnd(1);
     }
     if (mainPhase < MAIN_GPU) {
@@ -436,17 +471,18 @@ int main(int argc, char** argv) {
     /* The activity holds the BIOS choice (the loader's XG_BIOS); without one, its notice. */
     androidBiosAsk(window);
 #endif
-    /* No BIOS image and none declined (bios=none): the setup screen, at its
-     * BIOS page, when someone is there to answer it. */
+    /* The startup and BIOS menus save the mounted pair on Start. An explicit
+     * playlist is for this run only, so it goes straight to the game. */
     const char* bios = settingsGet("bios");
-    if (kromPath() == NULL && (bios == NULL || SDL_strcmp(bios, "none") != 0) && !envFlagOf(SDL_getenv("XG_HEADLESS"))) {
+    if (!fromPlaylist && kromPath() == NULL && (bios == NULL || SDL_strcmp(bios, "none") != 0) &&
+        !envFlagOf(SDL_getenv("XG_HEADLESS"))) {
         if (!setup) setupFlags |= UI_SETUP_BIOS;
         setup = 1;
     }
     /* Opt-in pre-game menu (menu_on_startup=1, off by default, or --menu): opens
      * before the game boots so presets, engine and settings apply immediately.
      * Skipped after an engine hand-over from the pre-game menu (XG_STARTUP_DONE=1). */
-    if (!setup && !extras && !netplay && !envFlagOf(SDL_getenv("XG_STARTUP_DONE")) &&
+    if (!fromPlaylist && !setup && !extras && !netplay && !envFlagOf(SDL_getenv("XG_STARTUP_DONE")) &&
         (startMenu || (cdSetupInteractive() && settingsBool("menu_on_startup", 0)))) {
         setup = 1;
         setupFlags |= UI_SETUP_STARTUP;

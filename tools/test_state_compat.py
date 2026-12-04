@@ -167,7 +167,7 @@ class BothEnginesTest(TestCase):
             with self.assertRaisesRegex(cs.CorpusError, "no JP parts"):
                 cs.resolve_builds(root, region="jp")
 
-    def test_four_parts_reject_us_metadata_in_each_jp_schema(self):
+    def test_four_parts_reject_wrong_region_metadata_in_each_schema(self):
         with TemporaryDirectory() as t:
             root = Path(t)
             put(root / "CMakeCache.txt", "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n")
@@ -178,17 +178,28 @@ class BothEnginesTest(TestCase):
                   for engine, name in cs.ENGINES.items()]
             self.assertEqual(self.found(root), us + jp)
             self.assertEqual(self.found(root, region="jp"), jp)
-            for wrong, valid in (jp, jp[::-1]):
-                config, _, schema, _ = wrong
-                put(schema, schema_of("us"))
-                with self.subTest(config=config, region="us"):
-                    self.assertEqual(self.found(root, region="us"), us)
-                with self.subTest(config=config, region=None):
-                    self.assertEqual(self.found(root), us + [valid])
-                with self.subTest(config=config, region="jp"):
-                    with self.assertRaisesRegex(cs.CorpusError, rf"{schema.name}: us"):
-                        cs.resolve_builds(root, region="jp")
-                put(schema, schema_of("jp"))
+            for expected, declared, selected, other in (("jp", "us", jp, us), ("us", "jp", us, jp)):
+                for wrong in selected:
+                    config, _, schema, _ = wrong
+                    engine = config.split("-")[1]
+                    put(schema, schema_of(declared))
+                    with self.subTest(config=config, region=declared):
+                        self.assertEqual(self.found(root, region=declared), other)
+                    with self.subTest(config=config, region=None):
+                        stderr = io.StringIO()
+                        with contextlib.redirect_stderr(stderr):
+                            found = self.found(root)
+                        self.assertEqual(found, [build for build in us + jp if build != wrong])
+                        diagnostic = stderr.getvalue()
+                        self.assertIn(f"skipping {config}", diagnostic)
+                        self.assertIn(f"{engine} {expected.upper()} schema is of a different region", diagnostic)
+                        self.assertIn(f"{schema.name}: {declared}", diagnostic)
+                    with self.subTest(config=config, region=expected):
+                        with self.assertRaisesRegex(cs.CorpusError, rf"{schema.name}: {declared}") as error:
+                            cs.resolve_builds(root, region=expected)
+                        self.assertIn(f"{engine} {expected.upper()} schema is of a different region",
+                                      str(error.exception))
+                    put(schema, schema_of(expected))
 
     def test_a_build_folder_is_what_its_cache_says(self):
         with TemporaryDirectory() as t:
@@ -650,9 +661,10 @@ class CheckLoadTest(TestCase):
     """check_load's verdicts, the game replaced by a fake that writes what a reader would."""
 
     def run_load(self, log: str, code: int = 0, inv: str | None = None, reader_id: str = "bb" * 16,
-                 writer_image_id: str | None = None, runs: list[tuple[str, int, str]] | None = None,
+                 writer_image_id: str | None = None, runs: list[tuple[str, int, str | None]] | None = None,
                  same_install: bool = False):
         """runs: the game's (port log, exit code, sweep log) for each run in turn, instead of log and code.
+        A sweep log of None means the reader never creates the file.
         self.filed: what each run found of the installation: (its key, the schema's .mac), or None."""
         runs = list(runs) if runs is not None else [(log, code, "F 1001 0\n")]
         self.runs = 0
@@ -683,7 +695,8 @@ class CheckLoadTest(TestCase):
                 (out / "port.log").write_text(run_log)
                 (out / "invariants.log").write_text(inv if inv is not None else
                                                     "c 0 0 63 aa\nv 3 m 0\nv 1001 m 1 gs 1\nv 1002 m 1 gs 2\n")
-                (out / "sweep.log").write_text(sweep)
+                if sweep is not None:
+                    (out / "sweep.log").write_text(sweep)
                 return run_code
 
             with patch.object(cs, "run_game", side_effect=fake), patch.object(cs, "image_id", return_value=reader_id):
@@ -700,6 +713,14 @@ class CheckLoadTest(TestCase):
         got = self.run_load(self.LOADED)
         self.assertTrue(got.ok, got.problems)
         self.assertEqual((got.how, got.lines), ("converted", (2, 1)))
+
+    def test_missing_sweep_after_successful_load(self):
+        control = self.run_load(self.LOADED)
+        self.assertTrue(control.ok, control.problems)
+
+        got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, None)])
+        self.assertFalse(got.ok)
+        self.assertEqual(got.problems, ["sweep: 1 lines in the writer's, 0 in the reader's (the first 0 equal)"])
 
     def test_pass_from_a_release(self):
         # a release's slot read by another release names the writer's version (stateportable.c
@@ -1219,6 +1240,53 @@ class GateTest(TestCase):
                 r = state_compat.run(root / "corpora", new, builds, work=root / "w", quiet=True, sample=1,
                                      directions=("forward",))
             self.assertEqual([x[2] for x in seen], ["us-original/field"])
+
+    def test_explicit_case_filter(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            corpora = root / "corpora"
+            write_corpus(corpora, "v2026.12.0", {
+                "us-original": ("aa" * 16, ["field", "f2"]),
+                "jp-original": ("bb" * 16, ["field", "f2"]),
+            })
+            builds = {
+                "us-original": cs.Build("us", "original", root / "us" / "xenogears", None),
+                "jp-original": cs.Build("jp", "original", root / "jp" / "xenogears", None),
+            }
+            with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")) as check_load:
+                result = state_compat.run(corpora, new_builds=builds, work=root / "w", quiet=True,
+                                          directions=("forward",), only=["field", "us-original/f2"])
+
+            self.assertTrue(result.passed, result.line())
+            self.assertCountEqual([call.args[2]["id"] for call in check_load.call_args_list], [
+                "us-original/field", "jp-original/field", "us-original/f2",
+            ])
+
+    def test_mixed_completed_results_summary(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            write_corpus(root / "corpora", "v2026.12.0", {"us-original": ("aa" * 16, ["field", "battle"])})
+            builds = {"us-original": cs.Build("us", "original", root / "xenogears", None)}
+            comparisons = {
+                "us-original/field": cs.Loaded(True, [], [], "converted"),
+                "us-original/battle": cs.Loaded(False, ["invariants differ at vblank 1002"], [], "converted"),
+            }
+
+            def fake(reader, corpus, rec, work, *args, **kwargs):
+                return comparisons[rec["id"]]
+
+            with patch.object(cs, "check_load", side_effect=fake):
+                result = state_compat.run(root / "corpora", new_builds=builds, work=root / "w", quiet=True,
+                                          directions=("forward",))
+
+            self.assertCountEqual([(row["case"], row["ok"], row["problems"]) for row in result.loads], [
+                ("us-original/field", True, []),
+                ("us-original/battle", False, ["invariants differ at vblank 1002"]),
+            ])
+            summary = result.summary()
+            self.assertEqual(summary["loads"], 2)
+            self.assertIs(summary["passed"], False)
+            self.assertEqual(summary["failed"], ["v2026.12.0 us-original/battle -> new"])
 
     def test_full_first_and_latest(self):
         with TemporaryDirectory() as t:

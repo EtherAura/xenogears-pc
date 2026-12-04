@@ -743,6 +743,19 @@ class FilterTests(unittest.TestCase):
         code, line = self.suite("alpha", self.plan, Children(codes={"alpha": 1}))
         self.assertEqual((code, line), (1, "port-tests: 0 ok, 1 failed, 0 known, 1 skipped"))
 
+    def test_filter_dispatches_exact_matching_names(self):
+        children = Children()
+        exe = self.exe("previewreloadtest")
+
+        def plan(runner):
+            runner.run("preview-amber", exe)
+            runner.run("preview-cobalt", exe)
+            runner.run("reload-amber", exe)
+
+        code, line = self.suite("amber", plan, children)
+        self.assertCountEqual(children.started, ["preview-amber", "reload-amber"])
+        self.assertEqual((code, line), (0, "port-tests: 2 ok, 0 failed, 0 known, 0 skipped"))
+
     def test_no_pattern_with_nothing_run_is_not_a_filter_failure(self):
         self.assertEqual(self.suite(None, lambda runner: runner.skip("beta-disc", "needs a disc image")),
                          (0, "port-tests: 0 ok, 0 failed, 0 known, 1 skipped"))

@@ -160,6 +160,26 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
         /* PE keeps unrelated callback tables from these complete game TUs;
          * Linux tests the native functions, Windows tests settings/math. */
+        const struct {
+            int timer, dataCountdown, triggerTime;
+        } fieldTimerCases[] = {
+            {1000, 999, 99},
+            {0, 1000, 100},
+        };
+
+        /* Exercise the encounter tick that OP_UPDATE_CHARACTER calls for admitted input. */
+        rate(100);
+        for (unsigned c = 0; c < sizeof(fieldTimerCases)/sizeof(*fieldTimerCases); c++) {
+            field();
+            op9DVar1.m114_encounterTimer = fieldTimerCases[c].timer;
+            requestedBattleConfig = 7;
+            checkForRandomEncounter();
+            CHECK(op9DVar1.m110_encounterDataCountdown == fieldTimerCases[c].dataCountdown);
+            CHECK(op9DVar1.m11C_encounterTriggerTimes[0] == fieldTimerCases[c].triggerTime);
+            CHECK(bBattleSequenceInitialized == 0 && requestedBattleConfig == 7);
+            CHECK(draws == 0 && refills == 0 && battles == 0);
+        }
+
         for (int r = 0; r <= 400; r += 50) {
             /* Neutral clears fractional clock state between test fixtures. */
             rate(100); field(); checkForRandomEncounter();

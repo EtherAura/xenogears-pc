@@ -40,8 +40,7 @@ include("{(deb.ROOT / "port/cmake/deb.cmake").as_posix()}")
         self.cmake("-S", source, "-B", build, "-G", "Ninja", f"-DXG_VERSION:STRING={version}",
                    "-DXG_ENGINE:STRING=both", f"-DXG_BOTH_RELEASES:BOOL={both_releases}",
                    f"-DXG_STATE_SCHEMA:BOOL={schemas}")
-        names = BASE_SCHEMAS | (JP_SCHEMAS if both_releases == "ON" else set())
-        for name in names | {"xenogears"}:
+        for name in BASE_SCHEMAS | JP_SCHEMAS | {"xenogears"}:
             (build / name).write_text("synthetic build output\n")
         self.cmake("--install", build, "--prefix", stage / "usr")
         files = {p.relative_to(stage).as_posix() for p in stage.rglob("*") if not p.is_dir()}
@@ -93,3 +92,27 @@ include("{(deb.ROOT / "port/cmake/deb.cmake").as_posix()}")
         files, need = self.stage("US", "ON", schemas="OFF")
         self.assertFalse(any(file.endswith(".xgschema") for file in files))
         self.assertEqual(self.failures(files, need), [])
+
+    def test_alternative_bool_spellings(self):
+        cases = (
+            ("TRUE", "1", BASE_SCHEMAS | JP_SCHEMAS),
+            ("1", "TRUE", BASE_SCHEMAS | JP_SCHEMAS),
+            ("0", "TRUE", BASE_SCHEMAS),
+            ("FALSE", "TRUE", BASE_SCHEMAS),
+            ("TRUE", "0", set()),
+            ("TRUE", "FALSE", set()),
+        )
+        for both_releases, schema_flag, expected_names in cases:
+            with self.subTest(both_releases=both_releases, schemas=schema_flag):
+                files, need = self.stage("US", both_releases, schemas=schema_flag)
+                schemas = {(SCHEMA_DIR / name).as_posix() for name in expected_names}
+                self.assertEqual({file for file in files if file.endswith(".xgschema")}, schemas)
+                with self.subTest(manifest="complete"):
+                    self.assertEqual(self.failures(files, need), [])
+                if expected_names & JP_SCHEMAS:
+                    jp_schema = (SCHEMA_DIR / "xenogears-jp.xgschema").as_posix()
+                    with self.subTest(missing=jp_schema):
+                        failures = self.failures(files - {jp_schema}, need)
+                        self.assertEqual(len(failures), 1)
+                        self.assertIn("required state schemas", failures[0])
+                        self.assertIn(jp_schema, failures[0])

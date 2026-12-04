@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "menu/menu.h"
+#if defined(PLATFORM_PC) && !defined(_WIN32)
+#include "menu/shop.h"
+#endif
 #include "main/game_state.h"
 #include "main/sound.h"
 #include "battle/battle.h"
@@ -530,6 +533,129 @@ static int testShopCursor(void) {
     }
     return 0;
 }
+
+#ifdef PLATFORM_PC
+void completeShopPurchase(u32 gold);
+void shop_completeShopSale(u32 gold, u8* ids, u8* counts, s32 count,
+                           u8* invIds, u8* invCounts, u8* kinds, u8 fromInventory, u8 character);
+
+/* The shop overlay links its sound helper, but this fixture has no audio backend. */
+void playSoundEffect(s32 id) {
+    fprintf(stderr, "Unexpected shop sound request: %d\n", id);
+    abort();
+}
+
+static int runConsumablePurchase(MenuShop* shop) {
+    enum { CONTROL_SLOT = 0, FIRST_EMPTY_SLOT = 1, STACK_SLOT = 41,
+           CONTROL_ID = 29, STACK_ID = 17, NEW_ID = 23, UNQUEUED_ID = 31,
+           CONSUMABLE_KIND = 2, UNQUEUED_ROW = 2,
+           INVENTORY_SIZE = sizeof(gameState.m2026_inventory0Ids) };
+    u8* stockIds = gMenuContext->m1E30_shopItemIds;
+    u8* stockKinds = gMenuContext->m1E60_shopItemKinds;
+    u8* invIds = gameState.m2026_inventory0Ids;
+    u8* invCounts = gameState.m1F90_inventory0Counts;
+    const u8 expectedIds[INVENTORY_SIZE] = {
+        [CONTROL_SLOT] = CONTROL_ID, [FIRST_EMPTY_SLOT] = NEW_ID, [STACK_SLOT] = STACK_ID,
+    };
+    const u8 expectedCounts[INVENTORY_SIZE] = {
+        [CONTROL_SLOT] = 4, [FIRST_EMPTY_SLOT] = 1, [STACK_SLOT] = 5,
+    };
+
+    memset(stockIds, 0, sizeof(gMenuContext->m1E30_shopItemIds));
+    memset(stockKinds, 0, sizeof(gMenuContext->m1E60_shopItemKinds));
+    stockIds[0] = STACK_ID;
+    stockIds[1] = NEW_ID;
+    stockIds[UNQUEUED_ROW] = UNQUEUED_ID;
+    stockKinds[0] = stockKinds[1] = stockKinds[UNQUEUED_ROW] = CONSUMABLE_KIND;
+    shop->m4654_buyQuantities[0] = 2;
+    shop->m4654_buyQuantities[1] = 1;
+    memset(invIds, 0, sizeof(gameState.m2026_inventory0Ids));
+    memset(invCounts, 0, sizeof(gameState.m1F90_inventory0Counts));
+    invIds[CONTROL_SLOT] = CONTROL_ID;
+    invCounts[CONTROL_SLOT] = 4;
+    invIds[STACK_SLOT] = STACK_ID;
+    invCounts[STACK_SLOT] = 3;
+    gameState.m1924_gold = 100;
+
+    completeShopPurchase(79);
+    CHECK(gameState.m1924_gold == 79);
+    CHECK(memcmp(invIds, expectedIds, sizeof(expectedIds)) == 0);
+    CHECK(memcmp(invCounts, expectedCounts, sizeof(expectedCounts)) == 0);
+    CHECK(stockIds[UNQUEUED_ROW] == UNQUEUED_ID);
+    CHECK(stockKinds[UNQUEUED_ROW] == CONSUMABLE_KIND);
+    CHECK(shop->m4654_buyQuantities[UNQUEUED_ROW] == 0);
+    return 0;
+}
+
+static int testConsumablePurchase(void) {
+    MenuShop shop = {0};
+    GameState savedState = gameState;
+    MenuShop* savedShop = gMenuContext->m450_shop;
+    u8 savedSoundEnabled = gMenuContext->m32A_soundEnabled;
+    u8 savedStockIds[sizeof(gMenuContext->m1E30_shopItemIds)];
+    u8 savedStockKinds[sizeof(gMenuContext->m1E60_shopItemKinds)];
+    memcpy(savedStockIds, gMenuContext->m1E30_shopItemIds, sizeof(savedStockIds));
+    memcpy(savedStockKinds, gMenuContext->m1E60_shopItemKinds, sizeof(savedStockKinds));
+    gMenuContext->m450_shop = &shop;
+    gMenuContext->m32A_soundEnabled = 0;
+
+    int failed = runConsumablePurchase(&shop);
+
+    memcpy(gMenuContext->m1E30_shopItemIds, savedStockIds, sizeof(savedStockIds));
+    memcpy(gMenuContext->m1E60_shopItemKinds, savedStockKinds, sizeof(savedStockKinds));
+    gMenuContext->m450_shop = savedShop;
+    gMenuContext->m32A_soundEnabled = savedSoundEnabled;
+    gameState = savedState;
+    return failed;
+}
+
+static int runConsumableSales(void) {
+    enum { SALE_SLOT = 41, CONTROL_SLOT = 137, SALE_ID = 17, CONTROL_ID = 29,
+           CONTROL_COUNT = 4, CONSUMABLE_KIND = 2,
+           INVENTORY_SIZE = sizeof(gameState.m2026_inventory0Ids) };
+    u8* invIds = gameState.m2026_inventory0Ids;
+    u8* invCounts = gameState.m1F90_inventory0Counts;
+    /* The sell list compacts occupied slots and leaves the control row unselected. */
+    u8 ids[INVENTORY_SIZE] = {SALE_ID, CONTROL_ID};
+    u8 counts[INVENTORY_SIZE] = {2};
+    u8 kinds[INVENTORY_SIZE];
+    memset(kinds, CONSUMABLE_KIND, sizeof(kinds));
+    memset(invIds, 0, sizeof(gameState.m2026_inventory0Ids));
+    memset(invCounts, 0, sizeof(gameState.m1F90_inventory0Counts));
+    invIds[SALE_SLOT] = SALE_ID;
+    invCounts[SALE_SLOT] = 3;
+    invIds[CONTROL_SLOT] = CONTROL_ID;
+    invCounts[CONTROL_SLOT] = CONTROL_COUNT;
+    gameState.m1924_gold = 100;
+
+    /* Final gold supplied by the caller, at a synthetic value of 7 per item. */
+    shop_completeShopSale(114, ids, counts, INVENTORY_SIZE, invIds, invCounts, kinds, 1, 0);
+    CHECK(invIds[SALE_SLOT] == SALE_ID);
+    CHECK(invCounts[SALE_SLOT] == 1);
+    CHECK(invIds[CONTROL_SLOT] == CONTROL_ID);
+    CHECK(invCounts[CONTROL_SLOT] == CONTROL_COUNT);
+    CHECK(gameState.m1924_gold == 114);
+
+    counts[0] = 1;
+    shop_completeShopSale(121, ids, counts, INVENTORY_SIZE, invIds, invCounts, kinds, 1, 0);
+    CHECK(invIds[SALE_SLOT] == 0);
+    CHECK(invCounts[SALE_SLOT] == 0);
+    CHECK(invIds[CONTROL_SLOT] == CONTROL_ID);
+    CHECK(invCounts[CONTROL_SLOT] == CONTROL_COUNT);
+    CHECK(gameState.m1924_gold == 121);
+    return 0;
+}
+
+static int testConsumableSales(void) {
+    GameState savedState = gameState;
+    u8 savedSoundEnabled = gMenuContext->m32A_soundEnabled;
+    gMenuContext->m32A_soundEnabled = 0;
+    int failed = runConsumableSales();
+    gMenuContext->m32A_soundEnabled = savedSoundEnabled;
+    gameState = savedState;
+    return failed;
+}
+#endif
 
 /* The party menu's info card labels (menu_party setupPartyCardLabels): nine
  * glyph entries, 0xFFFF skipped, then the name. Entry 6 reads MP/ where every
@@ -1445,6 +1571,10 @@ int main(int argc, char** argv) {
         CHECK(testBilly() == 0);
         CHECK(testDeusCamera() == 0);
         CHECK(testShopCursor() == 0);
+#ifdef PLATFORM_PC
+        CHECK(testConsumablePurchase() == 0);
+        CHECK(testConsumableSales() == 0);
+#endif
         CHECK(testPartyCardLabels() == 0);
         CHECK(testFieldSfx() == 0);
         CHECK(testNisanInn() == 0);

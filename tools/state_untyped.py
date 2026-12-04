@@ -5,7 +5,7 @@
                            [--work DIR] [--keep] [--report FILE]
     tools/state_untyped.py --aslr BUILD [--aslr BUILD ...] [--engine ENGINE] [--case ID ...] [--sample N] ...
     tools/state_untyped.py pair A.xgs BUILD_A B.xgs BUILD_B [--words]   one pair of states, as the scan reads it
-    tools/state_untyped.py sites [BUILD]     the source's allocations alone (below)
+    tools/state_untyped.py sites [BUILD] [--engine ENGINE]     the source's allocations alone (below)
 
 A converted state is only as good as the writer's schema: a pointer the schema does not type is carried as
 the number it was, which is the writer's address and nothing in the reader. The first canonical release's
@@ -1005,8 +1005,24 @@ def sites_main(argv) -> int:
                                  description="allocations whose type holds pointers but whose size names none")
     ap.add_argument("build", type=Path, nargs="?", default=ROOT / "build/pc/schema",
                     help="a build with a state schema: its types, and its engine's source (default build/pc/schema)")
+    ap.add_argument("--engine", choices=tuple(corpus.ENGINES),
+                    help="required for a combined build root: original uses BUILD, enhanced uses BUILD/enhanced; "
+                         "for a single-engine build, defaults to its configured engine")
     args = ap.parse_args(argv)
-    engine, found = site_findings(args.build)
+    configured = engine_of(args.build)
+    schema_dir = args.build
+    if configured == "both":
+        if args.engine is None:
+            ap.error(f"{args.build}: give --engine original or --engine enhanced for a combined build")
+        if args.engine == "enhanced":
+            schema_dir = args.build / "enhanced"
+    elif args.engine is not None and args.engine != configured:
+        ap.error(f"{args.build}: build is configured for {configured}, requested {args.engine}")
+    if args.engine is not None:
+        schema = schema_dir / "state_schema.json.gz"
+        if not schema.is_file():
+            ap.error(f"{args.build}: no {args.engine} analysis schema at {schema} (configure with -DXG_STATE_SCHEMA=ON)")
+    engine, found = site_findings(schema_dir, engine=args.engine or configured)
     allow = load_allow()
     new, allowed = [], []
     for x in found:

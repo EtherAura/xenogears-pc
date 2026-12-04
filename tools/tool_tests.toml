@@ -45,6 +45,10 @@ file = "test_configure.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_fullasm.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_gates_sh.py"
 run = "tool-tests"
 
@@ -96,6 +100,10 @@ run = "tool-tests"
 private = true
 
 [[test]]
+file = "test_check_bss.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_check_link_tables.py"
 run = "tool-tests"
 
@@ -129,6 +137,10 @@ run = "tool-tests"
 
 [[test]]
 file = "test_pc_link_ps1_metadata.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_pc_sources.py"
 run = "tool-tests"
 
 [[test]]

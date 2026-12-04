@@ -23,7 +23,8 @@ namespace menu {
 // the range checks, with *out that party record; false otherwise (*out is
 // then left as it was). Player 0: this machine's own party for an online
 // session (party vs party), a browser of its own.
-bool arenaSavesPanel(int player, XgPartyRecord* out);
+// `com` marks a numbered side as COM-controlled in the row label.
+bool arenaSavesPanel(int player, XgPartyRecord* out, bool com = false);
 
 // The gauntlet's card picker. NULL until a save is selected.
 // The returned block is valid until this picker refreshes.

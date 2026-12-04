@@ -26,9 +26,16 @@
 // of it at most, visible as a line). So an edge over older pixels is
 // smoothed on their side only. Not multisampling's picture: each pixel
 // knows one edge, not four samples.
+// With COARSE a scratch pixel covers a footprint of full-resolution pixels,
+// the same integer partition the ordered collector uses.
 layout(local_size_x = 8, local_size_y = 8) in;
+#ifdef NATIVE
+layout(set = 0, binding = 0, r16ui) uniform uimage2D hiVram;
+layout(set = 0, binding = 2, r16ui) uniform uimage2D hiWide;
+#else
 layout(set = 0, binding = 3, r32ui) uniform uimage2D hiVram;
 layout(set = 0, binding = 4, r32ui) uniform uimage2D hiWide;
+#endif
 layout(set = 1, binding = 0, r32ui) uniform readonly uimage2D scratch;
 #ifdef DEPTH
 layout(set = 1, binding = 1, r32ui) uniform readonly uimage2D depths;
@@ -39,9 +46,13 @@ layout(push_constant) uniform Copy {
     ivec2 size;
     uint wide;    // into the wide target's copy
     uint strips;  // seam strips: only where the pixel is not covered
-#ifdef DEPTH
+#if defined(DEPTH) || defined(COARSE)
     ivec2 depthOrigin; // the scene's depth image in the copy, as hires.frag's
     ivec2 depthSize;
+#endif
+#ifdef COARSE
+    int n, raster;
+    ivec2 ditherOrigin;
 #endif
 } pc;
 const uint NONE = 0xffffffffu;   // no word has bits 26-31 all set here: these fragments carry no emission
@@ -73,11 +84,48 @@ uint smoothMix(uint base, uint other, uint share) {
     return (base & 0xFF000000u) | mixed.r | mixed.g << 8 | mixed.b << 16;
 }
 #endif
+#ifdef COARSE
+const int dither[16] = int[16](-4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2);
+void copyFootprint(ivec2 at, uint sampleWord) {
+    ivec2 q = at / pc.raster;
+    ivec2 local = at - q * pc.raster;
+    ivec2 begin = q * pc.n + (local * pc.n + pc.raster - 1) / pc.raster;
+    ivec2 end = q * pc.n + ((local + 1) * pc.n + pc.raster - 1) / pc.raster;
+#ifdef DEPTH
+    uint z = imageLoad(depths, at).r;
+#endif
+    for (int y = begin.y; y < end.y; y++) for (int x = begin.x; x < end.x; x++) {
+        ivec2 p = ivec2(x, y);
+        uint word = sampleWord;
+        if (pc.strips != 0u) {
+            uint under = pc.wide != 0u ? imageLoad(hiWide, p).r : imageLoad(hiVram, p).r;
+            if ((under & COVERED) != 0u) continue;
+        }
+        if ((word & 0x4000000u) != 0u) {
+            ivec2 dp = p + pc.ditherOrigin * pc.n;
+            int d = dither[(dp.y & 3) * 4 + (dp.x & 3)];
+            ivec3 front8 = ivec3(word & 255u, word >> 8 & 255u, word >> 16 & 255u);
+            uvec3 rgb = uvec3(clamp((front8 + d) >> 3, 0, 31));
+            rgb = (rgb << 3) | (rgb >> 2);
+            word = (word & 0x3000000u) | rgb.r | rgb.g << 8 | rgb.b << 16;
+        }
+        if (pc.wide != 0u) imageStore(hiWide, p, uvec4(word));
+        else imageStore(hiVram, p, uvec4(word));
+#ifdef DEPTH
+        ivec2 dp = p - pc.depthOrigin;
+        if (z != NONE && all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.depthSize))) imageStore(sceneDepth, dp, uvec4(z));
+#endif
+    }
+}
+#endif
 void main() {
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(q, pc.size))) return;
     ivec2 p = q + pc.origin;
     uint word = imageLoad(scratch, p).r;
+#ifdef COARSE
+    if (word != NONE) copyFootprint(p, word);
+#else
 #ifdef SMOOTH
     if (word == NONE) {
         // Nothing of the pass here: the largest share a face beside it has of this pixel.
@@ -100,10 +148,12 @@ void main() {
     }
 #endif
     if (word == NONE) return;
+#ifndef NATIVE
     if (pc.strips != 0u) {
         uint under = pc.wide != 0u ? imageLoad(hiWide, p).r : imageLoad(hiVram, p).r;
         if ((under & COVERED) != 0u) return;
     }
+#endif
 #ifdef SMOOTH
     uint neighbour, share;
     bool beyond, edged = smoothCode(word, neighbour, beyond, share);
@@ -120,5 +170,6 @@ void main() {
     uint z = imageLoad(depths, p).r;
     ivec2 dp = p - pc.depthOrigin;
     if (z != NONE && all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.depthSize))) imageStore(sceneDepth, dp, uvec4(z));
+#endif
 #endif
 }

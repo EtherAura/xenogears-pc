@@ -6075,6 +6075,14 @@ msgstr "Сохранение игрока 2"
 msgid "Player 1's save"
 msgstr "Сохранение игрока 1"
 
+#: port/src/ui/arena_save_label.h
+msgid "Side 1's save (COM)"
+msgstr "Сохранение стороны 1 (COM)"
+
+#: port/src/ui/arena_save_label.h
+msgid "Side 2's save (COM)"
+msgstr "Сохранение стороны 2 (COM)"
+
 #: port/src/ui/arena_saves.cpp
 msgid ""
 "Choose a save: the members come as it has them (levels, equipment, "
@@ -7097,8 +7105,12 @@ msgid "Cel 8x"
 msgstr "Cel 8x"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Auto (from the window)"
-msgstr "Авто (по окну)"
+msgid "Auto (GPU limit)"
+msgstr "Авто (лимит GPU)"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Fit to display"
+msgstr "По размеру экрана"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "1x (PS1 resolution)"
@@ -7989,17 +8001,17 @@ msgstr "Улучшенный (обычный режим)"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, a CRT television's colours, original "
-"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
-"camera, Speedup, bug fixes, enemy info and battle retry, with vanilla 100% "
-"encounter rate and rewards."
+"vertical framing, resolution matched to the display, a CRT television's "
+"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free and "
+"first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
+"vanilla 100% encounter rate and rewards."
 msgstr ""
 "Конфигурация «Улучшенный» на обычной сложности: широкий экран 16:9 с "
-"расширенным кадрированием по высоте, разрешение 9x, цвета кинескопного "
-"телевизора, оригинальная графика, режимы 60 Гц, все эффекты сцены HD-2D, "
-"свободная камера и вид от первого лица, «Ускорение», исправления ошибок, "
-"сведения о врагах и повтор боёв, со стандартными 100% частоты случайных "
-"боёв и наград."
+"расширенным кадрированием по высоте, разрешение по размеру экрана, цвета "
+"кинескопного телевизора, оригинальная графика, режимы 60 Гц, все эффекты "
+"сцены HD-2D, свободная камера и вид от первого лица, «Ускорение», "
+"исправления ошибок, сведения о врагах и повтор боёв, со стандартными 100% "
+"частоты случайных боёв и наград."
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Hard Mode)"
@@ -8008,17 +8020,18 @@ msgstr "Улучшенный (сложный режим)"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, a CRT television's colours, original "
-"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
-"camera, Speedup, bug fixes, enemy info and battle retry, with Hard "
-"difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning."
+"vertical framing, resolution matched to the display, a CRT television's "
+"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free and "
+"first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
+"Hard difficulty, 26% encounter rate and 300% EXP, gold and deathblow "
+"learning."
 msgstr ""
 "Конфигурация «Улучшенный» на высокой сложности: широкий экран 16:9 с "
-"расширенным кадрированием по высоте, разрешение 9x, цвета кинескопного "
-"телевизора, оригинальная графика, режимы 60 Гц, все эффекты сцены HD-2D, "
-"свободная камера и вид от первого лица, «Ускорение», исправления ошибок, "
-"сведения о врагах и повтор боёв, с высокой сложностью, частотой случайных "
-"боёв 26% и 300% EXP, золота и опыта смертельных ударов."
+"расширенным кадрированием по высоте, разрешение по размеру экрана, цвета "
+"кинескопного телевизора, оригинальная графика, режимы 60 Гц, все эффекты "
+"сцены HD-2D, свободная камера и вид от первого лица, «Ускорение», "
+"исправления ошибок, сведения о врагах и повтор боёв, с высокой сложностью, "
+"частотой случайных боёв 26% и 300% EXP, золота и опыта смертельных ударов."
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Normal Mode, Undub)"
@@ -8368,8 +8381,11 @@ msgid "Render scale"
 msgstr "Масштаб рендера"
 
 #: port/src/ui/sections.cpp
-msgid "1x uses the PS1 resolution. Auto adapts to the window."
-msgstr "1x — разрешение PS1. «Авто» подстраивается под окно."
+msgid ""
+"1x uses the PS1 resolution. Fit to display adapts to the window size."
+msgstr ""
+"1x — разрешение PS1. Режим «По размеру экрана» подстраивает разрешение под "
+"размер окна."
 
 #: port/src/ui/sections.cpp
 msgid "PS1 resolution, with subpixel geometry in the displayed picture."
@@ -8391,11 +8407,15 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Auto: as many times as the window's height holds PS1 lines (4x in a "
-"1868x965 window, 9x at 4K)."
+"Fits the window and can reduce the scale to meet the Auto GPU limit."
 msgstr ""
-"«Авто»: во столько раз, сколько раз строки PS1 помещаются в высоту окна (4x "
-"в окне 1868x965, 9x в 4K)."
+"Подстраивает разрешение под окно и может уменьшать его для соблюдения "
+"лимита GPU."
+
+#: port/src/ui/sections.cpp
+msgid "Fits the window within the GPU's resolution limits."
+msgstr ""
+"Подстраивает разрешение под размер окна в пределах возможностей GPU."
 
 #: port/src/ui/sections.cpp
 msgctxt "display"
@@ -10285,13 +10305,11 @@ msgstr ""
 "Выберите клавишу или кнопку, чтобы переназначить её. «Клавиши по умолчанию» "
 "и «Геймпад по умолчанию» восстанавливают все назначения."
 
-#: port/src/ui/sections.cpp
-msgid "F1 menu"
-msgstr "Меню F1"
+#~ msgid "F1 menu"
+#~ msgstr "Меню F1"
 
-#: port/src/ui/sections.cpp
-msgid "Mouse controls"
-msgstr "Управление мышью"
+#~ msgid "Mouse controls"
+#~ msgstr "Управление мышью"
 
 #: port/src/ui/sections.cpp
 msgid ""

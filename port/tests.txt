@@ -44,6 +44,9 @@ extras_observetest          plain extras
 extras_ratestest            plain extras
 extras_spritecataloguetest  plain extras
 extras_writertest           plain extras
+fieldactiontest             plain
+fieldcompasstest            plain
+fieldflagbranchtest         plain
 fieldspeedtest              elsewhere         # tools/test_field_speed.py (tools/tool_tests.toml)
 fieldwalkmeshtest           plain
 gallery_battletest          plain
@@ -59,8 +62,14 @@ gameplay_combattest         settings
 gameplay_deathblowtest      settings
 gameplay_dialoguetest       settings
 gameplay_encountertest      settings
+gameplay_equipcandidatestest plain
 gameplay_field60slowtest    settings
+gameplay_fieldchoiceconfirmtest plain
+gameplay_fieldchoiceresettest plain
+gameplay_fieldchoicewraptest plain
 gameplay_gauntlettest       settings
+gameplay_menuitempickertest plain
+gameplay_menuitemrecipienttest plain
 gameplay_portraittest       planned
 gameplay_pwbattletest       plain
 gameplay_retrytest          settings

@@ -30,6 +30,44 @@ class ProgressTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout.getvalue()), {})
             self.assertFalse((root / "build").exists())
 
+    def test_single_region_json(self):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            root = Path(scratch)
+            config = root / "config"
+            config.mkdir()
+            (config / "handwritten.yaml").write_text("{}\n", encoding="utf-8")
+
+            us_elf = root / "build/us/alpha.elf"
+            jp_elf = root / "build/jp/alpha.elf"
+            symbols = {
+                us_elf: "1: 00000000 16 FUNC GLOBAL DEFAULT 1 us_func\n",
+                jp_elf: "1: 00000000 12 FUNC GLOBAL DEFAULT 1 jp_func\n",
+            }
+            for elf in symbols:
+                elf.parent.mkdir(parents=True)
+                elf.touch()
+                elf.with_suffix(".ok").touch()
+
+            def readelf(args, **kwargs):
+                return CompletedProcess(args, 0, stdout=symbols[Path(args[-1])])
+
+            stdout = io.StringIO()
+            with patch.object(progress, "ROOT", root), patch.object(
+                sys, "argv", ["progress.py", "jp", "--json"]
+            ), patch.object(
+                progress.subprocess, "run", side_effect=readelf
+            ) as run, redirect_stdout(stdout):
+                self.assertEqual(progress.main(), 0)
+
+            report = json.loads(stdout.getvalue())
+            self.assertEqual(set(report), {"jp"})
+            self.assertIs(report["jp"]["alpha"]["verified"], True)
+            self.assertEqual(report["jp"]["alpha"]["code"], 12)
+            run.assert_called_once_with(
+                [str(progress.READELF), "-sW", str(jp_elf)],
+                capture_output=True, text=True, check=True,
+            )
+
     def test_verified_region_totals(self):
         with tempfile.TemporaryDirectory(dir=".") as scratch:
             root = Path(scratch)

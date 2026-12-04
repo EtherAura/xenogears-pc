@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "battle/battle.h"
+#include "battle_result/battle_result.h"
+#include "main/dialog.h"
+#include "main/memory.h"
 #include "pc_gameplay.h"
 #include "system/gameplay.h"
 #include "test/env.h"
@@ -19,6 +22,153 @@ void computeExperienceToAdd(u32 exp, s16 slot, s16 mode);
 static int checks, draws;
 int rand(void) { ++draws; return 0; }
 #include "test/check.h"
+
+#ifndef _WIN32
+GameState gameState;
+BattleBss_800CCCE8 battleEntities;
+static sBattleResultScreen rewardScreen;
+sBattleResultScreen* battleResultScreen = &rewardScreen;
+s32 battleOddOrEven;
+void setupRewardsItemList(void);
+void collectItemDrops(u8* ids, u8* counts, u8* categories);
+void addItemDropsToInventory(u8* ids, u8* counts, u8* categories);
+
+/* These host stubs let the native reward setup reach the inventory batch. */
+static u8 itemName[] = {0xff};
+static u16 textImage;
+u8* getWeaponName(s32 id) { return itemName; }
+u8* getAccessoryName(s32 id) { return itemName; }
+u8* getUsableItemName(s32 id) { return itemName; }
+u8* getGearWeaponName(s32 id) { return itemName; }
+u8* getGearAccessoryName(s32 id) { return itemName; }
+void battleInitPoly4(POLY_FT4* p, u8 odd, u8 mode) {}
+u16* allocateTextureRamForText(s32 n) { return &textImage; }
+s32 renderString(u8* text, u16* image, s16 width, s32 odd) { return 0; }
+void loadImageSync(RECT* rect, void* data) {}
+void repositionTextRenderingPlanePrim(POLY_FT4* p, u16 x, u16 y, u8 u, u8 v, u8 width) {}
+s32 freeHeap(void* ptr) { return 0; }
+
+static int checkFullInventoryAward(void) {
+    u8 savedIds[sizeof(gameState.m2026_inventory0Ids)];
+    u8 savedCounts[sizeof(gameState.m1F90_inventory0Counts)];
+    for (size_t i = 0; i < sizeof(savedIds); ++i) {
+        gameState.m2026_inventory0Ids[i] = i + 1;
+        gameState.m1F90_inventory0Counts[i] = 1 + i % 99;
+    }
+
+    /* The first drop has no matching ID or free slot. The next goes to the
+     * empty weapon inventory, which is separate from category 2. */
+    const u8 absentId = sizeof(savedIds) + 1;
+    const u8 weaponId = 7;
+    battleEntities.m1014_itemDropIds[0] = absentId;
+    battleEntities.m100C_itemDropCategories[0] = 2;
+    battleEntities.m1014_itemDropIds[1] = weaponId;
+    battleEntities.m100C_itemDropCategories[1] = 0;
+    memcpy(savedIds, gameState.m2026_inventory0Ids, sizeof(savedIds));
+    memcpy(savedCounts, gameState.m1F90_inventory0Counts, sizeof(savedCounts));
+
+    setupRewardsItemList();
+    CHECK(memcmp(savedIds, gameState.m2026_inventory0Ids, sizeof(savedIds)) == 0);
+    CHECK(memcmp(savedCounts, gameState.m1F90_inventory0Counts, sizeof(savedCounts)) == 0);
+    CHECK(gameState.m1D9C_inventory1Ids[0] == weaponId);
+    CHECK(gameState.m1D38_inventory1Counts[0] == 1);
+    return 0;
+}
+
+static int checkInventoryList(const u8* ids, const u8* counts, size_t size,
+                              u8 firstId, u8 firstCount, u8 secondId, u8 secondCount) {
+    CHECK(ids[0] == firstId && counts[0] == firstCount);
+    CHECK(ids[1] == secondId && counts[1] == secondCount);
+    for (size_t i = 2; i < size; ++i) {
+        CHECK(ids[i] == 0 && counts[i] == 0);
+    }
+    return 0;
+}
+
+static int checkDeterminedItemAwards(void) {
+    /* Category 3's ID 7 repeats after category 0 has dropped the same ID.
+     * The empty input slot has a category that would otherwise be valid. */
+    const u8 dropIds[8] =        {7, 0, 19, 7, 31, 43, 7, 47};
+    const u8 dropCategories[8] = {3, 2,  4, 0,  2,  1, 3,  4};
+    const u8 expectedIds[8] =    {7, 19, 7, 31, 43, 47, 0, 0};
+    const u8 expectedCounts[8] = {2,  1, 1,  1,  1,  1, 0, 0};
+    const u8 expectedCategories[] = {3, 4, 0, 2, 1, 4};
+    u8 ids[8], counts[8], categories[8];
+    memset(ids, 0xff, sizeof(ids));
+    memset(counts, 0xff, sizeof(counts));
+    memset(categories, 0xff, sizeof(categories));
+    memcpy(battleEntities.m1014_itemDropIds, dropIds, sizeof(dropIds));
+    memcpy(battleEntities.m100C_itemDropCategories, dropCategories, sizeof(dropCategories));
+
+    /* Start fresh after the full-inventory scenario. Seed one stack so the
+     * batch has to increment it as well as insert into empty slots. */
+    memset(&gameState, 0, sizeof(gameState));
+    gameState.m1D9C_inventory1Ids[0] = 7;
+    gameState.m1D38_inventory1Counts[0] = 4;
+
+    collectItemDrops(ids, counts, categories);
+    CHECK(memcmp(ids, expectedIds, sizeof(ids)) == 0);
+    CHECK(memcmp(counts, expectedCounts, sizeof(counts)) == 0);
+    CHECK(memcmp(categories, expectedCategories, sizeof(expectedCategories)) == 0);
+    addItemDropsToInventory(ids, counts, categories);
+
+    if (checkInventoryList(gameState.m1D9C_inventory1Ids, gameState.m1D38_inventory1Counts,
+                           sizeof(gameState.m1D9C_inventory1Ids), 7, 5, 0, 0)) return 1;
+    if (checkInventoryList(gameState.m1EC8_inventory2Ids, gameState.m1E00_inventory2Counts,
+                           sizeof(gameState.m1EC8_inventory2Ids), 43, 1, 0, 0)) return 1;
+    if (checkInventoryList(gameState.m2026_inventory0Ids, gameState.m1F90_inventory0Counts,
+                           sizeof(gameState.m2026_inventory0Ids), 31, 1, 0, 0)) return 1;
+    if (checkInventoryList(gameState.m2120_inventory3Ids, gameState.m20BC_inventory3Counts,
+                           sizeof(gameState.m2120_inventory3Ids), 7, 2, 0, 0)) return 1;
+    if (checkInventoryList(gameState.m221A_inventory4Ids, gameState.m2184_inventory4Counts,
+                           sizeof(gameState.m221A_inventory4Ids), 19, 1, 47, 1)) return 1;
+    return 0;
+}
+
+static int checkCategory2StackingAndInsertion(void) {
+    u8* ids = gameState.m2026_inventory0Ids;
+    u8* counts = gameState.m1F90_inventory0Counts;
+    const size_t size = sizeof(gameState.m2026_inventory0Ids);
+    u8 awardIds[8] = {23};
+    u8 awardCounts[8] = {5};
+    u8 categories[8] = {2};
+    const struct {
+        u8 initialCount, expectedCount;
+    } stacking[] = {{12, 17}, {97, 99}};
+
+    for (size_t i = 0; i < sizeof(stacking) / sizeof(stacking[0]); ++i) {
+        memset(&gameState, 0, sizeof(gameState));
+        ids[1] = 23;
+        counts[1] = stacking[i].initialCount;
+
+        addItemDropsToInventory(awardIds, awardCounts, categories);
+
+        if (checkInventoryList(ids, counts, size, 0, 0, 23, stacking[i].expectedCount)) return 1;
+    }
+
+    /* Fill the list except for two separated holes. ID 23 is absent. */
+    u8 expectedIds[sizeof(gameState.m2026_inventory0Ids)];
+    u8 expectedCounts[sizeof(gameState.m1F90_inventory0Counts)];
+    const size_t firstHole = 1, laterHole = 4;
+    for (size_t i = 0; i < size; ++i) {
+        expectedIds[i] = 24 + i;
+        expectedCounts[i] = 1 + i % 99;
+    }
+    expectedIds[firstHole] = expectedCounts[firstHole] = 0;
+    expectedIds[laterHole] = expectedCounts[laterHole] = 0;
+    memset(&gameState, 0, sizeof(gameState));
+    memcpy(ids, expectedIds, sizeof(expectedIds));
+    memcpy(counts, expectedCounts, sizeof(expectedCounts));
+
+    addItemDropsToInventory(awardIds, awardCounts, categories);
+
+    expectedIds[firstHole] = 23;
+    expectedCounts[firstHole] = 5;
+    CHECK(memcmp(ids, expectedIds, sizeof(expectedIds)) == 0);
+    CHECK(memcmp(counts, expectedCounts, sizeof(expectedCounts)) == 0);
+    return 0;
+}
+#endif
 
 static void rate(const char* key, int percent) {
     char text[32]; snprintf(text, sizeof(text), "%d", percent);
@@ -159,6 +309,9 @@ int main(int argc, char** argv) {
         computeExperienceToAdd(0, 0, 0);
         CHECK(characterExpGain == 0 && characterEtherExpGain == 0); /* override native minimum at 0% */
         CHECK(state.m26C_party[0].m3C_experience == 0 && state.m26C_party[0].m40_experience2 == 0);
+        if (checkFullInventoryAward()) return 1;
+        if (checkDeterminedItemAwards()) return 1;
+        if (checkCategory2StackingAndInsertion()) return 1;
 #endif
         CHECK(draws == 0);
     }

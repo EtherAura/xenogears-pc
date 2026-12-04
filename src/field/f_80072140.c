@@ -983,11 +983,10 @@ void renderCompass(void) {
         }
     }
 #ifdef PLATFORM_PC
-    /* The wide picture keeps the compass at the same distance from its right
-     * edge (include/pc_wide.h). Its polygons are HUD for the display copy's
-     * texture classes: filters, and the plain texture keys of packs. */
+    int compassDx = pcFieldCompassViewOffset(PC_FIELD_COMPASS_SCREEN_EDGE);
+    /* All compass polygons share the same offset and HUD texture treatment. */
     for (i = 0; i < 0x19; i++) {
-        pcWideAnchorRight(&fieldCompassVar2[i].m20_poly[g_frameOddOrEven]);
+        pcWidePrim(&fieldCompassVar2[i].m20_poly[g_frameOddOrEven], compassDx, 0);
         pcTextureClass(&fieldCompassVar2[i].m20_poly[g_frameOddOrEven], PC_TEX_HUD);
     }
 #endif

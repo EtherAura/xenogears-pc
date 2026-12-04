@@ -78,6 +78,22 @@ def state_file(body: bytes, thumb: bytes = b"thumb", exact: bytes = b"", flags: 
     return bytes(head) + thumb + exact + packed
 
 
+class StateDiffTest(TestCase):
+    def test_changed_middle_chunk(self):
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return bytes([len(tag)]) + tag + struct.pack("<I", len(payload)) + payload
+
+        left = chunk(b"toy.left", b"left")
+        right = chunk(b"toy.right", b"right")
+        with TemporaryDirectory() as tmp:
+            before = Path(tmp) / "before.xgs"
+            after = Path(tmp) / "after.xgs"
+            before.write_bytes(state_file(left + chunk(b"toy.middle", b"abc") + right))
+            after.write_bytes(state_file(left + chunk(b"toy.middle", b"aXc") + right))
+
+            self.assertEqual(([], {"toy.middle": {1}}), statecheck.state_diffs(before, after, build=None))
+
+
 def exact_section(moment: bytes) -> bytes:
     """statefile.c exactPack's section around a moment's bytes (a header and a packed body)."""
     n = 24 + len(moment) + 8
@@ -229,6 +245,23 @@ class AddressesTest(TestCase):
 
 
 class EngineDiffLogTest(TestCase):
+    def test_extra_sample_after_identical_prefix(self):
+        with TemporaryDirectory() as tmp:
+            short, long = Path(tmp) / "short.log", Path(tmp) / "long.log"
+            prefix = b"v 101 m 3 gs 0000000000000001 w -12 4 8 000000000000000a\n"
+            extra = b"v 102 m 3 gs 0000000000000001 w -13 4 8 000000000000000b\n"
+            short.write_bytes(prefix)
+            long.write_bytes(prefix + extra)
+
+            self.assertEqual(
+                "invariants: 1 vs 2 lines (the first 1 equal)",
+                engine_diff.log_diff(short, long, "invariants"),
+            )
+            self.assertEqual(
+                "invariants: 2 vs 1 lines (the first 1 equal)",
+                engine_diff.log_diff(long, short, "invariants"),
+            )
+
     def test_first_difference_after_tolerated_position(self):
         with TemporaryDirectory() as tmp:
             a, b = Path(tmp) / "a.log", Path(tmp) / "b.log"

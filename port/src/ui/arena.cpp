@@ -331,7 +331,7 @@ void partyBlock(void (*resumeGame)()) {
     for (int p = 0; p < 2; p++) {
         opt::plain();
         ImGui::Dummy(ImVec2(0, 4 * skin::unit()));
-        ok[p] = arenaSavesPanel(p + 1, &record[p]);
+        ok[p] = arenaSavesPanel(p + 1, &record[p], pcVersusComSetting(p) != 0);
         if (!ok[p]) {
             haveLogged[p] = false;
             continue;

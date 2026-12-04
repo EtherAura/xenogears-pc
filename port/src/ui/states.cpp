@@ -113,16 +113,6 @@ int newestSlot() {
     return newest;
 }
 
-// Where a new save goes: the first empty slot, else the one saved longest ago.
-int nextSlot() {
-    int oldest = 1;
-    for (int i = 1; i <= STATE_SLOTS; i++) {
-        if (!filled(i)) return i;
-        if (S.slot[i].info.savedAt < S.slot[oldest].info.savedAt) oldest = i;
-    }
-    return oldest;
-}
-
 void picture(const Slot& s, float w, float h) {
     ImVec2 at = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -318,12 +308,12 @@ void statesSection() {
     char label[96], date[32];
 
     if (opt::row("New save")) {
-        int next = nextSlot();
+        const NewStateSave newSave(STATE_SLOTS, filled, [](int slot) { return S.slot[slot].info.savedAt; });
+        const int next = newSave.destination();
         snprintf(label, sizeof label, tr("Save to slot %d"), next);
         if (ImGui::Button(label)) {
             sfx::play(sfx::CHOOSE);
-            stateSelectSlot(next);
-            stateRequestSave(next);
+            newSave.activate(stateSelectSlot, stateRequestSave);
             closeMenu(); // taken as the game goes on: the picture under the menu
         }
         if (filled(next)) {

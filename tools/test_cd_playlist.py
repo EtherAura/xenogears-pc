@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the desktop verification command and real disc reader on synthetic images."""
+"""Run desktop verification and startup on synthetic images."""
 
 from pathlib import Path
 import shlex
@@ -113,6 +113,54 @@ def run_cases(work, exe):
     refuse(f"{first_entry}\n{'a' * 4091}.bin\n", "overlong path")
     verify("a" * 4096 + ".m3u", code=1, reason="playlist path is too long")
 
+    def launch(path, *, region="US", saved="", mode="auto", first=None, other=None,
+               disc=1, reason=None, handoff=False):
+        result = subprocess.run([str(exe), "launch", region, str(saved), mode, str(path)],
+                                cwd=work, timeout=10, capture_output=True, encoding="utf-8")
+        if reason:
+            assert result.returncode == 1 and reason in result.stderr, result
+            assert result.stdout.splitlines() == ["startup 0, drive 0"], result
+            return
+        assert result.returncode == 0, result
+        automatic = mode == "auto"
+        rows = ["release handoff"] if handoff else []
+        rows += [f"startup 1, drive {disc}", f"first {first}", f"other {other}", f"data {first}",
+                 f"other number {3 - disc}, automatic {int(automatic)}",
+                 f"after polls {3 - disc if automatic else disc}", f"after swap {3 - disc}",
+                 f"first {other}", f"other {first}"]
+        assert result.stdout.splitlines() == rows, result
+
+    saved_first = images / "saved.bin"
+    write_image(saved_first, 1, "SLUS_006.64")
+    launch(m3u.relative_to(work), saved=saved_first, first=second.relative_to(work),
+           other=first.relative_to(work), disc=2, mode="manual")
+    guess_first = images / "Disc 1.bin"
+    guess_other = images / "Disc 2.bin"
+    write_image(guess_first, 1, "SLUS_006.64")
+    write_image(guess_other, 2, "SLUS_006.69")
+    guess_entry = guess_first.relative_to(library).as_posix()
+    utf8.write_bytes(f"\ufeff# album\r\n\r\n{guess_entry}\r\n{second_entry}".encode())
+    launch(utf8, first=guess_first, other=second)
+    launch(guess_first.relative_to(work), first=guess_first, other=guess_other)
+    launch(first.relative_to(work), saved=guess_other, first=first, other=guess_other)
+    utf8.write_bytes(b"arrival.bin\nimport.bin\n")
+    launch(utf8, region="JP", first=japanese_first, other=japanese)
+    launch(utf8, region="handoff", first=japanese_first, other=japanese, handoff=True)
+    launch(utf8, reason="requires US images")
+    for contents, reason in (
+        (f"{first_entry}\nimport.bin\n", "different regions"),
+        (f"{first_entry}\n{first_entry}\n", "same disc number"),
+        (f"{first_entry}\nbroken.cue\n", "cannot open"),
+        (f"{first_entry}\nabsent.bin\n", "cannot open"),
+        (f"{first_entry}\ninvalid.bin\n", "identity"),
+        (f"{first_entry}\n", "missing entries"),
+    ):
+        utf8.write_bytes(contents.encode())
+        launch(utf8, region="handoff", saved=guess_other, reason=reason)
+    utf8.write_bytes(first_entry.encode() + b"\n\xff.bin\n")
+    launch(utf8, reason="invalid UTF-8")
+    launch(library / "absent.m3u", reason="cannot open playlist")
+
 
 def main():
     flags = shlex.split(subprocess.check_output(
@@ -120,12 +168,22 @@ def main():
     with tempfile.TemporaryDirectory(prefix="cd-playlist-", dir=ROOT) as scratch:
         work = Path(scratch)
         exe = work / "playlisttest"
-        subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-DPLATFORM_PC", "-I", str(CD.parent),
+        cc = ["cc", "-std=c11", "-Wall", "-Wextra", "-DPLATFORM_PC", "-I", str(CD.parent),
+              "-ffunction-sections", "-fdata-sections"]
+        entries = []
+        for region in ("US", "JP"):
+            obj = work / f"desktop{region}.o"
+            subprocess.run([*cc, *flags, f"-DVERSION_{region}", f"-DXG_ENGINE_ENTRY=desktop{region}",
+                            f"-DstartKernel=startKernel{region}", "-c", str(CD.parent / "main.c"),
+                            "-o", str(obj)], check=True)
+            entries.append(str(obj))
+        subprocess.run([*cc, *entries,
                         str(CD / "test/playlisttest.c"), str(CD / "setup.c"),
-                        str(CD / "verify.c"), str(CD / "disc.c"), *flags, "-o", str(exe)],
+                        str(CD / "verify.c"), str(CD / "disc.c"), str(CD / "drive.c"),
+                        str(CD / "swap.c"), *flags, "-Wl,--gc-sections,--wrap=SDL_Init", "-lm", "-o", str(exe)],
                        check=True)
         run_cases(work, exe)
-    print("CD playlist: production command, disc reader and pair verification checks passed")
+    print("CD playlist: production verification, desktop startup, drive selection and swap checks passed")
 
 
 if __name__ == "__main__":

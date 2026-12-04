@@ -877,8 +877,8 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                 VkPipeline pipeline = coarse ? (f->wide ? vk.hiWideCoarsePipeline : vk.hiCoarsePipeline)
                                              : (f->wide ? vk.hiWidePipeline : vk.hiDrawPipeline);
                 HiDrawConstants draw = c;
+                draw.rasterScale = coarse ? raster : draw.n;
                 if (coarse) {
-                    draw.rasterScale = raster;
                     draw.targetW = coarseViewportW;
                     draw.targetH = coarseViewportH;
                     coarseTriangles += (end - first) / 3;

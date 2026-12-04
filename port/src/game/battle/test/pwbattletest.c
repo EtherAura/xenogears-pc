@@ -68,6 +68,7 @@ s16 computeBattleDamageSub2(void);
 void startBattleAttackAnimationVar8_0(void);
 void startBattleAttackAnimationVar8_2Sub1(u8 entity, u8 type, u16 flag, u8 duration);
 void setStatusEffectMessage(u8 type, u16 flag);
+u16 updateBattleEntityStatus(u8 idx);
 void rollEtherAttackMiss(void);
 void applyPinchAndCriticalBonus(u16* damage);
 void battleStartPartyFixups(void);
@@ -374,6 +375,31 @@ static int statuses(void) {
     return 0;
 }
 
+static int speedUpExpiration(void) {
+    setup();
+    sBattleEntity* entity = &battleEntities.m0_entities[0];
+    entity->m0_base.m84_statusFlags2[0] = 0xC000; /* Speed UP and Def UP */
+    entity->m0_base.m84_statusFlags2[1] = 0;
+    entity->m15C_statusTimers[4] = 2;
+    entity->m15C_statusTimers[5] = 4;
+
+    CHECK(updateBattleEntityStatus(0) == 0);
+    CHECK(entity->m0_base.m84_statusFlags2[0] == 0xC000);
+    CHECK(entity->m15C_statusTimers[4] == 1);
+    CHECK(entity->m15C_statusTimers[5] == 3);
+
+    CHECK(updateBattleEntityStatus(0) == 0x0800);
+    CHECK(entity->m0_base.m84_statusFlags2[0] == 0x4000);
+    CHECK(entity->m15C_statusTimers[4] == 0);
+    CHECK(entity->m15C_statusTimers[5] == 2);
+
+    CHECK(updateBattleEntityStatus(0) == 0);
+    CHECK(entity->m0_base.m84_statusFlags2[0] == 0x4000);
+    CHECK(entity->m15C_statusTimers[4] == 0);
+    CHECK(entity->m15C_statusTimers[5] == 1);
+    return 0;
+}
+
 static int crits(void) {
     u16 value;
 
@@ -588,7 +614,8 @@ static int rings(void) {
 
 int main(void) {
 #ifndef _WIN32
-    if (defence() || damage() || deathblows() || gearAttacks() || statuses() || crits() || party() || divvy() || gears() || deus() || rings()) {
+    if (defence() || damage() || deathblows() || gearAttacks() || statuses() || speedUpExpiration() ||
+        crits() || party() || divvy() || gears() || deus() || rings()) {
         return 1;
     }
 #endif

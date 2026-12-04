@@ -241,6 +241,41 @@ void pcTextureTextPrim(void* ot, void* prim);
 #define pcWideOnly(prim) pcWidePrim((prim), 0, PC_WIDE_ONLY)
 #define pcWideAnchorLeft(prim) pcWidePrim((prim), -pcWideView, 0)
 #define pcWideAnchorRight(prim) pcWidePrim((prim), pcWideView, 0)
+
+typedef enum {
+    PC_FIELD_COMPASS_SCREEN_EDGE,
+    PC_FIELD_COMPASS_4_3,
+    PC_FIELD_COMPASS_16_9,
+    PC_FIELD_COMPASS_21_9,
+} PcFieldCompassAnchor;
+
+/* The compass keeps its original inset. Only the right margin of its frame
+ * changes, in the same PS1 pixels as pcWideView. */
+static inline int pcFieldCompassOffset(PcFieldCompassAnchor anchor, int viewMargin,
+                                       int displayWidth, int clocksPerPixel) {
+    int frameThirdClocks;
+    switch (anchor) {
+    case PC_FIELD_COMPASS_4_3: frameThirdClocks = 1920 * 4; break;
+    case PC_FIELD_COMPASS_16_9: frameThirdClocks = 1920 * 16 / 3; break;
+    case PC_FIELD_COMPASS_21_9: frameThirdClocks = 1920 * 21 / 3; break;
+    default: return viewMargin;
+    }
+    if (viewMargin == 0 || clocksPerPixel <= 0) {
+        return viewMargin;
+    }
+    /* Ratios above can have fractional GPU clocks. Carry thirds through
+     * the subtraction, then round the half-margin up to four pixels as
+     * marginFor does. */
+    int extraClocks = frameThirdClocks - 3 * displayWidth * clocksPerPixel;
+    if (extraClocks <= 0) {
+        return 0;
+    }
+    int stepClocks = 3 * 8 * clocksPerPixel;
+    int frameMargin = 4 * ((extraClocks + stepClocks - 1) / stepClocks);
+    return frameMargin < viewMargin ? frameMargin : viewMargin;
+}
+
+int pcFieldCompassViewOffset(PcFieldCompassAnchor anchor);
 /* Whether pcWidePrim's dx moves anything (0 under XG_WIDE_NOSHIFT): pieces
  * that only fill gaps the moves open need not be drawn without them. */
 int pcWideShifts(void);

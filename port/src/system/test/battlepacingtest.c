@@ -102,13 +102,27 @@ static int replayPacing(void) {
     printf("Replay battle flip: matched %u, wait delta %d, catch-up delta %d, resume delta %d\n",
            (unsigned)count, waits - beforeWaits, catchups - beforeCatchups, resumes - beforeResumes);
     beforeWaits = waits;
-    count += 2;
+    /* The mode-1 replay has no VSync(2) row before the next mode entry. */
+    VSync(2);
+    int64_t logged;
+    CHECK(!slowdownMatched());
+    CHECK(slowdownLogVBlank(&logged) && logged == 106);
+    CHECK(count == 106 && waits == beforeWaits + 2 && catchups == beforeCatchups);
+    beforeWaits = waits;
     pcFieldVSync();
     CHECK(slowdownMatched() && count == 107 && waits == beforeWaits + 1 && catchups == beforeCatchups);
     printf("Replay field flip: matched %u, wait delta %d, catch-up delta %d\n",
            (unsigned)count, waits - beforeWaits, catchups - beforeCatchups);
+    count = 200;
+    beforeWaits = waits;
     slowdownModeEntry(0);
-    int64_t logged;
+    CHECK(count == 200 && waits == beforeWaits);
+    CHECK(slowdownLogVBlank(&logged) && logged == 120);
+    /* Repeat the last segment's VSync argument across the mode boundary. */
+    VSync(0);
+    CHECK(slowdownMatched() && count == 203 && waits - beforeWaits == 3);
+
+    slowdownModeEntry(0);
     CHECK(!slowdownLogVBlank(&logged));
     return 0;
 }
@@ -129,7 +143,8 @@ static int loadReplayFixture(void) {
         CHECK(remove(path) == 0);
         CHECK(log != NULL);
     }
-    int written = fputs("m 1 100\nv 1 100.75\nv -1 101.0\nv 0 103.0\nv 0 106.0\n", log);
+    int written = fputs("m 1 100\nv 1 100.75\nv -1 101.0\nv 0 103.0\nv 0 106.0\n"
+                        "m 0 120\nv 0 122.0\n", log);
     int closed = fclose(log);
     int replayEnv = -1, logEnv = -1;
     /* The first VSync loads the fixture. Replay stays inactive until the

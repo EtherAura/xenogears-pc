@@ -13,7 +13,8 @@ passed or failed):
             opt::specRow as they are: the page's every row is laid out);
   registry  #includes options.cpp whole and drives opt::changed, the row
             reset (opt::finishPage over the row's keys) and opt::presetRows
-            (a preset chosen and applied, "Save my current setup").
+            (a preset chosen and applied, "Save my current setup"), and
+            opt::resetAllRow (open, Cancel, Escape and confirm).
 
 Both link the game's fieldspeed.c, battlespeed.c, settings.c and gameplay.c,
 so every value is read, set and saved by the real setters into a settings
@@ -27,8 +28,8 @@ plus EXTRA_FLAGS below (the fixture's own; -fno-lto, sections for
 fixture's own (LINK_FLAGS below) with the libraries of fieldspeedtest.
 
 What is not production code (the output lists it again):
-  - HAND_STUBS below: the ImGui calls of the dropdown and the presets'
-    rows, scripted; the table and the row's label (row fixture: a table
+  - HAND_STUBS below: the ImGui calls of the dropdown, preset rows and
+    bulk reset modal, scripted; the table and the row's label (row fixture: a table
     always opens, every other row's dropdown stays closed); hint,
     overrideNote, textLines, scale; l10nText as English.
   - Every other symbol the kept code refers to and the four C files do not
@@ -41,7 +42,9 @@ What is not production code (the output lists it again):
     and then run as they are.
   - The registry fixture pushes the row's keys into opt's rowsNow (what
     opt::row does in a real page) and puts `asking` back to -1 between
-    presets (the popup closing).
+    presets (the popup closing). For bulk reset it seeds the open Reset
+    group, reads the dialogue source through an INI-backed getter stub,
+    and counts calls to the dialogue setter stub.
 
 Negative controls: the same fixture over a copy of the production file with
 one change must build, run to the end, and fail a named behavioural check
@@ -80,8 +83,9 @@ HAND_STUBS = {
     "row": "skin::beginCombo, skin::comboItem, skin::endCombo (the scripted dropdown, Field speed's only), "
            "ImGui::BeginTable (true), ImGui::TextUnformatted (the labels), ImGui::GetStyle (zeroed), menu::hint and "
            "menu::overrideNote (Field speed's kept), menu::scale, l10nText (English)",
-    "registry": "ImGui::BeginCombo, Selectable, Button, BeginPopupModal, GetIO (the scripted presets' rows), GImGui "
-                "(zeroed), menu::hint, "
+    "registry": "ImGui::BeginCombo, Selectable, Button, GetIO (presets), OpenPopup, BeginPopupModal, CloseCurrentPopup, "
+                "BeginDisabled, EndDisabled, IsKeyPressed, GetCursorScreenPos (bulk reset), "
+                "gameTextSource and gameTextSetSource (dialogue), GImGui (zeroed), menu::hint, "
                 "menu::textLines, menu::scale, l10nText (English)",
 }
 LABELS = [("Off", 0), ("1x", 1), ("2x", 2), ("4x", 4)]
@@ -179,8 +183,34 @@ int main(int argc, char** argv) {
 """
 
 REGISTRY_FX = COMMON + r"""
-static struct { const char* pick; bool apply, save; std::string lines; } fx;
+#include <fstream>
+#include <iterator>
+
+static struct {
+    const char* pick;
+    const char* resetAction;
+    bool apply, save, resetShown, iniUnchanged, disabled;
+    std::string lines;
+} fx;
+static bool resetPopupOpen;
+static int dialogueSets;
+
+static std::string iniBytes() {
+    std::ifstream ini(getenv("XG_SETTINGS"), std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(ini), std::istreambuf_iterator<char>());
+}
+
+int gameTextSource(int category) {
+    const char* source = category == GT_DIALOGUE ? settingsGet("text_dialogue") : nullptr;
+    return source != nullptr && strcmp(source, "other") == 0 ? GT_SOURCE_OTHER : GT_SOURCE_DISC;
+}
+void gameTextSetSource(int category, int, const char*) {
+    if (category == GT_DIALOGUE) dialogueSets++;
+}
+
 namespace ImGui {
+void BeginDisabled(bool disabled) { fx.disabled = disabled; }
+void EndDisabled() { fx.disabled = false; }
 bool BeginCombo(const char*, const char*, ImGuiComboFlags) { return true; }
 bool Selectable(const char* label, bool, ImGuiSelectableFlags, const ImVec2&) {
     return fx.pick != nullptr && strcmp(label, fx.pick) == 0;
@@ -188,9 +218,32 @@ bool Selectable(const char* label, bool, ImGuiSelectableFlags, const ImVec2&) {
 bool Button(const char* label, const ImVec2&) {
     if (strcmp(label, "Apply") == 0) return fx.apply;
     if (strncmp(label, "Save my current setup", 21) == 0) return fx.save;
+    if (fx.resetAction != nullptr) {
+        if (strcmp(label, "Reset all to defaults") == 0) return !fx.disabled && strcmp(fx.resetAction, "open") == 0;
+        if (fx.resetShown) {
+            if (strcmp(label, "Cancel") == 0) return strcmp(fx.resetAction, "cancel") == 0;
+            if (strcmp(label, "Reset all") == 0) return strcmp(fx.resetAction, "confirm") == 0;
+        }
+    }
     return false;
 }
-bool BeginPopupModal(const char*, bool*, ImGuiWindowFlags) { return fx.pick != nullptr && menu::opt::asking >= 0; }
+bool OpenPopup(const char* id, ImGuiPopupFlags) {
+    if (strcmp(id, "##resetallask") != 0) return false;
+    resetPopupOpen = true;
+    return true;
+}
+bool BeginPopupModal(const char* id, bool*, ImGuiWindowFlags) {
+    if (strcmp(id, "##resetallask") == 0) return fx.resetShown = resetPopupOpen;
+    return fx.pick != nullptr && menu::opt::asking >= 0;
+}
+void CloseCurrentPopup() {
+    if (fx.resetShown) resetPopupOpen = false;
+}
+bool IsKeyPressed(ImGuiKey key, bool) {
+    return key == ImGuiKey_Escape && fx.resetShown && fx.resetAction != nullptr &&
+           strcmp(fx.resetAction, "escape") == 0;
+}
+ImVec2 GetCursorScreenPos() { return ImVec2(0, 0); }
 // A preset's confirmation with more than ten changes scrolls, sized by the display (a zero one here).
 ImGuiIO& GetIO() { static ImGuiIO* io = (ImGuiIO*)calloc(1, sizeof(ImGuiIO)); return *io; }
 }
@@ -204,12 +257,13 @@ void textLines(const char* text) { fx.lines += text; fx.lines += ";"; }
 int main(int argc, char** argv) {
     GImGui = (ImGuiContext*)calloc(1, sizeof(ImGuiContext));
     GImGui->CurrentWindow = (ImGuiWindow*)calloc(1, sizeof(ImGuiWindow));
+    const std::string originalIni = iniBytes();
     for (int a = 1; a < argc; a++) {
         const char* op = argv[a];
         const char* arg = strchr(op, '=') ? strchr(op, '=') + 1 : "";
         int result = 0;
         fx = {};
-        fieldSets = battleSets = 0;
+        fieldSets = battleSets = dialogueSets = 0;
         fieldLast = -1;
         menu::opt::asking = -1;
         if (strncmp(op, "rowreset=", 9) == 0) {
@@ -224,6 +278,13 @@ int main(int argc, char** argv) {
         } else if (strcmp(op, "savemine") == 0) {
             fx.save = true;
             menu::opt::presetRows();
+        } else if (strncmp(op, "bulkreset=", 10) == 0) {
+            fx.resetAction = arg;
+            menu::opt::rowsNow.clear();
+            menu::opt::pg.group = "Reset";
+            menu::opt::pg.groupOpen = true;
+            menu::opt::resetAllRow();
+            fx.iniUnchanged = iniBytes() == originalIni;
         }
         const menu::opt::Spec* s = menu::opt::findSpec("field_speed");
         std::string names = "-", def = "-", label = "-";
@@ -233,10 +294,12 @@ int main(int argc, char** argv) {
             label = s->label;
         }
         printf("op\top=%s\tresult=%d\tfound=%d\tlabel=%s\tnames=%s\tdefault=%s\tchangedF=%d\tchangedB=%d\tfield=%d\t"
-               "battle=%d\tfieldSets=%d\tfieldLast=%d\tbattleSets=%d\tlines=%s\n",
+               "battle=%d\tfieldSets=%d\tfieldLast=%d\tbattleSets=%d\tdialogueSets=%d\tchangedDialogue=%d\t"
+               "resetShown=%d\tresetOpen=%d\tiniUnchanged=%d\tlines=%s\n",
                op, result, s != nullptr, label.c_str(), names.c_str(), def.c_str(), menu::opt::changed("field_speed"),
                menu::opt::changed("battle_speed"), fieldSpeedChosen(), battleSpeedChosen(), fieldSets, fieldLast,
-               battleSets, fx.lines.c_str());
+               battleSets, dialogueSets, menu::opt::changed("text_dialogue"), fx.resetShown, resetPopupOpen,
+               fx.iniUnchanged, fx.lines.c_str());
     }
     stubsOut();
     return 0;
@@ -319,7 +382,8 @@ class Fixtures:
         if p.returncode != 0:
             raise Broken(f"compile of {src.name} failed:\n{p.stderr[-3000:]}")
 
-    def build(self, kind: str, name: str, changed: dict[Path, Path] | None = None) -> tuple[Path, int]:
+    def build(self, kind: str, name: str, changed: dict[Path, Path] | None = None,
+              *, extra_objects: tuple[Path, ...] = ()) -> tuple[Path, int]:
         """The fixture over its production files (SOURCES), `changed` mapping one to a changed copy: its program and
         its generated stubs."""
         top = self.work / name
@@ -331,7 +395,7 @@ class Fixtures:
         self.compile(cmd, fixture, top / "fixture.o")
         exe, stubs = top / "fixture", []
         for _ in range(8):
-            objs = [top / "fixture.o", *self.objects]
+            objs = [top / "fixture.o", *self.objects, *extra_objects]
             if stubs:
                 asm = top / "stubs.s"
                 asm.write_text("".join(
@@ -514,6 +578,35 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
           and k.get("field_speed") == "4" and k.get("battle_speed") == "2",
           "registry: applying resaved My setup lists Field speed: 1x -> 4x, sets field once to 4x and leaves battle at 2x",
           f"{r}; file field_speed={k.get('field_speed')}, battle_speed={k.get('battle_speed')}")
+
+    ini = work / "bulk-reset.ini"
+    ini.write_bytes(b"# bulk reset fixture\nfield_speed=4\ntext_dialogue=other\n")
+    actions = (("cancel", "Cancel"), ("escape", "Escape"), ("confirm", "Reset all"))
+    frames = ["bulkreset=" + frame for action, _ in actions for frame in ("open", "idle", action, "idle")]
+    records = play(exe, ini, frames, kind)
+    for i, (action, label) in enumerate(actions):
+        opened, waiting, acted, closed = records[4 * i:4 * (i + 1)]
+        check(all(num(r, "resetShown", "resetOpen", "changedF", "field", "changedDialogue",
+                      "fieldSets", "battleSets", "dialogueSets", "iniUnchanged") == (1, 1, 1, 4, 1, 0, 0, 0, 1)
+                  for r in (opened, waiting)),
+              f"registry: before {label}, the bulk reset popup opens and stays open with field speed and dialogue changed",
+              f"{opened}; {waiting}")
+        check(num(acted, "resetShown", "resetOpen") == (1, 0) and num(closed, "resetShown", "resetOpen") == (0, 0),
+              f"registry: {label} closes the bulk reset popup and it stays closed on the next frame",
+              f"{acted}; {closed}")
+        if action != "confirm":
+            check(all(num(r, "field", "fieldSets", "battleSets", "dialogueSets", "iniUnchanged") == (4, 0, 0, 0, 1)
+                      for r in (acted, closed)),
+                  f"registry: {label} calls no speed or dialogue setter, keeps field speed at 4 and leaves the INI byte-identical",
+                  f"{acted}; {closed}")
+        else:
+            k = keys(ini)
+            check(num(acted, "field", "fieldSets", "fieldLast", "battleSets", "dialogueSets", "changedDialogue")
+                  == (0, 1, 0, 0, 0, 1)
+                  and num(closed, "field", "fieldSets", "battleSets", "dialogueSets") == (0, 0, 0, 0)
+                  and k.get("field_speed") == "0" and k.get("text_dialogue") == "other",
+                  "registry: Reset all calls fieldSpeedSetChosen(0) once and saves field_speed=0, "
+                  "leaving text_dialogue=other without calling its setter", f"{acted}; {closed}; INI {k}")
 
 
 def main() -> int:

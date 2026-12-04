@@ -72,6 +72,35 @@ class ByteRangeTests(unittest.TestCase):
     def test_byte_range_explicit_invalid(self):
         self.check_byte_range(True, 0, 0, b"abcd", b"abcd", False, explicit=True)
 
+    def test_default_module_mismatch_then_match(self):
+        base = 0x80010000
+        symbols = {"equal_func": (base + 4, 4), "different_func": (base, 4)}
+        with tempfile.TemporaryDirectory(dir=funcdiff.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config" / "us"
+            config.mkdir(parents=True)
+            (config / "disc.yaml").write_text(f"files:\n  - name: sample\n    vram: {base:#x}\n")
+            for folder, payload in (("disc", b"abcdefgh"), ("build", b"Abcdefgh")):
+                image_dir = root / folder / "us"
+                image_dir.mkdir(parents=True)
+                (image_dir / "sample.bin").write_bytes(payload)
+
+            output = io.StringIO()
+            with (
+                patch.object(funcdiff, "ROOT", root),
+                patch.object(funcdiff.sys, "argv", ["funcdiff.py", "us", "sample"]),
+                patch.object(funcdiff, "symbols", return_value=(symbols, set())),
+                patch.object(funcdiff, "disasm", return_value=[]),
+                redirect_stdout(output),
+            ):
+                result = funcdiff.main()
+
+        self.assertEqual(result, 1)
+        mismatch, match, summary = output.getvalue().splitlines()
+        self.assertEqual(mismatch.split()[:2], ["DIFF", "different_func"])
+        self.assertEqual(match.split()[:2], ["OK", "equal_func"])
+        self.assertEqual(summary.split()[0], "1/2")
+
 
 class DisasmTests(unittest.TestCase):
     def test_disasm_address_prefix_boundary(self):

@@ -6146,6 +6146,14 @@ msgstr "Spielstand Spieler 2"
 msgid "Player 1's save"
 msgstr "Spielstand Spieler 1"
 
+#: port/src/ui/arena_save_label.h
+msgid "Side 1's save (COM)"
+msgstr "Spielstand Seite 1 (COM)"
+
+#: port/src/ui/arena_save_label.h
+msgid "Side 2's save (COM)"
+msgstr "Spielstand Seite 2 (COM)"
+
 #: port/src/ui/arena_saves.cpp
 msgid ""
 "Choose a save: the members come as it has them (levels, equipment, "
@@ -7179,8 +7187,12 @@ msgid "Cel 8x"
 msgstr "Cel 8x"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Auto (from the window)"
-msgstr "Auto (nach Fenstergröße)"
+msgid "Auto (GPU limit)"
+msgstr "Auto (GPU-Limit)"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Fit to display"
+msgstr "An Anzeige anpassen"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "1x (PS1 resolution)"
@@ -8070,17 +8082,17 @@ msgstr "Verbessert (Normal)"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, a CRT television's colours, original "
-"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
-"camera, Speedup, bug fixes, enemy info and battle retry, with vanilla 100% "
-"encounter rate and rewards."
+"vertical framing, resolution matched to the display, a CRT television's "
+"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free and "
+"first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
+"vanilla 100% encounter rate and rewards."
 msgstr ""
 "Das verbesserte Setup auf Schwierigkeit Normal: 16:9-Breitbild mit "
-"erweitertem vertikalem Bildausschnitt, 9x-Auflösung, die Farben eines "
-"Röhrenfernsehers, Originalgrafik, 60-Hz-Modi, volle HD-2D-Szeneneffekte, "
-"freie Kamera und Ego-Kamera, Beschleunigung, Bugfixes, Gegnerinfo und "
-"Kampfwiederholung, mit der unveränderten Begegnungsrate von 100% und "
-"unveränderten Belohnungen."
+"erweitertem vertikalem Bildausschnitt, an die Anzeige angepasste Auflösung, "
+"die Farben eines Röhrenfernsehers, Originalgrafik, 60-Hz-Modi, volle "
+"HD-2D-Szeneneffekte, freie Kamera und Ego-Kamera, Beschleunigung, Bugfixes, "
+"Gegnerinfo und Kampfwiederholung, mit der unveränderten Begegnungsrate von "
+"100% und unveränderten Belohnungen."
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Hard Mode)"
@@ -8089,17 +8101,18 @@ msgstr "Verbessert (Schwer)"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, a CRT television's colours, original "
-"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
-"camera, Speedup, bug fixes, enemy info and battle retry, with Hard "
-"difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning."
+"vertical framing, resolution matched to the display, a CRT television's "
+"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free and "
+"first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
+"Hard difficulty, 26% encounter rate and 300% EXP, gold and deathblow "
+"learning."
 msgstr ""
 "Das verbesserte Setup auf Schwierigkeit Schwer: 16:9-Breitbild mit "
-"erweitertem vertikalem Bildausschnitt, 9x-Auflösung, die Farben eines "
-"Röhrenfernsehers, Originalgrafik, 60-Hz-Modi, volle HD-2D-Szeneneffekte, "
-"freie Kamera und Ego-Kamera, Beschleunigung, Bugfixes, Gegnerinfo und "
-"Kampfwiederholung, mit Schwierigkeit Schwer, 26% Begegnungsrate und 300% "
-"EXP, Gold und Deathblow-Lerntempo."
+"erweitertem vertikalem Bildausschnitt, an die Anzeige angepasste Auflösung, "
+"die Farben eines Röhrenfernsehers, Originalgrafik, 60-Hz-Modi, volle "
+"HD-2D-Szeneneffekte, freie Kamera und Ego-Kamera, Beschleunigung, Bugfixes, "
+"Gegnerinfo und Kampfwiederholung, mit Schwierigkeit Schwer, 26% "
+"Begegnungsrate und 300% EXP, Gold und Deathblow-Lerntempo."
 
 #: port/src/ui/options.cpp
 msgid "Enhanced (Normal Mode, Undub)"
@@ -8451,8 +8464,11 @@ msgid "Render scale"
 msgstr "Renderskalierung"
 
 #: port/src/ui/sections.cpp
-msgid "1x uses the PS1 resolution. Auto adapts to the window."
-msgstr "1x nutzt die PS1-Auflösung. Auto passt sich dem Fenster an."
+msgid ""
+"1x uses the PS1 resolution. Fit to display adapts to the window size."
+msgstr ""
+"1x nutzt die PS1-Auflösung. Die Anzeigeoption passt die Auflösung an die "
+"Fenstergröße an."
 
 #: port/src/ui/sections.cpp
 msgid "PS1 resolution, with subpixel geometry in the displayed picture."
@@ -8473,11 +8489,14 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Auto: as many times as the window's height holds PS1 lines (4x in a "
-"1868x965 window, 9x at 4K)."
+"Fits the window and can reduce the scale to meet the Auto GPU limit."
 msgstr ""
-"Auto: so oft, wie die PS1-Zeilen in die Höhe des Fensters passen (4x in "
-"einem Fenster von 1868x965, 9x bei 4K)."
+"Passt sich dem Fenster an und kann die Auflösung senken, um das "
+"Auto-GPU-Limit einzuhalten."
+
+#: port/src/ui/sections.cpp
+msgid "Fits the window within the GPU's resolution limits."
+msgstr "Passt sich innerhalb der GPU-Grenzen dem Fenster an."
 
 #: port/src/ui/sections.cpp
 msgctxt "display"
@@ -10385,13 +10404,11 @@ msgstr ""
 "Wähle eine Tastatur- oder Gamepad-Taste, um sie neu zu belegen. "
 "Standardtasten und Standard-Gamepad stellen alle Belegungen wieder her."
 
-#: port/src/ui/sections.cpp
-msgid "F1 menu"
-msgstr "F1-Menü"
+#~ msgid "F1 menu"
+#~ msgstr "F1-Menü"
 
-#: port/src/ui/sections.cpp
-msgid "Mouse controls"
-msgstr "Maussteuerung"
+#~ msgid "Mouse controls"
+#~ msgstr "Maussteuerung"
 
 #: port/src/ui/sections.cpp
 msgid ""

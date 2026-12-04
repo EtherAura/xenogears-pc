@@ -121,11 +121,12 @@ static void draw(void) {
 int main(int argc, char** argv) {
     if (argc == 3) {
         testSetEnv("XG_SETTINGS", argv[2]);
-        if (!strcmp(argv[1], "write")) {
-            hiresSetGpuBudget(9); hiresSetUpscale(0);
+        int mode = strstr(argv[1], "-fit") ? HIRES_UPSCALE_FIT : HIRES_UPSCALE_AUTO;
+        if (!strcmp(argv[1], "write") || !strcmp(argv[1], "write-fit")) {
+            hiresSetGpuBudget(9); hiresSetUpscale(mode);
             CHECK(settingsSave());
         } else {
-            CHECK(hiresGpuBudget() == 9); CHECK(hiresUpscale() == 0);
+            CHECK(hiresGpuBudget() == 9); CHECK(hiresUpscale() == mode);
         }
         return 0;
     }
@@ -147,6 +148,17 @@ int main(int argc, char** argv) {
     CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
     hiresSetUpscale(1); gpuVBlank(); CHECK(gvkHiScale() == 0);
     CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
+
+    hiresSetUpscale(HIRES_UPSCALE_FIT);
+    CHECK(hiresGpuBudget() == 1); /* The budget is retained for switching back to Auto. */
+    CHECK(strcmp(settingsGet("upscale"), "fit") == 0);
+    const GpuDisplay* view = gpuDisplay();
+    CHECK(view->enabled);
+    hiresVBlank(view, 960, 720); CHECK(gvkHiScale() == 3);
+    hiresVBlank(view, 640, 480); CHECK(gvkHiScale() == 3); /* The new size settles first. */
+    for (int i = 0; i < 40; ++i) hiresVBlank(view, 640, 480);
+    CHECK(gvkHiScale() == 2);
+    CHECK(factorReads == 0 && !gvkGpuTimeTake(&ms, &frames, &scale));
     factorNow = 1;
 
     hiresSetGpuBudget(50); hiresSetUpscale(0); gpuVBlank();

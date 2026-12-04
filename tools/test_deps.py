@@ -49,6 +49,24 @@ class FetchTests(Fixture):
             D.fetch_one("thing", PIN, self.cache, giving(GOOD + b"!"))
         self.assertEqual(list(self.cache.iterdir()), [])
 
+    def test_fetch_command_rejects_download_with_wrong_sha256(self):
+        manifest = self.manifest()
+        payload = b"different download bytes"
+        digest = hashlib.sha256(payload).hexdigest()
+        response = io.BytesIO(payload)
+        err = io.StringIO()
+        with (
+            patch.object(D, "MANIFEST", manifest),
+            patch.object(D.urllib.request, "urlopen", return_value=response) as urlopen,
+            patch.object(response, "geturl", return_value=PIN["url"], create=True),
+            redirect_stderr(err),
+        ):
+            self.assertEqual(D.main(["fetch", "thing", "--cache", str(self.cache)]), 1)
+
+        urlopen.assert_called_once()
+        self.assertIn(f"gave SHA-256 {digest} ({len(payload)} bytes); the pin is {PIN['sha256']}", err.getvalue())
+        self.assertEqual(list(self.cache.iterdir()), [])
+
     def test_cut_off_download_is_refused(self):
         with self.assertRaisesRegex(D.DepsError, "Not kept"):
             D.fetch_one("thing", PIN, self.cache, giving(GOOD[:1000]))
@@ -120,13 +138,25 @@ class FindTests(Fixture):
 
     def test_commands(self):
         manifest = self.manifest()
+        metadata = self.base / "metadata.json"
+        metadata.write_text(json.dumps({
+            "other": {
+                "version": "4.5.6",
+                "file": "other-4.5.6.tar.gz",
+                "url": "https://example.invalid/other-4.5.6.tar.gz",
+                "sha256": PIN["sha256"],
+            },
+            "thing": PIN,
+        }))
         self.cache.mkdir()
         (self.cache / PIN["file"]).write_bytes(GOOD)
-        for argv, expect in ((["want", "thing"], f"{PIN['file']} {PIN['sha256']}\n"),
-                             (["version", "thing"], "1.2.3\n"),
-                             (["path", "thing", "--cache", str(self.cache)], f"{self.cache / PIN['file']}\n")):
+        for catalog, argv, expect in (
+            (metadata, ["want", "thing"], f"thing-1.2.3.tar.gz {PIN['sha256']}\n"),
+            (metadata, ["version", "thing"], "1.2.3\n"),
+            (manifest, ["path", "thing", "--cache", str(self.cache)], f"{self.cache / PIN['file']}\n"),
+        ):
             out = io.StringIO()
-            with patch.object(D, "MANIFEST", manifest), redirect_stdout(out):
+            with patch.object(D, "MANIFEST", catalog), redirect_stdout(out):
                 self.assertEqual(D.main(argv), 0)
             self.assertEqual(out.getvalue(), expect)
         err = io.StringIO()

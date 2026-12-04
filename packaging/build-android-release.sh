@@ -73,14 +73,58 @@ for name in "${names[@]}"; do
 done
 cd "$ROOT"
 
-# The Python environment of requirements.txt, kept in the cache by the file's hash.
+# CVE-2026-133949 affects pip before 26.2.2. Bootstrap with the verified wheel
+# before allowing pip to fetch requirements, and keep older cache keys separate.
+pip_floor=26.2.2
+pip_wheel_sha=fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70
+pip_wheel_url=https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl
+check_pip() {
+    local version
+    version=$("$1/bin/python" -I -m pip --version) || die "cannot run pip in $1"
+    python3 -I -c '
+import re
+import sys
+
+match = re.fullmatch(r"pip ([0-9]+(?:\.[0-9]+){1,2}) from .+ \(python [0-9.]+\)", sys.argv[1])
+if match is None:
+    sys.exit(1)
+release = tuple(map(int, match[1].split(".")))
+floor = tuple(map(int, sys.argv[2].split(".")))
+sys.exit((release + (0,) * (3 - len(release))) < floor)
+' "$version" "$pip_floor" || die "expected a valid pip >= $pip_floor in $1 (got: $version)"
+}
+
 want=$(sha256sum requirements.txt | cut -c1-16)
-venv="$CACHE/android-venv-$want"
-if [ ! -x "$venv/bin/python" ]; then
-    rm -rf "$venv.new"
-    python3 -m venv "$venv.new"
-    "$venv.new/bin/pip" install --disable-pip-version-check -q -r requirements.txt
-    mv "$venv.new" "$venv"
+venv="$CACHE/android-venv-pip$pip_floor-$want"
+if [ -e "$venv" ] || [ -L "$venv" ]; then
+    check_pip "$venv"
+else
+    staging=$(mktemp -d "$venv.new.XXXXXXXX")
+    trap 'rm -rf -- "$staging"' EXIT
+    python3 -m venv "$staging"
+    wheel="$staging/${pip_wheel_url##*/}"
+    python3 -I -c '
+import shutil
+import sys
+import urllib.request
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+opener = urllib.request.build_opener(NoRedirect())
+with opener.open(sys.argv[1], timeout=60) as response, open(sys.argv[2], "xb") as wheel:
+    shutil.copyfileobj(response, wheel)
+' "$pip_wheel_url" "$wheel" || die "could not fetch pinned pip wheel"
+    printf '%s  %s\n' "$pip_wheel_sha" "${wheel##*/}" |
+        (cd "$staging" && sha256sum --check --status) || die "pinned pip wheel failed SHA-256 verification"
+    PIP_CONFIG_FILE=/dev/null "$staging/bin/python" -I -m pip --isolated install \
+        --disable-pip-version-check --no-index --no-deps "$wheel" || die "pinned pip upgrade failed"
+    rm -f -- "$wheel"
+    check_pip "$staging"
+    "$staging/bin/python" -I -m pip install --disable-pip-version-check -q -r requirements.txt
+    mv -T "$staging" "$venv"
+    trap - EXIT
 fi
 ln -sfn "$venv" .venv
 PY=.venv/bin/python

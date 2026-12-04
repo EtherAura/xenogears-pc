@@ -135,8 +135,8 @@ int main(void) {
     v[1] = (PVertex){.x=1017,.y=511,.u=249,.v=7,.r=1,.g=255,.b=70};
     v[2] = (PVertex){.x=30,.y=490,.u=100,.v=20,.r=75,.g=100,.b=200};
     clip = (VRect){0,0,1023,511};
-    volatile uint64_t sums[3] = {0,0,0}; double ms[3];
-    for (int fast=0;fast<3;fast++) {
+    volatile uint64_t sums[4] = {0}; double ms[4];
+    for (int fast=0;fast<4;fast++) {
         clock_t start=clock();
         for (int n=0;n<20000;n++) {
             int count=buildSpansMode(&v[0],&v[1],&v[2],1,&box,actual,clip,fast);
@@ -146,7 +146,9 @@ int main(void) {
     }
     CHECK(sums[0] == sums[1]);
     CHECK(sums[0] == sums[2]);
-    printf("Span stepping: %d checks; division %.3f ms, edges %.3f ms, clipped bounds %.3f ms\n",checks,ms[0],ms[1],ms[2]);
+    CHECK(sums[0] == sums[3]);
+    printf("Span stepping: %d checks; division %.3f ms, edges %.3f ms, clipped bounds %.3f ms, stepped attributes %.3f ms\n",
+           checks, ms[0], ms[1], ms[2], ms[3]);
     /* Fully clipped faces must not pay for unused attribute accumulation. */
     clip = (VRect){1500,0,1800,511};
     for (int fast = 1; fast < 3; fast++) {

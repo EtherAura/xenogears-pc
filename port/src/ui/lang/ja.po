@@ -5824,6 +5824,14 @@ msgstr "プレイヤー 2 のセーブ"
 msgid "Player 1's save"
 msgstr "プレイヤー 1 のセーブ"
 
+#: port/src/ui/arena_save_label.h
+msgid "Side 1's save (COM)"
+msgstr "サイド 1 のセーブ (COM)"
+
+#: port/src/ui/arena_save_label.h
+msgid "Side 2's save (COM)"
+msgstr "サイド 2 のセーブ (COM)"
+
 #: port/src/ui/arena_saves.cpp
 msgid ""
 "Choose a save: the members come as it has them (levels, equipment, "
@@ -6770,8 +6778,12 @@ msgid "Cel 8x"
 msgstr "セル画 8 倍"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Auto (from the window)"
-msgstr "自動(ウィンドウから)"
+msgid "Auto (GPU limit)"
+msgstr "自動(GPU 上限)"
+
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Fit to display"
+msgstr "画面に合わせる"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "1x (PS1 resolution)"
@@ -7656,12 +7668,12 @@ msgstr "強化版(ノーマル)"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Normal difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, a CRT television's colours, original "
-"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
-"camera, Speedup, bug fixes, enemy info and battle retry, with vanilla 100% "
-"encounter rate and rewards."
+"vertical framing, resolution matched to the display, a CRT television's "
+"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free and "
+"first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
+"vanilla 100% encounter rate and rewards."
 msgstr ""
-"難易度ノーマルの強化設定: 縦の表示範囲を拡張した 16:9 ワイド、解像度 9 倍、ブラウン管テレビの色、オリジナルの画像、60 Hz "
+"難易度ノーマルの強化設定: 縦の表示範囲を拡張した 16:9 ワイド、画面に合わせた解像度、ブラウン管テレビの色、オリジナルの画像、60 Hz "
 "のモード、HD-2D "
 "のエフェクトすべて、自由カメラとファーストパーソン視点、高速化、不具合修正、敵の情報、負けたらやり直し。エンカウント率と報酬は原作どおりの 100% "
 "です。"
@@ -7673,12 +7685,13 @@ msgstr "強化版(ハード)"
 #: port/src/ui/options.cpp
 msgid ""
 "The Enhanced setup on Hard difficulty: 16:9 widescreen with expanded "
-"vertical framing, 9x resolution, a CRT television's colours, original "
-"artwork, 60 Hz modes, full HD-2D scene effects, free and first-person "
-"camera, Speedup, bug fixes, enemy info and battle retry, with Hard "
-"difficulty, 26% encounter rate and 300% EXP, gold and deathblow learning."
+"vertical framing, resolution matched to the display, a CRT television's "
+"colours, original artwork, 60 Hz modes, full HD-2D scene effects, free and "
+"first-person camera, Speedup, bug fixes, enemy info and battle retry, with "
+"Hard difficulty, 26% encounter rate and 300% EXP, gold and deathblow "
+"learning."
 msgstr ""
-"難易度ハードの強化設定: 縦の表示範囲を拡張した 16:9 ワイド、解像度 9 倍、ブラウン管テレビの色、オリジナルの画像、60 Hz "
+"難易度ハードの強化設定: 縦の表示範囲を拡張した 16:9 ワイド、画面に合わせた解像度、ブラウン管テレビの色、オリジナルの画像、60 Hz "
 "のモード、HD-2D "
 "のエフェクトすべて、自由カメラとファーストパーソン視点、高速化、不具合修正、敵の情報、負けたらやり直し。難易度はハード、エンカウント率は "
 "26%、経験値、ゴールド、必殺技の習得は 300% です。"
@@ -8008,8 +8021,9 @@ msgid "Render scale"
 msgstr "描画倍率"
 
 #: port/src/ui/sections.cpp
-msgid "1x uses the PS1 resolution. Auto adapts to the window."
-msgstr "1 倍は PS1 の解像度です。自動はウィンドウに合わせます。"
+msgid ""
+"1x uses the PS1 resolution. Fit to display adapts to the window size."
+msgstr "1 倍は PS1 の解像度です。「画面に合わせる」はウィンドウの大きさに応じて解像度を調整します。"
 
 #: port/src/ui/sections.cpp
 msgid "PS1 resolution, with subpixel geometry in the displayed picture."
@@ -8028,9 +8042,12 @@ msgstr "ゲームが読むことのない絵のコピーに PS1 の %d 倍の解
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Auto: as many times as the window's height holds PS1 lines (4x in a "
-"1868x965 window, 9x at 4K)."
-msgstr "自動: ウィンドウの高さに PS1 のラインが収まる倍率(1868x965 のウィンドウで 4 倍、4K で 9 倍)。"
+"Fits the window and can reduce the scale to meet the Auto GPU limit."
+msgstr "ウィンドウの大きさに合わせ、自動 GPU 上限に応じて倍率を下げます。"
+
+#: port/src/ui/sections.cpp
+msgid "Fits the window within the GPU's resolution limits."
+msgstr "GPU の解像度上限の範囲で、ウィンドウの大きさに合わせます。"
 
 #: port/src/ui/sections.cpp
 msgctxt "display"
@@ -9702,13 +9719,11 @@ msgid ""
 "restore all bindings."
 msgstr "キーかボタンを選ぶと割り当て直せます。「標準のキー」と「標準のゲームパッド」ですべての割り当てを元にもどします。"
 
-#: port/src/ui/sections.cpp
-msgid "F1 menu"
-msgstr "F1 メニュー"
+#~ msgid "F1 menu"
+#~ msgstr "F1 メニュー"
 
-#: port/src/ui/sections.cpp
-msgid "Mouse controls"
-msgstr "マウス操作"
+#~ msgid "Mouse controls"
+#~ msgstr "マウス操作"
 
 #: port/src/ui/sections.cpp
 msgid ""

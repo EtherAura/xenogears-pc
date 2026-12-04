@@ -12,7 +12,7 @@
 ![Android, FreeBSD, Linux and Windows](https://img.shields.io/badge/platform-Android%20%7C%20FreeBSD%20%7C%20Linux%20%7C%20Windows-627eaa)
 [![Listed on Reversed with AI](https://reversedwithai.com/badge.svg)](https://reversedwithai.com/p/xenogears-native-pc-port-from-matching-decomp-claude)
 
-ビルドすると製品版と 1 バイト単位で一致する[マッチング逆コンパイル](https://github.com/EtherAura/xenogears)から作っています。Android、FreeBSD、Linux、Windows でネイティブに動き、画面、ゲームプレイ、演出の追加機能を好みで使えます。**-Project Exodus-** の一部です。
+本プロジェクト独自の[マッチング逆コンパイル](https://github.com/EtherAura/xenogears)（ビルドすると製品版と 1 バイト単位で一致する逆コンパイル）をもとに作っています。Android、FreeBSD、Linux、Windows でネイティブに動き、画面、ゲームプレイ、演出の追加機能を好みで使えます。**-Project Exodus-** の一部です。
 
 [**ウェブサイト**](https://exodus.agartha.digital/) · [**YouTube**](https://www.youtube.com/@XG-ProjectExodus) · [**FAQ**](docs/faq-ja.md) · [**ビルドとセットアップ**](docs/building-ja.md) · [**Android**](docs/android-ja.md) · [**画面**](docs/display-ja.md) · [**パック**](docs/packs-ja.md) · [**ゲームプレイ**](docs/gameplay-ja.md) · [**おまけ**](docs/extras-ja.md)
 
@@ -36,7 +36,7 @@ PlayStation のディスクイメージは、ご自身でご用意ください�
 移植版はゲームデータをお手元のディスクイメージから読み込みます。ゲームデータは何も同梱していません。追加機能はすべて任意で、標準設定では PlayStation 版の見た目と演出を保ちます。GitHub の CI ではゲームデータを必要としない検査だけを行い、完全なビルドと製品版との照合はローカルで行います。
 
 <a id="original-work"></a>
-**独自の成果物。** 移植版のコードは、AI（Claude）の支援を受けながら、文書化されたハードウェアの動作と私たち自身の計測をもとに、このプロジェクトのために書いたものです。ゲームロジックは[逆コンパイル](https://github.com/EtherAura/xenogears)の C です。エミュレーターやほかのプロジェクトは、事実を調べるためだけに参照しました。実際に動かして出力を比べましたが、そのコード、テーブル、定数は移植版に一切取り込んでいません。`port/third_party/` のライブラリは、それぞれのライセンスに従います。
+**独自の成果物。** 移植版のゲームロジックには、本プロジェクトが独立してクリーンルーム方式で進めている[逆コンパイル](https://github.com/EtherAura/xenogears)の成果を使っています。移植版のコードは、AI（Claude）の支援を受けながら、文書化されたハードウェアの動作と私たち自身の計測をもとに、このプロジェクトのために書いたものです。エミュレーターやほかのプロジェクトは、事実を調べるためだけに参照しました。実際に動かして出力を比べましたが、そのコード、テーブル、定数は移植版に一切取り込んでいません。`port/third_party/` のライブラリは、それぞれのライセンスに従います。
 
 ## 対応プラットフォーム
 

@@ -3,6 +3,7 @@
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,6 +12,105 @@ import configure
 
 
 class SplitCacheTests(unittest.TestCase):
+    def test_linkfill_source_change_resplits(self):
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config"
+            module_config = config / "us" / "main.yaml"
+            symbols = module_config.parent / "symbols" / "main.txt"
+            symbols.parent.mkdir(parents=True)
+            symbols.touch()
+            (config / "splat.common.yaml").write_text(
+                "options: {base_path: .., extensions_path: default_extensions}\n"
+            )
+            (module_config.parent / "splat.yaml").write_text(
+                "options: {extensions_path: selected_extensions}\n"
+            )
+            module_config.write_text(
+                "segments:\n  - type: code\n    subsegments:\n      - [0, linkfill]\n"
+            )
+            extension = root / "selected_extensions" / "linkfill.py"
+            extension.parent.mkdir()
+            extension.write_text("fill = 1\n")
+            mod = configure.Module("us", "main", "main.exe", "0" * 40, 0, module_config)
+            target = root / "disc" / mod.version / mod.image
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"synthetic target")
+
+            def fake_split(args, **kwargs):
+                script = root / mod.linker_script
+                script.parent.mkdir(parents=True, exist_ok=True)
+                script.write_text("SECTIONS {}\n")
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+            with (
+                patch.object(configure, "ROOT", root),
+                patch.object(configure, "CONFIG", config),
+                patch.object(configure.subprocess, "run", side_effect=fake_split) as run,
+            ):
+                self.assertEqual(configure.split(mod, force=False), (mod, True, "split"))
+                self.assertEqual(configure.split(mod, force=False), (mod, True, "unchanged"))
+                self.assertEqual(run.call_count, 1)
+
+                original = extension.stat()
+                extension.write_text("fill = 2\n")
+                os.utime(extension, ns=(original.st_atime_ns, original.st_mtime_ns))
+                result = configure.split(mod, force=False)
+                self.assertEqual(run.call_count, 2, f"source edit returned {result[2]!r}")
+                self.assertEqual(result, (mod, True, "split"))
+                self.assertEqual(configure.split(mod, force=False), (mod, True, "unchanged"))
+                self.assertEqual(run.call_count, 2)
+
+    def test_failed_force_invalidates_stamp(self):
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config"
+            module_config = config / "us" / "main.yaml"
+            symbols = module_config.parent / "symbols" / "main.txt"
+            symbols.parent.mkdir(parents=True)
+            symbols.touch()
+            module_config.write_text("segments: []\n")
+            mod = configure.Module("us", "main", "main.exe", "0" * 40, 0, module_config)
+            target = root / "disc" / mod.version / mod.image
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"synthetic target")
+            script = root / mod.linker_script
+            assembly = root / "asm" / mod.version / mod.name / "synthetic.s"
+            expected = ".text\n"
+
+            def fake_success(args, **kwargs):
+                script.parent.mkdir(parents=True, exist_ok=True)
+                script.write_text("SECTIONS {}\n")
+                assembly.parent.mkdir(parents=True)
+                assembly.write_text(expected)
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+            def fake_failure(args, **kwargs):
+                self.assertFalse(assembly.exists())
+                self.assertEqual(script.read_text(), "SECTIONS {}\n")
+                return subprocess.CompletedProcess(args, 1, stdout="", stderr="split failed")
+
+            with (
+                patch.object(configure, "ROOT", root),
+                patch.object(configure, "CONFIG", config),
+                patch.object(configure.subprocess, "run", side_effect=fake_success) as run,
+            ):
+                self.assertEqual(configure.split(mod, force=False), (mod, True, "split"))
+                self.assertEqual(assembly.read_text(), expected)
+                self.assertEqual(configure.split(mod, force=False), (mod, True, "unchanged"))
+                self.assertEqual(run.call_count, 1)
+
+                run.side_effect = fake_failure
+                self.assertEqual(configure.split(mod, force=True), (mod, False, "split failed"))
+                self.assertEqual(run.call_count, 2)
+                self.assertFalse(assembly.exists())
+
+                run.side_effect = fake_success
+                result = configure.split(mod, force=False)
+                self.assertEqual(run.call_count, 3, f"ordinary retry returned {result[2]!r}")
+                self.assertEqual(result, (mod, True, "split"))
+                self.assertEqual(assembly.read_text(), expected)
+
     def test_target_content_change_resplits(self):
         with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
             root = Path(directory)
@@ -82,6 +182,108 @@ class BssAddressTests(unittest.TestCase):
 
 
 class NinjaGraphTests(unittest.TestCase):
+    def test_image_conversion_and_padding(self):
+        versions = ["us", "jp"]
+        fixtures = [
+            ("us", "scene", "scene-west.bin", 4096),
+            ("jp", "scene", "scene-east.bin", 8192),
+        ]
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config"
+            config.mkdir()
+            (config / "build.yaml").write_text(
+                "default: {cc: cc1-test, cflags: '-G0', maspsx: ''}\n"
+            )
+            modules = []
+            for version, name, image, size in fixtures:
+                module_config = config / version / f"{name}.yaml"
+                module_config.parent.mkdir()
+                module_config.write_text("segments: []\n")
+                mod = configure.Module(version, name, image, "0" * 40, size, module_config)
+                modules.append(mod)
+                (root / mod.build).mkdir(parents=True)
+                script = root / mod.linker_script
+                script.parent.mkdir(parents=True)
+                script.write_text("SECTIONS {}\n")
+
+            with patch.object(configure, "ROOT", root), patch.object(configure, "CONFIG", config):
+                configure.write_ninja(versions, modules)
+            lines = (root / "build.ninja").read_text().splitlines()
+
+        rule = lines.index("rule image")
+        self.assertEqual(
+            lines[rule + 1],
+            "  command = ${cross}objcopy -O binary $in $out"
+            " && $python tools/pad_image.py $out $size",
+        )
+        for version, name, image, size in fixtures:
+            with self.subTest(version=version, module=name):
+                output = f"build/{version}/{image}"
+                elf = f"build/{version}/{name}.elf"
+                edges = [i for i, line in enumerate(lines) if line.startswith(f"build {output}:")]
+                self.assertEqual(len(edges), 1, output)
+                edge = edges[0]
+                self.assertEqual(lines[edge], f"build {output}: image {elf} | tools/pad_image.py")
+                self.assertEqual(lines[edge + 1], f"  size = {size}")
+
+    def test_checksum_targets(self):
+        versions = ["us", "jp"]
+        fixtures = [
+            ("us", "scene", "scene-west.bin", "1" * 40),
+            ("jp", "scene", "scene-east.bin", "2" * 40),
+            ("us", "menu", "menu-west.bin", "3" * 40),
+        ]
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config"
+            config.mkdir()
+            (config / "build.yaml").write_text(
+                "default: {cc: cc1-test, cflags: '-G0', maspsx: ''}\n"
+            )
+            modules = []
+            for version, name, image, sha1 in fixtures:
+                module_config = config / version / f"{name}.yaml"
+                module_config.parent.mkdir(exist_ok=True)
+                module_config.write_text("segments: []\n")
+                mod = configure.Module(version, name, image, sha1, 0, module_config)
+                modules.append(mod)
+                (root / mod.build).mkdir(parents=True, exist_ok=True)
+                script = root / mod.linker_script
+                script.parent.mkdir(parents=True, exist_ok=True)
+                script.write_text("SECTIONS {}\n")
+
+            with patch.object(configure, "ROOT", root), patch.object(configure, "CONFIG", config):
+                configure.write_ninja(versions, modules)
+            lines = (root / "build.ninja").read_text().splitlines()
+
+        def edge_index(target):
+            edges = [i for i, line in enumerate(lines) if line.startswith(f"build {target}:")]
+            self.assertEqual(len(edges), 1, target)
+            return edges[0]
+
+        def assert_phony(target, markers):
+            rule, *inputs = lines[edge_index(target)].partition(":")[2].split()
+            self.assertEqual(rule, "phony", target)
+            self.assertCountEqual(inputs, markers, target)
+
+        markers_by_region = {version: [] for version in versions}
+        for version, name, image, sha1 in fixtures:
+            marker = f"build/{version}/{name}.ok"
+            markers_by_region[version].append(marker)
+            with self.subTest(version=version, module=name):
+                edge = edge_index(marker)
+                self.assertEqual(lines[edge], f"build {marker}: check build/{version}/{image}")
+                self.assertEqual(lines[edge + 1], f"  sha1 = {sha1}")
+                assert_phony(f"{version}/{name}", [marker])
+
+        for version, markers in markers_by_region.items():
+            with self.subTest(region=version):
+                assert_phony(version, markers)
+        assert_phony("check", [marker for markers in markers_by_region.values() for marker in markers])
+        defaults = [line.split() for line in lines if line.startswith("default ")]
+        self.assertEqual(defaults, [["default", "check"]])
+
     def test_shared_c_region_settings(self):
         versions = ["us", "jp"]
         with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
@@ -129,6 +331,110 @@ class NinjaGraphTests(unittest.TestCase):
                     f"  gflag = {gflag}",
                     f"  asflags = $asflags -Iasm/{version}",
                 ])
+
+    def test_nested_c_header_rebuilds_only_jp(self):
+        versions = ["us", "jp"]
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+
+            def write(path, content=""):
+                target = root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
+                return target
+
+            def ninja(*args):
+                result = subprocess.run(
+                    ["ninja", *args], cwd=root, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return result.stdout
+
+            write("config/build.yaml", "default: {cc: cc1-test, cflags: '-G0', maspsx: ''}\n")
+            write("config/splat.common.yaml")
+            write("tools/configure.py")
+            write("src/shared.c", '#if VERSION_JP\n#include "wrapper.h"\n#endif\nint shared;\n')
+            write("include/wrapper.h", '#include "leaf.h"\n')
+            leaf = write("include/leaf.h", "int leaf = 1;\n")
+            for name in ("macro.inc", "labels.inc", "gte_macros.inc"):
+                write(f"include/{name}")
+
+            # The synthetic cc1 receives -G0 -o OUTPUT INPUT.
+            cc1 = write("toolchain/cc1-test/cc1", '#!/bin/sh\ncp -f "$4" "$3"\n')
+            cc1.chmod(0o755)
+            write(
+                "toolchain/maspsx/maspsx.py",
+                "import sys\nfrom pathlib import Path\n"
+                "Path(sys.argv[sys.argv.index('-o') + 1]).write_bytes(sys.stdin.buffer.read())\n",
+            )
+
+            modules = []
+            for version in versions:
+                module_config = write(f"config/{version}/main.yaml", "segments: []\n")
+                write(f"config/{version}/disc.yaml")
+                write(f"config/{version}/splat.yaml")
+                write(f"config/{version}/symbols/main.txt")
+                mod = configure.Module(version, "main", "main.exe", "0" * 40, 0, module_config)
+                modules.append(mod)
+                write(mod.linker_script, f"{mod.build}/src/shared.c.o(.text)\n")
+                write(f"{mod.build}/splat/main.stamp")
+
+            with (
+                patch.object(configure, "ROOT", root),
+                patch.object(configure, "CONFIG", root / "config"),
+                patch.object(configure, "TOOLCHAIN", "toolchain"),
+            ):
+                configure.write_ninja(versions, modules)
+
+            us = "build/us/src/shared.c"
+            jp = "build/jp/src/shared.c"
+            objects = (f"{us}.o", f"{jp}.o")
+            ninja(*objects)
+            self.assertTrue(all((root / obj).is_file() for obj in objects))
+            self.assertEqual(ninja("-n", *objects).strip(), "ninja: no work to do.")
+
+            for base in (us, jp):
+                with self.subTest(output=f"{base}.i"):
+                    deps = ninja("-t", "deps", f"{base}.i")
+                    self.assertIn(f"{base}.i: #deps ", deps)
+                    paths = {line.strip() for line in deps.splitlines()[1:]}
+                    self.assertIn("src/shared.c", paths)
+                    self.assertEqual("include/leaf.h" in paths, base == jp, deps)
+
+            us_object, jp_object = (root / obj for obj in objects)
+            us_before = us_object.read_bytes()
+            us_mtime = us_object.stat().st_mtime_ns
+            jp_before = jp_object.read_bytes()
+            self.assertIn(b"int leaf = 1;", jp_before)
+
+            leaf.write_text("int leaf = 2;\n")
+            # Make the edit newer even on filesystems with coarse timestamps.
+            newer = (root / f"{jp}.i").stat().st_mtime_ns + 1_000_000_000
+            os.utime(leaf, ns=(newer, newer))
+            dry_run = ninja("-n", "-v", *objects)
+            commands = [line.partition("] ")[2] for line in dry_run.splitlines()]
+            self.assertEqual(len(commands), 3, dry_run)
+            cpp, cc1, maspsx = commands
+            self.assertTrue(cpp.startswith("cpp "), dry_run)
+            self.assertIn(f"-o {jp}.i", cpp)
+            self.assertTrue(cc1.startswith("toolchain/cc1-test/cc1 "), dry_run)
+            self.assertIn(f"-o {jp}.s {jp}.i", cc1)
+            self.assertIn("toolchain/maspsx/maspsx.py ", maspsx)
+            self.assertIn(f"-o {jp}.o < {jp}.s", maspsx)
+            self.assertNotIn("build/us/", dry_run)
+
+            # Let the leaf timestamp become current before Ninja writes the new .i.
+            time.sleep(max(0, (leaf.stat().st_mtime_ns - time.time_ns()) / 1_000_000_000))
+            rebuild = ninja("-v", *objects)
+            self.assertEqual(
+                [line.partition("] ")[2] for line in rebuild.splitlines()], commands, rebuild,
+            )
+            jp_after = jp_object.read_bytes()
+            self.assertIn(b"int leaf = 2;", jp_after)
+            self.assertNotIn(b"int leaf = 1;", jp_after)
+            self.assertEqual(us_object.read_bytes(), us_before)
+            self.assertEqual(us_object.stat().st_mtime_ns, us_mtime)
+            self.assertEqual(ninja(*objects).strip(), "ninja: no work to do.")
 
     def test_assembler_macro_dependencies(self):
         versions = ["us", "jp"]

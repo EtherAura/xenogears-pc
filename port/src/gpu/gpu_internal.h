@@ -296,7 +296,7 @@ int gvkRescueRead(int wide, uint16_t* dst, int x, int y, int w, int h);
 
 /* ---- the hi-res copy (hires.c policy, vk.c device side) -------------------
  *
- * With upscale=auto or 2..12 (settings.ini), every drawing command and
+ * With upscale=fit, auto or 2..12 (settings.ini), every drawing command and
  * transfer also goes to a hidden copy of VRAM and of the wide target at N
  * times the resolution, and the window shows the copy. The game never reads
  * it: StoreImage, CLUTs and 4- and 8-bit texels come from the 1x VRAM, which
@@ -365,6 +365,10 @@ int gvkGpuTimeEnable(int on);
 void gvkGpuTimeReset(void);
 int gvkGpuTimeTake(double* ms, unsigned* frames, int* scale);
 /* Triangles into the copy of VRAM / of the wide target, with the batch. */
+/* Bracket a GP0 command so the enhanced copies can pair its triangles. */
+int gvkHiSharedEnabled(void);
+void gvkHiPacketBegin(void);
+void gvkHiPacketEnd(void);
 void gvkHiDraw(const HiVertex* v, int n);
 void gvkHiDrawWide(const HiVertex* v, int n);
 struct TextureSample;
@@ -417,7 +421,7 @@ void gvkWideTouch(int x1);
 /* hires.c */
 /* At each vblank, after the present pass (target: the window's size). */
 void hiresVBlank(const GpuDisplay* d, int targetW, int targetH);
-int hiresStartupScale(void); /* fixed scale after device limits, or 0 for Auto */
+int hiresStartupScale(void); /* fixed scale after device limits, or 0 until the window determines it */
 void hiresGpuTimePause(void); /* menu/movie/blank: keep cap, invalidate samples */
 /* gp0.c: tiles of VRAM where the copy has drawn (more than its 1x picture). */
 void hiresMarkDetail(VRect r);

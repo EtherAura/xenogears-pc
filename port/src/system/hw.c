@@ -192,11 +192,17 @@ static void gapCheck(void) {
 
 /* ---- clock ---- */
 
+static double clockAt(uint64_t ticks) {
+    /* A stall can begin before a rate change and move the anchor past ticks. */
+    int64_t elapsed = (int64_t)ticks - (int64_t)startNs;
+    return startAt + (double)elapsed * 1e-9 * clockRate * gameSpeed;
+}
+
 double hwNow(void) {
     if (stepClock) {
         return stepNow;
     }
-    return startAt + (double)((pausedAt != 0 ? pausedAt : SDL_GetTicksNS()) - startNs) * 1e-9 * clockRate * gameSpeed;
+    return clockAt(pausedAt != 0 ? pausedAt : SDL_GetTicksNS());
 }
 
 void hwSetClockRate(double rate) {
@@ -205,7 +211,7 @@ void hwSetClockRate(double rate) {
     }
     /* From now on at the new rate: the clock goes on from where it is. */
     uint64_t t = pausedAt != 0 ? pausedAt : SDL_GetTicksNS();
-    startAt += (double)(t - startNs) * 1e-9 * clockRate * gameSpeed;
+    startAt = clockAt(t);
     startNs = t;
     clockRate = rate;
 }

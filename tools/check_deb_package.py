@@ -115,16 +115,23 @@ def settings(build: Path, version: str) -> tuple[dict[str, str], str]:
     return cpack, deb
 
 
+def cmake_flag_enabled(value: str) -> bool:
+    """Evaluate a cache value as a variable in a CMake if() condition."""
+    if value == "NOTFOUND" or value.endswith("-NOTFOUND"):
+        return False
+    return not (value.isascii() and value.upper() in {"", "0", "OFF", "NO", "FALSE", "N", "IGNORE"})
+
+
 def expected_files(build: Path) -> tuple[str, set[str]]:
     """The executable's path and the files the package must hold (and nothing else): the one executable of a
     build of both engines, its desktop entry and icon, each part's state schema and the licences."""
     cache = cmake_sets(build / "CMakeCache.txt")
     exe = EXE
     need = {exe, ICON, DESKTOP} | {f"{DOC}/{name}" for name in LICENCES}
-    if cache.get("XG_STATE_SCHEMA", "ON") == "ON":
+    if cmake_flag_enabled(cache.get("XG_STATE_SCHEMA", "ON")):
         need.update(SCHEMAS)  # (XG_STATE_SCHEMA: on unless turned off; one schema per engine)
         if (cache.get("XG_INSTALL_KIND", "deb") == "deb"
-                and cache.get("XG_ENGINE") == "both" and cache.get("XG_BOTH_RELEASES") == "ON"):
+                and cache.get("XG_ENGINE") == "both" and cmake_flag_enabled(cache.get("XG_BOTH_RELEASES", "OFF"))):
             need.update(JP_SCHEMAS)
     if release_version.valid(cache.get("XG_PACKAGE_VERSION", "")):
         need.add(RELEASE)  # a release's version: what the in-app updater reads (port/cmake/deb.cmake)

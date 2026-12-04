@@ -82,6 +82,47 @@ static uint32_t le32(const uint8_t* p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+static void compressedBodyCheck(const char* path, const StateHeader* h, const uint8_t* thumb) {
+    uint8_t payload[1024], body[1100];
+    memset(payload, 'x', sizeof payload);
+    size_t bodySize = appendChunk(body, "test.before", "first", 5);
+    bodySize += appendChunk(body + bodySize, "test.repeat", payload, sizeof payload);
+    bodySize += appendChunk(body + bodySize, "test.after", "last", 4);
+
+    StateHeader header = *h, read;
+    header.bodySize = bodySize;
+    header.bodyHash = stateHash(body, bodySize, 0);
+    char why[256];
+    int written = stateFileWrite(path, &header, thumb, body, why, sizeof why);
+    CHECK(written);
+    if (!written) return;
+
+    enum { HEADER_SIZE = 256, THUMB_PACKED_OFFSET = 216, BLOCK_HEADER_SIZE = 8 };
+    size_t fileSize = 0;
+    uint8_t* file = SDL_LoadFile(path, &fileSize);
+    CHECK(file != NULL && fileSize >= HEADER_SIZE);
+    if (file != NULL && fileSize >= HEADER_SIZE) {
+        size_t thumbPacked = le32(file + THUMB_PACKED_OFFSET);
+        size_t afterHeader = fileSize - HEADER_SIZE;
+        CHECK(thumbPacked <= afterHeader && afterHeader - thumbPacked >= BLOCK_HEADER_SIZE);
+        if (thumbPacked <= afterHeader && afterHeader - thumbPacked >= BLOCK_HEADER_SIZE) {
+            const uint8_t* block = file + HEADER_SIZE + thumbPacked;
+            /* The block header holds the little-endian raw and packed lengths. */
+            size_t rawSize = le32(block);
+            size_t packedSize = le32(block + 4);
+            CHECK(packedSize > 0 && packedSize <= afterHeader - thumbPacked - BLOCK_HEADER_SIZE);
+            CHECK(rawSize == bodySize);
+            CHECK(packedSize < rawSize);
+        }
+    }
+    SDL_free(file);
+
+    uint8_t* back = NULL;
+    CHECK(stateFileRead(path, &read, &back, why, sizeof why) && back != NULL &&
+          read.bodySize == bodySize && memcmp(back, body, bodySize) == 0);
+    free(back);
+}
+
 /* A slot saved between safe points: h, thumb, body and portable are the safe point's state, as
  * the portable slot before; the moment of the save is another body under another header. */
 static void exactChecks(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
@@ -615,6 +656,7 @@ int main(int argc, char** argv) {
 
     SDL_free(file);
     macChecks(path, base, argv[0], &h, thumb, body);
+    compressedBodyCheck(path, &h, thumb);
     CHECK(SDL_RemovePath(path));
     CHECK(!SDL_GetPathInfo(path, NULL) && !SDL_GetPathInfo(badMagic, NULL) && !SDL_GetPathInfo(badFormat, NULL));
     SDL_RemovePath(keyPath);

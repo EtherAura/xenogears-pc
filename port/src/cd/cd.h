@@ -38,6 +38,12 @@ int cdChangeDisc(const char* cuePath);
  * found by what is on it); the game gets it when it waits for the shell to
  * open (XG_DISC_SWAP=auto, default), or cdSwapDisc puts it in at any time. */
 void cdSwapInit(const char* firstDisc);
+#ifndef __ANDROID__
+struct CdPlaylist;
+/* Open the first image with the verified other image supplied to cdSwapInit.
+ * The opener registers swap state only after it has opened the drive image. */
+int cdSwapOpenPlaylist(const struct CdPlaylist* pair, int (*openDisc)(const char*));
+#endif
 int cdSwapDisc(void);                  /* open the shell, put in the other disc; 1 on success */
 int cdSwapWanted(void);                /* the game waits for a disc: it stopped the drive and polls the shell */
 int cdSwapRequest(void);               /* F2 and the menu: cdSwapDisc only while wanted; -1 when not wanted */

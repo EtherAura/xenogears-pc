@@ -716,34 +716,28 @@ bool fullscreenRow(SDL_Window* win, bool wizard = false) {
 void resolutionRow(bool wizard = false) {
     if (!(wizard ? row("Render scale") : opt::settingRow("upscale"))) return;
 
-    // The list: exact first, then auto, then 2x..12x (hires.c's values 1, 0, 2..12; the table's
-    // names in the order of those values).
-    int count = 0;
-    const char* const* table = opt::namesOf("upscale", &count);
-    const char* names[13];
-    for (int i = 0; i < 13; i++) names[i] = i < count ? table[i == 0 ? 1 : i == 1 ? 0 : i] : "";
+    // The table uses the setting values as indices. Show the size-based modes together.
+    constexpr int choices[] = {1, HIRES_UPSCALE_FIT, HIRES_UPSCALE_AUTO, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    const char* const* table = opt::namesOf("upscale", nullptr);
     int up = hiresUpscale();
-    int index = up == 1 ? 0 : up == 0 ? 1 : up;
-    const char* preview = wizard && index < 2 ? (index == 0 ? "1x" : tr("Auto")) : tr(names[index]);
+    const char* preview = wizard && up == 1 ? "1x" : tr(table[up]);
     if (skin::beginCombo("##upscale", preview)) {
-        for (int i = 0; i < (int)IM_COUNTOF(names); i++) {
-            if (skin::comboItem(tr(names[i]), index == i)) hiresSetUpscale(i == 0 ? 1 : i == 1 ? 0 : i);
-            if (index == i) ImGui::SetItemDefaultFocus();
+        for (int choice : choices) {
+            if (skin::comboItem(tr(table[choice]), up == choice)) hiresSetUpscale(choice);
+            if (up == choice) ImGui::SetItemDefaultFocus();
         }
         skin::endCombo();
     }
     if (wizard) {
-        hint("1x uses the PS1 resolution. Auto adapts to the window.");
+        hint("1x uses the PS1 resolution. Fit to display adapts to the window size.");
     } else if (up == 1) {
         hint(hiresPrecision() ? "PS1 resolution, with subpixel geometry in the displayed picture."
                              : "The PS1's picture pixel for pixel, as it always was.");
     } else {
         hint("Drawn at %dx the PS1's resolution in a copy of the picture the game never reads. Movies stay "
              "as they are.", hiresScaleNow());
-        if (up == 0) {
-            hint("Auto: as many times as the window's height holds PS1 lines (4x in a 1868x965 window, 9x at "
-                 "4K).");
-        }
+        if (up == HIRES_UPSCALE_AUTO) hint("Fits the window and can reduce the scale to meet the Auto GPU limit.");
+        if (up == HIRES_UPSCALE_FIT) hint("Fits the window within the GPU's resolution limits.");
     }
     overrideNote("upscale");
 }
@@ -1156,7 +1150,7 @@ void displaySection() {
                           N_("GPU frame-time budget, half-resolution large surfaces and performance overlays."))) {
         opt::group(N_("Performance"));
         if (opt::settingRow("upscale_gpu_ms")) {
-            ImGui::BeginDisabled(hiresUpscale() != 0);
+            ImGui::BeginDisabled(hiresUpscale() != HIRES_UPSCALE_AUTO);
             int gpuBudget = hiresGpuBudget();
             bool limitGpu = gpuBudget > 0;
             if (offOnList("##gpu_limit_on", &limitGpu)) {
@@ -1169,7 +1163,7 @@ void displaySection() {
             overrideNote("upscale_gpu_ms");
         }
         if (hiresGpuBudget() > 0 && row("GPU frame budget")) { // (Auto GPU limit's: it resets it)
-            ImGui::BeginDisabled(hiresUpscale() != 0);
+            ImGui::BeginDisabled(hiresUpscale() != HIRES_UPSCALE_AUTO);
             int gpuBudget = hiresGpuBudget();
             ImGui::SetNextItemWidth(sliderWidth());
             if (skin::sliderInt("##gpu_budget", &gpuBudget, 1, 50, "%d ms", ImGuiSliderFlags_AlwaysClamp))
@@ -2119,6 +2113,17 @@ void controlsSection() {
         overrideNote("vibration_strength");
     }
 
+    opt::group(N_("Mouse"));
+    if (opt::specRow("menu_mouse")) {
+        hint("Use the mouse for menus, battle targets, camera rotation and the F1 menu.");
+    }
+    opt::specRow("menu_pointer");
+    opt::specRow("mouse_game");
+    bool mouse = mouseGameEnabled() != 0;
+    opt::specRow("mouse_point", !mouse);
+    opt::specRow("mouse_target", !mouse);
+    opt::specRow("mouse_camera", !mouse);
+
     opt::group(N_("More controls"));
     if (opt::beginSubmenu("bindings", N_("Button bindings"), nullptr,
                           N_("Rebind keyboard keys and gamepad buttons, or restore default mappings."))) {
@@ -2145,20 +2150,6 @@ void controlsSection() {
             }
             hint("Choose a key or button to rebind it. Default keys and Default gamepad restore all bindings.");
         }
-        opt::endSubmenu();
-    }
-
-    const char* mouseSummary = mouseGameEnabled() ? tr("On") : skin::menuMouse() ? tr("F1 menu") : tr("Off");
-    if (opt::beginSubmenu("mouse", N_("Mouse controls"), mouseSummary,
-                          N_("Use the mouse for menus, battle targets, camera rotation and the F1 menu."))) {
-        opt::group(N_("Mouse"));
-        opt::specRow("menu_mouse");
-        opt::specRow("menu_pointer");
-        opt::specRow("mouse_game");
-        bool mouse = mouseGameEnabled() != 0;
-        opt::specRow("mouse_point", !mouse);
-        opt::specRow("mouse_target", !mouse);
-        opt::specRow("mouse_camera", !mouse);
         opt::endSubmenu();
     }
 
@@ -2226,9 +2217,14 @@ void cameraSection() {
 
 void hotkeysSection() {
     opt::beginPage("hotkeys", HOTKEYS, true);
-    const char* choose = skin::native() ? skin::actionGlyph(padConfirmButton()) : padActionLabel(padConfirmButton());
-    const char* back = skin::native() ? skin::actionGlyph(padCancelButton()) : padActionLabel(padCancelButton());
-    const char* start = skin::native() ? skin::actionGlyph("start") : padActionLabel("start");
+    auto padLabel = [](const char* button) {
+        if (skin::native()) return skin::actionGlyph(button);
+        const char* label = padActionLabel(button);
+        return label != nullptr && discSetupNoDisc() ? trc("pad", label) : label;
+    };
+    const char* choose = padLabel(padConfirmButton());
+    const char* back = padLabel(padCancelButton());
+    const char* start = padLabel("start");
     char chooseKeys[96], backKeys[96];
     snprintf(chooseKeys, sizeof(chooseKeys), "%s%sEnter", choose != NULL ? choose : "", choose != NULL ? "/" : "");
     snprintf(backKeys, sizeof(backKeys), "%s%sEsc%s%s", back != NULL ? back : "", back != NULL ? "/" : "",
@@ -4472,6 +4468,10 @@ bool setupStart() {
 
 namespace {
 
+bool simpleGameplayPane(int section) {
+    return section == STATES || section == CARDS || section == EXTRAS;
+}
+
 // A section's page (the Search page draws them all, filtered: no Extras, no
 // Search; options.h).
 void drawPage(int section) {
@@ -4543,12 +4543,14 @@ bool simpleSettings() {
 
 bool settingsSectionVisible(int section) {
     return !simpleSettings() || section == DISPLAY || section == LANGUAGE || section == SYSTEM ||
-           section == SEARCH || section == PRESETS;
+           section == SEARCH || section == PRESETS || simpleGameplayPane(section);
 }
 
 void drawSection(int section) {
     if (!settingsSectionVisible(section)) return;
-    opt::filterSimple(simpleSettings());
+    // These panes keep their existing controls. Simple Search still indexes
+    // the short settings list.
+    opt::filterSimple(simpleSettings() && !simpleGameplayPane(section));
     if (section == EXTRAS) {
         // The menu normally opens the Extras hub directly. This pane covers
         // setup without a disc, online sessions and builds without viewers.

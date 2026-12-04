@@ -519,25 +519,26 @@ def compare_module(name: str, entry: dict, old: bytes, new: bytes, layout: Layou
         return rec
     rec["status"] = "changed" if len(old) == len(new) else "resized"
     runs = diff_runs(old, new)
-    funcs: dict[str, dict] = collections.OrderedDict()
-    data: dict[str, dict] = collections.OrderedDict()
+    funcs: dict[str | tuple, dict] = collections.OrderedDict()
+    data: dict[str | tuple, dict] = collections.OrderedDict()
     for start, end in runs:
         for off in range(start, end):
             if old[off] == new[off]:
                 continue
             addr = addr_of(off)
             if off < header:
-                key, kind, sym, sec = "exe header", "header", None, None
+                label, kind, sym, sec = "exe header", "header", None, None
             else:
                 sec = layout.section(addr)
                 sym = layout.symbol(addr)
                 kind = "code" if sec and sec[2] == ".text" else ("data" if sec else "unknown")
-                # unnamed bytes (inside an asm data blob, or past every symbol): one item per diff run
-                key = sym[2] if sym else (f"{addr_of(start):#010x} in {sec[3]}" if sec else f"{addr_of(start):#010x}")
+                label = sym[2] if sym else (f"{addr_of(start):#010x} in {sec[3]}" if sec else f"{addr_of(start):#010x}")
+            # Unnamed bytes share a record only within the same diff run and section.
+            key = label if sym or kind == "header" else (start, sec)
             bucket = funcs if kind == "code" else data
             item = bucket.get(key)
             if item is None:
-                item = bucket[key] = {"name": key, "kind": kind, "addr": sym[0] if sym else addr,
+                item = bucket[key] = {"name": label, "kind": kind, "addr": sym[0] if sym else addr,
                                       "size": sym[1] if sym else 0, "first": addr, "last": addr, "offset": off,
                                       "bytes": 0, "words": set(), "section": sec[2] if sec else None,
                                       "object": sec[3] if sec else None, "port": collections.Counter(),

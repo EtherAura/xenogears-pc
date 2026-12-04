@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""splice.function_name regressions on synthetic C items, no game data."""
+"""Splice regressions on synthetic C source, no game data."""
 import functools
 import itertools
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import time
 import sys
 import unittest
@@ -235,6 +236,60 @@ class FunctionNameTests(unittest.TestCase):
         ]:
             with self.subTest(item=item):
                 self.assertEqual(original_match(item), name)
+
+
+class SpliceCliTests(unittest.TestCase):
+    def test_only_replaces_exact_asm_stub(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "target.c"
+            candidate = Path(directory) / "candidate.c"
+            target.write_bytes(
+                b'INCLUDE_ASM("asm/example", step_extra);\n'
+                b'\n'
+                b'/* Before step */\n'
+                b'\n'
+                b'INCLUDE_ASM("asm/example", step);\n'
+                b'\n'
+                b'/* After step */\n'
+                b'\n'
+                b'INCLUDE_ASM("asm/example", finish);\n'
+            )
+            candidate.write_bytes(
+                b'int step(void)\n'
+                b'{\n'
+                b'    return 1;\n'
+                b'}\n'
+                b'\n'
+                b'int step_extra(void)\n'
+                b'{\n'
+                b'    return 2;\n'
+                b'}\n'
+            )
+
+            result = subprocess.run(
+                [sys.executable, "-B", str(TOOLS / "splice.py"),
+                 str(target), str(candidate), "--only", "step"],
+                capture_output=True, text=True, timeout=TIMEOUT,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "moved 1 function(s): step\n")
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(
+                target.read_bytes(),
+                b'INCLUDE_ASM("asm/example", step_extra);\n'
+                b'\n'
+                b'/* Before step */\n'
+                b'\n'
+                b'int step(void)\n'
+                b'{\n'
+                b'    return 1;\n'
+                b'}\n'
+                b'\n'
+                b'/* After step */\n'
+                b'\n'
+                b'INCLUDE_ASM("asm/example", finish);\n',
+            )
 
 
 if __name__ == "__main__":

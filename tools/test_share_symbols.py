@@ -1,4 +1,4 @@
-"""Synthetic CLI tests for the symbol mapper used by share_symbols."""
+"""Synthetic CLI tests for symbol mapping and sharing."""
 
 import io
 import sys
@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import map_versions
+import share_symbols
 
 
 def write_asm(directory, start, names):
@@ -68,6 +69,88 @@ class MapVersionsTests(unittest.TestCase):
 
             self.assertEqual(output.read_text(), "SourceThree = 0x80002040; // type:func\n")
             self.assertEqual(jp_symbols.read_bytes(), original)
+
+
+class ShareSymbolsTests(unittest.TestCase):
+    def test_overlay_keeps_main_name_binding(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            symbols = root / "config" / "jp" / "symbols"
+            symbols.mkdir(parents=True)
+            main_symbols = symbols / "main.txt"
+            original = b"SharedTable = 0x80003000;\r\nSharedFlags = 0x80003040;\r\n"
+            main_symbols.write_bytes(original)
+            overlay = symbols / "fixture_overlay.txt"
+            overlay.write_text("")
+
+            def run(*cmd):
+                if cmd[0] == "tools/map_versions.py":
+                    Path(cmd[cmd.index("--symbols") + 1]).write_text(
+                        "SharedTable = 0x80003020;\n"
+                        "SharedFlags = 0x80003040;\n"
+                        "OverlayOnly = 0x80004000;\n"
+                    )
+                return ""
+
+            argv = ["share_symbols.py", "us", "jp", "fixture_overlay", "--iterations", "1"]
+            with (
+                patch.object(share_symbols, "ROOT", root),
+                patch.object(share_symbols, "run", run),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()),
+            ):
+                share_symbols.main()
+
+            header, generated = overlay.read_text().strip().split("\n", 1)
+            self.assertEqual(header, share_symbols.GEN.format(a="US"))
+            self.assertCountEqual(
+                generated.splitlines(),
+                ["SharedFlags = 0x80003040;", "OverlayOnly = 0x80004000;"],
+            )
+            self.assertEqual(main_symbols.read_bytes(), original)
+
+    def test_overlapping_sibling_overlay_addresses(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            symbols = root / "config" / "jp" / "symbols"
+            symbols.mkdir(parents=True)
+            (symbols / "main.txt").write_text("MainData = 0x80001000;\n")
+            selected = symbols / "overlay_one.txt"
+            selected_base = "LocalData = 0x80002000;\n"
+            selected.write_text(selected_base)
+            sibling = symbols / "overlay_two.txt"
+            sibling_contents = b"SiblingData = 0x80002020;\r\n"
+            sibling.write_bytes(sibling_contents)
+            shared_entry = "SharedData = 0x80002020;"
+            calls = []
+
+            def run(*cmd):
+                calls.append(cmd)
+                if cmd[0] == "tools/map_versions.py":
+                    Path(cmd[cmd.index("--symbols") + 1]).write_text(shared_entry + "\n")
+                return ""
+
+            with (
+                patch.object(share_symbols, "ROOT", root),
+                patch.object(share_symbols, "run", run),
+                patch.object(sys, "argv", ["share_symbols.py", "us", "jp", selected.stem]),
+                redirect_stdout(io.StringIO()),
+            ):
+                share_symbols.main()
+
+            header = share_symbols.GEN.format(a="US")
+            self.assertEqual(selected.read_text(), f"{selected_base}\n{header}\n{shared_entry}\n")
+            self.assertEqual(sibling.read_bytes(), sibling_contents)
+
+            mapping_calls = [cmd for cmd in calls if cmd[0] == "tools/map_versions.py"]
+            disassembly_calls = [cmd for cmd in calls if cmd[0] == "tools/fullasm.py"]
+            self.assertTrue(mapping_calls, "no symbol mapping requested")
+            self.assertTrue(disassembly_calls, "no disassembly requested")
+            for cmd in mapping_calls:
+                self.assertEqual(cmd[3], selected.stem, cmd)
+            for cmd in disassembly_calls:
+                self.assertEqual(cmd[2], selected.stem, cmd)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@
 // so what is packed is what was listed, whatever the game writes later.
 
 #include "arena_saves.h"
+#include "arena_save_label.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -303,7 +304,7 @@ void arenaPartyReason(int reason, int characterId, char* out, size_t size) {
     snprintf(out, size, tr(reasons[reason]), who);
 }
 
-bool arenaSavesPanel(int player, XgPartyRecord* out) {
+bool arenaSavesPanel(int player, XgPartyRecord* out, bool com) {
     B = &browsers[player == 2 ? 1 : player == 0 ? 2 : 0];
     int frame = ImGui::GetFrameCount();
     if (frame > B->lastFrame + 1) readCards(); // shown again: the cards may have changed meanwhile
@@ -311,7 +312,7 @@ bool arenaSavesPanel(int player, XgPartyRecord* out) {
     opt::plain();
     ImGui::PushID("arenasaves");
     ImGui::PushID(player);
-    opt::row(player == 2 ? N_("Player 2's save") : player == 0 ? N_("Memory card save") : N_("Player 1's save"));
+    opt::row(arenaSaveLabel(player, com));
     bool chosenByNav = false;
     saveList(&chosenByNav);
     if (B->saves.empty()) {

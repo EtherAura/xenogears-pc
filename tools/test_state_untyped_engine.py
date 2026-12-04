@@ -5,7 +5,7 @@ import io
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -133,3 +133,57 @@ class EngineSelectionTest(TestCase):
         (exe.parent / "enhanced" / "state_schema.json.gz").unlink()
         self.scan(["--aslr", str(exe.parent), "--engine", "enhanced"], "enhanced", {}, True,
                   error="no enhanced analysis schema")
+
+    def sites_build(self, engine):
+        exe = self.build(self.root / "sites", engine)
+        exe.unlink()
+        return exe.parent
+
+    def scan_sites(self, build, args, engine):
+        out = io.StringIO()
+        with patch.object(su, "untyped_sites", return_value=[]) as scan, redirect_stdout(out):
+            self.assertEqual(su.main(["sites", str(build), *args]), 0)
+        scan.assert_called_once()
+        schema, roots = scan.call_args.args
+        self.assertEqual(schema.type_names, {engine: "1"})
+        self.assertEqual(roots[0], su.ROOT / ("engine/src" if engine == "enhanced" else "src"))
+        self.assertIn(f"({engine} engine)", out.getvalue())
+
+    def sites_error(self, build, args, message):
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            patch.object(su, "untyped_sites", return_value=[]) as scan,
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            with self.assertRaises(SystemExit) as failure:
+                su.main(["sites", str(build), *args])
+        self.assertEqual(failure.exception.code, 2)
+        self.assertIn(message, err.getvalue())
+        self.assertEqual(out.getvalue(), "")
+        scan.assert_not_called()
+
+    def test_sites_combined_selection(self):
+        build = self.sites_build("both")
+        for engine in ("original", "enhanced"):
+            with self.subTest(engine=engine):
+                self.scan_sites(build, ["--engine", engine], engine)
+
+    def test_sites_combined_missing_selection(self):
+        self.sites_error(self.sites_build("both"), [], "give --engine original or --engine enhanced")
+
+    def test_sites_combined_missing_selected_schema(self):
+        build = self.sites_build("both")
+        (build / "enhanced" / "state_schema.json.gz").unlink()
+        self.sites_error(build, ["--engine", "enhanced"], "no enhanced analysis schema")
+
+    def test_sites_single_engine_default(self):
+        self.scan_sites(self.sites_build("enhanced"), [], "enhanced")
+
+    def test_sites_single_engine_mismatch(self):
+        self.sites_error(self.sites_build("enhanced"), ["--engine", "original"], "build is configured for enhanced")
+
+    def test_sites_direct_enhanced_sub_build(self):
+        build = self.sites_build("both") / "enhanced"
+        (build / "CMakeCache.txt").write_text("XG_ENGINE:STRING=enhanced\n")
+        self.scan_sites(build, [], "enhanced")

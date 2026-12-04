@@ -265,6 +265,40 @@ class Plan(unittest.TestCase):
         self.cc("b", B_C + NEW_RUN)
         self.refuses(self.plan.read_text(), want="stale")
 
+    def test_stale_plan_with_changed_unstripped_section(self):
+        original = self.write_plan()
+        saved = self.plan.read_bytes()
+        with disc_closed(self.root) as tried:
+            self.run_main("original", "--plan", str(self.plan))
+        self.assertEqual(tried, [])
+
+        self.cc("c", "int synth_local[4] = {9, 8, 7, 5};\n")
+        out = self.root / "out" / "stale-unstripped"
+        self.assertFalse(out.exists())
+        with disc_closed(self.root) as tried, mock.patch("subprocess.run", wraps=subprocess.run) as run:
+            with self.assertRaises(SystemExit) as e:
+                self.run_main(out.name, "--plan", str(self.plan))
+        self.assertIn("src/c.c.o .data: bytes or relocations not the plan's (stale plan)", str(e.exception))
+        self.assertEqual(tried, [])
+        self.assertTrue({"objcopy", "ld"}.isdisjoint(Path(call.args[0][0]).name for call in run.call_args_list))
+        for name in ("main.o.partial", "main.src.c", "main.srcsyms"):
+            self.assertFalse((out / name).exists())
+        self.assertEqual(self.plan.read_bytes(), saved)
+
+        # A fresh plan differs only in the digest of the unstripped section.
+        refreshed_path = self.root / "work" / "refreshed.json"
+        self.run_main("refreshed", "--write-plan", str(refreshed_path))
+        refreshed = json.loads(refreshed_path.read_text())
+        obj = next(o for o in original["objects"] if o["name"] == "src/c.c.o")
+        old_data = next(s for s in obj["sections"] if s["name"] == ".data")
+        obj = next(o for o in refreshed["objects"] if o["name"] == "src/c.c.o")
+        new_data = next(s for s in obj["sections"] if s["name"] == ".data")
+        self.assertIsNone(old_data["symbol"])
+        self.assertEqual(old_data["copies"], [])
+        self.assertNotEqual(new_data["sha256"], old_data["sha256"])
+        new_data["sha256"] = old_data["sha256"]
+        self.assertEqual(refreshed, original)
+
     def test_section_edge_nul_run_is_stripped(self):
         """A 15-byte retail string + trailing NUL at the end of a section must be stripped,
         since a non-zero neighbour in the linked image turns it into a >=16-byte payloadcheck hit."""

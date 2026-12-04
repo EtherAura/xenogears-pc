@@ -1652,25 +1652,35 @@ void composite(ivec2 l) {
         float under = block[b + CLOUD_SLOT + 1].w > 0.0 ? backdropFade(abs(code)) : 1.0; // as cloudAt fades them
         c = brighten(c, vec3(mix(1.0, block[b + KEEP_SLOT].x, under)));
     }
-    vec3 shafts, glare;
-    float vignette;
-    vec3 shown = finish(c, raw, code, word, at, halo, painted, b, shafts, glare, vignette);
     // A drawn pixel that repeats the open sky's own colour is that sky (SKY_MOST above): a far quad's texels round
     // its cloud. It comes out as the sky where nothing is drawn does, as the game drew it with only what every
     // pixel takes (the glow, the grade, the glare, the vignette): no lighting, cloud shadows, fog, lean, sunbeams or
     // range. Each of those once took the quad's whole rectangle and left the sky round it alone, so each cloud was
     // a box on the sky (xg-quub: the fog's, a paler one; xg-whvu: the top light's, a darker one, the light kept
     // dividing all the scenery in a view from above by up to 1.3).
+    float open = 0.0;
     if (b >= 0 && code > 0.0 && block[b + 1].y >= 0.0) {
         vec3 off = abs(ownColour(word) - block[b + 1].yzw);
-        float open = 1.0 - smoothstep(SKY_SAME, SKY_OTHER, max(off.r, max(off.g, off.b)));
-        if (open > 0.0) {
-            vec3 skyShafts, skyGlare;
-            float skyVignette;
-            vec3 sky = finish(light(word), DEPTH_FAR, 0.0, word, at, halo, painted, b, skyShafts, skyGlare, skyVignette);
-            shown = mix(shown, sky, open);
-            shafts = mix(shafts, skyShafts, open);
-            glare = mix(glare, skyGlare, open);
+        open = 1.0 - smoothstep(SKY_SAME, SKY_OTHER, max(off.r, max(off.g, off.b)));
+    }
+    // Share the finish code. Only a pixel close to the sky's colour evaluates it a second time.
+    vec3 shafts, glare, shown;
+    float vignette;
+    for (int pass = 0; pass < (open > 0.0 ? 2 : 1); ++pass) {
+        bool sky = pass == 1;
+        vec3 passShafts, passGlare;
+        float passVignette;
+        vec3 passShown = finish(sky ? light(word) : c, sky ? DEPTH_FAR : raw, sky ? 0.0 : code, word,
+                                at, halo, painted, b, passShafts, passGlare, passVignette);
+        if (sky) {
+            shown = mix(shown, passShown, open);
+            shafts = mix(shafts, passShafts, open);
+            glare = mix(glare, passGlare, open);
+        } else {
+            shown = passShown;
+            shafts = passShafts;
+            glare = passGlare;
+            vignette = passVignette;
         }
     }
     uint upper = word & 0xFF000000u;

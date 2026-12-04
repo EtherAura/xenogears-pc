@@ -1448,19 +1448,22 @@ int gp0SealTriangle(const HiVertex src[3], HiVertex out[21], unsigned perimeter,
     int n = hiSeal(src, out, perimeter, 2);
     if (n > 3 && sceneDepth && SCENE_Z_IS_DEPTH(src[0].z) && src[0].z > 0 && src[1].z > 0 && src[2].z > 0) {
         /* The fringe's depth: the face's plane carried on (1/z is linear on screen). */
-        double area = (double)(src[1].x - src[0].x) * (src[2].y - src[0].y) - (double)(src[2].x - src[0].x) * (src[1].y - src[0].y);
-        for (int k = 3; k < n; k++) {
-            /* Each six-vertex edge strip repeats its second and third corners. */
-            int corner = (k - 3) % 6;
-            if (corner == 3 || corner == 5) {
-                out[k].z = out[k - (corner == 3 ? 2 : 3)].z;
-                continue;
+        double dx1 = src[1].x - src[0].x, dy1 = src[1].y - src[0].y;
+        double dx2 = src[2].x - src[0].x, dy2 = src[2].y - src[0].y;
+        double area = dx1 * dy2 - dx2 * dy1;
+        for (int k = 3; k < n; k += 6) {
+            HiVertex* strip = out + k;
+            /* The order is 0, 1, 2, 1, 3, 2. Calculate each corner once. */
+            for (int corner = 0; corner < 4; corner++) {
+                HiVertex* vertex = &strip[corner == 3 ? 4 : corner];
+                double dx = vertex->x - src[0].x, dy = vertex->y - src[0].y;
+                double l1 = (dx * dy2 - dy * dx2) / area;
+                double l2 = (dx1 * dy - dy1 * dx) / area;
+                double inv = (1 - l1 - l2) / src[0].z + l1 / src[1].z + l2 / src[2].z;
+                if (inv > 0 && isfinite(inv)) vertex->z = (float)(1 / inv);
             }
-            double dx = out[k].x - src[0].x, dy = out[k].y - src[0].y;
-            double l1 = (dx * (src[2].y - src[0].y) - dy * (src[2].x - src[0].x)) / area;
-            double l2 = ((src[1].x - src[0].x) * dy - (src[1].y - src[0].y) * dx) / area;
-            double inv = (1 - l1 - l2) / src[0].z + l1 / src[1].z + l2 / src[2].z;
-            if (inv > 0 && isfinite(inv)) out[k].z = (float)(1 / inv);
+            strip[3].z = strip[1].z;
+            strip[5].z = strip[2].z;
         }
     }
     return n;
@@ -1609,7 +1612,8 @@ static int64_t ceilDiv(int64_t n, int64_t d) {
  * first following the third. Here the 12-bit sums are kept in 16.16 (times
  * 16, which truncates the same) for the shader. */
 /* Differential modes: 0 per-row divisions, 1 stepped edges, 2 also rejects
- * fully clipped X bounds (production). The CPU test compares whole buffers.
+ * fully clipped X bounds, 3 steps the attributes' row origins in their
+ * final 32-bit words (production). The CPU test compares whole buffers.
  * Like hiSeal's, the reference modes live here so test/spansteptest.c
  * checks the production function against them in one translation unit. */
 static int buildSpansMode(const PVertex* a, const PVertex* b, const PVertex* c, int interpolate, VRect* box, int32_t* spanBuf, VRect clip, int incremental) {
@@ -1650,6 +1654,7 @@ static int buildSpansMode(const PVertex* a, const PVertex* b, const PVertex* c, 
     }
     const PVertex* r = interpolate ? p[ref] : a;
     int64_t at[5], gx[5], gy[5];
+    uint32_t origin[5], stepY[5];
     for (int k = 0; k < 5; k++) {
         int f[3];
         for (int i = 0; i < 3; i++) {
@@ -1667,13 +1672,15 @@ static int buildSpansMode(const PVertex* a, const PVertex* b, const PVertex* c, 
         /* Per pixel in 16.16; the shader's 32-bit sums wrap back to the
          * value, which inside the triangle is in range. */
         spanBuf[2 + k] = (int32_t)(uint32_t)(uint64_t)(gx[k] * 16);
+        stepY[k] = (uint32_t)gy[k] * 16u;
+        origin[k] = (uint32_t)at[k] * 16u + stepY[k] * (uint32_t)y0;
     }
     spanBuf[7] = p[ref]->y;
 
     /* No native sample can lie beyond every vertex's X coordinate. Keep
      * the original scratch-header and empty-box writes, then skip the
      * edge setup and row walk. The caller still handles precise slivers. */
-    if (incremental == 2 &&
+    if (incremental >= 2 &&
         ((a->x < clip.x0 && b->x < clip.x0 && c->x < clip.x0) ||
          (a->x > clip.x1 && b->x > clip.x1 && c->x > clip.x1))) {
         box->x0 = VRAM_W * 4;
@@ -1702,6 +1709,15 @@ static int buildSpansMode(const PVertex* a, const PVertex* b, const PVertex* c, 
     box->x0 = VRAM_W * 4;
     box->x1 = -VRAM_W * 4;
     for (int y = y0; y <= y1; y++) {
+        uint32_t rowOrigin[5];
+        if (incremental == 3) {
+            /* The row equations are modulo 2^32. Advance even across
+             * empty rows so the next covered row uses the same plane. */
+            for (int k = 0; k < 5; k++) {
+                rowOrigin[k] = origin[k];
+                origin[k] += stepY[k];
+            }
+        }
         int64_t lo = clip.x0, hi = clip.x1;
         for (int i = 0; i < 3; i++) {
             if (ey[i] == 0) {
@@ -1740,7 +1756,9 @@ static int buildSpansMode(const PVertex* a, const PVertex* b, const PVertex* c, 
         row[0] = (int32_t)lo;
         row[1] = (int32_t)hi;
         for (int k = 0; k < 5; k++) {
-            row[2 + k] = (int32_t)((at[k] + gx[k] * lo + gy[k] * y) * 16);
+            row[2 + k] = incremental == 3 ?
+                (int32_t)(rowOrigin[k] + (uint32_t)spanBuf[2 + k] * (uint32_t)lo) :
+                (int32_t)((at[k] + gx[k] * lo + gy[k] * y) * 16);
         }
         row[7] = 0;
         last = y;
@@ -1758,7 +1776,7 @@ static int buildSpansMode(const PVertex* a, const PVertex* b, const PVertex* c, 
 }
 
 static int buildSpans(const PVertex* a, const PVertex* b, const PVertex* c, int interpolate, VRect* box, int32_t* out, VRect clip) {
-    return buildSpansMode(a, b, c, interpolate, box, out, clip, 2);
+    return buildSpansMode(a, b, c, interpolate, box, out, clip, 3);
 }
 
 /* The texels a triangle's 1x rows sampled (buildSpans' rows: each row's
@@ -4511,6 +4529,7 @@ static void execute(void) {
 
 void gp0Write(const uint32_t* words, int n) {
     CPU_TIME_BEGIN(CPU_GP0);
+    int shareHi = gvkHiSharedEnabled();
     for (int i = 0; i < n; i++) {
         uint32_t word = words[i];
         if (gp.loading) {
@@ -4528,7 +4547,9 @@ void gp0Write(const uint32_t* words, int n) {
         gp.cmd[gp.count++] = word;
         if (gp.count >= gp.needed) {
             gp.count = 0;
+            if (shareHi) gvkHiPacketBegin();
             execute();
+            if (shareHi) gvkHiPacketEnd();
         }
     }
     CPU_TIME_END(CPU_GP0);

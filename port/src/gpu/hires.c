@@ -12,13 +12,14 @@
  * Settings (settings.ini; XG_<KEY> overrides, port/src/system/settings.h):
  *   upscale=1          PS1 resolution (default): no copy unless precision
  *                      is explicitly enabled
- *   upscale=auto       N from the window: the picture's height in window
+ *   upscale=fit        N from the window: the picture's height in window
  *                      pixels per PS1 line (868 / 216 = 4 in a 1868x965
  *                      window at 16:9); 1 means the exact path. At most 4 on
  *                      a GPU without fragment shader interlock (each overlap
  *                      ends a batch there)
- *   upscale_gpu_ms=0   optional Auto GPU budget, off by default; 1..50 ms
- *                      per video frame. Fixed resolutions are unaffected.
+ *   upscale=auto       fit to the window, with optional GPU timing feedback
+ *   upscale_gpu_ms=0   optional budget in ms per video frame for Auto only;
+ *                      1..50, unset: 8 on integrated GPUs and off elsewhere
  *   upscale=2..12      N fixed
  *   scene_render_scale=0    match N (default); 1..12 caps the scene's raster
  *   scene_msaa=0           off (default), or 2/4 coverage samples for the scene
@@ -164,21 +165,23 @@ static void load(void) {
     hr.seamGuard = settingsBool("geometry_seam_guard", 1);
     settingsDescribe("geometry_slivers", "geometry_slivers: restore thin terrain, shadows and custom surfaces lost to integer culling with subpixel geometry, 0 off (default), 1 on");
     hr.slivers = settingsBool("geometry_slivers", 0);
-    settingsDescribe("upscale", "upscale: 1 (the exact PS1 picture), auto (from the window's size) or 2..12 times "
-                                "the PS1's resolution");
+    settingsDescribe("upscale", "upscale: 1 (the exact PS1 picture), 2..12 times the PS1's resolution, "
+                                "fit (from the window) or auto (from the window with an optional GPU limit)");
     settingsDescribe("upscale_color", "upscale_color: true (true colour), 15dither1x (15-bit, the PS1's dither), "
                                       "15ditherhi (15-bit, fine dither) or raw (8-bit, brighter darks than the PS1)");
     const char* s = settingsGet("upscale");
     hr.upscale = 1;
     if (s != NULL && SDL_strcasecmp(s, "auto") == 0) {
-        hr.upscale = 0;
+        hr.upscale = HIRES_UPSCALE_AUTO;
+    } else if (s != NULL && SDL_strcasecmp(s, "fit") == 0) {
+        hr.upscale = HIRES_UPSCALE_FIT;
     } else if (s != NULL) {
         char* end;
         long v = strtol(s, &end, 10);
         if (end != s && *end == '\0' && v >= 1 && v <= 12) {
             hr.upscale = (int)v;
         } else {
-            fprintf(stderr, "hires: upscale '%s' unknown (1, auto, 2..12); using 1\n", s);
+            fprintf(stderr, "hires: upscale '%s' unknown (1, 2..12, fit, auto); using 1\n", s);
         }
     }
     hr.precision = settingsBool("geometry_precision", hr.upscale != 1);
@@ -271,7 +274,7 @@ void hiresSetGpuBudget(int ms) {
 
 void hiresSetUpscale(int v) {
     load();
-    if (v < 0 || v > 12) {
+    if (v < HIRES_UPSCALE_AUTO || v > HIRES_UPSCALE_FIT) {
         return;
     }
     hr.upscale = v;
@@ -284,7 +287,10 @@ void hiresSetUpscale(int v) {
     hr.failedAt = 0;
     char text[8];
     snprintf(text, sizeof(text), "%d", v);
-    settingsSet("upscale", v == 0 ? "auto" : text);
+    const char* value = text;
+    if (v == HIRES_UPSCALE_AUTO) value = "auto";
+    if (v == HIRES_UPSCALE_FIT) value = "fit";
+    settingsSet("upscale", value);
     settingsSave();
 }
 
@@ -544,6 +550,10 @@ static double bytesAt(int n, int cols) {
     return 4.0 * n * n * ((double)VRAM_W * VRAM_H + (double)HI_STASH_W * HI_STASH_SLOTS * HI_STASH_H + (double)cols * WIDE_H);
 }
 
+static int upscaleFollowsWindow(void) {
+    return hr.upscale == HIRES_UPSCALE_FIT || hr.upscale == HIRES_UPSCALE_AUTO;
+}
+
 /* The N wanted for display d in a target of W x H pixels (0: none). */
 static int wanted(const GpuDisplay* d, int W, int H) {
     /* The copy at 1x: subpixel geometry draws into it, and so does the
@@ -553,7 +563,7 @@ static int wanted(const GpuDisplay* d, int W, int H) {
         return copyAt1 ? 1 : 0;
     }
     int n = hr.upscale;
-    if (n == 0) {
+    if (upscaleFollowsWindow()) {
         if (!d->enabled || d->rgb24 || d->w <= 0 || d->h <= 0 || W <= 0 || H <= 0) {
             return gvkHiScale(); /* a movie or a blank screen: as it is */
         }
@@ -589,7 +599,7 @@ static int wanted(const GpuDisplay* d, int W, int H) {
 
 int hiresStartupScale(void) {
     load();
-    if (hr.upscale == 0) return 0;
+    if (upscaleFollowsWindow()) return 0;
     int n = wanted(NULL, 0, 0); /* a fixed scale does not need a displayed frame */
     return n ? n : 1;
 }
@@ -598,7 +608,7 @@ void hiresVBlank(const GpuDisplay* d, int W, int H) {
     load();
     int want = wanted(d, W, H);
     int now = gvkHiScale();
-    int timing = hr.upscale == 0 && hr.gpuMs > 0 && d->enabled && !d->rgb24 &&
+    int timing = hr.upscale == HIRES_UPSCALE_AUTO && hr.gpuMs > 0 && d->enabled && !d->rgb24 &&
                  d->w > 0 && d->h > 0 && W > 0 && H > 0;
     int active = gvkGpuTimeEnable(timing);
     if (timing && !active)
@@ -638,8 +648,8 @@ void hiresVBlank(const GpuDisplay* d, int W, int H) {
             want = n > 1 ? n : hr.precision || sceneWantsCopy() ? 1 : 0;
         }
     }
-    if (want != now && hr.upscale == 0 && now != 0 && want != 0) {
-        /* auto: a window being resized settles first */
+    if (want != now && upscaleFollowsWindow() && now != 0 && want != 0) {
+        /* A window being resized settles first. */
         if (want != hr.pending) {
             hr.pending = want;
             hr.pendingFor = 0;

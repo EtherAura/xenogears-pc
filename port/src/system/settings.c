@@ -498,6 +498,20 @@ void settingsShaderPresetFree(SettingsShaderPreset* preset) {
     *preset = (SettingsShaderPreset){0};
 }
 
+static int shaderPresetStore(unsigned index, const char* name, const char* file, const char* params, int native) {
+    char key[64];
+    shaderPresetKey(key, index);
+    if (settingsPinned(key)) {
+        return 0;
+    }
+    size_t cap = strlen(name) + strlen(file) + strlen(params) + sizeof("1\t\t\t\t0");
+    char* record = need(malloc(cap));
+    snprintf(record, cap, "1\t%s\t%s\t%s\t%d", name, file, params, native);
+    settingsSet(key, record);
+    free(record);
+    return 1;
+}
+
 int settingsShaderPresetAdd(const char* name, const char* file, const char* params, int native) {
     if (!shaderPresetValid(name, file, params, native) || settingsPath() == NULL) {
         return 0;
@@ -513,15 +527,28 @@ int settingsShaderPresetAdd(const char* name, const char* file, const char* para
         }
         index++;
     }
-    char key[64];
-    shaderPresetKey(key, index);
-    if (status < 0 || settingsPinned(key)) {
+    return status == 0 && shaderPresetStore(index, name, file, params, native);
+}
+
+int settingsShaderPresetUpdate(const char* oldName, const char* name, const char* file, const char* params, int native) {
+    if (oldName == NULL || !shaderPresetValid(name, file, params, native) || settingsPath() == NULL) {
         return 0;
     }
-    size_t cap = strlen(name) + strlen(file) + strlen(params) + sizeof("1\t\t\t\t0");
-    char* record = need(malloc(cap));
-    snprintf(record, cap, "1\t%s\t%s\t%s\t%d", name, file, params, native);
-    settingsSet(key, record);
-    free(record);
-    return 1;
+    SettingsShaderPreset existing;
+    unsigned index = 0, target = 0;
+    int found = 0, status;
+    while ((status = settingsShaderPresetGet(index, &existing)) == 1) {
+        int isTarget = strcmp(oldName, existing.name) == 0;
+        int collision = !isTarget && strcmp(name, existing.name) == 0;
+        settingsShaderPresetFree(&existing);
+        if (collision || (isTarget && found)) {
+            return 0;
+        }
+        if (isTarget) {
+            target = index;
+            found = 1;
+        }
+        index++;
+    }
+    return status == 0 && found && shaderPresetStore(target, name, file, params, native);
 }

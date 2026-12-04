@@ -26,6 +26,10 @@ layout(location = 0) tileImageEXT uattachmentEXT tilePixel;
 layout(location = 0) out uint outPixel;
 #endif
 
+#ifdef DIRECT
+layout(location = 0) out uint outPixel;
+#endif
+
 #ifdef INTERLOCK
 #extension GL_ARB_fragment_shader_interlock : require
 layout(pixel_interlock_ordered) in;
@@ -243,6 +247,10 @@ void main() {
         uint flags=orderedFlags(mode,semi,semiMode,maskOut!=0u)|ORD_QUANT5;
         orderedAppend(p,(mode&DRAW_FILL)!=0u?fill:pack5(uvec3(front)),flags,0u);
     }
+#elif defined(DIRECT)
+    // Blended and mask-checked writes stay on the ordered path.
+    if (!write) discard;
+    outPixel = ((mode & DRAW_FILL) != 0u ? fill : pack5(uvec3(front))) | maskOut;
 #elif defined(TILE_IMAGE)
     // A fragment that writes nothing must leave the attachment alone, and
     // tile memory is read only by the fragments that are kept.

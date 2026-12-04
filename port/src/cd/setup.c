@@ -291,9 +291,7 @@ int cdSetupFirst(SDL_Window* window, const char* path, const char* region, char 
     return CD_SETUP_NONE;
 }
 #ifndef __ANDROID__
-enum { PLAYLIST_PATH_SIZE = 4096 };
-
-static int isPlaylist(const char* path) {
+int cdIsPlaylist(const char* path) {
     return hasExtension(path, "m3u") || hasExtension(path, "m3u8");
 }
 
@@ -388,6 +386,16 @@ static int verifyPlaylistPaths(const char* playlist, char paths[2][PLAYLIST_PATH
     if (problem) fprintf(stderr, "disc verification: %s:%zu: %s\n", playlist, line, problem);
     return problem == NULL;
 }
+
+int cdResolvePlaylist(const char* path, const char* region, CdPlaylist* pair) {
+    if (!verifyPlaylistPaths(path, pair->paths)) return 0;
+    char why[1024];
+    if (!cdVerifyPair(pair->paths[0], pair->paths[1], region, pair->info, why, sizeof why)) {
+        fprintf(stderr, "disc verification: %s\n", why);
+        return 0;
+    }
+    return 1;
+}
 #endif
 
 int cdVerifyCommand(int argc, char** argv, const char* region) {
@@ -398,29 +406,33 @@ int cdVerifyCommand(int argc, char** argv, const char* region) {
 #endif
         return 2;
     }
+    CdImageInfo info[2];
+    const CdImageInfo* images = info;
 #ifndef __ANDROID__
-    char paths[2][PLAYLIST_PATH_SIZE];
-    char* pair[] = {paths[0], paths[1]};
-    if (isPlaylist(argv[0]) || (argc == 2 && isPlaylist(argv[1]))) {
+    CdPlaylist playlist;
+    char* pair[] = {playlist.paths[0], playlist.paths[1]};
+    if (cdIsPlaylist(argv[0]) || (argc == 2 && cdIsPlaylist(argv[1]))) {
         if (argc != 1) {
             fprintf(stderr, "disc verification: give a playlist by itself, without a second image argument\n");
             return 2;
         }
-        if (!verifyPlaylistPaths(argv[0], paths)) return 1;
+        if (!cdResolvePlaylist(argv[0], region, &playlist)) return 1;
         argv = pair;
         argc = 2;
-    }
+        images = playlist.info;
+    } else
 #endif
-    CdImageInfo info[2];
-    char why[1024];
-    if (!cdVerifyPair(argv[0], argc == 2 ? argv[1] : NULL, region, info, why, sizeof why)) {
-        fprintf(stderr, "disc verification: %s\n", why);
-        return 1;
+    {
+        char why[1024];
+        if (!cdVerifyPair(argv[0], argc == 2 ? argv[1] : NULL, region, info, why, sizeof why)) {
+            fprintf(stderr, "disc verification: %s\n", why);
+            return 1;
+        }
     }
     for (int i = 0; i < argc; i++)
         printf("%s: %s Disc %d, %s, %d sectors, %d file entries; identity and file-table checks passed%s%s%s\n",
-               argv[i], info[i].region, info[i].disc, info[i].boot, info[i].sectors, info[i].entries,
-               info[i].mod ? "; " : "", info[i].mod ? info[i].mod : "",
-               info[i].mod ? " (a modified disc: its data plays on the port's code)" : "");
+               argv[i], images[i].region, images[i].disc, images[i].boot, images[i].sectors, images[i].entries,
+               images[i].mod ? "; " : "", images[i].mod ? images[i].mod : "",
+               images[i].mod ? " (a modified disc: its data plays on the port's code)" : "");
     return 0;
 }

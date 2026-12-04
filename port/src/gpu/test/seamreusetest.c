@@ -42,6 +42,27 @@ static void face(HiVertex v[3], unsigned n) {
     if (n % 29 == 0) v[2].y = v[0].y;
     if (n & 1) { HiVertex swap=v[1]; v[1]=v[2]; v[2]=swap; }
 }
+
+static int sealDepthReference(const HiVertex src[3], HiVertex out[21], unsigned perimeter) {
+    int n = hiSeal(src, out, perimeter, 0);
+    if (n <= 3 || !SCENE_Z_IS_DEPTH(src[0].z) || !(src[0].z > 0 && src[1].z > 0 && src[2].z > 0)) return n;
+    double area = (double)(src[1].x - src[0].x) * (src[2].y - src[0].y) -
+                  (double)(src[2].x - src[0].x) * (src[1].y - src[0].y);
+    for (int k = 3; k < n; k++) {
+        int corner = (k - 3) % 6;
+        if (corner == 3 || corner == 5) {
+            out[k].z = out[k - (corner == 3 ? 2 : 3)].z;
+            continue;
+        }
+        double dx = out[k].x - src[0].x, dy = out[k].y - src[0].y;
+        double l1 = (dx * (src[2].y - src[0].y) - dy * (src[2].x - src[0].x)) / area;
+        double l2 = ((src[1].x - src[0].x) * dy - (src[1].y - src[0].y) * dx) / area;
+        double inv = (1 - l1 - l2) / src[0].z + l1 / src[1].z + l2 / src[2].z;
+        if (inv > 0 && isfinite(inv)) out[k].z = (float)(1 / inv);
+    }
+    return n;
+}
+
 int main(void) {
     HiVertex v[3], actual[21], expected[21];
     for (unsigned n = 0; n < 12000; n++) {
@@ -62,11 +83,21 @@ int main(void) {
             CHECK(!memcmp(actual, expected, (size_t)count * sizeof(*actual)));
         }
     }
-    uint32_t seed = 0x35A114;
+    uint32_t seed = 0x35A114, depthSeed = 0x147E20;
     for (unsigned n = 0; n < 100000; n++) {
         randomFace(v, &seed, n);
         int count = hiSeal(v, actual, n & 7, 2);
         int reference = hiSeal(v, expected, n & 7, 1);
+        CHECK(count == reference);
+        CHECK(!memcmp(actual, expected, (size_t)count * sizeof(*actual)));
+
+        for (int i = 0; i < 3; i++) {
+            v[i].z = ldexpf(1 + (randomWord(&depthSeed) & 1023) / 1024.0f, (int)(n % 29) + i - 14);
+        }
+        if (n % 31 == 0) v[0].z = SCENE_Z_NONE;
+        if (n % 37 == 0) v[2].z = 0.0f;
+        count = gp0SealTriangle(v, actual, n & 7, 1);
+        reference = sealDepthReference(v, expected, n & 7);
         CHECK(count == reference);
         CHECK(!memcmp(actual, expected, (size_t)count * sizeof(*actual)));
     }

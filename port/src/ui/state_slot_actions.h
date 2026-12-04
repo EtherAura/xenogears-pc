@@ -21,6 +21,33 @@ struct StateSlotAvailability {
     }
 };
 
+class NewStateSave {
+public:
+    // The first empty slot wins. With a full grid, equal timestamps keep
+    // the lower-numbered slot.
+    template <typename Filled, typename SavedAt>
+    NewStateSave(int slotCount, Filled filled, SavedAt savedAt) : destination_(1) {
+        for (int slot = 1; slot <= slotCount; ++slot) {
+            if (!filled(slot)) {
+                destination_ = slot;
+                return;
+            }
+            if (savedAt(slot) < savedAt(destination_)) destination_ = slot;
+        }
+    }
+
+    int destination() const { return destination_; }
+
+    template <typename SelectSlot, typename Save>
+    void activate(SelectSlot selectSlot, Save save) const {
+        selectSlot(destination_);
+        save(destination_);
+    }
+
+private:
+    int destination_;
+};
+
 // The selection is read at the start of each page frame. Choosing a cell
 // also updates it for the popup drawn later in that same frame.
 class StateSlotActions {

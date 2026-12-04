@@ -75,6 +75,9 @@ layout(location = 12) flat out uint vOrder;
 layout(location = 15) noperspective out vec3 vCorner;
 #endif
 
+// Reversed direct draws give the desired first writer the nearest depth.
+layout(constant_id = 0) const bool directPriority = false;
+
 void main() {
 #ifdef ORDERED_LIST
     vOrder = uint(gl_VertexIndex) / 3u;
@@ -95,6 +98,11 @@ void main() {
     vec2 p = (inPos + vec2(shift)) * float(pc.n) + 0.5;
 #endif
     gl_Position = vec4((p / vec2(pc.target) * 2.0 - 1.0) * inW, 0.0, inW);
+    if (directPriority) {
+        // There are fewer than 32768 triangles in a batch. Each successive
+        // rank differs by almost two steps of the D16 attachment.
+        gl_Position.z = (float(gl_VertexIndex / 3) / 32768.0) * inW;
+    }
     vUV = inUV;
     vColor = inColor;
     vMode = inMode;
