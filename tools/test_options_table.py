@@ -53,6 +53,7 @@ Checks:
               two settings reload and restore independently.
   Settings mode  The mode switch preserves saved settings and filters Search and stale routes.
                  Both modes draw the same retained panes in synthetic game and restricted contexts.
+                 A narrowed Search heading focuses the surviving camera setting in its section.
   No-disc Hotkeys  Configured pad labels use the pad translation context and keep their action
                    pairings. English fallback, native glyphs and keyboard-only prompts still work.
   Setup wizard  Performance sets render scale to 2x. Editing it to Fit to display persists
@@ -109,6 +110,7 @@ static int waitClick = -1, waitItem;
 static bool audioProbe, editCeiling;
 #ifdef MODE_PROBE
 static bool pressEnter, modeCombo;
+static bool clickCameraHeading, recordRowFocus;
 static int modeClick = -1, modeItem;
 static std::string modePreview;
 static bool reportControls;
@@ -170,6 +172,12 @@ void endCombo() {
     subtitleCombo = false;
 #endif
 }
+#ifdef MODE_PROBE
+bool selectable(const char* label, bool, ImGuiSelectableFlags, ImVec2) {
+    return clickCameraHeading &&
+           label == std::string(menu::sectionNames[menu::CAMERA]) + " > Camera stick";
+}
+#endif
 bool sliderInt(const char* id, int* value, int lo, int hi, const char* format, ImGuiSliderFlags, int) {
     if (!audioProbe || strcmp(id, "##latency_max") != 0) return false;
     printf("audio-slider\t%s\t%s\t%d\t%d\t%d\t%s\n",
@@ -190,6 +198,15 @@ bool BeginTable([[maybe_unused]] const char* id, int, ImGuiTableFlags, const ImV
 }
 bool IsItemDeactivatedAfterEdit() { return false; }
 #ifdef MODE_PROBE
+void SetKeyboardFocusHere(int offset) {
+    if (!recordRowFocus) return;
+    const auto& rows = menu::opt::rowsNow;
+    // rowWithHint records the current row before requesting focus.
+    printf("row_focus\t%d", offset);
+    if (!rows.empty())
+        for (const auto* spec : rows.back().specs) printf("\t%s", spec->key.c_str());
+    printf("\n");
+}
 bool InputTextWithHint(const char* id, const char*, char*, size_t, ImGuiInputTextFlags,
                        ImGuiInputTextCallback, void*) { return pressEnter && !strcmp(id, "##query"); }
 void TextUnformatted(const char* text, const char*) {
@@ -378,6 +395,27 @@ static void search(const char* words) {
     pressEnter = false;
 }
 
+static void cameraHeadingProbe() {
+    using namespace menu;
+    using namespace menu::opt;
+    opened(false);
+    snprintf(query, sizeof query, "camera_invert");
+    drawSection(SEARCH);
+    const int broadMatches = matches;
+    snprintf(query, sizeof query, "camera_invert_y");
+    clickCameraHeading = true;
+    drawSection(SEARCH);
+    clickCameraHeading = false;
+
+    int section = -1;
+    const bool pending = takeJump(&section);
+    rowsNow.clear();
+    recordRowFocus = true;
+    if (pending) drawSection(section);
+    recordRowFocus = false;
+    printf("camera_heading\t%d\t%d\t%d\n", broadMatches, matches, pending && section == CAMERA);
+}
+
 static void retainedPanes() {
     using namespace menu;
     for (const char* context : {"running", "restricted", "no disc"}) {
@@ -444,6 +482,7 @@ static int modeProbe(int click) {
     for (int s = 0; s < SECTION_COUNT; s++)
         if (settingsSectionVisible(s)) printf("section\t%s\n", sectionNames[s]);
     retainedPanes();
+    if (click == -1 && !settingsGet("menu_mode")) cameraHeadingProbe();
     return 0;
 }
 #endif
@@ -1119,6 +1158,12 @@ def mode_checks(exe: Path, work: Path, check) -> None:
             raise fx.Broken(f"{exe.parent.name}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
         lines = [line.split("\t") for line in p.stdout.splitlines()]
         rows = {line[0]: line[1:] for line in lines}
+        if case == "default":
+            focus = [line[1:] for line in lines if line[0] == "row_focus"]
+            heading = rows.get("camera_heading")
+            check(heading == ["2", "1", "1"] and focus == [["0", "camera_invert_y"]],
+                  "Search heading activation requests focus once for camera_invert_y only",
+                  repr((heading, focus)))
         routes = [tuple(line[2:]) for line in lines if line[0] == "route"]
         sections = {line[1] for line in lines if line[0] == "section"}
         controls = {line[1] for line in lines if line[0] == "control"}
