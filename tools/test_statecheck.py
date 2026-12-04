@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 from unittest.mock import patch
+import engine_diff
 import statecheck
 
 
@@ -225,6 +226,34 @@ class AddressesTest(TestCase):
             self.assertIn("randomize_va_space is 0", statecheck.randomisation_off())
         with reads("2\n", "00040000\n"):
             self.assertIn("ADDR_NO_RANDOMIZE", statecheck.randomisation_off())
+
+
+class EngineDiffLogTest(TestCase):
+    def test_first_difference_after_tolerated_position(self):
+        with TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.log", Path(tmp) / "b.log"
+            a.write_text(
+                "v 101 m 3 gs 0000000000000001 w -12 4 8 000000000000000a\n"
+                "v 102 m 3 gs 0000000000000001 w -13 4 8 000000000000000b\n"
+                "v 103 m 3 gs 0000000000000001 w -14 4 8 000000000000000c\n"
+            )
+            b.write_text(
+                "v 101 m 3 gs 0000000000000001 w -10 4 8 000000000000000a\n"
+                "v 102 m 3 gs 0000000000000002 w -13 4 8 000000000000000b\n"
+                "v 103 m 3 gs 0000000000000001 w -11 4 8 000000000000000c\n"
+            )
+            self.assertEqual(
+                "invariants: line 2 of 3/3:\n"
+                "    a: v 102 m 3 gs 0000000000000001 w -13 4 8 000000000000000b\n"
+                "    b: v 102 m 3 gs 0000000000000002 w -13 4 8 000000000000000b",
+                engine_diff.log_diff(a, b, "invariants", tolerate=2),
+            )
+            self.assertEqual(
+                "invariants: line 1 of 3/3:\n"
+                "    a: v 101 m 3 gs 0000000000000001 w -12 4 8 000000000000000a\n"
+                "    b: v 101 m 3 gs 0000000000000001 w -10 4 8 000000000000000a",
+                engine_diff.log_diff(a, b, "invariants", tolerate=0),
+            )
 
 
 if __name__ == "__main__":

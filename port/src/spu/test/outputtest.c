@@ -1,26 +1,137 @@
-/* Exercise the host queue through a real SDL conversion stream, with device
- * pause/resume observed locally. Physical-device scheduling is covered by
- * the real-time opening-crawl run; this test must not play sound. */
+/* Exercise the host queue through a real SDL conversion stream and exercise
+ * stream reuse and shutdown on SDL's silent dummy device. */
 #define _POSIX_C_SOURCE 200809L
 #include <SDL3/SDL.h>
 static int devicePaused, resumes;
 static float playbackRatio;
-static bool testPause(SDL_AudioStream* s) { (void)s; devicePaused = 1; return true; }
-static bool testResume(SDL_AudioStream* s) { (void)s; devicePaused = 0; resumes++; return true; }
+static SDL_Semaphore* underrunReady;
+static void SDLCALL observeDeviceGet(void* user, SDL_AudioStream* s, int additional, int total);
+static SDL_AudioStreamCallback deviceGet;
+static void* deviceGetUser;
+static bool testSetGetCallback(SDL_AudioStream* s, SDL_AudioStreamCallback callback, void* user) {
+    if (underrunReady) {
+        /* Observe the callback registered by openOutput without changing its work. */
+        deviceGet = callback;
+        deviceGetUser = user;
+        return SDL_SetAudioStreamGetCallback(s, observeDeviceGet, user);
+    }
+    return SDL_SetAudioStreamGetCallback(s, callback, user);
+}
+static bool testPause(SDL_AudioStream* s) {
+    if (underrunReady) return SDL_PauseAudioStreamDevice(s);
+    devicePaused = 1;
+    return true;
+}
+static bool testResume(SDL_AudioStream* s) {
+    if (underrunReady) return SDL_ResumeAudioStreamDevice(s);
+    devicePaused = 0;
+    resumes++;
+    return true;
+}
 /* Inspect queued PCM before the device's intentional drift resampling. */
-static bool testRatio(SDL_AudioStream* s, float ratio) { (void)s; playbackRatio = ratio; return true; }
+static bool testRatio(SDL_AudioStream* s, float ratio) {
+    if (underrunReady) return SDL_SetAudioStreamFrequencyRatio(s, ratio);
+    playbackRatio = ratio;
+    return true;
+}
 #define SDL_PauseAudioStreamDevice testPause
 #define SDL_ResumeAudioStreamDevice testResume
 #define SDL_SetAudioStreamFrequencyRatio testRatio
+#define SDL_SetAudioStreamGetCallback testSetGetCallback
 #include "../output.c"
 #undef SDL_PauseAudioStreamDevice
 #undef SDL_ResumeAudioStreamDevice
 #undef SDL_SetAudioStreamFrequencyRatio
+#undef SDL_SetAudioStreamGetCallback
 #include "test/check.h"
 static int checks;
 /* hw.c's virtual clock rate (the display lock's), which the stream follows. */
 static double testClockRate = 1;
 double hwClockRate(void) { return testClockRate; }
+
+static SDL_ThreadID outputOwner;
+enum UnderrunPhase { NO_PHASE, MENU_PHASE, GAMEPLAY_PHASE };
+static enum UnderrunPhase awaitingUnderrun;
+static SDL_AtomicInt observedPhase, callbackActive, callbackFailed;
+
+static void SDLCALL observeDeviceGet(void* user, SDL_AudioStream* s, int additional, int total) {
+    SDL_SetAtomicInt(&callbackActive, 1);
+    /* SDL holds the stream lock from before callback entry through return. */
+    enum UnderrunPhase phase = NO_PHASE;
+    if (additional >= OUTPUT_FRAMES * 4) {
+        phase = awaitingUnderrun;
+        awaitingUnderrun = NO_PHASE;
+    }
+    int before = spuOutputStarved();
+    int debt = SDL_GetAtomicInt(&owed);
+    if (deviceGet == onDeviceGet && user == NULL && SDL_GetCurrentThreadID() != outputOwner) {
+        deviceGet(user, s, additional, total);
+    } else {
+        SDL_SetAtomicInt(&callbackFailed, 1);
+    }
+    if (phase != NO_PHASE) {
+        if (spuOutputStarved() != before + 1 || SDL_GetAtomicInt(&owed) != debt + additional / 4) {
+            SDL_SetAtomicInt(&callbackFailed, 1);
+        }
+        SDL_SetAtomicInt(&observedPhase, phase);
+        SDL_SignalSemaphore(underrunReady);
+    }
+    SDL_SetAtomicInt(&callbackActive, 0);
+}
+
+static int dummyStreamHandoff(void) {
+    CHECK(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE));
+    CHECK(SDL_setenv_unsafe("XG_AUDIO_DUMP", "", 1) == 0);
+    underrunReady = SDL_CreateSemaphore(0);
+    CHECK(underrunReady);
+    outputOwner = SDL_GetCurrentThreadID();
+    awaitingUnderrun = MENU_PHASE;
+
+    /* The menu's first SPU pushes open and prefill the device. */
+    int16_t pcm[OUTPUT_FRAMES * 2] = {100, -100};
+    spuOutputPush(pcm, OUTPUT_FRAMES);
+    CHECK(stream && deviceGet == onDeviceGet && deviceGetUser == NULL);
+    CHECK(!strcmp(SDL_GetCurrentAudioDriver(), "dummy"));
+    SDL_AudioStream* menuStream = stream;
+    for (int frames = OUTPUT_FRAMES; frames < targetFrames; frames += OUTPUT_FRAMES) {
+        spuOutputPush(pcm, OUTPUT_FRAMES);
+    }
+    CHECK(!SDL_GetAtomicInt(&prefilling));
+    CHECK(SDL_WaitSemaphoreTimeout(underrunReady, 3000));
+    CHECK(SDL_GetAtomicInt(&observedPhase) == MENU_PHASE);
+    CHECK(!SDL_GetAtomicInt(&callbackFailed));
+
+    /* A boot mode change keeps the host stream. Model a gameplay safe point
+     * paying the debt recorded while the menu owned the game loop. */
+    CHECK(SDL_GetAtomicInt(&owed) >= OUTPUT_FRAMES && !pendingFrames);
+    /* The whole block is owed, so the push only debits debt. The queue
+     * queries can take the recursive stream lock and need no device lock. */
+    CHECK(SDL_LockAudioStream(menuStream));
+    int debt = SDL_GetAtomicInt(&owed);
+    int queued = SDL_GetAudioStreamQueued(menuStream);
+    uint64_t submitted = pushed;
+    spuOutputPush(pcm, OUTPUT_FRAMES);
+    int remainingDebt = SDL_GetAtomicInt(&owed);
+    int queuedAfterPush = SDL_GetAudioStreamQueued(menuStream);
+    awaitingUnderrun = GAMEPLAY_PHASE;
+    CHECK(SDL_UnlockAudioStream(menuStream));
+    CHECK(remainingDebt == debt - OUTPUT_FRAMES);
+    CHECK(queued >= 0 && queuedAfterPush == queued);
+    CHECK(stream == menuStream && !pendingFrames && pushed == submitted);
+    CHECK(SDL_WaitSemaphoreTimeout(underrunReady, 3000));
+    CHECK(SDL_GetAtomicInt(&observedPhase) == GAMEPLAY_PHASE);
+    CHECK(!SDL_GetAtomicInt(&callbackFailed));
+
+    /* The host retires the device at SDL shutdown. Keep the observation
+     * state live until the audio thread has stopped. */
+    SDL_Quit();
+    CHECK(!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_GetAtomicInt(&callbackActive));
+    CHECK(!SDL_GetAtomicInt(&callbackFailed));
+    SDL_DestroySemaphore(underrunReady);
+    underrunReady = NULL;
+    puts("spu_outputtest: dummy stream handoff and shutdown passed (menu and gameplay underruns)");
+    return 0;
+}
 
 int main(void) {
     SDL_setenv_unsafe("XG_SETTINGS", "none", 1);
@@ -221,7 +332,11 @@ int main(void) {
 
     fclose(dump);
     SDL_DestroyAudioStream(stream);
-    SDL_Quit();
+    dump = NULL;
+    stream = NULL;
+    opened = 0;
+    deviceFrames = 0;
+    CHECK(dummyStreamHandoff() == 0);
     printf("spu_outputtest: %d checks, 0 failures\n", checks);
     return 0;
 }

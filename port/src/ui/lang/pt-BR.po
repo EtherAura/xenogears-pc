@@ -13904,3 +13904,6 @@ msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
 "Off shows the last four digits."
 msgstr "Mostra o custo total em combustível do reparo de HP da estrutura, mesmo a partir de 10.000. Desativado, mostra os quatro últimos dígitos."
+
+msgid "page up/down"
+msgstr "subir/descer uma página"

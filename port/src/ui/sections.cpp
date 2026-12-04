@@ -2398,6 +2398,7 @@ void cardsSection() {
             ImGui::PushID(i);
             char label[32];
             snprintf(label, sizeof(label), i == 0 ? tr("Latest") : tr("%d earlier"), i);
+            markPagingRow();
             if (skin::selectable(label, backupPick == i, ImGuiSelectableFlags_SpanAllColumns)) {
                 backupPick = i;
             }
@@ -2413,6 +2414,7 @@ void cardsSection() {
         }
         ImGui::EndTable();
     }
+    markPagingRow();
     ImGui::BeginDisabled(busy || !c->present || backupPick < 0);
     if (ImGui::Button(tr("Restore selected backup"))) {
         restoreSlot = cardSlot;
@@ -2455,6 +2457,7 @@ void cardsSection() {
                 ImGui::TableNextRow(0, ROW * scale());
                 ImGui::TableSetColumnIndex(0);
                 ImGui::PushID(i);
+                markPagingRow();
                 if (skin::selectable(saves[i].name, cardPick[cardSlot] == i, ImGuiSelectableFlags_SpanAllColumns)) {
                     cardPick[cardSlot] = i;
                     char* pref = SDL_GetPrefPath(NULL, "xenogears");

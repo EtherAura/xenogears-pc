@@ -14069,3 +14069,6 @@ msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
 "Off shows the last four digits."
 msgstr "Affiche le coût total en carburant de la réparation des PV du châssis, y compris à partir de 10 000. Désactivé, seuls les quatre derniers chiffres sont affichés."
+
+msgid "page up/down"
+msgstr "page précédente/suivante"

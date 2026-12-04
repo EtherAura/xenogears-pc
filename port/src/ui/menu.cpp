@@ -26,6 +26,7 @@
 #include "pointer.h"
 #include "sfx.h"
 #include "skin.h"
+#include "settings_paging.h"
 #include "textwrap.h"
 #include "wrapped.h"
 
@@ -815,6 +816,15 @@ OptionHelp settingsHelp;
 OptionHelp* activeHelp = nullptr;
 std::string helpText;
 ImVector<float> blocks; // screen y of each block's top, this frame
+SettingsPaging settingsPaging;
+
+bool settingsPageKeys() {
+    return st.section != EXTRAS && st.section != PRESETS && st.section != STATES && st.section != SEARCH;
+}
+
+bool settingsPagingAllowed() {
+    return !capturing() && !popupOpen() && !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive();
+}
 
 // Smooth scrolling of the settings pane: whatever asks it to scroll (the
 // cursor's block, a search result, the mouse wheel) sets where it goes; the
@@ -1751,12 +1761,11 @@ bool messageCancelled(bool pad) {
 void helpBox(bool showPane, const ImRect& help, float u, float rightStick, bool pad) {
     ImGuiIO& io = ImGui::GetIO();
     bool helpClicked = showPane && settingsHelp.draw(helpText, help.Min, help.Max, u, st.currentBlockTall ? 0.0f : rightStick);
-    if (!capturing() && !io.WantTextInput && !popupOpen() && (helpClicked || st.helpWanted ||
-        ImGui::IsKeyPressed(ImGuiKey_H, false) || (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)))) {
-        ImGui::OpenPopup("Option help");
+    if (!capturing() && !io.WantTextInput && !popupOpen()) {
+        openOptionHelp(helpClicked || st.helpWanted || (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)));
     }
     st.helpWanted = false;
-    if (beginMessage("Option help")) {
+    if (beginMessage(optionHelpPopup)) {
         textLines(helpText.c_str());
         if (ImGui::Button(tr("Back")) || messageCancelled(pad)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -1788,62 +1797,21 @@ bool askBox(const char* id, bool* ask, const char* question, const char* choice,
 
 // The controls of the menu itself for the way of playing in use (legend()); shorter where the
 // window is narrow. pageKeys: L1/R1 change the page here; resetKeys: a changed row can be reset.
-void drawLegend(const ImRect& foot, float u, bool pageKeys, bool resetKeys) {
+void drawLegend(const ImRect& foot, float u, bool pageKeys, bool resetKeys, bool settingsPages = false) {
     ImGuiIO& io = ImGui::GetIO();
     ImDrawList* fl = ImGui::GetWindowDrawList();
     Legend keys = legend();
-    struct Part {
-        char text[128];
-    };
-    auto part = [](Part& p, const char* keysText, const char* what, bool last = false) {
-        if (keysText[0] == '\0') {
-            p.text[0] = '\0';
-        } else if (what != nullptr) {
-            snprintf(p.text, sizeof(p.text), "%s: %s%s", keysText, what, last ? "" : "  ");
-        } else {
-            snprintf(p.text, sizeof(p.text), "%s%s", keysText, last ? "" : "  ");
-        }
-    };
-    // Widest first; the first that fits is drawn. Without room for the reset
-    // keys the help box still names them ("Z or Delete resets it").
-    enum { VARIANTS = 5 };
-    Part variants[VARIANTS][5] = {};
     // On a changed setting the reset keys join the legend (no Reset button on the row).
     const char* reset = resetKeys && st.inContent && opt::cursorRowChanged() ? resetText() : "";
-    const char* section = pageKeys ? keys.section : "";
-    part(variants[0][0], keys.choose, tr("choose"));
-    part(variants[0][1], keys.back, tr("back"));
-    part(variants[0][2], keys.move, tr("move"), section[0] == '\0' && reset[0] == '\0');
-    part(variants[0][3], section, tr("section"), reset[0] == '\0');
-    part(variants[0][4], reset, tr("reset"), true);
-    part(variants[1][0], keys.choose, tr("choose"));
-    part(variants[1][1], keys.back, tr("back"));
-    part(variants[1][2], keys.move, tr("move"), reset[0] == '\0');
-    part(variants[1][3], reset, tr("reset"), true);
-    part(variants[2][0], keys.choose, tr("choose"));
-    part(variants[2][1], keys.back, tr("back"), reset[0] == '\0');
-    part(variants[2][2], reset, tr("reset"), true);
-    part(variants[3][0], keys.choose, tr("choose"));
-    part(variants[3][1], keys.back, tr("back"), true);
-    part(variants[4][0], keys.choose, tr("choose"), true);
-    auto partWidth = [&](const Part& p) {
-        return ImGui::CalcTextSize(p.text).x;
-    };
+    const char* const actions[] = {tr("choose"), tr("back"), tr("move"), tr("section"),
+                                   tr("reset"), tr("page up/down")};
+    SettingsLegend layout(keys.choose, keys.back, keys.move, pageKeys ? keys.section : "", reset,
+                          settingsPages && st.inContent, actions);
     char helpLabel[96];
     snprintf(helpLabel, sizeof(helpLabel), "%s%s", keys.help, keys.help[0] != '\0' ? tr(": help") : "");
     float helpWidth = ImGui::CalcTextSize(helpLabel).x;
     float room = foot.GetWidth() - helpWidth - 16 * u;
-    int pick = VARIANTS - 1;
-    for (int v = 0; v < VARIANTS; v++) {
-        float w = 0;
-        for (int i = 0; i < 5; i++) {
-            w += partWidth(variants[v][i]);
-        }
-        if (w <= room) {
-            pick = v;
-            break;
-        }
-    }
+    const auto& parts = layout.variants[layout.fit(room)];
     float x = foot.Min.x + 4 * u, y = foot.Min.y + 2 * u;
     // Its back and help parts can be clicked (the others say what a key does
     // where the cursor is): hit by hand, not ImGui items (they are no cursor
@@ -1856,11 +1824,11 @@ void drawLegend(const ImRect& foot, float u, bool pageKeys, bool resetKeys) {
     // Even the narrowest may not fit (a large interface scale, a long
     // translation): it is cut short of the help part, never drawn over it.
     fl->PushClipRect(foot.Min, ImVec2(foot.Max.x - helpWidth - 12 * u, foot.Max.y), true);
-    for (int i = 0; i < 5; i++) {
-        const Part& p = variants[pick][i];
-        fl->AddText(ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), p.text);
-        if (i == 1 && clicked(ImVec2(x, y), p.text)) st.backWanted = true;
-        x += ImGui::CalcTextSize(p.text).x;
+    for (int i = 0; i < IM_COUNTOF(parts); i++) {
+        const SettingsLegendPart& p = parts[i];
+        ImVec2 at(x + p.offset, y);
+        fl->AddText(at, ImGui::GetColorU32(ImGuiCol_Text), p.text);
+        if (i == 1 && clicked(at, p.text)) st.backWanted = true;
     }
     fl->PopClipRect();
     fl->AddText(ImVec2(foot.Max.x - helpWidth - 4*u, y), ImGui::GetColorU32(ImGuiCol_Text), helpLabel);
@@ -2065,7 +2033,9 @@ void drawSettingsScreen() {
         ImGuiWindow* content = beginPane(
             L.sheet, u, rightStick, {tr("< Back"), tr(sectionNames[st.section]), opt::submenuTitle(st.section), nullptr},
             &headerStep);
+        if (settingsPageKeys() && settingsPagingAllowed()) settingsPaging.begin(content);
         if (st.section != EXTRAS || !canOpenExtras()) drawSection(st.section);
+        if (settingsPaging.finish(settingsPagingAllowed())) smooth.snap = true;
         helpText = settingsHelp.finish();
         if (opt::takeSubmenuEnter()) {
             st.resetScroll = true;
@@ -2080,6 +2050,7 @@ void drawSettingsScreen() {
                      keys.back[0] != '\0' ? keys.back : tr("Back"));
             helpText = text;
         }
+        appendSettingsPagingHelp(helpText, settingsPageKeys(), tr("page up/down"));
         endPane(content, u);
         if (headerStep != 0) {
             leavePage();
@@ -2103,7 +2074,7 @@ void drawSettingsScreen() {
         st.closing = true;
     }
     noteSettingsClick();
-    drawLegend(L.foot, u, true, true);
+    drawLegend(L.foot, u, true, true, showPane && settingsPageKeys());
     ImGui::End();
 }
 
@@ -2239,6 +2210,10 @@ void frame() {
         }
         io.AddMousePosEvent(mouse.x, mouse.y);
     }
+    ImGuiWindow* pagePane = smooth.w;
+    const bool pageFocus = st.opened && (!st.setup || st.preGameSettings) && !st.backlog && !st.ask && !st.look &&
+                           settingsPageKeys() && settingsPagingAllowed() && GImGui->NavWindow == pagePane;
+    settingsPaging.reserve(pageFocus ? pagePane : nullptr);
     ImGui::NewFrame();
     skin::beginFrame();
     if (st.backlog) {
@@ -2732,8 +2707,13 @@ bool OptionHelp::draw(const std::string& text, ImVec2 min, ImVec2 max, float u, 
 void markBlock() {
     if (opt::indexing()) return; // (the Search page's invisible pass)
     float y = ImGui::GetCursorScreenPos().y;
+    markPagingRow();
     if (!activeHelp || activeHelp == &settingsHelp) blocks.push_back(y);
     if (activeHelp && activeHelp->window == ImGui::GetCurrentWindow()) activeHelp->rows.push_back({y, {}});
+}
+
+void markPagingRow() {
+    settingsPaging.block();
 }
 
 SDL_Window* window() {

@@ -83,6 +83,7 @@ void touchpadDraw(ImDrawList* d, float w, float h);
 bool pwSubsShown(const int* picture);
 void pwSubsDraw(ImDrawList* d, const int* picture);
 void markBlock();                // an option's block starts here (at the cursor): scrolling shows it whole
+void markPagingRow();            // a selectable row inside a shared settings layout block
 SDL_Window* window();
 void closeMenu();                // leave the menu at the end of this frame
 // This frame the cursor was put on the section's first control (the section just opened from the

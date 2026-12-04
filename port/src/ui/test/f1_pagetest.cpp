@@ -1,0 +1,192 @@
+#include "ui/settings_paging.h"
+
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+
+void check(bool ok, const char* message) {
+    if (ok) return;
+    std::fprintf(stderr, "ui_f1_pagetest: %s\n", message);
+    std::exit(1);
+}
+
+struct Fixture {
+    menu::SettingsPaging paging;
+    ImGuiWindow* pane = nullptr;
+    ImGuiID ids[12] = {};
+    ImRect rects[12];
+    float height;
+    unsigned disabled;
+    int count;
+    bool grouped;
+
+    Fixture(float height, unsigned disabled = 0, int count = 12, bool grouped = false)
+        : height(height), disabled(disabled), count(count), grouped(grouped) {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(640, 480);
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        io.Fonts->Build();
+        ImGui::GetStyle().WindowBorderSize = 0;
+        ImGui::GetStyle().WindowPadding = ImVec2(0, 0);
+        ImGui::GetStyle().ItemSpacing.y = 0;
+        ImGui::GetStyle().CellPadding.y = 0;
+        frame();
+        frame();
+    }
+
+    ~Fixture() { ImGui::DestroyContext(); }
+
+    bool frame() {
+        paging.reserve(pane);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize(ImVec2(200, height));
+        if (!pane) ImGui::SetNextWindowFocus();
+        ImGui::Begin("settings", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar);
+        pane = ImGui::GetCurrentWindow();
+        paging.begin(pane);
+        if (grouped) {
+            drawRow(0, false);
+            paging.block(); // shared layout block for the whole table
+            if (ImGui::BeginTable("Memory Cards", 2, ImGuiTableFlags_RowBg)) {
+                for (int row = 1; row < count - 1; row++) {
+                    ImGui::TableNextRow(0, 20);
+                    ImGui::TableSetColumnIndex(0);
+                    drawRow(row, true);
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::TextUnformatted("Details");
+                }
+                ImGui::EndTable();
+            }
+            drawRow(count - 1, false);
+        } else {
+            for (int row = 0; row < count; row++) drawRow(row, false);
+        }
+        const bool moved = paging.finish(true);
+        ImGui::End();
+        ImGui::EndFrame();
+        return moved;
+    }
+
+    void drawRow(int row, bool inTable) {
+        ImGui::PushID(row);
+        paging.block(); // paging boundary even when there is no new layout block
+        if (row == 8) {
+            ImGui::Dummy(ImVec2(50, 20)); // a heading, with no focusable item
+        } else {
+            ImGui::BeginDisabled((disabled & (1u << row)) != 0);
+            if (inTable)
+                ImGui::Selectable("Option", false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(50, 20));
+            else
+                ImGui::Button("Option", ImVec2(100, 20));
+            ImGui::EndDisabled();
+            ids[row] = ImGui::GetItemID();
+            rects[row] = GImGui->LastItemData.NavRect;
+        }
+        ImGui::PopID();
+    }
+
+    void select(int row) {
+        ImGui::SetNavID(ids[row], ImGuiNavLayer_Main, pane->NavRootFocusScopeId,
+                       ImGui::WindowRectAbsToRel(pane, rects[row]));
+    }
+
+    void press(ImGuiKey key, int expected, bool moves = true) {
+        ImGui::GetIO().AddKeyEvent(key, true);
+        check(frame() == moves, "unexpected page movement");
+        check(GImGui->NavId == (expected < 0 ? 0 : ids[expected]), "unexpected landing row");
+        ImGui::GetIO().AddKeyEvent(key, false);
+        frame();
+        if (expected >= 0) {
+            check(GImGui->NavId == ids[expected], "a second navigation request changed the landing row");
+            check(pane->InnerRect.Contains(rects[expected]), "scroll did not reveal the landing row");
+        } else {
+            check(pane->Scroll.y == 0, "empty selection scrolled");
+        }
+    }
+};
+
+void checkLegendAndHelp() {
+    Fixture f(100);
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiKey_H, true);
+    ImGui::NewFrame();
+    ImGui::Begin("settings");
+    const char* const actions[] = {"choose", "back", "move", "section", "reset", "page up/down"};
+    menu::SettingsLegend legend("Enter", "Esc", "Arrows", "L1/R1", "", true, actions);
+    auto end = [](const menu::SettingsLegendPart& part) {
+        return part.offset + ImGui::CalcTextSize(part.text).x;
+    };
+    const float gap = ImGui::CalcTextSize("  ").x;
+    check(legend.fit(640) == 0, "wide footer did not use the full variant");
+    check(legend.variants[0][5].text[0] && legend.variants[0][5].offset == end(legend.variants[0][3]) + gap,
+          "wide footer lacks the gap after section");
+    check(legend.fit(end(legend.variants[0][5]) - 1) == 1, "next width did not use the compact variant");
+    check(legend.variants[1][5].text[0] && legend.variants[1][5].offset == end(legend.variants[1][2]) + gap,
+          "compact footer lacks the gap after move");
+    const int narrow = legend.fit(end(legend.variants[0][1]));
+    check(narrow == 2 && !legend.variants[narrow][5].text[0], "narrow footer should fall back to Help");
+
+    std::string help = "A described, unchanged setting.";
+    menu::appendSettingsPagingHelp(help, false, actions[5]);
+    check(help == "A described, unchanged setting.", "unsupported view advertised paging");
+    menu::appendSettingsPagingHelp(help, true, actions[5]);
+    menu::openOptionHelp(false);
+    check(ImGui::BeginPopupModal(menu::optionHelpPopup), "H did not open Option help");
+    ImGui::TextUnformatted(help.c_str());
+    check(help == "A described, unchanged setting.\nPageUp/PageDown: page up/down",
+          "Option help must retain the description and show the paging hint");
+    ImGui::EndPopup();
+    ImGui::End();
+    ImGui::EndFrame();
+}
+
+} // namespace
+
+int main() {
+    {
+        Fixture f(100, (1u << 10) | (1u << 11));
+        f.select(0);
+        f.press(ImGuiKey_PageDown, 5);
+        f.press(ImGuiKey_PageUp, 0);
+        f.press(ImGuiKey_PageUp, 0, false);
+        ImGui::SetKeyOwner(ImGuiKey_PageDown, f.pane->GetID("another control"), ImGuiInputFlags_LockUntilRelease);
+        f.press(ImGuiKey_PageDown, 0, false);
+        f.press(ImGuiKey_PageDown, 5);
+        f.press(ImGuiKey_PageDown, 9);
+        f.press(ImGuiKey_PageDown, 9, false);
+    }
+    {
+        Fixture f(60, 1u << 3);
+        f.select(0);
+        f.press(ImGuiKey_PageDown, 2);
+        f.press(ImGuiKey_PageDown, 5);
+        f.press(ImGuiKey_PageDown, 7);
+        f.press(ImGuiKey_PageUp, 4);
+    }
+    {
+        Fixture f(60, 1u << 7, 12, true);
+        f.select(4);
+        ImGui::SetScrollY(f.pane, 60);
+        f.frame();
+        f.press(ImGuiKey_PageDown, 6);
+        f.press(ImGuiKey_PageUp, 3);
+        f.select(9);
+        ImGui::SetScrollY(f.pane, 160);
+        f.frame();
+        f.press(ImGuiKey_PageUp, 6);
+    }
+    {
+        Fixture f(60, 0xfff);
+        f.press(ImGuiKey_PageDown, -1, false);
+        f.press(ImGuiKey_PageUp, -1, false);
+    }
+    {
+        Fixture f(60, 0, 0);
+        f.press(ImGuiKey_PageDown, -1, false);
+    }
+    checkLegendAndHelp();
+    std::puts("ui_f1_pagetest: settings paging, footer and Help passed");
+}

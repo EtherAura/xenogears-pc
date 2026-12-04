@@ -788,6 +788,8 @@ set(XG_IMGUI_TEST_SOURCES "${XG_IMGUI_DIR}/imgui.cpp" "${XG_IMGUI_DIR}/imgui_dra
     "${XG_IMGUI_DIR}/imgui_tables.cpp" "${XG_IMGUI_DIR}/imgui_widgets.cpp")
 xg_port_test(ui_motiontest src/ui/test/motiontest.cpp src/ui/motion.cpp ${XG_IMGUI_TEST_SOURCES} CXX
     INCLUDES "${XG_IMGUI_DIR}")
+xg_port_test(ui_f1_pagetest src/ui/test/f1_pagetest.cpp ${XG_IMGUI_TEST_SOURCES} CXX
+    INCLUDES "${XG_IMGUI_DIR}")
 xg_port_test(ui_skintest src/ui/test/skintest.cpp src/ui/skin.cpp ${XG_IMGUI_TEST_SOURCES} CXX
     PORT src/system/settings.c INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
 # The first-run question and its real settings, with no window, device or fetch.

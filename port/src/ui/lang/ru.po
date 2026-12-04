@@ -13831,3 +13831,6 @@ msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
 "Off shows the last four digits."
 msgstr "Показывает полную стоимость восстановления ОЗ корпуса в топливе, даже от 10 000. Если выключено, видны последние четыре цифры."
+
+msgid "page up/down"
+msgstr "на страницу вверх/вниз"

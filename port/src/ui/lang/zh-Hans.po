@@ -12708,3 +12708,6 @@ msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
 "Off shows the last four digits."
 msgstr "机体 HP 修复消耗的燃料达到 10,000 时也会完整显示。关闭后仅显示后四位。"
+
+msgid "page up/down"
+msgstr "向上/向下翻页"
