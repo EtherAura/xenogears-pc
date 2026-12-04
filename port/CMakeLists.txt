@@ -288,6 +288,15 @@ foreach(module IN LISTS XG_MODULES)
     set(XG_SOURCES_${module} ${XG_SOURCES_${XG_VERSION}_${module}})
 endforeach()
 
+# Match the NDK's format-security diagnostic on desktop port sources.
+function(xg_desktop_format_security)
+    if(NOT ANDROID AND ARGN)
+        set_property(SOURCE ${ARGN} APPEND PROPERTY COMPILE_OPTIONS
+            "$<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wformat;-Werror=format-security>"
+            "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-Wformat;-Werror=format-security>")
+    endif()
+endfunction()
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/game-modules.cmake")
 option(XG_DARWIN_MODULE_CHECK "Link the US Original field and battle modules without the presentation layer" OFF)
 if(XG_DARWIN_MODULE_CHECK)
@@ -1179,6 +1188,16 @@ else()
     endif()
 endif()
 set_target_properties(${XG_GAME_TARGET} PROPERTIES LINKER_LANGUAGE CXX)
+
+# The platform and UI targets also contain bundled dependencies.
+foreach(target IN ITEMS platform ui xenogears xg_shared_data)
+    if(TARGET ${target})
+        get_target_property(xg_port_sources ${target} SOURCES)
+        list(FILTER xg_port_sources INCLUDE REGEX "^(${CMAKE_CURRENT_SOURCE_DIR}/)?src/")
+        xg_desktop_format_security(${xg_port_sources})
+    endif()
+endforeach()
+
 if(ANDROID)
     if(NOT XG_SHARED)
         message(FATAL_ERROR "Android builds are shared libraries: -DXG_SHARED=ON (tools/build_android.sh)")
