@@ -2072,7 +2072,7 @@ void controlsSection() {
     opt::specRow("pad_background");
     opt::specRow("pad_stick_dpad");
     bool stick = padStickDpad();
-    const char* stickHint = N_("The stick must move past this threshold to press a direction. Default: 50%%.");
+    const char* const stickHint = N_("The stick must move past this threshold to press a direction. Default: 50%%.");
     if (opt::settingRow("pad_stick_deadzone", nullptr, true, stickHint)) {
         int deadzone = padStickDeadzone();
         ImGui::BeginDisabled(!stick);
@@ -2190,7 +2190,7 @@ void cameraSection() {
     opt::group(N_("Camera stick"));
     opt::specRow("camera_invert_x");
     opt::specRow("camera_invert_y");
-    const char* turnHint =
+    const char* const turnHint =
         N_("Camera horizontal sensitivity for the right stick, camera keys and first-person mouse look. Default: 100%%.");
     if (opt::settingRow("camera_turn_speed", nullptr, true, turnHint)) {
         int turn = padCameraTurnSpeed();
@@ -2200,7 +2200,7 @@ void cameraSection() {
         hint(turnHint);
         overrideNote("camera_turn_speed");
     }
-    const char* tiltHint =
+    const char* const tiltHint =
         N_("Camera vertical sensitivity for the right stick, camera keys and first-person mouse look. Default: 100%%.");
     if (opt::settingRow("camera_tilt_speed", nullptr, true, tiltHint)) {
         int tilt = padCameraTiltSpeed();

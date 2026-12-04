@@ -150,6 +150,28 @@ class Runner(Base):
         code, lines = self.main("-k", "quiet")
         self.assertEqual(code, 1)
 
+    def test_filtered_failure_with_blocked_entry(self):
+        self.manifest.write_text(
+            MANIFEST.replace('file = "test_fail.py"', 'file = "test_fail.py"\nname = "selected_fail"')
+                    .replace('file = "test_gpu.py"', 'file = "test_gpu.py"\nname = "selected_gpu"')
+        )
+        root = Path(self.tmp.name)
+        build = root / "none"
+        out = root / "out"
+        log = out / "selected_fail.log"
+        # The runnable test_ok fixture is outside the selection.
+        code, lines = self.main("-k", "selected_", "--no-gpu", "--build", str(build))
+
+        self.assertEqual(code, 1)
+        self.assertEqual([line.split(maxsplit=2) for line in lines[1:-1]], [
+            ["FAIL", "selected_fail", f"exit 1: it broke (log {T.display(log)})"],
+            ["skip", "selected_gpu", f"needs: --no-gpu; no configured build in {T.display(build.resolve())}"],
+        ])
+        self.assertEqual(list(out.rglob("*.log")), [log])
+        self.assertEqual(log.read_text(), "it broke\n")
+        self.assertEqual(lines[-1], "tool-tests: 1 run, 0 ok, 1 failed, 0 known, 1 skipped; 2 run by a gate or the "
+                                    "port tests, 1 waived")
+
     def test_the_check_option(self):
         code, lines = self.main("--check")
         self.assertEqual(code, 0, lines)

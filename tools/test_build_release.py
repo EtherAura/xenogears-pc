@@ -235,6 +235,20 @@ class ReleaseTests(unittest.TestCase):
         status, fetch, builder, build, free = self.main("--only", "linux")
         self.assertEqual((status, builder.call_args.args[-1], free.call_args.args[0].only), (0, ("linux",), "linux"))
 
+        for cache_args in ((), ("--cache", "cache")):
+            with self.subTest(cache_args=cache_args):
+                status, fetch, builder, build, free = self.main("--only", "windows", *cache_args)
+                self.assertEqual(status, 0)
+                free.assert_called_once()
+                self.assertEqual(free.call_args.args[0].only, "windows")
+                if cache_args:
+                    builder.assert_not_called()
+                else:
+                    builder.assert_called_once()
+                    self.assertEqual(builder.call_args.args[-1], ("windows",))
+                for call in (fetch, build, self.tables, self.linux):
+                    call.assert_not_called()
+
     def test_options_of_the_other_mode_are_refused(self):
         for argv in (["--write-tables", "tables"], ["--makensis", "makensis"], ["--discs", "d", "--region", "us"],
                      ["--discs", "d", "--reproduce"], ["--fetch-only", "--reproduce"],

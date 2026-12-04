@@ -1,11 +1,76 @@
-"""Host tests for funcdiff's disassembly display."""
+"""Host tests for funcdiff's byte comparisons and disassembly display."""
 
+import io
 import subprocess
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 import funcdiff
+
+
+class ByteRangeTests(unittest.TestCase):
+    def check_byte_range(self, headered, offset, size, retail, built, valid, explicit=False):
+        base = 0x80010000
+        suffix = "exe" if headered else "bin"
+        header = bytes(0x800) if headered else b""
+        iso = "    iso: true\n" if headered else ""
+        with tempfile.TemporaryDirectory(dir=funcdiff.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config" / "us"
+            config.mkdir(parents=True)
+            (config / "disc.yaml").write_text(f"files:\n  - name: sample\n    vram: {base:#x}\n{iso}")
+            for folder, payload in (("disc", retail), ("build", built)):
+                image_dir = root / folder / "us"
+                image_dir.mkdir(parents=True)
+                (image_dir / f"sample.{suffix}").write_bytes(header + payload)
+
+            output = io.StringIO()
+            argv = ["funcdiff.py", "us", "sample"]
+            if explicit:
+                argv.append("sample_func")
+            with (
+                patch.object(funcdiff, "ROOT", root),
+                patch.object(funcdiff.sys, "argv", argv),
+                patch.object(funcdiff, "symbols", return_value=({"sample_func": (base + offset, size)}, set())),
+                patch.object(funcdiff, "disasm", return_value=[]) as disasm,
+                redirect_stdout(output),
+            ):
+                result = funcdiff.main()
+
+        with self.subTest(check="exit status"):
+            self.assertEqual(result, 0 if valid else 1)
+        with self.subTest(check="function row"):
+            rows = output.getvalue().splitlines()
+            self.assertEqual(len(rows), 1 if explicit else 2)
+            self.assertIn("sample_func", rows[0])
+            self.assertEqual(rows[0].startswith("OK"), valid)
+        if not explicit:
+            with self.subTest(check="match count"):
+                self.assertIn(f"{int(valid)}/1 C functions match retail", output.getvalue())
+        with self.subTest(check="disassembly"):
+            disasm.assert_not_called()
+
+    def test_byte_range(self):
+        payload = b"abcdefgh"
+        cases = (
+            ("equal truncated slices", 6, 4, payload, payload, False),
+            ("beyond payload end", 9, 2, payload, payload, False),
+            ("below load address", -4, 2, payload, payload, False),
+            ("zero size", 2, 0, payload, payload, False),
+            ("retail only truncated", 6, 4, payload, payload + b"ij", False),
+            ("build only truncated", 6, 4, payload + b"ij", payload, False),
+            ("equal range ending at payload end", 4, 4, payload, payload, True),
+        )
+        for headered in (False, True):
+            for case, offset, size, retail, built, valid in cases:
+                with self.subTest(headered=headered, case=case):
+                    self.check_byte_range(headered, offset, size, retail, built, valid)
+
+    def test_byte_range_explicit_invalid(self):
+        self.check_byte_range(True, 0, 0, b"abcd", b"abcd", False, explicit=True)
 
 
 class DisasmTests(unittest.TestCase):

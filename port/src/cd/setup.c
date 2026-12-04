@@ -1,6 +1,7 @@
 #include "setup.h"
 #include "verify.h"
 #include "../system/env.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -289,11 +290,127 @@ int cdSetupFirst(SDL_Window* window, const char* path, const char* region, char 
     out[0] = 0;
     return CD_SETUP_NONE;
 }
+#ifndef __ANDROID__
+enum { PLAYLIST_PATH_SIZE = 4096 };
+
+static int isPlaylist(const char* path) {
+    return hasExtension(path, "m3u") || hasExtension(path, "m3u8");
+}
+
+/* Keep the separator in the prefix so roots and UNC shares are preserved. */
+static int playlistPath(const char* playlist, const char* entry, char out[PLAYLIST_PATH_SIZE]) {
+    const char* dirEnd = playlist;
+    int absolute = entry[0] == '/';
+    for (const char* p = playlist; *p; p++) {
+        if (*p == '/'
+#ifdef _WIN32
+            || *p == '\\'
+#endif
+        ) dirEnd = p + 1;
+    }
+#ifdef _WIN32
+    if (dirEnd == playlist && playlist[1] == ':') dirEnd += 2;
+    int rooted = absolute || entry[0] == '\\';
+    int drive = entry[0] && entry[1] == ':';
+    absolute = (rooted && (entry[1] == '/' || entry[1] == '\\')) ||
+               (drive && (entry[2] == '/' || entry[2] == '\\'));
+    /* Partially qualified paths depend on the process's current drive or directory. */
+    if (!absolute && (rooted || drive)) return 0;
+#endif
+    int n = snprintf(out, PLAYLIST_PATH_SIZE, "%.*s%s", absolute ? 0 : (int)(dirEnd - playlist), playlist, entry);
+    return n >= 0 && n < PLAYLIST_PATH_SIZE;
+}
+
+static const char* readPlaylist(FILE* file, const char* playlist, char paths[2][PLAYLIST_PATH_SIZE],
+                                size_t* lineNumber) {
+    int count = 0;
+    int utf8 = hasExtension(playlist, "m3u8");
+    for (;;) {
+        char line[PLAYLIST_PATH_SIZE + 4]; /* room for BOM, CR and the terminator */
+        size_t len = 0;
+        int c;
+        ++*lineNumber;
+        while ((c = fgetc(file)) != EOF && c != '\n') {
+            if (c == 0) return "malformed playlist (embedded NUL)";
+            if (len == sizeof line - 1) return "playlist line is too long";
+            line[len++] = (char)c;
+        }
+        if (ferror(file)) return "cannot read playlist";
+        if (c == EOF && len == 0) break;
+        if (c == '\n' && len && line[len - 1] == '\r') len--;
+        line[len] = '\0';
+        char* entry = line;
+        if (*lineNumber == 1 && len >= 3 && memcmp(line, "\xef\xbb\xbf", 3) == 0) {
+            entry += 3;
+            utf8 = 1;
+        }
+        if (strlen(entry) >= PLAYLIST_PATH_SIZE) return "playlist line is too long";
+        if (strchr(entry, '\r')) return "malformed playlist (unexpected carriage return)";
+        if (utf8) {
+            const char* p = entry;
+            while (*p) {
+                const char* start = p;
+                if (SDL_StepUTF8(&p, NULL) == SDL_INVALID_UNICODE_CODEPOINT && p == start + 1)
+                    return "malformed playlist (invalid UTF-8)";
+            }
+        }
+        while (*entry == ' ' || *entry == '\t') entry++;
+        if (!*entry || *entry == '#') continue;
+        char* end = line + len;
+        while (end[-1] == ' ' || end[-1] == '\t') *--end = '\0';
+        if (count == 2) return "playlist has extra entries (expected exactly two)";
+        if (!hasExtension(entry, "cue") && !hasExtension(entry, "bin"))
+            return "unsupported playlist entry (expected .cue or raw .bin; .chd is not supported)";
+        if (!playlistPath(playlist, entry, paths[count]))
+            return "cannot resolve playlist entry (ambiguous or overlong path)";
+        count++;
+    }
+    return count == 2 ? NULL : "playlist is missing entries (expected exactly two)";
+}
+
+static int verifyPlaylistPaths(const char* playlist, char paths[2][PLAYLIST_PATH_SIZE]) {
+    if (strlen(playlist) >= PLAYLIST_PATH_SIZE) {
+        fprintf(stderr, "disc verification: playlist path is too long\n");
+        return 0;
+    }
+    if (!isFile(playlist, NULL)) {
+        fprintf(stderr, "disc verification: cannot open playlist %s as a file\n", playlist);
+        return 0;
+    }
+    FILE* file = fopen(playlist, "rb");
+    if (!file) {
+        fprintf(stderr, "disc verification: cannot open playlist %s: %s\n", playlist, strerror(errno));
+        return 0;
+    }
+    size_t line = 0;
+    const char* problem = readPlaylist(file, playlist, paths, &line);
+    if (fclose(file) != 0 && !problem) problem = "cannot close playlist";
+    if (problem) fprintf(stderr, "disc verification: %s:%zu: %s\n", playlist, line, problem);
+    return problem == NULL;
+}
+#endif
+
 int cdVerifyCommand(int argc, char** argv, const char* region) {
     if (argc < 1 || argc > 2) {
         fprintf(stderr, "Usage: xenogears --verify-discs FIRST.cue [OTHER.cue]\n");
+#ifndef __ANDROID__
+        fprintf(stderr, "       xenogears --verify-discs PLAYLIST.m3u[8]\n");
+#endif
         return 2;
     }
+#ifndef __ANDROID__
+    char paths[2][PLAYLIST_PATH_SIZE];
+    char* pair[] = {paths[0], paths[1]};
+    if (isPlaylist(argv[0]) || (argc == 2 && isPlaylist(argv[1]))) {
+        if (argc != 1) {
+            fprintf(stderr, "disc verification: give a playlist by itself, without a second image argument\n");
+            return 2;
+        }
+        if (!verifyPlaylistPaths(argv[0], paths)) return 1;
+        argv = pair;
+        argc = 2;
+    }
+#endif
     CdImageInfo info[2];
     char why[1024];
     if (!cdVerifyPair(argv[0], argc == 2 ? argv[1] : NULL, region, info, why, sizeof why)) {

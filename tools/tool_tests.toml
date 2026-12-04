@@ -390,6 +390,11 @@ run = "tool-tests"
 needs = ["art-tools"]
 private = true
 
+[[test]]
+file = "test_cd_playlist.py"
+run = "tool-tests"
+needs = ["cc", "sdl3"]
+
 # ---- run by tools/gates.sh's own gates ----------------------------------------------------------------------
 
 [[test]]

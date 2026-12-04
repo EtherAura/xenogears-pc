@@ -472,7 +472,8 @@ endif()
 # rewindpacktest and battlepacingtest define their unreached callees instead and link everywhere without it.
 xg_port_test(seamreusetest src/gpu/test/seamreusetest.c GC LIBS SDL3::SDL3 m)
 xg_port_test(spansteptest src/gpu/test/spansteptest.c GC LIBS SDL3::SDL3 m)
-xg_port_test(battlepacingtest src/system/test/battlepacingtest.c
+xg_port_test(battlepacingtest src/system/test/battlepacingtest.c src/system/slowdown.c
+    DEFINES slowdownVSyncReturn=observedSlowdownVSyncReturn
     PORT src/system/libetc.c src/system/speedup.c src/system/settings.c LIBS SDL3::SDL3 m)
 # hw.c's host presentation budget on the real clock (includes hw.c whole).
 xg_port_test(hostpolltest src/system/test/hostpolltest.c LIBS SDL3::SDL3 m)
@@ -572,15 +573,18 @@ xg_gameplay_code(gameplay_pwb_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/
     "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/pwb_battle.c")
 set(XG_PW_TEST_PORT src/system/perfectworks.c src/system/pwsig.c)
 
-# Enemy stats at battle load, native HP damage/healing, initial waits, and turn eligibility.
+# Enemy stats at battle load, native HP damage/healing, initial waits, turn eligibility, and Attack targets.
 xg_gameplay_code(gameplay_combat_code "${XG_GAME_ROOT}/src/battle_loader/bld_801E4048.c"
     "${XG_GAME_ROOT}/src/battle/b_80085350.c" "${XG_GAME_ROOT}/src/battle/b_80089B50.c"
     "${XG_GAME_ROOT}/src/battle/b_80079674.c" "${XG_GAME_ROOT}/src/battle/b_800769E8.c"
-    "${XG_GAME_ROOT}/src/battle/b_80070E2C.c" "${XG_GAME_ROOT}/src/battle/b_800941A4.c")
+    "${XG_GAME_ROOT}/src/battle/b_80070E2C.c" "${XG_GAME_ROOT}/src/battle/b_800941A4.c"
+    "${XG_GAME_ROOT}/src/battle/b_80083FF4.c" "${XG_GAME_ROOT}/src/battle/b_80080AE4.c")
 xg_gameplay_test(gameplay_combattest SOURCES src/system/test/combattest.c PORT ${XG_PW_TEST_PORT}
-    GAME gameplay_combat_code gameplay_pwb_code)
+    GAME gameplay_combat_code gameplay_pwb_code HOST src/gte/libgte.c)
 if(NOT WIN32)
-    target_link_options(gameplay_combattest PRIVATE -Wl,--wrap=rand)
+    target_link_options(gameplay_combattest PRIVATE -Wl,--wrap=rand
+        -Wl,--wrap=freeBattleVar1_AE -Wl,--wrap=freeBattleVar1_96
+        -Wl,--wrap=removeTargetSelectionCursors)
 endif()
 
 # EXP and gold on the result screen.

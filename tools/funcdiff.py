@@ -71,7 +71,12 @@ def main() -> int:
     for name in names:
         addr, size = funcs[name]
         off = addr - entry["vram"] + header
-        want, got = retail[off:off + size], built[off:off + size]
+        end = off + size
+        if size <= 0 or off < header or end > len(retail) or end > len(built):
+            bad += 1
+            print(f"INVALID {name} ({size:#x} bytes at {addr:#010x}): invalid byte range")
+            continue
+        want, got = retail[off:end], built[off:end]
         same = want == got
         bad += not same
         print(f"{'OK  ' if same else 'DIFF'} {name} ({size:#x} bytes at {addr:#010x})")

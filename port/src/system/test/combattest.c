@@ -64,8 +64,18 @@ sBattleEntity* battleGetSlotStatusSub_currentBattleEntity;
 GameStateGear* battleGetSlotStatusSub_currentBattleEntityGear;
 sBattle800CDD40Sub* currentEntityBattleStats;
 u16 partySavedCommandEnabledBF[16];
+static sBattleMechaInitData nativeMechaInitData;
+sBattleMechaInitData* battleMechaInitData = &nativeMechaInitData;
+u8 targetsPerPriority[12];
+u8 numValidTarget;
+u8 getEntityToFace(u8 attacker);
+u8 selectNewSlotByDirection(u8 inputSlot, u8 direction);
+void removeBattleCursorDuringAttack(u8 attacker);
 
-/* Story battle fixture: mirror stats and logging are inactive. */
+/* Story battle fixture: arena routing, mirror stats and logging are inactive. */
+int pcArenaRosterEnemyTeams(void) { return 0; }
+int pcArenaRosterMixed(void) { return 0; }
+int pcArenaRosterSide(int entity) { (void)entity; return 0; }
 int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
 sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) {
     (void)entity;
@@ -73,10 +83,112 @@ sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) {
     abort();
 }
 void pcVersusSpeedLog(int entity, int wait) { (void)entity; (void)wait; }
+u8 pcBattleCharacter(u32 entity) { (void)entity; return 0; }
+
+/* Omit presentation callbacks, including those defined in linked battle objects. */
+void __wrap_freeBattleVar1_AE(void) {}
+void __wrap_freeBattleVar1_96(void) {}
+void __wrap_removeTargetSelectionCursors(void) {}
+void updateCharacterBlinkingTask(u16 mask) { (void)mask; }
+void setCameraVisibleEntities(s32 mask) { (void)mask; }
+void removeBillyWindow(u8 entity, u8 mode) { (void)entity; (void)mode; }
 
 static int zeroWaitJitter;
 int __real_rand(void);
 int __wrap_rand(void) { return zeroWaitJitter ? 4 : __real_rand(); }
+
+static int attackTargetEligibility(void) {
+    enum { ATTACKER = 0, FIRST = 3, EMPTY, HIDDEN, KO, BLOCKED, SECOND };
+    enum { ATTACKER_POSITION = 0, TARGET_POSITION = 1, BLOCKED_POSITION = 2 };
+
+    memset(&battleEntities, 0, sizeof(battleEntities));
+    memset(&isBattleSlotFilled, 0, sizeof(isBattleSlotFilled));
+    memset(battleVisualEntities, 0, sizeof(battleVisualEntities));
+    memset(apConfigArray, 0, sizeof(apConfigArray));
+    memset(&nativeMechaInitData, 0, sizeof(nativeMechaInitData));
+    memset(targetsPerPriority, 0xa5, sizeof(targetsPerPriority));
+    numValidTarget = 0xa5;
+
+    isBattleSlotFilled.m0_isBattleSlotFilled[ATTACKER] = 1;
+    battleVisualEntities[ATTACKER].m0_positionSlot = ATTACKER_POSITION;
+    for (int slot = FIRST; slot <= SECOND; slot++) {
+        isBattleSlotFilled.m0_isBattleSlotFilled[slot] = slot != EMPTY;
+        battleVisualEntities[slot].m0_positionSlot = TARGET_POSITION;
+        battleEntities.m0_entities[slot].m0_base.m4C_HP = 100;
+    }
+    battleVisualEntities[HIDDEN].m3_hidden = 1;
+    battleEntities.m0_entities[KO].m0_base.m4C_HP = 0;
+    battleEntities.m0_entities[KO].m0_base.m7C_statusFlags[0] = 0x8000;
+    battleVisualEntities[BLOCKED].m0_positionSlot = BLOCKED_POSITION;
+    nativeMechaInitData.m140_jumpPaths[ATTACKER_POSITION][BLOCKED_POSITION][0] = 1;
+
+    CHECK(getEntityToFace(ATTACKER) == FIRST);
+    CHECK(numValidTarget == 2);
+    CHECK(targetsPerPriority[0] == FIRST);
+    CHECK(targetsPerPriority[1] == SECOND);
+    for (size_t i = 2; i < sizeof(targetsPerPriority); i++) {
+        CHECK(targetsPerPriority[i] == 0xff);
+    }
+    return 0;
+}
+
+static int attackTargetDirection(void) {
+    enum { ATTACKER = 0, FIRST = 3, HIDDEN, NEAR, EDGE };
+    const s16 positions[] = {0, 10, 20, 30};
+
+    memset(&battleEntities, 0, sizeof(battleEntities));
+    memset(&isBattleSlotFilled, 0, sizeof(isBattleSlotFilled));
+    memset(battleVisualEntities, 0, sizeof(battleVisualEntities));
+    memset(apConfigArray, 0, sizeof(apConfigArray));
+    memset(&nativeMechaInitData, 0, sizeof(nativeMechaInitData));
+    memset(targetsPerPriority, 0xa5, sizeof(targetsPerPriority));
+    numValidTarget = 0xa5;
+
+    isBattleSlotFilled.m0_isBattleSlotFilled[ATTACKER] = 1;
+    for (int slot = FIRST; slot <= EDGE; slot++) {
+        isBattleSlotFilled.m0_isBattleSlotFilled[slot] = 1;
+        battleVisualEntities[slot].mA_X = positions[slot - FIRST];
+        battleEntities.m0_entities[slot].m0_base.m4C_HP = 100;
+    }
+    battleVisualEntities[HIDDEN].m3_hidden = 1;
+    /* Put the farthest target first in the real list to exercise distance selection. */
+    battleEntities.m0_entities[EDGE].m0_base.m4C_HP = 50;
+    CHECK(getEntityToFace(ATTACKER) == EDGE);
+    CHECK(numValidTarget == 3);
+    CHECK(selectNewSlotByDirection(FIRST, 0) == NEAR);
+    CHECK(selectNewSlotByDirection(NEAR, 0) == EDGE);
+    CHECK(selectNewSlotByDirection(EDGE, 0) == EDGE);
+    return 0;
+}
+
+static int attackTargetHandoff(void) {
+    enum { ATTACKER = 0, STORED = 3, SELECTED = 5, NEXT = 6 };
+    sBattleVar48* entry = &battleCurrentDamages[0];
+
+    memset(&nativeBattleVars, 0, sizeof(nativeBattleVars));
+    memset(battleCurrentDamages, 0, sizeof(battleCurrentDamages));
+    entry->m23_battleEntityIndex = 0xff;
+    nativeBattleVars.m0_entityMenus[ATTACKER].m3C_currentTarget = STORED;
+    nativeBattleVars.m2E8_currentTarget = SELECTED;
+
+    removeBattleCursorDuringAttack(ATTACKER);
+    CHECK(nativeBattleVars.m2E9_targetConfirmed == 1);
+    CHECK(nativeBattleVars.m0_entityMenus[ATTACKER].m3C_currentTarget == SELECTED);
+    CHECK(nativeBattleVars.m2DA_indexInBattleVar48 == 1);
+    CHECK(entry->m47_battleAnimationToPlay == 0xfd);
+    CHECK(entry->m23_battleEntityIndex == ATTACKER);
+    CHECK(entry->m16_targetBitMask == (1u << SELECTED));
+
+    nativeBattleVars.m2E8_currentTarget = NEXT;
+    removeBattleCursorDuringAttack(ATTACKER);
+    CHECK(nativeBattleVars.m0_entityMenus[ATTACKER].m3C_currentTarget == SELECTED);
+    CHECK(nativeBattleVars.m2DA_indexInBattleVar48 == 1);
+    CHECK(entry->m16_targetBitMask == (1u << SELECTED));
+
+    memset(&nativeBattleVars, 0, sizeof(nativeBattleVars));
+    memset(battleCurrentDamages, 0, sizeof(battleCurrentDamages));
+    return 0;
+}
 
 static int initialWait(void) {
     enum { FOOT = 0, GEAR = 1, ENEMY = 3 };
@@ -479,6 +591,9 @@ int main(int argc, char** argv) {
         CHECK(pcGameplayEnemyScriptValue(5, 0, 4, 100, 0) == 100);
         CHECK(turnEligibility() == 0);
         CHECK(initialWait() == 0);
+        CHECK(attackTargetEligibility() == 0);
+        CHECK(attackTargetDirection() == 0);
+        CHECK(attackTargetHandoff() == 0);
 #endif
     }
     printf("combat %s: %d checks passed\n", argv[2], checks);
