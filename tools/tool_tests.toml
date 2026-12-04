@@ -67,6 +67,10 @@ file = "test_variant_diff.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_share_symbols.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_progress.py"
 run = "tool-tests"
 

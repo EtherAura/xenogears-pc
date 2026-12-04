@@ -50,6 +50,23 @@ static void checkShoulderRepress(unsigned shoulder, const int* requests, const i
     }
 }
 
+static void checkShoulderHandoff(unsigned firstShoulder, unsigned secondShoulder) {
+    const unsigned samples[] = {SEL | firstShoulder, SEL | secondShoulder, SEL | secondShoulder, 0};
+
+    statePad(0);
+    for (int i = 0; i < (int)(sizeof(samples) / sizeof(samples[0])); i++) {
+        const int previousSaves = saves;
+        const int previousLoads = loads;
+        const int expectedSaves = i < 2 && samples[i] == (SEL | R1);
+        const int expectedLoads = i < 2 && samples[i] == (SEL | L1);
+
+        statePad(samples[i]);
+        CHECK(saves - previousSaves == expectedSaves);
+        CHECK(loads - previousLoads == expectedLoads);
+        if (expectedSaves || expectedLoads) CHECK(lastSlot == 7);
+    }
+}
+
 int main(void) {
     SDL_setenv_unsafe("XG_SETTINGS", "none", 1);
     SDL_unsetenv_unsafe("XG_STATE_BUTTONS");
@@ -111,6 +128,10 @@ int main(void) {
     stateButtonsSet(1);
     checkShoulderRepress(R1, &saves, &loads);
     checkShoulderRepress(L1, &loads, &saves);
+
+    /* Changing shoulders with Select held fires the new chord immediately. */
+    checkShoulderHandoff(R1, L1);
+    checkShoulderHandoff(L1, R1);
 
     printf(failures ? "statepadtest: %d FAILED\n" : "statepadtest: ok\n", failures);
     return failures != 0;

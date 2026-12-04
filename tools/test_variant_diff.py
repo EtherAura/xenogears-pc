@@ -124,6 +124,26 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(V.diff_runs(a, bytes(b)), [(4, 7), (40, 41)])
 
 
+class SyntheticModuleTests(unittest.TestCase):
+    def test_shorter_module_keeps_prefix_edit(self):
+        layout = V.Layout("synthetic", "synthetic")
+        layout.ok = True
+        layout.sections = [(0, 4, ".rodata", "synthetic"), (4, 4, ".data", "synthetic")]
+        layout._sec_starts = [0, 4]
+        layout._starts = []
+
+        rec = V.compare_module("synthetic", {"vram": 0}, b"abcdefgh", b"abcXef",
+                               layout, V.PortCopies(None), want_asm=False)
+
+        self.assertEqual(rec["status"], "resized")
+        self.assertEqual(rec["retail_size"], 8)
+        self.assertEqual(rec["variant_size"], 6)
+        self.assertIsNone(rec["appended"])
+        self.assertEqual(rec["functions"], [])
+        self.assertEqual([(row["section"], row["offset"], row["bytes"]) for row in rec["data"]],
+                         [(".rodata", 3, 1)])
+
+
 @unittest.skipUnless((ROOT / "disc/us/battle.bin").is_file() and (ROOT / "build/us/battle.elf").is_file(),
                      "needs disc/us/battle.bin (tools/extract.py) and build/us/battle.elf (ninja)")
 class ModuleTests(unittest.TestCase):

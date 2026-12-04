@@ -43,6 +43,8 @@ Checks:
            description reach the index; the fixture's tables are scripted and cannot see it).
   audio    the Search index puts Latency ceiling and Output on the Audio root page and keeps
            all four Japanese audio rows in their submenu.
+  VSync    Display > Advanced previews and selects the saved wait mode, calls the setter once
+           when changed, and reloads the synthetic preference written by the setter stub.
 
 Negative controls: the fixture over a copy of a production file with one change must build, run to
 the end, and fail the named check (a control that does not build or run is a failure):
@@ -82,6 +84,11 @@ static std::map<size_t, std::vector<std::string>> entriesOf;
 static std::string holdPreview, holdSelected;
 static bool holdCombo;
 static int holdClick = -1, holdItem;
+static std::string waitPreview;
+static std::vector<std::string> waitSelected;
+static std::vector<int> waitRequests;
+static bool waitCombo;
+static int waitClick = -1, waitItem;
 #ifdef MODE_PROBE
 static bool pressEnter, modeCombo;
 static int modeClick = -1, modeItem;
@@ -105,6 +112,8 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
 #else
     holdCombo = drawn() && strcmp(id, "##text_hold_fast") == 0;
     if (holdCombo) holdPreview = preview;
+    waitCombo = drawn() && strcmp(id, "##vsync_wait") == 0;
+    if (waitCombo) waitPreview = preview;
     return drawn();
 #endif
 }
@@ -114,10 +123,14 @@ bool comboItem(const char* label, bool selected) {
 #else
     if (drawn()) entriesOf[menu::opt::entries.size() - 1].push_back(label);
     if (holdCombo && selected) holdSelected = label;
+    if (waitCombo) {
+        if (selected) waitSelected.push_back(label);
+        return waitItem++ == waitClick;
+    }
     return holdCombo && holdItem++ == holdClick;
 #endif
 }
-void endCombo() { holdCombo = false; }
+void endCombo() { holdCombo = waitCombo = false; }
 }
 namespace ImGui {
 bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) {
@@ -146,6 +159,14 @@ const char* portraitBattlePackSelected(void) { return "original"; }
 int touchMode(void) { return 2; }
 int perfectWorksOnDisc(void) { return 1; }
 int regionalCaptionsAvailable(void) { return 1; }
+int hwSpinWait(void) {
+    const char* value = settingsGet("vsync_wait");
+    return value && strcmp(value, "spin") == 0;
+}
+void hwSetSpinWait(int on) {
+    waitRequests.push_back(on);
+    settingsSet("vsync_wait", on ? "spin" : "sleep");
+}
 #ifdef MODE_PROBE
 const PortDataReport* portDataReport(void) { static PortDataReport report{}; return &report; }
 const char* gameTextOtherRegion(void) {
@@ -228,12 +249,16 @@ int main(int argc, char** argv) {
     return modeProbe(argc == 2 ? atoi(argv[1]) : -1);
 #endif
     if (argc == 3 && strcmp(argv[1], "--hold") == 0) holdClick = atoi(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "--vsync-wait") == 0) waitClick = atoi(argv[2]);
     // The index, as the Search page makes it (a query matching no row: the filtered pass draws none).
     snprintf(query, sizeof query, "%s", "\x01");
     menu::drawSection(menu::SEARCH);
     const char* storedHold = settingsGet("text_hold_fast");
     printf("hold\t%s\t%s\t%d\t%s\n", holdPreview.c_str(), holdSelected.c_str(), pcGameplayTextHold(),
            storedHold ? storedHold : "");
+    printf("wait-preview\t%s\n", waitPreview.c_str());
+    for (const auto& label : waitSelected) printf("wait-selected\t%s\n", label.c_str());
+    for (int request : waitRequests) printf("wait-request\t%d\n", request);
     for (size_t i = 0; i < entries.size(); i++) {
         const Entry& e = entries[i];
         std::string items;
@@ -377,6 +402,7 @@ class Records:
         self.rows, self.specs, self.presets, self.defaults, self.known = [], {}, [], [], {}
         self.updater = False
         self.hold = []
+        self.wait_preview, self.wait_selected, self.wait_requests = [], [], []
         for line in out.splitlines():
             f = line.split("\t")
             if f[0] == "row" and len(f) == 7:
@@ -397,6 +423,12 @@ class Records:
                 self.updater = f[1] == "1"
             elif f[0] == "hold" and len(f) == 5:
                 self.hold = f[1:]
+            elif f[0] == "wait-preview" and len(f) == 2:
+                self.wait_preview.append(f[1])
+            elif f[0] == "wait-selected" and len(f) == 2:
+                self.wait_selected.append(f[1])
+            elif f[0] == "wait-request" and len(f) == 2:
+                self.wait_requests.append(int(f[1]))
 
 
 def other_label_check(rec: Records, calls: list[Call], check) -> None:
@@ -604,9 +636,9 @@ def main() -> int:
             raise fx.Broken(f"building ui_buildinfo in {build_dir} failed:\n{(p.stdout + p.stderr)[-2000:]}")
         fixtures = fx.Fixtures(build_dir, work)
 
-        def records(exe: Path, ini: str = "table.ini", click: int | None = None) -> Records:
+        def records(exe: Path, ini: str = "table.ini", *probe: str) -> Records:
             env = {"XG_SETTINGS": str(work / ini), "PATH": "/usr/bin:/bin"}
-            args = sorted(others) if click is None else ["--hold", str(click)]
+            args = probe or sorted(others)
             p = fx.run([exe, *args], 120, env=env)
             if p.returncode != 0:
                 raise fx.Broken(f"{exe.parent.name}: exit {p.returncode}\n{p.stdout[-800:]}{p.stderr[-800:]}")
@@ -637,12 +669,29 @@ def main() -> int:
         (work / ini).write_text("text_hold_fast=1\n", encoding="utf-8")
         previous = ("Instant", "1")
         for index, (label, value) in enumerate(HOLD_CHOICES):
-            written = records(exe, ini, index).hold
+            written = records(exe, ini, "--hold", str(index)).hold
             reloaded = records(exe, ini).hold
             check(written == [previous[0], previous[0], value, value] and reloaded == [label, label, value, value],
                   f"hold dropdown: {previous[0]} selects {label}, writes {value} and reloads",
                   f"write: {written}; reload: {reloaded}")
             previous = (label, value)
+        waits = [("sleep", "Sleep between frames"), ("spin", "Spin (steady clock)")]
+        for index, (value, label) in enumerate(waits):
+            target = 1 - index
+            new_value, new_label = waits[target]
+            for case, click, requests, stored in (("idle", -1, [], value),
+                                                  ("change", target, [target], new_value)):
+                ini = f"vsync-{value}-{case}.ini"
+                (work / ini).write_text(f"vsync_wait={value}\n", encoding="utf-8")
+                observed = records(exe, ini, "--vsync-wait", str(click))
+                actual = (observed.wait_preview, observed.wait_selected, observed.wait_requests, fx.keys(work / ini))
+                check(actual == ([label], [label], requests, {"vsync_wait": stored}),
+                      f"VSync wait {value} {case}: preview, selected item, setter requests and saved value",
+                      repr(actual))
+            reloaded = records(exe, ini, "--vsync-wait", "-1")
+            actual = (reloaded.wait_preview, reloaded.wait_selected, reloaded.wait_requests, fx.keys(work / ini))
+            check(actual == ([new_label], [new_label], [], {"vsync_wait": new_value}),
+                  f"VSync wait {value} to {new_value}: fresh process reloads the saved choice", repr(actual))
         text = OPTIONS.read_text(encoding="utf-8")
         begin, clear = text.find('ImGui::Begin("##settings index"'), text.find("PushStyleVar(ImGuiStyleVar_Alpha, 0.0f)")
         check(0 <= begin < clear, "index: the Search page's index window is begun before it turns transparent "
