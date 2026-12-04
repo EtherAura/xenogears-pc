@@ -135,6 +135,33 @@ def expected_files(build: Path) -> tuple[str, set[str]]:
 
 
 def plan_check(files: set[str], need: set[str], allowed: set[str], where: str) -> None:
+    """Check that the payload contains all required paths and only allowed paths.
+
+    >>> from contextlib import redirect_stdout
+    >>> from unittest.mock import patch
+    >>> executable = "usr/bin/example"
+    >>> manual = "usr/share/doc/example/README"
+    >>> extra = "usr/share/example/extra.txt"
+    >>> complete = {executable, manual}
+
+    >>> checks = Checks()
+    >>> with patch.dict(plan_check.__globals__, check=checks), redirect_stdout(io.StringIO()):
+    ...     plan_check(complete, complete, complete, "synthetic payload")
+    >>> checks.failures
+    []
+
+    >>> checks = Checks()
+    >>> with patch.dict(plan_check.__globals__, check=checks), redirect_stdout(io.StringIO()):
+    ...     plan_check(complete - {manual}, complete, complete, "synthetic payload")
+    >>> len(checks.failures) == 1 and manual in checks.failures[0]
+    True
+
+    >>> checks = Checks()
+    >>> with patch.dict(plan_check.__globals__, check=checks), redirect_stdout(io.StringIO()):
+    ...     plan_check(complete | {extra}, complete, complete, "synthetic payload")
+    >>> len(checks.failures) == 1 and extra in checks.failures[0]
+    True
+    """
     check(need <= files, f"{where}: the one executable, its desktop entry and icon, both engines' state schemas and "
                          f"the licences ({sorted(need - files) or 'all there'})")
     check(files <= allowed, f"{where}: nothing else, so no game data and no executable of one engine alone "

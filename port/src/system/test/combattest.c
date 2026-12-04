@@ -1,4 +1,4 @@
-/* Exercise the real loader: fresh enemies only, never party or source data. */
+/* Exercise the real battle loader, combat stats, and turn scheduler. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -6,6 +6,7 @@
 #include "battle/battle.h"
 #include "battle_loader/battle_loader.h"
 #include "pc_gameplay.h"
+#include "pc_perfectworks.h"
 #include "system/gameplay.h"
 #include "test/env.h"
 
@@ -52,6 +53,47 @@ sApStruct apConfigArray[11];
 u8 healWhileOnGear;
 u16 bitmaskCharacter[16] = {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768};
 void applyChangeToHpOrMp(u8);
+BattleSlotTicks battleSlotStatusVar0;
+u8 isEntityReadyForBattle[11];
+u8 makeBattleTimeProgress;
+void battleTimeProgress(void);
+
+static int turnEligibility(void) {
+    enum { NORMAL, HALF_SPEED, BLOCKED, READY, DISABLED };
+    const s16 waits[][11] = {
+        {1, 1, 1, 7, 9},
+        {0, 1, 1, 7, 9},
+        {0, 0, 1, 7, 9},
+    };
+    const u8 ready[][11] = {
+        {0, 0, 0, 1, 0xff},
+        {1, 0, 0, 1, 0xff},
+        {1, 1, 0, 1, 0xff},
+    };
+    const s16 halfSpeedToggle[] = {0, 1, 0};
+
+    /* No Perfect Works parts are detected in this fixture. */
+    CHECK(!pcPerfectWorks(PW_BOOSTER));
+    memset(&battleEntities, 0, sizeof(battleEntities));
+    memset(&isBattleSlotFilled, 0, sizeof(isBattleSlotFilled));
+    memset(&battleSlotStatusVar0, 0, sizeof(battleSlotStatusVar0));
+    for (int i = NORMAL; i <= DISABLED; i++) {
+        isBattleSlotFilled.m0_isBattleSlotFilled[i] = 1;
+    }
+    memcpy(battleSlotStatusVar0.m16_numTicksBeforeReady, waits[0], sizeof waits[0]);
+    memcpy(isEntityReadyForBattle, ready[0], sizeof ready[0]);
+    battleEntities.m0_entities[HALF_SPEED].m0_base.m7C_statusFlags[0] = 0x1000;
+    battleEntities.m0_entities[BLOCKED].m0_base.m7C_statusFlags[0] = 0x80;
+
+    for (int call = 0; call < 3; call++) {
+        makeBattleTimeProgress = call != 0;
+        battleTimeProgress();
+        CHECK(memcmp(battleSlotStatusVar0.m16_numTicksBeforeReady, waits[call], sizeof waits[call]) == 0);
+        CHECK(memcmp(isEntityReadyForBattle, ready[call], sizeof ready[call]) == 0);
+        CHECK(battleSlotStatusVar0.m2C_battleSlotHalfSpeedToggle[HALF_SPEED] == halfSpeedToggle[call]);
+    }
+    return 0;
+}
 
 static int nativeHp(void) {
     const unsigned bases[] = {1, 16383, 16384, 32767, 32768, 50000, 65535};
@@ -376,6 +418,7 @@ int main(int argc, char** argv) {
             CHECK(pcGameplayEnemyScriptValue(5, 1, field, 300, 1) == 300);
         }
         CHECK(pcGameplayEnemyScriptValue(5, 0, 4, 100, 0) == 100);
+        CHECK(turnEligibility() == 0);
 #endif
     }
     printf("combat %s: %d checks passed\n", argv[2], checks);

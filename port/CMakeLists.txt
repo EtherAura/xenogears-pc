@@ -555,10 +555,11 @@ xg_gameplay_code(gameplay_pwb_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/
     "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/pwb_battle.c")
 set(XG_PW_TEST_PORT src/system/perfectworks.c src/system/pwsig.c)
 
-# Enemy stats at battle load and their native HP damage/healing paths.
+# Enemy stats at battle load, native HP damage/healing, and turn eligibility.
 xg_gameplay_code(gameplay_combat_code "${XG_GAME_ROOT}/src/battle_loader/bld_801E4048.c"
     "${XG_GAME_ROOT}/src/battle/b_80085350.c" "${XG_GAME_ROOT}/src/battle/b_80089B50.c"
-    "${XG_GAME_ROOT}/src/battle/b_80079674.c" "${XG_GAME_ROOT}/src/battle/b_800769E8.c")
+    "${XG_GAME_ROOT}/src/battle/b_80079674.c" "${XG_GAME_ROOT}/src/battle/b_800769E8.c"
+    "${XG_GAME_ROOT}/src/battle/b_80070E2C.c")
 xg_gameplay_test(gameplay_combattest SOURCES src/system/test/combattest.c PORT ${XG_PW_TEST_PORT}
     GAME gameplay_combat_code gameplay_pwb_code)
 
