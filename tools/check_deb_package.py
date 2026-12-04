@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the PC port's Debian package (port/cmake/deb.cmake) without game data.
+r"""Check the PC port's Debian package (port/cmake/deb.cmake) without game data.
 
     python tools/check_deb_package.py --ver us                  # configure, build, cpack, inspect
     python tools/check_deb_package.py --ver us --settings-only  # the CPack settings only (no build)
@@ -27,6 +27,22 @@
    failure (for the release builder).
 
 Nothing is installed or launched. Exit status 1 on any failure.
+
+The desktop entry's ordinary Icon key must name the icon installed by CMake.
+
+>>> from configparser import ConfigParser
+>>> port = ROOT / "port"
+>>> rules = (port / "cmake/deb.cmake").read_text(encoding="utf-8")
+>>> desktop, = re.findall(
+...     r'^\s*install\(FILES "\$\{CMAKE_CURRENT_SOURCE_DIR\}/([^"]+)"'
+...     r'\s+DESTINATION share/applications\s*\)', rules, re.M)
+>>> icon, = re.findall(
+...     r'^\s*install\(FILES "\$\{CMAKE_CURRENT_SOURCE_DIR\}/([^"]+)"'
+...     r'\s+DESTINATION share/icons/hicolor/scalable/apps\s*\)', rules, re.M)
+>>> entry = ConfigParser(interpolation=None, delimiters=("=",), default_section="")
+>>> entry.optionxform = str
+>>> entry.read_string((port / desktop).read_text(encoding="utf-8"))
+>>> assert entry["Desktop Entry"]["Icon"] == Path(icon).stem
 """
 from __future__ import annotations
 
