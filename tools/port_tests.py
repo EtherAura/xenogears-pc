@@ -755,6 +755,8 @@ class Runner:
         self.run("pad_profiletest-ini", b / "pad_profiletest", d, "ini", target="pad_profiletest")
         d = self.scratch("pad_camera", "pad_profiletest-camera")
         self.run("pad_profiletest-camera", b / "pad_profiletest", d, "camera", target="pad_profiletest")
+        d = self.scratch("pad_keyboard", "pad_profiletest-keyboard")
+        self.run("pad_profiletest-keyboard", b / "pad_profiletest", d, "keyboard", target="pad_profiletest")
 
         for t in ("texturepacktest", "glyphtest", "portraitpacktest", "celgputest"):
             d = self.scratch(t, t, f"{t}-reload")

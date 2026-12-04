@@ -1,4 +1,5 @@
 /* Exercise native equipment, item, save and battle paths for original-game fixes. */
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,6 +50,66 @@ static int checks;
 
 #ifndef _WIN32
 void computeShopPreviewStats(MenuContext_330*, u8);
+
+static int testAccessoryPreview(void) {
+    enum { CURRENT = 1, OTHER = 2, CANDIDATE = 3, ACCESSORY_KIND = 2 };
+    MenuWeaponStats weapons[2] = {0};
+    MenuAccessoryStats characterAccessories[CANDIDATE + 1] = {
+        [CURRENT] = { .m8_defence = 2 },
+        [OTHER] = { .m8_defence = 3 },
+        [CANDIDATE] = { .m8_defence = 7 },
+    };
+    MenuContext_330 itemData = {
+        .m0_weaponStats = weapons,
+        .m4_accessoryData = characterAccessories,
+    };
+    MenuContext_33C drawFlags = { .m30_partyMemberId = {0, 0xFF, 0xFF} };
+    MenuContext fixture = { .m330_itemData = &itemData, .m33C_drawFlags = &drawFlags };
+    MenuContext* savedMenu = gMenuContext;
+    GameState savedState = gameState;
+    u8 savedCandidate = equipCandidateIds[0];
+    GameStateCharacter* character = &gameState.m26C_party[0];
+    const u8 expectedAccessories[] = {OTHER, CANDIDATE, 0};
+    const size_t inventoryStart = offsetof(GameState, m1D38_inventory1Counts);
+    const size_t inventorySize = offsetof(GameState, m22B0) - inventoryStart;
+
+    CHECK(!pcGameplayOriginalBugFixes());
+    gMenuContext = &fixture;
+    memset(&gameState, 0, sizeof(gameState));
+    character->m59_defence = 20;
+    character->m6A_weaponModifier[0] = 1;
+    character->m6F_equipment[0] = 1;
+    character->m74_accessorySlots[0] = OTHER;
+    character->m74_accessorySlots[1] = CURRENT;
+    gameState.m1EC8_inventory2Ids[0] = CANDIDATE;
+    gameState.m1E00_inventory2Counts[0] = 2;
+    gameState.m1EC8_inventory2Ids[1] = OTHER;
+    gameState.m1E00_inventory2Counts[1] = 4;
+
+    setupStatusMenuForCharacter1(&itemData, 0);
+    setupStatusMenuForCharacter2(&itemData, 0);
+    CHECK(itemData.mB8_computedStats[2] == 25);
+    GameState beforePreview = gameState;
+
+    equipCandidateIds[0] = CANDIDATE;
+    setEquipmentSlotItem(0, ACCESSORY_KIND, 0, 0, 0, 0);
+    setupStatusMenuForCharacter1(&itemData, 0);
+    setupStatusMenuForCharacter2(&itemData, 0);
+    CHECK(itemData.mB8_computedStats[2] == 30);
+    CHECK(!memcmp(character->m74_accessorySlots, expectedAccessories, sizeof(expectedAccessories)));
+    CHECK(!memcmp(character->m6A_weaponModifier, beforePreview.m26C_party[0].m6A_weaponModifier,
+                  sizeof(character->m6A_weaponModifier)));
+    CHECK(!memcmp(character->m6F_equipment, beforePreview.m26C_party[0].m6F_equipment,
+                  sizeof(character->m6F_equipment)));
+    CHECK(!memcmp((const u8*)&gameState + inventoryStart,
+                  (const u8*)&beforePreview + inventoryStart, inventorySize));
+
+    equipCandidateIds[0] = savedCandidate;
+    gameState = savedState;
+    gMenuContext = savedMenu;
+    puts("Ordinary accessory preview: defence 25 to 30, only selected equipment slot changed, inventory unchanged");
+    return 0;
+}
 
 #if !VERSION_JP
 u8 swapEquippedItem(u8, u8, u8, u8);
@@ -1293,6 +1354,7 @@ int main(int argc, char** argv) {
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "off"); CHECK(!pcGameplayOriginalBugFixes());
 #ifndef _WIN32
         CHECK(testFieldItemHealingOff() == 0);
+        CHECK(testAccessoryPreview() == 0);
 #if !VERSION_JP
         CHECK(testAccessoryBlankConfirm() == 0);
 #endif

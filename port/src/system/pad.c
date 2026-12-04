@@ -1106,8 +1106,7 @@ void pcPadAttackPositions(int positions[4]) {
     }
 }
 
-static u16 readKeyboard(void) {
-    const bool* keys = SDL_GetKeyboardState(NULL);
+Uint16 padKeyboardButtons(const bool* keys) {
     u16 buttons = 0;
 
     if (keys == NULL) {
@@ -1123,6 +1122,10 @@ static u16 readKeyboard(void) {
         }
     }
     return buttons;
+}
+
+static u16 readKeyboard(void) {
+    return padKeyboardButtons(SDL_GetKeyboardState(NULL));
 }
 
 /* The free field camera's input (port/src/system/freecam.c): the right stick (a gamepad's,

@@ -1,6 +1,6 @@
 /* Real SDL virtual devices exercise profile persistence and input boundaries.
  * Run write, read, script and script2 in separate processes, with the same
- * directory; ini runs alone, in a directory of its own. */
+ * directory; ini and keyboard each use their own directory. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -100,6 +100,36 @@ int main(int argc, char** argv) {
     char path[1200];
     snprintf(path, sizeof(path), "%s/settings.ini", argv[1]);
     testSetEnv("XG_SETTINGS", path);
+    if (strcmp(argv[2], "keyboard") == 0) {
+        const struct {
+            bool backspace;
+            bool rightShift;
+            Uint16 buttons;
+        } samples[] = {
+            {false, false, 0x0000},
+            {true,  false, 0x0100},
+            {true,  true,  0x0100},
+            {false, true,  0x0100},
+            {false, false, 0x0000},
+            {false, true,  0x0100},
+            {true,  true,  0x0100},
+            {true,  false, 0x0100},
+            {false, false, 0x0000},
+        };
+        bool keys[SDL_SCANCODE_COUNT] = {0};
+        for (size_t i = 0; i < SDL_arraysize(samples); i++) {
+            keys[SDL_SCANCODE_BACKSPACE] = samples[i].backspace;
+            keys[SDL_SCANCODE_RSHIFT] = samples[i].rightShift;
+            Uint16 buttons = padKeyboardButtons(keys);
+            if (buttons != samples[i].buttons) {
+                fprintf(stderr, "keyboard sample %zu: expected 0x%04x, got 0x%04x\n",
+                        i + 1, (unsigned)samples[i].buttons, (unsigned)buttons);
+            }
+            CHECK(buttons == samples[i].buttons);
+        }
+        printf("pad keyboard (%s): %d checks passed\n", argv[2], checks);
+        return 0;
+    }
     if (strncmp(argv[2], "script", 6) == 0) {
         snprintf(path, sizeof(path), "%s/input.pad", argv[1]);
         FILE* f = fopen(path, "w");

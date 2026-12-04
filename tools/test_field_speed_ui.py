@@ -498,6 +498,23 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
     s = play(exe, ini, ["state"], kind)[0]
     check(num(s, "field", "battle", "changedF") == (2, 2, 1), "registry: a new process reads field 2x, battle 2x, marked changed")
 
+    ini.write_text(ini.read_text().replace("\nfield_speed=2\n", "\nfield_speed=4\n"))
+    play(exe, ini, ["savemine"], kind)
+    mine = keys(ini).get("preset_mine", "").split(";")
+    field_pairs = [pair for pair in mine if pair.startswith("field_speed=")]
+    check(field_pairs == ["field_speed=4"] and "battle_speed=2" in mine,
+          "registry: resaving My setup stores exactly one field_speed=4 pair and keeps battle_speed=2",
+          f"preset_mine has {[pair for pair in mine if 'speed' in pair]}")
+
+    ini.write_text(ini.read_text().replace("\nfield_speed=4\n", "\nfield_speed=1\n"))
+    r = play(exe, ini, ["preset=My setup"], kind)[0]
+    k = keys(ini)
+    check("Field speed: 1x -> 4x" in r["lines"]
+          and num(r, "field", "fieldSets", "fieldLast", "battle", "battleSets") == (4, 1, 4, 2, 0)
+          and k.get("field_speed") == "4" and k.get("battle_speed") == "2",
+          "registry: applying resaved My setup lists Field speed: 1x -> 4x, sets field once to 4x and leaves battle at 2x",
+          f"{r}; file field_speed={k.get('field_speed')}, battle_speed={k.get('battle_speed')}")
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
