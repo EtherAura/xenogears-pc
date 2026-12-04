@@ -13,7 +13,10 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from contextlib import redirect_stderr
 from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import state_trusted_schemas as ts  # noqa: E402
@@ -28,6 +31,59 @@ def check(ok, what):
     if not ok:
         failures += 1
         print(f"FAIL {what}")
+
+
+def check_release(tmp, packed, other):
+    repo = "example/test"
+    cache = tmp / "cache"
+    package = "xg-windows-x64.zip"
+    empty_package = "empty-windows-x64.zip"
+    views = {
+        "draft": (0, f"notes.txt\n{package}\n", ""),
+        "missing": (1, "", "release not found"),
+        "unsupported": (0, "notes.txt\n", ""),
+        "empty": (0, f"{empty_package}\n", ""),
+    }
+
+    def run_gh(args, **kwargs):
+        tag = args[3]
+        if args == ["gh", "release", "view", tag, "-R", repo, "--json", "assets", "--jq", ".assets[].name"]:
+            return CompletedProcess(args, *views[tag])
+        folder = cache / tag / "assets"
+        asset = {"draft": package, "empty": empty_package}[tag]
+        if args != ["gh", "release", "download", tag, "-R", repo, "-p", asset, "-D", str(folder)]:
+            raise AssertionError(f"unexpected command: {args}")
+        with zipfile.ZipFile(folder / asset, "w") as archive:
+            if tag == "draft":
+                archive.writestr("schemas/original.xgschema", packed)
+                archive.writestr("schemas/enhanced.xgschema", other)
+                archive.writestr("copy/enhanced.xgschema", statecheck.schema_file(other))
+            else:
+                archive.writestr("notes.txt", "no schema")
+        return CompletedProcess(args, 0)
+
+    original = (*ts.identity(packed), "existing source")
+    new = (*ts.identity(other), f"draft {package}:enhanced.xgschema")
+    # An extra newline exposes any rewrite even when the parsed entries stay the same.
+    before = (ts.text_of([original]) + "\n").encode()
+    ts.LIST.write_bytes(before)
+
+    with patch.object(ts.subprocess, "run", side_effect=run_gh):
+        args = ["release", "--repo", repo, "--cache", str(cache)]
+        for tag, diagnostic in (
+            ("missing", "missing: could not read release"),
+            ("unsupported", "unsupported: no supported package assets"),
+            ("empty", f"empty {empty_package}: no .xgschema entries"),
+        ):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                result = ts.main([*args, "draft", tag])
+            check(result != 0, f"release fails when a valid tag precedes {tag}")
+            check(diagnostic in err.getvalue(), f"release identifies {tag} ({err.getvalue()!r})")
+            check(ts.LIST.read_bytes() == before, f"release preserves list bytes after {tag}")
+
+        check(ts.main([*args, "draft"]) == 0, "release imports a draft with one supported platform")
+        check(ts.read_list() == [new, original], "release merges schemas once and preserves first sources")
 
 
 def main() -> int:
@@ -45,7 +101,7 @@ def main() -> int:
     except ValueError:
         pass
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=ts.ROOT) as tmp:
         tmp = Path(tmp)
         ts.LIST = tmp / "list.h"
         (tmp / "a.xgschema").write_bytes(packed)
@@ -74,6 +130,7 @@ def main() -> int:
             check(False, "a line the tool did not write is refused")
         except SystemExit:
             pass
+        check_release(tmp, packed, other)
 
     print("test_state_trusted_schemas: " + (f"{failures} FAILED" if failures else "all checks passed"))
     return 1 if failures else 0

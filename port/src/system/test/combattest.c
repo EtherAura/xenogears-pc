@@ -5,6 +5,7 @@
 #include <string.h>
 #include "battle/battle.h"
 #include "battle_loader/battle_loader.h"
+#include "pc_arena.h"
 #include "pc_gameplay.h"
 #include "pc_perfectworks.h"
 #include "system/gameplay.h"
@@ -57,6 +58,64 @@ BattleSlotTicks battleSlotStatusVar0;
 u8 isEntityReadyForBattle[11];
 u8 makeBattleTimeProgress;
 void battleTimeProgress(void);
+void battleGetSlotStatus(u8* slotStatus);
+BattleBss_800CCCE8* pBattleEntities = &battleEntities;
+sBattleEntity* battleGetSlotStatusSub_currentBattleEntity;
+GameStateGear* battleGetSlotStatusSub_currentBattleEntityGear;
+sBattle800CDD40Sub* currentEntityBattleStats;
+u16 partySavedCommandEnabledBF[16];
+
+/* Story battle fixture: mirror stats and logging are inactive. */
+int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
+sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) {
+    (void)entity;
+    (void)gear;
+    abort();
+}
+void pcVersusSpeedLog(int entity, int wait) { (void)entity; (void)wait; }
+
+static int zeroWaitJitter;
+int __real_rand(void);
+int __wrap_rand(void) { return zeroWaitJitter ? 4 : __real_rand(); }
+
+static int initialWait(void) {
+    enum { FOOT = 0, GEAR = 1, ENEMY = 3 };
+    const s16 waits[] = {75, 93, 255, 111, 255, 255, 255, 255, 255, 255, 255};
+    u8 slotStatus[11];
+
+    /* Zeroed stat rows give both party members zero agility penalties. */
+    memset(&battleEntities, 0, sizeof(battleEntities));
+    memset(&isBattleSlotFilled, 0, sizeof(isBattleSlotFilled));
+    isBattleSlotFilled.m0_isBattleSlotFilled[FOOT] = 1;
+    isBattleSlotFilled.m0_isBattleSlotFilled[GEAR] = 1;
+    isBattleSlotFilled.m0_isBattleSlotFilled[ENEMY] = 1;
+    battleEntities.m0_entities[FOOT].m0_base.m5A_agility = 10;
+    battleEntities.m0_entities[GEAR].m15A_flags = 0x80;
+    battleEntities.m0_entities[GEAR].m0_base.m5A_agility = 12;
+    battleEntities.m0_entities[GEAR].mA4_gear.m98_agility = 8;
+    battleEntities.m0_entities[ENEMY].m0_base.m5A_agility = 6;
+
+    for (int i = 0; i < 11; i++) {
+        battleSlotStatusVar0.m0_battleSlotStatusVar0[i] = 20 + i;
+        battleSlotStatusVar0.m16_numTicksBeforeReady[i] = 40 + i;
+        battleSlotStatusVar0.m2C_battleSlotHalfSpeedToggle[i] = 1;
+        isEntityReadyForBattle[i] = 1;
+        slotStatus[i] = 0xa5;
+    }
+
+    zeroWaitJitter = 1;
+    battleGetSlotStatus(slotStatus);
+    zeroWaitJitter = 0;
+
+    for (int i = 0; i < 11; i++) {
+        CHECK(battleSlotStatusVar0.m0_battleSlotStatusVar0[i] == waits[i]);
+        CHECK(battleSlotStatusVar0.m16_numTicksBeforeReady[i] == waits[i]);
+        CHECK(battleSlotStatusVar0.m2C_battleSlotHalfSpeedToggle[i] == 0);
+        CHECK(isEntityReadyForBattle[i] == 0);
+        CHECK(slotStatus[i] == 0);
+    }
+    return 0;
+}
 
 static int turnEligibility(void) {
     enum { NORMAL, HALF_SPEED, BLOCKED, READY, DISABLED };
@@ -419,6 +478,7 @@ int main(int argc, char** argv) {
         }
         CHECK(pcGameplayEnemyScriptValue(5, 0, 4, 100, 0) == 100);
         CHECK(turnEligibility() == 0);
+        CHECK(initialWait() == 0);
 #endif
     }
     printf("combat %s: %d checks passed\n", argv[2], checks);

@@ -196,10 +196,13 @@ def release(tags: list[str], cache: Path, repo: str) -> int:
         view = subprocess.run(["gh", "release", "view", tag, "-R", repo, "--json", "assets", "--jq",
                                ".assets[].name"], capture_output=True, text=True)
         if view.returncode:
-            print(f"{tag}: no such release on {repo} ({view.stderr.strip()[-200:]}): left out")
-            continue
+            print(f"{tag}: could not read release on {repo} ({view.stderr.strip()[-200:]})", file=sys.stderr)
+            return 1
         listed = view.stdout.split()
         wanted = [a for a in listed if ASSETS.search(a)]
+        if not wanted:
+            print(f"{tag}: no supported package assets on {repo}", file=sys.stderr)
+            return 1
         for a in wanted:
             if not (folder / a).exists():
                 subprocess.run(["gh", "release", "download", tag, "-R", repo, "-p", a, "-D", str(folder)], check=True)
@@ -212,6 +215,9 @@ def release(tags: list[str], cache: Path, repo: str) -> int:
             h, d = identity(data)
             new.append((h, d, clean(name)))
             n += 1
+        if not n:
+            print(f"{what}: no .xgschema entries", file=sys.stderr)
+            return 1
         print(f"{path.name}: {n} schemas")
     out = merged(rows, new)
     LIST.write_text(text_of(out))
