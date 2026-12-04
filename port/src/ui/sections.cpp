@@ -2928,9 +2928,12 @@ struct DiscSetup {
 void presetsSection() {
     opt::beginPage("presets", PRESETS);
     opt::group(N_("Presets"));
-    opt::presetRows(false, setup.valid && !setup.accepted ? setup.first : nullptr);
-    opt::group(N_("Reset"));
-    opt::resetAllRow();
+    const bool simple = simpleSettings();
+    opt::presetRows(simple, setup.valid && !setup.accepted ? setup.first : nullptr);
+    if (!simple) {
+        opt::group(N_("Reset"));
+        opt::resetAllRow();
+    }
     opt::endPage();
 }
 
@@ -3208,7 +3211,22 @@ void menuLookRows() {
 
 void aboutRows(); // System's About group (below)
 
+void settingsModeRow() {
+    if (!row("Settings mode")) return;
+    static const char* const names[] = {N_("Simple"), N_("Advanced")};
+    const int current = simpleSettings() ? 0 : 1;
+    ImGui::BeginDisabled(opt::indexing() || opt::filtering());
+    const int chosen = opt::listChoice("##settings_mode", names, 2, current);
+    ImGui::EndDisabled();
+    if (chosen != current && !opt::indexing() && !opt::filtering()) {
+        settingsSet("menu_mode", chosen == 0 ? "simple" : "advanced");
+        settingsSave();
+        opt::opened();
+    }
+}
+
 void systemSection() {
+    const bool simple = simpleSettings();
     opt::beginPage("system", SYSTEM);
 
     opt::group(N_("Engine"));
@@ -3222,12 +3240,14 @@ void systemSection() {
 #endif
 
     opt::group(N_("This menu"));
+    settingsModeRow();
     menuLookRows();
 
     opt::group(N_("More system"));
-    if (opt::beginSubmenu("discs", N_("Discs and BIOS"), nullptr,
-                          N_("Configure your PS1 BIOS image, current disc, other disc and automatic disc swap."))) {
-        opt::group(N_("Discs and BIOS"));
+    const char* discs = simple ? N_("Discs") : N_("Discs and BIOS");
+    if (opt::beginSubmenu("discs", discs, nullptr, simple ? nullptr :
+                         N_("Configure your PS1 BIOS image, current disc, other disc and automatic disc swap."))) {
+        opt::group(discs);
 #ifdef __ANDROID__
         androidDiscRow();
         // The activity holds the choice and opens the file (XgActivity: a file chosen here, else none
@@ -3313,7 +3333,7 @@ void systemSection() {
                 warning("%s", line);
             }
         }
-        if (opt::settingRow("disc2", "disc_swap")) {
+        if (opt::settingRow("disc2", simple ? nullptr : "disc_swap")) {
             pathText(cdSwapPath(1), "None found: set the other disc's image");
 #ifdef __ANDROID__
             // The activity opens the file (the folder's images come from the loader; there is no
@@ -4455,6 +4475,7 @@ namespace {
 // A section's page (the Search page draws them all, filtered: no Extras, no
 // Search; options.h).
 void drawPage(int section) {
+    if (!settingsSectionVisible(section)) return;
     switch (section) {
     case PRESETS:
         presetsSection();
@@ -4515,7 +4536,19 @@ void drawPage(int section) {
 
 } // namespace
 
+bool simpleSettings() {
+    const char* mode = settingsGet("menu_mode");
+    return mode && !strcmp(mode, "simple");
+}
+
+bool settingsSectionVisible(int section) {
+    return !simpleSettings() || section == DISPLAY || section == LANGUAGE || section == SYSTEM ||
+           section == SEARCH || section == PRESETS;
+}
+
 void drawSection(int section) {
+    if (!settingsSectionVisible(section)) return;
+    opt::filterSimple(simpleSettings());
     if (section == EXTRAS) {
         // The menu normally opens the Extras hub directly. This pane covers
         // setup without a disc, online sessions and builds without viewers.
@@ -4530,6 +4563,7 @@ void drawSection(int section) {
     } else {
         drawPage(section);
     }
+    opt::filterSimple(false);
     drawBrowser();
 }
 

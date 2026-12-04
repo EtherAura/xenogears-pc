@@ -13989,3 +13989,9 @@ msgstr "Mostra o custo total em combustível da reparação dos PV da estrutura,
 
 msgid "page up/down"
 msgstr "subir/descer uma página"
+
+msgid "Settings mode"
+msgstr "Modo de definições"
+
+msgid "Simple"
+msgstr "Simples"

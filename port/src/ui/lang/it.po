@@ -14062,3 +14062,9 @@ msgstr "Mostra il costo completo in carburante della riparazione dei PV del tela
 
 msgid "page up/down"
 msgstr "pagina su/giù"
+
+msgid "Settings mode"
+msgstr "Modalità impostazioni"
+
+msgid "Simple"
+msgstr "Semplice"

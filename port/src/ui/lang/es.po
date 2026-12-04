@@ -14041,3 +14041,9 @@ msgstr "Muestra el coste completo de combustible de la reparación de PV del arm
 
 msgid "page up/down"
 msgstr "subir/bajar una página"
+
+msgid "Settings mode"
+msgstr "Modo de ajustes"
+
+msgid "Simple"
+msgstr "Simple"

@@ -13929,3 +13929,9 @@ msgstr "Mostra o custo total em combustível do reparo de HP da estrutura, mesmo
 
 msgid "page up/down"
 msgstr "subir/descer uma página"
+
+msgid "Settings mode"
+msgstr "Modo de configurações"
+
+msgid "Simple"
+msgstr "Simples"

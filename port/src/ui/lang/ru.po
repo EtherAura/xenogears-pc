@@ -13856,3 +13856,9 @@ msgstr "Показывает полную стоимость восстанов�
 
 msgid "page up/down"
 msgstr "на страницу вверх/вниз"
+
+msgid "Settings mode"
+msgstr "Режим настроек"
+
+msgid "Simple"
+msgstr "Простой"

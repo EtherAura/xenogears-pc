@@ -14000,3 +14000,9 @@ msgstr "Zeigt die vollen Treibstoffkosten der Frame-HP-Reparatur auch ab 10.000 
 
 msgid "page up/down"
 msgstr "seite auf/ab"
+
+msgid "Settings mode"
+msgstr "Einstellungsmodus"
+
+msgid "Simple"
+msgstr "Einfach"

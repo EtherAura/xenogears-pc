@@ -1619,6 +1619,32 @@ void resultHeading(const char* label) {
 bool indexing() { return mode == MODE_INDEX; }
 bool filtering() { return mode == MODE_FILTER; }
 
+static bool simpleFilter;
+
+void filterSimple(bool simple) { simpleFilter = simple; }
+
+static bool simpleSubmenu(int section, const std::string& id) {
+    return section == SYSTEM && id == "discs";
+}
+
+static bool simpleRow(const char* label, const char* keys) {
+    switch (pg.section) {
+    case DISPLAY:
+        return keys && (!strcmp(keys, "fullscreen") || !strcmp(keys, "upscale"));
+    case LANGUAGE:
+        return !strcmp(label, "Game text language");
+    case PRESETS:
+        return !strcmp(label, "Preset");
+    case SYSTEM:
+        return pg.submenu == "discs"
+            ? ((keys && !strcmp(keys, "disc2")) || !strcmp(label, "Current disc") ||
+               !strcmp(label, "Disc folder"))
+            : !strcmp(label, "Settings mode");
+    default:
+        return false;
+    }
+}
+
 void beginPage(const char* id, int section, bool stacked) {
     pg.active = true;
     pg.section = section;
@@ -1639,6 +1665,8 @@ void beginPage(const char* id, int section, bool stacked) {
     pg.changedInGroup = 0;
     pg.submenu.clear();
     pg.submenuLabel.clear();
+    if (simpleFilter && inSubmenu(section) && !simpleSubmenu(section, sectionSubmenu[section]))
+        clearSubmenu(section);
     pg.activeSubmenu = mode == MODE_NORMAL ? sectionSubmenu[section] : std::string();
     pg.inActiveSubmenu = false;
     pg.changedInSubmenu = 0;
@@ -1665,9 +1693,9 @@ void group(const char* heading, int flags) {
     if ((flags & COLLAPSED) && jump.scroll && jump.section == pg.section && jump.group == heading) {
         groupOpenState[key] = true; // a search result in it
     }
-    pg.groupOpen = !(flags & COLLAPSED) || groupOpenState[key];
+    pg.groupOpen = simpleFilter || !(flags & COLLAPSED) || groupOpenState[key];
     pg.markPending = false;
-    if (mode != MODE_NORMAL || heading[0] == '\0' || hiddenBySubmenu()) return;
+    if (simpleFilter || mode != MODE_NORMAL || heading[0] == '\0' || hiddenBySubmenu()) return;
     ImGui::Dummy(ImVec2(0, (pg.tables > 0 || ImGui::GetCursorPosY() > 8 * scale()) ? 6 * scale() : 0));
     if (flags & COLLAPSED) {
         // A line the cursor can choose: "+ Advanced (2 changed)".
@@ -1703,6 +1731,7 @@ float resetReserve() {
 bool beginSubmenu(const char* id, const char* label, const char* summary, const char* about) {
     emitTail();
     if (!pg.active) return true;
+    if (simpleFilter && !simpleSubmenu(pg.section, id)) return false;
     if (mode == MODE_INDEX || mode == MODE_FILTER) {
         pg.submenu = id;
         pg.submenuLabel = label;
@@ -1826,6 +1855,7 @@ bool takeSubmenuEnter() {
 static bool rowWithHint(const char* label, const char* keys, int flags, const char* clippedHint) {
     emitTail();
     if (!pg.active) return true; // outside a page (no table): the caller lays it out
+    if (simpleFilter && !simpleRow(label, keys)) return false;
     if (hiddenBySubmenu()) return false;
     std::vector<const Spec*> specs = specsOf(keys);
     bool isChanged = mode != MODE_INDEX && anyChanged(specs);
@@ -2024,7 +2054,7 @@ int valueChoice(const char* key, int value) {
 bool plain() {
     emitTail();
     closeTable();
-    bool shown = mode == MODE_NORMAL && !hiddenBySubmenu() && pg.groupOpen;
+    bool shown = !simpleFilter && mode == MODE_NORMAL && !hiddenBySubmenu() && pg.groupOpen;
     if (shown) {
         // The cursor in it is on no setting's row: the row above is not the one it highlights or resets.
         rowsNow.push_back({ImGui::GetCursorScreenPos().y, ImGui::GetCursorScreenPos().x, {}, true});
@@ -2947,12 +2977,12 @@ void presetRows(bool compact, const char* startingImage) {
         hint("Shows every change before applying. Settings a preset does not name stay as they are.");
     }
     if (compact) {
-        if (row("My setup")) {
+        if (!simpleFilter && row("My setup")) {
             if (ImGui::Button(tr("Save preset"))) saveCurrentPreset();
             hint("Save your current settings as a preset.");
         }
     }
-    if (presetMessage[0] != '\0' && plain()) {
+    if (presetMessage[0] != '\0' && (simpleFilter ? mode == MODE_NORMAL : plain())) {
         ImGui::PushStyleColor(ImGuiCol_Text, presetError ? skin::textError : skin::textGood);
         textLines(presetMessage);
         ImGui::PopStyleColor();

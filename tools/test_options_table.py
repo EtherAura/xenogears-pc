@@ -82,6 +82,12 @@ static std::map<size_t, std::vector<std::string>> entriesOf;
 static std::string holdPreview, holdSelected;
 static bool holdCombo;
 static int holdClick = -1, holdItem;
+#ifdef MODE_PROBE
+static bool pressEnter, modeCombo;
+static int modeClick = -1, modeItem;
+static std::string modePreview;
+static bool reportControls;
+#endif
 static bool drawn() {
     using namespace menu::opt;
     if (mode != MODE_INDEX || entries.empty()) return false;
@@ -91,19 +97,40 @@ static bool drawn() {
 namespace skin {
 @SKIN_DATA@
 bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
+#ifdef MODE_PROBE
+    if (reportControls) printf("control\t%s\t%s\n", id, preview);
+    modeCombo = menu::opt::mode == menu::opt::MODE_NORMAL && !strcmp(id, "##settings_mode");
+    if (modeCombo) modePreview = preview;
+    return modeCombo;
+#else
     holdCombo = drawn() && strcmp(id, "##text_hold_fast") == 0;
     if (holdCombo) holdPreview = preview;
     return drawn();
+#endif
 }
 bool comboItem(const char* label, bool selected) {
+#ifdef MODE_PROBE
+    return modeCombo && modeItem++ == modeClick;
+#else
     if (drawn()) entriesOf[menu::opt::entries.size() - 1].push_back(label);
     if (holdCombo && selected) holdSelected = label;
     return holdCombo && holdItem++ == holdClick;
+#endif
 }
 void endCombo() { holdCombo = false; }
 }
 namespace ImGui {
-bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) { return drawn(); }
+bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) {
+#ifdef MODE_PROBE
+    return true;
+#else
+    return drawn();
+#endif
+}
+#ifdef MODE_PROBE
+bool InputTextWithHint(const char* id, const char*, char*, size_t, ImGuiInputTextFlags,
+                       ImGuiInputTextCallback, void*) { return pressEnter && !strcmp(id, "##query"); }
+#endif
 ImGuiStyle& GetStyle() { static ImGuiStyle* s = (ImGuiStyle*)calloc(1, sizeof(ImGuiStyle)); return *s; }
 ImGuiIO& GetIO() { static ImGuiIO* io = (ImGuiIO*)calloc(1, sizeof(ImGuiIO)); return *io; }
 }
@@ -119,13 +146,87 @@ const char* portraitBattlePackSelected(void) { return "original"; }
 int touchMode(void) { return 2; }
 int perfectWorksOnDisc(void) { return 1; }
 int regionalCaptionsAvailable(void) { return 1; }
+#ifdef MODE_PROBE
+const PortDataReport* portDataReport(void) { static PortDataReport report{}; return &report; }
+const char* gameTextOtherRegion(void) {
+#if defined(VERSION_US)
+    return "JP";
+#else
+    return "US";
+#endif
+}
+#endif
 }
 static std::string clean(std::string s) {
     for (char& c : s) if (c == '\t' || c == '\n') c = ' ';
     return s;
 }
+#ifdef MODE_PROBE
+namespace menu { @SECTION_DATA@ }
+static void search(const char* words) {
+    using namespace menu::opt;
+    snprintf(query, sizeof query, "%s", words);
+    pressEnter = true;
+    menu::drawSection(menu::SEARCH);
+    pressEnter = false;
+}
+
+static int modeProbe(int click) {
+    using namespace menu;
+    using namespace menu::opt;
+    search("text_speed"); // Leave an Advanced jump pending before switching.
+    printf("before\t%d\t%d\n", simpleSettings(), jump.pending);
+    modeClick = click;
+    drawSection(SYSTEM);
+    modeClick = -1;
+    int section = -1;
+    bool pending = takeJump(&section);
+    printf("switch\t%s\t%d\t%d\n", modePreview.c_str(), simpleSettings(), pending);
+
+    search("text_speed");
+    pending = takeJump(&section);
+    printf("text_search\t%d\t%d\n", matches, pending && section == LANGUAGE);
+    search("pause_minimized");
+    pending = takeJump(&section);
+    printf("system_search\t%d\t%d\n", matches, pending && section == SYSTEM && inSubmenu(SYSTEM));
+    for (const Entry& e : entries)
+        printf("route\t%d\t%s\t%s\t%s\n", e.section, e.submenu.c_str(), e.label.c_str(), e.keys.c_str());
+    search("other disc2");
+    pending = takeJump(&section);
+    printf("disc_search\t%d\t%d\n", matches, pending && section == SYSTEM && inSubmenu(SYSTEM));
+    if (simpleSettings()) {
+        rowsNow.clear();
+        drawSection(SYSTEM);
+        printf("disc_pane\t%zu\n", rowsNow.size());
+        reportControls = true;
+        drawSection(DISPLAY);
+        drawSection(LANGUAGE);
+        drawSection(PRESETS);
+        reportControls = false;
+    }
+    clearSubmenu(SYSTEM);
+
+    // Simulate a remembered submenu and a direct request for a hidden section.
+    sectionSubmenu[SYSTEM] = "advanced";
+    sectionSubmenuLabel[SYSTEM] = "Advanced";
+    modePreview.clear();
+    rowsNow.clear();
+    drawSection(SYSTEM);
+    printf("stale_submenu\t%d\t%s\n", inSubmenu(SYSTEM), modePreview.c_str());
+    rowsNow.clear();
+    drawSection(AUDIO);
+    printf("stale_section\t%d\t%d\n", settingsSectionVisible(AUDIO), !rowsNow.empty());
+    for (int s = 0; s < SECTION_COUNT; s++)
+        if (settingsSectionVisible(s)) printf("section\t%s\n", sectionNames[s]);
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv) {
     using namespace menu::opt;
+#ifdef MODE_PROBE
+    return modeProbe(argc == 2 ? atoi(argv[1]) : -1);
+#endif
     if (argc == 3 && strcmp(argv[1], "--hold") == 0) holdClick = atoi(argv[2]);
     // The index, as the Search page makes it (a query matching no row: the filtered pass draws none).
     snprintf(query, sizeof query, "%s", "\x01");
@@ -171,6 +272,11 @@ SKIN_DATA = re.search(r"^const char\* const menuPointerNames\[MENU_POINTER_COUNT
                       (UI / "skin.cpp").read_text(encoding="utf-8"), re.M)
 fx.TEMPLATES["table"] = TABLE_FX.replace("@SKIN_DATA@", SKIN_DATA.group(0) if SKIN_DATA else "#error no menuPointerNames")
 fx.SOURCES["table"] = [OPTIONS, SECTIONS]
+SECTION_DATA = re.search(r"^const char\* const sectionNames\[SECTION_COUNT\] = \{[^}]*\};",
+                         (UI / "menu.cpp").read_text(encoding="utf-8"), re.M)
+fx.TEMPLATES["mode"] = "#define MODE_PROBE\n" + fx.TEMPLATES["table"].replace(
+    "@SECTION_DATA@", SECTION_DATA.group(0) if SECTION_DATA else "#error no sectionNames")
+fx.SOURCES["mode"] = [OPTIONS, SECTIONS, UI / "gametext.cpp"]
 
 OWN = {OPTIONS.name, SECTIONS.name}
 MOVIES = UI / "movies.cpp"
@@ -405,6 +511,67 @@ def audio_checks(rec: Records, check) -> None:
           "Audio index: all four Japanese audio rows appear once under Japanese audio", repr(japanese))
 
 
+def mode_checks(exe: Path, work: Path, check) -> None:
+    ini = work / "mode.ini"
+    advanced_setting = {"text_hold_fast": "4", "pause_minimized": "1"}
+    ini.write_text("text_hold_fast=4\npause_minimized=1\n", encoding="utf-8")
+    simple_routes = {
+        ("", "Fullscreen", "fullscreen"), ("", "Resolution", "upscale"),
+        ("", "Game text language", "text_dialogue text_battle text_menus text_names"),
+        ("", "Preset", ""), ("", "Settings mode", ""),
+        ("discs", "Current disc", ""), ("discs", "Other disc", "disc2"),
+    }
+    full_routes = None
+
+    def probe(case, click, before, after, stored):
+        nonlocal full_routes
+        env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+        with folder_lock(work.parent, "options table mode probe"):
+            p = fx.run([exe, str(click)], 120, env=env)
+        if p.returncode != 0:
+            raise fx.Broken(f"{exe.parent.name}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        rows = {line[0]: line[1:] for line in lines}
+        routes = [tuple(line[2:]) for line in lines if line[0] == "route"]
+        sections = {line[1] for line in lines if line[0] == "section"}
+        controls = {line[1] for line in lines if line[0] == "control"}
+        old, new = str(int(before)), str(int(after))
+        check(rows.get("before") == [old, str(int(not before))] and
+              rows.get("switch") == ["Simple" if before else "Advanced", new, str(int(click == -1 and not before))]
+              and fx.keys(ini) == (advanced_setting | ({} if stored is None else {"menu_mode": stored})),
+              f"mode {case}: dropdown, saved preference, pending jump and preserved settings",
+              str((rows.get("before"), rows.get("switch"), fx.keys(ini))))
+        if after:
+            check(len(routes) == len(simple_routes) and set(routes) == simple_routes
+                  and sections == {"Display", "Language & text", "System", "Search", "Presets"}
+                  and rows.get("disc_pane") == ["2"]
+                  and controls == {"##fullscreen", "##upscale", "##game-language", "##preset"},
+                  f"mode {case}: Simple index, pane controls and section navigation", str((routes, sections, controls,
+                                                                                          rows.get("disc_pane"))))
+        else:
+            if full_routes is None:
+                full_routes = routes
+            check(routes == full_routes and len(routes) > 190 and len(sections) == 16
+                  and ("advanced", "Pause when minimised", "pause_minimized") in routes
+                  and ("", "Settings mode", "") in routes,
+                  f"mode {case}: Advanced registration and section navigation", str((len(routes), sections)))
+        visible = "0" if after else "1"
+        check(rows.get("text_search") == [visible, visible] and rows.get("system_search") == [visible, visible]
+              and rows.get("disc_search") == ["1", "1"]
+              and rows.get("stale_submenu") == (["0", "Simple"] if after else ["1", ""])
+              and rows.get("stale_section") == [visible, visible],
+              f"mode {case}: Search destinations and stale routes",
+              str({k: v for k, v in rows.items() if k.endswith("_search") or k.startswith("stale_")}))
+
+    probe("default", -1, False, False, None)
+    probe("select Simple", 0, False, True, "simple")
+    probe("reload Simple", -1, True, True, "simple")
+    probe("select Advanced", 1, True, False, "advanced")
+    probe("reload Advanced", -1, False, False, "advanced")
+    ini.write_text("text_hold_fast=4\npause_minimized=1\nmenu_mode=future\n", encoding="utf-8")
+    probe("unrecognized preference", -1, False, False, "future")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ver", choices=("us", "jp"), default="us")
@@ -450,6 +617,22 @@ def main() -> int:
         rec = records(exe)
         checks(rec, others, calls, check)
         audio_checks(rec, check)
+        mode_exe, _ = fixtures.build("mode", "mode")
+        mode_checks(mode_exe, work, check)
+        old = '    return mode && !strcmp(mode, "simple");'
+        source = SECTIONS.read_text(encoding="utf-8")
+        if source.count(old) != 1:
+            check(False, "control always-advanced: its line is present once")
+        else:
+            copy = work / "always-advanced-sections.cpp"
+            copy.write_text(source.replace(old, "    return false;"), encoding="utf-8")
+            old_exe, _ = fixtures.build("mode", "always-advanced", {SECTIONS: copy})
+            missed = []
+            mode_checks(old_exe, work, lambda ok, what, detail="": None if ok else missed.append(what))
+            check(all(any(m.startswith(prefix) for m in missed) for prefix in (
+                "mode select Simple: dropdown", "mode reload Simple: Simple index",
+                "mode reload Simple: Search destinations")), "control always-advanced: old behavior fails mode checks",
+                "; ".join(missed))
         ini = "hold.ini"
         (work / ini).write_text("text_hold_fast=1\n", encoding="utf-8")
         previous = ("Instant", "1")

@@ -1376,7 +1376,7 @@ void changePage(const Arc& arc, int step) {
 void searchKeys() {
     ImGuiIO& io = ImGui::GetIO();
     int jumpTo = 0;
-    if (opt::takeJump(&jumpTo)) {
+    if (opt::takeJump(&jumpTo) && settingsSectionVisible(jumpTo)) {
         st.section = jumpTo;
         st.opened = true;
         st.jumpFocus = true;
@@ -1952,7 +1952,21 @@ void drawWizardScreen() {
 // and resettable rows; the Extras section opens the extras where they can open.
 void drawSettingsScreen() {
     const float u = skin::unit();
-    const Arc arc = screenArc(SECTION_COUNT, st.preGameSettings ? 1 : 3);
+    Arc arc = screenArc(SECTION_COUNT, st.preGameSettings ? 1 : 3);
+    if (simpleSettings()) {
+        arc.sections = 0;
+        for (int section : arc.order) {
+            if (!settingsSectionVisible(section)) continue;
+            arc.place[section] = arc.sections;
+            arc.order[arc.sections++] = section;
+        }
+        arc.entries = arc.sections + (st.preGameSettings ? 1 : 3);
+        if (!settingsSectionVisible(st.section)) {
+            opt::clearSubmenu(st.section);
+            st.section = arc.order[0];
+            st.resetScroll = true;
+        }
+    }
     auto leavePage = [] { opt::clearSubmenu(st.section); }; // another section: this one's submenu closes
     auto stepBack = [] {
         if (!popSubmenu()) backToArc();

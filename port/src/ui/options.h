@@ -150,6 +150,8 @@ void focusSearch();
 // The menu opened (the index is made again when a search needs it). keepSubmenus: each section's
 // open submenu stays open (the menu opens where it was left).
 void opened(bool keepSubmenus = false);
+// Apply the F1 row filter for the duration of a settings pane draw.
+void filterSimple(bool simple);
 
 // Settings the menu knows (options.cpp's table): changed from the default?
 bool changed(const char* key);

@@ -14095,3 +14095,9 @@ msgstr "Affiche le coût total en carburant de la réparation des PV du châssis
 
 msgid "page up/down"
 msgstr "page précédente/suivante"
+
+msgid "Settings mode"
+msgstr "Mode des réglages"
+
+msgid "Simple"
+msgstr "Simple"

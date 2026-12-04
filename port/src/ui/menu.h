@@ -44,6 +44,8 @@ extern const char* const sectionNames[SECTION_COUNT];
 // (menu_reopen), the section's open submenu too.
 void sectionsOpened(bool keepPlace = false);
 void drawSection(int section);   // inside the content pane
+bool simpleSettings();
+bool settingsSectionVisible(int section);
 enum class ArenaPart { Battling, Versus };
 void arenaSection(ArenaPart part, void (*resumeGame)());
 void arenaFallback(void (*resumeGame)());
