@@ -232,8 +232,10 @@ class ReleaseTests(unittest.TestCase):
         fetch.assert_not_called()  # no Python tools: the builders, and Windows's library sources
         self.assertEqual(builder.call_args.args[-1], ("linux", "windows"))
         self.assertEqual(free.call_args.args[0].region, "us")
-        status, fetch, builder, build, free = self.main("--only", "linux")
+        status, fetch, builder, build, free = self.main("--only", "linux", "--out", "custom-output")
         self.assertEqual((status, builder.call_args.args[-1], free.call_args.args[0].only), (0, ("linux",), "linux"))
+        free.assert_called_once()
+        self.assertEqual(free.call_args.args[0].out, Path("custom-output"))
 
         for cache_args in ((), ("--cache", "cache")):
             with self.subTest(cache_args=cache_args):

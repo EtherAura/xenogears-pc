@@ -3,7 +3,7 @@
 
     tools/state_untyped.py [--config CFG ...] [--case ID ...] [--sample N] [--jobs N] [--build]
                            [--work DIR] [--keep] [--report FILE]
-    tools/state_untyped.py --aslr BUILD [--aslr BUILD ...] [--case ID ...] [--sample N] ...
+    tools/state_untyped.py --aslr BUILD [--aslr BUILD ...] [--engine ENGINE] [--case ID ...] [--sample N] ...
     tools/state_untyped.py pair A.xgs BUILD_A B.xgs BUILD_B [--words]   one pair of states, as the scan reads it
     tools/state_untyped.py sites [BUILD]     the source's allocations alone (below)
 
@@ -581,8 +581,9 @@ def save_case(build: corpus.Build, case: corpus.Case, work: Path) -> tuple[Path,
     other = "2" if case.disc == "1" else "1"
     env = {**case.boot_env(), "XG_PAD_SCRIPT": str(work / "pad.txt"), "XG_STATE_DIR": str(states),
            "XG_STATE_SLOT_SAVE": f"{case.asked}:1", "XG_DISC2": str(corpus.disc_path(build.region, other))}
-    code = corpus.run_game(build.exe, work / "run", corpus.disc_path(build.region, case.disc),
-                           case.asked + 2 * corpus.WAIT + 2, env)
+    if build.both:
+        env["XG_ENGINE_PICK"] = build.engine
+    code = build.play(work / "run", corpus.disc_path(build.region, case.disc), case.asked + 2 * corpus.WAIT + 2, env)
     log = (work / "run" / "port.log").read_text(errors="replace") if (work / "run" / "port.log").exists() else ""
     if code != 0:
         raise ScanError(f"{build.exe.parent.name}: the run exited {code} "
@@ -609,29 +610,46 @@ class Config:
     aslr: bool = False  # one position-independent build run twice at random addresses (--aslr)
 
 
-def randomised(path: Path) -> Config:
+def randomised(path: Path, engine: str | None = None) -> Config:
     """--aslr BUILD: the configuration of a position-independent build, both of its layouts that build."""
     builds = corpus.resolve_builds(path)
+    if engine is None and any(b.both for b in builds):
+        raise ScanError(f"{path}: give --engine original or --engine enhanced for --aslr with both engines")
+    if engine is not None:
+        builds = [b for b in builds if b.engine == engine]
     if len(builds) != 1:
-        raise ScanError(f"{path}: {len(builds)} configurations; --aslr takes a build of one engine")
+        raise ScanError(f"{path}: {len(builds)} configurations match; --aslr needs exactly one")
     b = builds[0]
     if not sc.position_independent(b.exe):
         raise ScanError(f"{path}: not position-independent (configure it with -DXG_PIE=ON, or -DXG_DIST=ON on Linux)")
-    layout(path, b.config)
+    check_schema(path, b)
     return Config(f"{b.config}-aslr", b, b, True)
 
 
 def layout(path: Path, name: str) -> corpus.Build:
     builds = corpus.resolve_builds(path)
-    b = builds[0]
-    if b.config != name:
-        raise ScanError(f"{path}: a {b.config} build, not {name}")
-    gz = path / "state_schema.json.gz"
-    if not gz.is_file():
-        raise ScanError(f"{path}: no state schema (configure with -DXG_STATE_SCHEMA=ON)")
-    if gz.stat().st_mtime < b.exe.stat().st_mtime:
-        raise ScanError(f"{path}: its state schema is older than its executable (tools/state_schema.py {path})")
+    matches = [b for b in builds if b.config == name]
+    if len(matches) != 1:
+        raise ScanError(f"{path}: expected one {name} configuration, found {len(matches)} "
+                        f"(available: {', '.join(b.config for b in builds)})")
+    b = matches[0]
+    check_schema(path, b)
     return b
+
+
+def schema_build(build: corpus.Build) -> Path:
+    """Directory of the analysis gzip emitted by CMake's post-link schema command."""
+    return build.exe.parent / "enhanced" if build.both and build.engine == "enhanced" else build.exe.parent
+
+
+def check_schema(path: Path, build: corpus.Build) -> None:
+    if build.both_releases:
+        raise ScanError(f"{path}: the scan requires a build for one release")
+    gz = schema_build(build) / "state_schema.json.gz"
+    if not gz.is_file():
+        raise ScanError(f"{path}: no {build.engine} analysis schema at {gz} (configure with -DXG_STATE_SCHEMA=ON)")
+    if gz.stat().st_mtime < build.exe.stat().st_mtime:
+        raise ScanError(f"{gz}: its state schema is older than its executable (rebuild {build.exe.parent})")
 
 
 def build_layouts(paths: list[Path]) -> None:
@@ -656,7 +674,8 @@ def sample_cases(cases: list, n: int | None) -> list:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--config", action="append", choices=list(CONFIGS), help="a configuration (default: all)")
+    ap.add_argument("--config", action="append", choices=list(CONFIGS),
+                    help="a fixed-layout configuration, including its engine (default: all)")
     ap.add_argument("--case", action="append", default=[], help="a corpus case id (default: all)")
     ap.add_argument("--sample", type=int, help="N cases per configuration (the battles' command menus always)")
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("XG_UNTYPED_JOBS") or os.environ.get("XG_YIELD_JOBS")
@@ -665,6 +684,8 @@ def main(argv=None) -> int:
     ap.add_argument("--aslr", action="append", type=Path, default=[], metavar="BUILD",
                     help="a position-independent build scanned against itself at random addresses (xg-89ft.12), "
                     "in place of the fixed layouts")
+    ap.add_argument("--engine", action="append", choices=tuple(corpus.ENGINES),
+                    help="engine for the --aslr builds (required when a build contains both engines)")
     ap.add_argument("--work", type=Path, default=Path("/mnt/Games/scratch/xg-untyped/work"))
     ap.add_argument("--keep", action="store_true", help="keep every case's states, not only those with findings")
     ap.add_argument("--report", type=Path, help="the findings as JSON")
@@ -676,6 +697,8 @@ def main(argv=None) -> int:
     if argv and argv[0] == "sites":
         return sites_main(argv[1:])
     args = ap.parse_args(argv)
+    if args.engine and (not args.aslr or len(args.engine) != 1):
+        ap.error("give --engine once, with --aslr")
     t0 = time.monotonic()
     try:
         allow = load_allow()
@@ -697,7 +720,7 @@ def main(argv=None) -> int:
                 return 1
         for p in args.aslr:
             try:
-                configs.append(randomised(p.absolute()))
+                configs.append(randomised(p.absolute(), args.engine[0] if args.engine else None))
             except (ScanError, corpus.CorpusError) as error:
                 errors.append(f"{p}: {error}")
     if args.build and not args.aslr:
@@ -725,9 +748,9 @@ def main(argv=None) -> int:
     findings: dict[tuple, Finding] = {}
     engines = {}
     for c in configs:
-        engines.setdefault(c.a.engine, c.a.exe.parent)
+        engines.setdefault(c.a.engine, schema_build(c.a))
     for engine, build in engines.items():
-        _, found = site_findings(build)
+        _, found = site_findings(build, engine=engine)
         for x in found:
             f = findings.get(x["key"])
             if f is None:
@@ -794,7 +817,7 @@ def main(argv=None) -> int:
                         print(f"ERROR {failed[-1]}", flush=True)
                         continue
                     biases.update((ba, bb))
-                scanning[scans.submit(scan_pair, str(c.a.exe.parent), str(c.b.exe.parent), str(sa_), str(sb_),
+                scanning[scans.submit(scan_pair, str(schema_build(c.a)), str(schema_build(c.b)), str(sa_), str(sb_),
                                       c.aslr)] = (c, case, va, pa_)
         for f in concurrent.futures.as_completed(scanning):
             c, case, v, safe = scanning[f]
@@ -965,11 +988,11 @@ def engine_of(build: Path) -> str:
     return (re.search(r"^XG_ENGINE:\w+=(\w+)", cache, re.M) or [None, "original"])[1]
 
 
-def site_findings(build: Path, s: cn.Schema | None = None) -> tuple[str, list[dict]]:
+def site_findings(build: Path, s: cn.Schema | None = None, *, engine: str | None = None) -> tuple[str, list[dict]]:
     """The build's engine and its source's untyped allocations of pointer-holding types (untyped_sites), keyed
     as the allowlist's "site" entries."""
     s = s or cn.Schema(build.resolve())
-    engine = engine_of(build)
+    engine = engine or engine_of(build)
     game = ROOT / "engine" if engine == "enhanced" else ROOT
     found = untyped_sites(s, [game / "src", ROOT / "port" / "src" / "game", ROOT / "port" / "src" / "extras"])
     for x in found:

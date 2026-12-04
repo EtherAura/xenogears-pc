@@ -1247,7 +1247,7 @@ std::vector<Spec>& table() {
             keySet("text_hold_fast", v);
         }, 0, holdNames, IM_COUNTOF(holdNames), holdValues)
         .describe({N_("Choose how text appears while holding confirm. Off keeps the normal speed. "
-                      "With 2x, 3x or 4x, the faster of the normal and selected speeds applies. "
+                      "For settings from 2x through 8x, the faster of the normal and selected speeds applies. "
                       "Instant shows the rest of the page at once. Press again to advance a page manually.")});
     add("text_auto_advance", N_("Auto-advance text"), [](int) { return pcGameplayTextAutoAdvance(); },
         [](int, int v) { pcGameplaySetTextAutoAdvance(v); }, 0, autoNames, 6, autoValues)

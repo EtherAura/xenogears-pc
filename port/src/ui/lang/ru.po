@@ -11308,9 +11308,9 @@ msgstr ""
 #: port/src/ui/options.cpp
 msgid ""
 "Choose how text appears while holding confirm. Off keeps the normal speed. "
-"With 2x, 3x or 4x, the faster of the normal and selected speeds applies. "
+"For settings from 2x through 8x, the faster of the normal and selected speeds applies. "
 "Instant shows the rest of the page at once. Press again to advance a page manually."
-msgstr "Выберите, как появляется текст при удержании кнопки подтверждения. В режиме «Выкл.» сохраняется обычная скорость. При 2x, 3x или 4x действует большая из двух скоростей. Мгновенный режим сразу показывает остаток страницы. Чтобы перелистнуть страницу вручную, нажмите кнопку ещё раз."
+msgstr "Выберите, как появляется текст при удержании кнопки подтверждения. В режиме «Выкл.» сохраняется обычная скорость. При настройке от 2x до 8x действует большая из двух скоростей. Мгновенный режим сразу показывает остаток страницы. Чтобы перелистнуть страницу вручную, нажмите кнопку ещё раз."
 
 #: port/src/ui/sections.cpp
 msgid "1 s"

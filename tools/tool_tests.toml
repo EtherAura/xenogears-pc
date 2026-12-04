@@ -509,6 +509,10 @@ file = "test_state_untyped.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_state_untyped_engine.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_stateschema_c.py"
 run = "gate:stateschema-c"
 

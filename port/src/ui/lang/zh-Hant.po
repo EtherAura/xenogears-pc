@@ -10485,9 +10485,9 @@ msgstr "對話出現的速度。停頓會保留。定時與慢速的文字（例
 #: port/src/ui/options.cpp
 msgid ""
 "Choose how text appears while holding confirm. Off keeps the normal speed. "
-"With 2x, 3x or 4x, the faster of the normal and selected speeds applies. "
+"For settings from 2x through 8x, the faster of the normal and selected speeds applies. "
 "Instant shows the rest of the page at once. Press again to advance a page manually."
-msgstr "選擇按住確認鍵時的文字顯示方式。關閉時維持一般速度；選擇 2x、3x 或 4x 時，採用一般速度與所選速度中較快的一檔。即時顯示會一次顯示本頁剩餘文字。手動換頁時，請重新按下確認鍵。"
+msgstr "選擇按住確認鍵時的文字顯示方式。關閉時維持一般速度；選擇 2x 到 8x 時，採用一般速度與所選速度中較快的一檔。即時顯示會一次顯示本頁剩餘文字。手動換頁時，請重新按下確認鍵。"
 
 #: port/src/ui/sections.cpp
 msgid "1 s"

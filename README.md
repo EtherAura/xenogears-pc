@@ -12,7 +12,7 @@ English | [日本語](README.ja.md)
 ![Android, FreeBSD, Linux and Windows](https://img.shields.io/badge/platform-Android%20%7C%20FreeBSD%20%7C%20Linux%20%7C%20Windows-627eaa)
 [![Listed on Reversed with AI](https://reversedwithai.com/badge.svg)](https://reversedwithai.com/p/xenogears-native-pc-port-from-matching-decomp-claude)
 
-Built from the [matching decompilation](https://github.com/EtherAura/xenogears).
+Built on this project's own [matching decompilation](https://github.com/EtherAura/xenogears).
 Native Android, FreeBSD, Linux and Windows, with optional display, gameplay and presentation extras.
 Part of **-Project Exodus-**.
 
@@ -40,7 +40,7 @@ The extras are optional, and default settings preserve the PlayStation presentat
 GitHub CI covers checks that need no game data; full builds and retail checks run locally.
 
 <a id="original-work"></a>
-**Original work.** The port's code was written for this project, with AI assistance (Claude), from documented hardware behaviour and our own measurements, and the game logic is the C of the [decompilation](https://github.com/EtherAura/xenogears). Emulators and other projects were references for facts only: we ran them and compared what came out, and none of their code, tables or constants went into the port. The libraries in `port/third_party/` keep their own licences.
+**Original work.** The port uses the game logic from this project's own independent clean-room decompilation. The port's code was written for this project, with AI assistance (Claude), from documented hardware behaviour and our own measurements. Emulators and other projects were references for facts only: we ran them and compared what came out, and none of their code, tables or constants went into the port. The libraries in `port/third_party/` keep their own licences.
 
 ## Platforms
 

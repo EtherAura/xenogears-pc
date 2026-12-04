@@ -11415,9 +11415,9 @@ msgstr ""
 #: port/src/ui/options.cpp
 msgid ""
 "Choose how text appears while holding confirm. Off keeps the normal speed. "
-"With 2x, 3x or 4x, the faster of the normal and selected speeds applies. "
+"For settings from 2x through 8x, the faster of the normal and selected speeds applies. "
 "Instant shows the rest of the page at once. Press again to advance a page manually."
-msgstr "Escolhe como aparece o texto ao manter premido o botão de confirmar. Desligado mantém a velocidade normal. Com 2x, 3x ou 4x, aplica-se a maior das duas velocidades. Instantâneo mostra de uma vez o resto da página. Para avançar manualmente, prime novamente o botão."
+msgstr "Escolhe como aparece o texto ao manter premido o botão de confirmar. Desligado mantém a velocidade normal. Com um valor de 2x a 8x, aplica-se a maior das duas velocidades. Instantâneo mostra de uma vez o resto da página. Para avançar manualmente, prime novamente o botão."
 
 #: port/src/ui/sections.cpp
 msgid "1 s"

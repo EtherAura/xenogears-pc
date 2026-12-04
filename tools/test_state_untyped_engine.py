@@ -1,0 +1,135 @@
+"""Exercise the untyped scan's engine selection without running the game."""
+
+import gzip
+import io
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+import state_untyped as su
+
+
+class EngineSelectionTest(TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def build(self, folder, engine):
+        folder.mkdir()
+        exe = folder / ("xenogears-enhanced" if engine == "enhanced" else "xenogears")
+        exe.write_bytes(b"\x7fELF\x02\x01\x01" + bytes(9) + b"\x03\x00" + bytes(46))
+        (folder / "CMakeCache.txt").write_text(f"XG_ENGINE:STRING={engine}\nXG_VERSION:STRING=US\n")
+        for name in ("original", "enhanced") if engine == "both" else (engine,):
+            schema_dir = folder
+            if engine == "both" and name == "enhanced":
+                schema_dir = folder / "enhanced"
+                schema_dir.mkdir()
+            schema = {
+                "version": "us", "exe": str(exe), "types": {}, "type_names": {name: "1"},
+                "variables": [], "sections": {}, "regions": {}, "parts": [], "functions": [],
+                "symbols": [["fixture", 1, 1, "t"]], "ro": [[1, 2, 0]],
+            }
+            (schema_dir / "state_schema.json").write_text(json.dumps(schema))
+            (schema_dir / "state_schema.json.gz").write_bytes(gzip.compress(json.dumps(schema).encode()))
+        return exe
+
+    def scan(self, args, engine, executables, combined, error=None):
+        work = self.root / "scan"
+        report = self.root / "report.json"
+        case = SimpleNamespace(id="fixture", disc="1", asked=2, boot_env=lambda: {})
+        expected_env = engine if combined else None
+        launches, pairs, sources = [], [], []
+
+        def child(command, *, env, stdout, cwd, **kwargs):
+            self.assertEqual(env.get("XG_ENGINE"), expected_env)
+            self.assertEqual(env.get("XG_ENGINE_PICK"), expected_env)
+            self.assertEqual(Path(command[-2]), executables[cwd.parent.name])
+            self.assertEqual(Path(command[-1]).name, Path(su.sc.DISCS["us1"]).name)
+            launches.append(cwd.parent.name)
+            states = Path(env["XG_STATE_DIR"])
+            states.mkdir()
+            (states / "slot1.xgs").touch()
+            stdout.write("state: saving slot1.xgs at vblank 2\n")
+            return SimpleNamespace(returncode=0)
+
+        def pair(a, schema_a, b, schema_b, sites):
+            for schema, side in ((schema_a, "a"), (schema_b, "b")):
+                self.assertEqual(schema.type_names, {engine: "1"})
+                self.assertEqual(schema.exe, executables[side])
+            pairs.append(True)
+            return SimpleNamespace(scan=lambda: [])
+
+        def source(schema, roots):
+            self.assertEqual(schema.type_names, {engine: "1"})
+            self.assertEqual(roots[0], su.ROOT / ("engine/src" if engine == "enhanced" else "src"))
+            sources.append(True)
+            return []
+
+        out = io.StringIO()
+        with (
+            patch.dict(os.environ, {"XG_ENGINE": "caller", "XG_ENGINE_PICK": "caller"}),
+            patch.dict(su._schemas, clear=True),
+            patch.object(su.corpus, "find_cases", return_value=[case]),
+            patch.object(su.corpus, "write_pad"),
+            patch.object(su.sc, "read_trailer", return_value={"safePoint": 1}),
+            patch.object(su.sc, "randomisation_off", return_value=None),
+            patch.object(su.cn, "state_bias", side_effect=lambda p: 0x1000 if p.parents[1].name == "a" else 0x2000),
+            patch.object(su.concurrent.futures, "ProcessPoolExecutor") as pool,
+            patch.object(su.subprocess, "run", side_effect=child),
+            patch.object(su, "Pair", side_effect=pair),
+            patch.object(su, "untyped_sites", side_effect=source),
+            redirect_stdout(out),
+        ):
+            pool.side_effect = lambda workers, **kwargs: ThreadPoolExecutor(workers)
+            status = su.main([*args, "--work", str(work), "--report", str(report), "--jobs", "1"])
+            self.assertEqual(os.environ["XG_ENGINE"], "caller")
+            self.assertEqual(os.environ["XG_ENGINE_PICK"], "caller")
+        if error:
+            self.assertEqual(status, 1, out.getvalue())
+            self.assertIn(error, out.getvalue())
+            self.assertFalse(report.exists())
+            self.assertEqual((launches, pairs, sources), ([], [], []))
+        else:
+            self.assertEqual(status, 0, out.getvalue())
+            self.assertCountEqual(launches, ["a", "b"])
+            self.assertEqual((len(pairs), len(sources)), (1, 1))
+            result = json.loads(report.read_text())
+            self.assertTrue(result["passed"])
+            self.assertEqual(len(result["cases"]), 1)
+
+    def fixed(self, engine, build_engine):
+        executables = {side: self.build(self.root / side, build_engine) for side in ("a", "b")}
+        config = f"us-{engine}"
+        paths = tuple(exe.parent for exe in executables.values())
+        with patch.dict(su.CONFIGS, {config: paths}):
+            self.scan(["--config", config], engine, executables, build_engine == "both")
+
+    def test_combined_original_fixed(self):
+        self.fixed("original", "both")
+
+    def test_combined_enhanced_fixed(self):
+        self.fixed("enhanced", "both")
+
+    def test_single_engine_default(self):
+        self.fixed("enhanced", "enhanced")
+
+    def test_combined_aslr_selection(self):
+        exe = self.build(self.root / "pie", "both")
+        self.scan(["--aslr", str(exe.parent), "--engine", "enhanced"], "enhanced", dict.fromkeys(("a", "b"), exe), True)
+
+    def test_combined_aslr_missing_selection(self):
+        exe = self.build(self.root / "pie", "both")
+        self.scan(["--aslr", str(exe.parent)], None, {}, True, error="give --engine")
+
+    def test_combined_missing_selected_schema(self):
+        exe = self.build(self.root / "pie", "both")
+        (exe.parent / "enhanced" / "state_schema.json.gz").unlink()
+        self.scan(["--aslr", str(exe.parent), "--engine", "enhanced"], "enhanced", {}, True,
+                  error="no enhanced analysis schema")
