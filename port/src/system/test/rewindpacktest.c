@@ -83,6 +83,72 @@ static int checkUnchangedCapture(void) {
     return 0;
 }
 
+static int checkBudgetEviction(void) {
+    static const uint8_t frames[][4] = {
+        {1, 1, 3, 4},
+        {1, 3, 3, 4},
+        {1, 7, 3, 4},
+        {1, 15, 3, 4},
+    };
+    static const uint32_t vblanks[] = {10, 12, 14, 16};
+    static const int kept[] = {1, 2, 2};
+    const size_t budget = 32u << 20;
+    size_t packedSizes[3];
+    size_t imageCharge = 0;
+    StateChunkRef chunk = {
+        .tag = "test.live", .tagLen = sizeof("test.live") - 1,
+        .size = sizeof(frames[0]),
+    };
+    CHECK(!packing.thread && lanes.count == 1);
+    rewindSetBudget(32);
+    CHECK(maxSteps() > 3);
+    /* Measure the packed steps first, then replay the same captures with a
+     * synthetic image charge that leaves exactly enough room for two. */
+    for (int measure = 1; measure >= 0; measure--) {
+        rewindReset();
+        chunk.data = frames[0];
+        imageFrom(&chunk, 1);
+        CHECK(img.valid && img.count == 1);
+        img.bytes = imageCharge;
+        img.meta = (Meta){vblanks[0], 0, 1};
+        for (int i = 1; i < 4; i++) {
+            chunk.data = frames[i];
+            compareChunks(&chunk, 1);
+            packFinish();
+            packStart(img.meta);
+            packFinish();
+            img.meta = (Meta){vblanks[i], 0, 1};
+            CHECK(ring.count == (measure ? i : kept[i - 1]));
+            const Step* newest = &ring.s[(ring.head + ring.count - 1) % ring.cap];
+            if (measure) {
+                packedSizes[i - 1] = newest->packedSize;
+            } else {
+                CHECK(newest->packedSize == packedSizes[i - 1]);
+            }
+        }
+        if (measure) {
+            size_t firstTwo = packedSizes[0] + packedSizes[1];
+            CHECK(firstTwo < budget);
+            imageCharge = budget - firstTwo;
+            CHECK(imageCharge + firstTwo + packedSizes[2] > budget);
+            CHECK(imageCharge + packedSizes[1] + packedSizes[2] <= budget);
+        }
+    }
+    CHECK(ring.bytes == packedSizes[1] + packedSizes[2]);
+    CHECK(img.c[0].size == sizeof(frames[3]));
+    CHECK(!memcmp(img.c[0].data, frames[3], sizeof(frames[3])));
+    for (int i = 2; i >= 1; i--) {
+        CHECK(stepBack());
+        CHECK(img.count == 1 && img.c[0].size == sizeof(frames[i]));
+        CHECK(!memcmp(img.c[0].data, frames[i], sizeof(frames[i])));
+        CHECK(img.meta.vblank == vblanks[i]);
+    }
+    CHECK(ring.count == 0 && ring.bytes == 0);
+    CHECK(!stepBack());
+    CHECK(img.meta.vblank == vblanks[1]);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "sync")) SDL_setenv_unsafe("XG_REWIND_PACK_SYNC", "1", 1);
     CHECK(SDL_Init(0));
@@ -158,6 +224,7 @@ int main(int argc, char** argv) {
     }
     rewindReset();
     if (checkUnchangedCapture()) return 1;
+    if (envTestFlag("XG_REWIND_PACK_SYNC") && checkBudgetEviction()) return 1;
     rewindReset();
     /* Shutdown may encounter a just-started job and is idempotent before
      * SDL_Quit; the registered exit handler will run once more afterward. */
