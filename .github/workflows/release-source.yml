@@ -5,7 +5,7 @@ name: Release source
 # nothing untracked and no game data), its .sha256, a CycloneDX SBOM of the
 # tarball's files (xenogears-pc-<version>.cdx.json), a build-provenance
 # attestation for the tarball (verify it with `gh attestation verify`), and the
-# Arch Linux PKGBUILD of that tarball (packaging/arch_assets.py).
+# Arch Linux PKGBUILD of that tarball and the same-version Gentoo ebuild.
 # Tags are v<version>: vYYYY.MM.N, then vYYYY.MM.DD.R (packaging/release_version.py
 # has the rules); anything else is refused before checkout.
 # Upload routes: a published release, and a dispatch that leaves upload_mode at
@@ -179,6 +179,21 @@ jobs:
           test -f "$dir/PKGBUILD"
           echo "pkgbuild=$dir/PKGBUILD" >> "$GITHUB_OUTPUT"
 
+      - name: Render the Gentoo ebuild
+        id: gentoo
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          dir="$RUNNER_TEMP/gentoo-package"
+          mkdir "$dir"
+          python3 -I packaging/gentoo_assets.py --tag="$TAG" --out-dir="$dir"
+          ebuild="$dir/xenogears-pc-$VERSION.ebuild"
+          test -f "$ebuild"
+          test -s "$ebuild"
+          bash -n "$ebuild"
+          echo "ebuild=$ebuild" >> "$GITHUB_OUTPUT"
+
       - name: Attach the tarball, its checksum and its SBOM to the release
         if: steps.route.outputs.route == 'legacy'
         env:
@@ -199,10 +214,58 @@ jobs:
         run: |
           gh release upload "$TAG" "$PKGBUILD" --repo "$GITHUB_REPOSITORY" --clobber
 
+      - name: Attach the Gentoo ebuild to the release
+        id: gentoo-upload
+        if: steps.route.outputs.route == 'legacy'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          EBUILD: ${{ steps.gentoo.outputs.ebuild }}
+        run: |
+          name="${EBUILD##*/}"
+          state="$RUNNER_TEMP/gentoo-release"
+          mkdir "$state"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,assets > "$state/release.json"; then
+            echo "::error::Could not look up $TAG to check for $name"
+            exit 1
+          fi
+          present=$(python3 -I -c '
+          import json, sys
+
+          tag, name, path = sys.argv[1:]
+          with open(path) as source:
+              release = json.load(source)
+          if not isinstance(release, dict) or release.get("tagName") != tag:
+              sys.exit("::error::Release lookup returned an unexpected tag for " + tag)
+          assets = release.get("assets")
+          if not isinstance(assets, list) or any(
+              not isinstance(asset, dict) or not isinstance(asset.get("name"), str)
+              for asset in assets
+          ):
+              sys.exit("::error::Release lookup did not return a valid asset list for " + tag)
+          count = sum(asset["name"] == name for asset in assets)
+          if count > 1:
+              sys.exit("::error::Release lookup returned multiple assets named " + name)
+          print(count)
+          ' "$TAG" "$name" "$state/release.json")
+          if [[ "$present" == 0 ]]; then
+            gh release upload "$TAG" "$EBUILD" --repo "$GITHUB_REPOSITORY"
+          else
+            mkdir "$state/download"
+            if ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$state/download" --pattern "$name"; then
+              echo "::error::Could not download $name from $TAG"
+              exit 1
+            fi
+            if ! cmp -s -- "$EBUILD" "$state/download/$name"; then
+              echo "::error::Could not verify identical bytes for $name on $TAG"
+              exit 1
+            fi
+          fi
+
       # The draft route (upload_mode draft only). Any failure ends the job: there
       # is no fallback to the legacy route, nothing is replaced, and the release
       # is never created, edited or published here.
-      - name: Add the four files to the existing draft and check them
+      - name: Add the source assets to the existing draft and check them
         id: draft
         if: steps.route.outputs.route == 'draft'
         env:
@@ -212,8 +275,9 @@ jobs:
           CHECKSUM: ${{ steps.archive.outputs.checksum }}
           SBOM: ${{ steps.sbom-source.outputs.sbom }}
           PKGBUILD: ${{ steps.arch.outputs.pkgbuild }}
+          EBUILD: ${{ steps.gentoo.outputs.ebuild }}
         run: |
-          files=("$TARBALL" "$CHECKSUM" "$SBOM" "$PKGBUILD")
+          files=("$TARBALL" "$CHECKSUM" "$SBOM" "$PKGBUILD" "$EBUILD")
           names=()
           for f in "${files[@]}"; do
             test -s "$f"
@@ -227,7 +291,7 @@ jobs:
               tarball = open(os.path.join(path, names[0]), "rb").read()
               sidecar = open(os.path.join(path, names[1]), "rb").read()
               want = (hashlib.sha256(tarball).hexdigest() + "  " + names[0] + "\n").encode()
-              problem = None if got == sorted(names) and sidecar == want else "the downloaded files are not exactly the four of this job, or the checksum is not of the tarball"
+              problem = None if got == sorted(names) and sidecar == want else "the downloaded files differ from the expected asset list, or the checksum is not of the tarball"
           else:
               rel = json.load(open(path))
               have = [a.get("name") for a in rel.get("assets") or []]
