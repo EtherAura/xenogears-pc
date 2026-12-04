@@ -71,6 +71,10 @@ file = "test_progress.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_funcdiff.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_png.py"
 run = "tool-tests"
 

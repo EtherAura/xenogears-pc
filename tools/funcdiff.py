@@ -12,6 +12,7 @@ address. Mismatches are shown as a side-by-side disassembly.
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -41,7 +42,13 @@ def disasm(data: bytes, vram: int) -> list[str]:
     tmp.write_bytes(data)
     out = subprocess.run([f"{TC}objdump", "-D", "-b", "binary", "-m", "mips:3000", "-EL", "-z",
                           f"--adjust-vma={vram:#x}", str(tmp)], capture_output=True, text=True).stdout
-    return [l.split(":", 1)[1].strip() for l in out.splitlines() if l.strip().startswith(f"{vram:x}"[:3])]
+    rows = []
+    end = vram + len(data)
+    for line in out.splitlines():
+        row = re.match(r"\s*([0-9a-fA-F]+):\s*(\S.*)", line)
+        if row and vram <= int(row[1], 16) < end:
+            rows.append(row[2].strip())
+    return rows
 
 
 def main() -> int:

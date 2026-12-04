@@ -19,6 +19,7 @@
 #include "options.h"
 #include "sfx.h"
 #include "skin.h"
+#include "state_slot_actions.h"
 
 extern "C" {
 #include "system/rewind.h"
@@ -45,7 +46,7 @@ struct {
     int replacedSlot = 0; // the slot that one was in (0: none kept)
     int serial = -1;      // stateSerial when read
     int lastFrame = -10;  // ImGui's frame count when last drawn (a new opening reads the slots again)
-    int ask = 0;          // 2 delete, 3 delete other versions' (Android): the question's modal
+    StateDeletePrompt ask = StateDeletePrompt::None;
     bool actions = false; // the chosen slot's box (Load, Save, Delete) is to open
     int cursor = 0;       // the slot the cursor or the mouse is on (its details are the description)
     int focus = 0;        // frames left in which the cursor is put on the selected slot (the page just opened)
@@ -312,7 +313,7 @@ void statesSection() {
         S.cursor = 0;
     }
     S.lastFrame = frame;
-    int selected = stateSelectedSlot();
+    StateSlotActions slotActions(stateSelectedSlot());
     int newest = newestSlot();
     char label[96], date[32];
 
@@ -391,10 +392,9 @@ void statesSection() {
             } else {
                 ImGui::SameLine(0, gap);
             }
-            if (slotCell(i, i == selected, i == newest, w, h, cursor)) {
+            if (slotCell(i, i == slotActions.selected(), i == newest, w, h, cursor)) {
                 sfx::play(sfx::CHOOSE);
-                stateSelectSlot(i);
-                selected = i;
+                slotActions.select(i, stateSelectSlot);
                 S.message[0] = '\0';
                 S.actions = true;
             }
@@ -462,7 +462,7 @@ void statesSection() {
         else snprintf(label, sizeof label, tr("Delete the %d states other versions made"), others);
         if (ImGui::Button(label)) {
             sfx::play(sfx::CHOOSE);
-            S.ask = 3;
+            S.ask = StateDeletePrompt::OtherVersions;
         }
         hint("States made before an update of the app cannot be loaded by this version: a state holds the "
              "program's own memory, which an update moves. Memory card saves carry over.");
@@ -482,20 +482,26 @@ void statesSection() {
         ImGui::OpenPopup("##stateslot");
         S.actions = false;
     }
+    const int selected = slotActions.selected();
     if (beginModal("##stateslot")) {
         const Slot& cur = S.slot[selected];
-        bool exists = filled(selected);
+        const auto availability = slotActions.availability([](int slot) {
+            return StateSlotAvailability{filled(slot), S.slot[slot].info.usable != 0};
+        });
+        auto activate = [&](StateSlotAction action) {
+            return slotActions.activate(action, availability, S.ask, stateRequestLoad, stateRequestSave);
+        };
         float u = scale();
         picture(cur, 64 * u, 48 * u);
         ImGui::SameLine(0, 8 * u);
         ImGui::BeginGroup();
         textLines(details(selected, selected == newest).c_str());
         ImGui::EndGroup();
-        bool loads = exists && cur.info.usable;
+        bool loads = availability.allows(StateSlotAction::Load);
         ImGui::BeginDisabled(!loads);
         if (ImGui::Button(tr("Load"))) {
             sfx::play(sfx::CHOOSE);
-            stateRequestLoad(selected);
+            activate(StateSlotAction::Load);
             closeMenu();
             ImGui::CloseCurrentPopup();
         }
@@ -504,16 +510,15 @@ void statesSection() {
         ImGui::SameLine();
         if (ImGui::Button(tr("Save"))) {
             sfx::play(sfx::CHOOSE);
-            stateRequestSave(selected);
+            activate(StateSlotAction::Save);
             closeMenu(); // taken as the game goes on: the picture under the menu
             ImGui::CloseCurrentPopup();
         }
         if (!loads) ImGui::SetItemDefaultFocus();
         ImGui::SameLine();
-        ImGui::BeginDisabled(!exists);
-        if (ImGui::Button(tr("Delete"))) {
+        ImGui::BeginDisabled(!availability.allows(StateSlotAction::Delete));
+        if (ImGui::Button(tr("Delete")) && activate(StateSlotAction::Delete)) {
             sfx::play(sfx::CHOOSE);
-            S.ask = 2;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndDisabled();
@@ -524,21 +529,26 @@ void statesSection() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
-    } else if (S.ask != 0) {
+    } else if (S.ask != StateDeletePrompt::None) {
         ImGui::OpenPopup("##stateask");
     }
     if (beginModal("##stateask")) {
         char q[160];
-        if (S.ask == 3) {
+        if (S.ask == StateDeletePrompt::OtherVersions) {
             snprintf(q, sizeof q, "%s", tr("Delete every state other versions of the app made? This version cannot "
                                            "load them."));
         } else {
             snprintf(q, sizeof q, tr("Delete the state in slot %d?"), selected);
         }
         textLines(q);
+        auto deleteSlot = [](int slot) {
+            stateDeleteSlot(slot);
+            snprintf(S.message, sizeof S.message, tr("Slot %d deleted."), slot);
+            readSlots();
+        };
         if (ImGui::Button(tr("Yes"))) {
             sfx::play(sfx::CHOOSE);
-            if (S.ask == 3) {
+            if (S.ask == StateDeletePrompt::OtherVersions) {
                 int gone = 0;
                 for (int i = 0; i < SLOT_ROWS; i++) {
                     const XgStateInfo& in = S.slot[i].info;
@@ -546,19 +556,21 @@ void statesSection() {
                 }
                 snprintf(S.message, sizeof S.message, tr("%d states deleted."), gone);
                 readSlots();
+                S.ask = StateDeletePrompt::None;
             } else {
-                stateDeleteSlot(selected);
-                snprintf(S.message, sizeof S.message, tr("Slot %d deleted."), selected);
-                readSlots();
+                slotActions.resolveDelete(true, S.ask, deleteSlot);
             }
-            S.ask = 0;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button(tr("No")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
             ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
             sfx::play(sfx::BACK);
-            S.ask = 0;
+            if (S.ask == StateDeletePrompt::OtherVersions) {
+                S.ask = StateDeletePrompt::None;
+            } else {
+                slotActions.resolveDelete(false, S.ask, deleteSlot);
+            }
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

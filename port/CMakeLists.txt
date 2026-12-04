@@ -822,6 +822,7 @@ endif()
 # Japanese line breaking in the menus' text (xg-em4y): no ImGui, no SDL.
 xg_port_test(ui_textwraptest src/ui/test/textwraptest.cpp src/ui/textwrap.cpp CXX)
 xg_port_test(ui_legend_inputtest src/ui/test/legend_inputtest.cpp CXX)
+xg_port_test(ui_state_slot_actionstest src/ui/test/state_slot_actionstest.cpp CXX)
 
 target_include_directories(ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_IMGUI_DIR}" "${XG_IMGUI_DIR}/backends"
     "${CMAKE_BINARY_DIR}/gen" "${XG_GAME_ROOT}/include")

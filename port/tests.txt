@@ -131,6 +131,7 @@ ui_skintest                 plain
 ui_searchtest               plain
 ui_textwraptest             plain
 ui_legend_inputtest         plain
+ui_state_slot_actionstest   plain
 updatechecktest             plain
 updateinstalltest           plain
 updatemanifesttest          plain
