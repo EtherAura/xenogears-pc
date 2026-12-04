@@ -353,6 +353,7 @@ class Build:
     source: dict = field(default_factory=dict)
     runner: Callable[[Path, Path, int, dict], int] | None = None
     both: bool = False
+    both_releases: bool = False
 
     @property
     def config(self) -> str:
@@ -375,6 +376,8 @@ class Build:
 
     def play(self, out: Path, image: Path, quit_at: int, env: dict) -> int:
         env = {**env, **self.engine_env()}
+        if self.both_releases:
+            env.update(XG_RELEASE_PICK=self.region, XG_ENGINE_PICK=self.engine)
         if self.runner is not None:
             return self.runner(out, image, quit_at, env)
         return run_game(self.exe, out, image, quit_at, env)
@@ -444,13 +447,33 @@ def holds_both(exe: Path) -> bool:
     return not other.is_file() and any(p.is_file() for p in packed_schemas(exe, ENGINES["enhanced"]))
 
 
-def executable_schema(exe: Path, engine: str | None = None) -> Path | None:
+def holds_both_releases(exe: Path) -> bool:
+    """Use the build's configuration, or the Japanese parts' section tags in an installed image."""
+    if (exe.parent / "CMakeCache.txt").is_file():
+        return cache_value(exe.parent, "XG_BOTH_RELEASES") == "ON"
+    if not all(any(p.is_file() for p in packed_schemas(exe, name + "-jp")) for name in ENGINES.values()):
+        return False
+    import state_schema
+
+    sections = state_schema.sections(exe)
+    for part, tag in state_schema.PART_TAGS.items():
+        if part.endswith("-jp") and not any(
+                name == f"xg{tag}data" or name.startswith((f"xg{tag}data_", f"xg{tag}bss_"))
+                for name in sections):  # stripped PE section names can be truncated to eight bytes
+            return False
+    return True
+
+
+def executable_schema(exe: Path, engine: str | None = None, japanese_part: bool = False) -> Path | None:
     """Match the runtime's lookup order, then a build folder's JSON. engine: for an executable with both engines,
     the engine whose schema this is (it has that engine's name: ENGINES; the Enhanced's JSON is in the build
     inside the build, enhanced/). None: an executable of one engine, whose schema has the executable's name
     (several of them can share a folder)."""
     name = ENGINES[engine] if engine else exe.name.removesuffix(".exe")
     build = exe.parent / "enhanced" if engine == "enhanced" else exe.parent
+    if japanese_part:
+        name += "-jp"
+        build = exe.parent / ("jp-enhanced" if engine == "enhanced" else "jp")
     candidates = (*packed_schemas(exe, name), build / "state_schema.json")
     return next((candidate for candidate in candidates if candidate.is_file()), None)
 
@@ -458,9 +481,12 @@ def executable_schema(exe: Path, engine: str | None = None) -> Path | None:
 def resolve_builds(path: Path, region: str | None = None, region_default: str | None = None) -> list[Build]:
     """The configurations a path holds: a build folder, an installed prefix or unpacked tarball, or an
     executable. Each executable of one engine is one configuration (a build folder's; the two in the bin/ of
-    a release with two); an executable with both engines is two (holds_both). The region: given, else the
-    schema's, else the build's cache, else region_default."""
+    a release with two). A combined executable offers both engines of every release it holds. For a four-part
+    executable, region selects one release. Otherwise the region comes from the argument, schema, cache or
+    region_default, in that order."""
     path = path.absolute()
+    if region and region not in ("us", "jp"):
+        raise CorpusError(f"{path}: its region is not known (no schema: give --region)")
     found: list[Path] = []
     if path.is_file():
         found.append(path)
@@ -485,13 +511,27 @@ def resolve_builds(path: Path, region: str | None = None, region_default: str | 
     for exe in found:
         both = holds_both(exe)
         engines = list(ENGINES) if both else ["enhanced" if exe.name.startswith(ENGINES["enhanced"]) else "original"]
+        source = {"kind": "build", "path": str(path)}
+        if both and holds_both_releases(exe):
+            for reg in ("us", "jp"):
+                if not region or region == reg:
+                    builds.extend(Build(reg, engine, exe, executable_schema(exe, engine, japanese_part=reg == "jp"),
+                                        source.copy(), both=True, both_releases=True) for engine in engines)
+            continue
         held = []
+        inferred_regions = set()
         for engine in engines:
             schema = executable_schema(exe, engine if both else None)
-            reg = region or (schema_version(schema) if schema else None) or cache_region(path) or region_default
+            inferred = None
+            if not region or (both and region == "jp"):
+                inferred = (schema_version(schema) if schema else None) or cache_region(exe.parent) or region_default
+                inferred_regions.add(inferred)
+            reg = region or inferred
             if reg not in ("us", "jp"):
                 raise CorpusError(f"{exe}: its region is not known (no schema: give --region)")
-            held.append(Build(reg, engine, exe, schema, {"kind": "build", "path": str(path)}, both=both))
+            held.append(Build(reg, engine, exe, schema, source.copy(), both=both))
+        if both and region == "jp" and (inferred_regions == {"us"} or cache_region(exe.parent) == "us"):
+            raise CorpusError(f"{exe}: the US build has no JP parts")
         if len({b.region for b in held}) > 1:  # one executable is one region's game
             raise CorpusError(f"{exe}: its engines' schemas are of different regions ("
                               + ", ".join(f"{b.schema.name if b.schema else 'no schema'}: {b.region}" for b in held)

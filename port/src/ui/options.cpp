@@ -189,6 +189,9 @@ const char* const colourNames[] = {N_("True colour"), N_("15-bit"), N_("15-bit f
 const char* const rateNames[] = {N_("Native (59.8 Hz)"), N_("60 Hz"), N_("120 Hz"), N_("144 Hz"), N_("240 Hz")};
 const int rateValues[] = {0, 60, 120, 144, 240};
 const char* const speedNames[] = {NC_("speed", "Original"), N_("2x"), N_("3x"), N_("4x"), N_("8x"), N_("Instant")};
+const char* const holdNames[] = {N_("Off"), N_("2x"), N_("3x"), N_("4x"), N_("5x"),
+                                 N_("6x"), N_("7x"), N_("8x"), N_("Instant")};
+const int holdValues[] = {0, 2, 3, 4, 5, 6, 7, 8, 1};
 const int speedValues[] = {1, 2, 3, 4, 8, 0};
 const char* const autoNames[] = {N_("Off"), N_("1 s"), N_("2 s"), N_("3 s"), N_("5 s"), N_("8 s")};
 const int autoValues[] = {0, 1, 2, 3, 5, 8};
@@ -329,6 +332,11 @@ std::vector<Spec>& table() {
         [](int, int v) { hiresSetSceneScale(v); }, 0, sceneScaleNames, IM_COUNTOF(sceneScaleNames)).mine = false;
     add("scene_msaa", N_("Scene MSAA"), [](int) { return hiresSceneMsaa() / 2; },
         [](int, int v) { hiresSetSceneMsaa(v * 2); }, 0, sceneMsaaNames, IM_COUNTOF(sceneMsaaNames)).mine = false;
+    add("scene_msaa_exact", N_("Exact scene MSAA"), [](int) { return hiresSceneMsaaExact(); },
+        [](int, int v) { hiresSetSceneMsaaExact(v); }, 0)
+        .describe({N_("GPUs that cannot order pixels themselves, such as every Radeon, smooth scene edges from the geometry "
+                      "instead of multisampling: much faster there, slightly different at edges. On: they multisample "
+                      "as well. Other GPUs always do.")});
     add("texture_anisotropy", N_("Anisotropic filtering"), [](int) {
         auto at = std::find(std::begin(anisotropyLevels), std::end(anisotropyLevels), hiresAnisotropy());
         return (int)(at - std::begin(anisotropyLevels));
@@ -1233,10 +1241,14 @@ std::vector<Spec>& table() {
         [](int, int v) { pcGameplaySetTextSpeed(v); }, 1, speedNames, 6, speedValues)
         .describe({N_("How fast dialogue appears. Pauses stay. Timed and slow text, such as lines that close by "
                       "themselves or are cut off, keeps its original pace.")});
-    add("text_hold_fast", N_("Hold to show text"), [](int) { return pcGameplayTextHold(); },
-        [](int, int v) { pcGameplaySetTextHold(v); }, 0)
-        .describe({N_("Holding the confirm button shows the rest of a page at once. Pages still wait for a fresh "
-                      "press.")});
+    add("text_hold_fast", N_("Text speed while holding confirm"), [](int) { return pcGameplayTextHold(); },
+        [](int, int v) {
+            settingsDescribe("text_hold_fast", "Dialogue text while holding confirm: 0=off, 1=instant, 2..8=steps per frame");
+            keySet("text_hold_fast", v);
+        }, 0, holdNames, IM_COUNTOF(holdNames), holdValues)
+        .describe({N_("Choose how text appears while holding confirm. Off keeps the normal speed. "
+                      "With 2x, 3x or 4x, the faster of the normal and selected speeds applies. "
+                      "Instant shows the rest of the page at once. Press again to advance a page manually.")});
     add("text_auto_advance", N_("Auto-advance text"), [](int) { return pcGameplayTextAutoAdvance(); },
         [](int, int v) { pcGameplaySetTextAutoAdvance(v); }, 0, autoNames, 6, autoValues)
         .describe({N_("A finished page continues by itself after this long, in fields and battle. Choices always wait "
@@ -1811,7 +1823,7 @@ bool takeSubmenuEnter() {
     return true;
 }
 
-bool row(const char* label, const char* keys, int flags) {
+static bool rowWithHint(const char* label, const char* keys, int flags, const char* clippedHint) {
     emitTail();
     if (!pg.active) return true; // outside a page (no table): the caller lays it out
     if (hiddenBySubmenu()) return false;
@@ -1844,7 +1856,16 @@ bool row(const char* label, const char* keys, int flags) {
     }
     if (!shown) return false;
     openTable();
-    if (!pg.tableOpen) return false;
+    if (!pg.tableOpen) {
+        if (mode == MODE_INDEX && clippedHint != nullptr) {
+            // This call just registered entries.back(). The body cannot add its hint.
+            for (const char* p = tr(clippedHint); *p != '\0'; p++) {
+                entries.back().text += *p;
+                if (p[0] == '%' && p[1] == '%') p++;
+            }
+        }
+        return false;
+    }
     // One clean line per option (scaled to menu_font_scale).
     if (ImGui::TableGetRowIndex() >= 0) ImGui::Dummy(ImVec2(0, 0));
     ImGui::TableNextRow(0, skin::rowHeight());
@@ -1916,6 +1937,10 @@ bool row(const char* label, const char* keys, int flags) {
     return true;
 }
 
+bool row(const char* label, const char* keys, int flags) {
+    return rowWithHint(label, keys, flags, nullptr);
+}
+
 int listChoice(const char* id, const char* const* names, int count, int value, unsigned disabled) {
     int chosen = value;
     const char* preview = value >= 0 && value < count ? tr(names[value]) : tr("Custom");
@@ -1942,12 +1967,17 @@ int listChoice(const char* id, const char* const* names, int count, int value, u
     return chosen;
 }
 
-bool settingRow(const char* key, const char* more, bool keyed) {
+bool settingRow(const char* key, const char* more, bool keyed, const char* clippedHint) {
     const Spec* s = findSpec(key);
     std::string keys = key;
     if (s != nullptr && s->also != nullptr) keys = keys + " " + s->also;
     if (more != nullptr && more[0] != '\0') keys = keys + " " + more;
-    return row(s != nullptr && s->label != nullptr ? s->label : key, keyed ? keys.c_str() : nullptr, s != nullptr ? s->flags : 0);
+    return rowWithHint(s != nullptr && s->label != nullptr ? s->label : key, keyed ? keys.c_str() : nullptr,
+                       s != nullptr ? s->flags : 0, clippedHint);
+}
+
+bool settingRow(const char* key, const char* more, bool keyed) {
+    return settingRow(key, more, keyed, nullptr);
 }
 
 bool specRow(const char* key, bool disabled, bool keyed) {
@@ -2307,6 +2337,7 @@ constexpr PresetValue faithfulValues[] = {
 constexpr const char* faithfulAtDefault[] = {
     "scale", "widefill", "hdr_paper_white", "vsync_wait", "display_lock", "display_lock_tolerance",
     "upscale_color", "upscale_large", "perspective_textures", "geometry_slivers", "geometry_seam_guard",
+    "scene_msaa_exact",
     "depth_of_field_focus", "depth_of_field_dialogue", "lighting_firelight", "lighting_characters",
     "color_grade_area", "particle_size", "particles_footsteps", "text_smooth",
     "menu_scale", "menu_font_scale", "menu_dark", "menu_desc_autoscroll", "sprite_preload",
@@ -2329,7 +2360,7 @@ constexpr PresetValue enhancedValues[] = {
     {"hdr_output", 1, nullptr},
     {"hdr_paper_white", 126, nullptr},
     {"upscale", 9, nullptr},
-    {"scene_msaa", 2, nullptr},          // 4x samples
+    {"scene_msaa", 0, nullptr},
     {"texture_anisotropy", 3, nullptr},  // 8x filtering
     {"vsync_wait", 1, nullptr},
     {"display_lock", 1, nullptr},

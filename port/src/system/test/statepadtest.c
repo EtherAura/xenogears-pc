@@ -34,6 +34,22 @@ static void feed(unsigned buttons, int vblanks) {
     for (int i = 0; i < vblanks; i++) statePad(buttons);
 }
 
+static void checkShoulderRepress(unsigned shoulder, const int* requests, const int* otherRequests) {
+    const unsigned chord = SEL | shoulder;
+    const unsigned samples[] = {SEL, chord, chord, chord, SEL, chord, chord, 0};
+    const int expected[] = {0, 1, 1, 1, 1, 2, 2, 2};
+
+    statePad(0);
+    const int initialRequests = *requests;
+    const int initialOtherRequests = *otherRequests;
+    for (int i = 0; i < (int)(sizeof(samples) / sizeof(samples[0])); i++) {
+        statePad(samples[i]);
+        CHECK(*requests - initialRequests == expected[i]);
+        CHECK(*otherRequests - initialOtherRequests == 0);
+        if (i > 0 && expected[i] != expected[i - 1]) CHECK(lastSlot == 7);
+    }
+}
+
 int main(void) {
     SDL_setenv_unsafe("XG_SETTINGS", "none", 1);
     SDL_unsetenv_unsafe("XG_STATE_BUTTONS");
@@ -90,6 +106,11 @@ int main(void) {
     CHECK(!stateButtonsOn() && !statePadHoldsSelect());
     feed(SEL, 1); feed(SEL | R1, 2); feed(0, 1);
     CHECK(saves == 2 && loads == 2);
+
+    /* Releasing only the shoulder lets the same chord fire again. */
+    stateButtonsSet(1);
+    checkShoulderRepress(R1, &saves, &loads);
+    checkShoulderRepress(L1, &loads, &saves);
 
     printf(failures ? "statepadtest: %d FAILED\n" : "statepadtest: ok\n", failures);
     return failures != 0;

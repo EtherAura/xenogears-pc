@@ -26,9 +26,9 @@ int main(int argc, char** argv) {
         pcGameplaySetTextSpeed(0);
         pcGameplaySetTextHold(1);
         pcGameplaySetTextAutoAdvance(3);
-        CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() && pcGameplayTextAutoAdvance() == 3);
+        CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() == 1 && pcGameplayTextAutoAdvance() == 3);
     } else if (!strcmp(argv[2], "read")) {
-        CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() && pcGameplayTextAutoAdvance() == 3);
+        CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() == 1 && pcGameplayTextAutoAdvance() == 3);
         CHECK(settingsGet("text_speed") && !strcmp(settingsGet("text_speed"), "instant"));
         pcGameplaySetTextSpeed(4);
         CHECK(pcGameplayTextSpeed() == 4);
@@ -79,17 +79,22 @@ int main(int argc, char** argv) {
         testSetEnv("XG_TEXT_SPEED", "instant");
         CHECK(pcGameplayDialogueSteps(&windowA, 0) == 1000);
 
-        static const char* const rates[] = {"2", "3", "4"};
-        for (int i = 0; i < 3; i++) {
+        static const char* const rates[] = {"2", "3", "4", "5", "6", "7", "8"};
+        for (unsigned i = 0; i < sizeof rates / sizeof rates[0]; i++) {
             testSetEnv("XG_TEXT_HOLD_FAST", rates[i]);
+            CHECK(pcGameplayTextHold() == (int)i + 2);
             testSetEnv("XG_TEXT_SPEED", "1");
-            CHECK(pcGameplayDialogueSteps(&windowA, 1) == i + 1);
+            CHECK(pcGameplayDialogueSteps(&windowA, 1) == (int)i + 1);
             CHECK(pcGameplayDialogueSteps(&windowA, 0) == 0);
             CHECK(pcGameplayDialogueSteps(&windowB, 1) == 0);
             CHECK(pcGameplayDialogueSteps(&windowC, 1) == 0);
         }
+        testSetEnv("XG_TEXT_HOLD_FAST", "4");
         testSetEnv("XG_TEXT_SPEED", "2");
         CHECK(pcGameplayDialogueSteps(&windowA, 1) == 3);
+        CHECK(pcGameplayDialogueSteps(&windowA, 0) == 1);
+        testSetEnv("XG_TEXT_HOLD_FAST", "7");
+        CHECK(pcGameplayDialogueSteps(&windowA, 1) == 6);
         CHECK(pcGameplayDialogueSteps(&windowA, 0) == 1);
         testSetEnv("XG_TEXT_SPEED", "8");
         CHECK(pcGameplayDialogueSteps(&windowA, 1) == 7);
@@ -97,7 +102,7 @@ int main(int argc, char** argv) {
         CHECK(pcGameplayDialogueSteps(&windowA, 1) == 1000);
 
         testSetEnv("XG_TEXT_SPEED", "3");
-        static const char* const off[] = {"0", "false", "NO", "Off", "-1", "5", "02", "2x", "4294967298"};
+        static const char* const off[] = {"0", "false", "NO", "Off", "-1", "9", "02", "2x", "08", "8x", "+8", "4294967298"};
         for (unsigned i = 0; i < sizeof off / sizeof off[0]; i++) {
             testSetEnv("XG_TEXT_HOLD_FAST", off[i]);
             CHECK(pcGameplayTextHold() == 0);
@@ -112,20 +117,28 @@ int main(int argc, char** argv) {
         }
 
         /* Session terms pin the host's numeric value over a local setting. */
-        testSetEnv("XG_TEXT_HOLD_FAST", "4");
+        settingsSetInt("text_hold_fast", 4);
         testSetEnv("XG_TEXT_SPEED", "1");
-        static const char* const terms[] = {"0", "1", "2", "3", "4"};
-        static const int extraSteps[] = {0, 1000, 1, 2, 3};
-        for (int i = 0; i < 5; i++) {
+        static const char* const terms[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8"};
+        static const int extraSteps[] = {0, 1000, 1, 2, 3, 4, 5, 6, 7};
+        for (int i = 0; i < (int)(sizeof terms / sizeof terms[0]); i++) {
             settingsPin("text_hold_fast", terms[i]);
             CHECK(pcGameplayTextHold() == i);
             CHECK(pcGameplayDialogueSteps(&windowA, 1) == extraSteps[i]);
             CHECK(pcGameplayDialogueSteps(&windowA, 0) == 0);
         }
+        settingsSetInt("text_hold_fast", 2);
+        CHECK(pcGameplayTextHold() == 8);
+        /* Even an invalid pin takes the usual parser fallback. The joiner's
+         * bounds check prevents such terms from reaching this path. */
+        settingsPin("text_hold_fast", "9");
+        CHECK(pcGameplayTextHold() == 0);
+        CHECK(pcGameplayDialogueSteps(&windowA, 1) == 0);
         settingsUnpinAll();
+        CHECK(pcGameplayTextHold() == 4);
         CHECK(pcGameplayDialogueSteps(&windowA, 1) == 3);
 
-        testSetEnv("XG_TEXT_HOLD_FAST", "1");
+        settingsSetInt("text_hold_fast", 1);
         testSetEnv("XG_TEXT_SPEED", "instant");
         pcGameplayDialogueText(&windowA, slow, 0x80); /* the window's next string */
         CHECK(pcGameplayDialogueSteps(&windowA, 1) == 0);

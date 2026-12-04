@@ -7930,9 +7930,9 @@ msgstr "Repetir batalha perdida"
 msgid "Text speed"
 msgstr "Velocidade do texto"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Hold to show text"
-msgstr "Texto ao manter premido"
+#: port/src/ui/options.cpp
+msgid "Text speed while holding confirm"
+msgstr "Velocidade do texto ao manter premido"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto-advance text"
@@ -8642,6 +8642,31 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Scene MSAA is unavailable on this renderer."
 msgstr "O MSAA da cena não está disponível neste renderizador."
+
+#: port/src/ui/options.cpp
+msgid "Exact scene MSAA"
+msgstr "MSAA exato da cena"
+
+#: port/src/ui/options.cpp
+msgid ""
+"GPUs that cannot order pixels themselves, such as every Radeon, smooth "
+"scene edges from the geometry instead of multisampling: much faster there, "
+"slightly different at edges. On: they multisample as well. Other GPUs "
+"always do."
+msgstr ""
+"As GPU que não conseguem ordenar os píxeis por si mesmas, como todas as "
+"Radeon, suavizam os contornos da cena a partir da geometria em vez de usar "
+"multiamostragem: muito mais rápido nelas, ligeiramente diferente nos "
+"contornos. Ativado usa multiamostragem também nelas. As outras GPU usam-na "
+"sempre."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"This GPU smooths scene edges from the geometry. Advanced has Exact scene "
+"MSAA."
+msgstr ""
+"Esta GPU suaviza os contornos da cena a partir da geometria. Em Avançado há "
+"MSAA exato da cena."
 
 #: port/src/ui/sections.cpp
 msgid "Reduces shimmer on angled 3D textures, including texture packs."
@@ -9857,9 +9882,8 @@ msgstr ""
 "A imagem do seu disco japonês, para as vozes de batalha e o áudio das "
 "cutscenes."
 
-#: port/src/ui/sections.cpp
-msgid "Audio latency ceiling and active SDL audio driver."
-msgstr "Teto de latência do áudio e controlador de áudio SDL ativo."
+#~ msgid "Audio latency ceiling and active SDL audio driver."
+#~ msgstr "Teto de latência do áudio e controlador de áudio SDL ativo."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11388,13 +11412,12 @@ msgstr ""
 "temporizado e o texto lento, como as falas que se fecham sozinhas ou que "
 "são interrompidas, mantêm o ritmo original."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Holding the confirm button shows the rest of a page at once. Pages still "
-"wait for a fresh press."
-msgstr ""
-"Manter premido o botão de confirmar mostra de uma vez o resto de uma "
-"página. As páginas continuam a aguardar que se prima de novo."
+"Choose how text appears while holding confirm. Off keeps the normal speed. "
+"With 2x, 3x or 4x, the faster of the normal and selected speeds applies. "
+"Instant shows the rest of the page at once. Press again to advance a page manually."
+msgstr "Escolhe como aparece o texto ao manter premido o botão de confirmar. Desligado mantém a velocidade normal. Com 2x, 3x ou 4x, aplica-se a maior das duas velocidades. Instantâneo mostra de uma vez o resto da página. Para avançar manualmente, prime novamente o botão."
 
 #: port/src/ui/sections.cpp
 msgid "1 s"

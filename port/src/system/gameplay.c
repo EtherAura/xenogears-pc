@@ -506,14 +506,14 @@ void pcGameplaySetTextSpeed(int speed) {
 
 int pcGameplayTextHold(void) {
     const char* value = settingsGet("text_hold_fast");
-    if (value != NULL && value[0] >= '2' && value[0] <= '4' && value[1] == '\0') {
+    if (value != NULL && value[0] >= '2' && value[0] <= '8' && value[1] == '\0') {
         return value[0] - '0';
     }
     return settingsBool("text_hold_fast", 0);
 }
 
 void pcGameplaySetTextHold(int enabled) {
-    settingsDescribe("text_hold_fast", "Dialogue text while holding confirm: 0=off, 1=instant, 2..4=steps per frame");
+    settingsDescribe("text_hold_fast", "Dialogue text while holding confirm: 0=off, 1=instant, 2..8=steps per frame");
     settingsSetInt("text_hold_fast", enabled != 0);
     settingsSave();
 }

@@ -444,6 +444,45 @@ int main(int argc, char** argv) {
     CHECK(bodyBack != NULL && memcmp(bodyBack, body, BODY_SIZE) == 0);
     free(bodyBack);
 
+    /* With no thumbnail, the writer clears the fixture's nonzero dimensions. */
+    {
+        char noThumb[1100];
+        snprintf(noThumb, sizeof noThumb, "%s-no-thumbnail.xgs", base);
+        int wrote = stateFileWrite(noThumb, &h, NULL, body, why, sizeof why);
+        CHECK(wrote);
+        if (wrote) {
+            uint8_t sentinel;
+            uint8_t* noThumbBack = &sentinel;
+            StateHeader header = {.thumbW = THUMB_W, .thumbH = THUMB_H};
+            int headerRead = stateFileReadHeader(noThumb, &header, &noThumbBack);
+            CHECK(headerRead);
+            if (headerRead) {
+                CHECK(noThumbBack == NULL);
+                CHECK(header.thumbW == 0 && header.thumbH == 0);
+                CHECK(header.engine == h.engine);
+                CHECK(strcmp(header.region, h.region) == 0 && header.disc == h.disc);
+                CHECK(strcmp(header.appVersion, h.appVersion) == 0 && strcmp(header.label, h.label) == 0);
+                CHECK(header.bodySize == h.bodySize && header.bodyHash == h.bodyHash);
+            }
+            if (noThumbBack != &sentinel) free(noThumbBack);
+
+            StateHeader whole = {.thumbW = THUMB_W, .thumbH = THUMB_H};
+            uint8_t* noThumbBody = NULL;
+            int wholeRead = stateFileRead(noThumb, &whole, &noThumbBody, why, sizeof why);
+            CHECK(wholeRead);
+            if (wholeRead) {
+                CHECK(whole.thumbW == 0 && whole.thumbH == 0);
+                CHECK(whole.engine == h.engine);
+                CHECK(strcmp(whole.region, h.region) == 0 && whole.disc == h.disc);
+                CHECK(strcmp(whole.appVersion, h.appVersion) == 0 && strcmp(whole.label, h.label) == 0);
+                CHECK(whole.bodySize == h.bodySize && whole.bodyHash == h.bodyHash);
+                CHECK(noThumbBody != NULL && whole.bodySize == BODY_SIZE && memcmp(noThumbBody, body, BODY_SIZE) == 0);
+            }
+            free(noThumbBody);
+        }
+        CHECK(SDL_RemovePath(noThumb) || !wrote);
+    }
+
     /* Another magic; another format version (STATE_FORMAT + 1). */
     refused("bad magic", badMagic, file, size, 0, "XGSX"); /* "XGSXATE" */
     char format[4] = {(char)(STATE_FORMAT + 1), 0, 0, 0};

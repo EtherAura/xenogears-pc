@@ -342,6 +342,13 @@ int hiresSceneMsaa(void);
 void hiresSetSceneMsaa(int samples);
 int hiresSceneMsaaSupported(int samples);
 int hiresSceneMsaaNow(void);
+/* scene_msaa_exact: 1 multisamples the scene on every device. 0 (the default) lets a device that
+ * orders pixels through the lists smooth the scene's edges from its geometry instead (vk.c
+ * gvkSceneEdges): about a third of the picture's time there, and not the same pixels at edges. */
+int hiresSceneMsaaExact(void);
+void hiresSetSceneMsaaExact(int on);
+/* Scene MSAA is on and this device smooths the edges instead of multisampling. */
+int hiresSceneEdgesNow(void);
 const char* hiresSceneMsaaStatus(void);
 int hiresAnisotropy(void);
 void hiresSetAnisotropy(int value);

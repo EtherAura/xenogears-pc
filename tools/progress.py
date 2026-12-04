@@ -74,7 +74,13 @@ def main() -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
-    versions = args.versions or sorted(p.name for p in (ROOT / "build").iterdir() if p.is_dir() and any(p.glob("*.elf")))
+    versions = args.versions
+    if not versions:
+        try:
+            candidates = list((ROOT / "build").iterdir())
+        except FileNotFoundError:
+            candidates = []
+        versions = sorted(p.name for p in candidates if p.is_dir() and any(p.glob("*.elf")))
     hand = handwritten()
     report: dict = {}
     seen: dict[str, set[str]] = {}

@@ -183,7 +183,14 @@ static int msaaAcrossGroups(void) {
     }
     for (int samples = 2; samples <= 4; samples *= 2) {
         if (!hiresSceneMsaaSupported(samples)) continue;
+        /* Asked for alone, a device on the lists smooths the scene's edges in its direct passes
+         * and takes no samples (hires.c hiresSceneEdgesNow); these runs are the samples'. */
+        hiresSetSceneMsaaExact(0);
         hiresSetSceneMsaa(samples);
+        CHECK(hiresSceneEdgesNow() == gvkSceneEdges());
+        CHECK(hiresSceneMsaaNow() == (gvkSceneEdges() ? 0 : samples));
+        hiresSetSceneMsaaExact(1);
+        CHECK(!hiresSceneEdgesNow());
         CHECK(hiresSceneMsaaNow() == samples);
         for (int raster = 3; raster <= 4; ++raster) for (int wide = 0; wide <= 1; ++wide) {
             hiresSetSceneScale(raster);
@@ -223,7 +230,131 @@ static int msaaAcrossGroups(void) {
         }
     }
     hiresSetSceneMsaa(0);
+    hiresSetSceneMsaaExact(0);
     hiresSetSceneScale(0);
+    return 0;
+}
+
+/* Direct passes (vk.c hiDirectRun): runs of opaque faces, fills and seam
+ * strips long enough to leave the lists, against the same triangles one at a
+ * time on split batches. The faces overlap each other and the strips; strips
+ * overlap each other over covered pixels and over bare ones; a fill follows
+ * strips (it starts a new segment) and strips follow a fill; blended,
+ * mask-checked and plain triangles between the runs keep their places; some
+ * triangles are clipped to part of the area, which no fill is. Then the few
+ * cases where the order of a fill and a strip decides a pixel, each on bare
+ * pixels of its own (directOrderTriangles): the mixed run's faces cover
+ * nearly every pixel, where a strip writes nothing either way. */
+static uint32_t directHash(uint32_t x) {
+    x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+    return x;
+}
+static int directTriangles(HiVertex* out, int index) {
+    int kind = index % 29 == 0 || index % 58 == 41 ? 2 : index % 29 == 13 ? 3 : index % 29 == 21 ? 4 :
+               index % 29 == 27 ? 5 : index % 3 == 2 ? 1 : 0;
+    uint32_t mode = DRAW_PRECISE;
+    if (kind == 0 || kind == 1 || kind == 4) mode |= DRAW_SURFACE;
+    if (kind == 1) mode |= DRAW_FRINGE;
+    if (kind == 2) mode = DRAW_FILL;
+    if (kind == 3) mode |= DRAW_SEMI | (uint32_t)(index % 4) << DRAW_SEMI_SHIFT | (index % 2 ? DRAW_SURFACE : 0);
+    if (kind == 4) mode |= DRAW_CHECK_MASK;
+    if (kind != 2) {
+        if (index % 5 == 0) mode |= DRAW_SET_MASK;
+        if (index % 7 == 1) mode |= DRAW_DITHER;
+        if (index % 4 == 2) mode |= DRAW_TEXTURED | DRAW_RAW;
+        if (index % 4 == 3) mode |= DRAW_TEXTURED;
+    }
+    /* One in eleven is clipped to the area's left part, the rest to all of it. */
+    uint32_t clipMax = (uint32_t)(ORIGIN + (index % 11 == 5 ? 23 : SIDE - 1)) | (uint32_t)(ORIGIN + SIDE - 1) << 16;
+    int count = kind == 2 ? 6 : 3;
+    for (int k = 0; k < count; k++) {
+        uint32_t h = directHash((uint32_t)index * 8u + (uint32_t)(kind == 2 ? 0 : k));
+        float x, y;
+        if (kind == 2) { /* a rectangle's two triangles, past the area's edge on one side */
+            int left = (int)(h % 24) - 4, top = (int)((h >> 8) % 24) - 4;
+            x = (float)(ORIGIN + left + corner[k][0] * (10 + (int)((h >> 16) % 14)));
+            y = (float)(ORIGIN + top + corner[k][1] * (10 + (int)((h >> 20) % 14)));
+        } else {
+            x = (float)ORIGIN + (float)(h % 320) / 8.0f;
+            y = (float)ORIGIN + (float)((h >> 9) % 320) / 8.0f;
+        }
+        out[k] = (HiVertex){.x = x, .y = y, .u = (float)(h >> 18 & 7), .v = (float)(h >> 21 & 7),
+            .r = (float)(index * 43 % 256), .g = (float)(index * 19 % 256), .b = (float)(index * 31 % 256),
+            .mode = mode, .tex = (uint32_t)(10 | 2 << 7 | (index % 4) << 5), .clipMin = ORIGIN | ORIGIN << 16,
+            .clipMax = clipMax, .uvMax = 7 | 7 << 16, .w = kind == 2 ? 1.0f : 1.0f + (float)(h >> 24 & 3) / 4};
+    }
+    return count;
+}
+/* fill, strip, face | fill, face, strip, strip, face: two segments.
+ *   - the first strip fills bare pixels of the first fill, and the second fill replaces them
+ *     (in one segment the strip would come back over that fill);
+ *   - a strip fills the second fill's bare pixels; the strip after it loses where they overlap;
+ *   - the last face replaces part of both. */
+static int directOrderTriangles(HiVertex* out, int index) {
+    static const struct { int kind; float xy[6][2]; uint8_t rgb[3]; } list[8] = {
+        {2, {{0, 0}, {40, 0}, {0, 40}, {40, 0}, {40, 40}, {0, 40}}, {16, 16, 16}},
+        {1, {{2, 2}, {18, 2}, {2, 30}}, {248, 0, 0}},
+        {0, {{30, 2}, {38, 2}, {30, 10}}, {248, 248, 248}},
+        {2, {{0, 0}, {20, 0}, {0, 40}, {20, 0}, {20, 40}, {0, 40}}, {0, 0, 248}},
+        {0, {{31, 3}, {38.5f, 3}, {31, 9.5f}}, {128, 128, 0}},
+        {1, {{22, 20}, {38, 20}, {22, 38}}, {0, 248, 0}},
+        {1, {{24, 22}, {38, 36}, {24, 36}}, {248, 248, 0}},
+        {0, {{30, 28}, {38, 28}, {30, 38}}, {0, 248, 248}},
+    };
+    int count = list[index].kind == 2 ? 6 : 3;
+    uint32_t mode = list[index].kind == 2 ? DRAW_FILL : DRAW_PRECISE | DRAW_SURFACE | (list[index].kind == 1 ? DRAW_FRINGE : 0);
+    for (int k = 0; k < count; k++)
+        out[k] = (HiVertex){.x = ORIGIN + list[index].xy[k][0], .y = ORIGIN + list[index].xy[k][1],
+            .r = list[index].rgb[0], .g = list[index].rgb[1], .b = list[index].rgb[2], .mode = mode, .w = 1,
+            .clipMin = ORIGIN | ORIGIN << 16, .clipMax = (ORIGIN + SIDE - 1) | (ORIGIN + SIDE - 1) << 16};
+    return count;
+}
+static int direct(int (*triangles)(HiVertex* out, int index), int primitives, int passes) {
+    enum { PRIMITIVES = 232 };
+    static HiVertex batch[PRIMITIVES * 6];
+    CHECK(primitives <= PRIMITIVES);
+    const int scales[] = {2, 5};
+    uint64_t before = gvkDirectPasses();
+    for (int wide = 0; wide < 2; wide++) for (int si = 0; si < 2; si++) for (int color = 0; color < 4; color += compact ? 3 : 1) {
+        int n = scales[si];
+        size_t size = (size_t)SIDE * SIDE * n * n * 4;
+        uint32_t* copy[2] = {malloc(size), malloc(size)};
+        CHECK(copy[0] && copy[1]);
+        for (int on = 0; on < 2; on++) {
+            gpuSetOrderingMode(on ? GPU_ORDERING_FALLBACK : GPU_ORDERING_SPLIT);
+            hiresSetUpscale(n); hiresSetColor(color); CHECK(gvkHiConfigure(n, color) == n);
+            if (wide) gvkWideTouch(ORIGIN + SIDE);
+            uint16_t tex[64], init[SIDE * SIDE];
+            for (int i = 0; i < 64; i++) tex[i] = (uint16_t)(i % 5 == 0 ? 0 : (i * 913) & 0x7fff) | ((i % 3 == 0) ? 0x8000 : 0);
+            gvkUpload((VRect){640, 0, 647, 7}, tex, 8);
+            for (int i = 0; i < SIDE * SIDE; i++) init[i] = (uint16_t)(i * 39) & 0x7fff;
+            VRect rect = {ORIGIN, ORIGIN, ORIGIN + SIDE - 1, ORIGIN + SIDE - 1};
+            if (wide) gvkUploadWide(rect, init, SIDE);
+            else { gvkUpload(rect, init, SIDE); gvkHiLoad(rect, init, SIDE, HI_LOAD_REPLICATE, 0, NULL, 0); }
+            int total = 0;
+            for (int i = 0; i < primitives; i++) {
+                int count = triangles(batch + total, i);
+                if (!on) for (int first = 0; first < count; first += 3) {
+                    if (wide) gvkHiDrawWide(batch + total + first, 3); else gvkHiDraw(batch + total + first, 3);
+                    gvkBarrier();
+                }
+                total += count;
+            }
+            if (on) { if (wide) gvkHiDrawWide(batch, total); else gvkHiDraw(batch, total); }
+            gvkBarrier();
+            CHECK(gvkHiRead(wide, copy[on], ORIGIN * n, ORIGIN * n, SIDE * n, SIDE * n));
+        }
+        if (memcmp(copy[0], copy[1], size)) for (size_t i = 0; i < size / 4; i++) if (copy[0][i] != copy[1][i]) {
+            fprintf(stderr, "direct mismatch wide%d n%d colour%d at %zu,%zu: %08x serialized, %08x in one batch\n", wide, n, color,
+                    i % (size_t)(SIDE * n), i / (size_t)(SIDE * n), copy[0][i], copy[1][i]);
+            break;
+        }
+        CHECK(memcmp(copy[0], copy[1], size) == 0);
+        free(copy[0]); free(copy[1]);
+    }
+    CHECK(!gvkOrderedOverflow());
+    /* On the lists' own devices the runs above left them (a tile image device draws them in its own passes). */
+    if (gpuOrderingStatus() == GPU_ORDERING_COMPUTE) CHECK(gvkDirectPasses() >= before + (uint64_t)passes);
     return 0;
 }
 
@@ -310,6 +441,8 @@ int main(int argc,char** argv) {
     }
     hiresSetSceneScale(0);
     CHECK(clipped()==0);
+    CHECK(direct(directTriangles, 232, 64) == 0);
+    CHECK(direct(directOrderTriangles, 8, 8) == 0);
     CHECK(hdrEmissivePixels() == 0);
     CHECK(msaaAcrossGroups() == 0);
     gpuSetOrderingMode(GPU_ORDERING_SPLIT);

@@ -12,8 +12,8 @@
    (SDL3 opens the Vulkan loader at run time). A version that is not a Debian
    version (a tag's v kept) must be refused.
 2. Install plan: cmake --install into a staging folder holds exactly the one
-   executable, its desktop entry and icon, its two state schemas, one per
-   engine (XG_STATE_SCHEMA, the default), and the licences (so no game data,
+   executable, its desktop entry and icon, its state schemas, one per part
+   (XG_STATE_SCHEMA, the default), and the licences (so no game data,
    and no executable or desktop entry of the Enhanced engine alone); each
    schema describes that executable (tools/state_schema.py --verify, one run
    per schema).
@@ -59,6 +59,7 @@ DESKTOP = "usr/share/applications/xenogears.desktop"
 RELEASE = "usr/share/xenogears-pc/release.txt"
 # The executable's two state schemas, the Original engine's and the Enhanced engine's (port/cmake/deb.cmake).
 SCHEMAS = ("usr/share/xenogears-pc/xenogears.xgschema", "usr/share/xenogears-pc/xenogears-enhanced.xgschema")
+JP_SCHEMAS = ("usr/share/xenogears-pc/xenogears-jp.xgschema", "usr/share/xenogears-pc/xenogears-enhanced-jp.xgschema")
 LICENCES = {"COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt"}
 OPTIONAL_LICENCES = {"LICENSE-glslang.txt": "glslang", "LICENSE-dav1d.txt": "dav1d"}
 
@@ -116,12 +117,15 @@ def settings(build: Path, version: str) -> tuple[dict[str, str], str]:
 
 def expected_files(build: Path) -> tuple[str, set[str]]:
     """The executable's path and the files the package must hold (and nothing else): the one executable of a
-    build of both engines, its desktop entry and icon, both engines' state schemas and the licences."""
+    build of both engines, its desktop entry and icon, each part's state schema and the licences."""
     cache = cmake_sets(build / "CMakeCache.txt")
     exe = EXE
     need = {exe, ICON, DESKTOP} | {f"{DOC}/{name}" for name in LICENCES}
     if cache.get("XG_STATE_SCHEMA", "ON") == "ON":
         need.update(SCHEMAS)  # (XG_STATE_SCHEMA: on unless turned off; one schema per engine)
+        if (cache.get("XG_INSTALL_KIND", "deb") == "deb"
+                and cache.get("XG_ENGINE") == "both" and cache.get("XG_BOTH_RELEASES") == "ON"):
+            need.update(JP_SCHEMAS)
     if release_version.valid(cache.get("XG_PACKAGE_VERSION", "")):
         need.add(RELEASE)  # a release's version: what the in-app updater reads (port/cmake/deb.cmake)
     linked = {"glslang": not cache.get("glslang_DIR", "NOTFOUND").endswith("NOTFOUND")
@@ -162,16 +166,15 @@ def plan_check(files: set[str], need: set[str], allowed: set[str], where: str) -
     >>> len(checks.failures) == 1 and extra in checks.failures[0]
     True
     """
-    check(need <= files, f"{where}: the one executable, its desktop entry and icon, both engines' state schemas and "
+    check(need <= files, f"{where}: the one executable, its desktop entry and icon, the required state schemas and "
                          f"the licences ({sorted(need - files) or 'all there'})")
     check(files <= allowed, f"{where}: nothing else, so no game data and no executable of one engine alone "
                             f"({sorted(files - allowed) or 'nothing else'})")
 
 
 def verify_schema(folder: Path, exe_rel: str, files: set[str], where: str, stripped: bool) -> None:
-    """Each engine's schema of the executable in a staged or packaged tree (tools/state_schema.py --verify, one run
-    per schema, both against the one executable)."""
-    for schema in SCHEMAS:
+    """Verify each part's schema against the one staged or packaged executable."""
+    for schema in SCHEMAS + JP_SCHEMAS:
         if schema not in files:
             continue
         argv = [sys.executable, ROOT / "tools/state_schema.py", "--verify", folder / schema, "--image", folder / exe_rel]

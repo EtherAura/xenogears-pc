@@ -7,7 +7,7 @@
 #   cmake --build <build> && (cd <build> && cpack -G DEB)
 # gives xenogears-pc_<version>_amd64.deb: the executable (both engines) in
 # /usr/bin, the licences in /usr/share/doc/xenogears-pc, and the release file
-# and the executable's two state schemas, one an engine, in
+# and the executable's state schemas, one per part, in
 # /usr/share/xenogears-pc (tools/check_deb_package.py checks it).
 # SDL3, glslang and dav1d come from the system's packages, with their licences;
 # Depends is worked out by dpkg-shlibdeps from what the executable links. The
@@ -139,6 +139,11 @@ if(XG_STATE_SCHEMA)
     install(FILES "${CMAKE_BINARY_DIR}/${XG_STATE_SCHEMA_FILE}" DESTINATION share/xenogears-pc)
     if(XG_OTHER_STATE_SCHEMA_FILE) # XG_ENGINE=both: the Enhanced engine's, of the same executable
         install(FILES "${CMAKE_BINARY_DIR}/${XG_OTHER_STATE_SCHEMA_FILE}" DESTINATION share/xenogears-pc)
+    endif()
+    if(XG_INSTALL_KIND STREQUAL "deb" AND XG_ENGINE STREQUAL "both" AND XG_BOTH_RELEASES)
+        install(FILES "${CMAKE_BINARY_DIR}/xenogears-jp.xgschema"
+                      "${CMAKE_BINARY_DIR}/xenogears-enhanced-jp.xgschema"
+                DESTINATION share/xenogears-pc)
     endif()
 endif()
 set(XG_DOC_DIR share/doc/xenogears-pc)

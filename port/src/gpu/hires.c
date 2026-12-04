@@ -94,6 +94,7 @@ static struct {
     int upscale; /* 0 auto, 1 exact, 2..12 */
     int sceneScale; /* projected 3D raster cap, or 0 for the display-copy scale */
     int sceneMsaa;
+    int sceneMsaaExact;
     int anisotropy;
     int lastUpscale; /* the upscaled choice Shift+F4 goes back to (0 auto) */
     int color;   /* HIRES_COLOR_* */
@@ -187,6 +188,8 @@ static void load(void) {
     settingsDescribe("scene_msaa", "scene_msaa: 0 off (default), 2 or 4 coverage samples for upscaled scene geometry");
     hr.sceneMsaa = settingsInt("scene_msaa", 0);
     if (hr.sceneMsaa != 2 && hr.sceneMsaa != 4) hr.sceneMsaa = 0;
+    settingsDescribe("scene_msaa_exact", "scene_msaa_exact: 1 to multisample the scene on a GPU without fragment shader interlock too (about twice the time there); 0 (default) smooths its edges from the geometry on such a GPU");
+    hr.sceneMsaaExact = settingsBool("scene_msaa_exact", 0);
     settingsDescribe("texture_anisotropy", "texture_anisotropy: 0 off (default), 2, 4 or 8 for 3D textures above 1x");
     hr.anisotropy = settingsInt("texture_anisotropy", 0);
     if (hr.anisotropy != 2 && hr.anisotropy != 4 && hr.anisotropy != 8) hr.anisotropy = 0;
@@ -375,8 +378,34 @@ const char* hiresSceneMsaaStatus(void) {
     return NULL;
 }
 
+int hiresSceneMsaaExact(void) { load(); return hr.sceneMsaaExact; }
+
+void hiresSetSceneMsaaExact(int on) {
+    load();
+    on = on != 0;
+    if (on == hr.sceneMsaaExact) return;
+    int previous = hiresSceneMsaaNow();
+    gvkBarrier();
+    hr.sceneMsaaExact = on;
+    /* As a change of sample count: the endpoints hold the other method's pixels. */
+    if (interpolationEnabled() && previous != hiresSceneMsaaNow()) interpolationReset();
+    else hiresPrecisionTable();
+    hiresGpuTimePause();
+    settingsSetInt("scene_msaa_exact", on);
+    settingsSave();
+}
+
+/* Asked for scene MSAA, on a device that draws the scene's faces in direct passes beside the
+ * lists (every GPU without fragment shader interlock or tile image reads): the faces' edges
+ * are smoothed there instead, unless scene_msaa_exact asks for the samples. */
+int hiresSceneEdgesNow(void) {
+    load();
+    return !hr.sceneMsaaExact && hiresSceneMsaa() && !hiresSceneMsaaStatus() && gvkSceneEdges();
+}
+
+/* The samples the scene's draws take: none while its edges are smoothed instead. */
 int hiresSceneMsaaNow(void) {
-    return hiresSceneMsaaStatus() ? 0 : hiresSceneMsaa();
+    return hiresSceneMsaaStatus() || hiresSceneEdgesNow() ? 0 : hiresSceneMsaa();
 }
 
 int hiresAnisotropy(void) { load(); return hr.anisotropy; }

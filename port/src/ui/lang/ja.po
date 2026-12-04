@@ -7520,9 +7520,9 @@ msgstr "負けたらやり直し"
 msgid "Text speed"
 msgstr "文字の速さ"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Hold to show text"
-msgstr "押して全部表示"
+#: port/src/ui/options.cpp
+msgid "Text speed while holding confirm"
+msgstr "決定ボタン長押し時の文字速度"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto-advance text"
@@ -8172,6 +8172,27 @@ msgstr "表示用画像 %d 倍。解像度は自動設定と GPU の時間上限
 #: port/src/ui/sections.cpp
 msgid "Scene MSAA is unavailable on this renderer."
 msgstr "現在のレンダラーは 3D シーンの MSAA に対応していません。"
+
+#: port/src/ui/options.cpp
+msgid "Exact scene MSAA"
+msgstr "3D シーンの MSAA を正確に"
+
+#: port/src/ui/options.cpp
+msgid ""
+"GPUs that cannot order pixels themselves, such as every Radeon, smooth "
+"scene edges from the geometry instead of multisampling: much faster there, "
+"slightly different at edges. On: they multisample as well. Other GPUs "
+"always do."
+msgstr ""
+"ピクセルの順序を自分で保てない GPU（Radeon はすべて）は、マルチサンプリングの代わりに形状から 3D シーンのエッジをなめらかにします。その "
+"GPU ではずっと速く、エッジがわずかに異なります。オンにすると、その GPU でもマルチサンプリングします。ほかの GPU "
+"は常にマルチサンプリングします。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"This GPU smooths scene edges from the geometry. Advanced has Exact scene "
+"MSAA."
+msgstr "この GPU は形状から 3D シーンのエッジをなめらかにしています。詳細設定に「3D シーンの MSAA を正確に」があります。"
 
 #: port/src/ui/sections.cpp
 msgid "Reduces shimmer on angled 3D textures, including texture packs."
@@ -9217,9 +9238,8 @@ msgid ""
 "Your Japanese disc's image, for its battle voices and cutscene audio."
 msgstr "日本語版ディスクのイメージです。バトルボイスとカットシーン音声に使います。"
 
-#: port/src/ui/sections.cpp
-msgid "Audio latency ceiling and active SDL audio driver."
-msgstr "遅延の上限と、使用中の SDL のオーディオドライバー。"
+#~ msgid "Audio latency ceiling and active SDL audio driver."
+#~ msgstr "遅延の上限と、使用中の SDL のオーディオドライバー。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10561,11 +10581,12 @@ msgid ""
 msgstr ""
 "会話の文字が出る速さ。間はそのままです。ひとりでに閉じたり途中で切れたりする行のような、時間で進む文字やゆっくりの文字は、原作の速さのままです。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Holding the confirm button shows the rest of a page at once. Pages still "
-"wait for a fresh press."
-msgstr "決定ボタンを押し続けると、そのページの残りを一度に表示します。ページ送りには押し直しが必要です。"
+"Choose how text appears while holding confirm. Off keeps the normal speed. "
+"With 2x, 3x or 4x, the faster of the normal and selected speeds applies. "
+"Instant shows the rest of the page at once. Press again to advance a page manually."
+msgstr "決定ボタンを押し続けたときの文字表示を選びます。オフでは通常の速度、2x、3x、4x では通常の速度と選んだ速度のうち速い方になります。即時ではページの残りを一度に表示します。手動でページを送るには、ボタンを押し直します。"
 
 #: port/src/ui/sections.cpp
 msgid "1 s"

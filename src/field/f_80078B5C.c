@@ -1590,6 +1590,12 @@ s32 updateEntityEventCode3Sub3Sub1(VECTOR* delta, VECTOR* position, sFieldScript
             triangleId = -1;
             break;
         }
+#ifdef PLATFORM_PC
+        if (triangleId == -1) {
+            *flags = 0;
+            break;
+        }
+#endif
         triangleFlags = walkMeshVar1[pTriangles[triangleId].mC_indexInWalkmeshData1] & mask;
         *flags = triangleFlags;
         if ((u8)(entity->m0_fieldScriptFlags >> 8 & 7) & triangleFlags >> 5) {
@@ -1750,6 +1756,11 @@ s32 updateEntityEventCode3Sub4Sub1(VECTOR* delta, VECTOR* position, sFieldScript
             triangleId = -1;
             break;
         }
+#ifdef PLATFORM_PC
+        if (triangleId == -1) {
+            break;
+        }
+#endif
         flags = walkMeshVar1[pTriangles[triangleId].mC_indexInWalkmeshData1] & mask;
         if ((u8)(entity->m0_fieldScriptFlags >> 9 & 3) & flags >> 3) {
             triangleId = -1;

@@ -916,9 +916,16 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                     }
                     aaTriangles += (end - first) / 3;
                 } else if (useLists) {
-                    drawOrdered(ctx, v, sizeof(*v), offset + (size_t)first * sizeof(*v), 0, end - first,
-                                draw.n, coarse ? raster : draw.n, canvasW, canvasH, f->wide ? 3 : 2,
-                                &draw, sizeof(draw), targetSet, interpolationDepthSet, &draw.depthX, NULL);
+                    /* As a live batch's run (vk.c drawHiBatch): its opaque faces, fills and seam
+                     * strips in direct passes where the device has them, the rest on the lists. */
+                    if (!coarse && vk.direct.state > 0)
+                        hiDirectRun(ctx, targetSet, interpolationDepthSet, f->wide != 0, v,
+                                    offset + (size_t)first * sizeof(*v), end - first, canvasW, canvasH, canvasW, canvasH,
+                                    &draw, hiresSceneEdgesNow());
+                    else
+                        drawOrdered(ctx, v, sizeof(*v), offset + (size_t)first * sizeof(*v), 0, end - first,
+                                    draw.n, coarse ? raster : draw.n, canvasW, canvasH, f->wide ? 3 : 2,
+                                    &draw, sizeof(draw), targetSet, interpolationDepthSet, &draw.depthX, NULL);
                     vkCmdBindVertexBuffers(cmd, 0, 1, &ctx->vertices.buffer, &offset);
                 } else {
                     interpolationPass(cmd, targetSet, pipeline, &draw, sizeof(draw),

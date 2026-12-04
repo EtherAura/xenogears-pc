@@ -200,6 +200,11 @@ int gvkDeviceIntegrated(void);
 void hiresDeviceDefaults(void);
 int gvkOrderedWrites(void);
 uint32_t gvkOrderedOverflow(void);
+/* Direct passes drawn so far beside the lists (vk.c hiDirectRun); 0 always
+ * where the device has none. For orderedgputest. */
+uint64_t gvkDirectPasses(void);
+/* 1 where the device smooths the scene's edges in its direct passes when asked for scene MSAA. */
+int gvkSceneEdges(void);
 void gvkSetOrderingMode(int mode);
 /* Append triangles (n vertices, a multiple of 3). */
 void gvkDraw(const GpuVertex* v, int n);

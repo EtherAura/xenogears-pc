@@ -1102,6 +1102,7 @@ def cmd_refusals(args) -> int:
     region = "jp" if args.jp else "us"
     other = "us" if args.jp else "jp"
     env = {"XG_FIELD": "8", "XG_PARTY": "0", "XG_PAD_SCRIPT": str(out / "pad.txt")}
+    env.update(e.split("=", 1) for e in (args.env or []))
     (out / "pad.txt").write_text("0 0000\n")
     good = out / "good.xgs"
     if not good.exists():
@@ -1198,6 +1199,7 @@ def cmd_inventory(args) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    env_help = "for every run (use XG_ENGINE=original or XG_ENGINE=enhanced to select an engine)"
     p = sub.add_parser("info")
     p.add_argument("file")
     p.set_defaults(fn=cmd_info)
@@ -1226,19 +1228,20 @@ def main() -> int:
     p.add_argument("out")
     p.add_argument("--scene", action="append", choices=list(SCENES))
     p.add_argument("--jp", action="store_true")
-    p.add_argument("--env", action="append", metavar="KEY=VALUE", help="for every run (XG_ASPECT=16:9, XG_UPSCALE=2)")
+    p.add_argument("--env", action="append", metavar="KEY=VALUE", help=env_help)
     p.set_defaults(fn=cmd_run)
     p = sub.add_parser("rewind")
     p.add_argument("build")
     p.add_argument("out")
     p.add_argument("--scene", action="append", choices=list(SCENES))
     p.add_argument("--jp", action="store_true")
-    p.add_argument("--env", action="append", metavar="KEY=VALUE")
+    p.add_argument("--env", action="append", metavar="KEY=VALUE", help=env_help)
     p.set_defaults(fn=cmd_rewind)
     p = sub.add_parser("refusals")
     p.add_argument("build")
     p.add_argument("out")
     p.add_argument("--jp", action="store_true")
+    p.add_argument("--env", action="append", metavar="KEY=VALUE", help=env_help)
     p.set_defaults(fn=cmd_refusals)
     p = sub.add_parser("inventory")
     p.add_argument("build")

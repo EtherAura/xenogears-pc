@@ -689,7 +689,8 @@ static int isEnd(OTag tag) {
 /* Feed a linked list of packets to GP0, as the DMA's linked-list mode does. */
 static void walk(const OTag* p, const void* uiTag) {
     long guard = 0;
-    int markScene = uiTag != NULL && (hiresSceneScaleNow() < hiresScaleNow() || hiresSceneMsaaNow() || hiresAnisotropyNow());
+    int markScene = uiTag != NULL && (hiresSceneScaleNow() < hiresScaleNow() || hiresSceneMsaaNow() || hiresSceneEdgesNow() ||
+                                      hiresAnisotropyNow());
     if (markScene) gp0SceneRaster(1);
     if (traceOut() != NULL) {
         fputc('O', traceFile);

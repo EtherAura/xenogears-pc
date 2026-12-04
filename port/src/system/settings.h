@@ -67,4 +67,22 @@ void settingsAbandon(void);
 /* The file's path, or NULL with XG_SETTINGS=none or no pref path. */
 const char* settingsPath(void);
 
+typedef struct {
+    char* name;
+    char* file;   /* the exact identifier used by present_shader */
+    char* params; /* present_shader_params text, or "" for no overrides */
+    int native;   /* 1 for the PS1's resolution, 0 for the upscaled picture */
+} SettingsShaderPreset;
+
+/* Read presets in insertion order, starting at 0. Returns 1 on success,
+ * 0 at the end, or -1 for an unsupported or malformed record. Only success
+ * changes *preset. Release a successful result with settingsShaderPresetFree. */
+int settingsShaderPresetGet(unsigned index, SettingsShaderPreset* preset);
+void settingsShaderPresetFree(SettingsShaderPreset* preset);
+
+/* Append a preset with a new, case-sensitive name. Returns 0 on invalid
+ * input, a duplicate, or when the settings store cannot accept an entry.
+ * As with settingsSet, use settingsSave to flush the change to disk. */
+int settingsShaderPresetAdd(const char* name, const char* file, const char* params, int native);
+
 #endif /* PORT_SETTINGS_H */

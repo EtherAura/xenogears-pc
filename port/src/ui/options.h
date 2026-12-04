@@ -96,6 +96,9 @@ bool specRow(const char* key, bool disabled = false, bool keyed = true);
 // A row whose control is the caller's own, for a setting the table knows: the table's label and
 // badges, the row naming the setting (and `more`, further keys it shows, separated by spaces).
 bool settingRow(const char* key, const char* more = nullptr, bool keyed = true);
+// clippedHint is an optional N_() hint format without arguments for the search
+// index when the row registers but its table cannot open.
+bool settingRow(const char* key, const char* more, bool keyed, const char* clippedHint);
 // A setting's value names in the table (N_() text; *count of them), for a control of its own.
 const char* const* namesOf(const char* key, int* count);
 // A drop-down of a setting's value names, `value` chosen: the value chosen (`value` when none).

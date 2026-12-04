@@ -2301,7 +2301,7 @@ def link() -> int:
 
     all_defined = set().union(*defined.values())
     game_defined = all_defined.union(*generated_symbols.values())
-    forbidden = {"getenv", "setenv", "unsetenv", "putenv", "fopen"} - game_defined
+    forbidden = {"getenv", "setenv", "unsetenv", "putenv", "fopen", "fdopen", "freopen"} - game_defined
     game_sources = (ROOT / "src", ROOT / "engine/src", ROOT / "port/src/game")
     host_imports = []
     # Use the original game references so a platform definition cannot hide an import.

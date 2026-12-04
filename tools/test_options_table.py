@@ -41,6 +41,8 @@ Checks:
   index    options.cpp begins the Search page's index window before it turns transparent (read
            here: a window begun at alpha 0 skips its items, so no row's table would open and no
            description reach the index; the fixture's tables are scripted and cannot see it).
+  audio    the Search index puts Latency ceiling and Output on the Audio root page and keeps
+           all four Japanese audio rows in their submenu.
 
 Negative controls: the fixture over a copy of a production file with one change must build, run to
 the end, and fail the named check (a control that does not build or run is a failure):
@@ -77,6 +79,9 @@ TABLE_FX = fx.COMMON + r"""
 #include <vector>
 // The index's rows whose controls are drawn, and their drop-downs' entries.
 static std::map<size_t, std::vector<std::string>> entriesOf;
+static std::string holdPreview, holdSelected;
+static bool holdCombo;
+static int holdClick = -1, holdItem;
 static bool drawn() {
     using namespace menu::opt;
     if (mode != MODE_INDEX || entries.empty()) return false;
@@ -85,12 +90,17 @@ static bool drawn() {
 }
 namespace skin {
 @SKIN_DATA@
-bool beginCombo(const char*, const char*, ImGuiComboFlags, float) { return drawn(); }
-bool comboItem(const char* label, bool) {
-    if (drawn()) entriesOf[menu::opt::entries.size() - 1].push_back(label);
-    return false;
+bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
+    holdCombo = drawn() && strcmp(id, "##text_hold_fast") == 0;
+    if (holdCombo) holdPreview = preview;
+    return drawn();
 }
-void endCombo() {}
+bool comboItem(const char* label, bool selected) {
+    if (drawn()) entriesOf[menu::opt::entries.size() - 1].push_back(label);
+    if (holdCombo && selected) holdSelected = label;
+    return holdCombo && holdItem++ == holdClick;
+}
+void endCombo() { holdCombo = false; }
 }
 namespace ImGui {
 bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) { return drawn(); }
@@ -116,14 +126,19 @@ static std::string clean(std::string s) {
 }
 int main(int argc, char** argv) {
     using namespace menu::opt;
+    if (argc == 3 && strcmp(argv[1], "--hold") == 0) holdClick = atoi(argv[2]);
     // The index, as the Search page makes it (a query matching no row: the filtered pass draws none).
     snprintf(query, sizeof query, "%s", "\x01");
     menu::drawSection(menu::SEARCH);
+    const char* storedHold = settingsGet("text_hold_fast");
+    printf("hold\t%s\t%s\t%d\t%s\n", holdPreview.c_str(), holdSelected.c_str(), pcGameplayTextHold(),
+           storedHold ? storedHold : "");
     for (size_t i = 0; i < entries.size(); i++) {
         const Entry& e = entries[i];
         std::string items;
         for (const std::string& it : entriesOf[i]) items += (items.empty() ? "" : "|") + clean(it);
-        printf("row\t%d\t%s\t%s\t%s\t%s\t%s\n", e.section, clean(e.submenu).c_str(), clean(e.group).c_str(),
+        std::string section = e.section == menu::AUDIO ? "Audio" : std::to_string(e.section);
+        printf("row\t%s\t%s\t%s\t%s\t%s\t%s\n", section.c_str(), clean(e.submenu).c_str(), clean(e.group).c_str(),
                clean(e.label).c_str(), clean(e.keys).c_str(), items.c_str());
     }
     for (const Spec& s : table()) {
@@ -255,6 +270,7 @@ class Records:
     def __init__(self, out: str):
         self.rows, self.specs, self.presets, self.defaults, self.known = [], {}, [], [], {}
         self.updater = False
+        self.hold = []
         for line in out.splitlines():
             f = line.split("\t")
             if f[0] == "row" and len(f) == 7:
@@ -273,6 +289,8 @@ class Records:
                 self.known[f[1]] = f[2] == "1"
             elif f[0] == "updater" and len(f) == 2:
                 self.updater = f[1] == "1"
+            elif f[0] == "hold" and len(f) == 5:
+                self.hold = f[1:]
 
 
 def other_label_check(rec: Records, calls: list[Call], check) -> None:
@@ -285,6 +303,9 @@ def other_label_check(rec: Records, calls: list[Call], check) -> None:
           f"labels: in the other files every opt::row() that names keys names several settings under a label of "
           f"its own ({len(rows)} such rows among {len(calls)} row calls); a row of one setting takes its label from "
           f"the table (opt::specRow, opt::settingRow)", "; ".join(bad))
+
+
+HOLD_CHOICES = [("Off", "0"), *((f"{rate}x", str(rate)) for rate in range(2, 9)), ("Instant", "1")]
 
 
 def checks(rec: Records, others: dict[str, list[str]], calls: list[Call], check) -> None:
@@ -343,6 +364,19 @@ def checks(rec: Records, others: dict[str, list[str]], calls: list[Call], check)
           "names: the movie shader's names are of same, none and builtin:movie-smooth.slangp, in that order "
           "(shaders.cpp's list)", str(movie))
 
+    hold = rec.specs.get("text_hold_fast", {})
+    hold_rows = [r for r in keyed if r["keys"] == ["text_hold_fast"]]
+    hold_names, hold_values = map(list, zip(*HOLD_CHOICES))
+    check(hold.get("tracked") and not hold.get("text") and not hold.get("def") and hold.get("default") == "0"
+          and hold.get("names") == hold_names and hold.get("values") == hold_values
+          and len(hold_rows) == 1 and hold_rows[0]["group"] == "Text" and hold_rows[0]["items"] == hold_names
+          and rec.hold == ["Off", "Off", "0", ""],
+          "hold dropdown: ordered F1 choices, stored values and Off default", str((hold, hold_rows, rec.hold)))
+    hold_presets = {p["preset"]: p["value"] for p in rec.presets if p["key"] == "text_hold_fast"}
+    check(hold_presets == {"Faithful": "0", "Enhanced (Normal Mode)": "0", "Enhanced (Hard Mode)": "0",
+                           "Enhanced (Normal Mode, Undub)": "0", "Enhanced (Hard Mode, Undub)": "0"},
+          "hold dropdown: Faithful and Enhanced presets keep Off", str(hold_presets))
+
     bad = []
     for key, s in rec.specs.items():
         if s["tracked"] and not s["label"]:
@@ -353,6 +387,22 @@ def checks(rec: Records, others: dict[str, list[str]], calls: list[Call], check)
           f"table: every tracked setting has a label, and a named one's default is one of its values "
           f"({len(rec.specs)} entries, {sum(1 for s in rec.specs.values() if not s['tracked'])} named only)",
           "; ".join(bad))
+
+
+def audio_checks(rec: Records, check) -> None:
+    rows = [r for r in rec.rows if r["section"] == "Audio"]
+    for r in rows:
+        route = "/".join(part for part in ("Audio", r["submenu"]) if part)
+        print(f"      {route} > {r['label']} ({', '.join(r['keys']) or 'no setting key'})")
+
+    ceiling = [r["submenu"] for r in rows if "audio_latency_max" in r["keys"]]
+    check(ceiling == [""], "Audio index: Latency ceiling appears exactly once at the root", repr(ceiling))
+    output = [r["submenu"] for r in rows if r["label"] == "Output"]
+    check(output == [""], "Audio index: Output appears exactly once at the root", repr(output))
+    japanese_keys = {"japanese_battle_voices", "japanese_cutscene_audio", "japanese_disc1", "japanese_disc2"}
+    japanese = sorted((key, r["submenu"]) for r in rows for key in r["keys"] if key in japanese_keys)
+    check(japanese == sorted((key, "japanese") for key in japanese_keys),
+          "Audio index: all four Japanese audio rows appear once under Japanese audio", repr(japanese))
 
 
 def main() -> int:
@@ -387,9 +437,10 @@ def main() -> int:
             raise fx.Broken(f"building ui_buildinfo in {build_dir} failed:\n{(p.stdout + p.stderr)[-2000:]}")
         fixtures = fx.Fixtures(build_dir, work)
 
-        def records(exe: Path) -> Records:
-            env = {"XG_SETTINGS": str(work / "table.ini"), "PATH": "/usr/bin:/bin"}
-            p = fx.run([exe, *sorted(others)], 120, env=env)
+        def records(exe: Path, ini: str = "table.ini", click: int | None = None) -> Records:
+            env = {"XG_SETTINGS": str(work / ini), "PATH": "/usr/bin:/bin"}
+            args = sorted(others) if click is None else ["--hold", str(click)]
+            p = fx.run([exe, *args], 120, env=env)
             if p.returncode != 0:
                 raise fx.Broken(f"{exe.parent.name}: exit {p.returncode}\n{p.stdout[-800:]}{p.stderr[-800:]}")
             return Records(p.stdout)
@@ -398,6 +449,17 @@ def main() -> int:
         print(f"      table fixture: production options.cpp and sections.cpp, {n} generated stubs")
         rec = records(exe)
         checks(rec, others, calls, check)
+        audio_checks(rec, check)
+        ini = "hold.ini"
+        (work / ini).write_text("text_hold_fast=1\n", encoding="utf-8")
+        previous = ("Instant", "1")
+        for index, (label, value) in enumerate(HOLD_CHOICES):
+            written = records(exe, ini, index).hold
+            reloaded = records(exe, ini).hold
+            check(written == [previous[0], previous[0], value, value] and reloaded == [label, label, value, value],
+                  f"hold dropdown: {previous[0]} selects {label}, writes {value} and reloads",
+                  f"write: {written}; reload: {reloaded}")
+            previous = (label, value)
         text = OPTIONS.read_text(encoding="utf-8")
         begin, clear = text.find('ImGui::Begin("##settings index"'), text.find("PushStyleVar(ImGuiStyleVar_Alpha, 0.0f)")
         check(0 <= begin < clear, "index: the Search page's index window is begun before it turns transparent "

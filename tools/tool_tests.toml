@@ -41,6 +41,10 @@ file = "test_splice.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_configure.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_gates_sh.py"
 run = "tool-tests"
 
@@ -60,6 +64,10 @@ run = "tool-tests"
 
 [[test]]
 file = "test_variant_diff.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_progress.py"
 run = "tool-tests"
 
 [[test]]
@@ -125,6 +133,10 @@ run = "tool-tests"
 
 [[test]]
 file = "test_statecheck_device_loss.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_statecheck_engine.py"
 run = "tool-tests"
 
 [[test]]
@@ -259,6 +271,12 @@ file = "test_arch_package.py"
 run = "tool-tests"
 needs = ["publisher"]
 private = true
+
+[[test]]
+file = "test_deb_four_part.py"
+run = "tool-tests"
+# The fixture also invokes CMake with the Ninja generator.
+needs = ["cc"]
 
 [[test]]
 file = "test_release_version.py"

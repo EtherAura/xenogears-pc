@@ -78,7 +78,9 @@ class GameHostImports(unittest.TestCase):
                  ("setenv", "engine/src/main/writer.c", ".o"),
                  ("fopen", "port/src/game/main/files.c", ".obj"),
                  ("unsetenv", "engine/src/main/unset.c", ".o"),
-                 ("putenv", "port/src/game/main/environment.c", ".obj")]
+                 ("putenv", "port/src/game/main/environment.c", ".obj"),
+                 ("fdopen", "src/main/streams.c", ".o"),
+                 ("freopen", "port/src/game/main/streams.c", ".obj")]
         for name, source, suffix in cases:
             for host_defs in ((), (name,)):
                 with self.subTest(name=name, host_definition=bool(host_defs)):
@@ -88,17 +90,19 @@ class GameHostImports(unittest.TestCase):
                     self.assertIn(f"{source}{suffix}: forbidden host import {name}", str(error.exception))
                     self.assertNotIn(str(self.root), str(error.exception))
                     self.assertFalse((self.root / "gen/stubs.c").exists())
+                    self.assertFalse((self.root / "gen/stubs.txt").exists())
 
     def test_host_imports_and_valid_game_imports_pass(self):
         game = self.game_object("src/main/caller.c", ".o")
         self.assertEqual(self.link(game, imports=("strlen",),
-                                   host_imports=("getenv", "setenv", "fopen", "unsetenv", "putenv")), 0)
+                                   host_imports=("getenv", "setenv", "fopen", "unsetenv", "putenv",
+                                                 "fdopen", "freopen")), 0)
         stub_entries = (self.root / "gen/stubs.txt").read_text().splitlines()
         self.assertEqual([line for line in stub_entries if not line.startswith("#")], [])
 
     def test_game_definition_can_supply_the_import(self):
         game = self.game_object("src/main/caller.c", ".o")
-        names = ("getenv", "unsetenv", "putenv")
+        names = ("getenv", "unsetenv", "putenv", "fdopen", "freopen")
         self.assertEqual(self.link(game, imports=names, game_defs=names), 0)
         exports = (self.root / "gen/field.exports").read_text().splitlines()
         for name in names:

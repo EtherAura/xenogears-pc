@@ -12,10 +12,8 @@
 # xenogears-enhanced.xgschema) in /usr/share/xenogears-pc and its licences in
 # /usr/share/doc.
 #
-# The source cannot build the port by itself yet: the PC link step reads the
-# split PS1 assembly and link facts that only come from the player's own
-# extracted disc, and the release tarball holds neither. src_prepare says so
-# and stops, rather than failing part way through the link.
+# Portage unpacks the matching audited link-tables archive beside the source.
+# The PC link checks the tables against the sources and compiler's objects.
 
 EAPI=8
 
@@ -27,7 +25,8 @@ inherit cmake python-any-r1
 
 DESCRIPTION="Xenogears PC port (reads the player's own disc)"
 HOMEPAGE="https://github.com/EtherAura/xenogears-pc"
-SRC_URI="https://github.com/EtherAura/xenogears-pc/releases/download/v${PV}/${P}.tar.gz"
+SRC_URI="https://github.com/EtherAura/xenogears-pc/releases/download/v${PV}/${P}.tar.gz
+	https://github.com/EtherAura/xenogears-pc/releases/download/v${PV}/${P}-link-tables.tar.gz"
 S="${WORKDIR}/${P}"
 CMAKE_USE_DIR="${S}/port"
 
@@ -67,12 +66,18 @@ python_check_deps() {
 }
 
 src_prepare() {
-	if [[ ! -d ${S}/asm/us ]]; then
-		eerror "This source cannot build the port by itself yet."
-		eerror "The PC link reads the split PS1 assembly (asm/us), which is made from the"
-		eerror "player's own extracted disc; the release tarball carries no game data."
-		die "no split PS1 assembly (asm/us) in the release source"
-	fi
+	local tables="${WORKDIR}/link-tables/us"
+	local engine config plan
+	[[ -f ${tables}/asm-layout.json ]] || die "missing link tables: ${tables}/asm-layout.json"
+	for engine in original enhanced; do
+		config="${tables}/${engine}-linux-x86_64"
+		[[ -f ${config}/facts.json ]] || die "missing link tables: ${config}/facts.json"
+		plan=
+		for plan in "${config}"/srcdata/*.json; do
+			[[ -f ${plan} ]] && break
+		done
+		[[ -f ${plan} ]] || die "missing link tables: no source data plans in ${config}/srcdata"
+	done
 	cmake_src_prepare
 	# The PC source list CMake requires (build/pc/sources.cmake).
 	cd "${S}" || die
@@ -104,6 +109,8 @@ src_configure() {
 		-DXG_VERSION=US
 		-DXG_ENGINE=both
 		-DXG_EXTRAS=ON
+		-DXG_LINK_FROM=tables
+		-DXG_LINK_TABLES="${WORKDIR}/link-tables"
 		-DXG_PACKAGE_VERSION="${PV}"
 		-DXG_INSTALL_KIND=gentoo
 	)

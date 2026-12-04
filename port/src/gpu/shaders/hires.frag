@@ -34,6 +34,22 @@
 // registered scene) the pass has a second attachment, the scene's depth
 // plane in the copy's pixel grid (vk.c tileHiDepthPass), read and written in
 // the same primitive order.
+//
+// Built with DIRECT (the lists' devices: no interlock, no tile image; vk.c
+// hiDirectRun): the pass's colour attachment is a scratch image of its own
+// and each fragment's word goes there, so the device keeps the last
+// primitive's for every pixel, as it orders any attachment's writes. Only
+// for fragments whose word is the same over any pixel (opaque faces, fills)
+// and for seam strips, whose one question for the pixel under them the
+// copy back asks (direct.comp). One pixel a fragment, at the copy's own
+// position: not with COARSE. With DEPTH as well (a registered scene's
+// batch) a second scratch attachment takes the depth the fragment gives the
+// scene, kept and copied back with its word.
+// With SMOOTH as well (the scene's edges smoothed without multisampling, vk.c
+// gvkSceneEdges): a scene face's fragment within half a pixel of one of its
+// triangle's edges says so in the word's six top bits (no face's word uses
+// them): which neighbour lies across the edge, and how much of this pixel, or
+// of that neighbour, is the other's side of it. direct.comp mixes by it.
 
 #ifdef INTERLOCK
 #extension GL_ARB_fragment_shader_interlock : require
@@ -55,8 +71,19 @@ layout(location = 1) out uint outDepth;
 #endif
 #endif
 
+#ifdef DIRECT
+layout(location = 0) out uint outPixel;
+#ifdef DEPTH
+layout(location = 1) out uint outDepth;
+#endif
+#endif
+
 #ifdef ORDERED_LIST
 layout(location = 12) flat in uint vOrder;
+#endif
+#ifdef SMOOTH
+layout(location = 15) noperspective in vec3 vCorner; // hires.vert
+const uint DRAW_SCENE_RASTER = 0x80000u;
 #endif
 
 #include "prompt.glsl"
@@ -675,6 +702,40 @@ void main() {
         }
     }
     uint mode = vMode;
+#ifdef SMOOTH
+    // The nearest of the triangle's edges, measured from the pixel's centre
+    // along the axis the edge is steeper to, and the neighbour on that axis
+    // it lies towards. Closer than half a pixel, the edge cuts this pixel:
+    // the face has 0.5 + distance of it and the rest is not its own. From
+    // half a pixel to one, the edge cuts the neighbour, of which the face
+    // has distance - 0.5. Either share (under a half) in fourteenths, 1 to 7:
+    // 1 + (neighbour * 2 + which) * 7 + (share - 1), neighbours left, right,
+    // up, down: 1 to 56, so the word is never direct.comp's NONE. 0: no edge
+    // that close, or not a scene face.
+    uint smoothing = 0u;
+    {
+        vec3 gx = dFdx(vCorner), gy = dFdy(vCorner);
+        if ((mode & DRAW_SCENE_RASTER) != 0u) {
+            float nearest = 1.0;
+            int neighbour = -1;
+            for (int i = 0; i < 3; i++) {
+                float ax = abs(gx[i]), ay = abs(gy[i]);
+                bool along = ax >= ay;
+                float slope = along ? ax : ay;
+                if (slope <= 0.0) continue;
+                float distance = max(vCorner[i], 0.0) / slope;
+                if (distance < nearest) {
+                    nearest = distance;
+                    // The corner's share grows away from its edge: the edge lies where it falls.
+                    neighbour = along ? (gx[i] > 0.0 ? 0 : 1) : (gy[i] > 0.0 ? 2 : 3);
+                }
+            }
+            bool beyond = nearest >= 0.5;
+            uint share = uint(clamp(floor(abs(nearest - 0.5) * 14.0 + 0.5), 0.0, 7.0));
+            if (neighbour >= 0 && share > 0u) smoothing = 1u + (uint(neighbour) * 2u + uint(beyond)) * 7u + (share - 1u);
+        }
+    }
+#endif
 #ifdef TILE_IMAGE
     // Derivatives have already run. Covered seam fragments can leave both
     // color and depth untouched before the texture and palette lookups.
@@ -883,6 +944,20 @@ void main() {
     } else {
         discard;
     }
+#elif defined(DIRECT)
+    // Nothing here reads the pixel under the fragment: hiPixel's word for an
+    // opaque face, a fill or a seam strip is the same over any (vk.c
+    // hiDirectClass keeps every other kind on the lists).
+    if (!write) discard;
+    outPixel = hiPixel(0u, p, q, mode, resolved, fill, raw, semi, semiMode, dithered, front8, front5, maskOut, emission);
+#ifdef SMOOTH
+    outPixel |= smoothing << 26;
+#endif
+#ifdef DEPTH
+    // The depth the lists carry with this operation (above), or none (direct.comp NONE: no depth is that word).
+    ivec2 zp = p - pc.depthOrigin;
+    outDepth = vInvZ != 0.0 && all(greaterThanEqual(zp, ivec2(0))) && all(lessThan(zp, pc.depthSize)) ? depthWord() : 0xFFFFFFFFu;
+#endif
 #else
     BEGIN_ORDERED();
     if (write) for (int by = 0; by < extent.y; by++) for (int bx = 0; bx < extent.x; bx++) {

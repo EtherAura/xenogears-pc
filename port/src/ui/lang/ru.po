@@ -7847,9 +7847,9 @@ msgstr "Повтор проигранных боёв"
 msgid "Text speed"
 msgstr "Скорость текста"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Hold to show text"
-msgstr "Показ текста удержанием"
+#: port/src/ui/options.cpp
+msgid "Text speed while holding confirm"
+msgstr "Скорость текста при удержании"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto-advance text"
@@ -8557,6 +8557,30 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Scene MSAA is unavailable on this renderer."
 msgstr "«MSAA сцены» недоступно в этом рендерере."
+
+#: port/src/ui/options.cpp
+msgid "Exact scene MSAA"
+msgstr "Точное MSAA сцены"
+
+#: port/src/ui/options.cpp
+msgid ""
+"GPUs that cannot order pixels themselves, such as every Radeon, smooth "
+"scene edges from the geometry instead of multisampling: much faster there, "
+"slightly different at edges. On: they multisample as well. Other GPUs "
+"always do."
+msgstr ""
+"GPU, которые не умеют сами упорядочивать пиксели (например, все Radeon), "
+"сглаживают края сцены по геометрии вместо мультисэмплинга: на них это "
+"гораздо быстрее, а края выглядят немного иначе. «Вкл.» включает "
+"мультисэмплинг и на них. Остальные GPU используют его всегда."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"This GPU smooths scene edges from the geometry. Advanced has Exact scene "
+"MSAA."
+msgstr ""
+"Этот GPU сглаживает края сцены по геометрии. В разделе «Дополнительно» есть "
+"«Точное MSAA сцены»."
 
 #: port/src/ui/sections.cpp
 msgid "Reduces shimmer on angled 3D textures, including texture packs."
@@ -9756,9 +9780,8 @@ msgid ""
 "Your Japanese disc's image, for its battle voices and cutscene audio."
 msgstr "Образ вашего японского диска — для голосов в бою и звука кат-сцен."
 
-#: port/src/ui/sections.cpp
-msgid "Audio latency ceiling and active SDL audio driver."
-msgstr "Предел задержки звука и активный аудиодрайвер SDL."
+#~ msgid "Audio latency ceiling and active SDL audio driver."
+#~ msgstr "Предел задержки звука и активный аудиодрайвер SDL."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11282,13 +11305,12 @@ msgstr ""
 "медленный текст — например, реплики, которые закрываются сами или "
 "обрываются, — идёт в исходном темпе."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Holding the confirm button shows the rest of a page at once. Pages still "
-"wait for a fresh press."
-msgstr ""
-"Удержание кнопки подтверждения сразу показывает остаток страницы. Для "
-"перехода к следующей странице всё равно нужно новое нажатие."
+"Choose how text appears while holding confirm. Off keeps the normal speed. "
+"With 2x, 3x or 4x, the faster of the normal and selected speeds applies. "
+"Instant shows the rest of the page at once. Press again to advance a page manually."
+msgstr "Выберите, как появляется текст при удержании кнопки подтверждения. В режиме «Выкл.» сохраняется обычная скорость. При 2x, 3x или 4x действует большая из двух скоростей. Мгновенный режим сразу показывает остаток страницы. Чтобы перелистнуть страницу вручную, нажмите кнопку ещё раз."
 
 #: port/src/ui/sections.cpp
 msgid "1 s"

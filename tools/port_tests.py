@@ -718,6 +718,7 @@ class Runner:
             else:
                 self.run(t, b / t)
         self.run("gamedatatest", b / "gamedatatest", self.scratch("gamedata", "gamedatatest"))
+        self.run("shaderpresettest", b / "shaderpresettest", self.scratch("shaderpresettest"))
         self.run("card_savechecktest", b / "card_savechecktest", self.scratch("card_savecheck", "card_savechecktest"))
 
         self.run("rewindpack-sync", b / "rewindpacktest", "sync", target="rewindpacktest")

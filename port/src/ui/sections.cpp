@@ -596,6 +596,7 @@ bool scrollingFolderInput(char* path, size_t size, PathScroll& scroll) {
 // `use` adds a button that runs the same action on the typed path.
 bool folderField(const char* id, char* buf, size_t size, int tag, const char* use, bool wide = false,
                  PathScroll* scroll = nullptr) {
+    if (opt::indexing()) return false;
     ImGui::PushID(id);
     float padding = ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x;
     float buttons = ImGui::CalcTextSize(tr("Browse...")).x + padding;
@@ -639,6 +640,7 @@ struct FolderText {
 // Enter in the field.
 bool pathField(const char* id, char* buf, size_t size, int tag, bool save, const SDL_DialogFileFilter* filters,
                int count, const char* use, bool enterUses = true, bool wide = false) {
+    if (opt::indexing()) return false;
     ImGui::PushID(id);
     float buttons = ImGui::CalcTextSize(tr("Browse...")).x + ImGui::CalcTextSize(tr(use)).x +
                     ImGui::GetStyle().FramePadding.x * 4 + ImGui::GetStyle().ItemSpacing.x * 2;
@@ -1025,6 +1027,7 @@ void displaySection() {
         if (value != selected) hiresSetSceneMsaa(value * 2);
         if (const char* status = hiresSceneMsaaStatus()) hint("%s", tr(status));
         else if (disabled == 6) hint("Scene MSAA is unavailable on this renderer.");
+        else if (hiresSceneEdgesNow()) hint("This GPU smooths scene edges from the geometry. Advanced has Exact scene MSAA.");
         overrideNote("scene_msaa");
     }
 
@@ -1211,6 +1214,7 @@ void displaySection() {
         opt::specRow("perspective_textures", !precise);
         opt::specRow("geometry_slivers", !precise);
         opt::specRow("geometry_seam_guard", !precise);
+        opt::specRow("scene_msaa_exact", hiresSceneMsaa() == 0);
         opt::endSubmenu();
     }
 
@@ -1531,13 +1535,22 @@ void packsSection() {
 #endif
     if (opt::settingRow("texture_pack")) {
         static FolderText packFolder;
+#ifdef XG_UI_SEARCH_TEST
+        char* packPath=packFolder.sync("");
+#else
         char* packPath=packFolder.sync(texturePackRoot());
+#endif
         if (folderField("texture_pack",packPath,sizeof(packFolder.text),901,"Use")) {textureFreezeAppearances();texturePackSetRoot(packPath);}
         if (ImGui::Button(tr("Reload pack"))) texturePackReload();
         ImGui::SameLine();
         if (ImGui::Button(tr("Disable pack"))) texturePackSetRoot("");
+#ifdef XG_UI_SEARCH_TEST
+        TexturePackStats pack{};
+        pack.enabled = true;
+#else
         TexturePackStats pack;
         texturePackStats(&pack);
+#endif
         if (pack.name[0]) wrappedText("%s%s%s",pack.name,pack.author[0]?tr(" by "):"",pack.author);
         hint("%s: %s",texturePackVersion(),pack.message);
         if (pack.enabled) hint("%llu PNG loads, %llu replacement draws, %llu missing keys, %llu invalid files; %.1f MiB cached",
@@ -1703,6 +1716,20 @@ void audioSection() {
         overrideNote("audio_latency");
     }
 
+    if (opt::settingRow("audio_latency_max")) {
+        audioSlider("##latency_max", "audio_latency_max", 150, 40, 500);
+        hint("How far the queue may grow by itself after the sound ran dry (an underrun): it grows a little each "
+             "time, up to this, then shrinks back to Latency. 150 ms by default; higher for a busy machine or "
+             "streaming software.");
+        overrideNote("audio_latency_max");
+    }
+    if (row("Output")) {
+        const char* driver = SDL_GetCurrentAudioDriver();
+        ImGui::AlignTextToFramePadding();
+        wrappedText(tr("SDL audio driver: %s"), driver != NULL ? driver : tr("none"));
+        hint("The system's sound driver the game plays through (SDL_AUDIO_DRIVER chooses another).");
+    }
+
     opt::group(N_("More audio"));
     bool battle = settingsBool("japanese_battle_voices", 0);
     bool movies = regionalMovieEnabled();
@@ -1738,25 +1765,6 @@ void audioSection() {
             hint("Your Japanese disc's image, for its battle voices and cutscene audio.");
             if (disc == 2) regionalMsg.draw();
             ImGui::PopID();
-        }
-        opt::endSubmenu();
-    }
-
-    if (opt::beginSubmenu("advanced", N_("Advanced"), nullptr,
-                          N_("Audio latency ceiling and active SDL audio driver."))) {
-        opt::group(N_("Advanced"));
-        if (opt::settingRow("audio_latency_max")) {
-            audioSlider("##latency_max", "audio_latency_max", 150, 40, 500);
-            hint("How far the queue may grow by itself after the sound ran dry (an underrun): it grows a little each "
-                 "time, up to this, then shrinks back to Latency. 150 ms by default; higher for a busy machine or "
-                 "streaming software.");
-            overrideNote("audio_latency_max");
-        }
-        if (row("Output")) {
-            const char* driver = SDL_GetCurrentAudioDriver();
-            ImGui::AlignTextToFramePadding();
-            wrappedText(tr("SDL audio driver: %s"), driver != NULL ? driver : tr("none"));
-            hint("The system's sound driver the game plays through (SDL_AUDIO_DRIVER chooses another).");
         }
         opt::endSubmenu();
     }
@@ -2064,7 +2072,8 @@ void controlsSection() {
     opt::specRow("pad_background");
     opt::specRow("pad_stick_dpad");
     bool stick = padStickDpad();
-    if (opt::settingRow("pad_stick_deadzone")) {
+    const char* stickHint = N_("The stick must move past this threshold to press a direction. Default: 50%%.");
+    if (opt::settingRow("pad_stick_deadzone", nullptr, true, stickHint)) {
         int deadzone = padStickDeadzone();
         ImGui::BeginDisabled(!stick);
         ImGui::SetNextItemWidth(sliderWidth());
@@ -2072,7 +2081,7 @@ void controlsSection() {
             padSetStickDeadzone(deadzone);
         }
         ImGui::EndDisabled();
-        hint("The stick must move past this threshold to press a direction. Default: 50%%.");
+        hint(stickHint);
         overrideNote("pad_stick_deadzone");
     }
 
@@ -2181,20 +2190,24 @@ void cameraSection() {
     opt::group(N_("Camera stick"));
     opt::specRow("camera_invert_x");
     opt::specRow("camera_invert_y");
-    if (opt::settingRow("camera_turn_speed")) {
+    const char* turnHint =
+        N_("Camera horizontal sensitivity for the right stick, camera keys and first-person mouse look. Default: 100%%.");
+    if (opt::settingRow("camera_turn_speed", nullptr, true, turnHint)) {
         int turn = padCameraTurnSpeed();
         ImGui::SetNextItemWidth(sliderWidth());
         if (skin::sliderInt("##camera_turn_speed", &turn, 25, 300, "%d%%")) padSetCameraTurnSpeed(turn);
         if (ImGui::IsItemDeactivatedAfterEdit()) settingsSave();
-        hint("Camera horizontal sensitivity for the right stick, camera keys and first-person mouse look. Default: 100%%.");
+        hint(turnHint);
         overrideNote("camera_turn_speed");
     }
-    if (opt::settingRow("camera_tilt_speed")) {
+    const char* tiltHint =
+        N_("Camera vertical sensitivity for the right stick, camera keys and first-person mouse look. Default: 100%%.");
+    if (opt::settingRow("camera_tilt_speed", nullptr, true, tiltHint)) {
         int tilt = padCameraTiltSpeed();
         ImGui::SetNextItemWidth(sliderWidth());
         if (skin::sliderInt("##camera_tilt_speed", &tilt, 25, 300, "%d%%")) padSetCameraTiltSpeed(tilt);
         if (ImGui::IsItemDeactivatedAfterEdit()) settingsSave();
-        hint("Camera vertical sensitivity for the right stick, camera keys and first-person mouse look. Default: 100%%.");
+        hint(tiltHint);
         overrideNote("camera_tilt_speed");
     }
     if (opt::settingRow("camera_stick_deadzone")) {
@@ -2297,7 +2310,17 @@ char backupImage[1024], restoreName[32], restoreImage[1024];
 int restoreSlot;
 bool restoreAsk;
 
+#ifdef XG_UI_SEARCH_TEST
+int searchTestImports;
+#endif
+
 void importSave(int slot, const char* path, bool replace) {
+#ifdef XG_UI_SEARCH_TEST
+    if (strcmp(path, "ui-search-fixture.mcs") == 0) {
+        ++searchTestImports;
+        return;
+    }
+#endif
     static Card previous;
     char msg[1200];
     if (cardBusy(slot)) {
@@ -4582,6 +4605,33 @@ bool captureEvent(const SDL_Event* e) {
 bool folderPicker(const char* id, char* buf, size_t size, int tag, const char* use) {
     return folderField(id, buf, size, tag, use);
 }
+
+#ifdef XG_UI_SEARCH_TEST
+void queueSearchTestImport() {
+    dialog.lock = SDL_CreateMutex();
+    if (dialog.lock == nullptr) abort();
+    dialog.pending = true;
+    dialog.tag = 20; // Single save import
+    const char* const paths[] = {"ui-search-fixture.mcs", nullptr};
+    dialogDone(nullptr, paths, 0);
+}
+
+bool searchTestImportReady() {
+    SDL_LockMutex(dialog.lock);
+    bool ready = dialog.ready;
+    SDL_UnlockMutex(dialog.lock);
+    return ready;
+}
+
+int searchTestImportCount() {
+    return searchTestImports;
+}
+
+void finishSearchTestImport() {
+    SDL_DestroyMutex(dialog.lock);
+    dialog = {};
+}
+#endif
 
 void sectionsVulkan(void* physical, void* getInstanceProcAddr, void* instance) {
     PFN_vkGetPhysicalDeviceProperties props = (PFN_vkGetPhysicalDeviceProperties)((PFN_vkGetInstanceProcAddr)

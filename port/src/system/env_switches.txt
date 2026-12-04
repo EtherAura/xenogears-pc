@@ -277,6 +277,7 @@ XG_VERSUS_VIEW                    developer int    1 or 2: this window shows tha
 XG_VK_ACQUIRE_US                  developer int    the swapchain acquire's timeout in microseconds (default 1000)
 XG_VK_DEVICE                      player    text   the Vulkan device: its number, or part of its name (intel)
 XG_VK_FIFO                        developer flag   FIFO presentation (netplay sets it on Android)
+XG_VK_NO_DIRECT                   developer flag   the ordered lists for every hi-res primitive: no direct passes for opaque faces, fills and seam strips
 XG_VK_NO_INTERLOCK                developer flag   no fragment shader interlock
 XG_VK_NO_MEMORY_BUDGET            developer flag   no memory budget extension
 XG_VK_NO_TILE_IMAGE               developer flag   no tile image extension

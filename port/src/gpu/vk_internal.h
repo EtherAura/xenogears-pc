@@ -610,6 +610,33 @@ typedef struct {
     VkPipelineLayout orderedResolveDepthLayout;
     VkPipeline orderedHiDepth, orderedHiWideDepth, orderedResolveDepth;
     uint64_t orderedPasses;
+    /* The lists' direct passes (hiDirectRun): a hi-res batch's opaque faces,
+     * fills and seam strips drawn into a scratch colour attachment, where the
+     * device orders them itself, and copied back (shaders/direct.comp). Made
+     * with the ordered fallback where the copies take no tile image passes.
+     * Transient host rendering state, as the lists. */
+    struct {
+        int state;                /* 0 not made, 1 made, -1 cannot */
+        /* draw: into the copy of VRAM, of the wide target; a registered scene's
+         * faces with a depth through the second of each (hires.frag DIRECT DEPTH,
+         * direct.comp DEPTH), where those were made */
+        VkPipeline draw[2][2], copy[2];
+        /* The same with the scene's edges smoothed (hires.frag SMOOTH, direct.comp SMOOTH):
+         * a pass's faces through these when gvkSceneEdges says so. smooth: all six were made. */
+        VkPipeline smoothDraw[2][2], smoothCopy[2];
+        int smooth;
+        VkDescriptorSetLayout setLayout; /* the scratch images: words, depths */
+        VkPipelineLayout copyLayout;
+        VkImage image; VkDeviceMemory memory; VkImageView view;
+        VkImage depthImage; VkDeviceMemory depthMemory; VkImageView depthView; /* made with the first depth pass */
+        int w, h, n;            /* the scratch images' size, and the copies' scale they were made at */
+        int refusedW, refusedH; /* a size the device had no room for */
+        VkDescriptorPool pool;
+        VkDescriptorSet set; /* the scratch images, for the copy back */
+        int sets;            /* taken from the pool: each pair of scratch images has its own */
+        struct { VkImage image; VkDeviceMemory memory; VkImageView view; unsigned pending; } retired[8];
+        uint64_t passes;
+    } direct;
     /* VK_EXT_shader_tile_image: the device has it (and no interlock), and the
      * passes that use it, made with the ordered fallback: the native one
      * (drawTile), the wide target's (tileWidePass) and the hi-res copies'
@@ -771,6 +798,10 @@ void drawOrdered(FrameCtx* f, const void* src, size_t stride, VkDeviceSize offse
                  VkDescriptorSet targetSet, VkDescriptorSet depthSet, const int32_t* depth, const OrderedMsaaBand* aa);
 int hiViewportSize(int extent);
 int hiTrianglesDisjoint(const HiVertex* a, const HiVertex* b);
+/* The lists' direct passes for a run of a hi-res batch or of a replay where the device has them
+ * (vk.direct.state > 0), the lists for the rest of it (vk.c). */
+void hiDirectRun(FrameCtx* f, VkDescriptorSet target, VkDescriptorSet depthSet, int wide, const HiVertex* v,
+                 VkDeviceSize at, uint32_t count, int tw, int th, int bw, int bh, const HiDrawConstants* c, int smooth);
 int hiBatchDisjoint(const HiVertex* v, uint32_t count);
 int hiSceneTriangle(const HiVertex* a);
 VkRect2D hiMsaaScissor(const HiVertex* vertices, uint32_t count, int raster, int w, int h);

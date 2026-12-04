@@ -1,0 +1,114 @@
+#include "common.h"
+#include "psyq.h"
+#include "field/field.h"
+#include "../../../test/check.h"
+
+s32 EntityMoveCheck1Sub1(sFieldScriptEntity* entity, s32 walkmeshId, s32* altitude,
+                        VECTOR* normal, s16* triangleId, s32* altitude2);
+s32 updateEntityEventCode3Sub3Sub1(VECTOR* delta, VECTOR* position, sFieldScriptEntity* entity,
+                                  SVECTOR* edge, SVECTOR* hit, s32 mode, u32* flags);
+s32 updateEntityEventCode3Sub4Sub1(VECTOR* delta, VECTOR* position, sFieldScriptEntity* entity,
+                                  SVECTOR* edge, SVECTOR* hit, s32 mode);
+
+FieldBss_800AF880 fieldSceneState;
+FieldBss_800B2184 op9DVar1;
+static s32 materialFlags[] = { 0, 0x100 };
+s32* walkMeshVar1 = materialFlags;
+
+static int checks;
+enum { triangleSentinel = -5 };
+
+static int checkStep(int targetX, int targetZ, s32 expectedStatus, s16 expectedTriangle) {
+    sFieldScriptEntity actor = {
+        .m8_currentWalkMeshTriangle = { 0 },
+        .m10_walkmeshId = 0,
+        .m20_position = { 2 << 16, 7 << 16, 2 << 16 },
+        .m30_stepVector = { (targetX - 2) * 65536, 0, (targetZ - 2) * 65536 },
+        .m72_elevation = 7,
+    };
+    s16 triangleId = triangleSentinel;
+    s32 altitude = -101;
+    s32 altitude2 = -102;
+    VECTOR normal = { -103, -104, -105, -106 };
+    s32 status = EntityMoveCheck1Sub1(&actor, 0, &altitude, &normal, &triangleId, &altitude2);
+
+    CHECK(status == expectedStatus);
+    CHECK(triangleId == expectedTriangle);
+    if (expectedStatus == -1) {
+        CHECK(altitude == -101);
+        CHECK(altitude2 == -102);
+        CHECK(normal.vx == -103);
+        CHECK(normal.vy == -104);
+        CHECK(normal.vz == -105);
+        CHECK(normal.pad == -106);
+    }
+    return 0;
+}
+
+static int checkProbe(int withFlags, int linked) {
+    sFieldScriptEntity actor = {
+        .m8_currentWalkMeshTriangle = { 0 },
+        .m10_walkmeshId = 0,
+        .m20_position = { 2 << 16, 0, 2 << 16 },
+        .m30_stepVector = { 4 << 16, 0, 3 << 16 },
+    };
+    SVECTOR edge[2] = { { -1, -2, -3, -4 }, { -5, -6, -7, -8 } };
+    SVECTOR hit = { -9, -10, -11, -12 };
+    u32 flags = 0xFFFFFFFF;
+    s32 status;
+
+    op9DVar1.m48_noUpdatesToPartyMembers = 0;
+    if (withFlags) {
+        status = updateEntityEventCode3Sub3Sub1(&actor.m30_stepVector, &actor.m20_position,
+                                               &actor, edge, &hit, -1, &flags);
+        CHECK(flags == (linked ? 0x100u : 0u));
+    } else {
+        status = updateEntityEventCode3Sub4Sub1(&actor.m30_stepVector, &actor.m20_position,
+                                               &actor, edge, &hit, -1);
+    }
+
+    if (linked) {
+        CHECK(status == 0);
+        CHECK(hit.vx == 6 && hit.vz == 5);
+        CHECK(edge[0].vx == -1 && edge[0].vy == -2 && edge[0].vz == -3 && edge[0].pad == -4);
+        CHECK(edge[1].vx == -5 && edge[1].vy == -6 && edge[1].vz == -7 && edge[1].pad == -8);
+    } else {
+        CHECK(status == -1);
+        CHECK(edge[0].vx == 0 && edge[0].vy == 0 && edge[0].vz == 8);
+        CHECK(edge[1].vx == 8 && edge[1].vy == 0 && edge[1].vz == 0);
+    }
+    return 0;
+}
+
+int main(void) {
+    _Alignas(s32) SVECTOR vertices[] = {
+        { 0, 7, 0, 0 }, { 0, 7, 8, 0 }, { 8, 7, 0, 0 }, { 8, 7, 8, 0 },
+    };
+    _Alignas(s32) sWalkMeshTriangle triangles[] = {
+        { { 0, 1, 2 }, { -1, 1, -1 }, 0, 0 },
+        { { 2, 1, 3 }, { 0, -1, -1 }, 0, 0 },
+    };
+    fieldSceneState.m2A0_walkMeshVar1 = materialFlags;
+    fieldSceneState.m2A4_walkMeshTriangle[0] = (s32*)triangles;
+    fieldSceneState.m2B4_walkMeshVertices[0] = (s32*)vertices;
+    fieldSceneState.m2C4_walkMeshNumTrianglePerBlock[0] = 2;
+    fieldSceneState.m2D4_numWalkMesh = 1;
+
+    CHECK(checkStep(2, 6, 0, 0) == 0); /* On the shared edge. */
+    CHECK(checkStep(6, 5, 0, 1) == 0); /* Across the shared edge. */
+    triangles[0].m6_connectivity[1] = -1;
+    CHECK(checkStep(6, 5, -1, triangleSentinel) == 0); /* Across the disconnected edge. */
+
+    for (int i = 0; i < 4; i++) {
+        vertices[i].vy = 0;
+    }
+    triangles[1].mC_indexInWalkmeshData1 = 1;
+    CHECK(checkProbe(1, 0) == 0);
+    CHECK(checkProbe(0, 0) == 0);
+    triangles[0].m6_connectivity[1] = 1;
+    CHECK(checkProbe(1, 1) == 0);
+    CHECK(checkProbe(0, 1) == 0);
+
+    printf("fieldwalkmeshtest: selector and blocked/linked movement probe outputs passed (%d checks)\n", checks);
+    return 0;
+}

@@ -444,13 +444,39 @@ int main(int argc, char** argv) {
          * so reset it again to make it inherit. */
         padResetGamepad();
         CHECK(padGamepadInput(6) == SDL_GAMEPAD_BUTTON_NORTH && padStickDeadzone() == 50);
+        CHECK(padProfileDevice(0) == again && padProfileDevice(1) == xbox);
+        char xboxGuid[33], xboxStickKey[96];
+        SDL_GUIDToString(SDL_GetJoystickGUIDForID(xbox), xboxGuid, sizeof(xboxGuid));
+        snprintf(xboxStickKey, sizeof(xboxStickKey), "pad_%s_stick_dpad", xboxGuid);
+        padSelectProfile(1);
+        padSetStickDpad(0);
+        CHECK(!padStickDpad() && setting(xboxStickKey, "0"));
         padSelectProfile(-1);
         padSetStickDpad(0);
         CHECK(!padStickDpad() && setting("pad_stick_dpad", "0"));
+        padSelectProfile(0);
+        CHECK(!padStickDpad()); /* inherits the disabled default before reset */
+        padSelectProfile(-1);
         padResetGamepad();
         CHECK(padGamepadInput(6) == SDL_GAMEPAD_BUTTON_WEST && padStickDpad() && padStickDeadzone() == 50);
         padSelectProfile(0);
         CHECK(padGamepadInput(6) == SDL_GAMEPAD_BUTTON_WEST);
+        CHECK(padStickDpad());
+        padSelectProfile(1);
+        CHECK(!padStickDpad() && setting(xboxStickKey, "0"));
+
+        pj = SDL_OpenJoystick(again);
+        CHECK(pj != NULL);
+        neutral(pj); neutral(xj);
+        CHECK(SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_LEFTX, SDL_JOYSTICK_AXIS_MAX));
+        CHECK(SDL_SetJoystickVirtualAxis(xj, SDL_GAMEPAD_AXIS_LEFTX, SDL_JOYSTICK_AXIS_MAX));
+        /* Cross confirms that the Xbox input is being read. */
+        CHECK(SDL_SetJoystickVirtualButton(xj, SDL_GAMEPAD_BUTTON_SOUTH, true));
+        SDL_UpdateJoysticks();
+        CHECK(padGamepadHeld(again, 3));
+        CHECK(!padGamepadHeld(xbox, 3) && padGamepadHeld(xbox, 4));
+        neutral(pj); neutral(xj);
+        SDL_CloseJoystick(pj);
     }
     notify(SDL_EVENT_GAMEPAD_REMOVED, again);
     notify(SDL_EVENT_GAMEPAD_REMOVED, xbox);

@@ -445,3 +445,83 @@ const char* settingsPath(void) {
     load();
     return st.none ? NULL : st.path;
 }
+
+/* One key per entry. Tabs frame the existing single-line parameter text
+ * without interpreting its punctuation. The version and flag at the ends
+ * keep the settings reader from trimming spaces out of any field. */
+static void shaderPresetKey(char key[64], unsigned index) {
+    snprintf(key, 64, "present_shader_user_preset_%u", index);
+}
+
+static int shaderPresetValid(const char* name, const char* file, const char* params, int native) {
+    return name != NULL && name[strspn(name, " ")] != '\0' &&
+           file != NULL && file[0] != '\0' && params != NULL &&
+           strpbrk(name, "\t\r\n") == NULL && strpbrk(file, "\t\r\n") == NULL &&
+           strpbrk(params, "\t\r\n") == NULL && (native == 0 || native == 1);
+}
+
+int settingsShaderPresetGet(unsigned index, SettingsShaderPreset* preset) {
+    char key[64];
+    shaderPresetKey(key, index);
+    load();
+    /* A profile is a stored record, so a transient environment override
+     * cannot replace it or create a phantom entry during enumeration. */
+    const Line* line = find(key);
+    if (line == NULL) {
+        return 0;
+    }
+    if (strncmp(line->value, "1\t", 2) != 0) {
+        return -1;
+    }
+    char* fields[4] = {dup(line->value + 2)};
+    for (int i = 1; i < 4; i++) {
+        char* tab = strchr(fields[i - 1], '\t');
+        if (tab == NULL) {
+            free(fields[0]);
+            return -1;
+        }
+        *tab = '\0';
+        fields[i] = tab + 1;
+    }
+    const char* flag = fields[3];
+    int native = strcmp(flag, "0") == 0 ? 0 : strcmp(flag, "1") == 0 ? 1 : -1;
+    if (!shaderPresetValid(fields[0], fields[1], fields[2], native)) {
+        free(fields[0]);
+        return -1;
+    }
+    *preset = (SettingsShaderPreset){fields[0], fields[1], fields[2], native};
+    return 1;
+}
+
+void settingsShaderPresetFree(SettingsShaderPreset* preset) {
+    free(preset->name); /* file and params are inside the same allocation */
+    *preset = (SettingsShaderPreset){0};
+}
+
+int settingsShaderPresetAdd(const char* name, const char* file, const char* params, int native) {
+    if (!shaderPresetValid(name, file, params, native) || settingsPath() == NULL) {
+        return 0;
+    }
+    SettingsShaderPreset existing;
+    unsigned index = 0;
+    int status;
+    while ((status = settingsShaderPresetGet(index, &existing)) == 1) {
+        int duplicate = strcmp(name, existing.name) == 0;
+        settingsShaderPresetFree(&existing);
+        if (duplicate) {
+            return 0;
+        }
+        index++;
+    }
+    char key[64];
+    shaderPresetKey(key, index);
+    if (status < 0 || settingsPinned(key)) {
+        return 0;
+    }
+    size_t cap = strlen(name) + strlen(file) + strlen(params) + sizeof("1\t\t\t\t0");
+    char* record = need(malloc(cap));
+    snprintf(record, cap, "1\t%s\t%s\t%s\t%d", name, file, params, native);
+    settingsSet(key, record);
+    free(record);
+    return 1;
+}

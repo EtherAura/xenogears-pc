@@ -7929,9 +7929,9 @@ msgstr "Kampfwiederholung"
 msgid "Text speed"
 msgstr "Textgeschwindigkeit"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Hold to show text"
-msgstr "Text per Halten zeigen"
+#: port/src/ui/options.cpp
+msgid "Text speed while holding confirm"
+msgstr "Texttempo beim Halten"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto-advance text"
@@ -8641,6 +8641,30 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Scene MSAA is unavailable on this renderer."
 msgstr "Szenen-MSAA ist mit diesem Renderer nicht verfügbar."
+
+#: port/src/ui/options.cpp
+msgid "Exact scene MSAA"
+msgstr "Exaktes Szenen-MSAA"
+
+#: port/src/ui/options.cpp
+msgid ""
+"GPUs that cannot order pixels themselves, such as every Radeon, smooth "
+"scene edges from the geometry instead of multisampling: much faster there, "
+"slightly different at edges. On: they multisample as well. Other GPUs "
+"always do."
+msgstr ""
+"GPUs, die Pixel nicht selbst ordnen können, etwa jede Radeon, glätten "
+"Szenenkanten aus der Geometrie statt per Multisampling: dort viel "
+"schneller, an Kanten leicht anders. „An“ nutzt auch auf ihnen "
+"Multisampling. Andere GPUs tun das immer."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"This GPU smooths scene edges from the geometry. Advanced has Exact scene "
+"MSAA."
+msgstr ""
+"Diese GPU glättet Szenenkanten aus der Geometrie. Unter „Fortgeschritten“ "
+"gibt es „Exaktes Szenen-MSAA“."
 
 #: port/src/ui/sections.cpp
 msgid "Reduces shimmer on angled 3D textures, including texture packs."
@@ -9852,9 +9876,8 @@ msgstr ""
 "Das Abbild deiner japanischen Disc, für ihre Kampfstimmen und ihr "
 "Zwischensequenz-Audio."
 
-#: port/src/ui/sections.cpp
-msgid "Audio latency ceiling and active SDL audio driver."
-msgstr "Obergrenze der Audio-Latenz und aktiver SDL-Audiotreiber."
+#~ msgid "Audio latency ceiling and active SDL audio driver."
+#~ msgstr "Obergrenze der Audio-Latenz und aktiver SDL-Audiotreiber."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11392,13 +11415,12 @@ msgstr ""
 "langsamer Text, etwa Zeilen, die sich von selbst schließen oder "
 "abgeschnitten werden, behält sein Originaltempo."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Holding the confirm button shows the rest of a page at once. Pages still "
-"wait for a fresh press."
-msgstr ""
-"Hältst du die Bestätigen-Taste, erscheint der Rest einer Seite sofort. Zum "
-"Weiterblättern muss die Taste trotzdem neu gedrückt werden."
+"Choose how text appears while holding confirm. Off keeps the normal speed. "
+"With 2x, 3x or 4x, the faster of the normal and selected speeds applies. "
+"Instant shows the rest of the page at once. Press again to advance a page manually."
+msgstr "Wählt das Texttempo beim Halten der Bestätigen-Taste. Aus behält das normale Tempo bei. Bei 2x, 3x und 4x gilt das höhere der beiden Tempi. Sofort zeigt den Rest der Seite auf einmal. Zum manuellen Weiterblättern erneut drücken."
 
 #: port/src/ui/sections.cpp
 msgid "1 s"

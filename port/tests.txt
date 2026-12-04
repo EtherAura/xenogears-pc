@@ -45,6 +45,7 @@ extras_ratestest            plain extras
 extras_spritecataloguetest  plain extras
 extras_writertest           plain extras
 fieldspeedtest              elsewhere         # tools/test_field_speed.py (tools/tool_tests.toml)
+fieldwalkmeshtest           plain
 gallery_battletest          plain
 gallery_mediatest           plain
 gallery_scenetest           plain
@@ -65,6 +66,8 @@ gameplay_pwbattletest       plain
 gameplay_retrytest          settings
 gameplay_rewardtest         settings
 gameplay_uninterruptedtest  settings
+gameplay_worldmapentryinputtest plain
+gameplay_worldmapexitlookuptest plain
 gametext_spritetest         plain
 gametexttest                planned
 geometrytest                plain
@@ -100,6 +103,7 @@ retailheaptest              plain
 rewindpacktest              plain
 rumbletest                  plain
 seamreusetest               plain
+shaderpresettest            planned
 slangtest                   planned
 slidestacktest              plain
 spansteptest                plain
@@ -124,7 +128,9 @@ ui_l10ntest                 plain
 ui_motiontest               plain
 ui_f1_pagetest              plain
 ui_skintest                 plain
+ui_searchtest               plain
 ui_textwraptest             plain
+ui_legend_inputtest         plain
 updatechecktest             plain
 updateinstalltest           plain
 updatemanifesttest          plain

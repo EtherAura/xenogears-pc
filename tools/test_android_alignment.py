@@ -20,6 +20,9 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
+
+from check_android_alignment import readelf_aligns
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK = ROOT / "tools/check_android_alignment.py"
@@ -193,6 +196,23 @@ class SyntheticTests(Case):
         before = apk.read_bytes()
         self.passes(apk)
         self.assertEqual(apk.read_bytes(), before)
+
+
+class ReadelfParserTests(unittest.TestCase):
+    def test_distinct_aligned_loads_in_order(self):
+        stdout = """\
+Program Headers:
+  Type       Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  LOAD       0x000000 0x0000000000000000 0x0000000000000000 0x000300 0x000300 R   0x10000
+  NOTE       0x000200 0x0000000000000200 0x0000000000000200 0x000024 0x000024 R   0x4
+  LOAD       0x004000 0x0000000000004000 0x0000000000004000 0x000100 0x000100 R E 0x004000
+  LOAD       0x008000 0x0000000000008000 0x0000000000008000 0x000100 0x000200 RW  0x8000
+"""
+        readelf = "llvm-readelf"
+        path = Path("fixture.so")
+        result = subprocess.CompletedProcess([readelf, "-lW", str(path)], 0, stdout=stdout, stderr="")
+        with patch("check_android_alignment.subprocess.run", return_value=result):
+            self.assertEqual(readelf_aligns(readelf, path), [0x10000, 0x4000, 0x8000])
 
 
 @unittest.skipUnless(READELF, "llvm-readelf not installed")

@@ -1,0 +1,98 @@
+/* The shader collection and settings file are disposable runner fixtures. */
+#include <SDL3/SDL.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "system/settings.h"
+
+static int checks;
+#define CHECK_DETAIL SDL_GetError()
+#include "test/check.h"
+
+static const char* const names[] = {"Living Room (CRT) | 50%=on", "living Room (CRT) | 50%=on"};
+static const char* const params[] = {"MASK=1;GAMMA=2.25", "MASK=0;SCANLINE=0.125"};
+static const char shader[] = "# synthetic collection fixture\n";
+static const char legacy[] = "# keep this comment\n"
+    "window_width=1234\n"
+    "present_shader=active.slangp\n"
+    "present_shader_params=GAMMA=1.5;MASK=3\n"
+    "present_shader_preset_params=other.slangp>MASK=2\n"
+    "present_shader_native=active.slangp|other.slangp\n";
+
+static int settingEquals(const char* key, const char* expected) {
+    const char* value = settingsGet(key);
+    return value != NULL && strcmp(value, expected) == 0;
+}
+
+static int checkExistingSettings(void) {
+    CHECK(settingEquals("window_width", "1234"));
+    CHECK(settingEquals("present_shader", "active.slangp"));
+    CHECK(settingEquals("present_shader_params", "GAMMA=1.5;MASK=3"));
+    CHECK(settingEquals("present_shader_preset_params", "other.slangp>MASK=2"));
+    CHECK(settingEquals("present_shader_native", "active.slangp|other.slangp"));
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    CHECK(argc == 2 || (argc == 3 && strcmp(argv[2], "reopen") == 0));
+    char path[1024], present[1024], missing[1024], collection[1024];
+    CHECK(SDL_snprintf(path, sizeof(path), "%s/settings.ini", argv[1]) < (int)sizeof(path));
+    CHECK(SDL_snprintf(collection, sizeof(collection), "%s/collection", argv[1]) < (int)sizeof(collection));
+    CHECK(SDL_snprintf(present, sizeof(present), "%s/collection/Picture = Soft.slangp", argv[1]) < (int)sizeof(present));
+    /* Keep the identifier verbatim, including the relative component. */
+    CHECK(SDL_snprintf(missing, sizeof(missing), "%s/collection/./Missing.slangp", argv[1]) < (int)sizeof(missing));
+    CHECK(SDL_setenv_unsafe("XG_SETTINGS", path, 1) == 0);
+
+    SettingsShaderPreset preset = {0};
+    if (argc == 2) {
+        CHECK(SDL_CreateDirectory(collection));
+        CHECK(SDL_SaveFile(present, shader, sizeof(shader) - 1));
+        CHECK(SDL_SaveFile(path, legacy, sizeof(legacy) - 1));
+        CHECK(settingsShaderPresetGet(0, &preset) == 0);
+        CHECK(checkExistingSettings() == 0);
+        CHECK(settingsShaderPresetAdd(names[0], present, params[0], 0));
+        CHECK(settingsShaderPresetAdd(names[1], missing, params[1], 1));
+        CHECK(!settingsShaderPresetAdd(names[0], missing, params[1], 1));
+        CHECK(!settingsShaderPresetAdd("bad\nname", present, params[0], 0));
+        CHECK(!settingsShaderPresetAdd("Bad override", present, "MASK=1\tGAMMA=1", 0));
+        CHECK(checkExistingSettings() == 0);
+        CHECK(settingsSave());
+
+        const char* childArgs[] = {argv[0], argv[1], "reopen", NULL};
+        SDL_Process* child = SDL_CreateProcess(childArgs, false);
+        CHECK(child != NULL);
+        int code;
+        CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
+        SDL_DestroyProcess(child);
+    } else {
+        const char* files[] = {present, missing};
+        for (unsigned i = 0; i < 2; i++) {
+            CHECK(settingsShaderPresetGet(i, &preset) == 1);
+            CHECK(strcmp(preset.name, names[i]) == 0);
+            CHECK(strcmp(preset.file, files[i]) == 0);
+            CHECK(strcmp(preset.params, params[i]) == 0);
+            CHECK(preset.native == (int)i);
+            settingsShaderPresetFree(&preset);
+        }
+        CHECK(settingsShaderPresetGet(2, &preset) == 0);
+        CHECK(!SDL_GetPathInfo(missing, NULL));
+        size_t bytes;
+        char* text = SDL_LoadFile(present, &bytes);
+        CHECK(text != NULL && bytes == sizeof(shader) - 1 && memcmp(text, shader, bytes) == 0);
+        SDL_free(text);
+        text = SDL_LoadFile(path, &bytes);
+        CHECK(text != NULL && bytes >= sizeof(legacy) - 1 && memcmp(text, legacy, sizeof(legacy) - 1) == 0);
+        SDL_free(text);
+        CHECK(checkExistingSettings() == 0);
+
+        settingsSet("present_shader_user_preset_2", "2\tUnknown version\tfile\tMASK=1\t0");
+        CHECK(settingsShaderPresetGet(2, &preset) == -1 && preset.name == NULL);
+        settingsSet("present_shader_user_preset_2", "1\tTruncated\tfile\tMASK=1");
+        CHECK(settingsShaderPresetGet(2, &preset) == -1 && preset.name == NULL);
+        CHECK(!settingsShaderPresetAdd("After a malformed record", present, "", 0));
+        CHECK(checkExistingSettings() == 0);
+        settingsAbandon();
+    }
+    printf("shaderpresettest: %d checks passed\n", checks);
+    return 0;
+}

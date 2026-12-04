@@ -7482,9 +7482,9 @@ msgstr "戰敗後重試"
 msgid "Text speed"
 msgstr "文字速度"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Hold to show text"
-msgstr "按住顯示文字"
+#: port/src/ui/options.cpp
+msgid "Text speed while holding confirm"
+msgstr "按住確認鍵時的文字速度"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto-advance text"
@@ -8128,6 +8128,26 @@ msgstr "顯示副本 %dx。「自動」及其 GPU 預算仍會決定其解析度
 #: port/src/ui/sections.cpp
 msgid "Scene MSAA is unavailable on this renderer."
 msgstr "此渲染器無法使用畫面 MSAA。"
+
+#: port/src/ui/options.cpp
+msgid "Exact scene MSAA"
+msgstr "精確畫面 MSAA"
+
+#: port/src/ui/options.cpp
+msgid ""
+"GPUs that cannot order pixels themselves, such as every Radeon, smooth "
+"scene edges from the geometry instead of multisampling: much faster there, "
+"slightly different at edges. On: they multisample as well. Other GPUs "
+"always do."
+msgstr ""
+"無法自行排序像素的 GPU（例如所有 Radeon）會依幾何形狀平滑畫面邊緣，而不使用多重取樣：在這些 GPU 上快得多，邊緣略有不同。開啟後，這些 "
+"GPU 也使用多重取樣。其他 GPU 一律使用多重取樣。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"This GPU smooths scene edges from the geometry. Advanced has Exact scene "
+"MSAA."
+msgstr "此 GPU 依幾何形狀平滑畫面邊緣。「進階」中有「精確畫面 MSAA」。"
 
 #: port/src/ui/sections.cpp
 msgid "Reduces shimmer on angled 3D textures, including texture packs."
@@ -9144,9 +9164,8 @@ msgid ""
 "Your Japanese disc's image, for its battle voices and cutscene audio."
 msgstr "你的日版光碟映像檔，用於其戰鬥語音與過場動畫音訊。"
 
-#: port/src/ui/sections.cpp
-msgid "Audio latency ceiling and active SDL audio driver."
-msgstr "音訊延遲上限與使用中的 SDL 音訊驅動程式。"
+#~ msgid "Audio latency ceiling and active SDL audio driver."
+#~ msgstr "音訊延遲上限與使用中的 SDL 音訊驅動程式。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10463,11 +10482,12 @@ msgid ""
 "that close by themselves or are cut off, keeps its original pace."
 msgstr "對話出現的速度。停頓會保留。定時與慢速的文字（例如會自行關閉或被打斷的台詞）維持原本的步調。"
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Holding the confirm button shows the rest of a page at once. Pages still "
-"wait for a fresh press."
-msgstr "按住確認按鈕會立即顯示該頁剩餘的文字。換頁仍需重新按一次。"
+"Choose how text appears while holding confirm. Off keeps the normal speed. "
+"With 2x, 3x or 4x, the faster of the normal and selected speeds applies. "
+"Instant shows the rest of the page at once. Press again to advance a page manually."
+msgstr "選擇按住確認鍵時的文字顯示方式。關閉時維持一般速度；選擇 2x、3x 或 4x 時，採用一般速度與所選速度中較快的一檔。即時顯示會一次顯示本頁剩餘文字。手動換頁時，請重新按下確認鍵。"
 
 #: port/src/ui/sections.cpp
 msgid "1 s"

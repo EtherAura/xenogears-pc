@@ -1031,6 +1031,7 @@ static int sceneMsaaReplay(void) {
         for (int raster = 3; raster <= 4; ++raster) {
             base += 1000;
             hiresSetSceneScale(raster);
+            hiresSetSceneMsaaExact(1); /* the samples, on a device that would smooth edges instead */
             hiresSetSceneMsaa(samples);
             int available = hiresSceneMsaaSupported(samples);
             CHECK(hiresSceneMsaaNow() == (available ? samples : 0));
@@ -1056,6 +1057,7 @@ static int sceneMsaaReplay(void) {
                 CHECK(hiresSceneMsaaNow() == samples);
             }
             hiresSetSceneMsaa(0);
+            hiresSetSceneMsaaExact(0);
             if (available) CHECK(!interpolationPicture(&display, base + 105, &before, &after, &alpha));
         }
     }

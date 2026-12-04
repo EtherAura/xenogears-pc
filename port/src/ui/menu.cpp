@@ -20,6 +20,7 @@
 #include "imgui_impl_vulkan.h"
 #include "dim.h"
 #include "l10n.h"
+#include "legend_input.h"
 #include "menu.h"
 #include "motion.h"
 #include "options.h"
@@ -1100,14 +1101,7 @@ bool stepped(ImGuiKey key) {
 // all). A controller connecting changes nothing; the controller in use going,
 // with none left, means the keyboard.
 // Before any of that: a controller if one is connected when the menu opens.
-enum Method { METHOD_UNSET, METHOD_KEYS, METHOD_PAD };
-struct InputUse {
-    Method method = METHOD_UNSET;
-    float motion = 0;      // mouse movement adding up
-    int motionEvents = 0;
-    uint64_t motionAt = 0; // its last event (ns)
-};
-InputUse inputUse;
+LegendInput inputUse;
 
 bool modifierKey(SDL_Scancode k) {
     return (k >= SDL_SCANCODE_LCTRL && k <= SDL_SCANCODE_RGUI) || k == SDL_SCANCODE_CAPSLOCK ||
@@ -1116,40 +1110,36 @@ bool modifierKey(SDL_Scancode k) {
 }
 
 void noteInput(const SDL_Event* e) {
-    Method m = METHOD_UNSET;
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN:
-        if (!e->key.repeat && !modifierKey(e->key.scancode)) m = METHOD_KEYS;
+        if (!e->key.repeat && !modifierKey(e->key.scancode)) inputUse.note(LegendInputEvent::KeyboardMouse);
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (e->button.which != SDL_TOUCH_MOUSEID && (st.open ? skin::menuMouse() : mouseGameEnabled() != 0)) m = METHOD_KEYS;
+        if (e->button.which != SDL_TOUCH_MOUSEID && (st.open ? skin::menuMouse() : mouseGameEnabled() != 0))
+            inputUse.note(LegendInputEvent::KeyboardMouse);
         break;
     case SDL_EVENT_MOUSE_WHEEL:
-        if (e->wheel.which != SDL_TOUCH_MOUSEID && (st.open ? skin::menuMouse() : mouseGameEnabled() != 0)) m = METHOD_KEYS;
+        if (e->wheel.which != SDL_TOUCH_MOUSEID && (st.open ? skin::menuMouse() : mouseGameEnabled() != 0))
+            inputUse.note(LegendInputEvent::KeyboardMouse);
         break;
     case SDL_EVENT_FINGER_DOWN:
-        if (touchMode() != 0) m = METHOD_PAD;
+        if (touchMode() != 0) inputUse.note(LegendInputEvent::Controller);
         break;
     case SDL_EVENT_MOUSE_MOTION: {
-        if (e->motion.which == SDL_TOUCH_MOUSEID || !(st.open ? skin::menuMouse() : mouseGameEnabled() != 0)) break;
-        uint64_t now = e->motion.timestamp;
-        if (now - inputUse.motionAt > 250000000ull) {
-            inputUse.motion = 0;
-            inputUse.motionEvents = 0;
-        }
-        inputUse.motionAt = now;
-        inputUse.motion += fabsf(e->motion.xrel) + fabsf(e->motion.yrel);
-        if (++inputUse.motionEvents >= 2 && inputUse.motion >= 12) m = METHOD_KEYS;
+        bool touchMouse = e->motion.which == SDL_TOUCH_MOUSEID;
+        bool mouseEnabled = !touchMouse && (st.open ? skin::menuMouse() : mouseGameEnabled() != 0);
+        inputUse.note(LegendInputEvent::MouseMotion, mouseEnabled, touchMouse,
+                      e->motion.timestamp, e->motion.xrel, e->motion.yrel);
         break;
     }
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        m = METHOD_PAD;
+        inputUse.note(LegendInputEvent::Controller);
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
         int v = abs(e->gaxis.value);
         bool trigger = e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
         int dead = std::max(padStickDeadzone(), 30) * 32767 / 100;
-        if (trigger ? v > 8192 : v > dead) m = METHOD_PAD;
+        if (trigger ? v > 8192 : v > dead) inputUse.note(LegendInputEvent::Controller);
         break;
     }
     case SDL_EVENT_GAMEPAD_REMOVED: {
@@ -1157,29 +1147,23 @@ void noteInput(const SDL_Event* e) {
         SDL_JoystickID* ids = SDL_GetGamepads(&count);
         for (int i = 0; i < count; i++) left += ids[i] != e->gdevice.which;
         SDL_free(ids);
-        if (inputUse.method == METHOD_PAD && left == 0) m = METHOD_KEYS;
+        if (inputUse.family() == LegendFamily::Controller && left == 0)
+            inputUse.note(LegendInputEvent::KeyboardMouse);
         break;
     }
     default:
         break;
     }
-    if (m != METHOD_UNSET) {
-        if (m != METHOD_KEYS) {
-            inputUse.motion = 0;
-            inputUse.motionEvents = 0;
-        }
-        inputUse.method = m;
-    }
 }
 
 // The way of playing the legend shows now.
 bool usingPad() {
-    if (inputUse.method == METHOD_UNSET) {
+    if (inputUse.family() == LegendFamily::Unset) {
         int count = 0;
         SDL_free(SDL_GetGamepads(&count));
-        inputUse.method = count > 0 ? METHOD_PAD : METHOD_KEYS;
+        inputUse.setInitialFamily(count > 0 ? LegendFamily::Controller : LegendFamily::KeyboardMouse);
     }
-    return inputUse.method == METHOD_PAD;
+    return inputUse.family() == LegendFamily::Controller;
 }
 
 // The legend's pieces for the way in use: a controller's buttons as the game

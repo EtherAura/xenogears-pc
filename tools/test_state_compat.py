@@ -113,6 +113,60 @@ class BothEnginesTest(TestCase):
     def found(path: Path, **how) -> list[tuple]:
         return [(b.config, b.exe, b.schema, b.both) for b in cs.resolve_builds(path, **how)]
 
+    def test_four_parts_select_the_release_and_engine_at_launch(self):
+        with TemporaryDirectory() as t, patch.object(cs, "run_game", return_value=0) as run:
+            root = Path(t)
+            cache = "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\n"
+            put(root / "CMakeCache.txt", cache + "XG_BOTH_RELEASES:BOOL=ON\n")
+            exe = put(root / "xenogears", b"fixture")
+            schemas = {
+                "us-original": put(root / "xenogears.xgschema", schema_of("us")),
+                "us-enhanced": put(root / "xenogears-enhanced.xgschema", schema_of("us")),
+                "jp-original": put(root / "xenogears-jp.xgschema", schema_of("jp")),
+                "jp-enhanced": put(root / "jp-enhanced/state_schema.json", schema_of("jp")),
+            }
+            self.assertEqual(self.found(root), [(config, exe, schema, True) for config, schema in schemas.items()])
+            for target in (root, exe):
+                for region in ("us", "jp"):
+                    builds = cs.resolve_builds(target, region=region)
+                    self.assertEqual([b.config for b in builds], [f"{region}-original", f"{region}-enhanced"])
+                    for build in builds:
+                        out, disc = root / "run", root / f"{region}.cue"
+                        self.assertEqual(build.play(out, disc, 10, {}), 0)
+                        run.assert_called_with(exe, out, disc, 10, {
+                            "XG_RELEASE_PICK": region, "XG_ENGINE_PICK": build.engine, "XG_ENGINE": build.engine,
+                        })
+
+            # A US-only reconfiguration can leave the JP schema files behind.
+            put(root / "CMakeCache.txt", cache + "XG_BOTH_RELEASES:BOOL=OFF\n")
+            builds = cs.resolve_builds(root)
+            self.assertEqual([(b.config, b.exe, b.engine_env()) for b in builds],
+                             [(f"us-{engine}", exe, {"XG_ENGINE": engine}) for engine in cs.ENGINES])
+            with self.assertRaisesRegex(cs.CorpusError, "no JP parts"):
+                cs.resolve_builds(root, region="jp")
+            separate = root / "standalone"
+            jp = put(separate / "xenogears", b"fixture")
+            schema = put(separate / "xenogears.xgschema", schema_of("jp"))
+            self.assertEqual(self.found(separate), [("jp-original", jp, schema, False)])
+
+    def test_installed_jp_schemas_need_both_jp_parts(self):
+        with TemporaryDirectory() as t, patch("state_schema.sections") as sections:
+            root = Path(t)
+            exe = put(root / "bin/xenogears", b"fixture")
+            share = root / "share" / cs.PACKAGE
+            for name in cs.ENGINES.values():
+                put(share / f"{name}.xgschema", schema_of("us"))
+                put(share / f"{name}-jp.xgschema", schema_of("jp"))
+            sections.return_value = {"xgjodata_main": (1, 2), "xgjedata_main": (2, 3)}
+            builds = cs.resolve_builds(root, region="jp")
+            self.assertEqual([(b.config, b.exe, b.schema) for b in builds], [
+                ("jp-original", exe, share / "xenogears-jp.xgschema"),
+                ("jp-enhanced", exe, share / "xenogears-enhanced-jp.xgschema"),
+            ])
+            del sections.return_value["xgjedata_main"]
+            with self.assertRaisesRegex(cs.CorpusError, "no JP parts"):
+                cs.resolve_builds(root, region="jp")
+
     def test_a_build_folder_is_what_its_cache_says(self):
         with TemporaryDirectory() as t:
             b = Path(t) / "both"
@@ -716,8 +770,12 @@ class CheckLoadTest(TestCase):
         forward load ran without the writer's input and its continuation diverged."""
         with TemporaryDirectory() as t:
             root = Path(t)
-            corpus = write_corpus(root, "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
-            rec = cs.read_manifest(corpus)["cases"][0]
+            corpus = write_corpus(root, "v2026.12.0", {"us-original": ("aa" * 16, ["field", "battle"])})
+            rec, sibling = cs.read_manifest(corpus)["cases"]
+            selected_pad = corpus / rec["dir"] / "pad.txt"
+            selected_pad_bytes = b"0 0010\n"
+            selected_pad.write_bytes(selected_pad_bytes)
+            (corpus / sibling["dir"] / "pad.txt").write_bytes(b"0 0020\n")
             seen = {}
 
             def game(command, env, cwd, stdout, **_):
@@ -725,6 +783,10 @@ class CheckLoadTest(TestCase):
                 here = Path(cwd).absolute()  # where the game is: every path it is handed is read from there
                 for key in ("XG_PAD_SCRIPT", "XG_STATE_DIR", "XG_CARD_DIR", "TMPDIR"):
                     self.assertTrue((here / env[key]).exists(), f"{key}={env[key]} from {here}")
+                self.assertNotEqual(here.resolve(), root.resolve())
+                pad = (here / env["XG_PAD_SCRIPT"]).resolve()
+                self.assertEqual(pad, selected_pad.resolve())
+                self.assertEqual(pad.read_bytes(), selected_pad_bytes)
                 self.assertTrue((here / env["XG_STATE_DIR"] / "slot1.xgs").is_file())
                 stdout.write(self.LOADED)
                 (here / "invariants.log").write_text("v 1001 m 1 gs 1\nv 1002 m 1 gs 2\n")

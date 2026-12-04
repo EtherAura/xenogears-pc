@@ -413,6 +413,7 @@ xg_port_test(card_savechecktest src/card/test/savechecktest.c PORT src/card/save
     OPTIONS -Wall -Wextra -Wno-unused-parameter LIBS SDL3::SDL3)
 xg_port_test(pad_profiletest src/system/test/padtest.c PORT src/system/pad.c src/system/mouse.c src/system/touch.c
     src/system/rumble.c src/system/settings.c LIBS SDL3::SDL3)
+xg_port_test(shaderpresettest src/system/test/shaderpresettest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 xg_port_test(touchtest src/system/test/touchtest.c PORT src/system/touch.c src/system/settings.c
     LIBS SDL3::SDL3 m)
 xg_port_test(rumbletest src/system/test/rumbletest.c PORT src/system/rumble.c src/system/settings.c LIBS SDL3::SDL3)
@@ -543,11 +544,27 @@ function(xg_gameplay_test name)
         GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS SDL3::SDL3)
 endfunction()
 
+# The field selector and the port GTE it calls, with a synthetic walkmesh.
+xg_gameplay_code(fieldwalkmesh_code "${XG_GAME_ROOT}/src/field/f_80078B5C.c")
+xg_port_test(fieldwalkmeshtest src/game/field/test/fieldwalkmeshtest.c
+    $<TARGET_OBJECTS:fieldwalkmesh_code>
+    src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
+
 # The field/world-map encounter countdowns.
 xg_gameplay_code(gameplay_encounter_code "${XG_GAME_ROOT}/src/field/f_80078B5C.c" "${XG_GAME_ROOT}/src/worldmap/w_800736DC.c")
 # The world map's encounter timer asks for Perfect Works' half encounters and story mode (system/perfectworks.c).
 xg_gameplay_test(gameplay_encountertest SOURCES src/system/test/gameplaytest.c
     PORT src/system/perfectworks.c src/system/pwsig.c GAME gameplay_encounter_code)
+
+# Ground location-entry decisions with synthetic exit rows and input edges.
+xg_gameplay_code(gameplay_worldmapentryinput_code "${XG_GAME_ROOT}/src/worldmap/w_800907F4.c")
+xg_port_test(gameplay_worldmapentryinputtest src/system/test/worldmapentryinputtest.c
+    $<TARGET_OBJECTS:gameplay_worldmapentryinput_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+xg_port_test(gameplay_worldmapexitlookuptest src/system/test/worldmapexitlookuptest.c
+    $<TARGET_OBJECTS:gameplay_worldmapentryinput_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
 # Perfect Works Build's battle rules (port/src/game/battle/pwb_*.c): the battle's C calls them, so the tests that
 # link the battle's C link them and the switchboard too (port/src/system/perfectworks.c).
@@ -804,6 +821,7 @@ if(WIN32)
 endif()
 # Japanese line breaking in the menus' text (xg-em4y): no ImGui, no SDL.
 xg_port_test(ui_textwraptest src/ui/test/textwraptest.cpp src/ui/textwrap.cpp CXX)
+xg_port_test(ui_legend_inputtest src/ui/test/legend_inputtest.cpp CXX)
 
 target_include_directories(ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_IMGUI_DIR}" "${XG_IMGUI_DIR}/backends"
     "${CMAKE_BINARY_DIR}/gen" "${XG_GAME_ROOT}/include")
@@ -1286,6 +1304,27 @@ if(XG_STATE_SCHEMA)
     endif()
 endif()
 target_link_libraries(${XG_GAME_TARGET} PRIVATE SDL3::SDL3 m ${XG_GLSLANG_LIBS} ${XG_DAV1D_LIBS})
+# Use the production menu and platform, with a headless entry point. The
+# fixture includes options.cpp to inspect the index without a public test API.
+xg_port_test(ui_searchtest src/ui/test/searchtest.cpp src/ui/sections.cpp
+    "$<FILTER:$<TARGET_OBJECTS:platform>,EXCLUDE,/src/main\\.c\\.(o|obj)$>"
+    "$<FILTER:$<TARGET_OBJECTS:ui>,EXCLUDE,/(options|sections)\\.cpp\\.(o|obj)$>"
+    ${XG_MODULE_OBJECTS} $<TARGET_OBJECTS:game_generated>
+    CXX INCLUDES "${XG_IMGUI_DIR}" "${CMAKE_BINARY_DIR}/gen")
+target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_TEST $<TARGET_PROPERTY:ui,COMPILE_DEFINITIONS>)
+target_include_directories(ui_searchtest PRIVATE $<TARGET_PROPERTY:ui,INCLUDE_DIRECTORIES>)
+target_link_libraries(ui_searchtest PRIVATE $<TARGET_PROPERTY:${XG_GAME_TARGET},LINK_LIBRARIES>)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_SHADER_PROBE)
+    target_link_options(ui_searchtest PRIVATE
+        -Wl,--wrap=shaderChainAvailable -Wl,--wrap=shaderChainEdit -Wl,--wrap=enginePackDir)
+endif()
+if(TARGET xg_shared_data)
+    target_sources(ui_searchtest PRIVATE $<TARGET_OBJECTS:xg_shared_data>)
+endif()
+if(NOT XG_PIE AND NOT WIN32)
+    target_link_options(ui_searchtest PRIVATE -no-pie)
+endif()
 if(XG_ENGINE STREQUAL "both")
     # Where the link put each engine's part: the state schemas above and the payload audit read it.
     target_link_options(xenogears PRIVATE "-Wl,-Map,$<TARGET_FILE:xenogears>.map")

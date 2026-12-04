@@ -1,0 +1,124 @@
+#version 450
+// The copy back of a direct pass (vk.c hiDirectPass; shaders/hires.frag
+// DIRECT): the scratch image holds, for every pixel of the pass's box that a
+// fragment wrote, the word of the last primitive drawn there; NONE where
+// none did. A pass of opaque faces and fills replaces the copy's pixel with
+// it. A pass of seam strips, drawn last to first, holds the first strip's
+// word: it fills the pixel only where no face covers it (hires.frag
+// hiKeeps), which is every strip's rule, so the first one's word is the one
+// the lists would have left.
+// With DEPTH (a registered scene's batch): the second scratch image holds
+// the depth each kept fragment gives the scene, or NONE, and goes into the
+// scene's depth image wherever its word goes into the copy: the depth of
+// the last face that has one, as the lists leave it (vk.c hiDirectRun keeps
+// faces with a depth and faces without in passes of their own).
+// With SMOOTH (the scene's edges smoothed without multisampling, hires.frag
+// SMOOTH): a word's six top bits name the nearest edge of the face's
+// triangle: the neighbour it lies towards and the share of a pixel on the
+// far side of it. Where the edge cuts the face's own pixel and the pass has
+// a face on that neighbour (the face across a shared edge), the pixel takes
+// that share of its colour. Where the edge cuts the neighbour instead and
+// the pass wrote nothing there, the neighbour (older, so behind or beside)
+// takes that share of the face's colour. A pixel thus takes colour only
+// from a face drawn with it or after it, never from what a later pass will
+// replace: mixing a face's own pixel with what the copy held under it left
+// that colour along seams whose other face came in a later pass (a quarter
+// of it at most, visible as a line). So an edge over older pixels is
+// smoothed on their side only. Not multisampling's picture: each pixel
+// knows one edge, not four samples.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 3, r32ui) uniform uimage2D hiVram;
+layout(set = 0, binding = 4, r32ui) uniform uimage2D hiWide;
+layout(set = 1, binding = 0, r32ui) uniform readonly uimage2D scratch;
+#ifdef DEPTH
+layout(set = 1, binding = 1, r32ui) uniform readonly uimage2D depths;
+layout(set = 2, binding = 0, r32ui) uniform uimage2D sceneDepth;
+#endif
+layout(push_constant) uniform Copy {
+    ivec2 origin; // the box, in the copy's pixels
+    ivec2 size;
+    uint wide;    // into the wide target's copy
+    uint strips;  // seam strips: only where the pixel is not covered
+#ifdef DEPTH
+    ivec2 depthOrigin; // the scene's depth image in the copy, as hires.frag's
+    ivec2 depthSize;
+#endif
+} pc;
+const uint NONE = 0xffffffffu;   // no word has bits 26-31 all set here: these fragments carry no emission
+const uint COVERED = 0x2000000u; // hires.frag
+#ifdef SMOOTH
+// hires.frag SMOOTH's six bits: the neighbour (left, right, up, down), whether the edge cuts
+// that neighbour rather than the pixel itself, the share in fourteenths.
+bool smoothCode(uint word, out uint neighbour, out bool beyond, out uint share) {
+    uint code = word >> 26;
+    neighbour = 0u; beyond = false; share = 0u;
+    if (code == 0u || word == NONE) return false;
+    code -= 1u;
+    neighbour = code / 14u;
+    beyond = (code / 7u & 1u) != 0u;
+    share = code % 7u + 1u;
+    return true;
+}
+ivec2 smoothStep(uint neighbour) {
+    return ivec2(neighbour == 0u ? -1 : neighbour == 1u ? 1 : 0, neighbour == 2u ? -1 : neighbour == 3u ? 1 : 0);
+}
+bool smoothInside(ivec2 q) {
+    return all(greaterThanEqual(q, pc.origin)) && all(lessThan(q, pc.origin + pc.size));
+}
+// base's colour moved `share` fourteenths towards other's; base's other bits kept.
+uint smoothMix(uint base, uint other, uint share) {
+    vec3 own = vec3(base & 255u, base >> 8 & 255u, base >> 16 & 255u);
+    vec3 next = vec3(other & 255u, other >> 8 & 255u, other >> 16 & 255u);
+    uvec3 mixed = uvec3(floor(mix(own, next, float(share) / 14.0) + 0.5));
+    return (base & 0xFF000000u) | mixed.r | mixed.g << 8 | mixed.b << 16;
+}
+#endif
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(q, pc.size))) return;
+    ivec2 p = q + pc.origin;
+    uint word = imageLoad(scratch, p).r;
+#ifdef SMOOTH
+    if (word == NONE) {
+        // Nothing of the pass here: the largest share a face beside it has of this pixel.
+        uint share = 0u, from = 0u;
+        for (uint side = 0u; side < 4u; side++) {
+            ivec2 q = p + smoothStep(side);
+            uint beside = smoothInside(q) ? imageLoad(scratch, q).r : NONE, towards, has;
+            bool beyond;
+            if (smoothCode(beside, towards, beyond, has) && beyond && towards == (side ^ 1u) && has > share) {
+                share = has;
+                from = beside;
+            }
+        }
+        if (share == 0u) return;
+        uint under = pc.wide != 0u ? imageLoad(hiWide, p).r : imageLoad(hiVram, p).r;
+        under = smoothMix(under, from, share);
+        if (pc.wide != 0u) imageStore(hiWide, p, uvec4(under));
+        else imageStore(hiVram, p, uvec4(under));
+        return;
+    }
+#endif
+    if (word == NONE) return;
+    if (pc.strips != 0u) {
+        uint under = pc.wide != 0u ? imageLoad(hiWide, p).r : imageLoad(hiVram, p).r;
+        if ((under & COVERED) != 0u) return;
+    }
+#ifdef SMOOTH
+    uint neighbour, share;
+    bool beyond, edged = smoothCode(word, neighbour, beyond, share);
+    word &= 0x03FFFFFFu;
+    if (edged && !beyond) {
+        ivec2 q = p + smoothStep(neighbour);
+        uint other = smoothInside(q) ? imageLoad(scratch, q).r : NONE;
+        if (other != NONE) word = smoothMix(word, other, share);
+    }
+#endif
+    if (pc.wide != 0u) imageStore(hiWide, p, uvec4(word));
+    else imageStore(hiVram, p, uvec4(word));
+#ifdef DEPTH
+    uint z = imageLoad(depths, p).r;
+    ivec2 dp = p - pc.depthOrigin;
+    if (z != NONE && all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, pc.depthSize))) imageStore(sceneDepth, dp, uvec4(z));
+#endif
+}

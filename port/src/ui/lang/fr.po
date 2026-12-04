@@ -7966,9 +7966,9 @@ msgstr "Rejouer un combat perdu"
 msgid "Text speed"
 msgstr "Vitesse du texte"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Hold to show text"
-msgstr "Maintenir pour afficher"
+#: port/src/ui/options.cpp
+msgid "Text speed while holding confirm"
+msgstr "Vitesse du texte en maintenant"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto-advance text"
@@ -8689,6 +8689,31 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Scene MSAA is unavailable on this renderer."
 msgstr "Le MSAA de la scène n'est pas disponible avec ce moteur de rendu."
+
+#: port/src/ui/options.cpp
+msgid "Exact scene MSAA"
+msgstr "MSAA exact de la scène"
+
+#: port/src/ui/options.cpp
+msgid ""
+"GPUs that cannot order pixels themselves, such as every Radeon, smooth "
+"scene edges from the geometry instead of multisampling: much faster there, "
+"slightly different at edges. On: they multisample as well. Other GPUs "
+"always do."
+msgstr ""
+"Les GPU qui ne peuvent pas ordonner les pixels eux-mêmes, comme toutes les "
+"Radeon, lissent les bords de la scène à partir de la géométrie au lieu du "
+"multi-échantillonnage : bien plus rapide sur eux, légèrement différent sur "
+"les bords. Activé utilise le multi-échantillonnage sur eux aussi. Les "
+"autres GPU l'utilisent toujours."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"This GPU smooths scene edges from the geometry. Advanced has Exact scene "
+"MSAA."
+msgstr ""
+"Ce GPU lisse les bords de la scène à partir de la géométrie. Avancé propose "
+"MSAA exact de la scène."
 
 #: port/src/ui/sections.cpp
 msgid "Reduces shimmer on angled 3D textures, including texture packs."
@@ -9919,9 +9944,8 @@ msgstr ""
 "L'image de votre disque japonais, pour ses voix de combat et l'audio de ses "
 "cinématiques."
 
-#: port/src/ui/sections.cpp
-msgid "Audio latency ceiling and active SDL audio driver."
-msgstr "Plafond de latence audio et pilote audio SDL actif."
+#~ msgid "Audio latency ceiling and active SDL audio driver."
+#~ msgstr "Plafond de latence audio et pilote audio SDL actif."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11472,13 +11496,12 @@ msgstr ""
 "minuté ou lent, comme les répliques qui se ferment toutes seules ou sont "
 "coupées, garde son rythme d'origine."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Holding the confirm button shows the rest of a page at once. Pages still "
-"wait for a fresh press."
-msgstr ""
-"Maintenir le bouton de confirmation affiche d'un coup le reste d'une page. "
-"Les pages attendent toujours un nouvel appui."
+"Choose how text appears while holding confirm. Off keeps the normal speed. "
+"With 2x, 3x or 4x, the faster of the normal and selected speeds applies. "
+"Instant shows the rest of the page at once. Press again to advance a page manually."
+msgstr "Choisissez comment le texte apparaît en maintenant le bouton de confirmation. Désactivé conserve la vitesse normale. Avec 2x, 3x ou 4x, la plus élevée des deux vitesses s'applique. Instantané affiche le reste de la page d'un coup. Pour avancer manuellement, appuyez de nouveau."
 
 #: port/src/ui/sections.cpp
 msgid "1 s"

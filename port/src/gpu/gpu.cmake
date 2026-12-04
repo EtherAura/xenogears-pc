@@ -127,6 +127,27 @@ xg_gpu_shader(hires.frag hires_coarse_ordered_depth_msaa.frag -DORDERED_LIST -DO
 xg_gpu_shader(hires.frag hires_wide_coarse_ordered_depth_msaa.frag -DORDERED_LIST -DORDERED_MSAA -DWIDE -DCOARSE -DDEPTH)
 xg_gpu_shader(ordered.comp ordered_msaa.comp -DORDERED_MSAA)
 xg_gpu_shader(ordered.comp ordered_depth_msaa.comp -DORDERED_MSAA -DDEPTH)
+# The lists' direct passes (vk.c hiDirectRun): opaque faces, fills and seam strips through a scratch
+# colour attachment, in the device's own primitive order, and the copy back.
+xg_gpu_shader(hires.frag hires_direct.frag -DDIRECT)
+xg_gpu_shader(hires.frag hires_wide_direct.frag -DDIRECT -DWIDE)
+xg_gpu_shader(direct.comp direct.comp)
+# ... and a registered scene's, whose faces also give it their depth.
+xg_gpu_shader(hires.frag hires_direct_depth.frag -DDIRECT -DDEPTH)
+xg_gpu_shader(hires.frag hires_wide_direct_depth.frag -DDIRECT -DWIDE -DDEPTH)
+xg_gpu_shader(direct.comp direct_depth.comp -DDEPTH)
+# ... and the scene's edges smoothed in them instead of multisampled (vk.c gvkSceneEdges): the faces'
+# builds say how near each fragment is to its triangle's edge, the copy back mixes it with its neighbour.
+xg_gpu_shader(hires.vert hires_smooth.vert -DSMOOTH)
+xg_gpu_shader(hires.vert hires_wide_smooth.vert -DSMOOTH -DWIDE)
+xg_gpu_shader(hires.vert hires_depth_smooth.vert -DSMOOTH -DDEPTH)
+xg_gpu_shader(hires.vert hires_wide_depth_smooth.vert -DSMOOTH -DWIDE -DDEPTH)
+xg_gpu_shader(hires.frag hires_direct_smooth.frag -DDIRECT -DSMOOTH)
+xg_gpu_shader(hires.frag hires_wide_direct_smooth.frag -DDIRECT -DSMOOTH -DWIDE)
+xg_gpu_shader(hires.frag hires_direct_depth_smooth.frag -DDIRECT -DSMOOTH -DDEPTH)
+xg_gpu_shader(hires.frag hires_wide_direct_depth_smooth.frag -DDIRECT -DSMOOTH -DWIDE -DDEPTH)
+xg_gpu_shader(direct.comp direct_smooth.comp -DSMOOTH)
+xg_gpu_shader(direct.comp direct_depth_smooth.comp -DSMOOTH -DDEPTH)
 # VK_EXT_shader_tile_image (tile-based GPUs): the target as the pass's colour attachment: VRAM
 # (vk.c drawTile), the wide target and the hi-res copies (vk.c tileHiPass, tileWidePass).
 xg_gpu_shader(draw.frag draw_tile.frag -DTILE_IMAGE)

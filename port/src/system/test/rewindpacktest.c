@@ -43,6 +43,46 @@ int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_
     return 0;
 }
 
+static int checkUnchangedCapture(void) {
+    static const uint8_t frames[][4] = {
+        {1, 2, 3, 4},
+        {1, 9, 3, 4},
+        {1, 9, 3, 4},
+        {1, 9, 8, 4},
+    };
+    static const uint32_t vblanks[] = {10, 12, 14, 16};
+    StateChunkRef chunk = {
+        .tag = "test.live", .tagLen = sizeof("test.live") - 1,
+        .data = frames[0], .size = sizeof(frames[0]),
+    };
+    cfg.lanes = 1;
+    imageFrom(&chunk, 1);
+    img.meta = (Meta){vblanks[0], 0, 1};
+    CHECK(img.valid && img.count == 1);
+    for (int i = 1; i < 4; i++) {
+        chunk.data = frames[i];
+        compareChunks(&chunk, 1);
+        packFinish(); /* Assemble the live lane's delta into buf. */
+        packStart(img.meta);
+        packFinish(); /* Collect the step before reusing its buffers. */
+        img.meta = (Meta){vblanks[i], 0, 1};
+    }
+    CHECK(lanes.count == 1 && ring.count == 3);
+    const Step* middle = &ring.s[(ring.head + 1) % ring.cap];
+    CHECK(middle->rawSize == 0 && middle->packedSize == 8);
+    CHECK(img.c[0].size == sizeof(frames[3]));
+    CHECK(!memcmp(img.c[0].data, frames[3], sizeof(frames[3])));
+    for (int i = 2; i >= 0; i--) {
+        CHECK(stepBack());
+        CHECK(img.count == 1 && img.c[0].size == sizeof(frames[i]));
+        CHECK(!memcmp(img.c[0].data, frames[i], sizeof(frames[i])));
+        CHECK(img.meta.vblank == vblanks[i]);
+    }
+    CHECK(ring.count == 0 && ring.bytes == 0);
+    CHECK(!stepBack());
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "sync")) SDL_setenv_unsafe("XG_REWIND_PACK_SYNC", "1", 1);
     CHECK(SDL_Init(0));
@@ -116,6 +156,8 @@ int main(int argc, char** argv) {
         packStart((Meta){8, 0, 1});
         CHECK(!packBusy() && ring.count == 1); /* synchronous: never busy */
     }
+    rewindReset();
+    if (checkUnchangedCapture()) return 1;
     rewindReset();
     /* Shutdown may encounter a just-started job and is idempotent before
      * SDL_Quit; the registered exit handler will run once more afterward. */

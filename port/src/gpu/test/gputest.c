@@ -1708,6 +1708,7 @@ static void testSceneMsaa(void) {
                               .y = xy[i][1] == 32 ? 30 : 43, .w = 1, .mode = DRAW_FILL};
     }
     for (int samples = 2; samples <= 4; samples *= 2) {
+        hiresSetSceneMsaaExact(1); /* the samples, on a device that would smooth edges instead */
         hiresSetSceneMsaa(samples);
         int expected = hiresSceneMsaaSupported(samples) ? samples : 0;
         checks++;
@@ -1761,6 +1762,7 @@ static void testSceneMsaa(void) {
     }
     hiresSetSceneScale(0);
     hiresSetSceneMsaa(0);
+    hiresSetSceneMsaaExact(0);
     interpolationSetEnabled(savedInterpolation);
     restoreScale();
 }

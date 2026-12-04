@@ -68,6 +68,12 @@ layout(location = 10) flat out uint vWideEdge;
 #ifdef ORDERED_LIST
 layout(location = 12) flat out uint vOrder;
 #endif
+#ifdef SMOOTH
+// Which corner of its triangle the vertex is: 1 in its own component. Across
+// the triangle component i falls to 0 at the edge opposite corner i, which
+// gives the fragment its distance to each edge (hires.frag SMOOTH).
+layout(location = 15) noperspective out vec3 vCorner;
+#endif
 
 void main() {
 #ifdef ORDERED_LIST
@@ -78,6 +84,9 @@ void main() {
     // fragment stores them back (HiVertex.rasterShift); pc.target is one
     // viewport for both passes (vk.c drawHiBatch). Identical inputs, so the
     // device gives both copies the same coverage, texels and shades.
+#ifdef SMOOTH
+    vCorner = vec3(equal(ivec3(gl_VertexIndex % 3), ivec3(0, 1, 2)));
+#endif
     ivec2 shift = ivec2(int(inRasterShift << 16) >> 16, int(inRasterShift) >> 16);
     vRasterShift = shift * pc.n;
 #ifdef COARSE

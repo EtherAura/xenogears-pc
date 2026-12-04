@@ -7942,9 +7942,9 @@ msgstr "Ritenta battaglie perse"
 msgid "Text speed"
 msgstr "Velocità del testo"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Hold to show text"
-msgstr "Testo tenendo premuto"
+#: port/src/ui/options.cpp
+msgid "Text speed while holding confirm"
+msgstr "Velocità del testo tenendo premuto"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto-advance text"
@@ -8657,6 +8657,31 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Scene MSAA is unavailable on this renderer."
 msgstr "MSAA della scena non è disponibile con questo renderer."
+
+#: port/src/ui/options.cpp
+msgid "Exact scene MSAA"
+msgstr "MSAA esatto della scena"
+
+#: port/src/ui/options.cpp
+msgid ""
+"GPUs that cannot order pixels themselves, such as every Radeon, smooth "
+"scene edges from the geometry instead of multisampling: much faster there, "
+"slightly different at edges. On: they multisample as well. Other GPUs "
+"always do."
+msgstr ""
+"Le GPU che non sanno ordinare i pixel da sole, come tutte le Radeon, "
+"ammorbidiscono i bordi della scena a partire dalla geometria invece di "
+"usare il multicampionamento: molto più veloce su di esse, leggermente "
+"diverso sui bordi. Attivato usa il multicampionamento anche su di esse. Le "
+"altre GPU lo usano sempre."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"This GPU smooths scene edges from the geometry. Advanced has Exact scene "
+"MSAA."
+msgstr ""
+"Questa GPU ammorbidisce i bordi della scena a partire dalla geometria. In "
+"Avanzate c'è MSAA esatto della scena."
 
 #: port/src/ui/sections.cpp
 msgid "Reduces shimmer on angled 3D textures, including texture packs."
@@ -9895,9 +9920,8 @@ msgstr ""
 "L'immagine del tuo disco giapponese, per le sue voci di battaglia e l'audio "
 "delle cutscene."
 
-#: port/src/ui/sections.cpp
-msgid "Audio latency ceiling and active SDL audio driver."
-msgstr "Latenza massima dell'audio e driver audio SDL attivo."
+#~ msgid "Audio latency ceiling and active SDL audio driver."
+#~ msgstr "Latenza massima dell'audio e driver audio SDL attivo."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11443,13 +11467,12 @@ msgstr ""
 "e quello lento, come le battute che si chiudono da sole o vengono "
 "interrotte, mantiene il ritmo originale."
 
-#: port/src/ui/sections.cpp
+#: port/src/ui/options.cpp
 msgid ""
-"Holding the confirm button shows the rest of a page at once. Pages still "
-"wait for a fresh press."
-msgstr ""
-"Tenendo premuto il tasto di conferma, il resto di una pagina appare tutto "
-"insieme. Le pagine attendono comunque una nuova pressione."
+"Choose how text appears while holding confirm. Off keeps the normal speed. "
+"With 2x, 3x or 4x, the faster of the normal and selected speeds applies. "
+"Instant shows the rest of the page at once. Press again to advance a page manually."
+msgstr "Scegli come appare il testo tenendo premuto il tasto di conferma. Disattivato mantiene la velocità normale. Con 2x, 3x o 4x si usa la maggiore delle due velocità. Istantaneo mostra subito il resto della pagina. Per avanzare manualmente, premi di nuovo il tasto."
 
 #: port/src/ui/sections.cpp
 msgid "1 s"

@@ -9,13 +9,13 @@ The version is the release tag without its v (vYYYY.MM.N, then vYYYY.MM.DD.R:
 release_version.py beside this file has the rules); give the tag or the
 version, not both. It writes
 <dir>/xenogears-pc-<version>.ebuild: an ebuild's version is its file name, so
-the template holds none, and its SRC_URI is that release's
-xenogears-pc-<version>.tar.gz asset. The template is checked before anything
-is written (EAPI 8, cmake.eclass, ~amd64, the asset's SRC_URI and folder, no
+the template holds none, and its SRC_URI names that release's source and
+link-tables archives. The template is checked before anything
+is written (EAPI 8, cmake.eclass, ~amd64, the archives' SRC_URI and source folder, no
 version written out), and the file appears whole or not at all.
 
 Nothing is built, downloaded, installed or uploaded, and no Manifest is made
-(ebuild <file> manifest does that, from the downloaded tarball). Standard
+(ebuild <file> manifest does that, from both downloaded archives). Standard
 library and release_version.py only; exit status 1 (and nothing written) on any bad input.
 """
 from __future__ import annotations
@@ -34,10 +34,11 @@ ANY_VERSION = re.compile(r"20[0-9][0-9]\.[0-9]{1,2}\.[0-9]+")
 PLACEHOLDER = "@TAG@"
 ANY_PLACEHOLDER = re.compile(r"@[A-Za-z0-9_]+@")
 MAX_TEMPLATE = 64 * 1024
-# The lines every rendered ebuild must hold exactly once, as written.
+# The assignments every rendered ebuild must hold exactly once, as written.
+DISTFILES = "https://github.com/EtherAura/xenogears-pc/releases/download/v${PV}/${P}"
 REQUIRED = {
     "KEYWORDS": 'KEYWORDS="~amd64"',
-    "SRC_URI": 'SRC_URI="https://github.com/EtherAura/xenogears-pc/releases/download/v${PV}/${P}.tar.gz"',
+    "SRC_URI": f'SRC_URI="{DISTFILES}.tar.gz\n\t{DISTFILES}-link-tables.tar.gz"',
     "S": 'S="${WORKDIR}/${P}"',
     "CMAKE_USE_DIR": 'CMAKE_USE_DIR="${S}/port"',
     "CMAKE_BUILD_TYPE": "CMAKE_BUILD_TYPE=Release",
@@ -119,9 +120,10 @@ def check_template(template: str) -> None:
     if len(inherits) != 1 or "cmake" not in inherits[0].split()[1:]:
         raise AssetError(f"template: {len(inherits)} inherit lines, or none that inherits cmake")
     for name, want in REQUIRED.items():
-        found = [line for line in lines if re.match(rf"\s*{name}=", line)]
+        count = len(want.splitlines())
+        found = ["\n".join(lines[i:i + count]) for i, line in enumerate(lines) if re.match(rf"\s*{name}=", line)]
         if found != [want]:
-            raise AssetError(f"template: {name} is {found}, not the one line {want}")
+            raise AssetError(f"template: {name} must appear once as {want!r}, found {found}")
 
 
 def render(template: str, version: str) -> str:
