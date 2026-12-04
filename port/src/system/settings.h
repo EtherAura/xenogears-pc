@@ -91,4 +91,10 @@ int settingsShaderPresetAdd(const char* name, const char* file, const char* para
  * or the input or settings store is invalid. Call settingsSave to persist it. */
 int settingsShaderPresetUpdate(const char* oldName, const char* name, const char* file, const char* params, int native);
 
+/* Delete the preset with this exact, case-sensitive name and keep the
+ * remaining entries in order. Returns 0 without changing the list if the
+ * name is missing or ambiguous, storage is invalid or disabled, or an
+ * affected key is pinned. Call settingsSave to persist a successful change. */
+int settingsShaderPresetDelete(const char* name);
+
 #endif /* PORT_SETTINGS_H */

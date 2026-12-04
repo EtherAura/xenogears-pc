@@ -129,6 +129,7 @@ cd/swap.c afterStop state
 cd/swap.c manualOnly host image paths, settings
 cd/swap.c missing host the menu's question for a missing disc (a load during a wait looks and asks again)
 cd/swap.c numbers host image paths' disc numbers
+cd/swap.c openingPlaylist host borrowed startup playlist during the drive open
 cd/swap.c paths host image paths, settings
 cd/swap.c pending state
 cd/swap.c polls state

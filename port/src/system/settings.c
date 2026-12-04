@@ -449,8 +449,10 @@ const char* settingsPath(void) {
 /* One key per entry. Tabs frame the existing single-line parameter text
  * without interpreting its punctuation. The version and flag at the ends
  * keep the settings reader from trimming spaces out of any field. */
+static const char shaderPresetPrefix[] = "present_shader_user_preset_";
+
 static void shaderPresetKey(char key[64], unsigned index) {
-    snprintf(key, 64, "present_shader_user_preset_%u", index);
+    snprintf(key, 64, "%s%u", shaderPresetPrefix, index);
 }
 
 static int shaderPresetValid(const char* name, const char* file, const char* params, int native) {
@@ -551,4 +553,57 @@ int settingsShaderPresetUpdate(const char* oldName, const char* name, const char
         index++;
     }
     return status == 0 && found && shaderPresetStore(target, name, file, params, native);
+}
+
+int settingsShaderPresetDelete(const char* name) {
+    if (name == NULL || settingsPath() == NULL) {
+        return 0;
+    }
+    SettingsShaderPreset existing;
+    unsigned count = 0, target = 0;
+    int found = 0, status;
+    while ((status = settingsShaderPresetGet(count, &existing)) == 1) {
+        int isTarget = strcmp(name, existing.name) == 0;
+        settingsShaderPresetFree(&existing);
+        if (isTarget) {
+            if (found) {
+                return 0;
+            }
+            target = count;
+            found = 1;
+        }
+        count++;
+    }
+    if (status != 0 || !found) {
+        return 0;
+    }
+
+    /* Enumeration stops at a gap and find reads the last copy of a key.
+     * Refuse storage with extra rows before compacting the numbered keys. */
+    unsigned rows = 0;
+    for (int i = 0; i < st.count; i++) {
+        const char* key = st.lines[i].key;
+        if (key != NULL && strncmp(key, shaderPresetPrefix, sizeof(shaderPresetPrefix) - 1) == 0) {
+            rows++;
+        }
+    }
+    if (rows != count) {
+        return 0;
+    }
+
+    char key[64], next[64];
+    for (unsigned i = target; i < count; i++) {
+        shaderPresetKey(key, i);
+        if (settingsPinned(key)) {
+            return 0;
+        }
+    }
+    for (unsigned i = target; i + 1 < count; i++) {
+        shaderPresetKey(key, i);
+        shaderPresetKey(next, i + 1);
+        settingsSet(key, find(next)->value);
+    }
+    shaderPresetKey(key, count - 1);
+    settingsUnset(key);
+    return 1;
 }

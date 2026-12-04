@@ -57,11 +57,20 @@ def say(s):
     sys.stderr.write(s + "\n")
     sys.stderr.flush()
 print("fake game: booting " + run, flush=True)
-if mode in ("ok", "ok-said-lost"):
-    for name in ("XG_SWEEP_LOG", "XG_INVARIANT_LOG", "XG_AUDIO_DUMP"):
-        with open(os.environ[name], "w") as f:
-            f.write("B 1\n" if name == "XG_SWEEP_LOG" else "")
-    print("spu 1.000: key on 0001 off", flush=True)  # one music key-on: main's music check has an end
+if mode in ("ok", "ok-said-lost", "boot-underrun", "battle-underrun", "unaccounted-underrun"):
+    captures = ("XG_SWEEP_LOG", "XG_INVARIANT_LOG", "XG_AUDIO_DUMP")
+    if os.environ.get("XG_CLOCK") == "step":
+        for name in captures:
+            with open(os.environ[name], "w") as f:
+                f.write("B 1\n" if name == "XG_SWEEP_LOG" else "")
+        print("spu 1.000: key on 0001 off", flush=True)  # main's music check has an end
+    elif run == "4x-real":
+        assert not any(name in os.environ for name in captures)
+        with open(os.environ["XG_BATTLE_SPEED_LOG"], "w") as f:
+            f.write("5 4 0 0 0 0 0.1 0.1\n6 4 0 0 0 0 0.2 0.125\n")
+        print(f"cpu: vb 4 wall 16.715 | late 0 dry 0 cut 0 starved {int(mode == 'boot-underrun')}")
+        print(f"cpu: vb 5 wall 4.179 | late 0 dry 0 cut 0 starved {int(mode == 'battle-underrun')}")
+        print(f"cpu: audio summary: 0 dry audio pushes, 0 audio cuts, {int(mode.endswith('-underrun'))} device underruns")
     if mode == "ok-said-lost":  # the line, yet a run that ends well
         say(line)
     sys.exit(0)
@@ -455,6 +464,17 @@ class WrapperTest(Base):
         self.assertEqual(lost_line("4x-real"), port_tests.device_lost(out))
         self.assertRegex(out, r"(?m)^  FAIL 4x real clock: the run ends \(exit -?\d+\)$")
         self.assertRegex(out, r"(?m)^battle-speed: \d+ failed, \d+ ok$")
+
+    def test_real_audio_counts_cover_the_battle_and_report_boot(self):
+        cases = (
+            ("boot-underrun", "ok  ", "0 underruns; outside battle 0 dry, 1 underruns; counts match"),
+            ("battle-underrun", "FAIL", "1 underruns; outside battle 0 dry, 0 underruns; counts match"),
+            ("unaccounted-underrun", "FAIL", "0 underruns; outside battle 0 dry, 0 underruns; missing or inconsistent"),
+        )
+        for mode, result, counts in cases:
+            with self.subTest(mode=mode):
+                _, out = self.wrapper_output(f"4x-real={mode}")
+                self.assertIn(f"  {result} 4x real clock: battle audio (0 dry pushes, {counts}", out)
 
     def test_ordinary_failures_unchanged(self):
         """Without the port's line the output is what it always was: no Vulkan line in it."""

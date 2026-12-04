@@ -1084,6 +1084,9 @@ static int createDevice(void) {
     }
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(vk.physical, &props);
+#ifdef _WIN32
+    vk.radeonFifoCopy = props.vendorID == 0x1002 && transferPresent;
+#endif
     int powerVrCpuTilesOff = 0;
 #ifdef __ANDROID__
     powerVrCpuTilesOff = !vk.interlock && props.vendorID == 0x1010 && props.deviceID == 0x71061212;

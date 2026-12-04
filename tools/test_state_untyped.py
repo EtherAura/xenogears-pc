@@ -8,6 +8,7 @@ import struct
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase, main
 from unittest.mock import patch
 
@@ -95,6 +96,51 @@ class AslrConfigTest(TestCase):
             su.scan_pair("/b/schema", "/b/schema2", "a2", "b2")
             self.assertEqual(made, [("schema", 0), ("schema2", 0)])
         su._schemas.clear()
+
+
+class SaveCaseTest(TestCase):
+    def test_retries_once_only_after_the_gpu_shutdown_watchdog(self):
+        case = SimpleNamespace(asked=700, disc="2", id="disc2", boot_env=dict)
+        for first, second, expected_attempts in (
+            ("watchdog", "ok", 2), ("watchdog", "watchdog", 2), ("crash", "ok", 1),
+            ("wrong-vblank", "ok", 1), ("watchdog", "missing-slot", 2),
+        ):
+            with self.subTest(first=first, second=second), TemporaryDirectory() as tmp:
+                work = Path(tmp) / "save"
+                outcomes = iter((first, second))
+                attempts = []
+
+                def play(run, disc, end, env):
+                    outcome = next(outcomes)
+                    attempts.append(outcome)
+                    states = Path(env["XG_STATE_DIR"])
+                    self.assertFalse(states.exists(), "retry reused the first attempt's save")
+                    states.mkdir()
+                    run.mkdir()
+                    slot = states / "slot1.xgs"
+                    if outcome != "missing-slot":
+                        slot.write_text(outcome)
+                    log = f"state: saving {slot} at vblank 700\n"
+                    if outcome in ("watchdog", "wrong-vblank"):
+                        vblank = end if outcome == "watchdog" else end - 1
+                        log += (f"quit at: vblank {vblank} (XG_QUIT_AT)\n"
+                                "xenogears: quit did not finish in time (stuck in: GPU shutdown), exiting now\n")
+                    (run / "port.log").write_text(log)
+                    return int(outcome not in ("ok", "missing-slot"))
+
+                build = SimpleNamespace(exe=Path("fixture/xenogears"), region="us", config="us-original",
+                                        both=False, play=play)
+                with (patch.object(su.corpus, "disc_path", return_value=Path("disc.cue")),
+                      patch.object(su.corpus, "write_pad"),
+                      patch.object(su.sc, "read_trailer", return_value={"safePoint": 0x100})):
+                    if first == "watchdog" and second == "ok":
+                        slot, saved, safe_point = su.save_case(build, case, work)
+                        self.assertEqual((slot.read_text(), saved, safe_point), ("ok", 700, 0x100))
+                    else:
+                        with self.assertRaises(su.ScanError):
+                            su.save_case(build, case, work)
+                self.assertEqual(len(attempts), expected_attempts)
+                self.assertEqual((work / "run-first-attempt/port.log").exists(), expected_attempts == 2)
 
 
 if __name__ == "__main__":

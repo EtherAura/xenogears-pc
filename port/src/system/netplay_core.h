@@ -214,6 +214,12 @@ int npOlder(const NpSession* s, const uint8_t* p, int size, int kind);
 /* WELCOME's terms in and out; npGetTerms returns 0 when one is out of range. */
 void npPutTerms(uint8_t* p, const NpTerms* t);
 int npGetTerms(const uint8_t* p, NpTerms* t);
+
+#if defined(PLATFORM_PC) && defined(XG_DIALOGUE_TERMS_TEST)
+/* The game's settings collection and application, without a live session. */
+void npTestCollectSettings(NpSession* s);
+void npTestApplySettings(const NpTerms* terms);
+#endif
 /* The settings' pages: how many, one put into a SETTINGS packet (after
  * `nonce`), and one taken (0: another list's length, or a value out of its
  * range; the values land in t->settings). */

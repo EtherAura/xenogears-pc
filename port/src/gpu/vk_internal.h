@@ -526,6 +526,7 @@ typedef struct {
     VkQueue presentQueue;
     VkQueue copyQueue;
     int copyPresent,bufferedMode;
+    int radeonFifoCopy; /* Windows Radeon with a separate present-capable transfer family. */
     VkCommandPool rescuePool;
     VkCommandBuffer rescueCmd;
     VkFence rescueFence;

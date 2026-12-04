@@ -583,13 +583,26 @@ def save_case(build: corpus.Build, case: corpus.Case, work: Path) -> tuple[Path,
            "XG_STATE_SLOT_SAVE": f"{case.asked}:1", "XG_DISC2": str(corpus.disc_path(build.region, other))}
     if build.both:
         env["XG_ENGINE_PICK"] = build.engine
-    code = build.play(work / "run", corpus.disc_path(build.region, case.disc), case.asked + 2 * corpus.WAIT + 2, env)
-    log = (work / "run" / "port.log").read_text(errors="replace") if (work / "run" / "port.log").exists() else ""
-    if code != 0:
-        raise ScanError(f"{build.exe.parent.name}: the run exited {code} "
-                        f"({'; '.join(corpus.state_lines(log)[-2:]) or 'no state line'})")
-    saved = re.search(r"state: saving \S*slot1\.xgs at vblank (\d+)", log)
+    disc = corpus.disc_path(build.region, case.disc)
+    end = case.asked + 2 * corpus.WAIT + 2
+    run = work / "run"
+    log_path = run / "port.log"
     slot = states / "slot1.xgs"
+    for attempt in (1, 2):
+        code = build.play(run, disc, end, env)
+        log = log_path.read_text(errors="replace") if log_path.exists() else ""
+        stuck = corpus.forced_at_quit(log) if code else None
+        if (attempt == 2 or code != 1 or stuck != "GPU shutdown" or not slot.is_file()
+                or f"quit at: vblank {end} (XG_QUIT_AT)\n" not in log):
+            break
+        print(f"retry {build.config}/{case.id}: GPU shutdown timed out after the scripted quit", flush=True)
+        run.rename(work / "run-first-attempt")
+        shutil.rmtree(states)
+    if code != 0:
+        reason = f"; quit watchdog stuck in {stuck}" if stuck else ""
+        raise ScanError(f"{build.exe.parent.name}: the run exited {code} "
+                        f"({'; '.join(corpus.state_lines(log)[-2:]) or 'no state line'}{reason})")
+    saved = re.search(r"state: saving \S*slot1\.xgs at vblank (\d+)", log)
     if not saved or not slot.is_file():
         reason = next((line.removeprefix("state: ") for line in reversed(corpus.state_lines(log))
                        if "State not saved" in line or "waiting for a safe point" in line), "")
@@ -983,16 +996,29 @@ def untyped_sites(s: cn.Schema, roots: list[Path]) -> list[dict]:
     return out
 
 
-def engine_of(build: Path) -> str:
-    cache = (build / "CMakeCache.txt").read_text(errors="replace") if (build / "CMakeCache.txt").exists() else ""
-    return (re.search(r"^XG_ENGINE:\w+=(\w+)", cache, re.M) or [None, "original"])[1]
+def cached_engine(build: Path) -> str | None:
+    path = build / "CMakeCache.txt"
+    if not path.exists():
+        return None
+    match = re.search(r"^XG_ENGINE:\w+=(\w+)", path.read_text(errors="replace"), re.M)
+    return match[1] if match else None
+
+
+def is_combined_enhanced_schema(build: Path) -> bool:
+    # The combined link writes its Enhanced analysis schema to this child build.
+    if build.name == "enhanced" and (build / "state_schema.json.gz").is_file():
+        try:
+            return cached_engine(build.parent) == "both"
+        except OSError:
+            pass
+    return False
 
 
 def site_findings(build: Path, s: cn.Schema | None = None, *, engine: str | None = None) -> tuple[str, list[dict]]:
     """The build's engine and its source's untyped allocations of pointer-holding types (untyped_sites), keyed
     as the allowlist's "site" entries."""
     s = s or cn.Schema(build.resolve())
-    engine = engine or engine_of(build)
+    engine = engine or cached_engine(build) or "original"
     game = ROOT / "engine" if engine == "enhanced" else ROOT
     found = untyped_sites(s, [game / "src", ROOT / "port" / "src" / "game", ROOT / "port" / "src" / "extras"])
     for x in found:
@@ -1009,7 +1035,14 @@ def sites_main(argv) -> int:
                     help="required for a combined build root: original uses BUILD, enhanced uses BUILD/enhanced; "
                          "for a single-engine build, defaults to its configured engine")
     args = ap.parse_args(argv)
-    configured = engine_of(args.build)
+    try:
+        configured = cached_engine(args.build)
+    except OSError:
+        if not is_combined_enhanced_schema(args.build):
+            raise
+        configured = "enhanced"
+    if configured is None:
+        configured = "enhanced" if is_combined_enhanced_schema(args.build) else "original"
     schema_dir = args.build
     if configured == "both":
         if args.engine is None:

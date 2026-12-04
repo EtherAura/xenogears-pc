@@ -57,6 +57,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from build_lock import folder_lock
 from xgrun import Checks
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -106,6 +107,56 @@ def cmake_sets(path: Path) -> dict[str, str]:
     if path.name == "CMakeCache.txt":
         return {m[1]: m[2] for m in re.finditer(r"^([\w-]+):\w+=(.*)$", text, re.M)}
     return {m[1]: m[2] for m in re.finditer(r'^set\((\w+)\s+"(.*)"\)$', text, re.M)}
+
+
+def matches_build_profile(build: Path, ver: str, version: str) -> bool:
+    r"""Whether a gate can share this checkout's existing build folder.
+
+    A new folder has no objects to share. When there is a cache, keep an
+    alternate build profile separate. The normal configure and Ninja build
+    still check source dependencies, compiler commands and generated files.
+
+    >>> with tempfile.TemporaryDirectory() as tmp:
+    ...     build = Path(tmp)
+    ...     assert matches_build_profile(build, "us", "0~dev")
+    ...     _ = (build / "CMakeCache.txt").write_text("XG_PACKAGE_VERSION:STRING=2026.11.0\n")
+    ...     assert not matches_build_profile(build, "us", "0~dev")
+    """
+    cache_file = build / "CMakeCache.txt"
+    if not cache_file.is_file():
+        return True
+    dist = "OFF" if version == "0~dev" else "ON"
+    expected = {
+        "CMAKE_HOME_DIRECTORY": str((ROOT / "port").resolve()),
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_BUILD_TYPE": "Release",
+        "XG_VERSION": ver.upper(),
+        "XG_ENGINE": "both",
+        "XG_ENGINE_PART": "OFF",
+        "XG_EXTRAS": "ON",
+        "XG_BOTH_RELEASES": "OFF",
+        "XG_INSTALL_KIND": "deb",
+        "XG_PACKAGE_VERSION": version,
+        "XG_DIST": dist,
+        "XG_UPDATER": dist,
+        "XG_STATE_SCHEMA": "ON",
+        "XG_PORTABLE_SLOTS": "ON",
+        "XG_PIE": "OFF",
+        "XG_SHARED": "OFF",
+        "XG_TEST_HOOKS": "ON",
+        "XG_GLSLANG": "ON",
+        "XG_DAV1D": "ON",
+        "XG_LTO": "ON",
+        "XG_MARCH": "",
+        "XG_HARDEN": "ON",
+        "XG_LINK_FROM": "auto",
+        "XG_WRITE_LINK_TABLES": "OFF",
+    }
+    cache = cmake_sets(cache_file)
+    return (all(cache.get(name) == value for name, value in expected.items())
+            and not cache.get("CMAKE_TOOLCHAIN_FILE")
+            and cache.get("XG_UPDATER_TEST", "OFF") == "OFF"
+            and cache.get("XG_DIST_BUILD_NAME", "build") == "build")
 
 
 def settings(build: Path, version: str) -> tuple[dict[str, str], str]:
@@ -252,23 +303,41 @@ def control_fields(info: str) -> dict[str, str]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--ver", choices=("us", "jp"), default="us")
-    ap.add_argument("--build", type=Path, help="build directory (default build/pc/deb-<ver>)")
+    dirs = ap.add_mutually_exclusive_group()
+    dirs.add_argument("--build", type=Path, help="build directory (default build/pc/deb-<ver>)")
+    dirs.add_argument("--shared-development-build", type=Path,
+                      help="share the gates' matching 0~dev build, with package outputs in build/pc/deb-<ver>")
     ap.add_argument("--package-version", help="XG_PACKAGE_VERSION (default: the build's, 0~dev when new)")
     ap.add_argument("--settings-only", action="store_true", help="the CPack settings only: no build or package")
     ap.add_argument("--require-deps", action="store_true",
                     help="fail when this host cannot prove Depends (no dpkg records of its libraries)")
     args = ap.parse_args()
     build = (args.build or ROOT / f"build/pc/deb-{args.ver}").resolve()
+    if args.shared_development_build and args.package_version not in (None, "0~dev"):
+        ap.error("--shared-development-build requires the 0~dev package version")
+    with folder_lock(build):
+        if args.shared_development_build:
+            shared = args.shared_development_build.resolve()
+            if shared == build:
+                ap.error("--shared-development-build must differ from the package output folder")
+            with folder_lock(shared):
+                if matches_build_profile(shared, args.ver, "0~dev"):
+                    print(f"shared development build: {shared}")
+                    return check_package(shared, build, args, "0~dev")
+            print(f"different build profile in {shared}; using {build}")
+        return check_package(build, build, args, args.package_version)
 
+
+def check_package(build: Path, output: Path, args: argparse.Namespace, package_version: str | None) -> int:
     if run([sys.executable, ROOT / "tools/pc_sources.py"], quiet=False).returncode != 0:
         return check(False, "tools/pc_sources.py") or 1
-    if not check(configure(build, args.ver, args.package_version).returncode == 0, f"Release configure in {build}"):
+    if not check(configure(build, args.ver, package_version).returncode == 0, f"Release configure in {build}"):
         return 1
     version = cmake_sets(build / "CMakeCache.txt").get("XG_PACKAGE_VERSION", "")
     print(f"package version {version!r}")
     cpack, deb = settings(build, version)
 
-    bad = build.with_name(build.name + "-badversion")
+    bad = output.with_name(output.name + "-badversion")
     refused = configure(bad, args.ver, "v2026.11.0", quiet=True)
     check(refused.returncode != 0 and "is not a Debian version" in refused.stdout + refused.stderr,
           "a version with the tag's v is refused at configure time")
@@ -283,7 +352,7 @@ def main() -> int:
     exe_rel, need = expected_files(build)
     allowed = need
 
-    stage = build / "deb-stage"
+    stage = output / "deb-stage"
     shutil.rmtree(stage, ignore_errors=True)
     if check(run(["cmake", "--install", build, "--prefix", stage / "usr"]).returncode == 0, "cmake --install"):
         staged = {p.relative_to(stage).as_posix() for p in stage.rglob("*") if not p.is_dir()}
@@ -293,22 +362,25 @@ def main() -> int:
 
     debian = debian_host()
     cpack_argv = ["cpack", "-G", "DEB"]
+    if output != build:
+        cpack_argv += ["-B", output]
     if not debian:
         # dpkg-shlibdeps refuses libraries it cannot place; here the GCC runtime
         # lives in a versioned folder outside the linker's search paths.
         gcc_dirs = sorted({str(Path(run(["gcc", f"-print-file-name={lib}"], quiet=True).stdout.strip()).parent)
                            for lib in ("libstdc++.so.6", "libgcc_s.so.1")})
         cpack_argv += ["-D", "CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS=" + ";".join(gcc_dirs)]
-    (build / deb).unlink(missing_ok=True)
+    package = output / deb
+    package.unlink(missing_ok=True)
     packed = run(cpack_argv, cwd=build)
     print(packed.stdout[-2000:], packed.stderr[-2000:], sep="\n")
-    if not check(packed.returncode == 0 and (build / deb).is_file(), f"cpack -G DEB made {deb}"):
+    if not check(packed.returncode == 0 and package.is_file(), f"cpack -G DEB made {deb}"):
         return report(dependencies_proven=None)
 
     depends: list[str] = []
     if shutil.which("dpkg-deb"):
-        listing = run(["dpkg-deb", "-c", build / deb])
-        info = run(["dpkg-deb", "-I", build / deb])
+        listing = run(["dpkg-deb", "-c", package])
+        info = run(["dpkg-deb", "-I", package])
         print(listing.stdout, info.stdout, sep="\n")
         entries = {}
         for line in listing.stdout.splitlines():
@@ -317,7 +389,7 @@ def main() -> int:
                 entries[fields[5].removeprefix("./")] = (fields[0], fields[1])
         plan_check(set(entries), need, allowed, "dpkg-deb -c")
         check(entries.get(exe_rel) == ("-rwxr-xr-x", "root/root"), f"/{exe_rel} rwxr-xr-x root/root")
-        tree = subprocess.run(["dpkg-deb", "--fsys-tarfile", str(build / deb)], capture_output=True)
+        tree = subprocess.run(["dpkg-deb", "--fsys-tarfile", str(package)], capture_output=True)
         with tempfile.TemporaryDirectory(prefix="check-deb-package-") as unpacked:
             if check(tree.returncode == 0, "dpkg-deb --fsys-tarfile"):
                 with tarfile.open(fileobj=io.BytesIO(tree.stdout)) as tar:

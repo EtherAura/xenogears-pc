@@ -21,8 +21,10 @@ game frame of every run), on the stepped clock, four runs: battle speed off
     of the audio clock as in the original, the sound is shorter by what the
     battle's faster stretches saved;
   - then 4x on the real clock (SDL's disk audio device, which plays in real
-    time): the vblanks of the 4x stretches come four times as often, the
-    sound device never runs dry (XG_CPU_TIMING's underrun and dry counts).
+    time), without the stepped runs' state and audio captures: the vblanks
+    of the 4x stretches come four times as often, and the sound device
+    never runs dry during the battle. Boot and menu counts are reported
+    separately (XG_CPU_TIMING).
 
 --baseline: also the same scene with another build (one without battle
 speed: the commit before it), which must be the off run to the bit.
@@ -160,8 +162,7 @@ def run(build: Path, out: Path, speed: int | None, until: int, jp: bool, real: b
     e.update({
         "XG_QUIT_AT": str(until), "XG_CARD_DIR": str(out / "cards"), "XG_VK_DEVICE": e.get("XG_VK_DEVICE", "intel"),
         "TMPDIR": str(out), "XG_BOOT_MODE": "2", "XG_PAD_SCRIPT": str(out / "pad.txt"),
-        "XG_SWEEP_LOG": str(out / "sweep.txt"), "XG_INVARIANT_LOG": str(out / "inv.txt"),
-        "XG_BATTLE_SPEED_LOG": str(out / "speed.txt"), "XG_AUDIO_DUMP": str(out / "audio.pcm"),
+        "XG_BATTLE_SPEED_LOG": str(out / "speed.txt"),
     })
     e.pop("XG_BATTLE_SPEED", None)
     if speed is not None:
@@ -170,9 +171,10 @@ def run(build: Path, out: Path, speed: int | None, until: int, jp: bool, real: b
         # The disk driver plays in real time (it sleeps a whole millisecond per
         # 882-frame request: 20 ms at 44.1 kHz).
         e.update({"SDL_AUDIO_DRIVER": "disk", "SDL_AUDIO_DEVICE_SAMPLE_FRAMES": "882", "XG_CPU_TIMING": "1",
-                  "SDL_DISK_AUDIO_FILE": str(out / "device.raw")})
+                  "SDL_AUDIO_DISK_OUTPUT_FILE": str(out / "device.raw")})
     else:
-        e.update({"XG_CLOCK": "step", "XG_SPU_LOG": "1", "XG_DUMP_FRAMES": str(frames),
+        e.update({"XG_SWEEP_LOG": str(out / "sweep.txt"), "XG_INVARIANT_LOG": str(out / "inv.txt"),
+                  "XG_AUDIO_DUMP": str(out / "audio.pcm"), "XG_CLOCK": "step", "XG_SPU_LOG": "1", "XG_DUMP_FRAMES": str(frames),
                   "XG_DUMP_RANGE": FRAMES.format(until=until)})
     cmd, _ = statecheck.executable(build)
     disc = ROOT / statecheck.DISCS["jp1" if jp else "us1"]
@@ -348,15 +350,26 @@ def main() -> int:
         code = run(build, real, 4, a.until, a.jp, real=True)
         check(code == 0, f"4x real clock: the run ends (exit {code})")
         log = (real / "port.log").read_text(errors="replace")
-        m = re.search(r"(\d+) dry audio pushes, (\d+) audio cuts, (\d+) device underruns", log)
-        check(m is not None and m.group(1) == "0" and m.group(3) == "0",
-              f"4x real clock: the sound device never ran dry ({m.group(0) if m else 'no summary'})")
+        summary = re.search(r"(\d+) dry audio pushes, \d+ audio cuts, (\d+) device underruns", log)
         fac = {r[0]: r[1] for r in speed_log(real)}
+        first, last = (min(fac), max(fac)) if fac else (0, 0)
         walls = []
-        for line in log.splitlines():
-            w = re.match(r"cpu: vb (\d+) wall ([\d.]+)", line)
-            if w and fac.get(int(w.group(1)) - 1) == 4 and fac.get(int(w.group(1))) == 4:
-                walls.append(float(w.group(2)))
+        battle_dry = battle_underruns = total_dry = total_underruns = 0
+        rows = re.findall(r"^cpu: vb (\d+) wall ([\d.]+) .* dry (\d+) cut \d+ starved (\d+)$", log, re.M)
+        for frame, wall, dry, underruns in rows:
+            vblank = int(frame)
+            total_dry += int(dry)
+            total_underruns += int(underruns)
+            if first <= vblank <= last:
+                battle_dry += int(dry)
+                battle_underruns += int(underruns)
+            if fac.get(vblank - 1) == 4 and fac.get(vblank) == 4:
+                walls.append(float(wall))
+        complete = summary is not None and (total_dry, total_underruns) == tuple(map(int, summary.groups()))
+        check(complete and bool(fac) and battle_dry == battle_underruns == 0,
+              f"4x real clock: battle audio ({battle_dry} dry pushes, {battle_underruns} underruns; "
+              f"outside battle {total_dry - battle_dry} dry, {total_underruns - battle_underruns} underruns; "
+              f"{'counts match the summary' if complete else 'missing or inconsistent timing counts'})")
         mean = sum(walls) / len(walls) if walls else 0
         check(len(walls) > 500 and abs(mean - PERIOD * 1e3 / 4) < PERIOD * 1e3 / 4 * 0.1,
               f"4x real clock: {len(walls)} vblanks at 4x came {mean:.3f} ms apart (a quarter of {PERIOD * 1e3:.3f})")

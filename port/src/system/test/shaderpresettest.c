@@ -14,6 +14,8 @@ static const char* const params[] = {"MASK=1;GAMMA=2.25", "MASK=0;SCANLINE=0.125
 static const char renamed[] = "Evening (CRT) | 75%=on";
 static const char edited[] = "MASK=0.5;GAMMA=1.75";
 static const char firstKey[] = "present_shader_user_preset_0";
+static const char lastKey[] = "present_shader_user_preset_2";
+static const char lastName[] = "Late Night";
 static const char shader[] = "# synthetic collection fixture\n";
 static const char legacy[] = "# keep this comment\n"
     "window_width=1234\n"
@@ -49,6 +51,66 @@ static int checkPreset(unsigned index, const char* name, const char* file, const
     CHECK(strcmp(preset.params, overrides) == 0);
     CHECK(preset.native == native);
     settingsShaderPresetFree(&preset);
+    return 0;
+}
+
+static int checkFile(const char* path, const char* expected, size_t expectedBytes) {
+    size_t bytes;
+    char* contents = SDL_LoadFile(path, &bytes);
+    CHECK(contents != NULL && bytes == expectedBytes && memcmp(contents, expected, bytes) == 0);
+    SDL_free(contents);
+    return 0;
+}
+
+static int deleteMiddle(const char* path, const char* present, const char* missing, const char* replacement) {
+    CHECK(settingsShaderPresetAdd(lastName, present, "", 0));
+    CHECK(settingsSave());
+    size_t bytes;
+    char* saved = SDL_LoadFile(path, &bytes);
+    CHECK(saved != NULL);
+
+    unsigned revision = settingsRevision();
+    CHECK(!settingsShaderPresetDelete("evening (CRT) | 75%=on"));
+    CHECK(settingsRevision() == revision);
+    settingsPin(lastKey, "1\tPinned\tfile\t\t0");
+    revision = settingsRevision();
+    CHECK(!settingsShaderPresetDelete(names[1]));
+    CHECK(settingsRevision() == revision);
+    settingsUnpinAll();
+    CHECK(checkPreset(0, renamed, replacement, edited, 1) == 0);
+    CHECK(checkPreset(1, names[1], missing, params[1], 1) == 0);
+    CHECK(checkPreset(2, lastName, present, "", 0) == 0);
+    CHECK(settingsSave());
+    CHECK(checkFile(path, saved, bytes) == 0);
+    SDL_free(saved);
+
+    CHECK(!SDL_GetPathInfo(missing, NULL));
+    CHECK(settingsShaderPresetDelete(names[1]));
+    CHECK(settingsSave());
+    return 0;
+}
+
+static int reopenAfterDelete(const char* path, const char* present, const char* missing, const char* replacement,
+                             int empty) {
+    SettingsShaderPreset preset = {0};
+    CHECK(checkExistingSettings() == 0);
+    CHECK(checkFile(present, shader, sizeof(shader) - 1) == 0);
+    CHECK(!SDL_GetPathInfo(missing, NULL));
+    CHECK(!SDL_GetPathInfo(replacement, NULL));
+    if (empty) {
+        CHECK(settingsShaderPresetGet(0, &preset) == 0);
+        CHECK(checkFile(path, legacy, sizeof(legacy) - 1) == 0);
+    } else {
+        CHECK(checkPreset(0, renamed, replacement, edited, 1) == 0);
+        CHECK(checkPreset(1, lastName, present, "", 0) == 0);
+        CHECK(settingsShaderPresetGet(2, &preset) == 0);
+        CHECK(settingsShaderPresetDelete(renamed));
+        CHECK(checkPreset(0, lastName, present, "", 0) == 0);
+        CHECK(settingsShaderPresetDelete(lastName));
+        CHECK(settingsShaderPresetGet(0, &preset) == 0);
+        CHECK(settingsSave());
+    }
+    printf("shaderpresettest (reopen %s): %d checks passed\n", empty ? "empty" : "deleted", checks);
     return 0;
 }
 
@@ -115,7 +177,9 @@ int main(int argc, char** argv) {
         return checkStoreOverrides(argv[1]);
     }
     int modified = argc == 3 && strcmp(argv[2], "reopen-modified") == 0;
-    CHECK(argc == 2 || modified || (argc == 3 && strcmp(argv[2], "reopen") == 0));
+    int deleted = argc == 3 && strcmp(argv[2], "reopen-deleted") == 0;
+    int empty = argc == 3 && strcmp(argv[2], "reopen-empty") == 0;
+    CHECK(argc == 2 || modified || deleted || empty || (argc == 3 && strcmp(argv[2], "reopen") == 0));
     char path[1024], present[1024], missing[1024], collection[1024], replacement[1024];
     CHECK(SDL_snprintf(path, sizeof(path), "%s/settings.ini", argv[1]) < (int)sizeof(path));
     CHECK(SDL_snprintf(collection, sizeof(collection), "%s/collection", argv[1]) < (int)sizeof(collection));
@@ -125,6 +189,9 @@ int main(int argc, char** argv) {
     CHECK(SDL_snprintf(replacement, sizeof(replacement), "%s/collection/./Replacement = Missing.slangp", argv[1]) <
           (int)sizeof(replacement));
     CHECK(SDL_setenv_unsafe("XG_SETTINGS", path, 1) == 0);
+    if (deleted || empty) {
+        return reopenAfterDelete(path, present, missing, replacement, empty);
+    }
 
     SettingsShaderPreset preset = {0};
     if (argc == 2) {
@@ -160,6 +227,16 @@ int main(int argc, char** argv) {
         CHECK(child != NULL);
         CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
         SDL_DestroyProcess(child);
+
+        CHECK(deleteMiddle(path, present, missing, replacement) == 0);
+        const char* phases[] = {"reopen-deleted", "reopen-empty"};
+        for (unsigned i = 0; i < SDL_arraysize(phases); i++) {
+            const char* args[] = {argv[0], argv[1], phases[i], NULL};
+            child = SDL_CreateProcess(args, false);
+            CHECK(child != NULL);
+            CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
+            SDL_DestroyProcess(child);
+        }
     } else {
         if (modified) {
             CHECK(checkPreset(0, renamed, replacement, edited, 1) == 0);
@@ -184,16 +261,40 @@ int main(int argc, char** argv) {
             CHECK(settingsShaderPresetGet(2, &preset) == -1 && preset.name == NULL);
             unsigned revision = settingsRevision();
             CHECK(!settingsShaderPresetUpdate(names[0], renamed, replacement, edited, 1));
+            CHECK(!settingsShaderPresetDelete(names[0]));
             CHECK(settingsRevision() == revision);
             settingsSet("present_shader_user_preset_2", "1\tTruncated\tfile\tMASK=1");
             CHECK(settingsShaderPresetGet(2, &preset) == -1 && preset.name == NULL);
             CHECK(!settingsShaderPresetAdd("After a malformed record", present, "", 0));
             revision = settingsRevision();
             CHECK(!settingsShaderPresetUpdate(names[0], renamed, replacement, edited, 1));
+            CHECK(!settingsShaderPresetDelete(names[0]));
+            CHECK(settingsRevision() == revision);
+            settingsSet(lastKey, settingsGet(firstKey));
+            revision = settingsRevision();
+            CHECK(!settingsShaderPresetDelete(names[0]));
+            CHECK(settingsRevision() == revision);
+            settingsSet("present_shader_user_preset_3", settingsGet(lastKey));
+            settingsUnset(lastKey);
+            revision = settingsRevision();
+            CHECK(!settingsShaderPresetDelete(names[0]));
             CHECK(settingsRevision() == revision);
             CHECK(checkPreset(0, names[0], present, params[0], 0) == 0);
             CHECK(checkExistingSettings() == 0);
             settingsAbandon();
+        } else {
+            size_t savedBytes;
+            char* saved = SDL_LoadFile(path, &savedBytes);
+            CHECK(saved != NULL);
+            settingsAbandon();
+            unsigned revision = settingsRevision();
+            CHECK(!settingsShaderPresetDelete(renamed));
+            CHECK(settingsRevision() == revision);
+            CHECK(checkPreset(0, renamed, replacement, edited, 1) == 0);
+            CHECK(checkPreset(1, names[1], missing, params[1], 1) == 0);
+            CHECK(!settingsSave());
+            CHECK(checkFile(path, saved, savedBytes) == 0);
+            SDL_free(saved);
         }
     }
     printf("shaderpresettest: %d checks passed\n", checks);

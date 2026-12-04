@@ -728,7 +728,14 @@ xg_gameplay_code(gameplay_battlejump_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/
 xg_gameplay_test(gameplay_battlejumptest SOURCES src/system/test/battlejumptest.c GAME gameplay_battlejump_code)
 
 # Dialogue speed, hold and auto-advance settings.
-xg_gameplay_test(gameplay_dialoguetest SOURCES src/system/test/dialoguetest.c)
+xg_gameplay_test(gameplay_dialoguetest SOURCES src/system/test/dialoguetest.c src/system/netplay.c
+    src/system/netplay_core.c src/system/arena.c src/system/perfectworks.c src/system/speedup.c)
+target_compile_definitions(gameplay_dialoguetest PRIVATE XG_DIALOGUE_TERMS_TEST)
+if(WIN32)
+    # Drop unused game and transport dependencies before the PE linker resolves them.
+    target_compile_options(gameplay_dialoguetest PRIVATE -flto)
+    target_link_options(gameplay_dialoguetest PRIVATE -flto)
+endif()
 
 # The stored field60slow setting the options and presets read (xg-dzg).
 xg_gameplay_test(gameplay_field60slowtest SOURCES src/system/test/field60slowtest.c)

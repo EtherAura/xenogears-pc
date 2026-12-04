@@ -181,10 +181,10 @@ def informative(w: bytes) -> bool:
 
 def windows(images: dict[str, bytes], n: int) -> set[bytes]:
     s: set[bytes] = set()
-    for data in images.values():
-        mv = memoryview(data)
+    for image in images.values():
+        data = bytes(image)
         for i in range(len(data) - n + 1):
-            w = bytes(mv[i:i + n])
+            w = data[i:i + n]
             if w not in s and informative(w):
                 s.add(w)
     return s
@@ -192,8 +192,8 @@ def windows(images: dict[str, bytes], n: int) -> set[bytes]:
 
 def hits(data: bytes, wanted: set[bytes], n: int) -> list[int]:
     """Offsets of `data` where a wanted window starts."""
-    mv = memoryview(data)
-    return [i for i in range(len(data) - n + 1) if bytes(mv[i:i + n]) in wanted]
+    data = bytes(data)
+    return [i for i in range(len(data) - n + 1) if data[i:i + n] in wanted]
 
 
 def runs(offsets: list[int], n: int) -> list[tuple[int, int]]:
@@ -272,17 +272,19 @@ def sdl3_objects(build: Path) -> list[tuple[str, str, Path, str]]:
 
 def tool(name: str, exe: Path) -> str:
     """binutils for the executable's format (a MinGW one for a PE file when there is one)."""
-    if exe.read_bytes()[:2] == b"MZ":
+    with exe.open("rb") as stream:
+        magic = stream.read(2)
+    if magic == b"MZ":
         for prefix in ("x86_64-w64-mingw32-",):
             if subprocess.run(["which", prefix + name], capture_output=True).returncode == 0:
                 return prefix + name
     return name
 
 
-def sections(exe: Path) -> list[tuple[int, int, int, str, bool]]:
+def sections(exe: Path, objdump: str | None = None) -> list[tuple[int, int, int, str, bool]]:
     """(file offset, size, address, name, loaded) of the executable's sections with contents in the file."""
     out = []
-    text = subprocess.run([tool("objdump", exe), "-h", str(exe)], capture_output=True, text=True).stdout
+    text = subprocess.run([objdump or tool("objdump", exe), "-h", str(exe)], capture_output=True, text=True).stdout
     for m in re.finditer(r"^\s*\d+\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)[^\n]*\n\s*([^\n]*)",
                          text, re.M):
         flags = m.group(5)
@@ -291,10 +293,10 @@ def sections(exe: Path) -> list[tuple[int, int, int, str, bool]]:
     return out
 
 
-def symbols(path: Path, exe: Path) -> list[tuple[int, int, str]]:
+def symbols(path: Path, nm: str) -> list[tuple[int, int, str]]:
     """(address, size, name) of the sized symbols of an object or executable."""
     out = []
-    p = subprocess.run([tool("nm", exe), "-S", "--defined-only", str(path)], capture_output=True, text=True)
+    p = subprocess.run([nm, "-S", "--defined-only", str(path)], capture_output=True, text=True)
     for line in p.stdout.splitlines():
         parts = line.split()
         if len(parts) == 4 and int(parts[1], 16) > 0:
@@ -363,6 +365,7 @@ def audit() -> int:
     wanted = windows(images, n)
     data = exe.read_bytes()
     pe = data[:2] == b"MZ"
+    nm, objdump = tool("nm", exe), tool("objdump", exe)
     if a.sdl3 and (exe.name != "SDL3.dll" or not payload_pe.is_x64_dll(data)
                    or cache_value(build, "CMAKE_PROJECT_NAME") != "SDL3"
                    or cache_value(build, "CMAKE_BUILD_TYPE") != "Release"
@@ -391,7 +394,7 @@ def audit() -> int:
         # windows that object holds count for them.
         linked: dict[str, set[bytes] | None] = {}
         for cat, src, o, target in objs:
-            for _, size, name in symbols(o, exe):
+            for _, size, name in symbols(o, nm):
                 defined.setdefault((name, size), []).append((cat, src))
             keep = None
             if target.startswith("game_"):
@@ -433,7 +436,7 @@ def audit() -> int:
         if not image_map.is_file():
             raise ValueError(f"no link map of the executable with both engines: {image_map}")
         map_text = image_map.read_text(errors="replace")
-        loaded = sorted((vma, vma + size) for _, size, vma, _, is_loaded in sections(exe) if is_loaded and vma)
+        loaded = sorted((vma, vma + size) for _, size, vma, _, is_loaded in sections(exe, objdump) if is_loaded and vma)
         for engine, folder in (("original", build), ("enhanced", build / "enhanced")):
             ranges = engine_part.part_ranges(map_text, engine, loaded)
             its = objs if folder == build else objects(folder)
@@ -448,7 +451,7 @@ def audit() -> int:
     else:
         # SDL3 allowances require mapped bytes. Do not infer origins from symbols or windows.
         scopes.append(("", None, NONE if a.sdl3 else evidence(build, objs)))
-    secs = sections(exe)
+    secs = sections(exe, objdump)
     if a.sdl3 and not secs:
         raise ValueError("SDL3.dll has no readable PE sections")
     ordinals = payload_pe.export_ordinals(data, secs) if a.sdl3 else None
@@ -459,7 +462,7 @@ def audit() -> int:
         origins = payload_elf.Origins(build, payload_elf.verified_map(linked, exe), objs)
     else:
         origins = None
-    syms = [] if a.sdl3 else symbols(exe, exe)
+    syms = [] if a.sdl3 else symbols(exe, nm)
     starts = [s[0] for s in syms]
     longest = max((s[1] for s in syms), default=0)
 

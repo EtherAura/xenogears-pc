@@ -2916,7 +2916,7 @@ struct DiscSetup {
     bool releaseSwitch; // closed for a starting disc of the other release (main.c startChosenRelease)
     bool searched, valid;
     Message message, biosMessage;
-    bool accepted, noDisc, startupMenu, withoutBios, biosOk, askBios;
+    bool accepted, noDisc, startupMenu, withoutBios, biosOk, askBios, chooseMode;
     char chosen[4096];
     int engine; // system/engine.h: synced with engineSetting()
 } setup;
@@ -3207,16 +3207,21 @@ void menuLookRows() {
 
 void aboutRows(); // System's About group (below)
 
+const char* const settingsModeNames[] = {N_("Simple"), N_("Advanced")};
+
+void saveSettingsMode(int chosen) {
+    settingsSet("menu_mode", chosen == 0 ? "simple" : "advanced");
+    settingsSave();
+}
+
 void settingsModeRow() {
     if (!row("Settings mode")) return;
-    static const char* const names[] = {N_("Simple"), N_("Advanced")};
     const int current = simpleSettings() ? 0 : 1;
     ImGui::BeginDisabled(opt::indexing() || opt::filtering());
-    const int chosen = opt::listChoice("##settings_mode", names, 2, current);
+    const int chosen = opt::listChoice("##settings_mode", settingsModeNames, 2, current);
     ImGui::EndDisabled();
     if (chosen != current && !opt::indexing() && !opt::filtering()) {
-        settingsSet("menu_mode", chosen == 0 ? "simple" : "advanced");
-        settingsSave();
+        saveSettingsMode(chosen);
         opt::opened();
     }
 }
@@ -3720,6 +3725,11 @@ void discSetupOpened(const char* region, bool noDisc, bool startupMenu) {
     setup = {};
     setup.noDisc = noDisc;
     setup.startupMenu = startupMenu;
+    // Existing profiles may predate the mode preference. Release hand-offs
+    // also have a settings file, since the departing setup saves the disc.
+    const char* profile = settingsPath();
+    setup.chooseMode = !startupMenu && (!profile || !SDL_GetPathInfo(profile, nullptr)) &&
+                       !settingsGet("menu_mode");
     setup.engine = engineSetting() >= 0 ? engineSetting() : engineThis();
     const char* first = noDisc ? settingsGet("disc") : cdSwapPath(0);
     snprintf(setup.first, sizeof setup.first, "%s", first ? first : "");
@@ -3752,6 +3762,7 @@ void discSetupOpened(const char* region, bool noDisc, bool startupMenu) {
     if (strcmp(gameTextOtherRegion(), "JP") == 0 && settingsGet("jp_controls_us") == nullptr && systemJapanese())
         padSetRegionalControls(0, 1);
 }
+bool setupWizardChoosingMode() { return setup.chooseMode; }
 bool discSetupAccepted() { return setup.accepted; }
 bool discSetupReleaseSwitch(char* folder, unsigned long size) {
     if (size) snprintf(folder, size, "%s", setup.imageDir);
@@ -3978,6 +3989,19 @@ void controlSchemeRow() {
 }
 
 void setupWizardStep1() {
+    if (setup.chooseMode) {
+        markBlock();
+        for (int i = 0; i < (int)IM_COUNTOF(settingsModeNames); ++i) {
+            if (i != 0) ImGui::SameLine();
+            if (ImGui::Button(tr(settingsModeNames[i]))) {
+                saveSettingsMode(i);
+                setup.chooseMode = false;
+                sfx::play(sfx::CHOOSE);
+                showSetupSection(0);
+            }
+        }
+        return;
+    }
     // The folder's images, when the setup started from an image rather than from a search: the game's for the
     // starting disc's choices (the pick stays the one it started with), and those to read text from.
     if (!setup.searched && setup.imageDir[0]) {
@@ -4028,13 +4052,15 @@ void setupWizardStep1() {
     // port's subtitles with what they show, and the battle voices.
     gameTextLanguageRow(setup.first, foundTranslations(), &setup.enteringTranslation);
     translationRow();
-    movieLanguageRow(setup.first);
-    const int track = regionalSubtitlesEnabled();
-    if (track == 2) captionLanguageRow(true);
-    if (track == 1 || track == 2) captionOptionRows(true);
-    battleVoicesRow(setup.first);
-    controlSchemeRow();
-    startupMenuRow("##setup_wizard_menu_on_startup", true);
+    if (!simpleSettings()) {
+        movieLanguageRow(setup.first);
+        const int track = regionalSubtitlesEnabled();
+        if (track == 2) captionLanguageRow(true);
+        if (track == 1 || track == 2) captionOptionRows(true);
+        battleVoicesRow(setup.first);
+        controlSchemeRow();
+        startupMenuRow("##setup_wizard_menu_on_startup", true);
+    }
     opt::endPage();
 
     ImGui::Spacing();
@@ -4274,11 +4300,14 @@ void translationRow() {
 }
 
 void setupWizardStep2() {
-    opt::beginPage("setup-wiz-2", -1);
+    const bool simple = simpleSettings();
+    opt::beginPage("setup-wiz-2", simple ? (int)PRESETS : -1);
+    opt::filterSimple(simple);
     opt::presetRows(true, setup.first);
+    opt::filterSimple(false);
     fullscreenRow(window(), true);
     resolutionRow(true);
-    if (row("Settings")) {
+    if (!simple && row("Settings")) {
         if (ImGui::Button(tr("Configure"))) openPreGameSettings();
         hint("Open the full F1 settings menu.");
     }

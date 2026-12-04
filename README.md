@@ -22,7 +22,7 @@ Part of **-Project Exodus-**.
 
 The full game is playable on both discs, from New Game through the credits.
 
-Bring your own PlayStation disc images: US, Japanese, or patched ones such as fan translations. If you reach the credits, we’d love to hear which platform and which discs you played.
+Use images from your own PlayStation discs: US, Japanese, or patched ones such as fan translations. If you reach the credits, we’d love to hear which platform and which discs you played.
 
 [**Download Xenogears PC**](https://github.com/EtherAura/xenogears-pc/releases/latest)
 
@@ -35,12 +35,12 @@ Bring your own PlayStation disc images: US, Japanese, or patched ones such as fa
 | [**Gameplay**](docs/gameplay.md) | [**Extras**](docs/extras.md) |
 | ![A forest battle with optional speed settings](docs/img/gameplay.png) | ![Map viewer with a free camera](docs/img/extras.png) |
 
-The port reads game data from your images; none is included.
+The port reads game data from your images. No game data is included, and the port does not bypass disc copy protection.
 The extras are optional, and default settings preserve the PlayStation presentation.
 GitHub CI covers checks that need no game data; full builds and retail checks run locally.
 
 <a id="original-work"></a>
-**Original work.** The port uses the game logic from this project's own independent clean-room decompilation. The port's code was written for this project, with AI assistance (Claude), from documented hardware behaviour and our own measurements. Emulators and other projects were references for facts only: we ran them and compared what came out, and none of their code, tables or constants went into the port. The libraries in `port/third_party/` keep their own licences.
+**Original work.** The port uses the game logic from this project's own independent [clean-room decompilation](https://github.com/EtherAura/xenogears). The port's code was written for this project, with AI assistance (Claude), from documented hardware behaviour and our own measurements. Emulators and other projects were references for facts only: we ran them and compared what came out, and none of their code, tables or constants went into the port. The libraries in `port/third_party/` keep their own licences.
 
 ## Platforms
 

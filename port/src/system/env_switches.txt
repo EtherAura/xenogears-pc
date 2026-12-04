@@ -205,6 +205,7 @@ XG_SCENE_TEST_FAIL_LIGHT          test      flag   the scene pass's lighting set
 XG_SCHEMA_BUILD                   tool      path   gates.sh: the build with debug information (state schema)
 XG_SCRIPT_TRACE                   developer flag   the extras' observer traces the field scripts
 XG_SDL3_SOURCE                    tool      path   build_android.sh: SDL3's source folder
+XG_SEARCH_TEST_BASELINE           test      flag   searchtest checks the search behavior before the stick hint fix
 XG_SETTINGS                       player    path   another settings file (none: none read or written)
 XG_SETUP_FOLDER                   handoff   path   a restart into the other release's setup: the folder the first one searched for discs
 XG_SHAFTS_GAIN                    developer number the light shafts multiplied by this

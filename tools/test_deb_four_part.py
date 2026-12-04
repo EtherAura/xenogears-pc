@@ -1,4 +1,4 @@
-"""Stage synthetic inputs through the Debian install rules and check the manifest."""
+"""Stage synthetic inputs through the shared Debian and Arch install rules."""
 
 import io
 import subprocess
@@ -18,6 +18,12 @@ SCHEMA_DIR = Path("usr/share/xenogears-pc")
 
 class DebianInstallTest(unittest.TestCase):
     def stage(self, version, both_releases, schemas="ON"):
+        files, build = self.stage_install(version, both_releases, schemas)
+        exe, need = deb.expected_files(build)
+        self.assertEqual(exe, "usr/bin/xenogears")
+        return files, need
+
+    def stage_install(self, version, both_releases, schemas="ON", kind="deb"):
         scratch = self.enterContext(tempfile.TemporaryDirectory(prefix="test-deb-", dir=deb.ROOT))
         source = Path(scratch)
         build = source / "build"
@@ -39,14 +45,12 @@ include("{(deb.ROOT / "port/cmake/deb.cmake").as_posix()}")
             path.write_text("synthetic input\n")
         self.cmake("-S", source, "-B", build, "-G", "Ninja", f"-DXG_VERSION:STRING={version}",
                    "-DXG_ENGINE:STRING=both", f"-DXG_BOTH_RELEASES:BOOL={both_releases}",
-                   f"-DXG_STATE_SCHEMA:BOOL={schemas}")
+                   f"-DXG_STATE_SCHEMA:BOOL={schemas}", f"-DXG_INSTALL_KIND:STRING={kind}")
         for name in BASE_SCHEMAS | JP_SCHEMAS | {"xenogears"}:
             (build / name).write_text("synthetic build output\n")
         self.cmake("--install", build, "--prefix", stage / "usr")
         files = {p.relative_to(stage).as_posix() for p in stage.rglob("*") if not p.is_dir()}
-        exe, need = deb.expected_files(build)
-        self.assertEqual(exe, "usr/bin/xenogears")
-        return files, need
+        return files, build
 
     def cmake(self, *args):
         result = subprocess.run(["cmake", *args], capture_output=True, text=True)
@@ -92,6 +96,20 @@ include("{(deb.ROOT / "port/cmake/deb.cmake").as_posix()}")
         files, need = self.stage("US", "ON", schemas="OFF")
         self.assertFalse(any(file.endswith(".xgschema") for file in files))
         self.assertEqual(self.failures(files, need), [])
+
+    def test_arch_install(self):
+        cases = (
+            ("ON", "ON", BASE_SCHEMAS | JP_SCHEMAS),
+            ("OFF", "ON", BASE_SCHEMAS),
+            ("ON", "OFF", set()),
+        )
+        for both_releases, schema_flag, expected_names in cases:
+            with self.subTest(both_releases=both_releases, schemas=schema_flag):
+                files, _ = self.stage_install("US", both_releases, schemas=schema_flag, kind="arch")
+                self.assertEqual({file for file in files if file.startswith("usr/bin/")},
+                                 {"usr/bin/xenogears"})
+                schemas = {(SCHEMA_DIR / name).as_posix() for name in expected_names}
+                self.assertEqual({file for file in files if file.endswith(".xgschema")}, schemas)
 
     def test_alternative_bool_spellings(self):
         cases = (

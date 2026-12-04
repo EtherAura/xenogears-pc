@@ -13,6 +13,7 @@ sweep logs of the 600 vblanks after the load equal the writer's own continuation
 
     tools/state_compat.py --new BUILD [--new BUILD ...] [--corpora DIR]     a development build (the gate)
     tools/state_compat.py --release TAG [--corpora DIR]                     a release whose corpus is filed
+    tools/state_compat.py --new BUILD --history latest                     replay the newest release both ways
     tools/state_compat.py ... [--new-corpus DIR] [--sample N] [--forward-only | --backward-only] [--jobs N]
     tools/state_compat.py --aslr --new BUILD ...                              the new build at random addresses
 
@@ -25,6 +26,9 @@ canonical releases: every corpus under --corpora (work/state-corpus) whose manif
 (state_corpus.py release writes it), earlier than the new one (a development build comes after them all).
 With none the gate passes, saying so: the releases before the first canonical one wrote no portable slots
 and are never in the set.
+
+Development can select --history latest (newest recorded canonical tag) or representative (first and newest).
+Both require the known release manifests and check the selected archives and both replay directions.
 
 --aslr (xg-89ft.12): the new builds are position-independent (XG_PIE, as every Linux release is) and run where
 the system's address randomisation puts them, as players run them: each of their runs (the new corpus' writers,
@@ -180,13 +184,14 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
         discs: Path | None = None, work: Path | None = None, sample: int = 0, only: list[str] | None = None,
         directions: tuple = ("forward", "backward"), tolerate: int = 0, logs: tuple = ("invariants", "sweep"),
         keep: bool = False, quiet: bool = False, out=sys.stdout, full: int = -1,
-        reader_for: Callable[[str, dict, Path], cs.Build] | None = None) -> Result:
+        reader_for: Callable[[str, dict, Path], cs.Build] | None = None, *, history: str = "all") -> Result:
     """The gate. new_builds: configuration -> state_corpus.Build of the new side; new_corpus: its corpus (made
     in work when None and the backward direction is asked). sample: cases per release, configuration and
     direction (0: all); with full >= 0 only the releases between the first canonical one and the full most
-    recent are sampled, those get every case."""
+    recent are sampled, those get every case. history: development-only release selection."""
     t0 = time.monotonic()
     result = Result(corpora_root)
+    scoped = history != "all"
     cache = cache or cs.ReleaseCache()
     only = only or []
     new_builds = dict(new_builds or {})
@@ -200,16 +205,29 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
 
     try:
         everything = cs.corpora(corpora_root)
+        if scoped:
+            if history not in ("latest", "representative") or new_release or set(directions) != {"forward", "backward"}:
+                raise cs.CorpusError("scoped history requires development builds and both replay directions")
+            first = cs.release_order(cs.FIRST_CANONICAL_RELEASE)
+            canonical = [(d, m) for d, m in everything if cs.TAG.fullmatch(m["release"])
+                         and cs.release_order(m["release"]) >= first]
+            canonical.sort(key=lambda entry: cs.release_order(entry[1]["release"]))
+            if len({m["release"] for _, m in canonical}) != len(canonical):
+                raise cs.CorpusError(f"{corpora_root}: duplicate canonical release tags")
+            earlier = canonical[-1:]
+            if history == "representative" and len(canonical) > 1:
+                earlier.insert(0, canonical[0])
+            cs.require_release_history(corpora_root, file_tags={m["release"] for _, m in earlier})
+        elif new_release:
+            order = cs.release_order(new_release)
+            if new_corpus is not None and (new_corpus / "manifest.json").is_file():
+                order = cs.read_manifest(new_corpus)["order"]  # (a stand-in's: the time its corpus was made)
+            earlier = [(d, m) for d, m in everything if m["release"] != new_release and m["order"] < order]
+        else:
+            earlier = everything
     except cs.CorpusError as error:
         result.errors.append(str(error))
         return result
-    if new_release:
-        order = cs.release_order(new_release)
-        if new_corpus is not None and (new_corpus / "manifest.json").is_file():
-            order = cs.read_manifest(new_corpus)["order"]  # (a stand-in's: the time its corpus was made)
-        earlier = [(d, m) for d, m in everything if m["release"] != new_release and m["order"] < order]
-    else:
-        earlier = everything
     result.earlier = [m["release"] for _, m in earlier]
     if not earlier:
         result.vacuous = (f"no canonical release in {corpora_root} yet" if not everything else
@@ -222,13 +240,16 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
         result.uncovered.append(f"{c}: no new build of it (forward and backward not run)")
     new_m = None
     made_here = False
+    wanted = {c: b for c, b in new_builds.items() if c in configs_earlier}
     if "backward" in directions:
-        wanted = {c: b for c, b in new_builds.items() if c in configs_earlier}
+        ids = sorted({c.id for c in cs.all_cases() if c.id in only or any(o.endswith("/" + c.id) for o in only)})
+        if scoped and (not wanted or (only and not ids)):
+            result.errors.append("scoped history requires a shared build configuration and at least one known case")
+            return result
         if new_corpus is None and wanted:
             new_corpus = work / "new-corpus"
             made_here = True
             say(f"making the new build's corpus ({', '.join(wanted)}) in {new_corpus}")
-            ids = sorted({c.id for c in cs.all_cases() if c.id in only or any(o.endswith("/" + c.id) for o in only)})
             try:
                 # Verified, and the cases the new build does not repeat itself left out (listed): the gate
                 # judges loads between builds, a same-build fault is statecheck's.
@@ -241,13 +262,25 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
         if new_corpus is not None and not result.errors:
             try:
                 new_m = cs.read_manifest(new_corpus)
-            except cs.CorpusError as error:
+                if scoped and not made_here:
+                    problems = cs.check_corpus(new_corpus)
+                    if problems:
+                        raise cs.CorpusError(f"{new_corpus}: {problems[0]}")
+                    for config, build in wanted.items():
+                        if (config not in new_m["configs"]
+                                or writer_image(new_corpus, new_m, config) != build.image_id()):
+                            raise cs.CorpusError(f"{new_corpus}: {config} was not written by its candidate build")
+            except (cs.CorpusError, OSError) as error:
                 result.errors.append(str(error))
+                if scoped:
+                    return result
 
     tasks = []  # (direction, what, reader Build, corpus dir, record, work dir)
     for i, (d, m) in enumerate(earlier):
         rel = m["release"]
-        n = 0 if full >= 0 and (i == 0 or i >= len(earlier) - full) else sample
+        start = len(tasks)
+        baseline = rel == cs.FIRST_CANONICAL_RELEASE if scoped else i == 0
+        n = 0 if full >= 0 and (baseline or i >= len(earlier) - full) else sample
         if "forward" in directions:
             for config in m["configs"]:
                 if config not in new_builds:
@@ -258,7 +291,7 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
                                   work / "forward" / rel / r["id"]))
         if "backward" in directions and new_m is not None:
             for config, info in m["configs"].items():
-                if config not in new_m["configs"]:
+                if config not in new_m["configs"] or (scoped and config not in wanted):
                     continue
                 try:
                     if reader_for is None:
@@ -280,6 +313,16 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
                                   work / "backward" / rel / r["id"]))
             for config in sorted(set(new_m["configs"]) - set(m["configs"])):
                 result.uncovered.append(f"{config}: {rel} has no executable of it (backward not run)")
+        if scoped:
+            shared = wanted.keys() & m["configs"].keys()
+            if only:
+                shared = {c for c in shared if any(case.id in only or f"{c}/{case.id}" in only
+                                                  for case in cs.all_cases(wanted[c].region))}
+            scheduled = {(task[4]["config"], task[0]) for task in tasks[start:]}
+            missing = sorted(c for c in shared if any((c, d) not in scheduled for d in directions))
+            if not shared or missing:
+                detail = f" for {', '.join(missing)}" if missing else " for the requested cases"
+                result.errors.append(f"{rel}: scoped history requires at least one case in each replay direction{detail}")
 
     def one(task):
         direction, what, reader, corpus, rec, wdir = task
@@ -297,10 +340,12 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
 
     with concurrent.futures.ThreadPoolExecutor(max(1, jobs)) as pool:
         result.loads = list(pool.map(one, tasks))
-    if made_here and result.passed and not keep:
-        shutil.rmtree(new_corpus, ignore_errors=True)  # (the gate's own: 100-300 MB a run)
     for d, m in earlier:
         result.left_out += [f"{x['id']} ({m['release']}: {x['why'].split(': ', 1)[-1]})" for x in m.get("failed", [])]
+    if scoped:
+        result.errors.extend(result.left_out)
+    if made_here and result.passed and not keep:
+        shutil.rmtree(new_corpus, ignore_errors=True)  # (the gate's own: 100-300 MB a run)
     for u in result.uncovered:
         say(f"not covered: {u}")
     for x in result.left_out:
@@ -316,6 +361,8 @@ def main() -> int:
     ap.add_argument("--corpora", type=Path, default=cs.CORPORA, help="the canonical releases' corpora")
     ap.add_argument("--require-history", action="store_true",
                     help="fail if the canonical baseline or any recorded release corpus is missing or incomplete")
+    ap.add_argument("--history", choices=("all", "latest", "representative"), default="all",
+                    help="development release coverage: all, newest only, or first and newest (default all)")
     ap.add_argument("--new", action="append", default=[], type=Path, metavar="BUILD", help="the new build (one or more)")
     ap.add_argument("--new-corpus", type=Path, help="the new build's corpus, already made")
     ap.add_argument("--release", help="the new side is this release: its corpus is CORPORA/TAG, its executables "
@@ -343,10 +390,12 @@ def main() -> int:
     args = ap.parse_args()
     if args.forward_only and args.backward_only:
         ap.error("--forward-only and --backward-only exclude each other")
+    if args.history != "all" and (args.release or args.forward_only or args.backward_only):
+        ap.error("--history latest/representative requires --new and both replay directions")
     directions = ("forward",) if args.forward_only else ("backward",) if args.backward_only else ("forward", "backward")
     cache = cs.ReleaseCache(args.cache, assets_from=args.assets_from, offline=args.offline)
     try:
-        if args.require_history:
+        if args.require_history and args.history == "all":
             cs.require_release_history(args.corpora, before=args.release)
         new_builds, new_corpus = {}, args.new_corpus
         if args.release:
@@ -381,8 +430,8 @@ def main() -> int:
         return 1
     result = run(args.corpora, new_corpus, new_builds, args.release, cache, args.jobs, args.discs, args.work,
                  args.sample, args.case, directions, args.tolerate, tuple(x for x in args.logs.split(",") if x),
-                 args.keep, full=args.full)
-    if args.require_history:
+                 args.keep, full=args.full, history=args.history)
+    if args.require_history and args.history == "all":
         result.errors.extend(result.left_out)
     if randomised is not None and not result.vacuous:
         print(randomised.line())

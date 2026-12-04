@@ -385,8 +385,8 @@ void presentDrain(void) {
     SDL_UnlockMutex(asyncPresent.lock);presentCollect();
 }
 static int presentEnqueue(uint64_t timing,PresentCopy* copy) {
-    if(!copy || !vk.presentQueue || !hostPresent.realtime || !speedupEnabled() ||
-        asyncPresent.disabled)return 0;
+    /* Eligibility is fixed once the frame has reserved its copy slot. */
+    if(!copy || asyncPresent.disabled)return 0;
     if(!asyncPresent.thread) {
         asyncPresent.lock=SDL_CreateMutex();asyncPresent.changed=SDL_CreateCondition();
         if(asyncPresent.lock && asyncPresent.changed)
@@ -424,16 +424,40 @@ struct PresentCopy {
     int w,h,submitted;VkFormat format;uint64_t ticket;HostBuffer samples;size_t sampleBytes;
 };
 #define PRESENT_COPY_SLOTS 4
-static struct { VkCommandPool pool;PresentCopy slots[PRESENT_COPY_SLOTS];int disabled,limit; } copyPresent;
-static int presentCopyWanted(void) {
-    return vk.copyPresent && vk.presentQueue && !asyncPresent.disabled && vk.swapchain && vk.surface && !vk.surfaceLost && hostPresent.realtime && speedupEnabled() && !copyPresent.disabled;
+static struct {
+    VkCommandPool pool;
+    PresentCopy slots[PRESENT_COPY_SLOTS];
+    int disabled, limit;
+    uint64_t slowAcquireNs;
+    int fifoFallback;
+} copyPresent;
+static int presentCopyAvailable(void) {
+    return vk.copyPresent && vk.presentQueue && !asyncPresent.disabled && vk.swapchain && vk.surface && !vk.surfaceLost &&
+        hostPresent.realtime && !copyPresent.disabled;
+}
+static int radeonFifoWindow(void) {
+    if (!vk.radeonFifoCopy || !vk.window || (displayLockFifo != NULL && displayLockFifo())) return 0;
+    SDL_WindowFlags flags = SDL_GetWindowFlags(vk.window);
+    return (flags & SDL_WINDOW_FULLSCREEN) && !(flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED));
+}
+static void resetFifoFallback(void) {
+    copyPresent.slowAcquireNs = 0;
+    copyPresent.fifoFallback = 0;
+}
+static void observeFifoAcquire(uint64_t start, uint64_t end, VkResult result, uint32_t vblank) {
+    if (copyPresent.fifoFallback || end - start <= UINT64_C(50000000) ||
+        (result != VK_SUCCESS && result != VK_TIMEOUT)) return;
+    if (copyPresent.slowAcquireNs && end - copyPresent.slowAcquireNs <= UINT64_C(2500000000)) {
+        copyPresent.fifoFallback = 1;
+        gpuLog("vulkan: vb %u: Windows Radeon FIFO: using buffered presentation after repeated slow acquires", vblank);
+    }
+    copyPresent.slowAcquireNs = end;
 }
 static int bufferedPresentation(void) {
     return vk.copyPresent && vk.presentQueue && hostPresent.realtime && speedupEnabled() && interpolationEnabled() &&
         presentationRate()>0 && !asyncPresent.disabled && !copyPresent.disabled;
 }
-static PresentCopy* presentCopySlot(void) {
-    if(!presentCopyWanted())return NULL;
+static PresentCopy* presentCopySlot(int limit) {
     if(!copyPresent.pool) {
         VkCommandPoolCreateInfo pool={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
             .flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,.queueFamilyIndex=vk.copyFamily};
@@ -450,7 +474,8 @@ static PresentCopy* presentCopySlot(void) {
             VK_CHECK(vkCreateSemaphore(vk.device,&sem,NULL,&p->acquired));VK_CHECK(vkCreateSemaphore(vk.device,&sem,NULL,&p->rendered));
         }
     }
-    for(unsigned i=0;i<(unsigned)(copyPresent.limit?copyPresent.limit:PRESENT_COPY_SLOTS);i++) {
+    if (copyPresent.limit && copyPresent.limit < limit) limit = copyPresent.limit;
+    for(unsigned i=0;i<(unsigned)limit;i++) {
         PresentCopy* p=&copyPresent.slots[i];
         if(p->ticket && asyncPresent.collected<p->ticket)continue;
         if(p->submitted && vkGetFenceStatus(vk.device,p->fence)!=VK_SUCCESS)continue;
@@ -572,6 +597,7 @@ void presentCopyShutdown(void) {
 }
 
 void destroySwapchain(void) {
+    resetFifoFallback();
     destroySwapchainViews();
     if (vk.swapchain != VK_NULL_HANDLE) {
         vkDestroySwapchainKHR(vk.device, vk.swapchain, NULL);
@@ -912,7 +938,7 @@ static void testLeakImages(uint32_t vblank) {
 }
 
 /* A swapchain image for this vblank, or 0 (none free, minimised, no window). */
-static int acquireImage(VkSemaphore acquired, uint32_t* index, uint32_t vblank) {
+static int acquireImage(VkSemaphore acquired, uint32_t* index, uint32_t vblank, int observeFifo) {
     /* The swapchain needs host synchronisation: a copy job still on the
      * present worker (copy slots busy, Speedup just turned off) owns it
      * until done. This picture's present then also stays on this thread. */
@@ -938,7 +964,10 @@ static int acquireImage(VkSemaphore acquired, uint32_t* index, uint32_t vblank) 
     }
     uint64_t t0 = SDL_GetTicksNS();
     VkResult r = vkAcquireNextImageKHR(vk.device, vk.swapchain, acquireTimeout(), acquired, VK_NULL_HANDLE, index);
-    vk.acquireMs = (double)(SDL_GetTicksNS() - t0) * 1e-6;
+    uint64_t acquiredAt = SDL_GetTicksNS();
+    vk.acquireMs = (double)(acquiredAt - t0) * 1e-6;
+    if (observeFifo && vk.presentMode == VK_PRESENT_MODE_FIFO_KHR && vk.copyPresent)
+        observeFifoAcquire(t0, acquiredAt, r, vblank);
     vk.lastAcquire = r;
     switch (r) {
     case VK_SUCCESS:
@@ -1718,18 +1747,28 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     }
     if (vk.hdrPropertiesDirty && vk.surface != VK_NULL_HANDLE) checkHdrOutput();
     if(vk.swapchain && bufferedPresentation()!=vk.bufferedMode)vk.swapchainStale=1;
-    if(vk.copyQueue && hostPresent.realtime && speedupEnabled()) {
+    int speedup = speedupEnabled();
+    int radeonWindow = !speedup && radeonFifoWindow();
+    if(vk.copyQueue && hostPresent.realtime && (speedup || (radeonWindow && copyPresent.fifoFallback))) {
         checkWindowSize();
         if(vk.swapchainStale || (vk.swapchain==VK_NULL_HANDLE && SDL_GetTicksNS()>=vk.swapchainRetryNs))recreateSwapchain();
     }
-    if(vk.testLeakAt != 0 && vblank >= vk.testLeakAt && presentCopyWanted()) {
+    int copyAvailable = presentCopyAvailable();
+    int observeFifo = radeonWindow && copyAvailable && vk.presentMode == VK_PRESENT_MODE_FIFO_KHR;
+    if (!observeFifo) resetFifoFallback();
+    /* A driver can hold the game thread in a FIFO acquire far beyond its
+     * timeout. Use two final-picture slots after repeated stalls and keep
+     * the direct path for a healthy swapchain. Recreating it starts fresh. */
+    int fifoFallback = observeFifo && copyPresent.fifoFallback;
+    int copyWanted = copyAvailable && (speedup || fifoFallback);
+    if(vk.testLeakAt != 0 && vblank >= vk.testLeakAt && copyWanted) {
         /* XG_PRESENT_TEST on the copy path: the worker's acquires time out. */
         presentDrain();
         vk.testLeakAt = vk.testLeakEvery != 0 ? vblank + vk.testLeakEvery : 0;
         testLeakImages(vblank);
     }
-    PresentCopy* copy=presentCopySlot();
-    if(presentCopyWanted() && !copy && !dump) {
+    PresentCopy* copy = copyWanted ? presentCopySlot(fifoFallback ? 2 : PRESENT_COPY_SLOTS) : NULL;
+    if(copyWanted && !copy && !dump) {
         submitFrame(NULL,NULL);if(!kind)watchPresent(0,vblank);return;
     }
     if(copy) {
@@ -1744,7 +1783,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
          * replay's capacity guard preserves this acquire semaphore. */
         if(frame()->recording)submitFrame(NULL,NULL);
         FrameCtx* target=frame();recording();
-        if(!acquireImage(copy?copy->acquired:target->acquired,&earlyImage,vblank)) { submitFrame(NULL,NULL);return; }
+        if(!acquireImage(target->acquired,&earlyImage,vblank,observeFifo)) { submitFrame(NULL,NULL);return; }
         early=1;vk.presentAcquired=1;
     }
     /* Prepare before acquiring: snapshot replay may roll command buffers
@@ -1786,7 +1825,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     VkCommandBuffer cmd = recording();
     FrameCtx* f = frame();
     uint32_t index = early?earlyImage:0;
-    int shown = kind==2?0:copy?1:early?1:acquireImage(f->acquired,&index,vblank);
+    int shown = kind==2?0:copy?1:early?1:acquireImage(f->acquired,&index,vblank,observeFifo);
     int w, h;
     if (shown) {
         w = (int)vk.swapchainExtent.width;

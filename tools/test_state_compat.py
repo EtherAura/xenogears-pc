@@ -422,6 +422,14 @@ class ManifestTest(TestCase):
         self.assertEqual(record, {"kind": "tarball", "tag": "v2026.12.0", "path": "bin/xenogears-enhanced"})
         back = cs.record_build({"region": "jp", "engine": "enhanced", "executable": record}, one.exe)
         self.assertEqual((back.config, back.both, back.engine_env()), ("jp-enhanced", False, {}))
+        with patch.object(cs, "run_game", return_value=0) as run:
+            for legacy, expected in ((both, {"XG_ENGINE": "enhanced"}), (one, {})):
+                with self.subTest(both=legacy.both):
+                    record = legacy.executable_record(kind="local", path=str(legacy.exe))
+                    self.assertNotIn("both_releases", record)
+                    back = cs.record_build({"region": "jp", "engine": "enhanced", "executable": record}, legacy.exe)
+                    self.assertEqual(back.play(Path("run"), Path("disc.cue"), 10, {}), 0)
+                    run.assert_called_with(legacy.exe, Path("run"), Path("disc.cue"), 10, expected)
 
     def test_a_record_of_an_executable_without_its_configurations_engine_is_refused(self):
         with TemporaryDirectory() as t:
@@ -1358,6 +1366,94 @@ class GateTest(TestCase):
                 + [("new", f"us-{engine}", f"/nowhere/v2026.12.0/us-{engine}", None) for engine in BOTH]))
 
 
+class ScopedGateTest(TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.history = self.root / "history"
+        self.work = self.root / "runs"
+        self.tags = [cs.FIRST_CANONICAL_RELEASE, "v2026.12.03.1", "v2026.12.03.2"]
+        self.builds = {"us-original": cs.Build("us", "original", self.root / "xenogears", None)}
+        for tag in self.tags:
+            path = write_corpus(self.history, tag, {c: ("aa" * 16, ["field"]) for c in cs.RELEASE_CONFIGS})
+            manifest = cs.read_manifest(path)
+            manifest["gate"] = {"earlier": self.tags[:self.tags.index(tag)]}
+            cs.write_json(path / "manifest.json", manifest)
+        self.new = write_corpus(self.work, "new-corpus", {"us-original": ("aa" * 16, ["field"])}, canonical=False)
+        self.new_manifest = cs.read_manifest(self.new)
+
+    def gate(self, **options):
+        with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")), \
+                patch.object(cs, "make_corpus", return_value=self.new_manifest), \
+                patch.object(cs.ReleaseCache, "executable", side_effect=lambda _rel, e, _d: Path(e["path"])), \
+                patch.object(cs, "image_id", return_value="aa" * 16):
+            return state_compat.run(self.history, new_builds=self.builds, work=self.work, keep=True, quiet=True,
+                                    **options)
+
+    def test_development_scope_selects_tags_and_both_directions(self):
+        for options, tags in (({}, self.tags), ({"history": "latest"}, self.tags[-1:]),
+                              ({"history": "representative"}, [self.tags[0], self.tags[-1]])):
+            with self.subTest(options=options):
+                result = self.gate(**options)
+                self.assertTrue(result.passed, result.errors)
+                self.assertEqual(result.earlier, tags)
+                self.assertEqual({item["what"] for item in result.loads},
+                                 {form.format(tag) for tag in tags for form in
+                                  ("{} us-original/field -> new", "new us-original/field -> {}")})
+                self.assertEqual(len(result.uncovered), 3)
+
+    def test_scoped_mode_checks_selected_files_and_requires_recorded_history(self):
+        middle = self.history / self.tags[1]
+        put(middle / "us-original/field/slot1.xgs", b"changed")
+        self.assertTrue(self.gate(history="latest").passed)
+        with self.assertRaisesRegex(cs.CorpusError, "slot1.xgs changed"):
+            cs.require_release_history(self.history)
+        latest = self.history / self.tags[-1]
+        slot = latest / "us-original/field/slot1.xgs"
+        original = slot.read_bytes()
+        put(slot, b"changed")
+        result = self.gate(history="latest")
+        self.assertFalse(result.passed)
+        self.assertIn("slot1.xgs changed", result.errors[0])
+        put(slot, original)
+        (middle / "manifest.json").unlink()
+        result = self.gate(history="latest")
+        self.assertFalse(result.passed)
+        self.assertIn(self.tags[1], result.errors[0])
+
+    def test_scoped_mode_rejects_a_missing_direction(self):
+        result = self.gate(history="latest", only=["wide-field"])
+        self.assertFalse(result.passed)
+        self.assertIn("each replay direction", result.errors[0])
+
+    def test_scoped_mode_requires_both_directions_per_shared_configuration(self):
+        self.builds["jp-original"] = cs.Build("jp", "original", self.root / "jp" / "xenogears", None)
+        result = self.gate(history="latest")
+        self.assertFalse(result.passed)
+        self.assertIn("each replay direction for jp-original", result.errors[0])
+
+    def test_scoped_mode_checks_files_and_writer_on_a_supplied_corpus(self):
+        options = {"history": "latest", "new_corpus": self.new, "only": ["field"]}
+        self.assertTrue(self.gate(**options).passed)
+        self.new_manifest["configs"]["us-original"]["image_id"] = "bb" * 16
+        cs.write_json(self.new / "manifest.json", self.new_manifest)
+        result = self.gate(**options)
+        self.assertFalse(result.passed)
+        self.assertIn("us-original was not written by its candidate build", result.errors[0])
+        (self.new / "us-original/field/pad.txt").unlink()
+        result = self.gate(**options)
+        self.assertFalse(result.passed)
+        self.assertIn("us-original/field: no pad.txt", result.errors[0])
+
+    def test_scoped_mode_rejects_a_release_run_or_single_direction(self):
+        for options in ({"new_release": "v2026.12.03.3"}, {"directions": ("forward",)}):
+            with self.subTest(options=options):
+                result = self.gate(history="latest", **options)
+                self.assertFalse(result.passed)
+                self.assertIn("requires development builds and both replay directions", result.errors[0])
+
+
 class AslrTest(TestCase):
     """--aslr (xg-89ft.12): the new builds' runs at random addresses, and a randomised writer's corpus read by its
     image."""
@@ -1707,6 +1803,54 @@ class KeptExecutablesTest(TestCase):
                     self.assertEqual(exe.read_bytes(), b"\x7fELF jp both engines")
                     self.assertEqual(cs.record_build(m["configs"][config], exe).engine_env(), {"XG_ENGINE": engine})
                 self.assertEqual(sorted(p.name for p in (corpus / "executables").iterdir()), sorted(configs))
+
+    def test_a_four_part_build_keeps_and_reopens_each_part(self):
+        with TemporaryDirectory() as t, patch.object(cs, "run_game", return_value=0) as run:
+            root = Path(t)
+            folder = root / "build"
+            put(folder / "CMakeCache.txt",
+                "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n")
+            image = b"\x7fELF synthetic four-part image"
+            put(folder / "xenogears", image)
+            schemas = {}
+            for region in ("us", "jp"):
+                for engine, stem in (("original", "xenogears"), ("enhanced", "xenogears-enhanced")):
+                    name = stem + ("-jp" if region == "jp" else "") + ".xgschema"
+                    data = cs.sc.schema_file(json.dumps({"version": region, "engine": engine}).encode())
+                    put(folder / name, data)
+                    schemas[f"{region}-{engine}"] = (name, data)
+
+            cache = cs.ReleaseCache(root / "cache")
+            builds, files = cs.other_build(self.TAG, str(folder), cache)
+            corpus = root / "corpus"
+            manifest = {
+                "format": cs.FORMAT, "kind": "xenogears-pc state corpus", "release": self.TAG,
+                "canonical": False, "order": cs.release_order(self.TAG), "cases": [],
+                "configs": {b.config: {"region": b.region, "engine": b.engine, **b.source} for b in builds},
+            }
+            cs.keep_in_corpus(corpus, files, manifest)
+            cs.write_json(corpus / "manifest.json", manifest)
+            configs = cs.read_manifest(corpus)["configs"]
+            self.assertEqual(set(configs), set(schemas))
+            self.assertEqual(cs.check_corpus(corpus), [])
+            for config, (name, data) in schemas.items():
+                with self.subTest(config=config):
+                    info = configs[config]
+                    region, engine = config.split("-")
+                    record = info["executable"]
+                    exe = cache.executable(self.TAG, record, corpus)
+                    self.assertEqual(exe.read_bytes(), image)
+                    build = cs.record_build(info, exe)
+                    out, disc = root / "run", root / f"{region}.cue"
+                    self.assertEqual(build.play(out, disc, 10, {}), 0)
+                    self.assertEqual(run.call_args.args[-1], {
+                        "XG_ENGINE": engine, "XG_RELEASE_PICK": region, "XG_ENGINE_PICK": engine,
+                    })
+                with self.subTest(config=config, check="schema"):
+                    expected = corpus / "executables" / config / "share" / cs.PACKAGE / name
+                    self.assertEqual(corpus / record["schema"]["path"], expected)
+                    self.assertEqual(build.schema, expected)
+                    self.assertEqual(expected.read_bytes(), data)
 
     def test_a_kept_path_outside_the_corpus_is_refused(self):
         with TemporaryDirectory() as t:

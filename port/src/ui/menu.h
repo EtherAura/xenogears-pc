@@ -59,6 +59,7 @@ enum { WIZARD_STEPS = 2 };
 extern const char* const setupSectionNames[SETUP_SECTIONS];
 extern const char* const wizardStepNames[WIZARD_STEPS];
 void discSetupOpened(const char* region, bool noDisc, bool startupMenu);
+bool setupWizardChoosingMode();
 void drawSetupSection(int section, bool wizard); // inside the content pane
 void drawSetupModals();          // root-level setup modals (No BIOS)
 bool setupStart();               // Start: true when the images are valid and saved (and the BIOS settled)

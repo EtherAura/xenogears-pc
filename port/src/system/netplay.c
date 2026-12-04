@@ -377,6 +377,16 @@ static void logicPin(const NpTerms* t) {
     for (size_t i = 0; i < sizeof fixed / sizeof fixed[0]; i++) settingsPin(fixed[i][0], fixed[i][1]);
 }
 
+#if defined(PLATFORM_PC) && defined(XG_DIALOGUE_TERMS_TEST)
+void npTestCollectSettings(NpSession* s) {
+    logicList(s);
+}
+
+void npTestApplySettings(const NpTerms* terms) {
+    logicPin(terms);
+}
+#endif
+
 static void say(const char* fmt, ...) {
     va_list ap;
     fputs("netplay: ", stderr);

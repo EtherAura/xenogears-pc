@@ -14,7 +14,7 @@ UI = ROOT / "port/src/ui"
 
 class ArenaSaveLabels(unittest.TestCase):
     def test_labels(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "work") as temp:
+        with tempfile.TemporaryDirectory(prefix="xg-arena-save-labels-") as temp:
             binary = Path(temp) / "arena_save_labels"
             subprocess.run(
                 ["c++", "-std=c++17", "-I", str(UI), "-I", str(ROOT / "port/src"),

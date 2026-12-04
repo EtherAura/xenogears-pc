@@ -15,6 +15,9 @@ is published from). It must already hold build/pc/sources.cmake, the module
 source lists port/CMakeLists.txt includes; this script never generates it
 (tools/pc_sources.py does, from a disc split).
 
+For a disc-backed release, --write-tables also records both engines' link
+tables from the objects used to make the package.
+
 The steps, each named in the failure message when it fails:
 
   inputs        the tag, by packaging/deb_assets.py's rule (vYYYY.MM.N or vYYYY.MM.DD.R);
@@ -209,7 +212,7 @@ def failed(step: str, name: str, result: subprocess.CompletedProcess, watch=None
     return StepError(step, f"{name} exit status {result.returncode}" + (f":\n{tail}" if tail else ""), watch)
 
 
-def package(source: Path, build_arg: Path, tag: str, out_arg: Path) -> list[Path]:
+def package(source: Path, build_arg: Path, tag: str, out_arg: Path, *, write_tables: bool = False) -> list[Path]:
     assets = load_assets()
     try:
         version = assets.version_from_tag(tag)
@@ -233,7 +236,8 @@ def package(source: Path, build_arg: Path, tag: str, out_arg: Path) -> list[Path
 
     result = run("configure", [tools["cmake"], "-S", source.resolve() / "port", "-B", build, "-G", "Ninja",
                                "-DCMAKE_BUILD_TYPE=Release", "-DXG_VERSION=US", "-DXG_ENGINE=both", "-DXG_EXTRAS=ON",
-                               f"-DXG_PACKAGE_VERSION={version}"], env)
+                               f"-DXG_PACKAGE_VERSION={version}",
+                               *(["-DXG_WRITE_LINK_TABLES=ON"] if write_tables else [])], env)
     if result.returncode != 0:
         raise failed("configure", "cmake", result)
 
@@ -281,9 +285,10 @@ def main() -> int:
     ap.add_argument("--build-dir", type=Path, required=True, help="a new or empty folder for the Release build")
     ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N or vYYYY.MM.DD.R")
     ap.add_argument("--out-dir", type=Path, required=True, help="where the .deb and its companions go")
+    ap.add_argument("--write-tables", action="store_true", help="also write the disc-backed build's link tables")
     args = ap.parse_args()
     try:
-        staged = package(args.source, args.build_dir, args.tag, args.out_dir)
+        staged = package(args.source, args.build_dir, args.tag, args.out_dir, write_tables=args.write_tables)
     except StepError as error:
         print(f"deb_ubuntu: FAILED at step {error.step}: {error}", file=sys.stderr)
         print(f"deb_ubuntu: {staging_note(error.watch)}; this is not a release package set", file=sys.stderr)

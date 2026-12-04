@@ -371,8 +371,12 @@ class Build:
 
     def executable_record(self, **record) -> dict:
         """This configuration's executable record for a corpus manifest: where the executable is, as given, and
-        that it holds both engines when it does (record_build reads it back)."""
-        return {**record, **({"engines": list(ENGINES)} if self.both else {})}
+        whether it holds both engines or both releases (record_build reads these back)."""
+        if self.both:
+            record["engines"] = list(ENGINES)
+        if self.both_releases:
+            record["both_releases"] = True
+        return record
 
     def play(self, out: Path, image: Path, quit_at: int, env: dict) -> int:
         env = {**env, **self.engine_env()}
@@ -385,10 +389,14 @@ class Build:
 
 def record_build(info: dict, exe: Path) -> Build:
     """A corpus configuration's Build to read with: its manifest entry and its executable, found
-    (ReleaseCache.executable). The entry's record says whether that executable holds both engines."""
+    (ReleaseCache.executable). The entry's record says whether that executable holds both engines
+    and whether it needs to select a release."""
     record = info.get("executable")
     engines = record.get("engines") if isinstance(record, dict) else None
-    return Build(info["region"], info["engine"], exe, None, both=bool(engines) and len(engines) > 1)
+    both_releases = isinstance(record, dict) and record.get("both_releases") is True
+    region, engine = info["region"], info["engine"]
+    schema = executable_schema(exe, engine, japanese_part=region == "jp") if both_releases else None
+    return Build(region, engine, exe, schema, both=bool(engines) and len(engines) > 1, both_releases=both_releases)
 
 
 _ids: dict = {}
@@ -1152,8 +1160,9 @@ def corpora(root: Path) -> list[tuple[Path, dict]]:
     return found
 
 
-def require_release_history(root: Path, before: str | None = None, published: set[str] | None = None) -> None:
-    """Require the baseline, all known published releases, and any older releases named by their gates."""
+def require_release_history(root: Path, before: str | None = None, published: set[str] | None = None,
+                            *, file_tags: set[str] | None = None) -> None:
+    """Require the baseline and all known releases. Check every corpus' files unless scoped to file_tags."""
     first = release_order(FIRST_CANONICAL_RELEASE)
     cutoff = release_order(before) if before else None
 
@@ -1175,9 +1184,10 @@ def require_release_history(root: Path, before: str | None = None, published: se
                 or any(counts[c] != m["configs"][c].get("cases") for c in counts)
                 or len({r["id"] for r in m["cases"]}) != len(m["cases"])):
             raise CorpusError(f"{d}: incomplete canonical release corpus")
-        problems = check_corpus(d)
-        if problems:
-            raise CorpusError(f"{d}: {problems[0]}")
+        if file_tags is None or tag in file_tags:
+            problems = check_corpus(d)
+            if problems:
+                raise CorpusError(f"{d}: {problems[0]}")
 
 
 # ---- release tarballs: the cache -------------------------------------------------------------------------
@@ -1497,6 +1507,8 @@ def other_build(tag: str, spec: str, cache: ReleaseCache) -> tuple[list[Build], 
             packed = sc.schema_file(data) if b.schema.name.endswith(".json") else data
             rel = f"{KEPT}/{b.config}"
             name = ENGINES[b.engine] if b.both else b.exe.name  # (the name its engine looks for its schema under)
+            if b.both_releases and b.region == "jp":
+                name += "-jp"
             exe, schema = f"{rel}/bin/{b.exe.name}", f"{rel}/share/{PACKAGE}/{name}.xgschema"
             b.source = {"executable": b.executable_record(
                 kind="kept", path=exe, sha256=sha256(b.exe),

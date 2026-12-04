@@ -18,10 +18,9 @@ With --discs, the player's US Disc 1 image: the Windows and Linux assets, each
 executable through the payload audit before it is packaged, and the release's
 link tables, xenogears-pc-<version>-link-tables.tar.gz: what a checkout links
 from instead of the disc (port/CMakeLists.txt XG_LINK_FROM), as addresses,
-sizes, offsets and hashes, never game bytes. The Windows build writes both
-engines' tables as it builds; for Linux the executable is built once more in
-the builder with the release's configuration. Each platform's executable,
-audited and required to be the bytes just packaged, is recorded with each
+sizes, offsets and hashes, never game bytes. Both desktop builds write both
+engines' tables as they build. Each platform's executable, audited and
+required to be the bytes just packaged, is recorded with each
 engine's tables by its SHA-256, beside a digest of the sources it was built
 from (executable.json).
 
@@ -264,7 +263,8 @@ def windows_executable(work: Path, mingw: Path, cache: Path, region: str, *, aud
 
 
 def build_linux(work: Path, tree: Path, python: Path, ubuntu: Path, image: Path, tag: str,
-                deb: str, pending: Path) -> None:
+                deb: str, pending: Path, digest: str) -> Path:
+    """Record both engines' tables against the audited DEB and tarball executable."""
     for argv in (("tools/extract.py", "us", "--image", image, "--check-image"), ("tools/configure.py", "us")):
         run(*host_sandbox(work, tree, python, image.parent), python / "bin/python3", "-E", "-s", "-B", *argv)
     count = release_inputs.module_count(tree, "us")
@@ -272,6 +272,15 @@ def build_linux(work: Path, tree: Path, python: Path, ubuntu: Path, image: Path,
     build = work / "linux"
     build.mkdir()
     builder(ubuntu, tree, build, "/bin/bash", "/work/source/packaging/build-linux-release.sh", tag, deb, out=pending)
+    folder = build / "both"
+    installed = sha256(staged_executable(build / "us-stage"))
+    tarball = pending / linux_release.release_names(tag)["tarball"]
+    if sha256(staged_executable(build / "stage/usr")) != installed or packaged_executable(tarball) != installed:
+        raise ReleaseError(f"the Linux build's {EXECUTABLE['linux']} differs from the bytes packaged in "
+                           f"{deb} or {tarball.name}")
+    record_tables(engine_folders(folder), "linux", "us", installed, digest)
+    print(f"Link tables: us linux {installed} ({count} module images; the audited package executable)", flush=True)
+    return folder
 
 
 def builder_argv(ubuntu: Path, tree: Path, build: Path, out: Path | None = None, writable: bool = False) -> list:
@@ -367,24 +376,19 @@ def record_tables(folders: dict[str, Path], platform: str, region: str, made: st
         record(folders[engine], EXECUTABLE[platform], made, digest)
 
 
-def linux_tables(work: Path, tree: Path, ubuntu: Path, tag: str, digest: str,
-                 tarball: Path | None = None, region: str = "us") -> list[Path]:
+def linux_tables(work: Path, tree: Path, ubuntu: Path, tag: str, digest: str, region: str = "us") -> list[Path]:
     """The Linux executable of one region built for its link tables, audited and recorded with each engine's
-    tables; its build folder, the build of both engines, from which tools/link_tables.py takes both sets.
-    With tarball, the release's Linux package, the executable built for the tables must be the one in it."""
+    tables; its build folder, from which tools/link_tables.py takes both sets."""
     count = release_inputs.module_count(tree, region)
     build = work / "tables"
     build.mkdir()
     builder(ubuntu, tree, build, "/bin/bash", "/work/source/packaging/build-linux-executables.sh", region, tag,
             "--write-tables")
-    packaged = packaged_executable(tarball) if tarball else None
     exe = staged_executable(build / f"{region}-stage")
     folder = build / LINUX_BUILD.format(region=region)
     verdict = audit(ubuntu, tree, build, region, count)
     made = sha256(exe)
     print(f"Link tables: {region} linux {made} ({count} module images; {verdict})", flush=True)
-    if tarball is not None and packaged != made:
-        raise ReleaseError(f"the table build's {EXECUTABLE['linux']} is not the bytes packaged in {tarball.name}")
     record_tables(engine_folders(folder), "linux", region, made, digest)
     return [folder]
 
@@ -778,8 +782,7 @@ def build(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str) 
         windows = work / "windows-tables"
         windows.mkdir()
         build_windows(work, tree, cache, python, ubuntu, mingw, discs, tag, pending, makensis, windows)
-        build_linux(work, tree, python, ubuntu, image, tag, deb, pending)
-        builds = linux_tables(work, tree, ubuntu, tag, digest, pending / linux_release.release_names(tag)["tarball"])
+        builds = [build_linux(work, tree, python, ubuntu, image, tag, deb, pending, digest)]
         archive = windows_release.release_names(tag)["zip"]
         # packaging/build-windows-zip.sh --tables-out: each engine's tables in a folder of its own, each with the
         # SHA-256 of the one executable's installed bytes

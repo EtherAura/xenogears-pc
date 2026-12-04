@@ -490,19 +490,18 @@ class ReleaseTests(unittest.TestCase):
                 if self.without:
                     (build / self.without).unlink()
 
-            def tables(tarball=None, name="work"):
+            def tables(name="work"):
                 work = root / name
                 work.mkdir()
                 with patch.object(release.release_inputs, "module_count", return_value=25), \
                      patch.object(release, "builder", side_effect=builder), \
                      patch.object(release.subprocess, "run", side_effect=self.audited(audits)), \
                      contextlib.redirect_stdout(io.StringIO()) as said:
-                    return work, release.linux_tables(work, root / "tree", root / "ubuntu", "v2026.11.0", "d1", tarball), \
+                    return work, release.linux_tables(work, root / "tree", root / "ubuntu", "v2026.11.0", "d1"), \
                         said.getvalue()
 
             made = hashlib.sha256(b"one executable").hexdigest()
-            good = {"bin/xenogears": "one executable", **{rel: rel for rel in release.SCHEMAS["linux"]}}
-            work, builds, said = tables(self.archive_of(root / "release.tar.gz", good))
+            work, builds, said = tables()
             self.assertEqual(builds, [work / "tables/us-both"])
             self.assertEqual(calls, [("/bin/bash", "/work/source/packaging/build-linux-executables.sh", "us", "v2026.11.0",
                                       "--write-tables")])
@@ -514,13 +513,6 @@ class ReleaseTests(unittest.TestCase):
             for folder in ("tables/us-both", "tables/us-both/enhanced"):
                 self.assertEqual(json.loads((work / folder / "link-tables" / release.RECORD).read_text()), record)
             self.assertIn(f"Link tables: us linux {made} (25 module images; payload ok: ", said)
-            # the executable built for the tables must be the packaged one, from a package of one executable
-            for n, (files, message) in enumerate((
-                    ({**good, "bin/xenogears": "other bytes"}, "bin/xenogears is not the bytes packaged in release"),
-                    ({**good, "bin/xenogears-enhanced": "enhanced alone"}, "release.tar.gz holds bin/xenogears-enhanced"))):
-                with self.subTest(message=message), self.assertRaisesRegex(release.ReleaseError, message):
-                    tables(self.archive_of(root / "release.tar.gz", files), f"packaged{n}")
-                self.assertFalse(list((root / f"packaged{n}").rglob(release.RECORD)))
             # both engines' tables, each its own, or no record at all
             for n, (self.without, spoil, message) in enumerate((
                     ("us-both/enhanced/link-tables/config.txt", None, "Linux build wrote no link tables of the enhanced"),
@@ -560,6 +552,59 @@ class ReleaseTests(unittest.TestCase):
                      self.assertRaisesRegex(release.ReleaseError, "payload audit of the us xenogears FAILED"):
                     release.linux_tables(work, root / "tree", root / "ubuntu", "v2026.11.0", "d1")
                 self.assertFalse(list(work.rglob(release.RECORD)))
+
+    def test_linux_release_records_only_the_executable_shared_by_both_packages(self):
+        """The Ubuntu builder supplies both packages and both link-table configurations in one build."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tag, exe = "v2026.11.0", release.EXECUTABLE["linux"]
+            tarball = release.linux_release.release_names(tag)["tarball"]
+            deb = "xenogears-pc_2026.11.0_amd64.deb"
+            good = {exe: "one executable", **{name: name for name in release.SCHEMAS["linux"]}}
+
+            for label, changed, message in (
+                    ("both packages match", None, None),
+                    ("DEB differs", "deb", "differs from the bytes packaged"),
+                    ("tarball differs", "tarball", "differs from the bytes packaged"),
+                    ("no Enhanced tables", "tables", "wrote no link tables of the enhanced engine")):
+                with self.subTest(label=label):
+                    work = root / label
+                    out = work / "out"
+                    out.mkdir(parents=True)
+
+                    def builder(ubuntu, tree, build, *command, out):
+                        self.installed(build / "us-stage")
+                        deb_stage = self.installed(build / "stage/usr")
+                        build_folder = self.both_build(build / "both", "us", "linux")
+                        if changed == "tables":
+                            (build_folder / "enhanced/link-tables/config.txt").unlink()
+                        if changed == "deb":
+                            (deb_stage / exe).write_text("other bytes")
+                        files = {**good, exe: "other bytes"} if changed == "tarball" else good
+                        self.archive_of(out / tarball, files)
+
+                    with patch.object(release, "run") as prepare, \
+                         patch.object(release.release_inputs, "module_count", return_value=25), \
+                         patch.object(release, "builder", side_effect=builder) as build, \
+                         contextlib.redirect_stdout(io.StringIO()):
+                        args = (work, root / "tree", root / "python", root / "ubuntu", root / "disc",
+                                tag, deb, out, "sources")
+                        if message:
+                            with self.assertRaisesRegex(release.ReleaseError, message):
+                                release.build_linux(*args)
+                            self.assertFalse(list(work.rglob(release.RECORD)))
+                        else:
+                            folder = release.build_linux(*args)
+                            self.assertEqual(folder, work / "linux/both")
+                            record = {"version": 1, "file": exe, "sha256": hashlib.sha256(b"one executable").hexdigest(),
+                                      "sources": "sources"}
+                            for engine in release.engine_folders(folder).values():
+                                self.assertEqual(json.loads((engine / "link-tables" / release.RECORD).read_text()),
+                                                 record)
+                        self.assertEqual(prepare.call_count, 2)  # the single disc split and configure
+                        build.assert_called_once_with(
+                            root / "ubuntu", root / "tree", work / "linux", "/bin/bash",
+                            "/work/source/packaging/build-linux-release.sh", tag, deb, out=out)
 
     def test_windows_executable_is_one_build_of_both_engines(self):
         """windows_executable(): tools/build_windows.sh --dist --engine both in the Windows builder, and a stage
@@ -709,9 +754,9 @@ class ReleaseTests(unittest.TestCase):
                     (tables / engine / "installed.sha256").write_text(
                         hashlib.sha256(self.installed_bytes.get(engine, exe).encode()).hexdigest() + "\n")
 
-            def linux(work, tree, ubuntu_, tag, digest, tarball):
-                seen.update(digest=digest, tarball=tarball.name)
-                return [work / "tables/us-both"]
+            def linux(work, tree, python_, ubuntu_, image, tag, deb, pending, digest):
+                seen["digest"] = digest
+                return work / "linux/both"
 
             def gather(work, tree, py, builds, region):
                 seen["builds"] = [str(b.relative_to(work)) for b in builds]
@@ -729,8 +774,8 @@ class ReleaseTests(unittest.TestCase):
                                patch.object(release.release_inputs, "tree_digest", return_value="d1"),
                                patch.object(release.shutil, "which", return_value="tool"), patch.object(release, "run"),
                                patch.object(release, "build_windows", side_effect=windows),
-                               patch.object(release, "build_linux"),
-                               patch.object(release, "linux_tables", side_effect=linux),
+                               patch.object(release, "build_linux", side_effect=linux),
+                               patch.object(release, "linux_tables", side_effect=AssertionError("second Linux build")),
                                patch.object(release, "gather_tables", side_effect=gather),
                                contextlib.redirect_stdout(io.StringIO()))
             with contextlib.ExitStack() as stack:
@@ -739,9 +784,9 @@ class ReleaseTests(unittest.TestCase):
                 promote = stack.enter_context(patch.object(release, "promote"))
                 release.build(args, root / "cache", python, ubuntu, mingw, tag)
             self.assertEqual(seen["builder"], mingw)
-            self.assertEqual((seen["digest"], seen["tarball"]), ("d1", "xenogears-pc-2026.11.0-linux-x86_64.tar.gz"))
+            self.assertEqual(seen["digest"], "d1")
             # the Linux build of both engines as one folder, the Windows tables as the two the .zip's script wrote
-            self.assertEqual(seen["builds"], ["tables/us-both", "windows-tables/original", "windows-tables/enhanced"])
+            self.assertEqual(seen["builds"], ["linux/both", "windows-tables/original", "windows-tables/enhanced"])
             self.assertEqual(seen["region"], "us")
             record = {"version": 1, "file": "xenogears.exe", "sources": "d1",
                       "sha256": hashlib.sha256(b"xenogears.exe").hexdigest()}

@@ -49,6 +49,11 @@ file = "test_fullasm.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_arena_save_labels.py"
+run = "tool-tests"
+needs = ["cc"]
+
+[[test]]
 file = "test_gates_sh.py"
 run = "tool-tests"
 
@@ -340,6 +345,13 @@ run = "tool-tests"
 args = ["--ver", "us"]
 needs = ["publisher"]
 timeout = 1200
+private = true
+
+[[test]]
+file = "check_android_release_pip.py"
+run = "tool-tests"
+args = ["--ver", "us"]
+needs = ["publisher"]
 private = true
 
 [[test]]

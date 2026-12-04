@@ -6,6 +6,7 @@
 #   tools/gates.sh --no-tests   # skip the port's unit tests
 #   tools/gates.sh --only check_bss,hostcheck   # only these gates (and what they need)
 #   tools/gates.sh --require state-compat,port-tests  # these must run: a skip of one fails
+#   tools/gates.sh --state-history latest  # developer check against the newest release, both ways
 #   tools/yield.sh tools/gates.sh  # beside the user's game: nice 19, capped jobs
 #
 # Each gate's line starts with ok, FAIL or skip. skip: the gate could not run here (no
@@ -158,7 +159,8 @@
 #               setarch -R), where a build is not configured, or where none has a state schema;
 #               a build that does not link fails both
 #   payload-android  the payload gate on each Android game library built in
-#               build/android (tools/build_android.sh); skipped when none is
+#               build/android (tools/build_android.sh), up to XG_YIELD_JOBS
+#               independent libraries at once; skipped when none is
 #   beetle-capture frame-boundary capture regressions, without a core or discs
 #   retail-heap retail heap address-model and read-only inspection regressions
 #   interpolation-coverage sampled motion evidence and honest coverage reports
@@ -236,6 +238,7 @@ NINJA=1
 TESTS=1
 ONLY="${XG_GATES_ONLY:-}"
 REQUIRE="${XG_GATES_REQUIRE:-}"
+STATE_HISTORY=all
 TEST_BUILD="${XG_TEST_BUILD:-build/pc/gates}"
 SCHEMA_BUILD="${XG_SCHEMA_BUILD:-build/pc/schema}"
 TEST_BUILD_JP="${XG_TEST_BUILD_JP:-build/pc/gates-jp}"
@@ -253,11 +256,20 @@ while [ $# -gt 0 ]; do
         shift ;;
     --only=*) ONLY="$ONLY ${1#--only=}" ;;
     --require=*) REQUIRE="$REQUIRE ${1#--require=}" ;;
+    --state-history)
+        [ $# -ge 2 ] || { echo "gates.sh: --state-history needs all, latest or representative" >&2; exit 2; }
+        STATE_HISTORY=$2
+        shift ;;
+    --state-history=*) STATE_HISTORY=${1#--state-history=} ;;
     -h | --help) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) echo "gates.sh: unknown option $1" >&2; exit 2 ;;
     esac
     shift
 done
+case "$STATE_HISTORY" in
+all | latest | representative) ;;
+*) echo "gates.sh: --state-history needs all, latest or representative" >&2; exit 2 ;;
+esac
 # The lists as words (read -a: no pathname expansion of a pattern); "all" requires every gate.
 read -ra ONLY_LIST <<< "${ONLY//,/ }"
 read -ra REQUIRE_LIST <<< "${REQUIRE//,/ }"
@@ -539,12 +551,19 @@ if [ "$TESTS" = 1 ]; then
     else
         skip port-tests "$(no_build "$TEST_BUILD")"
     fi
-    # The Debian package, US: each check keeps its own folder under build/pc/
-    # (deb-us, deb-assets-us, deb-build-us, deb-ubuntu-us, deb-container-us) and
-    # needs none of the others to have run; the order is the pipeline's.
-    gate deb-package-us "$PY" tools/check_deb_package.py --ver us
+    # Share only the compiled objects between matching build profiles. The
+    # package checks keep their own staging/fixture outputs and can run alone.
+    deb_dev_build=()
+    if [ -z "${XG_BOTH_BUILD:-}" ] && want both-engines; then
+        deb_dev_build=(--shared-development-build "$BOTH_BUILD")
+    fi
+    deb_real_build=()
+    if [ -f tools/check_deb_release_assets.py ] && want deb-assets-us; then
+        deb_real_build=(--real-build build/pc/deb-assets-us/build)
+    fi
+    gate deb-package-us "$PY" tools/check_deb_package.py --ver us "${deb_dev_build[@]}"
     private_gate deb-assets-us "$PY" tools/check_deb_release_assets.py --ver us
-    private_gate deb-build-us "$PY" tools/check_deb_build.py --ver us
+    private_gate deb-build-us "$PY" tools/check_deb_build.py --ver us "${deb_real_build[@]}"
     private_gate deb-ubuntu-us "$PY" tools/check_deb_ubuntu.py --ver us
     private_gate deb-container-us "$PY" tools/check_deb_container.py --ver us
     private_gate deb-container-run-us "$PY" tools/check_deb_container_run.py --ver us
@@ -668,7 +687,7 @@ if [ "$TESTS" = 1 ] && [ -f "$BOTH_BUILD/CMakeCache.txt" ] && want both-engines;
     if ! grep -q '^XG_ENGINE:STRING=both$' "$BOTH_BUILD/CMakeCache.txt"; then
         record both-engines 1 "$BOTH_BUILD is not configured with -DXG_ENGINE=both"
     elif locked "$BOTH_BUILD" cmake --build "$BOTH_BUILD" --target xenogears > "$OUT/both-engines-build.txt" 2>&1; then
-        gate both-engines "$PY" tools/check_both_engines.py --build "$BOTH_BUILD"
+        gate both-engines locked "$BOTH_BUILD" "$PY" tools/check_both_engines.py --build "$BOTH_BUILD"
     else
         line=$(grep -m1 'error:' "$OUT/both-engines-build.txt" || grep -m1 '^pc_link:' "$OUT/both-engines-build.txt" ||
             grep -m1 'FAILED' "$OUT/both-engines-build.txt")
@@ -740,7 +759,8 @@ fi
 # scratch of this output folder's own, off the root disk when there is room for it elsewhere. Where the corpora
 # are (a release made them here), the whole canonical history must be: --require-history, as the publisher's
 # verify runs it; a checkout without them (another clone, a worktree, the public tree) skips, saying so, rather
-# than passing on nothing.
+# than passing on nothing. --state-history can limit the developer check to the latest release, or to the
+# first and latest with representative. Release verification always checks the complete history.
 if [ "$TESTS" = 1 ] && want state-compat; then
     compat_new=()
     for b in "${pie_ready[@]}"; do
@@ -761,7 +781,11 @@ if [ "$TESTS" = 1 ] && want state-compat; then
     elif [ ${#compat_new[@]} -eq 0 ]; then
         skip state-compat "no build with a state schema in $PIE_BUILD, $PIE_BUILD_ENHANCED or $PIE_BUILD_JP"
     else
-        gate state-compat "$PY" tools/state_compat.py --aslr --corpora "$corpora" --require-history \
+        compat_history=(--require-history)
+        if [ "$STATE_HISTORY" != all ]; then
+            compat_history=(--history "$STATE_HISTORY")
+        fi
+        gate state-compat "$PY" tools/state_compat.py --aslr --corpora "$corpora" "${compat_history[@]}" \
             "${compat_new[@]}" --work "$compat_work" --sample "${XG_STATE_COMPAT_SAMPLE:-8}" \
             --full "${XG_STATE_COMPAT_FULL:-3}" \
             --report "$OUT/state-compat.json"
@@ -795,25 +819,46 @@ fi
 
 # The Android game libraries (tools/build_android.sh), when built in this tree: what an APK
 # carries, checked as the Linux executable is.
+android_payload_check() {
+    local lib=$1
+    echo "== $lib"
+    if ! "$PY" tools/android_payload_current.py "$lib" "$OUT"; then
+        echo "stale or unverifiable Android library: $lib"
+        return 1
+    fi
+    "$PY" tools/payloadcheck.py --build "$(dirname "$lib")" --exe "$lib"
+}
+
 android_libs=()
 for lib in build/android/*-*/libxenogears-*.so; do
     [ -f "$lib" ] && android_libs+=("$lib")
 done
 if [ ${#android_libs[@]} -gt 0 ] && want payload-android; then
-    : > "$OUT/payload-android.txt"
-    st=0
-    stale=0
-    for lib in "${android_libs[@]}"; do
-        echo "== $lib" >> "$OUT/payload-android.txt"
-        if ! "$PY" tools/android_payload_current.py "$lib" "$OUT" >> "$OUT/payload-android.txt" 2>&1; then
-            echo "stale or unverifiable Android library: $lib" >> "$OUT/payload-android.txt"
-            stale=$((stale + 1))
-            st=1
-            continue
-        fi
-        "$PY" tools/payloadcheck.py --build "$(dirname "$lib")" --exe "$lib" >> "$OUT/payload-android.txt" 2>&1 || st=1
-    done
-    record payload-android "$st" "$(grep -c '^payload ok' "$OUT/payload-android.txt") of ${#android_libs[@]} Android libraries hold no retail module data; $stale stale or unverifiable (see $OUT/payload-android.txt)"
+    if audit_dir=$(mktemp -d "$OUT/payload-android.XXXXXX"); then
+        workers=${XG_YIELD_JOBS:-1}
+        [[ $workers =~ ^[1-9][0-9]*$ ]] || workers=1
+        st=0
+        pids=()
+        logs=()
+        for lib in "${android_libs[@]}"; do
+            log="$audit_dir/${#logs[@]}.txt"
+            android_payload_check "$lib" > "$log" 2>&1 &
+            pids+=("$!")
+            logs+=("$log")
+            if (( ${#pids[@]} >= workers )); then
+                wait "${pids[0]}" || st=1
+                pids=("${pids[@]:1}")
+            fi
+        done
+        for pid in "${pids[@]}"; do wait "$pid" || st=1; done
+        # Keep each library's diagnostics together and the same order as a serial audit.
+        cat "${logs[@]}" > "$OUT/payload-android.txt" || st=1
+        rm -rf -- "$audit_dir"
+        stale=$(grep -c '^stale or unverifiable Android library:' "$OUT/payload-android.txt")
+        record payload-android "$st" "$(grep -c '^payload ok' "$OUT/payload-android.txt") of ${#android_libs[@]} Android libraries hold no retail module data; $stale stale or unverifiable (see $OUT/payload-android.txt)"
+    else
+        record payload-android 1 "could not create temporary audit logs under $OUT"
+    fi
 elif [ ${#android_libs[@]} -eq 0 ]; then
     skip payload-android "no Android libraries in build/android (tools/build_android.sh)"
 fi

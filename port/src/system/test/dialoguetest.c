@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 #include "pc_gameplay.h"
 #include "system/gameplay.h"
+#include "system/netplay_core.h"
 #include "system/settings.h"
 #include "test/env.h"
 
@@ -17,6 +18,36 @@ static int timed(const char* bytes, int n, int lead) {
     memset(text, 0, sizeof(text));
     memcpy(text, bytes, (size_t)n);
     return pcGameplayTimedText(text, lead);
+}
+
+/* The caller has already dropped the environment override and left the
+ * local setting at 4 with no pins. Restore that state after each exchange. */
+static int netplayHoldTerms(void) {
+    static NpSession host, joiner;
+    static const int selections[] = {0, 1, 5, 6, 7, 8};
+    for (size_t i = 0; i < sizeof selections / sizeof selections[0]; i++) {
+        int selected = selections[i];
+        settingsSetInt("text_hold_fast", selected);
+        npTestCollectSettings(&host);
+        settingsSetInt("text_hold_fast", 4);
+        CHECK(pcGameplayTextHold() == 4);
+        npTestCollectSettings(&joiner);
+
+        NpTerms received = {0};
+        for (int page = 0; page < npPages(&host); page++) {
+            uint8_t packet[NP_PACKET];
+            int receivedPage;
+            npPutSettings(&host, packet, page, 0);
+            CHECK(npGetSettings(&joiner, packet, &received, &receivedPage));
+            CHECK(receivedPage == page);
+        }
+        npTestApplySettings(&received);
+        int applied = pcGameplayTextHold();
+        settingsUnpinAll();
+        CHECK(applied == selected);
+        CHECK(pcGameplayTextHold() == 4);
+    }
+    return 0;
 }
 
 int main(int argc, char** argv) {
@@ -181,6 +212,8 @@ int main(int argc, char** argv) {
         settingsUnpinAll();
         CHECK(pcGameplayTextHold() == 4);
         CHECK(pcGameplayDialogueSteps(&windowA, 1) == 3);
+
+        if (netplayHoldTerms()) return 1;
 
         settingsSetInt("text_hold_fast", 1);
         testSetEnv("XG_TEXT_SPEED", "instant");

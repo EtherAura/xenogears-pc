@@ -1928,15 +1928,17 @@ void drawWizardScreen() {
     const float rightStick = rightStickY();
     char steps[24];
     snprintf(steps, sizeof steps, "%d/%d", st.section + 1, (int)WIZARD_STEPS);
+    const bool choosingMode = st.section == 0 && setupWizardChoosingMode();
     int headerStep = 0; // (no steppers)
     ImGuiWindow* content = beginPane(L.sheet, u, rightStick,
-                                     {st.section == 0 ? tr("< Quit") : tr("< Back"), tr(wizardStepNames[st.section]),
-                                      nullptr, steps},
+                                     {st.section == 0 ? tr("< Quit") : tr("< Back"),
+                                      tr(choosingMode ? N_("Settings mode") : wizardStepNames[st.section]),
+                                      nullptr, choosingMode ? "" : steps},
                                      &headerStep);
     drawSetupSection(st.section, true);
     helpText = settingsHelp.finish();
     finishRows(content, false);
-    if (helpText.empty()) helpText = setupIdleHelp();
+    if (helpText.empty() && !choosingMode && !simpleSettings()) helpText = setupIdleHelp();
     endPane(content, u);
     paneScrollBar(L.sheet, content, u);
     helpBox(true, L.help, u, rightStick, pad);

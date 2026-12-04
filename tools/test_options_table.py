@@ -58,6 +58,8 @@ Checks:
                    pairings. English fallback, native glyphs and keyboard-only prompts still work.
   Setup wizard  Performance sets render scale to 2x. Editing it to Fit to display persists
                 the choice while fullscreen stays On and its setter is never called.
+                The production wizard offers and saves both modes, keeps disc validation,
+                and preserves the long route for Advanced and direct entry for returning profiles.
 
 Negative controls: the fixture over a copy of a production file with one change must build, run to
 the end, and fail the named check (a control that does not build or run is a failure):
@@ -569,6 +571,11 @@ static const char* clickCombo;
 static const char* clickItem;
 static const char* activeCombo;
 static bool applyPreset, presetPopup, reportChoices;
+static const char* clickButton;
+static bool reportWizard, validDisc;
+static const char* fixtureRegion = "US";
+static int disabledDepth, nextSection, configureCalls, closeCalls;
+static std::string wizardDraw;
 static int fullscreenCalls;
 static char windowToken;
 static SDL_Window* const fakeWindow = reinterpret_cast<SDL_Window*>(&windowToken);
@@ -577,6 +584,7 @@ namespace skin {
 @SKIN_DATA@
 const ImVec4 textHint{}, textError{}, textGood{};
 bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
+    if (reportWizard) wizardDraw += std::string(id) + "|";
     bool observe = reportChoices && (!strcmp(id, "##upscale") || !strcmp(id, "##fullscreen"));
     if (observe) printf("preview\t%s\t%s\n", id, preview);
     if (!observe && (!clickCombo || strcmp(clickCombo, id))) return false;
@@ -606,7 +614,17 @@ bool BeginPopupModal(const char* id, bool*, ImGuiWindowFlags) {
 }
 void CloseCurrentPopup() { presetPopup = false; }
 bool Button(const char* label, const ImVec2&) {
+    if (const char* context = strchr(label, '\004')) label = context + 1;
+    if (reportWizard) wizardDraw += std::string(label) + "|";
+    if (clickButton && !disabledDepth && !strcmp(label, clickButton)) return true;
     return presetPopup && applyPreset && !strcmp(label, "Apply");
+}
+void BeginDisabled(bool disabled) {
+    disabledDepth = (disabledDepth << 1) | disabled;
+}
+void EndDisabled() { disabledDepth >>= 1; }
+void TextUnformatted(const char* text, const char*) {
+    if (reportWizard) wizardDraw += std::string(text) + "|";
 }
 }
 namespace menu {
@@ -614,8 +632,36 @@ SDL_Window* window() { return fakeWindow; }
 void hint(const char*, ...) {}
 void overrideNote(const char*) {}
 void textLines(const char*) {}
+void gameTextLanguageRow(const char*, const std::vector<FoundTranslation>&, bool*) {
+    if (reportWizard) wizardDraw += "Game text language|";
+}
+void showSetupSection(int section) { nextSection = section; }
+void openPreGameSettings() { ++configureCalls; }
+void closeMenu() { ++closeCalls; }
 }
 extern "C" {
+const char* gameTextOtherRegion() { return !strcmp(fixtureRegion, "US") ? "JP" : "US"; }
+int cdSetupPath(const char* path, char* out, size_t size) {
+    snprintf(out, size, "%s", path);
+    return 1;
+}
+int cdVerifyPair(const char* first, const char*, const char* region, CdImageInfo* info,
+                 char* why, size_t size) {
+    if (!validDisc || strcmp(first, "test-disc.cue")) {
+        snprintf(why, size, "Fixture disc rejected");
+        return 0;
+    }
+    info[0].disc = 1;
+    snprintf(info[0].region, sizeof info[0].region, "%s", region);
+    return 1;
+}
+int cdSetupIsBios(const char* path) { return !strcmp(path, "test-bios.bin"); }
+int kromSetBios(const char* path) {
+    if (strcmp(path, "none") && !cdSetupIsBios(path)) return 0;
+    settingsSet("bios", path);
+    return 1;
+}
+const char* cdSwapPath(int disc) { return disc == 0 ? "test-disc.cue" : nullptr; }
 SDL_Window* presentWindow(void) { return fakeWindow; }
 SDL_WindowFlags SDLCALL SDL_GetWindowFlags(SDL_Window* window) {
     return window == fakeWindow ? SDL_WINDOW_FULLSCREEN : 0;
@@ -629,9 +675,52 @@ static void reportSettings() {
            settingsInt("fullscreen", -1), fullscreenCalls);
 }
 
-int main() {
+static void wizardFrame(int step, const char* button) {
+    clickButton = button;
+    wizardDraw.clear();
+    nextSection = -1;
+    if (step == 0) menu::setupWizardStep1();
+    else menu::setupWizardStep2();
+    printf("frame\t%d\t%d\t%d\t%d\t%s\n", nextSection, configureCalls, closeCalls,
+           menu::discSetupAccepted(), wizardDraw.c_str());
+    clickButton = nullptr;
+}
+
+int main(int argc, char** argv) {
     GImGui = (ImGuiContext*)calloc(1, sizeof(ImGuiContext));
     GImGui->CurrentWindow = (ImGuiWindow*)calloc(1, sizeof(ImGuiWindow));
+    if (argc > 1) {
+        if (!strcmp(argv[1], "readback")) {
+            printf("mode\t%d\n", menu::simpleSettings());
+            return 0;
+        }
+        reportWizard = true;
+        fixtureRegion = argv[2];
+        bool returning = !strcmp(argv[1], "returning");
+        validDisc = returning;
+        menu::discSetupOpened(fixtureRegion, !returning, false);
+        if (!returning) {
+            // Save unrelated choices after opening a genuinely fresh profile.
+            settingsSetInt("text_hold_fast", 4);
+            settingsSetInt("pause_minimized", 1);
+            settingsSetInt("upscale", 1);
+            settingsSave();
+        }
+        wizardFrame(0, returning ? nullptr : argv[1]);
+        if (!returning) {
+            printf("mode\t%d\n", menu::simpleSettings());
+            wizardFrame(0, "Next");
+            validDisc = true;
+            menu::discSetupCommand("setup-first", "test-disc.cue");
+            wizardFrame(0, "Next");
+            wizardFrame(1, "Configure");
+            validDisc = false;
+            wizardFrame(1, "Start Game");
+            validDisc = true;
+            wizardFrame(1, "Start Game");
+        }
+        return 0;
+    }
     clickCombo = "##preset";
     clickItem = "Performance";
     menu::setupWizardStep2();
@@ -1103,7 +1192,7 @@ def subtitle_checks(exe: Path, work: Path, check) -> None:
     check(ini.is_file() and ini.read_bytes() == original, "Subtitles: original INI bytes after both draws")
 
 
-def wizard_render_scale_checks(fixtures: fx.Fixtures, work: Path, check) -> None:
+def wizard_render_scale_checks(fixtures: fx.Fixtures, work: Path, ver: str, check) -> None:
     hires = ROOT / "port/src/gpu/hires.c"
     cmd, _ = fx.statement(fixtures.build_dir, "platform", hires)
     obj = work / "hires.c.o"
@@ -1133,6 +1222,54 @@ def wizard_render_scale_checks(fixtures: fx.Fixtures, work: Path, check) -> None
     stored = fx.keys(ini)
     check((stored.get("upscale"), stored.get("fullscreen")) == ("fit", "1"),
           "Setup wizard: INI persists upscale=fit and fullscreen=1", repr(stored))
+    wizard_mode_checks(exe, work, ver, check)
+
+
+def wizard_mode_checks(exe: Path, work: Path, ver: str, check) -> None:
+    def run(ini, action):
+        p = fx.run([exe, action, ver.upper()], 120, env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"wizard {action}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        frames = [(fields[1:5], set(fields[5].split("|"))) for fields in lines if fields[0] == "frame"]
+        modes = [fields[1] for fields in lines if fields[0] == "mode"]
+        return frames, modes
+
+    common = {"Disc folder", "Starting disc", "BIOS folder", "BIOS", "##ui_language", "Game text language", "Next"}
+    advanced_rows = {"##movie-language", "##control_scheme", "##setup_wizard_menu_on_startup"}
+    for choice in ("Simple", "Advanced"):
+        simple = choice == "Simple"
+        ini = work / f"wizard-{choice}.ini"
+        frames, modes = run(ini, choice)
+        intro, invalid, valid, options, rejected, accepted = frames
+        check(intro[0][0] == "0" and {"Simple", "Advanced"} <= intro[1] and not common & intro[1],
+              f"Wizard {choice}: offers both modes before disc and language options", repr(intro))
+        check(invalid[0][0] == "-1" and valid[0][0] == "1" and common <= valid[1] and
+              (not advanced_rows & valid[1] if simple else advanced_rows <= valid[1]),
+              f"Wizard {choice}: disc validation gates Next and the language and BIOS rows remain", repr(frames[1:3]))
+        check({"##preset", "##fullscreen", "##upscale", "Start Game"} <= options[1] and
+              ("Configure" in options[1], "Save preset" in options[1], options[0][1]) ==
+              (not simple, not simple, "0" if simple else "1"),
+              f"Wizard {choice}: preset, fullscreen and scale with mode-specific shortcuts", repr(options))
+        check(rejected[0][2:] == ["0", "0"] and accepted[0][2:] == ["1", "1"],
+              f"Wizard {choice}: rejected disc blocks Start and verified disc completes", repr(frames[-2:]))
+        stored = fx.keys(ini)
+        expected = ["1" if simple else "0"]
+        check(modes == expected and run(ini, "readback")[1] == expected and
+              {key: stored.get(key) for key in ("menu_mode", "text_hold_fast", "pause_minimized", "upscale")} ==
+              {"menu_mode": choice.lower(), "text_hold_fast": "4", "pause_minimized": "1", "upscale": "1"},
+              f"Wizard {choice}: F1 preference survives reload with other settings intact", repr(stored))
+    for case, saved in (
+        ("legacy disc and BIOS", "disc=test-disc.cue\nbios=test-bios.bin\n"),
+        ("legacy settings only", "pause_minimized=1\n"),
+        ("Advanced", "menu_mode=advanced\n"),
+        ("Simple", "menu_mode=simple\n"),
+    ):
+        ini = work / "wizard-returning.ini"
+        ini.write_text(saved, encoding="utf-8")
+        frames, _ = run(ini, "returning")
+        check(common <= frames[0][1] and not {"Simple", "Advanced"} & frames[0][1],
+              f"Wizard returning player ({case}): opens directly to setup", repr(frames))
 
 
 def mode_checks(exe: Path, work: Path, check) -> None:
@@ -1296,7 +1433,7 @@ def main() -> int:
         no_disc_hotkeys_checks(mode_exe, work, check)
         mode_checks(mode_exe, work, check)
         subtitle_checks(mode_exe, work, check)
-        wizard_render_scale_checks(fixtures, work, check)
+        wizard_render_scale_checks(fixtures, work, args.ver, check)
         source = SECTIONS.read_text(encoding="utf-8")
         retained = "section == SEARCH || section == PRESETS || simpleGameplayPane(section);"
         if source.count(retained) != 1:

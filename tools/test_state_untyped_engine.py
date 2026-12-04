@@ -187,3 +187,31 @@ class EngineSelectionTest(TestCase):
         build = self.sites_build("both") / "enhanced"
         (build / "CMakeCache.txt").write_text("XG_ENGINE:STRING=enhanced\n")
         self.scan_sites(build, [], "enhanced")
+
+    def test_sites_direct_enhanced_sub_build_without_engine_cache(self):
+        # CMake emits the Original schema at the combined root and the Enhanced schema here.
+        build = self.sites_build("both") / "enhanced"
+        for args in ([], ["--engine", "enhanced"]):
+            with self.subTest(args=args):
+                self.scan_sites(build, args, "enhanced")
+        self.sites_error(build, ["--engine", "original"], "build is configured for enhanced, requested original")
+
+    def test_sites_direct_enhanced_sub_build_with_unreadable_cache(self):
+        build = self.sites_build("both") / "enhanced"
+        # A directory at the cache path makes the read fail regardless of process privileges.
+        (build / "CMakeCache.txt").mkdir()
+        self.scan_sites(build, [], "enhanced")
+
+    def test_sites_direct_sub_build_prefers_local_engine(self):
+        build = self.sites_build("both")
+        child = build / "enhanced"
+        (child / "CMakeCache.txt").write_text("XG_ENGINE:STRING=original\n")
+        (child / "state_schema.json.gz").write_bytes((build / "state_schema.json.gz").read_bytes())
+        self.scan_sites(child, [], "original")
+
+    def test_sites_unrelated_enhanced_directory(self):
+        build = self.sites_build("original")
+        child = build / "enhanced"
+        child.mkdir()
+        (child / "state_schema.json.gz").write_bytes((build / "state_schema.json.gz").read_bytes())
+        self.scan_sites(child, [], "original")

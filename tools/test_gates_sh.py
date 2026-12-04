@@ -45,9 +45,9 @@ def gates_parts() -> str:
 
 class GatesLauncherCli(unittest.TestCase):
     def parser_script(self) -> str:
-        parser = re.search(r"(?ms)^NINJA=1\n.*?^done$", GATES.read_text())
+        parser = re.search(r"(?ms)^NINJA=1\n.*?(?=^# The lists as words)", GATES.read_text())
         self.assertIsNotNone(parser, "gates.sh: the argument parser moved")
-        return '\n'.join(["set -uo pipefail", parser.group(0), 'echo "argument parsing fell through"'])
+        return '\n'.join(["set -uo pipefail", parser.group(0), 'echo "state history: $STATE_HISTORY"'])
 
     def test_help_aliases(self):
         script = self.parser_script()
@@ -62,7 +62,16 @@ class GatesLauncherCli(unittest.TestCase):
                 self.assertIn(b"tools/gates.sh --only check_bss,hostcheck", p.stdout)
                 self.assertIn(b"--require state-compat,port-tests  # these must run: a skip of one fails",
                               p.stdout)
-                self.assertNotIn(b"argument parsing fell through", p.stdout)
+                self.assertIn(b"--state-history latest", p.stdout)
+                self.assertNotIn(b"state history:", p.stdout)
+
+    def test_state_history_is_all_unless_explicitly_scoped(self):
+        for args, mode in (([], "all"), (["--state-history", "latest"], "latest"),
+                           (["--state-history=representative"], "representative")):
+            with self.subTest(args=args):
+                p = subprocess.run(["bash", "-c", self.parser_script(), str(GATES), *args], cwd=ROOT,
+                                   capture_output=True, text=True, timeout=30)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, f"state history: {mode}\n", ""))
 
     def test_argument_errors(self):
         script = self.parser_script()
@@ -70,6 +79,8 @@ class GatesLauncherCli(unittest.TestCase):
             ("--not-a-gate-option", b"gates.sh: unknown option --not-a-gate-option\n"),
             ("--only", b"gates.sh: --only needs a list of gates\n"),
             ("--require", b"gates.sh: --require needs a list of gates\n"),
+            ("--state-history", b"gates.sh: --state-history needs all, latest or representative\n"),
+            ("--state-history=bad", b"gates.sh: --state-history needs all, latest or representative\n"),
         )
         for arg, stderr in cases:
             with self.subTest(arg=arg):
@@ -312,6 +323,22 @@ class ConfigureDefault(unittest.TestCase):
         self.assertEqual(self.run_gates(self.PIE, only="state-compat")[0],
                          "ready=build/pie build/pie-enhanced build/pie-jp")
         self.assertEqual(self.run_gates(self.PIE, only="state-untyped", ASLR_OFF="")[0][:15], "ready=build/pie")
+
+    def test_state_compat_dispatches_the_selected_history(self):
+        (self.dir / "corpora/r1").mkdir(parents=True)
+        (self.dir / "corpora/r1/manifest.json").touch()
+        (self.dir / "tools/state_compat.py").write_text("import sys\nprint(' '.join(sys.argv[1:]))\n")
+        state_gate = re.search(r"(?ms)^if \[ \"\$TESTS\" = 1 \] && want state-compat; then\n.*?^fi$",
+                               GATES.read_text())
+        self.assertIsNotNone(state_gate)
+        for mode, flags in (("all", "--require-history"), ("latest", "--history latest"),
+                            ("representative", "--history representative")):
+            with self.subTest(mode=mode):
+                out = self.run_gates(self.PIE + '\nTESTS=1\ntouch build/pie/state_schema.json\n' +
+                                     state_gate.group(), only="state-compat", require="state-compat",
+                                     STATE_HISTORY=mode, XG_STATE_COMPAT_WORK="compat-work")
+                self.assertIn(f"--aslr --corpora corpora {flags} --new build/pie ", out[1])
+                self.assertEqual(out[-1], "failed=0 skipped=0")
 
     def test_without_address_randomisation_both_skip_and_nothing_is_built(self):
         off = "kernel.randomize_va_space is 0"
