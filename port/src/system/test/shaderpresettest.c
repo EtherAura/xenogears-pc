@@ -33,7 +33,49 @@ static int checkExistingSettings(void) {
     return 0;
 }
 
+static int overrideEquals(const char* key, const char* expected) {
+    const char* value = settingsOverride(key);
+    return value != NULL && strcmp(value, expected) == 0;
+}
+
+static int checkStoreOverrides(const char* scratch) {
+    static const char seeded[] = "fixture_alpha=10\nfixture_beta=20\n";
+    static const char saved[] = "fixture_alpha=12\nfixture_beta=20\n";
+    char directory[1024], path[1024];
+    CHECK(SDL_snprintf(directory, sizeof(directory), "%s/store-overrides", scratch) < (int)sizeof(directory));
+    CHECK(SDL_CreateDirectory(directory));
+    CHECK(SDL_snprintf(path, sizeof(path), "%s/settings.ini", directory) < (int)sizeof(path));
+    CHECK(SDL_SaveFile(path, seeded, sizeof(seeded) - 1));
+    CHECK(SDL_setenv_unsafe("XG_SETTINGS", path, 1) == 0);
+    CHECK(SDL_setenv_unsafe("XG_FIXTURE_ALPHA", "11", 1) == 0);
+    CHECK(SDL_setenv_unsafe("XG_FIXTURE_BETA", "21", 1) == 0);
+
+    CHECK(settingEquals("fixture_alpha", "11"));
+    CHECK(overrideEquals("fixture_alpha", "11"));
+    CHECK(settingEquals("fixture_beta", "21"));
+    CHECK(overrideEquals("fixture_beta", "21"));
+
+    /* Setting the stored value still suppresses this key's launch override. */
+    settingsSet("fixture_alpha", "10");
+    CHECK(settingEquals("fixture_alpha", "10"));
+    CHECK(settingsOverride("fixture_alpha") == NULL);
+    CHECK(settingEquals("fixture_beta", "21"));
+    CHECK(overrideEquals("fixture_beta", "21"));
+
+    settingsSet("fixture_alpha", "12");
+    CHECK(settingsSave() == 1);
+    size_t bytes;
+    char* contents = SDL_LoadFile(path, &bytes);
+    CHECK(contents != NULL && bytes == sizeof(saved) - 1 && memcmp(contents, saved, bytes) == 0);
+    SDL_free(contents);
+    printf("shaderpresettest (store overrides): %d checks passed\n", checks);
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 3 && strcmp(argv[2], "store-overrides") == 0) {
+        return checkStoreOverrides(argv[1]);
+    }
     CHECK(argc == 2 || (argc == 3 && strcmp(argv[2], "reopen") == 0));
     char path[1024], present[1024], missing[1024], collection[1024];
     CHECK(SDL_snprintf(path, sizeof(path), "%s/settings.ini", argv[1]) < (int)sizeof(path));
@@ -62,6 +104,12 @@ int main(int argc, char** argv) {
         SDL_Process* child = SDL_CreateProcess(childArgs, false);
         CHECK(child != NULL);
         int code;
+        CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
+        SDL_DestroyProcess(child);
+
+        const char* storeArgs[] = {argv[0], argv[1], "store-overrides", NULL};
+        child = SDL_CreateProcess(storeArgs, false);
+        CHECK(child != NULL);
         CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
         SDL_DestroyProcess(child);
     } else {

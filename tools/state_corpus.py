@@ -514,9 +514,22 @@ def resolve_builds(path: Path, region: str | None = None, region_default: str | 
         source = {"kind": "build", "path": str(path)}
         if both and holds_both_releases(exe):
             for reg in ("us", "jp"):
-                if not region or region == reg:
-                    builds.extend(Build(reg, engine, exe, executable_schema(exe, engine, japanese_part=reg == "jp"),
-                                        source.copy(), both=True, both_releases=True) for engine in engines)
+                if region and region != reg:
+                    continue
+                for engine in engines:
+                    schema = executable_schema(exe, engine, japanese_part=reg == "jp")
+                    if reg == "jp" and schema is not None:
+                        try:
+                            version = schema_version(schema)
+                        except (struct.error, ValueError, IndexError, ZeroDivisionError):
+                            # Leave unreadable packed metadata to the existing schema checks.
+                            version = None
+                        if version is not None and version != reg:
+                            if region == "jp":
+                                raise CorpusError(f"{exe}: its {engine} JP schema is of a different region "
+                                                  f"({schema.name}: {version})")
+                            continue
+                    builds.append(Build(reg, engine, exe, schema, source.copy(), both=True, both_releases=True))
             continue
         held = []
         inferred_regions = set()

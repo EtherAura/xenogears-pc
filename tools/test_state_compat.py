@@ -167,6 +167,29 @@ class BothEnginesTest(TestCase):
             with self.assertRaisesRegex(cs.CorpusError, "no JP parts"):
                 cs.resolve_builds(root, region="jp")
 
+    def test_four_parts_reject_us_metadata_in_each_jp_schema(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            put(root / "CMakeCache.txt", "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n")
+            exe = put(root / "xenogears", b"fixture")
+            us = [(f"us-{engine}", exe, put(root / f"{name}.xgschema", schema_of("us")), True)
+                  for engine, name in cs.ENGINES.items()]
+            jp = [(f"jp-{engine}", exe, put(root / f"{name}-jp.xgschema", schema_of("jp")), True)
+                  for engine, name in cs.ENGINES.items()]
+            self.assertEqual(self.found(root), us + jp)
+            self.assertEqual(self.found(root, region="jp"), jp)
+            for wrong, valid in (jp, jp[::-1]):
+                config, _, schema, _ = wrong
+                put(schema, schema_of("us"))
+                with self.subTest(config=config, region="us"):
+                    self.assertEqual(self.found(root, region="us"), us)
+                with self.subTest(config=config, region=None):
+                    self.assertEqual(self.found(root), us + [valid])
+                with self.subTest(config=config, region="jp"):
+                    with self.assertRaisesRegex(cs.CorpusError, rf"{schema.name}: us"):
+                        cs.resolve_builds(root, region="jp")
+                put(schema, schema_of("jp"))
+
     def test_a_build_folder_is_what_its_cache_says(self):
         with TemporaryDirectory() as t:
             b = Path(t) / "both"

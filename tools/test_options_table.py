@@ -12,7 +12,8 @@ battlespeed.c and fieldspeed.c linked, every other symbol a generated stub that 
 as the menu does when a search needs it): every section's page drawn once, each row recording its
 section, group, label and keys. Where a row's first key is a setting with value names the row's
 table opens and its control is drawn, each drop-down entry recorded under the row; elsewhere no
-table opens and the row stops at its label (so no other control runs on generated stubs).
+table opens and the row stops at its label (so no other indexed control runs on generated stubs).
+A separate probe draws the normal Audio page with scripted sliders and an isolated settings file.
 
 What is not production code: by hand, the ImGui table and drop-down calls (scripted as above),
 ImGui::GetStyle (zeroed), menu::hint and overrideNote (dropped), l10nText (English), skin.cpp's
@@ -42,7 +43,8 @@ Checks:
            here: a window begun at alpha 0 skips its items, so no row's table would open and no
            description reach the index; the fixture's tables are scripted and cannot see it).
   audio    the Search index puts Latency ceiling and Output on the Audio root page and keeps
-           all four Japanese audio rows in their submenu.
+           all four Japanese audio rows in their submenu. The ceiling slider reads and edits
+           its own setting, and the output apply callback sees the new ceiling and unchanged base.
   VSync    Display > Advanced previews and selects the saved wait mode, calls the setter once
            when changed, and reloads the synthetic preference written by the setter stub.
 
@@ -89,6 +91,7 @@ static std::vector<std::string> waitSelected;
 static std::vector<int> waitRequests;
 static bool waitCombo;
 static int waitClick = -1, waitItem;
+static bool audioProbe, editCeiling;
 #ifdef MODE_PROBE
 static bool pressEnter, modeCombo;
 static int modeClick = -1, modeItem;
@@ -131,15 +134,24 @@ bool comboItem(const char* label, bool selected) {
 #endif
 }
 void endCombo() { holdCombo = waitCombo = false; }
+bool sliderInt(const char* id, int* value, int lo, int hi, const char* format, ImGuiSliderFlags, int) {
+    if (!audioProbe || strcmp(id, "##latency_max") != 0) return false;
+    printf("audio-slider\t%s\t%s\t%d\t%d\t%d\t%s\n",
+           menu::opt::pg.rowLabel.c_str(), id, *value, lo, hi, format);
+    if (!editCeiling) return false;
+    *value = 233;
+    return true;
+}
 }
 namespace ImGui {
 bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) {
 #ifdef MODE_PROBE
     return true;
 #else
-    return drawn();
+    return audioProbe || drawn();
 #endif
 }
+bool IsItemDeactivatedAfterEdit() { return false; }
 #ifdef MODE_PROBE
 bool InputTextWithHint(const char* id, const char*, char*, size_t, ImGuiInputTextFlags,
                        ImGuiInputTextCallback, void*) { return pressEnter && !strcmp(id, "##query"); }
@@ -159,6 +171,11 @@ const char* portraitBattlePackSelected(void) { return "original"; }
 int touchMode(void) { return 2; }
 int perfectWorksOnDisc(void) { return 1; }
 int regionalCaptionsAvailable(void) { return 1; }
+const char* regionalSourcePath(int) { return ""; }
+const char* SDLCALL SDL_GetCurrentAudioDriver(void) { return nullptr; }
+void spuOutputApplySettings(void) {
+    printf("audio-apply\t%d\t%d\n", settingsInt("audio_latency_max", -1), settingsInt("audio_latency", -1));
+}
 int hwSpinWait(void) {
     const char* value = settingsGet("vsync_wait");
     return value && strcmp(value, "spin") == 0;
@@ -248,6 +265,15 @@ int main(int argc, char** argv) {
 #ifdef MODE_PROBE
     return modeProbe(argc == 2 ? atoi(argv[1]) : -1);
 #endif
+    if (argc == 2 && strcmp(argv[1], "--audio-ceiling") == 0) {
+        audioProbe = true;
+        for (bool edit : {false, true}) {
+            editCeiling = edit;
+            menu::drawSection(menu::AUDIO);
+            printf("audio-after\t%d\t%d\n", settingsInt("audio_latency_max", -1), settingsInt("audio_latency", -1));
+        }
+        return 0;
+    }
     if (argc == 3 && strcmp(argv[1], "--hold") == 0) holdClick = atoi(argv[2]);
     if (argc == 3 && strcmp(argv[1], "--vsync-wait") == 0) waitClick = atoi(argv[2]);
     // The index, as the Search page makes it (a query matching no row: the filtered pass draws none).
@@ -403,8 +429,11 @@ class Records:
         self.updater = False
         self.hold = []
         self.wait_preview, self.wait_selected, self.wait_requests = [], [], []
+        self.audio_draw = []
         for line in out.splitlines():
             f = line.split("\t")
+            if f[0] in ("audio-slider", "audio-apply", "audio-after"):
+                self.audio_draw.append(f)
             if f[0] == "row" and len(f) == 7:
                 self.rows.append({"section": f[1], "submenu": f[2], "group": f[3], "label": f[4], "keys": f[5].split(),
                                   "items": [i for i in f[6].split("|") if i]})
@@ -649,6 +678,16 @@ def main() -> int:
         rec = records(exe)
         checks(rec, others, calls, check)
         audio_checks(rec, check)
+        ini = "audio-ceiling.ini"
+        (work / ini).write_text("audio_latency=63\naudio_latency_max=187\n", encoding="utf-8")
+        audio_draw = records(exe, ini, "--audio-ceiling").audio_draw
+        slider = ["audio-slider", "Latency ceiling", "##latency_max", "187", "40", "500", "%d ms"]
+        check(audio_draw[:2] == [slider, ["audio-after", "187", "63"]],
+              "Audio ceiling idle: slider value, bounds and format, unchanged settings and no apply",
+              repr(audio_draw))
+        check(audio_draw[2:] == [slider, ["audio-apply", "233", "63"], ["audio-after", "233", "63"]],
+              "Audio ceiling edit: apply once with ceiling 233 and base 63, retained after drawing",
+              repr(audio_draw))
         mode_exe, _ = fixtures.build("mode", "mode")
         mode_checks(mode_exe, work, check)
         old = '    return mode && !strcmp(mode, "simple");'
