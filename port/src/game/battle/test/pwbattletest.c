@@ -432,6 +432,30 @@ static int speedUpExpiration(void) {
     return 0;
 }
 
+static int footStatusExpiration(void) {
+    setup();
+    sBattleEntity* entity = &battleEntities.m0_entities[0];
+    entity->m0_base.m7C_statusFlags[2] = 0x0800;
+    entity->m0_base.m7A_commandEnabledBF = 0x0060;
+    entity->m15C_statusTimers[3] = 2;
+
+    CHECK(updateBattleEntityStatus(0) == 0);
+    CHECK(entity->m15C_statusTimers[3] == 1);
+    CHECK(entity->m0_base.m7C_statusFlags[2] == 0x0800);
+    CHECK(entity->m0_base.m7A_commandEnabledBF == 0x0060);
+
+    CHECK(updateBattleEntityStatus(0) == 0x1000);
+    CHECK(entity->m15C_statusTimers[3] == 0);
+    CHECK(entity->m0_base.m7C_statusFlags[2] == 0);
+    CHECK(entity->m0_base.m7A_commandEnabledBF == 0x0040);
+
+    CHECK(updateBattleEntityStatus(0) == 0);
+    CHECK(entity->m15C_statusTimers[3] == 0);
+    CHECK(entity->m0_base.m7C_statusFlags[2] == 0);
+    CHECK(entity->m0_base.m7A_commandEnabledBF == 0x0040);
+    return 0;
+}
+
 static int crits(void) {
     u16 value;
 
@@ -647,7 +671,7 @@ static int rings(void) {
 int main(void) {
 #ifndef _WIN32
     if (defence() || footDefend() || damage() || deathblows() || gearAttacks() || statuses() || speedUpExpiration() ||
-        crits() || party() || divvy() || gears() || deus() || rings()) {
+        footStatusExpiration() || crits() || party() || divvy() || gears() || deus() || rings()) {
         return 1;
     }
 #endif
