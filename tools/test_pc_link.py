@@ -126,6 +126,25 @@ class GameHostImports(unittest.TestCase):
         self.assertIn(field_fn, field_exports)
         self.assertNotIn(main_fn, field_exports)
 
+    def test_repeated_platform_reference_exports_once(self):
+        game = self.game_object("src/main/provider.c", ".o")
+        platform = ["synthetic/platform_first.o", "synthetic/platform_second.o"]
+        requested = {"requestedFunction": platform}
+        symbols = {
+            (game,): ({"requestedFunction", "unrelatedFunction"}, {}, set(), {}, {}),
+            tuple(platform): (set(), requested, set(), {}, requested),
+        }
+        self.nm.side_effect = lambda objs: symbols[tuple(objs)]
+        out = self.root / "gen"
+        argv = ["pc_link.py", str(out), game, "--platform", *platform]
+        with patch("sys.argv", argv), patch.object(pc_link, "GAME_FLAGS", ["-Iinclude"]), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(pc_link.link(), 0)
+
+        self.nm.assert_any_call(platform)
+        self.assertEqual((out / "main.exports").read_bytes(),
+                         b"xg_no_exports\nrequestedFunction\nxgDataCopies_main\n")
+
 
 class PlatformExports(unittest.TestCase):
     def test_compiled_and_generated(self):

@@ -59,7 +59,9 @@ WRAPPED = ["SDL_IOFromFile", "SDL_CloseIO", "SDL_LoadPNG_IO", "pngDecodeStored",
 SEED = 0x6A7235  # "jr5"
 ITERATIONS = 20000
 TIMEOUT = 900  # seconds for the real run
-CONTROL_TIMEOUT = 60  # ... and for each control ("hang" waits this long)
+CONTROL_TIMEOUT = 60
+HANG_TIMEOUT = 3
+HANG_MARKER = "texturepngfuzz: hang control entered"
 COMPILE_TIMEOUT = 300
 MEMORY = "hard_rss_limit_mb=3072:max_allocation_size_mb=512"  # the largest case allocates about 200 MB
 
@@ -147,6 +149,13 @@ def run(binary: Path, args: list[str], timeout: int) -> tuple[str | None, str, s
     return None, r.stdout, r.stderr
 
 
+def run_control(name: str, binary: Path, args: list[str]) -> tuple[str | None, str]:
+    why, _, err = run(binary, args, HANG_TIMEOUT if name == "hang" else CONTROL_TIMEOUT)
+    if name == "hang" and why and why.startswith("timeout") and HANG_MARKER not in err.splitlines():
+        return "timed out before the hang control entered its loop", err
+    return why, err
+
+
 def rel(text: str, tmp: Path) -> str:
     return text.replace(str(tmp), "$TMP").replace(str(ROOT) + "/", "")
 
@@ -204,14 +213,16 @@ def main() -> int:
               ", ".join(s.name for s in SOURCES[:-1]) + ")")
         if args.control:
             print(f"NEGATIVE CONTROL {args.control} (deliberately broken harness; the checks must reject it)")
-            number, _ = CONTROLS[args.control]
+            number, want = CONTROLS[args.control]
             ok, msg, _ = link(cc, objs, tmp / "control", args.ver, number)
             if not ok:
                 print(f"FAIL  {msg}")
                 return 2
-            why, out, err = run(tmp / "control", [str(args.seed), "10", str(cases), str(tmp / "c.png")], CONTROL_TIMEOUT)
+            why, err = run_control(args.control, tmp / "control",
+                                   [str(args.seed), "10", str(cases), str(tmp / "c.png")])
             print(pngfast.tail(err, 20))
-            print(f"REJECTED  {why}" if why else "ACCEPTED (the checks missed a deliberate defect)")
+            print(f"REJECTED  {why}" if why and why.startswith(want) else
+                  f"FAIL  wanted {want}, got: {why or 'PASSED'}")
             return 1
         binary = tmp / "texturepngfuzz"
         ok, msg, cmd = link(cc, objs, binary, args.ver)
@@ -221,7 +232,7 @@ def main() -> int:
         print("linked: " + rel(" ".join(cmd), tmp))
         if msg.strip():
             print("compiler warnings:\n" + rel(pngfast.tail(msg, 20), tmp))
-        print(f"limits: ASAN_OPTIONS {MEMORY}; run {TIMEOUT} s, each control {CONTROL_TIMEOUT} s; "
+        print(f"limits: ASAN_OPTIONS {MEMORY}; run {TIMEOUT} s, controls {CONTROL_TIMEOUT} s (hang {HANG_TIMEOUT} s); "
               f"campaign inputs at most 65536 bytes")
         if args.replay:
             w, _, h = args.size.partition("x")
@@ -258,7 +269,7 @@ def main() -> int:
                 failures += 1
                 print(f"FAIL  control {name}: did not build (a build failure is not a detection): {msg}")
                 continue
-            why, _, err = run(binary, [str(args.seed), "10", str(cases), str(tmp / f"control-{name}.png")], CONTROL_TIMEOUT)
+            why, err = run_control(name, binary, [str(args.seed), "10", str(cases), str(tmp / f"control-{name}.png")])
             said = next((line.strip() for line in err.splitlines()
                          if "runtime error" in line or "ERROR:" in line or line.startswith("FAIL")), "")
             if why is not None and why.startswith(want):

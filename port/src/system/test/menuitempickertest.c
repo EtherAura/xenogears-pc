@@ -1,4 +1,4 @@
-/* Exercise the native recipient picker with decoded input and synthetic state. */
+/* Exercise the native Item list, recipient picker and Skills page with synthetic state. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,8 +13,12 @@
 enum {
     ITEM_ID = 1, INVENTORY_SLOT = 1, TARGET_SLOT = 2, TARGET_ID = 5, CONTROL_ID = 3,
     WOUNDED_HP = 40, MAX_HP = 200, CONTROL_HP = 70,
-    IDLE = 0, DOWN = 1, CONFIRM = 4, CANCEL = 5,
+    IDLE = 0, RIGHT = 0, DOWN = 1, LEFT = 2, CONFIRM = 4, CANCEL = 5,
+    LIST_ITEMS = 17, FIRST_LIST_ID = 20,
+    SKILL_ROWS = 13, COMBO_WIDTH = 5, LEARNED_ENTRY_BASE = 7,
 };
+
+void setupSkillMenuPage(u8 slot);
 
 GameState gameState;
 static MenuContext menu;
@@ -27,18 +31,36 @@ static MenuContext_444 pointers[2];
 static MenuUsableItem items[ITEM_ID + 1];
 static MenuContext_330 itemData = { .m1C_usableItems = items };
 
-/* The real mask helper reads this table. Only the three party bits are used. */
+/* Synthetic bit tables for the native party and Skills mask helpers. */
 u16 menu2Bitmask[] = { 1, 2, 4 };
+u16 menu2BitmaskMsbFirst[SKILL_ROWS];
+u8 skillComboGlyphs[SKILL_ROWS * COMBO_WIDTH];
 u8 g_menuOpenArg, partyCardsAllocated;
 s32 partyCardLayoutX[3], partyCardLayoutY[3], gearCardLayoutX[3], gearCardLayoutY[3];
 s32 saveGameMainMenuConfig5[8];
 u8 listMenuLabelConfig[2][8];
 u16 textSpriteMode0, textSpriteMode1;
+u16 itemListScrollThumbHeight, itemListScrollStep;
+s32 itemListMaxPage;
+/* Blank layout and texture coordinates for the native character-name label. */
+s32 characterNameLabelX[3], characterNameLabelY[3];
+s32 infocardNameU[19], infocardNameV[19];
 
 static const char* scenario;
 static const u8* inputs;
 static size_t inputCount, nextInput;
 static u8 idAfterConfirm, countAfterConfirm;
+static const u8 listScript[] = {
+    DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN,
+    DOWN, DOWN, RIGHT, RIGHT, LEFT, CANCEL,
+};
+static s32 descriptionId;
+static struct {
+    size_t frame;
+    s32 cursor, page, id;
+    u8 showSelected;
+} listSelections[sizeof(listScript)];
+static size_t selectionCount;
 static int checks;
 #define CHECK_DETAIL scenario
 #include "test/check.h"
@@ -79,7 +101,14 @@ void* pcAllocTextImage(s32 size) { return allocateHeap(size, 0); }
 /* Presentation and audio endpoints. */
 static u8 emptyText[2];
 u8* getUsableItemName(s32 id) { return emptyText; }
-u8* getDialogParamPointer(u8* data, s32 id) { return emptyText; }
+u8* getDeathblowName(s32 bank, s32 idx) { return emptyText; }
+s32 setupStringInPolyFT4(struct Font* font, s32 glyph, void* polys, s32 oddOrEven, s16 x, s16 y, u16 scale) {
+    return 1; /* One rendered quad per glyph submitted by the native code. */
+}
+u8* getDialogParamPointer(u8* data, s32 id) {
+    descriptionId = id;
+    return emptyText;
+}
 void decodeCharacterCodes(u16* codes, u8* out, u32 count) { out[0] = 0; }
 s32 renderString(u8* text, u16* image, s16 width, s32 odd) { return 0; }
 void LoadImage(RECT* rect, void* data) {}
@@ -97,7 +126,30 @@ void setupPartyCard(MenuContext_1E08* card, u8 id, u8 row, s32* x, s32* y, u8 mo
 void __wrap_iniMenuContext364And380(u8 index, u16 x, u16 y, u16 width, u16 height,
                                    u8 animate, u8 transformDisabled, s32 arg7, u8 arg8) {}
 void __wrap_processLoadSaveMenuSub7Sub0(u8 index) {}
+void processLoadSaveMenuSub1(void) {}
+void processLoadSaveMenuSub2(u8 show, u8 hideGold) {}
+void setupScrollBarThumb(s32 x, s32 y, s32 height) {}
+void disableDraw428(void) {}
 void playSoundEffect(s32 id) {}
+
+/* runItemList supplies the storage normally loaded by initItemMenu. */
+void __wrap_initItemMenu(void) {}
+
+void __real_setupItemMenuSelection(s32 cursor, s32 page);
+void __wrap_setupItemMenuSelection(s32 cursor, s32 page) {
+    if (selectionCount == sizeof(listSelections) / sizeof(listSelections[0])) {
+        fprintf(stderr, "%s: unexpected selection at frame %zu\n", scenario, nextInput);
+        exit(EXIT_FAILURE);
+    }
+    descriptionId = -1;
+    __real_setupItemMenuSelection(cursor, page);
+    listSelections[selectionCount].frame = nextInput;
+    listSelections[selectionCount].cursor = cursor;
+    listSelections[selectionCount].page = page;
+    listSelections[selectionCount].id = descriptionId;
+    listSelections[selectionCount].showSelected = menu.m42C_itemMenu->m1194_showSelected;
+    selectionCount++;
+}
 
 /* The fixture enters a fresh picker with no save or resume in progress. */
 s32 pcResumeMenu(void) { return 0; }
@@ -152,6 +204,95 @@ static int runPicker(const char* name, const u8* script, size_t frames, u16 star
     return 0;
 }
 
+static int checkSkillRows(const MenuContext_438* skills, int learnedRow) {
+    for (int row = 0; row < SKILL_ROWS; row++) {
+        CHECK(skills->m2596_enabled[row] == (row == learnedRow));
+        CHECK(skills->m257C_glyphCount[row] == (row == learnedRow));
+        CHECK(skills->m25A3_showBar[row] == 0);
+    }
+    return 0;
+}
+
+static int runSkillsSwitch(void) {
+    static MenuStatTable requirements[11];
+    static MenuEtherData controlEntries[LEARNED_ENTRY_BASE + 7] = { [LEARNED_ENTRY_BASE] = { .m17_glyph = 1 } };
+    static MenuEtherData targetEntries[LEARNED_ENTRY_BASE + 7] = { [LEARNED_ENTRY_BASE + 1] = { .m17_glyph = 2 } };
+    static MenuContext_438 skills = { .m2578_skillRequirements = requirements };
+    static MenuContext_330 skillData = {
+        .m20_perCharacter = { [CONTROL_ID] = controlEntries, [TARGET_ID] = targetEntries },
+    };
+
+    memset(&gameState, 0, sizeof(gameState));
+    drawFlags = (MenuContext_33C){ .m30_partyMemberId = { CONTROL_ID, 0xFF, TARGET_ID } };
+    menu = (MenuContext){ .m330_itemData = &skillData, .m33C_drawFlags = &drawFlags, .m438_skillMenu = &skills };
+    gameState.m16C0_abilities[CONTROL_ID].m0_unlockedAbilitiesBitField[0] = 0x8000;
+    gameState.m16C0_abilities[TARGET_ID].m0_unlockedAbilitiesBitField[0] = 0x4000;
+    memset(skillComboGlyphs, 0xFF, sizeof(skillComboGlyphs));
+    for (int row = 0; row < SKILL_ROWS; row++) {
+        menu2BitmaskMsbFirst[row] = 0x8000u >> row;
+        skillComboGlyphs[row * COMBO_WIDTH] = row + 1;
+    }
+
+    scenario = "Skills before switch (slot 0, ID 3)";
+    setupSkillMenuPage(0);
+    if (checkSkillRows(&skills, 0)) {
+        return 1;
+    }
+
+    scenario = "Skills after switch (slot 2, ID 5)";
+    setupSkillMenuPage(TARGET_SLOT);
+    return checkSkillRows(&skills, 1);
+}
+
+static int runItemList(void) {
+    /* Selection is presented before processing each frame's button. */
+    static const struct {
+        s32 cursor, offset, id;
+    } expected[] = {
+        { 0, 0, 20 }, { 2, 0, 22 }, { 4, 0, 24 }, { 6, 0, 26 },
+        { 8, 0, 28 }, { 10, 0, 30 }, { 12, 0, 32 }, { 14, 0, 34 },
+        { 14, 2, 36 }, { 14, 2, 36 }, { 15, 2, -1 }, { 15, 2, -1 }, { 14, 2, 36 },
+    };
+    static MenuUsableItem listItems[FIRST_LIST_ID + LIST_ITEMS];
+    static MenuContext_330 listData = { .m1C_usableItems = listItems };
+    static MenuContext_42C listMenu;
+    u8 initialIds[sizeof(gameState.m2026_inventory0Ids)] = { 0 };
+    u8 initialCounts[sizeof(gameState.m1F90_inventory0Counts)] = { 0 };
+    char frameDetail[64];
+
+    scenario = "Item list last row";
+    inputs = listScript;
+    inputCount = sizeof(listScript);
+    nextInput = selectionCount = 0;
+    for (int slot = 0; slot < LIST_ITEMS; slot++) {
+        initialIds[slot] = FIRST_LIST_ID + slot;
+        initialCounts[slot] = slot + 1;
+    }
+    gameState = (GameState){ 0 };
+    memcpy(gameState.m2026_inventory0Ids, initialIds, sizeof(initialIds));
+    memcpy(gameState.m1F90_inventory0Counts, initialCounts, sizeof(initialCounts));
+    drawFlags = (MenuContext_33C){ 0 };
+    listMenu = (MenuContext_42C){ 0 };
+    menu = (MenuContext){ .m330_itemData = &listData, .m33C_drawFlags = &drawFlags, .m42C_itemMenu = &listMenu };
+
+    CHECK(openItemMenu() == 1);
+    CHECK(nextInput == inputCount);
+    CHECK(selectionCount == sizeof(expected) / sizeof(expected[0]));
+    for (size_t frame = 0; frame < selectionCount; frame++) {
+        snprintf(frameDetail, sizeof(frameDetail), "Item list last row, frame %zu", frame + 1);
+        scenario = frameDetail;
+        CHECK(listSelections[frame].frame == frame + 1);
+        CHECK(listSelections[frame].cursor == expected[frame].cursor);
+        CHECK(listSelections[frame].page * 2 == expected[frame].offset);
+        CHECK(listSelections[frame].id == expected[frame].id);
+        CHECK(listSelections[frame].showSelected == (expected[frame].id >= 0));
+    }
+    scenario = "Item list inventory after Cancel";
+    CHECK(memcmp(gameState.m2026_inventory0Ids, initialIds, sizeof(initialIds)) == 0);
+    CHECK(memcmp(gameState.m1F90_inventory0Counts, initialCounts, sizeof(initialCounts)) == 0);
+    return 0;
+}
+
 int main(void) {
     /* The last idle frame is cleanup. Exhaustion draws one extra loop frame. */
     static const u8 cancel[] = { DOWN, CANCEL, IDLE };
@@ -160,7 +301,8 @@ int main(void) {
 
     if (runPicker("wounded recipient cancel", cancel, sizeof(cancel), WOUNDED_HP, WOUNDED_HP, 0, ITEM_ID, 1) ||
         runPicker("last item confirm", confirm, sizeof(confirm), WOUNDED_HP, 90, 1u << TARGET_SLOT, 0, 0) ||
-        runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1)) {
+        runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1) ||
+        runSkillsSwitch() || runItemList()) {
         return 1;
     }
     printf("menu item picker: %d checks passed\n", checks);

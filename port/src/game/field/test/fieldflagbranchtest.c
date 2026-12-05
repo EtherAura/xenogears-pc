@@ -1,17 +1,170 @@
 #include "common.h"
 #include "psyq.h"
 #include "field/field.h"
+#include "main/debug_font.h"
+#include "main/game_state.h"
 #include "../../../test/check.h"
+#include <string.h>
 
 void OP_JUMP_IF(void);
+void OP_JUMP(void);
+void OP_WAIT(void);
+void OP_8C(void);
+void OP_34(void);
+s32 executeFieldScript(s32 maxCycles);
+void exectueEntitiesUpdateFunction(void);
 
 s16 fieldVars[0x400];
 sFieldScriptEntity* pCurrentFieldScriptActor;
 u8* pCurrentFieldScriptFile;
 FieldScriptData* rawFieldScriptData;
+sFieldState D_800AFA54;
+sFieldEntity* pCurrentFieldEntity;
+s32 g_totalActors;
+s32 onlyUpdateDirector;
+s32 playerCanRun;
+s32 numDialogWindowsCreatedThisFrame;
+s32 fieldExecuteVar1;
+s32 fieldExecuteVar2;
+s32 fieldExecuteVar3;
+s32 fieldChangePrevented;
+s32 currentFieldActorId;
+u8 noUpdatesToPartyMembers;
+s32 partyFieldActorIds[3];
+s32 currentScriptFinished;
+s32 g_breakCurrentScript;
+s32 fieldExectuteMaxCycles;
+s32 fieldDebugDisable;
+s32 fieldMapNumber;
+GameState* pKernelGameState;
+u32 pcSlideEdgeStack[4];
+void (*fieldScriptOpcodes[256])(void) = {
+    [0x01] = OP_JUMP,
+    [0x26] = OP_WAIT,
+    [0x34] = OP_34,
+    [0x8C] = OP_8C,
+};
 
 static int checks;
 static int failures;
+
+void sprintf_screen(const char* fmt, ...) {
+    EXPECTF(0, "unexpected sprintf_screen call (%s)", fmt);
+}
+
+static void testWaitTicks(void) {
+    enum { slotIndex = 3, scriptIndex = 5 };
+    static const struct {
+        u8 delay;
+        u16 pc;
+    } expected[] = {
+        { 2, 4 }, { 1, 4 }, { 0, 7 }, { 1, 16 },
+    };
+    u8 script[] = {
+        [4] = 0x26, 2, 0x80, /* WAIT immediate 2 */
+        [7] = 0x01, 16, 0,   /* JUMP to PC 16 */
+        [16] = 0x26, 1, 0x80, /* WAIT immediate 1 */
+    };
+    sFieldScriptEntity actor = { 0 };
+    sFieldEntity entity = { .m4C_scriptEntity = &actor, .m58_flags = 0x100 };
+    sFieldScriptEntityScriptSlot* slot = &actor.m8C_scriptSlots[slotIndex];
+    sFieldScriptEntityScriptSlot initialSlots[8];
+
+    for (size_t i = 0; i < sizeof(initialSlots) / sizeof(initialSlots[0]); i++) {
+        actor.m8C_scriptSlots[i].m4_x12_priority = 15;
+        actor.m8C_scriptSlots[i].m3_scriptIndex = 0xFF;
+    }
+    actor.m8C_scriptSlots[0].m0_scriptPC = 12;
+    actor.m8C_scriptSlots[0].m2_delay = 9;
+    slot->m4_x12_priority = 7;
+    slot->m3_scriptIndex = scriptIndex;
+    slot->m0_scriptPC = 4;
+    memcpy(initialSlots, actor.m8C_scriptSlots, sizeof(initialSlots));
+
+    D_800AFA54.mBC_actorArray = &entity;
+    g_totalActors = 1;
+    fieldExecuteVar1 = 1;
+    fieldExecuteVar2 = 1;
+    fieldExecuteVar3 = 1;
+    fieldChangePrevented = 1;
+    pCurrentFieldScriptFile = script;
+
+    for (size_t tick = 0; tick < sizeof(expected) / sizeof(expected[0]); tick++) {
+        exectueEntitiesUpdateFunction();
+        EXPECTF(actor.mCE_currentScriptSlot == slotIndex &&
+                    slot->m3_scriptIndex == scriptIndex && slot->m4_x12_priority == 7 &&
+                    slot->m2_delay == expected[tick].delay && slot->m0_scriptPC == expected[tick].pc,
+                "tick %zu: expected slot %d, script %d, priority 7, delay %u, PC %u; "
+                "got slot %u, script %u, priority %u, delay %u, PC %u",
+                tick + 1, slotIndex, scriptIndex, (unsigned)expected[tick].delay,
+                (unsigned)expected[tick].pc, (unsigned)actor.mCE_currentScriptSlot,
+                (unsigned)slot->m3_scriptIndex, (unsigned)slot->m4_x12_priority,
+                (unsigned)slot->m2_delay, (unsigned)slot->m0_scriptPC);
+        for (size_t i = 0; i < sizeof(initialSlots) / sizeof(initialSlots[0]); i++) {
+            if (i != slotIndex) {
+                EXPECTF(memcmp(&actor.m8C_scriptSlots[i], &initialSlots[i], sizeof(initialSlots[i])) == 0,
+                        "tick %zu: sibling slot %zu changed", tick + 1, i);
+            }
+        }
+    }
+}
+
+static void testItemAwardAtCapacity(int lastSlotFree) {
+    enum { startPC = 4, countPC = startPC + 3, outputOffset = 6, item = 151 };
+    u8 script[] = {
+        [startPC] = 0x8C, item, 0x80,            /* Award immediate item */
+        [countPC] = 0x34, item, 0x80, outputOffset, 0, /* Read count to field variable */
+    };
+    sFieldScriptEntity actor = { .mCC_scriptPC = startPC };
+    FieldScriptData header = { 0 };
+    GameState inventory = { 0 };
+    GameState expectedInventory;
+    s16 expectedVars[sizeof(fieldVars) / sizeof(fieldVars[0])];
+    const size_t lastSlot = sizeof(inventory.m2026_inventory0Ids) - 1;
+    const char* scenario = lastSlotFree ? "last slot free" : "inventory full";
+
+    for (size_t i = 0; i <= lastSlot; i++) {
+        inventory.m2026_inventory0Ids[i] = i + 1;
+        inventory.m1F90_inventory0Counts[i] = i % 99 + 1;
+    }
+    if (lastSlotFree) {
+        inventory.m2026_inventory0Ids[lastSlot] = 0xFF;
+        inventory.m1F90_inventory0Counts[lastSlot] = 0;
+    }
+    memcpy(&expectedInventory, &inventory, sizeof(inventory));
+    if (lastSlotFree) {
+        expectedInventory.m2026_inventory0Ids[lastSlot] = item;
+        expectedInventory.m1F90_inventory0Counts[lastSlot] = 1;
+    }
+
+    for (size_t i = 0; i < sizeof(fieldVars) / sizeof(fieldVars[0]); i++) {
+        fieldVars[i] = i + 10;
+    }
+    memcpy(expectedVars, fieldVars, sizeof(fieldVars));
+    pKernelGameState = &inventory;
+    pCurrentFieldScriptActor = &actor;
+    pCurrentFieldScriptFile = script;
+    rawFieldScriptData = &header;
+    fieldExecuteVar1 = 0;
+    currentScriptFinished = 1; /* Keep the one-opcode cycle budget. */
+
+    executeFieldScript(1);
+    EXPECTF(memcmp(&inventory, &expectedInventory, sizeof(inventory)) == 0,
+            "%s: unexpected inventory after OP_8C", scenario);
+    EXPECTF(memcmp(fieldVars, expectedVars, sizeof(fieldVars)) == 0,
+            "%s: OP_8C changed field variables", scenario);
+    EXPECTF(actor.mCC_scriptPC == countPC,
+            "%s: OP_8C expected PC %d, got %u", scenario, countPC, (unsigned)actor.mCC_scriptPC);
+    if (actor.mCC_scriptPC == countPC) {
+        executeFieldScript(1);
+        expectedVars[outputOffset / 2] = lastSlotFree;
+        EXPECTF(memcmp(fieldVars, expectedVars, sizeof(fieldVars)) == 0,
+                "%s: OP_34 expected count %d and other variables unchanged, got count %d",
+                scenario, lastSlotFree, fieldVars[outputOffset / 2]);
+        EXPECTF(actor.mCC_scriptPC == countPC + 5,
+                "%s: OP_34 expected PC %d, got %u", scenario, countPC + 5, (unsigned)actor.mCC_scriptPC);
+    }
+}
 
 int main(void) {
     enum {
@@ -55,9 +208,33 @@ int main(void) {
                 (unsigned)cases[i].expectedPC, (unsigned)actor.mCC_scriptPC);
     }
 
+    script[startPC + 3] = 0;    /* B: immediate zero */
+    script[startPC + 5] = 0x43; /* Field variable < immediate */
+
+    actor.mCC_scriptPC = startPC;
+    fieldVars[3] = -1;
+    u32 unsignedVarMask = 0;
+    memcpy(header.m0_unsignedVarMask, &unsignedVarMask, sizeof(unsignedVarMask));
+    OP_JUMP_IF();
+    EXPECTF(actor.mCC_scriptPC == 12,
+            "signed -1 < 0: expected PC 12, got %u", (unsigned)actor.mCC_scriptPC);
+
+    actor.mCC_scriptPC = startPC;
+    fieldVars[3] = -1;
+    unsignedVarMask = 0x00000008;
+    memcpy(header.m0_unsignedVarMask, &unsignedVarMask, sizeof(unsignedVarMask));
+    OP_JUMP_IF();
+    EXPECTF(actor.mCC_scriptPC == jumpPC,
+            "unsigned 65535 < 0: expected PC %u, got %u",
+            (unsigned)jumpPC, (unsigned)actor.mCC_scriptPC);
+
+    testWaitTicks();
+    testItemAwardAtCapacity(0);
+    testItemAwardAtCapacity(1);
+
     if (failures) {
         return 1;
     }
-    printf("fieldflagbranchtest: set and clear predicates passed (%d checks)\n", checks);
+    printf("fieldflagbranchtest: predicates, WAIT ticks and item awards passed (%d checks)\n", checks);
     return 0;
 }

@@ -1,5 +1,6 @@
-// Exercise the production Search page without a window or device.
+// Exercise the production Search page without a GPU.
 #include "../options.cpp"
+#include "imgui_impl_sdl3.h"
 
 extern "C" void startKernel() { abort(); } // The fixture never starts the game.
 
@@ -9,6 +10,8 @@ bool searchTestImportReady();
 int searchTestImportCount();
 void finishSearchTestImport();
 void shaderPresetRows();
+int searchTestMenuFrame(SDL_Window* window);
+ImGuiID searchTestQueryId();
 }
 
 namespace {
@@ -18,6 +21,87 @@ int failures;
 void expect(bool ok, const char* description) {
     printf("%s: %s\n", ok ? "PASS" : "FAIL", description);
     failures += !ok;
+}
+
+void pushKey(SDL_Window* window, SDL_Scancode scancode, SDL_Keycode key,
+             bool down, SDL_Keymod mod = SDL_KMOD_NONE) {
+    SDL_Event event{};
+    event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    event.key.windowID = SDL_GetWindowID(window);
+    event.key.scancode = scancode;
+    event.key.key = key;
+    event.key.mod = mod;
+    event.key.down = down;
+    expect(SDL_PushEvent(&event), "queue SDL keyboard event");
+}
+
+void checkSearchShortcuts() {
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    expect(video, "initialize dummy SDL video");
+    if (!video) return;
+    SDL_Window* window = SDL_CreateWindow("F1 Search test", 1024, 768, SDL_WINDOW_HIDDEN);
+    expect(window != nullptr, "create dummy SDL window");
+    if (window) {
+        ImGuiContext* previous = ImGui::GetCurrentContext();
+        ImGui::SetCurrentContext(ImGui::CreateContext());
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+        unsigned char* pixels;
+        int width, height;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+        ImGui_ImplSDL3_InitForOther(window);
+        ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
+
+        using namespace menu;
+        searchTestMenuFrame(window);
+        pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, true, SDL_KMOD_LCTRL);
+        pushKey(window, SDL_SCANCODE_F, SDLK_F, true, SDL_KMOD_LCTRL);
+        expect(searchTestMenuFrame(window) == SEARCH, "Ctrl+F selects Search");
+        pushKey(window, SDL_SCANCODE_F, SDLK_F, false, SDL_KMOD_LCTRL);
+        pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, false);
+        searchTestMenuFrame(window); // Apply the input's focus request.
+        expect(searchTestMenuFrame(window) == SEARCH, "Search stays selected as capture settles");
+        const ImGuiID queryId = searchTestQueryId();
+        expect(queryId != 0 && ImGui::GetActiveID() == queryId && io.WantTextInput,
+               "the Search query owns text input");
+        expect(opt::query[0] == '\0', "the Search query starts empty");
+
+        pushKey(window, SDL_SCANCODE_E, SDLK_E, true);
+        expect(searchTestMenuFrame(window) == SEARCH, "E keydown keeps Search selected while editing");
+        expect(!ImGui::IsKeyDown(ImGuiKey_GamepadR1), "editing suppresses E's synthesized R1");
+        SDL_Event text{};
+        text.type = SDL_EVENT_TEXT_INPUT;
+        text.text.windowID = SDL_GetWindowID(window);
+        text.text.text = "e";
+        expect(SDL_PushEvent(&text), "queue SDL text input");
+        expect(searchTestMenuFrame(window) == SEARCH && strcmp(opt::query, "e") == 0,
+               "SDL text input inserts e while Search stays selected");
+        pushKey(window, SDL_SCANCODE_E, SDLK_E, false);
+        searchTestMenuFrame(window);
+
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
+        expect(searchTestMenuFrame(window) == SEARCH && ImGui::GetActiveID() != queryId,
+               "Escape ends query editing and keeps Search selected");
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+        searchTestMenuFrame(window);
+        expect(searchTestMenuFrame(window) == SEARCH && !io.WantTextInput,
+               "Search stays selected after text capture clears");
+        pushKey(window, SDL_SCANCODE_E, SDLK_E, true);
+        expect(searchTestMenuFrame(window) == PRESETS && ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false),
+               "fresh E synthesizes R1 and selects Presets after editing");
+        pushKey(window, SDL_SCANCODE_E, SDLK_E, false);
+        searchTestMenuFrame(window);
+
+        // Let the existing import probe exercise a fresh Search index.
+        opt::opened(false);
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        ImGui::SetCurrentContext(previous);
+        SDL_DestroyWindow(window);
+    }
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
 
 #ifdef XG_UI_SEARCH_SHADER_PROBE
@@ -186,6 +270,11 @@ void checkSearch() {
     expect(matched(CARDS, "Memory cards", "Backups"), "ordinary index: previous card versions -> Backups");
     frame(SEARCH, "system's sound driver");
     expect(matched(AUDIO, "Sound", "Output"), "ordinary index: system's sound driver -> Output");
+    frame(SEARCH, "queue may grow");
+    const auto& latencyResult = opt::firstMatch;
+    expect(latencyResult.set && latencyResult.section == AUDIO && latencyResult.submenu.empty() &&
+               latencyResult.group == "Sound" && latencyResult.label == "Latency ceiling",
+           "ordinary index: queue may grow -> Audio > Sound > Latency ceiling");
     frame(SEARCH, "tiling desktop");
     expect(matched(DISPLAY, "display\004Picture", "Window size"), "ordinary index: tiling desktop -> Window size");
     frame(SEARCH, "slangp presets");
@@ -194,6 +283,24 @@ void checkSearch() {
     expect(matched(PACKS, "Pack folders", "Texture pack"), "ordinary index: replacement draws -> Texture pack");
     frame(SEARCH, "gives way");
     expect(matched(DISPLAY, "Shaders", "Movie shader"), "ordinary index: gives way -> Movie shader");
+
+    constexpr char bugFixKey[] = "original_bug_fixes";
+    frame(SEARCH, bugFixKey);
+    const auto* bugFixRow = opt::entryFor(GAMEPLAY, "", "General", "Original-game bug fixes");
+    expect(bugFixRow && bugFixRow->keys == bugFixKey && matched(GAMEPLAY, "General", "Original-game bug fixes"),
+           "ordinary index: original_bug_fixes -> Gameplay > General > Original-game bug fixes");
+    const auto* bugFixes = opt::findSpec(bugFixKey);
+    expect(bugFixes && bugFixes->get && bugFixes->set, "Original-game bug fixes has spec callbacks");
+    if (bugFixes && bugFixes->get && bugFixes->set) {
+        expect(bugFixes->showNow() == "Off", "Original-game bug fixes starts Off");
+        expect(bugFixes->showDefault() == "Off", "Original-game bug fixes defaults to Off");
+        bugFixes->set(bugFixes->arg, 1);
+        expect(bugFixes->showNow() == "On", "Original-game bug fixes spec reads On after enabling");
+        expect(pcGameplayOriginalBugFixes() == 1, "Original-game bug fixes spec setter enables gameplay fixes");
+        opt::reset(bugFixKey);
+        expect(bugFixes->showNow() == "Off", "Original-game bug fixes spec reads Off after reset");
+        expect(pcGameplayOriginalBugFixes() == 0, "Original-game bug fixes reset disables gameplay fixes");
+    }
 
 #ifdef XG_UI_SEARCH_SHADER_PROBE
     const int unavailableEdits = visibleShaderEdits(0);
@@ -235,6 +342,7 @@ void checkSearch() {
 
 int main(int argc, char** argv) {
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_SETTINGS", "none", true);
+    SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_ORIGINAL_BUG_FIXES");
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_PACK_DIR", "none", true);
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -253,12 +361,16 @@ int main(int argc, char** argv) {
 
 #ifdef XG_UI_SEARCH_SHADER_PROBE
     const bool movieOnly = argc == 2 && strcmp(argv[1], "--movie-shader") == 0;
-    if (!movieOnly) checkSearch();
+    if (!movieOnly) {
+        checkSearchShortcuts();
+        checkSearch();
+    }
     // Run last so the scripted settings and shader state cannot affect Search.
     checkMovieShader();
 #else
     (void)argc;
     (void)argv;
+    checkSearchShortcuts();
     checkSearch();
 #endif
 

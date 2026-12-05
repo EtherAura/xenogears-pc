@@ -306,6 +306,10 @@ std::vector<Spec>& table() {
         fills, 3)
         .describe({N_("Beside a 4:3 picture in a wide frame (movies): black bars, the picture zoomed to the frame's width "
                       "(top and bottom cut), or the picture blurred.")});
+    static const char* const compassNames[] = {N_("Screen edge"), N_("4:3 frame"), N_("16:9 frame"), N_("21:9 frame")};
+    add("field_compass", N_("Field compass"), [](int) { return (int)pcFieldCompassAnchor(); },
+        [](int, int v) { keySet("field_compass", v); }, PC_FIELD_COMPASS_SCREEN_EDGE, compassNames,
+        IM_COUNTOF(compassNames)).mine = false;
     add("fullscreen", N_("Fullscreen"),
         [](int) {
             return presentWindow() != NULL && (SDL_GetWindowFlags(presentWindow()) & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
@@ -1200,7 +1204,7 @@ std::vector<Spec>& table() {
         [](int, int v) { pcGameplaySetHardMode(v); }, 0, difficulty)
         .describe({N_("Hard usually uses 2x enemy HP and 1.5x attack and ether, with boss, story and support exceptions. "
                       "Character starts and Gear equipment stay original. Battle changes apply when the next fight "
-                      "loads. Enemy stats & rewards below has a multiplier for each enemy stat.")});
+                      "loads. See Enemy stats below for individual multipliers.")});
     static const char* const statNames[] = {N_("Enemy HP"),      N_("Enemy attack"),        N_("Enemy ether"),
                                             N_("Enemy defence"), N_("Enemy ether defence"), N_("Enemy agility")};
     for (int stat = 0; stat < GAMEPLAY_ENEMY_STAT_COUNT && stat < 6; stat++) {

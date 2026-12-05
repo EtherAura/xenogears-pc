@@ -244,6 +244,10 @@ class CheckLinkTables(unittest.TestCase):
             r = subprocess.run([sys.executable, str(TOOL), "--reference-root", str(self.root), *args],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 2, args)
+            if args == ["--ver", "us"]:
+                self.assertRegex(r.stderr, r"(?m)^usage:")
+                self.assertIn("error: the following arguments are required: --tables", r.stderr)
+                self.assertEqual(r.stdout, "")
 
     def test_catches_disabled_or_weakened_scan(self):
         """The cases above depend on the checker's real scan: with it disabled, or with its minimum

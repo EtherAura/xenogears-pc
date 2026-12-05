@@ -16,6 +16,23 @@ struct ImGuiWindow;
 
 namespace menu {
 
+// Shared by the F1 loop and its CPU fixture.
+inline void feedNavButton(ImGuiIO& io, ImGuiKey key, bool down, bool& wasDown, bool quiet, bool swapped) {
+    if (down != wasDown && !quiet && !(swapped && down)) {
+        io.AddKeyEvent(key, down);
+    }
+    wasDown = down;
+}
+
+inline void setFrameTiming(ImGuiIO& io, float vblank) {
+    // One vblank a frame, whatever the clock did. The game's held direction
+    // repeats at age 32, then every 4 vblanks (src/main/pad.c). ImGui scales
+    // its navigation delay by 0.72 and its navigation repeat rate by 0.8.
+    io.DeltaTime = vblank;
+    io.KeyRepeatDelay = 31.5f * vblank / 0.72f;
+    io.KeyRepeatRate = 4.0f * vblank / 0.80f;
+}
+
 // The sections (Search finds a row in any of them). The commands' arc lists them in this order
 // before a game runs; in one, Save states and Memory cards come first (menu.cpp arcOrder).
 enum Section {

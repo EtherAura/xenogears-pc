@@ -611,7 +611,10 @@ xg_port_test(fieldactiontest src/game/field/test/fieldactiontest.c
 
 # Field-script flag predicates with the real opcode and operand readers.
 xg_gameplay_code(fieldflagbranch_code "${XG_GAME_ROOT}/src/field/f_800A19B0.c"
-    "${XG_GAME_ROOT}/src/field/f_800AA9DC.c")
+    "${XG_GAME_ROOT}/src/field/f_800AA9DC.c"
+    "${XG_GAME_ROOT}/src/field/f_8009DA1C.c"
+    "${XG_GAME_ROOT}/src/field/f_80096214.c"
+    "${XG_GAME_ROOT}/src/field/f_80091944.c")
 xg_port_test(fieldflagbranchtest src/game/field/test/fieldflagbranchtest.c
     $<TARGET_OBJECTS:fieldflagbranch_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
@@ -647,14 +650,22 @@ xg_port_test(gameplay_menuitemrecipienttest src/system/test/menuitemrecipienttes
     $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
-# Consumable picker confirm and cancel with synthetic items and party state.
+# Field Item list and consumable picker with synthetic items and party state.
 xg_gameplay_code(gameplay_menuitempicker_code "${XG_GAME_ROOT}/src/menu/m_801D9F98.c"
-    "${XG_GAME_ROOT}/src/menu/m_801E3088.c" "${XG_GAME_ROOT}/src/menu/m_801C65F4.c")
+    "${XG_GAME_ROOT}/src/menu/m_801E3088.c" "${XG_GAME_ROOT}/src/menu/m_801C65F4.c"
+    "${XG_GAME_ROOT}/src/menu/m_801E0F78.c" "${XG_GAME_ROOT}/src/menu/m_801DBE54.c")
 xg_port_test(gameplay_menuitempickertest src/system/test/menuitempickertest.c
     $<TARGET_OBJECTS:gameplay_menuitempicker_code> $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
     PORT src/system/pwmenu.c
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
-    -Wl,--wrap=menuDraw -Wl,--wrap=iniMenuContext364And380 -Wl,--wrap=processLoadSaveMenuSub7Sub0)
+    -Wl,--wrap=menuDraw -Wl,--wrap=iniMenuContext364And380 -Wl,--wrap=processLoadSaveMenuSub7Sub0
+    -Wl,--wrap=initItemMenu -Wl,--wrap=setupItemMenuSelection)
+
+# Party Change second confirmation with synthetic active and reserve rosters.
+xg_gameplay_code(gameplay_menupartyswap_code "${XG_GAME_ROOT}/src/menu_party/pt_801C5018.c")
+xg_port_test(gameplay_menupartyswaptest src/system/test/menupartyswaptest.c
+    $<TARGET_OBJECTS:gameplay_menupartyswap_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
 # On-foot weapon candidate eligibility with synthetic inventory and equipment.
 xg_gameplay_code(gameplay_equipcandidates_code "${XG_GAME_ROOT}/src/menu/m_801DE29C.c"
@@ -677,14 +688,15 @@ xg_gameplay_code(gameplay_pwb_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/
     "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/pwb_battle.c")
 set(XG_PW_TEST_PORT src/system/perfectworks.c src/system/pwsig.c)
 
-# Enemy stats at battle load, native HP damage/healing, turn timing, and Attack and Item targets.
+# Enemy stats at battle load, native HP damage/healing, turn timing, Attack and Item targets, and Ether admission.
 xg_gameplay_code(gameplay_combat_code "${XG_GAME_ROOT}/src/battle_loader/bld_801E4048.c"
     "${XG_GAME_ROOT}/src/battle/b_80085350.c" "${XG_GAME_ROOT}/src/battle/b_80089B50.c"
     "${XG_GAME_ROOT}/src/battle/b_80079674.c" "${XG_GAME_ROOT}/src/battle/b_800769E8.c"
     "${XG_GAME_ROOT}/src/battle/b_80070E2C.c" "${XG_GAME_ROOT}/src/battle/b_800941A4.c"
     "${XG_GAME_ROOT}/src/battle/b_80083FF4.c" "${XG_GAME_ROOT}/src/battle/b_80080AE4.c")
 if(NOT WIN32)
-    target_sources(gameplay_combat_code PRIVATE "${XG_GAME_ROOT}/src/battle/b_8008B478.c")
+    target_sources(gameplay_combat_code PRIVATE "${XG_GAME_ROOT}/src/battle/b_8008B478.c"
+        "${XG_GAME_ROOT}/src/battle/b_8008AC88.c")
 endif()
 xg_gameplay_test(gameplay_combattest SOURCES src/system/test/combattest.c PORT ${XG_PW_TEST_PORT}
     GAME gameplay_combat_code gameplay_pwb_code HOST src/gte/libgte.c)
@@ -692,7 +704,11 @@ if(NOT WIN32)
     target_link_options(gameplay_combattest PRIVATE -Wl,--wrap=rand
         -Wl,--wrap=freeBattleVar1_AE -Wl,--wrap=freeBattleVar1_96
         -Wl,--wrap=removeTargetSelectionCursors -Wl,--wrap=removeBillyWindow
-        -Wl,--wrap=battleRenderDebugAndMain)
+        -Wl,--wrap=battleRenderDebugAndMain -Wl,--wrap=abilitySelectTarget
+        -Wl,--wrap=performAttack -Wl,--wrap=updateGearHudFuel
+        -Wl,--wrap=updateTargetSelectionMarkerSub1 -Wl,--wrap=cancelJumpAnim
+        -Wl,--wrap=battleSoundEffect -Wl,--wrap=battleInitPoly4
+        -Wl,--wrap=loadImageSync -Wl,--wrap=battleSetupStringInPolyFT4Large)
 endif()
 
 # EXP and gold on the result screen.
@@ -925,9 +941,10 @@ set(XG_IMGUI_TEST_SOURCES "${XG_IMGUI_DIR}/imgui.cpp" "${XG_IMGUI_DIR}/imgui_dra
 xg_port_test(ui_motiontest src/ui/test/motiontest.cpp src/ui/motion.cpp ${XG_IMGUI_TEST_SOURCES} CXX
     INCLUDES "${XG_IMGUI_DIR}")
 xg_port_test(ui_f1_pagetest src/ui/test/f1_pagetest.cpp ${XG_IMGUI_TEST_SOURCES} CXX
-    INCLUDES "${XG_IMGUI_DIR}")
-xg_port_test(ui_skintest src/ui/test/skintest.cpp src/ui/skin.cpp ${XG_IMGUI_TEST_SOURCES} CXX
-    PORT src/system/settings.c INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
+    INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
+xg_port_test(ui_skintest src/ui/test/skintest.cpp src/ui/skin.cpp ${XG_IMGUI_TEST_SOURCES}
+    "${XG_IMGUI_DIR}/backends/imgui_impl_sdl3.cpp" CXX
+    PORT src/system/settings.c INCLUDES "${XG_IMGUI_DIR}" "${XG_IMGUI_DIR}/backends" LIBS SDL3::SDL3)
 # The first-run question and its real settings, with no window, device or fetch.
 xg_port_test(updatequestiontest src/ui/test/updatequestiontest.cpp src/ui/updates.cpp
     ${XG_IMGUI_TEST_SOURCES} CXX DEFINES XG_UPDATER=1
@@ -942,6 +959,8 @@ endif()
 xg_port_test(ui_textwraptest src/ui/test/textwraptest.cpp src/ui/textwrap.cpp CXX)
 xg_port_test(ui_legend_inputtest src/ui/test/legend_inputtest.cpp CXX)
 xg_port_test(ui_state_slot_actionstest src/ui/test/state_slot_actionstest.cpp CXX)
+xg_port_test(ui_shader_presettest src/ui/test/shader_presettest.cpp CXX
+    PORT src/system/settings.c LIBS SDL3::SDL3)
 
 target_include_directories(ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_IMGUI_DIR}" "${XG_IMGUI_DIR}/backends"
     "${CMAKE_BINARY_DIR}/gen" "${XG_GAME_ROOT}/include")
@@ -1427,14 +1446,14 @@ endif()
 target_link_libraries(${XG_GAME_TARGET} PRIVATE SDL3::SDL3 m ${XG_GLSLANG_LIBS} ${XG_DAV1D_LIBS})
 # Use the production menu and platform, with a headless entry point. The
 # fixture includes options.cpp to inspect the index without a public test API.
-xg_port_test(ui_searchtest src/ui/test/searchtest.cpp src/ui/sections.cpp
+xg_port_test(ui_searchtest src/ui/test/searchtest.cpp src/ui/menu.cpp src/ui/sections.cpp
     "$<FILTER:$<TARGET_OBJECTS:platform>,EXCLUDE,/src/main\\.c\\.(o|obj)$>"
-    "$<FILTER:$<TARGET_OBJECTS:ui>,EXCLUDE,/(options|sections)\\.cpp\\.(o|obj)$>"
+    "$<FILTER:$<TARGET_OBJECTS:ui>,EXCLUDE,/(menu|options|sections)\\.cpp\\.(o|obj)$>"
     ${XG_MODULE_OBJECTS} $<TARGET_OBJECTS:game_generated>
     CXX INCLUDES "${XG_IMGUI_DIR}" "${CMAKE_BINARY_DIR}/gen")
 target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_TEST $<TARGET_PROPERTY:ui,COMPILE_DEFINITIONS>)
 target_include_directories(ui_searchtest PRIVATE $<TARGET_PROPERTY:ui,INCLUDE_DIRECTORIES>)
-target_link_libraries(ui_searchtest PRIVATE $<TARGET_PROPERTY:${XG_GAME_TARGET},LINK_LIBRARIES>)
+target_link_libraries(ui_searchtest PRIVATE Vulkan::Headers $<TARGET_PROPERTY:${XG_GAME_TARGET},LINK_LIBRARIES>)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_SHADER_PROBE)
     target_link_options(ui_searchtest PRIVATE

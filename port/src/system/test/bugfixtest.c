@@ -165,6 +165,58 @@ static int testAccessoryBlankConfirm(void) {
     puts("US one-member accessory blank confirm: empty slot and one accessory returned");
     return 0;
 }
+
+#ifdef PLATFORM_PC
+static int testAccessorySingletonConfirm(void) {
+    enum { DISPLACED = 7, CANDIDATE = 10, BYSTANDER = 11, ACCESSORY_KIND = 2 };
+    MenuContext_330 itemData = {0};
+    MenuContext_360 equipment = {0};
+    MenuContext_33C drawFlags = { .m30_partyMemberId = {0, 0xFF, 0xFF} };
+    MenuContext fixture = {
+        .m330_itemData = &itemData,
+        .m360_equipment = &equipment,
+        .m33C_drawFlags = &drawFlags,
+    };
+    MenuContext* savedMenu = gMenuContext;
+    GameState savedState = gameState;
+    u8 savedCandidate = equipCandidateIds[1];
+    GameStateCharacter* character = &gameState.m26C_party[0];
+    const u8 initialAccessories[] = {8, DISPLACED, 9};
+    const u8 expectedAccessories[] = {8, CANDIDATE, 9};
+    const u8 expectedIds[sizeof(gameState.m1EC8_inventory2Ids)] = {0, BYSTANDER, DISPLACED};
+    const u8 expectedCounts[sizeof(gameState.m1E00_inventory2Counts)] = {0, 4, 1};
+
+    CHECK(!pcGameplayOriginalBugFixes());
+    gMenuContext = &fixture;
+    memset(&gameState, 0, sizeof(gameState));
+    memcpy(gameState.m1D34_currentParty, drawFlags.m30_partyMemberId,
+           sizeof(gameState.m1D34_currentParty));
+    gameState.m1D30_partyMemberBitField = 1;
+    memcpy(character->m74_accessorySlots, initialAccessories, sizeof(initialAccessories));
+    gameState.m1EC8_inventory2Ids[0] = CANDIDATE;
+    gameState.m1E00_inventory2Counts[0] = 1;
+    gameState.m1EC8_inventory2Ids[1] = BYSTANDER;
+    gameState.m1E00_inventory2Counts[1] = 4;
+
+    backupEquipment(0, 0);
+    equipCandidateIds[1] = CANDIDATE; /* The first item follows the leading blank. */
+    setEquipmentSlotItem(0, ACCESSORY_KIND, 0, 1, 0, 0);
+    swapEquippedItem(0, ACCESSORY_KIND, 0, 0);
+    int equippedMatch = !memcmp(character->m74_accessorySlots, expectedAccessories, sizeof(expectedAccessories));
+    int idsMatch = !memcmp(gameState.m1EC8_inventory2Ids, expectedIds, sizeof(expectedIds));
+    int countsMatch = !memcmp(gameState.m1E00_inventory2Counts, expectedCounts, sizeof(expectedCounts));
+
+    equipCandidateIds[1] = savedCandidate;
+    gameState = savedState;
+    gMenuContext = savedMenu;
+
+    CHECK(equippedMatch);
+    CHECK(idsMatch);
+    CHECK(countsMatch);
+    puts("US singleton accessory confirm: middle slot replaced, displaced item returned to first empty entry");
+    return 0;
+}
+#endif
 #endif
 
 static int testFieldItemHealingOff(void) {
@@ -535,6 +587,7 @@ static int testShopCursor(void) {
 }
 
 #ifdef PLATFORM_PC
+u8 quoteShopBuyRow(s32 row, s32 gold, s32* price);
 void completeShopPurchase(u32 gold);
 void shop_completeShopSale(u32 gold, u8* ids, u8* counts, s32 count,
                            u8* invIds, u8* invCounts, u8* kinds, u8 fromInventory, u8 character);
@@ -543,6 +596,51 @@ void shop_completeShopSale(u32 gold, u8* ids, u8* counts, s32 count,
 void playSoundEffect(s32 id) {
     fprintf(stderr, "Unexpected shop sound request: %d\n", id);
     abort();
+}
+
+static int checkConsumableQuotes(s32 row) {
+    const s32 remainingGold[] = {7, 6};
+    const u8 expectedFlags[] = {0x80, 0};
+    const s32 savedGold = gameState.m1924_gold;
+    u8 savedIds[sizeof(gameState.m2026_inventory0Ids)];
+    u8 savedCounts[sizeof(gameState.m1F90_inventory0Counts)];
+    memcpy(savedIds, gameState.m2026_inventory0Ids, sizeof(savedIds));
+    memcpy(savedCounts, gameState.m1F90_inventory0Counts, sizeof(savedCounts));
+
+    for (int i = 0; i < 2; i++) {
+        s32 price = 0;
+        CHECK(quoteShopBuyRow(row, remainingGold[i], &price) == expectedFlags[i]);
+        CHECK(price == 7);
+        CHECK(gameState.m1924_gold == savedGold);
+        CHECK(memcmp(gameState.m2026_inventory0Ids, savedIds, sizeof(savedIds)) == 0);
+        CHECK(memcmp(gameState.m1F90_inventory0Counts, savedCounts, sizeof(savedCounts)) == 0);
+    }
+    return 0;
+}
+
+static int testConsumableQuote(void) {
+    enum { ROW = 3, ITEM_ID = 17, CONSUMABLE_KIND = 2 };
+    MenuUsableItem items[ITEM_ID + 1] = { [ITEM_ID] = { .m2_price = 7 } };
+    MenuContext_330 itemData = { .m1C_usableItems = items };
+    MenuShop shop = {0};
+    MenuContext fixture = { .m330_itemData = &itemData, .m450_shop = &shop };
+    MenuContext* savedMenu = gMenuContext;
+    GameState savedState = gameState;
+
+    fixture.m1E30_shopItemIds[ROW] = ITEM_ID;
+    fixture.m1E60_shopItemKinds[ROW] = CONSUMABLE_KIND;
+    gMenuContext = &fixture;
+    memset(gameState.m2026_inventory0Ids, 0, sizeof(gameState.m2026_inventory0Ids));
+    memset(gameState.m1F90_inventory0Counts, 0, sizeof(gameState.m1F90_inventory0Counts));
+    gameState.m2026_inventory0Ids[0] = ITEM_ID;
+    gameState.m1F90_inventory0Counts[0] = 2;
+    gameState.m1924_gold = 7;
+
+    int failed = checkConsumableQuotes(ROW);
+
+    gameState = savedState;
+    gMenuContext = savedMenu;
+    return failed;
 }
 
 static int runConsumablePurchase(MenuShop* shop) {
@@ -1483,6 +1581,9 @@ int main(int argc, char** argv) {
         CHECK(testAccessoryPreview() == 0);
 #if !VERSION_JP
         CHECK(testAccessoryBlankConfirm() == 0);
+#ifdef PLATFORM_PC
+        CHECK(testAccessorySingletonConfirm() == 0);
+#endif
 #endif
         CHECK(testFrameRepairFuelCost() == 0);
 #endif
@@ -1572,6 +1673,7 @@ int main(int argc, char** argv) {
         CHECK(testDeusCamera() == 0);
         CHECK(testShopCursor() == 0);
 #ifdef PLATFORM_PC
+        CHECK(testConsumableQuote() == 0);
         CHECK(testConsumablePurchase() == 0);
         CHECK(testConsumableSales() == 0);
 #endif

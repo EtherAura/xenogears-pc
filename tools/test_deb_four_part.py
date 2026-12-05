@@ -1,4 +1,4 @@
-"""Stage synthetic inputs through the shared Debian and Arch install rules."""
+"""Stage synthetic inputs through the shared Debian, Arch and Gentoo install rules."""
 
 import io
 import subprocess
@@ -98,6 +98,12 @@ include("{(deb.ROOT / "port/cmake/deb.cmake").as_posix()}")
         self.assertEqual(self.failures(files, need), [])
 
     def test_arch_install(self):
+        self.check_install("arch")
+
+    def test_gentoo_install(self):
+        self.check_install("gentoo")
+
+    def check_install(self, kind):
         cases = (
             ("ON", "ON", BASE_SCHEMAS | JP_SCHEMAS),
             ("OFF", "ON", BASE_SCHEMAS),
@@ -105,7 +111,7 @@ include("{(deb.ROOT / "port/cmake/deb.cmake").as_posix()}")
         )
         for both_releases, schema_flag, expected_names in cases:
             with self.subTest(both_releases=both_releases, schemas=schema_flag):
-                files, _ = self.stage_install("US", both_releases, schemas=schema_flag, kind="arch")
+                files, _ = self.stage_install("US", both_releases, schemas=schema_flag, kind=kind)
                 self.assertEqual({file for file in files if file.startswith("usr/bin/")},
                                  {"usr/bin/xenogears"})
                 schemas = {(SCHEMA_DIR / name).as_posix() for name in expected_names}

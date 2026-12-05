@@ -64,6 +64,27 @@ class CheckBssTests(unittest.TestCase):
             "check_bss: 2 modules, 1 problems",
         ])
 
+    def test_jp_same_object_has_distinct_bss_and_sbss_placements(self):
+        config_path = self.root / "config" / "jp" / "alpha.yaml"
+        with config_path.open("a", encoding="utf-8") as config:
+            config.write("      - {type: .sbss, name: state, vram: 0x2010}\n")
+
+        map_path = self.map_path("jp", "alpha")
+        bss_row = map_path.read_text(encoding="utf-8")
+        sbss_row = " .sbss {} 0x4 build/jp/src/alpha/state.c.o\n"
+        map_path.write_text(bss_row + sbss_row.format("0x00002010"), encoding="utf-8")
+        status, lines = self.run_checker("jp", "alpha")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines, ["check_bss: 1 modules, every C .sbss/.bss where its yaml puts it"])
+
+        map_path.write_text(bss_row + sbss_row.format("0x00002000"), encoding="utf-8")
+        status, lines = self.run_checker("jp", "alpha")
+        self.assertEqual(status, 1)
+        self.assertEqual(lines, [
+            "jp alpha: alpha/state.c .sbss at 0x00002000 (size 0x4): expected 0x00002010",
+            "check_bss: 1 modules, 1 problems",
+        ])
+
     def test_jp_nonzero_row_without_placement_fails_with_another_module_passing(self):
         with self.map_path("jp", "beta").open("a", encoding="utf-8") as link_map:
             link_map.write(" .sbss 0x00002104 0x4 build/jp/src/beta/extra.c.o\n")
@@ -71,6 +92,43 @@ class CheckBssTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(lines, [
             "jp beta: beta/extra.c .sbss at 0x00002104 (size 0x4): no subsegment places it",
+            "check_bss: 2 modules, 1 problems",
+        ])
+
+    def test_jp_zero_length_sbss_row_without_placement_is_ignored(self):
+        map_path = self.map_path("jp", "beta")
+        extra_row = " .sbss 0x00002104 {} build/jp/src/beta/extra.c.o\n"
+        with map_path.open("a", encoding="utf-8") as link_map:
+            link_map.write(extra_row.format("0x0"))
+        status, lines = self.run_checker("jp", "beta")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines, ["check_bss: 1 modules, every C .sbss/.bss where its yaml puts it"])
+
+        map_text = map_path.read_text(encoding="utf-8")
+        map_path.write_text(
+            map_text.replace(extra_row.format("0x0"), extra_row.format("0x4")),
+            encoding="utf-8",
+        )
+        status, lines = self.run_checker("jp", "beta")
+        self.assertEqual(status, 1)
+        self.assertEqual(lines, [
+            "jp beta: beta/extra.c .sbss at 0x00002104 (size 0x4): no subsegment places it",
+            "check_bss: 1 modules, 1 problems",
+        ])
+
+    def test_named_module_skips_failing_unselected_map(self):
+        self.map_path("jp", "beta").write_text(
+            " .sbss 0x00002104 0x4 build/jp/src/beta/state.c.o\n",
+            encoding="utf-8",
+        )
+        status, lines = self.run_checker("jp", "alpha")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines, ["check_bss: 1 modules, every C .sbss/.bss where its yaml puts it"])
+
+        status, lines = self.run_checker("jp")
+        self.assertEqual(status, 1)
+        self.assertEqual(lines, [
+            "jp beta: beta/state.c .sbss at 0x00002104 (size 0x4): expected 0x00002100",
             "check_bss: 2 modules, 1 problems",
         ])
 

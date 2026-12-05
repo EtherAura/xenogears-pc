@@ -55,13 +55,18 @@ int main(int argc, char** argv) {
     char path[1200]; snprintf(path, sizeof(path), "%s/dialogue.ini", argv[1]);
     testSetEnv("XG_SETTINGS", path);
     if (!strcmp(argv[2], "write")) {
-        static const char seeded[] = "; Keep this note\n\nfuture_option=alpha=beta\ntext_speed=2\n";
+        static const char seeded[] =
+            "; Keep this note\n\nfuture_option=alpha=beta\ntext_speed=08\n"
+            "text_auto_advance=0x3\ndialogue_test_overflow=4294967299\n"
+            "window_width=800\nwindow_height=600\nwindow_width=1024\n";
         CHECK(SDL_SaveFile(path, seeded, sizeof seeded - 1));
-        CHECK(pcGameplayTextSpeed() == 2);
+        CHECK(pcGameplayTextSpeed() == 8);
+        CHECK(pcGameplayTextAutoAdvance() == 3);
+        CHECK(settingsInt("dialogue_test_overflow", 7) == 7);
         pcGameplaySetTextSpeed(0);
         pcGameplaySetTextHold(1);
-        pcGameplaySetTextAutoAdvance(3);
-        CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() == 1 && pcGameplayTextAutoAdvance() == 3);
+        pcGameplaySetTextAutoAdvance(4);
+        CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() == 1 && pcGameplayTextAutoAdvance() == 4);
 
         char tmp[sizeof path + sizeof ".tmp"];
         snprintf(tmp, sizeof(tmp), "%s.tmp", path);
@@ -80,10 +85,14 @@ int main(int argc, char** argv) {
         CHECK(failedSave == 0);
         CHECK(unchanged);
         CHECK(removed);
+        CHECK(settingsInt("window_width", 0) == 1024);
+        settingsSet("window_width", "1280");
         CHECK(settingsSave() == 1);
     } else if (!strcmp(argv[2], "read")) {
-        CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() == 1 && pcGameplayTextAutoAdvance() == 3);
+        CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() == 1 && pcGameplayTextAutoAdvance() == 4);
         CHECK(settingsGet("text_speed") && !strcmp(settingsGet("text_speed"), "instant"));
+        CHECK(settingsInt("window_width", 0) == 1280);
+        CHECK(settingsInt("window_height", 0) == 600);
         static const char preserved[] = "; Keep this note\n\nfuture_option=alpha=beta\n";
         size_t savedSize;
         void* saved = SDL_LoadFile(path, &savedSize);

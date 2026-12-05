@@ -222,6 +222,27 @@ int main(int argc, char** argv) {
         CHECK(draws == 1 && worldmapEncounterTimer == 384 && worldmapEncounterCountdowns[0] == 32767 % 384);
         gameState.m1834_vehicleMode = 0; initWorldmapEncounterTimers(); CHECK(worldmapEncounterPeriod == 384);
         gameState.m1834_vehicleMode = 0x4000; initWorldmapEncounterTimers(); CHECK(worldmapEncounterPeriod == 768);
+
+        /* Both timers reach zero, but only the first due trigger is consumed. */
+        rate(100);
+        field();
+        op9DVar1.m118_encounterCount = 2;
+        op9DVar1.m11C_encounterTriggerTimes[0] = 1;
+        op9DVar1.m11C_encounterTriggerTimes[1] = 1;
+        memset(encounterProbabilityWeight, 0, sizeof(encounterProbabilityWeight));
+        encounterProbabilityWeight[3] = 10;
+        encounterProbabilityWeight[9] = 20;
+        op9DVar1.mEC_encounterMusicIds[3] = 31;
+        op9DVar1.mEC_encounterMusicIds[9] = 91;
+        requestedBattleConfig = 7;
+
+        /* The rand stub gives roll 30, selecting config 9. */
+        checkForRandomEncounter();
+        CHECK(op9DVar1.m11C_encounterTriggerTimes[0] == 0xFFFF);
+        CHECK(op9DVar1.m11C_encounterTriggerTimes[1] == 0);
+        CHECK(draws == 1 && refills == 0 && battles == 1);
+        CHECK(requestedBattleConfig == 9 && op9DVar1.m10C_battleMusicId == 91);
+        CHECK(playMusicAuthorized == 0 && bBattleSequenceInitialized == 1);
 #endif
     }
     printf("gameplay %s: %d checks passed\n", argv[2], checks);

@@ -150,7 +150,7 @@ class Wiring(unittest.TestCase):
             "debug only": ('if [ "$HAS_ARM64" = 1 ]; then', 'if [ "$HAS_ARM64" = 1 ] && [ "$VARIANT" = debug ]; then'),
             "x86_64 guard": (ABI_TEST, 'HAS_ARM64=0'),
             "other readelf": (READELF_DEF, 'READELF=llvm-readelf'),
-            "payload dropped": ('        "$PY" tools/payloadcheck.py', '        : tools/payloadcheck.py'),
+            "payload dropped": ('"$PY" tools/payloadcheck.py', ': tools/payloadcheck.py'),
             "signature dropped": ('| grep true', ''),
         }
         for name, (old, new) in mutations.items():
@@ -204,6 +204,89 @@ class ArgumentParsing(unittest.TestCase):
             self.assertEqual(result.stdout, "")
             self.assertFalse(marker.exists(), "builder reached realpath setup")
             self.assertFalse(out.exists(), "builder created its output directory")
+
+
+class NativeAudits(unittest.TestCase):
+    def test_parallel_distribution_audits_gate_all_game_staging(self):
+        for failure in ("", "payload", "schema"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory(prefix="xg-android-audits-") as tmp:
+                root = Path(tmp)
+
+                def put(name, text="", executable=False):
+                    path = root / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(text)
+                    if executable:
+                        path.chmod(0o755)
+                    return path
+
+                builder = put("tools/build_android.sh", SCRIPT.read_text())
+                put("build/pc/sources.cmake")
+                put("sdl/CMakeLists.txt")
+                put("gradle", "#!/bin/sh\nexit 92\n", executable=True)
+                sdk = "sdk/ndk/fixture"
+                put(f"{sdk}/build/cmake/android.toolchain.cmake")
+                put(f"{sdk}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so")
+                sdl = "build/android/sdl3-x86_64"
+                put(f"{sdl}/lib/cmake/SDL3/SDL3Config.cmake")
+                put(f"{sdl}/lib/libSDL3.so")
+                put(f"{sdl}/.xg-stamp", f"source {root / 'sdl'}\n")
+                put("bin/cmake", """\
+#!/bin/sh
+set -eu
+[ "$1" = --build ] || exit 0
+region=${2##*-}
+mkdir -p "$2"
+touch "$2/libxenogears-$region.so" "$2/libxenogears-$region.xgschema" "$2/libxgloader.so"
+""", executable=True)
+                put("tools/payloadcheck.py", """\
+import os
+import sys
+import time
+from pathlib import Path
+
+assert sys.argv[1] == "--dist"
+region = Path(sys.argv[-1]).stem.rsplit("-", 1)[1]
+other = {"us": "jp", "jp": "us"}[region]
+Path("payload-" + region).touch()
+deadline = time.monotonic() + 5
+while not Path("payload-" + other).exists():
+    if time.monotonic() >= deadline:
+        sys.exit("the other audit did not run concurrently")
+    time.sleep(0.01)
+if region == "jp" and os.environ["FIXTURE_FAILURE"] == "payload":
+    sys.exit("fixture payload refusal")
+""")
+                put("tools/state_schema.py", """\
+import os
+import sys
+from pathlib import Path
+
+assert sys.argv[-1] == "--portable"
+region = Path(sys.argv[2]).stem.rsplit("-", 1)[1]
+Path("schema-" + region).touch()
+if region == "jp" and os.environ["FIXTURE_FAILURE"] == "schema":
+    sys.exit("fixture schema refusal")
+""")
+                env = {**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "HOME": str(root),
+                       "ANDROID_HOME": str(root / "sdk"), "XG_NDK_VERSION": "fixture",
+                       "XG_GRADLE": str(root / "gradle"), "XG_SDL3_SOURCE": str(root / "sdl"),
+                       "XG_ANDROID_OUT": str(root / "build/android"), "XG_YIELD_JOBS": "2",
+                       "FIXTURE_FAILURE": failure}
+                result = subprocess.run(
+                    ["bash", str(builder), "--release", "--native-only", "--abi", "x86_64", "--engine", "original"],
+                    cwd=root, env=env, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, bool(failure), result.stdout + result.stderr)
+                self.assertTrue((root / "schema-us").exists())
+                self.assertEqual((root / "schema-jp").exists(), failure != "payload")
+                if failure:
+                    self.assertIn("fixture " + failure + " refusal", result.stdout)
+                for region in ("us", "jp"):
+                    self.assertEqual((root / f"build/android/jniLibs/x86_64/libxenogears-{region}.so").exists(),
+                                     not failure)
+                    schema = root / f"build/android/apk-assets/x86_64/schemas/x86_64/libxenogears-{region}.xgschema"
+                    self.assertEqual(schema.exists(), not failure)
 
 
 class Snippets(unittest.TestCase):

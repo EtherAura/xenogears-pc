@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import CalledProcessError, CompletedProcess
 from unittest.mock import call, patch
 
 import progress
@@ -67,6 +67,141 @@ class ProgressTests(unittest.TestCase):
                 [str(progress.READELF), "-sW", str(jp_elf)],
                 capture_output=True, text=True, check=True,
             )
+
+    def test_default_json_mixed_verification(self):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            root = Path(scratch)
+            config = root / "config"
+            config.mkdir()
+            (config / "handwritten.yaml").write_text("{}\n", encoding="utf-8")
+
+            us_elf = root / "build/us/alpha.elf"
+            jp_elf = root / "build/jp/alpha.elf"
+            for elf in (us_elf, jp_elf):
+                elf.parent.mkdir(parents=True)
+                elf.touch()
+            us_elf.with_suffix(".ok").touch()
+
+            symbols = {us_elf: "1: 00000000 16 FUNC GLOBAL DEFAULT 1 us_func\n"}
+
+            def readelf(args, **kwargs):
+                return CompletedProcess(args, 0, stdout=symbols[Path(args[-1])])
+
+            stdout = io.StringIO()
+            with patch.object(progress, "ROOT", root), patch.object(
+                sys, "argv", ["progress.py", "--json"]
+            ), patch.object(
+                progress.subprocess, "run", side_effect=readelf
+            ) as run, redirect_stdout(stdout):
+                self.assertEqual(progress.main(), 0)
+
+            report = json.loads(stdout.getvalue())
+            self.assertEqual(set(report), {"us", "jp"})
+            self.assertEqual(set(report["us"]), {"alpha"})
+            us_module = report["us"]["alpha"]
+            self.assertIs(us_module["verified"], True)
+            self.assertEqual(us_module["code"], 16)
+            self.assertEqual(us_module["code_matched"], 16)
+            self.assertEqual(report["jp"], {"alpha": {"verified": False}})
+            self.assertIs(report["jp"]["alpha"]["verified"], False)
+            run.assert_called_once_with(
+                [str(progress.READELF), "-sW", str(us_elf)],
+                capture_output=True, text=True, check=True,
+            )
+
+    def test_verified_module_excludes_external_functions(self):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            root = Path(scratch)
+            config = root / "config"
+            config.mkdir()
+            (config / "handwritten.yaml").write_text("{}\n", encoding="utf-8")
+
+            elf = root / "build/us/symbol_sections.elf"
+            elf.parent.mkdir(parents=True)
+            elf.touch()
+            elf.with_suffix(".ok").touch()
+            readelf_argv = [str(progress.READELF), "-sW", str(elf)]
+            symbols = (
+                "1: 00000000 16 FUNC GLOBAL DEFAULT   1 defined_func\n"
+                "2: 00000000  8 FUNC GLOBAL DEFAULT ABS absolute_func\n"
+                "3: 00000000  0 FUNC GLOBAL DEFAULT UND undefined_func\n"
+            )
+
+            stdout = io.StringIO()
+            with patch.object(progress, "ROOT", root), patch.object(
+                sys, "argv", ["progress.py", "us", "--json"]
+            ), patch.object(
+                progress.subprocess, "run",
+                return_value=CompletedProcess(readelf_argv, 0, stdout=symbols),
+            ) as run, redirect_stdout(stdout):
+                self.assertEqual(progress.main(), 0)
+
+            run.assert_called_once_with(
+                readelf_argv, capture_output=True, text=True, check=True,
+            )
+            module = json.loads(stdout.getvalue())["us"]["symbol_sections"]
+            self.assertIs(module["verified"], True)
+            self.assertEqual(module["functions"], 1)
+            self.assertEqual(module["functions_matched"], 1)
+            self.assertEqual(module["code"], 16)
+            self.assertEqual(module["code_matched"], 16)
+
+    def test_verified_module_readelf_failure_and_empty_output(self):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            root = Path(scratch)
+            config = root / "config"
+            config.mkdir()
+            (config / "handwritten.yaml").write_text("{}\n", encoding="utf-8")
+
+            elf = root / "build/us/empty_symbols.elf"
+            elf.parent.mkdir(parents=True)
+            elf.touch()
+            elf.with_suffix(".ok").touch()
+            readelf_argv = [str(progress.READELF), "-sW", str(elf)]
+            failure = CalledProcessError(1, readelf_argv, output="")
+
+            with patch.object(progress, "ROOT", root), patch.object(
+                sys, "argv", ["progress.py", "us", "--json"]
+            ):
+                stdout = io.StringIO()
+                with patch.object(
+                    progress.subprocess, "run", side_effect=failure
+                ) as run, redirect_stdout(stdout), self.assertRaises(
+                    CalledProcessError
+                ) as raised:
+                    progress.main()
+
+                self.assertIs(raised.exception, failure)
+                self.assertEqual(stdout.getvalue(), "")
+                run.assert_called_once_with(
+                    readelf_argv, capture_output=True, text=True, check=True,
+                )
+
+                stdout = io.StringIO()
+                with patch.object(
+                    progress.subprocess, "run",
+                    return_value=CompletedProcess(readelf_argv, 0, stdout=""),
+                ) as run, redirect_stdout(stdout):
+                    self.assertEqual(progress.main(), 0)
+
+                run.assert_called_once_with(
+                    readelf_argv, capture_output=True, text=True, check=True,
+                )
+                module = json.loads(stdout.getvalue())["us"]["empty_symbols"]
+                self.assertIs(module.pop("verified"), True)
+                self.assertEqual(
+                    module,
+                    {
+                        "functions": 0,
+                        "functions_matched": 0,
+                        "code": 0,
+                        "code_matched": 0,
+                        "data": 0,
+                        "data_matched": 0,
+                        "functions_handwritten": 0,
+                        "code_handwritten": 0,
+                    },
+                )
 
     def test_verified_region_totals(self):
         with tempfile.TemporaryDirectory(dir=".") as scratch:

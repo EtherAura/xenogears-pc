@@ -6,13 +6,13 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import funcdiff
 
 
 class ByteRangeTests(unittest.TestCase):
-    def check_byte_range(self, headered, offset, size, retail, built, valid, explicit=False):
+    def check_byte_range(self, headered, offset, size, retail, built, valid, explicit=False, expected_disasm=()):
         base = 0x80010000
         suffix = "exe" if headered else "bin"
         header = bytes(0x800) if headered else b""
@@ -51,7 +51,8 @@ class ByteRangeTests(unittest.TestCase):
             with self.subTest(check="match count"):
                 self.assertIn(f"{int(valid)}/1 C functions match retail", output.getvalue())
         with self.subTest(check="disassembly"):
-            disasm.assert_not_called()
+            self.assertEqual(disasm.call_args_list, list(expected_disasm))
+        return output.getvalue()
 
     def test_byte_range(self):
         payload = b"abcdefgh"
@@ -71,6 +72,13 @@ class ByteRangeTests(unittest.TestCase):
 
     def test_byte_range_explicit_invalid(self):
         self.check_byte_range(True, 0, 0, b"abcd", b"abcd", False, explicit=True)
+
+    def test_headered_executable_payload_mismatch(self):
+        output = self.check_byte_range(
+            True, 4, 4, b"abcdefgh", b"abcdEfgh", False,
+            expected_disasm=(call(b"efgh", 0x80010004), call(b"Efgh", 0x80010004)),
+        )
+        self.assertEqual(output.split()[:2], ["DIFF", "sample_func"])
 
     def test_default_module_mismatch_then_match(self):
         base = 0x80010000
@@ -100,6 +108,34 @@ class ByteRangeTests(unittest.TestCase):
         self.assertEqual(mismatch.split()[:2], ["DIFF", "different_func"])
         self.assertEqual(match.split()[:2], ["OK", "equal_func"])
         self.assertEqual(summary.split()[0], "1/2")
+
+    def test_explicit_matching_symbol(self):
+        base = 0x80010000
+        symbols = {"different_func": (base, 4), "equal_func": (base + 4, 4)}
+        with tempfile.TemporaryDirectory(dir=funcdiff.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config" / "us"
+            config.mkdir(parents=True)
+            (config / "disc.yaml").write_text(f"files:\n  - name: sample\n    vram: {base:#x}\n")
+            for folder, payload in (("disc", b"abcdefgh"), ("build", b"Abcdefgh")):
+                image_dir = root / folder / "us"
+                image_dir.mkdir(parents=True)
+                (image_dir / "sample.bin").write_bytes(payload)
+
+            output = io.StringIO()
+            argv = ["funcdiff.py", "us", "sample", "equal_func"]
+            with (
+                patch.object(funcdiff, "ROOT", root),
+                patch.object(funcdiff.sys, "argv", argv),
+                patch.object(funcdiff, "symbols", return_value=(symbols, set())),
+                patch.object(funcdiff, "disasm", return_value=[]) as disasm,
+                redirect_stdout(output),
+            ):
+                result = funcdiff.main()
+
+        self.assertEqual(result, 0)
+        self.assertEqual(output.getvalue().splitlines(), [f"OK   equal_func (0x4 bytes at {base + 4:#010x})"])
+        self.assertEqual(disasm.call_args_list, [call(b"efgh", base + 4), call(b"efgh", base + 4)])
 
 
 class DisasmTests(unittest.TestCase):

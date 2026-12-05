@@ -45,6 +45,27 @@ static int checkStep(int targetX, int targetZ, s32 expectedStatus, s16 expectedT
     return 0;
 }
 
+static int checkCandidateStep(s32 expectedAltitude, s32 expectedAltitude2) {
+    sFieldScriptEntity actor = {
+        .m8_currentWalkMeshTriangle = { 0 },
+        .m10_walkmeshId = 1,
+        .m20_position = { 2 << 16, 7 << 16, 2 << 16 },
+        .m30_stepVector = { 4 << 16, 0, 3 << 16 },
+        .m72_elevation = 7,
+    };
+    s16 triangleId = triangleSentinel;
+    s32 altitude = -101;
+    s32 altitude2 = -102;
+    VECTOR normal = { -103, -104, -105, -106 };
+    s32 status = EntityMoveCheck1Sub1(&actor, 0, &altitude, &normal, &triangleId, &altitude2);
+
+    CHECK(status == 0);
+    CHECK(triangleId == 1);
+    CHECK(altitude == expectedAltitude);
+    CHECK(altitude2 == expectedAltitude2);
+    return 0;
+}
+
 static int checkProbe(int withFlags, int linked) {
     sFieldScriptEntity actor = {
         .m8_currentWalkMeshTriangle = { 0 },
@@ -96,6 +117,13 @@ int main(void) {
 
     CHECK(checkStep(2, 6, 0, 0) == 0); /* On the shared edge. */
     CHECK(checkStep(6, 5, 0, 1) == 0); /* Across the shared edge. */
+    CHECK(checkCandidateStep(7, 7) == 0);
+    triangles[1].mD_thicknessDiv4 = 2;
+    CHECK(checkCandidateStep(7, 15) == 0);
+    triangles[1].mD_thicknessDiv4 = 0;
+    vertices[3].vy = 15; /* Only the destination triangle references this vertex. */
+    CHECK(checkCandidateStep(10, 10) == 0);
+    vertices[3].vy = 7;
     triangles[0].m6_connectivity[1] = -1;
     CHECK(checkStep(6, 5, -1, triangleSentinel) == 0); /* Across the disconnected edge. */
 

@@ -115,6 +115,16 @@ int textureSampleGet(const DecodedTexture* texture, TextureRequest patch, int fi
 #define TEXTURE_FILTER_ANISOTROPIC_PACK 64
 size_t textureMipmapPixels(int w, int h);
 int textureMipmapSample(const DecodedTexture* texture, TextureRequest patch, TextureSample* out);
+/* A replacement's lower levels, described without allocating or generating pixels. */
+typedef struct TexturePackMip {
+    TextureRequest patch;
+    const DecodedTexture* palette;
+    size_t pixels;
+    int keep;
+} TexturePackMip;
+int texturePackMipRequest(const TextureSample* sample, TextureRequest patch, const DecodedTexture* original,
+                          TexturePackMip* out);
+int texturePackMipSample(const TextureSample* sample, const TexturePackMip* mip, TextureSample* out);
 int textureMipmapReplacement(const TextureSample* sample, TextureRequest patch, const DecodedTexture* original,
                              TextureSample* out);
 void textureSampleReset(void);

@@ -756,6 +756,8 @@ class Runner:
         d = self.scratch("pad", *(f"pad_profiletest-{mode}" for mode in ("write", "read", "script", "script2")))
         for mode in ("write", "read", "script", "script2"):
             self.run(f"pad_profiletest-{mode}", b / "pad_profiletest", d, mode, target="pad_profiletest")
+        d = self.scratch("pad_script_delayed", "pad_profiletest-script-delayed")
+        self.run("pad_profiletest-script-delayed", b / "pad_profiletest", d, "script-delayed", target="pad_profiletest")
         d = self.scratch("pad_ini", "pad_profiletest-ini")
         self.run("pad_profiletest-ini", b / "pad_profiletest", d, "ini", target="pad_profiletest")
         d = self.scratch("pad_camera", "pad_profiletest-camera")
@@ -847,6 +849,13 @@ class Runner:
                 self.run(name, b / "gameplay_portraittest", portraits, target="gameplay_portraittest")
             else:
                 self.skip(name, f"no fixture {portraits.relative_to(ROOT)}/portrait-mapping.bin")
+
+        # The first-launch voice rows save independently. Read back in a new process.
+        write = "regional_audiotest-settings-write"
+        read = "regional_audiotest-settings-read"
+        settings = self.scratch("regional_audio_settings", write, read) / "settings.ini"
+        self.run(write, b / "regional_audiotest", "settings-write", settings, target="regional_audiotest")
+        self.run(read, b / "regional_audiotest", "settings-read", settings, target="regional_audiotest")
 
         discs = [disc(r, n) for r in ("USA", "Japan") for n in (1, 2)]
         for mode in range(5):

@@ -224,6 +224,28 @@ class Plan(unittest.TestCase):
                    lambda d: d.update(unknown=1), lambda d: d.pop("hash"), lambda d: d.pop("objects")):
             self.mutated(fn)
 
+    def test_saved_plan_with_missing_input_object(self):
+        self.write_plan()
+        saved = self.plan.read_bytes()
+        objects = {path: path.read_bytes() for path in [self.gen, *self.objs]}
+        out = self.root / "out" / "missing-input"
+        self.assertFalse(out.exists())
+
+        with disc_closed(self.root) as tried, mock.patch.object(
+                pc_srcdata, "plan_strip", wraps=pc_srcdata.plan_strip) as strip:
+            with self.assertRaises(SystemExit) as e:
+                self.run_main(out.name, "--plan", str(self.plan), objs=self.objs[:2])
+
+        self.assertEqual(str(e.exception),
+                         f"pc_srcdata: plan {self.plan}: objects 3 are not this link's 2, in its order")
+        strip.assert_not_called()
+        self.assertEqual(tried, [])
+        self.assertEqual(self.plan.read_bytes(), saved)
+        for path, original in objects.items():
+            self.assertEqual(path.read_bytes(), original, str(path))
+        for name in ("main.o.partial", "main.src.c", "main.srcsyms"):
+            self.assertFalse((out / name).exists(), name)
+
     def test_object_and_section_refusals(self):
         doc = self.write_plan()
         secs = doc["objects"][0]["sections"]

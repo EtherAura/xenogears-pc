@@ -47,6 +47,64 @@ static size_t appendChunk(uint8_t* out, const char* tag, const void* bytes, size
     return 1 + tagSize + 4 + size;
 }
 
+static void previewOverwriteCheck(const char* base, const StateHeader* h, const uint8_t* thumb) {
+    char path[1100], why[256];
+    snprintf(path, sizeof path, "%s-overwrite.xgs", base);
+
+    uint8_t original[64], replacement[64];
+    size_t originalSize = appendChunk(original, "test.slot", "original slot body", sizeof "original slot body" - 1);
+    size_t replacementSize = appendChunk(replacement, "test.slot", "new", sizeof "new" - 1);
+    CHECK(replacementSize < originalSize);
+
+    StateHeader header = *h, previewHeader, bodyHeader;
+    snprintf(header.label, sizeof header.label, "Before overwrite");
+    header.bodySize = originalSize;
+    header.bodyHash = stateHash(original, originalSize, 0);
+    int written = stateFileWrite(path, &header, thumb, original, why, sizeof why);
+    CHECK(written);
+    if (!written) return;
+
+    uint8_t* preview = NULL;
+    uint8_t* loaded = NULL;
+    CHECK(stateFileReadHeader(path, &previewHeader, &preview) &&
+          strcmp(previewHeader.label, header.label) == 0 &&
+          previewHeader.thumbW == THUMB_W && previewHeader.thumbH == THUMB_H &&
+          previewHeader.bodySize == originalSize && previewHeader.bodyHash == header.bodyHash &&
+          preview != NULL && memcmp(preview, thumb, THUMB_W * THUMB_H * 3) == 0);
+    CHECK(stateFileRead(path, &bodyHeader, &loaded, why, sizeof why) &&
+          strcmp(bodyHeader.label, header.label) == 0 &&
+          bodyHeader.thumbW == THUMB_W && bodyHeader.thumbH == THUMB_H &&
+          bodyHeader.bodySize == originalSize && bodyHeader.bodyHash == header.bodyHash &&
+          loaded != NULL && memcmp(loaded, original, originalSize) == 0);
+    free(preview);
+    free(loaded);
+
+    /* Keep the input dimensions from the previewed save. */
+    snprintf(header.label, sizeof header.label, "After overwrite");
+    header.bodySize = replacementSize;
+    header.bodyHash = stateHash(replacement, replacementSize, 0);
+    written = stateFileWrite(path, &header, NULL, replacement, why, sizeof why);
+    CHECK(written);
+    if (written) {
+        uint8_t sentinel;
+        preview = &sentinel;
+        loaded = NULL;
+        CHECK(stateFileReadHeader(path, &previewHeader, &preview) &&
+              strcmp(previewHeader.label, header.label) == 0 &&
+              previewHeader.thumbW == 0 && previewHeader.thumbH == 0 &&
+              previewHeader.bodySize == replacementSize && previewHeader.bodyHash == header.bodyHash &&
+              preview == NULL);
+        CHECK(stateFileRead(path, &bodyHeader, &loaded, why, sizeof why) &&
+              strcmp(bodyHeader.label, header.label) == 0 &&
+              bodyHeader.thumbW == 0 && bodyHeader.thumbH == 0 &&
+              bodyHeader.bodySize == replacementSize && bodyHeader.bodyHash == header.bodyHash &&
+              loaded != NULL && memcmp(loaded, replacement, replacementSize) == 0);
+        if (preview != &sentinel) free(preview);
+        free(loaded);
+    }
+    CHECK(SDL_RemovePath(path));
+}
+
 static void wideSnapshotChecks(const char* path, const StateHeader* h, const StatePortable* portable) {
     uint8_t exact[128], body[256], expected[256];
     size_t payload = appendChunk(exact, "wide.wd.head", "full", 4);
@@ -120,6 +178,83 @@ static void compressedBodyCheck(const char* path, const StateHeader* h, const ui
     uint8_t* back = NULL;
     CHECK(stateFileRead(path, &read, &back, why, sizeof why) && back != NULL &&
           read.bodySize == bodySize && memcmp(back, body, bodySize) == 0);
+    free(back);
+}
+
+static void multiblockBodyCheck(const char* path, const StateHeader* h, const uint8_t* thumb) {
+    enum { CHUNK_HEADER_SIZE = 20, TAIL_SIZE = 13, BODY_LENGTH = STATE_PACK_BLOCK + TAIL_SIZE,
+           PAYLOAD_LENGTH = BODY_LENGTH - CHUNK_HEADER_SIZE };
+    uint8_t* payload = malloc(PAYLOAD_LENGTH);
+    uint8_t* body = malloc(BODY_LENGTH);
+    CHECK(payload != NULL && body != NULL);
+    if (payload == NULL || body == NULL) {
+        free(payload);
+        free(body);
+        return;
+    }
+
+    const size_t tailStart = STATE_PACK_BLOCK - CHUNK_HEADER_SIZE;
+    for (size_t i = 0; i < tailStart; i++) payload[i] = (uint8_t)(i % 127);
+    /* Start the second raw block with bytes distinct from the first block's payload. */
+    for (size_t j = 0; j < TAIL_SIZE; j++) payload[tailStart + j] = (uint8_t)(0xE0 + j);
+    size_t bodySize = appendChunk(body, "test.multiblock", payload, PAYLOAD_LENGTH);
+    CHECK(bodySize == BODY_LENGTH);
+    free(payload);
+
+    StateHeader header = *h, read;
+    header.bodySize = bodySize;
+    header.bodyHash = stateHash(body, bodySize, 0);
+    char why[256];
+    int written = stateFileWrite(path, &header, thumb, body, why, sizeof why);
+    CHECK(written);
+    if (written) {
+        uint8_t* back = NULL;
+        CHECK(stateFileRead(path, &read, &back, why, sizeof why) && back != NULL &&
+              read.bodySize == bodySize && memcmp(back, body, bodySize) == 0);
+        free(back);
+    }
+    free(body);
+}
+
+static void storedBodyCheck(const char* path, const StateHeader* h, const uint8_t* thumb) {
+    uint8_t payload[128], body[144];
+    for (size_t i = 0; i < sizeof payload; i++) payload[i] = (uint8_t)(128 + i);
+    /* The full chunk has no repeated four-byte window, so packing cannot save space. */
+    size_t bodySize = appendChunk(body, "test.stored", payload, sizeof payload);
+    CHECK(bodySize == sizeof body);
+
+    StateHeader header = *h, read;
+    header.bodySize = bodySize;
+    header.bodyHash = stateHash(body, bodySize, 0);
+    char why[256];
+    int written = stateFileWrite(path, &header, thumb, body, why, sizeof why);
+    CHECK(written);
+    if (!written) return;
+
+    enum { HEADER_SIZE = 256, THUMB_PACKED_OFFSET = 216, BODY_PACKED_OFFSET = 224, BLOCK_HEADER_SIZE = 8 };
+    size_t fileSize = 0;
+    uint8_t* file = SDL_LoadFile(path, &fileSize);
+    CHECK(file != NULL && fileSize >= HEADER_SIZE);
+    if (file != NULL && fileSize >= HEADER_SIZE) {
+        size_t thumbPacked = le32(file + THUMB_PACKED_OFFSET);
+        size_t afterHeader = fileSize - HEADER_SIZE;
+        size_t blockSize = BLOCK_HEADER_SIZE + bodySize;
+        uint64_t bodyPacked = le32(file + BODY_PACKED_OFFSET) |
+                              (uint64_t)le32(file + BODY_PACKED_OFFSET + 4) << 32;
+        CHECK(bodyPacked == blockSize);
+        int blockFits = thumbPacked <= afterHeader && blockSize <= afterHeader - thumbPacked;
+        CHECK(blockFits);
+        if (blockFits) {
+            const uint8_t* block = file + HEADER_SIZE + thumbPacked;
+            CHECK(bodySize > 0 && le32(block) == bodySize && le32(block + 4) == bodySize);
+            CHECK(memcmp(block + BLOCK_HEADER_SIZE, body, bodySize) == 0);
+        }
+    }
+    SDL_free(file);
+
+    uint8_t* back = NULL;
+    CHECK(stateFileRead(path, &read, &back, why, sizeof why) && back != NULL &&
+          read.bodySize == bodySize && read.bodyHash == header.bodyHash && memcmp(back, body, bodySize) == 0);
     free(back);
 }
 
@@ -459,6 +594,56 @@ int main(int argc, char** argv) {
           memcmp(file + 84 + STATE_LABEL_SHOWN + 1, "XGD1", 4) == 0);
     CHECK(thumbBack != NULL && memcmp(thumbBack, thumb, sizeof thumb) == 0);
     free(thumbBack);
+
+    /* The slot note reads the same metadata without requesting preview pixels. */
+    StateHeader slotNote = {0};
+    CHECK(stateFileReadHeader(path, &slotNote, NULL));
+    CHECK(memcmp(slotNote.buildId, r.buildId, sizeof r.buildId) == 0);
+    CHECK(strcmp(slotNote.region, r.region) == 0);
+    CHECK(slotNote.disc == r.disc);
+    CHECK(strcmp(slotNote.serial, r.serial) == 0);
+    CHECK(slotNote.sectors == r.sectors);
+    CHECK(slotNote.vblank == r.vblank);
+    CHECK(slotNote.savedAt == r.savedAt);
+    CHECK(slotNote.playTime == r.playTime);
+    CHECK(slotNote.mode == r.mode);
+    CHECK(slotNote.place == r.place);
+    CHECK(strcmp(slotNote.label, r.label) == 0);
+    CHECK(slotNote.flags == r.flags);
+    CHECK(slotNote.dumpFrames == r.dumpFrames);
+    CHECK(slotNote.thumbW == r.thumbW && slotNote.thumbW == THUMB_W);
+    CHECK(slotNote.thumbH == r.thumbH && slotNote.thumbH == THUMB_H);
+    CHECK(slotNote.bodySize == r.bodySize);
+    CHECK(slotNote.bodyHash == r.bodyHash);
+    CHECK(slotNote.engine == r.engine);
+    CHECK(strcmp(slotNote.appVersion, r.appVersion) == 0);
+    CHECK(slotNote.imageBias == r.imageBias);
+    CHECK(slotNote.discId == r.discId);
+    CHECK(strcmp(slotNote.discName, r.discName) == 0);
+
+    /* The disc record leaves all 47 visible label bytes available. */
+    {
+        char boundaryPath[1100];
+        snprintf(boundaryPath, sizeof boundaryPath, "%s-label-boundary.xgs", base);
+        StateHeader boundary = h;
+        memset(boundary.label, 'a', STATE_LABEL_SHOWN - 1);
+        boundary.label[STATE_LABEL_SHOWN - 1] = 'Z';
+        boundary.label[STATE_LABEL_SHOWN] = '\0';
+        int wrote = stateFileWrite(boundaryPath, &boundary, thumb, body, why, sizeof why);
+        CHECK(wrote);
+        if (wrote) {
+            StateHeader header;
+            int headerRead = stateFileReadHeader(boundaryPath, &header, NULL);
+            CHECK(headerRead);
+            if (headerRead) {
+                CHECK(header.label[STATE_LABEL_SHOWN - 1] == 'Z');
+                CHECK(memcmp(header.label, boundary.label, STATE_LABEL_SHOWN) == 0);
+                CHECK(header.label[STATE_LABEL_SHOWN] == '\0');
+            }
+        }
+        CHECK(SDL_RemovePath(boundaryPath) || !wrote);
+    }
+
     {
         /* No record (files from before it): 0 and "". */
         StateHeader none = h;
@@ -522,6 +707,44 @@ int main(int argc, char** argv) {
             free(noThumbBody);
         }
         CHECK(SDL_RemovePath(noThumb) || !wrote);
+    }
+
+    /* A 1 MiB codec block ends partway through a row of this RGB888 preview. */
+    {
+        enum { PREVIEW_W = 513, PREVIEW_H = 700 };
+        static uint8_t preview[PREVIEW_W * PREVIEW_H * 3];
+        for (size_t y = 0; y < PREVIEW_H; y++) {
+            for (size_t x = 0; x < PREVIEW_W; x++) {
+                size_t pixel = (y * PREVIEW_W + x) * 3;
+                preview[pixel] = (uint8_t)x;
+                preview[pixel + 1] = (uint8_t)y;
+                preview[pixel + 2] = (uint8_t)((x >> 8) | ((y >> 8) << 2));
+            }
+        }
+
+        char previewPath[1100];
+        snprintf(previewPath, sizeof previewPath, "%s-wide-preview.xgs", base);
+        StateHeader previewHeader = h;
+        previewHeader.thumbW = PREVIEW_W;
+        previewHeader.thumbH = PREVIEW_H;
+        int wrote = stateFileWrite(previewPath, &previewHeader, preview, body, why, sizeof why);
+        CHECK(wrote);
+        if (wrote) {
+            StateHeader decoded = {0};
+            uint8_t* previewBack = NULL;
+            int headerRead = stateFileReadHeader(previewPath, &decoded, &previewBack);
+            CHECK(headerRead);
+            if (headerRead) {
+                CHECK(decoded.thumbW == PREVIEW_W);
+                CHECK(decoded.thumbH == PREVIEW_H);
+                CHECK(previewBack != NULL);
+                if (previewBack != NULL && decoded.thumbW == PREVIEW_W && decoded.thumbH == PREVIEW_H) {
+                    CHECK(memcmp(previewBack, preview, sizeof preview) == 0);
+                }
+            }
+            free(previewBack);
+        }
+        CHECK(SDL_RemovePath(previewPath) || !wrote);
     }
 
     /* Another magic; another format version (STATE_FORMAT + 1). */
@@ -657,6 +880,9 @@ int main(int argc, char** argv) {
     SDL_free(file);
     macChecks(path, base, argv[0], &h, thumb, body);
     compressedBodyCheck(path, &h, thumb);
+    storedBodyCheck(path, &h, thumb);
+    multiblockBodyCheck(path, &h, thumb);
+    previewOverwriteCheck(base, &h, thumb);
     CHECK(SDL_RemovePath(path));
     CHECK(!SDL_GetPathInfo(path, NULL) && !SDL_GetPathInfo(badMagic, NULL) && !SDL_GetPathInfo(badFormat, NULL));
     SDL_RemovePath(keyPath);

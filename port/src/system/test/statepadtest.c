@@ -21,10 +21,10 @@ static int failures;
 #define START PAD_START
 
 /* savestate.c's side. */
-static int saves, loads, lastSlot, available = 1;
+static int saves, loads, lastSlot, selectedSlot = 7, available = 1;
 void stateRequestSave(int slot) { saves++; lastSlot = slot; }
 void stateRequestLoad(int slot) { loads++; lastSlot = slot; }
-int stateSelectedSlot(void) { return 7; }
+int stateSelectedSlot(void) { return selectedSlot; }
 int stateAvailable(const char** why) {
     if (why != NULL) *why = NULL;
     return available;
@@ -65,6 +65,67 @@ static void checkShoulderHandoff(unsigned firstShoulder, unsigned secondShoulder
         CHECK(loads - previousLoads == expectedLoads);
         if (expectedSaves || expectedLoads) CHECK(lastSlot == 7);
     }
+}
+
+static void checkOverlapRelease(void) {
+    const struct {
+        unsigned buttons;
+        int saves, loads;
+    } samples[] = {
+        {0,                   0, 0},
+        {SEL | R1,            1, 0},
+        {SEL | L1 | R1,       0, 0},
+        {SEL | L1,            0, 0},
+        {0,                   0, 0},
+        {SEL | L1,            0, 1},
+        {SEL | L1 | R1,       0, 0},
+        {SEL | R1,            0, 0},
+    };
+
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
+        const int previousSaves = saves;
+        const int previousLoads = loads;
+
+        statePad(samples[i].buttons);
+        CHECK(saves - previousSaves == samples[i].saves);
+        CHECK(loads - previousLoads == samples[i].loads);
+        if (samples[i].saves || samples[i].loads) CHECK(lastSlot == 7);
+    }
+}
+
+static void checkCurrentSlot(void) {
+    const struct {
+        unsigned buttons;
+        int slot, saves, loads;
+    } samples[] = {
+        {0,        0, 0, 0},
+        {SEL | R1, 2, 1, 0},
+        {0,        0, 0, 0},
+        {SEL | L1, 4, 0, 1},
+        {0,        0, 0, 0},
+        {SEL | R1, 6, 1, 0},
+        {0,        0, 0, 0},
+        {SEL | L1, 8, 0, 1},
+        {0,        0, 0, 0},
+    };
+    const int initialSaves = saves;
+    const int initialLoads = loads;
+    const int initialLastSlot = lastSlot;
+
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
+        const int previousSaves = saves;
+        const int previousLoads = loads;
+        if (samples[i].buttons) selectedSlot = samples[i].slot;
+        statePad(samples[i].buttons);
+        CHECK(saves - previousSaves == samples[i].saves);
+        CHECK(loads - previousLoads == samples[i].loads);
+        if (samples[i].buttons) CHECK(lastSlot == samples[i].slot);
+    }
+
+    selectedSlot = 7;
+    saves = initialSaves;
+    loads = initialLoads;
+    lastSlot = initialLastSlot;
 }
 
 int main(void) {
@@ -132,6 +193,11 @@ int main(void) {
     /* Changing shoulders with Select held fires the new chord immediately. */
     checkShoulderHandoff(R1, L1);
     checkShoulderHandoff(L1, R1);
+
+    /* Releasing the original shoulder after overlap leaves the other press blocked. */
+    checkOverlapRelease();
+
+    checkCurrentSlot();
 
     printf(failures ? "statepadtest: %d FAILED\n" : "statepadtest: ok\n", failures);
     return failures != 0;

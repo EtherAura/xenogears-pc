@@ -1,9 +1,11 @@
 #ifndef PORT_UI_POINTER_H
 #define PORT_UI_POINTER_H
 
+#ifdef PLATFORM_PC
 #include <SDL3/SDL.h>
 #include "imgui_internal.h"
 #include "imgui_impl_sdl3.h"
+#include "skin.h"
 
 namespace uiPointer {
 
@@ -11,6 +13,44 @@ constexpr SDL_MouseID scriptId = static_cast<SDL_MouseID>(-3);
 
 inline bool emulated(SDL_MouseID id) {
     return id == SDL_TOUCH_MOUSEID || id == scriptId;
+}
+
+inline bool accept(SDL_MouseID id, bool& emulatedMouse) {
+    const bool isEmulated = emulated(id);
+    if (!isEmulated && !skin::menuMouse()) return false;
+    emulatedMouse = isEmulated;
+    return true;
+}
+
+inline void processEvent(const SDL_Event& event, float pixelsPerUnit,
+                         ImVec2& mouse, bool& emulatedMouse) {
+    switch (event.type) {
+    case SDL_EVENT_MOUSE_MOTION: {
+        if (!accept(event.motion.which, emulatedMouse)) return;
+        // ImGui works in window pixels.
+        SDL_Event motion = event;
+        motion.motion.x *= pixelsPerUnit;
+        motion.motion.y *= pixelsPerUnit;
+        mouse = ImVec2(motion.motion.x, motion.motion.y);
+        ImGui_ImplSDL3_ProcessEvent(&motion);
+        return;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (!accept(event.button.which, emulatedMouse)) return;
+        if (event.button.button == SDL_BUTTON_RIGHT) {
+            // The right button goes back through the menu, as Esc.
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+            return;
+        }
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        if (!accept(event.wheel.which, emulatedMouse)) return;
+        break;
+    default:
+        return;
+    }
+    ImGui_ImplSDL3_ProcessEvent(&event);
 }
 
 inline void discardQueuedMouse(ImVector<ImGuiInputEvent>& queue, int first) {
@@ -35,6 +75,11 @@ inline void newFrame(bool mouseEnabled, bool cursorVisible) {
     if (!cursorVisible && SDL_CursorVisible()) SDL_HideCursor();
 }
 
+inline void newFrame(bool mouseEnabled) {
+    newFrame(mouseEnabled, skin::menuPointerVisible(mouseEnabled));
+}
+
 } // namespace uiPointer
 
+#endif // PLATFORM_PC
 #endif

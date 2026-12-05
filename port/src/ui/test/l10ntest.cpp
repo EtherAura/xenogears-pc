@@ -75,6 +75,7 @@ int main(int argc, char** argv) {
     write(at("it.po"),
           "msgid \"\"\nmsgstr \"\"\n\"Language: it-CH\\n\"\n\"X-Language-Name: Italiano (Svizzera)\\n\"\n\n"
           "msgid \"Audio\"\nmsgstr \"Suono\"\n\n"
+          "msgid \"Use\"\nmsgstr \"Applica\"\n\n"
           "msgid \"Scratch Action\"\nmsgstr \"Azione\"\n\n"
           "#, c-format\nmsgid \"Slot %d: %s\"\nmsgstr \"Slot %s: %d\"\n\n"
           "#, fuzzy\nmsgid \"Back\"\nmsgstr \"Indietro\"\n\n"
@@ -134,6 +135,7 @@ int main(int argc, char** argv) {
     // Italian: what it may use, and what falls back to English.
     int serial = l10nSerial();
     l10nSetLanguage(it);
+    EXPECT(!std::strcmp(tr("Use##aspect"), "Applica##aspect"));
     EXPECT(l10nSerial() != serial);
     EXPECT(!std::strcmp(tr("Audio"), "Suono"));
     const char* firstAction = tr("Scratch Action##first");
@@ -159,10 +161,12 @@ int main(int argc, char** argv) {
     const char* runtime = "No such run-time word";
     EXPECT(trc("pad", runtime) == runtime);
     l10nSetLanguage(0);
+    EXPECT(!std::strcmp(tr("Use##aspect"), "Use##aspect"));
     EXPECT(trc("status", "Sleep")[0] == 'S' && !std::strcmp(trc("status", "Sleep"), "Sleep"));
     EXPECT(!std::strcmp(tr(NC_("status", "Sleep")), "Sleep"));
     EXPECT(!std::strcmp(tr(NC_("button", "Set##size")), "Set##size"));
     l10nSetLanguage(it);
+    EXPECT(!std::strcmp(tr("Use##aspect"), "Applica##aspect"));
     std::snprintf(buf, sizeof buf, tr("%d save%s, %d free block%s"), 2, "s", 13, "s");
     EXPECT(!std::strcmp(buf, "2 salvataggi, 13 blocchi liberi"));
     gameFont = false;

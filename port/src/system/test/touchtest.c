@@ -6,7 +6,8 @@
  * one, the layout's rules kept, nothing moved by one that covers nothing;
  * then over the settings menu (touchMenuEvent): the fingers on controls and
  * their mouse the pad's, the others the menu's, the buttons held as the
- * menu reads them, the menu button, an automatic pad shown by a touch.
+ * menu reads them, a gameplay touch canceled in the menu, the menu button,
+ * an automatic pad shown by a touch.
  * Settings stay in memory (XG_SETTINGS=none). */
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -254,12 +255,22 @@ int main(void) {
     finger(SDL_EVENT_FINGER_DOWN, 1, cross->x, cross->y);
     EXPECT(touchVBlank() == (B_DOWN | B_CROSS));
     finger(SDL_EVENT_FINGER_UP, 0, dpad->x, dpad->y + dpad->h * 0.4f);
+    EXPECT(touchVBlank() == B_CROSS);
     finger(SDL_EVENT_FINGER_UP, 1, cross->x, cross->y);
     EXPECT(touchVBlank() == 0);
     finger(SDL_EVENT_FINGER_DOWN, 0, lx - left->w * 0.5f, ly - left->w * 0.2f);
     n = touchControls(cs, 32, W, H);
     EXPECT(find(cs, n, TOUCH_STICK_LEFT)->held && find(cs, n, TOUCH_DPAD)->pressed == 0);
     finger(SDL_EVENT_FINGER_UP, 0, lx - left->w * 0.5f, ly - left->w * 0.2f);
+
+    /* Cross stays held until both fingers on it lift. */
+    finger(SDL_EVENT_FINGER_DOWN, 0, cross->x, cross->y);
+    finger(SDL_EVENT_FINGER_DOWN, 1, cross->x, cross->y);
+    EXPECT(touchVBlank() == B_CROSS);
+    finger(SDL_EVENT_FINGER_UP, 0, cross->x, cross->y);
+    EXPECT(touchVBlank() == B_CROSS);
+    finger(SDL_EVENT_FINGER_UP, 1, cross->x, cross->y);
+    EXPECT(touchVBlank() == 0);
 
     /* ---- the right stick: the camera's, no button of the game's ---- */
     finger(SDL_EVENT_FINGER_DOWN, 0, rx + reach * 0.5f, ry);
@@ -399,6 +410,20 @@ int main(void) {
         EXPECT(n == m);
         for (int i = 0; i < n && i < m; i++) EXPECT(cs[i].x == plain[i].x && cs[i].y == plain[i].y);
     }
+
+    /* A finger held in gameplay is still the pad's when the menu opens. */
+    snprintf(context, sizeof context, "gameplay touch canceled in menu");
+    n = touchControls(cs, 32, W, H);
+    cross = find(cs, n, TOUCH_CROSS);
+    CHECK(cross != NULL);
+    finger(SDL_EVENT_FINGER_DOWN, 0, cross->x, cross->y);
+    menuOpen = 1;
+    EXPECT(touchButtonHeld("cross") == 1);
+    EXPECT(menuFinger(SDL_EVENT_FINGER_CANCELED, 0, cross->x, cross->y) == 1);
+    EXPECT(touchButtonHeld("cross") == 0);
+    menuOpen = 0;
+    EXPECT(touchVBlank() == 0);
+    context[0] = '\0';
 
     /* ---- over the settings menu: the pad's fingers and their mouse, the menu's the rest ---- */
     {

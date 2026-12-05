@@ -56,6 +56,7 @@ void pcGameplaySetDialogHideLines(int hide) {}
 /* Draw packets have no renderer in this test. */
 void pcPrimLinked(void) {}
 void pcTextureClass(void* prim, int kind) {}
+void pcFieldPicAdd(int slot, int value) {}
 s32 pcFieldDialogDx(s32 window) { return 0; }
 uptr pcFieldOtHead(OTag* ot) { return getaddr(ot); }
 void pcFieldOtShift(OTag* ot, uptr head, s32 dx) {}

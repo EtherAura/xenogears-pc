@@ -1,3 +1,4 @@
+#include "ui/menu.h"
 #include "ui/settings_paging.h"
 
 #include <cstdio>
@@ -40,6 +41,7 @@ struct Fixture {
     ~Fixture() { ImGui::DestroyContext(); }
 
     bool frame() {
+        menu::setFrameTiming(ImGui::GetIO(), 1.0f / 60.0f);
         paging.reserve(pane);
         ImGui::NewFrame();
         ImGui::SetNextWindowSize(ImVec2(200, height));
@@ -107,6 +109,35 @@ struct Fixture {
         }
     }
 };
+
+void checkHeldDpadDown() {
+    Fixture f(200);
+    f.select(1);
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    bool wasDown = false;
+    auto sample = [&](int age, bool down, bool expectMove) {
+        menu::feedNavButton(io, ImGuiKey_GamepadDpadDown, down, wasDown, false, false);
+        f.frame();
+        const ImGuiContext& g = *GImGui;
+        if (g.NavMoveSubmitted != expectMove ||
+            (expectMove && (g.NavMoveDir != ImGuiDir_Down || g.NavInputSource != ImGuiInputSource_Gamepad))) {
+            std::fprintf(stderr, "ui_f1_pagetest: %s D-pad Down at age %d, expected %s\n",
+                         down ? "held" : "released", age, expectMove ? "a Down move request" : "no move request");
+            std::exit(1);
+        }
+    };
+    for (int age = 0; age <= 36; ++age) {
+        sample(age, true, age == 0 || age == 32 || age == 36);
+    }
+    for (int age = 37; age <= 40; ++age) {
+        sample(age, false, false);
+    }
+    for (int age = 0; age <= 32; ++age) {
+        sample(age, true, age == 0 || age == 32);
+    }
+}
 
 void checkLegendAndHelp() {
     Fixture f(100);
@@ -188,5 +219,6 @@ int main() {
         f.press(ImGuiKey_PageDown, -1, false);
     }
     checkLegendAndHelp();
-    std::puts("ui_f1_pagetest: settings paging, footer and Help passed");
+    checkHeldDpadDown();
+    std::puts("ui_f1_pagetest: settings paging, footer, Help and held D-pad Down passed");
 }

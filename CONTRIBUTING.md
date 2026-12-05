@@ -48,6 +48,12 @@ published.
 
 ## How a pull request is handled
 
+If you used AI tools for your contribution, name each tool you used in the
+pull request description. You are responsible for every line you submit,
+including AI-generated or AI-edited content. AI-assisted contributions must
+follow the same clean-room rules and pass the same checks as all other
+contributions.
+
 This repository is published from a development tree, one commit at a time. A
 pull request is read and discussed here. When it is accepted, the change is
 applied to the development tree and appears on `main` with the next publish,

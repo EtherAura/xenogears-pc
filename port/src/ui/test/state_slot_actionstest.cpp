@@ -10,6 +10,7 @@ using menu::StateDeletePrompt;
 using menu::StateSlotAction;
 using menu::StateSlotActions;
 using menu::StateSlotAvailability;
+using menu::UndoLastStateSave;
 
 static void expect(bool condition, const char* step) {
     if (!condition) {
@@ -24,6 +25,10 @@ struct Fixture {
     StateDeletePrompt prompt = StateDeletePrompt::None;
     StateSlotAvailability slots[8]{};
     std::vector<std::pair<StateSlotAction, int>> requests;
+    int originalSlot = 4;
+    bool keptKnown = true;
+    StateSlotAvailability kept{true, false};
+    int undoRequests = 0;
 
     void choose(int slot) {
         frame.select(slot, [&](int id) { selected = id; });
@@ -41,6 +46,17 @@ struct Fixture {
 
     void answerDelete(bool yes) {
         frame.resolveDelete(yes, prompt, [&](int slot) { requests.emplace_back(StateSlotAction::Delete, slot); });
+    }
+
+    UndoLastStateSave undoLastSave() const {
+        return UndoLastStateSave(originalSlot, keptKnown, kept.exists);
+    }
+
+    int activateUndoLastSave() {
+        return undoLastSave().activate([&]() {
+            ++undoRequests;
+            return 4;
+        });
     }
 };
 
@@ -129,6 +145,28 @@ static void checkNewSave(bool slot8Filled, int expectedSlot, const char* step) {
            step);
 }
 
+static void checkUndoLastSave() {
+    Fixture fixture;
+    expect(fixture.undoLastSave().available(), "a known existing kept state should offer Undo even if unusable");
+    fixture.slots[7] = {true, true};
+    fixture.choose(7);
+    expect(fixture.undoLastSave().available(), "changing the selection should leave Undo available");
+    expect(fixture.activateUndoLastSave() == 4, "Undo should forward the callback result");
+    expect(fixture.undoRequests == 1, "Undo should invoke the callback exactly once");
+    expect(fixture.selected == 7 && fixture.frame.selected() == 7, "Undo should leave slot 7 selected");
+    expect(fixture.requests.empty(), "Undo should make zero ordinary slot requests");
+}
+
+static void checkDisabledUndoLastSave(int originalSlot, bool known, bool exists, const char* step) {
+    Fixture fixture;
+    fixture.originalSlot = originalSlot;
+    fixture.keptKnown = known;
+    fixture.kept.exists = exists;
+    expect(!fixture.undoLastSave().available(), step);
+    fixture.activateUndoLastSave();
+    expect(fixture.undoRequests == 0 && fixture.requests.empty(), "disabled Undo should make zero requests");
+}
+
 int main() {
     checkAvailability();
     checkDispatch(StateSlotAction::Load, "Load should request slot 7 exactly once");
@@ -137,5 +175,9 @@ int main() {
     checkDecline();
     checkNewSave(false, 8, "New save should request the empty slot 8 exactly once");
     checkNewSave(true, 4, "New save should request the oldest slot 4 exactly once");
+    checkUndoLastSave();
+    checkDisabledUndoLastSave(0, true, true, "Undo should require an original slot");
+    checkDisabledUndoLastSave(4, false, true, "Undo should require known metadata");
+    checkDisabledUndoLastSave(4, true, false, "Undo should require an existing kept state");
     std::puts("ui_state_slot_actionstest: ok");
 }

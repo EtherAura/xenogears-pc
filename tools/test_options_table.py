@@ -7,7 +7,7 @@ label and its value names from it. CPU only, no window.
 
 One fixture, built in <build>/options-table (removed when the run ends, passed or failed), by the
 machinery of tools/test_field_speed_ui.py (the ui target's flags, settings.c, gameplay.c,
-battlespeed.c and fieldspeed.c linked, every other symbol a generated stub that returns 0): it
+battlespeed.c, fieldspeed.c and rumble.c linked, other unresolved symbols stubbed to return 0): it
 #includes options.cpp and sections.cpp whole and builds the Search page's index (opt::searchPage,
 as the menu does when a search needs it): every section's page drawn once, each row recording its
 section, group, label and keys. Where a row's first key is a setting with value names the row's
@@ -44,15 +44,27 @@ Checks:
            description reach the index; the fixture's tables are scripted and cannot see it).
   audio    the Search index puts Latency ceiling and Output on the Audio root page and keeps
            all four Japanese audio rows in their submenu. The ceiling slider reads and edits
-           its own setting, and the output apply callback sees the new ceiling and unchanged base.
+           its own setting, the output apply callback sees the new ceiling and unchanged base,
+           and the isolated INI is saved when the ceiling slider deactivates after the edit.
   VSync    Display > Advanced previews and selects the saved wait mode, calls the setter once
            when changed, and reloads the synthetic preference written by the setter stub.
+  Lock tolerance  Display > Advanced previews and selects the saved tolerance and saves an
+                  edit during the draw while preserving the neighboring settings.
+  Vibration  Controls previews and selects The game's, saves Enhanced during the draw, and
+             previews and selects Enhanced in a fresh process.
+  TV colour  Display indexes the nine rows under a root heading in Advanced and hides them in
+             Simple. Search jumps to and focuses each row. The prior layout fails the new route
+             checks while neighboring rows keep their membership and routes.
+  Battles  Enemy stats and Rewards appear directly on the Battles page in Advanced. Search
+           focuses all twelve rows, including the resets. Simple still filters them out.
+           A compiled prior layout checks membership, order and sensitivity to the extra submenu.
   Subtitles  An unavailable saved video source previews Off and is selected again when eligible,
              without changing any settings on either draw.
   Menu sizes  Custom percentages preview verbatim. Each dropdown saves its own size, and the
               two settings reload and restore independently.
   Settings mode  The mode switch preserves saved settings and filters Search and stale routes.
                  Both modes draw the same retained panes in synthetic game and restricted contexts.
+                 Memory cards exercises cancel and confirm for an older backup in Slot 2.
                  A narrowed Search heading focuses the surviving camera setting in its section.
   No-disc Hotkeys  Configured pad labels use the pad translation context and keep their action
                    pairings. English fallback, native glyphs and keyboard-only prompts still work.
@@ -95,8 +107,8 @@ OPTIONS, SECTIONS = fx.OPTIONS, fx.SECTIONS
 TABLE_FX = fx.COMMON + r"""
 #include <map>
 #include <vector>
-#ifdef MODE_PROBE
 #include <fstream>
+#ifdef MODE_PROBE
 #include <iterator>
 #endif
 // The index's rows whose controls are drawn, and their drop-downs' entries.
@@ -109,10 +121,26 @@ static std::vector<std::string> waitSelected;
 static std::vector<int> waitRequests;
 static bool waitCombo;
 static int waitClick = -1, waitItem;
+static bool lockToleranceProbe, lockToleranceCombo;
+static const char* lockToleranceClick;
+static bool compassCombo;
+static int compassClick = -1, compassItem;
+static std::string compassPreview;
+static std::vector<std::string> compassSelected;
+static bool vibrationCombo;
+static int vibrationClick = -1, vibrationItem;
+static std::string vibrationPreview;
+static std::vector<std::string> vibrationSelected;
 static bool audioProbe, editCeiling;
+static bool releaseCeiling, ceilingDeactivated;
 #ifdef MODE_PROBE
 static bool pressEnter, modeCombo;
+static const char* searchShowClick;
+static const char* searchInput;
+static bool searchShowCombo;
+static float searchRowY;
 static bool clickCameraHeading, recordRowFocus;
+static int cameraHeadingOffers;
 static int modeClick = -1, modeItem;
 static std::string modePreview;
 static bool reportControls;
@@ -124,6 +152,19 @@ static int videoModeCalls, videoImageCalls, captionCalls;
 static bool reportPanes, statesAvailable, cardInUse;
 static int extrasFallbackCalls;
 static std::vector<bool> paneDisabled;
+static const char* cardClick;
+static bool cardSlotCombo, restorePopup, cardProbe;
+struct RestoreCall {
+    int slot;
+    std::string basename;
+};
+static std::vector<RestoreCall> restoreCalls;
+static bool clickCardControl(const char* label) {
+    if (!cardClick || strcmp(label, cardClick) != 0 ||
+        (!paneDisabled.empty() && paneDisabled.back())) return false;
+    cardClick = nullptr;
+    return true;
+}
 static bool hotkeysTable, localizedPad, nativePad, havePad;
 static std::vector<std::string> hotkeyCells;
 #endif
@@ -138,21 +179,36 @@ namespace skin {
 bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
 #ifdef MODE_PROBE
     if (reportControls) printf("control\t%s\t%s\n", id, preview);
+    searchShowCombo = searchShowClick && strcmp(id, "##search_show") == 0;
     subtitleCombo = strcmp(id, "##subtitles") == 0;
     if (subtitleCombo) subtitlePreview = preview;
     modeCombo = menu::opt::mode == menu::opt::MODE_NORMAL && !strcmp(id, "##settings_mode");
     if (modeCombo) modePreview = preview;
-    return modeCombo || subtitleCombo;
+    cardSlotCombo = cardClick && strcmp(cardClick, "Slot 2") == 0 && strcmp(id, "##slot") == 0;
+    return modeCombo || subtitleCombo || cardSlotCombo || searchShowCombo;
 #else
     holdCombo = drawn() && strcmp(id, "##text_hold_fast") == 0;
     if (holdCombo) holdPreview = preview;
     waitCombo = drawn() && strcmp(id, "##vsync_wait") == 0;
     if (waitCombo) waitPreview = preview;
+    lockToleranceCombo = lockToleranceProbe && drawn() && strcmp(id, "##display_lock_tolerance") == 0
+        && menu::opt::entries.back().section == menu::DISPLAY && menu::opt::entries.back().submenu == "advanced";
+    if (lockToleranceCombo) printf("lock-tolerance\tpreview\t%s\t%s\n", id, preview);
+    compassCombo = drawn() && strcmp(id, "##field_compass") == 0;
+    if (compassCombo) compassPreview = preview;
+    vibrationCombo = drawn() && strcmp(id, "##vibration") == 0;
+    if (vibrationCombo) vibrationPreview = preview;
     return drawn();
 #endif
 }
 bool comboItem(const char* label, bool selected) {
 #ifdef MODE_PROBE
+    if (searchShowCombo) {
+        if (!searchShowClick || strcmp(label, searchShowClick) != 0) return false;
+        searchShowClick = nullptr;
+        return true;
+    }
+    if (cardSlotCombo) return clickCardControl(label);
     if (subtitleCombo) {
         if (selected) subtitleSelected.push_back(label);
         return false;
@@ -165,23 +221,44 @@ bool comboItem(const char* label, bool selected) {
         if (selected) waitSelected.push_back(label);
         return waitItem++ == waitClick;
     }
+    if (lockToleranceCombo) {
+        if (selected) printf("lock-tolerance\tselected\t%s\n", label);
+        if (!lockToleranceClick || strcmp(label, lockToleranceClick) != 0) return false;
+        printf("lock-tolerance\tclick\t%s\n", label);
+        return true;
+    }
+    if (compassCombo) {
+        if (selected) compassSelected.push_back(label);
+        return compassItem++ == compassClick;
+    }
+    if (vibrationCombo) {
+        if (selected) vibrationSelected.push_back(label);
+        return vibrationItem++ == vibrationClick;
+    }
     return holdCombo && holdItem++ == holdClick;
 #endif
 }
 void endCombo() {
-    holdCombo = waitCombo = false;
+    holdCombo = waitCombo = compassCombo = vibrationCombo = false;
+    lockToleranceCombo = false;
 #ifdef MODE_PROBE
+    searchShowCombo = false;
     subtitleCombo = false;
+    cardSlotCombo = false;
 #endif
 }
 #ifdef MODE_PROBE
 bool selectable(const char* label, bool, ImGuiSelectableFlags, ImVec2) {
-    return clickCameraHeading &&
-           label == std::string(menu::sectionNames[menu::CAMERA]) + " > Camera stick";
+    if (clickCardControl(label)) return true;
+    if (label != std::string(menu::sectionNames[menu::CAMERA]) + " > Camera stick") return false;
+    ++cameraHeadingOffers;
+    return clickCameraHeading;
 }
 #endif
 bool sliderInt(const char* id, int* value, int lo, int hi, const char* format, ImGuiSliderFlags, int) {
-    if (!audioProbe || strcmp(id, "##latency_max") != 0) return false;
+    const bool isCeiling = audioProbe && strcmp(id, "##latency_max") == 0;
+    ceilingDeactivated = isCeiling && releaseCeiling;
+    if (!isCeiling) return false;
     printf("audio-slider\t%s\t%s\t%d\t%d\t%d\t%s\n",
            menu::opt::pg.rowLabel.c_str(), id, *value, lo, hi, format);
     if (!editCeiling) return false;
@@ -198,8 +275,16 @@ bool BeginTable([[maybe_unused]] const char* id, int, ImGuiTableFlags, const ImV
     return audioProbe || drawn();
 #endif
 }
-bool IsItemDeactivatedAfterEdit() { return false; }
+bool IsItemDeactivatedAfterEdit() {
+    const bool deactivated = ceilingDeactivated;
+    ceilingDeactivated = false;
+    return deactivated;
+}
 #ifdef MODE_PROBE
+void TableNextRow(ImGuiTableRowFlags, float) {
+    if (searchInput) searchRowY += 24.0f;
+}
+ImVec2 GetCursorScreenPos() { return ImVec2(0, searchRowY); }
 void SetKeyboardFocusHere(int offset) {
     if (!recordRowFocus) return;
     const auto& rows = menu::opt::rowsNow;
@@ -209,21 +294,37 @@ void SetKeyboardFocusHere(int offset) {
         for (const auto* spec : rows.back().specs) printf("\t%s", spec->key.c_str());
     printf("\n");
 }
-bool InputTextWithHint(const char* id, const char*, char*, size_t, ImGuiInputTextFlags,
-                       ImGuiInputTextCallback, void*) { return pressEnter && !strcmp(id, "##query"); }
+bool InputTextWithHint(const char* id, const char*, char* buffer, size_t size, ImGuiInputTextFlags,
+                       ImGuiInputTextCallback, void*) {
+    if (strcmp(id, "##query") != 0) return false;
+    if (searchInput) snprintf(buffer, size, "%s", searchInput);
+    return pressEnter;
+}
 void TextUnformatted(const char* text, const char*) {
     if (reportPanes) printf("pane_text\t%s\n", text);
 }
 void BeginDisabled(bool disabled) {
-    if (reportPanes) paneDisabled.push_back(disabled || (!paneDisabled.empty() && paneDisabled.back()));
+    if (reportPanes || cardProbe)
+        paneDisabled.push_back(disabled || (!paneDisabled.empty() && paneDisabled.back()));
 }
 void EndDisabled() {
-    if (reportPanes) paneDisabled.pop_back();
+    if (reportPanes || cardProbe) paneDisabled.pop_back();
 }
 bool Button(const char* label, const ImVec2&) {
     if (reportPanes && !strcmp(label, "Default image"))
         printf("pane_text\tDefault image disabled=%d\n", !paneDisabled.empty() && paneDisabled.back());
-    return false;
+    return clickCardControl(label);
+}
+bool OpenPopup(const char* id, ImGuiPopupFlags) {
+    if (strcmp(id, "Restore card") != 0) return false;
+    restorePopup = true;
+    return true;
+}
+bool BeginPopupModal(const char* id, bool*, ImGuiWindowFlags) {
+    return restorePopup && strcmp(id, "Restore card") == 0;
+}
+void CloseCurrentPopup() {
+    restorePopup = false;
 }
 ImGuiContext* GetCurrentContext() {
     static ImGuiContext* context = (ImGuiContext*)calloc(1, sizeof(ImGuiContext));
@@ -305,6 +406,31 @@ int stateAvailable(const char** why) {
 int stateSelectedSlot() { return 1; }
 void rewindStats(RewindStats* stats) { *stats = {}; }
 int cardBusy(int) { return cardInUse; }
+void cardImagesInit() {}
+int cardListBackups(int slot, CardBackup* out, int max) {
+    static const char* const names[2][2] = {
+        {"slot1-latest.mcd", "slot1-older.mcd"},
+        {"slot2-latest.mcd", "slot2-older.mcd"},
+    };
+    if (!cards[slot].present) return 0;
+    const int count = max < 2 ? max : 2;
+    for (int i = 0; i < count; ++i) {
+        out[i] = {};
+        snprintf(out[i].name, sizeof(out[i].name), "%s", names[slot][i]);
+    }
+    return count;
+}
+int cardRestoreBackup(int slot, const char* name, char* err, size_t errSize) {
+    restoreCalls.push_back({slot, name});
+    snprintf(err, errSize, "Synthetic restore");
+    return 1;
+}
+int cardSetSlot(int, const char*, char*, size_t) { return 0; }
+int cardListSaves(const uint8_t*, CardSave*, int) { return 0; }
+int cardFreeBlocks(const uint8_t*) { return 15; }
+int cardImportSave(uint8_t*, const char*, int, char*, size_t) { return 0; }
+int cardChangedByMenu(int) { return 0; }
+int cardExportSave(const uint8_t*, const char*, const char*, char*, size_t) { return 0; }
 const char* movieVideoSource(int disc) {
     if (disc == 1) return settingsGet("movie_image1");
     if (disc == 2) return settingsGet("movie_image2");
@@ -333,6 +459,7 @@ static std::string clean(std::string s) {
     return s;
 }
 #ifdef MODE_PROBE
+ImGuiContext* GImGui;
 namespace menu { @SECTION_DATA@ }
 namespace skin {
 bool native() { return nativePad; }
@@ -397,6 +524,99 @@ static void search(const char* words) {
     pressEnter = false;
 }
 
+static int searchResetProbe() {
+    using namespace menu::opt;
+    // finishPage's inline GetCurrentWindow needs a context for the row pointer.
+    GImGui = (ImGuiContext*)calloc(1, sizeof(ImGuiContext));
+    GImGui->CurrentWindow = (ImGuiWindow*)calloc(1, sizeof(ImGuiWindow));
+    auto draw = [](int section) {
+        beginPage("search reset fixture", section, true);
+        specRow("text_hold_fast");
+        specRow("pause_minimized");
+        endPage();
+    };
+    auto frame = [&](const char* phase, const char* show, const char* words, bool resetRow) {
+        searchRowY = 0;
+        searchShowClick = show;
+        searchInput = words;
+        searchPage(draw, 1);
+        float resetY = -FLT_MAX;
+        printf("search_rows\t%s", phase);
+        for (const auto& row : rowsNow) {
+            for (const auto* spec : row.specs) {
+                printf("\t%s", spec->key.c_str());
+                if (spec->key == "text_hold_fast") resetY = row.y;
+            }
+        }
+        printf("\n");
+        bool resetDone = finishPage(resetRow ? resetY : -FLT_MAX, resetRow);
+        printf("search_finish\t%s\t%d\t%d\t%d\n", phase, resetDone, rowsNow.empty(), searchShowClick == nullptr);
+    };
+
+    opened(false);
+    frame("before reset", "Only changed", "", true);
+    // Check the save before another frame or process exit can write settings.
+    std::ifstream ini(getenv("XG_SETTINGS"));
+    for (std::string line; std::getline(ini, line);) {
+        if (line.find("text_hold_fast=") == 0 || line.find("pause_minimized=") == 0)
+            printf("search_ini\t%s\n", line.c_str());
+    }
+    frame("after reset", nullptr, "", false);
+    frame("targeted query", "Every setting", "Text speed while holding confirm", false);
+    free(GImGui->CurrentWindow);
+    free(GImGui);
+    GImGui = nullptr;
+    return 0;
+}
+
+static int searchRecoveryProbe() {
+    using namespace menu;
+    using namespace menu::opt;
+    auto frame = [](const char* phase, const char* words) {
+        searchInput = words;
+        cameraHeadingOffers = 0;
+        drawSection(SEARCH);
+        printf("search_recovery\t%s\t%d\t%zu\t%d", phase, matches, rowsNow.size(), cameraHeadingOffers);
+        for (const auto& row : rowsNow)
+            for (const auto* spec : row.specs) printf("\t%s", spec->key.c_str());
+        finishPage(-FLT_MAX, false);
+        int section = -1;
+        const bool pending = takeJump(&section);
+        printf("\t%d\t%d\n", pending, section == CAMERA);
+    };
+
+    opened(false);
+    pressEnter = true;
+    frame("populated", "camera_invert_y");
+    frame("empty", "\x01");
+    frame("recovered", "camera_invert_y");
+    return 0;
+}
+
+static int sectionSearchProbe(int target, const char* previousSubmenu, const char* tag,
+                              int argc, char** words) {
+    using namespace menu;
+    using namespace menu::opt;
+    for (int i = 0; i < argc; ++i) {
+        // Search from a different submenu so a root jump must clear it.
+        sectionSubmenu[target] = previousSubmenu;
+        search(words[i]);
+        int section = -1;
+        const bool pending = takeJump(&section);
+        rowsNow.clear();
+        recordRowFocus = true;
+        if (pending && section == target) drawSection(section);
+        recordRowFocus = false;
+        printf("%s-search\t%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n", tag, words[i], matches, pending,
+               section == target, inSubmenu(target), jump.submenu.c_str(), jump.group.c_str(), jump.label.c_str());
+    }
+    for (const Entry& e : entries)
+        if (e.section == target)
+            printf("%s-index\t%s\t%s\t%s\t%s\n", tag, e.submenu.c_str(), e.group.c_str(), e.label.c_str(),
+                   e.keys.c_str());
+    return 0;
+}
+
 static void cameraHeadingProbe() {
     using namespace menu;
     using namespace menu::opt;
@@ -434,6 +654,45 @@ static void retainedPanes() {
             printf("pane_end\t%d\n", extrasFallbackCalls);
         }
     }
+}
+
+static void cardRestoreProbe(bool busyCase) {
+    using namespace menu;
+    setup.noDisc = false;
+    for (int slot = 0; slot < 2; ++slot) {
+        cards[slot].present = 1;
+        snprintf(cards[slot].path, sizeof(cards[slot].path), "fixture-slot%d.mcd", slot + 1);
+    }
+    cardProbe = true;
+    auto frame = [](const char* phase, const char* click) {
+        cardClick = click;
+        opt::rowsNow.clear();
+        drawSection(CARDS);
+        printf("card_frame\t%s\t%d\t%d\t%zu\n", phase, cardClick == nullptr,
+               restorePopup, restoreCalls.size());
+        cardClick = nullptr;
+    };
+    frame("slot", "Slot 2");
+    frame("backup", "1 earlier");
+    if (busyCase) {
+        cardInUse = true;
+        frame("busy opener", "Restore selected backup");
+        cardInUse = false;
+        frame("idle opener", "Restore selected backup");
+        cardInUse = true;
+        frame("busy confirm", "Restore whole card");
+        cardInUse = false;
+        frame("idle confirm", "Restore whole card");
+    } else {
+        frame("pending", "Restore selected backup");
+        frame("cancel", "Cancel");
+        frame("after cancel", nullptr);
+        frame("reopened", "Restore selected backup");
+        frame("confirm", "Restore whole card");
+    }
+    cardProbe = false;
+    for (const auto& call : restoreCalls)
+        printf("card_restore\t%d\t%s\n", call.slot, call.basename.c_str());
 }
 
 static int modeProbe(int click) {
@@ -492,30 +751,85 @@ static int modeProbe(int click) {
 int main(int argc, char** argv) {
     using namespace menu::opt;
 #ifdef MODE_PROBE
+    if (argc == 2 && strcmp(argv[1], "--search-reset") == 0) return searchResetProbe();
+    if (argc == 2 && strcmp(argv[1], "--search-recovery") == 0) return searchRecoveryProbe();
+    if (argc > 2 && strcmp(argv[1], "--tv-colour") == 0)
+        return sectionSearchProbe(menu::DISPLAY, "performance", "tv", argc - 2, argv + 2);
+    if (argc > 2 && strcmp(argv[1], "--battle-rewards") == 0)
+        return sectionSearchProbe(menu::BATTLES, "multipliers", "battle", argc - 2, argv + 2);
     if (argc == 2 && strcmp(argv[1], "--no-disc-hotkeys") == 0) return hotkeysProbe();
+    if (argc == 2 && strcmp(argv[1], "--card-restore") == 0) {
+        cardRestoreProbe(false);
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--card-restore-busy") == 0) {
+        cardRestoreProbe(true);
+        return 0;
+    }
     if (argc == 1) return subtitleProbe();
     return modeProbe(argc == 2 ? atoi(argv[1]) : -1);
 #endif
     if (argc == 2 && strcmp(argv[1], "--audio-ceiling") == 0) {
         audioProbe = true;
-        for (bool edit : {false, true}) {
-            editCeiling = edit;
+        for (int frame = 0; frame < 3; ++frame) {
+            editCeiling = frame == 1;
+            releaseCeiling = frame == 2;
             menu::drawSection(menu::AUDIO);
             printf("audio-after\t%d\t%d\n", settingsInt("audio_latency_max", -1), settingsInt("audio_latency", -1));
+            // Read the actual fixture before process exit can flush pending settings.
+            std::ifstream ini(getenv("XG_SETTINGS"));
+            std::string ceiling, base;
+            for (std::string line; std::getline(ini, line);) {
+                if (line.compare(0, 18, "audio_latency_max=") == 0) ceiling = line.substr(18);
+                if (line.compare(0, 14, "audio_latency=") == 0) base = line.substr(14);
+            }
+            printf("audio-ini\t%s\t%s\n", ceiling.c_str(), base.c_str());
         }
         return 0;
     }
     if (argc == 3 && strcmp(argv[1], "--hold") == 0) holdClick = atoi(argv[2]);
     if (argc == 3 && strcmp(argv[1], "--vsync-wait") == 0) waitClick = atoi(argv[2]);
+    lockToleranceProbe = argc >= 2 && strcmp(argv[1], "--lock-tolerance") == 0;
+    if (lockToleranceProbe && argc == 3) lockToleranceClick = argv[2];
+    if (argc == 3 && strcmp(argv[1], "--field-compass") == 0) compassClick = atoi(argv[2]);
+    const bool vibrationProbe = argc >= 2 && strcmp(argv[1], "--vibration") == 0;
+    if (vibrationProbe && argc == 3) vibrationClick = atoi(argv[2]);
     // The index, as the Search page makes it (a query matching no row: the filtered pass draws none).
     snprintf(query, sizeof query, "%s", "\x01");
     menu::drawSection(menu::SEARCH);
+    if (lockToleranceProbe) {
+        const char* stored = settingsGet("display_lock_tolerance");
+        printf("lock-tolerance\tstored\t%s\n", stored ? stored : "");
+        // Check the immediate save before settings' exit handler can flush it.
+        std::ifstream ini(getenv("XG_SETTINGS"));
+        for (std::string line; std::getline(ini, line);) {
+            if (line.find("display_lock_tolerance=") == 0)
+                printf("lock-tolerance\tini\t%s\n", line.c_str());
+        }
+        return 0;
+    }
+    if (vibrationProbe) {
+        // Read the actual INI before an exit handler can save pending settings.
+        std::ifstream ini(getenv("XG_SETTINGS"));
+        std::string saved;
+        for (std::string line; std::getline(ini, line);) {
+            if (line.compare(0, 10, "vibration=") == 0) saved = line.substr(10);
+        }
+        const char* stored = settingsGet("vibration");
+        printf("vibration\t%s\t%d\t%s\t%s", vibrationPreview.c_str(), rumbleMode(),
+               stored ? stored : "", saved.c_str());
+        for (const auto& label : vibrationSelected) printf("\t%s", label.c_str());
+        printf("\n");
+    }
     const char* storedHold = settingsGet("text_hold_fast");
     printf("hold\t%s\t%s\t%d\t%s\n", holdPreview.c_str(), holdSelected.c_str(), pcGameplayTextHold(),
            storedHold ? storedHold : "");
     printf("wait-preview\t%s\n", waitPreview.c_str());
     for (const auto& label : waitSelected) printf("wait-selected\t%s\n", label.c_str());
     for (int request : waitRequests) printf("wait-request\t%d\n", request);
+    printf("compass\t%s\t%d", compassPreview.c_str(), pcFieldCompassAnchor());
+    for (const auto& label : compassSelected) printf("\t%s", label.c_str());
+    printf("\n");
     for (size_t i = 0; i < entries.size(); i++) {
         const Entry& e = entries[i];
         std::string items;
@@ -966,10 +1280,13 @@ class Records:
         self.updater = False
         self.hold = []
         self.wait_preview, self.wait_selected, self.wait_requests = [], [], []
+        self.lock_tolerance = []
+        self.compass = []
+        self.vibration = []
         self.audio_draw = []
         for line in out.splitlines():
             f = line.split("\t")
-            if f[0] in ("audio-slider", "audio-apply", "audio-after"):
+            if f[0] in ("audio-slider", "audio-apply", "audio-after", "audio-ini"):
                 self.audio_draw.append(f)
             if f[0] == "row" and len(f) == 7:
                 self.rows.append({"section": f[1], "submenu": f[2], "group": f[3], "label": f[4], "keys": f[5].split(),
@@ -995,6 +1312,15 @@ class Records:
                 self.wait_selected.append(f[1])
             elif f[0] == "wait-request" and len(f) == 2:
                 self.wait_requests.append(int(f[1]))
+            elif f[0] == "lock-tolerance":
+                self.lock_tolerance.append(f[1:])
+            elif f[0] == "compass":
+                self.compass = f[1:]
+            elif f[0] == "vibration":
+                preview, mode, stored, saved, *selected = f[1:]
+                # The shared English stub leaves NC_ context prefixes on labels.
+                self.vibration = [preview.partition("\x04")[2] or preview, mode, stored, saved,
+                                  *(label.partition("\x04")[2] or label for label in selected)]
 
 
 def other_label_check(rec: Records, calls: list[Call], check) -> None:
@@ -1147,6 +1473,98 @@ def controls_checks(rec: Records, check) -> None:
     ], "Controls index: neighboring rows keep their membership and routes", repr(neighbors))
 
 
+TV_COLOUR_ROWS = [
+    ("TV colour", "tv_color", "0"),
+    ("Television", "", ""),
+    ("White point", "tv_white", "9300"),
+    ("Phosphors", "tv_phosphors", "0"),
+    ("Tint", "tv_tint", "0"),
+    ("Saturation", "tv_saturation", "100"),
+    ("Red drive", "tv_red", "100"),
+    ("Green drive", "tv_green", "100"),
+    ("Blue drive", "tv_blue", "100"),
+]
+
+
+def tv_colour_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: Path, check) -> None:
+    def probe(exe, simple):
+        ini = work / "tv-colour.ini"
+        ini.write_text("menu_mode=simple\n" if simple else "menu_mode=advanced\n", encoding="utf-8")
+        env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+        queries = [key or "tv colour television" for _, key, _ in TV_COLOUR_ROWS]
+        with folder_lock(work.parent, "options table TV colour probe"):
+            p = fx.run([exe, "--tv-colour", *queries], 120, env=env)
+        if p.returncode != 0:
+            raise fx.Broken(f"{exe.parent.name}: TV colour probe exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        return [line.split("\t") for line in p.stdout.splitlines()]
+
+    def split_index(lines):
+        rows = [line[1:] for line in lines if line[0] == "tv-index"]
+        labels = {label for label, _, _ in TV_COLOUR_ROWS}
+        keys = {key for _, key, _ in TV_COLOUR_ROWS if key}
+        moved, neighbors = [], []
+        for row in rows:
+            _, group, label, key = row
+            (moved if group == "TV colour" or label in labels or key in keys else neighbors).append(row)
+        return moved, neighbors
+
+    def route_checks(lines, check):
+        moved, _ = split_index(lines)
+        check(moved == [["", "TV colour", label, key] for label, key, _ in TV_COLOUR_ROWS],
+              "TV colour index: same nine rows once, in order, directly under Display > TV colour", repr(moved))
+        jumps = [line[1:] for line in lines if line[0] == "tv-search"]
+        focus = [line[1:] for line in lines if line[0] == "row_focus"]
+        check(jumps == [[key or "tv colour television", "1", "1", "1", "0", "", "TV colour", label]
+                        for label, key, _ in TV_COLOUR_ROWS]
+              and focus == [["0", key] if key else ["0"] for _, key, _ in TV_COLOUR_ROWS],
+              "TV colour Search: each query focuses its row on the Display root", repr((jumps, focus)))
+
+    advanced = probe(exe, False)
+    route_checks(advanced, check)
+    simple = probe(exe, True)
+    simple_rows = [line[-1] for line in simple if line[0] == "tv-index"]
+    simple_jumps = [line[2:5] for line in simple if line[0] == "tv-search"]
+    check(simple_rows == ["fullscreen", "upscale"] and simple_jumps == [["0", "0", "0"]] * len(TV_COLOUR_ROWS),
+          "TV colour Simple: only Fullscreen and Resolution are indexed, and no TV query can jump",
+          repr((simple_rows, simple_jumps)))
+    specs = [(rec.specs[key]["label"], key, rec.specs[key]["default"])
+             for _, key, _ in TV_COLOUR_ROWS if key and key in rec.specs and rec.specs[key]["tracked"]]
+    check(specs == [row for row in TV_COLOUR_ROWS if row[1]],
+          "TV colour settings: same tracked keys, labels and defaults", repr(specs))
+
+    # Restore the submenu in a compiled copy and run the same route assertions.
+    source = SECTIONS.read_text(encoding="utf-8")
+    heading = ('    if (!simpleSettings() && opt::atRoot()) {\n'
+               '        opt::group(N_("TV colour"));\n'
+               '        tvColorRows();\n'
+               '    }\n\n')
+    next_submenu = '    if (opt::beginSubmenu("performance",'
+    toggle = ('    if (opt::specRow("tv_color"))\n'
+              '        hint("The picture\'s colours as a CRT television showed them, with or without a shader.");')
+    if any(source.count(anchor) != 1 for anchor in (heading, next_submenu, toggle)):
+        check(False, "control old-tv-colour: layout anchors occur once")
+        return
+    submenu = ('    if (opt::beginSubmenu("tvcolor", N_("TV colour"), nullptr,\n'
+               '                          N_("The picture\'s colours as a CRT television showed them, with or without a shader."))) {\n'
+               '        opt::group(N_("TV colour"));\n'
+               '        tvColorRows();\n'
+               '        opt::endSubmenu();\n'
+               '    }\n\n')
+    copy = work / "old-tv-colour-sections.cpp"
+    copy.write_text(source.replace(heading, "").replace(next_submenu, submenu + next_submenu)
+                    .replace(toggle, '    opt::specRow("tv_color");'), encoding="utf-8")
+    old_exe, _ = fixtures.build("mode", "old-tv-colour", {SECTIONS: copy})
+    old = probe(old_exe, False)
+    missed = []
+    route_checks(old, lambda ok, what, detail: None if ok else missed.append(what.split(":")[0]))
+    old_moved, old_neighbors = split_index(old)
+    check(old_moved == [["tvcolor", "TV colour", label, key] for label, key, _ in TV_COLOUR_ROWS]
+          and missed == ["TV colour index", "TV colour Search"],
+          "control old-tv-colour: prior submenu builds, runs and fails both new route checks", repr(missed))
+    check(split_index(advanced)[1] == old_neighbors and bool(old_neighbors),
+          "Display index: neighboring rows retain their order, membership and routes")
+
+
 def no_disc_hotkeys_checks(exe: Path, work: Path, check) -> None:
     env = {"XG_SETTINGS": str(work / "no-disc-hotkeys.ini"), "PATH": "/usr/bin:/bin"}
     p = fx.run([exe, "--no-disc-hotkeys"], 120, env=env)
@@ -1272,12 +1690,195 @@ def wizard_mode_checks(exe: Path, work: Path, ver: str, check) -> None:
               f"Wizard returning player ({case}): opens directly to setup", repr(frames))
 
 
+def card_restore_checks(exe: Path, work: Path, check) -> None:
+    def run(probe: str):
+        env = {"XG_SETTINGS": str(work / f"{probe}.ini"), "PATH": "/usr/bin:/bin"}
+        p = fx.run([exe, f"--{probe}"], 120, env=env)
+        if p.returncode != 0:
+            raise fx.Broken(f"{exe.parent.name} ({probe}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        frames = [line[1:] for line in lines if line[0] == "card_frame"]
+        calls = [line[1:] for line in lines if line[0] == "card_restore"]
+        return frames, calls
+
+    frames, calls = run("card-restore")
+    # Each frame reports click consumed, popup open, and cumulative restore calls.
+    check(frames == [
+        ["slot", "1", "0", "0"],
+        ["backup", "1", "0", "0"],
+        ["pending", "1", "1", "0"],
+        ["cancel", "1", "0", "0"],
+        ["after cancel", "1", "0", "0"],
+        ["reopened", "1", "1", "0"],
+        ["confirm", "1", "0", "1"],
+    ] and calls == [["1", "slot2-older.mcd"]],
+          "Memory cards: restore waits, cancels and confirms the selected Slot 2 backup once",
+          repr((frames, calls)))
+
+    frames, calls = run("card-restore-busy")
+    check(frames == [
+        ["slot", "1", "0", "0"],
+        ["backup", "1", "0", "0"],
+        ["busy opener", "0", "0", "0"],
+        ["idle opener", "1", "1", "0"],
+        ["busy confirm", "0", "1", "0"],
+        ["idle confirm", "1", "0", "1"],
+    ] and calls == [["1", "slot2-older.mcd"]],
+          "Memory cards: busy Slot 2 blocks opening and confirmation until it is idle",
+          repr((frames, calls)))
+
+
+def search_reset_checks(exe: Path, work: Path, check) -> None:
+    ini = work / "search-reset.ini"
+    ini.write_text("text_hold_fast=4\npause_minimized=1\n", encoding="utf-8")
+    env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+    p = fx.run([exe, "--search-reset"], 120, env=env)
+    if p.returncode != 0:
+        raise fx.Broken(f"{exe.parent.name}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    lines = [line.split("\t") for line in p.stdout.splitlines()]
+    rows = [line[1:] for line in lines if line[0] == "search_rows"]
+    finishes = [line[1:] for line in lines if line[0] == "search_finish"]
+    saved = [line[1] for line in lines if line[0] == "search_ini"]
+    check(rows == [["before reset", "text_hold_fast", "pause_minimized"],
+                   ["after reset", "pause_minimized"], ["targeted query", "text_hold_fast"]],
+          "Search: Only changed loses the reset row and Every setting finds it again", repr(rows))
+    check(finishes == [["before reset", "1", "1", "1"],
+                       ["after reset", "0", "1", "1"], ["targeted query", "0", "1", "1"]],
+          "Search: picker selections are consumed, the row reset succeeds and each frame clears its rows",
+          repr(finishes))
+    check(sorted(saved) == ["pause_minimized=1", "text_hold_fast=0"],
+          "Search: the row reset immediately saves text_hold_fast=0 and preserves pause_minimized=1", repr(saved))
+
+
+def search_recovery_checks(exe: Path, work: Path, check) -> None:
+    ini = work / "search-recovery.ini"
+    ini.write_text("menu_mode=advanced\n", encoding="utf-8")
+    env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+    p = fx.run([exe, "--search-recovery"], 120, env=env)
+    if p.returncode != 0:
+        raise fx.Broken(f"{exe.parent.name}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    frames = [line.split("\t")[1:] for line in p.stdout.splitlines() if line.startswith("search_recovery\t")]
+    check([frame[0] for frame in frames] == ["populated", "empty", "recovered"],
+          "Search recovery: three frames in order", repr(frames))
+    for phase, expected in (
+        ("populated", ["1", "1", "1", "camera_invert_y", "1", "1"]),
+        ("empty", ["0", "0", "0", "0", "0"]),
+        ("recovered", ["1", "1", "1", "camera_invert_y", "1", "1"]),
+    ):
+        observed = [frame[1:] for frame in frames if frame[0] == phase]
+        check(observed == [expected], f"Search recovery {phase}: matches, rows, Camera heading and Enter jump",
+              repr(observed))
+
+
+BATTLE_MULTIPLIER_ROWS = [
+    ("Enemy stats", "Enemy HP", "enemy_hp", "enemy_hp", 1),
+    ("Enemy stats", "Enemy attack", "enemy_attack", "enemy_attack", 1),
+    ("Enemy stats", "Enemy ether", "enemy_ether", "enemy_ether", 2),
+    ("Enemy stats", "Enemy defence", "enemy_defence", "enemy_defence", 1),
+    ("Enemy stats", "Enemy ether defence", "enemy_ether_defence", "enemy_ether_defence", 1),
+    ("Enemy stats", "Enemy agility", "enemy_agility", "enemy_agility", 1),
+    ("Enemy stats", "Reset difficulty", "", "reset difficulty", 1),
+    ("Rewards", "Random EXP", "exp_multiplier", "random exp", 1),
+    ("Rewards", "Random gold", "gold_multiplier", "random gold", 1),
+    ("Rewards", "Scripted EXP", "scripted_exp_multiplier", "scripted_exp_multiplier", 1),
+    ("Rewards", "Scripted gold", "scripted_gold_multiplier", "scripted_gold_multiplier", 1),
+    ("Rewards", "Reset rewards", "", "reset rewards", 1),
+]
+
+
+def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: Path, check) -> None:
+    queries = [query for _, _, _, query, _ in BATTLE_MULTIPLIER_ROWS]
+    labels = {label for _, label, _, _, _ in BATTLE_MULTIPLIER_ROWS}
+    keys = {key for _, _, key, _, _ in BATTLE_MULTIPLIER_ROWS if key}
+
+    def probe(exe, simple):
+        ini = work / "battle-rewards.ini"
+        profile = {"menu_mode": "simple" if simple else "advanced", "difficulty": "hard",
+                   **{key: "125" for key in sorted(keys)}}
+        ini.write_text("".join(f"{key}={value}\n" for key, value in profile.items()), encoding="utf-8")
+        env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+        with folder_lock(work.parent, "options table battle rewards probe"):
+            p = fx.run([exe, "--battle-rewards", *queries], 120, env=env)
+        if p.returncode != 0:
+            raise fx.Broken(f"{exe.parent.name}: battle rewards probe exit {p.returncode}\n"
+                            f"{p.stdout[-1600:]}{p.stderr[-800:]}")
+        check(fx.keys(ini) == profile,
+              f"Battles {'Simple' if simple else 'Advanced'} ({exe.parent.name}): browsing preserves saved settings")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        return ([line[1:] for line in lines if line[0] == "battle-index"],
+                [line[1:] for line in lines if line[0] == "battle-search"],
+                [line[1:] for line in lines if line[0] == "row_focus"])
+
+    def moved(row):
+        submenu, group, label, key = row
+        return (submenu == "multipliers" or group in ("Enemy stats", "Rewards")
+                or label in labels or key in keys)
+
+    def index_rows(submenu):
+        return [[submenu, group, label, key] for group, label, key, _, _ in BATTLE_MULTIPLIER_ROWS]
+
+    def search_rows(submenu):
+        return [[query, str(count), "1", "1", str(int(bool(submenu))), submenu, group, label]
+                for group, label, _, query, count in BATTLE_MULTIPLIER_ROWS]
+
+    expected_focus = [["0", key] if key else ["0"] for _, _, key, _, _ in BATTLE_MULTIPLIER_ROWS]
+
+    def route_checks(result, check):
+        rows, jumps, focus = result
+        check([row for row in rows if moved(row)] == index_rows(""),
+              "Battles index: both groups and their resets appear once in order on the root page", repr(rows))
+        check(jumps == search_rows("") and focus == expected_focus,
+              "Battles Search: every moved row receives focus on the root page", repr((jumps, focus)))
+
+    advanced = probe(exe, False)
+    route_checks(advanced, check)
+    simple = probe(exe, True)
+    check(not simple[0] and not simple[2]
+          and [jump[:4] for jump in simple[1]] == [[query, "0", "0", "0"] for query in queries],
+          "Battles Simple: rows stay hidden and Search cannot jump to them", repr(simple))
+    specs = [(rec.specs[key]["label"], key, rec.specs[key]["default"])
+             for key in sorted(keys) if key in rec.specs and rec.specs[key]["tracked"]]
+    check(specs == sorted(((label, key, "100") for _, label, key, _, _ in BATTLE_MULTIPLIER_ROWS if key),
+                          key=lambda spec: spec[1]),
+          "Battles settings: same tracked keys, labels and defaults", repr(specs))
+
+    # Restore the old wrapper around the two groups in a compiled copy.
+    source = SECTIONS.read_text(encoding="utf-8")
+    start = '    opt::group(N_("More battles"));\n'
+    end = '\n    opt::endPage();'
+    if source.count(start) != 1:
+        check(False, "control old-battle-rewards: More battles occurs once")
+        return
+    before, after = source.split(start)
+    groups, rest = after.split(end, 1)
+    wrapper = ('    if (opt::beginSubmenu("multipliers", N_("Enemy stats & rewards"), nullptr,\n'
+               '                          N_("Per-stat enemy multipliers (HP, attack, ether, defence, agility) '
+               'and EXP/gold multipliers."))) {\n')
+    indented = "".join("    " + line if line.strip() else line for line in groups.splitlines(keepends=True))
+    copy = work / "old-battle-rewards-sections.cpp"
+    copy.write_text(before + start + wrapper + indented.rstrip("\n") + "\n        opt::endSubmenu();\n    }\n"
+                    + end + rest, encoding="utf-8")
+    old_exe, _ = fixtures.build("mode", "old-battle-rewards", {SECTIONS: copy})
+    old = probe(old_exe, False)
+    missed = []
+    route_checks(old, lambda ok, what, detail: None if ok else missed.append(what.split(":")[0]))
+    check([row for row in old[0] if moved(row)] == index_rows("multipliers")
+          and old[1] == search_rows("multipliers") and old[2] == expected_focus
+          and missed == ["Battles index", "Battles Search"],
+          "control old-battle-rewards: prior submenu builds, runs and fails both new route checks", repr(missed))
+    neighbors = [row for row in old[0] if not moved(row)]
+    check(bool(neighbors) and advanced[0] == [["" if moved(row) else row[0], *row[1:]] for row in old[0]],
+          "Battles index: neighboring rows retain their position, membership and paths", repr(neighbors))
+    check(probe(old_exe, True) == simple, "Battles Simple: index and Search agree with the prior layout")
+
+
 def mode_checks(exe: Path, work: Path, check) -> None:
     ini = work / "mode.ini"
     advanced_setting = {"text_hold_fast": "4", "pause_minimized": "1"}
     ini.write_text("text_hold_fast=4\npause_minimized=1\n", encoding="utf-8")
     simple_routes = {
         ("", "Fullscreen", "fullscreen"), ("", "Resolution", "upscale"),
+        ("", "Interface language", "ui_language"),
         ("", "Game text language", "text_dialogue text_battle text_menus text_names"),
         ("", "Preset", ""), ("", "Settings mode", ""),
         ("discs", "Current disc", ""), ("discs", "Other disc", "disc2"),
@@ -1314,7 +1915,7 @@ def mode_checks(exe: Path, work: Path, check) -> None:
             check(len(routes) == len(simple_routes) and set(routes) == simple_routes
                   and sections - retained_sections == {"Display", "Language & text", "System", "Search", "Presets"}
                   and rows.get("disc_pane") == ["2"]
-                  and controls == {"##fullscreen", "##upscale", "##game-language", "##preset"},
+                  and controls == {"##fullscreen", "##upscale", "##ui_language", "##game-language", "##preset"},
                   f"mode {case}: Simple index, pane controls and section navigation", str((routes, sections, controls,
                                                                                           rows.get("disc_pane"))))
         else:
@@ -1322,6 +1923,7 @@ def mode_checks(exe: Path, work: Path, check) -> None:
                 full_routes = routes
             check(routes == full_routes and len(routes) > 190 and len(sections) == 16
                   and ("advanced", "Pause when minimised", "pause_minimized") in routes
+                  and ("", "Interface language", "ui_language") in routes
                   and ("", "Settings mode", "") in routes,
                   f"mode {case}: Advanced registration and section navigation", str((len(routes), sections)))
         panes = {}
@@ -1413,25 +2015,50 @@ def main() -> int:
                 raise fx.Broken(f"{exe.parent.name}: exit {p.returncode}\n{p.stdout[-800:]}{p.stderr[-800:]}")
             return Records(p.stdout)
 
-        exe, n = fixtures.build("table", "table")
-        print(f"      table fixture: production options.cpp and sections.cpp, {n} generated stubs")
+        rumble = ROOT / "port/src/system/rumble.c"
+        cmd, line = fx.statement(build_dir, "platform", rumble)
+        print(f"      flags  {line}")
+        rumble_obj = work / "rumble.c.o"
+        fixtures.compile(cmd, rumble, rumble_obj)
+        exe, n = fixtures.build("table", "table", extra_objects=(rumble_obj,))
+        print(f"      table fixture: production options.cpp, sections.cpp and rumble.c, {n} generated stubs")
         rec = records(exe)
         checks(rec, others, calls, check)
         audio_checks(rec, check)
         controls_checks(rec, check)
+        ini = "vibration.ini"
+        (work / ini).write_text("vibration=game\n", encoding="utf-8")
+        written = records(exe, ini, "--vibration", "2").vibration
+        check(written == ["The game's", "2", "enhanced", "enhanced", "The game's"],
+              "Vibration: previews The game's as the sole selection and saves Enhanced during the draw",
+              repr(written))
+        reloaded = records(exe, ini, "--vibration").vibration
+        check(reloaded == ["Enhanced", "2", "enhanced", "enhanced", "Enhanced"],
+              "Vibration: fresh process previews Enhanced as the sole selection without a click",
+              repr(reloaded))
         ini = "audio-ceiling.ini"
         (work / ini).write_text("audio_latency=63\naudio_latency_max=187\n", encoding="utf-8")
         audio_draw = records(exe, ini, "--audio-ceiling").audio_draw
         slider = ["audio-slider", "Latency ceiling", "##latency_max", "187", "40", "500", "%d ms"]
-        check(audio_draw[:2] == [slider, ["audio-after", "187", "63"]],
-              "Audio ceiling idle: slider value, bounds and format, unchanged settings and no apply",
+        check(audio_draw[:3] == [slider, ["audio-after", "187", "63"], ["audio-ini", "187", "63"]],
+              "Audio ceiling idle: slider value, bounds and format, unchanged memory and INI, no apply",
               repr(audio_draw))
-        check(audio_draw[2:] == [slider, ["audio-apply", "233", "63"], ["audio-after", "233", "63"]],
-              "Audio ceiling edit: apply once with ceiling 233 and base 63, retained after drawing",
+        check(audio_draw[3:7] == [slider, ["audio-apply", "233", "63"], ["audio-after", "233", "63"],
+                                 ["audio-ini", "187", "63"]],
+              "Audio ceiling edit: apply once with ceiling 233 and base 63, unchanged INI",
+              repr(audio_draw))
+        released_slider = ["audio-slider", "Latency ceiling", "##latency_max", "233", "40", "500", "%d ms"]
+        check(audio_draw[7:] == [released_slider, ["audio-after", "233", "63"], ["audio-ini", "233", "63"]],
+              "Audio ceiling deactivation: saved ceiling 233 and base 63, unchanged memory, no further apply",
               repr(audio_draw))
         mode_exe, _ = fixtures.build("mode", "mode")
+        tv_colour_checks(fixtures, mode_exe, rec, work, check)
+        battle_rewards_checks(fixtures, mode_exe, rec, work, check)
         no_disc_hotkeys_checks(mode_exe, work, check)
         mode_checks(mode_exe, work, check)
+        search_reset_checks(mode_exe, work, check)
+        search_recovery_checks(mode_exe, work, check)
+        card_restore_checks(mode_exe, work, check)
         subtitle_checks(mode_exe, work, check)
         wizard_render_scale_checks(fixtures, work, args.ver, check)
         source = SECTIONS.read_text(encoding="utf-8")
@@ -1489,7 +2116,50 @@ def main() -> int:
             actual = (reloaded.wait_preview, reloaded.wait_selected, reloaded.wait_requests, fx.keys(work / ini))
             check(actual == ([new_label], [new_label], [], {"vsync_wait": new_value}),
                   f"VSync wait {value} to {new_value}: fresh process reloads the saved choice", repr(actual))
+        ini = "lock-tolerance.ini"
+        saved = {
+            "display_lock_tolerance": "0.15",
+            "display_lock": "1",
+            "vsync_wait": "spin",
+            "upscale_cpu_effects": "1",
+        }
+        (work / ini).write_text("".join(f"{key}={value}\n" for key, value in saved.items()), encoding="utf-8")
+        selection = [["preview", "##display_lock_tolerance", "0.15 Hz"], ["selected", "0.15 Hz"]]
+        for click, value in (((), "0.15"), (("0.20 Hz",), "0.20")):
+            observed = records(exe, ini, "--lock-tolerance", *click).lock_tolerance
+            expected = selection + ([["click", *click]] if click else []) + [
+                ["stored", value], ["ini", f"display_lock_tolerance={value}"],
+            ]
+            saved["display_lock_tolerance"] = value
+            actual = (observed, fx.keys(work / ini))
+            check(actual == (expected, saved),
+                  f"Lock tolerance {'edit' if click else 'idle'}: Display > Advanced selection and exact saved settings",
+                  repr(actual))
         text = OPTIONS.read_text(encoding="utf-8")
+        labels = ["Screen edge", "4:3 frame", "16:9 frame", "21:9 frame"]
+        compass_rows = [row for row in rec.rows if row["keys"] == ["field_compass"]]
+        check(len(compass_rows) == 1 and compass_rows[0]["label"] == "Field compass"
+              and compass_rows[0]["items"] == labels
+              and rec.specs.get("field_compass", {}).get("values") == ["0", "1", "2", "3"],
+              "Field compass: the dropdown exposes the four visible placements", repr(compass_rows))
+        ini = "field-compass.ini"
+        for value in (None, "4", "-1", "2junk", "4294967297", "off"):
+            saved = {} if value is None else {"field_compass": value}
+            (work / ini).write_text("" if value is None else f"field_compass={value}\n", encoding="utf-8")
+            actual = (records(exe, ini).compass, fx.keys(work / ini))
+            check(actual == ([labels[0], "0", labels[0]], saved),
+                  f"Field compass {value!r}: screen-edge preview and anchor with profile preserved", repr(actual))
+        previous = 0
+        for index in (1, 2, 3, 0):
+            written = records(exe, ini, "--field-compass", str(index)).compass
+            saved = fx.keys(work / ini)
+            reloaded = records(exe, ini).compass
+            check(written == [labels[previous], str(index), labels[previous]]
+                  and saved == {"field_compass": str(index)}
+                  and reloaded == [labels[index], str(index), labels[index]],
+                  f"Field compass: select, save and reload {labels[index]} with its production anchor",
+                  f"write: {written}; saved: {saved}; reload: {reloaded}")
+            previous = index
         begin, clear = text.find('ImGui::Begin("##settings index"'), text.find("PushStyleVar(ImGuiStyleVar_Alpha, 0.0f)")
         check(0 <= begin < clear, "index: the Search page's index window is begun before it turns transparent "
                                   "(its rows' tables open, their descriptions reach the index)",
@@ -1514,7 +2184,7 @@ def main() -> int:
             try:
                 copy = work / f"{name}-{path.name}"
                 copy.write_text(text.replace(old, new))
-                exe, _ = fixtures.build("table", name, {path: copy})
+                exe, _ = fixtures.build("table", name, {path: copy}, extra_objects=(rumble_obj,))
                 missed: list[str] = []
                 checks(records(exe), others, calls, lambda ok, what, detail="": None if ok else missed.append(what))
                 hit = [m for m in missed if m.startswith(must)]

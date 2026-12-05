@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run desktop verification and startup on synthetic images."""
+"""Run desktop folder discovery, verification and startup on synthetic images."""
 
 from pathlib import Path
 import shlex
@@ -162,6 +162,80 @@ def run_cases(work, exe):
     launch(library / "absent.m3u", reason="cannot open playlist")
 
 
+def run_discovery_cases(work, exe):
+    folder = work / "folder search"
+    # Beyond loose discovery's three-level limit, with no disc numbers in the names.
+    nested = folder / "collection" / "release" / "images" / "originals"
+    nested.mkdir(parents=True)
+    first = nested / "opening.cue"
+    second = nested / "終幕.bin"
+    first.write_text('FILE "opening.bin" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n',
+                     encoding="ascii")
+    write_image(first.with_suffix(".bin"), 1, "SLUS_006.64")
+    write_image(second, 2, "SLUS_006.69")
+    japanese_first = nested / "import first.bin"
+    japanese = nested / "import.bin"
+    write_image(japanese_first, 1, "SLPS_011.60")
+    write_image(japanese, 2, "SLPS_011.61")
+    invalid = nested / "invalid.bin"
+    invalid.write_bytes(bytes(2352))
+
+    def discover(*expected, reason=None, limit=None):
+        args = [str(exe), "discover", str(folder)]
+        if limit is not None:
+            args.append(str(limit))
+        result = subprocess.run(args, cwd=work, timeout=10,
+                                capture_output=True, encoding="utf-8")
+        assert result.returncode == 0, result
+        rows = [f"{path}: {region} Disc {disc}" for path, region, disc in expected]
+        assert result.stdout.splitlines() == rows, (rows, result)
+        if reason:
+            assert reason in result.stderr, result
+
+    def entry(path):
+        return path.relative_to(folder).as_posix()
+
+    discover()
+    for name in ("reversed.M3U", "選択.m3u8"):
+        playlist = folder / name
+        playlist.write_text(f"{entry(second)}\n{entry(first)}\n", encoding="utf-8")
+        discover((first, "US", 1), (second, "US", 2))
+        playlist.unlink()
+
+    loose_first = folder / "loose.cue"
+    loose_first.write_text('FILE "loose.bin" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n',
+                           encoding="ascii")
+    write_image(loose_first.with_suffix(".bin"), 1, "SLUS_006.64")
+    loose_us = (loose_first, "US", 1)
+    discover(loose_us)
+    playlist.write_text(f"{entry(japanese)}\n{entry(japanese_first)}\n", encoding="utf-8")
+    discover(loose_us, (japanese_first, "JP", 1), (japanese, "JP", 2), limit=3)
+    discover(loose_us, limit=2)
+    discover(loose_us, limit=1)
+    for other, reason in (
+        ("", "missing entries"),
+        ("absent.bin", "cannot open"),
+        (entry(first), "same disc number"),
+        (entry(invalid), "identity"),
+        (entry(japanese), "different regions"),
+    ):
+        playlist.write_text(f"{entry(first)}\n{other}\n", encoding="utf-8")
+        discover(loose_us, reason=reason)
+    playlist.write_text(f"{entry(second)}\n{entry(first)}\n", encoding="utf-8")
+    discover(loose_us, (first, "US", 1), (second, "US", 2))
+    playlist.write_text(f"{entry(second)}\n{entry(loose_first)}\n", encoding="utf-8")
+    discover(loose_us, (second, "US", 2), limit=2)
+
+    playlist.write_text(f"{entry(second)}\n{entry(first)}\n", encoding="utf-8")
+    loose = folder / "loose images"
+    loose.mkdir()
+    loose_second = loose / "encore.bin"
+    write_image(loose_second, 2, "SLUS_006.69")
+    discover(loose_us, (loose_second, "US", 2))
+    playlist.unlink()
+    discover(loose_us, (loose_second, "US", 2))
+
+
 def main():
     flags = shlex.split(subprocess.check_output(
         ["pkg-config", "--cflags", "--libs", "sdl3"], text=True))
@@ -183,7 +257,8 @@ def main():
                         str(CD / "swap.c"), *flags, "-Wl,--gc-sections,--wrap=SDL_Init", "-lm", "-o", str(exe)],
                        check=True)
         run_cases(work, exe)
-    print("CD playlist: production verification, desktop startup, drive selection and swap checks passed")
+        run_discovery_cases(work, exe)
+    print("CD playlist: production folder discovery, verification, desktop startup, drive selection and swap checks passed")
 
 
 if __name__ == "__main__":

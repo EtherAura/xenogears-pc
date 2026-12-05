@@ -6863,6 +6863,21 @@ msgid "Expanded"
 msgstr "拡張"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Field compass"
+msgstr "フィールドのコンパス"
+
+msgid "Screen edge"
+msgstr "画面の端"
+
+msgid "4:3 frame"
+msgstr "4:3 フレーム"
+
+msgid "16:9 frame"
+msgstr "16:9 フレーム"
+
+msgid "21:9 frame"
+msgstr "21:9 フレーム"
+
 msgid "Vertical framing"
 msgstr "縦の表示範囲"
 
@@ -10453,11 +10468,11 @@ msgstr ""
 msgid ""
 "Hard usually uses 2x enemy HP and 1.5x attack and ether, with boss, story "
 "and support exceptions. Character starts and Gear equipment stay original. "
-"Battle changes apply when the next fight loads. Enemy stats & rewards below "
-"has a multiplier for each enemy stat."
+"Battle changes apply when the next fight loads. See Enemy stats below "
+"for individual multipliers."
 msgstr ""
 "ハードではふつう敵の HP が 2 倍、攻撃力とエーテルが 1.5 "
-"倍になります(一部のボス、ストーリーのバトル、支援役は例外です)。キャラクターの初期状態とギアの装備は原作のままです。バトルの変更は次の戦闘を読み込むときに適用されます。下の「敵の能力値と報酬」には、敵の能力値ごとの倍率があります。"
+"倍になります(一部のボス、ストーリーのバトル、支援役は例外です)。キャラクターの初期状態とギアの装備は原作のままです。バトルの変更は次の戦闘を読み込むときに適用されます。個別の倍率は下の「敵の能力値」で設定できます。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10521,16 +10536,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "More battles"
 msgstr "ほかのバトル設定"
-
-#: port/src/ui/sections.cpp
-msgid "Enemy stats & rewards"
-msgstr "敵の能力値と報酬"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Per-stat enemy multipliers (HP, attack, ether, defence, agility) and "
-"EXP/gold multipliers."
-msgstr "敵の能力値ごとの倍率(HP、攻撃力、エーテル、防御力、素早さ)と、経験値とゴールドの倍率。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -12367,7 +12372,7 @@ msgstr "データはMODのとおりに動きますが、ゲームのプログラ
 msgid "Its changes are data and play as the mod made them."
 msgstr "変更はすべてデータで、MODのとおりに動きます。"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "TV colour"
 msgstr "テレビの色"
 
@@ -12915,3 +12920,24 @@ msgstr "設定モード"
 
 msgid "Simple"
 msgstr "シンプル"
+
+msgid "The saved shader preset's file is missing from the shader folder."
+msgstr "保存したシェーダープリセットのファイルがシェーダーフォルダーにありません。"
+
+msgid "Modify slang preset"
+msgstr "slangプリセットを変更"
+
+msgid "Update this slang preset with the picture's current settings. You can change its name. The shader folder stays unchanged."
+msgstr "現在の映像設定でこのslangプリセットを更新します。名前も変更できます。シェーダーフォルダーはそのままです。"
+
+msgid "Save slang preset"
+msgstr "slangプリセットを保存"
+
+msgid "Name this slang preset. It is saved in the port's settings, leaving the shader folder unchanged."
+msgstr "このslangプリセットに名前を付けてください。移植版の設定に保存され、シェーダーフォルダーはそのままです。"
+
+msgid "Could not save the slang preset. Enter a valid name that is not already in use."
+msgstr "slangプリセットを保存できませんでした。まだ使われていない有効な名前を入力してください。"
+
+msgid "Could not write the slang preset to the settings file."
+msgstr "slangプリセットを設定ファイルに書き込めませんでした。"

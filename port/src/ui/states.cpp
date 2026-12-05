@@ -417,11 +417,12 @@ void statesSection() {
     }
     if (opt::row("Last save")) {
         const Slot& kept = S.slot[STATE_REPLACED];
-        bool canUndo = S.replacedSlot != 0 && filled(STATE_REPLACED);
+        const UndoLastStateSave undo(S.replacedSlot, kept.known, kept.info.exists != 0);
+        const bool canUndo = undo.available();
         ImGui::BeginDisabled(!canUndo);
         if (ImGui::Button(tr("Undo the last save"))) {
             sfx::play(sfx::CHOOSE);
-            int slot = stateUndoSave();
+            int slot = undo.activate(stateUndoSave);
             if (slot > 0) {
                 snprintf(S.message, sizeof S.message, tr("Slot %d is as it was before the last save over it."), slot);
             } else if (slot < 0) {

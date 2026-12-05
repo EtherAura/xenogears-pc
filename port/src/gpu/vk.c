@@ -2201,8 +2201,8 @@ void submitFrame(const VkSemaphore* wait, const VkSemaphore* signal) {
 #define RES_MIP_ENTRIES (RES_ENTRIES / 4)
 #define RES_MIP_WORDS (16u << 18)
 typedef struct {
-    uint64_t revision;
-    int u, v, w, h, scale, indexed;
+    uint64_t revision, palette;
+    int u, v, w, h, scale, indexed, packMip;
     uint32_t offset; /* in words */
 } ResEntry;
 static ResEntry resEntries[RES_ENTRIES];
@@ -2210,9 +2210,9 @@ static int32_t resBucket[RES_HASH], resChain[RES_ENTRIES]; /* index + 1, 0 end *
 static int resCount;
 static unsigned resMipCount, resMipWords, resPackMipWords;
 
-static uint32_t resHash(const TextureSample* s) {
+static uint32_t resHash(const TextureSample* s, uint64_t palette) {
     uint64_t k = s->revision ^ ((uint64_t)(uint16_t)s->u << 16) ^ ((uint64_t)(uint16_t)s->v << 32) ^
-                 ((uint64_t)s->w << 44) ^ ((uint64_t)s->h << 54) ^ (uint64_t)s->scale;
+                 ((uint64_t)s->w << 44) ^ ((uint64_t)s->h << 54) ^ (uint64_t)s->scale ^ palette;
     k ^= k >> 31;
     k *= 0x9E3779B97F4A7C15ull;
     return (uint32_t)(k >> 40) & (RES_HASH - 1);
@@ -2827,18 +2827,20 @@ void resFlush(FrameCtx* f) {
 /* A kept sample's place in the buffer (words), uploading it the first
  * time; -1 when it goes the span way. May hand over the context (vertex
  * reservations follow). */
-int64_t resPlace(const TextureSample* s, size_t pixels, int kind) {
+static int64_t resPlaceSample(const TextureSample* s, size_t pixels, int kind,
+                             const TextureSample* base, const TexturePackMip* packMip) {
     int replay = kind == RES_REPLAY_IMAGE;
     int mip = kind == RES_NATIVE_MIPS || kind == RES_PACK_MIPS;
     if ((replay && vk.presentAcquired && vk.resState <= 0) || !resMake()) {
         return -1;
     }
     int indexed = s->indices != NULL;
-    uint32_t h = resHash(s);
+    uint64_t palette = packMip && packMip->palette ? packMip->palette->paletteKey : 0;
+    uint32_t h = resHash(s, palette);
     for (int32_t i = resBucket[h]; i; i = resChain[i - 1]) {
         const ResEntry* e = &resEntries[i - 1];
         if (e->revision == s->revision && e->u == s->u && e->v == s->v && e->w == s->w && e->h == s->h &&
-            e->scale == s->scale && e->indexed == indexed) {
+            e->scale == s->scale && e->indexed == indexed && e->packMip == (packMip != NULL) && e->palette == palette) {
             return e->offset;
         }
     }
@@ -2887,14 +2889,20 @@ int64_t resPlace(const TextureSample* s, size_t pixels, int kind) {
         f->resCopies = n;
         f->resCopyCap = cap;
     }
+    /* A replacement tail may be several MiB. Only generate it on a
+     * resident miss with room. The resident key follows the source
+     * image, crop and CLUT even if the CPU-side variant is evicted. */
+    TextureSample generated;
+    if (packMip && !texturePackMipSample(base, packMip, &generated)) return -1;
     uint8_t* dst = f->resStage.map + f->resStageUsed;
     if (indexed) {
         memcpy(dst, s->indices, pixels); /* little-endian: index i is byte i of the words */
         memset(dst + pixels, 0, bytes - pixels);
     } else {
+        const uint8_t* rgba = packMip ? generated.rgba : s->rgba;
         uint32_t* d = (uint32_t*)dst;
         for (size_t j = 0; j < pixels; j++) {
-            const uint8_t* p = s->rgba + j * 4;
+            const uint8_t* p = rgba + j * 4;
             d[j] = p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
         }
     }
@@ -2909,6 +2917,8 @@ int64_t resPlace(const TextureSample* s, size_t pixels, int kind) {
     }
     ResEntry* e = &resEntries[resCount];
     e->revision = s->revision;
+    e->palette = palette;
+    e->packMip = packMip != NULL;
     e->u = s->u, e->v = s->v, e->w = s->w, e->h = s->h, e->scale = s->scale, e->indexed = indexed;
     e->offset = offset;
     resChain[resCount] = resBucket[h];
@@ -2916,6 +2926,10 @@ int64_t resPlace(const TextureSample* s, size_t pixels, int kind) {
     vk.resUploads++;
     vk.resUploadBytes += bytes;
     return offset;
+}
+
+int64_t resPlace(const TextureSample* s, size_t pixels, int kind) {
+    return resPlaceSample(s, pixels, kind, NULL, NULL);
 }
 
 /* The pack images' GPU cache and every frame's upload room, made before the game starts (main.c)
@@ -4465,8 +4479,8 @@ static int64_t hiSpanSample(FrameCtx* f, const TextureSample* sample) {
     return -1;
 }
 
-static size_t hiSampleBytes(const TextureSample* sample, size_t pixels) {
-    return ((sample->indices ? pixels : pixels * 4) + 15) & ~(size_t)15;
+static size_t hiSampleBytes(int indexed, size_t pixels) {
+    return ((indexed ? pixels : pixels * 4) + 15) & ~(size_t)15;
 }
 
 static uint32_t hiWriteSpanSample(FrameCtx* f, const TextureSample* sample, size_t pixels) {
@@ -4480,7 +4494,7 @@ static uint32_t hiWriteSpanSample(FrameCtx* f, const TextureSample* sample, size
             dst[i] = p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
         }
     }
-    f->spanUsed += hiSampleBytes(sample, pixels);
+    f->spanUsed += hiSampleBytes(sample->indices != NULL, pixels);
     int i = f->sampleCount++;
     f->samples[i].revision = sample->revision;
     f->samples[i].u = sample->u; f->samples[i].v = sample->v;
@@ -4509,7 +4523,7 @@ static void hiSharedNote(int wide, uint32_t first, uint32_t count) {
 }
 
 static void hiDrawTexture(const HiVertex* v, int n, int wide, const TextureSample* sample, int filter,
-                          int captured, int face, const TextureSample* packMips) {
+                          int captured, int face, const TexturePackMip* packMip) {
     if (vk.hiN == 0 || n <= 0 || (wide && vk.hiWide == VK_NULL_HANDLE)) return;
     /* A live face stays within its scissor and ordinary indexed textures
      * read native VRAM. Once those rows exist the copy cannot grow. */
@@ -4541,32 +4555,34 @@ static void hiDrawTexture(const HiVertex* v, int n, int wide, const TextureSampl
     uint32_t info[4] = {0};
     uint32_t mipRef = 0;
     if (sample) {
-        int singleChain = !packMips && (filter & TEXTURE_FILTER_ANISOTROPIC) != 0;
+        int singleChain = !packMip && (filter & TEXTURE_FILTER_ANISOTROPIC) != 0;
         int w = sample->w * sample->scale, h = sample->h * sample->scale;
         size_t pixels = singleChain ? textureMipmapPixels(w, h) : (size_t)w * h;
         FrameCtx* before = frame();
         int64_t kept = sample->keep ? resPlace(sample, pixels, singleChain ? RES_NATIVE_MIPS : RES_IMAGE) : -1;
         int64_t mipKept = -1;
-        size_t mipPixels = 0;
-        if (packMips) {
-            int mw = packMips->w * packMips->scale, mh = packMips->h * packMips->scale;
-            mipPixels = textureMipmapPixels(mw, mh) - (size_t)mw * mh;
-            if (packMips->keep) mipKept = resPlace(packMips, mipPixels, RES_PACK_MIPS);
+        if (packMip && packMip->keep) {
+            const TextureRequest* p = &packMip->patch;
+            TextureSample key = {.revision = sample->revision, .scale = sample->scale,
+                                 .u = p->u - sample->u, .v = p->v - sample->v, .w = p->w, .h = p->h};
+            mipKept = resPlaceSample(&key, packMip->pixels, RES_PACK_MIPS, sample, packMip);
         }
         if (frame() != before || !vk.rendering) hiReserve(n, wide);
 
         /* Both references must be made in the same frame context. Reserve
          * any span uploads together before making either reference. */
-        size_t bytes = kept < 0 ? hiSampleBytes(sample, pixels) : 0;
-        size_t mipBytes = packMips && mipKept < 0 ? hiSampleBytes(packMips, mipPixels) : 0;
+        size_t bytes = kept < 0 ? hiSampleBytes(sample->indices != NULL, pixels) : 0;
+        TextureSample stagedMip;
+        size_t mipBytes = packMip && mipKept < 0 ? hiSampleBytes(0, packMip->pixels) : 0;
         /* Multi-MiB page chains must be resident. Streaming several of
          * them through the span arena per frame would repeatedly submit
          * the batch. Continue with anisotropic taps from level zero. */
         if (mipBytes > (256u << 10) || bytes + mipBytes > SPAN_BYTES) mipBytes = 0;
+        if (mipBytes && !texturePackMipSample(sample, packMip, &stagedMip)) mipBytes = 0;
         if (bytes <= SPAN_BYTES) {
             FrameCtx* f = frame();
             int64_t base = kept < 0 ? hiSpanSample(f, sample) : kept;
-            int64_t mip = mipBytes ? hiSpanSample(f, packMips) : mipKept;
+            int64_t mip = mipBytes ? hiSpanSample(f, &stagedMip) : mipKept;
             size_t append = (base < 0 ? bytes : 0) + (mip < 0 ? mipBytes : 0);
             int slots = (base < 0) + (mipBytes && mip < 0);
             if (f->spanUsed + append > SPAN_BYTES || f->sampleCount + slots > (int)(sizeof(f->samples) / sizeof(f->samples[0]))) {
@@ -4576,8 +4592,8 @@ static void hiDrawTexture(const HiVertex* v, int n, int wide, const TextureSampl
                 mip = mipKept;
             }
             if (base < 0) base = hiWriteSpanSample(f, sample, pixels);
-            if (mipBytes && mip < 0) mip = hiWriteSpanSample(f, packMips, mipPixels);
-            if (packMips) {
+            if (mipBytes && mip < 0) mip = hiWriteSpanSample(f, &stagedMip, packMip->pixels);
+            if (packMip) {
                 mipRef = mip < 0 ? 0x40000000u : (uint32_t)mip | (mipKept >= 0 ? 0x80000000u : 0u);
             }
             info[0] = (uint32_t)base;
@@ -4586,7 +4602,7 @@ static void hiDrawTexture(const HiVertex* v, int n, int wide, const TextureSampl
             info[3] = (uint32_t)(filter + 1) | (uint32_t)sample->scale << 8 |
                       (kept >= 0 ? 1u << 16 : 0u) | (sample->indices ? 1u << 17 : 0u);
         } else {
-            packMips = NULL; /* unavailable resident space for an oversized base image */
+            packMip = NULL; /* unavailable resident space for an oversized base image */
         }
     }
     if (vk.orderedEnabled)
@@ -4597,7 +4613,7 @@ static void hiDrawTexture(const HiVertex* v, int n, int wide, const TextureSampl
         memcpy(dst[k].sample, info, sizeof(info));
         // For sampled pack faces wideEdge has no framebuffer addressing
         // role. Carry the separate, optionally resident lower mip chain.
-        if (packMips) dst[k].wideEdge = mipRef;
+        if (packMip) dst[k].wideEdge = mipRef;
     }
     hiSharedNote(wide, wide ? vk.hiWideCount : vk.hiCount, (uint32_t)n);
     if (wide) vk.hiWideCount += (uint32_t)n; else vk.hiCount += (uint32_t)n;
@@ -4619,8 +4635,8 @@ int gvkHiSealFace(const HiVertex src[3], unsigned perimeter, int depth, int wide
     return 1;
 }
 void gvkHiDrawFace(const HiVertex* v, int n, int wide, const TextureSample* sample, int filter,
-                   const TextureSample* packMips) {
-    hiDrawTexture(v, n, wide, sample, filter, 0, 1, packMips);
+                   const TexturePackMip* packMip) {
+    hiDrawTexture(v, n, wide, sample, filter, 0, 1, packMip);
 }
 void gvkHiDrawCaptured(const HiVertex* v,int n,int wide) {hiDrawTexture(v,n,wide,NULL,0,1,0,NULL);}
 void gvkHiDraw(const HiVertex* v, int n) { gvkHiDrawTexture(v,n,0,NULL,0); }

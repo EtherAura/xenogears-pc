@@ -63,10 +63,10 @@ against every earlier canonical release. The release gate requires every case fo
 regions (a region's one executable gives both of its engines, with both of its schemas; an executable without
 its Enhanced schema gives the Original alone, and the gate then stops for want of the Enhanced). It checks the
 public release history and the retained corpora for a real cut.
-Gated corpora keep the exact US and JP tarballs so later checks can run even if an asset is removed.
+Gated corpora keep the exact tarballs for both regions so later checks can run even if an asset is removed.
 `release TAG` takes the release's Linux tarball (--tarball, as the release run made it,
 before the upload; else downloaded from GitHub into the cache, checksum-verified), unpacks it in the cache
-and makes the corpus of both its engines (US: the tarball is US only), into work/state-corpus/TAG.
+and makes the corpus of both engines for each region it holds, into work/state-corpus/TAG.
 
 --build adds executables of the same release that are no asset: the JP ones (for the
 gate only: the release run builds them, packaging/build_release.py --write-linux, and never publishes them).
@@ -456,11 +456,12 @@ def holds_both(exe: Path) -> bool:
 
 
 def holds_both_releases(exe: Path) -> bool:
-    """Use the build's configuration, or the Japanese parts' section tags in an installed image."""
+    """Use the build's configuration, or the Japanese parts' section tags in an installed image.
+
+    The section tags identify the parts even if their schemas are missing.
+    """
     if (exe.parent / "CMakeCache.txt").is_file():
-        return cache_value(exe.parent, "XG_BOTH_RELEASES") == "ON"
-    if not all(any(p.is_file() for p in packed_schemas(exe, name + "-jp")) for name in ENGINES.values()):
-        return False
+        return holds_both(exe) and cache_value(exe.parent, "XG_BOTH_RELEASES") == "ON"
     import state_schema
 
     sections = state_schema.sections(exe)
@@ -517,10 +518,11 @@ def resolve_builds(path: Path, region: str | None = None, region_default: str | 
                           "prefix or an unpacked release)")
     builds = []
     for exe in found:
-        both = holds_both(exe)
+        both_releases = exe.name.removesuffix(".exe") == BOTH_EXECUTABLE and holds_both_releases(exe)
+        both = both_releases or holds_both(exe)
         engines = list(ENGINES) if both else ["enhanced" if exe.name.startswith(ENGINES["enhanced"]) else "original"]
         source = {"kind": "build", "path": str(path)}
-        if both and holds_both_releases(exe):
+        if both_releases:
             for reg in ("us", "jp"):
                 if region and region != reg:
                     continue
@@ -1458,12 +1460,18 @@ def cmd_check(argv: list[str]) -> int:
     return 1 if problems else 0
 
 
+def four_part_archive(builds: list[Build]) -> bool:
+    """Whether the archive's selections all come from one four-part executable."""
+    return len({b.exe for b in builds}) == 1 and all(b.both_releases for b in builds)
+
+
 def other_build(tag: str, spec: str, cache: ReleaseCache) -> tuple[list[Build], list[tuple[str, Path | bytes]]]:
     """One --build of `release`: executables of the release that are no asset, and what its corpus keeps of them.
 
-    FILE.tar.gz: the tag's Linux tarball of another region (packaging/build_release.py --write-linux), its
-    FILE.sha256 beside it and matching; unpacked in the cache by its digest; both engines; kept as
-    executables/<region>/FILE and FILE.sha256. [CONFIG=]DIR: a build folder, an install or an unpacked tarball
+    FILE.tar.gz: the tag's Linux tarball (packaging/build_release.py --write-linux), its FILE.sha256 beside it
+    and matching; unpacked in the cache by its digest; both engines; kept as executables/<region>/FILE
+    (executables/us-jp/ for a four-part image) and FILE.sha256. [CONFIG=]DIR: a build folder, an install or an
+    unpacked tarball
     (CONFIG: only that configuration of it); each configuration's executable and schema kept as
     executables/<config>/bin/ and share/xenogears-pc/, as an install lays them out: an executable with both
     engines under each configuration taken of it, with that engine's schema under that engine's name, where a
@@ -1475,7 +1483,7 @@ def other_build(tag: str, spec: str, cache: ReleaseCache) -> tuple[list[Build], 
     files: list[tuple[str, Path | bytes]] = []
     if given.name.endswith(".tar.gz"):
         if config:
-            raise CorpusError(f"--build {spec}: a tarball holds both engines of its region: give it alone")
+            raise CorpusError(f"--build {spec}: a tarball supplies all its configurations: give it alone")
         if given.name != tarball_name(tag):
             raise CorpusError(f"--build {spec}: not {tag}'s Linux tarball ({tarball_name(tag)})")
         side = given.with_name(given.name + ".sha256")
@@ -1487,9 +1495,11 @@ def other_build(tag: str, spec: str, cache: ReleaseCache) -> tuple[list[Build], 
         folder = cache.unpack(tag, given, digest)
         more = resolve_builds(folder)
         regions = sorted({b.region for b in more})
-        if len(regions) != 1:
+        four_part = four_part_archive(more)
+        if len(regions) != 1 and not four_part:
             raise CorpusError(f"--build {spec}: engines of {' and '.join(regions)} in one tarball")
-        kept = f"{KEPT}/{regions[0]}/{given.name}"
+        kept_region = "us-jp" if four_part else regions[0]
+        kept = f"{KEPT}/{kept_region}/{given.name}"
         for b in more:
             b.source = {"executable": b.executable_record(kind="tarball", tag=tag, sha256=digest, kept=kept,
                                                           path=str(b.exe.relative_to(folder)))}
@@ -1545,7 +1555,7 @@ def cmd_release(argv: list[str]) -> int:
                     "run made it; default: the published one, downloaded into the cache")
     ap.add_argument("--build", action="append", default=[], metavar="FILE.tar.gz|[CONFIG=]DIR",
                     help="more executables of the same release that are no asset, kept in its corpus: the tag's "
-                         "Linux tarball of another region (FILE.sha256 beside it; the release run's JP one), or a "
+                         "Linux tarball (FILE.sha256 beside it), or a "
                          "folder (CONFIG=DIR: one configuration of it)")
     ap.add_argument("--corpora", type=Path, default=CORPORA)
     ap.add_argument("--cache", type=Path, default=CACHE)
@@ -1567,19 +1577,21 @@ def cmd_release(argv: list[str]) -> int:
         cache = ReleaseCache(args.cache, assets_from=args.assets_from)
         folder = cache.unpacked(args.tag, local=args.tarball)
         digest = json.loads((args.cache / args.tag / "verified.json").read_text())["sha256"]
-        builds = resolve_builds(folder, region_default="us")  # (a release's Linux tarball is US only)
-        if any(b.region != "us" for b in builds):
+        builds = resolve_builds(folder, region_default="us")
+        four_part = four_part_archive(builds)
+        if not four_part and (not builds or any(b.region != "us" for b in builds)):
             raise CorpusError(f"{args.tag}: the primary release tarball must contain US builds")
         name = tarball_name(args.tag)
-        kept_us = f"{KEPT}/us/{name}"
+        kept_region = "us-jp" if four_part else "us"
+        kept_tarball = f"{KEPT}/{kept_region}/{name}"
         keep: list[tuple[str, Path | bytes]] = []
         if args.gate:
-            keep.append((kept_us, args.cache / args.tag / name))
+            keep.append((kept_tarball, args.cache / args.tag / name))
         for b in builds:
             b.source = {"executable": b.executable_record(kind="tarball", tag=args.tag, sha256=digest,
                                                           path=str(b.exe.relative_to(folder)))}
             if args.gate:
-                b.source["executable"]["kept"] = kept_us
+                b.source["executable"]["kept"] = kept_tarball
         off = [b for b in builds if portable_off(b.exe) or b.schema is None]
         if off:
             names = list(dict.fromkeys(b.exe.name for b in off))  # (an executable with both engines: named once)

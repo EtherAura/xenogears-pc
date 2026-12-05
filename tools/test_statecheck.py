@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A process that crashes after writing valid captures must fail equivalence; a test key's MAC on a state."""
 import os
+import random
 import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,12 +11,27 @@ import engine_diff
 import statecheck
 
 
+class PadScriptTest(TestCase):
+    def test_releases_after_scheduled_hold(self):
+        with TemporaryDirectory() as tmp, patch.object(random, "Random") as random_class:
+            random_class.return_value.choice.return_value = "0040"
+            random_class.return_value.randint.side_effect = [12, 6]
+            path = Path(tmp) / "pad.txt"
+
+            statecheck.pad_script(path, seed=7, start=400, end=414, buttons=["0040"])
+
+            self.assertEqual(path.read_text().splitlines(), ["400 0040", "412 0000"])
+
+
 class ExitStatusTest(TestCase):
-    def run_case(self, rewind, failed):
+    def run_case(self, rewind, failed, *, r2_ack=True):
         def fake_run(build, out, disc, quit_at, env):
             out.mkdir(parents=True, exist_ok=True)
             (out / "audio.pcm").write_bytes(b"")
-            (out / "port.log").write_text("rewind: from vblank 701 back to 579\n")
+            acknowledgement = "rewind: from vblank 701 back to 579\n"
+            if out.name == "r2" and not r2_ack:
+                acknowledgement = ""
+            (out / "port.log").write_text(acknowledgement)
             for save in env.get("XG_STATE_SAVE", "").split(","):
                 Path(save.split(":", 1)[1]).touch()
             return 134 if out.name == failed else 0
@@ -33,6 +49,9 @@ class ExitStatusTest(TestCase):
 
     def test_replay_crash_after_capture(self):
         self.assertIn("R2 exited 134", self.run_case(True, "r2"))
+
+    def test_rewind_requires_r2_acknowledgement(self):
+        self.assertEqual(["R2 did not rewind"], self.run_case(True, None, r2_ack=False))
 
     def test_save_crash_after_capture(self):
         self.assertIn("A exited 134", self.run_case(False, "a"))
@@ -79,10 +98,12 @@ def state_file(body: bytes, thumb: bytes = b"thumb", exact: bytes = b"", flags: 
 
 
 class StateDiffTest(TestCase):
-    def test_changed_middle_chunk(self):
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return bytes([len(tag)]) + tag + struct.pack("<I", len(payload)) + payload
+    @staticmethod
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        return bytes([len(tag)]) + tag + struct.pack("<I", len(payload)) + payload
 
+    def test_changed_middle_chunk(self):
+        chunk = self.chunk
         left = chunk(b"toy.left", b"left")
         right = chunk(b"toy.right", b"right")
         with TemporaryDirectory() as tmp:
@@ -92,6 +113,59 @@ class StateDiffTest(TestCase):
             after.write_bytes(state_file(left + chunk(b"toy.middle", b"aXc") + right))
 
             self.assertEqual(([], {"toy.middle": {1}}), statecheck.state_diffs(before, after, build=None))
+
+    def test_baseline_mask_is_chunk_local(self):
+        chunk = self.chunk
+        with TemporaryDirectory() as tmp:
+            c = Path(tmp) / "c.xgs"
+            d = Path(tmp) / "d.xgs"
+            replay = Path(tmp) / "replay.xgs"
+            c.write_bytes(state_file(chunk(b"L", b"ABC") + chunk(b"R", b"DEF")))
+            d.write_bytes(state_file(chunk(b"L", b"AXC") + chunk(b"R", b"DEF")))
+            replay.write_bytes(state_file(chunk(b"L", b"AYC") + chunk(b"R", b"DZF")))
+
+            baseline_header, mask = statecheck.state_diffs(c, d, build=None)
+            self.assertEqual(([], {"L": {1}}), (baseline_header, mask))
+
+            header, diffs = statecheck.state_diffs(c, replay, build=None)
+            self.assertEqual(
+                ["L: 1 bytes differ, first at +0x1", "R: 1 bytes differ, first at +0x1"],
+                statecheck.describe_diffs(header, diffs),
+            )
+            self.assertEqual(
+                ["R: 1 bytes differ, first at +0x1"],
+                statecheck.describe_diffs(header, diffs, mask),
+            )
+
+    def test_header_metadata_mismatch(self):
+        base = state_file(self.chunk(b"toy.shared", b"abc"))
+        us = bytearray(base)
+        jp = bytearray(base)
+        us[32:36] = b"US\0\0"
+        jp[32:36] = b"JP\0\0"
+        with TemporaryDirectory() as tmp:
+            us_path = Path(tmp) / "us.xgs"
+            jp_path = Path(tmp) / "jp.xgs"
+            us_path.write_bytes(us)
+            jp_path.write_bytes(jp)
+
+            self.assertEqual(
+                (["header region: US / JP"], {}),
+                statecheck.state_diffs(us_path, jp_path, build=None),
+            )
+
+    def test_different_chunk_tags(self):
+        shared = self.chunk(b"toy.shared", b"shared")
+        with TemporaryDirectory() as tmp:
+            before = Path(tmp) / "before.xgs"
+            after = Path(tmp) / "after.xgs"
+            before.write_bytes(state_file(shared + self.chunk(b"toy.left", b"abc")))
+            after.write_bytes(state_file(shared + self.chunk(b"toy.right", b"abc")))
+
+            self.assertEqual(
+                (["the chunk lists differ"], {}),
+                statecheck.state_diffs(before, after, build=None),
+            )
 
 
 def exact_section(moment: bytes) -> bytes:
@@ -245,6 +319,39 @@ class AddressesTest(TestCase):
 
 
 class EngineDiffLogTest(TestCase):
+    def test_equal_length_position_tolerance(self):
+        with TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.log", Path(tmp) / "b.log"
+            a_field = "v 101 m 1 gs 0000000000000001 p 7 -12 4 -8\n"
+            b_field = "v 101 m 1 gs 0000000000000001 p 7 -10 3 -7\n"
+            a_world = "v 102 m 3 gs 0000000000000002 w -13 4 -8 000000000000000b"
+            b_world = "v 102 m 3 gs 0000000000000002 w -14 6 -10 000000000000000b"
+            a.write_text(a_field + a_world + "\n")
+            b.write_text(b_field + b_world + "\n")
+
+            self.assertIsNone(engine_diff.log_diff(a, b, "invariants", tolerate=2))
+
+            b_world = "v 102 m 3 gs 0000000000000002 w -14 6 -11 000000000000000b"
+            b.write_text(b_field + b_world + "\n")
+            self.assertEqual(
+                f"invariants: line 2 of 2/2:\n    a: {a_world}\n    b: {b_world}",
+                engine_diff.log_diff(a, b, "invariants", tolerate=2),
+            )
+
+    def test_vblank_id_stays_exact_with_tolerance(self):
+        with TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.log", Path(tmp) / "b.log"
+            prefix = "v 101 m 3 gs 0000000000000001 w -12 4 8 000000000000000a\n"
+            a_world = "v 102 m 3 gs 0000000000000001 w -13 4 8 000000000000000b"
+            b_world = "v 103 m 3 gs 0000000000000001 w -14 4 8 000000000000000b"
+            a.write_text(prefix + a_world + "\n")
+            b.write_text(prefix + b_world + "\n")
+
+            self.assertEqual(
+                f"invariants: line 2 of 2/2:\n    a: {a_world}\n    b: {b_world}",
+                engine_diff.log_diff(a, b, "invariants", tolerate=2),
+            )
+
     def test_extra_sample_after_identical_prefix(self):
         with TemporaryDirectory() as tmp:
             short, long = Path(tmp) / "short.log", Path(tmp) / "long.log"
@@ -286,6 +393,26 @@ class EngineDiffLogTest(TestCase):
                 "    a: v 101 m 3 gs 0000000000000001 w -12 4 8 000000000000000a\n"
                 "    b: v 101 m 3 gs 0000000000000001 w -10 4 8 000000000000000a",
                 engine_diff.log_diff(a, b, "invariants", tolerate=0),
+            )
+
+
+    def test_card_write_sector_difference_after_tolerated_position(self):
+        with TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.log", Path(tmp) / "b.log"
+            a_world = "v 101 m 3 gs 0000000000000001 w -12 4 8 000000000000000a\n"
+            b_world = "v 101 m 3 gs 0000000000000001 w -10 4 8 000000000000000a\n"
+            card_write = "c 101 0 64 000000000000000b\n"
+            a.write_text(a_world + card_write)
+            b.write_text(b_world + card_write)
+
+            self.assertIsNone(engine_diff.log_diff(a, b, "invariants", tolerate=2))
+
+            b.write_text(b_world + "c 101 0 65 000000000000000b\n")
+            self.assertEqual(
+                "invariants: line 2 of 2/2:\n"
+                "    a: c 101 0 64 000000000000000b\n"
+                "    b: c 101 0 65 000000000000000b",
+                engine_diff.log_diff(a, b, "invariants", tolerate=2),
             )
 
 

@@ -1,5 +1,5 @@
-/* Run against the player's original US/JP images. Independently checks
- * rebuilt audio bundles, bounds, movie video isolation and missing sources. */
+/* Check first-launch voice saves without discs. With the player's original
+ * US/JP images, check rebuilt bundles, bounds, video isolation and missing sources. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -170,7 +170,62 @@ static const char* testPackCaption(int japanese, int disc, int clip, int frame) 
  return !japanese && disc == 1 && clip == 2 && frame == 17 ? "A pack cue" : NULL;
 }
 
+static int voiceReadbackCheck(int movie, int battle) {
+ CHECK(regionalMovieEnabled()==movie);
+ CHECK(settingsBool("japanese_battle_voices",0)==battle);
+ return 0;
+}
+
+static int voiceSaveCheck(const char* path, int movie, int battle) {
+ CHECK(voiceReadbackCheck(movie,battle)==0);
+ char* contents=SDL_LoadFile(path,NULL);
+ CHECK(contents);
+ const char movieKey[]="japanese_cutscene_audio=";
+ const char battleKey[]="japanese_battle_voices=";
+ int movieRows=0, battleRows=0, movieMatches=0, battleMatches=0;
+ for (char* line=strtok(contents,"\n"); line; line=strtok(NULL,"\n")) {
+  if (!strncmp(line,movieKey,sizeof movieKey-1)) {
+   movieRows++;
+   movieMatches+=!strcmp(line+sizeof movieKey-1,movie?"1":"0");
+  }
+  if (!strncmp(line,battleKey,sizeof battleKey-1)) {
+   battleRows++;
+   battleMatches+=!strcmp(line+sizeof battleKey-1,battle?"1":"0");
+  }
+ }
+ SDL_free(contents);
+ CHECK(movieRows==1 && movieMatches==1);
+ CHECK(battleRows==1 && battleMatches==1);
+ printf("regional voice settings: saved (%d,%d)\n",movie,battle);
+ return 0;
+}
+
+static int voiceSettingsCheck(const char* path, int write) {
+ CHECK(path[0] && strcmp(path,"none"));
+ CHECK(testSetEnv("XG_SETTINGS",path)==0);
+ CHECK(testSetEnv("XG_JAPANESE_CUTSCENE_AUDIO","")==0);
+ CHECK(testSetEnv("XG_JAPANESE_BATTLE_VOICES","")==0);
+ if (write) {
+  /* Give the untouched battle setting an explicit zero for the first save. */
+  settingsSetInt("japanese_battle_voices",0);
+  regionalSetMovie(1);
+  CHECK(voiceSaveCheck(path,1,0)==0);
+  regionalSetBattle(1);
+  CHECK(voiceSaveCheck(path,1,1)==0);
+  regionalSetMovie(0);
+  CHECK(voiceSaveCheck(path,0,1)==0);
+ } else {
+  CHECK(voiceReadbackCheck(0,1)==0);
+  CHECK(settingsBool("japanese_cutscene_audio",-1)==0);
+  printf("regional voice settings: fresh process loaded (0,1)\n");
+ }
+ printf("regional voice settings: %d checks passed\n",checks);
+ return 0;
+}
+
 int main(int argc, char** argv) {
+ if (argc==3 && !strcmp(argv[1],"settings-write")) return voiceSettingsCheck(argv[2],1);
+ if (argc==3 && !strcmp(argv[1],"settings-read")) return voiceSettingsCheck(argv[2],0);
  if(argc!=5 && argc!=6) return 2; /* US1 US2 JP1 JP2 [audio bits] */
  int mode=argc==6?atoi(argv[5]):3, missing=mode==4, battleOn=missing?1:mode&1, movieOn=missing?1:(mode>>1)&1;
  testSetEnv("XG_SETTINGS","none"); testSetEnv("XG_JAPANESE_BATTLE_VOICES",battleOn?"1":"0");

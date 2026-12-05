@@ -61,11 +61,13 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -84,6 +86,11 @@ MINGW_RECIPE = HERE / "mingw_debian.Dockerfile"
 # through /etc/alternatives, which only resolves inside it).
 UBUNTU_MARK, MINGW_MARK = "usr/bin/makensis", "usr/bin/x86_64-w64-mingw32-gcc-posix"
 PYTHON_TOOLS = ("splat64[mips]", "spimdisasm", "rabbitizer", "pyyaml")
+# Same pinned wheel as build-android-release.sh (CVE-2026-133949).
+PIP_FLOOR = (26, 2, 2)
+PIP_WHEEL_URL = ("https://files.pythonhosted.org/packages/3f/06/"
+                 "3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl")
+PIP_WHEEL_SHA256 = "fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70"
 DEFAULT_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "xenogears-pc"
 REGIONS = ("us", "jp")
 PLATFORMS = ("linux", "windows")
@@ -141,6 +148,30 @@ def cache_move(source: Path, dest: Path, marker: str) -> None:
             raise
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def bootstrap_pip(python: Path, staging: Path) -> None:
+    wheel = staging / PIP_WHEEL_URL.rsplit("/", 1)[1]
+    opener = urllib.request.build_opener(NoRedirect())
+    with opener.open(PIP_WHEEL_URL, timeout=60) as response, wheel.open("xb") as output:
+        shutil.copyfileobj(response, output)
+    if hashlib.sha256(wheel.read_bytes()).hexdigest() != PIP_WHEEL_SHA256:
+        raise ReleaseError("pinned pip wheel failed SHA-256 verification")
+
+    pip = (python, "-I", "-m", "pip", "--isolated")
+    run(*pip, "install", "--disable-pip-version-check", "--no-index", "--no-deps", "--force-reinstall", wheel,
+        env={**os.environ, "PIP_CONFIG_FILE": os.devnull})
+    version = run(*pip, "--version", capture_output=True, text=True).stdout.strip()
+    match = re.fullmatch(r"pip ([0-9]+(?:\.[0-9]+){1,2}) from .+ \(python [0-9.]+\)", version)
+    installed = tuple(map(int, match[1].split("."))) if match else ()
+    if (installed + (0, 0, 0))[:3] < PIP_FLOOR:
+        floor = ".".join(map(str, PIP_FLOOR))
+        raise ReleaseError(f"expected a valid pip >= {floor} in {python} (got: {version})")
+
+
 def fetch(cache: Path, pins: list[str], python: Path, ubuntu: Path, mingw: Path) -> None:
     """Prepare dependencies, with no disc path or release output."""
     cache.mkdir(parents=True, exist_ok=True)
@@ -149,6 +180,7 @@ def fetch(cache: Path, pins: list[str], python: Path, ubuntu: Path, mingw: Path)
         with tempfile.TemporaryDirectory(prefix=".python-", dir=cache) as temp:
             env = Path(temp) / "env"
             run(sys.executable, "-I", "-m", "venv", env)
+            bootstrap_pip(env / "bin/python3", Path(temp))
             run(env / "bin/python3", "-I", "-m", "pip", "--isolated", "install",
                 "--disable-pip-version-check", "--no-cache-dir", *pins)
             cache_move(env, python, "bin/python3")

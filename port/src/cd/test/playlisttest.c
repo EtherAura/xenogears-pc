@@ -141,8 +141,26 @@ static int launch(int argc, char** argv) {
     return result;
 }
 
+static int discover(int argc, char** argv) {
+    CdSetupImage found[16];
+    if (argc != 3 && argc != 4) return 2;
+    int max = SDL_arraysize(found);
+    if (argc == 4) {
+        char* end;
+        long limit = strtol(argv[3], &end, 10);
+        if (end == argv[3] || *end || limit < 0 || limit > max) return 2;
+        max = (int)limit;
+    }
+    int count = cdSetupFindImages(argv[2], found, max);
+    if (count < 0 || count > max) return 1;
+    for (int i = 0; i < count; i++)
+        printf("%s: %s Disc %d\n", found[i].path, found[i].info.region, found[i].info.disc);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
     if (!strcmp(argv[1], "launch")) return launch(argc, argv);
+    if (!strcmp(argv[1], "discover")) return discover(argc, argv);
     return cdVerifyCommand(argc - 2, argv + 2, strcmp(argv[1], "any") == 0 ? NULL : argv[1]);
 }

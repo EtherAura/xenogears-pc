@@ -1323,6 +1323,8 @@ static void control(void) {
         d.dec.rgba = NULL;
         break;
     case 6: /* never ends */
+        fputs("texturepngfuzz: hang control entered\n", stderr);
+        fflush(stderr);
         for (;;) big ^= 1;
     case 7: /* the SDL surface texturePackReadPng returned never destroyed (SDL's allocation, seen by LeakSanitizer) */
         r.s = NULL;

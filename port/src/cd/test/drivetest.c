@@ -150,7 +150,7 @@ void slowdownCdRead(int command, int32_t lba) {
 double slowdownCdFirst(void) {
     return -1;
 }
-/* The replay's hold (testReplayHold): sector holdLba no sooner than holdUntil. */
+/* The replay's hold: sector holdLba no sooner than holdUntil. */
 static int holdLba = -1;
 static double holdUntil;
 double slowdownCdHold(double at, int32_t lba) {
@@ -588,6 +588,70 @@ static void testReplayHold(void) {
     advanceTo(t + 0.2);
 }
 
+/* Setloc leaves the held callback pending. ReadN replaces the stream, and
+ * the stale callback must have no effect when its deadline passes. */
+static void testReplaceReplayHold(void) {
+    setmode(0x80);
+    readyCallback = 1;
+    intCount = 0;
+    double t = setloc(60);
+    advanceTo(t + 0.01);
+    t = cmd(CDC_READN, NULL, 0);
+    double first = t + readLatency(60, 1);
+    advanceTo(first + 1e-6);
+    int i = findInt(CDI_DATAREADY, t);
+    EXPECTF(i >= 0 && ints[i].lba == 60 && CLOSE(ints[i].at, first), "replacement setup delivers sector 60");
+
+    double due = first + P2;
+    holdLba = 61;
+    holdUntil = due + 10 * P2;
+    advanceTo(due + 1e-6);
+    EXPECTF(findInt(CDI_DATAREADY, first + 1e-9) < 0, "no INT1 at sector 61's nominal deadline");
+    int held = 0;
+    while (held < queued && !CLOSE(queue[held].at, holdUntil)) {
+        held++;
+    }
+    EXPECTF(held < queued, "held sector callback queued at its deadline");
+    HwEvent heldFn = held < queued ? queue[held].fn : NULL;
+    void* heldArg = held < queued ? queue[held].arg : NULL;
+
+    t = setloc(120);
+    double ack = t + ACK0 + 3 * ACK_PARAM;
+    advanceTo(ack + 1e-6);
+    i = findInt(CDI_ACKNOWLEDGE, t);
+    EXPECTF(i >= 0 && CLOSE(ints[i].at, ack), "replacement Setloc acknowledge");
+    held = 0;
+    while (held < queued && !(CLOSE(queue[held].at, holdUntil) && queue[held].fn == heldFn && queue[held].arg == heldArg)) {
+        held++;
+    }
+    EXPECTF(held < queued, "Setloc leaves the held callback queued");
+    EXPECTF(findInt(CDI_DATAREADY, first + 1e-9) < 0, "no INT1 through replacement Setloc acknowledge");
+
+    /* Put the stale callback halfway between the first two replacement sectors. */
+    double replacementFirst = holdUntil - 0.5 * P2;
+    advanceTo(replacementFirst - readLatency(120 - 61, 0));
+    cmd(CDC_READN, NULL, 0);
+    advanceTo(replacementFirst + 1e-6);
+    i = findInt(CDI_DATAREADY, first + 1e-9);
+    EXPECTF(i >= 0 && ints[i].lba == 120 && CLOSE(ints[i].at, replacementFirst),
+          "replacement ReadN first delivers sector 120 on time");
+    EXPECTF(i >= 0 && intCount == i + 1, "one INT1 at the first replacement deadline");
+
+    int beforeOldDeadline = intCount;
+    advanceTo(holdUntil + 1e-6);
+    EXPECTF(intCount == beforeOldDeadline, "stale held callback delivers no interrupt");
+    double replacementSecond = replacementFirst + P2;
+    advanceTo(replacementSecond + 1e-6);
+    EXPECTF(intCount == beforeOldDeadline + 1 && ints[beforeOldDeadline].type == CDI_DATAREADY &&
+          ints[beforeOldDeadline].lba == 121 && CLOSE(ints[beforeOldDeadline].at, replacementSecond),
+          "replacement sector 121 arrives one sector period after 120");
+
+    holdLba = -1;
+    readyCallback = 0;
+    t = cmd(CDC_PAUSE, NULL, 0);
+    advanceTo(t + 0.2);
+}
+
 /* Compare the same real FIFO payloads, event ordering and stream clocks,
  * not merely a helper returning a larger multiplier. Reset to the same
  * stopped head before each load so seek latency is comparable. */
@@ -724,6 +788,7 @@ int main(void) {
     testGetlocPSeeking();
     testXaRouting();
     testReplayHold();
+    testReplaceReplayHold();
     testSpeedup();
     testFlood();
     printf("%d checks, %d failed\n", checks, failures);

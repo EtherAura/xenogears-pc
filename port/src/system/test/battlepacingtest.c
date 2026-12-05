@@ -77,6 +77,12 @@ static int replayPacing(void) {
     ResetCallback();
     slowdownModeEntry(1);
 
+    /* Consecutive commands with the same opcode have different durations. */
+    fraction = 0.125;
+    CHECK(fabs(slowdownCdCommand(1) - 0.125 / 60.0) < 1e-9);
+    fraction = 0.375;
+    CHECK(fabs(slowdownCdCommand(1) - 0.250 / 60.0) < 1e-9);
+
     int beforeWaits = waits;
     /* Three quarters of 263 lines have elapsed since ResetCallback. */
     CHECK(VSync(1) == 197);
@@ -124,6 +130,18 @@ static int replayPacing(void) {
 
     slowdownModeEntry(0);
     CHECK(!slowdownLogVBlank(&logged));
+    CHECK(hwVBlankNow() == 203.0);
+    beforeWaits = waits;
+    beforeCatchups = catchups;
+    beforeResumes = resumes;
+    /* The first native VSync(2) waits to lastVSync + 1, then waits once more. */
+    VSync(2);
+    CHECK(hwVBlankNow() == 205.0);
+    CHECK(waits == beforeWaits + 2);
+    CHECK(catchups == beforeCatchups);
+    CHECK(resumes == beforeResumes + 1);
+    CHECK(!slowdownLogVBlank(&logged));
+    CHECK(!slowdownMatched());
     return 0;
 }
 
@@ -143,7 +161,8 @@ static int loadReplayFixture(void) {
         CHECK(remove(path) == 0);
         CHECK(log != NULL);
     }
-    int written = fputs("m 1 100\nv 1 100.75\nv -1 101.0\nv 0 103.0\nv 0 106.0\n"
+    int written = fputs("m 1 100\nk 1 100.125\ns 3 100.250\nk 1 100.375\ns 3 100.625\n"
+                        "v 1 100.75\nv -1 101.0\nv 0 103.0\nv 0 106.0\n"
                         "m 0 120\nv 0 122.0\n", log);
     int closed = fclose(log);
     int replayEnv = -1, logEnv = -1;

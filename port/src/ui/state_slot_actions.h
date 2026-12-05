@@ -48,6 +48,22 @@ private:
     int destination_;
 };
 
+class UndoLastStateSave {
+public:
+    UndoLastStateSave(int originalSlot, bool known, bool exists)
+        : available_(originalSlot != 0 && known && exists) {}
+
+    bool available() const { return available_; }
+
+    template <typename Undo>
+    int activate(Undo undo) const {
+        return available() ? undo() : 0;
+    }
+
+private:
+    bool available_;
+};
+
 // The selection is read at the start of each page frame. Choosing a cell
 // also updates it for the popup drawn later in that same frame.
 class StateSlotActions {

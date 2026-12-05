@@ -1177,7 +1177,7 @@ void renderCompass(void) {
             drawCompassArrowSegment(pCurrentFieldRenderingContext->m80D4_uiOT, &fieldCompassVar2[i], &m232, g_frameOddOrEven);
         }
     }
-    int compassDx = pcFieldCompassViewOffset(PC_FIELD_COMPASS_SCREEN_EDGE);
+    int compassDx = pcFieldCompassViewOffset(pcFieldCompassAnchor());
     /* All compass polygons share the same offset and HUD texture treatment. */
     for (i = 0; i < 0x19; i++) {
         pcWidePrim(&fieldCompassVar2[i].m20_poly[g_frameOddOrEven], compassDx, 0);

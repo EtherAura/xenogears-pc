@@ -581,8 +581,6 @@ def save_case(build: corpus.Build, case: corpus.Case, work: Path) -> tuple[Path,
     other = "2" if case.disc == "1" else "1"
     env = {**case.boot_env(), "XG_PAD_SCRIPT": str(work / "pad.txt"), "XG_STATE_DIR": str(states),
            "XG_STATE_SLOT_SAVE": f"{case.asked}:1", "XG_DISC2": str(corpus.disc_path(build.region, other))}
-    if build.both:
-        env["XG_ENGINE_PICK"] = build.engine
     disc = corpus.disc_path(build.region, case.disc)
     end = case.asked + 2 * corpus.WAIT + 2
     run = work / "run"

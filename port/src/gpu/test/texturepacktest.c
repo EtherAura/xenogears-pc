@@ -409,6 +409,16 @@ int main(int argc, char** argv) {
         CHECK(SDL_RenamePath(other,own));
         settingsSet("sprite_preload","1"); settingsSet("sprite_packs","none"); texturePackReload();
     }
+    /* A truncated native version path must never select an existing prefix directory. */
+    {
+        const char* version=texturePackVersion();
+        char prefix[3400], resolved[3400];
+        int n=snprintf(prefix,sizeof(prefix),"%s/%.*s",argv[1],(int)strlen(version)-1,version);
+        CHECK(n>0 && (size_t)n+1<sizeof(resolved));
+        CHECK(SDL_CreateDirectory(prefix));
+        CHECK(!texturePackVersionDir(argv[1],resolved,(size_t)n+1));
+        CHECK(SDL_RemovePath(prefix));
+    }
     /* The texture library likewise: only the other disc's folder, then it; with both, this disc's. */
     {
         char lib[3400], own[3400], other[3400]; snprintf(lib,sizeof(lib),"%s/other-disc",argv[1]);

@@ -57,6 +57,8 @@ static int formulas(void) {
      * 420); the fixes' Ether row 500 - 25 + 20 - 80 = 415. */
     pwbFootTerms(100, 20, 20, 0, 0, &a, &d);
     CHECK(a == 395 && d == 60 && a - d == 335);
+    pwbFootTerms(100, 20, 20, 0, 1, &a, &d);
+    CHECK(a == 395 && d == 60);
     pwbFootTerms(100, 20, 20, 1, 0, &a, &d);
     CHECK(a - d == 335);
     pwbFootTerms(100, 20, 20, 1, 1, &a, &d);

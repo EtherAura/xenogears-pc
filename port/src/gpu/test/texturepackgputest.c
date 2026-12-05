@@ -45,6 +45,7 @@ static int testPackMipmaps(const char* root) {
     uint64_t firstRevision = 0;
     for (int i = 0; i < 3; i++) {
         TextureSample base, mips;
+        TexturePackMip mip;
         native = textureCacheGet(request);
         if (i == 2) {
             static const uint8_t colors[3][4] = {{255, 0, 0, 128}, {0, 255, 0, 255}, {0, 0, 255, 255}};
@@ -54,12 +55,13 @@ static int testPackMipmaps(const char* root) {
         }
         CHECK(texturePackSample(native, patch, TEXTURE_FILTER_NEAREST, &base) && base.scale == 4);
         CHECK((base.indices != NULL) == (i != 2));
-        CHECK(textureMipmapReplacement(&base, patch, native, &mips));
+        CHECK(texturePackMipRequest(&base, patch, native, &mip));
+        CHECK(texturePackMipSample(&base, &mip, &mips));
         CHECK(mips.w == (base.indices ? patch.w : base.w) && mips.h == patch.h && mips.scale == base.scale);
         CHECK(mips.revision != firstRevision);
         firstRevision = mips.revision;
-        // Exercise both resident and frame-staged base/mip pairs.
-        base.keep = mips.keep = !i;
+        // Reuse the resident index map with two CLUTs; stage the fixed-colour pair.
+        base.keep = mip.keep = i != 2;
         HiVertex face[6] = {0};
         for (int j = 0; j < 6; j++) {
             int x = corners[j][0], y = corners[j][1];
@@ -68,7 +70,14 @@ static int testPackMipmaps(const char* root) {
                                 .tex = (uint32_t)tpage | (uint32_t)clut << 16, .clipMax = 319u | 223u << 16,
                                 .uvMax = 7u | 31u << 16};
         }
-        gvkHiDrawFace(face, 6, 0, &base, TEXTURE_FILTER_ANISOTROPIC | TEXTURE_FILTER_ANISOTROPIC_PACK | 2, &mips);
+        gvkHiDrawFace(face, 6, 0, &base, TEXTURE_FILTER_ANISOTROPIC | TEXTURE_FILTER_ANISOTROPIC_PACK | 2, &mip);
+        if (!i) {
+            textureSampleReset();
+            gvkHiDrawFace(face, 6, 0, &base, TEXTURE_FILTER_ANISOTROPIC | TEXTURE_FILTER_ANISOTROPIC_PACK | 2, &mip);
+            TextureSampleStats stats;
+            textureSampleStats(&stats);
+            CHECK(stats.made == 0); // the resident tail survives a CPU cache reset
+        }
         palette[3] = 0; // the same packed indices now have a transparent row
         if (!i) LoadImage(&paletteRect, palette);
     }
@@ -76,6 +85,29 @@ static int testPackMipmaps(const char* root) {
     CHECK(pixel(182, 690) == 0x10000ffu);
     CHECK(pixel(193, 690) == 0);
     CHECK((pixel(331, 690) & 0xffffffu) == 0x008080u); // shared RGBA mip must also avoid the blue neighboring cell
+
+    /* A tail that cannot be staged must never be generated just to be discarded. */
+    static const uint8_t largePixels[512 * 512 * 4] = {0};
+    TextureSample large = {.rgba = largePixels, .revision = 1, .w = 128, .h = 128, .scale = 4};
+    TexturePackMip mip;
+    CHECK(texturePackMipRequest(&large, (TextureRequest){.w = 128, .h = 128}, NULL, &mip));
+    mip.keep = 0;
+    CHECK(mip.pixels * 4 > 256u << 10);
+    HiVertex triangle[] = {
+        {.x = 128, .y = 176, .w = 1},
+        {.x = 136, .y = 176, .u = 16, .w = 1},
+        {.x = 128, .y = 184, .v = 16, .w = 1},
+    };
+    for (int i = 0; i < 3; i++) {
+        triangle[i].mode = DRAW_TEXTURED | DRAW_RAW;
+        triangle[i].clipMax = 319u | 223u << 16;
+        triangle[i].uvMax = 15u | 15u << 16;
+    }
+    TextureSampleStats before, after;
+    textureSampleStats(&before);
+    gvkHiDrawFace(triangle, 3, 0, &large, TEXTURE_FILTER_ANISOTROPIC | TEXTURE_FILTER_ANISOTROPIC_PACK | 2, &mip);
+    textureSampleStats(&after);
+    CHECK(after.made == before.made);
     return 0;
 }
 

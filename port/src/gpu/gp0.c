@@ -148,7 +148,7 @@ static struct {
     const PVertex* spriteCellQuad; /* only while drawing an authenticated sprite cell */
     int poseSkip; /* a part its actor's pose replaced in the copy (spritePose) */
     TextureSample sample;
-    TextureSample packMips;
+    TexturePackMip packMips;
     int sampled, filter;
 
     /* The texture cache (psx-spx "GPU Texture Caching"): 256 entries of four
@@ -830,7 +830,7 @@ static void prepareTexture(uint32_t mode, uint32_t tex, uint32_t lo, uint32_t hi
     else if (textureUsePack(kind)) {
         gp.sampled = texturePackSample(d, patch, sampleFilter, &gp.sample);
         if (gp.sampled && anisotropy && footprint2 * gp.sample.scale * gp.sample.scale >= 1.0f &&
-            textureMipmapReplacement(&gp.sample, patch, d, &gp.packMips)) {
+            texturePackMipRequest(&gp.sample, patch, d, &gp.packMips)) {
             gp.filter = TEXTURE_FILTER_ANISOTROPIC | TEXTURE_FILTER_ANISOTROPIC_PACK | anisotropy |
                 (gp.filter == TEXTURE_FILTER_LINEAR ? TEXTURE_FILTER_ANISOTROPIC_LINEAR : 0);
         }
@@ -1440,7 +1440,7 @@ static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uin
     HiVertex sealed[21];
     int n = seal ? gp0SealTriangle(o, sealed, perimeter, gp.sceneOn) : 0;
     const TextureSample* sample = gp.sampled && (mode & DRAW_TEXTURED) ? &gp.sample : NULL;
-    const TextureSample* mips = sample && (gp.filter & TEXTURE_FILTER_ANISOTROPIC_PACK) ? &gp.packMips : NULL;
+    const TexturePackMip* mips = sample && (gp.filter & TEXTURE_FILTER_ANISOTROPIC_PACK) ? &gp.packMips : NULL;
     gvkHiDrawFace(n ? sealed : o, n ? n : 3, gp.wide, sample, gp.filter, mips);
 }
 

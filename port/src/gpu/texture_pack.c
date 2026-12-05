@@ -170,12 +170,14 @@ const char* texturePackVersion(void) {
 }
 static int isDirectory(const char* path) { SDL_PathInfo info; return SDL_GetPathInfo(path,&info) && info.type==SDL_PATHTYPE_DIRECTORY; }
 int texturePackVersionDir(const char* root, char* out, size_t size) {
-    snprintf(out,size,"%s/%s",root,texturePackVersion());
+    int n=snprintf(out,size,"%s/%s",root,texturePackVersion());
+    if (n<0 || (size_t)n>=size) return 0;
     if (isDirectory(out)) return 1;
-    char other[PATH_BYTES+32];
-    snprintf(other,sizeof(other),"%s/%s",root,strcmp(texturePackVersion(),"SLUS-00664")?"SLUS-00664":"SLPS-01160");
-    if (!isDirectory(other) || strlen(other)>=size) return 0;
-    memcpy(out,other,strlen(other)+1); return 1;
+    char other[PATH_BYTES+180]; /* also fit the version path of a named portrait set */
+    n=snprintf(other,sizeof(other),"%s/%s",root,strcmp(texturePackVersion(),"SLUS-00664")?"SLUS-00664":"SLPS-01160");
+    if (n<0 || (size_t)n>=sizeof(other) || (size_t)n>=size) return 0;
+    if (!isDirectory(other)) return 0;
+    memcpy(out,other,(size_t)n+1); return 1;
 }
 static FILE* auditFile; static int auditState; /* XG_PACK_MISSES: 0 not read yet, 1 open, -1 off */
 int texturePackAuditing(void) {

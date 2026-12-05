@@ -100,17 +100,33 @@ class GatesVerdicts(unittest.TestCase):
         for name in ("hostcheck-us", "aaa", "zzz"):
             (self.dir / name).touch()
 
-    def run_gates(self, body: str, only: str = "", require: str = "") -> tuple[int, list[str]]:
+    def run_gates(self, body: str, only: str = "", require: str = "", *,
+                  real_footer: bool = False) -> tuple[int, list[str]]:
+        footer = 'printf "%s\\n" "${summary[@]}"\necho "failed=$failed skipped=$skipped"'
+        if real_footer:
+            summary = re.search(r'(?ms)^echo "gates \(full outputs in .*\Z', GATES.read_text())
+            self.assertIsNotNone(summary, "gates.sh: the summary heading moved")
+            footer = 'ROOT="$PWD"\n' + summary.group(0)
         script = "\n".join([
             "set -uo pipefail",
             f"ONLY={only!r}", f"REQUIRE={require!r}",
             "failed=0", "skipped=0", "summary=()", "recorded=()",
-            gates_parts(), body,
-            'printf "%s\\n" "${summary[@]}"', 'echo "failed=$failed skipped=$skipped"'])
+            gates_parts(), body, footer])
         p = subprocess.run(["bash", "-c", script], cwd=self.dir, env={**os.environ, "OUT": str(self.dir)},
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(p.stderr, "")
         return p.returncode, p.stdout.splitlines()
+
+    def test_mixed_gate_outcomes_keep_failure(self):
+        body = "\n".join([
+            'fixture_tool() { return "$1"; }',
+            "gate fixture-first fixture_tool 1",
+            "gate fixture-second fixture_tool 0"])
+        status, out = self.run_gates(body, real_footer=True)
+        self.assertNotEqual(status, 0)
+        rows = [line.split()[:2] for line in out]
+        self.assertIn(["FAIL", "fixture-first"], rows)
+        self.assertIn(["ok", "fixture-second"], rows)
 
     def test_marks_and_counts(self):
         _, out = self.run_gates('record a 0 "fine"; record b 1 "broke"; record c skip "no disc"')
@@ -166,17 +182,51 @@ class GatesVerdicts(unittest.TestCase):
 class DarwinLinkVerdicts(unittest.TestCase):
     FIELD_SUCCESS = "pc_srcdata: field fixture linked"
     BATTLE_ERROR = "fixture linker: unresolved battle symbol"
+    FINAL_MISSING_SYMBOL = "_fixture_missing_import"
+    FINAL_FIRST_ERROR = f'  "{FINAL_MISSING_SYMBOL}", referenced from fixture object'
+    FINAL_RETRY_ERROR = "fixture linker: executable link failed on retry"
+    VERIFY_ERROR = "fixture verifier: rejected linked executable"
     SUMMARY = ("darwin-link: field and battle link with fixture-ld and pass the runner's checks up to running "
                "darwin_module_check, which only macOS can")
 
-    def run_cli(self, *, fail_battle: bool):
+    def test_missing_llvm_nm_fails_before_building_objects(self):
+        import darwin_link
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "build"
+            clang = str(out / "fixture-clang")
+            linker = out / "fixture-ld"
+            stdout = StringIO()
+
+            with (patch.object(sys, "argv", ["darwin_link.py", "--build", str(out)]),
+                  patch.object(darwin_link.darwin_plans, "darwin_clang", return_value=clang),
+                  patch.object(darwin_link, "linker", return_value=linker),
+                  patch.object(darwin_link, "beside", return_value=None) as beside,
+                  patch.object(darwin_link.darwin_plans, "build_objects") as build_objects,
+                  patch.object(darwin_link.subprocess, "run") as run,
+                  redirect_stdout(stdout), self.assertRaises(SystemExit) as exited):
+                sys.exit(darwin_link.main())
+
+            self.assertEqual(exited.exception.code, 1)
+            self.assertEqual(stdout.getvalue(),
+                             f"darwin-link: no llvm-nm beside {clang} or on PATH "
+                             "(game_check.py reads the modules' symbols with it)\n")
+            beside.assert_called_once_with(clang, "llvm-nm")
+            build_objects.assert_not_called()
+            run.assert_not_called()
+            self.assertFalse((out / "darwin-link.log").exists())
+
+    def run_cli(self, *, fail_battle: bool, fail_verify: bool = False, fail_final: bool = False):
         import darwin_link
 
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp).resolve() / "build"
             clang = out / "fixture-clang"
             linker = out / "fixture-ld"
-            objects = {module: [out / f"{module}-fixture.o"] for module in ("field", "battle")}
+            objects = {
+                "field": [out / "field-terrain.o", out / "field-events.o"],
+                "battle": [out / "battle-turns.o", out / "battle-effects.o", out / "battle-actions.o"],
+            }
             log = out / "darwin-link.log"
             stdout = StringIO()
             stages = []
@@ -185,8 +235,19 @@ class DarwinLinkVerdicts(unittest.TestCase):
                 if cmd[0] == str(clang) and "-c" in cmd:
                     source = Path(cmd[cmd.index("-c") + 1])
                     stage = f"compile {source.name}"
+                    if source.name in ("field.c", "battle.c"):
+                        self.assertEqual(Path(cmd[cmd.index("-o") + 1]), out / "gen" / f"{source.name}.o",
+                                         f"{source.stem} generated compile destination")
                 elif cmd[:2] == [sys.executable, str(ROOT / "tools/pc_srcdata.py")]:
-                    stage = cmd[cmd.index("--plan") + 2]
+                    module_arg = cmd.index("--plan") + 2
+                    stage = cmd[module_arg]
+                    self.assertEqual(cmd[module_arg + 1:], [
+                        str(out / "modules" / f"{stage}.o"),
+                        str(out / "gen" / f"{stage}.src.c"),
+                        str(out / "gen" / f"{stage}.srcsyms"),
+                        str(out / "gen" / f"{stage}.c.o"),
+                        *map(str, objects[stage]),
+                    ], f"{stage} pc_srcdata handoff")
                 elif cmd[:2] == [sys.executable, str(darwin_link.TESTS / "game_check.py")]:
                     stage = cmd[2]
                     if stage == "verify":
@@ -200,6 +261,15 @@ class DarwinLinkVerdicts(unittest.TestCase):
                 stages.append(stage)
                 if stage == "battle" and fail_battle:
                     return subprocess.CompletedProcess(cmd, 1, "", self.BATTLE_ERROR + "\n")
+                if stage == "final link" and fail_final:
+                    stub = (out / "sdk/libSystem.tbd").read_text()
+                    if stages.count("final link") == 1:
+                        self.assertNotIn(self.FINAL_MISSING_SYMBOL, stub)
+                        return subprocess.CompletedProcess(cmd, 1, "", self.FINAL_FIRST_ERROR + "\n")
+                    self.assertIn(self.FINAL_MISSING_SYMBOL, stub)
+                    return subprocess.CompletedProcess(cmd, 1, "", self.FINAL_RETRY_ERROR + "\n")
+                if stage == "verify" and fail_verify:
+                    return subprocess.CompletedProcess(cmd, 1, "", self.VERIFY_ERROR + "\n")
                 output = {"field": self.FIELD_SUCCESS + "\n", "battle": "pc_srcdata: battle fixture linked\n",
                           "imports": "fixture imports passed\n", "verify": "fixture link-only verification passed\n"}
                 stderr = "PROJECT:fixture-ld\n" if stage == "version" else ""
@@ -232,6 +302,43 @@ class DarwinLinkVerdicts(unittest.TestCase):
         self.assertEqual(stdout.splitlines(), [self.FIELD_SUCCESS, f"darwin-link: linking battle failed (log: {log}):",
                                                f"  {self.BATTLE_ERROR}"])
         self.assertIn(self.BATTLE_ERROR + "\n", log_text)
+
+    def test_final_link_failure_stops_after_retry(self):
+        status, stdout, stages, log, log_text = self.run_cli(fail_battle=False, fail_final=True)
+        self.assertEqual(status, 1)
+        self.assertEqual(stages, ["compile field.c", "field", "compile battle.c", "battle", "imports",
+                                  "compile imports.s", "compile game_reset.c", "compile memory.c",
+                                  "compile bounds.c", "compile field.src.c", "compile battle.src.c",
+                                  "final link", "final link"])
+        self.assertEqual(stdout.splitlines(), [
+            self.FIELD_SUCCESS,
+            "pc_srcdata: battle fixture linked",
+            "fixture imports passed",
+            f"darwin-link: the final link failed (log: {log}):",
+            f"  {self.FINAL_RETRY_ERROR}",
+        ])
+        self.assertIn(self.FINAL_FIRST_ERROR + "\n", log_text)
+        self.assertIn(self.FINAL_RETRY_ERROR + "\n", log_text)
+
+    def test_link_only_verification_failure_stops_after_final_link(self):
+        import darwin_link
+
+        status, stdout, stages, log, log_text = self.run_cli(fail_battle=False, fail_verify=True)
+        self.assertEqual(status, 1)
+        self.assertEqual(stages, ["compile field.c", "field", "compile battle.c", "battle", "imports",
+                                  "compile imports.s", "compile game_reset.c", "compile memory.c",
+                                  "compile bounds.c", "compile field.src.c", "compile battle.src.c",
+                                  "final link", "verify"])
+        self.assertEqual(stdout.splitlines(), [
+            self.FIELD_SUCCESS,
+            "pc_srcdata: battle fixture linked",
+            "fixture imports passed",
+            "final link: darwin_module_check (arm64 Mach-O; not run here)",
+            f"darwin-link: game_check.py verify failed (log: {log}):",
+            f"  {self.VERIFY_ERROR}",
+        ])
+        self.assertIn(f"$ {sys.executable} {darwin_link.TESTS / 'game_check.py'} verify {log.parent} --link-only\n"
+                      f"{self.VERIFY_ERROR}\n", log_text)
 
 
 class ConfigureDefault(unittest.TestCase):

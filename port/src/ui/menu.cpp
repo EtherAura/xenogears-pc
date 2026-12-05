@@ -641,10 +641,7 @@ void feedButtons(bool quiet) {
     lastConfirm = confirm;
     for (int i = 0; i < NAV_BUTTONS; i++) {
         bool down = buttonHeld(padButton(navButtons[i].button), typing);
-        if (down != navDown[i] && !quiet && !(swapped && down)) {
-            io.AddKeyEvent(navButtons[i].key, down);
-        }
-        navDown[i] = down;
+        menu::feedNavButton(io, navButtons[i].key, down, navDown[i], quiet, swapped);
     }
     // Square resets the row the cursor is on (options.h): read here, not
     // given to ImGui (its gamepad Square is the windowing button).
@@ -695,10 +692,10 @@ const char* buttonKeyName(const char* button) {
 // and the menu's percentage ask (skin.h menuUnitFor: whole pixels at 100%,
 // so the letters and frames stay sharp at every window size); read each
 // frame, so a change applies at once.
-void updateScale() {
+void updateScale(SDL_Window* window) {
     int pw = 0, ph = 0, lw = 0, lh = 0;
-    SDL_GetWindowSizeInPixels(presentWindow(), &pw, &ph);
-    SDL_GetWindowSize(presentWindow(), &lw, &lh);
+    SDL_GetWindowSizeInPixels(window, &pw, &ph);
+    SDL_GetWindowSize(window, &lw, &lh);
     st.pixelsPerUnit = lw > 0 ? (float)pw / (float)lw : 1.0f;
     float s = skin::menuUnitFor(pw, ph);
     int fs = skin::fontScalePercent();
@@ -1173,25 +1170,28 @@ struct Legend {
     char choose[64], back[64], move[64], section[64], help[64];
 };
 
+const char* footerPadLabel(const char* button) {
+    const bool native = skin::native();
+    const char* label = native ? skin::actionGlyph(button) : padActionLabel(button);
+    if (label == nullptr || label[0] == '\0') return nullptr;
+    return !native && st.setup && discSetupNoDisc() ? trc("pad", label) : label;
+}
+
 Legend legend() {
     Legend l;
-    auto pad = [](const char* button) {
-        const char* g = skin::native() ? skin::actionGlyph(button) : padActionLabel(button);
-        return g != nullptr && g[0] != '\0' ? g : nullptr;
-    };
     auto join = [](char* out, const char* a, const char* b, const char* sep = "/") {
         std::string t = std::string(a != nullptr ? a : "") + (a != nullptr && b != nullptr ? sep : "") + (b != nullptr ? b : "");
         snprintf(out, 64, "%.63s", t.c_str()); // (a key name is short; a long one is cut)
     };
     if (usingPad()) {
-        join(l.choose, pad(menuConfirmButton()), nullptr);
-        join(l.back, pad(menuCancelButton()), nullptr);
+        join(l.choose, footerPadLabel(menuConfirmButton()), nullptr);
+        join(l.back, footerPadLabel(menuCancelButton()), nullptr);
         char ud[64], lr[64];
-        join(ud, pad("up"), pad("down"), "");
-        join(lr, pad("left"), pad("right"), "");
+        join(ud, footerPadLabel("up"), footerPadLabel("down"), "");
+        join(lr, footerPadLabel("left"), footerPadLabel("right"), "");
         join(l.move, ud, lr, "");
-        join(l.section, pad("l1"), pad("r1"));
-        join(l.help, pad("triangle"), nullptr);
+        join(l.section, footerPadLabel("l1"), footerPadLabel("r1"));
+        join(l.help, footerPadLabel("triangle"), nullptr);
     } else {
         join(l.choose, buttonKeyName(menuConfirmButton()), "Enter");
         join(l.back, buttonKeyName(menuCancelButton()), "Esc");
@@ -1208,8 +1208,8 @@ Legend legend() {
 const char* resetText() {
     static char text[96];
     if (usingPad()) {
-        const char* g = skin::native() ? skin::actionGlyph("square") : padActionLabel("square");
-        snprintf(text, sizeof text, "%s", g != nullptr && g[0] != '\0' ? g : "Square");
+        const char* label = footerPadLabel("square");
+        snprintf(text, sizeof text, "%s", label != nullptr ? label : "Square");
     } else {
         const char* k = buttonKeyName("square");
         snprintf(text, sizeof text, "%s%sDelete", k != nullptr ? k : "", k != nullptr ? tr(" or ") : "");
@@ -2130,7 +2130,7 @@ void sounds() {
     st.playsSeen = sfx::plays();
 }
 
-void frame() {
+void frame(SDL_Window* window) {
     if (extrasJukeboxTick) extrasJukeboxTick();
     for (ImDrawList* list : projectedLists) IM_DELETE(list);
     projectedLists.clear();
@@ -2143,29 +2143,22 @@ void frame() {
             sfx::opened(); // and its sounds
         }
     }
-    updateScale();
+    updateScale(window);
     ImGuiIO& io = ImGui::GetIO();
     const bool mouseEnabled = skin::menuMouse();
-    ImGui_ImplVulkan_NewFrame();
-    uiPointer::newFrame(mouseEnabled, skin::menuPointerVisible(mouseEnabled));
+#ifdef XG_UI_SEARCH_TEST
+    if (io.BackendRendererUserData != nullptr)
+#endif
+        ImGui_ImplVulkan_NewFrame();
+    uiPointer::newFrame(mouseEnabled);
     {
         // ImGui in window pixels: each game pixel a whole block of them
         // (uiEvent brings the mouse into pixels too).
         int pw = 0, ph = 0;
-        SDL_GetWindowSizeInPixels(presentWindow(), &pw, &ph);
+        SDL_GetWindowSizeInPixels(window, &pw, &ph);
         ImGui::GetIO().DisplaySize = ImVec2((float)pw, (float)ph);
         ImGui::GetIO().DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
-        // One vblank a frame, as the game's menu counts its time (its
-        // animations and the pad's repeat are in frames), whatever the
-        // clock did. The game's held direction steps again 32 vblanks after
-        // its press, then every 4 (src/main/pad.c); ImGui's navigation
-        // repeats after 0.72 KeyRepeatDelay, then every 0.8 KeyRepeatRate,
-        // and a key held t seconds repeats once t passes the delay: at
-        // frame 32, 36, 40...
-        float vblank = (float)hwVSyncPeriod();
-        io.DeltaTime = vblank;
-        io.KeyRepeatDelay = 31.5f * vblank / 0.72f;
-        io.KeyRepeatRate = 4.0f * vblank / 0.80f;
+        menu::setFrameTiming(io, (float)hwVSyncPeriod());
     }
     feedButtons(st.frames == st.openedAt);
     if (st.padQuiet) {
@@ -2449,7 +2442,7 @@ void run() {
             suspend(true); // nothing drawn meanwhile; the menu as it was after
             next = SDL_GetTicksNS();
         }
-        frame();
+        frame(presentWindow());
         if (!st.closing && !st.backlog && !st.ask && st.opened && st.section == EXTRAS && canOpenExtras()) {
             // Switch contexts after Render, before presenting the settings pane.
             st.rendered = false;
@@ -2521,6 +2514,28 @@ void run() {
 }
 
 } // namespace
+
+#ifdef XG_UI_SEARCH_TEST
+int searchTestMenuFrame(SDL_Window* window) {
+    if (!st.open) {
+        // Start at the running game's settings arc, after the opening animation.
+        st.open = true;
+        st.section = STATES;
+        st.shownSection = -1;
+        st.arrowEntry = -1;
+        st.focusSections = true;
+        st.frames = menuMotion::OPENING_FRAMES;
+    }
+    padPumpEvents();
+    frame(window);
+    ++st.frames;
+    return st.section;
+}
+
+ImGuiID searchTestQueryId() {
+    return st.section == SEARCH && smooth.w ? smooth.w->GetID("##query") : 0;
+}
+#endif
 
 // ---- for sections.cpp ------------------------------------------------------------------
 
@@ -2879,13 +2894,6 @@ extern "C" int uiIsOpen(void) {
     return st.open;
 }
 
-static bool acceptMenuPointer(SDL_MouseID id) {
-    const bool emulated = uiPointer::emulated(id);
-    if (!emulated && !skin::menuMouse()) return false;
-    st.emulatedMouse = emulated;
-    return true;
-}
-
 extern "C" int uiEvent(const SDL_Event* e) {
     if (e->type == SDL_EVENT_LOCALE_CHANGED) {
         l10nLocaleChanged();
@@ -2959,28 +2967,12 @@ extern "C" int uiEvent(const SDL_Event* e) {
         }
         ImGui_ImplSDL3_ProcessEvent(e);
         return 1;
-    case SDL_EVENT_MOUSE_MOTION: {
-        if (!acceptMenuPointer(e->motion.which)) return 1;
-        // Into window pixels, as ImGui works (frame()).
-        SDL_Event m = *e;
-        m.motion.x *= st.pixelsPerUnit;
-        m.motion.y *= st.pixelsPerUnit;
-        st.mouse = ImVec2(m.motion.x, m.motion.y);
-        ImGui_ImplSDL3_ProcessEvent(&m);
-        return 1;
-    }
+    case SDL_EVENT_MOUSE_MOTION:
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    case SDL_EVENT_MOUSE_BUTTON_UP: {
-        if (!acceptMenuPointer(e->button.which)) return 1;
-        if (e->button.button == SDL_BUTTON_RIGHT) {
-            // The right button goes back, as Esc: out of a list or a field,
-            // from an option to the commands, from the commands out.
-            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN);
-            return 1;
-        }
-        ImGui_ImplSDL3_ProcessEvent(e);
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+    case SDL_EVENT_MOUSE_WHEEL:
+        uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse);
         return 1;
-    }
     case SDL_EVENT_FINGER_MOTION: {
         // A finger dragged up or down scrolls what it is on, as a wheel
         // (SDL makes the finger a mouse too: taps are clicks).
@@ -2994,10 +2986,6 @@ extern "C" int uiEvent(const SDL_Event* e) {
     case SDL_EVENT_FINGER_DOWN:
     case SDL_EVENT_FINGER_UP:
     case SDL_EVENT_FINGER_CANCELED:
-        return 1;
-    case SDL_EVENT_MOUSE_WHEEL:
-        if (!acceptMenuPointer(e->wheel.which)) return 1;
-        ImGui_ImplSDL3_ProcessEvent(e);
         return 1;
     case SDL_EVENT_TEXT_INPUT:
     case SDL_EVENT_TEXT_EDITING:

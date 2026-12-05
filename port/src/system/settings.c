@@ -6,12 +6,17 @@
 
 #include <SDL3/SDL.h>
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "settings.h"
 #include "env.h"
+#ifdef PLATFORM_PC
+#include "pc_wide.h"
+#endif
 
 typedef struct {
     char* key;   /* NULL: a comment, blank or unparsed line, kept as text */
@@ -271,6 +276,16 @@ const char* settingsGet(const char* key) {
     return l != NULL ? l->value : NULL;
 }
 
+#ifdef PLATFORM_PC
+PcFieldCompassAnchor pcFieldCompassAnchor(void) {
+    const char* value = settingsGet("field_compass");
+    if (value != NULL && value[0] >= '0' && value[0] <= '3' && value[1] == '\0') {
+        return (PcFieldCompassAnchor)(value[0] - '0');
+    }
+    return PC_FIELD_COMPASS_SCREEN_EDGE;
+}
+#endif
+
 const char* settingsOverride(const char* key) {
     load();
     return isDropped(key) || pinned(key) != NULL ? NULL : override(key);
@@ -314,9 +329,21 @@ int settingsInt(const char* key, int def) {
     if (v == NULL) {
         return def;
     }
+    const char* digits = v;
+    while (isspace((unsigned char)*digits)) {
+        digits++;
+    }
+    if (*digits == '+' || *digits == '-') {
+        digits++;
+    }
+    int base = digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X') ? 16 : 10;
     char* end;
-    long n = strtol(v, &end, 0);
-    return end != v && *end == '\0' ? (int)n : def;
+    errno = 0;
+    long n = strtol(v, &end, base);
+    if (end == v || *end != '\0' || errno == ERANGE || n < INT_MIN || n > INT_MAX) {
+        return def;
+    }
+    return (int)n;
 }
 
 int settingsBool(const char* key, int def) {

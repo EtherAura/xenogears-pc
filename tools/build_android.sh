@@ -23,6 +23,7 @@
 #                                          # XG_UPDATE_TEST_DIR read instead of the network; built
 #                                          # without -DXG_DIST, its payload checked without --dist)
 #   XG_ANDROID_OUT=DIR tools/build_android.sh ...   # build in DIR instead of build/android
+#   XG_YIELD_JOBS=N tools/build_android.sh ...   # cap concurrent native audits
 #
 # Needs (docs/ANDROID_PLAN.md "Android tooling"): the Android SDK in
 # $ANDROID_HOME (default ~/Android/sdk: platform android-36, build-tools
@@ -190,6 +191,9 @@ if [ -z "$HOST_GCC" ]; then
 fi
 
 mkdir -p "$OUT"
+native_builds=()
+native_libs=()
+native_abis=()
 for abi in "${ABIS[@]}"; do
     # SDL3 for the ABI: a shared library, as SDL's activity loads it.
     sdl="$OUT/sdl3-$abi"
@@ -243,18 +247,53 @@ for abi in "${ABIS[@]}"; do
                 -DXG_LD="$gnu_ld" -DXG_OBJCOPY="$gnu_objcopy" -DXG_PROBE_CC="$HOST_GCC" -DXG_SCHEMA_GCC="$HOST_GCC" \
                 -DPython3_EXECUTABLE="$PY"
             cmake --build "$b" --target xenogears_game xgloader
-            cp -f "$b/$lib" "$b/libxgloader.so" "$jni/"
-            # No retail module data in what the APK carries (the library as built: the same bytes as
-            # the packed, stripped one, with the symbols that attribute them), and no folder of this
-            # machine (--dist, xg-4oq.9: an app never runs from the repository, so every Android
-            # build is one to hand out).
-            "$PY" tools/payloadcheck.py $DIST_CHECK --build "$b" --exe "$b/$lib"
-            # Its state schema, the one written from this library (packed, no path of this machine), with
-            # which its slots load in other builds too (portable: the game C's declarations read with HOST_GCC).
-            "$PY" tools/state_schema.py --verify "$b/${lib%.so}.xgschema" --image "$b/$lib" --portable
-            cp -f "$b/${lib%.so}.xgschema" "$schemas/"
+            native_builds+=("$b")
+            native_libs+=("$lib")
+            native_abis+=("$abi")
         done
     done
+done
+
+check_native() {
+    local b=$1 lib=$2
+    echo "== $b/$lib"
+    # Use the unstripped library for symbol attribution and verify the matching portable schema.
+    "$PY" tools/payloadcheck.py $DIST_CHECK --build "$b" --exe "$b/$lib" || return
+    "$PY" tools/state_schema.py --verify "$b/${lib%.so}.xgschema" --image "$b/$lib" --portable
+}
+
+# The build jobs are finished. Audit the independent libraries before any of
+# their game binaries or schemas are copied into the APK staging folders.
+audit_jobs=${XG_YIELD_JOBS:-${CMAKE_BUILD_PARALLEL_LEVEL:-4}}
+[[ $audit_jobs =~ ^[1-9][0-9]*$ ]] || audit_jobs=1
+audit_dir=$(mktemp -d "$OUT/native-audit.XXXXXX")
+trap 'rm -rf -- "$audit_dir"' EXIT
+audit_logs=()
+audit_pids=()
+audit_status=0
+for i in "${!native_libs[@]}"; do
+    audit_logs+=("$audit_dir/$i.txt")
+    check_native "${native_builds[i]}" "${native_libs[i]}" > "${audit_logs[i]}" 2>&1 &
+    audit_pids+=("$!")
+    if (( ${#audit_pids[@]} >= audit_jobs )); then
+        wait "${audit_pids[0]}" || audit_status=1
+        audit_pids=("${audit_pids[@]:1}")
+    fi
+done
+for pid in "${audit_pids[@]}"; do wait "$pid" || audit_status=1; done
+cat "${audit_logs[@]}"
+rm -rf -- "$audit_dir"
+trap - EXIT
+if [ "$audit_status" = 1 ]; then
+    echo "build_android.sh: native payload or state schema audit failed" >&2
+    exit 1
+fi
+for i in "${!native_libs[@]}"; do
+    b=${native_builds[i]}
+    lib=${native_libs[i]}
+    abi=${native_abis[i]}
+    cp -f "$b/$lib" "$b/libxgloader.so" "$OUT/jniLibs/$abi/"
+    cp -f "$b/${lib%.so}.xgschema" "$OUT/apk-assets/$abi/schemas/$abi/"
 done
 [ "$NATIVE_ONLY" = 1 ] && exit 0
 

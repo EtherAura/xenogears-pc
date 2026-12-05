@@ -3,6 +3,7 @@
 // and minimum sizes across calls (xg-c7gy).
 
 #include "ui/assets.h"
+#include "ui/pointer.h"
 #include "ui/skin.h"
 #include "imgui_internal.h"
 
@@ -33,6 +34,7 @@ uint32_t rgba(uint16_t, bool) { return 0; }
 } // namespace assets
 
 static int checks, failures;
+#define CHECK_DETAIL SDL_GetError()
 #include "test/check.h"
 
 static bool sameVec2(ImVec2 a, ImVec2 b) {
@@ -68,6 +70,90 @@ static float measureGroupFrame(float unit) {
     ImGui::Render();
     finishTextures();
     return span;
+}
+
+static constexpr const char* slider = "Menu size";
+
+static bool drawTestSlider(int& value) {
+    return skin::sliderInt(slider, &value, 0, 10, "%d", ImGuiSliderFlags_None, 3);
+}
+
+static int checkMouseSlider(bool mouseEnabled, skin::MenuPointer pointerMode, bool suppressCursorChange) {
+    SDL_Window* window = SDL_CreateWindow("F1 slider test", 560, 336, SDL_WINDOW_HIDDEN);
+    CHECK(window != nullptr);
+    ImGuiContext* ctx = ImGui::CreateContext();
+    CHECK(ImGui_ImplSDL3_InitForOther(window));
+    ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    skin::init();
+    skin::setUnit(1.0f);
+    skin::setMenuMouse(mouseEnabled);
+    skin::setMenuPointer(pointerMode);
+    // Start opposite the expected flag to exercise both setting and clearing it.
+    if (!suppressCursorChange) io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+
+    constexpr int initialValue = 8;
+    int value = initialValue;
+    ImVec2 click;
+    auto frame = [&]() {
+        uiPointer::newFrame(skin::menuMouse());
+        EXPECT(bool(io.ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange) == suppressCursorChange);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("sliderpane", nullptr, ImGuiWindowFlags_NoDecoration);
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        click = ImFloor(ImVec2(start.x + ImGui::CalcItemWidth() * 0.25f,
+                               start.y + ImGui::GetFrameHeight() * 0.5f));
+        const bool edited = drawTestSlider(value);
+        ImGui::End();
+        ImGui::Render();
+        finishTextures();
+        return edited;
+    };
+    EXPECT(!frame() && value == initialValue);
+
+    const SDL_WindowID windowId = SDL_GetWindowID(window);
+    constexpr SDL_MouseID physicalMouse = 1;
+    const ImVec2 noMouse(-FLT_MAX, -FLT_MAX);
+    ImVec2 mouse = noMouse;
+    bool emulatedMouse = false;
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.windowID = windowId;
+    motion.motion.which = physicalMouse;
+    motion.motion.x = click.x;
+    motion.motion.y = click.y;
+    uiPointer::processEvent(motion, 1.0f, mouse, emulatedMouse);
+    EXPECT(!frame() && value == initialValue);
+    const ImVec2 expectedMouse = mouseEnabled ? ImVec2(motion.motion.x, motion.motion.y) : noMouse;
+    EXPECT(sameVec2(mouse, expectedMouse));
+    EXPECT(sameVec2(io.MousePos, expectedMouse));
+
+    SDL_Event button{};
+    button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    button.button.windowID = windowId;
+    button.button.which = physicalMouse;
+    button.button.button = SDL_BUTTON_LEFT;
+    button.button.down = true;
+    uiPointer::processEvent(button, 1.0f, mouse, emulatedMouse);
+    const bool pressedEdit = frame();
+    EXPECT(io.MouseDown[0] == mouseEnabled);
+
+    button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    button.button.down = false;
+    uiPointer::processEvent(button, 1.0f, mouse, emulatedMouse);
+    const bool releasedEdit = frame();
+    EXPECT(!io.MouseDown[0]);
+    EXPECTF((pressedEdit || releasedEdit) == mouseEnabled && (value != initialValue) == mouseEnabled,
+            "mouse input %s, slider value %d (initial %d)", mouseEnabled ? "on" : "off", value, initialValue);
+
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext(ctx);
+    SDL_DestroyWindow(window);
+    return 0;
 }
 
 int main() {
@@ -202,7 +288,6 @@ int main() {
     {
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
         io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-        const char* slider = "Menu size";
         const char* button = "Reset";
         int value = 8;
         auto frame = [&](const char* focused = nullptr) {
@@ -216,7 +301,7 @@ int main() {
                             g.NavId == ImGui::GetID(focused), "expected focus on %s", focused);
                 EXPECT(g.ActiveId == 0);
             }
-            bool edited = skin::sliderInt(slider, &value, 0, 10, "%d", ImGuiSliderFlags_None, 3);
+            bool edited = drawTestSlider(value);
             ImGui::Button(button);
             ImGui::End();
             ImGui::Render();
@@ -252,6 +337,13 @@ int main() {
     }
 
     ImGui::DestroyContext(ctx);
+
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
+    CHECK(SDL_InitSubSystem(SDL_INIT_VIDEO));
+    const int showResult = checkMouseSlider(false, skin::MENU_POINTER_SHOW, false);
+    const int hideResult = checkMouseSlider(true, skin::MENU_POINTER_HIDE, true);
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+
     std::printf("skintest: %d checks, %d failed\n", checks, failures);
-    return failures != 0;
+    return showResult || hideResult || failures != 0;
 }

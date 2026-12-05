@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -12,6 +13,49 @@ import configure
 
 
 class SplitCacheTests(unittest.TestCase):
+    def test_missing_linker_script_resplits(self):
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config"
+            module_config = config / "us" / "main.yaml"
+            symbols = module_config.parent / "symbols" / "main.txt"
+            symbols.parent.mkdir(parents=True)
+            symbols.touch()
+            module_config.write_text("segments: []\n")
+            mod = configure.Module("us", "main", "main.exe", "0" * 40, 0, module_config)
+            target = root / "disc" / mod.version / mod.image
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"synthetic target")
+            script = root / mod.linker_script
+            stamp = root / mod.build / "splat" / f"{mod.name}.stamp"
+            expected = "SECTIONS {}\n"
+
+            def fake_split(args, **kwargs):
+                script.parent.mkdir(parents=True, exist_ok=True)
+                script.write_text(expected)
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+            with (
+                patch.object(configure, "ROOT", root),
+                patch.object(configure, "CONFIG", config),
+                patch.object(configure.subprocess, "run", side_effect=fake_split) as run,
+            ):
+                self.assertEqual(configure.split(mod, force=False), (mod, True, "split"))
+                self.assertEqual(run.call_count, 1)
+                original_stamp = stamp.read_bytes()
+
+                self.assertEqual(configure.split(mod, force=False), (mod, True, "unchanged"))
+                self.assertEqual(run.call_count, 1)
+
+                script.unlink()
+                self.assertFalse(script.exists())
+                self.assertEqual(stamp.read_bytes(), original_stamp)
+
+                self.assertEqual(configure.split(mod, force=False), (mod, True, "split"))
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(script.read_text(), expected)
+                self.assertEqual(stamp.read_bytes(), original_stamp)
+
     def test_linkfill_source_change_resplits(self):
         with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
             root = Path(directory)
@@ -154,6 +198,29 @@ class SplitCacheTests(unittest.TestCase):
 
 
 class BssAddressTests(unittest.TestCase):
+    def test_pins_first_bss_subsegment(self):
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            module_config = root / "main.yaml"
+            module_config.write_text(
+                "segments:\n"
+                "  - name: main\n"
+                "    subsegments:\n"
+                "      - {type: .sbss, vram: 0x1004}\n"
+                "      - {type: bss, vram: 0x1020}\n"
+                "      - {type: .bss, vram: 0x1040}\n"
+            )
+            mod = configure.Module("us", "main", "main.exe", "0" * 40, 0, module_config)
+            script = root / mod.linker_script
+            script.parent.mkdir(parents=True)
+            script.write_text("SECTIONS\n{\n    .main_bss (NOLOAD) : {}\n    unrelated = 0x2000;\n}\n")
+            expected = "SECTIONS\n{\n    .main_bss 0x1004 (NOLOAD) : {}\n    unrelated = 0x2000;\n}\n"
+
+            with patch.object(configure, "ROOT", root):
+                configure.fix_bss_address(mod)
+
+            self.assertEqual(script.read_text(), expected)
+
     def test_already_pinned_script_is_not_rewritten(self):
         with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
             root = Path(directory)
@@ -181,7 +248,147 @@ class BssAddressTests(unittest.TestCase):
                 write_text.assert_not_called()
 
 
+class PadImageTests(unittest.TestCase):
+    def test_short_image_padding(self):
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            image = Path(directory) / "image.bin"
+            image.write_bytes(b"\xa5\x00\x7e")
+
+            result = subprocess.run(
+                [sys.executable, str(configure.ROOT / "tools" / "pad_image.py"), str(image), "5"],
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(image.read_bytes(), b"\xa5\x00\x7e\x00\x00")
+
+    def test_exact_length_image(self):
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            image = Path(directory) / "image.bin"
+            original = b"\xa5\x00\x7e"
+            image.write_bytes(original)
+
+            result = subprocess.run(
+                [sys.executable, str(configure.ROOT / "tools" / "pad_image.py"), str(image), "3"],
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(image.read_bytes(), original)
+
+    def test_oversized_image_rejected(self):
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            image = Path(directory) / "image.bin"
+            original = b"\xa5\x00\x7e"
+            image.write_bytes(original)
+
+            result = subprocess.run(
+                [sys.executable, str(configure.ROOT / "tools" / "pad_image.py"), str(image), "0x2"],
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("0x3 bytes, larger than the retail 0x2", result.stderr)
+            self.assertEqual(image.read_bytes(), original)
+
+
 class NinjaGraphTests(unittest.TestCase):
+    def test_regeneration_tracks_module_config(self):
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config"
+            module_config = config / "us" / "scene.yaml"
+            module_config.parent.mkdir(parents=True)
+            module_config.write_text("segments: []\n")
+            (config / "build.yaml").write_text(
+                "default: {cc: cc1-test, cflags: '-G0', maspsx: ''}\n"
+            )
+            mod = configure.Module("us", "scene", "scene.bin", "0" * 40, 0, module_config)
+            (root / mod.build).mkdir(parents=True)
+            script = root / mod.linker_script
+            script.parent.mkdir(parents=True)
+            script.touch()
+
+            with patch.object(configure, "ROOT", root), patch.object(configure, "CONFIG", config):
+                configure.write_ninja(["us"], [mod])
+            lines = (root / "build.ninja").read_text().splitlines()
+
+        edges = [
+            line.partition(":")[2].split() for line in lines
+            if line.startswith("build ") and "build.ninja" in line.partition(":")[0].split()[1:]
+        ]
+        self.assertEqual(len(edges), 1, "build.ninja")
+        rule, *inputs = edges[0]
+        self.assertEqual(rule, "configure")
+        self.assertEqual(inputs.count("|"), 1, inputs)
+        implicit_end = next(
+            (i for i, token in enumerate(inputs) if token in {"||", "|@"}), len(inputs)
+        )
+        self.assertIn("config/us/scene.yaml", inputs[inputs.index("|") + 1:implicit_end])
+
+    def test_regional_elf_link_dependencies(self):
+        versions = ["us", "jp"]
+        objects = {
+            "us": ["build/us/src/west.c.o", "build/us/asm/us/extra.s.o"],
+            "jp": ["build/jp/src/east.c.o"],
+        }
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config"
+            config.mkdir()
+            (config / "build.yaml").write_text(
+                "default: {cc: cc1-test, cflags: '-G0', maspsx: ''}\n"
+            )
+            modules = []
+            for version in versions:
+                module_config = config / version / "scene.yaml"
+                module_config.parent.mkdir()
+                module_config.write_text("segments: []\n")
+                mod = configure.Module(version, "scene", "scene.bin", "0" * 40, 0, module_config)
+                modules.append(mod)
+                (root / mod.build).mkdir(parents=True)
+                script = root / mod.linker_script
+                script.parent.mkdir(parents=True)
+                script.write_text("".join(f"{obj}(.text)\n" for obj in objects[version]))
+
+            with patch.object(configure, "ROOT", root), patch.object(configure, "CONFIG", config):
+                configure.write_ninja(versions, modules)
+            lines = (root / "build.ninja").read_text().splitlines()
+
+        for version in versions:
+            with self.subTest(version=version):
+                elf = f"build/{version}/scene.elf"
+                map_file = f"build/{version}/scene.map"
+                bindings = {
+                    "map": map_file,
+                    "script": f"linker/{version}/scene.ld",
+                    "undef_syms": f"linker/{version}/scene.undefined_syms_auto.txt",
+                    "undef_funcs": f"linker/{version}/scene.undefined_funcs_auto.txt",
+                    "data_syms": f"build/{version}/scene.syms.ld",
+                }
+                scripts = [bindings[key] for key in ("script", "undef_syms", "undef_funcs", "data_syms")]
+                edges = [
+                    i for i, line in enumerate(lines)
+                    if line.startswith("build ") and elf in line.partition(":")[0].split()[1:]
+                ]
+                self.assertEqual(len(edges), 1, elf)
+                edge = edges[0]
+                self.assertEqual(
+                    lines[edge].split(),
+                    ["build", elf, "|", f"{map_file}:", "ld", *objects[version], "|", *scripts],
+                )
+
+                edge_bindings = []
+                for line in lines[edge + 1:]:
+                    if not line.startswith("  "):
+                        break
+                    if line.partition("=")[0].strip() in bindings:
+                        edge_bindings.append(line.strip())
+                self.assertCountEqual(edge_bindings, [f"{key} = {value}" for key, value in bindings.items()])
+
     def test_image_conversion_and_padding(self):
         versions = ["us", "jp"]
         fixtures = [

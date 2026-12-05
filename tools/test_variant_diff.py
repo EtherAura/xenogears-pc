@@ -125,6 +125,44 @@ class ImageTests(unittest.TestCase):
 
 
 class SyntheticModuleTests(unittest.TestCase):
+    def test_adjacent_named_functions_split_one_run(self):
+        layout = V.Layout("synthetic", "fixture")
+        layout.ok = True
+        layout.sections = [(4096, 8, ".text", "fixture")]
+        layout._sec_starts = [4096]
+        layout.symbols = [(4096, 4, "left_func", "FUNC"), (4100, 4, "right_func", "FUNC")]
+        layout._starts = [4096, 4100]
+
+        old, new = b"abcdefgh", b"abcXYfgh"
+        self.assertEqual(V.diff_runs(old, new), [(3, 5)])
+        rec = V.compare_module("fixture", {"vram": 4096}, old, new,
+                               layout, V.PortCopies(None), want_asm=False)
+
+        self.assertEqual(rec["status"], "changed")
+        fields = ("name", "addr", "size", "first", "last", "offset", "bytes", "words")
+        self.assertEqual(
+            [tuple(row[field] for field in fields) for row in rec["functions"]],
+            [("left_func", 4096, 4, 4099, 4099, 3, 1, 1),
+             ("right_func", 4100, 4, 4100, 4100, 4, 1, 1)],
+        )
+        self.assertEqual(rec["data"], [])
+
+    def test_unnamed_runs_stay_separate_within_section(self):
+        layout = V.Layout("synthetic", "fixture")
+        layout.ok = True
+        layout.sections = [(4096, 8, ".rodata", "fixture")]
+        layout._sec_starts = [4096]
+        layout._starts = []
+
+        rec = V.compare_module("fixture", {"vram": 4096}, b"abcdefgh", b"aXcdefYh",
+                               layout, V.PortCopies(None), want_asm=False)
+
+        self.assertEqual(rec["status"], "changed")
+        self.assertEqual(
+            [(row["section"], row["offset"], row["bytes"]) for row in rec["data"]],
+            [(".rodata", 1, 1), (".rodata", 6, 1)],
+        )
+
     def test_unnamed_run_crosses_data_sections(self):
         layout = V.Layout("synthetic", "fixture")
         layout.ok = True

@@ -1,6 +1,6 @@
 /* Real SDL virtual devices exercise profile persistence and input boundaries.
  * Run write, read, script and script2 in separate processes, with the same
- * directory; ini and keyboard each use their own directory. */
+ * directory; script-delayed, ini and keyboard each use their own directory. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -128,20 +128,33 @@ int main(int argc, char** argv) {
             }
             CHECK(buttons == samples[i].buttons);
         }
+        const bool heldKeys[SDL_SCANCODE_COUNT] = { [SDL_SCANCODE_V] = true };
+        padSetKey(4, 0, SDL_SCANCODE_V);
+        CHECK(padKeyboardButtons(heldKeys) == 0x0040);
+        padSetKey(5, 0, SDL_SCANCODE_V);
+        CHECK(padKeyboardButtons(heldKeys) == 0x0020);
         printf("pad keyboard (%s): %d checks passed\n", argv[2], checks);
         return 0;
     }
+    const bool script2 = strcmp(argv[2], "script2") == 0;
+    const bool scriptDelayed = strcmp(argv[2], "script-delayed") == 0;
     if (strncmp(argv[2], "script", 6) == 0) {
         snprintf(path, sizeof(path), "%s/input.pad", argv[1]);
         FILE* f = fopen(path, "w");
-        CHECK(f != NULL && fprintf(f, "0 0080\n2 0000\n3 0040\n4 1020\n8 2000\n") > 0 && fclose(f) == 0);
+        const char* rows = "0 0080\n2 0000\n3 0040\n4 1020\n8 2000\n";
+        if (script2)
+            rows = "0 0080\n3 0040\n";
+        if (scriptDelayed)
+            rows = "0 0080\n";
+        CHECK(f != NULL && fputs(rows, f) >= 0 && fclose(f) == 0);
         testSetEnv("XG_PAD_SCRIPT", path);
     }
-    if (strcmp(argv[2], "script2") == 0) {
+    if (script2 || scriptDelayed) {
         /* port 2 from its own script (the Battle arena's player 2) */
         snprintf(path, sizeof(path), "%s/input2.pad", argv[1]);
         FILE* f = fopen(path, "w");
-        CHECK(f != NULL && fprintf(f, "0 1020\n") > 0 && fclose(f) == 0);
+        const char* rows = scriptDelayed ? "5 1020\n" : "0 1020\n6 0800\n";
+        CHECK(f != NULL && fputs(rows, f) >= 0 && fclose(f) == 0);
         testSetEnv("XG_PAD_SCRIPT2", path);
     }
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
@@ -242,7 +255,11 @@ int main(int argc, char** argv) {
         SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MAX); /* L2: zoom */
         STICK(0, 16384);
         CHECK(tilt == 0 && NEAR(zoom, 0.375f));
+        STICK(16384, 16384);
+        CHECK(NEAR(turn, -0.375f) && tilt == 0 && NEAR(zoom, 0.375f));
         SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+        STICK(16384, 16384);
+        CHECK(NEAR(turn, -0.375f) && NEAR(tilt, 0.375f) && zoom == 0);
         float dx = 10, dy = -4;
         padCameraMouse(&dx, &dy);
         CHECK(dx == -10 && dy == 4);
@@ -315,16 +332,43 @@ int main(int argc, char** argv) {
         SDL_UpdateJoysticks();
         uint8_t first[8] = {0}, second[8] = {0};
         InitPAD(first, sizeof(first), second, sizeof(second));
+        if (scriptDelayed)
+            testVSyncCount = 4;
         StartPAD(); padVBlank();
         unsigned buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
         unsigned buttons2 = ((unsigned)(uint8_t)~second[2] << 8) | (uint8_t)~second[3];
-        if (strcmp(argv[2], "script2") == 0) {
+        if (scriptDelayed) {
+            CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0x7f);
+            CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xff && second[3] == 0xff);
+            testVSyncCount = 5;
+            padVBlank();
+            CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0x7f);
+            CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xef && second[3] == 0xdf);
+        } else if (script2) {
             CHECK(buttons == 0x0080 && second[0] == 0x00 && buttons2 == 0x1020);
             padSetKeyboardPort(1); /* a script's port 2 is the script's alone */
             padVBlank();
             buttons2 = ((unsigned)(uint8_t)~second[2] << 8) | (uint8_t)~second[3];
             CHECK(second[0] == 0x00 && buttons2 == 0x1020);
             padSetKeyboardPort(0);
+            const struct {
+                uint32_t tick;
+                unsigned port1;
+                unsigned port2;
+            } samples[] = {
+                {2, 0x0080, 0x1020},
+                {3, 0x0040, 0x1020},
+                {5, 0x0040, 0x1020},
+                {6, 0x0040, 0x0800},
+            };
+            for (size_t i = 0; i < SDL_arraysize(samples); i++) {
+                testVSyncCount = samples[i].tick;
+                padVBlank();
+                CHECK(first[0] == 0x00 && second[0] == 0x00);
+                buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
+                buttons2 = ((unsigned)(uint8_t)~second[2] << 8) | (uint8_t)~second[3];
+                CHECK(buttons == samples[i].port1 && buttons2 == samples[i].port2);
+            }
         } else {
             CHECK(buttons == 0x0080 && second[0] == 0xff);
             testVSyncCount = 1;
@@ -422,6 +466,38 @@ int main(int argc, char** argv) {
         CHECK(setting("key_select", "Backspace,Right Shift"));
         CHECK(padKey(13, 0) == SDL_SCANCODE_BACKSPACE && padKey(13, 1) == SDL_SCANCODE_RSHIFT);
         CHECK(padKey(5, 0) == SDL_SCANCODE_C);
+
+        /* Sample the reloaded 25% and 75% stick thresholds on the live ports. */
+        uint8_t first[8] = {0}, second[8] = {0};
+        CHECK(SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"));
+        InitPAD(first, sizeof(first), second, sizeof(second));
+        StartPAD();
+        padVBlank(); /* clear the startup input latch with both pads released */
+        const uint8_t right = 0x20; /* active-low bit in the high button byte */
+        CHECK(first[0] == 0 && second[0] == 0);
+        CHECK((first[2] & right) == right && (second[2] & right) == right);
+
+        CHECK(SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_LEFTX, 20000));
+        CHECK(SDL_SetJoystickVirtualAxis(xj, SDL_GAMEPAD_AXIS_LEFTX, 20000));
+        SDL_UpdateJoysticks();
+        padVBlank();
+        CHECK(first[0] == 0 && second[0] == 0);
+        CHECK((first[2] & right) == 0 && (second[2] & right) == right);
+
+        CHECK(SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_LEFTX, 30000));
+        CHECK(SDL_SetJoystickVirtualAxis(xj, SDL_GAMEPAD_AXIS_LEFTX, 30000));
+        SDL_UpdateJoysticks();
+        padVBlank();
+        CHECK(first[0] == 0 && second[0] == 0);
+        CHECK((first[2] & right) == 0 && (second[2] & right) == 0);
+
+        neutral(pj);
+        padVBlank();
+        CHECK(first[0] == 0 && second[0] == 0);
+        CHECK((first[2] & right) == right && (second[2] & right) == 0);
+        neutral(xj);
+        InitPAD(NULL, 0, NULL, 0);
+        SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
     }
     padSelectProfile(0);
     CHECK(padGamepadInput(4) == SDL_GAMEPAD_BUTTON_EAST && padGamepadInput(5) == PAD_INPUT_NONE);

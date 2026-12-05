@@ -29,6 +29,8 @@
 #            {scratch} a fresh folder of its own
 #   targets  CMake targets built in `in` (default {build}) first, holding that folder's lock
 #   timeout  seconds (default 600)
+#   parallel_group  adjacent CPU-only entries with this name may run together when their build
+#                   folders differ; use for tests whose outputs and other resources are independent
 #   known    it fails now, for this reason: a failure reads "known" and does not fail the run (a
 #            test that cannot be fixed where it fails is tracked here until it is)
 #   private  true: the file stays in the development repository (the HD art pipeline, the publisher);
@@ -45,7 +47,19 @@ file = "test_configure.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_extract.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_heapsizes.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_fullasm.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_objdiff_expected.py"
 run = "tool-tests"
 
 [[test]]
@@ -70,6 +84,11 @@ run = "tool-tests"
 [[test]]
 file = "test_tool_tests.py"
 run = "tool-tests"
+
+[[test]]
+file = "test_ssl_certificate_policy.py"
+run = "tool-tests"
+needs = ["git"]
 
 [[test]]
 file = "test_variant_diff.py"
@@ -255,6 +274,7 @@ timeout = 1800
 file = "test_options_table.py"
 name = "options_table-us"
 run = "tool-tests"
+parallel_group = "options-table"
 args = ["--ver", "us", "--build", "{build}"]
 needs = ["build"]
 timeout = 1800
@@ -263,8 +283,16 @@ timeout = 1800
 file = "test_options_table.py"
 name = "options_table-jp"
 run = "tool-tests"
+parallel_group = "options-table"
 args = ["--ver", "jp", "--build", "{build_jp}"]
 needs = ["build-jp"]
+timeout = 1800
+
+[[test]]
+file = "test_setup_footer.py"
+run = "tool-tests"
+args = ["--ver", "us", "--build", "{build}"]
+needs = ["build"]
 timeout = 1800
 
 [[test]]

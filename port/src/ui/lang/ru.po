@@ -7190,6 +7190,21 @@ msgid "Expanded"
 msgstr "Расширенное"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Field compass"
+msgstr "Компас на местности"
+
+msgid "Screen edge"
+msgstr "Край экрана"
+
+msgid "4:3 frame"
+msgstr "Рамка 4:3"
+
+msgid "16:9 frame"
+msgstr "Рамка 16:9"
+
+msgid "21:9 frame"
+msgstr "Рамка 21:9"
+
 msgid "Vertical framing"
 msgstr "Кадрирование по высоте"
 
@@ -11148,14 +11163,13 @@ msgstr ""
 msgid ""
 "Hard usually uses 2x enemy HP and 1.5x attack and ether, with boss, story "
 "and support exceptions. Character starts and Gear equipment stay original. "
-"Battle changes apply when the next fight loads. Enemy stats & rewards below "
-"has a multiplier for each enemy stat."
+"Battle changes apply when the next fight loads. See Enemy stats below "
+"for individual multipliers."
 msgstr ""
 "На сложности «Высокая» у врагов обычно 2x HP и 1.5x атаки и Эфира, с "
 "исключениями для боссов, сюжетных боёв и поддержки. Начальные показатели "
 "персонажей и снаряжение Гиров остаются исходными. Изменения для боёв "
-"применяются при загрузке следующего боя. Ниже, в разделе «Враги и награды», "
-"есть множитель для каждого показателя врагов."
+"применяются при загрузке следующего боя. Отдельные множители находятся ниже, в разделе «Показатели врагов»."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11237,18 +11251,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "More battles"
 msgstr "Прочие настройки боёв"
-
-#: port/src/ui/sections.cpp
-msgid "Enemy stats & rewards"
-msgstr "Враги и награды"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Per-stat enemy multipliers (HP, attack, ether, defence, agility) and "
-"EXP/gold multipliers."
-msgstr ""
-"Множители отдельных показателей врагов (HP, атака, Эфир, защита, ловкость) "
-"и множители EXP и золота."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -13280,7 +13282,7 @@ msgstr "Его данные работают так, как их сделал м
 msgid "Its changes are data and play as the mod made them."
 msgstr "Его изменения — это данные, и они работают так, как их сделал мод."
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "TV colour"
 msgstr "Цвета телевизора"
 
@@ -13880,3 +13882,24 @@ msgstr "Режим настроек"
 
 msgid "Simple"
 msgstr "Простой"
+
+msgid "The saved shader preset's file is missing from the shader folder."
+msgstr "Файл сохранённого пресета шейдера отсутствует в папке шейдеров."
+
+msgid "Modify slang preset"
+msgstr "Изменить пресет slang"
+
+msgid "Update this slang preset with the picture's current settings. You can change its name. The shader folder stays unchanged."
+msgstr "Обновите этот пресет slang с текущими настройками изображения. Имя можно изменить. Папка шейдеров останется без изменений."
+
+msgid "Save slang preset"
+msgstr "Сохранить пресет slang"
+
+msgid "Name this slang preset. It is saved in the port's settings, leaving the shader folder unchanged."
+msgstr "Дайте имя этому пресету slang. Он сохранится в настройках порта, а папка шейдеров останется без изменений."
+
+msgid "Could not save the slang preset. Enter a valid name that is not already in use."
+msgstr "Не удалось сохранить пресет slang. Введите допустимое имя, которое ещё не используется."
+
+msgid "Could not write the slang preset to the settings file."
+msgstr "Не удалось записать пресет slang в файл настроек."

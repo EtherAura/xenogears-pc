@@ -32,6 +32,7 @@
 #include "l10n.h"
 #include "menu.h"
 #include "options.h"
+#include "shader_preset_action.h"
 #include "sfx.h"
 #include "skin.h"
 
@@ -103,6 +104,14 @@ struct Library {
     int browseFor = -2;              // the index it last followed
 };
 Library lib;
+std::string savedName, savedPath;
+bool savedFileMissing;
+
+void clearSavedSelection() {
+    savedName.clear();
+    savedPath.clear();
+    savedFileMissing = false;
+}
 
 struct Keys {
     unsigned revision = ~0u;
@@ -250,19 +259,6 @@ void readFolder(bool again) {
     }
 }
 
-// The same file ('/' and '\' alike; on Windows any case).
-bool samePath(const char* a, const char* b) {
-    for (;; a++, b++) {
-        int x = *a == '\\' ? '/' : (unsigned char)*a, y = *b == '\\' ? '/' : (unsigned char)*b;
-#ifdef _WIN32
-        x = tolower(x);
-        y = tolower(y);
-#endif
-        if (x != y) return false;
-        if (x == 0) return true;
-    }
-}
-
 // present_shader's place in the folder's presets (-1: not among them).
 int currentIndex() {
     shaderChainEdit(0);
@@ -287,6 +283,7 @@ const char* groupName(int g) {
 // Use the folder's preset i; note: say so in the window's corner (the hotkeys).
 void choose(int i, bool note) {
     const Preset& p = lib.presets[i];
+    clearSavedSelection();
     shaderChainEdit(0);
     bool ok = shaderChainSetPath(p.path.c_str()) != 0;
     if (note) {
@@ -398,33 +395,6 @@ int recommendedIndex(int r) {
     return found;
 }
 
-// How many of the parameters in `list` (name=value;...) the picture's preset has
-// otherwise (each as the preset clamps it); apply: set them.
-int paramsDiffer(const char* list, bool apply) {
-    int differ = 0;
-    for (const char* s = list; *s != '\0';) {
-        const char* end = strchr(s, ';');
-        if (end == nullptr) end = s + strlen(s);
-        const char* eq = (const char*)memchr(s, '=', (size_t)(end - s));
-        if (eq != nullptr) {
-            std::string name(s, (size_t)(eq - s));
-            float v = strtof(std::string(eq + 1, (size_t)(end - eq - 1)).c_str(), nullptr);
-            for (int i = 0; i < shaderChainParamCount(); i++) {
-                const SlangParam* p = shaderChainParam(i);
-                if (p == NULL || name != p->name) continue;
-                float want = v < p->min ? p->min : v > p->max ? p->max : v;
-                if (p->value != want) {
-                    differ++;
-                    if (apply) shaderChainSetParam(i, want);
-                }
-                break;
-            }
-        }
-        s = *end != '\0' ? end + 1 : end;
-    }
-    return differ;
-}
-
 // How many of recommended[r]'s parameters the picture's preset has otherwise; apply: set them.
 int recommendedParams(int r, bool apply) {
     shaderChainEdit(0);
@@ -473,14 +443,112 @@ const char* recommendedLabel(int r) {
     return text;
 }
 
+// User names can contain ImGui's label delimiters. Draw them independently
+// of the selectable's ID, while keeping the whole row clickable.
+bool savedComboItem(const char* name, bool selected) {
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    ImVec2 size = ImGui::CalcTextSize(name);
+    bool pressed = ImGui::Selectable("##saved", selected, ImGuiSelectableFlags_SpanAvailWidth, size);
+    skin::pushOptionText(ImGui::IsItemHovered() || ImGui::IsItemFocused() || selected);
+    ImGui::RenderText(pos, name, nullptr, false);
+    skin::popOptionText();
+    return pressed;
+}
+
+void savedShaderControls(bool canSave, const SettingsShaderPreset* selected) {
+    if (opt::indexing()) return;
+    static std::vector<char> name;
+    static std::string originalName;
+    static bool rejected, writeFailed;
+    const char* popup = "##save-slang-preset";
+    ImGui::BeginDisabled(!canSave);
+    bool save = ImGui::Button(tr("Save slang preset"));
+    bool modify = selected != nullptr && ImGui::Button(tr("Modify slang preset"));
+    ImGui::EndDisabled();
+    if (save || modify) {
+        originalName = modify ? selected->name : "";
+        name.assign(std::max(size_t{256}, originalName.size() + 1), '\0');
+        std::copy(originalName.begin(), originalName.end(), name.begin());
+        rejected = false;
+        ImGui::OpenPopup(popup);
+    }
+    if (writeFailed) {
+        ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
+        textLines(N_("Could not write the slang preset to the settings file."));
+        ImGui::PopStyleColor();
+    }
+    nextModal();
+    bool open = ImGui::BeginPopupModal(popup, nullptr,
+                                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                                          ImGuiWindowFlags_NoTitleBar);
+    modalStyleEnd();
+    if (!open) return;
+    skin::frameWindow(true);
+    bool modifying = !originalName.empty();
+    textLines(modifying
+                  ? N_("Update this slang preset with the picture's current settings. You can change its name. The shader folder stays unchanged.")
+                  : N_("Name this slang preset. It is saved in the port's settings, leaving the shader folder unchanged."));
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    bool submit = ImGui::InputText("##name", name.data(), name.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    bool canSubmit = canSave && (!modifying || (selected != nullptr && originalName == selected->name));
+    ImGui::BeginDisabled(!canSubmit);
+    submit = ImGui::Button(tr("Save")) || submit;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Cancel"))) {
+        ImGui::CloseCurrentPopup();
+    } else if (submit && canSubmit) {
+        SaveShaderResult result = modifying ? modifyPictureShader(*selected, name.data())
+                                            : savePictureShader(name.data());
+        rejected = result == SaveShaderResult::Rejected;
+        if (result == SaveShaderResult::Saved || result == SaveShaderResult::WriteFailed) {
+            writeFailed = result == SaveShaderResult::WriteFailed;
+            if (modifying && !writeFailed) savedName = name.data();
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    if (rejected) {
+        ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
+        textLines(N_("Could not save the slang preset. Enter a valid name that is not already in use."));
+        ImGui::PopStyleColor();
+    }
+    ImGui::EndPopup();
+}
+
 void recommendedRow(bool available) {
     int found = 0;
     for (int r = 0; r < RECOMMENDED; r += VARIANTS) found += recommendedIndex(r) >= 0;
-    if (found == 0 || !opt::row("Recommended")) return;
-    int inUse = recommendedInUse();
+    struct SavedEntries {
+        std::vector<SettingsShaderPreset> entries;
+        ~SavedEntries() {
+            for (auto& entry : entries) settingsShaderPresetFree(&entry);
+        }
+    } saved;
+    for (unsigned i = 0;; i++) {
+        SettingsShaderPreset entry{};
+        int status = settingsShaderPresetGet(i, &entry);
+        if (status == 0) break;
+        if (status == 1) saved.entries.push_back(entry);
+    }
+    bool canSave = available && pictureShaderInUse();
+    if ((!canSave && found == 0 && saved.entries.empty()) || !opt::row("Recommended")) return;
+    shaderChainEdit(0);
+    bool custom = !savedName.empty() && samePath(savedPath.c_str(), shaderChainPath());
+    int inUse = custom ? -1 : recommendedInUse();
     ImGui::BeginDisabled(!available);
     const char* preview = inUse >= 0 ? recommendedLabel(inUse) : tr(NC_("shader preset", "None chosen"));
-    if (skin::beginCombo("##shader_recommended", preview)) {
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    ImGuiWindow* rowWindow = ImGui::GetCurrentWindow();
+    float width = skin::valueWidth();
+    bool open = skin::beginCombo("##shader_recommended", custom ? "" : preview);
+    if (custom && !rowWindow->SkipItems) {
+        ImVec2 min(pos.x + style.FramePadding.x, pos.y + style.FramePadding.y);
+        ImVec2 max(pos.x + width - ImGui::GetFrameHeight() - style.FramePadding.x,
+                   pos.y + ImGui::GetFrameHeight());
+        ImGui::RenderTextClippedEx(rowWindow->DrawList, min, max, savedName.c_str(), nullptr, nullptr, ImVec2(1, 0));
+    }
+    if (open) {
         for (int r = 0; r < RECOMMENDED; r++) {
             int at = recommendedIndex(r);
             if (r % VARIANTS == 0) ImGui::SeparatorText(recommendedShader(r).name); // each shader's variants under it
@@ -494,12 +562,49 @@ void recommendedRow(bool available) {
             ImGui::EndDisabled();
             ImGui::PopID();
         }
+        ImGui::PushID("saved");
+        int index = 0;
+        for (const auto& entry : saved.entries) {
+            ImGui::PushID(index++);
+            bool selected = custom && savedName == entry.name;
+            if (savedComboItem(entry.name, selected)) {
+                SavedShaderResult result = chooseSavedShader(shaderFolder(), entry);
+                if (result != SavedShaderResult::Missing) {
+                    clearSavedSelection();
+                    inUse = -1;
+                    if (result == SavedShaderResult::Loaded) {
+                        savedName = entry.name;
+                        savedPath = shaderChainPath();
+                    }
+                } else {
+                    savedFileMissing = true;
+                }
+            }
+            if (selected) ImGui::SetItemDefaultFocus();
+            ImGui::PopID();
+        }
+        ImGui::PopID();
         skin::endCombo();
     }
     if (inUse >= 0 && !recommendedAsSet(inUse)) {
         if (ImGui::Button(tr("Use its settings"))) useRecommended(inUse); // (its own line, as the preset row's buttons)
     }
     ImGui::EndDisabled();
+    const SettingsShaderPreset* selected = nullptr;
+    if (!savedName.empty() && samePath(savedPath.c_str(), shaderChainPath())) {
+        for (const auto& entry : saved.entries) {
+            if (savedName == entry.name) {
+                selected = &entry;
+                break;
+            }
+        }
+    }
+    savedShaderControls(available && pictureShaderInUse(), selected);
+    if (savedFileMissing) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
+        textLines(N_("The saved shader preset's file is missing from the shader folder."));
+        ImGui::PopStyleColor();
+    }
     if (inUse >= 0) hint("%s", tr(recommendedShader(inUse).about));
     if (inUse >= 0 && !recommendedAsSet(inUse)) {
         hint("Its parameters or picture differ from the recommended ones: Use its settings puts them back.");
@@ -548,10 +653,10 @@ void folderRows(bool available) {
         }
         overrideNote(DIR_KEY);
     }
+    recommendedRow(available);
     if (lib.presets.empty()) {
         return;
     }
-    recommendedRow(available);
     int cur = currentIndex();
     if (cur != lib.browseFor) {
         lib.browseFor = cur;
@@ -830,6 +935,7 @@ void shaderPresetRows() {
     ImGui::BeginDisabled(!available);
     const char* chosen = pathRow(0, N_("Off"));
     if (chosen != NULL) {
+        clearSavedSelection();
         shaderChainEdit(0);
         shaderChainSetPath(chosen);
     }

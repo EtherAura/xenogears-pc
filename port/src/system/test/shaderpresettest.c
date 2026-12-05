@@ -1,7 +1,11 @@
 /* The shader collection and settings file are disposable runner fixtures. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef __linux__
+#include <unistd.h>
+#endif
 
 #include "system/settings.h"
 
@@ -17,6 +21,9 @@ static const char firstKey[] = "present_shader_user_preset_0";
 static const char lastKey[] = "present_shader_user_preset_2";
 static const char lastName[] = "Late Night";
 static const char shader[] = "# synthetic collection fixture\n";
+static const char startupSettings[] = "window_width=1234\nwindow_height = 768\r\n";
+static const char blankPresetSettings[] = "present_shader_user_preset_0=\n"
+    "present_shader_user_preset_1=1\tLater\tlater.slangp\t\t0\n";
 static const char legacy[] = "# keep this comment\n"
     "window_width=1234\n"
     "present_shader=active.slangp\n"
@@ -172,9 +179,123 @@ static int checkStoreOverrides(const char* scratch) {
     return 0;
 }
 
+#ifdef __linux__
+static const char sentinelKey[] = "fixture_fileless";
+static const char sentinelIni[] = "fixture_fileless=from-disk\n";
+
+static int checkFilelessChild(const char* directory, int fileless) {
+    char home[1024], data[1024], cwd[1024], path[1024];
+    CHECK(SDL_snprintf(home, sizeof(home), "%s/home", directory) < (int)sizeof(home));
+    CHECK(SDL_snprintf(data, sizeof(data), "%s/data", directory) < (int)sizeof(data));
+    CHECK(SDL_snprintf(cwd, sizeof(cwd), "%s/cwd", directory) < (int)sizeof(cwd));
+    CHECK(SDL_snprintf(path, sizeof(path), "%s/xenogears/settings.ini", data) < (int)sizeof(path));
+    CHECK(SDL_setenv_unsafe("HOME", home, 1) == 0);
+    CHECK(SDL_setenv_unsafe("XDG_DATA_HOME", data, 1) == 0);
+    CHECK(SDL_unsetenv_unsafe("XG_FIXTURE_FILELESS") == 0);
+    CHECK(chdir(cwd) == 0);
+
+    if (fileless) {
+        CHECK(SDL_setenv_unsafe("XG_SETTINGS", "none", 1) == 0);
+        CHECK(settingsPath() == NULL);
+        CHECK(settingsGet(sentinelKey) == NULL);
+        settingsSet(sentinelKey, "transient");
+        CHECK(settingsSave() == 0);
+        CHECK(settingEquals(sentinelKey, "transient"));
+    } else {
+        CHECK(SDL_unsetenv_unsafe("XG_SETTINGS") == 0);
+        const char* resolved = settingsPath();
+        CHECK(resolved != NULL && strcmp(resolved, path) == 0);
+        CHECK(settingEquals(sentinelKey, "from-disk"));
+    }
+    printf("shaderpresettest (%s): %d checks passed\n", fileless ? "fileless" : "default path", checks);
+    return 0;
+}
+
+static SDL_EnumerationResult SDLCALL countEntries(void* userdata, const char* dirname, const char* fname) {
+    (void)dirname;
+    (void)fname;
+    ++*(unsigned*)userdata;
+    return SDL_ENUM_CONTINUE;
+}
+
+static int checkFilelessStartup(const char* executable, const char* scratch) {
+    char directory[1024], path[1024], sentinel[1024];
+    char* absoluteScratch = realpath(scratch, NULL);
+    CHECK(absoluteScratch != NULL);
+    int length = SDL_snprintf(directory, sizeof(directory), "%s/fileless", absoluteScratch);
+    free(absoluteScratch);
+    CHECK(length >= 0 && length < (int)sizeof(directory));
+    const char* dirs[] = {"", "/home", "/data", "/cwd", "/data/xenogears"};
+    for (unsigned i = 0; i < SDL_arraysize(dirs); i++) {
+        CHECK(SDL_snprintf(path, sizeof(path), "%s%s", directory, dirs[i]) < (int)sizeof(path));
+        CHECK(SDL_CreateDirectory(path));
+    }
+    CHECK(SDL_snprintf(sentinel, sizeof(sentinel), "%s/data/xenogears/settings.ini", directory) <
+          (int)sizeof(sentinel));
+    CHECK(SDL_SaveFile(sentinel, sentinelIni, sizeof(sentinelIni) - 1));
+
+    const char* modes[] = {"default-path", "fileless", "fileless"};
+    for (unsigned i = 0; i < SDL_arraysize(modes); i++) {
+        const char* args[] = {executable, directory, modes[i], NULL};
+        SDL_Process* child = SDL_CreateProcess(args, false);
+        CHECK(child != NULL);
+        int code;
+        CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
+        SDL_DestroyProcess(child);
+
+        unsigned expectedEntries[] = {3, 0, 1, 0, i < 2 ? 1 : 0};
+        for (unsigned j = 0; j < SDL_arraysize(dirs); j++) {
+            CHECK(SDL_snprintf(path, sizeof(path), "%s%s", directory, dirs[j]) < (int)sizeof(path));
+            unsigned entries = 0;
+            CHECK(SDL_EnumerateDirectory(path, countEntries, &entries));
+            CHECK(entries == expectedEntries[j]);
+        }
+        if (i < 2) {
+            CHECK(checkFile(sentinel, sentinelIni, sizeof(sentinelIni) - 1) == 0);
+        } else {
+            CHECK(!SDL_GetPathInfo(sentinel, NULL));
+        }
+        if (i == 1) {
+            CHECK(SDL_RemovePath(sentinel));
+        }
+    }
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifdef __linux__
+    if (argc == 3 && strcmp(argv[2], "default-path") == 0) {
+        return checkFilelessChild(argv[1], 0);
+    }
+    if (argc == 3 && strcmp(argv[2], "fileless") == 0) {
+        return checkFilelessChild(argv[1], 1);
+    }
+#endif
     if (argc == 3 && strcmp(argv[2], "store-overrides") == 0) {
         return checkStoreOverrides(argv[1]);
+    }
+    if (argc == 3 && strcmp(argv[2], "startup-crlf") == 0) {
+        CHECK(SDL_setenv_unsafe("XG_SETTINGS", argv[1], 1) == 0);
+        CHECK(SDL_unsetenv_unsafe("XG_WINDOW_WIDTH") == 0);
+        CHECK(SDL_unsetenv_unsafe("XG_WINDOW_HEIGHT") == 0);
+        CHECK(settingEquals("window_width", "1234"));
+        CHECK(settingEquals("window_height", "768"));
+        printf("shaderpresettest (startup CRLF): %d checks passed\n", checks);
+        return 0;
+    }
+    if (argc == 3 && strcmp(argv[2], "startup-blank-preset") == 0) {
+        CHECK(SDL_setenv_unsafe("XG_SETTINGS", argv[1], 1) == 0);
+        CHECK(SDL_unsetenv_unsafe("XG_PRESENT_SHADER_USER_PRESET_0") == 0);
+        CHECK(SDL_unsetenv_unsafe("XG_PRESENT_SHADER_USER_PRESET_1") == 0);
+        CHECK(SDL_unsetenv_unsafe("XG_PRESENT_SHADER_USER_PRESET_2") == 0);
+
+        SettingsShaderPreset preset = {0};
+        CHECK(settingsShaderPresetGet(0, &preset) == -1);
+        CHECK(checkPreset(1, "Later", "later.slangp", "", 0) == 0);
+        CHECK(settingsShaderPresetGet(2, &preset) == 0);
+        printf("shaderpresettest (startup blank preset): %d checks passed\n", checks);
+        return 0;
     }
     int modified = argc == 3 && strcmp(argv[2], "reopen-modified") == 0;
     int deleted = argc == 3 && strcmp(argv[2], "reopen-deleted") == 0;
@@ -195,6 +316,9 @@ int main(int argc, char** argv) {
 
     SettingsShaderPreset preset = {0};
     if (argc == 2) {
+#ifdef __linux__
+        CHECK(checkFilelessStartup(argv[0], argv[1]) == 0);
+#endif
         CHECK(SDL_CreateDirectory(collection));
         CHECK(SDL_SaveFile(present, shader, sizeof(shader) - 1));
         CHECK(SDL_SaveFile(path, legacy, sizeof(legacy) - 1));
@@ -224,6 +348,25 @@ int main(int argc, char** argv) {
 
         const char* storeArgs[] = {argv[0], argv[1], "store-overrides", NULL};
         child = SDL_CreateProcess(storeArgs, false);
+        CHECK(child != NULL);
+        CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
+        SDL_DestroyProcess(child);
+
+        char startupPath[1024];
+        CHECK(SDL_snprintf(startupPath, sizeof(startupPath), "%s/startup-crlf.ini", argv[1]) <
+              (int)sizeof(startupPath));
+        CHECK(SDL_SaveFile(startupPath, startupSettings, sizeof(startupSettings) - 1));
+        const char* startupArgs[] = {argv[0], startupPath, "startup-crlf", NULL};
+        child = SDL_CreateProcess(startupArgs, false);
+        CHECK(child != NULL);
+        CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
+        SDL_DestroyProcess(child);
+
+        CHECK(SDL_snprintf(startupPath, sizeof(startupPath), "%s/startup-blank-preset.ini", argv[1]) <
+              (int)sizeof(startupPath));
+        CHECK(SDL_SaveFile(startupPath, blankPresetSettings, sizeof(blankPresetSettings) - 1));
+        const char* blankPresetArgs[] = {argv[0], startupPath, "startup-blank-preset", NULL};
+        child = SDL_CreateProcess(blankPresetArgs, false);
         CHECK(child != NULL);
         CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
         SDL_DestroyProcess(child);

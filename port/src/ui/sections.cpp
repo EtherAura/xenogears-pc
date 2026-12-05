@@ -763,7 +763,8 @@ const TvLook tvLooks[] = {
 };
 
 void tvColorRows() {
-    opt::specRow("tv_color");
+    if (opt::specRow("tv_color"))
+        hint("The picture's colours as a CRT television showed them, with or without a shader.");
     bool on = presentTvColorOn() != 0;
     int white = presentTvWhite(), phosphors = presentTvPhosphors(), tint = presentTvTint();
     int saturation = presentTvSaturation(), drive[3] = {presentTvDrive(0), presentTvDrive(1), presentTvDrive(2)};
@@ -904,6 +905,7 @@ void displaySection() {
     opt::specRow("scale");
     int scaleMode = presentScaleMode();
     opt::specRow("widefill");
+    opt::specRow("field_compass");
 
     SDL_Window* win = window();
     bool full = fullscreenRow(win);
@@ -1139,13 +1141,6 @@ void displaySection() {
         opt::endSubmenu();
     }
 
-    if (opt::beginSubmenu("tvcolor", N_("TV colour"), nullptr,
-                          N_("The picture's colours as a CRT television showed them, with or without a shader."))) {
-        opt::group(N_("TV colour"));
-        tvColorRows();
-        opt::endSubmenu();
-    }
-
     if (opt::beginSubmenu("performance", N_("Performance"), nullptr,
                           N_("GPU frame-time budget, half-resolution large surfaces and performance overlays."))) {
         opt::group(N_("Performance"));
@@ -1210,6 +1205,11 @@ void displaySection() {
         opt::specRow("geometry_seam_guard", !precise);
         opt::specRow("scene_msaa_exact", hiresSceneMsaa() == 0);
         opt::endSubmenu();
+    }
+
+    if (!simpleSettings() && opt::atRoot()) {
+        opt::group(N_("TV colour"));
+        tvColorRows();
     }
 
     opt::endPage();
@@ -2723,53 +2723,49 @@ void battlesSection() {
     opt::specRow("disable_battle_flashes");
 
     opt::group(N_("More battles"));
-    if (opt::beginSubmenu("multipliers", N_("Enemy stats & rewards"), nullptr,
-                          N_("Per-stat enemy multipliers (HP, attack, ether, defence, agility) and EXP/gold multipliers."))) {
-        opt::group(N_("Enemy stats"));
-        for (int stat = 0; stat < GAMEPLAY_ENEMY_STAT_COUNT; stat++) {
-            if (!opt::settingRow(pcGameplayEnemyKey(stat))) continue;
-            ImGui::PushID(stat);
-            int percent = pcGameplayEnemyMultiplier(stat);
-            ImGui::SetNextItemWidth(sliderWidth());
-            if (skin::sliderInt("##enemy_stat", &percent, 25, 400, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
-                pcGameplaySetEnemyMultiplier(stat, percent);
-            }
-            overrideNote(pcGameplayEnemyKey(stat));
-            ImGui::PopID();
-            hint("Multipliers apply on top of Normal or Hard, in character and Gear battles. Stats stop at their native "
-                 "limits; agility stops at 16. Normal with every multiplier at 100%% keeps the original balance.");
+    opt::group(N_("Enemy stats"));
+    for (int stat = 0; stat < GAMEPLAY_ENEMY_STAT_COUNT; stat++) {
+        if (!opt::settingRow(pcGameplayEnemyKey(stat))) continue;
+        ImGui::PushID(stat);
+        int percent = pcGameplayEnemyMultiplier(stat);
+        ImGui::SetNextItemWidth(sliderWidth());
+        if (skin::sliderInt("##enemy_stat", &percent, 25, 400, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+            pcGameplaySetEnemyMultiplier(stat, percent);
         }
-        if (row("Reset difficulty")) {
-            if (ImGui::Button(tr("Reset difficulty"))) {
-                pcGameplaySetHardMode(0);
-                for (int stat = 0; stat < GAMEPLAY_ENEMY_STAT_COUNT; stat++) pcGameplaySetEnemyMultiplier(stat, 100);
-            }
-            hint("Normal, and every enemy multiplier at 100%%.");
+        overrideNote(pcGameplayEnemyKey(stat));
+        ImGui::PopID();
+        hint("Multipliers apply on top of Normal or Hard, in character and Gear battles. Stats stop at their native "
+             "limits; agility stops at 16. Normal with every multiplier at 100%% keeps the original balance.");
+    }
+    if (row("Reset difficulty")) {
+        if (ImGui::Button(tr("Reset difficulty"))) {
+            pcGameplaySetHardMode(0);
+            for (int stat = 0; stat < GAMEPLAY_ENEMY_STAT_COUNT; stat++) pcGameplaySetEnemyMultiplier(stat, 100);
         }
+        hint("Normal, and every enemy multiplier at 100%%.");
+    }
 
-        opt::group(N_("Rewards"));
-        for (int reward = 0; reward < GAMEPLAY_REWARD_COUNT; reward++) {
-            if (!opt::settingRow(pcGameplayRewardKey(reward))) continue;
-            ImGui::PushID(100 + reward);
-            int percent = pcGameplayRewardMultiplier(reward);
-            ImGui::SetNextItemWidth(sliderWidth());
-            if (skin::sliderInt("##reward", &percent, 0, 1000, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
-                pcGameplaySetRewardMultiplier(reward, percent);
-            }
-            overrideNote(pcGameplayRewardKey(reward));
-            ImGui::PopID();
-            hint("Random battles are the ones the encounter rate controls, while walking in fields and on the world map. "
-                 "Scripted battles are every other fight: bosses, story battles and enemies you walk into. 100%% is "
-                 "original, 0%% gives none. EXP includes ether EXP and reserve characters. To make up for fewer "
-                 "encounters, raise the random-battle rewards: try 200%% with 50%% encounters, or 400%% with 25%%.");
+    opt::group(N_("Rewards"));
+    for (int reward = 0; reward < GAMEPLAY_REWARD_COUNT; reward++) {
+        if (!opt::settingRow(pcGameplayRewardKey(reward))) continue;
+        ImGui::PushID(100 + reward);
+        int percent = pcGameplayRewardMultiplier(reward);
+        ImGui::SetNextItemWidth(sliderWidth());
+        if (skin::sliderInt("##reward", &percent, 0, 1000, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+            pcGameplaySetRewardMultiplier(reward, percent);
         }
-        if (row("Reset rewards")) {
-            if (ImGui::Button(tr("Reset rewards"))) {
-                for (int reward = 0; reward < GAMEPLAY_REWARD_COUNT; reward++) pcGameplaySetRewardMultiplier(reward, 100);
-            }
-            hint("Every reward multiplier at 100%%.");
+        overrideNote(pcGameplayRewardKey(reward));
+        ImGui::PopID();
+        hint("Random battles are the ones the encounter rate controls, while walking in fields and on the world map. "
+             "Scripted battles are every other fight: bosses, story battles and enemies you walk into. 100%% is "
+             "original, 0%% gives none. EXP includes ether EXP and reserve characters. To make up for fewer "
+             "encounters, raise the random-battle rewards: try 200%% with 50%% encounters, or 400%% with 25%%.");
+    }
+    if (row("Reset rewards")) {
+        if (ImGui::Button(tr("Reset rewards"))) {
+            for (int reward = 0; reward < GAMEPLAY_REWARD_COUNT; reward++) pcGameplaySetRewardMultiplier(reward, 100);
         }
-        opt::endSubmenu();
+        hint("Every reward multiplier at 100%%.");
     }
 
     opt::endPage();
@@ -2800,7 +2796,10 @@ void subtitleRows() {
 void languageSection() {
     opt::beginPage("language", LANGUAGE);
     opt::group(N_("Language"));
+    // Include the shared interface language row in Simple F1 and its Search index.
+    opt::filterSimple(false);
     interfaceLanguageRow();
+    opt::filterSimple(simpleSettings());
     translationReloadRow();
     gameTextRows(); // gametext.cpp: Game text language, plus collapsed Individual text settings & Translation sources
 

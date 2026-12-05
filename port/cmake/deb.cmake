@@ -140,7 +140,8 @@ if(XG_STATE_SCHEMA)
     if(XG_OTHER_STATE_SCHEMA_FILE) # XG_ENGINE=both: the Enhanced engine's, of the same executable
         install(FILES "${CMAKE_BINARY_DIR}/${XG_OTHER_STATE_SCHEMA_FILE}" DESTINATION share/xenogears-pc)
     endif()
-    if((XG_INSTALL_KIND STREQUAL "deb" OR XG_INSTALL_KIND STREQUAL "arch")
+    if((XG_INSTALL_KIND STREQUAL "deb" OR XG_INSTALL_KIND STREQUAL "arch"
+        OR XG_INSTALL_KIND STREQUAL "gentoo")
        AND XG_ENGINE STREQUAL "both" AND XG_BOTH_RELEASES)
         install(FILES "${CMAKE_BINARY_DIR}/xenogears-jp.xgschema"
                       "${CMAKE_BINARY_DIR}/xenogears-enhanced-jp.xgschema"

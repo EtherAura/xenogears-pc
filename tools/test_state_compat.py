@@ -168,21 +168,73 @@ class BothEnginesTest(TestCase):
                 cs.resolve_builds(root, region="jp")
 
     def test_four_parts_reject_wrong_region_metadata_in_each_schema(self):
+        self.check_four_part_schema_regions(schema_of)
+
+    def test_four_parts_validate_packed_schema_regions(self):
+        def packed_schema(region):
+            metadata = json.dumps({"version": region, "fixture": "synthetic schema " * 16}).encode()
+            packed = cs.sc.schema_file(metadata)
+            # The single block must be compressed to exercise schema_version's unpacking path.
+            self.assertLess(len(packed), len(metadata) + 24)
+            return packed
+
+        self.check_four_part_schema_regions(packed_schema)
+
+    def test_four_parts_validate_stored_schema_regions(self):
+        def stored_schema(region):
+            metadata = schema_of(region).encode()
+            schema = cs.sc.schema_file(metadata)
+            # The first block must be stored to exercise schema_version's raw-block path.
+            self.assertEqual(struct.unpack_from("<II", schema, 16), (len(metadata), len(metadata)))
+            return schema
+
+        self.check_four_part_schema_regions(stored_schema)
+
+    def test_four_parts_defer_truncated_packed_schema_header(self):
         with TemporaryDirectory() as t:
             root = Path(t)
             put(root / "CMakeCache.txt", "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n")
             exe = put(root / "xenogears", b"fixture")
-            us = [(f"us-{engine}", exe, put(root / f"{name}.xgschema", schema_of("us")), True)
+            expected = {}
+            for region, suffix in (("us", ""), ("jp", "-jp")):
+                expected[region] = []
+                for engine, name in cs.ENGINES.items():
+                    schema = put(root / f"{name}{suffix}.xgschema", cs.sc.schema_file(schema_of(region).encode()))
+                    expected[region].append((f"{region}-{engine}", exe, schema, True))
+            self.assertEqual(self.found(root), expected["us"] + expected["jp"])
+
+            schema = root / "xenogears-enhanced-jp.xgschema"
+            self.assertEqual(cs.schema_version(schema), "jp")
+            # Keep the format marker and first block's raw size, cutting off its packed size.
+            put(schema, schema.read_bytes()[:20])
+            self.assertTrue(schema.read_bytes().startswith(cs.sc.SCHEMA_MAGIC))
+            with self.assertRaises(struct.error):
+                cs.schema_version(schema)
+
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(self.found(root), expected["us"] + expected["jp"])
+                for region, builds in expected.items():
+                    self.assertEqual(self.found(root, region=region), builds)
+            self.assertEqual(stderr.getvalue(), "")
+
+    def check_four_part_schema_regions(self, make_schema):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            put(root / "CMakeCache.txt", "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n")
+            exe = put(root / "xenogears", b"fixture")
+            us = [(f"us-{engine}", exe, put(root / f"{name}.xgschema", make_schema("us")), True)
                   for engine, name in cs.ENGINES.items()]
-            jp = [(f"jp-{engine}", exe, put(root / f"{name}-jp.xgschema", schema_of("jp")), True)
+            jp = [(f"jp-{engine}", exe, put(root / f"{name}-jp.xgschema", make_schema("jp")), True)
                   for engine, name in cs.ENGINES.items()]
             self.assertEqual(self.found(root), us + jp)
+            self.assertEqual(self.found(root, region="us"), us)
             self.assertEqual(self.found(root, region="jp"), jp)
             for expected, declared, selected, other in (("jp", "us", jp, us), ("us", "jp", us, jp)):
                 for wrong in selected:
                     config, _, schema, _ = wrong
                     engine = config.split("-")[1]
-                    put(schema, schema_of(declared))
+                    put(schema, make_schema(declared))
                     with self.subTest(config=config, region=declared):
                         self.assertEqual(self.found(root, region=declared), other)
                     with self.subTest(config=config, region=None):
@@ -199,7 +251,7 @@ class BothEnginesTest(TestCase):
                             cs.resolve_builds(root, region=expected)
                         self.assertIn(f"{engine} {expected.upper()} schema is of a different region",
                                       str(error.exception))
-                    put(schema, schema_of(expected))
+                    put(schema, make_schema(expected))
 
     def test_a_build_folder_is_what_its_cache_says(self):
         with TemporaryDirectory() as t:
@@ -670,7 +722,7 @@ class CheckLoadTest(TestCase):
 
     def run_load(self, log: str, code: int = 0, inv: str | None = None, reader_id: str = "bb" * 16,
                  writer_image_id: str | None = None, runs: list[tuple[str, int, str | None]] | None = None,
-                 same_install: bool = False):
+                 same_install: bool = False, writer_sweep: str | None = None):
         """runs: the game's (port log, exit code, sweep log) for each run in turn, instead of log and code.
         A sweep log of None means the reader never creates the file.
         self.filed: what each run found of the installation: (its key, the schema's .mac), or None."""
@@ -681,6 +733,8 @@ class CheckLoadTest(TestCase):
             root = Path(t)
             corpus = write_corpus(root, "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
             rec = cs.read_manifest(corpus)["cases"][0]
+            if writer_sweep is not None:
+                (corpus / rec["dir"] / "sweep.log").write_text(writer_sweep)
             if writer_image_id is not None:
                 rec["image_id"] = writer_image_id
 
@@ -722,6 +776,16 @@ class CheckLoadTest(TestCase):
         self.assertTrue(got.ok, got.problems)
         self.assertEqual((got.how, got.lines), ("converted", (2, 1)))
 
+    def test_nonzero_exit_after_matching_load(self):
+        control = self.run_load(self.LOADED, code=0)
+        self.assertEqual(self.runs, 1)
+        self.assertTrue(control.ok, control.problems)
+
+        got = self.run_load(self.LOADED, code=1)
+        self.assertEqual(self.runs, 1)
+        self.assertFalse(got.ok)
+        self.assertEqual(got.problems, ["exit 1"])
+
     def test_missing_sweep_after_successful_load(self):
         control = self.run_load(self.LOADED)
         self.assertTrue(control.ok, control.problems)
@@ -729,6 +793,26 @@ class CheckLoadTest(TestCase):
         got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, None)])
         self.assertFalse(got.ok)
         self.assertEqual(got.problems, ["sweep: 1 lines in the writer's, 0 in the reader's (the first 0 equal)"])
+
+    def test_sweep_content_mismatch_after_successful_load(self):
+        got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, "F 1001 0\nF 1002 9\n")],
+                            writer_sweep="F 1001 0\nF 1002 1\n")
+        self.assertFalse(got.ok)
+        self.assertEqual((got.how, got.lines), ("converted", (2, 2)))
+        self.assertEqual(got.problems, ["sweep: line 2 of 2/2: writer 'F 1002 1', reader 'F 1002 9'"])
+
+    def test_continuation_resume_cutoff(self):
+        reader_sweep = "F 1000 7\nF 1001 0\nF 1601 8\n"
+        got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, reader_sweep)])
+        self.assertTrue(got.ok, got.problems)
+        self.assertEqual(got.problems, [])
+        self.assertEqual((got.how, got.lines), ("converted", (2, 1)))
+
+        reader_sweep = reader_sweep.replace("F 1001 0", "F 1001 9")
+        got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, reader_sweep)])
+        self.assertFalse(got.ok)
+        self.assertEqual((got.how, got.lines), ("converted", (2, 1)))
+        self.assertEqual(got.problems, ["sweep: line 1 of 1/1: writer 'F 1001 0', reader 'F 1001 9'"])
 
     def test_pass_from_a_release(self):
         # a release's slot read by another release names the writer's version (stateportable.c
@@ -1249,6 +1333,47 @@ class GateTest(TestCase):
                                      directions=("forward",))
             self.assertEqual([x[2] for x in seen], ["us-original/field"])
 
+    def test_sampling_dispatches_per_configuration_and_direction(self):
+        with TemporaryDirectory(dir=Path.cwd()) as t:
+            root = Path(t)
+            corpora = root / "corpora"
+            earlier = write_corpus(corpora, "v2026.12.0", {
+                "us-original": ("aa" * 16, ["z", "wide-field", "x", "a"]),
+                "jp-original": ("cc" * 16, ["wide-field", "z", "x", "a"]),
+            })
+            new = write_corpus(root, "new", {
+                "us-original": ("bb" * 16, ["a", "x", "z", "wide-field"]),
+                "jp-original": ("dd" * 16, ["a", "x", "wide-field", "z"]),
+            })
+            builds = {
+                "us-original": cs.Build("us", "original", root / "us" / "xenogears", None),
+                "jp-original": cs.Build("jp", "original", root / "jp" / "xenogears", None),
+            }
+            image_ids = {"us-original": "aa" * 16, "jp-original": "cc" * 16}
+            with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")) as check_load, \
+                    patch.object(cs.ReleaseCache, "executable", side_effect=lambda rel, e, *a: Path(e["path"])), \
+                    patch.object(cs, "image_id", side_effect=lambda exe: image_ids.get(exe.name, "?")):
+                result = state_compat.run(corpora, new, builds, work=root / "w", quiet=True, sample=2,
+                                          directions=("forward", "backward"))
+
+            self.assertTrue(result.passed, result.line())
+            self.assertCountEqual([
+                ("backward" if call.kwargs["same_install"] else "forward",
+                 call.args[1], call.args[0].config, call.args[2]["id"])
+                for call in check_load.call_args_list
+            ], [
+                ("forward", earlier, "us-original", "us-original/z"),
+                ("forward", earlier, "us-original", "us-original/wide-field"),
+                ("forward", earlier, "us-original", "us-original/a"),
+                ("forward", earlier, "jp-original", "jp-original/wide-field"),
+                ("forward", earlier, "jp-original", "jp-original/a"),
+                ("backward", new, "us-original", "us-original/a"),
+                ("backward", new, "us-original", "us-original/wide-field"),
+                ("backward", new, "jp-original", "jp-original/a"),
+                ("backward", new, "jp-original", "jp-original/wide-field"),
+                ("backward", new, "jp-original", "jp-original/z"),
+            ])
+
     def test_explicit_case_filter(self):
         with TemporaryDirectory() as t:
             root = Path(t)
@@ -1314,6 +1439,48 @@ class GateTest(TestCase):
             self.assertTrue(r.passed)
             counts = {rel: seen.count(rel) for rel in sorted(set(seen))}
             self.assertEqual(counts, {"v2026.12.0": 3, "v2026.12.1": 1, "v2026.12.2": 1, "v2026.12.3": 3})
+
+    def test_full_sampling_dispatches_exact_cases_by_release(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            corpora = root / "corpora"
+            for rel in ("v2026.12.0", "v2026.12.1"):
+                write_corpus(corpora, rel, {
+                    "us-original": ("aa" * 16, ["z", "x", "a"]),
+                    "jp-original": ("bb" * 16, ["b", "y", "a"]),
+                })
+            for rel in ("v2026.12.2", "v2026.12.3"):
+                write_corpus(corpora, rel, {
+                    "us-original": ("aa" * 16, ["a", "z", "x"]),
+                    "jp-original": ("bb" * 16, ["y", "a", "b"]),
+                })
+            builds = {
+                "us-original": cs.Build("us", "original", root / "us" / "xenogears", None),
+                "jp-original": cs.Build("jp", "original", root / "jp" / "xenogears", None),
+            }
+            with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")) as check_load:
+                result = state_compat.run(corpora, new_builds=builds, work=root / "w", quiet=True,
+                                          sample=1, full=1, directions=("forward",))
+
+            self.assertTrue(result.passed, result.line())
+            self.assertCountEqual([(call.args[1].name, call.args[2]["id"]) for call in check_load.call_args_list], [
+                ("v2026.12.0", "us-original/z"),
+                ("v2026.12.0", "us-original/x"),
+                ("v2026.12.0", "us-original/a"),
+                ("v2026.12.0", "jp-original/b"),
+                ("v2026.12.0", "jp-original/y"),
+                ("v2026.12.0", "jp-original/a"),
+                ("v2026.12.1", "us-original/z"),
+                ("v2026.12.1", "jp-original/b"),
+                ("v2026.12.2", "us-original/a"),
+                ("v2026.12.2", "jp-original/y"),
+                ("v2026.12.3", "us-original/z"),
+                ("v2026.12.3", "us-original/x"),
+                ("v2026.12.3", "us-original/a"),
+                ("v2026.12.3", "jp-original/b"),
+                ("v2026.12.3", "jp-original/y"),
+                ("v2026.12.3", "jp-original/a"),
+            ])
 
     def test_release_executable_must_be_the_writer(self):
         with TemporaryDirectory() as t:
@@ -1549,6 +1716,32 @@ class AslrTest(TestCase):
             with self.assertRaisesRegex(cs.CorpusError, "no schema line names it; load bias 0x7f3a5c400000"):
                 make(0x7F3A5C400000, None)
 
+    def test_writer_uses_reported_save_vblank(self):
+        def game(exe, out, disc, quit_at, env):
+            self.assertEqual(env["XG_STATE_SLOT_SAVE"], "1000:1")
+            self.assertEqual(quit_at, 1842)
+            states = Path(env["XG_STATE_DIR"])
+            put(states / "slot1.xgs", BothEnginesTest.state(0))
+            put(states / "schemas" / f"{'11' * 8}.xgschema", b"XGSCHEMA")
+            put(out / "port.log", "state: saving slot1.xgs at vblank 1010\nstate: State saved (slot 1)\n")
+            put(out / "invariants.log", "v 1011 m 1 gs 1\n")
+            put(out / "sweep.log", "F 1010 0\nF 1011 1\n")
+            return 0
+
+        case = cs.find_cases(["f2"], "us")[0]
+        header = {"build": "77" * 16, "image": 0, "mode": 1, "place": 2, "label": "Lahan", "vblank": 1010}
+        trailer = {"schemaHash": "11" * 8, "safePoint": 0x101, "strings": {}}
+        with TemporaryDirectory() as t, patch.object(cs, "run_game", side_effect=game), \
+                patch.object(cs.sc, "exact_section", return_value=None), \
+                patch.object(cs.sc, "read_trailer", return_value=trailer), \
+                patch.object(cs.sc, "read_state", return_value=(header, b"")):
+            root = Path(t)
+            build = cs.Build("us", "original", root / "xenogears", None)
+            work = root / "work"
+            rec = cs.make_case(build, case, work, None, verify=False)
+            self.assertEqual((rec["asked"], rec["vblank"]), (1000, 1010))
+            self.assertEqual((work / "out" / "sweep.log").read_text().splitlines(), ["F 1011 1"])
+
     def test_the_mode_takes_only_position_independent_builds(self):
         with TemporaryDirectory() as t:
             exe = put(Path(t) / "b" / "xenogears", b"\x7fELF\x02\x01\x01" + bytes(9) + (2).to_bytes(2, "little")
@@ -1567,6 +1760,7 @@ class KeptExecutablesTest(TestCase):
     """Executables that are no asset (JP, for the gate only) live in their release's corpus:
     state_corpus.py release --build keeps them there, state_compat.py runs them from there."""
     TAG = "v2099.01.0"
+    FOUR_PART_IMAGE = b"\x7fELF synthetic four-part archive image"
 
     def tarball(self, d: Path, region: str, off: bool = False, both: bool = True, enhanced_schema: bool = True) -> Path:
         """A region's release tarball: one executable with both engines and each engine's schema (both), or
@@ -1583,10 +1777,6 @@ class KeptExecutablesTest(TestCase):
         make_tarball(d / name, name.removesuffix(".tar.gz"), files)
         (d / f"{name}.sha256").write_text(f"{cs.sha256(d / name)}  {name}\n")
         return d / name
-
-    @staticmethod
-    def region_of(path: Path) -> str:
-        return "jp" if path.read_bytes().endswith(b"jp") else "us"
 
     def release(self, root: Path, *more: str, gate_passes: bool | None = None,
                 rehearsal: bool = True) -> tuple[int, str]:
@@ -1609,7 +1799,15 @@ class KeptExecutablesTest(TestCase):
             verdict.loads = [{"ok": False, "direction": "forward", "what": "x", "problems": ["exit -11"]}]
         else:
             verdict.vacuous = "no canonical release yet"
-        with patch.object(cs, "schema_version", side_effect=self.region_of), \
+        schema_version = cs.schema_version
+
+        def fixture_schema_version(path):
+            data = path.read_bytes()
+            if data.startswith(b"XGSCHEMA "):  # older fixtures use a text marker
+                return "jp" if data.endswith(b"jp") else "us"
+            return schema_version(path)
+
+        with patch.object(cs, "schema_version", side_effect=fixture_schema_version), \
                 patch.object(cs, "make_corpus", side_effect=fake_make), \
                 patch.object(state_compat, "run", return_value=verdict), \
                 patch("sys.stdout", new_callable=io.StringIO) as out, patch("sys.stderr", new_callable=io.StringIO) as err:
@@ -1619,6 +1817,126 @@ class KeptExecutablesTest(TestCase):
                             "--corpora", str(root / "corpora"), *more, *(["--gate"] if gate_passes is not None else [])])
         self.made = made
         return code, out.getvalue() + err.getvalue()
+
+    def four_part_tarball(self, d: Path, *, missing: str | None = None, wrong: str | None = None):
+        name = cs.tarball_name(self.TAG)
+        path = d / name
+        path.parent.mkdir(parents=True)
+        schemas = {}
+        for region in ("us", "jp"):
+            for engine, stem in cs.ENGINES.items():
+                config = f"{region}-{engine}"
+                suffix = "-jp" if region == "jp" else ""
+                rel = f"share/{cs.PACKAGE}/{stem}{suffix}.xgschema"
+                if config != missing:
+                    version = "us" if config == wrong else region
+                    schemas[config] = (rel, cs.sc.schema_file(json.dumps(
+                        {"version": version, "engine": engine}).encode()))
+        image = self.FOUR_PART_IMAGE
+        make_tarball(path, name.removesuffix(".tar.gz"), {"bin/xenogears": image, **dict(schemas.values())})
+        path.with_name(name + ".sha256").write_text(f"{cs.sha256(path)}  {name}\n")
+        return path, image, schemas
+
+    def test_one_four_part_tarball_is_kept_and_reopens_each_part(self):
+        with TemporaryDirectory() as t, patch("state_schema.sections", return_value={
+                "xgjodata_main": (1, 2), "xgjedata_main": (2, 3),
+        }), patch.object(cs, "run_game", return_value=0) as run:
+            root = Path(t)
+            archive, image, schemas = self.four_part_tarball(root / "assets" / self.TAG)
+            code, said = self.release(root, "--tarball", str(archive), gate_passes=True)
+            self.assertEqual(code, 0, said)
+            self.assertEqual(self.made, [list(schemas)])
+            builds, files = cs.other_build(self.TAG, str(archive), cs.ReleaseCache(root / "extra-cache"))
+            self.assertEqual([b.config for b in builds], list(schemas))
+            self.assertEqual(len({b.exe for b in builds}), 1)
+            self.assertEqual(len(files), 2)  # one archive and its checksum
+            for build in builds:
+                rel, data = schemas[build.config]
+                self.assertEqual(build.schema, build.exe.parent.parent / rel)
+                self.assertEqual(build.schema.read_bytes(), data)
+
+            corpus = root / "corpora" / self.TAG
+            configs = cs.read_manifest(corpus)["configs"]
+            self.assertEqual(set(configs), set(schemas))
+            self.assertEqual(cs.check_corpus(corpus), [])
+            shutil.rmtree(root / "assets")
+            shutil.rmtree(root / "cache")
+            cache = cs.ReleaseCache(root / "reopen", offline=True)
+            images = set()
+            for config, info in configs.items():
+                with self.subTest(config=config):
+                    record = info["executable"]
+                    self.assertEqual(record["kind"], "tarball")
+                    exe = cache.executable(self.TAG, record, corpus)
+                    images.add(exe)
+                    self.assertEqual(exe.read_bytes(), image)
+                    build = cs.record_build(info, exe)
+                    rel, data = schemas[config]
+                    self.assertEqual(build.schema, exe.parent.parent / rel)
+                    self.assertEqual(build.schema.read_bytes(), data)
+                    region, engine = config.split("-")
+                    out, disc = root / "run", root / f"{region}.cue"
+                    self.assertEqual(build.play(out, disc, 10, {}), 0)
+                    run.assert_called_with(exe, out, disc, 10, {
+                        "XG_ENGINE": engine, "XG_RELEASE_PICK": region, "XG_ENGINE_PICK": engine,
+                    })
+            self.assertEqual(len(images), 1)
+            exe = images.pop()
+            for region in ("us", "jp"):
+                selected = cs.resolve_builds(exe, region=region)
+                self.assertEqual([b.config for b in selected], [f"{region}-{engine}" for engine in BOTH])
+
+    def test_four_part_tarball_cannot_supply_a_missing_or_wrong_region_schema(self):
+        for defect in ("missing", "wrong"):
+            with self.subTest(defect=defect), TemporaryDirectory() as t, patch("state_schema.sections", return_value={
+                    "xgjodata_main": (1, 2), "xgjedata_main": (2, 3),
+            }):
+                root = Path(t)
+                archive, _, _ = self.four_part_tarball(root / "assets" / self.TAG, **{defect: "jp-enhanced"})
+                code, said = self.release(root, "--tarball", str(archive), gate_passes=True)
+                self.assertEqual(code, 1, said)
+                self.assertEqual(self.made, [])
+                expected = "writes no portable slots" if defect == "missing" else "needs builds for jp-enhanced"
+                self.assertIn(expected, said)
+
+    def assert_duplicate_tarball(self, root: Path, supplemental: Path, duplicates: str, *primary: str):
+        def fixture_sections(exe):
+            if exe.read_bytes() == self.FOUR_PART_IMAGE:
+                return {"xgjodata_main": (1, 2), "xgjedata_main": (2, 3)}
+            return {}
+
+        with patch("state_schema.sections", side_effect=fixture_sections), \
+                patch.object(cs, "run_game", side_effect=AssertionError("unexpected game launch")) as run:
+            code, said = self.release(root, *primary, "--build", str(supplemental), gate_passes=True)
+        self.assertEqual(code, 1, said)
+        self.assertIn(f"--build {supplemental}: two builds of one configuration: "
+                      f"{duplicates}\n", said)
+        self.assertEqual(self.made, [])
+        run.assert_not_called()
+
+    def test_four_part_primary_rejects_a_duplicate_region_tarball(self):
+        for region in ("us", "jp"):
+            with self.subTest(region=region), TemporaryDirectory() as t:
+                root = Path(t)
+                primary, _, _ = self.four_part_tarball(root / "assets" / self.TAG)
+                supplemental = self.tarball(root / "local", region)
+                self.assert_duplicate_tarball(root, supplemental, f"{region}-enhanced, {region}-original",
+                                              "--tarball", str(primary))
+
+    def test_legacy_us_primary_rejects_a_duplicate_four_part_tarball(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            self.tarball(root / "assets" / self.TAG, "us", both=False)
+            supplemental, _, _ = self.four_part_tarball(root / "local")
+            self.assert_duplicate_tarball(root, supplemental, "us-enhanced, us-original")
+
+    def test_four_part_primary_rejects_a_duplicate_four_part_tarball(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            primary, _, _ = self.four_part_tarball(root / "assets" / self.TAG)
+            supplemental, _, _ = self.four_part_tarball(root / "local")
+            self.assert_duplicate_tarball(root, supplemental, "jp-enhanced, jp-original, us-enhanced, us-original",
+                                          "--tarball", str(primary))
 
     def test_a_jp_tarball_is_kept_in_the_corpus_and_read_from_there(self):
         self.check_a_kept_jp_tarball(both=True)

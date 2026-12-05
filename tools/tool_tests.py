@@ -8,10 +8,13 @@
 The manifest (tools/tool_tests.toml, whose header explains its fields) lists every tools/test_*.py,
 tools/test_*.sh and tools/check_*.py with what runs it: one of tools/gates.sh's gates, one of
 tools/port_tests.py's jobs, this runner, or nothing (waived, with the reason). This runner runs the
-entries whose `run` is "tool-tests", one after another, each whose needs are met here; the others are
+entries whose `run` is "tool-tests" and whose needs are met here; the others are
 listed as skipped with the need that is missing. A test that exits 0 saying "<name>: skipped: <why>"
 (it found nothing to test) is skipped too. A failure of an entry marked `known` reads "known" and does
 not fail the run.
+
+Adjacent entries in an explicit `parallel_group` can run together when their build folders are
+independent. They share the `XG_YIELD_JOBS` budget and report in manifest order.
 
 --check fails when a test or check file has no entry, when an entry names a file that is not there
 (unless it is private: the development repository's alone), when an entry is malformed, when a gate or
@@ -37,7 +40,9 @@ import subprocess
 import sys
 import time
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from itertools import groupby
 from pathlib import Path
 
 from build_lock import HELD, folder_lock
@@ -58,7 +63,8 @@ PATTERNS = ("test_*.py", "test_*.sh", "check_*.py")
 NEEDS = {"build", "build-jp", "build-enhanced", "schema-build", "disc", "gpu", "cc", "clang", "sdl3", "git",
          "publisher", "art-tools"}
 BUILD_NEEDS = {"build", "build-jp", "build-enhanced", "schema-build"}
-FIELDS = {"file", "name", "run", "ci", "needs", "args", "targets", "in", "timeout", "known", "why", "private"}
+FIELDS = {"file", "name", "run", "ci", "needs", "args", "targets", "in", "timeout", "known", "why", "private",
+          "parallel_group"}
 TIMEOUT = 600
 DISC = disc_image("us", 1, ".bin", root=ROOT)
 SKIPPED = re.compile(r"^[\w.-]+: skipped: ", re.M)
@@ -134,6 +140,10 @@ def check(entries: list[dict], tools: Path | None = None) -> list[str]:
             problems.append(f"{where}: a why but not waived")
         if "known" in e and not str(e["known"]).strip():
             problems.append(f"{where}: known without a reason")
+        if "parallel_group" in e:
+            group = e["parallel_group"]
+            if not isinstance(group, str) or not group.strip() or run != "tool-tests" or "gpu" in e.get("needs", []):
+                problems.append(f"{where}: parallel_group needs a name and a CPU-only tool-tests entry")
     for pattern in PATTERNS:
         for p in sorted(tools.glob(pattern)):
             if p.name not in listed:
@@ -207,7 +217,7 @@ def build_folders(e: dict, a: argparse.Namespace, scratch: Path) -> list[Path]:
     return sorted(folders)
 
 
-def run_entry(e: dict, a: argparse.Namespace) -> tuple[str, str]:
+def run_entry(e: dict, a: argparse.Namespace, jobs: int | None = None) -> tuple[str, str]:
     """Run one entry holding the locks of the build folders it uses (tools/build_lock.py: the tests that
     build or compile there themselves are covered too; a lock they take of one of them is no wait)."""
     scratch = OUT / "scratch" / e["name"]
@@ -217,6 +227,8 @@ def run_entry(e: dict, a: argparse.Namespace) -> tuple[str, str]:
             held.enter_context(folder_lock(folder, "tool-tests"))
         env = dict(os.environ)
         env[HELD] = os.pathsep.join([*held_locks(), *map(str, folders)])
+        if jobs is not None:
+            env.update(XG_YIELD_JOBS=str(jobs), CMAKE_BUILD_PARALLEL_LEVEL=str(jobs), MAKEFLAGS=f"-j{jobs}")
         return run_held(e, a, scratch, env)
 
 
@@ -260,6 +272,32 @@ def run_held(e: dict, a: argparse.Namespace, scratch: Path, env: dict) -> tuple[
     return "FAIL", detail
 
 
+def verdict(e: dict, a: argparse.Namespace, jobs: int | None = None) -> tuple[str, str]:
+    missing = missing_needs(e, a)
+    if missing:
+        return "skip", "needs: " + "; ".join(missing)
+    if not (TOOLS / e["file"]).is_file():
+        return "skip", f"no tools/{e['file']} in this tree"
+    return run_entry(e, a, jobs)
+
+
+def run_groups(entries: list[dict], a: argparse.Namespace):
+    budget = os.environ.get("XG_YIELD_JOBS", "1")
+    cap = int(budget) if re.fullmatch(r"[1-9][0-9]*", budget) else 1
+    for group, members in groupby(entries, key=lambda e: e.get("parallel_group")):
+        batch = list(members)
+        workers = min(cap, len(batch))
+        if group and workers > 1:
+            folders = [p for e in batch for p in build_folders(e, a, OUT / "scratch" / e["name"])]
+            if len(folders) == len(set(folders)):
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    results = pool.map(lambda e: verdict(e, a, cap // workers), batch)
+                    yield from zip(batch, results)
+                continue
+        for e in batch:
+            yield e, verdict(e, a)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--check", action="store_true", help="check the manifest only")
@@ -301,14 +339,7 @@ def main() -> int:
     with folder_lock(OUT, "tool-tests"):
         print(f"tool tests ({display(MANIFEST)}; logs in {display(OUT)}/):", flush=True)
         results = []
-        for e in mine:
-            missing = missing_needs(e, a)
-            if missing:
-                status, detail = "skip", "needs: " + "; ".join(missing)
-            elif not (TOOLS / e["file"]).is_file():
-                status, detail = "skip", f"no tools/{e['file']} in this tree"
-            else:
-                status, detail = run_entry(e, a)
+        for e, (status, detail) in run_groups(mine, a):
             results.append(status)
             print(f"  {status:5} {e['name']:34} {detail}", flush=True)
     n = {s: results.count(s) for s in ("ok", "FAIL", "known", "skip")}

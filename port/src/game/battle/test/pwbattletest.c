@@ -65,6 +65,7 @@ static u16 ring18[] = {6, 214, 110, 0x2002, 0x4018, 193, 68, 0x2002, 0x4019, 199
 u16* battleMenuGraphicConfigs2[19] = {[4] = ring4, [18] = ring18};
 
 s16 computeBattleDamageSub2(void);
+void characterPerformDefendAction(u8 idx);
 void startBattleAttackAnimationVar8_0(void);
 void startBattleAttackAnimationVar8_2Sub1(u8 entity, u8 type, u16 flag, u8 duration);
 void setStatusEffectMessage(u8 type, u16 flag);
@@ -147,14 +148,14 @@ static int defence(void) {
     return 0;
 }
 
-/* Var8_0 with attack 100 against defence 20 at power 20, a sure hit; rand() is 99 throughout. */
+/* Var8_0 with attack 100 against defence 20 at power 20. */
 static s32 footDamage(void) {
     battleEntities.m0_entities[0].m0_base.m58_attack = 100;
     battleEntities.m0_entities[0].m0_base.m5E_hitPercentage = 100;
-    battleEntities.m0_entities[3].m0_base.m59_defence = 20;
+    startBattleAttackAnimationVar5->m0_base.m59_defence = 20;
     row.m11_power = 20;
     startBattleAttackAnimationVar8_0();
-    return battleEntities.m5F6C_damageDonePerAttack[3];
+    return battleEntities.m5F6C_damageDonePerAttack[startBattleAttackAnimationVar4];
 }
 
 static int damage(void) {
@@ -227,6 +228,37 @@ static int damage(void) {
     row.mA_attackFlags = 0x100;
     CHECK(footDamage() == (335 + 99 % 35) * 2);
     startBattleAttackAnimationVar3 = 0;
+    return 0;
+}
+
+static int footDefend(void) {
+    const u8 target = 1;
+    static const struct {
+        int roll;
+        int defended;
+        s32 damage;
+        u8 result;
+    } cases[] = {
+        {94, 0, 362, 0},
+        {94, 1, 181, 5},
+        {95, 0, 363, 0},
+        {95, 1, 363, 0},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        setup();
+        startBattleAttackAnimationVar4 = target;
+        startBattleAttackAnimationVar5 = &battleEntities.m0_entities[target];
+        startBattleAttackAnimationVar6 = &startBattleAttackAnimationVar5->mA4_gear;
+        nextRand = cases[i].roll;
+        battleEntities.m5FA0_initBattleAttackStatusArray0[target] = 0xFF;
+        if (cases[i].defended) {
+            characterPerformDefendAction(target);
+        }
+        CHECK(footDamage() == cases[i].damage);
+        CHECK(battleEntities.m5FA0_initBattleAttackStatusArray0[target] == cases[i].result);
+    }
+    setup();
     return 0;
 }
 
@@ -614,7 +646,7 @@ static int rings(void) {
 
 int main(void) {
 #ifndef _WIN32
-    if (defence() || damage() || deathblows() || gearAttacks() || statuses() || speedUpExpiration() ||
+    if (defence() || footDefend() || damage() || deathblows() || gearAttacks() || statuses() || speedUpExpiration() ||
         crits() || party() || divvy() || gears() || deus() || rings()) {
         return 1;
     }

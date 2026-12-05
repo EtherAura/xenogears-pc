@@ -78,9 +78,89 @@ u8 newBattleInputButton2;
 static unsigned battleSoundRequests;
 static u8 lastBattleSound;
 
+enum { GEAR_ACTOR = 1, GEAR_TARGET = 3, GEAR_COST = 10, GEAR_MENU = 0x19, GEAR_ATTACK_MENU = 0x65 };
+enum { GEAR_ATTACK_EVENT = 0x100, GEAR_HUD_EVENT, GEAR_GATED_SOUND = 0x200 };
+typedef struct {
+    unsigned kind;
+    u16 fuel;
+    u8 actor, command, target, confirmed, menu, attackCount, soundGate;
+} GearFuelEvent;
+typedef struct {
+    unsigned count;
+    GearFuelEvent events[3];
+} GearFuelTrace;
+static GearFuelTrace* gearFuelTrace;
+BattleBss_800D2C0A D_800D2C0A;
+BattleBss_800C48E8 performAttackSub3_var0;
+u8 startCharacterJumpToEnemyVar0;
+u8 gearDeathblowAbilityIds[16];
+s32 handleGearMenuSelectEnemy(u8 actor);
+
+static void recordGearFuelEvent(unsigned kind, u8 actor, u8 command) {
+    if (!gearFuelTrace) abort();
+    unsigned index = gearFuelTrace->count++;
+    if (index >= sizeof(gearFuelTrace->events) / sizeof(gearFuelTrace->events[0])) return;
+    gearFuelTrace->events[index] = (GearFuelEvent){
+        .kind = kind,
+        .fuel = battleEntities.m0_entities[GEAR_ACTOR].mA4_gear.m38_fuel,
+        .actor = actor,
+        .command = command,
+        .target = battleVar2->m0_entityMenus[GEAR_ACTOR].m3C_currentTarget,
+        .confirmed = battleVar2->m2E9_targetConfirmed,
+        .menu = battleVar2->m2DD_currentActiveBattleMenu,
+        .attackCount = battleVar2->m2E7_gearAttackCount,
+        .soundGate = startCharacterJumpToEnemyVar0,
+    };
+}
+
+void __wrap_battleSoundEffect(u8 id) {
+    recordGearFuelEvent(id, GEAR_ACTOR, 0);
+}
+
 void battleSoundEffect2(u8 id) {
+    if (gearFuelTrace) {
+        recordGearFuelEvent(GEAR_GATED_SOUND | id, GEAR_ACTOR, 0);
+        return;
+    }
     battleSoundRequests++;
     lastBattleSound = id;
+}
+
+s32 __wrap_performAttack(u8 actor, u8 command) {
+    recordGearFuelEvent(GEAR_ATTACK_EVENT, actor, command);
+    /* The Gear handoff advances the attack index before the caller debits fuel. */
+    battleVar2->m2DC_attackIndex++;
+    return 0;
+}
+
+void __wrap_updateGearHudFuel(u8 actor) { recordGearFuelEvent(GEAR_HUD_EVENT, actor, 0); }
+void __wrap_updateTargetSelectionMarkerSub1(u8 actor) { (void)actor; }
+void __wrap_cancelJumpAnim(void) { abort(); }
+
+/* Keep native combo selection linked. An ordinary attack never renders combo text. */
+sBattleRenderStruct2* pBattleRenderStruct2;
+BattleBss_800CCB04 D_800CCB04;
+sBattleTextImage itemLabelsIds[10];
+u8 printIntegerToStringBattleBuffer[9];
+u16* deathblowNameImages[3];
+
+u16* allocateTextureRamForText(s32 size) { (void)size; abort(); }
+u8* getGearDeathblowName(s32 bank, s32 index) { (void)bank; (void)index; abort(); }
+s32 renderString(u8* text, u16* image, s16 width, s32 odd) {
+    (void)text; (void)image; (void)width; (void)odd;
+    abort();
+}
+void LoadImage(RECT* rect, void* data) { (void)rect; (void)data; abort(); }
+void printIntegerToStringBattle(u32 value) { (void)value; abort(); }
+s32 freeHeap(void* ptr) { (void)ptr; abort(); }
+void __wrap_battleInitPoly4(POLY_FT4* polys, u8 odd, u8 mode) {
+    (void)polys; (void)odd; (void)mode;
+    abort();
+}
+void __wrap_loadImageSync(RECT* rect, void* data) { (void)rect; (void)data; abort(); }
+s32 __wrap_battleSetupStringInPolyFT4Large(s32 character, POLY_FT4 (*polys)[2], s16 x, s16 y) {
+    (void)character; (void)polys; (void)x; (void)y;
+    abort();
 }
 
 static int defendEscapeGate(u8 escapeEntry, u8 expectedMenu, unsigned expectedSounds, u8 expectedSound) {
@@ -107,6 +187,102 @@ static int defendEscapeGate(u8 escapeEntry, u8 expectedMenu, unsigned expectedSo
     CHECK(nativeBattleVars.m2DE_actionDone == ACTION_PENDING);
     CHECK(nativeBattleVars.m2D4_remainingAP == REMAINING_AP);
     CHECK(nativeBattleVars.m2E8_currentTarget == TARGET);
+    return 0;
+}
+
+#if defined(VERSION_US)
+static int defendConfirmation(void) {
+    enum { OTHER = 0, ACTOR = 1, DEFEND_MENU = 3, CONFIRM = 4 };
+    sBattleVar2 vars = {
+        .m2D3_currentEntityTurn = ACTOR,
+        .m2DD_currentActiveBattleMenu = DEFEND_MENU,
+        .m2EA_notDefending = 1,
+    };
+    sBattleVar2* savedVars = battleVar2;
+    sBattleEntity* actor = &pBattleEntities->m0_entities[ACTOR];
+    sBattleEntity* other = &pBattleEntities->m0_entities[OTHER];
+    sBattleEntity savedActor, savedOther, expectedOther;
+    BattleBss_800D2DCC savedSlots = isBattleSlotFilled;
+    u8 savedInput = battleInputButton;
+    u8 savedIndex = pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index;
+    u8 savedMode = battleEntities.m5F24_gearTurn.m28_mode;
+    u8 savedTick = pBattleEntities->m5FC7_battleTickMain_var1;
+
+    /* The host fixture has no detected Perfect Works disc parts. */
+    CHECK(!pcPerfectWorks(PW_DEFEND_AP));
+    memcpy(&savedActor, actor, sizeof(savedActor));
+    memcpy(&savedOther, other, sizeof(savedOther));
+    actor->m15A_flags = 0x10;
+    other->m15A_flags = 0x20;
+    memcpy(&expectedOther, other, sizeof(expectedOther));
+    isBattleSlotFilled.m0_isBattleSlotFilled[ACTOR] = 1;
+    isBattleSlotFilled.m0_isBattleSlotFilled[OTHER] = 1;
+    battleEntities.m5F24_gearTurn.m28_mode = 0;
+    pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index = 5;
+    battleVar2 = &vars;
+    battleInputButton = CONFIRM;
+
+    drawCircleMenuDefend(ACTOR);
+    u8 actorFlags = actor->m15A_flags;
+    int otherUnchanged = memcmp(other, &expectedOther, sizeof(expectedOther)) == 0;
+    u8 otherOccupied = isBattleSlotFilled.m0_isBattleSlotFilled[OTHER];
+    u8 index = pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index;
+
+    memcpy(actor, &savedActor, sizeof(savedActor));
+    memcpy(other, &savedOther, sizeof(savedOther));
+    isBattleSlotFilled = savedSlots;
+    battleEntities.m5F24_gearTurn.m28_mode = savedMode;
+    pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index = savedIndex;
+    pBattleEntities->m5FC7_battleTickMain_var1 = savedTick;
+    battleVar2 = savedVars;
+    battleInputButton = savedInput;
+
+    CHECK(actorFlags == 0x11);
+    CHECK(otherUnchanged);
+    CHECK(otherOccupied == 1);
+    CHECK(index == 0);
+    CHECK(vars.m2DE_actionDone == 1);
+    CHECK(vars.m2EA_notDefending == 0);
+    CHECK(vars.m2DB_turnEnded == 0);
+    CHECK(vars.m2E3_hasAttacked == 0);
+    return 0;
+}
+#endif
+
+static int gearCharge(u16 startingFuel, u16 expectedFuel) {
+    sBattleVar2 vars = {0};
+    sBattleVar2* savedVars = battleVar2;
+    sBattleEntity* actor = &battleEntities.m0_entities[GEAR_ACTOR];
+    sBattleEntity savedActor = *actor;
+    BattleBss_800D2C0A savedFuelCosts = D_800D2C0A;
+    u8 savedInput = battleInputButton;
+    u8 savedIndex = pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index;
+    u8 savedTick = pBattleEntities->m5FC7_battleTickMain_var1;
+
+    *actor = (sBattleEntity){ .m15A_flags = 0x80, .mA4_gear = {
+        .m38_fuel = startingFuel, .m3A_maxFuel = 1000,
+    } };
+    vars.m2EB_hpChanged[GEAR_ACTOR] = 0;
+    vars.m2EA_notDefending = 1;
+    vars.m2DE_actionDone = 0;
+    battleVar2 = &vars;
+    battleInputButton = 4;
+    D_800D2C0A = (BattleBss_800D2C0A){ .m28_refuel = 70 };
+
+    drawGearCircleMenuCharge(GEAR_ACTOR);
+    u16 fuel = actor->mA4_gear.m38_fuel;
+
+    *actor = savedActor;
+    battleVar2 = savedVars;
+    battleInputButton = savedInput;
+    D_800D2C0A = savedFuelCosts;
+    pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index = savedIndex;
+    pBattleEntities->m5FC7_battleTickMain_var1 = savedTick;
+
+    CHECK(fuel == expectedFuel);
+    CHECK(vars.m2EB_hpChanged[GEAR_ACTOR] == 1);
+    CHECK(vars.m2EA_notDefending == 0);
+    CHECK(vars.m2DE_actionDone == 1);
     return 0;
 }
 #endif
@@ -148,6 +324,11 @@ u8 battleAmmoItemCounts[48];
 u8 abilitySelectedTarget;
 u16 abilityTargetBitmask;
 u8 useItemInSlot(u8 entity, u8 col, u8 row, u8 mode);
+u8 useAbility(u8 entity, u8 cmd, u8 page);
+u16 bitmaskCharacterReverse[16] = {
+    1u << 15, 1u << 14, 1u << 13, 1u << 12, 1u << 11, 1u << 10, 1u << 9, 1u << 8,
+    1u << 7, 1u << 6, 1u << 5, 1u << 4, 1u << 3, 1u << 2, 1u << 1, 1u
+};
 
 int pcVersusEnemyItemMenu(void) { return 0; }
 int pcVersusEnemyItemTarget(u8 entity, u16 flags) { (void)entity; (void)flags; return -1; }
@@ -268,11 +449,314 @@ static int itemTargetReopen(void) {
     }
     return 0;
 }
+
+enum { ETHER_ACTOR = 1, ETHER_CHARACTER = 0, ETHER_CMD = 1, ETHER_PAGE = 1 };
+enum { ETHER_COST = 5, ETHER_FLAGS = 2, ETHER_MENU = 1, ETHER_PRIOR_SELECTION = 6 };
+enum { ETHER_REMAINING_AP = 4, ETHER_PRIOR_TARGET = 2 };
+static int observeEtherHandoff;
+static unsigned etherHandoffs;
+static int etherHandoffFailed;
+
+static int checkEtherSelection(void) {
+    CHECK(battleVar2->m2E6_menuSelection == ETHER_PRIOR_SELECTION);
+    CHECK(battleVar2->m2E8_currentTarget == ETHER_PRIOR_TARGET);
+    CHECK(battleVar2->m0_entityMenus[ETHER_ACTOR].m3C_currentTarget == ETHER_PRIOR_TARGET);
+    CHECK(battleVar2->m2D4_remainingAP == ETHER_REMAINING_AP);
+    CHECK(battleVar2->m2D3_currentEntityTurn == ETHER_ACTOR);
+    CHECK(battleVar2->m2DE_actionDone == 0);
+    CHECK(battleVar2->m2DB_turnEnded == 0);
+    return 0;
+}
+
+static int checkEtherList(u8 open) {
+    CHECK(battleVar1->mB7_openMenuType == (open ? ETHER_MENU : 0));
+    CHECK(battleVar1->m9C_renderBA8 == open);
+    CHECK(battleVar1->m9D_render1E68 == open);
+    CHECK(battleVar1->m9E_render27C8 == open);
+    for (int i = 0; i < 4; i++) {
+        CHECK(battleVar1->mB0_isDialogWindowInitialized[i] == open);
+    }
+    return 0;
+}
+
+static int checkEtherHandoff(u16 flags, u8 self, u8 useSelfTargets) {
+    CHECK(flags == ETHER_FLAGS && self == ETHER_ACTOR && useSelfTargets == 0);
+    CHECK(checkEtherList(0) == 0);
+    CHECK(battleVar1->mC6_isTargetSelectionCursorVisible == 1);
+    CHECK(battleSoundRequests == 0);
+    CHECK(battleEntities.m0_entities[ETHER_ACTOR].m0_base.m50_MP == ETHER_COST);
+    CHECK(checkEtherSelection() == 0);
+    return 0;
+}
+
+u8 __real_abilitySelectTarget(u16 flags, u8 self, u8 useSelfTargets);
+u8 __wrap_abilitySelectTarget(u16 flags, u8 self, u8 useSelfTargets) {
+    if (!observeEtherHandoff) {
+        return __real_abilitySelectTarget(flags, self, useSelfTargets);
+    }
+    etherHandoffs++;
+    etherHandoffFailed |= checkEtherHandoff(flags, self, useSelfTargets);
+    /* Treat the intercepted picker as canceled so useAbility can't charge EP. */
+    return 0;
+}
+
+static int checkEtherResult(u8 ep, u8 result) {
+    CHECK(result == 0);
+    CHECK(!etherHandoffFailed);
+    CHECK(battleEntities.m0_entities[ETHER_ACTOR].m0_base.m50_MP == ep);
+    if (ep == ETHER_COST) {
+        CHECK(etherHandoffs == 1);
+        CHECK(battleSoundRequests == 0);
+    } else {
+        CHECK(etherHandoffs == 0);
+        CHECK(checkEtherList(1) == 0);
+        CHECK(battleVar1->mC6_isTargetSelectionCursorVisible == 0);
+        CHECK(battleSoundRequests == 1 && lastBattleSound == 0x4F);
+        CHECK(checkEtherSelection() == 0);
+    }
+    return 0;
+}
+
+static int storyEtherAdmission(u8 ep) {
+    enum { ENTRY = ETHER_PAGE * 2 + ETHER_CMD };
+    sBattleVar1 display = {0};
+    sBattleVar2 vars = {0};
+    sBattleVar1* savedDisplay = battleVar1;
+    sBattleVar2* savedVars = battleVar2;
+    sBattleEntity* actor = &battleEntities.m0_entities[ETHER_ACTOR];
+    sBattle800CDD40Sub* command = &BATTLE_FOOT_COMMANDS(ETHER_ACTOR)[0x16 + ENTRY];
+    u16* learned = &gameState.m16C0_abilities[ETHER_CHARACTER].m0_unlockedAbilitiesBitField[1];
+    u16 savedLearned = *learned;
+    sBattle800CDD40Sub savedCommand = *command;
+    u16 savedEP = actor->m0_base.m50_MP;
+    u8 savedGear = apConfigArray[ETHER_ACTOR].m1_gearState;
+    unsigned savedSounds = battleSoundRequests;
+    u8 savedSound = lastBattleSound;
+    u16 savedBlink = blinkMask, savedPreviousBlink = previousBlinkMask;
+    s32 savedCamera = cameraMask, savedPreviousCamera = previousCameraMask;
+
+    battleVar1 = &display;
+    battleVar2 = &vars;
+    display.mB7_openMenuType = ETHER_MENU;
+    display.m9C_renderBA8 = display.m9D_render1E68 = display.m9E_render27C8 = 1;
+    memset(display.mB0_isDialogWindowInitialized, 1, 4);
+    vars.m2D3_currentEntityTurn = ETHER_ACTOR;
+    vars.m2E6_menuSelection = ETHER_PRIOR_SELECTION;
+    vars.m2E8_currentTarget = ETHER_PRIOR_TARGET;
+    vars.m0_entityMenus[ETHER_ACTOR].m3C_currentTarget = ETHER_PRIOR_TARGET;
+    vars.m2D4_remainingAP = ETHER_REMAINING_AP;
+    apConfigArray[ETHER_ACTOR].m1_gearState = 0;
+    *command = (sBattle800CDD40Sub){ .m0_flags = ETHER_FLAGS, .m13_cost = ETHER_COST };
+    *learned = 0x8000u >> ENTRY;
+    actor->m0_base.m50_MP = ep;
+    battleSoundRequests = 0;
+    lastBattleSound = 0;
+    etherHandoffs = 0;
+    etherHandoffFailed = 0;
+
+    observeEtherHandoff = 1;
+    u8 result = useAbility(ETHER_ACTOR, ETHER_CMD, ETHER_PAGE);
+    observeEtherHandoff = 0;
+    int failed = checkEtherResult(ep, result);
+
+    battleVar1 = savedDisplay;
+    battleVar2 = savedVars;
+    *learned = savedLearned;
+    *command = savedCommand;
+    actor->m0_base.m50_MP = savedEP;
+    apConfigArray[ETHER_ACTOR].m1_gearState = savedGear;
+    battleSoundRequests = savedSounds;
+    lastBattleSound = savedSound;
+    blinkMask = savedBlink;
+    previousBlinkMask = savedPreviousBlink;
+    cameraMask = savedCamera;
+    previousCameraMask = savedPreviousCamera;
+    etherHandoffs = 0;
+    etherHandoffFailed = 0;
+
+    if (!failed) {
+        printf("Story Ether at %u EP: %s checks passed\n", ep,
+               ep == ETHER_COST ? "pre-target admission" : "pre-target refusal");
+    }
+    return failed;
+}
+
+static int checkGearFuel(u16 fuel, const GearFuelTrace* trace) {
+    const int admitted = fuel == GEAR_COST;
+    CHECK(trace->count == (admitted ? 3u : 1u));
+    CHECK(trace->events[0].kind == (admitted ? 0x4D : (GEAR_GATED_SOUND | 0x4F)));
+    CHECK(trace->events[0].soundGate == !admitted);
+    CHECK(trace->events[0].fuel == fuel);
+    CHECK(trace->events[0].confirmed == 0 && trace->events[0].menu == GEAR_MENU);
+    if (admitted) {
+        CHECK(trace->events[1].kind == GEAR_ATTACK_EVENT);
+        CHECK(trace->events[1].actor == GEAR_ACTOR && trace->events[1].command == 1);
+        CHECK(trace->events[1].target == GEAR_TARGET && trace->events[1].confirmed == 1);
+        CHECK(trace->events[1].menu == GEAR_ATTACK_MENU);
+        CHECK(trace->events[1].fuel == GEAR_COST && trace->events[1].attackCount == 0);
+        CHECK(trace->events[2].kind == GEAR_HUD_EVENT && trace->events[2].actor == GEAR_ACTOR);
+        CHECK(trace->events[2].fuel == 0 && trace->events[2].attackCount == 0);
+    }
+    CHECK(battleEntities.m0_entities[GEAR_ACTOR].mA4_gear.m38_fuel == (admitted ? 0 : fuel));
+    CHECK(battleVar2->m2DD_currentActiveBattleMenu == (admitted ? GEAR_ATTACK_MENU : GEAR_MENU));
+    CHECK(battleVar2->m2E9_targetConfirmed == admitted);
+    CHECK(battleVar2->m0_entityMenus[GEAR_ACTOR].m3C_currentTarget == (admitted ? GEAR_TARGET : 0));
+    CHECK(battleVar2->m2E8_currentTarget == GEAR_TARGET);
+    CHECK(battleVar2->m2E7_gearAttackCount == admitted);
+    CHECK(startCharacterJumpToEnemyVar0 == 0);
+    return 0;
+}
+
+static int storyGearFuelBoundary(u16 fuel) {
+    sBattleVar1 display = {0};
+    sBattleVar2 vars = {0};
+    sBattle800c3e24 cursor = {0};
+    GearFuelTrace trace = {0};
+    sBattleVar1* savedDisplay = battleVar1;
+    sBattleVar2* savedVars = battleVar2;
+    sBattle800c3e24* savedCursor = battleG3;
+    GearFuelTrace* savedTrace = gearFuelTrace;
+    u16* actorFuel = &battleEntities.m0_entities[GEAR_ACTOR].mA4_gear.m38_fuel;
+    u16 savedFuel = *actorFuel;
+    u8 savedGear = apConfigArray[GEAR_ACTOR].m1_gearState;
+    u8 savedTargetFlags = battleEntities.m0_entities[GEAR_TARGET].m15A_flags;
+    BattleGearTurn savedGearTurn = battleEntities.m5F24_gearTurn;
+    BattleBss_800D2C0A savedFuelCosts = D_800D2C0A;
+    sBattleVar48 savedDamage = battleCurrentDamages[0];
+    u8 savedInput = battleInputButton, savedSoundGate = startCharacterJumpToEnemyVar0;
+    u8 savedAttackFlag = battleBssBlock.mA79;
+    u16 savedBlink = blinkMask, savedPreviousBlink = previousBlinkMask;
+    s32 savedCamera = cameraMask, savedPreviousCamera = previousCameraMask;
+    u8 savedTargets[sizeof(targetsPerPriority)];
+    memcpy(savedTargets, targetsPerPriority, sizeof(savedTargets));
+
+    battleVar1 = &display;
+    battleVar2 = &vars;
+    battleG3 = &cursor;
+    display.mCB_drawCommandRing = 1;
+    vars.m2D3_currentEntityTurn = GEAR_ACTOR;
+    vars.m2DD_currentActiveBattleMenu = GEAR_MENU;
+    vars.m2E8_currentTarget = GEAR_TARGET;
+    /* Zero means enabled. The zeroed fixture also starts with an empty combo. */
+    vars.m0_entityMenus[GEAR_ACTOR].m1C_isCommandEnabled[0] = 0;
+    battleInputButton = 6;
+    apConfigArray[GEAR_ACTOR].m1_gearState = 1;
+    memset(targetsPerPriority, 0xff, sizeof(targetsPerPriority));
+    targetsPerPriority[0] = GEAR_TARGET;
+    battleEntities.m0_entities[GEAR_TARGET].m15A_flags = 0;
+    battleEntities.m5F24_gearTurn = (BattleGearTurn){0};
+    D_800D2C0A = (BattleBss_800D2C0A){ .m0_fuelCosts = {0, GEAR_COST} };
+    *actorFuel = fuel;
+
+    gearFuelTrace = &trace;
+    handleGearMenuSelectEnemy(GEAR_ACTOR);
+    gearFuelTrace = savedTrace;
+    int failed = checkGearFuel(fuel, &trace);
+
+    battleVar1 = savedDisplay;
+    battleVar2 = savedVars;
+    battleG3 = savedCursor;
+    *actorFuel = savedFuel;
+    apConfigArray[GEAR_ACTOR].m1_gearState = savedGear;
+    battleEntities.m0_entities[GEAR_TARGET].m15A_flags = savedTargetFlags;
+    battleEntities.m5F24_gearTurn = savedGearTurn;
+    D_800D2C0A = savedFuelCosts;
+    battleCurrentDamages[0] = savedDamage;
+    battleInputButton = savedInput;
+    startCharacterJumpToEnemyVar0 = savedSoundGate;
+    battleBssBlock.mA79 = savedAttackFlag;
+    blinkMask = savedBlink;
+    previousBlinkMask = savedPreviousBlink;
+    cameraMask = savedCamera;
+    previousCameraMask = savedPreviousCamera;
+    memcpy(targetsPerPriority, savedTargets, sizeof(savedTargets));
+
+    if (!failed) printf("Story Gear at %u fuel: boundary checks passed\n", fuel);
+    return failed;
+}
 #endif
 
 static int zeroWaitJitter;
+#ifdef PLATFORM_PC
+static int escapeRoll = -1;
+u8 battleCharacters[4];
+u8 battleRunningVar1[1];
+#endif
 int __real_rand(void);
-int __wrap_rand(void) { return zeroWaitJitter ? 4 : __real_rand(); }
+int __wrap_rand(void) {
+#ifdef PLATFORM_PC
+    if (escapeRoll >= 0) return escapeRoll;
+#endif
+    return zeroWaitJitter ? 4 : __real_rand();
+}
+
+#ifdef PLATFORM_PC
+static int escapeConfirmation(int roll, u8 expectedResult, u16 expectedHp, u16 expectedMp) {
+    enum { ACTOR = 1, CHARACTER = 1, ESCAPE_MENU = 9, CONFIRM = 4 };
+    enum { FIELD_HP = 72, FIELD_MP = 16, GEAR_WITHOUT_WRITEBACK = 7 };
+    sBattleVar2 menu = {
+        .m2D3_currentEntityTurn = ACTOR,
+        .m2DD_currentActiveBattleMenu = ESCAPE_MENU,
+    };
+    sBattleEntity* actor = &battleEntities.m0_entities[ACTOR];
+    GameStateCharacter* field = &gameState.m26C_party[CHARACTER];
+    u8* slotStatus = &pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index;
+    sBattleEntity savedActor = *actor;
+    GameStateCharacter savedField = *field;
+    sBattleVar2* savedMenu = battleVar2;
+    u8 savedInput = battleInputButton;
+    u8 savedResult = battleRunningVar1[0];
+    u8 savedSlotStatus = *slotStatus;
+    int savedRoll = escapeRoll;
+    u8 savedCharacters[sizeof(battleCharacters)];
+    memcpy(savedCharacters, battleCharacters, sizeof(savedCharacters));
+
+    memset(battleCharacters, 0x7f, sizeof(battleCharacters));
+    battleCharacters[ACTOR] = CHARACTER;
+    *actor = (sBattleEntity){ .m0_base = {
+        .m4C_HP = 31,
+        .m50_MP = 9,
+        .m56_battleCommandLoadout = CHARACTER,
+        .mA0_gearNum = GEAR_WITHOUT_WRITEBACK,
+    } };
+    *field = (GameStateCharacter){
+        .m4C_HP = FIELD_HP, .m4E_MaxHP = FIELD_HP,
+        .m50_MP = FIELD_MP, .m52_MaxMP = FIELD_MP,
+    };
+    unsigned char fieldBefore[sizeof(*field)];
+    memcpy(fieldBefore, field, sizeof(fieldBefore));
+    battleVar2 = &menu;
+    battleInputButton = CONFIRM;
+    battleRunningVar1[0] = 0;
+    *slotStatus = 5;
+    escapeRoll = roll;
+
+    drawBattleMenuEscape(ACTOR);
+    u8 result = battleRunningVar1[0];
+    u8 slotStatusAfter = *slotStatus;
+    u16 hp = field->m4C_HP;
+    u16 mp = field->m50_MP;
+    int fieldUnchanged = memcmp(fieldBefore, field, sizeof(fieldBefore)) == 0;
+
+    escapeRoll = savedRoll;
+    *slotStatus = savedSlotStatus;
+    battleRunningVar1[0] = savedResult;
+    battleInputButton = savedInput;
+    battleVar2 = savedMenu;
+    *field = savedField;
+    *actor = savedActor;
+    memcpy(battleCharacters, savedCharacters, sizeof(savedCharacters));
+
+    CHECK(menu.m2DE_actionDone == 1);
+    CHECK(slotStatusAfter == 0);
+    CHECK(result == expectedResult);
+    CHECK(hp == expectedHp);
+    CHECK(mp == expectedMp);
+    if (expectedResult == 0) CHECK(fieldUnchanged);
+    printf("On-foot Escape roll %d: result 0x%02x, field HP/MP %u/%u\n", roll, result, hp, mp);
+    return 0;
+}
+#endif
 
 static int attackTargetEligibility(void) {
     enum { ATTACKER = 0, FIRST = 3, EMPTY, HIDDEN, KO, BLOCKED, SECOND };
@@ -771,14 +1255,27 @@ int main(int argc, char** argv) {
         CHECK(initialWait() == 0);
         CHECK(attackTargetEligibility() == 0);
         CHECK(attackTargetDirection() == 0);
+#ifdef PLATFORM_PC
+        CHECK(storyGearFuelBoundary(GEAR_COST) == 0);
+        CHECK(storyGearFuelBoundary(GEAR_COST - 1) == 0);
+#endif
         CHECK(attackTargetHandoff() == 0);
 #ifdef PLATFORM_PC
         CHECK(defendEscapeGate(1, 3, 1, 0x4F) == 0);
         CHECK(defendEscapeGate(0, 9, 0, 0) == 0);
+        CHECK(gearCharge(400, 470) == 0);
+        CHECK(gearCharge(970, 1000) == 0);
+        CHECK(escapeConfirmation(49, 0x40, 31, 9) == 0);
+        CHECK(escapeConfirmation(50, 0, 72, 16) == 0);
         CHECK(itemTargetReopen() == 0);
+        CHECK(storyEtherAdmission(ETHER_COST) == 0);
+        CHECK(storyEtherAdmission(ETHER_COST - 1) == 0);
 #endif
 #endif
     }
+#if defined(PLATFORM_PC) && defined(VERSION_US) && !defined(_WIN32)
+    CHECK(defendConfirmation() == 0);
+#endif
     printf("combat %s: %d checks passed\n", argv[2], checks);
     return 0;
 }

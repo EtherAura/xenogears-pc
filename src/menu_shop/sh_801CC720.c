@@ -631,6 +631,32 @@ u16 getPartyEquippingItem(u8 item, u8 mode) {
     return mask;
 }
 
+#ifdef PLATFORM_PC
+/* Quote one additional unit against the gold remaining after queued purchases. */
+u8 quoteShopBuyRow(s32 row, s32 gold, s32* price) {
+    u8 id = gMenuContext->m1E30_shopItemIds[row];
+
+    *price = 0;
+    if (id == 0) {
+        return 0;
+    }
+    switch (gMenuContext->m1E60_shopItemKinds[row]) {
+    case 0:
+        *price = gMenuContext->m330_itemData->m0_weaponStats[id].m4_price;
+        break;
+    case 1:
+        *price = gMenuContext->m330_itemData->m4_accessoryData[id].m2_price;
+        break;
+    case 2:
+        *price = gMenuContext->m330_itemData->m1C_usableItems[id].m2_price;
+        break;
+    default:
+        return 0;
+    }
+    return gold >= *price ? 0x80 : 0;
+}
+#endif
+
 /* the eight visible lines of the shop list from item first on: name and price
  * labels (greyed out when gold < price), quantity being bought "x NN" */
 void setupShopBuyListRows(s32 first, s32 gold, u8* flags) {
@@ -640,7 +666,9 @@ void setupShopBuyListRows(s32 first, s32 gold, u8* flags) {
     s32 div[5];
     u16* image;
     s32 price;
+#ifndef PLATFORM_PC
     s32 cost;
+#endif
     s32 i;
     s32 j;
     s32 k;
@@ -662,24 +690,34 @@ void setupShopBuyListRows(s32 first, s32 gold, u8* flags) {
             case 0:
                 gMenuContext->m450_shop->m3C30_labels[i].m7E_stringWidth =
                     renderString(getWeaponName(gMenuContext->m1E30_shopItemIds[first + i]), image, 0x24, 0);
+#ifndef PLATFORM_PC
                 cost = price = gMenuContext->m330_itemData->m0_weaponStats[gMenuContext->m1E30_shopItemIds[first + i]].m4_price;
+#endif
                 break;
             case 1:
                 gMenuContext->m450_shop->m3C30_labels[i].m7E_stringWidth =
                     renderString(getAccessoryName(gMenuContext->m1E30_shopItemIds[first + i]), image, 0x24, 0);
+#ifndef PLATFORM_PC
                 cost = price = gMenuContext->m330_itemData->m4_accessoryData[gMenuContext->m1E30_shopItemIds[first + i]].m2_price;
+#endif
                 break;
             case 2:
                 gMenuContext->m450_shop->m3C30_labels[i].m7E_stringWidth =
                     renderString(getUsableItemName(gMenuContext->m1E30_shopItemIds[first + i]), image, 0x24, 0);
+#ifndef PLATFORM_PC
                 cost = price = gMenuContext->m330_itemData->m1C_usableItems[gMenuContext->m1E30_shopItemIds[first + i]].m2_price;
+#endif
                 break;
             }
+#ifdef PLATFORM_PC
+            flags[i] = quoteShopBuyRow(first + i, gold, &price);
+#else
             if (gold >= cost) {
                 flags[i] = 0x80;
             } else {
                 flags[i] = 0;
             }
+#endif
             leading = 0;
             k = 0;
             for (j = 4; j > 0; j--) {

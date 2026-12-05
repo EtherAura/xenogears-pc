@@ -286,7 +286,22 @@ int main(void) {
     CHECK(SDL_GetAudioStreamData(stream, played, 100 * 4) == 0 && SDL_GetAtomicInt(&owed) == 100);
     spuOutputPause(1);
     CHECK(!SDL_GetAtomicInt(&owed));
+
+    /* The unbound stream calls onDeviceGet synchronously for each short read.
+     * Pause flushes the six pending frames. Resume then starts an empty prefill. */
+    CHECK(SDL_GetAtomicInt(&paused) && !SDL_GetAtomicInt(&prefilling));
+    starvedBefore = SDL_GetAtomicInt(&starved);
+    int owedBefore = SDL_GetAtomicInt(&owed);
+    CHECK(SDL_GetAudioStreamData(stream, played, 100 * 4) == 6 * 4);
+    CHECK(SDL_GetAtomicInt(&starved) == starvedBefore && SDL_GetAtomicInt(&owed) == owedBefore);
+
     spuOutputPause(0);
+    CHECK(!SDL_GetAtomicInt(&paused) && SDL_GetAtomicInt(&prefilling));
+    starvedBefore = SDL_GetAtomicInt(&starved);
+    owedBefore = SDL_GetAtomicInt(&owed);
+    CHECK(SDL_GetAudioStreamData(stream, played, 100 * 4) == 0);
+    CHECK(SDL_GetAtomicInt(&starved) == starvedBefore && SDL_GetAtomicInt(&owed) == owedBefore);
+
     spuOutputStateLoaded(600);
 
     /* A stall hw.c took out of the clock: nothing comes late, and the queue

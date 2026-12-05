@@ -70,6 +70,7 @@ gameplay_fieldchoicewraptest plain
 gameplay_gauntlettest       settings
 gameplay_menuitempickertest plain
 gameplay_menuitemrecipienttest plain
+gameplay_menupartyswaptest  plain
 gameplay_portraittest       planned
 gameplay_pwbattletest       plain
 gameplay_retrytest          settings
@@ -141,6 +142,7 @@ ui_searchtest               plain
 ui_textwraptest             plain
 ui_legend_inputtest         plain
 ui_state_slot_actionstest   plain
+ui_shader_presettest        plain
 updatechecktest             plain
 updateinstalltest           plain
 updatemanifesttest          plain

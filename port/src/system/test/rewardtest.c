@@ -48,6 +48,173 @@ void loadImageSync(RECT* rect, void* data) {}
 void repositionTextRenderingPlanePrim(POLY_FT4* p, u16 x, u16 y, u8 u, u8 v, u8 width) {}
 s32 freeHeap(void* ptr) { return 0; }
 
+#ifdef PLATFORM_PC
+u8 battleCharacters[4];
+u8 levelsBeforeExp[3][2];
+sLevelUpData* pLevelUpData;
+void distributeBattleExperience(void);
+
+static void distributeTestVictoryExp(GameState* victoryState, BattleBss_800CCCE8* victoryEntities,
+                                     const u8 slots[3]) {
+    GameState* savedState = pResultGameState;
+    BattleBss_800CCCE8* savedEntities = pResultBattleEntities;
+    GameStateCharacter* savedCharacter = pLevelUpCharacter;
+    u32 savedExpGain = characterExpGain;
+    u32 savedEtherExpGain = characterEtherExpGain;
+    u8 savedCharacters[sizeof(battleCharacters)];
+    u8 savedLevels[sizeof(levelsBeforeExp)];
+    memcpy(savedCharacters, battleCharacters, sizeof(savedCharacters));
+    memcpy(savedLevels, levelsBeforeExp, sizeof(savedLevels));
+
+    memcpy(battleCharacters, slots, 3);
+    pResultGameState = victoryState;
+    pResultBattleEntities = victoryEntities;
+    distributeBattleExperience();
+    pResultGameState = savedState;
+    pResultBattleEntities = savedEntities;
+    pLevelUpCharacter = savedCharacter;
+    characterExpGain = savedExpGain;
+    characterEtherExpGain = savedEtherExpGain;
+    memcpy(battleCharacters, savedCharacters, sizeof(savedCharacters));
+    memcpy(levelsBeforeExp, savedLevels, sizeof(savedLevels));
+}
+
+static int checkVictoryExpExclusion(void) {
+    GameState victoryState = {0};
+    BattleBss_800CCCE8 victoryEntities = {0};
+    const u8 slots[] = {0, 1, 2};
+
+    victoryEntities.m5F9C_experience = 120;
+    for (int i = 0; i < 3; ++i) {
+        sBattleEntity* entity = &victoryEntities.m0_entities[i];
+        entity->m0_base.m56_battleCommandLoadout = i;
+        entity->m158_expShares[0] = 1;
+        entity->m158_expShares[1] = 1;
+        victoryState.m26C_party[i].m56_battleCommandLoadout = i;
+        victoryState.m26C_party[i].m3C_experience = 1000 * (i + 1);
+    }
+    victoryEntities.m0_entities[1].m0_base.m7C_statusFlags[0] = 0x4000;
+    /* Reserve members also reach the EXP application path. */
+    for (int i = 0; i < 11; ++i) {
+        victoryState.m26C_party[i].m44_expToNextLevel = 1000;
+        victoryState.m26C_party[i].m48_expToNextLevel2 = 1000;
+    }
+
+    distributeTestVictoryExp(&victoryState, &victoryEntities, slots);
+
+    CHECK(victoryState.m26C_party[0].m3C_experience == 1030);
+    CHECK(victoryState.m26C_party[1].m3C_experience == 2000);
+    CHECK(victoryState.m26C_party[2].m3C_experience == 3030);
+    return 0;
+}
+
+static int checkVictoryExpEmptySlot(void) {
+    GameState victoryState = {0};
+    BattleBss_800CCCE8 victoryEntities = {0};
+    const u8 slots[] = {6, 4, 0xff};
+    const u32 initialExp = 100;
+    const u32 initialEtherExp = 200;
+
+    victoryEntities.m5F9C_experience = 120;
+    victoryEntities.m0_entities[0].m0_base.m56_battleCommandLoadout = 6;
+    victoryEntities.m0_entities[0].m0_base.m7C_statusFlags[0] = 0x4000;
+    victoryEntities.m0_entities[1].m0_base.m56_battleCommandLoadout = 4;
+    victoryEntities.m0_entities[1].m0_base.m4C_HP = 1;
+    victoryEntities.m0_entities[1].m158_expShares[0] = 2;
+    victoryEntities.m0_entities[1].m158_expShares[1] = 3;
+    /* The empty slot still holds a KO'd entity for reserve ID 7. */
+    victoryEntities.m0_entities[2].m0_base.m56_battleCommandLoadout = 7;
+    victoryEntities.m0_entities[2].m0_base.m7C_statusFlags[0] = 0x4000;
+
+    for (int i = 0; i < 11; ++i) {
+        GameStateCharacter* record = &victoryState.m26C_party[i];
+        record->m56_battleCommandLoadout = i;
+        record->m3C_experience = initialExp;
+        record->m40_experience2 = initialEtherExp;
+        record->m44_expToNextLevel = 1000;
+        record->m48_expToNextLevel2 = 1000;
+    }
+
+    distributeTestVictoryExp(&victoryState, &victoryEntities, slots);
+
+    CHECK(victoryState.m26C_party[4].m3C_experience == initialExp + 48);
+    CHECK(victoryState.m26C_party[4].m40_experience2 == initialEtherExp + 72);
+    CHECK(victoryState.m26C_party[7].m3C_experience == initialExp + 30);
+    CHECK(victoryState.m26C_party[7].m40_experience2 == initialEtherExp + 30);
+    CHECK(victoryState.m26C_party[6].m3C_experience == initialExp);
+    CHECK(victoryState.m26C_party[6].m40_experience2 == initialEtherExp);
+    return 0;
+}
+
+static int checkVictoryExpCutoff(u32 remaining, u8 expectedLevel, u32 expectedRemaining,
+                                 u16 expectedMaxHp) {
+    GameState victoryState = {0};
+    BattleBss_800CCCE8 victoryEntities = {0};
+    sLevelUpData growth = {0};
+    GameState* savedState = pResultGameState;
+    BattleBss_800CCCE8* savedEntities = pResultBattleEntities;
+    GameStateCharacter* savedCharacter = pLevelUpCharacter;
+    sLevelUpData* savedGrowth = pLevelUpData;
+    u32 savedExpGain = characterExpGain;
+    u32 savedEtherExpGain = characterEtherExpGain;
+    u8 savedCharacters[sizeof(battleCharacters)];
+    u8 savedLevels[sizeof(levelsBeforeExp)];
+    memcpy(savedCharacters, battleCharacters, sizeof(savedCharacters));
+    memcpy(savedLevels, levelsBeforeExp, sizeof(savedLevels));
+
+    /* Two active participants split 20 EXP, then each splits their share
+     * equally between regular and ether EXP. */
+    victoryEntities.m5F9C_experience = 20;
+    battleCharacters[2] = 0xff;
+    for (int i = 0; i < 2; ++i) {
+        sBattleEntity* entity = &victoryEntities.m0_entities[i];
+        battleCharacters[i] = i;
+        entity->m0_base.m56_battleCommandLoadout = i;
+        entity->m158_expShares[0] = 1;
+        entity->m158_expShares[1] = 1;
+        victoryState.m26C_party[i].m56_battleCommandLoadout = i;
+    }
+    /* Keep ether and reserve growth out of both cases. */
+    for (int i = 0; i < 11; ++i) {
+        victoryState.m26C_party[i].m44_expToNextLevel = 1000;
+        victoryState.m26C_party[i].m48_expToNextLevel2 = 1000;
+    }
+    GameStateCharacter* first = &victoryState.m26C_party[0];
+    GameStateCharacter* second = &victoryState.m26C_party[1];
+    first->m3C_experience = 1000;
+    first->m44_expToNextLevel = remaining;
+    first->m62_Level = 5;
+    first->m4E_MaxHP = 100;
+    second->m62_Level = 7;
+    second->m4E_MaxHP = 140;
+    victoryEntities.m0_entities[0].m0_base.m62_Level = first->m62_Level;
+    victoryEntities.m0_entities[1].m0_base.m62_Level = second->m62_Level;
+    growth.mBB0_expTable[5] = 30;
+    growth.m0_chars[0].mB8_maxHpGoal99 = 300;
+
+    pResultGameState = &victoryState;
+    pResultBattleEntities = &victoryEntities;
+    pLevelUpData = &growth;
+    distributeBattleExperience();
+    pResultGameState = savedState;
+    pResultBattleEntities = savedEntities;
+    pLevelUpCharacter = savedCharacter;
+    pLevelUpData = savedGrowth;
+    characterExpGain = savedExpGain;
+    characterEtherExpGain = savedEtherExpGain;
+    memcpy(battleCharacters, savedCharacters, sizeof(savedCharacters));
+    memcpy(levelsBeforeExp, savedLevels, sizeof(savedLevels));
+
+    CHECK(first->m3C_experience == 1005);
+    CHECK(first->m62_Level == expectedLevel);
+    CHECK(first->m44_expToNextLevel == expectedRemaining);
+    CHECK(first->m4E_MaxHP == expectedMaxHp);
+    CHECK(second->m62_Level == 7);
+    CHECK(second->m4E_MaxHP == 140);
+    return 0;
+}
+#endif
+
 static int checkFullInventoryAward(void) {
     u8 savedIds[sizeof(gameState.m2026_inventory0Ids)];
     u8 savedCounts[sizeof(gameState.m1F90_inventory0Counts)];
@@ -305,6 +472,10 @@ int main(int argc, char** argv) {
         rate("XG_EXP_MULTIPLIER", 100);
         computeExperienceToAdd(0, 0, 0);
         CHECK(characterExpGain == 1 && characterEtherExpGain == 1);
+#ifdef PLATFORM_PC
+        if (checkVictoryExpExclusion()) return 1;
+        if (checkVictoryExpEmptySlot()) return 1;
+#endif
         rate("XG_EXP_MULTIPLIER", 0);
         computeExperienceToAdd(0, 0, 0);
         CHECK(characterExpGain == 0 && characterEtherExpGain == 0); /* override native minimum at 0% */
@@ -314,6 +485,12 @@ int main(int argc, char** argv) {
         if (checkCategory2StackingAndInsertion()) return 1;
 #endif
         CHECK(draws == 0);
+#if !defined(_WIN32) && defined(PLATFORM_PC)
+        pcGameplaySetBattleClass(GAMEPLAY_BATTLE_SCRIPTED);
+        rate("XG_SCRIPTED_EXP_MULTIPLIER", 100);
+        if (checkVictoryExpCutoff(6, 5, 1, 100)) return 1;
+        if (checkVictoryExpCutoff(5, 6, 30, 102)) return 1;
+#endif
     }
     printf("rewards %s: %d checks passed\n", argv[2], checks);
     return 0;

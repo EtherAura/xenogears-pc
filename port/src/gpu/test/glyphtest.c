@@ -54,9 +54,38 @@ int main(int argc,char** argv) {
         CHECK(textureGlyphsEnabled()); CHECK(!strcmp(texturePackRoot(),argv[1]));
         SDL_Quit(); puts("glyph settings reloaded"); return 0;
     }
-    CHECK(!textureGlyphsEnabled()); vramReset(); textureCacheReset(); textureGlyphReset();
     char hdRoot[3200];snprintf(hdRoot,sizeof(hdRoot),"%s/default-hd",argv[1]);
+
+#if defined(VERSION_JP)
+    const char* nativeVersion = "SLPS-01160";
+    const char* alternateVersion = "SLUS-00664";
+#else
+    const char* nativeVersion = "SLUS-00664";
+    const char* alternateVersion = "SLPS-01160";
+#endif
+    char versionRoot[3200], nativeDir[3240], alternateDir[3240];
+    int rootLength = snprintf(versionRoot,sizeof(versionRoot),"%s/glyph-versions",argv[1]);
+    CHECK(rootLength >= 0 && (size_t)rootLength < sizeof(versionRoot));
+    snprintf(nativeDir,sizeof(nativeDir),"%s/%s",versionRoot,nativeVersion);
+    snprintf(alternateDir,sizeof(alternateDir),"%s/%s",versionRoot,alternateVersion);
+    CHECK(SDL_CreateDirectory(versionRoot));
+    CHECK(testSetEnv("XG_GLYPH_PACKS",versionRoot)==0);
+    texturePackReload();
+    CHECK(textureGlyphPackDir()[0]=='\0');
+    CHECK(SDL_CreateDirectory(alternateDir));
+    texturePackReload();
+    CHECK(!strcmp(textureGlyphPackDir(),alternateDir));
+    CHECK(SDL_CreateDirectory(nativeDir));
+    texturePackReload();
+    CHECK(!strcmp(textureGlyphPackDir(),nativeDir));
+
     CHECK(testSetEnv("XG_GLYPH_PACKS",hdRoot)==0);
+    texturePackReload();
+    CHECK(SDL_RemovePath(nativeDir));
+    CHECK(SDL_RemovePath(alternateDir));
+    CHECK(SDL_RemovePath(versionRoot));
+
+    CHECK(!textureGlyphsEnabled()); vramReset(); textureCacheReset(); textureGlyphReset();
     char dump[3200]; snprintf(dump,sizeof(dump),"%s/dump-é",argv[1]); textureDumpSetRoot(dump);
     uint16_t image[6*13],palette[16]={0}; uint8_t even[8*13],odd[8*13];
     glyphImage(image,6,even,odd);

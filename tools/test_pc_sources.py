@@ -48,6 +48,115 @@ class TestPcSources(unittest.TestCase):
                         [["${XG_GAME_ROOT}/src/main/shared.c"]],
                     )
 
+    def test_inventory_omits_modules_with_only_asm(self):
+        checkout = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory(dir=checkout) as temp:
+            root = Path(temp) / "checkout"
+            for source in (root / "src/main/shared.c", root / "src/asm_only/asm_only.c"):
+                source.parent.mkdir(parents=True)
+                source.write_text("/* Synthetic source. */\n", encoding="utf-8")
+
+            for version in ("us", "jp"):
+                config = root / "config" / version
+                config.mkdir(parents=True)
+                (config / "disc.yaml").write_text(
+                    "files:\n  - name: main\n  - name: asm_only\n", encoding="utf-8"
+                )
+                (config / "main.yaml").write_text(
+                    "segments:\n  - subsegments:\n      - [0, c, shared]\n", encoding="utf-8"
+                )
+                (config / "asm_only.yaml").write_text(
+                    "segments:\n  - subsegments:\n      - [0, asm, asm_only]\n", encoding="utf-8"
+                )
+
+            output = Path(temp) / "generated/sources.cmake"
+            with patch.object(pc_sources, "ROOT", root):
+                pc_sources.write(output)
+
+            generated = output.read_text(encoding="utf-8")
+            for version in ("US", "JP"):
+                with self.subTest(version=version, contract="modules"):
+                    module_lists = re.findall(rf"\bset\(XG_MODULES_{version}(?=\s|\))([^)]*)\)", generated)
+                    self.assertEqual([body.split() for body in module_lists], [["main"]])
+
+                with self.subTest(version=version, contract="sources"):
+                    source_lists = re.findall(rf"\bset\(XG_SOURCES_{version}_([^\s)]+)([^)]*)\)", generated)
+                    self.assertEqual(
+                        [(module, body.split()) for module, body in source_lists],
+                        [("main", ["${XG_GAME_ROOT}/src/main/shared.c"])],
+                    )
+
+    def test_inventory_keeps_module_sources_separate(self):
+        checkout = Path(__file__).resolve().parents[1]
+        modules = {"alpha": "first", "beta": "second"}
+        with tempfile.TemporaryDirectory(dir=checkout) as temp:
+            root = Path(temp) / "checkout"
+            for module, name in modules.items():
+                source = root / "src" / module / f"{name}.c"
+                source.parent.mkdir(parents=True)
+                source.write_text("/* Synthetic source. */\n", encoding="utf-8")
+
+            for version in ("us", "jp"):
+                config = root / "config" / version
+                config.mkdir(parents=True)
+                (config / "disc.yaml").write_text(
+                    "files:\n  - name: alpha\n  - name: beta\n", encoding="utf-8"
+                )
+                for module, name in modules.items():
+                    (config / f"{module}.yaml").write_text(
+                        f"segments:\n  - subsegments:\n      - [0, c, {name}]\n",
+                        encoding="utf-8",
+                    )
+
+            output = Path(temp) / "generated/sources.cmake"
+            with patch.object(pc_sources, "ROOT", root):
+                pc_sources.write(output)
+
+            generated = output.read_text(encoding="utf-8")
+            for version in ("US", "JP"):
+                with self.subTest(version=version):
+                    module_lists = re.findall(rf"\bset\(XG_MODULES_{version}(?=\s|\))([^)]*)\)", generated)
+                    self.assertEqual(len(module_lists), 1)
+                    self.assertCountEqual(module_lists[0].split(), modules.keys())
+
+                    source_lists = re.findall(rf"\bset\(XG_SOURCES_{version}_([^\s)]+)([^)]*)\)", generated)
+                    self.assertCountEqual(
+                        [(module, tuple(body.split())) for module, body in source_lists],
+                        [(module, (f"${{XG_GAME_ROOT}}/src/{module}/{name}.c",)) for module, name in modules.items()],
+                    )
+
+
+    def test_inventory_keeps_region_sources_separate(self):
+        checkout = Path(__file__).resolve().parents[1]
+        region_sources = {"us": "us_only", "jp": "jp_only"}
+        with tempfile.TemporaryDirectory(dir=checkout) as temp:
+            root = Path(temp) / "checkout"
+            source_dir = root / "src/main"
+            source_dir.mkdir(parents=True)
+            for name in region_sources.values():
+                (source_dir / f"{name}.c").write_text("/* Synthetic source. */\n", encoding="utf-8")
+
+            for version, name in region_sources.items():
+                config = root / "config" / version
+                config.mkdir(parents=True)
+                (config / "disc.yaml").write_text("files:\n  - name: main\n", encoding="utf-8")
+                (config / "main.yaml").write_text(
+                    f"segments:\n  - subsegments:\n      - [0, c, {name}]\n",
+                    encoding="utf-8",
+                )
+
+            output = Path(temp) / "generated/sources.cmake"
+            with patch.object(pc_sources, "ROOT", root):
+                pc_sources.write(output)
+
+            generated = output.read_text(encoding="utf-8")
+            for version, name in region_sources.items():
+                with self.subTest(version=version):
+                    variable = f"XG_SOURCES_{version.upper()}_main"
+                    main_lists = re.findall(rf"\bset\({variable}(?=\s|\))([^)]*)\)", generated)
+                    self.assertEqual(len(main_lists), 1)
+                    self.assertEqual(main_lists[0].split(), [f"${{XG_GAME_ROOT}}/src/main/{name}.c"])
+
 
 if __name__ == "__main__":
     unittest.main()

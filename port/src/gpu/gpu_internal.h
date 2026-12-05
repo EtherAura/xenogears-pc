@@ -372,12 +372,13 @@ void gvkHiPacketEnd(void);
 void gvkHiDraw(const HiVertex* v, int n);
 void gvkHiDrawWide(const HiVertex* v, int n);
 struct TextureSample;
+struct TexturePackMip;
 int gvkHiFeedbackSource(VRect source);
 /* One live projected triangle, optionally followed by its seam-edge strips.
  * All vertices share clip, texture and sampling state. */
 int gvkHiSealFace(const HiVertex src[3], unsigned perimeter, int depth, int wide);
 void gvkHiDrawFace(const HiVertex* v, int n, int wide, const struct TextureSample* sample, int filter,
-                  const struct TextureSample* packMips);
+                  const struct TexturePackMip* packMip);
 void gvkHiDrawCaptured(const HiVertex* v,int n,int wide);
 void gvkHiDrawTexture(const HiVertex* v, int n, int wide, const struct TextureSample* sample, int filter);
 /* An upload's side in the copy, recorded before its 1x upload: `data` (rows

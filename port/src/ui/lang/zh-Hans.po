@@ -6825,6 +6825,21 @@ msgid "Expanded"
 msgstr "扩展"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Field compass"
+msgstr "场景指南针"
+
+msgid "Screen edge"
+msgstr "屏幕边缘"
+
+msgid "4:3 frame"
+msgstr "4:3 画框"
+
+msgid "16:9 frame"
+msgstr "16:9 画框"
+
+msgid "21:9 frame"
+msgstr "21:9 画框"
+
 msgid "Vertical framing"
 msgstr "纵向取景"
 
@@ -10351,11 +10366,11 @@ msgstr "高于显示器刷新率的部分可能被丢弃。VRR 是否可用取�
 msgid ""
 "Hard usually uses 2x enemy HP and 1.5x attack and ether, with boss, story "
 "and support exceptions. Character starts and Gear equipment stay original. "
-"Battle changes apply when the next fight loads. Enemy stats & rewards below "
-"has a multiplier for each enemy stat."
+"Battle changes apply when the next fight loads. See Enemy stats below "
+"for individual multipliers."
 msgstr ""
 "“困难”通常使用 2x 的敌人 HP 以及 1.5x "
-"的攻击和以太，Boss、剧情战和支援单位另有例外。人物的初始状态和机甲装备保持原版。战斗相关的更改在下一场战斗加载时生效。下方的“敌人属性与奖励”为每项敌人属性提供了倍率。"
+"的攻击和以太，Boss、剧情战和支援单位另有例外。人物的初始状态和机甲装备保持原版。战斗相关的更改在下一场战斗加载时生效。各项倍率可在下方的“敌人属性”中设置。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10416,16 +10431,6 @@ msgstr "去除战斗开始、画面碎裂时的白色闪光，以及发动攻击
 #: port/src/ui/sections.cpp
 msgid "More battles"
 msgstr "更多战斗设置"
-
-#: port/src/ui/sections.cpp
-msgid "Enemy stats & rewards"
-msgstr "敌人属性与奖励"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Per-stat enemy multipliers (HP, attack, ether, defence, agility) and "
-"EXP/gold multipliers."
-msgstr "各项敌人属性的倍率（HP、攻击、以太、防御、敏捷）以及经验值/金钱倍率。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -12219,7 +12224,7 @@ msgstr "其数据按模组的修改运行;模组对游戏程序代码的更改�
 msgid "Its changes are data and play as the mod made them."
 msgstr "其更改均为数据,按模组的修改运行。"
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "TV colour"
 msgstr "电视色彩"
 
@@ -12752,3 +12757,24 @@ msgstr "设置模式"
 
 msgid "Simple"
 msgstr "简易"
+
+msgid "The saved shader preset's file is missing from the shader folder."
+msgstr "着色器文件夹中缺少已保存的着色器预设文件。"
+
+msgid "Modify slang preset"
+msgstr "修改 slang 预设"
+
+msgid "Update this slang preset with the picture's current settings. You can change its name. The shader folder stays unchanged."
+msgstr "用当前画面设置更新此 slang 预设。可以更改名称。着色器文件夹保持不变。"
+
+msgid "Save slang preset"
+msgstr "保存 slang 预设"
+
+msgid "Name this slang preset. It is saved in the port's settings, leaving the shader folder unchanged."
+msgstr "为此 slang 预设命名。预设会保存在移植版的设置中，着色器文件夹保持原样。"
+
+msgid "Could not save the slang preset. Enter a valid name that is not already in use."
+msgstr "无法保存 slang 预设。请输入一个尚未使用的有效名称。"
+
+msgid "Could not write the slang preset to the settings file."
+msgstr "无法将 slang 预设写入设置文件。"

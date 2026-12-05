@@ -7285,6 +7285,21 @@ msgid "Expanded"
 msgstr "Estesa"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Field compass"
+msgstr "Bussola sul campo"
+
+msgid "Screen edge"
+msgstr "Bordo dello schermo"
+
+msgid "4:3 frame"
+msgstr "Cornice 4:3"
+
+msgid "16:9 frame"
+msgstr "Cornice 16:9"
+
+msgid "21:9 frame"
+msgstr "Cornice 21:9"
+
 msgid "Vertical framing"
 msgstr "Inquadratura verticale"
 
@@ -11304,15 +11319,13 @@ msgstr ""
 msgid ""
 "Hard usually uses 2x enemy HP and 1.5x attack and ether, with boss, story "
 "and support exceptions. Character starts and Gear equipment stay original. "
-"Battle changes apply when the next fight loads. Enemy stats & rewards below "
-"has a multiplier for each enemy stat."
+"Battle changes apply when the next fight loads. See Enemy stats below "
+"for individual multipliers."
 msgstr ""
 "Difficile usa di norma HP dei nemici 2x e attacco ed Ether 1.5x, con "
 "eccezioni per boss, storia e nemici di supporto. I valori iniziali dei "
 "personaggi e l'equipaggiamento dei Gear restano originali. Le modifiche "
-"alle battaglie si applicano quando viene caricata la prossima battaglia. "
-"Nemici e ricompense, qui sotto, ha un moltiplicatore per ogni statistica "
-"dei nemici."
+"alle battaglie si applicano quando viene caricata la prossima battaglia. I singoli moltiplicatori sono riportati sotto «Statistiche dei nemici»."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11396,18 +11409,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "More battles"
 msgstr "Altre opzioni battaglie"
-
-#: port/src/ui/sections.cpp
-msgid "Enemy stats & rewards"
-msgstr "Nemici e ricompense"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Per-stat enemy multipliers (HP, attack, ether, defence, agility) and "
-"EXP/gold multipliers."
-msgstr ""
-"Moltiplicatori per ogni statistica dei nemici (HP, attacco, Ether, difesa, "
-"agilità) e moltiplicatori di EXP/oro."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -13472,7 +13473,7 @@ msgstr "I suoi dati vengono giocati come li ha fatti la mod; le sue modifiche al
 msgid "Its changes are data and play as the mod made them."
 msgstr "Le sue modifiche sono dati e vengono giocate come le ha fatte la mod."
 
-#: port/src/ui/options.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp port/src/ui/sections.cpp
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "TV colour"
 msgstr "Colori TV"
 
@@ -14085,3 +14086,24 @@ msgstr "Modalità impostazioni"
 
 msgid "Simple"
 msgstr "Semplice"
+
+msgid "The saved shader preset's file is missing from the shader folder."
+msgstr "Il file della preimpostazione salvata manca dalla cartella degli shader."
+
+msgid "Modify slang preset"
+msgstr "Modifica preset slang"
+
+msgid "Update this slang preset with the picture's current settings. You can change its name. The shader folder stays unchanged."
+msgstr "Aggiorna questo preset slang con le impostazioni attuali dell'immagine. Puoi cambiarne il nome. La cartella degli shader resta invariata."
+
+msgid "Save slang preset"
+msgstr "Salva preset slang"
+
+msgid "Name this slang preset. It is saved in the port's settings, leaving the shader folder unchanged."
+msgstr "Dai un nome a questo preset slang. Viene salvato nelle impostazioni del porting e la cartella degli shader rimane invariata."
+
+msgid "Could not save the slang preset. Enter a valid name that is not already in use."
+msgstr "Impossibile salvare il preset slang. Inserisci un nome valido che non sia già in uso."
+
+msgid "Could not write the slang preset to the settings file."
+msgstr "Impossibile scrivere il preset slang nel file delle impostazioni."

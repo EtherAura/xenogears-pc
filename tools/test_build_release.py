@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,76 @@ import build_release as release
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_fetch_bootstraps_pip_before_installing_requirements_pins(self):
+        wheel_bytes = b"synthetic pip wheel"
+        cases = (
+            ("verified", wheel_bytes, "26.2.2", ["download", "wheel install", "version", "pins"], None),
+            ("wrong digest", b"wrong bytes", "26.2.2", ["download"], "failed SHA-256 verification"),
+            ("old pip", wheel_bytes, "26.2.1", ["download", "wheel install", "version"], "valid pip >= 26.2.2"),
+            ("invalid version", wheel_bytes, "invalid", ["download", "wheel install", "version"], "valid pip >= 26.2.2"),
+            ("failed install", wheel_bytes, "26.2.2", ["download", "wheel install"], None),
+        )
+        for case, download_bytes, version, expected, error in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temp, patch.object(release, "ROOT", root):
+                cache = Path(temp)
+                pins = release.python_pins()
+                python, ubuntu, mingw = release.cached_tools(cache, pins)
+                for marker in (ubuntu / release.UBUNTU_MARK, mingw / release.MINGW_MARK):
+                    marker.parent.mkdir(parents=True)
+                    marker.touch()
+                events = []
+                staged_python = None
+
+                def download(url, *, timeout):
+                    self.assertEqual(url, release.PIP_WHEEL_URL)
+                    self.assertTrue(url.startswith("https://"))
+                    events.append("download")
+                    return io.BytesIO(download_bytes)
+
+                def run(*argv, **kwargs):
+                    nonlocal staged_python
+                    if argv == (sys.executable, "-I", "-B", release.ROOT / "tools/deps.py", "fetch", "--cache", cache):
+                        return
+                    if argv[:4] == (sys.executable, "-I", "-m", "venv"):
+                        staged_python = argv[4] / "bin/python3"
+                        staged_python.parent.mkdir(parents=True)
+                        staged_python.touch()
+                        return
+                    self.assertFalse(python.exists())
+                    self.assertEqual(argv[:5], (staged_python, "-I", "-m", "pip", "--isolated"))
+                    if argv[5:] == ("--version",):
+                        events.append("version")
+                        self.assertEqual(kwargs, {"capture_output": True, "text": True})
+                        return subprocess.CompletedProcess(argv, 0, f"pip {version} from fixture (python 3.13)\n")
+                    if argv[5:] == ("install", "--disable-pip-version-check", "--no-cache-dir", *pins):
+                        events.append("pins")
+                        return
+                    events.append("wheel install")
+                    wheel = staged_python.parents[2] / release.PIP_WHEEL_URL.rsplit("/", 1)[1]
+                    self.assertEqual(argv[5:], ("install", "--disable-pip-version-check", "--no-index", "--no-deps",
+                                               "--force-reinstall", wheel))
+                    self.assertEqual(wheel.read_bytes(), wheel_bytes)
+                    self.assertEqual(kwargs["env"]["PIP_CONFIG_FILE"], release.os.devnull)
+                    if case == "failed install":
+                        raise subprocess.CalledProcessError(1, argv)
+
+                with patch.object(release.urllib.request.OpenerDirector, "open", side_effect=download), \
+                     patch.object(release, "PIP_WHEEL_SHA256", hashlib.sha256(wheel_bytes).hexdigest()), \
+                     patch.object(release, "run", side_effect=run):
+                    if error:
+                        with self.assertRaisesRegex(release.ReleaseError, error):
+                            release.fetch(cache, pins, python, ubuntu, mingw)
+                    elif case == "failed install":
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            release.fetch(cache, pins, python, ubuntu, mingw)
+                    else:
+                        release.fetch(cache, pins, python, ubuntu, mingw)
+                self.assertEqual(events, expected)
+                self.assertEqual((python / "bin/python3").is_file(), case == "verified")
+                if case != "verified":
+                    self.assertFalse(python.exists())
+                self.assertEqual(list(cache.glob(".python-*")), [])
+
     def test_integrator_version_and_offline_dispatch(self):
         argv = ["build-release.sh", "--discs", "player discs", "--cache", "cache",
                 "--version", "2026.11.0", "--out", "out"]
@@ -967,7 +1038,10 @@ class ReleaseTests(unittest.TestCase):
             def builder(rootfs, tree, build, *command, out=None, writable=False):
                 calls.append((command[-2:] if "bash" in command[0] else command[-1:], writable))
                 if "bash" in command[0]:
-                    self.installed(build / "us-stage", extra=self.extra)
+                    stage = build / "us-stage"
+                    self.installed(stage, extra=self.extra)
+                    executable = stage / "bin/xenogears"
+                    executable.chmod(executable.stat().st_mode | stat.S_IXUSR)
 
             self.extra = ("bin/xenogears-enhanced",)  # a build that still makes a second executable: nothing written
             args = argparse.Namespace(out=out, scratch=root, region="us", reproduce=False, tables=None, only="linux")
@@ -1009,6 +1083,7 @@ class ReleaseTests(unittest.TestCase):
             # one executable, and the folder holds it with each engine's state schema
             self.assertEqual((out / sums).read_text(),
                              f"{hashlib.sha256(b'one executable').hexdigest()}  {folder}/bin/xenogears\n")
+            self.assertTrue((out / folder / "bin/xenogears").stat().st_mode & stat.S_IXUSR)
             self.assertEqual(sorted(str(p.relative_to(out / folder)) for p in (out / folder).rglob("*") if p.is_file()),
                              sorted(["bin/xenogears", *release.SCHEMAS["linux"]]))
             self.assertFalse(list(root.glob(".xenogears-release-*")))

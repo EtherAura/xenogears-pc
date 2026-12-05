@@ -29,6 +29,7 @@ r"""Check the PC port's Debian package (port/cmake/deb.cmake) without game data.
 Nothing is installed or launched. Exit status 1 on any failure.
 
 The desktop entry's ordinary Icon key must name the icon installed by CMake.
+The first token of its ordinary Exec key must name the installed executable.
 
 >>> from configparser import ConfigParser
 >>> port = ROOT / "port"
@@ -43,6 +44,7 @@ The desktop entry's ordinary Icon key must name the icon installed by CMake.
 >>> entry.optionxform = str
 >>> entry.read_string((port / desktop).read_text(encoding="utf-8"))
 >>> assert entry["Desktop Entry"]["Icon"] == Path(icon).stem
+>>> assert entry["Desktop Entry"]["Exec"].split()[0] == Path(EXE).name
 """
 from __future__ import annotations
 
@@ -300,6 +302,25 @@ def control_fields(info: str) -> dict[str, str]:
     return dict(re.findall(r"^ ([\w-]+): (.*)$", info, re.M))
 
 
+def matches_architecture(parsed: str | None, configured: str | None) -> bool:
+    r"""Require a nonempty control Architecture that matches CPack.
+
+    >>> cpack = {"CPACK_DEBIAN_PACKAGE_ARCHITECTURE": "amd64"}
+    >>> key = "CPACK_DEBIAN_PACKAGE_ARCHITECTURE"
+    >>> matches_architecture(control_fields(" Architecture: amd64\n").get("Architecture"), cpack.get(key))
+    True
+    >>> matches_architecture(control_fields(" Architecture: arm64\n").get("Architecture"), cpack.get(key))
+    False
+    >>> cpack = {}
+    >>> matches_architecture(control_fields(" Package: example\n").get("Architecture"), cpack.get(key))
+    False
+    >>> cpack[key] = ""
+    >>> matches_architecture(control_fields(" Architecture: \n").get("Architecture"), cpack.get(key))
+    False
+    """
+    return bool(parsed) and parsed == configured
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--ver", choices=("us", "jp"), default="us")
@@ -398,7 +419,7 @@ def check_package(build: Path, output: Path, args: argparse.Namespace, package_v
         control = control_fields(info.stdout)
         check(control.get("Package") == PACKAGE, f"Package: {control.get('Package')}")
         check(control.get("Version") == version, f"Version: {control.get('Version')}")
-        check(control.get("Architecture") == cpack.get("CPACK_DEBIAN_PACKAGE_ARCHITECTURE"),
+        check(matches_architecture(control.get("Architecture"), cpack.get("CPACK_DEBIAN_PACKAGE_ARCHITECTURE")),
               f"Architecture: {control.get('Architecture')}")
         depends = [d.split("(")[0].strip() for d in control.get("Depends", "").split(",") if d.strip()]
         check("libvulkan1" in depends, f"Depends: {control.get('Depends')}")

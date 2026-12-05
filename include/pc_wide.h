@@ -243,11 +243,13 @@ void pcTextureTextPrim(void* ot, void* prim);
 #define pcWideAnchorRight(prim) pcWidePrim((prim), pcWideView, 0)
 
 typedef enum {
-    PC_FIELD_COMPASS_SCREEN_EDGE,
-    PC_FIELD_COMPASS_4_3,
-    PC_FIELD_COMPASS_16_9,
-    PC_FIELD_COMPASS_21_9,
+    PC_FIELD_COMPASS_SCREEN_EDGE = 0,
+    PC_FIELD_COMPASS_4_3 = 1,
+    PC_FIELD_COMPASS_16_9 = 2,
+    PC_FIELD_COMPASS_21_9 = 3,
 } PcFieldCompassAnchor;
+
+PcFieldCompassAnchor pcFieldCompassAnchor(void);
 
 /* The compass keeps its original inset. Only the right margin of its frame
  * changes, in the same PS1 pixels as pcWideView. */

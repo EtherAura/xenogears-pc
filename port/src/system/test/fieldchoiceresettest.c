@@ -12,6 +12,8 @@ s32 fieldExectuteMaxCycles;
 s32 g_breakCurrentScript;
 u16 g_padButtonForField;
 
+s32 pcFieldOffTick(void) { return 0; }
+
 static int checks;
 
 int main(void) {

@@ -57,10 +57,11 @@ static int isFile(const char* path, Sint64* size) {
 }
 
 /* `dir` and a separator (if it has none at its end). */
-static void joinPath(char* out, size_t size, const char* dir, const char* name) {
+static int joinPath(char* out, size_t size, const char* dir, const char* name) {
     size_t n = strlen(dir);
     int sep = n > 0 && (dir[n - 1] == '/' || dir[n - 1] == '\\');
-    snprintf(out, size, "%s%s%s", dir, sep || n == 0 ? "" : "/", name);
+    int len = snprintf(out, size, "%s%s%s", dir, sep || n == 0 ? "" : "/", name);
+    return len >= 0 && (size_t)len < size;
 }
 
 typedef struct {
@@ -107,10 +108,15 @@ static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count
     return count;
 }
 
+static int byDisc(const CdImageInfo* x, const CdImageInfo* y) {
+    int r = strcmp(y->region, x->region);
+    return r != 0 ? r : x->disc - y->disc;
+}
+
 static int byRelease(const void* a, const void* b) {
     const CdSetupImage *x = a, *y = b;
-    int r = strcmp(x->info.region, y->info.region);
-    return r != 0 ? -r : x->info.disc != y->info.disc ? x->info.disc - y->info.disc : strcmp(x->path, y->path);
+    int r = byDisc(&x->info, &y->info);
+    return r != 0 ? r : strcmp(x->path, y->path);
 }
 
 /* How deep the search goes below a folder the player chose (a folder of releases, each with a folder per disc,
@@ -142,8 +148,52 @@ static int findImages(const char* dir, Verify verify, CdSetupImage* out, int max
     return count;
 }
 
+#ifndef __ANDROID__
+static int mergePlaylistPair(const char* dir, CdSetupImage* out, int count, int max) {
+    Listing* l = list(dir);
+    for (int i = 0; l != NULL && i < l->count; i++) {
+        if (!cdIsPlaylist(l->names[i])) continue;
+        char path[PLAYLIST_PATH_SIZE];
+        CdPlaylist pair;
+        if (!joinPath(path, sizeof path, dir, l->names[i]) || !isFile(path, NULL) ||
+            !cdResolvePlaylist(path, NULL, &pair)) continue;
+        int add[2] = {1, 1};
+        for (int j = 0; j < 2; j++)
+            for (int k = 0; k < count; k++)
+                if (!strcmp(out[k].path, pair.paths[j])) add[j] = 0;
+        if (add[0] + add[1] > max - count) break;
+
+        /* Preserve the loose scan's order and first choice within each disc. */
+        for (int j = 0; j < 2; j++) {
+            if (!add[j]) continue;
+            int k = count;
+            while (k > 0 && byDisc(&out[k - 1].info, &pair.info[j]) > 0) {
+                out[k] = out[k - 1];
+                k--;
+            }
+            snprintf(out[k].path, sizeof out[k].path, "%s", pair.paths[j]);
+            out[k].info = pair.info[j];
+            count++;
+        }
+        break;
+    }
+    free(l);
+    return count;
+}
+#endif
+
 int cdSetupFindImages(const char* dir, CdSetupImage* out, int max) {
-    return findImages(dir, cdVerifyImage, out, max, SEARCH_DEPTH);
+    int count = findImages(dir, cdVerifyImage, out, max, SEARCH_DEPTH);
+#ifndef __ANDROID__
+    if (max < 2 || count == max || dir == NULL || !isDirectory(dir)) return count;
+    /* The loose scan sorts by release and disc, so a complete pair has an
+     * adjacent Disc 1 / Disc 2 boundary within the same release. */
+    for (int i = 1; i < count; i++)
+        if (out[i - 1].info.disc != out[i].info.disc && !strcmp(out[i - 1].info.region, out[i].info.region))
+            return count;
+    count = mergePlaylistPair(dir, out, count, max);
+#endif
+    return count;
 }
 
 int cdSetupFindTextImages(const char* dir, CdSetupImage* out, int max) {

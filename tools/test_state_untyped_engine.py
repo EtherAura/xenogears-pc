@@ -9,7 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest import TestCase
+from unittest import TestCase, main
 from unittest.mock import patch
 
 import state_untyped as su
@@ -45,11 +45,13 @@ class EngineSelectionTest(TestCase):
         report = self.root / "report.json"
         case = SimpleNamespace(id="fixture", disc="1", asked=2, boot_env=lambda: {})
         expected_env = engine if combined else None
+        inherited_engine = "enhanced" if engine == "original" else "original"
+        inherited_env = dict.fromkeys(("XG_ENGINE", "XG_ENGINE_PICK"), inherited_engine)
         launches, pairs, sources = [], [], []
 
         def child(command, *, env, stdout, cwd, **kwargs):
             self.assertEqual(env.get("XG_ENGINE"), expected_env)
-            self.assertEqual(env.get("XG_ENGINE_PICK"), expected_env)
+            self.assertNotIn("XG_ENGINE_PICK", env)
             self.assertEqual(Path(command[-2]), executables[cwd.parent.name])
             self.assertEqual(Path(command[-1]).name, Path(su.sc.DISCS["us1"]).name)
             launches.append(cwd.parent.name)
@@ -74,7 +76,7 @@ class EngineSelectionTest(TestCase):
 
         out = io.StringIO()
         with (
-            patch.dict(os.environ, {"XG_ENGINE": "caller", "XG_ENGINE_PICK": "caller"}),
+            patch.dict(os.environ, inherited_env),
             patch.dict(su._schemas, clear=True),
             patch.object(su.corpus, "find_cases", return_value=[case]),
             patch.object(su.corpus, "write_pad"),
@@ -89,8 +91,8 @@ class EngineSelectionTest(TestCase):
         ):
             pool.side_effect = lambda workers, **kwargs: ThreadPoolExecutor(workers)
             status = su.main([*args, "--work", str(work), "--report", str(report), "--jobs", "1"])
-            self.assertEqual(os.environ["XG_ENGINE"], "caller")
-            self.assertEqual(os.environ["XG_ENGINE_PICK"], "caller")
+            for name, value in inherited_env.items():
+                self.assertEqual(os.environ[name], value)
         if error:
             self.assertEqual(status, 1, out.getvalue())
             self.assertIn(error, out.getvalue())
@@ -120,6 +122,22 @@ class EngineSelectionTest(TestCase):
     def test_single_engine_default(self):
         self.fixed("enhanced", "enhanced")
 
+    def test_fixed_config_rejects_engine_without_aslr(self):
+        err = io.StringIO()
+        with (
+            patch.object(su, "site_findings") as scan,
+            patch.object(su, "untyped_sites") as sites,
+            patch.object(su.subprocess, "run") as launch,
+            redirect_stderr(err),
+        ):
+            with self.assertRaises(SystemExit) as failure:
+                su.main(["--config", "us-original", "--engine", "original"])
+        self.assertEqual(failure.exception.code, 2)
+        self.assertIn("give --engine once, with --aslr", err.getvalue())
+        scan.assert_not_called()
+        sites.assert_not_called()
+        launch.assert_not_called()
+
     def test_combined_aslr_selection(self):
         exe = self.build(self.root / "pie", "both")
         self.scan(["--aslr", str(exe.parent), "--engine", "enhanced"], "enhanced", dict.fromkeys(("a", "b"), exe), True)
@@ -127,6 +145,13 @@ class EngineSelectionTest(TestCase):
     def test_combined_aslr_missing_selection(self):
         exe = self.build(self.root / "pie", "both")
         self.scan(["--aslr", str(exe.parent)], None, {}, True, error="give --engine")
+
+    def test_aslr_single_engine_mismatch(self):
+        exe = self.build(self.root / "pie", "enhanced")
+        with patch.object(su, "site_findings") as scan:
+            self.scan(["--aslr", str(exe.parent), "--engine", "original"], "original", {}, False,
+                      error="0 configurations match; --aslr needs exactly one")
+        scan.assert_not_called()
 
     def test_combined_missing_selected_schema(self):
         exe = self.build(self.root / "pie", "both")
@@ -215,3 +240,7 @@ class EngineSelectionTest(TestCase):
         child.mkdir()
         (child / "state_schema.json.gz").write_bytes((build / "state_schema.json.gz").read_bytes())
         self.scan_sites(child, [], "original")
+
+
+if __name__ == "__main__":
+    main()

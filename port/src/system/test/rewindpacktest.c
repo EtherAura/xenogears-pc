@@ -14,6 +14,19 @@ void stateLateFinish(void) {}
 static const StateChunkRef* captureChunks;
 static int captureCount;
 static uint32_t captureVblank;
+static int dueCaptureEnabled;
+static int durationRestoreEnabled, durationRestoreCalls;
+static const uint8_t durationPayload[] = {1, 129, 3, 4};
+static const uint8_t durationClock[] = {110, 0, 0, 0};
+static struct {
+    int enabled, restores, presented, pumps, pausedFrames;
+    uint8_t livePayload[4];
+    struct {
+        uint8_t payload[4];
+        uint32_t vblank;
+        int restores;
+    } frames[3];
+} heldRewind;
 
 /* Define rewind.c's callees here, even when the fixtures never reach them, not
  * left to --gc-sections, because MinGW's ld resolves references from the
@@ -27,14 +40,36 @@ void cpuTimeBegin(int kind) { (void)kind; notReached("cpuTimeBegin"); }
 void cpuTimeEnd(int kind) { (void)kind; notReached("cpuTimeEnd"); }
 int cdBootDiscNumber(void) { if (!captureChunks) notReached("cdBootDiscNumber"); return 1; }
 uint64_t spuOutputDumpFrames(void) { if (!captureChunks) notReached("spuOutputDumpFrames"); return 0; }
-void spuOutputPause(int on) { (void)on; notReached("spuOutputPause"); }
+void spuOutputPause(int on) { (void)on; if (!heldRewind.enabled) notReached("spuOutputPause"); }
 uint32_t hwVSyncCount(void) { if (!captureChunks) notReached("hwVSyncCount"); return captureVblank; }
-void hwPausedFrame(void) { notReached("hwPausedFrame"); }
-void gpuPresentMenu(const char* shot) { (void)shot; notReached("gpuPresentMenu"); }
-void presentShowNote(const char* text) { (void)text; notReached("presentShowNote"); }
-SDL_Scancode padKey(int button, int slot) { (void)button; (void)slot; notReached("padKey"); return SDL_SCANCODE_UNKNOWN; }
-void padPumpEvents(void) { notReached("padPumpEvents"); }
-int stateAvailable(const char** why) { (void)why; notReached("stateAvailable"); return 0; }
+void hwPausedFrame(void) {
+    if (!heldRewind.enabled) notReached("hwPausedFrame");
+    heldRewind.pausedFrames++;
+}
+void gpuPresentMenu(const char* shot) {
+    (void)shot;
+    if (!heldRewind.enabled || heldRewind.presented == 3) notReached("gpuPresentMenu");
+    int i = heldRewind.presented++;
+    memcpy(heldRewind.frames[i].payload, heldRewind.livePayload, sizeof(heldRewind.livePayload));
+    heldRewind.frames[i].vblank = hwVSyncCount();
+    heldRewind.frames[i].restores = heldRewind.restores;
+}
+void presentShowNote(const char* text) { (void)text; if (!heldRewind.enabled) notReached("presentShowNote"); }
+SDL_Scancode padKey(int button, int slot) {
+    (void)button;
+    (void)slot;
+    if (!dueCaptureEnabled && !heldRewind.enabled) notReached("padKey");
+    return SDL_SCANCODE_UNKNOWN;
+}
+void padPumpEvents(void) {
+    if (!heldRewind.enabled) notReached("padPumpEvents");
+    heldRewind.pumps++;
+}
+int stateAvailable(const char** why) {
+    (void)why;
+    if (!dueCaptureEnabled && !heldRewind.enabled) notReached("stateAvailable");
+    return 1;
+}
 int stateListChunks(const StateChunkRef** chunks, int* count, int late) {
     if (!captureChunks || !late) notReached("stateListChunks");
     *chunks = captureChunks;
@@ -43,9 +78,29 @@ int stateListChunks(const StateChunkRef** chunks, int* count, int late) {
 }
 int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_t dumpFrames, char* why,
                        size_t whySize) {
-    (void)chunks; (void)count; (void)disc; (void)dumpFrames; (void)why; (void)whySize;
-    notReached("stateRestoreChunks");
-    return 0;
+    (void)disc; (void)dumpFrames; (void)why; (void)whySize;
+    if (heldRewind.enabled) {
+        if (count != 2 || chunks[0].size != sizeof(heldRewind.livePayload) || chunks[1].size != sizeof(uint32_t)) {
+            notReached("unexpected held rewind chunks");
+        }
+        memcpy(heldRewind.livePayload, chunks[0].data, sizeof(heldRewind.livePayload));
+        captureVblank = get32(chunks[1].data);
+        heldRewind.restores++;
+        return 1;
+    }
+    if (!durationRestoreEnabled) notReached("stateRestoreChunks");
+    durationRestoreCalls++;
+    if (count != 2 || hwVSyncCount() != 420) notReached("unexpected duration restore count or live clock");
+    const uint8_t* expected[] = {durationPayload, durationClock};
+    for (int i = 0; i < count; i++) {
+        if (chunks[i].tagLen != captureChunks[i].tagLen ||
+            memcmp(chunks[i].tag, captureChunks[i].tag, chunks[i].tagLen) ||
+            chunks[i].size != sizeof(durationClock) || memcmp(chunks[i].data, expected[i], chunks[i].size)) {
+            notReached("unexpected duration restore chunk");
+        }
+    }
+    captureVblank = get32(chunks[1].data);
+    return 1;
 }
 
 static int checkUnchangedCapture(void) {
@@ -380,6 +435,156 @@ static int checkIntervalResetAndDisable(void) {
     return 0;
 }
 
+static int checkDurationCapRestore(void) {
+    uint8_t payload[] = {0, 128, 3, 4};
+    uint8_t clock[4] = {0};
+    const StateChunkRef chunks[] = {
+        {.tag = "test.live", .tagLen = sizeof("test.live") - 1, .data = payload, .size = sizeof(payload)},
+        {.tag = "test.clock", .tagLen = sizeof("test.clock") - 1, .data = clock, .size = sizeof(clock)},
+    };
+    rewindReset();
+    CHECK(!packing.thread);
+    rewindSetSeconds(5);
+    rewindSetInterval(10);
+    rewindSetLanes(1);
+    rewindSetBudget(32);
+    captureChunks = chunks;
+    captureCount = 2;
+    for (int i = 0; i <= 32; i++) {
+        captureVblank = 100 + 10 * i;
+        payload[0] = (uint8_t)i;
+        payload[1] = (uint8_t)(128 + i);
+        clock[0] = (uint8_t)captureVblank;
+        clock[1] = (uint8_t)(captureVblank >> 8);
+        rewindServe(REWIND_CAPTURE);
+        rewindSettle();
+        if (i == 31) {
+            CHECK(ring.count == 31 && ring.s[ring.head].meta.vblank == 100);
+        }
+    }
+    CHECK(ring.count == 31 && ring.s[ring.head].meta.vblank == 110);
+    CHECK(img.bytes + ring.bytes < (32u << 20));
+    harness.parsed = 1;
+    harness.count = 1;
+    harness.next = 0;
+    harness.at[0] = 420;
+    harness.steps[0] = 32;
+    durationRestoreEnabled = 1;
+    durationRestoreCalls = 0;
+    /* The live clock stays at 420 until the restore applies the clock chunk. */
+    rewindServe(REWIND_BACK);
+    durationRestoreEnabled = 0;
+    CHECK(durationRestoreCalls == 1);
+    CHECK(img.meta.vblank == 110 && hwVSyncCount() == 110 && run.lastCapture == 110);
+    CHECK(ring.count == 0 && ring.bytes == 0);
+    Meta boundary = img.meta;
+    CHECK(!stepBack());
+    CHECK(img.valid && img.count == 2 && img.meta.vblank == boundary.vblank);
+    CHECK(img.meta.disc == boundary.disc && img.meta.dumpFrames == boundary.dumpFrames);
+    CHECK(img.c[0].size == sizeof(durationPayload) && img.c[1].size == sizeof(durationClock));
+    CHECK(!memcmp(img.c[0].data, durationPayload, sizeof(durationPayload)));
+    CHECK(!memcmp(img.c[1].data, durationClock, sizeof(durationClock)));
+    memset(&harness, 0, sizeof(harness));
+    captureChunks = NULL;
+    captureCount = 0;
+    return 0;
+}
+
+static int checkHeldRewindAtOldest(void) {
+    static const uint8_t payloads[][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}};
+    static const uint8_t clocks[][4] = {{100, 0, 0, 0}, {110, 0, 0, 0}};
+    StateChunkRef chunks[] = {
+        {.tag = "test.live", .tagLen = sizeof("test.live") - 1, .size = sizeof(payloads[0])},
+        {.tag = "test.clock", .tagLen = sizeof("test.clock") - 1, .size = sizeof(clocks[0])},
+    };
+    rewindReset();
+    CHECK(!packing.thread);
+    rewindSetOn(1);
+    captureChunks = chunks;
+    captureCount = 2;
+    for (int i = 0; i < 2; i++) {
+        chunks[0].data = payloads[i];
+        chunks[1].data = clocks[i];
+        captureVblank = get32(clocks[i]);
+        rewindServe(REWIND_CAPTURE);
+        rewindSettle();
+    }
+    CHECK(ring.count == 1);
+
+    harness.parsed = 1; /* Keep XG_REWIND_AT inactive. */
+    hold.read = 1;
+    hold.at = captureVblank;
+    hold.frames = 3;
+    heldRewind.enabled = 1;
+    captureVblank++;
+    int request = rewindWanted(hwVSyncCount());
+    CHECK(request == REWIND_BACK);
+    rewindServe(request);
+    heldRewind.enabled = 0;
+
+    CHECK(heldRewind.presented == 3 && heldRewind.pumps == 3 && heldRewind.pausedFrames == 3);
+    CHECK(heldRewind.restores == 2 && ring.count == 0);
+    static const int image[] = {1, 0, 0};
+    static const int restores[] = {1, 2, 2};
+    for (int i = 0; i < 3; i++) {
+        CHECK(!memcmp(heldRewind.frames[i].payload, payloads[image[i]], sizeof(payloads[0])));
+        CHECK(heldRewind.frames[i].vblank == get32(clocks[image[i]]));
+        CHECK(heldRewind.frames[i].restores == restores[i]);
+    }
+    memset(&hold, 0, sizeof(hold));
+    memset(&harness, 0, sizeof(harness));
+    captureChunks = NULL;
+    captureCount = 0;
+    return 0;
+}
+
+static int checkCaptureAtDueVblank(void) {
+    uint8_t payload = 0;
+    const StateChunkRef chunk = {
+        .tag = "test.live", .tagLen = sizeof("test.live") - 1,
+        .data = &payload, .size = sizeof(payload),
+    };
+    rewindReset();
+    CHECK(!packing.thread);
+    rewindSetOn(1);
+    rewindSetInterval(5);
+    captureChunks = &chunk;
+    captureCount = 1;
+    dueCaptureEnabled = 1;
+    /* Keep environment-driven rewind input out of the cadence check. */
+    harness.parsed = 1;
+    hold.read = 1;
+
+    /* Start off the five-vblank grid to measure from the baseline capture. */
+    captureVblank = 101;
+    int request = rewindWanted(hwVSyncCount());
+    CHECK(request == REWIND_CAPTURE);
+    rewindServe(request);
+    rewindSettle();
+    CHECK(run.lastCapture == 101);
+
+    captureVblank = 105;
+    request = rewindWanted(hwVSyncCount());
+    CHECK(request == 0);
+    CHECK(run.lastCapture == 101);
+
+    captureVblank = 106;
+    payload = 1;
+    request = rewindWanted(hwVSyncCount());
+    CHECK(request == REWIND_CAPTURE);
+    rewindServe(request);
+    rewindSettle();
+    CHECK(run.lastCapture == 106);
+
+    hold.read = 0;
+    harness.parsed = 0;
+    dueCaptureEnabled = 0;
+    captureChunks = NULL;
+    captureCount = 0;
+    captureVblank = 0;
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "sync")) SDL_setenv_unsafe("XG_REWIND_PACK_SYNC", "1", 1);
     CHECK(SDL_Init(0));
@@ -460,6 +665,9 @@ int main(int argc, char** argv) {
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkChangedChunkSet()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkCaptureAfterReset()) return 1;
     if (checkIntervalResetAndDisable()) return 1;
+    if (envTestFlag("XG_REWIND_PACK_SYNC") && checkDurationCapRestore()) return 1;
+    if (envTestFlag("XG_REWIND_PACK_SYNC") && checkHeldRewindAtOldest()) return 1;
+    if (envTestFlag("XG_REWIND_PACK_SYNC") && checkCaptureAtDueVblank()) return 1;
     rewindReset();
     /* Shutdown may encounter a just-started job and is idempotent before
      * SDL_Quit; the registered exit handler will run once more afterward. */

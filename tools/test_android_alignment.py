@@ -22,7 +22,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from check_android_alignment import readelf_aligns
+from check_android_alignment import READELF_TIMEOUT, check_apk, readelf_aligns
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK = ROOT / "tools/check_android_alignment.py"
@@ -134,6 +134,16 @@ class SyntheticTests(Case):
         }))
         self.assertNotIn("libother", out)
 
+    def test_other_abi_same_basename_ignored(self):
+        arm64_payload = b"arm64 fixture payload"
+        apk = self.apk({
+            "lib/arm64-v8a/libshared.so": arm64_payload,
+            "lib/x86_64/libshared.so": b"x86_64 fixture payload",
+        })
+        with patch("check_android_alignment.load_aligns", return_value=[0x4000]) as load_aligns:
+            self.assertEqual(check_apk(apk, readelf=None), [])
+        load_aligns.assert_called_once_with(arm64_payload)
+
     def test_empty_apk_fails(self):
         out = self.fails(self.apk({}))
         self.assertIn("no lib/arm64-v8a/*.so", out)
@@ -199,6 +209,15 @@ class SyntheticTests(Case):
 
 
 class ReadelfParserTests(unittest.TestCase):
+    def test_library_path_with_space_is_one_argument(self):
+        path = Path("build output/libfixture.so")
+        argv = ["llvm-readelf", "-lW", "build output/libfixture.so"]
+        stdout = "  LOAD  0x000000 0x0000000000000000 0x0000000000000000 0x000300 0x000300 R 0x4000\n"
+        result = subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
+        with patch("check_android_alignment.subprocess.run", return_value=result) as run:
+            self.assertEqual(readelf_aligns("llvm-readelf", path), [0x4000])
+        run.assert_called_once_with(argv, capture_output=True, text=True, timeout=READELF_TIMEOUT)
+
     def test_distinct_aligned_loads_in_order(self):
         stdout = """\
 Program Headers:

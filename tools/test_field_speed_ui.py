@@ -5,7 +5,7 @@ options table, port/src/ui/options.cpp) and that entry, CPU only, no window.
 
     python tools/test_field_speed_ui.py --ver us|jp [--build DIR]
 
-Two fixtures, built in <build>/fieldspeed-ui (removed when the run ends,
+Three fixtures, built in <build>/fieldspeed-ui (removed when the run ends,
 passed or failed):
 
   row       #includes options.cpp and sections.cpp whole and calls
@@ -13,10 +13,12 @@ passed or failed):
             opt::specRow as they are: the page's every row is laid out);
   registry  #includes options.cpp whole and drives opt::changed, the row
             reset (opt::finishPage over the row's keys) and opt::presetRows
-            (a preset chosen and applied, "Save my current setup"), and
+            (same-frame Apply, multi-frame Cancel and Apply, "Save my current setup"), and
             opt::resetAllRow (open, Cancel, Escape and confirm).
+  capture   #includes sections.cpp and exercises keyboard and gamepad capture
+            against the real pad.c bindings with separate INIs.
 
-Both link the game's fieldspeed.c, battlespeed.c, settings.c and gameplay.c,
+The speed fixtures link fieldspeed.c, battlespeed.c, settings.c and gameplay.c,
 so every value is read, set and saved by the real setters into a settings
 file of the run's own (XG_SETTINGS in the scratch directory), which this
 script reads back and hands to further processes.
@@ -41,10 +43,12 @@ What is not production code (the output lists it again):
   - fieldSpeedSetChosen and battleSpeedSetChosen are counted by ld --wrap
     and then run as they are.
   - The registry fixture pushes the row's keys into opt's rowsNow (what
-    opt::row does in a real page) and puts `asking` back to -1 between
-    presets (the popup closing). For bulk reset it seeds the open Reset
+    opt::row does in a real page) and tracks modal visibility across frames
+    from the widget's open and close calls. For bulk reset it seeds the open Reset
     group, reads the dialogue source through an INI-backed getter stub,
     and counts calls to the dialogue setter stub.
+    The noncompact preset check captures the built-in rows' selection and
+    status text, with INI-backed adapters for the subsystem state it changes.
 
 Negative controls: the same fixture over a copy of the production file with
 one change must build, run to the end, and fail a named behavioural check
@@ -83,10 +87,13 @@ HAND_STUBS = {
     "row": "skin::beginCombo, skin::comboItem, skin::endCombo (the scripted dropdown, Field speed's only), "
            "ImGui::BeginTable (true), ImGui::TextUnformatted (the labels), ImGui::GetStyle (zeroed), menu::hint and "
            "menu::overrideNote (Field speed's kept), menu::scale, l10nText (English)",
-    "registry": "ImGui::BeginCombo, Selectable, Button, GetIO (presets), OpenPopup, BeginPopupModal, CloseCurrentPopup, "
+    "registry": "ImGui::BeginCombo, Selectable, Text, TextUnformatted, Button, GetIO (presets), "
+                "OpenPopup, BeginPopupModal, CloseCurrentPopup, "
                 "BeginDisabled, EndDisabled, IsKeyPressed, GetCursorScreenPos (bulk reset), "
+                "engine, aspect, vertical framing and Speedup settings adapters, "
                 "gameTextSource and gameTextSetSource (dialogue), GImGui (zeroed), menu::hint, "
                 "menu::textLines, menu::scale, l10nText (English)",
+    "capture": "menu::scale and l10nText (English), from the common harness",
 }
 LABELS = [("Off", 0), ("1x", 1), ("2x", 2), ("4x", 4)]
 PRESETS = ["Faithful", "Enhanced 60 Hz", "Performance", "Streaming"]
@@ -182,23 +189,26 @@ int main(int argc, char** argv) {
 }
 """
 
-REGISTRY_FX = COMMON + r"""
+INI_READER = r"""
 #include <fstream>
 #include <iterator>
-
-static struct {
-    const char* pick;
-    const char* resetAction;
-    bool apply, save, resetShown, iniUnchanged, disabled;
-    std::string lines;
-} fx;
-static bool resetPopupOpen;
-static int dialogueSets;
 
 static std::string iniBytes() {
     std::ifstream ini(getenv("XG_SETTINGS"), std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(ini), std::istreambuf_iterator<char>());
 }
+"""
+
+REGISTRY_FX = COMMON + INI_READER + r"""
+static struct {
+    const char* pick;
+    const char* resetAction;
+    bool apply, cancel, save, presetShown, resetShown, iniUnchanged, disabled;
+    bool capturePresetRows, awaitingPresetStatus;
+    std::string lines, presetRows;
+} fx;
+static bool presetPopupOpen, resetPopupOpen;
+static int dialogueSets;
 
 int gameTextSource(int category) {
     const char* source = category == GT_DIALOGUE ? settingsGet("text_dialogue") : nullptr;
@@ -208,15 +218,57 @@ void gameTextSetSource(int category, int, const char*) {
     if (category == GT_DIALOGUE) dialogueSets++;
 }
 
+// Keep the settings touched by this scenario observable without starting
+// the engine or presentation subsystems.
+int engineSetting() {
+    const char* value = settingsGet("engine");
+    if (!value) return -1;
+    return strcmp(value, "enhanced") == 0 ? ENGINE_ENHANCED : ENGINE_ORIGINAL;
+}
+void engineSetSetting(int v) {
+    settingsSet("engine", v == ENGINE_ENHANCED ? "enhanced" : "original");
+}
+const char* presentAspectText() {
+    const char* value = settingsGet("aspect");
+    return value ? value : "4:3tv";
+}
+int presentSetAspectText(const char* v) { settingsSet("aspect", v); return 1; }
+int presentExpandedVertical() { return settingsInt("expanded_vertical", 0); }
+void presentSetExpandedVertical(int v) { settingsSetInt("expanded_vertical", v); }
+int speedupEnabled() { return settingsInt("speedup", 0); }
+void speedupSetEnabled(int v) { settingsSetInt("speedup", v); }
+
 namespace ImGui {
 void BeginDisabled(bool disabled) { fx.disabled = disabled; }
 void EndDisabled() { fx.disabled = false; }
 bool BeginCombo(const char*, const char*, ImGuiComboFlags) { return true; }
-bool Selectable(const char* label, bool, ImGuiSelectableFlags, const ImVec2&) {
+bool Selectable(const char* label, bool selected, ImGuiSelectableFlags, const ImVec2&) {
+    if (fx.capturePresetRows) {
+        if (!fx.presetRows.empty()) fx.presetRows += ";";
+        fx.presetRows += label;
+        fx.presetRows += selected ? "|1|" : "|0|";
+        fx.awaitingPresetStatus = true;
+    }
     return fx.pick != nullptr && strcmp(label, fx.pick) == 0;
 }
+void TextUnformatted(const char* text, const char* end) {
+    if (fx.awaitingPresetStatus) {
+        fx.presetRows.append(text, end ? end - text : strlen(text));
+        fx.awaitingPresetStatus = false;
+    }
+}
+void Text(const char* fmt, ...) {
+    if (!fx.awaitingPresetStatus) return;
+    char text[128];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof text, fmt, ap);
+    va_end(ap);
+    TextUnformatted(text);
+}
 bool Button(const char* label, const ImVec2&) {
-    if (strcmp(label, "Apply") == 0) return fx.apply;
+    if (strcmp(label, "Apply") == 0) return fx.presetShown && !fx.disabled && fx.apply;
+    if (strcmp(label, "Cancel") == 0 && fx.presetShown) return fx.cancel;
     if (strncmp(label, "Save my current setup", 21) == 0) return fx.save;
     if (fx.resetAction != nullptr) {
         if (strcmp(label, "Reset all to defaults") == 0) return !fx.disabled && strcmp(fx.resetAction, "open") == 0;
@@ -228,15 +280,18 @@ bool Button(const char* label, const ImVec2&) {
     return false;
 }
 bool OpenPopup(const char* id, ImGuiPopupFlags) {
-    if (strcmp(id, "##resetallask") != 0) return false;
-    resetPopupOpen = true;
+    if (strcmp(id, "##presetask") == 0) presetPopupOpen = true;
+    else if (strcmp(id, "##resetallask") == 0) resetPopupOpen = true;
+    else return false;
     return true;
 }
 bool BeginPopupModal(const char* id, bool*, ImGuiWindowFlags) {
     if (strcmp(id, "##resetallask") == 0) return fx.resetShown = resetPopupOpen;
-    return fx.pick != nullptr && menu::opt::asking >= 0;
+    if (strcmp(id, "##presetask") == 0) return fx.presetShown = presetPopupOpen;
+    return false;
 }
 void CloseCurrentPopup() {
+    if (fx.presetShown) presetPopupOpen = false;
     if (fx.resetShown) resetPopupOpen = false;
 }
 bool IsKeyPressed(ImGuiKey key, bool) {
@@ -262,10 +317,11 @@ int main(int argc, char** argv) {
         const char* op = argv[a];
         const char* arg = strchr(op, '=') ? strchr(op, '=') + 1 : "";
         int result = 0;
+        int latency = -1, latencyMax = -1;
+        bool revisionUnchanged = false;
         fx = {};
         fieldSets = battleSets = dialogueSets = 0;
         fieldLast = -1;
-        menu::opt::asking = -1;
         if (strncmp(op, "rowreset=", 9) == 0) {
             menu::opt::rowsNow.clear();
             menu::opt::rowsNow.push_back({0.0f, 0.0f, menu::opt::specsOf(arg)});
@@ -275,9 +331,25 @@ int main(int argc, char** argv) {
             fx.apply = true;
             menu::opt::presetRows();
             result = menu::opt::asking;
+        } else if (strncmp(op, "presetframe=", 12) == 0) {
+            fx.cancel = strcmp(arg, "cancel") == 0;
+            fx.apply = strcmp(arg, "apply") == 0;
+            if (!fx.cancel && !fx.apply && strcmp(arg, "idle") != 0) fx.pick = arg;
+            // Load the synthetic INI before taking the revision baseline.
+            settingsInt("audio_latency", -1);
+            unsigned revision = settingsRevision();
+            menu::opt::presetRows();
+            latency = settingsInt("audio_latency", -1);
+            latencyMax = settingsInt("audio_latency_max", -1);
+            revisionUnchanged = settingsRevision() == revision;
+            fx.iniUnchanged = iniBytes() == originalIni;
         } else if (strcmp(op, "savemine") == 0) {
             fx.save = true;
             menu::opt::presetRows();
+        } else if (strcmp(op, "presetrows") == 0 || strcmp(op, "originalframing") == 0) {
+            if (strcmp(op, "originalframing") == 0) settingsSetInt("expanded_vertical", 0);
+            fx.capturePresetRows = true;
+            menu::opt::presetRows(false);
         } else if (strncmp(op, "bulkreset=", 10) == 0) {
             fx.resetAction = arg;
             menu::opt::rowsNow.clear();
@@ -295,11 +367,131 @@ int main(int argc, char** argv) {
         }
         printf("op\top=%s\tresult=%d\tfound=%d\tlabel=%s\tnames=%s\tdefault=%s\tchangedF=%d\tchangedB=%d\tfield=%d\t"
                "battle=%d\tfieldSets=%d\tfieldLast=%d\tbattleSets=%d\tdialogueSets=%d\tchangedDialogue=%d\t"
-               "resetShown=%d\tresetOpen=%d\tiniUnchanged=%d\tlines=%s\n",
+               "resetShown=%d\tresetOpen=%d\tpresetShown=%d\tpresetOpen=%d\tlatency=%d\tlatencyMax=%d\t"
+               "revisionUnchanged=%d\tiniUnchanged=%d\tlines=%s\tpresetRows=%s\n",
                op, result, s != nullptr, label.c_str(), names.c_str(), def.c_str(), menu::opt::changed("field_speed"),
                menu::opt::changed("battle_speed"), fieldSpeedChosen(), battleSpeedChosen(), fieldSets, fieldLast,
                battleSets, dialogueSets, menu::opt::changed("text_dialogue"), fx.resetShown, resetPopupOpen,
-               fx.iniUnchanged, fx.lines.c_str());
+               fx.presetShown, presetPopupOpen, latency, latencyMax, revisionUnchanged,
+               fx.iniUnchanged, fx.lines.c_str(), fx.presetRows.c_str());
+    }
+    stubsOut();
+    return 0;
+}
+"""
+
+CAPTURE_FX = COMMON + INI_READER + r"""
+static int captureGamepadProfile(int cross) {
+    if (!SDL_Init(SDL_INIT_GAMEPAD)) {
+        fprintf(stderr, "gamepad capture: SDL_Init: %s\n", SDL_GetError());
+        return 2;
+    }
+    SDL_JoystickID ids[2] = {};
+    char guids[2][33] = {};
+    for (int profile = 0; profile < 2; profile++) {
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.vendor_id = 0x1234;
+        desc.product_id = 1 + profile;
+        desc.name = "Capture fixture";
+        ids[profile] = SDL_AttachVirtualJoystick(&desc);
+        if (!ids[profile]) {
+            fprintf(stderr, "gamepad capture: SDL_AttachVirtualJoystick: %s\n", SDL_GetError());
+            SDL_Quit();
+            return 2;
+        }
+        SDL_GUIDToString(SDL_GetJoystickGUIDForID(ids[profile]), guids[profile], sizeof(guids[profile]));
+        SDL_Event added = {};
+        added.type = SDL_EVENT_GAMEPAD_ADDED;
+        added.gdevice.which = ids[profile];
+        padDeviceEvent(&added);
+    }
+
+    const bool distinctProfiles = ids[0] != ids[1] && strcmp(guids[0], guids[1]) != 0
+        && padProfileDevice(0) == ids[0] && padProfileDevice(1) == ids[1];
+    int original[2][PAD_BUTTONS];
+    for (int profile = 0; profile < 2; profile++) {
+        padSelectProfile(profile);
+        for (int b = 0; b < PAD_BUTTONS; b++) original[profile][b] = padGamepadInput(b);
+    }
+    padSelectProfile(0);
+    const int startedOn = padProfilePort();
+    menu::startCapture(true, cross, 0);
+    const bool opened = menu::capturing();
+    padSelectProfile(1);
+    const int selectedForDelivery = padProfilePort();
+    SDL_Event press = {};
+    press.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    press.gbutton.which = ids[0];
+    press.gbutton.button = SDL_GAMEPAD_BUTTON_MISC1;
+    const bool consumed = menu::captureEvent(&press);
+    const bool active = menu::capturing();
+
+    padSelectProfile(0);
+    const int bound = padGamepadInput(cross);
+    bool othersUnchanged = true;
+    for (int b = 0; b < PAD_BUTTONS; b++) {
+        if (b != cross && padGamepadInput(b) != original[0][b]) othersUnchanged = false;
+    }
+    padSelectProfile(1);
+    bool secondUnchanged = true;
+    for (int b = 0; b < PAD_BUTTONS; b++) {
+        if (padGamepadInput(b) != original[1][b]) secondUnchanged = false;
+    }
+    printf("op\top=gamepad-profile-switch\tdistinctProfiles=%d\tstartedOn=%d\topened=%d\tselectedForDelivery=%d\t"
+           "consumed=%d\tactive=%d\tcrossWasSouth=%d\tcrossIsMisc1=%d\tothersUnchanged=%d\tsecondUnchanged=%d\n",
+           distinctProfiles, startedOn, opened, selectedForDelivery, consumed, active,
+           original[0][cross] == SDL_GAMEPAD_BUTTON_SOUTH, bound == SDL_GAMEPAD_BUTTON_MISC1,
+           othersUnchanged, secondUnchanged);
+    SDL_Quit();
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    int cross = -1, circle = -1;
+    SDL_Scancode original[PAD_BUTTONS][PAD_KEYS];
+    for (int b = 0; b < PAD_BUTTONS; b++) {
+        if (strcmp(padButtonName(b), "cross") == 0) cross = b;
+        if (strcmp(padButtonName(b), "circle") == 0) circle = b;
+        for (int k = 0; k < PAD_KEYS; k++) original[b][k] = padKey(b, k);
+    }
+    if (cross < 0 || circle < 0) return 2;
+    if (argc == 2 && strcmp(argv[1], "gamepad-profile-switch") == 0) {
+        const int result = captureGamepadProfile(cross);
+        stubsOut();
+        return result;
+    }
+
+    const std::string originalIni = iniBytes();
+    for (int a = 1; a < argc; a++) {
+        const char* op = argv[a];
+        bool consumed = false;
+        if (strcmp(op, "open") == 0) {
+            menu::startCapture(false, cross, 1);
+        } else {
+            SDL_Event event = {};
+            event.type = SDL_EVENT_KEY_DOWN;
+            if (strcmp(op, "F1") == 0) event.key.scancode = SDL_SCANCODE_F1;
+            else if (strcmp(op, "Escape") == 0) event.key.scancode = SDL_SCANCODE_ESCAPE;
+            else if (strcmp(op, "B") == 0) event.key.scancode = SDL_SCANCODE_B;
+            else return 2;
+            consumed = menu::captureEvent(&event);
+        }
+        bool othersUnchanged = true;
+        for (int b = 0; b < PAD_BUTTONS; b++) {
+            for (int k = 0; k < PAD_KEYS; k++) {
+                if (b == cross && k == 1) continue;
+                if (padKey(b, k) != original[b][k]) othersUnchanged = false;
+            }
+        }
+        printf("op\top=%s\tconsumed=%d\tactive=%d\tcrossFirst=%s\tcrossSecond=%s\tcircleFirst=%s\t"
+               "othersUnchanged=%d\tiniUnchanged=%d\n",
+               op, consumed, menu::capturing(), SDL_GetScancodeName(padKey(cross, 0)),
+               SDL_GetScancodeName(padKey(cross, 1)), SDL_GetScancodeName(padKey(circle, 0)),
+               othersUnchanged, iniBytes() == originalIni);
     }
     stubsOut();
     return 0;
@@ -307,8 +499,8 @@ int main(int argc, char** argv) {
 """
 
 # Each fixture's program and the production files it #includes, in order (tools/test_options_table.py adds its own).
-TEMPLATES = {"row": ROW_FX, "registry": REGISTRY_FX}
-SOURCES = {"row": [OPTIONS, SECTIONS], "registry": [OPTIONS]}
+TEMPLATES = {"row": ROW_FX, "registry": REGISTRY_FX, "capture": CAPTURE_FX}
+SOURCES = {"row": [OPTIONS, SECTIONS], "registry": [OPTIONS], "capture": [SECTIONS]}
 
 # name, fixture, file, the text as it is, the text instead, a check that must fail
 MUTANTS = [
@@ -418,7 +610,7 @@ class Fixtures:
 
 # ---- running a fixture -------------------------------------------------------------------------
 
-reached: dict[str, set[str]] = {"row": set(), "registry": set()}
+reached: dict[str, set[str]] = {kind: set() for kind in TEMPLATES}
 
 
 def play(exe: Path, ini: Path, args: list[str], kind: str | None = None, **env: str) -> list[dict[str, str]]:
@@ -579,6 +771,58 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
           "registry: applying resaved My setup lists Field speed: 1x -> 4x, sets field once to 4x and leaves battle at 2x",
           f"{r}; file field_speed={k.get('field_speed')}, battle_speed={k.get('battle_speed')}")
 
+    omitted_ini = work / "preset-mine-omitted.ini"
+    # Unlike the saved snapshots above, this one omits battle_speed entirely.
+    omitted_ini.write_text("field_speed=4\nbattle_speed=2\npreset_mine=field_speed=2\n")
+    r = play(exe, omitted_ini, ["preset=My setup"], kind)[0]
+    change_lines = [line for line in r["lines"].split(";") if " -> " in line]
+    check(r["presetShown"] == "1" and change_lines == ["Field speed: 4x -> 2x"],
+          "registry: My setup confirmation lists only Field speed: 4x -> 2x when battle_speed is omitted",
+          r["lines"])
+    k = keys(omitted_ini)
+    check(num(r, "field", "fieldSets", "fieldLast", "battle", "battleSets") == (2, 1, 2, 2, 0)
+          and k.get("field_speed") == "2" and k.get("battle_speed") == "2",
+          "registry: applying My setup sets field once to 2x and leaves the omitted battle speed at 2x",
+          f"{r}; file field_speed={k.get('field_speed')}, battle_speed={k.get('battle_speed')}")
+
+    ini = work / "preset-cancel.ini"
+    ini.write_bytes(b"# preset cancel fixture\naudio_latency=80\naudio_latency_max=250\nother_key=kept\n")
+    faithful, cancelled, idle, streaming, applied = play(
+        exe, ini, ["presetframe=" + frame for frame in ("Faithful", "cancel", "idle", "Streaming", "apply")], kind)
+    check(num(faithful, "presetShown", "presetOpen") == (1, 1)
+          and "Latency: 80 ms -> 40 ms" in faithful["lines"].split(";"),
+          "registry: Faithful opens and previews Latency: 80 ms -> 40 ms", str(faithful))
+    check(num(cancelled, "presetShown", "presetOpen") == (1, 0) and num(idle, "presetShown", "presetOpen") == (0, 0),
+          "registry: Cancel closes the Faithful popup and it stays closed on the idle frame", f"{cancelled}; {idle}")
+    check(num(streaming, "presetShown", "presetOpen") == (1, 1)
+          and "Latency: 80 ms -> 100 ms" in streaming["lines"].split(";"),
+          "registry: Streaming opens and previews Latency: 80 ms -> 100 ms after cancelling Faithful", str(streaming))
+    for frame in (faithful, cancelled, idle, streaming):
+        check(num(frame, "latency", "latencyMax", "revisionUnchanged", "iniUnchanged") == (80, 250, 1, 1),
+              f"registry: {frame['op']} leaves live latency, the settings revision and the INI bytes unchanged", str(frame))
+    k = keys(ini)
+    check(num(applied, "presetShown", "presetOpen", "latency", "latencyMax") == (1, 0, 100, 250)
+          and k.get("audio_latency") == "100" and k.get("audio_latency_max") == "250" and k.get("other_key") == "kept",
+          "registry: Apply closes the Streaming popup and saves 100 ms, keeping the 250 ms ceiling and other_key",
+          f"{applied}; INI {k}")
+
+    ini = work / "preset-active.ini"
+    ini.write_text("expanded_vertical=0\n")
+    applied, crisp, reframed = play(
+        exe, ini, ["preset=Crisp Widescreen", "presetrows", "originalframing"], kind)
+    check(num(applied, "presetShown", "presetOpen") == (1, 0)
+          and "Vertical framing: Original -> Expanded" in applied["lines"].split(";"),
+          "registry: applying Crisp Widescreen previews the framing change and closes the confirmation", str(applied))
+    for frame, active, inactive, count in (
+        (crisp, "Crisp Widescreen", "Enhanced 60 Hz", "(0 changes)"),
+        (reframed, "Enhanced 60 Hz", "Crisp Widescreen", "(1 change)"),
+    ):
+        rows = [row.split("|") for row in frame["presetRows"].split(";") if row]
+        check([row for row in rows if row[1:2] == ["1"] or row[2:] == ["Active"]] == [[active, "1", "Active"]]
+              and [row for row in rows if row[0] == inactive] == [[inactive, "0", count]],
+              f"registry: {frame['op']} shows only {active} selected and Active, with {inactive} showing {count}",
+              frame["presetRows"])
+
     ini = work / "bulk-reset.ini"
     ini.write_bytes(b"# bulk reset fixture\nfield_speed=4\ntext_dialogue=other\n")
     actions = (("cancel", "Cancel"), ("escape", "Escape"), ("confirm", "Reset all"))
@@ -607,6 +851,40 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
                   and k.get("field_speed") == "0" and k.get("text_dialogue") == "other",
                   "registry: Reset all calls fieldSpeedSetChosen(0) once and saves field_speed=0, "
                   "leaving text_dialogue=other without calling its setter", f"{acted}; {closed}; INI {k}")
+
+
+def capture_checks(exe: Path, work: Path, check) -> None:
+    ini = work / "capture.ini"
+    original = b"# keyboard capture fixture\nkey_cross=X,V\nkey_circle=C\n"
+    ini.write_bytes(original)
+    opened, reserved, cancelled, reopened, bound = play(
+        exe, ini, ["open", "F1", "Escape", "open", "B"], "capture")
+    for frame, active, consumed, label in (
+        (opened, 1, 0, "opening the second Cross slot"),
+        (reserved, 1, 1, "F1"),
+        (cancelled, 0, 1, "Escape"),
+        (reopened, 1, 0, "reopening the second Cross slot"),
+    ):
+        check(num(frame, "active", "consumed", "othersUnchanged", "iniUnchanged") == (active, consumed, 1, 1)
+              and (frame["crossFirst"], frame["crossSecond"], frame["circleFirst"]) == ("X", "V", "C"),
+              f"capture: {label} leaves capture {'active' if active else 'closed'}"
+              f"{' and consumes the event' if consumed else ''}, preserving the live bindings and INI", str(frame))
+    saved = ini.read_bytes()
+    check(num(bound, "active", "consumed", "othersUnchanged") == (0, 1, 1)
+          and (bound["crossFirst"], bound["crossSecond"], bound["circleFirst"]) == ("X", "B", "C")
+          and saved == original.replace(b"key_cross=X,V", b"key_cross=X,B"),
+          "capture: B is consumed and closes capture, changing only Cross's second slot in memory and on disk",
+          f"{bound}; INI {saved!r}")
+
+    gamepad_ini = work / "capture-gamepad.ini"
+    switched, = play(exe, gamepad_ini, ["gamepad-profile-switch"], "capture")
+    check(num(switched, "distinctProfiles", "startedOn", "opened", "selectedForDelivery") == (1, 0, 1, 1),
+          "capture: two connected virtual gamepads have distinct GUIDs and instance IDs; "
+          "Cross capture opens on profile 0 before selecting profile 1", str(switched))
+    check(num(switched, "consumed", "active", "crossWasSouth", "crossIsMisc1",
+              "othersUnchanged", "secondUnchanged") == (1, 0, 1, 1, 1, 1),
+          "capture: profile 0's Misc 1 press is consumed and closes the bind prompt, "
+          "changing only profile 0's Cross from South to Misc 1", str(switched))
 
 
 def main() -> int:
@@ -645,7 +923,16 @@ def main() -> int:
         registry, n = fixtures.build("registry", "registry")
         print(f"      registry fixture: production options.cpp, {n} generated stubs; by hand: {HAND_STUBS['registry']}")
         registry_checks(registry, work, check, "registry", row_keys)
-        for kind in ("row", "registry"):
+        pad = ROOT / "port/src/system/pad.c"
+        cmd, line = statement(build_dir, "platform", pad)
+        print(f"      flags  {line}")
+        pad_obj = work / "pad.c.o"
+        fixtures.compile(cmd, pad, pad_obj)
+        capture, n = fixtures.build("capture", "capture", extra_objects=(pad_obj,))
+        print(f"      capture fixture: production sections.cpp, pad.c and settings.c, {n} generated stubs; "
+              f"by hand: {HAND_STUBS['capture']}")
+        capture_checks(capture, work, check)
+        for kind in ("row", "registry", "capture"):
             print(f"      generated stubs that ran in the {kind} fixture ({len(reached[kind])}, each returned 0): "
                   + " ".join(sorted(reached[kind])))
 

@@ -84,6 +84,25 @@ class Check(Base):
     def test_whole(self):
         self.assertEqual(self.problems(), [])
 
+    def test_check_reports_all_problems(self):
+        (self.tools / "test_fail.py").unlink()
+        self.manifest.write_text(MANIFEST.replace('file = "test_ok.py"', 'file = "test_ok.py"\nneeds = ["discs"]'))
+        stdout = io.StringIO()
+        with (mock.patch.object(T, "TOOLS", self.tools),
+              mock.patch.object(T, "MANIFEST", self.manifest),
+              mock.patch.object(sys, "argv", ["tool_tests.py", "--check"]),
+              contextlib.redirect_stdout(stdout)):
+            code = T.main()
+
+        self.assertEqual(code, 2)
+        lines = stdout.getvalue().splitlines()
+        self.assertCountEqual([line.strip() for line in lines[:-1]], [
+            "test_fail (test_fail.py): no tools/test_fail.py (an entry of a file that is gone, or one to mark private)",
+            "test_ok (test_ok.py): unknown need(s) discs",
+        ])
+        self.assertTrue(lines[-1].startswith("tool-manifest: "), lines[-1])
+        self.assertTrue(lines[-1].endswith("2 problem(s)"), lines[-1])
+
     def test_load_names(self):
         self.manifest.write_text("""
 [[test]]
@@ -103,8 +122,12 @@ name = "test_ok_variant"
                                            "or waive it with why)"])
 
     def test_an_entry_without_its_file_unless_private(self):
-        extra = '[[test]]\nfile = "test_gone.py"\nrun = "tool-tests"\n'
-        self.assertEqual(len(self.problems(extra)), 1)
+        extra = '[[test]]\nfile = "test_gone.py"\nname = "stale_registration"\nrun = "tool-tests"\n'
+        problems = self.problems(extra)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("stale_registration", problems[0])
+        self.assertIn("test_gone.py", problems[0])
+        self.assertNotIn("test_ok.py", problems[0])
         self.assertEqual(self.problems(extra + "private = true\n"), [])
 
     def test_wiring_that_is_not_true(self):
@@ -128,6 +151,13 @@ name = "test_ok_variant"
                 "          for t in beetle build_release \\\n                   pc_link; do\n"
                 "            echo \"::group::tools/test_$t.py\"\n            python3 \"tools/test_$t.py\" || rc=1\n")
         self.assertEqual(T.ci_list(text), {"beetle", "build_release", "pc_link"})
+
+    def test_gpu_entries_cannot_join_parallel_groups(self):
+        self.manifest.write_text(MANIFEST.replace('needs = ["gpu", "build"]',
+                                                  'needs = ["gpu", "build"]\nparallel_group = "group"'))
+        self.assertEqual(T.check(T.load(self.manifest), self.tools), [
+            "test_gpu (test_gpu.py): parallel_group needs a name and a CPU-only tool-tests entry",
+        ])
 
 
 class Runner(Base):
@@ -163,6 +193,27 @@ class Runner(Base):
         code, lines = self.main("-k", "quiet")
         self.assertEqual(code, 1)
 
+    def test_list_filter(self):
+        self.manifest.write_text(
+            MANIFEST.replace('file = "test_args.py"', 'file = "test_args.py"\nname = "inventory_args"')
+                    .replace('file = "test_gpu.py"', 'file = "test_gpu.py"\nname = "inventory_gpu"')
+                    .replace('file = "test_deps.py"', 'file = "test_deps.py"\nname = "inventory_gate"')
+        )
+        build = Path(self.tmp.name) / "none"
+        with (mock.patch.object(T, "missing_needs") as missing_needs,
+              mock.patch.object(T, "folder_lock") as folder_lock,
+              mock.patch.object(T.subprocess, "run") as run):
+            code, lines = self.main("--list", "-k", "inventory_", "--no-gpu", "--build", str(build))
+
+        self.assertEqual(code, 0)
+        self.assertEqual([" ".join(line.split()) for line in lines], [
+            "inventory_args test_args.py --scratch x {scratch}",
+            "inventory_gpu test_gpu.py [needs gpu, build]",
+        ])
+        missing_needs.assert_not_called()
+        folder_lock.assert_not_called()
+        run.assert_not_called()
+
     def test_filtered_failure_with_blocked_entry(self):
         self.manifest.write_text(
             MANIFEST.replace('file = "test_fail.py"', 'file = "test_fail.py"\nname = "selected_fail"')
@@ -185,9 +236,107 @@ class Runner(Base):
         self.assertEqual(lines[-1], "tool-tests: 1 run, 0 ok, 1 failed, 0 known, 1 skipped; 2 run by a gate or the "
                                     "port tests, 1 waived")
 
+    def test_shared_script_keeps_named_logs(self):
+        self.manifest.write_text("""\
+[[test]]
+file = "test_ok.py"
+name = "shared_first"
+run = "tool-tests"
+args = ["first-marker"]
+
+[[test]]
+file = "test_ok.py"
+name = "shared_second"
+run = "tool-tests"
+args = ["second-marker"]
+""")
+        (self.tools / "test_ok.py").write_text("import sys\nmarker, = sys.argv[1:]\nprint(marker)\n")
+        out = Path(self.tmp.name) / "out"
+
+        code, lines = self.main()
+
+        self.assertEqual(code, 0, lines)
+        rows = lines[1:-1]
+        self.assertEqual(len(rows), 2, lines)
+        self.assertRegex(rows[0], r"^\s*ok\s+shared_first\s+first-marker \(\d+\.\d+s\)$")
+        self.assertRegex(rows[1], r"^\s*ok\s+shared_second\s+second-marker \(\d+\.\d+s\)$")
+        first_log = out / "shared_first.log"
+        second_log = out / "shared_second.log"
+        self.assertCountEqual(out.rglob("*.log"), [first_log, second_log])
+        self.assertEqual(first_log.read_bytes(), b"first-marker\n")
+        self.assertEqual(second_log.read_bytes(), b"second-marker\n")
+
     def test_the_check_option(self):
         code, lines = self.main("--check")
         self.assertEqual(code, 0, lines)
+
+    def test_check_rejects_cross_file_effective_name_collision(self):
+        self.manifest.write_text(
+            MANIFEST.replace('file = "test_fail.py"', 'file = "test_fail.py"\nname = "test_ok"')
+        )
+        code, lines = self.main("--check")
+
+        self.assertEqual(code, 1, lines)
+        self.assertTrue(any("test_ok (test_fail.py)" in line and "a second entry of this name" in line
+                            for line in lines), lines)
+
+    def test_parallel_group_shares_budget_and_reports_in_order(self):
+        root = Path(self.tmp.name)
+        for build in (root / "us", root / "jp"):
+            build.mkdir()
+            (build / "CMakeCache.txt").touch()
+        self.manifest.write_text("""\
+[[test]]
+file = "test_ok.py"
+run = "tool-tests"
+needs = ["build"]
+parallel_group = "regional"
+args = ["us"]
+[[test]]
+file = "test_ok.py"
+name = "test_fail"
+run = "tool-tests"
+needs = ["build-jp"]
+parallel_group = "regional"
+args = ["jp"]
+""")
+        (self.tools / "test_ok.py").write_text("""\
+import os
+import sys
+import time
+from pathlib import Path
+
+assert (os.environ["XG_YIELD_JOBS"], os.environ["CMAKE_BUILD_PARALLEL_LEVEL"], os.environ["MAKEFLAGS"]) == (
+    "2", "2", "-j2")
+region = sys.argv[1]
+peer = {"us": "jp", "jp": "us"}[region]
+root = Path(__file__).parent
+(root / region).touch()
+deadline = time.monotonic() + 5
+while not (root / peer).is_file():
+    if time.monotonic() >= deadline:
+        sys.exit("parallel fixture did not start its peer")
+    time.sleep(0.01)
+print("both started")
+sys.exit(int(region == "jp"))
+""")
+        with mock.patch.dict("os.environ", {"XG_YIELD_JOBS": "4"}):
+            code, lines = self.main("--build", str(root / "us"), "--build-jp", str(root / "jp"))
+        self.assertEqual(code, 1, lines)
+        self.assertEqual([line.split()[:2] for line in lines[1:-1]], [["ok", "test_ok"], ["FAIL", "test_fail"]])
+        self.assertIn("exit 1: both started", lines[2])
+
+    def test_an_aliased_build_folder_runs_the_group_in_order(self):
+        entries = [{"name": region, "needs": [need], "parallel_group": "regional"}
+                   for region, need in (("us", "build"), ("jp", "build-jp"))]
+        from argparse import Namespace
+        args = Namespace(build=self.tools, build_jp=self.tools)
+        with (mock.patch.dict("os.environ", {"XG_YIELD_JOBS": "4"}),
+              mock.patch.object(T, "ThreadPoolExecutor") as pool,
+              mock.patch.object(T, "verdict", return_value=("ok", "done")) as verdict):
+            self.assertEqual(list(T.run_groups(entries, args)), [(e, ("ok", "done")) for e in entries])
+        pool.assert_not_called()
+        self.assertEqual(verdict.call_args_list, [mock.call(e, args) for e in entries])
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+import apply_names
 import map_versions
 import share_symbols
 
@@ -30,6 +31,33 @@ def write_asm(directory, start, names):
             )
         lines.append(f"endlabel {name}")
     (directory / "fixture.s").write_text("\n".join(lines) + "\n")
+
+
+class ApplyNamesTests(unittest.TestCase):
+    def test_explicit_file_preserves_sibling_overlay(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            symbols = root / "config" / "us" / "symbols" / "overlay_one.txt"
+            symbols.parent.mkdir(parents=True)
+            symbols.write_text("FixtureAction = 0x81234560; // type:func\n")
+
+            selected = root / "src" / "overlay_one" / "fixture.c"
+            sibling = root / "src" / "overlay_two" / "fixture.c"
+            original = b"void call_action(void) { func_81234560(); }\n"
+            for source in (selected, sibling):
+                source.parent.mkdir(parents=True)
+                source.write_bytes(original)
+
+            argv = ["apply_names.py", "us", "overlay_one", str(selected)]
+            with (
+                patch.object(apply_names, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(io.StringIO()),
+            ):
+                apply_names.main()
+
+            self.assertEqual(selected.read_text(), "void call_action(void) { FixtureAction(); }\n")
+            self.assertEqual(sibling.read_bytes(), original)
 
 
 class MapVersionsTests(unittest.TestCase):
@@ -70,8 +98,124 @@ class MapVersionsTests(unittest.TestCase):
             self.assertEqual(output.read_text(), "SourceThree = 0x80002040; // type:func\n")
             self.assertEqual(jp_symbols.read_bytes(), original)
 
+    def test_ambiguous_interior_hits_are_omitted(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            us_asm = root / "work" / "fullasm" / "us" / "main" / "asm"
+            jp_asm = root / "native-jp"
+            ambiguous = ("lui $v0, %hi({symbol})", "jr $ra", "nop")
+            control = ("lui $v1, %hi({symbol})", "jr $ra", "nop")
+            # Eight instructions cap similarity with a three-instruction body below 0.6.
+            padding = ("addu $t0, $t0, $t1",) * 5
+            # The ambiguous US function comes first, so it has no positional predecessor.
+            fixtures = (
+                (us_asm, (
+                    (0x80001000, "AmbiguousAction", ambiguous, "SourceState"),
+                    (0x80001020, "UniqueAction", control, "SourceState"),
+                )),
+                (jp_asm, (
+                    (0x80002000, "NativeOne", padding + ambiguous, "NativeStateOne"),
+                    (0x80002040, "NativeTwo", padding + ambiguous, "NativeStateTwo"),
+                    (0x80002080, "NativeThree", padding + control, "NativeStateThree"),
+                )),
+            )
+            for directory, functions in fixtures:
+                directory.mkdir(parents=True)
+                lines = []
+                for address, name, body, symbol in functions:
+                    lines.append(f"glabel {name}")
+                    for offset, instruction in enumerate(body):
+                        lines.append(
+                            f"/* 000000 {address + offset * 4:08X} 00000000 */ "
+                            f"{instruction.format(symbol=symbol)}"
+                        )
+                    lines.append(f"endlabel {name}")
+                (directory / "fixture.s").write_text("\n".join(lines) + "\n")
+
+            us_symbols = root / "config" / "us" / "symbols" / "main.txt"
+            us_symbols.parent.mkdir(parents=True)
+            us_symbols.write_text(
+                "AmbiguousAction = 0x80001000; // type:func\n"
+                "UniqueAction = 0x80001020; // type:func\n"
+            )
+
+            output = root / "shared.txt"
+            argv = [
+                "map_versions.py", "us", "jp", "main",
+                "--symbols", str(output), "--b-asm", str(jp_asm),
+            ]
+            with (
+                patch.object(map_versions, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()),
+            ):
+                map_versions.main()
+
+            self.assertEqual(output.read_text(), "UniqueAction = 0x80002094; // type:func\n")
+
 
 class ShareSymbolsTests(unittest.TestCase):
+    def test_mapped_function_tag_at_interior_address(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            us_asm = root / "work" / "fullasm" / "us" / "main" / "asm"
+            jp_asm = root / "work" / "fullasm" / "jp" / "main_native" / "asm"
+            us_asm.mkdir(parents=True)
+            jp_asm.mkdir(parents=True)
+            (us_asm / "fixture.s").write_text(
+                "glabel ResetCounter\n"
+                "/* 000000 80001000 00000000 */ lui $v0, %hi(CounterState)\n"
+                "/* 000000 80001004 00000000 */ jr $ra\n"
+                "/* 000000 80001008 00000000 */ sw $zero, %lo(CounterState)($v0)\n"
+                "endlabel ResetCounter\n"
+            )
+            # JP has no function label at the start of the matching instruction run.
+            (jp_asm / "fixture.s").write_text(
+                "glabel NativeRoutine\n"
+                "/* 000000 80002000 00000000 */ nop\n"
+                "/* 000000 80002004 00000000 */ lui $v0, %hi(D_80002010)\n"
+                "/* 000000 80002008 00000000 */ jr $ra\n"
+                "/* 000000 8000200C 00000000 */ sw $zero, %lo(D_80002010)($v0)\n"
+                "endlabel NativeRoutine\n"
+            )
+
+            us_symbols = root / "config" / "us" / "symbols" / "main.txt"
+            us_symbols.parent.mkdir(parents=True)
+            us_symbols.write_text("CounterState = 0x8000100C;\n")
+            jp_symbols = root / "config" / "jp" / "symbols" / "main.txt"
+            jp_symbols.parent.mkdir(parents=True)
+            jp_symbols.write_text("NativeRoutine = 0x80002000; // type:func\n")
+
+            def run(*cmd):
+                if cmd[0] == "tools/map_versions.py":
+                    with patch.object(sys, "argv", list(cmd)):
+                        map_versions.main()
+                else:
+                    self.assertIn(cmd[0], ("tools/fullasm.py", "tools/configure.py"))
+                return ""
+
+            argv = ["share_symbols.py", "us", "jp", "main", "--iterations", "1"]
+            with (
+                patch.object(share_symbols, "ROOT", root),
+                patch.object(map_versions, "ROOT", root),
+                patch.object(share_symbols, "run", run),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()),
+            ):
+                share_symbols.main()
+
+            header = share_symbols.GEN.format(a="US")
+            generated = jp_symbols.read_text().split(header + "\n", 1)[1]
+            self.assertCountEqual(
+                generated.splitlines(),
+                [
+                    "ResetCounter = 0x80002004; // type:func",
+                    "CounterState = 0x80002010;",
+                ],
+            )
+
     def test_overlay_keeps_main_name_binding(self):
         with tempfile.TemporaryDirectory(dir=".") as temp:
             root = Path(temp).resolve()

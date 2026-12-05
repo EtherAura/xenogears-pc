@@ -753,8 +753,8 @@ int textureMipmapSample(const DecodedTexture* d, TextureRequest p, TextureSample
     return 1;
 }
 
-int textureMipmapReplacement(const TextureSample* sample, TextureRequest p, const DecodedTexture* original,
-                             TextureSample* out) {
+int texturePackMipRequest(const TextureSample* sample, TextureRequest p, const DecodedTexture* original,
+                          TexturePackMip* out) {
     int scale = sample->scale;
     if (scale < 1 || scale > 8 || sample->w < 1 || sample->h < 1 || sample->w > 256 || sample->h > 256 ||
         (sample->indices && (!original || !original->paletteSize))) return 0;
@@ -773,9 +773,18 @@ int textureMipmapReplacement(const TextureSample* sample, TextureRequest p, cons
         p.w = sample->w; p.h = sample->h;
     }
     int w = p.w * scale, h = p.h * scale;
-    size_t bytes = (textureMipmapPixels(w, h) - (size_t)w * h) * 4;
-    if (!bytes) return 0;
-    EdgeKey key = {.a = sample->revision, .b = sample->indices ? original->paletteKey : 0,
+    size_t pixels = textureMipmapPixels(w, h) - (size_t)w * h;
+    if (!pixels) return 0;
+    *out = (TexturePackMip){.patch = p, .palette = sample->indices ? original : NULL, .pixels = pixels, .keep = 1};
+    return 1;
+}
+
+int texturePackMipSample(const TextureSample* sample, const TexturePackMip* mip, TextureSample* out) {
+    TextureRequest p = mip->patch;
+    int scale = sample->scale;
+    int w = p.w * scale, h = p.h * scale;
+    size_t bytes = mip->pixels * 4;
+    EdgeKey key = {.a = sample->revision, .b = mip->palette ? mip->palette->paletteKey : 0,
                    .u = p.u - sample->u, .v = p.v - sample->v,
                    .w = p.w, .h = p.h, .scale = scale, .labels = EDGE_PACK_MIP};
     uint32_t frame = hwVSyncCount();
@@ -786,9 +795,15 @@ int textureMipmapReplacement(const TextureSample* sample, TextureRequest p, cons
     int pitch = sample->w * scale;
     size_t start = (size_t)key.v * scale * pitch + key.u * scale;
     const uint8_t* data = sample->indices ? sample->indices + start : sample->rgba + start * 4;
-    mipTail(pixels, data, sample->indices ? original->palette : NULL, pitch, w, h);
+    mipTail(pixels, data, mip->palette ? mip->palette->palette : NULL, pitch, w, h);
     keepVariant(key, p, frame, pixels, bytes, 1, out);
     return 1;
+}
+
+int textureMipmapReplacement(const TextureSample* sample, TextureRequest p, const DecodedTexture* original,
+                             TextureSample* out) {
+    TexturePackMip mip;
+    return texturePackMipRequest(sample, p, original, &mip) && texturePackMipSample(sample, &mip, out);
 }
 int textureUpscaleSample(const DecodedTexture* d,TextureRequest p,int scale,TextureSample* out) {
     return scaledSample(d,p,scale,1,out);
