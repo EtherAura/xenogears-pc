@@ -63,6 +63,7 @@ Checks:
   Menu sizes  Custom percentages preview verbatim. Each dropdown saves its own size, and the
               two settings reload and restore independently.
   Settings mode  The mode switch preserves saved settings and filters Search and stale routes.
+                 Pause when minimised reads back as On across both switches and is hidden in Simple.
                  Both modes draw the same retained panes in synthetic game and restricted contexts.
                  Memory cards exercises cancel and confirm for an older backup in Slot 2.
                  A narrowed Search heading focuses the surviving camera setting in its section.
@@ -143,6 +144,8 @@ static bool clickCameraHeading, recordRowFocus;
 static int cameraHeadingOffers;
 static int modeClick = -1, modeItem;
 static std::string modePreview;
+static const char* pauseReadbackPhase;
+static bool pauseCombo;
 static bool reportControls;
 static bool subtitleCombo;
 static std::string subtitlePreview;
@@ -184,8 +187,10 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
     if (subtitleCombo) subtitlePreview = preview;
     modeCombo = menu::opt::mode == menu::opt::MODE_NORMAL && !strcmp(id, "##settings_mode");
     if (modeCombo) modePreview = preview;
+    pauseCombo = pauseReadbackPhase && strcmp(id, "##pause_minimized") == 0;
+    if (pauseCombo) printf("pause_preview\t%s\t%s\n", pauseReadbackPhase, preview);
     cardSlotCombo = cardClick && strcmp(cardClick, "Slot 2") == 0 && strcmp(id, "##slot") == 0;
-    return modeCombo || subtitleCombo || cardSlotCombo || searchShowCombo;
+    return modeCombo || pauseCombo || subtitleCombo || cardSlotCombo || searchShowCombo;
 #else
     holdCombo = drawn() && strcmp(id, "##text_hold_fast") == 0;
     if (holdCombo) holdPreview = preview;
@@ -209,6 +214,10 @@ bool comboItem(const char* label, bool selected) {
         return true;
     }
     if (cardSlotCombo) return clickCardControl(label);
+    if (pauseCombo) {
+        if (selected) printf("pause_selected\t%s\t%s\n", pauseReadbackPhase, label);
+        return false;
+    }
     if (subtitleCombo) {
         if (selected) subtitleSelected.push_back(label);
         return false;
@@ -245,6 +254,7 @@ void endCombo() {
     searchShowCombo = false;
     subtitleCombo = false;
     cardSlotCombo = false;
+    pauseCombo = false;
 #endif
 }
 #ifdef MODE_PROBE
@@ -695,6 +705,39 @@ static void cardRestoreProbe(bool busyCase) {
         printf("card_restore\t%d\t%s\n", call.slot, call.basename.c_str());
 }
 
+static int pauseModeReadbackProbe() {
+    using namespace menu;
+    using namespace menu::opt;
+    auto readback = [](const char* phase) {
+        search("pause_minimized");
+        int section = SYSTEM;
+        const bool pending = takeJump(&section);
+        printf("pause_search\t%s\t%d\t%d\t%d\n", phase, matches, pending, section == SYSTEM);
+        // With no jump, draw the System root to check what Simple actually shows.
+        pauseReadbackPhase = phase;
+        drawSection(section);
+        pauseReadbackPhase = nullptr;
+    };
+    auto selectMode = [](int choice, const char* phase) {
+        clearSubmenu(SYSTEM);
+        modeItem = 0;
+        modeClick = choice;
+        drawSection(SYSTEM);
+        modeClick = -1;
+        // Snapshot the save before the next draw or process exit.
+        std::ifstream ini(getenv("XG_SETTINGS"));
+        for (std::string line; std::getline(ini, line);)
+            printf("pause_ini\t%s\t%s\n", phase, line.c_str());
+    };
+
+    readback("initial Advanced");
+    selectMode(0, "Simple");
+    readback("Simple");
+    selectMode(1, "restored Advanced");
+    readback("restored Advanced");
+    return 0;
+}
+
 static int modeProbe(int click) {
     using namespace menu;
     using namespace menu::opt;
@@ -751,6 +794,7 @@ static int modeProbe(int click) {
 int main(int argc, char** argv) {
     using namespace menu::opt;
 #ifdef MODE_PROBE
+    if (argc == 2 && strcmp(argv[1], "--pause-mode-readback") == 0) return pauseModeReadbackProbe();
     if (argc == 2 && strcmp(argv[1], "--search-reset") == 0) return searchResetProbe();
     if (argc == 2 && strcmp(argv[1], "--search-recovery") == 0) return searchRecoveryProbe();
     if (argc > 2 && strcmp(argv[1], "--tv-colour") == 0)
@@ -1872,6 +1916,36 @@ def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: 
     check(probe(old_exe, True) == simple, "Battles Simple: index and Search agree with the prior layout")
 
 
+def pause_mode_readback_checks(exe: Path, work: Path, check) -> None:
+    ini = work / "pause-mode-readback.ini"
+    seed = {"menu_mode": "advanced", "pause_minimized": "1"}
+    ini.write_text("".join(f"{key}={value}\n" for key, value in seed.items()), encoding="utf-8")
+    env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+    with folder_lock(work.parent, "options table pause mode readback"):
+        p = fx.run([exe, "--pause-mode-readback"], 120, env=env)
+    if p.returncode != 0:
+        raise fx.Broken(f"pause mode readback: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+
+    lines = [line.split("\t", 2) for line in p.stdout.splitlines()]
+    for phase in ("initial Advanced", "Simple", "restored Advanced"):
+        simple = phase == "Simple"
+        observed = [line for line in lines
+                    if line[0] in ("pause_preview", "pause_selected") and line[1] == phase]
+        expected = [] if simple else [["pause_preview", phase, "On"], ["pause_selected", phase, "On"]]
+        search = [line[2] for line in lines if line[0] == "pause_search" and line[1] == phase]
+        check(search == (["0\t0\t1"] if simple else ["1\t1\t1"]) and observed == expected,
+              f"Pause when minimised {phase}: Search and System dropdown readback", repr((search, observed)))
+
+    for phase, mode in (("Simple", "simple"), ("restored Advanced", "advanced")):
+        stored = {}
+        for tag, snapshot, line in (row for row in lines if row[0] == "pause_ini"):
+            if snapshot == phase and "=" in line and not line.lstrip().startswith(("#", ";")):
+                key, value = line.split("=", 1)
+                stored[key.strip()] = value.strip()
+        check(stored == (seed | {"menu_mode": mode}),
+              f"Pause when minimised {phase}: immediate INI save changes only menu_mode", repr(stored))
+
+
 def mode_checks(exe: Path, work: Path, check) -> None:
     ini = work / "mode.ini"
     advanced_setting = {"text_hold_fast": "4", "pause_minimized": "1"}
@@ -2056,6 +2130,7 @@ def main() -> int:
         battle_rewards_checks(fixtures, mode_exe, rec, work, check)
         no_disc_hotkeys_checks(mode_exe, work, check)
         mode_checks(mode_exe, work, check)
+        pause_mode_readback_checks(mode_exe, work, check)
         search_reset_checks(mode_exe, work, check)
         search_recovery_checks(mode_exe, work, check)
         card_restore_checks(mode_exe, work, check)

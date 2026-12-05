@@ -1,6 +1,8 @@
 """Stage synthetic inputs through the shared Debian, Arch and Gentoo install rules."""
 
 import io
+import re
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +16,7 @@ import check_deb_package as deb
 BASE_SCHEMAS = {"xenogears.xgschema", "xenogears-enhanced.xgschema"}
 JP_SCHEMAS = {"xenogears-jp.xgschema", "xenogears-enhanced-jp.xgschema"}
 SCHEMA_DIR = Path("usr/share/xenogears-pc")
+ARCH_RECIPE = deb.ROOT / "tools/publish/repo-port/packaging/PKGBUILD.in"
 
 
 class DebianInstallTest(unittest.TestCase):
@@ -23,7 +26,7 @@ class DebianInstallTest(unittest.TestCase):
         self.assertEqual(exe, "usr/bin/xenogears")
         return files, need
 
-    def stage_install(self, version, both_releases, schemas="ON", kind="deb"):
+    def stage_install(self, version, both_releases, schemas="ON", kind="deb", engine="both"):
         scratch = self.enterContext(tempfile.TemporaryDirectory(prefix="test-deb-", dir=deb.ROOT))
         source = Path(scratch)
         build = source / "build"
@@ -44,7 +47,7 @@ include("{(deb.ROOT / "port/cmake/deb.cmake").as_posix()}")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("synthetic input\n")
         self.cmake("-S", source, "-B", build, "-G", "Ninja", f"-DXG_VERSION:STRING={version}",
-                   "-DXG_ENGINE:STRING=both", f"-DXG_BOTH_RELEASES:BOOL={both_releases}",
+                   f"-DXG_ENGINE:STRING={engine}", f"-DXG_BOTH_RELEASES:BOOL={both_releases}",
                    f"-DXG_STATE_SCHEMA:BOOL={schemas}", f"-DXG_INSTALL_KIND:STRING={kind}")
         for name in BASE_SCHEMAS | JP_SCHEMAS | {"xenogears"}:
             (build / name).write_text("synthetic build output\n")
@@ -100,6 +103,29 @@ include("{(deb.ROOT / "port/cmake/deb.cmake").as_posix()}")
     def test_arch_install(self):
         self.check_install("arch")
 
+    def test_arch_recipe_four_part_install(self):
+        recipe = ARCH_RECIPE.read_text().replace("\\\n", " ")
+        configure = re.findall(r"^[ \t]*cmake -S port .*?$", recipe, re.MULTILINE)
+        self.assertEqual(len(configure), 1, "expected one Arch CMake configure command")
+        options = {}
+        for arg in shlex.split(configure[0], comments=True):
+            if arg.startswith("-D"):
+                key, _, value = arg[2:].partition("=")
+                options[key.split(":", 1)[0]] = value
+
+        self.assertEqual(options.get("XG_BOTH_RELEASES"), "ON")
+        self.assertEqual(options.get("XG_VERSION"), "US")
+        self.assertEqual(options.get("XG_ENGINE"), "both")
+        self.assertEqual(options.get("XG_STATE_SCHEMA"), "ON")
+        self.assertEqual(options.get("XG_INSTALL_KIND"), "arch")
+        files, _ = self.stage_install(options["XG_VERSION"], options["XG_BOTH_RELEASES"],
+                                      schemas=options["XG_STATE_SCHEMA"],
+                                      kind=options["XG_INSTALL_KIND"], engine=options["XG_ENGINE"])
+        self.assertEqual({file for file in files if file.startswith("usr/bin/")},
+                         {"usr/bin/xenogears"})
+        schemas = {(SCHEMA_DIR / name).as_posix() for name in BASE_SCHEMAS | JP_SCHEMAS}
+        self.assertEqual({file for file in files if file.endswith(".xgschema")}, schemas)
+
     def test_gentoo_install(self):
         self.check_install("gentoo")
 
@@ -140,3 +166,7 @@ include("{(deb.ROOT / "port/cmake/deb.cmake").as_posix()}")
                         self.assertEqual(len(failures), 1)
                         self.assertIn("required state schemas", failures[0])
                         self.assertIn(jp_schema, failures[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

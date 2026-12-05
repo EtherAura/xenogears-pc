@@ -6,12 +6,12 @@
 # asset's .sha256.
 #
 # The package has no game data: the port reads the player's own disc. Like
-# the Ubuntu package (port/cmake/deb.cmake) it holds the one US executable,
-# which has both engines in it (-DXG_ENGINE=both), built Release with the
-# extras, in /usr/bin, each engine's state schema (xenogears.xgschema and
-# xenogears-enhanced.xgschema) in /usr/share/xenogears-pc and its licences in
-# /usr/share/doc. makepkg strips the executable's debug information (its
-# default options), which the schemas are read from first.
+# the Ubuntu package (port/cmake/deb.cmake) it holds one executable in
+# /usr/bin with both engines for both the US and JP releases, built Release
+# with the extras. It installs four state schemas, one per engine and region,
+# in /usr/share/xenogears-pc and its licences in /usr/share/doc. makepkg strips
+# the executable's debug information (its default options), which the schemas
+# are read from first.
 #
 # The source cannot build the port by itself yet: the PC link step reads the
 # split PS1 assembly and link facts that only come from the player's own
@@ -32,7 +32,7 @@ depends=('glibc' 'gcc-libs' 'sdl3' 'vulkan-icd-loader' 'glslang' 'dav1d')
 # python-yaml: the PC source list is read from the splat configurations.
 # shaderc: glslc, which compiles the renderer's shaders at build time.
 # llvm: llvm-dwarfdump, which reads the executable's debug information for the
-# state schema the package installs (port/CMakeLists.txt XG_STATE_SCHEMA).
+# state schemas the package installs (port/CMakeLists.txt XG_STATE_SCHEMA).
 makedepends=('cmake' 'ninja' 'python' 'python-yaml' 'vulkan-headers' 'shaderc' 'llvm')
 # The game C must stay ordinary objects (the per-module partial link reads and
 # localises their symbols); the platform layer has its own link-time
@@ -63,6 +63,8 @@ build() {
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DXG_VERSION=US \
         -DXG_ENGINE=both \
+        -DXG_BOTH_RELEASES=ON \
+        -DXG_STATE_SCHEMA=ON \
         -DXG_EXTRAS=ON \
         -DXG_PACKAGE_VERSION="$pkgver" \
         -DXG_INSTALL_KIND=arch
