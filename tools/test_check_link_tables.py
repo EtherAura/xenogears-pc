@@ -238,6 +238,14 @@ class CheckLinkTables(unittest.TestCase):
         self.assertIn(f"ok         {good}", out)
         self.assertIn(f"FAIL       {bad}", out)  # still scanned after the bad inputs
         self.assertIn("link tables FAIL: 5 files, 1 with retail runs", out)
+        for unusable in (missing, empty):
+            with self.subTest(table=unusable.name):
+                rc, out = self.run_cli("us", good, unusable)
+                self.assertEqual(rc, 2, out)
+                self.assertIn(
+                    "link tables FAIL: 2 files, 0 with retail runs (0 runs/0 bytes), 1 unreadable or empty",
+                    out.splitlines(),
+                )
         # No selection, no region, another region: usage errors, never a pass.
         for args in (["--ver", "us", "--tables"], ["--ver", "us"], ["--tables", str(good)],
                      ["--ver", "eu", "--tables", str(good)]):
