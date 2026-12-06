@@ -390,6 +390,9 @@ void checkSearch() {
     expect(matched(CAMERA, "Camera stick", "Invert horizontal"), "invert -> Invert horizontal");
     frame(SEARCH, "camera_invert_x");
     expect(matched(CAMERA, "Camera stick", "Invert horizontal"), "camera_invert_x -> Invert horizontal");
+    frame(SEARCH, "Camera_Invert_X");
+    expect(matched(CAMERA, "Camera stick", "Invert horizontal"), "mixed-case Camera_Invert_X matches Invert horizontal");
+    expect(!matched(CAMERA, "Camera stick", "Invert vertical"), "Camera_Invert_X excludes Invert vertical");
     frame(SEARCH, "qzxv-no-such-setting");
     expect(opt::matches == 0, "nonsense query has no matches");
 }
