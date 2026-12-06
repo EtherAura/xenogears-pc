@@ -24,10 +24,13 @@ class PadScriptTest(TestCase):
 
 
 class ExitStatusTest(TestCase):
-    def run_case(self, rewind, failed, *, r2_ack=True):
+    def run_case(self, rewind, failed, *, r2_ack=True, pcm=None, meta=None):
+        pcm = pcm or {}
+        meta = meta or {"vblank": 20, "dumpFrames": 0}
+
         def fake_run(build, out, disc, quit_at, env):
             out.mkdir(parents=True, exist_ok=True)
-            (out / "audio.pcm").write_bytes(b"")
+            (out / "audio.pcm").write_bytes(pcm.get(out.name, b""))
             acknowledgement = "rewind: from vblank 701 back to 579\n"
             if out.name == "r2" and not r2_ack:
                 acknowledgement = ""
@@ -38,7 +41,7 @@ class ExitStatusTest(TestCase):
 
         with TemporaryDirectory() as tmp, \
                 patch.object(statecheck, "run_port", side_effect=fake_run), \
-                patch.object(statecheck, "read_state", return_value=({"vblank": 20, "dumpFrames": 0}, b"")), \
+                patch.object(statecheck, "read_state", return_value=(meta, b"")), \
                 patch.object(statecheck, "state_diffs", return_value=([], {})), \
                 patch.object(statecheck, "compare_frames", return_value=[]):
             fn = statecheck.rewind_test if rewind else statecheck.scene_test
@@ -52,6 +55,16 @@ class ExitStatusTest(TestCase):
 
     def test_rewind_requires_r2_acknowledgement(self):
         self.assertEqual(["R2 did not rewind"], self.run_case(True, None, r2_ack=False))
+
+    def test_rewind_reports_pcm_mismatch(self):
+        """R2's audio dump, cut to dumpFrames stereo frames, must equal C's: one changed sample fails it."""
+        meta = {"vblank": 1700, "dumpFrames": 2}  # 2 frames x 2 channels x 2 bytes: an 8-byte prefix
+        same = bytes.fromhex("0100020003000400")  # (L 1, R 2), (L 3, R 4), signed 16-bit little-endian
+        changed = bytes.fromhex("0100020005000400")  # frame 1's left sample (bytes 4-5) now 5
+        self.assertEqual(8, len(changed))
+        self.assertEqual([], self.run_case(True, None, meta=meta, pcm=dict.fromkeys(("c", "d", "r1", "r2"), same)))
+        pcm = {"c": same, "d": same, "r1": same, "r2": changed}
+        self.assertEqual(["R2/C: audio differs"], self.run_case(True, None, meta=meta, pcm=pcm))
 
     def test_save_crash_after_capture(self):
         self.assertIn("A exited 134", self.run_case(False, "a"))

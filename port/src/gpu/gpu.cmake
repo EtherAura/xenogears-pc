@@ -22,6 +22,8 @@ set(XG_GPU_DIR "${CMAKE_CURRENT_LIST_DIR}")
 xg_port_test(interpolationtest src/gpu/test/interpolationtest.c PORT src/gpu/interpolation_core.c LIBS m)
 # TV colour's matrices (tvcolor.c, xg-bdf9): no device needed.
 xg_port_test(tvcolortest src/gpu/test/tvcolortest.c PORT src/gpu/tvcolor.c LIBS m)
+# The loader's driver filter (driverfilter.c, xg-auhu): its globs and which machines are worth one. No device needed.
+xg_port_test(driverfiltertest src/gpu/test/driverfiltertest.c PORT src/gpu/driverfilter.c)
 # The pipeline cache's file (pipelinecache.c, xg-rsej) on synthetic bytes: no device needed.
 xg_port_test(pipelinecachetest src/gpu/test/pipelinecachetest.c PORT src/gpu/pipelinecache.c)
 set(XG_GPU_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/gpu_shaders")
@@ -247,10 +249,12 @@ endif()
 #   moviepacktest  a pack's movie pictures on the present pass (test/moviepacktest.c)
 #   presentfiltertest  the present pass's filters on pictures of known shape
 #                (test/presentfiltertest.c)
+#   driverfiltergputest  only the chosen device's driver stays loaded where another GPU's would
+#                (test/driverfiltergputest.c)
 #   pipelinecachegputest  the pipelines' cache on a device: its file written, taken again,
 #                and refused when it is not whole or not the device's
 #                (test/pipelinecachegputest.c)
-foreach(tool celgputest orderedgputest pipelinecachegputest cpueffecttest highrefreshtest interpolationgputest gputest gpucase gpureplay presenttest presentfiltertest verticaltest distortiontest transitiontest geometrytest texturetest texturefiltertest textureedgetest texturepackgputest portraitgputest glyphgputest promptgputest slangtest moviepacktest autoresolutiontest)
+foreach(tool celgputest orderedgputest driverfiltergputest pipelinecachegputest cpueffecttest highrefreshtest interpolationgputest gputest gpucase gpureplay presenttest presentfiltertest verticaltest distortiontest transitiontest geometrytest texturetest texturefiltertest textureedgetest texturepackgputest portraitgputest glyphgputest promptgputest slangtest moviepacktest autoresolutiontest)
     if(NOT XG_GPU_SOURCES OR NOT EXISTS "${XG_GPU_DIR}/test/${tool}.c")
         continue()
     endif()

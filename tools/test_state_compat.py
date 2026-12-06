@@ -768,9 +768,10 @@ class CheckLoadTest(TestCase):
 
     def run_load(self, log: str, code: int = 0, inv: str | None = None, reader_id: str = "bb" * 16,
                  writer_image_id: str | None = None, runs: list[tuple[str, int, str | None]] | None = None,
-                 same_install: bool = False, writer_sweep: str | None = None):
+                 same_install: bool = False, writer_sweep: str | None = None, reader_invariants: bool = True):
         """runs: the game's (port log, exit code, sweep log) for each run in turn, instead of log and code.
-        A sweep log of None means the reader never creates the file.
+        A sweep log of None means the reader never creates the file; reader_invariants False, the same of
+        its invariants.log.
         self.filed: what each run found of the installation: (its key, the schema's .mac), or None."""
         runs = list(runs) if runs is not None else [(log, code, "F 1001 0\n")]
         self.runs = 0
@@ -801,8 +802,10 @@ class CheckLoadTest(TestCase):
                 self.runs += 1
                 out.mkdir(parents=True, exist_ok=True)
                 (out / "port.log").write_text(run_log)
-                (out / "invariants.log").write_text(inv if inv is not None else
-                                                    "c 0 0 63 aa\nv 3 m 0\nv 1001 m 1 gs 1\nv 1002 m 1 gs 2\n")
+                if reader_invariants:
+                    (out / "invariants.log").write_text(inv if inv is not None else
+                                                        "c 0 0 63 aa\nv 3 m 0\nv 1001 m 1 gs 1\nv 1002 m 1 gs 2\n")
+                self.assertEqual((out / "invariants.log").exists(), reader_invariants)
                 if sweep is not None:
                     (out / "sweep.log").write_text(sweep)
                 return run_code
@@ -839,6 +842,22 @@ class CheckLoadTest(TestCase):
         got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, None)])
         self.assertFalse(got.ok)
         self.assertEqual(got.problems, ["sweep: 1 lines in the writer's, 0 in the reader's (the first 0 equal)"])
+
+    def test_missing_invariants_after_successful_load(self):
+        # a reader that loads, exits 0 and sweeps as the writer did but leaves no invariants.log at all:
+        # the comparison must still count the writer's rows against none (each run_load its own folder)
+        for reader_invariants in (True, False):
+            got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, "F 1001 0\n")], writer_sweep="F 1001 0\n",
+                                reader_invariants=reader_invariants)
+            self.assertEqual(self.runs, 1)
+            self.assertEqual((got.how, got.lines), ("converted", (2, 1)))
+            if reader_invariants:
+                self.assertTrue(got.ok, got.problems)
+                self.assertEqual(got.problems, [])
+            else:
+                self.assertFalse(got.ok)
+                self.assertEqual(got.problems,
+                                 ["invariants: 2 lines in the writer's, 0 in the reader's (the first 0 equal)"])
 
     def test_sweep_content_mismatch_after_successful_load(self):
         got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, "F 1001 0\nF 1002 9\n")],

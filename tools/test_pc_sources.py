@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Test relocatable PC source lists with a synthetic engine mirror."""
 
+import os
 import re
 import tempfile
 import unittest
@@ -38,6 +39,16 @@ class TestPcSources(unittest.TestCase):
                     with self.subTest(version=version, contract="modules"):
                         self.assertEqual(pc_sources.modules(version), {"main": [shared]})
                 pc_sources.write(output)
+                first_bytes = output.read_bytes()
+                sentinel_ns = 1_000_000_000_123_456_789
+                os.utime(output, ns=(sentinel_ns, sentinel_ns))
+                recorded_mtime_ns = output.stat().st_mtime_ns
+
+                pc_sources.write(output)
+
+            with self.subTest(contract="unchanged rewrite"):
+                self.assertEqual(output.read_bytes(), first_bytes)
+                self.assertEqual(output.stat().st_mtime_ns, recorded_mtime_ns)
 
             generated = output.read_text(encoding="utf-8")
             for version in ("US", "JP"):

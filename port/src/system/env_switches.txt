@@ -224,6 +224,7 @@ XG_STATE_ANCHOR                   developer flag   0: no anchor; a slot save wai
 XG_STATE_COMPAT_FULL              tool      int    gates.sh: the state-compat gate's most recent releases run in full
 XG_STATE_COMPAT_SAMPLE            tool      int    gates.sh: the state-compat gate's sample per configuration
 XG_STATE_COMPAT_WORK              tool      path   gates.sh: the state-compat gate's scratch
+XG_STATE_COPY_HELPERS             developer int    helper threads for a capture's copy of the game's memory (0: the game thread alone, as before; 3 by default)
 XG_STATE_CORPORA                  tool      path   gates.sh: the state corpora's folder
 XG_STATE_DIR                      player    path   the save state slots' folder
 XG_STATE_EVERY                    developer text   <n>:<file>: a save state every n vblanks to that file
@@ -251,6 +252,8 @@ XG_TEST_INTERPOLATION_ALLOC_FAIL  test      int    interpolation's allocations f
 XG_TEST_INTERPOLATION_SPILL       test      flag   interpolation's cache spills
 XG_TEST_NATIVE_IMAGE_SYSTEM       test      flag   native images in system memory
 XG_TEST_SHADER_FAIL               test      int    the shader chain's n-th compilation fails
+XG_TEST_STATE_ANCHOR_CHECK        test      flag   each anchor compared with a plain capture at the same park (a line when they differ, the count at the end)
+XG_TEST_VK_DRIVER_GLOBS           test      text   the loader's driver filter tried in place of the chosen device's own (one that matches no driver: the start goes back to every driver)
 XG_TEXDUMP                        developer path   the setting texture_dump's old name (texture_dump wins)
 XG_TEXTURE_LOG                    developer level  texture and sprite pose diagnostics on stderr: 1 the lines, 2 more
 XG_TEXT_EXPORT                    developer text   this, other or image: write that text pack now (headless runs, tests)
@@ -278,6 +281,7 @@ XG_UPDATE_URL                     developer text   https://.../: where the updat
 XG_VERSUS                         developer text   <table>,<config>, or mirror: a versus battle asked for from the start
 XG_VERSUS_VIEW                    developer int    1 or 2: this window shows that player's side in a mirror match
 XG_VK_ACQUIRE_US                  developer int    the swapchain acquire's timeout in microseconds (default 1000)
+XG_VK_ALL_DRIVERS                 developer flag   every Vulkan driver stays loaded, as before (by default only the chosen device's where another GPU's would stay open)
 XG_VK_DEVICE                      player    text   the Vulkan device: its number, or part of its name (intel)
 XG_VK_DIRECT_COARSE               developer flag   overrides direct coarse scene draws (on by default on Radeon)
 XG_VK_DIRECT_PRIORITY             developer flag   overrides primitive-depth rejection in direct passes (on by default on Radeon)

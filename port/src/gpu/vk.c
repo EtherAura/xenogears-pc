@@ -29,6 +29,7 @@
  */
 
 #include "vk_internal.h"
+#include "driverfilter.h"
 #include "system/env.h"
 
 static void endNativeBatch(void);
@@ -763,7 +764,10 @@ static int enableExtendedColorSpace(const char** extensions, uint32_t* count) {
     return supported;
 }
 
+static int instanceSurfaceExtensions; /* createInstance's wantSurface, for the instance made again (driverNarrow) */
+
 static int createInstance(int wantSurface) {
+    instanceSurfaceExtensions = wantSurface;
     uint32_t version = VK_API_VERSION_1_0;
     if (vkEnumerateInstanceVersion != NULL) {
         vkEnumerateInstanceVersion(&version);
@@ -904,6 +908,163 @@ static DeviceChoice rateDevice(VkPhysicalDevice pd) {
 
 static int sparseWideSupported;
 
+/* ---- only the chosen device's driver (driverfilter.h, xg-auhu) ----------------- */
+
+static int driversDropped; /* gvkDriversDropped */
+
+int gvkDriversDropped(void) {
+    return driversDropped;
+}
+
+#ifndef __ANDROID__ /* (one driver there, and no loader variables: driverNarrow) */
+/* What tells a device from the others across two instances. */
+typedef struct {
+    uint32_t vendorID, deviceID, driverID;
+    int gpu, haveUuid;
+    uint8_t uuid[VK_UUID_SIZE];
+    char name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
+} DeviceIdentity;
+
+static DeviceIdentity deviceIdentity(VkPhysicalDevice pd) {
+    DeviceIdentity id;
+    memset(&id, 0, sizeof id);
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(pd, &props);
+    id.vendorID = props.vendorID;
+    id.deviceID = props.deviceID;
+    id.gpu = props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU;
+    memcpy(id.name, props.deviceName, sizeof id.name);
+    /* Its driver and its UUID are Vulkan 1.2's to ask for (a device is asked only for what its version has:
+     * rateDevice's note). */
+    if (props.apiVersion >= VK_API_VERSION_1_2 && vkGetPhysicalDeviceProperties2 != NULL) {
+        VkPhysicalDeviceDriverProperties driver = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+        VkPhysicalDeviceIDProperties ids = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES, .pNext = &driver};
+        VkPhysicalDeviceProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &ids};
+        vkGetPhysicalDeviceProperties2(pd, &p2);
+        id.driverID = (uint32_t)driver.driverID;
+        id.haveUuid = 1;
+        memcpy(id.uuid, ids.deviceUUID, sizeof id.uuid);
+    }
+    return id;
+}
+
+static int deviceSame(const DeviceIdentity* a, const DeviceIdentity* b) {
+    return a->vendorID == b->vendorID && a->deviceID == b->deviceID && a->driverID == b->driverID &&
+           a->haveUuid == b->haveUuid && memcmp(a->uuid, b->uuid, sizeof a->uuid) == 0 && strcmp(a->name, b->name) == 0;
+}
+
+/* A variable of the loader's, for it (the C library's environment, which it reads) and for SDL's copy. */
+static void loaderEnv(const char* name, const char* value) {
+#ifdef _WIN32
+    _putenv_s(name, value != NULL ? value : "");
+#else
+    if (value != NULL) SDL_setenv_unsafe(name, value, 1);
+    else SDL_unsetenv_unsafe(name);
+#endif
+    if (value != NULL) SDL_SetEnvironmentVariable(SDL_GetEnvironment(), name, value, true);
+    else SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), name);
+}
+
+static void instanceDrop(void) {
+    if (vk.instance == VK_NULL_HANDLE) return;
+    if (vk.surface != VK_NULL_HANDLE) vkDestroySurfaceKHR(vk.instance, vk.surface, NULL);
+    if (vk.messenger != VK_NULL_HANDLE) vkDestroyDebugUtilsMessengerEXT(vk.instance, vk.messenger, NULL);
+    vkDestroyInstance(vk.instance, NULL);
+    vk.surface = VK_NULL_HANDLE;
+    vk.messenger = VK_NULL_HANDLE;
+    vk.instance = VK_NULL_HANDLE;
+}
+
+/* The instance again as gvkInit made it, with a surface when the first had one, and the device `want` in it. */
+static int instanceRemake(int surface, const DeviceIdentity* want, DeviceChoice* choice, int* otherGpus) {
+    if (!createInstance(instanceSurfaceExtensions)) return 0;
+    if (surface && !SDL_Vulkan_CreateSurface(vk.window, vk.instance, NULL, &vk.surface)) {
+        vk.surface = VK_NULL_HANDLE;
+        return 0;
+    }
+    uint32_t n = 0;
+    vkEnumeratePhysicalDevices(vk.instance, &n, NULL);
+    VkPhysicalDevice* pds = n != 0 ? calloc(n, sizeof(*pds)) : NULL;
+    if (pds == NULL) return 0;
+    vkEnumeratePhysicalDevices(vk.instance, &n, pds);
+    int found = 0;
+    *otherGpus = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        DeviceIdentity id = deviceIdentity(pds[i]);
+        if (!found && deviceSame(&id, want)) {
+            DeviceChoice c = rateDevice(pds[i]);
+            if (c.usable) {
+                vk.physical = pds[i];
+                *choice = c;
+                found = 1;
+            }
+        } else if (id.gpu && id.driverID != want->driverID) {
+            ++*otherGpus;
+        }
+    }
+    free(pds);
+    return found;
+}
+
+#endif
+
+/* createDevice has chosen pds[best] of the first instance, which loaded every driver. Where that keeps
+ * another GPU's driver open (driverfilter.h), the instance is made again with the loader told to load only
+ * the chosen device's driver, and the same device is taken from it. The filter is tried, not trusted: when
+ * the device is not there again, or not usable there, the instance is made a third time with every driver,
+ * as before. The loader's variable is ours only while the instance is made: a child process and a later
+ * instance see every driver. 1, or 0 when no instance could be made again at all.
+ * XG_VK_ALL_DRIVERS=1: none of it. A player's own VK_LOADER_DRIVERS_* or VK_DRIVER_FILES is left alone. */
+static int driverNarrow(const VkPhysicalDevice* pds, uint32_t n, uint32_t best, DeviceChoice* choice) {
+    driversDropped = 0;
+#ifdef __ANDROID__
+    (void)pds; (void)n; (void)best; (void)choice;
+    return 1; /* one driver, and no loader variables */
+#else
+    enum { MOST = 16 };
+    if (n < 2 || n > MOST || envFlag("XG_VK_ALL_DRIVERS")) return 1;
+    static const char* const theirs[] = {"VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE", "VK_DRIVER_FILES",
+                                         "VK_ICD_FILENAMES"};
+    for (size_t i = 0; i < sizeof theirs / sizeof theirs[0]; i++) {
+        const char* set = SDL_getenv(theirs[i]);
+        if (set != NULL && set[0] != '\0') return 1;
+    }
+    DriverFilterDevice devices[MOST];
+    DeviceIdentity want = {0};
+    for (uint32_t i = 0; i < n; i++) {
+        DeviceIdentity id = deviceIdentity(pds[i]);
+        devices[i] = (DriverFilterDevice){id.driverID, id.gpu};
+        if (i == best) want = id;
+    }
+    int drops = driverFilterDrops(devices, (int)n, (int)best);
+    if (drops == 0) return 1;
+    const char* globs = driverFilterGlobs(want.driverID);
+    const char* test = envTestText("XG_TEST_VK_DRIVER_GLOBS"); /* a filter that finds no such driver: the way back */
+    if (test != NULL) globs = test;
+    int surface = vk.surface != VK_NULL_HANDLE;
+    for (int pass = 0; pass < 2; pass++) { /* 0: the chosen device's driver alone; 1: every driver again */
+        int others = 0;
+        instanceDrop();
+        if (pass == 0) loaderEnv("VK_LOADER_DRIVERS_SELECT", globs);
+        int ok = instanceRemake(surface, &want, choice, &others);
+        if (pass == 0) loaderEnv("VK_LOADER_DRIVERS_SELECT", NULL);
+        if (!ok) continue;
+        if (pass == 0 && others == 0) {
+            driversDropped = drops;
+            gpuLog("vulkan: only this device's driver stays loaded (%d other GPU%s left to %s)", drops,
+                   drops == 1 ? "" : "s", drops == 1 ? "itself" : "themselves");
+        } else if (pass == 0) {
+            gpuLog("vulkan: the loader keeps every driver (it has no driver filter)");
+        } else {
+            gpuLog("vulkan: the device was not found again with its driver alone (%s); every driver kept", globs);
+        }
+        return 1;
+    }
+    gpuLog("vulkan: no instance could be made again");
+    return 0;
+#endif
+}
+
 static int createDevice(void) {
     uint32_t n = 0;
     vkEnumeratePhysicalDevices(vk.instance, &n, NULL);
@@ -949,7 +1110,9 @@ static int createDevice(void) {
         return 0;
     }
     vk.physical = pds[best];
+    int narrowed = driverNarrow(pds, n, (uint32_t)best, &bestChoice); /* (the instance and vk.physical may be new ones) */
     free(pds);
+    if (!narrowed) return 0;
     vk.queueFamily = bestChoice.family;
     vk.interlock = bestChoice.interlock && !envFlag("XG_VK_NO_INTERLOCK");
     vkGetPhysicalDeviceMemoryProperties(vk.physical, &vk.memProps);

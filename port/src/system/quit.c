@@ -59,6 +59,7 @@ extern void* __dso_handle;
 #define SECOND_SIGNAL_MS 500         /* a signal this soon after the first is the same request */
 
 void rewindShutdown(void) __attribute__((weak));
+void parCopyShutdown(void) __attribute__((weak)); /* system/parcopy.h: the captures' copy helpers */
 void stateWriteQuit(void) __attribute__((weak)); /* stateslots.c: a save's file still being written */
 void workersShutdown(void) __attribute__((weak)); /* workers.c: the helper threads, before SDL_Quit */
 void updateShutdown(void) __attribute__((weak));  /* update/update_check.c (XG_UPDATER): its check's thread */
@@ -223,6 +224,7 @@ static void shutdownAll(int gpu, int ending) {
     if (stateWriteQuit) stateWriteQuit();
     step = "rewind shutdown";
     if (rewindShutdown) rewindShutdown();
+    if (parCopyShutdown) parCopyShutdown();
     step = "workers shutdown";
     if (workersShutdown) workersShutdown();
     step = "update check shutdown";

@@ -243,6 +243,11 @@ print("payload ok")
             "stale or unverifiable Android library: build/android/fixture-stale/libxenogears-stale.so",
         ])
 
+    def test_yield_preserves_child_exit_status(self):
+        # A distinctive status: a swallowed failure (0) or a generic one (1) fails.
+        result = self.run_tool(sys.executable, "-c", "raise SystemExit(7)")
+        self.assertEqual(result.returncode, 7, result.stdout)
+
 
 if __name__ == "__main__":
     missing = [tool for tool in ("cmake", "ninja", "c++") if not shutil.which(tool)]

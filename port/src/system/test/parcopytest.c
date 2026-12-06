@@ -1,0 +1,104 @@
+/* Memory copied by several threads at once (system/parcopy.c): every byte
+ * of every job arrives, nothing beside a destination is touched, whoever
+ * copies which piece; a small call stays on the caller alone; the helpers
+ * come back after a shutdown. */
+#include <SDL3/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "system/parcopy.h"
+
+static int checks;
+#include "test/check.h"
+
+#define PIECE ((size_t)256 << 10) /* parcopy.c's */
+#define GUARD 64
+
+static uint32_t seed = 0x5eed1234u;
+static uint32_t next(void) {
+    seed = seed * 1664525u + 1013904223u;
+    return seed;
+}
+
+/* Copies `count` jobs of these sizes out of one source into one destination
+ * with GUARD bytes round each, and checks all of it. */
+static int copyAndCheck(const size_t* sizes, int count, int* pieces) {
+    size_t all = 0;
+    for (int i = 0; i < count; i++) all += sizes[i];
+    uint8_t* src = malloc(all + 1);
+    uint8_t* dst = malloc(all + (size_t)(count + 1) * GUARD);
+    ParCopyJob* jobs = malloc((size_t)(count ? count : 1) * sizeof(*jobs));
+    CHECK(src != NULL && dst != NULL && jobs != NULL);
+    for (size_t i = 0; i < all; i += 4) {
+        uint32_t v = next();
+        memcpy(src + i, &v, all - i < 4 ? all - i : 4);
+    }
+    memset(dst, 0xA5, all + (size_t)(count + 1) * GUARD);
+    size_t from = 0, to = GUARD;
+    *pieces = 0;
+    for (int i = 0; i < count; i++) {
+        jobs[i] = (ParCopyJob){dst + to, src + from, sizes[i]};
+        from += sizes[i];
+        to += sizes[i] + GUARD;
+        *pieces += (int)((sizes[i] + PIECE - 1) / PIECE);
+    }
+    parCopy(jobs, count);
+    from = 0;
+    to = 0;
+    for (int i = 0; i < count; i++) {
+        for (int g = 0; g < GUARD; g++) CHECK(dst[to + (size_t)g] == 0xA5);
+        to += GUARD;
+        CHECK(memcmp(dst + to, src + from, sizes[i]) == 0);
+        from += sizes[i];
+        to += sizes[i];
+    }
+    for (int g = 0; g < GUARD; g++) CHECK(dst[to + (size_t)g] == 0xA5);
+    free(jobs);
+    free(dst);
+    free(src);
+    return 0;
+}
+
+int main(void) {
+    int cores = SDL_GetNumLogicalCPUCores();
+    int pieces, byCaller, byHelpers;
+
+    /* Small: the caller alone, and no helper is started for it. */
+    const size_t small[] = {0, 1, 4095, 70000, 0, 300000};
+    CHECK(copyAndCheck(small, 6, &pieces) == 0);
+    CHECK(parCopyHelpers() == 0);
+    parCopyLast(&byCaller, &byHelpers);
+    CHECK(byHelpers == 0);
+    CHECK(copyAndCheck(small, 0, &pieces) == 0); /* (and none at all) */
+
+    /* A capture's shape: a few large chunks among small ones, sizes on and round the piece's. */
+    const size_t large[] = {8u << 20, 0, PIECE - 1, PIECE, PIECE + 1, 1, (2u << 20) + 12345, 64u << 10, 5u << 20, 3 * PIECE};
+    CHECK(copyAndCheck(large, 10, &pieces) == 0);
+    int helpers = parCopyHelpers();
+    CHECK(helpers >= 0 && helpers <= PARCOPY_HELPERS);
+    if (cores > 1) CHECK(helpers >= 1);
+    parCopyLast(&byCaller, &byHelpers);
+    CHECK(byCaller >= 1 || helpers > 0);
+    if (helpers > 0) CHECK(byCaller + byHelpers == pieces); /* every piece once */
+
+    /* Many calls one after another, of any shape: a helper that wakes late finds the next call or nothing. */
+    for (int round = 0; round < 200; round++) {
+        size_t sizes[12];
+        int count = 1 + (int)(next() % 12);
+        for (int i = 0; i < count; i++) {
+            uint32_t r = next();
+            sizes[i] = (r & 3) == 0 ? (size_t)(r >> 8) % (3u << 20) : (size_t)(r >> 8) % 200000;
+        }
+        CHECK(copyAndCheck(sizes, count, &pieces) == 0);
+    }
+
+    /* After a shutdown the helpers are started again by the next large call. */
+    parCopyShutdown();
+    CHECK(parCopyHelpers() == 0);
+    CHECK(copyAndCheck(large, 10, &pieces) == 0);
+    CHECK(parCopyHelpers() == helpers);
+    parCopyShutdown();
+    printf("parcopytest: %d checks passed (%d helper%s on %d cores)\n", checks, helpers, helpers == 1 ? "" : "s", cores);
+    return 0;
+}

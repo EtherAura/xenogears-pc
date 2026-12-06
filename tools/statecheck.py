@@ -17,6 +17,12 @@ and test them.
                                        rewind on and unused, and rewind going
                                        back at N, each against a plain run:
                                        frames, audio and the state at M equal
+    statecheck.py anchors BUILD OUT [--jp]
+                                       each anchor of a field with a wide
+                                       picture equals a plain capture at the
+                                       same park (the anchor's chunks are
+                                       copied by several threads and its
+                                       device pixels come later)
     statecheck.py refusals BUILD OUT [--jp]
                                        states the build must refuse (another
                                        build, region, a disc without an image,
@@ -1089,6 +1095,46 @@ def cmd_rewind(args) -> int:
     return 1 if failed else 0
 
 
+# ---- anchors -------------------------------------------------------------------------------
+
+
+def cmd_anchors(args) -> int:
+    """The anchor (port/src/system/stateanchor.c) is taken another way than a plain capture: its large chunks
+    are copied together after the walk, by several threads, and the device's pixels are put into it later.
+    XG_TEST_STATE_ANCHOR_CHECK has the game compare each anchor with a plain capture at the same park: in a
+    field with a wide picture (the wide target's strips are the pixels that come later), with the copy's
+    helpers and without them, and with rewind capturing beside it, none may differ."""
+    build = Path(args.build).resolve()
+    out = Path(args.out).resolve()
+    scene = SCENES["field"]
+    disc = ("jp" if args.jp else "us") + scene["disc"]
+    cases = {"helpers": {}, "alone": {"XG_STATE_COPY_HELPERS": "0"}, "rewind": {"XG_REWIND": "1"}}
+    failed = 0
+    for name, extra in cases.items():
+        env = {**scene["env"], "XG_ASPECT": "16:9", "XG_TEST_STATE_ANCHOR_CHECK": "1", **extra}
+        code = run_port(build, out / name, disc, scene["m"], env)
+        log = (out / name / "port.log").read_text(errors="replace")
+        found = re.search(r"^state: anchor check: (\d+) anchors, (\d+) differ", log, re.M)
+        problem = None
+        if code != 0:
+            problem = f"the game ended with {code}"
+        elif found is None:
+            problem = "no anchor was checked"
+        elif int(found.group(1)) < 5:
+            problem = f"only {found.group(1)} anchors in {scene['m']} vblanks"
+        elif int(found.group(2)) != 0:
+            first = re.search(r"^state: anchor check at .*$", log, re.M)
+            problem = f"{found.group(2)} of {found.group(1)} anchors differ from a plain capture" + (
+                f" ({first.group(0)[len('state: anchor check at '):]})" if first else "")
+        print(f"{name:10} {'ok' if problem is None else 'FAIL'}" + (f": {found.group(1)} anchors" if problem is None else ""),
+              flush=True)
+        if problem is not None:
+            print(f"           {problem}")
+            failed += 1
+    print(f"anchorcheck: {len(cases)} cases, {len(cases) - failed} ok" + (f", {failed} failed" if failed else ""))
+    return 1 if failed else 0
+
+
 # ---- refusals ------------------------------------------------------------------------------
 
 
@@ -1237,6 +1283,11 @@ def main() -> int:
     p.add_argument("--jp", action="store_true")
     p.add_argument("--env", action="append", metavar="KEY=VALUE", help=env_help)
     p.set_defaults(fn=cmd_rewind)
+    p = sub.add_parser("anchors")
+    p.add_argument("build")
+    p.add_argument("out")
+    p.add_argument("--jp", action="store_true")
+    p.set_defaults(fn=cmd_anchors)
     p = sub.add_parser("refusals")
     p.add_argument("build")
     p.add_argument("out")

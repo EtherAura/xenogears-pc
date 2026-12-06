@@ -52,6 +52,7 @@
 #include "statecodec.h"
 #include "statefile.h"
 #include "stateimage.h"
+#include "parcopy.h"
 #include "stateportable.h"
 #include "system.h"
 #include "world.h"
@@ -110,6 +111,15 @@ struct XgState {
     int wideFull; /* SAVE: include a compatible wide snapshot for older readers */
     int nested; /* SAVE: a part saved aside first, then one chunk of the body (walk's wide.full) */
     size_t lastData; /* SAVE: where the last chunk's bytes are in out */
+    /* SAVE, a whole capture (copyLater): the large chunks of static memory, whose bytes are put into out
+     * after the walk by several threads at once (copiesFinish) */
+    int later;
+    struct LaterCopy {
+        size_t at; /* in out, which may still move */
+        const void* src;
+        size_t n;
+    }* copies;
+    int copyCount, copyCap;
 };
 
 int xgStateLoading(const XgState* s) {
@@ -155,6 +165,69 @@ static int grow(XgState* s, size_t more) {
     s->out = p;
     s->cap = cap;
     return 1;
+}
+
+/* A capture copies the game's memory while the game is parked: 20 to 30 MB, nearly all of it in a few
+ * dozen chunks of static memory (the heap arena, the modules' data and BSS, the VRAM copy), and one
+ * memcpy after another took 4 to 5 ms of the game thread (xg-mnkt). Those chunks are static memory that
+ * stays as it is until the game goes on (what a rewind capture lists in place, staticMemory below), so
+ * their bytes need not be copied the moment they are listed: a capture notes where each goes and
+ * copies them all once the walk is done, the game thread and its helpers together (parcopy.h). The
+ * body is the same to the byte. A chunk under STATE_COPY_LATER, one from memory of the moment (a
+ * module's own buffer, the stack of the caller) is copied where it is listed, as before; so are the
+ * chunks inside a part saved aside (walk's wide.full), whose whole is then one chunk copied with the
+ * rest. */
+#define STATE_COPY_LATER ((size_t)64 << 10)
+
+static int staticMemory(const void* p, size_t n);
+
+/* walk's part saved aside: kept from one capture to the next (nestedSpare), so its bytes stay where
+ * they are until the capture is over, as static memory does. */
+static const void* stableAside;
+
+static int copyLater(XgState* s, const void* p, size_t n) {
+    if (!s->later || n < STATE_COPY_LATER || !(p == stableAside || staticMemory(p, n))) return 0;
+    if (s->copyCount == s->copyCap) {
+        int cap = s->copyCap ? s->copyCap * 2 : 64;
+        struct LaterCopy* more = realloc(s->copies, (size_t)cap * sizeof(*more));
+        if (more == NULL) return 0; /* copied now */
+        s->copies = more;
+        s->copyCap = cap;
+    }
+    s->copies[s->copyCount++] = (struct LaterCopy){s->size, p, n};
+    return 1;
+}
+
+/* The noted chunks' bytes into the body, which no longer moves (the walk is done).
+ * XG_STATE_COPY_HELPERS=<n>: at most n helper threads (0: the game thread alone, as before). */
+static void copiesFinish(XgState* s) {
+    static int limited;
+    if (!limited) {
+        limited = 1;
+        parCopyLimit((int)envInt("XG_STATE_COPY_HELPERS", PARCOPY_HELPERS));
+    }
+    if (s->copyCount > 0 && !s->failed) {
+        uint64_t t0 = stateLogOn() ? SDL_GetTicksNS() : 0;
+        size_t bytes = 0;
+        ParCopyJob* jobs = malloc((size_t)s->copyCount * sizeof(*jobs));
+        for (int i = 0; i < s->copyCount; i++) {
+            ParCopyJob job = {s->out + s->copies[i].at, s->copies[i].src, s->copies[i].n};
+            if (jobs != NULL) jobs[i] = job;
+            else memcpy(job.dst, job.src, job.n); /* no memory for the list: one after another */
+            bytes += job.n;
+        }
+        if (jobs != NULL) parCopy(jobs, s->copyCount);
+        free(jobs);
+        if (stateLogOn()) {
+            int byCaller = 0, byHelpers = 0;
+            parCopyLast(&byCaller, &byHelpers);
+            fprintf(stderr, "state: capture copied %zu KB of %d chunks in %.2f ms (%d pieces here, %d by %d helpers)\n",
+                    bytes / 1024, s->copyCount, (double)(SDL_GetTicksNS() - t0) * 1e-6, byCaller, byHelpers, parCopyHelpers());
+        }
+    }
+    free(s->copies);
+    s->copies = NULL;
+    s->copyCount = s->copyCap = 0;
 }
 
 /* A chunk's tag: "<part>.<name>". */
@@ -270,8 +343,12 @@ static int lateBind(const void* p, size_t n, int keep, size_t off, int entry, in
 }
 
 /* A chunk of a body saved from p, its bytes at `off`: the late reads whose pixels lie in it
- * go into the body (a body is packed bytes: no alignment, so they are copied as bytes). */
-static void lateBindBody(const XgState* s, const void* p, size_t n, size_t off) {
+ * go into the body (a body is packed bytes: no alignment, so they are copied as bytes).
+ * 1 when one of them is the whole chunk: every byte of it comes from the device, so what p
+ * holds now (the caller's buffer, not yet read into) need not be copied first: the wide
+ * target's strips were 6 MB of that in each anchor (xg-mnkt). */
+static int lateBindBody(const XgState* s, const void* p, size_t n, size_t off) {
+    int whole = 0;
     for (int i = 0; i < lateCount; i++) {
         LateRead* l = &lates[i];
         uintptr_t start = (uintptr_t)p, d = (uintptr_t)l->dst;
@@ -279,8 +356,10 @@ static void lateBindBody(const XgState* s, const void* p, size_t n, size_t off) 
         if (!l->bound && d >= start && d - start <= n && span <= n - (d - start)) {
             l->bound = s->nested ? 5 : 4;
             l->off = off + (size_t)(d - start);
+            whole |= d == start && l->pitch == l->w && span == n;
         }
     }
+    return whole;
 }
 
 /* A part saved aside is now the chunk at `off` of the body: its late reads follow it there. */
@@ -300,12 +379,19 @@ void stateLateFinish(void) {
         return;
     }
     const uint16_t* px = gvkLateWait();
+    /* A body's whole strips (the anchor's wide target, megabytes) go in together (parcopy.h). */
+    ParCopyJob* whole = px != NULL && lateBody != NULL ? malloc((size_t)lateCount * sizeof(*whole)) : NULL;
+    int wholeCount = 0;
     for (int i = 0; px != NULL && i < lateCount; i++) {
         const LateRead* l = &lates[i];
         if (l->bound == 0 || l->bound == 5) {
             continue;
         }
         if (l->bound == 4) {
+            if (whole != NULL && l->pitch == l->w) {
+                whole[wholeCount++] = (ParCopyJob){lateBody + l->off, px + l->at, (size_t)l->w * (size_t)l->h * 2};
+                continue;
+            }
             for (int y = 0; lateBody != NULL && y < l->h; y++) {
                 memcpy(lateBody + l->off + (size_t)y * (size_t)l->pitch * 2, px + l->at + (ptrdiff_t)y * l->w,
                        (size_t)l->w * 2);
@@ -326,6 +412,8 @@ void stateLateFinish(void) {
             memcpy(d + (size_t)y * (size_t)l->pitch, px + l->at + (ptrdiff_t)y * l->w, (size_t)l->w * 2);
         }
     }
+    if (wholeCount > 0) parCopy(whole, wholeCount);
+    free(whole);
     lateCount = 0;
     lateBodyOwed = 0;
 }
@@ -391,13 +479,11 @@ void xgStateIo(XgState* s, const char* name, void* p, size_t n) {
             return;
         }
         s->size += stateChunkHead(s->out + s->size, (const uint8_t*)tag, len, n);
-        if (n > 0) {
+        int owed = s->late && lateCount > 0 && lateBindBody(s, p, n, s->size);
+        if (n > 0 && !owed && !copyLater(s, p, n)) {
             memcpy(s->out + s->size, p, n);
         }
         s->lastData = s->size;
-        if (s->late && lateCount > 0) {
-            lateBindBody(s, p, n, s->size);
-        }
         s->size += n;
         return;
     }
@@ -604,15 +690,25 @@ static void walk(XgState* s) {
     for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]) && !s->failed; i++) {
         s->part = parts[i].name;
         if (s->wideFull && parts[i].io == wideStateIo) {
-            XgState exact = {.mode = MODE_SAVE, .part = s->part, .late = s->late, .nested = 1};
+            /* Saved aside into a buffer kept for the next capture: a new one each time was 24 MB asked
+             * of the system and given back, a millisecond of the anchor in page faults (xg-mnkt). */
+            static struct {
+                uint8_t* out;
+                size_t cap;
+            } nestedSpare;
+            XgState exact = {.mode = MODE_SAVE, .part = s->part, .late = s->late, .nested = 1,
+                             .out = nestedSpare.out, .cap = nestedSpare.cap};
             wideStateIo(&exact);
+            nestedSpare.out = exact.out;
+            nestedSpare.cap = exact.cap;
             wideStateIoFallback(s);
             if (exact.failed) {
                 fail(s, "%s", exact.why);
             }
+            stableAside = exact.out;
             xgStateIo(s, STATE_WIDE_FULL_CHUNK, exact.out, exact.size);
+            stableAside = NULL;
             lateBindNested(s->lastData);
-            free(exact.out);
         } else {
             parts[i].io(s);
         }
@@ -796,10 +892,12 @@ uint8_t* stateCapture(size_t* size, uint32_t flags) {
     memset(&s, 0, sizeof s);
     s.mode = MODE_SAVE;
     s.wideFull = (flags & STATE_FLAG_WIDE_FULL) != 0;
+    s.later = 1;
     CPU_TIME_BEGIN(CPU_STATE);
     stateLateFinish(); /* an anchor's pixels still on their way: this one reads the device itself */
     gp0StateFlush(); /* the batch ended: what the device drew can be read back */
     walk(&s);
+    copiesFinish(&s);
     CPU_TIME_END(CPU_STATE);
     if (s.failed) {
         fprintf(stderr, "state: capture failed: %s\n", s.why);
@@ -819,10 +917,12 @@ int stateCaptureLate(uint8_t** body, size_t* cap, size_t* size, int wideFull, ch
     s.cap = *cap;
     s.late = 1;
     s.wideFull = wideFull;
+    s.later = 1;
     CPU_TIME_BEGIN(CPU_STATE);
     gp0StateFlush();
     walk(&s);
     gvkLateSubmit(); /* the device's copies start now, not with the frame's drawing */
+    copiesFinish(&s); /* (while the device copies its own) */
     CPU_TIME_END(CPU_STATE);
     *body = s.out; /* (on a failure the buffer as it was, kept for the next) */
     *cap = s.cap;

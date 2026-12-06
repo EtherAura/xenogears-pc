@@ -196,6 +196,71 @@ class SplitCacheTests(unittest.TestCase):
                 self.assertEqual(run.call_count, 2)
                 self.assertEqual(result, (mod, True, "split"))
 
+    def test_inherited_main_symbols_change_resplits_overlay(self):
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config"
+            module_config = config / "us" / "synthetic_overlay.yaml"
+            symbol_dir = module_config.parent / "symbols"
+            symbol_dir.mkdir(parents=True)
+            own_symbols = symbol_dir / "synthetic_overlay.txt"
+            own_symbols.write_text("ovl_func_80100000 = 0x80100000; // type:func\n")
+            main_symbols = symbol_dir / "main.txt"
+            main_symbols.write_text("func_80010000 = 0x80010000; // type:func\n")
+            module_config.write_text("segments: []\n")
+            mod = configure.Module(
+                "us", "synthetic_overlay", "synthetic_overlay.bin", "0" * 40, 0, module_config
+            )
+            self.assertNotEqual(mod.name, "main")
+            target = root / "disc" / mod.version / mod.image
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"synthetic target")
+            script = root / mod.linker_script
+            paths = root / mod.build / "splat" / f"{mod.name}.paths.yaml"
+            expected_script = "SECTIONS {}\n"
+
+            def fake_split(args, **kwargs):
+                script.parent.mkdir(parents=True, exist_ok=True)
+                script.write_text(expected_script)
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+            with (
+                patch.object(configure, "ROOT", root),
+                patch.object(configure, "CONFIG", config),
+                patch.object(configure.subprocess, "run", side_effect=fake_split) as run,
+            ):
+                self.assertEqual(configure.split(mod, force=False), (mod, True, "split"))
+                self.assertEqual(run.call_count, 1)
+                options = configure.yaml.safe_load(paths.read_text())["options"]
+                symbol_inputs = options["symbol_addrs_path"]
+                self.assertIn(f"config/{mod.version}/symbols/{mod.name}.txt", symbol_inputs)
+                self.assertIn(f"config/{mod.version}/symbols/main.txt", symbol_inputs)
+                self.assertEqual(script.read_text(), expected_script)
+
+                self.assertEqual(configure.split(mod, force=False), (mod, True, "unchanged"))
+                self.assertEqual(run.call_count, 1)
+
+                own_before = own_symbols.read_bytes()
+                config_before = module_config.read_bytes()
+                target_before = target.read_bytes()
+                original = main_symbols.stat()
+                main_symbols.write_text("game_80010000 = 0x80010000; // type:func\n")
+                os.utime(main_symbols, ns=(original.st_atime_ns, original.st_mtime_ns))
+                rewritten = main_symbols.stat()
+                self.assertEqual(rewritten.st_size, original.st_size)
+                self.assertEqual(rewritten.st_mtime_ns, original.st_mtime_ns)
+                self.assertEqual(own_symbols.read_bytes(), own_before)
+                self.assertEqual(module_config.read_bytes(), config_before)
+                self.assertEqual(target.read_bytes(), target_before)
+                self.assertEqual(script.read_text(), expected_script)
+
+                result = configure.split(mod, force=False)
+                self.assertEqual(run.call_count, 2, f"inherited symbol edit returned {result[2]!r}")
+                self.assertEqual(result, (mod, True, "split"))
+
+                self.assertEqual(configure.split(mod, force=False), (mod, True, "unchanged"))
+                self.assertEqual(run.call_count, 2)
+
 
 class BssAddressTests(unittest.TestCase):
     def test_pins_first_bss_subsegment(self):

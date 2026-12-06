@@ -1123,6 +1123,40 @@ class ReleaseTests(unittest.TestCase):
                              sorted(["bin/xenogears", *release.SCHEMAS["linux"]]))
             self.assertFalse(list(root.glob(".xenogears-release-*")))
 
+    def test_without_discs_rejects_missing_linux_executable(self):
+        """A Linux build that returns normally but installs no bin/xenogears: build_free refuses it and writes
+        neither the folder's executable nor the executables' checksum file."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            checkout, ubuntu, out = root / "checkout", root / "ubuntu", root / "fresh-out"
+            (checkout / "port/link-tables/us").mkdir(parents=True)
+            (checkout / "port/link-tables/us/asm-layout.json").write_text("{}")
+            (ubuntu / release.UBUNTU_MARK).parent.mkdir(parents=True)
+            (ubuntu / release.UBUNTU_MARK).touch()
+            returned = []
+
+            def builder(rootfs, tree, build, *command, out=None, writable=False):
+                if "bash" in command[0]:
+                    stage = build / "us-stage"
+                    for rel in release.SCHEMAS["linux"]:  # both schemas, and no executable
+                        (stage / rel).parent.mkdir(parents=True, exist_ok=True)
+                        (stage / rel).write_text(rel)
+                    self.assertFalse((stage / release.EXECUTABLE["linux"]).exists())
+                returned.append(command[-2:] if "bash" in command[0] else command[-1:])
+
+            self.assertFalse(out.exists())
+            args = argparse.Namespace(out=out, scratch=root, region="us", reproduce=False, tables=None, only="linux")
+            with patch.object(release, "ROOT", checkout), patch.object(release, "builder", side_effect=builder), \
+                 patch.object(release.shutil, "which", return_value="bwrap"), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(release.ReleaseError, r"left no bin/xenogears$"):
+                    release.build_free(args, root / "cache", ubuntu, root / "mingw", "v2026.11.0")
+            # the fake Linux build ran and returned normally: the refusal is build_free's own output check
+            self.assertEqual(returned, [("/work/source/tools/pc_sources.py",), ("us", "v2026.11.0")])
+            folder, sums = "xenogears-pc-2026.11.0-linux-x86_64", "xenogears-pc-2026.11.0-us-executables.sha256"
+            self.assertFalse((out / folder / release.EXECUTABLE["linux"]).exists())
+            self.assertFalse((out / sums).exists())
+            self.assertFalse(list(root.glob(".xenogears-release-*")))
+
     def test_without_discs_builds_windows_in_its_builder_and_compares_it(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

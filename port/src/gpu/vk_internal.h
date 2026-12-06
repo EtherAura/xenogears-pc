@@ -808,6 +808,9 @@ void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImag
 void barrierIfNeeded(VkCommandBuffer cmd);
 void toGeneral(VkCommandBuffer cmd, VkImage image);
 /* XG_GPU_TIMING's passes. */
+/* The other GPUs whose drivers this start left unloaded (vk.c driverNarrow, driverfilter.h); 0: every driver loaded. */
+int gvkDriversDropped(void);
+
 /* vk_pipelinecache.c: the one VkPipelineCache every pipeline is created through, and its file (the file's
  * layout and checks: pipelinecache.h). */
 void pipelineCacheOpen(int headless);   /* once the device is there, before the first pipeline */

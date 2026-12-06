@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "statecodec.h"
 #include "stateimage.h"
 #include "stateportable.h"
 #include "system.h"
@@ -127,6 +128,44 @@ static int anchorDue(void) {
     return 1;
 }
 
+#if XG_TEST_HOOKS
+/* XG_TEST_STATE_ANCHOR_CHECK: each anchor against a capture made the plain way at the same park (every byte copied
+ * where it is listed, the device read on the spot): the anchor's own way (its chunks copied together after the
+ * walk, the device's pixels put in later) must give the same body. A line for each, and the count at the end. */
+static int anchorChecked, anchorDiffered;
+static void anchorCheckSay(void) {
+    fprintf(stderr, "state: anchor check: %d anchors, %d differ from a plain capture\n", anchorChecked, anchorDiffered);
+}
+static void anchorCheck(const Anchor* a, int wideFull) {
+    size_t n = 0;
+    uint8_t* plain = stateCapture(&n, wideFull ? STATE_FLAG_WIDE_FULL : 0); /* (the anchor's pixels land first: stateLateFinish) */
+    if (plain == NULL) return;
+    if (anchorChecked++ == 0) atexit(anchorCheckSay);
+    StateChunkIter ia, ib;
+    StateChunk ca, cb;
+    stateChunkBegin(&ia, a->body, a->size);
+    stateChunkBegin(&ib, plain, n);
+    int differ = a->size != n, said = 0;
+    for (;;) {
+        int ha = stateChunkNext(&ia, &ca), hb = stateChunkNext(&ib, &cb);
+        if (!ha || !hb) {
+            differ |= ha != hb;
+            break;
+        }
+        if (ca.tagLen != cb.tagLen || memcmp(ca.tag, cb.tag, (size_t)ca.tagLen) != 0 || ca.size != cb.size ||
+            memcmp(ca.data, cb.data, ca.size) != 0) {
+            differ = 1;
+            if (said++ < 6) {
+                fprintf(stderr, "state: anchor check at vblank %u: %.*s differs (%zu and %zu bytes)\n", a->header.vblank,
+                        ca.tagLen, (const char*)ca.tag, ca.size, cb.size);
+            }
+        }
+    }
+    anchorDiffered += differ;
+    free(plain);
+}
+#endif
+
 void stateAnchorTake(void) {
     uint64_t t0 = SDL_GetTicksNS();
     rewindSettle();    /* rewind's worker off its last capture's pixels: the device's copies go by turns */
@@ -149,6 +188,9 @@ void stateAnchorTake(void) {
     anchor.tried = a->header.vblank;
     double took = (double)(SDL_GetTicksNS() - t0) * 1e-9;
     anchor.cost += (took - anchor.cost) / 8.0;
+#if XG_TEST_HOOKS
+    if (envTestFlag("XG_TEST_STATE_ANCHOR_CHECK")) anchorCheck(a, wideFull);
+#endif
     if (stateLogOn()) {
         fprintf(stderr, "state: anchor at vblank %u: %zu bytes in %.2f ms%s\n", a->header.vblank, a->size, took * 1e3,
                 stateLateBodyOwed() ? " (device pixels to come)" : "");

@@ -32,6 +32,8 @@ cpueffecttest               plain
 disc_setuptest              plain
 disc_verifytest             plain
 distortiontest              plain
+driverfiltergputest         planned
+driverfiltertest            plain
 extras_battlefxtest         plain extras
 extras_battlemovestest      plain extras
 extras_bookmarktest         plain extras
@@ -101,6 +103,7 @@ movievideotest              planned
 netplaytest                 plain
 orderedgputest              plain
 pad_profiletest             planned
+parcopytest                 plain
 pipelinecachegputest        planned
 pipelinecachetest           plain
 portraitgputest             planned

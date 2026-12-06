@@ -471,6 +471,8 @@ xg_port_test(spu_outputtest src/spu/test/outputtest.c PORT src/system/settings.c
 xg_port_test(arenarulestest src/system/test/arenarulestest.c PORT src/system/arena_rules.c LIBS SDL3::SDL3)
 # Which runs ask for the player's priority (cores.h; the decision alone: no thread is touched).
 xg_port_test(corestest src/system/test/corestest.c LIBS SDL3::SDL3)
+# The save states' captures copied by several threads at once (parcopy.c).
+xg_port_test(parcopytest src/system/test/parcopytest.c PORT src/system/parcopy.c LIBS SDL3::SDL3)
 # Netplay's protocol and lockstep over a loopback pair (system/netplay_core.c).
 xg_port_test(netplaytest src/system/test/netplaytest.c PORT src/system/netplay_core.c src/system/net.c
     src/system/settings.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)

@@ -161,7 +161,7 @@ KNOWN: dict[str, str] = {}
 GPU = {
     "celgputest",
     "orderedgputest", "cpueffecttest", "highrefreshtest", "autoresolutiontest", "interpolationgputest", "distortion-replay", "transitiontest",
-    "distortiontest", "geometrytest", "glyphgputest", "gputest",
+    "distortiontest", "driverfiltergputest", "geometrytest", "glyphgputest", "gputest",
     "moviepacktest", "pipelinecachegputest", "presentfiltertest", "presenttest", "promptgputest", "slangtest", "texturefiltertest",
     "textureedgetest", "texturepackgputest", "portraitgputest", "texturetest", "verticaltest", "xenogears",
 }
@@ -800,7 +800,7 @@ class Runner:
             self.run("portrait-tools", Path(sys.executable), ROOT / "tools" / "test_portrait_tools.py")
 
         for t in ("glyphgputest", "texturepackgputest", "portraitgputest", "gputest", "card_biostest", "slangtest", "moviepacktest",
-                  "presentfiltertest", "pipelinecachegputest"):
+                  "presentfiltertest", "pipelinecachegputest", "driverfiltergputest"):
             self.run(t, b / t, self.scratch(t))
 
         d = self.scratch("card_history", "card_historytest", "card_historytest-restart") / "cards"
@@ -914,6 +914,13 @@ class Runner:
                      target="xenogears")
         else:
             self.skip("state-rewind", "needs the disc 1 image in bin/")
+        # The anchor (xg-mnkt): taken its own way (chunks copied together by several threads, the device's
+        # pixels later), each equals a plain capture at the same park.
+        if disc("Japan" if jp else "USA", 1).exists() or self.listing:
+            self.run("state-anchors", Path(sys.executable), ROOT / "tools" / "statecheck.py", "anchors", b,
+                     self.scratch("anchors", "state-anchors"), *(["--jp"] if jp else []), target="xenogears")
+        else:
+            self.skip("state-anchors", "needs the disc 1 image in bin/")
 
         first = disc("Japan" if build_version(b) == "JP" else "USA", 1)
         for name, (script, expect) in EXTRAS.items():
