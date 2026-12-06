@@ -137,6 +137,10 @@ static bool vibrationCombo;
 static int vibrationClick = -1, vibrationItem;
 static std::string vibrationPreview;
 static std::vector<std::string> vibrationSelected;
+static bool autoRunCombo;
+static int autoRunClick = -1, autoRunItem;
+static std::string autoRunPreview;
+static std::vector<std::string> autoRunSelected;
 static bool audioProbe, editCeiling;
 static bool baseLatencyProbe, editBaseLatency;
 static bool releaseCeiling, ceilingDeactivated;
@@ -221,6 +225,8 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
     if (compassCombo) compassPreview = preview;
     vibrationCombo = drawn() && strcmp(id, "##vibration") == 0;
     if (vibrationCombo) vibrationPreview = preview;
+    autoRunCombo = drawn() && strcmp(id, "##auto_run") == 0;
+    if (autoRunCombo) autoRunPreview = preview;
     return drawn();
 #endif
 }
@@ -268,11 +274,15 @@ bool comboItem(const char* label, bool selected) {
         if (selected) vibrationSelected.push_back(label);
         return vibrationItem++ == vibrationClick;
     }
+    if (autoRunCombo) {
+        if (selected) autoRunSelected.push_back(label);
+        return autoRunItem++ == autoRunClick;
+    }
     return holdCombo && holdItem++ == holdClick;
 #endif
 }
 void endCombo() {
-    holdCombo = waitCombo = compassCombo = vibrationCombo = false;
+    holdCombo = waitCombo = compassCombo = vibrationCombo = autoRunCombo = false;
     lockToleranceCombo = false;
 #ifdef MODE_PROBE
     searchShowCombo = false;
@@ -926,6 +936,8 @@ int main(int argc, char** argv) {
     if (argc == 3 && strcmp(argv[1], "--field-compass") == 0) compassClick = atoi(argv[2]);
     const bool vibrationProbe = argc >= 2 && strcmp(argv[1], "--vibration") == 0;
     if (vibrationProbe && argc == 3) vibrationClick = atoi(argv[2]);
+    const bool autoRunProbe = argc >= 2 && strcmp(argv[1], "--auto-run") == 0;
+    if (autoRunProbe && argc == 3) autoRunClick = atoi(argv[2]);
     // The index, as the Search page makes it (a query matching no row: the filtered pass draws none).
     snprintf(query, sizeof query, "%s", "\x01");
     menu::drawSection(menu::SEARCH);
@@ -951,6 +963,19 @@ int main(int argc, char** argv) {
         printf("vibration\t%s\t%d\t%s\t%s", vibrationPreview.c_str(), rumbleMode(),
                stored ? stored : "", saved.c_str());
         for (const auto& label : vibrationSelected) printf("\t%s", label.c_str());
+        printf("\n");
+    }
+    if (autoRunProbe) {
+        // Read the actual INI before an exit handler can save pending settings: every auto_run= line.
+        std::ifstream ini(getenv("XG_SETTINGS"));
+        std::string saved;
+        for (std::string line; std::getline(ini, line);) {
+            if (line.compare(0, 9, "auto_run=") == 0) saved += (saved.empty() ? "" : "|") + line;
+        }
+        const char* stored = settingsGet("auto_run");
+        printf("auto-run\t%s\t%d\t%s\t%s", autoRunPreview.c_str(), pcGameplayAutoRunSetting(),
+               stored ? stored : "", saved.c_str());
+        for (const auto& label : autoRunSelected) printf("\t%s", label.c_str());
         printf("\n");
     }
     const char* storedHold = settingsGet("text_hold_fast");
@@ -1445,6 +1470,7 @@ class Records:
         self.lock_tolerance = []
         self.compass = []
         self.vibration = []
+        self.auto_run = []
         self.audio_draw = []
         for line in out.splitlines():
             f = line.split("\t")
@@ -1483,6 +1509,10 @@ class Records:
                 # The shared English stub leaves NC_ context prefixes on labels.
                 self.vibration = [preview.partition("\x04")[2] or preview, mode, stored, saved,
                                   *(label.partition("\x04")[2] or label for label in selected)]
+            elif f[0] == "auto-run":
+                preview, value, stored, saved, *selected = f[1:]
+                self.auto_run = [preview.partition("\x04")[2] or preview, value, stored, saved,
+                                 *(label.partition("\x04")[2] or label for label in selected)]
 
 
 def other_label_check(rec: Records, calls: list[Call], check) -> None:
@@ -2297,6 +2327,32 @@ def main() -> int:
         check(reloaded == ["Enhanced", "2", "enhanced", "enhanced", "Enhanced"],
               "Vibration: fresh process previews Enhanced as the sole selection without a click",
               repr(reloaded))
+        auto_rows = [row for row in rec.rows if row["keys"] == ["auto_run"]]
+        check(len(auto_rows) == 1 and auto_rows[0]["section"] == "Controls" and auto_rows[0]["label"] == "Auto-run"
+              and auto_rows[0]["items"] == ["Off", "On"],
+              "Auto-run: Controls > Auto-run offers Off|On", repr(auto_rows))
+        ini = "auto-run-empty.ini"
+        (work / ini).write_text("", encoding="utf-8")
+        actual = (records(exe, ini, "--auto-run").auto_run, fx.keys(work / ini))
+        check(actual == (["Off", "0", "", "", "Off"], {}),
+              "Auto-run: an empty INI previews and selects Off with getter 0", repr(actual))
+        ini = "auto-run.ini"
+        others_saved = {"field_compass": "2", "vsync_wait": "spin"}
+        (work / ini).write_text("".join(f"{key}={value}\n" for key, value in others_saved.items()), encoding="utf-8")
+        for click, before, after in ((1, "Off", "On"), (0, "On", "Off")):
+            value = "1" if after == "On" else "0"
+            written = records(exe, ini, "--auto-run", str(click)).auto_run
+            lines = [line for line in (work / ini).read_text(encoding="utf-8").splitlines()
+                     if line.split("=", 1)[0].strip() == "auto_run"]
+            saved = fx.keys(work / ini)
+            reloaded = records(exe, ini, "--auto-run").auto_run
+            check(written == [before, value, value, f"auto_run={value}", before]
+                  and lines == [f"auto_run={value}"]
+                  and saved == {**others_saved, "auto_run": value}
+                  and reloaded == [after, value, value, f"auto_run={value}", after],
+                  f"Auto-run: select {after} through the combo, save exactly auto_run={value} with other keys "
+                  f"unchanged, and a fresh process previews and selects {after}",
+                  f"write: {written}; lines: {lines}; saved: {saved}; reload: {reloaded}")
         ini = "audio-ceiling.ini"
         (work / ini).write_text("audio_latency=63\naudio_latency_max=187\n", encoding="utf-8")
         audio_draw = records(exe, ini, "--audio-ceiling").audio_draw

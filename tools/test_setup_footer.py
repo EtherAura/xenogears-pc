@@ -155,6 +155,25 @@ int main() {
     expect("Discs and languages Back consumed once", !backClicked());
     expect("Back from Discs and languages requests close", st.closing);
     expect("Back from Discs and languages stays on first step", st.section == 0);
+
+    // The wizard's Next on Discs and languages (sections.cpp): the real
+    // showSetupSection(1), after every Back and footer check so none sees its state.
+    st.wizard = true;
+    st.section = 0; // Discs and languages
+    st.opened = false;
+    st.closing = false;
+    st.resetScroll = false;
+    st.enterContent = false;
+    st.backWanted = false;
+    st.preGameSettings = true;
+    showSetupSection(1);
+    expect("Next goes to Game setup", st.section == 1);
+    expect("Next keeps the setup screen open", st.opened);
+    expect("Next requests scroll reset", st.resetScroll);
+    expect("Next requests content entry", st.enterContent);
+    expect("Next clears pre-game routing", !st.preGameSettings);
+    expect("Next keeps wizard from closing", !st.closing);
+    expect("Next leaves no pending Back", !backClicked());
     return failures != 0;
 }
 '''

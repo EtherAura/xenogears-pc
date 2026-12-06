@@ -171,6 +171,26 @@ class Plan(unittest.TestCase):
         self.assertEqual(doc["gen_object"], "src/gen.c.o")
         self.assertNotIn(str(self.root), first.decode())
 
+    def test_same_basename_inputs(self):
+        """Two distinct objects sharing one file name keep their full src/ paths in the plan."""
+        pair = [self.root / "src" / "alpha" / "shared.c.o", self.root / "src" / "beta" / "shared.c.o"]
+        for src, dst in zip(self.objs[:2], pair):
+            dst.parent.mkdir()
+            shutil.copyfile(src, dst)
+        self.assertNotEqual(pair[0].read_bytes(), pair[1].read_bytes())
+        writer = self.run_main("same-basename-writer", "--write-plan", str(self.plan), objs=pair)
+        doc = json.loads(self.plan.read_text())
+        self.assertEqual([o["name"] for o in doc["objects"]], ["src/alpha/shared.c.o", "src/beta/shared.c.o"])
+        self.assertNotEqual(doc["objects"][0]["sections"], doc["objects"][1]["sections"])
+        out = self.root / "out" / "same-basename-plan"
+        self.assertFalse(out.exists())
+        with disc_closed(self.root) as tried:
+            got = self.run_main(out.name, "--plan", str(self.plan), objs=pair)
+        self.assertEqual(tried, [])
+        self.assertEqual(sorted(got), ["main.o.partial", "main.src.c", "main.srcsyms"])
+        for name in got:
+            self.assertEqual(got[name], writer[name], name)
+
     def test_relocations_are_kept(self):
         self.write_plan()
         with disc_closed(self.root):

@@ -933,6 +933,38 @@ class CheckLoadTest(TestCase):
     def test_timeout(self):
         self.assertTrue(any("timed out" in p for p in self.run_load(self.LOADED, code=124).problems))
 
+    def test_reader_kill_timeout_after_matching_load(self):
+        """The timeout wrapper's SIGKILL after its grace (run_game: timeout -k, exit 137) passed through the real
+        Build.play and run_game to check_load: a log, invariants and sweep that match the writer's do not make
+        the load pass, and the exit is reported as a timeout. Only subprocess.run is replaced: no game, no
+        signal, no wait."""
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            corpus = write_corpus(root, "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
+            rec = cs.read_manifest(corpus)["cases"][0]
+            calls = []
+
+            def game(command, env, cwd, stdout, **_):
+                calls.append(command)
+                here = Path(cwd)
+                stdout.write(self.LOADED)  # a complete-looking load, without the quit watchdog's marker
+                (here / "invariants.log").write_text("v 1001 m 1 gs 1\nv 1002 m 1 gs 2\n")
+                (here / "sweep.log").write_text("F 1001 0\n")
+                return subprocess.CompletedProcess(command, 137)
+
+            put(root / "discs" / Path(cs.sc.DISCS["us1"]).relative_to("bin"), b"cue")
+            put(root / "discs" / Path(cs.sc.DISCS["us2"]).relative_to("bin"), b"cue")
+            put(root / "bin" / "xenogears", b"\x7fELF")
+            with patch.object(cs.subprocess, "run", side_effect=game), \
+                    patch.object(cs, "image_id", return_value="bb" * 16):
+                reader = cs.Build("us", "original", root / "bin" / "xenogears", None)
+                got = cs.check_load(reader, corpus, rec, root / "w", discs=root / "discs")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:6], ["nice", "-n", "19", "ionice", "-c3", "timeout"])
+        self.assertFalse(got.ok)
+        self.assertEqual((got.how, got.lines), ("converted", (2, 1)))
+        self.assertEqual(got.problems, ["exit 137 (timed out)"])
+
     def test_forced_out_at_quit_runs_again(self):
         got = self.run_load("", runs=[(self.FORCED, 1, "F 10"), (self.LOADED, 0, "F 1001 0\n")])
         self.assertTrue(got.ok, got.problems)

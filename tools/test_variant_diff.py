@@ -196,6 +196,28 @@ class SyntheticModuleTests(unittest.TestCase):
         self.assertEqual([(row["section"], row["offset"], row["bytes"]) for row in rec["data"]],
                          [(".rodata", 3, 1)])
 
+    def test_module_growth_keeps_last_byte_edit_separate(self):
+        layout = V.Layout("synthetic", "synthetic")
+        layout.ok = True
+        layout.sections = [(0, 4, ".rodata", "synthetic")]
+        layout._sec_starts = [0]
+        layout._starts = []
+        old = b"abcd"
+
+        pure = V.compare_module("synthetic", {"vram": 0}, old, old + b"XY",
+                                layout, V.PortCopies(None), want_asm=False)
+        mixed = V.compare_module("synthetic", {"vram": 0}, old, b"abcZ" + b"XY",
+                                 layout, V.PortCopies(None), want_asm=False)
+
+        for rec in (pure, mixed):
+            self.assertEqual(rec["status"], "resized")
+            self.assertEqual((rec["retail_size"], rec["variant_size"]), (4, 6))
+            self.assertEqual(rec["appended"], {"addr": 4, "bytes": 2})
+            self.assertEqual(rec["functions"], [])
+        self.assertEqual(pure["data"], [])
+        self.assertEqual([(row["section"], row["offset"], row["bytes"]) for row in mixed["data"]],
+                         [(".rodata", 3, 1)])
+
 
 @unittest.skipUnless((ROOT / "disc/us/battle.bin").is_file() and (ROOT / "build/us/battle.elf").is_file(),
                      "needs disc/us/battle.bin (tools/extract.py) and build/us/battle.elf (ninja)")
