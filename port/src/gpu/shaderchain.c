@@ -838,7 +838,7 @@ static VkPipeline makePipeline(Pass* p, VkFormat format) {
     gi.pDynamicState = &ds;
     gi.layout = p->layout;
     VkPipeline pipe = VK_NULL_HANDLE;
-    if (VK_TRY(vkCreateGraphicsPipelines(sc.dev.device, VK_NULL_HANDLE, 1, &gi, NULL, &pipe)) != VK_SUCCESS) {
+    if (VK_TRY(vkCreateGraphicsPipelines(sc.dev.device, sc.dev.pipelineCache != NULL ? sc.dev.pipelineCache() : VK_NULL_HANDLE, 1, &gi, NULL, &pipe)) != VK_SUCCESS) {
         return VK_NULL_HANDLE;
     }
     return pipe;

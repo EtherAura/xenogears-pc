@@ -110,6 +110,9 @@
     X(vkCreatePipelineLayout)           \
     X(vkDestroyPipelineLayout)          \
     X(vkCreateComputePipelines)         \
+    X(vkCreatePipelineCache)            \
+    X(vkDestroyPipelineCache)           \
+    X(vkGetPipelineCacheData)           \
     X(vkCmdDispatch)                   \
     X(vkCmdFillBuffer)                 \
     X(vkCmdUpdateBuffer)               \
@@ -190,6 +193,7 @@ VK_DEVICE_FUNCS(VK_DECLARE)
 #define LIGHT_SHAFTS 22 /* and 23: light shafts, before the composite */
 #define LIGHT_FOG_PARTIAL 25
 #define LIGHT_RANGE 26 /* the ends of the picture's range, after the composite ('Keep contrast', xg-rgcf.5.32) */
+#define LIGHT_RANGE_GROUP_VEC4S 8 /* a group's bins for the one group to add up: light.comp 2 * RANGE_BINS floats */
 #define LIGHT_FILM 27 /* the matte and the grain, the scene's last step (xg-rgcf.5.41) */
 #define LIGHT_PASS_COUNT 28
 /* XG_GPU_TIMING=1: GPU time per kind of pass, from timestamp queries. */
@@ -804,6 +808,13 @@ void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImag
 void barrierIfNeeded(VkCommandBuffer cmd);
 void toGeneral(VkCommandBuffer cmd, VkImage image);
 /* XG_GPU_TIMING's passes. */
+/* vk_pipelinecache.c: the one VkPipelineCache every pipeline is created through, and its file (the file's
+ * layout and checks: pipelinecache.h). */
+void pipelineCacheOpen(int headless);   /* once the device is there, before the first pipeline */
+VkPipelineCache pipelineCacheUse(void); /* for a creation call (any thread); VK_NULL_HANDLE when there is none */
+void pipelineCacheTick(void);           /* each vblank (the game thread): writes the file once new pipelines settle */
+void pipelineCacheClose(int lost);      /* before the device goes: written if owed, then destroyed */
+size_t pipelineCacheTaken(void);        /* the data this start took from the file, bytes (0: none) */
 int gtStart(VkCommandBuffer cmd, int kind);
 void gtStop(VkCommandBuffer cmd, int q);
 void gtVBlank(uint32_t vblank);

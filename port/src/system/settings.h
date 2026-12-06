@@ -101,4 +101,8 @@ int settingsShaderPresetDelete(const char* name);
  * on write failure. Both failure cases keep the original records. */
 int settingsShaderPresetDeleteAndSave(const char* name);
 
+/* The explicitly chosen saved picture preset. NULL clears the choice. */
+int settingsShaderPresetSelected(const char* name);
+void settingsShaderPresetSelect(const char* name);
+
 #endif /* PORT_SETTINGS_H */

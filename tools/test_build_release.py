@@ -35,10 +35,16 @@ class ReleaseTests(unittest.TestCase):
             ("failed install", wheel_bytes, "26.2.2", ["download", "wheel install"], None),
         )
         for case, download_bytes, version, expected, error in cases:
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as temp, patch.object(release, "ROOT", root):
-                cache = Path(temp)
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temp, patch.object(release, "ROOT", root), \
+                 patch.object(release, "PIP_WHEEL_SHA256", hashlib.sha256(wheel_bytes).hexdigest()):
+                cache = Path(temp).resolve()
                 pins = release.python_pins()
                 python, ubuntu, mingw = release.cached_tools(cache, pins)
+                legacy_key = hashlib.sha256("\0".join([sys.version, *pins]).encode()).hexdigest()[:16]
+                legacy_python = cache / f"python-{legacy_key}" / "bin/python3"
+                legacy_python.parent.mkdir(parents=True)
+                legacy_python.write_bytes(b"legacy Python")
+                self.assertNotEqual(python / "bin/python3", legacy_python)
                 for marker in (ubuntu / release.UBUNTU_MARK, mingw / release.MINGW_MARK):
                     marker.parent.mkdir(parents=True)
                     marker.touch()
@@ -78,9 +84,8 @@ class ReleaseTests(unittest.TestCase):
                     if case == "failed install":
                         raise subprocess.CalledProcessError(1, argv)
 
-                with patch.object(release.urllib.request.OpenerDirector, "open", side_effect=download), \
-                     patch.object(release, "PIP_WHEEL_SHA256", hashlib.sha256(wheel_bytes).hexdigest()), \
-                     patch.object(release, "run", side_effect=run):
+                with patch.object(release.urllib.request.OpenerDirector, "open", side_effect=download) as opener, \
+                     patch.object(release, "run", side_effect=run) as runner:
                     if error:
                         with self.assertRaisesRegex(release.ReleaseError, error):
                             release.fetch(cache, pins, python, ubuntu, mingw)
@@ -88,12 +93,42 @@ class ReleaseTests(unittest.TestCase):
                         with self.assertRaises(subprocess.CalledProcessError):
                             release.fetch(cache, pins, python, ubuntu, mingw)
                     else:
-                        release.fetch(cache, pins, python, ubuntu, mingw)
+                        offline = ["build-release.sh", "--discs", str(cache.parent / "discs"), "--cache", str(cache),
+                                   "--version", "2026.11.0", "--out", str(cache.parent / "release")]
+                        with patch.object(sys, "argv", offline), contextlib.redirect_stderr(io.StringIO()) as stderr, \
+                             patch.object(release.release_inputs, "disc_image"):
+                            self.assertEqual(release.main(), 1)
+                        self.assertIn(f"Run bash build-release.sh --fetch-only --cache {cache}", stderr.getvalue())
+                        runner.assert_not_called()
+                        opener.assert_not_called()
+                        self.assertFalse(python.exists())
+
+                        with patch.object(sys, "argv", ["build-release.sh", "--fetch-only", "--cache", str(cache)]):
+                            self.assertEqual(release.main(), 0)
+                            self.assertTrue((python / "bin/python3").is_file())
+                            runner.reset_mock()
+                            opener.reset_mock()
+                            self.assertEqual(release.main(), 0)
+                        runner.assert_called_once_with(sys.executable, "-I", "-B", root / "tools/deps.py", "fetch",
+                                                       "--cache", cache)
+                        opener.assert_not_called()
                 self.assertEqual(events, expected)
+                self.assertEqual(legacy_python.read_bytes(), b"legacy Python")
                 self.assertEqual((python / "bin/python3").is_file(), case == "verified")
                 if case != "verified":
                     self.assertFalse(python.exists())
                 self.assertEqual(list(cache.glob(".python-*")), [])
+
+    def test_pip_bootstrap_identity_changes_only_the_python_cache_key(self):
+        cache = Path("cache")
+        pins = ["tool==1.0"]
+        python, ubuntu, mingw = release.cached_tools(cache, pins)
+        for field, value in (("PIP_WHEEL_URL", release.PIP_WHEEL_URL + ".new"),
+                             ("PIP_WHEEL_SHA256", "0" * 64), ("PIP_FLOOR", (26, 2, 3))):
+            with self.subTest(field=field), patch.object(release, field, value):
+                updated_python, updated_ubuntu, updated_mingw = release.cached_tools(cache, pins)
+                self.assertNotEqual(updated_python, python)
+                self.assertEqual((updated_ubuntu, updated_mingw), (ubuntu, mingw))
 
     def test_integrator_version_and_offline_dispatch(self):
         argv = ["build-release.sh", "--discs", "player discs", "--cache", "cache",

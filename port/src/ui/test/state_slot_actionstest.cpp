@@ -120,8 +120,9 @@ static void checkDecline() {
            "a later selection and frame should not repeat the declined Delete");
 }
 
-static void checkNewSave(bool slot8Filled, int expectedSlot, const char* step) {
+static void checkNewSave(bool slot8Filled, int expectedSlot, const char* step, int slot8SavedAt = 108) {
     Fixture fixture;
+    expect(fixture.selected == 2 && fixture.requests.empty(), "New save should start at slot 2 without requests");
     constexpr int slotCount = 10;
     struct {
         bool filled;
@@ -131,15 +132,17 @@ static void checkNewSave(bool slot8Filled, int expectedSlot, const char* step) {
         slots[slot] = {true, 100 + slot};
     }
     slots[4].savedAt = 10;
-    if (!slot8Filled) slots[8] = {false, 0};
+    slots[8] = {slot8Filled, slot8SavedAt};
 
     const NewStateSave newSave(slotCount, [&](int slot) { return slots[slot].filled; },
                               [&](int slot) { return slots[slot].savedAt; });
     expect(newSave.destination() == expectedSlot, step);
     newSave.activate([&](int slot) { fixture.selected = slot; }, [&](int slot) {
         expect(fixture.selected == slot, "New save should select the destination before requesting Save");
+        expect(fixture.selected == expectedSlot, step);
         fixture.requests.emplace_back(StateSlotAction::Save, slot);
     });
+    expect(fixture.selected == expectedSlot, "New save should leave its destination selected");
     expect(fixture.requests.size() == 1 &&
                fixture.requests.front() == std::make_pair(StateSlotAction::Save, expectedSlot),
            step);
@@ -175,6 +178,7 @@ int main() {
     checkDecline();
     checkNewSave(false, 8, "New save should request the empty slot 8 exactly once");
     checkNewSave(true, 4, "New save should request the oldest slot 4 exactly once");
+    checkNewSave(true, 4, "New save should request the lower-numbered tied slot 4 exactly once", 10);
     checkUndoLastSave();
     checkDisabledUndoLastSave(0, true, true, "Undo should require an original slot");
     checkDisabledUndoLastSave(4, false, true, "Undo should require known metadata");

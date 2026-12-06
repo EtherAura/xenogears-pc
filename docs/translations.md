@@ -5,7 +5,7 @@ English | [日本語](translations-ja.md)
 The US download plays in English. A translation still needs your own disc
 images, US or Japanese: keep them selected in disc setup, because the game
 starts and runs from them. The translation's own images supply only its
-text, fonts and labels. Japanese discs need the port's Japanese version: see
+text, fonts and labels. To start the game from your Japanese discs, see
 [With Japanese discs](#with-japanese-discs). In v2026.11.20 and later,
 choose the translation under **Language**.
 A patched US disc can also start the game by itself: see
@@ -101,9 +101,10 @@ original disc's line.
 ### With Japanese discs
 
 A translation made from the US release also works when the game runs from
-your Japanese discs, in the port's Japanese version: the Android app reads
-Japanese discs, the FreeBSD package starts it with `xenogears-pc --jp`, and
-[Building](building.md) says how to build it. The translation's images are
+your Japanese discs. The Android app reads Japanese discs. On FreeBSD 15 amd64,
+the same package supports US and Japanese discs. To play from your Japanese
+discs, launch with `xenogears-pc --jp`. [Building](building.md) explains how
+to build the Japanese version. The translation's images are
 still made from US discs. Enter them under **Text images** and choose the
 name under **Language** as above. The two releases' scripts differ in a few
 scenes. The port compares each scene's script with the translation's, and

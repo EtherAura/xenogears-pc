@@ -244,6 +244,44 @@ static int checkCaptureAfterReset(void) {
     return 0;
 }
 
+static int checkSeparatedDeltaRuns(void) {
+    /* Leave the middle 64-byte block unchanged and change the final byte. */
+    static const uint8_t before[131] = {1, 2, [129] = 3, [130] = 4};
+    static const uint8_t after[131] = {5, 6, [129] = 9, [130] = 10};
+    StateChunkRef chunk = {
+        .tag = "test.live", .tagLen = sizeof("test.live") - 1,
+        .data = before, .size = sizeof(before),
+    };
+    rewindReset();
+    CHECK(!packing.thread);
+    captureChunks = &chunk;
+    captureCount = 1;
+    captureVblank = 10;
+    rewindServe(REWIND_CAPTURE);
+    rewindSettle();
+
+    chunk.data = after;
+    captureVblank = 12;
+    rewindServe(REWIND_CAPTURE);
+    CHECK(!pend.whole);
+    rewindSettle();
+    captureChunks = NULL;
+    captureCount = 0;
+
+    CHECK(ring.count == 1);
+    CHECK(img.valid && img.count == 1 && img.c[0].size == sizeof(after));
+    CHECK(!memcmp(img.c[0].data, after, sizeof(after)));
+    CHECK(img.meta.vblank == 12);
+
+    CHECK(stepBack());
+    CHECK(img.valid && img.count == 1 && img.c[0].size == sizeof(before));
+    CHECK(img.c[0].tagLen == chunk.tagLen);
+    CHECK(!memcmp(img.c[0].tag, chunk.tag, chunk.tagLen));
+    CHECK(!memcmp(img.c[0].data, before, sizeof(before)));
+    CHECK(img.meta.vblank == 10);
+    return 0;
+}
+
 static int checkChangedChunkSet(void) {
     static const uint8_t live[][4] = {
         {1, 2, 3, 4},
@@ -288,6 +326,75 @@ static int checkChangedChunkSet(void) {
         }
     }
     CHECK(!stepBack());
+    return 0;
+}
+
+static int checkGrowingChunk(void) {
+    static const uint8_t before[] = {1, 2, 3, 4};
+    static const uint8_t grown[] = {1, 9, 3, 4, 5, 6};
+    static const uint8_t after[] = {1, 9, 8, 4, 5, 7};
+    static const uint8_t extra[] = {21, 22};
+    const uint8_t* live[] = {before, grown, after};
+    const size_t sizes[] = {sizeof(before), sizeof(grown), sizeof(after)};
+    const uint32_t vblanks[] = {10, 12, 14};
+    StateChunkRef chunks[] = {
+        {.tag = "test.live", .tagLen = sizeof("test.live") - 1},
+        {.tag = "test.extra", .tagLen = sizeof("test.extra") - 1, .data = extra, .size = sizeof(extra)},
+    };
+    rewindReset();
+    CHECK(!packing.thread);
+    captureChunks = chunks;
+    captureCount = 2;
+    for (int i = 0; i < 3; i++) {
+        chunks[0].data = live[i];
+        chunks[0].size = sizes[i];
+        captureVblank = vblanks[i];
+        rewindServe(REWIND_CAPTURE);
+        if (i > 0) {
+            CHECK(pend.active && !pend.whole);
+        }
+        rewindSettle();
+        CHECK(ring.count == i);
+    }
+    captureChunks = NULL;
+    captureCount = 0;
+
+    /* Growth XORs the common prefix and records the old size with no tail.
+     * The next capture compares all six bytes at the new size. */
+    enum { recordHeader = 1 + 3 * 4, resizeOffset = recordHeader + sizeof(before) };
+    static const uint8_t prefixXor[] = {0, 11, 0, 0};
+    static const uint8_t grownXor[] = {0, 0, 11, 0, 0, 1};
+    uint8_t raw[resizeOffset + recordHeader];
+    const Step* growth = &ring.s[ring.head];
+    CHECK(growth->rawSize == sizeof(raw));
+    CHECK(stateUnpack(growth->packed, growth->packedSize, raw, growth->rawSize));
+    CHECK(raw[0] == REC_XOR && get32(raw + 1) == 0 && get32(raw + 5) == 0);
+    CHECK(get32(raw + 9) == sizeof(prefixXor));
+    CHECK(!memcmp(raw + recordHeader, prefixXor, sizeof(prefixXor)));
+    CHECK(raw[resizeOffset] == REC_RESIZE && get32(raw + resizeOffset + 1) == 0);
+    CHECK(get32(raw + resizeOffset + 5) == sizeof(before) && get32(raw + resizeOffset + 9) == 0);
+
+    const Step* latest = &ring.s[(ring.head + 1) % ring.cap];
+    CHECK(latest->rawSize == recordHeader + sizeof(grownXor));
+    CHECK(stateUnpack(latest->packed, latest->packedSize, raw, latest->rawSize));
+    CHECK(raw[0] == REC_XOR && get32(raw + 1) == 0 && get32(raw + 5) == 0);
+    CHECK(get32(raw + 9) == sizeof(grownXor));
+    CHECK(!memcmp(raw + recordHeader, grownXor, sizeof(grownXor)));
+
+    const int restored[] = {1, 0, 0};
+    for (int i = 0; i < 3; i++) {
+        CHECK(stepBack() == (i < 2));
+        int frame = restored[i];
+        CHECK(img.valid && img.count == 2 && img.meta.vblank == vblanks[frame]);
+        for (int j = 0; j < 2; j++) {
+            CHECK(img.c[j].tagLen == chunks[j].tagLen);
+            CHECK(!memcmp(img.c[j].tag, chunks[j].tag, chunks[j].tagLen));
+        }
+        CHECK(img.c[0].size == sizes[frame] && img.c[1].size == sizeof(extra));
+        CHECK(!memcmp(img.c[0].data, live[frame], sizes[frame]));
+        CHECK(!memcmp(img.c[1].data, extra, sizeof(extra)));
+    }
+    CHECK(ring.count == 0 && ring.bytes == 0);
     return 0;
 }
 
@@ -663,7 +770,9 @@ int main(int argc, char** argv) {
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkBudgetEviction()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkBranchCapture()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkChangedChunkSet()) return 1;
+    if (envTestFlag("XG_REWIND_PACK_SYNC") && checkGrowingChunk()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkCaptureAfterReset()) return 1;
+    if (envTestFlag("XG_REWIND_PACK_SYNC") && checkSeparatedDeltaRuns()) return 1;
     if (checkIntervalResetAndDisable()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkDurationCapRestore()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkHeldRewindAtOldest()) return 1;

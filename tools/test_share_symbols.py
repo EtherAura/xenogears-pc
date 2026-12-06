@@ -59,6 +59,43 @@ class ApplyNamesTests(unittest.TestCase):
             self.assertEqual(selected.read_text(), "void call_action(void) { FixtureAction(); }\n")
             self.assertEqual(sibling.read_bytes(), original)
 
+    def test_explicit_file_preserves_identifier_boundaries(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            symbols = root / "config" / "us" / "symbols" / "boundary.txt"
+            symbols.parent.mkdir(parents=True)
+            symbols.write_text("FixtureBoundaryAction = 0x81ABC234; // type:func\n")
+
+            selected = root / "src" / "boundary" / "fixture.c"
+            selected.parent.mkdir(parents=True)
+            original = (
+                b"void call_boundaries(void) {\n"
+                b"    func_81ABC234();\n"
+                b"    func_81ABC234_extra();\n"
+                b"    wrapper_func_81ABC234();\n"
+                b"}\n"
+            )
+            expected = (
+                b"void call_boundaries(void) {\n"
+                b"    FixtureBoundaryAction();\n"
+                b"    func_81ABC234_extra();\n"
+                b"    wrapper_func_81ABC234();\n"
+                b"}\n"
+            )
+            selected.write_bytes(original)
+
+            stdout = io.StringIO()
+            argv = ["apply_names.py", "us", "boundary", str(selected)]
+            with (
+                patch.object(apply_names, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(stdout),
+            ):
+                apply_names.main()
+
+            self.assertEqual(selected.read_bytes(), expected)
+            self.assertEqual(stdout.getvalue(), "src/boundary/fixture.c: renamed\n")
+
 
 class MapVersionsTests(unittest.TestCase):
     def test_handwritten_destination_names_win(self):

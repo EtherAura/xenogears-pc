@@ -200,6 +200,39 @@ static const UpdateStatus* finish(void) {
     return s;
 }
 
+static void automaticAfterOptIn(void) {
+    enum { POLL_VBLANKS = 3600 + 1 }; /* updateVBlank counts down 3600, then polls on the next call. */
+    serve("2026.12.03.0", 1);
+    updateTestWith(fake, (const uint8_t (*)[32])trusted, 1);
+    updateSetSetting(UPDATE_OFF);
+    CHECK(settingsGet("update_last") == NULL);
+    for (int v = 0; v < POLL_VBLANKS + 1; v++) updateVBlank();
+    const UpdateStatus* s = finish();
+    CHECK(!s->running && F.calls == 0 && s->outcome == UPDATE_UNCHECKED);
+    CHECK(settingsGet("update_last") == NULL);
+
+    updateSetSetting(UPDATE_ON);
+    for (int v = 0; v < POLL_VBLANKS; v++) updateVBlank();
+    s = finish();
+    CHECK(!s->running && s->outcome == UPDATE_NEWER && !s->forced);
+    CHECK(!s->running && F.calls == 2);
+    CHECK(!s->running && strcmp(F.urls[0], UPDATE_DEFAULT_URL UPDATE_MANIFEST_NAME) == 0);
+    CHECK(!s->running && strcmp(F.urls[1], UPDATE_DEFAULT_URL UPDATE_MANIFEST_NAME ".sig") == 0);
+    CHECK(settingsGet("update_last") != NULL && s->checkedAt > 0);
+    CHECK(strcmp(s->available, "2026.12.03.0") == 0);
+
+    for (int v = 0; v < POLL_VBLANKS; v++) updateVBlank();
+    s = finish();
+    CHECK(!s->running && F.calls == 2);
+
+    updateReset();
+    updateTestWith(fake, NULL, 0);
+    settingsUnset("update_last");
+    settingsUnset("update_available");
+    settingsUnset("update_page");
+    settingsUnset("update_manifest_date");
+}
+
 static void useRelease(const char* path, const char* text) {
     if (text != NULL) {
         SDL_IOStream* io = SDL_IOFromFile(path, "wb");
@@ -440,10 +473,12 @@ int main(int argc, char** argv) {
     serve("2026.12.03.0", 1);
     CHECK(!updateStart(0) && !updateStart(1) && F.calls == 0);
 
+    useRelease(path, "version=2026.11.27\nkind=tarball\n");
+    automaticAfterOptIn();
+
     /* The background check: no request while off or ask. The fake's manifest is signed by the
      * fixture key, which the build does not trust: these checks end untrusted, which is enough to
      * count requests and see what is kept; what is found is judged above. */
-    useRelease(path, "version=2026.11.27\nkind=tarball\n");
     serve("2026.12.03.0", 1);
     settingsUnset("update_last");
     settingsSet("update_check", "off");

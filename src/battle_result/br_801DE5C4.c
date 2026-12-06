@@ -1178,6 +1178,10 @@ void loadBattleResultAssets(void) {
     loadItemTargetsLabel();
 }
 
+#if defined(PLATFORM_PC) && defined(XG_REWARD_WALLET_TEST)
+void rewardtestRunBattleResultScreen(u32 gold);
+#endif
+
 void processBattleRewards(void) {
     s32 i;
     u32 gold;
@@ -1215,7 +1219,11 @@ void processBattleRewards(void) {
     }
     updatePartyAfterBattle();
     if (!battleEventIsRunningFlag && !(currentBattleConfig.m1_flags & 8)) {
+#if defined(PLATFORM_PC) && defined(XG_REWARD_WALLET_TEST)
+        rewardtestRunBattleResultScreen(gold);
+#else
         runBattleResultScreen(gold);
+#endif
     }
 }
 

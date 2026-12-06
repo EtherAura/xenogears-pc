@@ -2065,11 +2065,18 @@ void particlesDraw(ivec2 l) {
     imageStore(color, p, uvec4(upper | o.r | o.g << 8 | o.b << 16));
 }
 
-// Pass 26, one group: the ends of the picture's range, for the host to keep them (scene.c sceneRangeMeasured).
+// Pass 26: the ends of the picture's range, for the host to keep them (scene.c sceneRangeMeasured).
 // Each PS1 pixel the game drew anything on counts once: its own mean light (base) and the light of the copy's
 // pixel at its middle after the composite, each into RANGE_BINS bins even in the square root of the 8-bit value
 // (finer toward black, where the haze shows). An end is where RANGE_TAIL of the pixels lie beyond it, taken
 // straight across its bin.
+// One group alone counted the whole grid, each invocation a 64th of it one pixel after another: 1.4 ms of the
+// frame on an RTX 3070 Ti at any scale (xg-0jhe). So, as the fog's colour (pass 25 before 18): first 8 x 8 groups
+// at once (pc.layer.y = 1), each counting the pixels a 64th of the single group's invocations would and writing
+// its bins at pc.layer.x in the block (2 * RANGE_BINS floats a group, by group.y * 8 + group.x); then the one
+// group (pc.layer.y = 0), whose invocation i takes group i's bins from there. With pc.layer.x = 0 (no room in
+// the block) the one group counts the grid itself, as before. The bins are whole counts, far under 2^24, so every
+// order of adding them gives the same floats: the ends are the same to the bit either way.
 shared float rangeHist[64][2 * RANGE_BINS];
 int rangeBin(float l) { return min(int(sqrt(sqrt(max(l, 0.0))) * float(RANGE_BINS)), RANGE_BINS - 1); }
 float rangeAt(int first, float want) {
@@ -2087,22 +2094,41 @@ float rangeAt(int first, float want) {
 }
 void rangeEnds() {
     uint i = gl_LocalInvocationIndex;
+    bool partial = pc.layer.y != 0;
     float h[2 * RANGE_BINS];
     for (int k = 0; k < 2 * RANGE_BINS; k++) h[k] = 0.0;
-    for (int y = int(gl_LocalInvocationID.y); y < pc.work.y; y += 8)
-        for (int x = int(gl_LocalInvocationID.x); x < pc.work.x; x += 8) {
-            ivec2 t = ivec2(x, y);
-            float own = imageLoad(base, t).a;
-            if (own <= 0.0) continue; // nothing drawn there: not the picture
-            vec3 c = light(imageLoad(color, pc.origin + middle(t)).r);
-            h[rangeBin(own)] += 1.0;
-            h[RANGE_BINS + rangeBin(dot(c, vec3(0.2126, 0.7152, 0.0722)))] += 1.0;
+    if (!partial && pc.layer.x != 0) {
+        int at = pc.layer.x + (2 * RANGE_BINS / 4) * int(i);
+        for (int k = 0; k < 2 * RANGE_BINS / 4; k++) {
+            vec4 v = block[at + k];
+            h[4 * k] = v.x; h[4 * k + 1] = v.y; h[4 * k + 2] = v.z; h[4 * k + 3] = v.w;
         }
+    } else {
+        ivec2 first = (partial ? ivec2(gl_WorkGroupID.xy) * 8 : ivec2(0)) + ivec2(gl_LocalInvocationID.xy);
+        int stride = partial ? 64 : 8;
+        for (int y = first.y; y < pc.work.y; y += stride)
+            for (int x = first.x; x < pc.work.x; x += stride) {
+                ivec2 t = ivec2(x, y);
+                float own = imageLoad(base, t).a;
+                if (own <= 0.0) continue; // nothing drawn there: not the picture
+                vec3 c = light(imageLoad(color, pc.origin + middle(t)).r);
+                h[rangeBin(own)] += 1.0;
+                h[RANGE_BINS + rangeBin(dot(c, vec3(0.2126, 0.7152, 0.0722)))] += 1.0;
+            }
+    }
     rangeHist[i] = h;
     barrier();
     for (uint s = 32u; s > 0u; s >>= 1) {
         if (i < s) for (int k = 0; k < 2 * RANGE_BINS; k++) rangeHist[i][k] += rangeHist[i + s][k];
         barrier();
+    }
+    if (partial) {
+        if (i == 0u) {
+            int at = pc.layer.x + (2 * RANGE_BINS / 4) * (int(gl_WorkGroupID.y) * 8 + int(gl_WorkGroupID.x));
+            for (int k = 0; k < 2 * RANGE_BINS / 4; k++)
+                block[at + k] = vec4(rangeHist[0][4 * k], rangeHist[0][4 * k + 1], rangeHist[0][4 * k + 2], rangeHist[0][4 * k + 3]);
+        }
+        return;
     }
     if (i != 0u || pc.lens.w < 0.0) return;
     float total = 0.0;

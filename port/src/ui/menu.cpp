@@ -1170,11 +1170,11 @@ struct Legend {
     char choose[64], back[64], move[64], section[64], help[64];
 };
 
-const char* footerPadLabel(const char* button) {
+const char* footerPadLabel(const char* button, const char* fallback = nullptr) {
     const bool native = skin::native();
     const char* label = native ? skin::actionGlyph(button) : padActionLabel(button);
-    if (label == nullptr || label[0] == '\0') return nullptr;
-    return !native && st.setup && discSetupNoDisc() ? trc("pad", label) : label;
+    if (label == nullptr || label[0] == '\0') label = fallback;
+    return label != nullptr && !native && st.setup && discSetupNoDisc() ? trc("pad", label) : label;
 }
 
 Legend legend() {
@@ -1208,8 +1208,7 @@ Legend legend() {
 const char* resetText() {
     static char text[96];
     if (usingPad()) {
-        const char* label = footerPadLabel("square");
-        snprintf(text, sizeof text, "%s", label != nullptr ? label : "Square");
+        snprintf(text, sizeof text, "%s", footerPadLabel("square", "Square"));
     } else {
         const char* k = buttonKeyName("square");
         snprintf(text, sizeof text, "%s%sDelete", k != nullptr ? k : "", k != nullptr ? tr(" or ") : "");
@@ -2345,21 +2344,7 @@ void suspend(bool menuOpen) {
     st.lastVBlankNs = 0;
 }
 
-void run() {
-    const bool cursorWasVisible = SDL_CursorVisible();
-    if (!skin::native() && skin::init()) {
-        st.unit = 0; // the game's look now (a disc came after a first opening without one): its style
-    }
-    hwPause(1);
-    spuOutputPause(1);
-    rumbleStopAll(); // the game is paused: its vibration too (the extras open from here)
-    {
-        int lw = 0, lh = 0, pw = 0, ph = 0;
-        SDL_GetWindowSize(presentWindow(), &lw, &lh);
-        SDL_GetWindowSizeInPixels(presentWindow(), &pw, &ph);
-        fprintf(stderr, "ui: %s open (vblank %u, window %dx%d, %dx%d pixels); the game is paused\n", openedAs(),
-                hwVSyncCount(), lw, lh, pw, ph);
-    }
+bool initializeOpen() {
     st.open = true;
     st.closing = false;
     st.leaving = false;
@@ -2398,6 +2383,32 @@ void run() {
     if (!skin::menuMouse()) st.mouse = ImVec2(-FLT_MAX, -FLT_MAX);
     st.lastNav = 0;
     st.openedAt = st.frames;
+    return resume;
+}
+
+void finishClose() {
+    st.open = false;
+    if (!st.setup && !st.backlog && !st.ask) {
+        st.left = {true, st.section, st.opened || opt::inSubmenu(st.section), st.arcTop};
+    }
+}
+
+void run() {
+    const bool cursorWasVisible = SDL_CursorVisible();
+    if (!skin::native() && skin::init()) {
+        st.unit = 0; // the game's look now (a disc came after a first opening without one): its style
+    }
+    hwPause(1);
+    spuOutputPause(1);
+    rumbleStopAll(); // the game is paused: its vibration too (the extras open from here)
+    {
+        int lw = 0, lh = 0, pw = 0, ph = 0;
+        SDL_GetWindowSize(presentWindow(), &lw, &lh);
+        SDL_GetWindowSizeInPixels(presentWindow(), &pw, &ph);
+        fprintf(stderr, "ui: %s open (vblank %u, window %dx%d, %dx%d pixels); the game is paused\n", openedAs(),
+                hwVSyncCount(), lw, lh, pw, ph);
+    }
+    const bool resume = initializeOpen();
     sfx::opened();
     if (st.backlog) {
         backlogOpened();
@@ -2491,10 +2502,7 @@ void run() {
     if (cursorWasVisible) SDL_ShowCursor();
     else SDL_HideCursor();
     ImGui::GetIO().ConfigFlags &= ~(ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange);
-    st.open = false;
-    if (!st.setup && !st.backlog && !st.ask) {
-        st.left = {true, st.section, st.opened || opt::inSubmenu(st.section), st.arcTop};
-    }
+    finishClose();
     settingsSave();
     if (extrasJukeboxEnd) extrasJukeboxEnd();
     spuOutputPause(0);
@@ -2516,6 +2524,12 @@ void run() {
 } // namespace
 
 #ifdef XG_UI_SEARCH_TEST
+void resetSearchTestMenu() {
+    st = {};
+    st.ready = true; // The fixture has initialized the ImGui and SDL backends.
+    smooth = {};
+}
+
 int searchTestMenuFrame(SDL_Window* window) {
     if (!st.open) {
         // Start at the running game's settings arc, after the opening animation.
@@ -2527,6 +2541,23 @@ int searchTestMenuFrame(SDL_Window* window) {
         st.frames = menuMotion::OPENING_FRAMES;
     }
     padPumpEvents();
+    frame(window);
+    ++st.frames;
+    return st.section;
+}
+
+int searchTestToggleFrame(SDL_Window* window) {
+    padPumpEvents();
+    if (!st.open) {
+        if (!st.want) return -1;
+        st.want = false;
+        initializeOpen();
+        // Draw the settled menu without waiting for the opening animation.
+        st.frames += menuMotion::OPENING_FRAMES;
+    } else if (st.closing) {
+        finishClose();
+        return -1;
+    }
     frame(window);
     ++st.frames;
     return st.section;

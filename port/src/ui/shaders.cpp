@@ -104,12 +104,10 @@ struct Library {
     int browseFor = -2;              // the index it last followed
 };
 Library lib;
-std::string savedName, savedPath;
 bool savedFileMissing;
 
 void clearSavedSelection() {
-    savedName.clear();
-    savedPath.clear();
+    settingsShaderPresetSelect(nullptr);
     savedFileMissing = false;
 }
 
@@ -503,7 +501,6 @@ void savedShaderControls(bool canSave, const SettingsShaderPreset* selected) {
         rejected = result == SaveShaderResult::Rejected;
         if (result == SaveShaderResult::Saved || result == SaveShaderResult::WriteFailed) {
             writeFailed = result == SaveShaderResult::WriteFailed;
-            if (modifying && !writeFailed) savedName = name.data();
             ImGui::CloseCurrentPopup();
         }
     }
@@ -537,9 +534,10 @@ void savedShaderDeleteDialog(const std::string& requested) {
     if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
     ImGui::SameLine();
     if (ImGui::Button(tr("Delete"))) {
+        bool deletingSelection = settingsShaderPresetSelected(name.c_str());
         result = deleteSavedShader(name.c_str());
         if (result == DeleteShaderResult::Deleted) {
-            if (name == savedName) clearSavedSelection();
+            if (deletingSelection) savedFileMissing = false;
             ImGui::CloseCurrentPopup();
         }
     }
@@ -571,8 +569,15 @@ void recommendedRow(bool available) {
     bool canSave = available && pictureShaderInUse();
     if ((!canSave && found == 0 && saved.entries.empty()) || !opt::row("Recommended")) return;
     shaderChainEdit(0);
-    bool custom = !savedName.empty() && samePath(savedPath.c_str(), shaderChainPath());
-    int inUse = custom ? -1 : recommendedInUse();
+    const std::string folder = shaderFolder();
+    const SettingsShaderPreset* selected = nullptr;
+    for (const auto& entry : saved.entries) {
+        if (savedShaderInUse(folder, entry)) {
+            selected = &entry;
+            break;
+        }
+    }
+    int inUse = selected != nullptr ? -1 : recommendedInUse();
     ImGui::BeginDisabled(!available && saved.entries.empty());
     std::string deleteName;
     const char* preview = inUse >= 0 ? recommendedLabel(inUse) : tr(NC_("shader preset", "None chosen"));
@@ -580,12 +585,12 @@ void recommendedRow(bool available) {
     const ImGuiStyle& style = ImGui::GetStyle();
     ImGuiWindow* rowWindow = ImGui::GetCurrentWindow();
     float width = skin::valueWidth();
-    bool open = skin::beginCombo("##shader_recommended", custom ? "" : preview);
-    if (custom && !rowWindow->SkipItems) {
+    bool open = skin::beginCombo("##shader_recommended", selected != nullptr ? "" : preview);
+    if (selected != nullptr && !rowWindow->SkipItems) {
         ImVec2 min(pos.x + style.FramePadding.x, pos.y + style.FramePadding.y);
         ImVec2 max(pos.x + width - ImGui::GetFrameHeight() - style.FramePadding.x,
                    pos.y + ImGui::GetFrameHeight());
-        ImGui::RenderTextClippedEx(rowWindow->DrawList, min, max, savedName.c_str(), nullptr, nullptr, ImVec2(1, 0));
+        ImGui::RenderTextClippedEx(rowWindow->DrawList, min, max, selected->name, nullptr, nullptr, ImVec2(1, 0));
     }
     if (open) {
         for (int r = 0; r < RECOMMENDED; r++) {
@@ -596,6 +601,7 @@ void recommendedRow(bool available) {
             if (skin::comboItem(tr(variantNames[r % VARIANTS]), r == inUse) && available && at >= 0) {
                 choose(at, false);
                 useRecommended(r);
+                selected = nullptr;
             }
             if (r == inUse) ImGui::SetItemDefaultFocus(); // the list opens on the one in use
             ImGui::EndDisabled();
@@ -605,27 +611,24 @@ void recommendedRow(bool available) {
         int index = 0;
         for (const auto& entry : saved.entries) {
             ImGui::PushID(index++);
-            bool selected = custom && savedName == entry.name;
+            bool entrySelected = selected == &entry;
             if (ImGui::SmallButton(tr("Delete"))) {
                 deleteName = entry.name;
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
             ImGui::BeginDisabled(!available);
-            if (savedComboItem(entry.name, selected) && available) {
-                SavedShaderResult result = chooseSavedShader(shaderFolder(), entry);
+            if (savedComboItem(entry.name, entrySelected) && available) {
+                SavedShaderResult result = chooseSavedShader(folder, entry);
                 if (result != SavedShaderResult::Missing) {
-                    clearSavedSelection();
+                    savedFileMissing = false;
                     inUse = -1;
-                    if (result == SavedShaderResult::Loaded) {
-                        savedName = entry.name;
-                        savedPath = shaderChainPath();
-                    }
+                    selected = result == SavedShaderResult::Loaded && savedShaderInUse(folder, entry) ? &entry : nullptr;
                 } else {
                     savedFileMissing = true;
                 }
             }
-            if (selected) ImGui::SetItemDefaultFocus();
+            if (entrySelected) ImGui::SetItemDefaultFocus();
             ImGui::EndDisabled();
             ImGui::PopID();
         }
@@ -637,15 +640,6 @@ void recommendedRow(bool available) {
         ImGui::BeginDisabled(!available);
         if (ImGui::Button(tr("Use its settings"))) useRecommended(inUse); // (its own line, as the preset row's buttons)
         ImGui::EndDisabled();
-    }
-    const SettingsShaderPreset* selected = nullptr;
-    if (!savedName.empty() && samePath(savedPath.c_str(), shaderChainPath())) {
-        for (const auto& entry : saved.entries) {
-            if (savedName == entry.name) {
-                selected = &entry;
-                break;
-            }
-        }
     }
     savedShaderControls(available && pictureShaderInUse(), selected);
     savedShaderDeleteDialog(deleteName);

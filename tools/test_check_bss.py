@@ -95,6 +95,19 @@ class CheckBssTests(unittest.TestCase):
             "check_bss: 2 modules, 1 problems",
         ])
 
+    def test_plain_o_row_is_ignored_beside_c_object_row(self):
+        with self.map_path("jp", "beta").open("a", encoding="utf-8") as link_map:
+            link_map.write(
+                " .sbss 0x00002104 0x4 build/jp/src/beta/assembly.o\n"
+                " .sbss 0x00002108 0x4 build/jp/src/beta/extra.c.o\n"
+            )
+        status, lines = self.run_checker("jp", "beta")
+        self.assertEqual(status, 1)
+        self.assertEqual(lines, [
+            "jp beta: beta/extra.c .sbss at 0x00002108 (size 0x4): no subsegment places it",
+            "check_bss: 1 modules, 1 problems",
+        ])
+
     def test_jp_zero_length_sbss_row_without_placement_is_ignored(self):
         map_path = self.map_path("jp", "beta")
         extra_row = " .sbss 0x00002104 {} build/jp/src/beta/extra.c.o\n"

@@ -162,7 +162,7 @@ GPU = {
     "celgputest",
     "orderedgputest", "cpueffecttest", "highrefreshtest", "autoresolutiontest", "interpolationgputest", "distortion-replay", "transitiontest",
     "distortiontest", "geometrytest", "glyphgputest", "gputest",
-    "moviepacktest", "presentfiltertest", "presenttest", "promptgputest", "slangtest", "texturefiltertest",
+    "moviepacktest", "pipelinecachegputest", "presentfiltertest", "presenttest", "promptgputest", "slangtest", "texturefiltertest",
     "textureedgetest", "texturepackgputest", "portraitgputest", "texturetest", "verticaltest", "xenogears",
 }
 
@@ -800,7 +800,7 @@ class Runner:
             self.run("portrait-tools", Path(sys.executable), ROOT / "tools" / "test_portrait_tools.py")
 
         for t in ("glyphgputest", "texturepackgputest", "portraitgputest", "gputest", "card_biostest", "slangtest", "moviepacktest",
-                  "presentfiltertest"):
+                  "presentfiltertest", "pipelinecachegputest"):
             self.run(t, b / t, self.scratch(t))
 
         d = self.scratch("card_history", "card_historytest", "card_historytest-restart") / "cards"

@@ -8,13 +8,22 @@
 
 void OP_JUMP_IF(void);
 void OP_JUMP(void);
+void OP_CALL(void);
+void OP_RETURN(void);
 void OP_WAIT(void);
 void OP_8C(void);
 void OP_34(void);
+void OP_SET_VARBIT_TRUE(void);
+void OP_SET_CURRENT_ACTOR_ROTATION(void);
 s32 executeFieldScript(s32 maxCycles);
 void exectueEntitiesUpdateFunction(void);
 
 s16 fieldVars[0x400];
+u16 actorDirectionTable[0x58] = {
+    [2] = 0x025A,
+    [4] = 0x049B, /* Decoy if index 12 is masked to eight directions. */
+    [12] = 0x0C37,
+};
 sFieldScriptEntity* pCurrentFieldScriptActor;
 u8* pCurrentFieldScriptFile;
 FieldScriptData* rawFieldScriptData;
@@ -40,8 +49,12 @@ GameState* pKernelGameState;
 u32 pcSlideEdgeStack[4];
 void (*fieldScriptOpcodes[256])(void) = {
     [0x01] = OP_JUMP,
+    [0x05] = OP_CALL,
+    [0x0D] = OP_RETURN,
     [0x26] = OP_WAIT,
     [0x34] = OP_34,
+    [0x3A] = OP_SET_VARBIT_TRUE,
+    [0x69] = OP_SET_CURRENT_ACTOR_ROTATION,
     [0x8C] = OP_8C,
 };
 
@@ -50,6 +63,52 @@ static int failures;
 
 void sprintf_screen(const char* fmt, ...) {
     EXPECTF(0, "unexpected sprintf_screen call (%s)", fmt);
+}
+
+static void testCallReturnContinuation(void) {
+    enum { startPC = 0x0004, returnPC = 0x0007, jumpPC = 0x0018, subroutinePC = 0x0120 };
+    u8 script[] = {
+        [startPC] = 0x05, 0x20, 0x01,
+        [returnPC] = 0x01, 0x18, 0x00,
+        [subroutinePC] = 0x0D,
+    };
+    static const struct {
+        const char* opcode;
+        u16 pc;
+        unsigned depth;
+    } expected[] = {
+        { "CALL", subroutinePC, 1 },
+        { "RETURN", returnPC, 0 },
+        { "JUMP", jumpPC, 0 },
+    };
+    sFieldScriptEntity actor = { .mCC_scriptPC = startPC };
+    FieldScriptData header = { 0 };
+
+    pCurrentFieldScriptActor = &actor;
+    pCurrentFieldScriptFile = script;
+    rawFieldScriptData = &header;
+    fieldExecuteVar1 = 0;
+    g_breakCurrentScript = 0;
+    currentScriptFinished = 1; /* Keep the one-opcode cycle budget. */
+
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        int priorFailures = failures;
+
+        executeFieldScript(1);
+        EXPECTF(actor.mCC_scriptPC == expected[i].pc && actor.m12C_x6_stackDepth == expected[i].depth,
+                "%s: expected PC 0x%04X and depth %u, got PC 0x%04X and depth %u",
+                expected[i].opcode, (unsigned)expected[i].pc, expected[i].depth,
+                (unsigned)actor.mCC_scriptPC, (unsigned)actor.m12C_x6_stackDepth);
+        EXPECTF(actor.m78_stack[0] == returnPC,
+                "%s: expected stack word 0x%04X, got 0x%04X",
+                expected[i].opcode, (unsigned)returnPC, (unsigned)actor.m78_stack[0]);
+        EXPECTF(g_breakCurrentScript == 0 && currentScriptFinished == 1,
+                "%s: expected break 0 and finished 1, got break %d and finished %d",
+                expected[i].opcode, g_breakCurrentScript, currentScriptFinished);
+        if (failures != priorFailures) {
+            return;
+        }
+    }
 }
 
 static void testWaitTicks(void) {
@@ -166,6 +225,82 @@ static void testItemAwardAtCapacity(int lastSlotFree) {
     }
 }
 
+static void testVariableBackedBitWrite(void) {
+    enum { startPC = 4, bitIndexSlot = 4, destinationSlot = 131, neighborSlot = 132 };
+    u8 script[] = {
+        [startPC] = 0x3A, 0x06, 0x01, 0x08, 0x00, 0x00,
+    };
+    sFieldScriptEntity actor = { .mCC_scriptPC = startPC };
+    FieldScriptData header = { 0 };
+
+    fieldVars[bitIndexSlot] = 3;
+    fieldVars[destinationSlot] = 0x0021;
+    fieldVars[neighborSlot] = 0x0055;
+    pCurrentFieldScriptActor = &actor;
+    pCurrentFieldScriptFile = script;
+    rawFieldScriptData = &header;
+    fieldExecuteVar1 = 0;
+    currentScriptFinished = 1; /* Keep the one-opcode cycle budget. */
+
+    executeFieldScript(1);
+    EXPECTF(fieldVars[destinationSlot] == 0x0029,
+            "OP_3A: expected destination value 0x0029, got 0x%04X",
+            (unsigned)(u16)fieldVars[destinationSlot]);
+    EXPECTF(fieldVars[bitIndexSlot] == 3,
+            "OP_3A: expected bit index 3, got %d", fieldVars[bitIndexSlot]);
+    EXPECTF(fieldVars[neighborSlot] == 0x0055,
+            "OP_3A: expected neighboring value 0x0055, got 0x%04X",
+            (unsigned)(u16)fieldVars[neighborSlot]);
+    EXPECTF(actor.mCC_scriptPC == 10,
+            "OP_3A: expected PC 10, got %u", (unsigned)actor.mCC_scriptPC);
+}
+
+static void testCurrentActorRotation(int variableBacked, int executeMode, u16 expectedRotation) {
+    enum { startPC = 4, operandOffset = 6, operandValue = 12, initialRotation3 = 0x0733 };
+    u8 script[] = {
+        [startPC] = 0x69,
+        variableBacked ? operandOffset : 2,
+        variableBacked ? 0 : 0x80,
+    };
+    sFieldScriptEntity actor = {
+        .mCC_scriptPC = startPC,
+        .m104_rotation = 0x0111,
+        .m106_currentRotation = 0x0422,
+        .m108_rotation3 = initialRotation3,
+    };
+    FieldScriptData header = { 0 };
+    const char* operand = variableBacked ? "variable index 12" : "immediate index 2";
+    u16 expectedRotation3 = executeMode == 0 ? expectedRotation : initialRotation3;
+
+    fieldVars[operandOffset / 2] = operandValue;
+    fieldVars[1] = 4; /* Decoy if immediate index 2 is read as a variable offset. */
+    pCurrentFieldScriptActor = &actor;
+    pCurrentFieldScriptFile = script;
+    rawFieldScriptData = &header;
+    fieldExecuteVar1 = executeMode;
+    fieldExecuteVar2 = 1;
+    fieldExecuteVar3 = 1;
+    fieldChangePrevented = 1;
+    currentScriptFinished = 1; /* Keep the one-opcode cycle budget. */
+
+    executeFieldScript(1);
+    EXPECTF((u16)actor.m104_rotation == expectedRotation,
+            "OP_69 %s mode %d: m104 expected 0x%04X, got 0x%04X",
+            operand, executeMode, (unsigned)expectedRotation, (unsigned)(u16)actor.m104_rotation);
+    EXPECTF((u16)actor.m106_currentRotation == expectedRotation,
+            "OP_69 %s mode %d: m106 expected 0x%04X, got 0x%04X",
+            operand, executeMode, (unsigned)expectedRotation, (unsigned)(u16)actor.m106_currentRotation);
+    EXPECTF((u16)actor.m108_rotation3 == expectedRotation3,
+            "OP_69 %s mode %d: m108 expected 0x%04X, got 0x%04X",
+            operand, executeMode, (unsigned)expectedRotation3, (unsigned)(u16)actor.m108_rotation3);
+    EXPECTF(fieldVars[operandOffset / 2] == operandValue,
+            "OP_69 %s mode %d: operand variable expected %d, got %d",
+            operand, executeMode, operandValue, fieldVars[operandOffset / 2]);
+    EXPECTF(actor.mCC_scriptPC == startPC + 3,
+            "OP_69 %s mode %d: expected PC %d, got %u",
+            operand, executeMode, startPC + 3, (unsigned)actor.mCC_scriptPC);
+}
+
 int main(void) {
     enum {
         startPC = 4,
@@ -231,10 +366,18 @@ int main(void) {
     testWaitTicks();
     testItemAwardAtCapacity(0);
     testItemAwardAtCapacity(1);
+    testVariableBackedBitWrite();
+    testCurrentActorRotation(0, 0, 0x825A);
+    testCurrentActorRotation(0, 1, 0x825A);
+    testCurrentActorRotation(1, 0, 0x8C37);
+    testCurrentActorRotation(1, 1, 0x8C37);
+    testCallReturnContinuation();
 
     if (failures) {
         return 1;
     }
-    printf("fieldflagbranchtest: predicates, WAIT ticks and item awards passed (%d checks)\n", checks);
+    printf("fieldflagbranchtest: predicates, WAIT ticks, item awards, variable-backed bit write, "
+           "actor rotation, and call/return continuation passed (%d checks)\n",
+           checks);
     return 0;
 }

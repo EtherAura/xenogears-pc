@@ -159,6 +159,16 @@ class FindTests(Fixture):
             with patch.object(D, "MANIFEST", catalog), redirect_stdout(out):
                 self.assertEqual(D.main(argv), 0)
             self.assertEqual(out.getvalue(), expect)
+
+        spaced_cache = self.base / "cache with spaces"
+        spaced_cache.mkdir()
+        spaced_archive = spaced_cache / PIN["file"]
+        spaced_archive.write_bytes(GOOD)
+        spaced_out = io.StringIO()
+        with patch.object(D, "MANIFEST", manifest), redirect_stdout(spaced_out):
+            self.assertEqual(D.main(["path", "thing", "--cache", str(spaced_cache)]), 0)
+        self.assertEqual(spaced_out.getvalue(), f"{spaced_archive}\n")
+
         err = io.StringIO()
         with patch.object(D, "MANIFEST", manifest), redirect_stderr(err), redirect_stdout(io.StringIO()):
             self.assertEqual(D.main(["path", "nothing"]), 1)

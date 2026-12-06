@@ -132,7 +132,7 @@ def ar_members(data: bytes) -> dict[str, bytes]:
     return members
 
 
-def control_text(deb: bytes) -> str:
+def control_text(deb: bytes, package_name: str) -> str:
     members = ar_members(deb)
     if members.get("debian-binary", b"").strip() != b"2.0":
         raise RepoError("not a Debian 2.0 package")
@@ -140,7 +140,10 @@ def control_text(deb: bytes) -> str:
         if not name.startswith("control.tar"):
             continue
         if name == "control.tar.gz":
-            raw = gzip.decompress(body)
+            try:
+                raw = gzip.decompress(body)
+            except EOFError as error:
+                raise RepoError(f"{package_name}: truncated {name}") from error
         elif name == "control.tar.xz":
             raw = lzma.decompress(body)
         elif name == "control.tar.zst":
@@ -193,7 +196,9 @@ def packages_text(deb_path: Path) -> bytes:
     deb = deb_path.read_bytes()
     if len(deb) > DEB_MAX:
         raise RepoError(f"{deb_path.name} is larger than a release's package")
-    fields = parse_control(control_text(deb))
+    identity_names = {"package": "Package", "architecture": "Architecture", "version": "Version"}
+    fields = [(identity_names.get(name.lower(), name), value)
+              for name, value in parse_control(control_text(deb, deb_path.name))]
     get = dict(fields)
     version = get.get("Version", "")
     if get.get("Package") != PACKAGE or get.get("Architecture") != "amd64" or not release_version.valid(version):

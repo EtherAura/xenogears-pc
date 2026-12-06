@@ -9,6 +9,9 @@
 #include "system/gameplay.h"
 #include "system/settings.h"
 #include "test/env.h"
+#ifndef _WIN32
+#include "worldmap/worldmap.h"
+#endif
 
 GameState gameState;
 FieldBss_800B2184 op9DVar1;
@@ -27,11 +30,22 @@ int rand(void) { draws++; return 32767; }
 __attribute__((weak)) s32 pcFieldOffTick(void) { return 0; }
 void loadGameModeOverlay(s32 mode) { if (mode == 2) battles++; }
 void logFieldDebugEncounter(s32 encounter) { (void)encounter; }
-void setInitialEncounterData(void) {
+#ifndef _WIN32
+void __real_setInitialEncounterData(void);
+void __wrap_setInitialEncounterData(void) {
     refills++;
-    op9DVar1.m110_encounterDataCountdown = 1000;
-    op9DVar1.m11C_encounterTriggerTimes[0] = 100;
+    __real_setInitialEncounterData();
 }
+
+u16 worldmapEncounterScenarioThresholds[5];
+sWorldmapEncounterTable* worldmapFile1Buffer_2C_data[16];
+sWorldmapBattleSetup battleConfigs;
+s16 worldmapEncounterZoneRemap[16];
+
+s32 getWorldmapEncounterZone(VECTOR* pos) { (void)pos; return 0; }
+s16 getWorldmapGroundType(VECTOR* pos) { (void)pos; return 0; }
+s32 rollWorldmapRandomEncounter(VECTOR* pos, s32 scenario);
+#endif
 s32 checkForRandomEncounter(void);
 void updateWorldmapEncounterTimers(void);
 void initWorldmapEncounterTimers(void);
@@ -121,6 +135,48 @@ static void world(void) {
     draws = 0;
 }
 
+#ifndef _WIN32
+/* Run with no pending random battle so the successful roll can be cleared. */
+static int worldmapRollCases(void) {
+    VECTOR pos = {0};
+    sWorldmapEncounterTable table = {0};
+    sWorldmapBattleSetup seededSetup;
+    sWorldmapBattleSetup savedSetup = battleConfigs;
+    sWorldmapEncounterTable* savedTable = worldmapFile1Buffer_2C_data[0];
+    u16 savedThreshold = worldmapEncounterScenarioThresholds[1];
+    u8 savedConfig = requestedBattleConfig;
+    int savedDraws = draws;
+    int savedClass = pcGameplayBattleClass();
+
+    memset(&seededSetup, 0xA5, sizeof(seededSetup));
+    memset(&table.m0_battleSetup, 0x5A, sizeof(table.m0_battleSetup));
+    worldmapEncounterScenarioThresholds[1] = 1;
+    worldmapFile1Buffer_2C_data[0] = &table;
+    battleConfigs = seededSetup;
+    requestedBattleConfig = 7;
+    draws = 0;
+
+    CHECK(rollWorldmapRandomEncounter(&pos, 0) == 0);
+    CHECK(draws == 0);
+    CHECK(memcmp(&battleConfigs, &seededSetup, sizeof(battleConfigs)) == 0);
+    CHECK(requestedBattleConfig == 7);
+
+    table.m200_weights[0][3] = 1;
+    CHECK(rollWorldmapRandomEncounter(&pos, 0) == 1);
+    CHECK(draws == 1);
+    CHECK(memcmp(&battleConfigs, &table.m0_battleSetup, sizeof(battleConfigs)) == 0);
+    CHECK(requestedBattleConfig == 3);
+
+    pcGameplaySetBattleClass(savedClass);
+    draws = savedDraws;
+    requestedBattleConfig = savedConfig;
+    battleConfigs = savedSetup;
+    worldmapFile1Buffer_2C_data[0] = savedTable;
+    worldmapEncounterScenarioThresholds[1] = savedThreshold;
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     char path[1200];
@@ -180,6 +236,24 @@ int main(int argc, char** argv) {
             CHECK(draws == 0 && refills == 0 && battles == 0);
         }
 
+        /* Refill replaces the due trigger before it can request a battle. */
+        field();
+        op9DVar1.m114_encounterTimer = 8;
+        op9DVar1.m110_encounterDataCountdown = 1;
+        op9DVar1.m11C_encounterTriggerTimes[0] = 1;
+        requestedBattleConfig = 7;
+        checkForRandomEncounter();
+        CHECK(op9DVar1.m110_encounterDataCountdown == 8);
+        CHECK(op9DVar1.m11C_encounterTriggerTimes[0] == 8);
+        CHECK(refills == 1 && draws == 1 && battles == 0);
+        CHECK(bBattleSequenceInitialized == 0 && requestedBattleConfig == 7);
+
+        checkForRandomEncounter();
+        CHECK(op9DVar1.m110_encounterDataCountdown == 7);
+        CHECK(op9DVar1.m11C_encounterTriggerTimes[0] == 7);
+        CHECK(refills == 1 && draws == 1 && battles == 0);
+        CHECK(bBattleSequenceInitialized == 0 && requestedBattleConfig == 7);
+
         for (int r = 0; r <= 400; r += 50) {
             /* Neutral clears fractional clock state between test fixtures. */
             rate(100); field(); checkForRandomEncounter();
@@ -222,6 +296,8 @@ int main(int argc, char** argv) {
         CHECK(draws == 1 && worldmapEncounterTimer == 384 && worldmapEncounterCountdowns[0] == 32767 % 384);
         gameState.m1834_vehicleMode = 0; initWorldmapEncounterTimers(); CHECK(worldmapEncounterPeriod == 384);
         gameState.m1834_vehicleMode = 0x4000; initWorldmapEncounterTimers(); CHECK(worldmapEncounterPeriod == 768);
+
+        CHECK(worldmapRollCases() == 0);
 
         /* Both timers reach zero, but only the first due trigger is consumed. */
         rate(100);

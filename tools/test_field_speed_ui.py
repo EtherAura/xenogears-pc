@@ -16,7 +16,7 @@ passed or failed):
             (same-frame Apply, multi-frame Cancel and Apply, "Save my current setup"), and
             opt::resetAllRow (open, Cancel, Escape and confirm).
   capture   #includes sections.cpp and exercises keyboard and gamepad capture
-            against the real pad.c bindings with separate INIs.
+            and the Default keys action against the real pad.c bindings with separate INIs.
 
 The speed fixtures link fieldspeed.c, battlespeed.c, settings.c and gameplay.c,
 so every value is read, set and saved by the real setters into a settings
@@ -93,7 +93,8 @@ HAND_STUBS = {
                 "engine, aspect, vertical framing and Speedup settings adapters, "
                 "gameTextSource and gameTextSetSource (dialogue), GImGui (zeroed), menu::hint, "
                 "menu::textLines, menu::scale, l10nText (English)",
-    "capture": "menu::scale and l10nText (English), from the common harness",
+    "capture": "menu::scale, l10nText (English), opt::beginSubmenu and opt::plain (open Button bindings), "
+               "ImGui::Button (click Default keys), BeginTable, CalcTextSize, GetContentRegionAvail, GetStyle",
 }
 LABELS = [("Off", 0), ("1x", 1), ("2x", 2), ("4x", 4)]
 PRESETS = ["Faithful", "Enhanced 60 Hz", "Performance", "Streaming"]
@@ -381,7 +382,71 @@ int main(int argc, char** argv) {
 """
 
 CAPTURE_FX = COMMON + INI_READER + r"""
-static int captureGamepadProfile(int cross) {
+namespace menu::opt {
+bool beginSubmenu(const char* id, const char* label, const char*, const char*) {
+    return strcmp(id, "bindings") == 0 && strcmp(label, "Button bindings") == 0;
+}
+bool plain() { return true; }
+}
+namespace ImGui {
+bool Button(const char* label, const ImVec2&) { return strcmp(label, "Default keys") == 0; }
+bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) { return false; }
+ImVec2 CalcTextSize(const char*, const char*, bool, float) { return ImVec2(); }
+ImVec2 GetContentRegionAvail() { return ImVec2(400.0f, 0.0f); }
+ImGuiStyle& GetStyle() { static ImGuiStyle style; return style; }
+}
+
+static void controlsDefaultKeys(int cross) {
+    const SDL_Scancode first = padKey(cross, 0);
+    const SDL_Scancode second = padKey(cross, 1);
+    const int port = padProfilePort();
+    const bool padUnbound = padGamepadInput(cross) == PAD_INPUT_NONE;
+    menu::controlsSection();
+    printf("op\tbeforeFirst=%s\tbeforeSecond=%s\tbeforePort=%d\tbeforePadUnbound=%d\t"
+           "afterFirst=%s\tafterSecondEmpty=%d\tafterPort=%d\tafterPadUnbound=%d\n",
+           SDL_GetScancodeName(first), SDL_GetScancodeName(second), port, padUnbound,
+           SDL_GetScancodeName(padKey(cross, 0)), padKey(cross, 1) == SDL_SCANCODE_UNKNOWN,
+           padProfilePort(), padGamepadInput(cross) == PAD_INPUT_NONE);
+}
+
+static void captureRightTrigger(int cross, int r2, SDL_JoystickID id, const char* guid,
+                                bool distinctProfiles, const int original[2][PAD_BUTTONS], char** motions) {
+    const std::string originalIni = iniBytes();
+    menu::startCapture(true, cross, 0);
+    printf("op\top=trigger-open\tguid=%s\tdistinctProfiles=%d\tstartedOn=%d\topened=%d\t"
+           "crossWasSouth=%d\tr2WasTrigger=%d\n",
+           guid, distinctProfiles, padProfilePort(), menu::capturing(),
+           original[0][cross] == SDL_GAMEPAD_BUTTON_SOUTH, original[0][r2] == PAD_INPUT_RIGHT_TRIGGER);
+
+    for (int i = 0; i < 3; i++) {
+        const int value = SDL_atoi(motions[i]);
+        SDL_Event event = {};
+        event.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+        event.gaxis.which = id;
+        event.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+        event.gaxis.value = value;
+        const bool consumed = menu::captureEvent(&event);
+        const bool active = menu::capturing();
+
+        bool bindingsMatch = true;
+        for (int profile = 0; profile < 2; profile++) {
+            padSelectProfile(profile);
+            for (int b = 0; b < PAD_BUTTONS; b++) {
+                int expected = original[profile][b];
+                if (profile == 0 && value == 24000) {
+                    if (b == cross) expected = PAD_INPUT_RIGHT_TRIGGER;
+                    if (b == r2) expected = PAD_INPUT_NONE;
+                }
+                if (padGamepadInput(b) != expected) bindingsMatch = false;
+            }
+        }
+        padSelectProfile(0);
+        printf("op\top=trigger-motion\tvalue=%d\tconsumed=%d\tactive=%d\tbindingsMatch=%d\tiniUnchanged=%d\n",
+               value, consumed, active, bindingsMatch, iniBytes() == originalIni);
+    }
+}
+
+static int captureGamepadProfile(int cross, int r2 = -1, char** motions = nullptr) {
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "gamepad capture: SDL_Init: %s\n", SDL_GetError());
         return 2;
@@ -418,6 +483,11 @@ static int captureGamepadProfile(int cross) {
         for (int b = 0; b < PAD_BUTTONS; b++) original[profile][b] = padGamepadInput(b);
     }
     padSelectProfile(0);
+    if (r2 >= 0) {
+        captureRightTrigger(cross, r2, ids[0], guids[0], distinctProfiles, original, motions);
+        SDL_Quit();
+        return 0;
+    }
     const int startedOn = padProfilePort();
     menu::startCapture(true, cross, 0);
     const bool opened = menu::capturing();
@@ -459,10 +529,25 @@ int main(int argc, char** argv) {
         for (int k = 0; k < PAD_KEYS; k++) original[b][k] = padKey(b, k);
     }
     if (cross < 0 || circle < 0) return 2;
+    if (argc == 2 && strcmp(argv[1], "default-keys") == 0) {
+        controlsDefaultKeys(cross);
+        stubsOut();
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "gamepad-profile-switch") == 0) {
         const int result = captureGamepadProfile(cross);
         stubsOut();
         return result;
+    }
+    if (argc == 5 && strcmp(argv[1], "gamepad-right-trigger") == 0) {
+        for (int b = 0; b < PAD_BUTTONS; b++) {
+            if (strcmp(padButtonName(b), "r2") == 0) {
+                const int result = captureGamepadProfile(cross, b, argv + 2);
+                stubsOut();
+                return result;
+            }
+        }
+        return 2;
     }
 
     const std::string originalIni = iniBytes();
@@ -876,6 +961,19 @@ def capture_checks(exe: Path, work: Path, check) -> None:
           "capture: B is consumed and closes capture, changing only Cross's second slot in memory and on disk",
           f"{bound}; INI {saved!r}")
 
+    ini.write_bytes(b"# Controls Default keys fixture\nkey_cross=B,V\npad_cross=none\n")
+    reset, = play(exe, ini, ["default-keys"], "capture")
+    check((reset["beforeFirst"], reset["beforeSecond"]) == ("B", "V")
+          and num(reset, "beforePort", "beforePadUnbound") == (-1, 1),
+          "Controls reset: live keyboard Cross starts at B,V and fallback gamepad Cross is unbound", str(reset))
+    check(reset["afterFirst"] == "X" and num(reset, "afterSecondEmpty", "afterPort", "afterPadUnbound") == (1, -1, 1),
+          "Controls reset: Default keys restores live keyboard Cross to X with an empty second slot "
+          "and keeps fallback gamepad Cross unbound", str(reset))
+    saved_keys = keys(ini)
+    check((saved_keys.get("key_cross"), saved_keys.get("pad_cross")) == ("X", "none"),
+          "Controls reset: Default keys saves key_cross=X and preserves pad_cross=none in the isolated INI",
+          str(saved_keys))
+
     gamepad_ini = work / "capture-gamepad.ini"
     switched, = play(exe, gamepad_ini, ["gamepad-profile-switch"], "capture")
     check(num(switched, "distinctProfiles", "startedOn", "opened", "selectedForDelivery") == (1, 0, 1, 1),
@@ -885,6 +983,24 @@ def capture_checks(exe: Path, work: Path, check) -> None:
               "othersUnchanged", "secondUnchanged") == (1, 0, 1, 1, 1, 1),
           "capture: profile 0's Misc 1 press is consumed and closes the bind prompt, "
           "changing only profile 0's Cross from South to Misc 1", str(switched))
+
+    trigger_ini = work / "capture-trigger.ini"
+    trigger_ini.write_bytes(b"# right-trigger capture fixture\n")
+    opened, below, at, above = play(exe, trigger_ini, ["gamepad-right-trigger", "4000", "16000", "24000"], "capture")
+    check(num(opened, "distinctProfiles", "startedOn", "opened", "crossWasSouth", "r2WasTrigger")
+          == (1, 0, 1, 1, 1),
+          "capture: fresh profile 0 Cross capture starts with Cross=South and R2=right trigger", str(opened))
+    for frame, value in ((below, 4000), (at, 16000)):
+        check(num(frame, "value", "consumed", "active", "bindingsMatch", "iniUnchanged") == (value, 1, 1, 1, 1),
+              f"capture: right trigger at {value} is consumed and keeps capture active, both profiles intact "
+              "and the INI byte-identical", str(frame))
+    saved = keys(trigger_ini)
+    prefix = f"pad_{opened['guid']}_"
+    check(num(above, "value", "consumed", "active", "bindingsMatch") == (24000, 1, 0, 1)
+          and saved.get(prefix + "cross") == "righttrigger" and saved.get(prefix + "r2") == "none",
+          "capture: right trigger at 24000 is consumed and closes capture, binding profile 0 Cross "
+          "to right trigger and clearing R2 in memory and on disk while preserving other live bindings",
+          f"{above}; INI {saved}")
 
 
 def main() -> int:

@@ -31,4 +31,15 @@ int main() {
     expect(motion, LegendFamily::Controller, "second sample after 250000001 ns");
     motion.note(LegendInputEvent::MouseMotion, f1MouseEnabled, touchMouse, afterPause + 1, 6, 0);
     expect(motion, LegendFamily::KeyboardMouse, "third sample immediately after the second");
+
+    LegendInput mixedMotion;
+    mixedMotion.note(LegendInputEvent::Controller, f1MouseEnabled);
+    expect(mixedMotion, LegendFamily::Controller, "gamepad button before touch motion");
+    mixedMotion.note(LegendInputEvent::MouseMotion, f1MouseEnabled, true, start, 6, 0);
+    mixedMotion.note(LegendInputEvent::MouseMotion, f1MouseEnabled, true, start + 1, 6, 0);
+    expect(mixedMotion, LegendFamily::Controller, "two touch-origin samples");
+    mixedMotion.note(LegendInputEvent::MouseMotion, f1MouseEnabled, touchMouse, start + 2, 6, 0);
+    expect(mixedMotion, LegendFamily::Controller, "first real sample after touch motion");
+    mixedMotion.note(LegendInputEvent::MouseMotion, f1MouseEnabled, touchMouse, start + 3, 6, 0);
+    expect(mixedMotion, LegendFamily::KeyboardMouse, "second real sample after touch motion");
 }

@@ -1,4 +1,4 @@
-/* Exercise the native Item list, recipient picker and Skills page with synthetic state. */
+/* Exercise the native Item list, recipient picker, Skills and Status with synthetic state. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,6 +6,7 @@
 #include "main/game_state.h"
 #include "main/memory.h"
 #include "menu/menu.h"
+#include "pc_gameplay.h"
 #include "pc_perfectworks.h"
 #include "pc_retail_heap.h"
 #include "pc_state.h"
@@ -13,8 +14,9 @@
 enum {
     ITEM_ID = 1, INVENTORY_SLOT = 1, TARGET_SLOT = 2, TARGET_ID = 5, CONTROL_ID = 3,
     WOUNDED_HP = 40, MAX_HP = 200, CONTROL_HP = 70,
-    IDLE = 0, RIGHT = 0, DOWN = 1, LEFT = 2, CONFIRM = 4, CANCEL = 5,
+    IDLE = 0, RIGHT = 0, DOWN = 1, LEFT = 2, CONFIRM = 4, CANCEL = 5, NEXT_MEMBER = 9,
     LIST_ITEMS = 17, FIRST_LIST_ID = 20,
+    QUANTITY_CELLS = 3,
     SKILL_ROWS = 13, COMBO_WIDTH = 5, LEARNED_ENTRY_BASE = 7,
 };
 
@@ -49,26 +51,45 @@ s32 infocardNameU[19], infocardNameV[19];
 static const char* scenario;
 static const u8* inputs;
 static size_t inputCount, nextInput;
+static const u8 statusScript[] = { NEXT_MEMBER, CANCEL };
 static u8 idAfterConfirm, countAfterConfirm;
 static const u8 listScript[] = {
     DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN,
     DOWN, DOWN, RIGHT, RIGHT, LEFT, CANCEL,
 };
+static const u8 quantityScript[] = { RIGHT, RIGHT, CANCEL };
 static s32 descriptionId;
 static struct {
     size_t frame;
     s32 cursor, page, id;
     u8 showSelected;
+    u8 nameTag, countTag;
 } listSelections[sizeof(listScript)];
 static size_t selectionCount;
 static int checks;
 #define CHECK_DETAIL scenario
 #include "test/check.h"
 
+static int checkStatusSnapshot(const u16 expected[7], u8 targetPower) {
+    for (size_t stat = 0; stat < 7; stat++) {
+        CHECK(menu.m330_itemData->mB8_computedStats[stat] == expected[stat]);
+    }
+    CHECK(gameState.m26C_party[TARGET_ID].m4_weaponSlots[0].m0_weaponPower == targetPower);
+    return 0;
+}
+
 void __wrap_menuDraw(void) {
     if (nextInput == inputCount) {
         fprintf(stderr, "%s: input script exhausted at menuDraw frame %zu\n", scenario, nextInput + 1);
         exit(EXIT_FAILURE);
+    }
+    if (inputs == statusScript && nextInput == 1) {
+        /* The first member has been refreshed. The second draw precedes the next refresh. */
+        static const u16 expected[] = { 39, 80, 20, 12, 15, 11, 8 };
+        scenario = "Status at second draw (before refreshing ID 5)";
+        if (checkStatusSnapshot(expected, 55)) {
+            exit(EXIT_FAILURE);
+        }
     }
     if (nextInput > 0 && inputs[nextInput - 1] == CONFIRM) {
         /* Observe depletion before setupItemMenuPage can normalize the slot. */
@@ -100,7 +121,14 @@ void* pcAllocTextImage(s32 size) { return allocateHeap(size, 0); }
 
 /* Presentation and audio endpoints. */
 static u8 emptyText[2];
-u8* getUsableItemName(s32 id) { return emptyText; }
+static u8 taggedItemName[2];
+u8* getUsableItemName(s32 id) {
+    if (inputs == quantityScript) {
+        taggedItemName[0] = id;
+        return taggedItemName;
+    }
+    return emptyText;
+}
 u8* getDeathblowName(s32 bank, s32 idx) { return emptyText; }
 s32 setupStringInPolyFT4(struct Font* font, s32 glyph, void* polys, s32 oddOrEven, s16 x, s16 y, u16 scale) {
     return 1; /* One rendered quad per glyph submitted by the native code. */
@@ -109,8 +137,24 @@ u8* getDialogParamPointer(u8* data, s32 id) {
     descriptionId = id;
     return emptyText;
 }
-void decodeCharacterCodes(u16* codes, u8* out, u32 count) { out[0] = 0; }
-s32 renderString(u8* text, u16* image, s16 width, s32 odd) { return 0; }
+void decodeCharacterCodes(u16* codes, u8* out, u32 count) {
+    out[0] = 0;
+    if (inputs == quantityScript && count == 2) {
+        const u8* bytes = (const u8*)codes;
+        int tens = bytes[0] == 0xC3 ? 0 : bytes[0] - 0x10;
+        int ones = bytes[2] - 0x10;
+        if (bytes[1] == 0 && bytes[3] == 0 && tens >= 0 && tens <= 9 && ones >= 0 && ones <= 9) {
+            out[0] = 10 * tens + ones;
+        }
+    }
+}
+s32 renderString(u8* text, u16* image, s16 width, s32 odd) {
+    /* Carry the submitted item ID and decoded quantity in the label widths. */
+    if (inputs == quantityScript && (text == taggedItemName || odd == 1)) {
+        return text[0];
+    }
+    return 0;
+}
 void LoadImage(RECT* rect, void* data) {}
 s32 DrawSync(s32 mode) { return 0; }
 void SetSemiTrans(void* poly, s32 enabled) {}
@@ -132,6 +176,29 @@ void setupScrollBarThumb(s32 x, s32 y, s32 height) {}
 void disableDraw428(void) {}
 void playSoundEffect(s32 id) {}
 
+/* Status presentation. The native loop, party cycling and stat refresh run as linked. */
+void initStatusMenu(void) {}
+void initStatusMenuSub0(u8 show) {}
+void initStatusMenuSub1(u8 which, u8 mode) {}
+void setupStatusMenuForCharacter3(u8 slot, u8 mode) {}
+void setupStatusMenuForCharacter4(void) {}
+void processLoadSaveMenuSub3(u8 row) {}
+void processLoadSaveMenuSub8(u8 row) {}
+void updateCursorPolysLocation(s32 idx, u8 draw) {}
+void resetCursorState(void) {}
+void hideSubMenuLabels(void) {}
+void __wrap_setupStatusMenuForCharacter3Sub2(u8 slot, u8 alt, u8 compare, u8 hidden) {}
+void __wrap_setupStatusScreenEquipNames(u8 slot, u8 mode, u8 compare, u8 isGear) {}
+
+/* Child menus are outside the input script. */
+void pcMenuChild(s32 sub) { abort(); }
+void runEquipMenu(u8 slot, u8 arg1, u8 mode) { abort(); }
+void freeEquipMenu(void) { abort(); }
+void __wrap_runEtherListMenu(u8 slot, u8 flag, u8 mode) { abort(); }
+void __wrap_freeEtherListMenu(u8 mode) { abort(); }
+u8 __wrap_runSkillMenu(u8 slot) { abort(); }
+int pcGameplayOriginalBugFixes(void) { abort(); }
+
 /* runItemList supplies the storage normally loaded by initItemMenu. */
 void __wrap_initItemMenu(void) {}
 
@@ -148,6 +215,8 @@ void __wrap_setupItemMenuSelection(s32 cursor, s32 page) {
     listSelections[selectionCount].page = page;
     listSelections[selectionCount].id = descriptionId;
     listSelections[selectionCount].showSelected = menu.m42C_itemMenu->m1194_showSelected;
+    listSelections[selectionCount].nameTag = menu.m42C_itemMenu->m1000_selectedName.m7E_stringWidth;
+    listSelections[selectionCount].countTag = menu.m42C_itemMenu->m1080_selectedCount.m7E_stringWidth;
     selectionCount++;
 }
 
@@ -244,6 +313,42 @@ static int runSkillsSwitch(void) {
     return checkSkillRows(&skills, 1);
 }
 
+static int runStatusSwitch(void) {
+    static MenuWeaponStats weapons[] = { [1] = { .mC_power = 9 }, [2] = { .mC_power = 2 } };
+    static MenuAccessoryStats accessories[1];
+    static MenuContext_330 statusData = { .m0_weaponStats = weapons, .m4_accessoryData = accessories };
+    static const u16 expected[] = { 12, 60, 6, 4, 3, 2, 5 };
+
+    scenario = "Status opening on slot 0, ID 3";
+    inputs = statusScript;
+    inputCount = sizeof(statusScript);
+    nextInput = 0;
+    memset(&gameState, 0, sizeof(gameState));
+    drawFlags = (MenuContext_33C){ .m30_partyMemberId = { CONTROL_ID, 0xFF, TARGET_ID } };
+    menu = (MenuContext){
+        .m330_itemData = &statusData,
+        .m33C_drawFlags = &drawFlags,
+        .m4DC_currentlySelectedCharacter = 0,
+    };
+    gameState.m26C_party[CONTROL_ID] = (GameStateCharacter){
+        .m56_battleCommandLoadout = 0, .m6A_weaponModifier = { 1 },
+        .m58_attack = 30, .m5E_hitPercentage = 80, .m59_defence = 20, .m5F_evadePercentage = 12,
+        .m5B_ether = 15, .m5C_etherDefence = 11, .m5A_agility = 8,
+    };
+    gameState.m26C_party[TARGET_ID] = (GameStateCharacter){
+        .m56_battleCommandLoadout = 0, .m6A_weaponModifier = { 2 },
+        .m58_attack = 10, .m5E_hitPercentage = 60, .m59_defence = 6, .m5F_evadePercentage = 4,
+        .m5B_ether = 3, .m5C_etherDefence = 2, .m5A_agility = 5,
+    };
+    gameState.m26C_party[TARGET_ID].m4_weaponSlots[0].m0_weaponPower = 55;
+    memset(statusData.mB8_computedStats, 0xFF, sizeof(expected));
+
+    CHECK(openStatusMenu() == 1);
+    CHECK(nextInput == inputCount);
+    scenario = "Status after Cancel (slot 2, ID 5)";
+    return checkStatusSnapshot(expected, 2);
+}
+
 static int runItemList(void) {
     /* Selection is presented before processing each frame's button. */
     static const struct {
@@ -293,6 +398,50 @@ static int runItemList(void) {
     return 0;
 }
 
+static int runItemQuantities(const char* name, const u8 ids[QUANTITY_CELLS],
+                             const u8 quantities[QUANTITY_CELLS], const u8 enabled[QUANTITY_CELLS]) {
+    static MenuUsableItem quantityItems[FIRST_LIST_ID + LIST_ITEMS];
+    static MenuContext_330 quantityData = { .m1C_usableItems = quantityItems };
+    char cellDetail[80];
+
+    scenario = name;
+    inputs = quantityScript;
+    inputCount = sizeof(quantityScript);
+    nextInput = selectionCount = 0;
+    gameState = (GameState){ 0 };
+    memcpy(gameState.m2026_inventory0Ids, ids, QUANTITY_CELLS);
+    memcpy(gameState.m1F90_inventory0Counts, quantities, QUANTITY_CELLS);
+    drawFlags = (MenuContext_33C){ 0 };
+    itemMenu = (MenuContext_42C){ 0 };
+    menu = (MenuContext){ .m330_itemData = &quantityData, .m33C_drawFlags = &drawFlags, .m42C_itemMenu = &itemMenu };
+
+    CHECK(openItemMenu() == 1);
+    CHECK(nextInput == inputCount);
+    CHECK(selectionCount == QUANTITY_CELLS);
+    for (size_t cell = 0; cell < selectionCount; cell++) {
+        snprintf(cellDetail, sizeof(cellDetail), "%s, cell %zu", name, cell);
+        scenario = cellDetail;
+        CHECK(itemMenu.m1184_enabled[cell] == enabled[cell]);
+        CHECK(itemMenu.m0_names[cell].m7E_stringWidth == ids[cell]);
+        CHECK(itemMenu.m800_counts[cell].m7E_stringWidth == quantities[cell]);
+        CHECK(listSelections[cell].frame == cell + 1);
+        CHECK(listSelections[cell].cursor == (s32)cell);
+        CHECK(listSelections[cell].page == 0);
+        CHECK(listSelections[cell].id == (enabled[cell] ? ids[cell] : -1));
+        CHECK(listSelections[cell].showSelected == enabled[cell]);
+        if (enabled[cell]) {
+            CHECK(listSelections[cell].nameTag == ids[cell]);
+            CHECK(listSelections[cell].countTag == quantities[cell]);
+        }
+    }
+    for (size_t cell = selectionCount; cell < sizeof(itemMenu.m1184_enabled); cell++) {
+        snprintf(cellDetail, sizeof(cellDetail), "%s, cell %zu", name, cell);
+        CHECK(itemMenu.m1184_enabled[cell] == 0);
+    }
+    scenario = name;
+    return 0;
+}
+
 int main(void) {
     /* The last idle frame is cleanup. Exhaustion draws one extra loop frame. */
     static const u8 cancel[] = { DOWN, CANCEL, IDLE };
@@ -302,7 +451,12 @@ int main(void) {
     if (runPicker("wounded recipient cancel", cancel, sizeof(cancel), WOUNDED_HP, WOUNDED_HP, 0, ITEM_ID, 1) ||
         runPicker("last item confirm", confirm, sizeof(confirm), WOUNDED_HP, 90, 1u << TARGET_SLOT, 0, 0) ||
         runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1) ||
-        runSkillsSwitch() || runItemList()) {
+        runSkillsSwitch() || runItemList() ||
+        runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },
+                          (const u8[]){ 7, 42, 0 }, (const u8[]){ 1, 1, 0 }) ||
+        runItemQuantities("Item quantities across a hole", (const u8[]){ 29, 0, 20 },
+                          (const u8[]){ 7, 0, 42 }, (const u8[]){ 1, 0, 1 }) ||
+        runStatusSwitch()) {
         return 1;
     }
     printf("menu item picker: %d checks passed\n", checks);

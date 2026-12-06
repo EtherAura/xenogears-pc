@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "battle/battle.h"
+#include "battle_loader/battle_loader.h"
 #include "battle_result/battle_result.h"
 #include "main/dialog.h"
 #include "main/memory.h"
@@ -20,7 +21,16 @@ GameStateCharacter* pLevelUpCharacter = &state.m26C_party[0];
 u32 characterExpGain, characterEtherExpGain;
 void computeExperienceToAdd(u32 exp, s16 slot, s16 mode);
 static int checks, draws;
-int rand(void) { ++draws; return 0; }
+#if !defined(_WIN32) && defined(PLATFORM_PC)
+static const int* drawScript;
+#endif
+int rand(void) {
+#if !defined(_WIN32) && defined(PLATFORM_PC)
+    if (drawScript && draws < 2) return drawScript[draws++];
+#endif
+    ++draws;
+    return 0;
+}
 #include "test/check.h"
 
 #ifndef _WIN32
@@ -53,6 +63,76 @@ u8 battleCharacters[4];
 u8 levelsBeforeExp[3][2];
 sLevelUpData* pLevelUpData;
 void distributeBattleExperience(void);
+void rollItemDrops(void);
+
+#ifdef XG_REWARD_WALLET_TEST
+sBattleConfig currentBattleConfig;
+BattleBss_800D2DCC isBattleSlotFilled;
+sBattleVisualEntity battleVisualEntities[11];
+sUnkMonsterStatus unknownMonsterStatus0[8];
+u16 bitmaskCharacter[16] = {1};
+u8 isBattleAnEvent, battleEventIsRunningFlag, battleForceOnGear;
+
+void processBattleRewards(void);
+void updateCharacterBlinkingTask(u16 mask) {}
+void rewardtestRunBattleResultScreen(u32 gold) {}
+
+static int checkStoryBattleWallet(u32 initialGold, u32 expectedGold) {
+    memset(&gameState, 0, sizeof(gameState));
+    memset(&battleEntities, 0, sizeof(battleEntities));
+    memset(&isBattleSlotFilled, 0, sizeof(isBattleSlotFilled));
+    memset(battleVisualEntities, 0, sizeof(battleVisualEntities));
+    memset(unknownMonsterStatus0, 0, sizeof(unknownMonsterStatus0));
+    memset(battleCharacters, 0xff, sizeof(battleCharacters));
+    gameState.m1924_gold = initialGold;
+
+    /* Take the native all-KO party guard and the no-results-screen flag. */
+    for (int i = 0; i < 3; ++i) {
+        battleEntities.m0_entities[i].m0_base.m7C_statusFlags[0] = 0x8000;
+    }
+    currentBattleConfig = (sBattleConfig){.m1_flags = 8};
+
+    isBattleSlotFilled.m0_isBattleSlotFilled[3] = 1;
+    battleEntities.m0_entities[3].m0_base.m7C_statusFlags[0] = 0x8000;
+    battleEntities.m0_entities[3].m156_gold = 2;
+
+    processBattleRewards();
+    CHECK(gameState.m1924_gold == expectedGold);
+    return 0;
+}
+#endif
+
+static int checkDropRoll(const int script[2], u8 expectedId, u8 expectedCategory, int expectedDraws) {
+    /* Fresh entities clear player accessory flags and both drop output arrays. */
+    BattleBss_800CCCE8 dropEntities = {0};
+    sBattleEntity* enemy = &dropEntities.m0_entities[3];
+    dropEntities.m5FB4_defeatedEnemies = 1;
+    enemy->m150_dropChance1 = 40;
+    enemy->m152_dropItem1 = 11;
+    enemy->m154_dropCategory1 = 2;
+    enemy->m151_dropChance2 = 60;
+    enemy->m153_dropItem2 = 22;
+    enemy->m155_dropCategory2 = 4;
+
+    BattleBss_800CCCE8* savedEntities = pResultBattleEntities;
+    GameStateCharacter* savedCharacter = pLevelUpCharacter;
+    const int* savedScript = drawScript;
+    int savedDraws = draws;
+    pResultBattleEntities = &dropEntities;
+    drawScript = script;
+    draws = 0;
+    rollItemDrops();
+    int actualDraws = draws;
+    draws = savedDraws;
+    drawScript = savedScript;
+    pLevelUpCharacter = savedCharacter;
+    pResultBattleEntities = savedEntities;
+
+    CHECK(dropEntities.m1014_itemDropIds[0] == expectedId);
+    CHECK(dropEntities.m100C_itemDropCategories[0] == expectedCategory);
+    CHECK(actualDraws == expectedDraws);
+    return 0;
+}
 
 static void distributeTestVictoryExp(GameState* victoryState, BattleBss_800CCCE8* victoryEntities,
                                      const u8 slots[3]) {
@@ -487,9 +567,16 @@ int main(int argc, char** argv) {
         CHECK(draws == 0);
 #if !defined(_WIN32) && defined(PLATFORM_PC)
         pcGameplaySetBattleClass(GAMEPLAY_BATTLE_SCRIPTED);
+        if (checkDropRoll((const int[]){39, 59}, 11, 2, 1)) return 1;
+        if (checkDropRoll((const int[]){40, 59}, 22, 4, 2)) return 1;
         rate("XG_SCRIPTED_EXP_MULTIPLIER", 100);
         if (checkVictoryExpCutoff(6, 5, 1, 100)) return 1;
         if (checkVictoryExpCutoff(5, 6, 30, 102)) return 1;
+#ifdef XG_REWARD_WALLET_TEST
+        rate("XG_SCRIPTED_GOLD_MULTIPLIER", 100);
+        if (checkStoryBattleWallet(9999996, 9999998)) return 1;
+        if (checkStoryBattleWallet(9999998, 9999999)) return 1;
+#endif
 #endif
     }
     printf("rewards %s: %d checks passed\n", argv[2], checks);

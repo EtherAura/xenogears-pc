@@ -270,6 +270,42 @@ class AuditTests(unittest.TestCase):
         self.assertIn('over budget: library/libfixture.a/tables.o', log)
         self.assertIn('port/src/injected.c', log)
 
+    def test_elf_jump_table_requires_every_relocation_to_match(self):
+        if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
+            self.skipTest('ELF map fixtures require a native x86-64 Linux toolchain')
+        source = self.build / 'table.S'
+        source.write_text('''
+.section .text.entry,"ax",@progbits
+.globl entry
+entry:
+    nop
+.Lcase:
+    ret
+.section .rodata.entry,"a",@progbits
+table:
+    .long .Lcase - table
+    .long .Lcase - table
+''')
+        member = self.build / 'table.o'
+        archive = self.build / 'libfixture.a'
+        exe = self.build / 'xenogears'
+        subprocess.run(['cc', '-c', str(source), '-o', str(member)], check=True)
+        subprocess.run(['ar', 'rcs', str(archive), str(member)], check=True)
+        subprocess.run(['cc', '-nostdlib', '-no-pie', '-Wl,-e,entry,-u,entry',
+                        f'-Wl,-Map,{exe}.map', str(archive), '-o', str(exe)], check=True)
+        ELF.record(exe, 'strip')
+        origins = ELF.Origins(self.build, ELF.verified_map(exe, exe), [])
+        offset, size, address, section, _ = next(s for s in P.sections(exe) if s[3] == '.rodata')
+        region = bytearray(exe.read_bytes()[offset:offset + size])
+        fingerprint = hashlib.sha256(member.read_bytes()).hexdigest()
+        # Exercise a partial match across the final two bytes of the first entry.
+        sample = bytes(region[2:4])
+        piece = next(origins.pieces(address + 2, sample, section, address, memoryview(region)))
+        self.assertEqual(piece[2], ('library', 'library/libfixture.a/table.o', f'.rodata.entry@pc32-{fingerprint}'))
+        region[-1] ^= 1
+        piece = next(origins.pieces(address + 2, sample, section, address, memoryview(region)))
+        self.assertEqual(piece[2][0], 'other')
+
     def test_stale_member_bytes_cannot_borrow_another_object(self):
         exe,archive,_ = self.fixture(); self.rule()
         blob = archive.read_bytes(); self.assertIn(PAYLOAD,blob)

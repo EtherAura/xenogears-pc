@@ -359,6 +359,10 @@ static int loadSlot(int slot, const char* value, Card* c, char* err, size_t errS
     return 1;
 }
 
+static int loadConfiguredSlot(int slot, Card* c, char* err, size_t errSize) {
+    return loadSlot(slot, settingsGet(slotKey(slot)), c, err, errSize);
+}
+
 void cardImagesInit(void) {
     static int done;
     if (done) {
@@ -369,7 +373,7 @@ void cardImagesInit(void) {
                               "card1.mcd/card2.mcd in this folder)");
     for (int slot = 0; slot < 2; slot++) {
         char msg[1200];
-        int ok = loadSlot(slot, settingsGet(slotKey(slot)), &cards[slot], msg, sizeof(msg));
+        int ok = loadConfiguredSlot(slot, &cards[slot], msg, sizeof(msg));
         if (!ok) {
             fprintf(stderr, "card: %s; slot left empty\n", msg);
         } else if (!cardQuiet) {
@@ -388,7 +392,7 @@ void cardImagesReload(void) {
             fprintf(stderr, "card: slot %d left as it is (in use, or not written back)\n", slot + 1);
             continue;
         }
-        if (!loadSlot(slot, settingsGet(slotKey(slot)), &next, msg, sizeof(msg))) {
+        if (!loadConfiguredSlot(slot, &next, msg, sizeof(msg))) {
             fprintf(stderr, "card: %s; slot left empty\n", msg);
             memset(&cards[slot], 0, sizeof(cards[slot]));
             continue;

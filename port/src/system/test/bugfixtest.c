@@ -734,6 +734,22 @@ static int runConsumableSlotReservation(MenuShop* shop) {
     CHECK(gameState.m1924_gold == 21);
     CHECK(invIds[FREE_SLOT] == SECOND_ID && invCounts[FREE_SLOT] == 1);
     CHECK(invIds[STACK_SLOT] == STACK_ID && invCounts[STACK_SLOT] == 99);
+
+    // Reuse the three consumable rows with two free slots and an empty cart.
+    const int duplicateRow = STACK_ROW;
+    stockIds[duplicateRow] = FIRST_ID;
+    invIds[FREE_SLOT] = invCounts[FREE_SLOT] = 0;
+    invIds[FREE_SLOT - 1] = invCounts[FREE_SLOT - 1] = 0;
+    memset(quantities, 0, sizeof(shop->m4654_buyQuantities));
+    memcpy(&beforeAdmission, &gameState, sizeof(beforeAdmission));
+
+    CHECK(canAddShopBuyItem(FIRST_ROW, 0));
+    quantities[FIRST_ROW]++;
+    CHECK(canAddShopBuyItem(duplicateRow, 0));
+    quantities[duplicateRow]++;
+    CHECK(canAddShopBuyItem(SECOND_ROW, 0));
+    quantities[SECOND_ROW]++;
+    CHECK(memcmp(&gameState, &beforeAdmission, sizeof(gameState)) == 0);
     return 0;
 }
 
@@ -1716,6 +1732,12 @@ int main(int argc, char** argv) {
                     currentEntityBattleStats = &attack;
                     attack.mA_attackFlags = 0x100; attack.m1A_attackFormula = 1;
                     CHECK(computeGearBattleDamageSub1() == amp * 5);
+                }
+                if (!empty) {
+                    gear->m9_accessorySlots[1] = 0;
+                    applyAllGearPartStats(&context, id); computeGearStatusStats(&context, id);
+                    CHECK(gear->m54_accessoryEtherAmp == 15);
+                    CHECK(context.m9C_gearStats.m18_etherAmp == 27);
                 }
                 /* Removing the accessories and refreshing clears the fixed bonus. */
                 memset(gear->m9_accessorySlots, 0, 3);

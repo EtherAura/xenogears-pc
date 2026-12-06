@@ -34,6 +34,9 @@ static SDL_EnumerationResult SDLCALL listOne(void* user, const char* dirname, co
     SDL_PathInfo info;
     if (!SDL_GetPathInfo(path, &info)) return SDL_ENUM_CONTINUE;
     if (info.type == SDL_PATHTYPE_DIRECTORY) {
+        /* The save folder's cache/ is what the program can make again (the Vulkan pipelines' cache,
+         * gpu/vk_pipelinecache.c: megabytes that only this device and driver can use): not a save. */
+        if (strlen(dirname) == l->rootLen && strcmp(fname, "cache") == 0) return SDL_ENUM_CONTINUE;
         size_t n = strlen(path);
         if (n + 1 < sizeof path) {
             path[n] = '/';

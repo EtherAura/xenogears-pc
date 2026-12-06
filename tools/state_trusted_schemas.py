@@ -3,6 +3,7 @@
 
     tools/state_trusted_schemas.py add SOURCE [SOURCE ...] [--what TEXT]
     tools/state_trusted_schemas.py release TAG [TAG ...] [--cache DIR] [--repo OWNER/NAME]
+    tools/state_trusted_schemas.py admit TAG [--cache DIR]
     tools/state_trusted_schemas.py list
     tools/state_trusted_schemas.py check
 
@@ -21,6 +22,8 @@ add      schemas from files: a schema (.xgschema, packed or plain JSON), a folde
 release  each TAG's packages downloaded from the port's GitHub releases (gh release download) into
          --cache (default /mnt/Games/scratch/xg-release-schemas/<tag>/assets) and added: every
          platform's schemas, both engines.
+admit    register a public release's checksum-verified packages and gated corpus, commit the
+         registry, then admit the corpus to history. Called by the release integrator on main.
 list     the entries, one a line.
 check    the file is as this tool writes it (the gate tool-tests runs test_state_trusted_schemas.py).
 
@@ -34,10 +37,12 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -225,6 +230,122 @@ def release(tags: list[str], cache: Path, repo: str) -> int:
     return 0
 
 
+def release_view(tag: str) -> dict:
+    return json.loads(subprocess.check_output(
+        ["gh", "release", "view", tag, "-R", REPO, "--json", "tagName,isDraft,assets"], text=True
+    ))
+
+
+def published_packages(tag: str, cache: Path) -> list[Path]:
+    from state_corpus import sha256
+
+    view = release_view(tag)
+    if view.get("tagName") != tag or view.get("isDraft") is not False:
+        raise SystemExit(f"{tag}: wait for the public PC release before registering its schemas")
+    assets = {asset["name"]: asset for asset in view["assets"]}
+    names = sorted(name for name in assets if ASSETS.search(name))
+    entries = [entry for name in names for entry in (name, name + ".sha256")]
+    if not names or any(name not in assets or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) for name in entries):
+        raise SystemExit(f"{tag}: missing package or checksum assets")
+    fingerprint = hashlib.sha256(json.dumps([assets[name] for name in entries], sort_keys=True).encode()).hexdigest()
+    folder = cache / tag / fingerprint / "assets"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in entries:
+        if not (folder / name).exists():
+            subprocess.run(["gh", "release", "download", tag, "-R", REPO, "-p", name, "-D", str(folder)], check=True)
+    paths = [folder / name for name in names]
+    for path in paths:
+        fields = (folder / (path.name + ".sha256")).read_text().split()
+        if (len(fields) != 2 or fields[1].lstrip("*") != path.name or sha256(path) != fields[0]):
+            raise SystemExit(f"{tag}: checksum mismatch for {path.name}")
+    return paths
+
+
+def corpus_paths(tag: str) -> tuple[Path, Path]:
+    from state_corpus import CORPORA, TAG
+
+    if not TAG.fullmatch(tag):
+        raise SystemExit(f"Invalid release tag: {tag}")
+    return CORPORA / f".{tag}.pending", CORPORA / tag
+
+
+def stage_draft(tag: str) -> int:
+    """Move a corpus made by an older release run out of source verification until publication."""
+    from state_corpus import read_manifest
+
+    staged, canonical = corpus_paths(tag)
+    if canonical.exists():
+        view = release_view(tag)
+        if view.get("tagName") != tag or view.get("isDraft") is not True:
+            return 0
+        if staged.exists():
+            raise SystemExit(f"{tag}: both a staged and a canonical corpus exist")
+        if read_manifest(canonical).get("release") != tag:
+            raise SystemExit(f"{tag}: the canonical directory contains a different release")
+        canonical.rename(staged)
+        print(f"{tag}: staged the draft corpus outside canonical history")
+    return 0
+
+
+def admit(tag: str, cache: Path) -> int:
+    from state_corpus import RELEASE_CONFIGS, check_corpus, read_manifest, sha256
+
+    staged, canonical = corpus_paths(tag)
+    corpus = staged if staged.is_dir() else canonical
+    manifest = read_manifest(corpus)
+    source = manifest["source"]
+    if (manifest["release"] != tag or not manifest["canonical"] or not manifest.get("gate", {}).get("passed")
+            or set(manifest["configs"]) != RELEASE_CONFIGS or manifest.get("failed")
+            or source.get("kind") != "release" or source.get("tag") != tag):
+        raise SystemExit(f"{tag}: expected a complete, gated release corpus")
+    if corpus == staged and canonical.exists():
+        raise SystemExit(f"{tag}: a canonical corpus already exists")
+    problems = check_corpus(corpus)
+    if problems:
+        raise SystemExit(f"{tag}: {problems[0]}")
+    packages = published_packages(tag, cache)
+    tarball = next((path for path in packages if path.name == source.get("tarball")), None)
+    if tarball is None or sha256(tarball) != source.get("sha256"):
+        raise SystemExit(f"{tag}: the published Linux asset differs from the gated corpus")
+
+    entries = []
+    for path in packages:
+        package_entries = list(package_schemas(path, f"{tag} {path.name}"))
+        if not package_entries:
+            raise SystemExit(f"{tag}: {path.name} has no schemas")
+        entries.extend(package_entries)
+    entries.extend(schemas_of(corpus, tag))
+    relative = str(LIST.relative_to(ROOT))
+    git = ["git", "-C", str(ROOT)]
+    if subprocess.check_output([*git, "branch", "--show-current"], text=True).strip() != "main":
+        raise SystemExit(f"{tag}: register release schemas from main")
+    if subprocess.run([*git, "diff", "--quiet", "HEAD", "--", relative]).returncode:
+        raise SystemExit(f"{tag}: the schema registry has uncommitted changes")
+    updated = text_of(merged(read_list(), [(*identity(data), clean(name)) for name, data in entries]))
+    previous = LIST.read_text()
+    if updated != previous:
+        with tempfile.NamedTemporaryFile("w", dir=LIST.parent, delete=False) as stream:
+            stream.write(updated)
+            os.fchmod(stream.fileno(), LIST.stat().st_mode & 0o777)
+            temp = Path(stream.name)
+        try:
+            if LIST.read_text() != previous:
+                raise SystemExit(f"{tag}: the schema registry changed during admission")
+            temp.replace(LIST)
+            commit = subprocess.run([*git, "-c", "core.hooksPath=/dev/null", "commit", "--only", "-m",
+                                     f"Save states: Register {tag} published schemas", "--", relative])
+            if commit.returncode:
+                if LIST.read_text() == updated:
+                    LIST.write_text(previous)
+                raise SystemExit(commit.returncode)
+        finally:
+            temp.unlink(missing_ok=True)
+    if corpus == staged:
+        staged.rename(canonical)
+    print(f"{tag}: published schemas registered and corpus admitted")
+    return 0
+
+
 def check(path: Path | None = None) -> int:
     path = path or LIST
     rows = read_list(path)
@@ -248,6 +369,11 @@ def main(argv=None) -> int:
     r.add_argument("tags", nargs="+")
     r.add_argument("--cache", type=Path, default=CACHE)
     r.add_argument("--repo", default=REPO)
+    automatic = sub.add_parser("admit")
+    automatic.add_argument("tag")
+    automatic.add_argument("--cache", type=Path, default=CACHE)
+    stage = sub.add_parser("stage-draft")
+    stage.add_argument("tag")
     sub.add_parser("list")
     sub.add_parser("check")
     args = ap.parse_args(argv)
@@ -255,6 +381,10 @@ def main(argv=None) -> int:
         return add(args.sources, args.what)
     if args.cmd == "release":
         return release(args.tags, args.cache, args.repo)
+    if args.cmd == "admit":
+        return admit(args.tag, args.cache)
+    if args.cmd == "stage-draft":
+        return stage_draft(args.tag)
     if args.cmd == "list":
         for h, d, w in read_list():
             print(f"{h:016x} {d} {w}")

@@ -103,6 +103,48 @@ include("{(deb.ROOT / "port/cmake/deb.cmake").as_posix()}")
     def test_arch_install(self):
         self.check_install("arch")
 
+    def test_arch_recipe_prepare(self):
+        jp_tables = (
+            "port/link-tables/jp/asm-layout.json",
+            "port/link-tables/jp/original-linux-x86_64/facts.json",
+            "port/link-tables/jp/enhanced-linux-x86_64/facts.json",
+        )
+        cases = (
+            ("missing US", (), (), "asm/us"),
+            ("missing JP", ("us",), (), "asm/jp"),
+            ("both splits", ("us", "jp"), (), None),
+            ("incomplete JP tables", ("us",), jp_tables[:-1], "asm/jp"),
+            ("JP tables", ("us",), jp_tables, None),
+        )
+        for name, splits, tables, missing in cases:
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory(prefix="test-arch-prepare-", dir=deb.ROOT) as scratch:
+                    source = Path(scratch) / "xenogears-pc-fixture"
+                    source.mkdir()
+                    for region in splits:
+                        (source / "asm" / region).mkdir(parents=True)
+                    for table in tables:
+                        path = source / table
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text("{}\n")
+                    result = subprocess.run(
+                        ["bash", "-ec", """
+error() { printf '%s\\n' "$*" >&2; }
+plain() { printf '%s\\n' "$*" >&2; }
+. "$1"
+pkgver=fixture
+prepare
+""", "arch-prepare", str(ARCH_RECIPE)],
+                        cwd=scratch, capture_output=True, text=True,
+                    )
+                if missing:
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(missing, result.stderr)
+                    if missing == "asm/jp":
+                        self.assertIn("Missing JP link inputs", result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_arch_recipe_four_part_install(self):
         recipe = ARCH_RECIPE.read_text().replace("\\\n", " ")
         configure = re.findall(r"^[ \t]*cmake -S port .*?$", recipe, re.MULTILINE)

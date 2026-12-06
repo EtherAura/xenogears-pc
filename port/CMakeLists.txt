@@ -469,6 +469,8 @@ xg_port_test(spu_outputtest src/spu/test/outputtest.c PORT src/system/settings.c
 # The arena's match rules for custom teams (system/arena_rules.c): the disc's catalog, each side's
 # cap, the teams a review needs, confirming on one machine and the online lobby's outcome.
 xg_port_test(arenarulestest src/system/test/arenarulestest.c PORT src/system/arena_rules.c LIBS SDL3::SDL3)
+# Which runs ask for the player's priority (cores.h; the decision alone: no thread is touched).
+xg_port_test(corestest src/system/test/corestest.c LIBS SDL3::SDL3)
 # Netplay's protocol and lockstep over a loopback pair (system/netplay_core.c).
 xg_port_test(netplaytest src/system/test/netplaytest.c PORT src/system/netplay_core.c src/system/net.c
     src/system/settings.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
@@ -593,7 +595,16 @@ function(xg_gameplay_test name)
         GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS SDL3::SDL3)
 endfunction()
 
-xg_port_test(fieldcompasstest src/game/field/test/fieldcompasstest.c)
+if(NOT WIN32)
+    xg_gameplay_code(fieldcompass_code "${XG_GAME_ROOT}/src/field/f_80072140.c"
+        "${XG_GAME_ROOT}/src/field/f_80078B5C.c" "${XG_GAME_ROOT}/src/field/f_8006FDEC.c"
+        "${XG_GAME_ROOT}/src/field/f_800972F4.c")
+    set(fieldcompass_game $<TARGET_OBJECTS:fieldcompass_code>
+        src/gte/libgte.c src/gte/gte.c src/gte/precision.c)
+endif()
+xg_port_test(fieldcompasstest src/game/field/test/fieldcompasstest.c ${fieldcompass_game}
+    PORT src/system/settings.c GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
+    LIBS SDL3::SDL3 m)
 
 # The field selector and the port GTE it calls, with a synthetic walkmesh.
 xg_gameplay_code(fieldwalkmesh_code "${XG_GAME_ROOT}/src/field/f_80078B5C.c")
@@ -609,21 +620,28 @@ xg_port_test(fieldactiontest src/game/field/test/fieldactiontest.c
     src/gte/libgte.c src/gte/gte.c src/gte/precision.c
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
 
-# Field-script flag predicates with the real opcode and operand readers.
+# Field-script opcode checks with the real interpreter and operand readers.
 xg_gameplay_code(fieldflagbranch_code "${XG_GAME_ROOT}/src/field/f_800A19B0.c"
+    "${XG_GAME_ROOT}/src/field/f_800A1730.c"
     "${XG_GAME_ROOT}/src/field/f_800AA9DC.c"
+    "${XG_GAME_ROOT}/src/field/f_8009CF70.c"
     "${XG_GAME_ROOT}/src/field/f_8009DA1C.c"
     "${XG_GAME_ROOT}/src/field/f_80096214.c"
-    "${XG_GAME_ROOT}/src/field/f_80091944.c")
+    "${XG_GAME_ROOT}/src/field/f_80091944.c"
+    "${XG_GAME_ROOT}/src/field/f_80099AC0.c")
 xg_port_test(fieldflagbranchtest src/game/field/test/fieldflagbranchtest.c
     $<TARGET_OBJECTS:fieldflagbranch_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
 # The field/world-map encounter countdowns.
-xg_gameplay_code(gameplay_encounter_code "${XG_GAME_ROOT}/src/field/f_80078B5C.c" "${XG_GAME_ROOT}/src/worldmap/w_800736DC.c")
+xg_gameplay_code(gameplay_encounter_code "${XG_GAME_ROOT}/src/field/f_80078B5C.c"
+    "${XG_GAME_ROOT}/src/field/f_80086D8C.c" "${XG_GAME_ROOT}/src/worldmap/w_800736DC.c")
 # The world map's encounter timer asks for Perfect Works' half encounters and story mode (system/perfectworks.c).
 xg_gameplay_test(gameplay_encountertest SOURCES src/system/test/gameplaytest.c
     PORT src/system/perfectworks.c src/system/pwsig.c GAME gameplay_encounter_code)
+if(NOT WIN32)
+    target_link_options(gameplay_encountertest PRIVATE -Wl,--wrap=setInitialEncounterData)
+endif()
 
 # Re-arming field dialogue choices with a reused window and actor.
 xg_gameplay_code(gameplay_fieldchoicereset_code "${XG_GAME_ROOT}/src/field/f_8009BB0C.c"
@@ -650,16 +668,19 @@ xg_port_test(gameplay_menuitemrecipienttest src/system/test/menuitemrecipienttes
     $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
-# Field Item list and consumable picker with synthetic items and party state.
+# Field Item, Skills and Status menus with synthetic items and party state.
 xg_gameplay_code(gameplay_menuitempicker_code "${XG_GAME_ROOT}/src/menu/m_801D9F98.c"
     "${XG_GAME_ROOT}/src/menu/m_801E3088.c" "${XG_GAME_ROOT}/src/menu/m_801C65F4.c"
-    "${XG_GAME_ROOT}/src/menu/m_801E0F78.c" "${XG_GAME_ROOT}/src/menu/m_801DBE54.c")
+    "${XG_GAME_ROOT}/src/menu/m_801E0F78.c" "${XG_GAME_ROOT}/src/menu/m_801DBE54.c"
+    "${XG_GAME_ROOT}/src/menu/m_801E2BE4.c")
 xg_port_test(gameplay_menuitempickertest src/system/test/menuitempickertest.c
     $<TARGET_OBJECTS:gameplay_menuitempicker_code> $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
     PORT src/system/pwmenu.c
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
     -Wl,--wrap=menuDraw -Wl,--wrap=iniMenuContext364And380 -Wl,--wrap=processLoadSaveMenuSub7Sub0
-    -Wl,--wrap=initItemMenu -Wl,--wrap=setupItemMenuSelection)
+    -Wl,--wrap=initItemMenu -Wl,--wrap=setupItemMenuSelection
+    -Wl,--wrap=runSkillMenu -Wl,--wrap=runEtherListMenu -Wl,--wrap=freeEtherListMenu
+    -Wl,--wrap=setupStatusMenuForCharacter3Sub2 -Wl,--wrap=setupStatusScreenEquipNames)
 
 # Party Change second confirmation with synthetic active and reserve rosters.
 xg_gameplay_code(gameplay_menupartyswap_code "${XG_GAME_ROOT}/src/menu_party/pt_801C5018.c")
@@ -714,6 +735,11 @@ endif()
 # EXP and gold on the result screen.
 xg_gameplay_code(gameplay_reward_code "${XG_GAME_ROOT}/src/battle_result/br_801DE5C4.c")
 xg_gameplay_test(gameplay_rewardtest SOURCES src/system/test/rewardtest.c GAME gameplay_reward_code)
+if(NOT WIN32 AND XG_ENGINE_OWN STREQUAL "original")
+    target_sources(gameplay_reward_code PRIVATE "${XG_GAME_ROOT}/src/battle/b_80089B50.c")
+    target_compile_definitions(gameplay_reward_code PRIVATE XG_REWARD_WALLET_TEST)
+    target_compile_definitions(gameplay_rewardtest PRIVATE XG_REWARD_WALLET_TEST)
+endif()
 
 # Deathblow practice in the native attack resolution.
 xg_gameplay_code(gameplay_deathblow_code "${XG_GAME_ROOT}/src/battle/b_800941A4.c")

@@ -34,7 +34,7 @@ port/third_party/imgui/*                320  # Dear ImGui (unmodified): glyph ra
 port/third_party/puff/puff.c             96  # puff (zlib's reference inflater, unmodified; the updater): deflate's length and distance base tables (RFC 1951), runs of consecutive numbers a game table also holds: coincidence
 
 # Ubuntu amd64 glslang 16.2.0-2 and SPIRV-Tools 2026.1-1. Each limit is measured
-# in the stripped US package and tied to the source archive member's section.
+# in a stripped package and tied to the source section or verified relocation table.
 elf library/libSPIRV-Tools-opt.a/convert_to_half_pass.cpp.o:.rodata@6ee4542dc5efd283b23233515be956e08df39f964e416092aa8b24bb309f6b62 82 # SPIR-V optimiser opcode constants
 elf library/libSPIRV-Tools-opt.a/ir_context.cpp.o:.rodata@080520bef8279f294d3f02d8cfd43d9276b6759fce89265fd297c7fc65256a57 143 # SPIR-V optimiser opcode constants
 elf library/libSPIRV-Tools-opt.a/relax_float_ops_pass.cpp.o:.rodata@17a815d1745a6500cd70c4e61540de28f9be6bd6c942551a91ffb6a71d157dd1 82 # SPIR-V optimiser opcode constants
@@ -43,6 +43,8 @@ elf library/libglslang.a/ParseHelper.cpp.o:.rodata.str1.8@90f9aaca63914200c2cfb6
 elf library/libglslang.a/glslang_tab.cpp.o:.rodata@2728569de50eec023418c37158cf95af12921f9aef9b47af44542a3fdc4e99d7 6111 # generated GLSL grammar tables
 elf library/libglslang.a/hlslGrammar.cpp.o:.rodata.str1.8@dae9ed7c2164d14c40fbc73e56aeec702eade00b692770e95884fd7553748638 17 # glslang HLSL diagnostic string
 elf library/libglslang.a/hlslParseHelper.cpp.o:.rodata.str1.8@16118bb218e992a3e47703f4603286ec647d4b9373b208c630bf52eafb9c4c0d 16 # glslang HLSL diagnostic string
+elf library/libglslang.a/glslang_c_interface.cpp.o:.rodata@42183e5adfb18a57973908be5a4b787b3f64f97ceb3acaf48cf1158d21b71c9a 16 # JP match in glslang C-interface constants
+elf library/libglslang.a/iomapper.cpp.o:.rodata._ZNK7glslang10TQualifier11isArrayedIoE11EShLanguage@pc32-81f5988c9702a9782c4e348077f5bc8144025cbd97824f100d94e2c325237b17 1 # JP match in a verified compiler jump table
 
 
 # Windows static libraries: exact input/member bytes, not port-source votes.

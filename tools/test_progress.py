@@ -272,6 +272,51 @@ class ProgressTests(unittest.TestCase):
                 ],
             )
 
+    def test_plain_text_module_rows_sorted_within_region(self):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            root = Path(scratch)
+            config = root / "config"
+            config.mkdir()
+            (config / "handwritten.yaml").write_text("{}\n", encoding="utf-8")
+
+            region = root / "build/us"
+            region.mkdir(parents=True)
+            amber = region / "fixture_amber.elf"
+            zinc = region / "fixture_zinc.elf"
+            for elf in (amber, zinc):
+                elf.touch()
+                elf.with_suffix(".ok").touch()
+
+            original_glob = Path.glob
+            region_lookups = []
+
+            def glob(self, pattern, *args, **kwargs):
+                if self == region and pattern == "*.elf":
+                    region_lookups.append(pattern)
+                    return iter([zinc, amber])
+                return original_glob(self, pattern, *args, **kwargs)
+
+            def readelf(args, **kwargs):
+                return CompletedProcess(
+                    args, 0, stdout="1: 00000000 8 FUNC GLOBAL DEFAULT 1 c_func\n"
+                )
+
+            stdout = io.StringIO()
+            with patch.object(progress, "ROOT", root), patch.object(
+                sys, "argv", ["progress.py", "us"]
+            ), patch.object(Path, "glob", glob), patch.object(
+                progress.subprocess, "run", side_effect=readelf
+            ), redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+                self.assertEqual(progress.main(), 0)
+
+            self.assertEqual(region_lookups, ["*.elf"])
+            rows = [
+                line.split()[0]
+                for line in stdout.getvalue().splitlines()
+                if line.split()[:1] in (["fixture_amber"], ["fixture_zinc"])
+            ]
+            self.assertEqual(rows, ["fixture_amber", "fixture_zinc"])
+
 
 if __name__ == "__main__":
     unittest.main()

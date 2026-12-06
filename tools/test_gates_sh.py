@@ -178,6 +178,38 @@ class GatesVerdicts(unittest.TestCase):
         _, out = self.run_gates("want ninja && echo wanted-ninja || echo not-ninja")
         self.assertEqual(out[0], "wanted-ninja")  # no --only: every gate
 
+    def test_only_cli_lists_select_gate_rows(self):
+        # Both --only forms through gates.sh's own option parser, then its list splitter, gate helpers and
+        # summary footer: a form that drops its list, or a later --only that replaces the earlier, shows here.
+        text = GATES.read_text()
+        parser = re.search(r"(?ms)^NINJA=1\n.*?(?=^# The lists as words)", text)
+        self.assertIsNotNone(parser, "gates.sh: the argument parser moved")
+        summary = re.search(r'(?ms)^echo "gates \(full outputs in .*\Z', text)
+        self.assertIsNotNone(summary, "gates.sh: the summary heading moved")
+        body = "\n".join([
+            "gate hostcheck-us echo hostcheck us", "gate hostcheck-jp echo hostcheck jp",
+            "gate declcheck-us echo declcheck us", "gate state-schema echo state-schema",
+            "gate state-compat echo state-compat", "gate payload echo payload"])
+        script = "\n".join([
+            "set -uo pipefail", parser.group(0), gates_parts(),
+            "failed=0", "skipped=0", "summary=()", "recorded=()",
+            body, 'ROOT="$PWD"', summary.group(0)])
+        env = {k: v for k, v in os.environ.items() if k not in ("XG_GATES_ONLY", "XG_GATES_REQUIRE")}
+        env["OUT"] = str(self.dir)
+        p = subprocess.run(["bash", "-c", script, str(GATES), "--only", "hostcheck,state-*", "--only=payload"],
+                           cwd=self.dir, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        out = p.stdout.splitlines()
+        rows = [line.split(None, 2) for line in out if line.startswith("  ")]
+        self.assertEqual(rows, [["ok", "hostcheck-us", "hostcheck us"], ["ok", "hostcheck-jp", "hostcheck jp"],
+                                ["ok", "state-schema", "state-schema"], ["ok", "state-compat", "state-compat"],
+                                ["ok", "payload", "payload"]])
+        self.assertTrue(out[0].startswith("gates (full outputs in "))
+        self.assertEqual(out[-1], "all gates pass")
+        self.assertFalse((self.dir / "declcheck-us.txt").exists())
+        for name in ("hostcheck-us", "hostcheck-jp", "state-schema", "state-compat", "payload"):
+            self.assertTrue((self.dir / f"{name}.txt").is_file(), name)
+
 
 class DarwinLinkVerdicts(unittest.TestCase):
     FIELD_SUCCESS = "pc_srcdata: field fixture linked"

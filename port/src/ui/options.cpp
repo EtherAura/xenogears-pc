@@ -306,7 +306,8 @@ std::vector<Spec>& table() {
         fills, 3)
         .describe({N_("Beside a 4:3 picture in a wide frame (movies): black bars, the picture zoomed to the frame's width "
                       "(top and bottom cut), or the picture blurred.")});
-    static const char* const compassNames[] = {N_("Screen edge"), N_("4:3 frame"), N_("16:9 frame"), N_("21:9 frame")};
+    static const char* const compassNames[] = {N_("Screen edge"), N_("4:3 frame"), N_("16:9 frame"), N_("21:9 frame"),
+                                               N_("Off")};
     add("field_compass", N_("Field compass"), [](int) { return (int)pcFieldCompassAnchor(); },
         [](int, int v) { keySet("field_compass", v); }, PC_FIELD_COMPASS_SCREEN_EDGE, compassNames,
         IM_COUNTOF(compassNames)).mine = false;

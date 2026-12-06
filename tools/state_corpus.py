@@ -1568,6 +1568,8 @@ def cmd_release(argv: list[str]) -> int:
     ap.add_argument("--assets-from", type=Path, help="rehearse with local release assets in DIR/<tag>/<asset>")
     ap.add_argument("--gate", action="store_true", help="file it only if state_compat.py passes both ways against "
                     "every earlier canonical release (exit 1 otherwise; the corpus goes to CORPORA/.rejected)")
+    ap.add_argument("--defer-admission", action="store_true",
+                    help="stage a passed release corpus until the published schemas have been registered")
     ap.add_argument("--case", action="append", default=[])
     ap.add_argument("--jobs", type=int, default=default_jobs())
     ap.add_argument("--discs", type=Path)
@@ -1575,6 +1577,8 @@ def cmd_release(argv: list[str]) -> int:
     ap.add_argument("--strict", action="store_true", help="fail when a case does not repeat in its own build "
                     "(default: left out of the corpus and listed in its manifest's failed)")
     args = ap.parse_args(argv)
+    if args.defer_admission and not args.gate:
+        ap.error("--defer-admission requires --gate")
     try:
         if args.gate and args.case:
             raise CorpusError("the release gate requires every corpus case")
@@ -1620,7 +1624,7 @@ def cmd_release(argv: list[str]) -> int:
                 raise CorpusError(f"{args.tag}: the release gate needs builds for {', '.join(sorted(missing))}")
             if args.assets_from is None:
                 require_release_history(args.corpora, before=args.tag, published=cache.published_tags())
-        dest = args.corpora / args.tag
+        dest = args.corpora / (f".{args.tag}.pending" if args.defer_admission else args.tag)
         if dest.exists() and not args.replace:
             raise CorpusError(f"{dest} exists (--replace makes it again)")
         staged = args.corpora / f".{args.tag}.made"
@@ -1659,7 +1663,8 @@ def cmd_release(argv: list[str]) -> int:
         print(f"state_corpus: note: {n}")
     for x in m["failed"]:
         print(f"state_corpus: left out: {x['why']}")
-    print(f"state_corpus: {args.tag}: canonical; {len(m['cases'])} cases of {', '.join(m['configs'])} in {dest} "
+    status = "staged for admission" if args.defer_admission else "canonical"
+    print(f"state_corpus: {args.tag}: {status}; {len(m['cases'])} cases of {', '.join(m['configs'])} in {dest} "
           f"({m['bytes'] / 1e6:.1f} MB, {m['seconds']} s)" + (f"; {len(m['failed'])} left out" if m["failed"] else "")
           + (f"; gate: {m['gate']['line']}" if gate else ""))
     return 0

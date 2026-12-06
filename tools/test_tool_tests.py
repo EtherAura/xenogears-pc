@@ -236,6 +236,21 @@ class Runner(Base):
         self.assertEqual(lines[-1], "tool-tests: 1 run, 0 ok, 1 failed, 0 known, 1 skipped; 2 run by a gate or the "
                                     "port tests, 1 waived")
 
+    def test_known_failure_with_passing_entry(self):
+        # A known failure alone must not fail the run when nothing failed unexpectedly.
+        self.manifest.write_text('[[test]]\nfile = "test_ok.py"\nrun = "tool-tests"\n'
+                                 '[[test]]\nfile = "test_known.py"\nrun = "tool-tests"\n'
+                                 'known = "tracked elsewhere"\n')
+        code, lines = self.main()
+
+        self.assertEqual(code, 0)
+        rows = [line.split(maxsplit=2) for line in lines[1:-1]]
+        self.assertEqual([row[:2] for row in rows], [["ok", "test_ok"], ["known", "test_known"]])
+        self.assertIn("all good", rows[0][2])
+        self.assertIn("tracked elsewhere: exit 2: still broken", rows[1][2])
+        self.assertEqual(lines[-1], "tool-tests: 2 run, 1 ok, 0 failed, 1 known, 0 skipped; 0 run by a gate or the "
+                                    "port tests, 0 waived")
+
     def test_shared_script_keeps_named_logs(self):
         self.manifest.write_text("""\
 [[test]]

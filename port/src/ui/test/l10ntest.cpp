@@ -223,6 +223,34 @@ int main(int argc, char** argv) {
     EXPECT(saved && std::strstr(saved, "ui_language=fr") && std::strstr(saved, "text_dialogue=disc"));
     SDL_free(saved);
 
+    // Switching the F1 setting applies and saves each selection immediately.
+    EXPECT(SDL_SetHintWithPriority(SDL_HINT_PREFERRED_LOCALES, "ja_JP,fr_FR", SDL_HINT_OVERRIDE));
+    const struct {
+        int selection;
+        int effective;
+        const char* display;
+        const char* code;
+    } transitions[] = {
+        {L10N_AUTOMATIC, ja, "表示", "auto"},
+        {fr, fr, "Affichage", "fr"},
+        {L10N_AUTOMATIC, ja, "表示", "auto"},
+    };
+    for (const auto& step : transitions) {
+        l10nSetLanguage(step.selection);
+        EXPECT(l10nIsAutomatic() == (step.selection == L10N_AUTOMATIC));
+        EXPECT(l10nLanguage() == step.effective);
+        EXPECT(!std::strcmp(tr("Display"), step.display));
+
+        char* persisted = static_cast<char*>(SDL_LoadFile(at("settings.ini").c_str(), nullptr));
+        EXPECT(persisted != nullptr);
+        if (persisted) {
+            const std::string lines = std::string("\n") + persisted;
+            EXPECT(lines.find(std::string("\nui_language=") + step.code + "\n") != std::string::npos);
+            EXPECT(lines.find("\ntext_dialogue=disc\n") != std::string::npos);
+            SDL_free(persisted);
+        }
+    }
+
     // English: the sources' own strings.
     l10nSetLanguage(0);
     EXPECT(!std::strcmp(tr("Audio"), "Audio"));

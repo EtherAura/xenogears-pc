@@ -6,12 +6,34 @@ import sys
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import extract
 
 
 class ExtractCliTests(unittest.TestCase):
+    def test_default_discovery_continues_after_region_failure(self):
+        manifests = [
+            Path("config/fake-a/disc.yaml"),
+            Path("config/fake-b/disc.yaml"),
+        ]
+        results = {"fake-a": False, "fake-b": True}
+
+        with (
+            patch.object(sys, "argv", ["extract.py"]),
+            patch.object(Path, "glob", return_value=iter(manifests)),
+            patch.object(
+                extract, "extract_version", side_effect=lambda version, image, check: results[version]
+            ) as extract_version,
+        ):
+            result = extract.main()
+
+        self.assertEqual(result, 1)
+        self.assertCountEqual(
+            extract_version.call_args_list,
+            [call("fake-a", None, False), call("fake-b", None, False)],
+        )
+
     def test_image_override_requires_one_discovered_version(self):
         manifests = [
             Path("config/fake-a/disc.yaml"),

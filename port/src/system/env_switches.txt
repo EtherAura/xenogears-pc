@@ -149,6 +149,7 @@ XG_LANG_DIR                       player    path   the menu's player catalogs fr
 XG_LIGHTING_GAIN                  developer number the lighting multiplied by this
 XG_LIGHT_DEBUG                    developer flag   the lighting's debug picture
 XG_LIGHT_GAIN                     developer number the light's gain
+XG_LIGHT_RANGE_GROUPS             developer flag   0: Keep contrast measures the picture with one compute group, as before (64 groups by default)
 XG_LOAD_ADDRESS                   developer int    the Android loader: a fixed address for the game library (hexadecimal, 0x optional); unset or 0: the system's choice
 XG_MENU_WIDE_LOG                  developer flag   the menu's parts on screen logged (wide-screen work)
 XG_MOUSE_LOG                      developer flag   the mouse's events and decisions on stderr
@@ -183,6 +184,7 @@ XG_PRESENT_LOG                    developer flag   a line per vblank and every s
 XG_PRESENT_STALL                  developer int    vblanks without a presented picture before the stall guard acts (default 120, 0 none)
 XG_PRESENT_TEST                   test      text   leak@<vblank>[/<every>]: the presentation's acquires time out from that vblank
 XG_PRESENT_TIMING_LOG             developer path   the presentation's timing written to this file
+XG_PRESENT_TIMING_NO_HASH         developer flag   presentation timing without the samples of the swapchain's picture (its readback and hash)
 XG_PRESET                         developer text   named presets at a development start (disc2)
 XG_PS1TIME_GTESITES               developer flag   with XG_PS1TIME_LOG: each segment's GTE commands by game function
 XG_PS1TIME_LOG                    developer path   a line per event the PS1 time model falls between, written to this file
@@ -282,10 +284,13 @@ XG_VK_DIRECT_PRIORITY             developer flag   overrides primitive-depth rej
 XG_VK_FIFO                        developer flag   FIFO presentation (netplay sets it on Android)
 XG_VK_HI_SHARED                   developer flag   shares rasterization between eligible native and wide high-resolution draws (on by default on Intel with fragment interlock)
 XG_VK_NATIVE_DIRECT               developer flag   overrides direct native VRAM and wide draws (on by default on Radeon)
+XG_VK_NO_COMPACT_HDR              developer flag   HDR presentation without the compact display strips (the full-size buffers, as before)
 XG_VK_NO_DIRECT                   developer flag   keeps every eligible primitive on the ordered lists
 XG_VK_NO_INTERLOCK                developer flag   no fragment shader interlock
 XG_VK_NO_MEMORY_BUDGET            developer flag   no memory budget extension
+XG_VK_NO_SPARSE_WIDE              developer flag   the wide hi-res copy without sparse backing (one whole allocation, as before)
 XG_VK_NO_TILE_IMAGE               developer flag   no tile image extension
+XG_VK_PIPELINE_CACHE              developer path   the Vulkan pipelines' cache file (none: no cache and no file; unset: cache/vulkan-pipelines.bin in the save folder, no file in a headless run)
 XG_VK_ROTATE                      developer int    pre-rotation forced, in degrees clockwise (its test)
 XG_VK_STATS                       developer flag   a line per vblank with batches, passes, submissions and readbacks, and the totals
 XG_VK_TILE_IMAGE                  developer flag   the tile image extension even where it is not accelerated

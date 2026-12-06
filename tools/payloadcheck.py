@@ -592,6 +592,7 @@ def audit() -> int:
     # by (scope, category, source, symbol): (start, end, bytes of the run here). The scope: 0, or in an executable
     # with both engines the engine's (scope_at), each with allowances of its own
     per: dict[tuple[int, str, str, str], list[tuple[int, int, int]]] = {}
+    image = memoryview(data)
     for start, end in found:
         sec = next((x for x in secs if x[0] <= start < x[0] + x[1]), None)
         pieces = [(0, end - start, None)]
@@ -601,7 +602,8 @@ def audit() -> int:
             offset, size, address, name, _ = sec
             if mapped_elf:
                 stop = min(end, offset + size)
-                pieces = list(origins.pieces(address + start - offset, data[start:stop], name, address, size))
+                pieces = list(origins.pieces(address + start - offset, data[start:stop], name, address,
+                                             image[offset:offset + size]))
                 if stop < end:
                     pieces.append((stop - start, end - start, None))
             else:

@@ -14,9 +14,9 @@
 # are read from first.
 #
 # The source cannot build the port by itself yet: the PC link step reads the
-# split PS1 assembly and link facts that only come from the player's own
-# extracted disc, and the release tarball holds neither. prepare() says so and
-# stops, rather than failing part way through the link.
+# US split PS1 assembly and either the JP split or matching JP link tables.
+# The release tarball holds none of these inputs. prepare() checks for them
+# before the PC build starts.
 
 pkgname=xenogears-pc
 pkgver=@PKGVER@
@@ -42,13 +42,30 @@ source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/$pkgname-$pkgv
 sha256sums=('@SHA256@')
 
 prepare() {
-    cd "$pkgname-$pkgver"
+    cd "$pkgname-$pkgver" || return 1
     if [[ ! -d asm/us ]]; then
         error "This source cannot build the port by itself yet."
         plain "The PC link reads the split PS1 assembly (asm/us), which is made from the"
         plain "player's own extracted disc; the release tarball carries no game data."
         return 1
     fi
+
+    if [[ -d asm/jp ]]; then
+        return 0
+    fi
+
+    # CMake auto-selects tables for JP when there is no JP split.
+    local jp_tables=port/link-tables/jp
+    if [[ ! -e asm/jp && -f "$jp_tables/asm-layout.json" &&
+          -f "$jp_tables/original-linux-x86_64/facts.json" &&
+          -f "$jp_tables/enhanced-linux-x86_64/facts.json" ]]; then
+        return 0
+    fi
+
+    error "Missing JP link inputs for the four-part build."
+    plain "Prepare the JP split (asm/jp) from your own disc, or supply the matching"
+    plain "JP Linux x86_64 link tables for both engines under $jp_tables."
+    return 1
 }
 
 build() {

@@ -44,6 +44,7 @@ void shaderChainEdit(int movie) {
 int shaderChainSetPath(const char* file) {
     calls += 'L';
     requested = file;
+    settingsSet("present_shader", file);
     if (!loadSucceeds) return 0;
     active = file;
     return 1;
@@ -103,6 +104,7 @@ static int checkSelection(const std::string& folder, const std::string& file, co
     CHECK(calls.empty() && active == file);
     loadSucceeds = false;
     CHECK(chooseSavedShader(folder, preset) == SavedShaderResult::LoadFailed);
+    CHECK(!settingsShaderPresetSelected(preset.name) && !settingsShaderPresetSelected("Defaults"));
     CHECK(calls == "EL" && requested == file);
     CHECK(params[0].value == params[0].def && params[1].value == params[1].def && native == 1);
     settingsShaderPresetFree(&preset);
@@ -236,6 +238,89 @@ static int checkDeleteSurvivors(const std::string& file, bool deleted) {
     return 0;
 }
 
+static int checkReopenedSelection(const char* ini, const char* folder, const char* expected) {
+    CHECK(SDL_setenv_unsafe("XG_SETTINGS", ini, 1) == 0);
+    // Stand in for the already initialized picture chain, using the live settings.
+    active = settingsGet("present_shader");
+    CHECK(std::string(settingsGet("present_shader_params")) == "MASK=0.5");
+    CHECK(active == settingsGet("present_shader_native"));
+    params[0].value = 0.5f;
+    native = 1;
+    const unsigned revision = settingsRevision();
+    for (unsigned i = 0; i < 2; i++) {
+        SettingsShaderPreset entry{};
+        CHECK(settingsShaderPresetGet(i, &entry) == 1);
+        const bool selected = std::string(entry.name) == expected;
+        CHECK(menu::savedShaderInUse(folder, entry) == selected);
+        if (selected) {
+            CHECK(std::string(entry.params) != "MASK=0.5" && entry.native == 0);
+            CHECK(!menu::savedShaderInUse("missing-folder", entry));
+            active = "different.slangp";
+            CHECK(!menu::savedShaderInUse(folder, entry));
+            active = settingsGet("present_shader");
+        }
+        settingsShaderPresetFree(&entry);
+    }
+    CHECK(settingsRevision() == revision && calls.find_first_not_of('E') == std::string::npos);
+    CHECK(params[0].value == 0.5f && native == 1);
+    std::printf("ui_shader_presettest (reopen selection): %d checks passed\n", checks);
+    return 0;
+}
+
+static int reopenSelection(const char* executable, const std::string& ini, const std::string& folder,
+                           const char* expected) {
+    const char* args[] = {executable, "--reopen-selection", ini.c_str(), folder.c_str(), expected, nullptr};
+    SDL_Process* child = SDL_CreateProcess(args, false);
+    CHECK(child != nullptr);
+    int code;
+    CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
+    SDL_DestroyProcess(child);
+    return 0;
+}
+
+static int checkRestart(const char* executable, const std::string& ini, const std::string& folder,
+                        const std::string& file) {
+    SettingsShaderPreset entry{};
+    CHECK(settingsShaderPresetGet(0, &entry) == 1);
+    CHECK(chooseSavedShader(folder, entry) == SavedShaderResult::Loaded);
+    settingsSet("present_shader_params", "MASK=0.5");
+    settingsSet("present_shader_native", file.c_str());
+    CHECK(settingsSave());
+    CHECK(reopenSelection(executable, ini, folder, entry.name) == 0);
+    CHECK(SDL_RemovePath(file.c_str()));
+    CHECK(reopenSelection(executable, ini, folder, "") == 0);
+    CHECK(SDL_SaveFile(file.c_str(), "fixture", 7));
+
+    // The real picture setter writes this key even when reselecting the same file.
+    settingsSet("present_shader", file.c_str());
+    CHECK(settingsSave());
+    CHECK(reopenSelection(executable, ini, folder, "") == 0);
+
+    CHECK(chooseSavedShader(folder, entry) == SavedShaderResult::Loaded);
+    const char* renamed = " Renamed ### 50% ";
+    settingsSet("present_shader_params", "MASK=1");
+    CHECK(modifyPictureShader(entry, renamed) == SaveShaderResult::Saved);
+    CHECK(!settingsShaderPresetSelected(entry.name) && settingsShaderPresetSelected(renamed));
+    settingsShaderPresetFree(&entry);
+    // Retain runtime edits made after Modify, independent of the saved snapshot.
+    settingsSet("present_shader_params", "MASK=0.5");
+    CHECK(settingsSave());
+    CHECK(reopenSelection(executable, ini, folder, renamed) == 0);
+    const std::string temp = ini + ".tmp";
+    CHECK(SDL_CreateDirectory(temp.c_str()));
+    CHECK(deleteSavedShader(renamed) == DeleteShaderResult::WriteFailed);
+    CHECK(settingsShaderPresetSelected(renamed));
+    CHECK(SDL_RemovePath(temp.c_str()));
+    CHECK(deleteSavedShader(renamed) == DeleteShaderResult::Deleted);
+    CHECK(!settingsShaderPresetSelected(renamed));
+    CHECK(reopenSelection(executable, ini, folder, "") == 0);
+    // A settings file can still contain an identity whose row was removed by hand.
+    settingsShaderPresetSelect(renamed);
+    CHECK(settingsSave());
+    CHECK(reopenSelection(executable, ini, folder, "") == 0);
+    return 0;
+}
+
 static int checkDelete(const char* executable, const std::string& ini, const std::string& folder,
                        const std::string& file, const std::string& missing) {
     chain = 1;
@@ -276,6 +361,9 @@ static int checkDelete(const char* executable, const std::string& ini, const std
 }
 
 int main(int argc, char** argv) {
+    if (argc == 5 && std::string(argv[1]) == "--reopen-selection") {
+        return checkReopenedSelection(argv[2], argv[3], argv[4]);
+    }
     if (argc == 4 && std::string(argv[1]) == "--reopen-deleted") {
         CHECK(SDL_setenv_unsafe("XG_SETTINGS", argv[2], 1) == 0);
         CHECK(checkDeleteSurvivors(argv[3], true) == 0);
@@ -300,6 +388,7 @@ int main(int argc, char** argv) {
     if (result == 0) result = checkSave(folder, file);
     if (result == 0) result = checkModify(ini, file);
     if (result == 0) result = checkDelete(argv[0], ini, folder, file, missing);
+    if (result == 0) result = checkRestart(argv[0], ini, folder, file);
     CHECK(SDL_RemovePath(ini.c_str()));
     CHECK(SDL_RemovePath(shader.c_str()));
     CHECK(SDL_RemovePath(folder.c_str()));

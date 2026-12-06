@@ -32,6 +32,7 @@ static int checks;
 static int writes;
 static s32 writtenIndex;
 static s32 writtenValue;
+static int textVisits[2];
 
 void setVar(s32 index, s32 value) {
     writes++;
@@ -45,7 +46,13 @@ void OP_STOP(void) { abort(); }
 /* The prompt is already printed and timed advancement is disabled. */
 int pcGameplayDialogueAuto(int context, int waiting, unsigned int now) { return 0; }
 s32 __wrap_addDialogWindowsToOTSub2(DialogWindow18* text, u8* page) { return 0; }
-void __wrap_updateAndRenderTextForDialogWindow(DialogWindow18* text, void* ot, s32 odd) {}
+void __wrap_updateAndRenderTextForDialogWindow(DialogWindow18* text, void* ot, s32 odd) {
+    for (int slot = 0; slot < 2; slot++) {
+        if (text == &gDialogWindows[slot].m18_text) {
+            textVisits[slot]++;
+        }
+    }
+}
 
 /* An Enhanced build runs this fixture on a native script tick. */
 s32 pcFieldOffTick(void) { return 0; }
@@ -62,6 +69,78 @@ uptr pcFieldOtHead(OTag* ot) { return getaddr(ot); }
 void pcFieldOtShift(OTag* ot, uptr head, s32 dx) {}
 u16 GetTPage(s32 tp, s32 abr, s32 x, s32 y) { return 0; }
 void SetDrawMode(DR_MODE* p, s32 dfe, s32 dtd, s32 tpage, RECT* tw) {}
+
+static int checkPriorityConfirmation(int frontSlot) {
+    enum { displayId = 1, displaySentinel = 0x7E, stopBit = 0x8 };
+    const int ownerIds[] = { 0, 2 };
+    const int startRows[] = { 2, 4 };
+    const int relativeRows[] = { 1, 0 };
+    const int confirmedRows[] = { 3, 4 };
+    sFieldScriptEntity scripts[] = {
+        { .m81_selectedMultichoiceLine = 0xFF },
+        { .m81_selectedMultichoiceLine = displaySentinel },
+        { .m81_selectedMultichoiceLine = 0xFF },
+    };
+    sFieldEntity actors[] = {
+        { .m4C_scriptEntity = &scripts[0] },
+        { .m4C_scriptEntity = &scripts[1] },
+        { .m4C_scriptEntity = &scripts[2] },
+    };
+    sFieldEntity* savedActors = fieldSceneState.m290_actorArray;
+    OTag ot = 0;
+
+    fieldSceneState.m290_actorArray = actors;
+    dialogWindowsFrameCount = 0;
+    dialogWindowsFrameCount2 = 0;
+    g_frameOddOrEven = 0;
+    gDialogDrModes[0][0] = (DR_MODE){ 0 };
+    g_playTimeInVsync = 0;
+    g_padButtonForField = 0;
+    for (int slot = 0; slot < 4; slot++) {
+        gDialogWindows[slot] = (DialogWindow){ .m40E_state = -1, .m410_priority = 0xFFFF };
+    }
+    for (int slot = 0; slot < 2; slot++) {
+        DialogWindow* window = &gDialogWindows[slot];
+        textVisits[slot] = 0;
+        *window = (DialogWindow){
+            .m410_priority = slot != frontSlot,
+            .m414_keepOpen = 1,
+            .m416_fieldActorId = ownerIds[slot],
+            .m418_actorId = displayId,
+            .m37C_cursor = {
+                .m2_startOfMultiChoice = startRows[slot],
+                .m4_numMaxMultiChoiceSelection = 2,
+                .m6_currentMultiChoiceSelection = relativeRows[slot],
+            },
+            .m18_text = { .m10_flags = 0xC, .m6B_stopReason = 1 },
+        };
+        CHECK(window->m37C_cursor.m0_state == 0);
+        CHECK(window->m18_text.m10_flags & stopBit);
+        CHECK(window->m18_text.m6B_stopReason == 1);
+    }
+
+    padButtonForDialogs = 0x20;
+    addDialogWindowsToOT(&ot, 0);
+    padButtonForDialogs = 0;
+    fieldSceneState.m290_actorArray = savedActors;
+
+    const DialogWindow* front = &gDialogWindows[frontSlot];
+    int backSlot = 1 - frontSlot;
+    const DialogWindow* back = &gDialogWindows[backSlot];
+    CHECK(textVisits[0] == 1);
+    CHECK(textVisits[1] == 1);
+    CHECK(front->m37C_cursor.m0_state == -1);
+    CHECK((front->m18_text.m10_flags & stopBit) == 0);
+    CHECK(scripts[ownerIds[frontSlot]].m81_selectedMultichoiceLine == confirmedRows[frontSlot]);
+    CHECK(back->m37C_cursor.m0_state == 0);
+    CHECK(back->m37C_cursor.m6_currentMultiChoiceSelection == relativeRows[backSlot]);
+    CHECK(back->m18_text.m10_flags & stopBit);
+    CHECK(scripts[ownerIds[backSlot]].m81_selectedMultichoiceLine == 0xFF);
+    CHECK(front->m40E_state == 0);
+    CHECK(back->m40E_state == 0);
+    CHECK(scripts[displayId].m81_selectedMultichoiceLine == displaySentinel);
+    return 0;
+}
 
 int main(void) {
     enum { ownerId = 0, displayId = 1, startPC = 4, displaySentinel = 0x7E };
@@ -120,6 +199,12 @@ int main(void) {
     CHECK(writtenIndex == 0x14);
     CHECK(writtenValue == 3);
     CHECK(owner.mCC_scriptPC == startPC + 1);
+
+    for (int frontSlot = 0; frontSlot < 2; frontSlot++) {
+        if (checkPriorityConfirmation(frontSlot) != 0) {
+            return 1;
+        }
+    }
 
     printf("field choice confirm: %d checks passed\n", checks);
     return 0;

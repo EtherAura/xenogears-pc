@@ -1098,10 +1098,14 @@ void renderCompass(void) {
     s32 j;
     u8 stop;
 
+    PcFieldCompassAnchor compassAnchor = pcFieldCompassAnchor();
+    int showCompass = compassAnchor != PC_FIELD_COMPASS_OFF;
+    int drawCompass = showCompass && !op9DVar1.m4D_compassDisabled &&
+                      !g_updateAllEntitiesSub2Var0 && !fieldCompassVar;
+
     /* The compass is a tilted 3D model. At eye level it would be edge-on;
      * keep its game updates running while the player looks around. */
-    int drawCompass = !pcFirstPersonActive() && !op9DVar1.m4D_compassDisabled &&
-                      !g_updateAllEntitiesSub2Var0 && !fieldCompassVar;
+    drawCompass = drawCompass && !pcFirstPersonActive();
     stop = fieldSceneState.m175_dollyStop;
     for (i = 0; i < 8; i++) {
         if (stop & compassData0[i]) {
@@ -1177,13 +1181,15 @@ void renderCompass(void) {
             drawCompassArrowSegment(pCurrentFieldRenderingContext->m80D4_uiOT, &fieldCompassVar2[i], &m232, g_frameOddOrEven);
         }
     }
-    int compassDx = pcFieldCompassViewOffset(pcFieldCompassAnchor());
-    /* All compass polygons share the same offset and HUD texture treatment. */
-    for (i = 0; i < 0x19; i++) {
-        pcWidePrim(&fieldCompassVar2[i].m20_poly[g_frameOddOrEven], compassDx, 0);
-        pcTextureClass(&fieldCompassVar2[i].m20_poly[g_frameOddOrEven], PC_TEX_HUD);
+    if (showCompass) {
+        int compassDx = pcFieldCompassViewOffset(compassAnchor);
+        /* All compass polygons share the same offset and HUD texture treatment. */
+        for (i = 0; i < 0x19; i++) {
+            pcWidePrim(&fieldCompassVar2[i].m20_poly[g_frameOddOrEven], compassDx, 0);
+            pcTextureClass(&fieldCompassVar2[i].m20_poly[g_frameOddOrEven], PC_TEX_HUD);
+        }
+        addPrim(pCurrentFieldRenderingContext->m80D4_uiOT, &gDialogDrModes[g_frameOddOrEven][1]);
     }
-    addPrim(pCurrentFieldRenderingContext->m80D4_uiOT, &gDialogDrModes[g_frameOddOrEven][1]);
     SetGeomOffset(0xA0, 0x70);
     SetGeomScreen(fieldSceneState.m178_sceneSCRZ);
     /* On the PS1 m232.t[1..2] and the first four halves of m200 are the stack

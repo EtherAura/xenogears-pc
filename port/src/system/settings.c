@@ -63,6 +63,8 @@ static const char* pinned(const char* key) {
     return NULL;
 }
 
+static const char shaderPresetSelectionKey[] = "present_shader_user_selection";
+
 /* The settings are a few kilobytes: without memory for them nothing can go
  * on, and dropping one quietly would lose the player's change. */
 static void* need(void* p) {
@@ -279,7 +281,7 @@ const char* settingsGet(const char* key) {
 #ifdef PLATFORM_PC
 PcFieldCompassAnchor pcFieldCompassAnchor(void) {
     const char* value = settingsGet("field_compass");
-    if (value != NULL && value[0] >= '0' && value[0] <= '3' && value[1] == '\0') {
+    if (value != NULL && value[0] >= '0' && value[0] <= '0' + PC_FIELD_COMPASS_OFF && value[1] == '\0') {
         return (PcFieldCompassAnchor)(value[0] - '0');
     }
     return PC_FIELD_COMPASS_SCREEN_EDGE;
@@ -366,6 +368,11 @@ void settingsSet(const char* key, const char* value) {
     st.revision++; /* even an equal value drops the key's XG_ override */
     if (pinned(key) != NULL) {
         return; /* held for this run (settingsPin): neither changed nor written */
+    }
+    /* Explicit picture changes supersede a saved choice, even for the same
+     * file. Choosing a saved preset records its identity after loading it. */
+    if (strcmp(key, "present_shader") == 0) {
+        settingsShaderPresetSelect(NULL);
     }
     drop(key);
     Line* l = find(key);
@@ -478,6 +485,29 @@ const char* settingsPath(void) {
  * keep the settings reader from trimming spaces out of any field. */
 static const char shaderPresetPrefix[] = "present_shader_user_preset_";
 
+int settingsShaderPresetSelected(const char* name) {
+    load();
+    const Line* line = find(shaderPresetSelectionKey);
+    if (line == NULL || name == NULL || strncmp(line->value, "1\t", 2) != 0) return 0;
+    const char* stored = line->value + 2;
+    size_t length = strlen(name);
+    return strncmp(stored, name, length) == 0 && strcmp(stored + length, "\t1") == 0;
+}
+
+void settingsShaderPresetSelect(const char* name) {
+    load();
+    if (name == NULL) {
+        if (find(shaderPresetSelectionKey) != NULL) settingsUnset(shaderPresetSelectionKey);
+        return;
+    }
+    /* Delimiters preserve leading and trailing spaces in the INI. */
+    size_t length = strlen(name) + sizeof("1\t\t1");
+    char* value = need(malloc(length));
+    snprintf(value, length, "1\t%s\t1", name);
+    settingsSet(shaderPresetSelectionKey, value);
+    free(value);
+}
+
 static void shaderPresetKey(char key[64], unsigned index) {
     snprintf(key, 64, "%s%u", shaderPresetPrefix, index);
 }
@@ -556,7 +586,9 @@ int settingsShaderPresetAdd(const char* name, const char* file, const char* para
         }
         index++;
     }
-    return status == 0 && shaderPresetStore(index, name, file, params, native);
+    if (status != 0 || !shaderPresetStore(index, name, file, params, native)) return 0;
+    if (settingsShaderPresetSelected(name)) settingsShaderPresetSelect(NULL);
+    return 1;
 }
 
 int settingsShaderPresetUpdate(const char* oldName, const char* name, const char* file, const char* params, int native) {
@@ -633,6 +665,7 @@ static int shaderPresetDelete(const char* name, int save) {
         }
         shaderPresetKey(key, count - 1);
         settingsUnset(key);
+        if (settingsShaderPresetSelected(name)) settingsShaderPresetSelect(NULL);
         return 1;
     }
 
@@ -654,6 +687,9 @@ static int shaderPresetDelete(const char* name, int save) {
     Line removed = *last;
     st.count--;
     memmove(last, last + 1, (size_t)(st.lines + st.count - last) * sizeof(*last));
+    Line* selection = settingsShaderPresetSelected(name) ? find(shaderPresetSelectionKey) : NULL;
+    char* selectedValue = selection != NULL ? selection->value : NULL;
+    if (selection != NULL) selection->value = "";
     st.dirty = 1;
     if (!settingsSave()) {
         memcpy(st.lines, original, bytes);
@@ -663,6 +699,11 @@ static int shaderPresetDelete(const char* name, int save) {
         return -1;
     }
     free(original);
+    if (selection != NULL) {
+        selection->value = dup("");
+        free(selectedValue);
+        st.revision++;
+    }
     free(deletedValue);
     free(removed.key);
     free(removed.text);

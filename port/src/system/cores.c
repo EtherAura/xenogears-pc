@@ -32,6 +32,7 @@
 
 #if defined(__linux__) && !defined(__ANDROID__)
 
+#include <dirent.h>
 #include <errno.h>
 #include <sched.h>
 #include <sys/resource.h>
@@ -187,9 +188,65 @@ void coresPlace(int fast) {
     }
 }
 
+/* A player's run at nice CORES_PLAYER_NICE (cores.h, xg-vt09).
+ *
+ * Why the game asks, rather than a rule of the system's: such a rule knows a
+ * process by its name alone, so one that raises `xenogears` raises every test
+ * run of the game beside the player's own (a rule engine on the development
+ * machine did: started at nice 19, the release checks' runs came out at -5,
+ * six at once, above the desktop). The game can tell: a run with a window,
+ * on the real clock, started at nice 0 is somebody playing.
+ *
+ * Every thread the process has now at the nice it started with is set (Linux
+ * keeps a nice per thread; a helper that lowered itself stays where it put
+ * itself); those started later take their starter's. Where RLIMIT_NICE does not let a
+ * user's process below 0, which is most systems as installed (a distribution's
+ * audio or realtime group usually does), nothing is asked and nothing
+ * changes. */
+void coresPlayerPriority(void) {
+    struct rlimit rl;
+    const char* v;
+    const char* clock;
+    DIR* tasks;
+    struct dirent* e;
+    int nice, set = 0;
+    long limit;
+    settingsDescribe("process_priority", "process_priority: auto (default: on Linux, a game with a window asks for nice "
+                                         "-5 where the system allows a user's process that, so other work on the "
+                                         "machine takes less from it) or off; XG_PROCESS_PRIORITY overrides for one run");
+    v = settingsGet("process_priority");
+    clock = envText("XG_CLOCK");
+    errno = 0;
+    nice = getpriority(PRIO_PROCESS, 0);
+    if (errno != 0 || getrlimit(RLIMIT_NICE, &rl) != 0) return;
+    limit = rl.rlim_cur == RLIM_INFINITY ? 40 : (long)rl.rlim_cur;
+    if (!coresAsksPriority(v != NULL && strcmp(v, "off") == 0, envFlag("XG_HEADLESS"),
+                           clock != NULL && strcmp(clock, "step") == 0, nice, limit)) {
+        return;
+    }
+    if ((tasks = opendir("/proc/self/task")) == NULL) return;
+    while ((e = readdir(tasks)) != NULL) {
+        char* end;
+        long tid = strtol(e->d_name, &end, 10);
+        if (end == e->d_name || *end != '\0') continue;
+        /* (a helper that lowered itself keeps the nice it chose) */
+        errno = 0;
+        if (getpriority(PRIO_PROCESS, (id_t)tid) != nice || errno != 0) continue;
+        if (setpriority(PRIO_PROCESS, (id_t)tid, CORES_PLAYER_NICE) == 0) set++;
+    }
+    closedir(tasks);
+    if (set > 0) {
+        fprintf(stderr, "cores: a player's run: nice %d for the game's %d threads (process_priority=off leaves it at 0)\n",
+                CORES_PLAYER_NICE, set);
+    }
+}
+
 #else
 
 void coresPinGameThread(void) {
+}
+
+void coresPlayerPriority(void) {
 }
 
 #endif

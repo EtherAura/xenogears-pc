@@ -542,6 +542,7 @@ int main(int argc, char** argv) {
     uiPrepare(); /* the touch pad's first picture's set-up now, not in that vblank */
     gpuPrepareSceneMsaa();
     fprintf(stderr, "xenogears: entering kernelMain\n");
+    coresPlayerPriority(); /* a player's run asks for nice -5 where the system allows it (system/cores.h) */
     coresPinGameThread(); /* on a hybrid CPU, the game thread on the fast cores (system/cores.h) */
     hwGameStart(); /* the boot is out of the clock: no vblank backlog at the start */
     gameStackRun(kernelMain); /* on a stack of its own (system/gamestack.h: save states) */

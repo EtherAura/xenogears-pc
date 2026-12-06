@@ -126,6 +126,20 @@ class GameHostImports(unittest.TestCase):
         self.assertIn(field_fn, field_exports)
         self.assertNotIn(main_fn, field_exports)
 
+    def test_ambiguous_compiled_platform_reference_writes_no_exports(self):
+        main = self.game_object("src/main/provider.c", ".o")
+        field = self.game_object("src/field/provider.c", ".o", "field")
+        # Resolve the unique reference first to catch a partial export list.
+        unique, duplicate = "alphaPlatformExport", "zetaPlatformExport"
+        with self.assertRaisesRegex(
+            ValueError, rf"platform references ambiguous game symbol {duplicate}: field, main"
+        ):
+            self.link(main, game_defs=(unique, duplicate), host_imports=(unique, duplicate),
+                      providers=((field, (duplicate,)),))
+
+        self.assertFalse((self.root / "gen/main.exports").exists())
+        self.assertFalse((self.root / "gen/field.exports").exists())
+
     def test_repeated_platform_reference_exports_once(self):
         game = self.game_object("src/main/provider.c", ".o")
         platform = ["synthetic/platform_first.o", "synthetic/platform_second.o"]

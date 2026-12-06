@@ -11,6 +11,7 @@ enum {
     BILLY_MASK = 1 << BILLY, OTHER_MASK = 1 << OTHER_CHARACTER,
     SUBSLOT = 1, MATCHING_TYPE = 4, OTHER_TYPE = 3,
     EQUIPPED_ID = 70, OTHER_EQUIPPED_ID = 71, CANDIDATE_CAPACITY = 200,
+    MIDDLE_ACCESSORY_KIND = 2,
 };
 
 static MenuWeaponStats weapons[OTHER_EQUIPPED_ID + 1] = {
@@ -32,7 +33,12 @@ static MenuWeaponStats weapons[OTHER_EQUIPPED_ID + 1] = {
     [EQUIPPED_ID] = { .m6_slotType = { MATCHING_TYPE } },
     [OTHER_EQUIPPED_ID] = { .m6_slotType = { OTHER_TYPE } },
 };
-static MenuAccessoryStats accessories[1];
+static MenuAccessoryStats accessories[] = {
+    [7] = { .mE_exclusiveGroup = 2 },
+    [8] = { .mE_exclusiveGroup = 1 },
+    [9] = { .m0_equipMask = OTHER_MASK, .mE_exclusiveGroup = 1 },
+    [10] = { .m0_equipMask = OTHER_MASK, .mE_exclusiveGroup = 2 },
+};
 static MenuContext_330 itemData = { .m0_weaponStats = weapons, .m4_accessoryData = accessories };
 static MenuContext_33C drawFlags = { .m30_partyMemberId = { 0, BILLY, 0 } };
 static MenuContext_360 equipment = { .m29C_backup6A = { OTHER_EQUIPPED_ID, EQUIPPED_ID } };
@@ -80,6 +86,8 @@ int main(void) {
     static const u8 subslotIds[CANDIDATE_CAPACITY] = { 60, 50, 57, 51, 56, 52, 55, 53, 54 };
     static const u8 subslotCounts[CANDIDATE_CAPACITY] = { 9, 15, 19, 10, 11, 12, 13, 14, 16 };
     static const u8 empty[CANDIDATE_CAPACITY];
+    static const u8 accessoryIds[CANDIDATE_CAPACITY] = { 0, 9 };
+    static const u8 accessoryCounts[CANDIDATE_CAPACITY] = { 0, 2 };
 
     memcpy(gameState.m1D9C_inventory1Ids, inventoryIds, sizeof(inventoryIds));
     memcpy(gameState.m1D38_inventory1Counts, inventoryCounts, sizeof(inventoryCounts));
@@ -97,6 +105,20 @@ int main(void) {
     CHECK(buildEquipCandidateList(PARTY_SLOT, 0, SUBSLOT, 1, 0) == 0);
     CHECK(memcmp(equipCandidateIds, empty, sizeof(empty)) == 0);
     CHECK(memcmp(equipCandidateCounts, empty, sizeof(empty)) == 0);
+
+    drawFlags.m30_partyMemberId[PARTY_SLOT] = OTHER_CHARACTER;
+    equipment.m2A6_backup74[0] = 7;
+    equipment.m2A6_backup74[1] = 8;
+    equipment.m2A6_backup74[2] = 0;
+    gameState.m1EC8_inventory2Ids[0] = 10;
+    gameState.m1E00_inventory2Counts[0] = 4;
+    gameState.m1EC8_inventory2Ids[2] = 9;
+    gameState.m1E00_inventory2Counts[2] = 2;
+
+    /* The middle slot can replace its own group while the neighboring group is blocked. */
+    CHECK(buildEquipCandidateList(PARTY_SLOT, 0, MIDDLE_ACCESSORY_KIND, 0, 0) == 0);
+    CHECK(memcmp(equipCandidateIds, accessoryIds, sizeof(accessoryIds)) == 0);
+    CHECK(memcmp(equipCandidateCounts, accessoryCounts, sizeof(accessoryCounts)) == 0);
 
     printf("equip candidates: %d checks passed\n", checks);
     return 0;

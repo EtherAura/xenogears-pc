@@ -966,6 +966,8 @@ static void testHeadphoneVoiceSeparation(void) {
     EXPECT(memcmp(pcm[0][1], pcm[1][1], sizeof pcm[0][1]) != 0);
 }
 
+static void testHeadphoneSwitchPcm(void);
+
 static void testHeadphoneSwitch(void) {
     SpuHeadphones h = {0};
     int32_t impulse[2] = {8192, 0};
@@ -979,6 +981,106 @@ static void testHeadphoneSwitch(void) {
     spuRunHeadphones(NULL, 8, &h, 0);
     SpuHeadphones empty = {0};
     EXPECT(memcmp(&h, &empty, sizeof h) == 0);
+    testHeadphoneSwitchPcm();
+}
+
+/* The PCM across the fade-out handoff (spuRunHeadphones to spuRun). From a
+ * full blend, switching off fades over BINAURAL_FADE frames: frame
+ * BINAURAL_FADE - 1 mixes with blend 0 (the dry stereo exactly) and clears
+ * the history, and frame BINAURAL_FADE is the first spuRun frame. */
+enum { SWITCH_WARM = 64, SWITCH_HANDOFF = BINAURAL_FADE, SWITCH_FRAMES = BINAURAL_FADE + 192 };
+
+/* Every render starts here: a looping saw on voice 0 at an uneven pitch, so
+ * neighbouring frames differ, panned left with some right; the headphones on
+ * at full blend and warmed so their delay lines hold sound. */
+static void headphoneSwitchFixture(SpuHeadphones* h) {
+    static int16_t warm[2 * SWITCH_WARM];
+    int8_t saw[28];
+    for (int i = 0; i < 28; i++) saw[i] = (int8_t)(i % 16 - 8);
+    reset();
+    putBlock(0x2000, 4, 0, 7, saw);
+    setVoice(0, 0x2000, 0x0D37, 0x00FF, 0x7F << 6);
+    regs.m0_voice[0].m0_volL = 0x3000;
+    regs.m0_voice[0].m2_volR = 0x0800;
+    regs.m180_mainVolL = regs.m182_mainVolR = 0x3fff;
+    keyOn(0);
+    memset(h, 0, sizeof *h);
+    h->blend = BINAURAL_FADE;
+    spuRunHeadphones(warm, SWITCH_WARM, h, 1);
+}
+
+static void testHeadphoneSwitchPcm(void) {
+    static int16_t whole[2 * SWITCH_FRAMES];
+    static int16_t parts[2 * SWITCH_FRAMES];
+    static int16_t plain[2 * SWITCH_FRAMES];
+    static SpuHeadphones h;
+    SpuHeadphones empty = {0};
+    const int K = SWITCH_HANDOFF;
+    const int N = SWITCH_FRAMES;
+
+    /* The transition inside one call. */
+    headphoneSwitchFixture(&h);
+    EXPECT(h.blend == BINAURAL_FADE);
+    spuRunHeadphones(whole, N, &h, 0);
+    EXPECT(memcmp(&h, &empty, sizeof h) == 0);
+
+    /* The plain stereo of the same fixture. */
+    headphoneSwitchFixture(&h);
+    spuRun(plain, N);
+
+    /* The panned voice sounds in both channels on both sides of the handoff,
+     * the headphone frames differ from the stereo ones, and the stereo frames
+     * after the handoff change from frame to frame (an offset would show). */
+    int sound[2][2] = {{0}}, differs[2] = {0}, moves[2] = {0};
+    for (int n = 0; n < N; n++) {
+        for (int ear = 0; ear < 2; ear++) {
+            if (whole[2 * n + ear] != 0) sound[n >= K][ear] = 1;
+            if (n < K - 1 && whole[2 * n + ear] != plain[2 * n + ear]) differs[ear] = 1;
+            if (n >= K && n + 1 < N && plain[2 * n + ear] != plain[2 * n + 2 + ear]) moves[ear] = 1;
+        }
+    }
+    EXPECT(sound[0][0] && sound[0][1] && sound[1][0] && sound[1][1]);
+    EXPECT(differs[0] && differs[1]);
+    EXPECT(moves[0] && moves[1]);
+    long level[2] = {0, 0};
+    for (int n = K; n < N; n++) {
+        for (int ear = 0; ear < 2; ear++) level[ear] += abs(plain[2 * n + ear]);
+    }
+    EXPECTF(level[0] > 2 * level[1], "pan: left %ld, right %ld", level[0], level[1]);
+
+    /* From the blend-0 frame on, every frame is the plain stereo frame. */
+    for (int n = K - 1; n < N; n++) {
+        for (int ear = 0; ear < 2; ear++) {
+            if (whole[2 * n + ear] != plain[2 * n + ear]) {
+                EXPECTF(0, "handoff frame %d ear %d: %d, stereo %d", n, ear,
+                        whole[2 * n + ear], plain[2 * n + ear]);
+                n = N;
+                break;
+            }
+        }
+    }
+    EXPECT(memcmp(whole + 2 * (K - 1), plain + 2 * (K - 1), 2 * (size_t)(N - K + 1) * sizeof *whole) == 0);
+
+    /* Calls split around the handoff: the same PCM, byte for byte. */
+    const int splits[] = {1, K - 2, K - 1, K, K + 1, N - 1};
+    for (size_t s = 0; s < sizeof splits / sizeof *splits; s++) {
+        int at = splits[s];
+        memset(parts, 0x55, sizeof parts);
+        headphoneSwitchFixture(&h);
+        spuRunHeadphones(parts, (uint32_t)at, &h, 0);
+        if (at == K - 1) EXPECTF(h.blend == 1, "split %d: blend %d", at, h.blend);
+        if (at >= K) EXPECTF(memcmp(&h, &empty, sizeof h) == 0, "split %d: history kept", at);
+        spuRunHeadphones(parts + 2 * at, (uint32_t)(N - at), &h, 0);
+        EXPECT(memcmp(&h, &empty, sizeof h) == 0);
+        EXPECTF(memcmp(parts, whole, sizeof whole) == 0, "split at frame %d", at);
+    }
+
+    /* One frame per call. */
+    memset(parts, 0x55, sizeof parts);
+    headphoneSwitchFixture(&h);
+    for (int n = 0; n < N; n++) spuRunHeadphones(parts + 2 * n, 1, &h, 0);
+    EXPECT(memcmp(&h, &empty, sizeof h) == 0);
+    EXPECT(memcmp(parts, whole, sizeof whole) == 0);
 }
 
 static void benchmark(void) {

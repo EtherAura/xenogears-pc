@@ -305,6 +305,23 @@ static void exactChecks(const char* path, const StateHeader* h, const uint8_t* t
     CHECK(back != NULL && e.bodySize == MOMENT_SIZE && memcmp(back, moment, MOMENT_SIZE) == 0);
     free(back);
 
+    StateFileImage image;
+    int read = stateFileImageRead(path, &image, why, sizeof why);
+    CHECK(read);
+    if (read) {
+        CHECK(image.trusted);
+        CHECK(image.hasExact);
+        back = NULL;
+        CHECK(stateFileImageBody(&image, 0, &r, &back, why, sizeof why) && back != NULL &&
+              r.vblank == h->vblank && r.bodySize == h->bodySize && memcmp(back, body, (size_t)h->bodySize) == 0);
+        free(back);
+        back = NULL;
+        CHECK(stateFileImageBody(&image, 1, &e, &back, why, sizeof why) && back != NULL &&
+              e.vblank == m.vblank && e.bodySize == MOMENT_SIZE && memcmp(back, moment, MOMENT_SIZE) == 0);
+        free(back);
+        stateFileImageFree(&image);
+    }
+
     /* A reader from before the section: the body after what the header calls the packed
      * thumbnail (byte 216), the trailer from there to the file's end. */
     size_t size = 0;
@@ -724,10 +741,14 @@ int main(int argc, char** argv) {
 
         char previewPath[1100];
         snprintf(previewPath, sizeof previewPath, "%s-wide-preview.xgs", base);
+        uint8_t taggedBody[64];
+        size_t taggedSize = appendChunk(taggedBody, "test.slot", "original slot body", sizeof "original slot body" - 1);
         StateHeader previewHeader = h;
         previewHeader.thumbW = PREVIEW_W;
         previewHeader.thumbH = PREVIEW_H;
-        int wrote = stateFileWrite(previewPath, &previewHeader, preview, body, why, sizeof why);
+        previewHeader.bodySize = taggedSize;
+        previewHeader.bodyHash = stateHash(taggedBody, taggedSize, 0);
+        int wrote = stateFileWrite(previewPath, &previewHeader, preview, taggedBody, why, sizeof why);
         CHECK(wrote);
         if (wrote) {
             StateHeader decoded = {0};
@@ -743,6 +764,13 @@ int main(int argc, char** argv) {
                 }
             }
             free(previewBack);
+
+            StateHeader whole = {0};
+            uint8_t* loaded = NULL;
+            CHECK(stateFileRead(previewPath, &whole, &loaded, why, sizeof why) &&
+                  loaded != NULL && whole.bodySize == taggedSize && whole.bodyHash == previewHeader.bodyHash &&
+                  memcmp(loaded, taggedBody, taggedSize) == 0);
+            free(loaded);
         }
         CHECK(SDL_RemovePath(previewPath) || !wrote);
     }

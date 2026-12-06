@@ -27,6 +27,7 @@ card_speeduptest            planned
 cd_drivetest                plain
 celgputest                  planned
 celpacktest                 planned
+corestest                   plain
 cpueffecttest               plain
 disc_setuptest              plain
 disc_verifytest             plain
@@ -100,6 +101,8 @@ movievideotest              planned
 netplaytest                 plain
 orderedgputest              plain
 pad_profiletest             planned
+pipelinecachegputest        planned
+pipelinecachetest           plain
 portraitgputest             planned
 portraitpacktest            planned
 presentfiltertest           planned

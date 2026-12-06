@@ -43,11 +43,14 @@ Checks:
            here: a window begun at alpha 0 skips its items, so no row's table would open and no
            description reach the index; the fixture's tables are scripted and cannot see it).
   audio    the Search index puts Latency ceiling and Output on the Audio root page and keeps
-           all four Japanese audio rows in their submenu. The ceiling slider reads and edits
+           all four Japanese audio rows in their submenu. The base slider reads its saved
+           value and applies an edit without changing the ceiling. The ceiling slider reads and edits
            its own setting, the output apply callback sees the new ceiling and unchanged base,
            and the isolated INI is saved when the ceiling slider deactivates after the edit.
   VSync    Display > Advanced previews and selects the saved wait mode, calls the setter once
            when changed, and reloads the synthetic preference written by the setter stub.
+  Fullscreen  Simple Display reads the live window, dispatches each toggle once, and reads
+              back the new live state on an idle draw while the saved preference stays Off.
   Lock tolerance  Display > Advanced previews and selects the saved tolerance and saves an
                   edit during the draw while preserving the neighboring settings.
   Vibration  Controls previews and selects The game's, saves Enhanced during the draw, and
@@ -71,6 +74,8 @@ Checks:
                    pairings. English fallback, native glyphs and keyboard-only prompts still work.
   Setup wizard  Performance sets render scale to 2x. Editing it to Fit to display persists
                 the choice while fullscreen stays On and its setter is never called.
+                Selecting Fullscreen Off dispatches once and reads back from the fake window
+                while render scale stays at 1x.
                 The production wizard offers and saves both modes, keeps disc validation,
                 and preserves the long route for Advanced and direct entry for returning profiles.
 
@@ -133,6 +138,7 @@ static int vibrationClick = -1, vibrationItem;
 static std::string vibrationPreview;
 static std::vector<std::string> vibrationSelected;
 static bool audioProbe, editCeiling;
+static bool baseLatencyProbe, editBaseLatency;
 static bool releaseCeiling, ceilingDeactivated;
 #ifdef MODE_PROBE
 static bool pressEnter, modeCombo;
@@ -146,6 +152,12 @@ static int modeClick = -1, modeItem;
 static std::string modePreview;
 static const char* pauseReadbackPhase;
 static bool pauseCombo;
+static bool displayFullscreenProbe, displayFullscreenCombo;
+static const char* displayFullscreenClick;
+static int displayWindowToken;
+static SDL_Window* const displayWindow = reinterpret_cast<SDL_Window*>(&displayWindowToken);
+static SDL_WindowFlags displayWindowFlags;
+static std::vector<int> displayFullscreenCalls;
 static bool reportControls;
 static bool subtitleCombo;
 static std::string subtitlePreview;
@@ -157,6 +169,8 @@ static int extrasFallbackCalls;
 static std::vector<bool> paneDisabled;
 static const char* cardClick;
 static bool cardSlotCombo, restorePopup, cardProbe;
+static bool recordCardText;
+static std::vector<std::string> cardText;
 struct RestoreCall {
     int slot;
     std::string basename;
@@ -182,6 +196,8 @@ namespace skin {
 bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
 #ifdef MODE_PROBE
     if (reportControls) printf("control\t%s\t%s\n", id, preview);
+    displayFullscreenCombo = displayFullscreenProbe && strcmp(id, "##fullscreen") == 0;
+    if (displayFullscreenCombo) printf("preview\t%s\n", preview);
     searchShowCombo = searchShowClick && strcmp(id, "##search_show") == 0;
     subtitleCombo = strcmp(id, "##subtitles") == 0;
     if (subtitleCombo) subtitlePreview = preview;
@@ -189,8 +205,10 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
     if (modeCombo) modePreview = preview;
     pauseCombo = pauseReadbackPhase && strcmp(id, "##pause_minimized") == 0;
     if (pauseCombo) printf("pause_preview\t%s\t%s\n", pauseReadbackPhase, preview);
-    cardSlotCombo = cardClick && strcmp(cardClick, "Slot 2") == 0 && strcmp(id, "##slot") == 0;
-    return modeCombo || pauseCombo || subtitleCombo || cardSlotCombo || searchShowCombo;
+    cardSlotCombo = cardClick && strcmp(id, "##slot") == 0 &&
+        (strcmp(cardClick, "Slot 1") == 0 || strcmp(cardClick, "Slot 2") == 0);
+    return modeCombo || pauseCombo || subtitleCombo || cardSlotCombo || searchShowCombo ||
+        displayFullscreenCombo;
 #else
     holdCombo = drawn() && strcmp(id, "##text_hold_fast") == 0;
     if (holdCombo) holdPreview = preview;
@@ -208,6 +226,12 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
 }
 bool comboItem(const char* label, bool selected) {
 #ifdef MODE_PROBE
+    if (displayFullscreenCombo) {
+        if (selected) printf("selected\t%s\n", label);
+        if (!displayFullscreenClick || strcmp(label, displayFullscreenClick) != 0) return false;
+        displayFullscreenClick = nullptr;
+        return true;
+    }
     if (searchShowCombo) {
         if (!searchShowClick || strcmp(label, searchShowClick) != 0) return false;
         searchShowClick = nullptr;
@@ -255,6 +279,7 @@ void endCombo() {
     subtitleCombo = false;
     cardSlotCombo = false;
     pauseCombo = false;
+    displayFullscreenCombo = false;
 #endif
 }
 #ifdef MODE_PROBE
@@ -266,13 +291,14 @@ bool selectable(const char* label, bool, ImGuiSelectableFlags, ImVec2) {
 }
 #endif
 bool sliderInt(const char* id, int* value, int lo, int hi, const char* format, ImGuiSliderFlags, int) {
-    const bool isCeiling = audioProbe && strcmp(id, "##latency_max") == 0;
+    const bool isCeiling = audioProbe && !baseLatencyProbe && strcmp(id, "##latency_max") == 0;
+    const bool isBase = baseLatencyProbe && strcmp(id, "##latency") == 0;
     ceilingDeactivated = isCeiling && releaseCeiling;
-    if (!isCeiling) return false;
+    if (!isCeiling && !isBase) return false;
     printf("audio-slider\t%s\t%s\t%d\t%d\t%d\t%s\n",
            menu::opt::pg.rowLabel.c_str(), id, *value, lo, hi, format);
-    if (!editCeiling) return false;
-    *value = 233;
+    if (!(isBase ? editBaseLatency : editCeiling)) return false;
+    *value = isBase ? 91 : 233;
     return true;
 }
 }
@@ -350,13 +376,14 @@ ImGuiIO& GetIO() { static ImGuiIO* io = (ImGuiIO*)calloc(1, sizeof(ImGuiIO)); re
 }
 #ifdef MODE_PROBE
 void wrappedText(const char* fmt, ...) {
-    if (!hotkeysTable) return;
+    if (!hotkeysTable && !recordCardText) return;
     char text[256];
     va_list args;
     va_start(args, fmt);
     vsnprintf(text, sizeof text, fmt, args);
     va_end(args);
-    hotkeyCells.emplace_back(text);
+    if (hotkeysTable) hotkeyCells.emplace_back(text);
+    if (recordCardText) cardText.emplace_back(text);
 }
 #endif
 namespace menu {
@@ -391,6 +418,16 @@ void hwSetSpinWait(int on) {
     settingsSet("vsync_wait", on ? "spin" : "sleep");
 }
 #ifdef MODE_PROBE
+SDL_Window* presentWindow(void) { return displayFullscreenProbe ? displayWindow : nullptr; }
+SDL_WindowFlags SDLCALL SDL_GetWindowFlags(SDL_Window* window) {
+    return window == displayWindow ? displayWindowFlags : 0;
+}
+int presentSetFullscreen(int fullscreen) {
+    displayFullscreenCalls.push_back(fullscreen);
+    if (fullscreen) displayWindowFlags |= SDL_WINDOW_FULLSCREEN;
+    else displayWindowFlags &= ~SDL_WINDOW_FULLSCREEN;
+    return 1;
+}
 const char* padConfirmButton(void) { return "circle"; }
 const char* padCancelButton(void) { return "cross"; }
 const char* padActionLabel(const char* button) {
@@ -470,7 +507,24 @@ static std::string clean(std::string s) {
 }
 #ifdef MODE_PROBE
 ImGuiContext* GImGui;
-namespace menu { @SECTION_DATA@ }
+namespace menu {
+@SECTION_DATA@
+SDL_Window* window() { return presentWindow(); }
+}
+
+static int displayFullscreenReadbackProbe(bool startsFullscreen) {
+    displayFullscreenProbe = true;
+    displayWindowFlags = SDL_WINDOW_RESIZABLE;
+    if (startsFullscreen) displayWindowFlags |= SDL_WINDOW_FULLSCREEN;
+    for (int frame = 0; frame < 3; ++frame) {
+        displayFullscreenClick = frame == 1 ? (startsFullscreen ? "Off" : "On") : nullptr;
+        menu::drawSection(menu::DISPLAY);
+        printf("calls");
+        for (int arg : displayFullscreenCalls) printf("\t%d", arg);
+        printf("\nsaved\t%d\n", settingsInt("fullscreen", -1));
+    }
+    return 0;
+}
 namespace skin {
 bool native() { return nativePad; }
 const char* actionGlyph(const char* button) {
@@ -666,7 +720,7 @@ static void retainedPanes() {
     }
 }
 
-static void cardRestoreProbe(bool busyCase) {
+static void seedCardProbe() {
     using namespace menu;
     setup.noDisc = false;
     for (int slot = 0; slot < 2; ++slot) {
@@ -674,6 +728,30 @@ static void cardRestoreProbe(bool busyCase) {
         snprintf(cards[slot].path, sizeof(cards[slot].path), "fixture-slot%d.mcd", slot + 1);
     }
     cardProbe = true;
+}
+
+static int cardImagePathProbe() {
+    using namespace menu;
+    seedCardProbe();
+    recordCardText = true;
+    auto frame = [](const char* phase, const char* click) {
+        cardClick = click;
+        cardText.clear();
+        opt::rowsNow.clear();
+        drawSection(CARDS);
+        printf("card_image_frame\t%s\t%d", phase, cardClick == nullptr);
+        for (const auto& value : cardText) printf("\t%s", value.c_str());
+        printf("\n");
+    };
+    frame("idle", nullptr);
+    frame("select Slot 2", "Slot 2");
+    frame("select Slot 1", "Slot 1");
+    return 0;
+}
+
+static void cardRestoreProbe(bool busyCase) {
+    using namespace menu;
+    seedCardProbe();
     auto frame = [](const char* phase, const char* click) {
         cardClick = click;
         opt::rowsNow.clear();
@@ -794,6 +872,8 @@ static int modeProbe(int click) {
 int main(int argc, char** argv) {
     using namespace menu::opt;
 #ifdef MODE_PROBE
+    if (argc == 3 && strcmp(argv[1], "--display-fullscreen") == 0)
+        return displayFullscreenReadbackProbe(strcmp(argv[2], "On") == 0);
     if (argc == 2 && strcmp(argv[1], "--pause-mode-readback") == 0) return pauseModeReadbackProbe();
     if (argc == 2 && strcmp(argv[1], "--search-reset") == 0) return searchResetProbe();
     if (argc == 2 && strcmp(argv[1], "--search-recovery") == 0) return searchRecoveryProbe();
@@ -802,6 +882,7 @@ int main(int argc, char** argv) {
     if (argc > 2 && strcmp(argv[1], "--battle-rewards") == 0)
         return sectionSearchProbe(menu::BATTLES, "multipliers", "battle", argc - 2, argv + 2);
     if (argc == 2 && strcmp(argv[1], "--no-disc-hotkeys") == 0) return hotkeysProbe();
+    if (argc == 2 && strcmp(argv[1], "--card-image-path") == 0) return cardImagePathProbe();
     if (argc == 2 && strcmp(argv[1], "--card-restore") == 0) {
         cardRestoreProbe(false);
         return 0;
@@ -813,6 +894,13 @@ int main(int argc, char** argv) {
     if (argc == 1) return subtitleProbe();
     return modeProbe(argc == 2 ? atoi(argv[1]) : -1);
 #endif
+    if (argc == 3 && strcmp(argv[1], "--audio-base") == 0) {
+        audioProbe = baseLatencyProbe = true;
+        editBaseLatency = strcmp(argv[2], "edit") == 0;
+        menu::drawSection(menu::AUDIO);
+        printf("audio-after\t%d\t%d\n", settingsInt("audio_latency_max", -1), settingsInt("audio_latency", -1));
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--audio-ceiling") == 0) {
         audioProbe = true;
         for (int frame = 0; frame < 3; ++frame) {
@@ -934,7 +1022,8 @@ static bool reportWizard, validDisc;
 static const char* fixtureRegion = "US";
 static int disabledDepth, nextSection, configureCalls, closeCalls;
 static std::string wizardDraw;
-static int fullscreenCalls;
+static std::vector<int> fullscreenCalls;
+static SDL_WindowFlags fakeWindowFlags = SDL_WINDOW_FULLSCREEN;
 static char windowToken;
 static SDL_Window* const fakeWindow = reinterpret_cast<SDL_Window*>(&windowToken);
 
@@ -1022,15 +1111,32 @@ int kromSetBios(const char* path) {
 const char* cdSwapPath(int disc) { return disc == 0 ? "test-disc.cue" : nullptr; }
 SDL_Window* presentWindow(void) { return fakeWindow; }
 SDL_WindowFlags SDLCALL SDL_GetWindowFlags(SDL_Window* window) {
-    return window == fakeWindow ? SDL_WINDOW_FULLSCREEN : 0;
+    return window == fakeWindow ? fakeWindowFlags : 0;
 }
-int presentSetFullscreen(int) { ++fullscreenCalls; return 1; }
+int presentSetFullscreen(int fullscreen) {
+    fullscreenCalls.push_back(fullscreen);
+    if (fullscreen) fakeWindowFlags |= SDL_WINDOW_FULLSCREEN;
+    else fakeWindowFlags &= ~SDL_WINDOW_FULLSCREEN;
+    return 1;
+}
 }
 
 static void reportSettings() {
     const char* upscale = settingsGet("upscale");
-    printf("settings\t%s\t%d\t%d\n", upscale ? upscale : "(unset)",
-           settingsInt("fullscreen", -1), fullscreenCalls);
+    printf("settings\t%s\t%d\t%zu\n", upscale ? upscale : "(unset)",
+           settingsInt("fullscreen", -1), fullscreenCalls.size());
+}
+
+static void fullscreenFrame(const char* phase) {
+    printf("%s\n", phase);
+    menu::setupWizardStep2();
+    const char* upscale = settingsGet("upscale");
+    printf("upscale\t%s\n", upscale ? upscale : "(unset)");
+    printf("window\t%d\t%d\n", (fakeWindowFlags & SDL_WINDOW_FULLSCREEN) != 0,
+           (fakeWindowFlags & ~SDL_WINDOW_FULLSCREEN) == SDL_WINDOW_RESIZABLE);
+    printf("fullscreen calls");
+    for (int fullscreen : fullscreenCalls) printf("\t%d", fullscreen);
+    printf("\n");
 }
 
 static void wizardFrame(int step, const char* button) {
@@ -1048,6 +1154,18 @@ int main(int argc, char** argv) {
     GImGui = (ImGuiContext*)calloc(1, sizeof(ImGuiContext));
     GImGui->CurrentWindow = (ImGuiWindow*)calloc(1, sizeof(ImGuiWindow));
     if (argc > 1) {
+        if (!strcmp(argv[1], "fullscreen")) {
+            fakeWindowFlags |= SDL_WINDOW_RESIZABLE;
+            reportChoices = true;
+            printf("saved fullscreen\t%d\n", settingsInt("fullscreen", -1));
+            fullscreenFrame("Initial draw");
+            clickCombo = "##fullscreen";
+            clickItem = "Off";
+            fullscreenFrame("Select Off");
+            clickCombo = clickItem = nullptr;
+            fullscreenFrame("Idle after Off");
+            return 0;
+        }
         if (!strcmp(argv[1], "readback")) {
             printf("mode\t%d\n", menu::simpleSettings());
             return 0;
@@ -1684,7 +1802,37 @@ def wizard_render_scale_checks(fixtures: fx.Fixtures, work: Path, ver: str, chec
     stored = fx.keys(ini)
     check((stored.get("upscale"), stored.get("fullscreen")) == ("fit", "1"),
           "Setup wizard: INI persists upscale=fit and fullscreen=1", repr(stored))
+    wizard_fullscreen_checks(exe, work, check)
     wizard_mode_checks(exe, work, ver, check)
+
+
+def wizard_fullscreen_checks(exe: Path, work: Path, check) -> None:
+    ini = work / "wizard-fullscreen.ini"
+    ini.write_text("fullscreen=0\nupscale=1\n", encoding="utf-8")
+    env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+    p = fx.run([exe, "fullscreen"], 120, env=env)
+    if p.returncode != 0:
+        raise fx.Broken(f"wizard fullscreen probe: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    lines = p.stdout.splitlines()
+    check(lines[:1] == ["saved fullscreen\t0"], "Setup wizard Fullscreen starts with saved fullscreen=0",
+          repr(lines[:1]))
+    for offset, phase, preview, selection, fullscreen, calls in (
+        (1, "Initial draw", "On", "On", 1, ""),
+        (9, "Select Off", "On", "On", 0, "\t0"),
+        (17, "Idle after Off", "Off", "Off", 0, "\t0"),
+    ):
+        observed = lines[offset:offset + 8]
+        check(observed == [
+            phase,
+            f"preview\t##fullscreen\t{preview}",
+            f"selected\t##fullscreen\t{selection}",
+            "preview\t##upscale\t1x",
+            "selected\t##upscale\t1x (PS1 resolution)",
+            "upscale\t1",
+            f"window\t{fullscreen}\t1",
+            f"fullscreen calls{calls}",
+        ], f"Setup wizard Fullscreen {phase}: window readback, setter arguments and unchanged 1x scale",
+            repr(observed))
 
 
 def wizard_mode_checks(exe: Path, work: Path, ver: str, check) -> None:
@@ -1732,6 +1880,23 @@ def wizard_mode_checks(exe: Path, work: Path, ver: str, check) -> None:
         frames, _ = run(ini, "returning")
         check(common <= frames[0][1] and not {"Simple", "Advanced"} & frames[0][1],
               f"Wizard returning player ({case}): opens directly to setup", repr(frames))
+
+
+def card_image_path_checks(exe: Path, work: Path, check) -> None:
+    env = {"XG_SETTINGS": str(work / "card-image-path.ini"), "PATH": "/usr/bin:/bin"}
+    p = fx.run([exe, "--card-image-path"], 120, env=env)
+    if p.returncode != 0:
+        raise fx.Broken(f"{exe.parent.name} (card-image-path): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    lines = [line.split("\t") for line in p.stdout.splitlines()]
+    frames = [line[1:] for line in lines if line[0] == "card_image_frame"]
+    slot1, slot2 = "fixture-slot1.mcd", "fixture-slot2.mcd"
+    paths = [frame[:2] + [value for value in frame[2:] if value in (slot1, slot2)] for frame in frames]
+    check(paths == [
+        ["idle", "1", slot1],
+        ["select Slot 2", "1", slot2],
+        ["select Slot 1", "1", slot1],
+    ], "Memory cards: each slot switch is consumed and shows only the selected image path",
+          repr(frames))
 
 
 def card_restore_checks(exe: Path, work: Path, check) -> None:
@@ -1946,6 +2111,28 @@ def pause_mode_readback_checks(exe: Path, work: Path, check) -> None:
               f"Pause when minimised {phase}: immediate INI save changes only menu_mode", repr(stored))
 
 
+def display_fullscreen_checks(exe: Path, work: Path, check) -> None:
+    seed = {"menu_mode": "simple", "fullscreen": "0"}
+    for before, after, arg in (("Off", "On", 1), ("On", "Off", 0)):
+        ini = work / f"display-fullscreen-{before.lower()}.ini"
+        ini.write_text("menu_mode=simple\nfullscreen=0\n", encoding="utf-8")
+        env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+        with folder_lock(work.parent, "options table Display fullscreen probe"):
+            p = fx.run([exe, "--display-fullscreen", before], 120, env=env)
+        if p.returncode != 0:
+            raise fx.Broken(f"Display fullscreen probe: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+
+        lines = p.stdout.splitlines()
+        check(lines == [
+            f"preview\t{before}", f"selected\t{before}", "calls", "saved\t0",
+            f"preview\t{before}", f"selected\t{before}", f"calls\t{arg}", "saved\t0",
+            f"preview\t{after}", f"selected\t{after}", f"calls\t{arg}", "saved\t0",
+        ] and fx.keys(ini) == seed,
+              f"Display fullscreen {before} to {after}: live preview and sole selection, "
+              f"one dispatch ({arg}), idle readback, saved fullscreen=0",
+              repr((lines, fx.keys(ini))))
+
+
 def mode_checks(exe: Path, work: Path, check) -> None:
     ini = work / "mode.ini"
     advanced_setting = {"text_hold_fast": "4", "pause_minimized": "1"}
@@ -2125,14 +2312,29 @@ def main() -> int:
         check(audio_draw[7:] == [released_slider, ["audio-after", "233", "63"], ["audio-ini", "233", "63"]],
               "Audio ceiling deactivation: saved ceiling 233 and base 63, unchanged memory, no further apply",
               repr(audio_draw))
+        base_slider = ["audio-slider", "Latency", "##latency", "63", "10", "250", "%d ms"]
+        ini = "audio-base-idle.ini"
+        (work / ini).write_text("audio_latency=63\naudio_latency_max=187\n", encoding="utf-8")
+        audio_draw = records(exe, ini, "--audio-base", "idle").audio_draw
+        check(audio_draw == [base_slider, ["audio-after", "187", "63"]],
+              "Audio base idle: slider value, bounds and format, unchanged memory, no apply",
+              repr(audio_draw))
+        ini = "audio-base-edit.ini"
+        (work / ini).write_text("audio_latency=63\naudio_latency_max=187\n", encoding="utf-8")
+        audio_draw = records(exe, ini, "--audio-base", "edit").audio_draw
+        check(audio_draw == [base_slider, ["audio-apply", "187", "91"], ["audio-after", "187", "91"]],
+              "Audio base edit: slider starts at 63 with expected bounds and format, apply once with base 91 and ceiling 187, unchanged after apply",
+              repr(audio_draw))
         mode_exe, _ = fixtures.build("mode", "mode")
         tv_colour_checks(fixtures, mode_exe, rec, work, check)
         battle_rewards_checks(fixtures, mode_exe, rec, work, check)
         no_disc_hotkeys_checks(mode_exe, work, check)
         mode_checks(mode_exe, work, check)
         pause_mode_readback_checks(mode_exe, work, check)
+        display_fullscreen_checks(mode_exe, work, check)
         search_reset_checks(mode_exe, work, check)
         search_recovery_checks(mode_exe, work, check)
+        card_image_path_checks(mode_exe, work, check)
         card_restore_checks(mode_exe, work, check)
         subtitle_checks(mode_exe, work, check)
         wizard_render_scale_checks(fixtures, work, args.ver, check)
@@ -2211,21 +2413,21 @@ def main() -> int:
                   f"Lock tolerance {'edit' if click else 'idle'}: Display > Advanced selection and exact saved settings",
                   repr(actual))
         text = OPTIONS.read_text(encoding="utf-8")
-        labels = ["Screen edge", "4:3 frame", "16:9 frame", "21:9 frame"]
+        labels = ["Screen edge", "4:3 frame", "16:9 frame", "21:9 frame", "Off"]
         compass_rows = [row for row in rec.rows if row["keys"] == ["field_compass"]]
         check(len(compass_rows) == 1 and compass_rows[0]["label"] == "Field compass"
               and compass_rows[0]["items"] == labels
-              and rec.specs.get("field_compass", {}).get("values") == ["0", "1", "2", "3"],
-              "Field compass: the dropdown exposes the four visible placements", repr(compass_rows))
+              and rec.specs.get("field_compass", {}).get("values") == ["0", "1", "2", "3", "4"],
+              "Field compass: the dropdown exposes the four visible placements and Off", repr(compass_rows))
         ini = "field-compass.ini"
-        for value in (None, "4", "-1", "2junk", "4294967297", "off"):
+        for value in (None, "5", "-1", "2junk", "4294967297", "off"):
             saved = {} if value is None else {"field_compass": value}
             (work / ini).write_text("" if value is None else f"field_compass={value}\n", encoding="utf-8")
             actual = (records(exe, ini).compass, fx.keys(work / ini))
             check(actual == ([labels[0], "0", labels[0]], saved),
                   f"Field compass {value!r}: screen-edge preview and anchor with profile preserved", repr(actual))
         previous = 0
-        for index in (1, 2, 3, 0):
+        for index in (1, 2, 3, 4, 2, 0):
             written = records(exe, ini, "--field-compass", str(index)).compass
             saved = fx.keys(work / ini)
             reloaded = records(exe, ini).compass

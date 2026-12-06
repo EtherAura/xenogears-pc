@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Exercise heap layout classification and default findings with synthetic sites."""
+"""Exercise heap allocation discovery and layout findings with synthetic fixtures."""
 
 import contextlib
 import io
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -13,6 +16,64 @@ import heapsizes
 
 
 class HeapSizesTests(unittest.TestCase):
+    def test_analyse_distinguishes_literal_and_sizeof_allocations(self):
+        source = (
+            "struct SampleBox { int value; };\n"
+            "void *allocateHeap(unsigned long size);\n"
+            "void sample(void) {\n"
+            "    allocateHeap(24);\n"
+            "    allocateHeap(sizeof(struct SampleBox));\n"
+            "}\n"
+        )
+        path = Path("synthetic_heap.c")
+
+        def allocation_call(expression, argument):
+            return {
+                "kind": "CallExpr",
+                "range": {"begin": {"file": str(path), "offset": source.index(expression)}},
+                "inner": [
+                    {
+                        "kind": "DeclRefExpr",
+                        "referencedDecl": {"kind": "FunctionDecl", "id": "0x1", "name": "allocateHeap"},
+                    },
+                    argument,
+                ],
+            }
+
+        ast = {
+            "kind": "TranslationUnitDecl",
+            "inner": [{
+                "kind": "FunctionDecl",
+                "name": "sample",
+                "inner": [{
+                    "kind": "CompoundStmt",
+                    "inner": [
+                        allocation_call("allocateHeap(24)", {"kind": "IntegerLiteral", "value": "24"}),
+                        allocation_call("allocateHeap(sizeof", {
+                            "kind": "UnaryExprOrTypeTraitExpr",
+                            "name": "sizeof",
+                            "argType": {"qualType": "struct SampleBox"},
+                        }),
+                    ],
+                }],
+            }],
+        }
+        result = subprocess.CompletedProcess([], 0, stdout=json.dumps(ast), stderr="")
+        with tempfile.TemporaryDirectory(dir=heapsizes.ROOT) as tmp:
+            root = Path(tmp)
+            (root / path).write_text(source, encoding="utf-8")
+            with (
+                mock.patch.object(heapsizes, "ROOT", root),
+                mock.patch.object(heapsizes.subprocess, "run", return_value=result) as run,
+            ):
+                sites, _ = heapsizes.analyse(path, "us", "clang", heapsizes.BASE_CALLS)
+
+        run.assert_called_once()
+        self.assertCountEqual([site["line"] for site in sites], [4, 5])
+        by_line = {site["line"]: site for site in sites}
+        self.assertEqual((by_line[4]["kind"], by_line[4]["lits"]), ("literal", [24]))
+        self.assertEqual((by_line[5]["kind"], by_line[5]["lits"]), ("sizeof", []))
+
     def test_default_report_lists_only_literal_allocation_that_grows(self):
         path = Path("synthetic_heap.c")
 
@@ -30,35 +91,62 @@ class HeapSizesTests(unittest.TestCase):
                 "types": [f"{target} *"],
             }
 
-        sites = [
-            allocation(10, "literal_pointer", "PointerBox", "literal", [4]),
-            allocation(20, "literal_fixed", "FixedBox", "literal", [4]),
-            allocation(30, "sizeof_pointer", "PointerBox", "sizeof", []),
-        ]
-        sizes = {
-            "PointerBox": {"ps1": 4, "pc": 8},
-            "FixedBox": {"ps1": 4, "pc": 4},
-        }
-        output = io.StringIO()
-        with (
-            mock.patch.object(sys, "argv", ["heapsizes.py"]),
-            mock.patch.object(heapsizes, "sources", return_value=[path]),
-            mock.patch.object(heapsizes, "analyse", return_value=(sites, {})),
-            mock.patch.object(heapsizes, "probe", return_value=sizes),
-            # Keep discovery in-process so its stub needs no worker processes.
-            mock.patch.object(heapsizes.concurrent.futures, "ProcessPoolExecutor", ThreadPoolExecutor),
-            contextlib.redirect_stdout(output),
-        ):
-            status = heapsizes.main()
+        def fresh_sites():
+            return [
+                allocation(10, "literal_pointer", "PointerBox", "literal", [4]),
+                allocation(20, "literal_fixed", "FixedBox", "literal", [4]),
+                allocation(30, "sizeof_pointer", "PointerBox", "sizeof", []),
+            ]
+
+        def fresh_sizes():
+            return {
+                "PointerBox": {"ps1": 4, "pc": 8},
+                "FixedBox": {"ps1": 4, "pc": 4},
+            }
+
+        def run_report(argv, sites, sizes):
+            output = io.StringIO()
+            with (
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(heapsizes, "sources", return_value=[path]),
+                mock.patch.object(heapsizes, "analyse", return_value=(sites, {})),
+                mock.patch.object(heapsizes, "probe", return_value=sizes),
+                # Keep discovery in-process so its stub needs no worker processes.
+                mock.patch.object(heapsizes.concurrent.futures, "ProcessPoolExecutor", ThreadPoolExecutor),
+                contextlib.redirect_stdout(output),
+            ):
+                status = heapsizes.main()
+            return status, output.getvalue()
+
+        grows_row = (
+            "synthetic_heap.c:10: [grows] literal_pointer: allocateHeap(0x4) "
+            "PointerBox ps1 0x4 pc 0x8  => (s32)sizeof(PointerBox)"
+        )
+
+        sites = fresh_sites()
+        status, text = run_report(["heapsizes.py"], sites, fresh_sizes())
 
         self.assertEqual(status, 0)
         self.assertEqual([site["verdict"] for site in sites], ["grows", "ok", "ok"])
-        *findings, summary = output.getvalue().splitlines()
-        self.assertEqual([line for line in findings if line.strip()], [
-            "synthetic_heap.c:10: [grows] literal_pointer: allocateHeap(0x4) "
-            "PointerBox ps1 0x4 pc 0x8  => (s32)sizeof(PointerBox)",
-        ])
+        *findings, summary = text.splitlines()
+        self.assertEqual([line for line in findings if line.strip()], [grows_row])
         self.assertEqual(summary.rsplit("; ", 1)[-1], "grows 1, ok 2")
+
+        # --all lists the passing rows too; fresh dictionaries keep the first run's verdicts out.
+        all_sites = fresh_sites()
+        self.assertFalse(any(site is first for site in all_sites for first in sites))
+        all_status, all_text = run_report(["heapsizes.py", "--all"], all_sites, fresh_sizes())
+
+        self.assertEqual(all_status, 0)
+        self.assertEqual([site["verdict"] for site in all_sites], ["grows", "ok", "ok"])
+        *all_findings, all_summary = all_text.splitlines()
+        self.assertEqual([line for line in all_findings if line.strip()], [
+            grows_row,
+            "synthetic_heap.c:20: [ok] literal_fixed: allocateHeap(0x4) FixedBox ps1 0x4 pc 0x4",
+            "synthetic_heap.c:30: [ok] sizeof_pointer: allocateHeap(sizeof) PointerBox ps1 0x4 pc 0x8",
+        ])
+        self.assertEqual(all_summary, summary)
+        self.assertTrue(all_summary.endswith("grows 1, ok 2"))
 
     def test_wrapper_header_capacity_depends_on_layout(self):
         path = Path("synthetic_heap.c")

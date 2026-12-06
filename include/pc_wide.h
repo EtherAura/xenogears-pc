@@ -247,6 +247,7 @@ typedef enum {
     PC_FIELD_COMPASS_4_3 = 1,
     PC_FIELD_COMPASS_16_9 = 2,
     PC_FIELD_COMPASS_21_9 = 3,
+    PC_FIELD_COMPASS_OFF = 4,
 } PcFieldCompassAnchor;
 
 PcFieldCompassAnchor pcFieldCompassAnchor(void);

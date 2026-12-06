@@ -22,6 +22,23 @@
  * (auto, the default, or off; XG_FAST_CORES for one run). */
 void coresPinGameThread(void);
 
+/* A player's run asks for a little more than its share: nice CORES_PLAYER_NICE
+ * for every thread the process has, where the system lets a user's process go
+ * below 0 (cores.c coresPlayerPriority; the setting process_priority: auto, the
+ * default, or off; XG_PROCESS_PRIORITY for one run). main.c, with the pin.
+ * Linux desktops only; elsewhere nothing. */
+void coresPlayerPriority(void);
+
+#define CORES_PLAYER_NICE (-5)
+/* Whether a run asks. Not one nobody watches (headless, or on the stepped
+ * clock: the tests', the tools'), nor one started at another nice than 0
+ * (its starter chose: tools/yield.sh's 19, a launcher's own), nor where the
+ * system would refuse: `limit` is RLIMIT_NICE's soft value, and the lowest
+ * nice it allows a user's process is 20 - limit. */
+static inline int coresAsksPriority(int off, int headless, int stepped, int nice, long limit) {
+    return !off && !headless && !stepped && nice == 0 && limit >= 20 - CORES_PLAYER_NICE;
+}
+
 #if defined(__linux__) && !defined(__ANDROID__)
 /* The calling thread on the game thread's cores (fast) or on every core the
  * process had before the pin; nothing before it (weak: the programs that link

@@ -26,6 +26,8 @@ typedef struct {
     void (*submitAndWait)(void* user);
     /* Synchronize host presentation queue calls before a device-wide wait. */
     void (*waitIdle)(void* user);
+    /* vk.c's pipeline cache for a creation call (vk_pipelinecache.c), or NULL for none */
+    VkPipelineCache (*pipelineCache)(void);
 } ShaderChainDevice;
 
 void shaderChainVulkanReady(const ShaderChainDevice* dev);

@@ -134,7 +134,9 @@ def python_pins() -> list[str]:
 
 def cached_tools(cache: Path, pins: list[str]) -> tuple[Path, Path, Path]:
     """The cache's Python tools, Linux builder and Windows builder, each named by what it is made from."""
-    python_key = hashlib.sha256(b"\0".join(s.encode() for s in [sys.version, *pins])).hexdigest()[:16]
+    pip_floor = ".".join(map(str, PIP_FLOOR))
+    python_inputs = [sys.version, *pins, PIP_WHEEL_URL, PIP_WHEEL_SHA256, pip_floor]
+    python_key = hashlib.sha256(b"\0".join(s.encode() for s in python_inputs)).hexdigest()[:16]
     ubuntu_key = hashlib.sha256(BUILDER_RECIPE.read_bytes()).hexdigest()[:16]
     mingw_key = hashlib.sha256(MINGW_RECIPE.read_bytes()).hexdigest()[:16]
     return cache / f"python-{python_key}", cache / f"ubuntu-{ubuntu_key}", cache / f"mingw-{mingw_key}"

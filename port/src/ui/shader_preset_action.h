@@ -97,10 +97,13 @@ inline SaveShaderResult modifyPictureShader(const SettingsShaderPreset& original
                                     shaderChainNative())) {
         return SaveShaderResult::Rejected;
     }
+    bool renameSelection = settingsShaderPresetSelected(original.name) && strcmp(original.name, name) != 0;
+    if (renameSelection) settingsShaderPresetSelect(name);
     if (settingsSave()) return SaveShaderResult::Saved;
 
     // Restore the row in memory so a failed rename can be retried under its original name.
     settingsShaderPresetUpdate(name, original.name, original.file, original.params, original.native);
+    if (renameSelection) settingsShaderPresetSelect(original.name);
     return SaveShaderResult::WriteFailed;
 }
 
@@ -131,14 +134,21 @@ inline bool savedShaderExists(const std::string& folder, const char* file) {
     return SDL_GetPathInfo(file, &info) && info.type == SDL_PATHTYPE_FILE;
 }
 
+inline bool savedShaderInUse(const std::string& folder, const SettingsShaderPreset& preset) {
+    return settingsShaderPresetSelected(preset.name) && pictureShaderInUse() &&
+           samePath(preset.file, shaderChainPath()) && savedShaderExists(folder, preset.file);
+}
+
 inline SavedShaderResult chooseSavedShader(const std::string& folder, const SettingsShaderPreset& preset) {
     // Check membership without changing the exact identifier passed to the picture loader.
     if (!savedShaderExists(folder, preset.file)) return SavedShaderResult::Missing;
+    settingsShaderPresetSelect(nullptr);
     shaderChainEdit(0);
     if (!shaderChainSetPath(preset.file)) return SavedShaderResult::LoadFailed;
     shaderChainResetParams();
     paramsDiffer(preset.params, true);
     shaderChainSetNative(preset.native);
+    settingsShaderPresetSelect(preset.name);
     return SavedShaderResult::Loaded;
 }
 

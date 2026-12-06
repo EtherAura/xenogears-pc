@@ -18,6 +18,7 @@ PROBE = r'''
 #include "@MENU@"
 
 static bool nativeSkin, translated = true, noDisc = true, boundReset = true;
+static bool squareTranslation = true;
 static int padLookups;
 
 namespace ImGui {
@@ -56,6 +57,7 @@ const char* l10nTextIn(const char* context, const char* english) {
     if (!strcmp(english, "Back")) return "Bouton retour";
     if (!strcmp(english, "Circle")) return "Rond";
     if (!strcmp(english, "Options")) return "Bouton options";
+    if (squareTranslation && !strcmp(english, "Square")) return "Carré";
     return english;
 }
 const char* padButtonName(int button) { return button == 0 ? "square" : ""; }
@@ -87,6 +89,12 @@ int main() {
     expect("configured back", labels.back, "Rond");
     expect("configured reset", resetText(), "Bouton options");
     expect("missing catalog entry and missing R1", labels.section, "LB");
+    boundReset = false;
+    expect("translated empty reset binding", resetText(), "Carré");
+    squareTranslation = false;
+    expect("empty reset binding with missing catalog entry", resetText(), "Square");
+    squareTranslation = true;
+    boundReset = true;
 
     translated = false;
     labels = legend();

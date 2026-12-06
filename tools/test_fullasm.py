@@ -19,6 +19,42 @@ import objdiff_expected
 
 
 class FullasmTests(unittest.TestCase):
+    def test_default_preserves_generated_symbol_paths(self):
+        with tempfile.TemporaryDirectory(dir=fullasm.ROOT) as directory:
+            root = Path(directory).resolve()
+            paths = root / "build/us/splat/sample module.paths.yaml"
+            paths.parent.mkdir(parents=True)
+            symbols = ["symbols/first.txt", "symbols/second.txt"]
+            paths.write_text(
+                yaml.safe_dump({"options": {"symbol_addrs_path": symbols}}),
+                encoding="utf-8",
+            )
+
+            argv = ["fullasm.py", "us", "sample module"]
+            command = [
+                sys.executable, "-m", "splat", "split",
+                "config/splat.common.yaml",
+                "config/us/splat.yaml",
+                "work/fullasm/us/sample module/paths.yaml",
+                "config/us/sample module.yaml",
+            ]
+
+            def split(cmd, *, cwd, capture_output, text):
+                override = cwd / cmd[6]
+                options = yaml.safe_load(override.read_text(encoding="utf-8"))["options"]
+                self.assertEqual(options["symbol_addrs_path"], symbols)
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with (
+                patch.object(fullasm, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                patch.object(fullasm.subprocess, "run", side_effect=split) as run,
+                redirect_stdout(io.StringIO()),
+            ):
+                fullasm.main()
+
+            run.assert_called_once_with(command, cwd=root, capture_output=True, text=True)
+
     def test_explicit_output_and_symbol_paths_with_spaces(self):
         with tempfile.TemporaryDirectory(dir=fullasm.ROOT) as directory:
             root = Path(directory).resolve()
@@ -182,6 +218,57 @@ class ObjdiffConfigTests(unittest.TestCase):
                 f"wrote {output}: 1 units, 1 without an expected object "
                 "(run tools/objdiff_expected.py us)\n",
             )
+
+    def test_expected_object_with_missing_base(self):
+        with tempfile.TemporaryDirectory(dir=objdiff_config.ROOT) as directory:
+            root = Path(directory).resolve()
+            config = root / "config/us"
+            config.mkdir(parents=True)
+            (config / "disc.yaml").write_text(
+                "files:\n  - name: fixture_overlay\n", encoding="utf-8",
+            )
+            (config / "fixture_overlay.yaml").write_text("options: {}\n", encoding="utf-8")
+
+            build = root / "build/us"
+            ready = Path("src/fixture_overlay/ready.c.o")
+            pending = Path("src/fixture_overlay/pending.c.o")
+            (build / ready).parent.mkdir(parents=True)
+            (build / ready).touch()
+            expected = build / "expected"
+            (expected / ready).parent.mkdir(parents=True)
+            (expected / ready).touch()
+            (expected / pending).touch()
+            (build / "fixture_overlay.map").write_text(
+                f"LOAD build/us/{ready.as_posix()}\nLOAD build/us/{pending.as_posix()}\n",
+                encoding="utf-8",
+            )
+
+            output = root / "reports/objdiff.json"
+            argv = ["objdiff_config.py", "us", "--output", str(output)]
+            stdout = io.StringIO()
+            with (
+                patch.object(objdiff_config, "ROOT", root),
+                patch.object(objdiff_expected, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(stdout),
+            ):
+                objdiff_config.main()
+
+            units = json.loads(output.read_text(encoding="utf-8"))["units"]
+            self.assertCountEqual(
+                [unit["name"] for unit in units], ["fixture_overlay/ready", "fixture_overlay/pending"],
+            )
+            units_by_name = {unit["name"]: unit for unit in units}
+            for name, object_path in (("fixture_overlay/ready", ready), ("fixture_overlay/pending", pending)):
+                for key, path in (
+                    ("base_path", build / object_path),
+                    ("target_path", expected / object_path),
+                ):
+                    with self.subTest(unit=name, field=key):
+                        self.assertFalse(Path(units_by_name[name][key]).is_absolute())
+                        self.assertEqual((output.parent / units_by_name[name][key]).resolve(), path)
+            self.assertFalse((build / pending).exists())
+            self.assertEqual(stdout.getvalue(), f"wrote {output}: 2 units\n")
 
     def test_same_basename_objects_are_paired_by_overlay(self):
         with tempfile.TemporaryDirectory(dir=objdiff_config.ROOT) as directory:

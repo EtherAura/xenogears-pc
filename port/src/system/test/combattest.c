@@ -72,6 +72,13 @@ u8 getEntityToFace(u8 attacker);
 u8 selectNewSlotByDirection(u8 inputSlot, u8 direction);
 void removeBattleCursorDuringAttack(u8 attacker);
 
+/* Presentation calls on a selector cancel, counted only while a case arms the trace. */
+typedef struct {
+    unsigned jumpCancels, cursorRemovals, windowCleanups;
+    u8 windowEntity, windowMode;
+} SelectorCancelTrace;
+static SelectorCancelTrace* selectorCancelTrace;
+
 #ifdef PLATFORM_PC
 u8 battleInputButton;
 u8 newBattleInputButton2;
@@ -135,7 +142,10 @@ s32 __wrap_performAttack(u8 actor, u8 command) {
 
 void __wrap_updateGearHudFuel(u8 actor) { recordGearFuelEvent(GEAR_HUD_EVENT, actor, 0); }
 void __wrap_updateTargetSelectionMarkerSub1(u8 actor) { (void)actor; }
-void __wrap_cancelJumpAnim(void) { abort(); }
+void __wrap_cancelJumpAnim(void) {
+    if (!selectorCancelTrace) abort();
+    selectorCancelTrace->jumpCancels++;
+}
 
 /* Keep native combo selection linked. An ordinary attack never renders combo text. */
 sBattleRenderStruct2* pBattleRenderStruct2;
@@ -303,14 +313,21 @@ u8 pcBattleCharacter(u32 entity) { (void)entity; return 0; }
 /* Omit presentation callbacks, including those defined in linked battle objects. */
 void __wrap_freeBattleVar1_AE(void) {}
 void __wrap_freeBattleVar1_96(void) {}
-void __wrap_removeTargetSelectionCursors(void) {}
+void __wrap_removeTargetSelectionCursors(void) {
+    if (selectorCancelTrace) selectorCancelTrace->cursorRemovals++;
+}
 static u16 blinkMask;
 static s32 cameraMask;
 static u16 previousBlinkMask;
 static s32 previousCameraMask;
 void updateCharacterBlinkingTask(u16 mask) { previousBlinkMask = blinkMask; blinkMask = mask; }
 void setCameraVisibleEntities(s32 mask) { previousCameraMask = cameraMask; cameraMask = mask; }
-void __wrap_removeBillyWindow(u8 entity, u8 mode) { (void)entity; (void)mode; }
+void __wrap_removeBillyWindow(u8 entity, u8 mode) {
+    if (!selectorCancelTrace) return;
+    selectorCancelTrace->windowCleanups++;
+    selectorCancelTrace->windowEntity = entity;
+    selectorCancelTrace->windowMode = mode;
+}
 
 #ifdef PLATFORM_PC
 static sBattleVar1 nativeBattleDisplay;
@@ -345,11 +362,19 @@ u16 pcVersusGroupTargets(u8 selected, u16 eligible, int rowOnly) {
 
 static int targetChoiceButton = -1;
 static unsigned targetChoiceReads;
+typedef struct {
+    const u16* casterEP;
+    u16 epAtInput;
+} TargetChoiceEP;
+static TargetChoiceEP* targetChoiceEP;
 
 void __wrap_battleRenderDebugAndMain(void) {
     if (targetChoiceButton < 0 || targetChoiceReads != 0) {
         fputs("Unexpected battle target input pump call\n", stderr);
         abort();
+    }
+    if (targetChoiceEP) {
+        targetChoiceEP->epAtInput = *targetChoiceEP->casterEP;
     }
     battleInputButton = targetChoiceButton;
     targetChoiceReads++;
@@ -581,6 +606,146 @@ static int storyEtherAdmission(u8 ep) {
     return failed;
 }
 
+static int checkEtherConfirm(u8 result, u16 epAtInput, u16 finalEP,
+                             const sBattleVar48 savedDamages[32], u8 savedIndex,
+                             u16 expectedMask, u8 expectedSlot) {
+    CHECK(targetChoiceReads == 1);
+    CHECK(abilitySelectedTarget == expectedSlot);
+    CHECK(abilityTargetBitmask == expectedMask);
+    CHECK(epAtInput == 9);
+    CHECK(result == 1);
+    CHECK(finalEP == 4);
+    CHECK(memcmp(battleCurrentDamages, savedDamages, sizeof(battleCurrentDamages)) == 0);
+    CHECK(battleVar2->m2DA_indexInBattleVar48 == savedIndex);
+    return 0;
+}
+
+static int checkEtherAllyCancel(u8 result, u16 expectedMask, u8 expectedSlot) {
+    CHECK(targetChoiceReads == 1);
+    CHECK(abilityTargetBitmask == expectedMask);
+    CHECK(abilitySelectedTarget == expectedSlot);
+    CHECK(result == 0);
+    return 0;
+}
+
+enum { ETHER_CONFIRM_BUTTON = 4, ETHER_CANCEL_BUTTON = 5 };
+
+static int storyEtherPicker(u8 button, u16 flags, u16 expectedMask, u8 expectedSlot) {
+    enum { ETHER_ENEMY = 3, KO_ALLY = 2, INITIAL_EP = 9 };
+    const int confirm = button == ETHER_CONFIRM_BUTTON;
+    const u8 slots[] = { ETHER_ACTOR, confirm ? ETHER_ENEMY : 0, KO_ALLY };
+    const size_t slotCount = confirm ? 2 : 3;
+    sBattleEntity savedEntities[3];
+    u8 savedHidden[3], savedGear[3];
+    BattleBss_800D2DCC savedFilled = isBattleSlotFilled;
+    sBattleVar1 display = {0};
+    sBattleVar2 vars = {0};
+    sBattle800c3e24 cursor = {0};
+    sBattleVar1* savedDisplay = battleVar1;
+    sBattleVar2* savedVars = battleVar2;
+    sBattle800c3e24* savedCursor = battleG3;
+    sBattle800CDD40Sub* command = &BATTLE_FOOT_COMMANDS(ETHER_ACTOR)[0x19];
+    sBattle800CDD40Sub savedCommand = *command;
+    u16* learned = &gameState.m16C0_abilities[ETHER_CHARACTER].m0_unlockedAbilitiesBitField[1];
+    u16 savedLearned = *learned;
+    u8 savedSelected = abilitySelectedTarget, savedTargetCount = numValidTarget;
+    u16 savedMask = abilityTargetBitmask;
+    u8 savedPriorities[sizeof(targetsPerPriority)];
+    u16 savedBlink = blinkMask, savedPreviousBlink = previousBlinkMask;
+    s32 savedCamera = cameraMask, savedPreviousCamera = previousCameraMask;
+    unsigned savedSounds = battleSoundRequests;
+    u8 savedSound = lastBattleSound;
+    u8 savedInput = battleInputButton;
+    int savedButton = targetChoiceButton;
+    unsigned savedReads = targetChoiceReads;
+    TargetChoiceEP* savedSample = targetChoiceEP;
+    int savedObserveHandoff = observeEtherHandoff;
+    sBattleVar48 savedDamages[32];
+    u16* casterEP = &battleEntities.m0_entities[ETHER_ACTOR].m0_base.m50_MP;
+    TargetChoiceEP sample = { .casterEP = casterEP };
+
+    battleVar1 = &display;
+    battleVar2 = &vars;
+    battleG3 = &cursor;
+    display.mB7_openMenuType = ETHER_MENU;
+    vars.m2D3_currentEntityTurn = ETHER_ACTOR;
+    memset(&isBattleSlotFilled, 0, sizeof(isBattleSlotFilled));
+    for (size_t i = 0; i < slotCount; i++) {
+        u8 slot = slots[i];
+        sBattleEntity* entity = &battleEntities.m0_entities[slot];
+        memcpy(&savedEntities[i], entity, sizeof(*entity));
+        savedHidden[i] = battleVisualEntities[slot].m3_hidden;
+        savedGear[i] = apConfigArray[slot].m1_gearState;
+        isBattleSlotFilled.m0_isBattleSlotFilled[slot] = 1;
+        battleVisualEntities[slot].m3_hidden = 0;
+        apConfigArray[slot].m1_gearState = 0;
+        entity->m0_base.m4C_HP = 100;
+        memset(entity->m0_base.m7C_statusFlags, 0, sizeof(entity->m0_base.m7C_statusFlags));
+    }
+    if (!confirm) {
+        sBattleEntity* koAlly = &battleEntities.m0_entities[KO_ALLY];
+        koAlly->m0_base.m4C_HP = 0;
+        koAlly->m0_base.m7C_statusFlags[0] = 0x8000;
+    }
+    *casterEP = INITIAL_EP;
+    *learned = 0x1000;
+    *command = (sBattle800CDD40Sub){ .m0_flags = flags, .m13_cost = confirm ? ETHER_COST : 0 };
+    abilitySelectedTarget = 0xFF;
+    abilityTargetBitmask = 0;
+    memcpy(savedPriorities, targetsPerPriority, sizeof(savedPriorities));
+    vars.m2DA_indexInBattleVar48 = 1;
+    const u8 savedIndex = vars.m2DA_indexInBattleVar48;
+    memcpy(savedDamages, battleCurrentDamages, sizeof(savedDamages));
+    targetChoiceButton = button;
+    targetChoiceReads = 0;
+    targetChoiceEP = confirm ? &sample : NULL;
+    observeEtherHandoff = 0;
+
+    u8 result = useAbility(ETHER_ACTOR, ETHER_CMD, ETHER_PAGE);
+    int failed = confirm
+        ? checkEtherConfirm(result, sample.epAtInput, *casterEP, savedDamages, savedIndex,
+                            expectedMask, expectedSlot)
+        : checkEtherAllyCancel(result, expectedMask, expectedSlot);
+    if (!failed && !confirm) {
+        printf("Story Ether ally picker: flags 0x%04x, mask 0x%04x, slot %u, %u cancel input\n",
+               flags, abilityTargetBitmask, abilitySelectedTarget, targetChoiceReads);
+    }
+
+    observeEtherHandoff = savedObserveHandoff;
+    targetChoiceEP = savedSample;
+    targetChoiceButton = savedButton;
+    targetChoiceReads = savedReads;
+    battleInputButton = savedInput;
+    memcpy(battleCurrentDamages, savedDamages, sizeof(savedDamages));
+    memcpy(targetsPerPriority, savedPriorities, sizeof(savedPriorities));
+    numValidTarget = savedTargetCount;
+    abilitySelectedTarget = savedSelected;
+    abilityTargetBitmask = savedMask;
+    *command = savedCommand;
+    *learned = savedLearned;
+    for (size_t i = 0; i < slotCount; i++) {
+        u8 slot = slots[i];
+        memcpy(&battleEntities.m0_entities[slot], &savedEntities[i], sizeof(savedEntities[i]));
+        battleVisualEntities[slot].m3_hidden = savedHidden[i];
+        apConfigArray[slot].m1_gearState = savedGear[i];
+    }
+    isBattleSlotFilled = savedFilled;
+    battleSoundRequests = savedSounds;
+    lastBattleSound = savedSound;
+    blinkMask = savedBlink;
+    previousBlinkMask = savedPreviousBlink;
+    cameraMask = savedCamera;
+    previousCameraMask = savedPreviousCamera;
+    battleG3 = savedCursor;
+    battleVar2 = savedVars;
+    battleVar1 = savedDisplay;
+
+    if (!failed && confirm) {
+        puts("Story Ether confirm: EP debit and unchanged damage queue checks passed");
+    }
+    return failed;
+}
+
 static int checkGearFuel(u16 fuel, const GearFuelTrace* trace) {
     const int admitted = fuel == GEAR_COST;
     CHECK(trace->count == (admitted ? 3u : 1u));
@@ -672,6 +837,97 @@ static int storyGearFuelBoundary(u16 fuel) {
     memcpy(targetsPerPriority, savedTargets, sizeof(savedTargets));
 
     if (!failed) printf("Story Gear at %u fuel: boundary checks passed\n", fuel);
+    return failed;
+}
+
+enum { GEAR_STORED_TARGET = 4, GEAR_CANCEL_INPUT = 5, GEAR_CANCEL_MENU = 0x10, GEAR_CANCEL_FUEL = 40 };
+
+static int checkGearCancel(s32 result, const sBattleVar1* display, const sBattleVar2* vars,
+                           const GearFuelTrace* events, const SelectorCancelTrace* cancel) {
+    CHECK(result == 0);
+    CHECK(cancel->jumpCancels == 1);
+    CHECK(cancel->cursorRemovals == 1);
+    CHECK(cancel->windowCleanups == 1);
+    CHECK(cancel->windowEntity == GEAR_ACTOR && cancel->windowMode == 1);
+    CHECK(vars->m2DD_currentActiveBattleMenu == GEAR_CANCEL_MENU);
+    CHECK(display->mA8_drawComboInput == 0);
+    CHECK(startCharacterJumpToEnemyVar0 == 1);
+    CHECK(display->m7C_hpDisplayDirty[GEAR_ACTOR] == 1);
+    CHECK(vars->m2E8_currentTarget == GEAR_TARGET);
+    CHECK(vars->m0_entityMenus[GEAR_ACTOR].m3C_currentTarget == GEAR_STORED_TARGET);
+    CHECK(vars->m2E9_targetConfirmed == 0);
+    CHECK(vars->m2E1_waitBeforeNextAttackInput == 0);
+    CHECK(vars->m2E7_gearAttackCount == 0);
+    CHECK(vars->m2D6_comboInputLength == 0);
+    CHECK(battleEntities.m0_entities[GEAR_ACTOR].mA4_gear.m38_fuel == GEAR_CANCEL_FUEL);
+    /* No sound, attack or fuel HUD event: the selector leaves without acting. */
+    CHECK(events->count == 0);
+    return 0;
+}
+
+static int storyGearSelectorCancel(void) {
+    sBattleVar1 display = {0};
+    sBattleVar2 vars = {0};
+    sBattle800c3e24 cursor = {0};
+    GearFuelTrace events = {0};
+    SelectorCancelTrace cancel = {0};
+    sBattleVar1* savedDisplay = battleVar1;
+    sBattleVar2* savedVars = battleVar2;
+    sBattle800c3e24* savedCursor = battleG3;
+    GearFuelTrace* savedEvents = gearFuelTrace;
+    SelectorCancelTrace* savedCancel = selectorCancelTrace;
+    u16* actorFuel = &battleEntities.m0_entities[GEAR_ACTOR].mA4_gear.m38_fuel;
+    u16 savedFuel = *actorFuel;
+    u8 savedTargetFlags = battleEntities.m0_entities[GEAR_TARGET].m15A_flags;
+    BattleBss_800D2C0A savedFuelCosts = D_800D2C0A;
+    u8 savedInput = battleInputButton, savedSoundGate = startCharacterJumpToEnemyVar0;
+    u8 savedAttackFlag = battleBssBlock.mA79;
+    u16 savedBlink = blinkMask, savedPreviousBlink = previousBlinkMask;
+    s32 savedCamera = cameraMask, savedPreviousCamera = previousCameraMask;
+    u8 savedTargets[sizeof(targetsPerPriority)];
+    memcpy(savedTargets, targetsPerPriority, sizeof(savedTargets));
+
+    battleVar1 = &display;
+    battleVar2 = &vars;
+    battleG3 = &cursor;
+    display.mA8_drawComboInput = 1;
+    display.mC6_isTargetSelectionCursorVisible = 1;
+    vars.m2D3_currentEntityTurn = GEAR_ACTOR;
+    vars.m2DD_currentActiveBattleMenu = GEAR_MENU;
+    vars.m2E8_currentTarget = GEAR_TARGET;
+    vars.m0_entityMenus[GEAR_ACTOR].m3C_currentTarget = GEAR_STORED_TARGET;
+    /* The zeroed fixture starts unconfirmed with no wait and an empty combo. */
+    battleInputButton = GEAR_CANCEL_INPUT;
+    memset(targetsPerPriority, 0xff, sizeof(targetsPerPriority));
+    targetsPerPriority[0] = GEAR_TARGET;
+    battleEntities.m0_entities[GEAR_TARGET].m15A_flags = 0;
+    /* Ordinary mode: not the deathblow-learning mode 4. */
+    D_800D2C0A = (BattleBss_800D2C0A){ .m0_fuelCosts = {0, GEAR_COST}, .m2A_mode = 0 };
+    *actorFuel = GEAR_CANCEL_FUEL;
+
+    gearFuelTrace = &events;
+    selectorCancelTrace = &cancel;
+    s32 result = handleGearMenuSelectEnemy(GEAR_ACTOR);
+    selectorCancelTrace = savedCancel;
+    gearFuelTrace = savedEvents;
+    int failed = checkGearCancel(result, &display, &vars, &events, &cancel);
+
+    battleVar1 = savedDisplay;
+    battleVar2 = savedVars;
+    battleG3 = savedCursor;
+    *actorFuel = savedFuel;
+    battleEntities.m0_entities[GEAR_TARGET].m15A_flags = savedTargetFlags;
+    D_800D2C0A = savedFuelCosts;
+    battleInputButton = savedInput;
+    startCharacterJumpToEnemyVar0 = savedSoundGate;
+    battleBssBlock.mA79 = savedAttackFlag;
+    blinkMask = savedBlink;
+    previousBlinkMask = savedPreviousBlink;
+    cameraMask = savedCamera;
+    previousCameraMask = savedPreviousCamera;
+    memcpy(targetsPerPriority, savedTargets, sizeof(savedTargets));
+
+    if (!failed) puts("Story Gear selector cancel: checks passed");
     return failed;
 }
 #endif
@@ -1258,6 +1514,7 @@ int main(int argc, char** argv) {
 #ifdef PLATFORM_PC
         CHECK(storyGearFuelBoundary(GEAR_COST) == 0);
         CHECK(storyGearFuelBoundary(GEAR_COST - 1) == 0);
+        CHECK(storyGearSelectorCancel() == 0);
 #endif
         CHECK(attackTargetHandoff() == 0);
 #ifdef PLATFORM_PC
@@ -1270,6 +1527,9 @@ int main(int argc, char** argv) {
         CHECK(itemTargetReopen() == 0);
         CHECK(storyEtherAdmission(ETHER_COST) == 0);
         CHECK(storyEtherAdmission(ETHER_COST - 1) == 0);
+        CHECK(storyEtherPicker(ETHER_CONFIRM_BUTTON, 0x1000, 0x0008, 3) == 0);
+        CHECK(storyEtherPicker(ETHER_CANCEL_BUTTON, 0x8000, 0x0004, 2) == 0);
+        CHECK(storyEtherPicker(ETHER_CANCEL_BUTTON, 0x0000, 0x0003, 0) == 0);
 #endif
 #endif
     }

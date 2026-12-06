@@ -69,6 +69,7 @@ static void advanceTo(double t) {
         memmove(&queue[0], &queue[1], sizeof queue[0] * (size_t)queued);
         fn(arg);
     }
+    /* A callback may have stepped beyond the outer deadline. */
     if (t > clockNow) {
         clockNow = t;
     }
@@ -84,6 +85,7 @@ static struct {
     uint32_t dataHash;
 } ints[512];
 static int intCount;
+static void (*onDataReady)(void);
 static int xaCount;
 static int xaLast[64];
 static double xaAt[64];
@@ -106,6 +108,11 @@ void cdInterrupt(int type, const uint8_t* response, int count) {
             ints[intCount].dataHash = hash;
         }
         intCount++;
+    }
+    if (type == CDI_DATAREADY && onDataReady) {
+        void (*callback)(void) = onDataReady;
+        onDataReady = NULL;
+        callback();
     }
 }
 
@@ -576,16 +583,46 @@ static void testReplayHold(void) {
     double due = holdUntil + 1.5 * P2; /* sector 62 */
     holdLba = 62;
     holdUntil = due + P2 / 3;
-    advanceTo(due + 2.5 * P2);
+    advanceTo(due + P2 + 1e-6);
     i = findInt(CDI_DATAREADY, due);
     EXPECTF(i >= 0 && ints[i].lba == 62 && CLOSE(ints[i].at, holdUntil), "short hold at %f", i >= 0 ? ints[i].at : -1);
     j = findInt(CDI_DATAREADY, holdUntil + 1e-9);
     EXPECTF(j >= 0 && ints[j].lba == 63 && CLOSE(ints[j].at, due + P2), "after a short hold at %f (want %f)",
           j >= 0 ? ints[j].at : -1, due + P2);
+    double nextDue = due + 2 * P2;
+    holdLba = 64;
+    holdUntil = nextDue + 10 * P2;
+    advanceTo(nextDue + 1e-6);
+    int delivered = 0;
+    for (int k = 0; k < intCount; k++)
+        delivered += ints[k].type == CDI_DATAREADY;
+    EXPECTF(delivered == 4 && lastDelivered() == 63, "only sectors 60 through 63 delivered at sector 64's deadline");
+
+    /* The held sector's release falls after the Pause write but before its ACK. */
+    advanceTo(holdUntil - ACK0 / 2);
+    int beforePause = intCount;
+    t = cmd(CDC_PAUSE, NULL, 0);
+    double ack = t + ACK0;
+    advanceTo(holdUntil + 1e-6);
+    EXPECTF(findInt(CDI_DATAREADY, nextDue) < 0 && intCount == beforePause,
+          "held sector stays silent before the Pause ACK");
+
+    advanceTo(ack + 1e-6);
+    EXPECTF(intCount == beforePause + 1 && ints[beforePause].type == CDI_ACKNOWLEDGE &&
+                CLOSE(ints[beforePause].at, ack) && (ints[beforePause].r[0] & CDS_READ),
+          "Pause acknowledges with READ set");
+
+    double complete = ack + P2 * (4.98 + 64 / 23853.0);
+    advanceTo(complete + 1e-6);
+    EXPECTF(intCount == beforePause + 2 && ints[beforePause + 1].type == CDI_COMPLETE &&
+                CLOSE(ints[beforePause + 1].at, complete) && !(ints[beforePause + 1].r[0] & CDS_READ),
+          "Pause completes with READ clear");
+
+    advanceTo(complete + P2 + 1e-6);
+    EXPECTF(intCount == beforePause + 2 && findInt(CDI_DATAREADY, nextDue) < 0 && lastDelivered() == 63,
+          "only the Pause ACK and completion followed sector 63");
     holdLba = -1;
     readyCallback = 0;
-    t = cmd(CDC_PAUSE, NULL, 0);
-    advanceTo(t + 0.2);
 }
 
 /* Setloc leaves the held callback pending. ReadN replaces the stream, and
@@ -648,6 +685,63 @@ static void testReplaceReplayHold(void) {
 
     holdLba = -1;
     readyCallback = 0;
+    t = cmd(CDC_PAUSE, NULL, 0);
+    advanceTo(t + 0.2);
+}
+
+static double callbackReadAt;
+
+static void replaceReadFromReady(void) {
+    double t = setloc(120);
+    double ack = t + ACK0 + 3 * ACK_PARAM;
+    advanceTo(ack + 1e-6);
+    int i = findInt(CDI_ACKNOWLEDGE, t);
+    EXPECTF(i >= 0 && CLOSE(ints[i].at, ack), "callback replacement Setloc acknowledge");
+    callbackReadAt = cmd(CDC_READN, NULL, 0);
+}
+
+/* ReadN from the held sector's ready callback cancels its queued successor. */
+static void testReplaceReadFromReplayCallback(void) {
+    setmode(0x80);
+    intCount = 0;
+    readyCallback = 1;
+    double t = setloc(60);
+    advanceTo(t + 0.01);
+    t = cmd(CDC_READN, NULL, 0);
+    double first = t + readLatency(60, 1);
+    holdLba = 60;
+    holdUntil = first + 10 * P2;
+    advanceTo(first + 1e-6);
+    EXPECTF(findInt(CDI_DATAREADY, t) < 0, "no INT1 at sector 60's nominal deadline");
+
+    callbackReadAt = -1;
+    onDataReady = replaceReadFromReady;
+    advanceTo(holdUntil);
+    EXPECTF(onDataReady == NULL && callbackReadAt > holdUntil && CLOSE(clockNow, callbackReadAt),
+          "the held sector's callback issues ReadN and the clock keeps the nested step");
+
+    double replacementFirst = callbackReadAt + readLatency(120 - 61, 0);
+    advanceTo(replacementFirst + 1e-6);
+    int ready[2] = {-1, -1};
+    int delivered = 0;
+    for (int k = 0; k < intCount; k++) {
+        if (ints[k].type == CDI_DATAREADY) {
+            if (delivered < 2) {
+                ready[delivered] = k;
+            }
+            delivered++;
+        }
+    }
+    EXPECTF(delivered == 2, "callback replacement delivers exactly two INT1s (%d)", delivered);
+    EXPECTF(ready[0] >= 0 && ints[ready[0]].lba == 60 && CLOSE(ints[ready[0]].at, holdUntil),
+          "held sector 60 arrives at release");
+    EXPECTF(ready[1] >= 0 && ints[ready[1]].lba == 120 && CLOSE(ints[ready[1]].at, replacementFirst),
+          "callback replacement sector 120 arrives on time");
+
+    onDataReady = NULL;
+    readyCallback = 0;
+    holdLba = -1;
+    holdUntil = 0;
     t = cmd(CDC_PAUSE, NULL, 0);
     advanceTo(t + 0.2);
 }
@@ -789,6 +883,7 @@ int main(void) {
     testXaRouting();
     testReplayHold();
     testReplaceReplayHold();
+    testReplaceReadFromReplayCallback();
     testSpeedup();
     testFlood();
     printf("%d checks, %d failed\n", checks, failures);

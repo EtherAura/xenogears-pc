@@ -66,7 +66,7 @@ static int checkCandidateStep(s32 expectedAltitude, s32 expectedAltitude2) {
     return 0;
 }
 
-static int checkProbe(int withFlags, int linked) {
+static int checkProbe(int withFlags, s32 expectedStatus) {
     sFieldScriptEntity actor = {
         .m8_currentWalkMeshTriangle = { 0 },
         .m10_walkmeshId = 0,
@@ -82,19 +82,18 @@ static int checkProbe(int withFlags, int linked) {
     if (withFlags) {
         status = updateEntityEventCode3Sub3Sub1(&actor.m30_stepVector, &actor.m20_position,
                                                &actor, edge, &hit, -1, &flags);
-        CHECK(flags == (linked ? 0x100u : 0u));
+        CHECK(flags == (expectedStatus == 0 ? 0x100u : 0u));
     } else {
         status = updateEntityEventCode3Sub4Sub1(&actor.m30_stepVector, &actor.m20_position,
                                                &actor, edge, &hit, -1);
     }
 
-    if (linked) {
-        CHECK(status == 0);
+    CHECK(status == expectedStatus);
+    if (expectedStatus == 0) {
         CHECK(hit.vx == 6 && hit.vz == 5);
         CHECK(edge[0].vx == -1 && edge[0].vy == -2 && edge[0].vz == -3 && edge[0].pad == -4);
         CHECK(edge[1].vx == -5 && edge[1].vy == -6 && edge[1].vz == -7 && edge[1].pad == -8);
     } else {
-        CHECK(status == -1);
         CHECK(edge[0].vx == 0 && edge[0].vy == 0 && edge[0].vz == 8);
         CHECK(edge[1].vx == 8 && edge[1].vy == 0 && edge[1].vz == 0);
     }
@@ -131,11 +130,17 @@ int main(void) {
         vertices[i].vy = 0;
     }
     triangles[1].mC_indexInWalkmeshData1 = 1;
+    CHECK(checkProbe(1, -1) == 0);
+    CHECK(checkProbe(0, -1) == 0);
+    triangles[0].m6_connectivity[1] = 1;
     CHECK(checkProbe(1, 0) == 0);
     CHECK(checkProbe(0, 0) == 0);
-    triangles[0].m6_connectivity[1] = 1;
-    CHECK(checkProbe(1, 1) == 0);
-    CHECK(checkProbe(0, 1) == 0);
+
+    /* Keep the edge linked and block the step only through the destination material. */
+    materialFlags[1] |= 0x800000;
+    int materialProbe = checkProbe(0, -1);
+    materialFlags[1] &= ~0x800000;
+    CHECK(materialProbe == 0);
 
     printf("fieldwalkmeshtest: selector and blocked/linked movement probe outputs passed (%d checks)\n", checks);
     return 0;

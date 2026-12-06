@@ -2255,6 +2255,7 @@ void gvkPresent(const GpuDisplay* d, uint32_t vblank) {
     }
     cpuResolveFlush();
     if (vk.device == VK_NULL_HANDLE) return;
+    pipelineCacheTick();
     vramFlushCpuWrites((VRect){0,0,VRAM_W-1,VRAM_H-1});
     endBatch();
     if (vk.env.stats) {
@@ -2446,6 +2447,7 @@ void gpuHostPoll(uint64_t now, double vblank, uint64_t available) {
 void gvkPresentMenu(const GpuDisplay* d, uint32_t vblank, const char* shot) {
     cpuResolveFlush();
     if (vk.device == VK_NULL_HANDLE) return;
+    pipelineCacheTick();
     gpuHostInvalidate();
     hiresGpuTimePause();
     endBatch();

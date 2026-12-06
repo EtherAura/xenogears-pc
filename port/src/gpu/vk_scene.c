@@ -162,10 +162,10 @@ static void sceneCompile(ScenePipelines* p) {
                                                  .stage = VK_SHADER_STAGE_COMPUTE_BIT, .pName = "main"};
     ci.stage.module = shaderModule(dofCompSpv, sizeof(dofCompSpv));
     ci.layout = vk.scene.dofLayout;
-    if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &p->dof) != VK_SUCCESS) p->dof = VK_NULL_HANDLE;
+    if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &p->dof) != VK_SUCCESS) p->dof = VK_NULL_HANDLE;
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     ci.stage.module = shaderModule(xgSpv_dof_composite_comp, sizeof(xgSpv_dof_composite_comp));
-    if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &p->dofComposite) != VK_SUCCESS)
+    if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &p->dofComposite) != VK_SUCCESS)
         p->dofComposite = VK_NULL_HANDLE;
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     /* The lighting (light.comp), and the passes that gained most from a
@@ -176,7 +176,7 @@ static void sceneCompile(ScenePipelines* p) {
      * a pass over every pixel of the copy as the composite, has one too. */
     ci.stage.module = shaderModule(lightCompSpv, sizeof(lightCompSpv));
     ci.layout = vk.scene.lightLayout;
-    if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &p->light) != VK_SUCCESS) p->light = VK_NULL_HANDLE;
+    if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &p->light) != VK_SUCCESS) p->light = VK_NULL_HANDLE;
     /* Compare specialised stages with the shared pipeline on the PowerVR.
      * The specialisation changes only which branch the driver compiles. */
     int separateLighting = envFlag("XG_EXPERIMENT_LIGHT_SPECIALIZE");
@@ -188,12 +188,12 @@ static void sceneCompile(ScenePipelines* p) {
         VkSpecializationInfo spec = {1, &entry, sizeof(pass), &pass};
         VkComputePipelineCreateInfo one = ci;
         one.stage.pSpecializationInfo = &spec;
-        if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &one, NULL, &p->lightOnly[pass]) != VK_SUCCESS)
+        if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &one, NULL, &p->lightOnly[pass]) != VK_SUCCESS)
             p->lightOnly[pass] = VK_NULL_HANDLE;
     }
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     ci.stage.module = shaderModule(xgSpv_light_pair_comp, sizeof(xgSpv_light_pair_comp));
-    if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &p->lightPair) != VK_SUCCESS)
+    if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &p->lightPair) != VK_SUCCESS)
         p->lightPair = VK_NULL_HANDLE;
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     /* [wide][coarse][unordered]: as the copy's own eight pipelines (gvkInit). */
@@ -1034,10 +1034,29 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
         }
     }
     if (range && composite && p->rangeMeasure) {
-        /* 'Keep contrast': the ends of the picture as shown, for the host to read when this context comes round. */
-        c.pass = LIGHT_RANGE;
+        /* 'Keep contrast': the ends of the picture as shown, for the host to read when this context comes round.
+         * Its bins are counted by 8 x 8 groups at once, each writing its own into this frame's span buffer, then
+         * added up by the one group that finds the ends (as the fog's colour, recordFog; light.comp pass 26: the
+         * same ends to the bit, xg-0jhe). A full buffer leaves the one group to count the whole grid, as before;
+         * XG_LIGHT_RANGE_GROUPS=0: always. */
+        enum { groups = 8, bytes = groups * groups * LIGHT_RANGE_GROUP_VEC4S * 16 };
+        static int grouped = -1;
+        if (grouped < 0) grouped = envFlagOr("XG_LIGHT_RANGE_GROUPS", 1);
+        LightConstants r = c;
+        r.pass = LIGHT_RANGE;
+        r.layerX = r.layerY = 0;
         lightPipeline(cmd, LIGHT_RANGE, &bound);
-        vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+        size_t at = (ctx->spanUsed + 15) & ~(size_t)15;
+        if (grouped && at > 0 && at + bytes <= SPAN_BYTES) {
+            ctx->spanUsed = at + bytes;
+            r.layerX = (int32_t)(at / 16);
+            r.layerY = 1;
+            vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(r), &r);
+            vkCmdDispatch(cmd, groups, groups, 1);
+            lightingPassBarrier(cmd);
+            r.layerY = 0;
+        }
+        vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(r), &r);
         vkCmdDispatch(cmd, 1, 1, 1);
         VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
                                .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,

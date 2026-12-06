@@ -167,6 +167,33 @@ class StateDiffTest(TestCase):
                 statecheck.state_diffs(before, after, build=None),
             )
 
+    def test_reordered_chunks(self):
+        """A pure swap of two chunks with the same per-tag payloads is still a difference: chunks pair by position,
+        so sorting them before comparing would make this pass silently."""
+        chunk = self.chunk
+        in_order = chunk(b"X", b"A") + chunk(b"Y", b"B")
+        swapped = chunk(b"Y", b"B") + chunk(b"X", b"A")
+        with TemporaryDirectory() as tmp:
+            reference = Path(tmp) / "reference.xgs"
+            control = Path(tmp) / "control.xgs"
+            reordered = Path(tmp) / "reordered.xgs"
+            reference.write_bytes(state_file(in_order, thumb=b"thumb", exact=b"", flags=0))
+            control.write_bytes(state_file(in_order, thumb=b"thumb", exact=b"", flags=0))
+            reordered.write_bytes(state_file(swapped, thumb=b"thumb", exact=b"", flags=0))
+
+            self.assertEqual(([], {}), statecheck.state_diffs(reference, control, build=None))
+
+            header, diffs = statecheck.state_diffs(reference, reordered, build=None)
+            self.assertEqual((["the chunk lists differ"], {"X": {0}, "Y": {0}}), (header, diffs))
+            self.assertEqual(
+                [
+                    "the chunk lists differ",
+                    "X: 1 bytes differ, first at +0x0",
+                    "Y: 1 bytes differ, first at +0x0",
+                ],
+                statecheck.describe_diffs(header, diffs),
+            )
+
 
 def exact_section(moment: bytes) -> bytes:
     """statefile.c exactPack's section around a moment's bytes (a header and a packed body)."""
@@ -349,6 +376,25 @@ class EngineDiffLogTest(TestCase):
 
             self.assertEqual(
                 f"invariants: line 2 of 2/2:\n    a: {a_world}\n    b: {b_world}",
+                engine_diff.log_diff(a, b, "invariants", tolerate=2),
+            )
+
+    def test_field_actor_id_stays_exact_with_tolerance(self):
+        with TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.log", Path(tmp) / "b.log"
+            a_field = "v 101 m 1 gs 0000000000000001 p 7 -12 4 -8"
+            b_field = "v 101 m 1 gs 0000000000000001 p 7 -11 3 -7"
+            a.write_text(a_field + "\n")
+            b.write_text(b_field + "\n")
+
+            self.assertIsNone(engine_diff.log_diff(a, b, "invariants", tolerate=2))
+
+            b_field = "v 101 m 1 gs 0000000000000001 p 8 -11 3 -7"
+            b.write_text(b_field + "\n")
+            self.assertEqual(
+                "invariants: line 1 of 1/1:\n"
+                "    a: v 101 m 1 gs 0000000000000001 p 7 -12 4 -8\n"
+                "    b: v 101 m 1 gs 0000000000000001 p 8 -11 3 -7",
                 engine_diff.log_diff(a, b, "invariants", tolerate=2),
             )
 

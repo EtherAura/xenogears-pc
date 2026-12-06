@@ -93,6 +93,46 @@ static void checkOverlapRelease(void) {
     }
 }
 
+static void checkHeldChordOnEnable(void) {
+    const unsigned shoulders[] = {R1, L1};
+    const int initialSaves = saves;
+    const int initialLoads = loads;
+    const int initialLastSlot = lastSlot;
+    const int initialOption = stateButtonsOn();
+
+    for (size_t i = 0; i < sizeof(shoulders) / sizeof(shoulders[0]); i++) {
+        const unsigned chord = SEL | shoulders[i];
+        const struct {
+            unsigned buttons;
+            int enabled, saves, loads;
+        } samples[] = {
+            {0,     0, 0, 0},
+            {chord, 0, 0, 0},
+            {chord, 1, 0, 0},
+            {SEL,   1, 0, 0},
+            {chord, 1, shoulders[i] == R1, shoulders[i] == L1},
+            {0,     1, 0, 0},
+        };
+
+        lastSlot = -1;
+        for (size_t j = 0; j < sizeof(samples) / sizeof(samples[0]); j++) {
+            const int previousSaves = saves;
+            const int previousLoads = loads;
+
+            if (stateButtonsOn() != samples[j].enabled) stateButtonsSet(samples[j].enabled);
+            statePad(samples[j].buttons);
+            CHECK(saves - previousSaves == samples[j].saves);
+            CHECK(loads - previousLoads == samples[j].loads);
+            if (samples[j].saves || samples[j].loads) CHECK(lastSlot == selectedSlot);
+        }
+    }
+
+    stateButtonsSet(initialOption);
+    saves = initialSaves;
+    loads = initialLoads;
+    lastSlot = initialLastSlot;
+}
+
 static void checkCurrentSlot(void) {
     const struct {
         unsigned buttons;
@@ -184,6 +224,9 @@ int main(void) {
     CHECK(!stateButtonsOn() && !statePadHoldsSelect());
     feed(SEL, 1); feed(SEL | R1, 2); feed(0, 1);
     CHECK(saves == 2 && loads == 2);
+
+    /* A chord held while shortcuts were off needs a new press after enabling. */
+    checkHeldChordOnEnable();
 
     /* Releasing only the shoulder lets the same chord fire again. */
     stateButtonsSet(1);

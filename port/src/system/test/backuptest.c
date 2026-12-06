@@ -64,6 +64,11 @@ int main(int argc, char** argv) {
     put(path, state, sizeof state);
     snprintf(path, sizeof path, "%s/empty.txt", from);
     put(path, "", 0);
+    /* The save folder's own cache/ is not a save (the Vulkan pipelines' cache); one further in is a file as any. */
+    snprintf(path, sizeof path, "%s/cache", from);
+    CHECK(SDL_CreateDirectory(path));
+    snprintf(path, sizeof path, "%s/cache/vulkan-pipelines.bin", from);
+    put(path, state, 4096);
 
     int files = -1;
     CHECK(backupWrite(from, zip, &files, why, sizeof why));
@@ -77,6 +82,8 @@ int main(int argc, char** argv) {
         snprintf(other, sizeof other, "%s/%s", to, names[i]);
         CHECK(same(path, other));
     }
+    snprintf(other, sizeof other, "%s/cache", to);
+    CHECK(!SDL_GetPathInfo(other, NULL)); /* (not in the archive, so not restored) */
 
     /* A damaged copy: one byte of the card changed. Nothing is written. */
     size_t n = 0;

@@ -1398,7 +1398,7 @@ VkPipeline createPipeline(const uint32_t* vs, size_t vsSize, const uint32_t* fs,
     gi.pDynamicState = &ds;
     gi.layout = vk.pipelineLayout;
     VkPipeline p = VK_NULL_HANDLE;
-    VkResult result=vkCreateGraphicsPipelines(vk.device,VK_NULL_HANDLE,1,&gi,NULL,&p);
+    VkResult result=vkCreateGraphicsPipelines(vk.device,pipelineCacheUse(),1,&gi,NULL,&p);
     if(!optional) { VK_CHECK(result); }
     else if(result!=VK_SUCCESS) {
         if(p!=VK_NULL_HANDLE)vkDestroyPipeline(vk.device,p,NULL);
@@ -1539,7 +1539,7 @@ static VkPipeline makeHiPipeline(const uint32_t* vs, size_t vsSize, const uint32
     gi.pDynamicState = &ds;
     gi.layout = shared ? hiShared.layout : vk.hiLayout;
     VkPipeline p = VK_NULL_HANDLE;
-    VkResult result=vkCreateGraphicsPipelines(vk.device,VK_NULL_HANDLE,1,&gi,NULL,&p);
+    VkResult result=vkCreateGraphicsPipelines(vk.device,pipelineCacheUse(),1,&gi,NULL,&p);
     if(!optional) { VK_CHECK(result); }
     else if(result!=VK_SUCCESS) {
         if(p!=VK_NULL_HANDLE)vkDestroyPipeline(vk.device,p,NULL);
@@ -2391,7 +2391,7 @@ static void hiDirectCoarseMake(void) {
         VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = vk.direct.copyLayout};
         ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
             .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = module, .pName = "main"};
-        VkResult result = vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &vk.direct.coarseCopy[depth]);
+        VkResult result = vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &vk.direct.coarseCopy[depth]);
         vkDestroyShaderModule(vk.device, module, NULL);
         if (result != VK_SUCCESS) {
             vkDestroyPipeline(vk.device, vk.direct.coarseCopy[depth], NULL);
@@ -2458,7 +2458,7 @@ static void hiDirectMake(void) {
             ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = module, .pName = "main"};
             ci.layout = vk.direct.copyLayout;
-            if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, pipeline) != VK_SUCCESS)
+            if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, pipeline) != VK_SUCCESS)
                 *pipeline = VK_NULL_HANDLE;
             vkDestroyShaderModule(vk.device, module, NULL);
         }
@@ -2483,7 +2483,7 @@ static void hiDirectMake(void) {
             .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT,
                       .module = module, .pName = "main"},
         };
-        if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &vk.direct.nativeCopy) != VK_SUCCESS)
+        if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &vk.direct.nativeCopy) != VK_SUCCESS)
             vk.direct.nativeCopy = VK_NULL_HANDLE;
         vkDestroyShaderModule(vk.device, module, NULL);
     }
@@ -2605,7 +2605,7 @@ static int orderedMake(void) {
     VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage=(VkPipelineShaderStageCreateInfo){.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=module,.pName="main"};
     ci.layout=vk.orderedResolveLayout;
-    VkResult result=vkCreateComputePipelines(vk.device,VK_NULL_HANDLE,1,&ci,NULL,&vk.orderedResolve);
+    VkResult result=vkCreateComputePipelines(vk.device,pipelineCacheUse(),1,&ci,NULL,&vk.orderedResolve);
     vkDestroyShaderModule(vk.device,module,NULL);
     if(result!=VK_SUCCESS)goto fail;
     /* The copies' opaque faces and fills beside the lists, where no tile pass draws them. */
@@ -2635,7 +2635,7 @@ int orderedDepthMake(void) {
     VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage=(VkPipelineShaderStageCreateInfo){.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=module,.pName="main"};
     ci.layout=vk.orderedResolveDepthLayout;
-    VkResult result=vkCreateComputePipelines(vk.device,VK_NULL_HANDLE,1,&ci,NULL,&vk.orderedResolveDepth);
+    VkResult result=vkCreateComputePipelines(vk.device,pipelineCacheUse(),1,&ci,NULL,&vk.orderedResolveDepth);
     vkDestroyShaderModule(vk.device,module,NULL);
     if(result!=VK_SUCCESS)vk.orderedResolveDepth=VK_NULL_HANDLE;
     /* The tile passes' own (tileHiDepthPass), where the copies take tile
@@ -5438,7 +5438,7 @@ static VkPipeline hiMsaaCompileResolve(int depth) {
     ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
         .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = module, .pName = "main"};
     VkPipeline pipeline = VK_NULL_HANDLE;
-    VkResult result = vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &pipeline);
+    VkResult result = vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &pipeline);
     vkDestroyShaderModule(vk.device, module, NULL);
     if (result == VK_SUCCESS) return pipeline;
     vkDestroyPipeline(vk.device, pipeline, NULL);
@@ -7136,6 +7136,7 @@ int gvkInit(void* sdlWindow) {
     if (!createDevice()) {
         return 0;
     }
+    pipelineCacheOpen(headless); /* every pipeline from here on is made through it */
 
     createVramImage(&vk.vram, &vk.vramMemory,
                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
@@ -7230,7 +7231,7 @@ int gvkInit(void* sdlWindow) {
     gvkSetOrderingMode(gpuOrderingMode());
     overlaysReady();
     ShaderChainDevice chain = {(void*)vkGetInstanceProcAddr, vk.instance, vk.physical, vk.device, NULL,
-                               chainCommands, chainSubmit, chainWaitIdle};
+                               chainCommands, chainSubmit, chainWaitIdle, pipelineCacheUse};
     shaderChainVulkanReady(&chain);
     texturePackSetGpu(1); /* whole pack images to the GPU, kept there (resPlace) */
     return 1;
@@ -7409,6 +7410,7 @@ void gvkShutdown(void) {
     vkDestroyImageView(vk.device, vk.wideView, NULL);
     vkDestroyImage(vk.device, vk.wide, NULL);
     vkFreeMemory(vk.device, vk.wideMemory, NULL);
+    pipelineCacheClose(vk.lost); /* (every thread that makes pipelines has ended) */
     vkDestroyDevice(vk.device, NULL);
     if (vk.surface != VK_NULL_HANDLE) {
         vkDestroySurfaceKHR(vk.instance, vk.surface, NULL);

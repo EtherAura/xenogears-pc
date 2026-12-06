@@ -53,6 +53,15 @@ void netplayFrame(unsigned local, unsigned* port1, unsigned* port2) {}
 void InitPAD(void*, s32, void*, s32);
 void StartPAD(void);
 void StopPAD(void);
+/* SDL's keyboard state, owned by the test: pad.c reads the keys through this
+ * definition, which the link takes before the SDL library's. Nothing is held
+ * unless the keyboard mode's live samples hold it (fixtureKeys). */
+static const bool noKeys[SDL_SCANCODE_COUNT];
+static const bool* fixtureKeys;
+const bool* SDLCALL SDL_GetKeyboardState(int* numkeys) {
+    if (numkeys != NULL) *numkeys = SDL_SCANCODE_COUNT;
+    return fixtureKeys != NULL ? fixtureKeys : noKeys;
+}
 static int checks;
 #define CHECK_DETAIL SDL_GetError()
 #include "test/check.h"
@@ -134,6 +143,45 @@ int main(int argc, char** argv) {
         CHECK(padKeyboardButtons(heldKeys) == 0x0040);
         padSetKey(5, 0, SDL_SCANCODE_V);
         CHECK(padKeyboardButtons(heldKeys) == 0x0020);
+
+        /* Live samples of the Battle arena's keyboard route, with no menu open
+         * and nothing but the keyboard: default Up stays held while the route
+         * goes to port 2 and back, and reaches only the port it is routed to. */
+        CHECK(padKey(0, 0) == SDL_SCANCODE_UP);
+        static bool liveKeys[SDL_SCANCODE_COUNT];
+        liveKeys[SDL_SCANCODE_UP] = true;
+        fixtureKeys = liveKeys;
+        const struct {
+            int route;
+            uint8_t port1[4];
+            int connected2;
+            uint8_t port2[4];
+        } routes[] = {
+            {0, {0x00, 0x41, 0xef, 0xff}, 0, {0xff}},
+            {1, {0x00, 0x41, 0xff, 0xff}, 1, {0x00, 0x41, 0xef, 0xff}},
+            {0, {0x00, 0x41, 0xef, 0xff}, 0, {0xff}},
+        };
+        uint8_t first[8], second[8];
+        InitPAD(first, sizeof(first), second, sizeof(second));
+        StartPAD();
+        for (size_t i = 0; i < SDL_arraysize(routes); i++) {
+            padSetKeyboardPort(routes[i].route);
+            memset(first, 0x5a, sizeof(first)); /* each sample writes a fresh packet */
+            memset(second, 0x5a, sizeof(second));
+            padVBlank();
+            printf("route %d sample %zu: port 1 %02x %02x %02x %02x, port 2 %02x %02x %02x %02x\n",
+                   routes[i].route, i + 1, first[0], first[1], first[2], first[3], second[0], second[1],
+                   second[2], second[3]);
+            CHECK(padKeyboardPort() == routes[i].route);
+            CHECK(memcmp(first, routes[i].port1, 4) == 0);
+            /* a disconnected port has only its status byte */
+            CHECK(memcmp(second, routes[i].port2, routes[i].connected2 ? 4 : 1) == 0);
+        }
+        padSetKeyboardPort(0);
+        StopPAD();
+        InitPAD(NULL, 0, NULL, 0);
+        liveKeys[SDL_SCANCODE_UP] = false;
+        fixtureKeys = NULL;
         printf("pad keyboard (%s): %d checks passed\n", argv[2], checks);
         return 0;
     }
@@ -144,7 +192,7 @@ int main(int argc, char** argv) {
         FILE* f = fopen(path, "w");
         const char* rows = "0 0080\n2 0000\n3 0040\n4 1020\n8 2000\n";
         if (script2)
-            rows = "0 0080\n3 0040\n";
+            rows = "0 0080\n3 0040\n7 0080\n8 0040\n";
         if (scriptDelayed)
             rows = "0 0080\n";
         CHECK(f != NULL && fputs(rows, f) >= 0 && fclose(f) == 0);
@@ -154,7 +202,7 @@ int main(int argc, char** argv) {
         /* port 2 from its own script (the Battle arena's player 2) */
         snprintf(path, sizeof(path), "%s/input2.pad", argv[1]);
         FILE* f = fopen(path, "w");
-        const char* rows = scriptDelayed ? "5 1020\n" : "0 1020\n6 0800\n";
+        const char* rows = scriptDelayed ? "5 1020\n" : "0 1020\n6 0800\n8 0000\n";
         CHECK(f != NULL && fputs(rows, f) >= 0 && fclose(f) == 0);
         testSetEnv("XG_PAD_SCRIPT2", path);
     }
@@ -370,6 +418,15 @@ int main(int argc, char** argv) {
                 buttons2 = ((unsigned)(uint8_t)~second[2] << 8) | (uint8_t)~second[3];
                 CHECK(buttons == samples[i].port1 && buttons2 == samples[i].port2);
             }
+            testVSyncCount = 7;
+            padVBlank();
+            CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0x7f);
+            CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xf7 && second[3] == 0xff);
+
+            testVSyncCount = 8;
+            padVBlank();
+            CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0xbf);
+            CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xff && second[3] == 0xff);
         } else {
             CHECK(buttons == 0x0080 && second[0] == 0xff);
             testVSyncCount = 1;
@@ -385,6 +442,16 @@ int main(int argc, char** argv) {
             padVBlank();
             buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
             CHECK(buttons == 0x1020);
+
+            testVSyncCount = 8;
+            padVBlank();
+            CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xdf && first[3] == 0xff);
+
+            /* Require a fresh packet from the final row after the script ends. */
+            memset(first, 0xff, 4);
+            testVSyncCount = 10;
+            padVBlank();
+            CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xdf && first[3] == 0xff);
         }
         printf("pad scripted isolation (%s): %d checks passed\n", argv[2], checks);
         SDL_Quit(); return 0;
@@ -497,6 +564,40 @@ int main(int argc, char** argv) {
         CHECK(first[0] == 0 && second[0] == 0);
         CHECK((first[2] & right) == right && (second[2] & right) == 0);
         neutral(xj);
+
+        /* Right stays active until both sources on the PlayStation pad release it. */
+        const struct {
+            const char* stage;
+            bool dpadRight;
+            Sint16 leftX;
+            uint8_t expectedHigh;
+        } rightSamples[] = {
+            {"neutral baseline",           false,     0, 0xff},
+            {"D-pad first: both held",      true,  20000, 0xdf},
+            {"D-pad first: stick only",     false, 20000, 0xdf},
+            {"D-pad first: both released",  false,     0, 0xff},
+            {"stick first: both held",      true,  20000, 0xdf},
+            {"stick first: D-pad only",     true,      0, 0xdf},
+            {"stick first: both released",  false,     0, 0xff},
+        };
+        const uint8_t neutralPacket[] = {0x00, 0x41, 0xff, 0xff};
+        for (size_t i = 0; i < SDL_arraysize(rightSamples); i++) {
+            CHECK(SDL_SetJoystickVirtualButton(pj, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, rightSamples[i].dpadRight));
+            CHECK(SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_LEFTX, rightSamples[i].leftX));
+            SDL_UpdateJoysticks();
+            padVBlank();
+
+            const uint8_t expectedFirst[] = {0x00, 0x41, rightSamples[i].expectedHigh, 0xff};
+            bool firstMatches = memcmp(first, expectedFirst, sizeof(expectedFirst)) == 0;
+            bool secondMatches = memcmp(second, neutralPacket, sizeof(neutralPacket)) == 0;
+            if (!firstMatches || !secondMatches) {
+                fprintf(stderr, "%s: first %02x %02x %02x %02x (expected 00 41 %02x FF), "
+                        "second %02x %02x %02x %02x (expected 00 41 FF FF)\n",
+                        rightSamples[i].stage, first[0], first[1], first[2], first[3],
+                        rightSamples[i].expectedHigh, second[0], second[1], second[2], second[3]);
+            }
+            CHECK(firstMatches && secondMatches);
+        }
         InitPAD(NULL, 0, NULL, 0);
         SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
     }

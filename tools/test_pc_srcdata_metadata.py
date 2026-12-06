@@ -246,6 +246,31 @@ class Plan(unittest.TestCase):
         for name in ("main.o.partial", "main.src.c", "main.srcsyms"):
             self.assertFalse((out / name).exists(), name)
 
+    def test_saved_plan_with_reordered_input_objects(self):
+        self.write_plan()
+        saved = self.plan.read_bytes()
+        objects = {path: path.read_bytes() for path in [self.gen, *self.objs]}
+        with disc_closed(self.root) as tried:
+            self.run_main("original", "--plan", str(self.plan))
+        self.assertEqual(tried, [])
+
+        out = self.root / "out" / "reordered-inputs"
+        self.assertFalse(out.exists())
+        reordered = [self.objs[1], self.objs[0], *self.objs[2:]]
+        with disc_closed(self.root) as tried, mock.patch.object(
+                pc_srcdata, "plan_strip", wraps=pc_srcdata.plan_strip) as strip:
+            with self.assertRaises(SystemExit) as e:
+                self.run_main(out.name, "--plan", str(self.plan), objs=reordered)
+
+        self.assertEqual(str(e.exception),
+                         f"pc_srcdata: plan {self.plan}: objects 3 are not this link's 3, in its order")
+        strip.assert_not_called()
+        self.assertEqual(tried, [])
+        self.assertEqual(self.plan.read_bytes(), saved)
+        for path, original in objects.items():
+            self.assertEqual(path.read_bytes(), original, str(path))
+        self.assertEqual(list(out.iterdir()), [])
+
     def test_object_and_section_refusals(self):
         doc = self.write_plan()
         secs = doc["objects"][0]["sections"]

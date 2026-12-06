@@ -1,6 +1,7 @@
 // Exercise the production Search page without a GPU.
 #include "../options.cpp"
 #include "imgui_impl_sdl3.h"
+#include <optional>
 
 extern "C" void startKernel() { abort(); } // The fixture never starts the game.
 
@@ -10,7 +11,9 @@ bool searchTestImportReady();
 int searchTestImportCount();
 void finishSearchTestImport();
 void shaderPresetRows();
+void resetSearchTestMenu();
 int searchTestMenuFrame(SDL_Window* window);
+int searchTestToggleFrame(SDL_Window* window);
 ImGuiID searchTestQueryId();
 }
 
@@ -35,7 +38,8 @@ void pushKey(SDL_Window* window, SDL_Scancode scancode, SDL_Keycode key,
     expect(SDL_PushEvent(&event), "queue SDL keyboard event");
 }
 
-void checkSearchShortcuts() {
+template <typename Check>
+void withMenuWindow(Check check) {
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
     const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
     expect(video, "initialize dummy SDL video");
@@ -54,7 +58,19 @@ void checkSearchShortcuts() {
         ImGui_ImplSDL3_InitForOther(window);
         ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
 
+        check(window);
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        ImGui::SetCurrentContext(previous);
+        SDL_DestroyWindow(window);
+    }
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
+
+void checkSearchShortcuts() {
+    withMenuWindow([](SDL_Window* window) {
         using namespace menu;
+        const ImGuiIO& io = ImGui::GetIO();
         searchTestMenuFrame(window);
         pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, true, SDL_KMOD_LCTRL);
         pushKey(window, SDL_SCANCODE_F, SDLK_F, true, SDL_KMOD_LCTRL);
@@ -96,12 +112,49 @@ void checkSearchShortcuts() {
 
         // Let the existing import probe exercise a fresh Search index.
         opt::opened(false);
-        ImGui_ImplSDL3_Shutdown();
-        ImGui::DestroyContext();
-        ImGui::SetCurrentContext(previous);
-        SDL_DestroyWindow(window);
-    }
-    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    });
+}
+
+void checkMenuReopen() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        // The settings store is in memory (XG_SETTINGS=none).
+        const char* keys[] = {"menu_mode", "menu_reopen"};
+        std::optional<std::string> previous[2];
+        for (int i = 0; i < 2; ++i) {
+            if (const char* value = settingsGet(keys[i])) previous[i] = value;
+        }
+        settingsSet("menu_mode", "full");
+        settingsSetInt("menu_reopen", 1);
+        resetSearchTestMenu();
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        expect(searchTestToggleFrame(window) == STATES, "fresh menu starts at States");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        searchTestToggleFrame(window);
+
+        // Two fresh R1 presses step through Cards to Display on the full arc.
+        for (int section : {CARDS, DISPLAY}) {
+            pushKey(window, SDL_SCANCODE_E, SDLK_E, true);
+            searchTestToggleFrame(window);
+            pushKey(window, SDL_SCANCODE_E, SDLK_E, false);
+            expect(searchTestToggleFrame(window) == section,
+                   section == CARDS ? "R1 selects Cards" : "Display is selected before closing");
+        }
+
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        expect(searchTestToggleFrame(window) == -1, "F1 closes the menu");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        expect(searchTestToggleFrame(window) == -1, "menu stays closed after F1 release");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        expect(searchTestToggleFrame(window) == DISPLAY, "F1 reopens at Display with menu_reopen=1");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        searchTestToggleFrame(window);
+        resetSearchTestMenu();
+        for (int i = 0; i < 2; ++i) {
+            if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+    });
 }
 
 #ifdef XG_UI_SEARCH_SHADER_PROBE
@@ -306,9 +359,10 @@ void checkSearch() {
     const int unavailableEdits = visibleShaderEdits(0);
     const int availableEdits = visibleShaderEdits(1);
     printf("Shader picture chain edits, compiler unavailable=%d available=%d\n", unavailableEdits, availableEdits);
-    // The lane tip selects the chain for the setting's current value and the
-    // disabled path field too. Only the available case takes the extra edit paths.
-    expect(unavailableEdits == 2 && availableEdits == 6, "visible Shader follows lane-tip compiler branches");
+    // Both branches select the chain for the setting value and path field.
+    // Compiler support adds Recommended's save-eligibility check, the preset
+    // status check and three selections in stateAndParams().
+    expect(unavailableEdits == 2 && availableEdits == 7, "visible Shader follows compiler branches");
     compilerAvailable = 0;
 #endif
 
@@ -365,13 +419,15 @@ int main(int argc, char** argv) {
         checkSearchShortcuts();
         checkSearch();
     }
-    // Run last so the scripted settings and shader state cannot affect Search.
+    // Run after Search so the scripted settings and shader state cannot affect its probes.
     checkMovieShader();
+    if (!movieOnly) checkMenuReopen();
 #else
     (void)argc;
     (void)argv;
     checkSearchShortcuts();
     checkSearch();
+    checkMenuReopen();
 #endif
 
     ImGui::DestroyContext();

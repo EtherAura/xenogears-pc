@@ -19,8 +19,10 @@
 #include <string.h>
 
 #include "cd/cd_internal.h"
+#include "pc_perfectworks.h"
 #include "system/gamedata.h"
 #include "system/modsig.h"
+#include "system/perfectworks.h"
 
 static int checks;
 #include "test/check.h"
@@ -140,7 +142,49 @@ static int save(const char* path) {
     return fclose(f) == 0 && ok;
 }
 
+static const unsigned char* noModuleBytes(const char* module, int dir, int file, unsigned* size, void* ctx) {
+    (void)module;
+    (void)dir;
+    (void)file;
+    (void)ctx;
+    *size = 0;
+    return NULL;
+}
+
+static int checkPerfectWorksSettings(void) {
+    perfectWorksDetect(noModuleBytes, NULL);
+    CHECK(!perfectWorksOnDisc());
+
+    /* Prime both caches with the defaults before changing either preference. */
+    CHECK(perfectWorksSetting());
+    CHECK(!perfectWorksFixesSetting());
+
+    perfectWorksSetFixes(1);
+    CHECK(perfectWorksFixesSetting());
+    CHECK(perfectWorksSetting());
+
+    perfectWorksSetSetting(0);
+    CHECK(!perfectWorksSetting());
+    CHECK(perfectWorksFixesSetting());
+
+    perfectWorksSetSetting(1);
+    CHECK(perfectWorksSetting());
+    CHECK(perfectWorksFixesSetting());
+    CHECK(!pcPerfectWorks(PW_FAST_TEXT));
+    CHECK(!pcPerfectWorksFixes());
+
+    perfectWorksSetFixes(0);
+    CHECK(!perfectWorksFixesSetting());
+    CHECK(perfectWorksSetting());
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    /* Keep settings in memory and ignore inherited Perfect Works overrides. */
+    CHECK(SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_SETTINGS", "none", true));
+    CHECK(SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_PERFECT_WORKS"));
+    CHECK(SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_PERFECT_WORKS_FIXES"));
+
     const char* dir = argc > 1 ? argv[1] : "build/pc/gamedata-fixtures";
     CHECK(SDL_CreateDirectory(dir));
     char path[1024], why[512], text[700];
@@ -219,6 +263,9 @@ int main(int argc, char** argv) {
     *ovlByte(COPY_AT + 1) ^= 0x10;
     memcpy(copied, retail, COPY_SIZE);
     CHECK(save(path) && portDataCheck(path, why, sizeof why) && !memcmp(copied, retail, COPY_SIZE));
+
+    if (checkPerfectWorksSettings())
+        return 1;
 
     printf("Game data on modified discs: %d checks passed\n", checks);
     return 0;

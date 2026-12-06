@@ -22,8 +22,14 @@ static const char lastKey[] = "present_shader_user_preset_2";
 static const char lastName[] = "Late Night";
 static const char shader[] = "# synthetic collection fixture\n";
 static const char startupSettings[] = "window_width=1234\nwindow_height = 768\r\n";
+static const char recoverySettings[] = "window_width=1234\n"
+    "fixture_broken\n"
+    "window_height=768\n";
 static const char blankPresetSettings[] = "present_shader_user_preset_0=\n"
-    "present_shader_user_preset_1=1\tLater\tlater.slangp\t\t0\n";
+    "present_shader_user_preset_1=1\tLater\tlater.slangp\t\t0\n"
+    "fixture_bool_true=YeS\n"
+    "fixture_bool_false=oFf\n"
+    "fixture_bool_unknown=maybe\n";
 static const char legacy[] = "# keep this comment\n"
     "window_width=1234\n"
     "present_shader=active.slangp\n"
@@ -284,16 +290,35 @@ int main(int argc, char** argv) {
         printf("shaderpresettest (startup CRLF): %d checks passed\n", checks);
         return 0;
     }
+    if (argc == 3 && strcmp(argv[2], "startup-ini-recovery") == 0) {
+        CHECK(SDL_setenv_unsafe("XG_SETTINGS", argv[1], 1) == 0);
+        CHECK(SDL_unsetenv_unsafe("XG_WINDOW_WIDTH") == 0);
+        CHECK(SDL_unsetenv_unsafe("XG_WINDOW_HEIGHT") == 0);
+        CHECK(SDL_unsetenv_unsafe("XG_FIXTURE_BROKEN") == 0);
+        CHECK(settingEquals("window_width", "1234"));
+        CHECK(settingEquals("window_height", "768"));
+        CHECK(settingsGet("fixture_broken") == NULL);
+        printf("shaderpresettest (startup INI recovery): %d checks passed\n", checks);
+        return 0;
+    }
     if (argc == 3 && strcmp(argv[2], "startup-blank-preset") == 0) {
         CHECK(SDL_setenv_unsafe("XG_SETTINGS", argv[1], 1) == 0);
         CHECK(SDL_unsetenv_unsafe("XG_PRESENT_SHADER_USER_PRESET_0") == 0);
         CHECK(SDL_unsetenv_unsafe("XG_PRESENT_SHADER_USER_PRESET_1") == 0);
         CHECK(SDL_unsetenv_unsafe("XG_PRESENT_SHADER_USER_PRESET_2") == 0);
+        CHECK(SDL_unsetenv_unsafe("XG_FIXTURE_BOOL_TRUE") == 0);
+        CHECK(SDL_unsetenv_unsafe("XG_FIXTURE_BOOL_FALSE") == 0);
+        CHECK(SDL_unsetenv_unsafe("XG_FIXTURE_BOOL_UNKNOWN") == 0);
 
         SettingsShaderPreset preset = {0};
         CHECK(settingsShaderPresetGet(0, &preset) == -1);
         CHECK(checkPreset(1, "Later", "later.slangp", "", 0) == 0);
         CHECK(settingsShaderPresetGet(2, &preset) == 0);
+        CHECK(settingsBool("fixture_bool_true", 0) == 1);
+        CHECK(settingsBool("fixture_bool_false", 1) == 0);
+        CHECK(settingEquals("fixture_bool_unknown", "maybe"));
+        CHECK(settingsBool("fixture_bool_unknown", 0) == 0);
+        CHECK(settingsBool("fixture_bool_unknown", 1) == 1);
         printf("shaderpresettest (startup blank preset): %d checks passed\n", checks);
         return 0;
     }
@@ -367,6 +392,15 @@ int main(int argc, char** argv) {
         CHECK(SDL_SaveFile(startupPath, blankPresetSettings, sizeof(blankPresetSettings) - 1));
         const char* blankPresetArgs[] = {argv[0], startupPath, "startup-blank-preset", NULL};
         child = SDL_CreateProcess(blankPresetArgs, false);
+        CHECK(child != NULL);
+        CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
+        SDL_DestroyProcess(child);
+
+        CHECK(SDL_snprintf(startupPath, sizeof(startupPath), "%s/startup-ini-recovery.ini", argv[1]) <
+              (int)sizeof(startupPath));
+        CHECK(SDL_SaveFile(startupPath, recoverySettings, sizeof(recoverySettings) - 1));
+        const char* recoveryArgs[] = {argv[0], startupPath, "startup-ini-recovery", NULL};
+        child = SDL_CreateProcess(recoveryArgs, false);
         CHECK(child != NULL);
         CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
         SDL_DestroyProcess(child);

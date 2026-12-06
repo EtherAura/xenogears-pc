@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import runpy
 import shutil
 import struct
 import subprocess
@@ -339,6 +340,28 @@ class BothEnginesTest(TestCase):
                 self.assertEqual([b.config for b in cs.resolve_builds(exe)],
                                  ["us-original", "us-enhanced", "jp-original", "jp-enhanced"])
                 inspect.assert_not_called()
+
+    def test_corpus_cli_reports_missing_readelf_during_installed_discovery(self):
+        with TemporaryDirectory() as t:
+            root = Path(t) / "install"
+            exe = put(root / "bin/xenogears", b"\x7fELF")
+            put(root / "share" / cs.PACKAGE / "xenogears.xgschema", schema_of("us"))
+            out = Path(t) / "corpus"
+            stderr = io.StringIO()
+            argv = [cs.__file__, str(root), str(out)]
+            with patch.object(sys, "argv", argv), contextlib.redirect_stderr(stderr), patch(
+                "state_schema.subprocess.run",
+                side_effect=FileNotFoundError(2, "No such file or directory", "readelf"),
+            ) as inspect:
+                with self.assertRaises(SystemExit) as exit_status:
+                    runpy.run_path(argv[0], run_name="__main__")
+
+            self.assertEqual(exit_status.exception.code, 1)
+            self.assertIn(f"state_corpus: {exe}:", stderr.getvalue())
+            self.assertRegex(stderr.getvalue(), "readelf is missing.*cannot determine.*regions")
+            self.assertNotIn("Traceback", stderr.getvalue())
+            inspect.assert_called_once_with(["readelf", "-SW", str(exe)], capture_output=True, text=True)
+            self.assertFalse(out.exists())
 
     def test_an_executable_with_both_schemas_beside_it(self):
         with TemporaryDirectory() as t:
@@ -837,6 +860,21 @@ class CheckLoadTest(TestCase):
         self.assertEqual((got.how, got.lines), ("converted", (2, 1)))
         self.assertEqual(got.problems, ["sweep: line 1 of 1/1: writer 'F 1001 0', reader 'F 1001 9'"])
 
+    def test_continuation_end_inclusive(self):
+        # the comparison ends at frame 1600 inclusive: its row is compared, the one after it is not
+        writer_sweep = "F 1001 0\nF 1600 1\n"
+        reader_sweep = "F 1001 0\nF 1600 1\nF 1601 8\n"
+        got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, reader_sweep)], writer_sweep=writer_sweep)
+        self.assertTrue(got.ok, got.problems)
+        self.assertEqual(got.problems, [])
+        self.assertEqual((got.how, got.lines), ("converted", (2, 2)))
+
+        reader_sweep = reader_sweep.replace("F 1600 1", "F 1600 9")
+        got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, reader_sweep)], writer_sweep=writer_sweep)
+        self.assertFalse(got.ok)
+        self.assertEqual((got.how, got.lines), ("converted", (2, 2)))
+        self.assertEqual(got.problems, ["sweep: line 2 of 2/2: writer 'F 1600 1', reader 'F 1600 9'"])
+
     def test_pass_from_a_release(self):
         # a release's slot read by another release names the writer's version (stateportable.c
         # statePortableWriter); the pre-flight of failed all 256 loads on this wording
@@ -903,6 +941,25 @@ class CheckLoadTest(TestCase):
         got = self.run_load(self.LOADED, inv="v 1001 m 1 gs 1\nv 1002 m 1 gs 9\n")
         self.assertEqual(len(got.problems), 1)
         self.assertIn("invariants: line 2", got.problems[0])
+
+    def test_retains_invariant_and_sweep_differences(self):
+        # one load differing in both: neither diagnostic may be dropped by an early exit or an overwrite
+        inv, sweep = "v 1001 m 1 gs 1\nv 1002 m 1 gs 2\n", "F 1001 0\n"
+        control = self.run_load(self.LOADED, inv=inv, runs=[(self.LOADED, 0, sweep)])
+        self.assertEqual(self.runs, 1)
+        self.assertTrue(control.ok, control.problems)
+        self.assertEqual(control.problems, [])
+        self.assertEqual((control.how, control.lines), ("converted", (2, 1)))
+
+        inv, sweep = inv.replace("v 1002 m 1 gs 2", "v 1002 m 1 gs 9"), sweep.replace("F 1001 0", "F 1001 9")
+        got = self.run_load(self.LOADED, inv=inv, runs=[(self.LOADED, 0, sweep)])
+        self.assertEqual(self.runs, 1)
+        self.assertFalse(got.ok)
+        self.assertEqual((got.how, got.lines), ("converted", (2, 1)))
+        self.assertCountEqual(got.problems, [
+            "invariants: line 2 of 2/2: writer 'v 1002 m 1 gs 2', reader 'v 1002 m 1 gs 9'",
+            "sweep: line 1 of 1/1: writer 'F 1001 0', reader 'F 1001 9'",
+        ])
 
     def test_own_build_raw_and_others_converted(self):
         raw = "state: Loaded slot 1 (Field 8)\n"
@@ -1417,6 +1474,38 @@ class GateTest(TestCase):
             self.assertCountEqual([call.args[2]["id"] for call in check_load.call_args_list], [
                 "us-original/field", "jp-original/field", "us-original/f2",
             ])
+
+    def test_explicit_case_filter_no_match(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            corpora = root / "corpora"
+            earlier = write_corpus(corpora, "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
+            builds = {"us-original": cs.Build("us", "original", root / "xenogears", None)}
+            with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")) as check_load:
+                result = state_compat.run(corpora, new_builds=builds, work=root / "w", quiet=True,
+                                          directions=("forward",), only=["field"])
+                # the same corpus and builds do dispatch when the selector matches
+                self.assertTrue(result.passed, result.line())
+                self.assertEqual([(call.args[1], call.args[2]["id"], call.kwargs["same_install"])
+                                  for call in check_load.call_args_list],
+                                 [(earlier, "us-original/field", False)])
+
+                check_load.reset_mock()
+                result = state_compat.run(corpora, new_builds=builds, work=root / "w", quiet=True,
+                                          directions=("forward",), only=["battle"])
+
+            # a selector that matches no record loads nothing and passes, neither falling back to every
+            # case nor failing as an empty load
+            check_load.assert_not_called()
+            self.assertEqual(result.earlier, ["v2026.12.0"])
+            self.assertEqual(result.loads, [])
+            self.assertEqual(result.errors, [])
+            summary = result.summary()
+            self.assertIs(summary["passed"], True)
+            self.assertEqual(summary["loads"], 0)
+            self.assertTrue(result.line().startswith(
+                "state-compat: 1 earlier canonical release (v2026.12.0): 0 forward and 0 backward loads, all pass ("),
+                result.line())
 
     def test_mixed_completed_results_summary(self):
         with TemporaryDirectory() as t:
