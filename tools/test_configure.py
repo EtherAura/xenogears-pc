@@ -296,24 +296,44 @@ class PadImageTests(unittest.TestCase):
 
 
 class NinjaGraphTests(unittest.TestCase):
+    def write_scene_ninja(self, root):
+        config = root / "config"
+        module_config = config / "us" / "scene.yaml"
+        module_config.parent.mkdir(parents=True)
+        module_config.write_text("segments: []\n")
+        (config / "build.yaml").write_text(
+            "default: {cc: cc1-test, cflags: '-G0', maspsx: ''}\n"
+        )
+        mod = configure.Module("us", "scene", "scene.bin", "0" * 40, 0, module_config)
+        (root / mod.build).mkdir(parents=True)
+        script = root / mod.linker_script
+        script.parent.mkdir(parents=True)
+        script.touch()
+
+        with patch.object(configure, "ROOT", root), patch.object(configure, "CONFIG", config):
+            configure.write_ninja(["us"], [mod])
+        return mod
+
+    def test_ninja_clean_preserves_manifest(self):
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            mod = self.write_scene_ninja(root)
+            manifest = root / "build.ninja"
+            scene_ok = root / mod.build / "scene.ok"
+            scene_ok.touch()
+
+            result = subprocess.run(
+                ["ninja", "-t", "clean"], cwd=root, capture_output=True, text=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(scene_ok.exists(), "ninja clean should remove scene.ok")
+            self.assertTrue(manifest.is_file(), "ninja clean should preserve build.ninja")
+
     def test_regeneration_tracks_module_config(self):
         with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
             root = Path(directory)
-            config = root / "config"
-            module_config = config / "us" / "scene.yaml"
-            module_config.parent.mkdir(parents=True)
-            module_config.write_text("segments: []\n")
-            (config / "build.yaml").write_text(
-                "default: {cc: cc1-test, cflags: '-G0', maspsx: ''}\n"
-            )
-            mod = configure.Module("us", "scene", "scene.bin", "0" * 40, 0, module_config)
-            (root / mod.build).mkdir(parents=True)
-            script = root / mod.linker_script
-            script.parent.mkdir(parents=True)
-            script.touch()
-
-            with patch.object(configure, "ROOT", root), patch.object(configure, "CONFIG", config):
-                configure.write_ninja(["us"], [mod])
+            self.write_scene_ninja(root)
             lines = (root / "build.ninja").read_text().splitlines()
 
         edges = [

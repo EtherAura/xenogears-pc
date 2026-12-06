@@ -1152,6 +1152,44 @@ void setupShopTotalNumber(u32 value) {
 }
 
 /* buy menu: pick quantities of the items on sale, confirm and pay */
+#ifdef PLATFORM_PC
+u8 canAddShopBuyItem(s32 row, s32 ownedCount) {
+    const u8* ids = gMenuContext->m1E30_shopItemIds;
+    const u8* kinds = gMenuContext->m1E60_shopItemKinds;
+    const u8* quantities = gMenuContext->m450_shop->m4654_buyQuantities;
+    u8 occupiedOrReserved[256] = {0};
+    s32 freeSlots = 0;
+    s32 i;
+
+    if (quantities[row] + 1 + ownedCount >= 100) {
+        return 0;
+    }
+    if (kinds[row] != 2 || ids[row] == 0) {
+        return 1;
+    }
+
+    for (i = 0; i < sizeof(gameState.m2026_inventory0Ids); i++) {
+        u8 id = gameState.m2026_inventory0Ids[i];
+        if (id == 0) {
+            freeSlots++;
+        } else {
+            occupiedOrReserved[id] = 1;
+        }
+    }
+
+    /* Rebuild reservations from the live cart so removing the last unit
+     * releases its slot and duplicate stock rows share a reservation. */
+    for (i = 0; i < sizeof(gMenuContext->m1E30_shopItemIds); i++) {
+        u8 id = ids[i];
+        if (kinds[i] == 2 && id != 0 && quantities[i] && !occupiedOrReserved[id]) {
+            occupiedOrReserved[id] = 1;
+            freeSlots--;
+        }
+    }
+    return occupiedOrReserved[ids[row]] || freeSlots > 0;
+}
+#endif
+
 u8 runShopBuyMenu(void) {
     u8 rowFlags[8];
     u8 loop = 1;
@@ -1303,7 +1341,11 @@ u8 runShopBuyMenu(void) {
             break;
         case 0:
             if (rowFlags[row]) {
+#ifdef PLATFORM_PC
+                if (canAddShopBuyItem(top + row, shopOwnedCount)) {
+#else
                 if (gMenuContext->m450_shop->m4654_buyQuantities[top + row] + 1 + shopOwnedCount < 100) {
+#endif
                     total += price;
                     newGold -= price;
                     redraw = 1;

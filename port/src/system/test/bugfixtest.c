@@ -588,6 +588,7 @@ static int testShopCursor(void) {
 
 #ifdef PLATFORM_PC
 u8 quoteShopBuyRow(s32 row, s32 gold, s32* price);
+u8 canAddShopBuyItem(s32 row, s32 ownedCount);
 void completeShopPurchase(u32 gold);
 void shop_completeShopSale(u32 gold, u8* ids, u8* counts, s32 count,
                            u8* invIds, u8* invCounts, u8* kinds, u8 fromInventory, u8 character);
@@ -685,6 +686,57 @@ static int runConsumablePurchase(MenuShop* shop) {
     return 0;
 }
 
+static int runConsumableSlotReservation(MenuShop* shop) {
+    enum { FIRST_ROW, SECOND_ROW, STACK_ROW, CONSUMABLE_KIND = 2,
+           FIRST_ID = 151, SECOND_ID = 152, STACK_ID = 17,
+           INVENTORY_SIZE = sizeof(gameState.m2026_inventory0Ids),
+           FREE_SLOT = INVENTORY_SIZE - 1, STACK_SLOT = STACK_ID - 1 };
+    u8* stockIds = gMenuContext->m1E30_shopItemIds;
+    u8* stockKinds = gMenuContext->m1E60_shopItemKinds;
+    u8* quantities = shop->m4654_buyQuantities;
+    u8* invIds = gameState.m2026_inventory0Ids;
+    u8* invCounts = gameState.m1F90_inventory0Counts;
+    GameState beforeAdmission;
+
+    memset(stockIds, 0, sizeof(gMenuContext->m1E30_shopItemIds));
+    memset(stockKinds, 0, sizeof(gMenuContext->m1E60_shopItemKinds));
+    memset(quantities, 0, sizeof(shop->m4654_buyQuantities));
+    stockIds[FIRST_ROW] = FIRST_ID;
+    stockIds[SECOND_ROW] = SECOND_ID;
+    stockIds[STACK_ROW] = STACK_ID;
+    stockKinds[FIRST_ROW] = stockKinds[SECOND_ROW] = stockKinds[STACK_ROW] = CONSUMABLE_KIND;
+    for (int i = 0; i < FREE_SLOT; i++) {
+        invIds[i] = i + 1;
+        invCounts[i] = 1;
+    }
+    invIds[FREE_SLOT] = invCounts[FREE_SLOT] = 0;
+    invCounts[STACK_SLOT] = 98;
+    gameState.m1924_gold = 100;
+    memcpy(&beforeAdmission, &gameState, sizeof(beforeAdmission));
+
+    CHECK(canAddShopBuyItem(FIRST_ROW, 0));
+    quantities[FIRST_ROW]++;
+    CHECK(!canAddShopBuyItem(SECOND_ROW, 0));
+    CHECK(canAddShopBuyItem(FIRST_ROW, 0));
+    quantities[FIRST_ROW]++;
+    CHECK(canAddShopBuyItem(STACK_ROW, 98));
+    quantities[STACK_ROW]++;
+    CHECK(!canAddShopBuyItem(STACK_ROW, 98));
+
+    quantities[FIRST_ROW]--;
+    CHECK(!canAddShopBuyItem(SECOND_ROW, 0));
+    quantities[FIRST_ROW]--;
+    CHECK(canAddShopBuyItem(SECOND_ROW, 0));
+    quantities[SECOND_ROW]++;
+    CHECK(memcmp(&gameState, &beforeAdmission, sizeof(gameState)) == 0);
+
+    completeShopPurchase(21);
+    CHECK(gameState.m1924_gold == 21);
+    CHECK(invIds[FREE_SLOT] == SECOND_ID && invCounts[FREE_SLOT] == 1);
+    CHECK(invIds[STACK_SLOT] == STACK_ID && invCounts[STACK_SLOT] == 99);
+    return 0;
+}
+
 static int testConsumablePurchase(void) {
     MenuShop shop = {0};
     GameState savedState = gameState;
@@ -698,6 +750,9 @@ static int testConsumablePurchase(void) {
     gMenuContext->m32A_soundEnabled = 0;
 
     int failed = runConsumablePurchase(&shop);
+    if (!failed) {
+        failed = runConsumableSlotReservation(&shop);
+    }
 
     memcpy(gMenuContext->m1E30_shopItemIds, savedStockIds, sizeof(savedStockIds));
     memcpy(gMenuContext->m1E60_shopItemKinds, savedStockKinds, sizeof(savedStockKinds));
