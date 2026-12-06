@@ -65,6 +65,14 @@ enum class SavedShaderResult { Missing, LoadFailed, Loaded };
 
 enum class SaveShaderResult { NoPicture, Rejected, WriteFailed, Saved };
 
+enum class DeleteShaderResult { Rejected, WriteFailed, Deleted };
+
+inline DeleteShaderResult deleteSavedShader(const char* name) {
+    int result = settingsShaderPresetDeleteAndSave(name);
+    if (result < 0) return DeleteShaderResult::WriteFailed;
+    return result ? DeleteShaderResult::Deleted : DeleteShaderResult::Rejected;
+}
+
 inline bool pictureShaderInUse() {
     shaderChainEdit(0);
     return shaderChainPath()[0] != '\0' && shaderChainPasses() > 0;

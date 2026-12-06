@@ -47,12 +47,13 @@ layout(push_constant) uniform Display {
     int osdScale;
     int osdStride;
     int osdBase;
-    int src;  // 0: VRAM; 1: the wide target; 2, 3: their hi-res copies; 4: a movie picture
+    int src;  // 0: VRAM; 1: wide target; 2, 3: their hi-res copies; 4: movie; 5: wide display strip
     int fill; // beside a 4:3 picture in a wide frame: 0 black, 1 blurred picture
     int picture; // the picture prepass's pixels: their first word in the span buffer (-1: none)
     int codes;   // its xbr codes (-1: none)
     int hdrHighlights;
     int tv;      // TV colour's block (port/src/gpu/tvcolor.h): its first word in the span buffer (-1: none)
+    ivec2 wideSize; // logical bounds of the enhanced wide source
 } pc;
 
 #ifdef PICTURE_PREPASS
@@ -85,7 +86,8 @@ uint byteAt(int x, int y, int n) {
 }
 
 uint copyPixel(ivec2 s) {
-    ivec2 size = pc.src == 2 ? imageSize(hiVram) : imageSize(hiWide);
+    if (pc.src == 5) return imageLoad(movieImg, s).r;
+    ivec2 size = pc.src == 2 ? imageSize(hiVram) : (pc.wideSize.x > 0 ? pc.wideSize : imageSize(hiWide));
     ivec2 a = (pc.disp.xy + s) % size;
     return pc.src == 2 ? imageLoad(hiVram, a).r : imageLoad(hiWide, a).r;
 }

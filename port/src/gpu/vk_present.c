@@ -138,8 +138,10 @@ extern int pcArenaBattleIntroHidden(void) __attribute__((weak));
 
 /* Optional presentation diagnostics. Queue acceptance alone does not
  * prove display progress. Record supported presentation-stage feedback and
- * sampled output hashes only when XG_PRESENT_TIMING_LOG names a file. */
+ * sampled output hashes only when XG_PRESENT_TIMING_LOG names a file.
+ * XG_PRESENT_TIMING_NO_HASH omits pixel readback when measuring pacing. */
 int timingEnabled;
+static int timingSamples;
 #if defined(VK_EXT_present_timing) && defined(VK_KHR_present_id2)
 static VkPresentStageFlagsEXT timingStages;
 static uint64_t timingDomain,timingId;
@@ -384,6 +386,19 @@ void presentDrain(void) {
     while(asyncPresent.done!=asyncPresent.queued)SDL_WaitCondition(asyncPresent.changed,asyncPresent.lock);
     SDL_UnlockMutex(asyncPresent.lock);presentCollect();
 }
+/* A native frame can keep its picture if the FIFO worker is about to
+ * return a buffer. Bound the wait so a blocked compositor cannot stop play. */
+static int presentWaitForCopy(void) {
+    if (!asyncPresent.thread) return 0;
+    SDL_LockMutex(asyncPresent.lock);
+    if (asyncPresent.collected == asyncPresent.done && asyncPresent.done < asyncPresent.queued)
+        SDL_WaitConditionTimeout(asyncPresent.changed, asyncPresent.lock, 8);
+    int ready = asyncPresent.collected < asyncPresent.done;
+    SDL_UnlockMutex(asyncPresent.lock);
+    if (ready) presentCollect();
+    return ready;
+}
+
 static int presentEnqueue(uint64_t timing,PresentCopy* copy) {
     /* Eligibility is fixed once the frame has reserved its copy slot. */
     if(!copy || asyncPresent.disabled)return 0;
@@ -418,17 +433,33 @@ void presentShutdown(void) {
  * an acquired display image. A separate queue waits and copies that picture
  * byte-for-byte into the swapchain. Each slot owns its semaphores and image
  * until its copy fence completes; none of those waits owns a game context. */
+typedef struct {
+    int32_t quarter;
+    float whiteLevel;
+    float highlightRange;
+} OutputConstants;
+
+static void recordOutputPass(VkCommandBuffer cmd, VkImageView target, VkDescriptorSet source,
+                             VkPipeline pipeline, int w, int h, const OutputConstants* output);
+
 struct PresentCopy {
     VkImage image;VkDeviceMemory memory;VkImageView view;
     VkSemaphore acquired, rendered;VkCommandBuffer cmd;VkFence fence;
     int w,h,submitted;VkFormat format;uint64_t ticket;HostBuffer samples;size_t sampleBytes;
+    int system, compactHdr;
+    VkCommandBuffer hdrCmd;
+    VkDescriptorSet hdrSource;
+    OutputConstants hdr;
 };
 #define PRESENT_COPY_SLOTS 4
 static struct {
-    VkCommandPool pool;
+    VkCommandPool pool, hdrPool;
     PresentCopy slots[PRESENT_COPY_SLOTS];
     int disabled, limit;
     uint64_t slowAcquireNs;
+    uint64_t residencyRetryNs;
+    uint64_t budgetCheckNs;
+    int budgetLimited;
     int fifoFallback;
 } copyPresent;
 static int presentCopyAvailable(void) {
@@ -457,6 +488,37 @@ static int bufferedPresentation(void) {
     return vk.copyPresent && vk.presentQueue && hostPresent.realtime && speedupEnabled() && interpolationEnabled() &&
         presentationRate()>0 && !asyncPresent.disabled && !copyPresent.disabled;
 }
+static int presentCopyReady(const PresentCopy* p) {
+    return (!p->ticket || asyncPresent.collected >= p->ticket) &&
+        (!p->submitted || vkGetFenceStatus(vk.device, p->fence) == VK_SUCCESS);
+}
+
+static int compactHdrPresentation(void);
+
+/* Let the scene take the spare pictures' memory while the budget is
+ * tight, without touching queued work. A compact picture uses 4 bytes per pixel. */
+static int presentCopyBudget(int limit) {
+    if (limit <= 2 || !vk.hdrActive || !vk.memoryBudget) return limit;
+    uint64_t now = SDL_GetTicksNS();
+    if (now >= copyPresent.budgetCheckNs) {
+        unsigned pixelBytes = compactHdrPresentation() ? 4 : 8;
+        VkDeviceSize onePicture = (VkDeviceSize)vk.swapchainExtent.width * vk.swapchainExtent.height * pixelBytes;
+        copyPresent.budgetCheckNs = now + UINT64_C(1000000000);
+        int fill = deviceHeapPercent(onePicture);
+        if (fill > 0) copyPresent.budgetLimited = fill >= (copyPresent.budgetLimited ? 85 : 95);
+    }
+    if (!copyPresent.budgetLimited) return limit;
+    for (int i = 2; i < PRESENT_COPY_SLOTS; i++) {
+        PresentCopy* p = &copyPresent.slots[i];
+        if (!p->image || !presentCopyReady(p)) continue;
+        destroyImage(&p->image, &p->memory, &p->view);
+        destroyHostBuffer(&p->samples);
+        p->sampleBytes = 0;
+        p->system = p->submitted = 0;
+    }
+    return 2;
+}
+
 static PresentCopy* presentCopySlot(int limit) {
     if(!copyPresent.pool) {
         VkCommandPoolCreateInfo pool={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
@@ -474,46 +536,157 @@ static PresentCopy* presentCopySlot(int limit) {
             VK_CHECK(vkCreateSemaphore(vk.device,&sem,NULL,&p->acquired));VK_CHECK(vkCreateSemaphore(vk.device,&sem,NULL,&p->rendered));
         }
     }
+    limit = presentCopyBudget(limit);
     if (copyPresent.limit && copyPresent.limit < limit) limit = copyPresent.limit;
+    PresentCopy* fallback = NULL;
     for(unsigned i=0;i<(unsigned)limit;i++) {
         PresentCopy* p=&copyPresent.slots[i];
-        if(p->ticket && asyncPresent.collected<p->ticket)continue;
-        if(p->submitted && vkGetFenceStatus(vk.device,p->fence)!=VK_SUCCESS)continue;
+        if (!presentCopyReady(p)) continue;
         p->submitted=0;
+        if (p->system) {
+            if (!fallback) fallback = p;
+            continue;
+        }
         return p;
     }
-    return NULL;
+    return fallback;
 }
+static void destroyRotationTarget(void);
+
+static int compactHdrPresentation(void) {
+    return vk.hdrActive && vk.graphicsPresentQueue && !envFlag("XG_VK_NO_COMPACT_HDR");
+}
+
+/* Scene targets reuse their storage throughout the frame. Let them
+ * allocate before rebuilding a redundant buffered picture. */
+int presentReleaseSpare(void) {
+    if (!vk.copyPresent || !compactHdrPresentation()) return 0;
+    int keep = vk.rotImage || copyPresent.slots[2].image ? 2 : 1;
+    if (keep == 1 && !copyPresent.slots[1].image) return 0;
+    deviceIdle(DEVICE_IDLE_FLUSH);
+    destroyRotationTarget();
+    for (int i = keep; i < PRESENT_COPY_SLOTS; i++) {
+        PresentCopy *slot = &copyPresent.slots[i];
+        destroyImage(&slot->image, &slot->memory, &slot->view);
+        destroyHostBuffer(&slot->samples);
+        slot->sampleBytes = 0;
+        slot->system = slot->submitted = 0;
+    }
+    copyPresent.budgetLimited = 1;
+    copyPresent.budgetCheckNs = SDL_GetTicksNS() + UINT64_C(5000000000);
+    gpuLog("vulkan: released spare HDR pictures for scene rendering");
+    return 1;
+}
+
 static int presentCopyImage(PresentCopy* p,int w,int h) {
-    if(p->image && p->w==w && p->h==h && p->format==vk.swapchainFormat)return 1;
-    destroyImage(&p->image,&p->memory,&p->view);
+    int compact = compactHdrPresentation();
+    VkFormat format = compact ? vk.presentFormat : vk.swapchainFormat;
+    int matching = p->image && p->w == w && p->h == h && p->format == format && p->compactHdr == compact &&
+                   !(compact && p->samples.buffer && !vk.timingSwapchainReadback);
+    if (matching) {
+        if (!p->system) return 1;
+        uint64_t now = SDL_GetTicksNS();
+        if (now < copyPresent.residencyRetryNs) return 1;
+        copyPresent.residencyRetryNs = now + UINT64_C(5000000000);
+    } else {
+        destroyImage(&p->image, &p->memory, &p->view);
+    }
+    VkImage target = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkImageView targetView = VK_NULL_HANDLE;
+    int system = 0;
     VkImageCreateInfo image={.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,
-        .format=vk.swapchainFormat,.extent={w,h,1},.mipLevels=1,.arrayLayers=1,.samples=VK_SAMPLE_COUNT_1_BIT,
-        .tiling=VK_IMAGE_TILING_OPTIMAL,.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+        .format=format,.extent={w,h,1},.mipLevels=1,.arrayLayers=1,.samples=VK_SAMPLE_COUNT_1_BIT,
+        .tiling=VK_IMAGE_TILING_OPTIMAL,
+        .usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
         .sharingMode=VK_SHARING_MODE_EXCLUSIVE,.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED};
     uint32_t families[2]={vk.queueFamily,vk.copyFamily};
-    if(vk.queueFamily!=vk.copyFamily) { image.sharingMode=VK_SHARING_MODE_CONCURRENT;image.queueFamilyIndexCount=2;image.pQueueFamilyIndices=families; }
-    if(vkCreateImage(vk.device,&image,NULL,&p->image)!=VK_SUCCESS)goto failed;
-    VkMemoryRequirements req;vkGetImageMemoryRequirements(vk.device,p->image,&req);
+    if (compact) {
+        image.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    } else if(vk.queueFamily!=vk.copyFamily) {
+        image.sharingMode=VK_SHARING_MODE_CONCURRENT;image.queueFamilyIndexCount=2;image.pQueueFamilyIndices=families;
+    }
+    VkResult result = vkCreateImage(vk.device, &image, NULL, &target);
+    if (result != VK_SUCCESS) goto failed;
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(vk.device, target, &req);
     VkMemoryAllocateInfo alloc={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=req.size,
         .memoryTypeIndex=findMemory(req.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,0)};
-    if(vkAllocateMemory(vk.device,&alloc,NULL,&p->memory)!=VK_SUCCESS)goto failed;
-    if(vkBindImageMemory(vk.device,p->image,p->memory,0)!=VK_SUCCESS)goto failed;
-    VkImageViewCreateInfo view={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,.image=p->image,
-        .viewType=VK_IMAGE_VIEW_TYPE_2D,.format=vk.swapchainFormat,.subresourceRange=colorRange};
-    if(vkCreateImageView(vk.device,&view,NULL,&p->view)!=VK_SUCCESS)goto failed;
-    p->w=w;p->h=h;p->format=vk.swapchainFormat;
+    result = vkAllocateMemory(vk.device, &alloc, NULL, &memory);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !matching && p - copyPresent.slots < 2) {
+        /* Keep two slots so the next picture can render while the worker
+         * copies the previous one. Larger pools use device-local memory. */
+        for (uint32_t i = 0; i < vk.memProps.memoryTypeCount; i++) {
+            if (!(req.memoryTypeBits & (1u << i)) ||
+                (vk.memProps.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) continue;
+            alloc.memoryTypeIndex = i;
+            result = vkAllocateMemory(vk.device, &alloc, NULL, &memory);
+            if (result == VK_SUCCESS) {
+                system = 1;
+                copyPresent.residencyRetryNs = SDL_GetTicksNS() + UINT64_C(5000000000);
+                gpuLog("vulkan: buffering final picture %td in system memory", p - copyPresent.slots + 1);
+                break;
+            }
+        }
+    }
+    if (result != VK_SUCCESS) goto failed;
+    result = vkBindImageMemory(vk.device, target, memory, 0);
+    if (result != VK_SUCCESS) goto failed;
+    VkImageViewCreateInfo view={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,.image=target,
+        .viewType=VK_IMAGE_VIEW_TYPE_2D,.format=format,.subresourceRange=colorRange};
+    result = vkCreateImageView(vk.device, &view, NULL, &targetView);
+    if (result != VK_SUCCESS) goto failed;
+    destroyImage(&p->image, &p->memory, &p->view);
+    p->image = target;
+    p->memory = memory;
+    p->view = targetView;
+    p->system = system;
+    if (compact) {
+        if (!copyPresent.hdrPool) {
+            VkCommandPoolCreateInfo create = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+                .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = vk.queueFamily};
+            VK_CHECK(vkCreateCommandPool(vk.device, &create, NULL, &copyPresent.hdrPool));
+            VkCommandBuffer commands[PRESENT_COPY_SLOTS];
+            VkCommandBufferAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                .commandPool = copyPresent.hdrPool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+                .commandBufferCount = PRESENT_COPY_SLOTS};
+            VK_CHECK(vkAllocateCommandBuffers(vk.device, &alloc, commands));
+            for (unsigned i = 0; i < PRESENT_COPY_SLOTS; i++) copyPresent.slots[i].hdrCmd = commands[i];
+        }
+        if (!p->hdrSource) {
+            VkDescriptorSetAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                .descriptorPool = vk.rotPool, .descriptorSetCount = 1, .pSetLayouts = &vk.rotSetLayout};
+            VK_CHECK(vkAllocateDescriptorSets(vk.device, &alloc, &p->hdrSource));
+        }
+        VkDescriptorImageInfo source = {vk.rotSampler, p->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet write = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = p->hdrSource, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .pImageInfo = &source};
+        vkUpdateDescriptorSets(vk.device, 1, &write, 0, NULL);
+    }
+    if (matching) {
+        /* This successful move need not delay recovery of the other slot.
+         * The periodic budget check controls the extra slots separately. */
+        copyPresent.residencyRetryNs = 0;
+        copyPresent.limit = 0;
+        gpuLog("vulkan: final picture %td returned to device memory", p - copyPresent.slots + 1);
+        return 1;
+    }
+    p->w=w;p->h=h;p->format=format;
+    p->compactHdr = compact;
     destroyHostBuffer(&p->samples);p->sampleBytes=0;
-    if(timingEnabled) {
-        p->sampleBytes=(size_t)w*16*(h<2?h:2)*4;
-        createHostBuffer(&p->samples,p->sampleBytes,VK_BUFFER_USAGE_TRANSFER_DST_BIT,1);
+    if (timingEnabled && timingSamples && (!compact || vk.timingSwapchainReadback)) {
+        const size_t texelBytes = vk.swapchainFormat == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4;
+        p->sampleBytes=(size_t)w*16*(h<2?h:2)*texelBytes;
+        tryHostBufferMemory(&p->samples, p->sampleBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1, 1);
     }
     return 1;
 failed:
-    destroyImage(&p->image,&p->memory,&p->view);
+    destroyImage(&target, &memory, &targetView);
+    if (matching) return 1;
     int prefix=(int)(p-copyPresent.slots);
     if(prefix>0 && copyPresent.slots[0].image && copyPresent.slots[0].w==w && copyPresent.slots[0].h==h &&
-        copyPresent.slots[0].format==vk.swapchainFormat) {
+        copyPresent.slots[0].format==format) {
         copyPresent.limit=prefix;
         gpuWarnOnce("present-copy-limit","vulkan: using %d buffered pictures under graphics-memory pressure",prefix);
         return -1;
@@ -528,34 +701,60 @@ failed:
         destroyHostBuffer(&slot->samples);slot->sampleBytes=0;
     }
     copyPresent.disabled=1;
-    gpuWarnOnce("present-copy-memory","vulkan: final-picture buffering unavailable; using direct presentation");return 0;
+    gpuWarnOnce("present-copy-memory", "vulkan: final-picture buffering unavailable (%dx%d, format %d, result %d); using direct presentation",
+                w, h, (int)format, (int)result);
+    return 0;
 }
 static void presentCopySubmit(PresentCopy* p,uint32_t index) {
-    VK_CHECK(vkResetCommandBuffer(p->cmd,0));
+    VkCommandBuffer cmd = p->compactHdr ? p->hdrCmd : p->cmd;
+    VkQueue queue = p->compactHdr ? vk.presentQueue : vk.copyQueue;
+    VK_CHECK(vkResetCommandBuffer(cmd,0));
     VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    VK_CHECK(vkBeginCommandBuffer(p->cmd,&begin));
-    imageBarrier(p->cmd,vk.swapchainImages[index],VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,0,VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    VkImageCopy region={.srcSubresource=colorLayers,.dstSubresource=colorLayers,.extent={p->w,p->h,1}};
-    vkCmdCopyImage(p->cmd,p->image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,vk.swapchainImages[index],
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&region);
-    imageBarrier(p->cmd,vk.swapchainImages[index],VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-        VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_2_NONE,0);
+    VK_CHECK(vkBeginCommandBuffer(cmd,&begin));
+    if (p->compactHdr) {
+        imageBarrier(cmd, vk.swapchainImages[index], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                     VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        recordOutputPass(cmd, vk.swapchainViews[index], p->hdrSource, vk.hdrPipeline, p->w, p->h, &p->hdr);
+        imageBarrier(cmd, vk.swapchainImages[index], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                     p->samples.buffer ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                     p->samples.buffer ? VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT : VK_PIPELINE_STAGE_2_NONE,
+                     p->samples.buffer ? VK_ACCESS_2_TRANSFER_READ_BIT : 0);
+    } else {
+        imageBarrier(cmd,vk.swapchainImages[index],VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,0,VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        VkImageCopy region={.srcSubresource=colorLayers,.dstSubresource=colorLayers,.extent={p->w,p->h,1}};
+        vkCmdCopyImage(cmd,p->image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,vk.swapchainImages[index],
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&region);
+        imageBarrier(cmd,vk.swapchainImages[index],VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_2_NONE,0);
+    }
     if(p->samples.buffer) {
         VkBufferImageCopy regions[16];int rows=p->h<2?p->h:2;
-        for(int i=0;i<16;i++)regions[i]=(VkBufferImageCopy){.bufferOffset=(VkDeviceSize)i*p->w*rows*4,
+        VkDeviceSize stripBytes = p->sampleBytes / 16;
+        for(int i=0;i<16;i++)regions[i]=(VkBufferImageCopy){.bufferOffset=(VkDeviceSize)i*stripBytes,
             .imageSubresource=colorLayers,.imageOffset={0,(p->h-rows)*(i+1)/17,0},.imageExtent={p->w,rows,1}};
-        vkCmdCopyImageToBuffer(p->cmd,p->image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,p->samples.buffer,16,regions);
-        hostReadBarrier(p->cmd);
+        VkImage sampled = p->compactHdr ? vk.swapchainImages[index] : p->image;
+        vkCmdCopyImageToBuffer(cmd, sampled, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, p->samples.buffer, 16, regions);
+        if (p->compactHdr) {
+            imageBarrier(cmd, sampled, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                         VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_2_NONE, 0);
+        }
+        hostReadBarrier(cmd);
     }
-    VK_CHECK(vkEndCommandBuffer(p->cmd));VK_CHECK(vkResetFences(vk.device,1,&p->fence));
+    VK_CHECK(vkEndCommandBuffer(cmd));VK_CHECK(vkResetFences(vk.device,1,&p->fence));
     VkSemaphore waits[2]={p->acquired,p->rendered};
-    VkPipelineStageFlags stages[2]={VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT};
+    VkPipelineStageFlags stages[2] = {VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT};
+    if (p->compactHdr) {
+        stages[0] = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        stages[1] |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    }
     VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.waitSemaphoreCount=2,.pWaitSemaphores=waits,
-        .pWaitDstStageMask=stages,.commandBufferCount=1,.pCommandBuffers=&p->cmd,
+        .pWaitDstStageMask=stages,.commandBufferCount=1,.pCommandBuffers=&cmd,
         .signalSemaphoreCount=1,.pSignalSemaphores=&vk.presented[index]};
-    VK_CHECK(vkQueueSubmit(vk.copyQueue,1,&submit,p->fence));p->submitted=1;
+    VK_CHECK(vkQueueSubmit(queue,1,&submit,p->fence));p->submitted=1;
 }
 static VkResult presentCopyWorker(PresentCopy* p,VkSwapchainKHR swapchain,uint32_t* index,uint64_t timing) {
     VkResult r=vkAcquireNextImageKHR(vk.device,swapchain,UINT64_C(50000000),p->acquired,VK_NULL_HANDLE,index);
@@ -567,6 +766,9 @@ static VkResult presentCopyWorker(PresentCopy* p,VkSwapchainKHR swapchain,uint32
          * signal it. */
         VkResult ready=vkWaitForFences(vk.device,1,&p->fence,VK_TRUE,UINT64_MAX);
         if(ready!=VK_SUCCESS)return ready;
+        VkPresentInfoKHR info={.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,.waitSemaphoreCount=1,
+            .pWaitSemaphores=&vk.presented[*index],.swapchainCount=1,.pSwapchains=&swapchain,.pImageIndices=index};
+        VkResult result=timingPresent(vk.presentQueue,&info,timing);
 #if defined(VK_EXT_present_timing) && defined(VK_KHR_present_id2)
         if(timing && p->samples.map) {
             uint64_t hash=UINT64_C(14695981039346656037);
@@ -574,15 +776,12 @@ static VkResult presentCopyWorker(PresentCopy* p,VkSwapchainKHR swapchain,uint32
             __atomic_store_n(&timingMeta[timing%4096].hash,hash,__ATOMIC_RELEASE);
         }
 #endif
-        VkPresentInfoKHR info={.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,.waitSemaphoreCount=1,
-            .pWaitSemaphores=&vk.presented[*index],.swapchainCount=1,.pSwapchains=&swapchain,.pImageIndices=index};
-        VkResult result=timingPresent(vk.presentQueue,&info,timing);
         return result==VK_SUCCESS && r==VK_SUBOPTIMAL_KHR?r:result;
     }
     VK_CHECK(vkResetFences(vk.device,1,&p->fence));
     VkPipelineStageFlags stage=VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSubmitInfo wait={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.waitSemaphoreCount=1,.pWaitSemaphores=&p->rendered,.pWaitDstStageMask=&stage};
-    VkResult consume=vkQueueSubmit(vk.copyQueue,1,&wait,p->fence);
+    VkResult consume=vkQueueSubmit(p->compactHdr ? vk.presentQueue : vk.copyQueue, 1, &wait, p->fence);
     return consume==VK_SUCCESS?r:consume;
 }
 void presentCopyShutdown(void) {
@@ -592,6 +791,7 @@ void presentCopyShutdown(void) {
         if(p->acquired)vkDestroySemaphore(vk.device,p->acquired,NULL);
         if(p->rendered)vkDestroySemaphore(vk.device,p->rendered,NULL);
     }
+    if(copyPresent.hdrPool)vkDestroyCommandPool(vk.device,copyPresent.hdrPool,NULL);
     if(copyPresent.pool)vkDestroyCommandPool(vk.device,copyPresent.pool,NULL);
     memset(&copyPresent,0,sizeof(copyPresent));
 }
@@ -763,6 +963,20 @@ int createSwapchain(void) {
     if (caps.maxImageCount != 0 && images > caps.maxImageCount) {
         images = caps.maxImageCount;
     }
+    /* A buffered 60 Hz HDR picture already waits in the worker's smaller
+     * composition target. Under pressure keep only the surface's minimum
+     * number of float swapchain images so the renderer can stay resident. */
+    VkDeviceSize hdrPictureBytes = (VkDeviceSize)extent.width * extent.height * 8;
+    VkDeviceSize sceneReserve = (512u << 20) + hdrPictureBytes * images;
+    if (hdr && vk.graphicsPresentQueue && !vk.rotate && (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
+        interpolationSetting() && presentationRate() == 60 && hdrPictureBytes >= (32u << 20) &&
+        caps.minImageCount < images) {
+        int projected = deviceHeapPercent(sceneReserve);
+        if (projected >= 80) {
+            images = caps.minImageCount;
+            gpuLog("vulkan: retaining %u HDR swapchain images under graphics-memory pressure", images);
+        }
+    }
     VkSwapchainCreateInfoKHR si = {.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     si.surface = vk.surface;
 #if defined(VK_EXT_present_timing) && defined(VK_KHR_present_id2)
@@ -785,6 +999,9 @@ int createSwapchain(void) {
     si.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     vk.copyPresent=vk.copyQueue && (caps.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_DST_BIT) && !vk.rotate;
     if(vk.copyPresent)si.imageUsage|=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    timingSamples = timingEnabled && !envFlag("XG_PRESENT_TIMING_NO_HASH");
+    vk.timingSwapchainReadback = timingSamples && (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    if (vk.timingSwapchainReadback) si.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     si.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     uint32_t sharingFamilies[2]={vk.queueFamily,vk.copyFamily};
     if(vk.copyPresent && vk.queueFamily!=vk.copyFamily) {
@@ -868,8 +1085,9 @@ int createSwapchain(void) {
     vk.hdrActive = hdr;
     vk.swapchainStale = 0;
     if (vk.rotate || hdr) {
-        ensureRotation(vk.rotate & 1 ? (int)extent.height : (int)extent.width,
-                       vk.rotate & 1 ? (int)extent.width : (int)extent.height, composeFormat);
+        int compact = hdr && vk.copyPresent && compactHdrPresentation();
+        ensureRotation(compact ? 0 : vk.rotate & 1 ? (int)extent.height : (int)extent.width,
+                       compact ? 0 : vk.rotate & 1 ? (int)extent.width : (int)extent.height, composeFormat);
         if (hdr) ensureHdrPipeline();
     }
     return 1;
@@ -1074,19 +1292,14 @@ void gvkPresentStats(GvkPresentStats* out) {
 }
 
 void destroyDumpTarget(void) {
-    if (vk.dumpImage != VK_NULL_HANDLE) {
-        vkDestroyImageView(vk.device, vk.dumpView, NULL);
-        vkDestroyImage(vk.device, vk.dumpImage, NULL);
-        vkFreeMemory(vk.device, vk.dumpMemory, NULL);
-        destroyHostBuffer(&vk.dumpBuffer);
-        vk.dumpImage = VK_NULL_HANDLE;
-    }
+    destroyImage(&vk.dumpImage, &vk.dumpMemory, &vk.dumpView);
+    destroyHostBuffer(&vk.dumpBuffer);
 }
 
-static void ensureDumpTarget(int w, int h) {
+static int ensureDumpTarget(int w, int h) {
     VkFormat format = vk.presentFormat != VK_FORMAT_UNDEFINED ? vk.presentFormat : VK_FORMAT_R8G8B8A8_UNORM;
     if (vk.dumpImage != VK_NULL_HANDLE && vk.dumpW == w && vk.dumpH == h && vk.dumpFormat == format) {
-        return;
+        return 1;
     }
     if (vk.dumpImage != VK_NULL_HANDLE) {
         /* Inside the present pass too: its dump pass comes after this. */
@@ -1111,27 +1324,40 @@ static void ensureDumpTarget(int w, int h) {
     ii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VK_CHECK(vkCreateImage(vk.device, &ii, NULL, &vk.dumpImage));
+    if (vkCreateImage(vk.device, &ii, NULL, &vk.dumpImage) != VK_SUCCESS) goto failed;
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(vk.device, vk.dumpImage, &req);
     VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = req.size;
     ai.memoryTypeIndex = findMemory(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-    VK_CHECK(vkAllocateMemory(vk.device, &ai, NULL, &vk.dumpMemory));
-    VK_CHECK(vkBindImageMemory(vk.device, vk.dumpImage, vk.dumpMemory, 0));
+    VkResult result = vkAllocateMemory(vk.device, &ai, NULL, &vk.dumpMemory);
+    for (uint32_t i = 0; result == VK_ERROR_OUT_OF_DEVICE_MEMORY && i < vk.memProps.memoryTypeCount; i++) {
+        if (!(req.memoryTypeBits & (1u << i)) ||
+            (vk.memProps.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) continue;
+        ai.memoryTypeIndex = i;
+        result = vkAllocateMemory(vk.device, &ai, NULL, &vk.dumpMemory);
+    }
+    if (result != VK_SUCCESS || vkBindImageMemory(vk.device, vk.dumpImage, vk.dumpMemory, 0) != VK_SUCCESS)
+        goto failed;
     VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = vk.dumpImage;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
     vi.format = format;
     vi.subresourceRange = colorRange;
-    VK_CHECK(vkCreateImageView(vk.device, &vi, NULL, &vk.dumpView));
-    createHostBuffer(&vk.dumpBuffer, (VkDeviceSize)w * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1);
+    if (vkCreateImageView(vk.device, &vi, NULL, &vk.dumpView) != VK_SUCCESS ||
+        !tryHostBufferMemory(&vk.dumpBuffer, (VkDeviceSize)w * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1, 1))
+        goto failed;
     if (vk.dumpPipeline == VK_NULL_HANDLE) {
         vk.dumpPipeline =
             createPipeline(presentVertSpv, sizeof(presentVertSpv), presentFragSpv, sizeof(presentFragSpv), 0, format);
     }
     vk.dumpW = w;
     vk.dumpH = h;
+    return 1;
+failed:
+    destroyDumpTarget();
+    gpuWarnOnce("capture-memory", "vulkan: no memory for a %dx%d image capture", w, h);
+    return 0;
 }
 
 /* The present pipelines' sets: the frame context's own and its movie set. */
@@ -1297,11 +1523,6 @@ void destroyRotation(void) {
     vk.rotSampler = VK_NULL_HANDLE;
 }
 
-typedef struct {
-    int32_t quarter;
-    float whiteLevel;
-    float highlightRange;
-} OutputConstants;
 
 /* The w x h image the present pass draws into (the player's view), and the draw that turns it. */
 static void ensureRotation(int w, int h, VkFormat format) {
@@ -1324,9 +1545,9 @@ static void ensureRotation(int w, int h, VkFormat format) {
         pli.pushConstantRangeCount = 1;
         pli.pPushConstantRanges = &pr;
         VK_CHECK(vkCreatePipelineLayout(vk.device, &pli, NULL, &vk.rotLayout));
-        VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+        VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, PRESENT_COPY_SLOTS + 1};
         VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        dpi.maxSets = 1;
+        dpi.maxSets = PRESENT_COPY_SLOTS + 1;
         dpi.poolSizeCount = 1;
         dpi.pPoolSizes = &ps;
         VK_CHECK(vkCreateDescriptorPool(vk.device, &dpi, NULL, &vk.rotPool));
@@ -1345,6 +1566,10 @@ static void ensureRotation(int w, int h, VkFormat format) {
                                         format);
         vk.pipelineLayout = keep;
         vk.rotPipelineFormat = format;
+    }
+    if (w == 0 || h == 0) {
+        destroyRotationTarget();
+        return;
     }
     if (vk.rotImage != VK_NULL_HANDLE && vk.rotW == w && vk.rotH == h && vk.rotFormat == format) return;
     if (vk.rotImage != VK_NULL_HANDLE) {
@@ -1408,11 +1633,17 @@ static void rotationTargetBarrier(VkCommandBuffer cmd) {
                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
 }
 
-/* Final presentation, after overlays and shaders have been composed in SDR. */
-static void recordOutput(VkCommandBuffer cmd, VkImageView target, int tw, int th, int hdr, int highlights) {
-    imageBarrier(cmd, vk.rotImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+static OutputConstants outputConstants(int hdr, int highlights) {
+    OutputConstants output = {vk.rotate, hdr ? hdrGameWhite() : 0.0f, 0.0f};
+    if (highlights) {
+        float ratio = vk.hdrWhiteLevel * vk.hdrHeadroom / output.whiteLevel;
+        output.highlightRange = (fminf(ratio, 4.0f) - 1.0f) * (gpuHdrHighlightStrength() / 100.0f);
+    }
+    return output;
+}
+
+static void recordOutputPass(VkCommandBuffer cmd, VkImageView target, VkDescriptorSet source,
+                             VkPipeline pipeline, int tw, int th, const OutputConstants* output) {
     VkRenderingAttachmentInfo att = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     att.imageView = target;
     att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -1425,20 +1656,24 @@ static void recordOutput(VkCommandBuffer cmd, VkImageView target, int tw, int th
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments = &att;
     vkCmdBeginRendering(cmd, &ri);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hdr ? vk.hdrPipeline : vk.rotPipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.rotLayout, 0, 1, &vk.rotSet, 0, NULL);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.rotLayout, 0, 1, &source, 0, NULL);
     VkViewport viewport = {0.0f, 0.0f, (float)tw, (float)th, 0.0f, 1.0f};
     VkRect2D scissor = {{0, 0}, {(uint32_t)tw, (uint32_t)th}};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
-    OutputConstants output = {vk.rotate, hdr ? hdrGameWhite() : 0.0f, 0.0f};
-    if (highlights) {
-        float ratio = vk.hdrWhiteLevel * vk.hdrHeadroom / output.whiteLevel;
-        output.highlightRange = (fminf(ratio, 4.0f) - 1.0f) * (gpuHdrHighlightStrength() / 100.0f);
-    }
-    vkCmdPushConstants(cmd, vk.rotLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(output), &output);
+    vkCmdPushConstants(cmd, vk.rotLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(*output), output);
     vkCmdDraw(cmd, 3, 1, 0, 0);
     vkCmdEndRendering(cmd);
+}
+
+/* Final presentation, after overlays and shaders have been composed in SDR. */
+static void recordOutput(VkCommandBuffer cmd, VkImageView target, int tw, int th, int hdr, int highlights) {
+    imageBarrier(cmd, vk.rotImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    OutputConstants output = outputConstants(hdr, highlights);
+    recordOutputPass(cmd, target, vk.rotSet, hdr ? vk.hdrPipeline : vk.rotPipeline, tw, th, &output);
 }
 
 /* XG_DUMP_PRESENT: the same pass into the dump image, copied out for the host; w x h the
@@ -1482,6 +1717,29 @@ static const uint8_t* dumpPixels(void) {
     return p;
 }
 
+static int widePictureCurrent(void) {
+    const WideView* view = wideCurrentView();
+    return vk.widePictureReady && vk.widePictureN == vk.hiN && view->wide && view->y == WIDE_VIEW_Y;
+}
+
+static void selectEnhancedPicture(PresentConstants* pc) {
+    if (!vk.hiN || pc->rgb24) return;
+    if (pc->src == 1 && widePictureCurrent()) {
+        vk.pictureOverride = vk.widePictureSet;
+        pc->src = 5;
+        pc->disp[0] = pc->disp[1] = 0;
+    } else if (pc->src == 0 || (pc->src == 1 && pc->disp[0] + pc->disp[2] <= vk.hiWideW)) {
+        pc->src += 2;
+        if (pc->src == 3) {
+            pc->wideSize[0] = vk.hiWideW * vk.hiN;
+            pc->wideSize[1] = vk.hiWideH * vk.hiN;
+        }
+    } else {
+        return;
+    }
+    for (int i = 0; i < 4; i++) pc->disp[i] *= vk.hiN;
+}
+
 /* A finished ImGui frame, including its backdrop, in the game's 15-bit
  * texture format. The small target deliberately stays in player orientation. */
 int gvkCaptureMenu15(const GpuDisplay* d, uint16_t* pixels, int w, int h) {
@@ -1489,20 +1747,18 @@ int gvkCaptureMenu15(const GpuDisplay* d, uint16_t* pixels, int w, int h) {
     if (vk.device == VK_NULL_HANDLE || !menu) return 0;
     cpuResolveFlush();
     endBatch();
-    ensureDumpTarget(w, h);
-    if (vk.dumpBuffer.map == NULL) return 0;
+    if (!ensureDumpTarget(w, h)) return 0;
     VkCommandBuffer cmd = recording();
     FrameCtx* f = frame();
     PresentConstants pc;
     presentConstants(d, w, h, &pc, NULL, 0);
-    if (vk.hiN && !pc.rgb24 && (pc.src == 0 || pc.disp[0] + pc.disp[2] <= vk.hiWideW)) {
-        pc.src += 2;
-        for (int i = 0; i < 4; i++) pc.disp[i] *= vk.hiN;
-    }
+    VkDescriptorSet picture = vk.pictureOverride;
+    selectEnhancedPicture(&pc);
     pc.osd[2] = 0;
     pc.filterMode = PRESENT_FILTER_NEAREST;
     barrierIfNeeded(cmd);
     recordDumpPass(cmd, &pc, 0, w, h, 0);
+    vk.pictureOverride = picture;
     submitFrame(NULL, NULL);
     waitFrame(f);
     const uint8_t* rgba = dumpPixels();
@@ -1737,7 +1993,7 @@ static int moviePicture(VkCommandBuffer cmd, FrameCtx* f, const GpuDisplay* d, P
 static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const char* shot, double stamp, int kind, int smooth) {
     presentCollect();
     const WideView* wideView=wideCurrentView();
-    if (wideView && wideView->wide) hiWideRows(wideView->y+wideView->h);
+    if (wideView && wideView->wide && !widePictureCurrent()) hiWideRows(wideView->y+wideView->h);
     if(asyncPresent.lost) { presentDrain();asyncPresent.lost=0;loseSurface("vkQueuePresentKHR"); }
     endBatch();
     int dump = menu ? shot != NULL : dumpPresentWanted(vblank) && (kind != 1 || hostPresent.dump);
@@ -1767,7 +2023,15 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
         vk.testLeakAt = vk.testLeakEvery != 0 ? vblank + vk.testLeakEvery : 0;
         testLeakImages(vblank);
     }
-    PresentCopy* copy = copyWanted ? presentCopySlot(fifoFallback ? 2 : PRESENT_COPY_SLOTS) : NULL;
+    /* HDR uses twice the bytes per picture. Three slots still let one
+     * picture render and one copy while a third waits for the compositor. */
+    int copySlots = vk.hdrActive ? 3 : PRESENT_COPY_SLOTS;
+    PresentCopy* copy = copyWanted ? presentCopySlot(fifoFallback ? 2 : copySlots) : NULL;
+    if (copyWanted && !copy && !kind && !menu && !dump && compactHdrPresentation() &&
+        vk.presentMode == VK_PRESENT_MODE_FIFO_KHR && displayLockFifo && displayLockFifo() &&
+        presentWaitForCopy()) {
+        copy = presentCopySlot(copySlots);
+    }
     if(copyWanted && !copy && !dump) {
         submitFrame(NULL,NULL);if(!kind)watchPresent(0,vblank);return;
     }
@@ -1862,15 +2126,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
         /* Keep the selected presentation filter at exact endpoints and
          * between them. Nearest must not average authored text/HUD edges. */
     }
-    if (!interpolated && vk.hiN != 0 && pc.rgb24 == 0 && (pc.src == 0 || pc.disp[0] + pc.disp[2] <= vk.hiWideW)) {
-        /* The hi-res copy shows instead (hires.c; movies stay 1x). */
-        pc.src += 2;
-        for (int i = 0; i < 4; i++) {
-            pc.disp[i] *= vk.hiN;
-        }
-        /* Honor Nearest when reducing this copy too. Sharp is available
-         * explicitly when coverage averaging is desired. */
-    }
+    if (!interpolated) selectEnhancedPicture(&pc);
     if (!interpolated) moviePicture(cmd, f, d, &pc);
     if (words > 0 && f->spanUsed + (size_t)words * 4 <= SPAN_BYTES) {
         memcpy(f->spans.map + f->spanUsed, bits, (size_t)words * 4);
@@ -1894,8 +2150,8 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
         recordPicturePrepass(cmd, f, &pc);
     }
     if (dump) {
-        ensureDumpTarget(vk.rotate & 1 ? h : w, vk.rotate & 1 ? w : h);
-        recordDumpPass(cmd, &pc, chain, w, h, vk.rotate);
+        dump = ensureDumpTarget(vk.rotate & 1 ? h : w, vk.rotate & 1 ? w : h);
+        if (dump) recordDumpPass(cmd, &pc, chain, w, h, vk.rotate);
     }
     if (shown) {
         VkImage output=copy?copy->image:vk.swapchainImages[index];
@@ -1906,21 +2162,27 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
         VkImageView outputView = copy ? copy->view : vk.swapchainViews[index];
         if (vk.rotate || vk.hdrActive) {
             pc.hdrHighlights = vk.hdrActive && vk.hdrHeadroom > 1.0f && !menu && !chain && !pc.rgb24 &&
-                               (pc.src == 2 || pc.src == 3) && !overlayOpen() &&
+                               (pc.src == 2 || pc.src == 3 || pc.src == 5) && !overlayOpen() &&
                                gpuHdrHighlightStrength() > 0;
-            ensureRotation(w, h, vk.presentFormat);
-            rotationTargetBarrier(cmd);
-            recordPresentPass(cmd, vk.rotView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain);
-            gtStop(cmd, q);
-            q = gtStart(cmd, GT_ROTATE);
-            recordOutput(cmd, outputView, (int)vk.swapchainExtent.width, (int)vk.swapchainExtent.height,
-                         vk.hdrActive, pc.hdrHighlights);
+            if (copy && copy->compactHdr) {
+                copy->hdr = outputConstants(1, pc.hdrHighlights);
+                recordPresentPass(cmd, outputView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain);
+            } else {
+                ensureRotation(w, h, vk.presentFormat);
+                rotationTargetBarrier(cmd);
+                recordPresentPass(cmd, vk.rotView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain);
+                gtStop(cmd, q);
+                q = gtStart(cmd, GT_ROTATE);
+                recordOutput(cmd, outputView, (int)vk.swapchainExtent.width, (int)vk.swapchainExtent.height,
+                             vk.hdrActive, pc.hdrHighlights);
+            }
         } else {
             recordPresentPass(cmd, outputView, vk.presentPipeline, vk.presentFormat, w, h, &pc, chain);
         }
         gtStop(cmd, q);
         imageBarrier(cmd, output, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                     copy?VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                     copy ? (copy->compactHdr ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) :
+                            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE, 0);
     }
     vk.needBarrier = 1; /* later draws must not overtake the reads above */
@@ -2071,6 +2333,7 @@ void gvkPresent(const GpuDisplay* d, uint32_t vblank) {
         if (vk.window) SDL_GetWindowSizeInPixels(vk.window, &w, &h);
     }
     hiresVBlank(d, w, h);
+    hiRecoverImages();
     if (++vk.hiWideTrimClock>=60) {
         int rows=vk.hiWideRecentH;
         vk.hiWideRecentH=vk.hiWideTrimClock=0;

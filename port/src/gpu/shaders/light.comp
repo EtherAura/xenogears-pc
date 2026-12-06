@@ -99,6 +99,11 @@ layout(set = 0, binding = 1, r32ui) uniform readonly uimage2D depth;
 layout(set = 0, binding = 2, rgba16f) uniform image2D base;    // rgb: mean light, a: its brightness
 layout(set = 0, binding = 3, rgba16f) uniform image2D glow;    // the glow's source, then the glow
 layout(set = 0, binding = 4, rgba16f) uniform image2D geo;     // xyz: normal (view space), a: depth code
+#ifdef PAIR_COMPOSITE
+// The paired composite uses bindings 5 and 6 for the other target.
+layout(set = 0, binding = 5, r32ui) uniform uimage2D otherColor;
+layout(set = 0, binding = 6, r32ui) uniform readonly uimage2D otherDepth;
+#endif
 layout(set = 0, binding = 5, rgba16f) uniform image2D tempA;
 layout(set = 0, binding = 6, rgba16f) uniform image2D tempB;
 layout(set = 0, binding = 7, rgba16f) uniform image2D tempC;
@@ -1394,7 +1399,12 @@ void dustShare() {
             float r = dustRadius(p, b);
             vec2 middle = dustFoot(p) - vec2(0.0, r * (0.3 + 0.8 * p.w)), reach = vec2(r, 0.6 * r) * 1.01 + 0.01;
             vec2 g0 = vec2(gl_WorkGroupID.xy * 8u);
-            vec2 lo = (g0 + 0.5) / float(pc.n) + vec2(pc.layer), hi = (g0 + 7.5) / float(pc.n) + vec2(pc.layer);
+#ifdef PAIR_COMPOSITE
+            vec2 offset = vec2(0.0);
+#else
+            vec2 offset = vec2(pc.layer);
+#endif
+            vec2 lo = (g0 + 0.5) / float(pc.n) + offset, hi = (g0 + 7.5) / float(pc.n) + offset;
             if (all(greaterThanEqual(hi, middle - reach)) && all(lessThanEqual(lo, middle + reach)))
                 atomicOr(dustNear[i >> 5], 1u << (i & 31u));
         }
@@ -1506,15 +1516,11 @@ float glintAt(vec2 at, uint raw, float code, uint word, int b) {
 vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float painted, int b,
             out vec3 shafts, out vec3 glare, out float vignette);
 
-void composite(ivec2 l) {
-    ivec2 p = pc.origin + l;
-    uint word = imageLoad(color, p).r;
-    uint raw = imageLoad(depth, l).r;
+uint compositeWord(vec2 at, uint word, uint raw) {
     float code = depthCode(raw);
     vec3 c = light(word);
     // This pixel's place on the PS1 grid, kept inside the part of the layers
     // this frame made (the images may be larger).
-    vec2 at = (vec2(l) + 0.5) / float(pc.n) + vec2(pc.layer);
     vec2 uv = clamp(at, vec2(0.5), vec2(pc.work) - 0.5) / vec2(textureSize(glowLayer, 0));
 
     bool all = (pc.flags & (DEBUG | ALL)) != 0;
@@ -1598,8 +1604,7 @@ void composite(ivec2 l) {
         vec3 shown = vec3(clamp(max(max(shade * SHADE_GAIN, shadow), cloud), 0.0, 1.0), 0.5 + 0.5 * top,
                           clamp(dot(halo + pool, vec3(0.3333)), 0.0, 1.0));
         uvec3 o = uvec3(clamp(shown, 0.0, 1.0) * 255.0 + 0.5);
-        imageStore(color, p, uvec4((word & 0xFF000000u) | o.r | o.g << 8 | o.b << 16));
-        return;
+        return (word & 0xFF000000u) | o.r | o.g << 8 | o.b << 16;
     }
 
     // With the firelight (xg-rgcf.5.21), a painted light (a lamp, a fire, a
@@ -1689,15 +1694,43 @@ void composite(ivec2 l) {
         upper = (upper & ~HDR_MASK) | max(upper & HDR_MASK, emission);
     }
     uvec3 o = uvec3(shown * 255.0 + 0.5);
-    uint packed = o.r | o.g << 8 | o.b << 16;
-    // A pixel nothing changed is not written: it stays bit for bit what was drawn.
-    if ((packed | upper) == word) return;
-    if (packed == (word & 0xFFFFFFu)) {
-        imageStore(color, p, uvec4(packed | upper));
-        return;
+    return upper | o.r | o.g << 8 | o.b << 16;
+}
+
+uint compositeDither(uint lit, uint word, ivec2 p) {
+    if (((lit ^ word) & 0xFFFFFFu) == 0u || (pc.flags & DEBUG) != 0) return lit;
+    uvec3 rgb = uvec3(lit, lit >> 8, lit >> 16) & 255u;
+    uvec3 o = sceneColorMode(rgb, p, pc.n, pc.color, pc.ditherOrigin);
+    return (lit & 0xFF000000u) | o.r | o.g << 8 | o.b << 16;
+}
+
+#ifdef PAIR_COMPOSITE
+ivec2 unpackPair(int packed) { return ivec2(packed & 65535, int(uint(packed) >> 16)); }
+#endif
+
+void composite(ivec2 l) {
+    ivec2 p = pc.origin + l;
+    uint word = imageLoad(color, p).r;
+    uint raw = imageLoad(depth, l).r;
+    vec2 at = (vec2(l) + 0.5) / float(pc.n);
+#ifndef PAIR_COMPOSITE
+    at += vec2(pc.layer);
+#endif
+    uint lit = compositeWord(at, word, raw);
+    uint outWord = compositeDither(lit, word, p);
+    if (outWord != word) imageStore(color, p, uvec4(outWord));
+#ifdef PAIR_COMPOSITE
+    ivec2 other = l - pc.layer * pc.n;
+    if (all(greaterThanEqual(other, ivec2(0))) && all(lessThan(other, unpackPair(pc.taps)))) {
+        ivec2 otherP = unpackPair(pc.pass) + other;
+        uint under = imageLoad(otherColor, otherP).r;
+        uint z = imageLoad(otherDepth, other).r;
+        vec2 otherAt = (vec2(other) + 0.5) / float(pc.n) + vec2(pc.layer);
+        uint otherLit = under == word && z == raw && all(equal(at, otherAt)) ? lit : compositeWord(otherAt, under, z);
+        uint over = compositeDither(otherLit, under, otherP);
+        if (over != under) imageStore(otherColor, otherP, uvec4(over));
     }
-    o = sceneColorMode(o, p, pc.n, pc.color, pc.ditherOrigin);
-    imageStore(color, p, uvec4(upper | o.r | o.g << 8 | o.b << 16));
+#endif
 }
 
 // The composite's last steps, on a pixel's light c taken as drawn at depth `raw` (its code `code`): the glow, then
@@ -2165,6 +2198,11 @@ void film(ivec2 l) {
 
 void main() {
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+#ifdef PAIR_COMPOSITE
+    int b = int(pc.lens.w);
+    if (b >= 0 && block[b + DUST_SLOT].x > 0.0) dustShare();
+    if (t.x < pc.size.x && t.y < pc.size.y) composite(t);
+#else
     int pass = ONLY_PASS >= 0 ? ONLY_PASS : pc.pass;
     if (pass == 27) {
         if (t.x < pc.size.x && t.y < pc.size.y) film(t);
@@ -2234,4 +2272,5 @@ void main() {
     case 16: castBlur(t, ivec2(1, 0), false); break;
     default: castBlur(t, ivec2(0, 1), true); break;
     }
+#endif
 }

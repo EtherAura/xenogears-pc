@@ -97,4 +97,8 @@ int settingsShaderPresetUpdate(const char* oldName, const char* name, const char
  * affected key is pinned. Call settingsSave to persist a successful change. */
 int settingsShaderPresetDelete(const char* name);
 
+/* Delete and persist together. Returns 1 on success, 0 on refusal, or -1
+ * on write failure. Both failure cases keep the original records. */
+int settingsShaderPresetDeleteAndSave(const char* name);
+
 #endif /* PORT_SETTINGS_H */

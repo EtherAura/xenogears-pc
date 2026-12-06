@@ -52,6 +52,7 @@ void netplayIdle(void) {}
 void netplayFrame(unsigned local, unsigned* port1, unsigned* port2) {}
 void InitPAD(void*, s32, void*, s32);
 void StartPAD(void);
+void StopPAD(void);
 static int checks;
 #define CHECK_DETAIL SDL_GetError()
 #include "test/check.h"
@@ -636,8 +637,35 @@ int main(int argc, char** argv) {
     CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox);
     notify(SDL_EVENT_GAMEPAD_BUTTON_DOWN, ps);
     CHECK(padActionGlyph("cross")==PAD_GLYPH_CIRCLE && !strcmp(padActionLabel("cross"),"Circle"));
+    bool readMode = strcmp(argv[2], "read") == 0;
+    uint8_t detachFirst[8] = {0}, detachSecond[8] = {0};
+    if (readMode) {
+        CHECK(padKeyboardPort() == 0);
+        neutral(pj);
+        neutral(xj);
+        CHECK(SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"));
+        InitPAD(detachFirst, sizeof(detachFirst), detachSecond, sizeof(detachSecond));
+        StartPAD();
+        padVBlank(); /* clear the startup input latch with both pads released */
+        CHECK(SDL_SetJoystickVirtualButton(pj, SDL_GAMEPAD_BUTTON_EAST, true));
+        CHECK(SDL_SetJoystickVirtualButton(xj, SDL_GAMEPAD_BUTTON_EAST, true));
+        SDL_UpdateJoysticks();
+        padVBlank();
+        CHECK(detachFirst[0] == 0 && detachFirst[1] == 0x41 && detachFirst[2] == 0xff && detachFirst[3] == 0xbf);
+        CHECK(detachSecond[0] == 0 && detachSecond[1] == 0x41 && detachSecond[2] == 0xff && detachSecond[3] == 0xdf);
+    }
     SDL_CloseJoystick(pj);
     CHECK(SDL_DetachVirtualJoystick(ps));
+    if (readMode) {
+        padVBlank(); /* consume SDL's removal event on the first sample after detach */
+        CHECK(padProfileDevice(0) == 0 && padProfileDevice(1) == xbox);
+        CHECK(detachFirst[0] == 0 && detachFirst[1] == 0x41 && detachFirst[2] == 0xff && detachFirst[3] == 0xff);
+        CHECK(detachSecond[0] == 0 && detachSecond[1] == 0x41 && detachSecond[2] == 0xff && detachSecond[3] == 0xdf);
+        StopPAD();
+        InitPAD(NULL, 0, NULL, 0);
+        SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
+        neutral(xj);
+    }
     notify(SDL_EVENT_GAMEPAD_REMOVED, ps);
     CHECK(padActionGlyph("cross")==PAD_GLYPH_A);
     CHECK(!strcmp(padActionLabel("cross"), "A"));

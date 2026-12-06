@@ -464,7 +464,13 @@ def holds_both_releases(exe: Path) -> bool:
         return holds_both(exe) and cache_value(exe.parent, "XG_BOTH_RELEASES") == "ON"
     import state_schema
 
-    sections = state_schema.sections(exe)
+    try:
+        sections = state_schema.sections(exe)
+    except FileNotFoundError as error:
+        if error.filename != "readelf":
+            raise
+        raise CorpusError(f"{exe}: readelf is missing, so discovery cannot determine which regions are present "
+                          "in the executable") from error
     for part, tag in state_schema.PART_TAGS.items():
         if part.endswith("-jp") and not any(
                 name == f"xg{tag}data" or name.startswith((f"xg{tag}data_", f"xg{tag}bss_"))

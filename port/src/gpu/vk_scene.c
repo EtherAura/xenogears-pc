@@ -37,8 +37,10 @@
 #define hiresWideCoarseDepthInterlockFragSpv xgSpv_hires_wide_coarse_depth_interlock_frag
 #include "dof.comp.spv.h"
 #define dofCompSpv xgSpv_dof_comp
+#include "dof_composite.comp.spv.h"
 #include "light.comp.spv.h"
 #define lightCompSpv xgSpv_light_comp
+#include "light_pair.comp.spv.h"
 
 /* ---- the scene's depth image and the depth of field (scene.c) --------------------
  *
@@ -91,8 +93,10 @@ void sceneDestroy(void) {
         vk.scene.draw[w][c][u] = VK_NULL_HANDLE;
     }
     if (vk.scene.dof) vkDestroyPipeline(vk.device, vk.scene.dof, NULL);
+    if (vk.scene.dofComposite) vkDestroyPipeline(vk.device, vk.scene.dofComposite, NULL);
     if (vk.scene.dofLayout) vkDestroyPipelineLayout(vk.device, vk.scene.dofLayout, NULL);
     if (vk.scene.light) vkDestroyPipeline(vk.device, vk.scene.light, NULL);
+    if (vk.scene.lightPair) vkDestroyPipeline(vk.device, vk.scene.lightPair, NULL);
     for (int k = 0; k < LIGHT_PASS_COUNT; k++) {
         if (vk.scene.lightOnly[k]) vkDestroyPipeline(vk.device, vk.scene.lightOnly[k], NULL);
         vk.scene.lightOnly[k] = VK_NULL_HANDLE;
@@ -101,17 +105,20 @@ void sceneDestroy(void) {
     if (vk.scene.pool) vkDestroyDescriptorPool(vk.device, vk.scene.pool, NULL);
     if (vk.scene.dofSetLayout) vkDestroyDescriptorSetLayout(vk.device, vk.scene.dofSetLayout, NULL);
     if (vk.scene.lightSetLayout) vkDestroyDescriptorSetLayout(vk.device, vk.scene.lightSetLayout, NULL);
-    vk.scene.light = VK_NULL_HANDLE; vk.scene.lightLayout = VK_NULL_HANDLE; vk.scene.lightSetLayout = VK_NULL_HANDLE;
+    vk.scene.light = VK_NULL_HANDLE; vk.scene.lightPair = VK_NULL_HANDLE;
+    vk.scene.lightLayout = VK_NULL_HANDLE; vk.scene.lightSetLayout = VK_NULL_HANDLE;
     for (int i = 0; i < SCENE_LIGHT_IMAGES; i++) destroyImage(&vk.scene.lightWork[i], &vk.scene.lightMemory[i], &vk.scene.lightView[i]);
     vk.scene.lightW = vk.scene.lightH = 0;
     if (vk.scene.sampler) vkDestroySampler(vk.device, vk.scene.sampler, NULL);
     vk.scene.sampler = VK_NULL_HANDLE;
-    vk.scene.dof = VK_NULL_HANDLE; vk.scene.dofLayout = VK_NULL_HANDLE;
+    vk.scene.dof = VK_NULL_HANDLE; vk.scene.dofComposite = VK_NULL_HANDLE; vk.scene.dofLayout = VK_NULL_HANDLE;
     vk.scene.pool = VK_NULL_HANDLE; vk.scene.dofSetLayout = VK_NULL_HANDLE;
     for (int t = 0; t < SCENE_TARGETS; t++) {
         destroyImage(&vk.scene.depth[t], &vk.scene.depthMemory[t], &vk.scene.depthView[t]);
         vk.scene.depthW[t] = vk.scene.depthH[t] = 0;
+        vk.scene.depthRetryNs[t] = 0;
     }
+    vk.scene.depthSystem = 0;
     for (int t = 0; t < 2; t++) {
         destroyImage(&vk.scene.plane[t], &vk.scene.planeMemory[t], &vk.scene.planeView[t]);
         vk.scene.planeW[t] = vk.scene.planeH[t] = 0;
@@ -119,9 +126,13 @@ void sceneDestroy(void) {
     vk.scene.planes = 0;
     for (int i = 0; i < 6; i++) destroyImage(&vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i]);
     vk.scene.workW = vk.scene.workH = 0;
+    vk.scene.workSystem = 0;
+    vk.scene.workRetryNs = 0;
     for (int k = 0; k < FRAMES; k++) {
         memset(vk.frames[k].sceneViews, 0, sizeof(vk.frames[k].sceneViews));
         memset(vk.frames[k].sceneLightViews, 0, sizeof(vk.frames[k].sceneLightViews));
+        vk.frames[k].sceneLightPairSet = VK_NULL_HANDLE;
+        memset(vk.frames[k].sceneLightPairViews, 0, sizeof(vk.frames[k].sceneLightPairViews));
     }
     vk.scene.active = 0;
 }
@@ -137,7 +148,7 @@ void sceneDestroy(void) {
  * vk.hiLayout; Vulkan's creation calls need no external synchronisation
  * with the game thread's. */
 typedef struct {
-    VkPipeline dof, light, lightOnly[LIGHT_PASS_COUNT], draw[2][2][2];
+    VkPipeline dof, dofComposite, light, lightPair, lightOnly[LIGHT_PASS_COUNT], draw[2][2][2];
 } ScenePipelines;
 static struct {
     SDL_Thread* thread;
@@ -152,6 +163,10 @@ static void sceneCompile(ScenePipelines* p) {
     ci.stage.module = shaderModule(dofCompSpv, sizeof(dofCompSpv));
     ci.layout = vk.scene.dofLayout;
     if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &p->dof) != VK_SUCCESS) p->dof = VK_NULL_HANDLE;
+    vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
+    ci.stage.module = shaderModule(xgSpv_dof_composite_comp, sizeof(xgSpv_dof_composite_comp));
+    if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &p->dofComposite) != VK_SUCCESS)
+        p->dofComposite = VK_NULL_HANDLE;
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     /* The lighting (light.comp), and the passes that gained most from a
      * pipeline of their own (ONLY_PASS, constant 0; measured at 9x on an RTX
@@ -176,6 +191,10 @@ static void sceneCompile(ScenePipelines* p) {
         if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &one, NULL, &p->lightOnly[pass]) != VK_SUCCESS)
             p->lightOnly[pass] = VK_NULL_HANDLE;
     }
+    vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
+    ci.stage.module = shaderModule(xgSpv_light_pair_comp, sizeof(xgSpv_light_pair_comp));
+    if (vkCreateComputePipelines(vk.device, VK_NULL_HANDLE, 1, &ci, NULL, &p->lightPair) != VK_SUCCESS)
+        p->lightPair = VK_NULL_HANDLE;
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     /* [wide][coarse][unordered]: as the copy's own eight pipelines (gvkInit). */
 #define SCENE_PIPELINE(w, c, u, vs, fsLocked, fsPlain) \
@@ -203,7 +222,9 @@ static int SDLCALL sceneBuildRun(void* arg) {
  * missing. */
 static int sceneFinish(const ScenePipelines* p) {
     vk.scene.dof = p->dof;
+    vk.scene.dofComposite = p->dofComposite;
     vk.scene.light = p->light;
+    vk.scene.lightPair = p->lightPair;
     memcpy(vk.scene.lightOnly, p->lightOnly, sizeof(vk.scene.lightOnly));
     memcpy(vk.scene.draw, p->draw, sizeof(vk.scene.draw));
     int ok = vk.scene.dof != VK_NULL_HANDLE && vk.scene.light != VK_NULL_HANDLE;
@@ -284,11 +305,12 @@ int sceneMakeNow(int now) {
     range.size = sizeof(LightConstants);
     pi.pSetLayouts = &vk.scene.lightSetLayout;
     if (vkCreatePipelineLayout(vk.device, &pi, NULL, &vk.scene.lightLayout) != VK_SUCCESS) goto fail;
-    VkDescriptorPoolSize size[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, FRAMES * SCENE_TARGETS * (9 + 2 + SCENE_LIGHT_IMAGES)},
-                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRAMES * SCENE_TARGETS * (2 + SCENE_LIGHT_FILTERED)},
-                                    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, FRAMES * SCENE_TARGETS}};
+    const unsigned lightSets = FRAMES * (SCENE_TARGETS + 1);
+    VkDescriptorPoolSize size[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, FRAMES * SCENE_TARGETS * 9 + lightSets * (2 + SCENE_LIGHT_IMAGES)},
+                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRAMES * SCENE_TARGETS * 2 + lightSets * SCENE_LIGHT_FILTERED},
+                                    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, lightSets}};
     VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dpi.maxSets = FRAMES * SCENE_TARGETS * 3; dpi.poolSizeCount = 3; dpi.pPoolSizes = size;
+    dpi.maxSets = FRAMES * SCENE_TARGETS * 2 + lightSets; dpi.poolSizeCount = 3; dpi.pPoolSizes = size;
     if (vkCreateDescriptorPool(vk.device, &dpi, NULL, &vk.scene.pool) != VK_SUCCESS) goto fail;
     for (int k = 0; k < FRAMES; k++) for (int t = 0; t < SCENE_TARGETS; t++) {
         VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -301,6 +323,12 @@ int sceneMakeNow(int now) {
         ai.pSetLayouts = &vk.movieSetLayout; /* hiLayout's set 1: one storage image */
         if (vkAllocateDescriptorSets(vk.device, &ai, &vk.frames[k].sceneDepthSet[t]) != VK_SUCCESS) goto fail;
         memset(vk.frames[k].sceneViews[t], 0, sizeof(vk.frames[k].sceneViews[t]));
+    }
+    for (int k = 0; k < FRAMES; k++) {
+        VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool = vk.scene.pool, .descriptorSetCount = 1, .pSetLayouts = &vk.scene.lightSetLayout};
+        if (vkAllocateDescriptorSets(vk.device, &ai, &vk.frames[k].sceneLightPairSet) != VK_SUCCESS) break;
+        memset(vk.frames[k].sceneLightPairViews, 0, sizeof(vk.frames[k].sceneLightPairViews));
     }
     if (!now) {
         memset(&sceneBuild.made, 0, sizeof(sceneBuild.made));
@@ -323,19 +351,45 @@ int sceneMake(void) { return sceneMakeNow(0); }
 
 /* Target t's depth image, at least w x h hi-res pixels. */
 int sceneDepthImage(int t, int w, int h) {
-    if (vk.scene.depth[t] != VK_NULL_HANDLE && vk.scene.depthW[t] >= w && vk.scene.depthH[t] >= h) return 1;
+    int reuse = vk.scene.depth[t] && vk.scene.depthW[t] >= w && vk.scene.depthH[t] >= h;
     w = w > vk.scene.depthW[t] ? w : vk.scene.depthW[t];
     h = h > vk.scene.depthH[t] ? h : vk.scene.depthH[t];
-    deviceIdle(DEVICE_IDLE_FLUSH);
-    destroyImage(&vk.scene.depth[t], &vk.scene.depthMemory[t], &vk.scene.depthView[t]);
-    vk.scene.depthW[t] = vk.scene.depthH[t] = 0;
-    /* On the device, else in system memory the device can use (as the copy
-     * itself under pressure): slower, and the picture is the same. */
-    if (!createImage32(&vk.scene.depth[t], &vk.scene.depthMemory[t], &vk.scene.depthView[t], w, h) &&
-        !createImage32Memory(&vk.scene.depth[t], &vk.scene.depthMemory[t], &vk.scene.depthView[t], w, h, 1)) {
+    if (reuse) {
+        if (!(vk.scene.depthSystem & (1u << t))) return 1;
+        uint64_t now = SDL_GetTicksNS();
+        if (now < vk.scene.depthRetryNs[t]) return 1;
+        vk.scene.depthRetryNs[t] = now + UINT64_C(2000000000);
+        if (deviceHeapPercent((VkDeviceSize)w * h * 4) >= 92) return 1;
+    } else {
+        deviceIdle(DEVICE_IDLE_FLUSH);
+        destroyImage(&vk.scene.depth[t], &vk.scene.depthMemory[t], &vk.scene.depthView[t]);
+        vk.scene.depthW[t] = vk.scene.depthH[t] = 0;
+    }
+    VkImage image;
+    VkDeviceMemory memory;
+    VkImageView view;
+    int local = createImage32(&image, &memory, &view, w, h);
+    if (!local && reuse) return 1;
+    if (!local && gvkCompactPackCache()) local = createImage32(&image, &memory, &view, w, h);
+    if (!local && !createImage32Memory(&image, &memory, &view, w, h, 1)) {
         gpuWarnOnce("scenedepth", "scene: no room for a %dx%d depth image: no depth of field while that lasts", w, h);
         return 0;
     }
+    if (reuse) {
+        /* The next scene clears the depth before its first draw. */
+        deviceIdle(DEVICE_IDLE_FLUSH);
+        destroyImage(&vk.scene.depth[t], &vk.scene.depthMemory[t], &vk.scene.depthView[t]);
+        gpuLog("scene: %dx%d depth image returned to device memory", w, h);
+    }
+    vk.scene.depthSystem &= ~(1u << t);
+    if (!local) {
+        vk.scene.depthSystem |= 1u << t;
+        vk.scene.depthRetryNs[t] = SDL_GetTicksNS() + UINT64_C(2000000000);
+        gpuLog("scene: keeping a %dx%d depth image in compatible system memory", w, h);
+    }
+    vk.scene.depth[t] = image;
+    vk.scene.depthMemory[t] = memory;
+    vk.scene.depthView[t] = view;
     vk.scene.depthW[t] = w; vk.scene.depthH[t] = h;
     toGeneral(recording(), vk.scene.depth[t]);
     vk.needBarrier = 1;
@@ -416,59 +470,92 @@ void scenePlanesFlush(VkCommandBuffer cmd) {
     rasterBarrier(cmd);
 }
 
-/* The blur's five working images (16-bit float), at least w x h. */
-int sceneWorkImages(int w, int h) {
-    if (vk.scene.work[0] != VK_NULL_HANDLE && vk.scene.workW >= w && vk.scene.workH >= h) return 1;
+/* Blur layers are scratch images. A system-backed one can be replaced
+ * between passes for different pictures without copying its old pixels. */
+static int makeBlurImage(int w, int h, int allowSystem, int releasePresent, VkImage* image, VkDeviceMemory* memory, VkImageView* view) {
+    VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R16G16B16A16_SFLOAT,
+        .extent = {(uint32_t)w, (uint32_t)h, 1}, .mipLevels = 1, .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
+    if (ii.extent.width > vk.limits.maxImageDimension2D || ii.extent.height > vk.limits.maxImageDimension2D ||
+        vkCreateImage(vk.device, &ii, NULL, image) != VK_SUCCESS) return 0;
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(vk.device, *image, &req);
+    VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = req.size, .memoryTypeIndex = findMemory(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)};
+    VkResult result = vkAllocateMemory(vk.device, &ai, NULL, memory);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+        ((allowSystem && gvkCompactPackCache()) || (releasePresent && presentReleaseSpare())))
+        result = vkAllocateMemory(vk.device, &ai, NULL, memory);
+    int system = 0;
+    for (uint32_t m = 0; allowSystem && result == VK_ERROR_OUT_OF_DEVICE_MEMORY && m < vk.memProps.memoryTypeCount; m++) {
+        if (!(req.memoryTypeBits & (1u << m)) ||
+            (vk.memProps.memoryTypes[m].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) continue;
+        ai.memoryTypeIndex = m;
+        result = vkAllocateMemory(vk.device, &ai, NULL, memory);
+        system = result == VK_SUCCESS;
+    }
+    VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = *image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ii.format, .subresourceRange = colorRange};
+    if (result == VK_SUCCESS && vkBindImageMemory(vk.device, *image, *memory, 0) == VK_SUCCESS &&
+        vkCreateImageView(vk.device, &vi, NULL, view) == VK_SUCCESS) return system ? 2 : 1;
+    destroyImage(image, memory, view);
+    return 0;
+}
+
+static void recoverBlurImages(int releasePresent) {
+    if (!vk.scene.workSystem) return;
+    uint64_t now = SDL_GetTicksNS();
+    if (now < vk.scene.workRetryNs) return;
+    vk.scene.workRetryNs = now + UINT64_C(2000000000);
+    int w = vk.scene.workW, h = vk.scene.workH;
+    if (!releasePresent && deviceHeapPercent((VkDeviceSize)w * h * 8) >= 92) return;
+
+    int drained = 0;
+    for (int i = 0; i < 6; i++) {
+        if (!(vk.scene.workSystem & (1u << i))) continue;
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        if (!makeBlurImage(w, h, 0, releasePresent, &image, &memory, &view)) break;
+        if (!drained) deviceIdle(DEVICE_IDLE_FLUSH);
+        drained = 1;
+        destroyImage(&vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i]);
+        vk.scene.work[i] = image;
+        vk.scene.workMemory[i] = memory;
+        vk.scene.workView[i] = view;
+        vk.scene.workSystem &= ~(1u << i);
+        toGeneral(recording(), image);
+        vk.needBarrier = 1;
+    }
+    if (drained && !vk.scene.workSystem) gpuLog("scene: blur layers returned to device memory");
+}
+
+int sceneWorkImages(int w, int h, int releasePresent) {
+    if (vk.scene.work[0] != VK_NULL_HANDLE && vk.scene.workW >= w && vk.scene.workH >= h) {
+        recoverBlurImages(releasePresent);
+        return 1;
+    }
     w = w > vk.scene.workW ? w : vk.scene.workW;
     h = h > vk.scene.workH ? h : vk.scene.workH;
     deviceIdle(DEVICE_IDLE_FLUSH);
     for (int i = 0; i < 6; i++) destroyImage(&vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i]);
     vk.scene.workW = vk.scene.workH = 0;
+    vk.scene.workSystem = 0;
     for (int i = 0; i < 6; i++) {
-        VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-        ii.imageType = VK_IMAGE_TYPE_2D; ii.format = VK_FORMAT_R16G16B16A16_SFLOAT;
-        ii.extent = (VkExtent3D){(uint32_t)w, (uint32_t)h, 1};
-        ii.mipLevels = 1; ii.arrayLayers = 1; ii.samples = VK_SAMPLE_COUNT_1_BIT;
-        ii.tiling = VK_IMAGE_TILING_OPTIMAL; ii.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE; ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        int ok = (uint32_t)w <= vk.limits.maxImageDimension2D && (uint32_t)h <= vk.limits.maxImageDimension2D &&
-                 vkCreateImage(vk.device, &ii, NULL, &vk.scene.work[i]) == VK_SUCCESS;
-        if (ok) {
-            VkMemoryRequirements req;
-            vkGetImageMemoryRequirements(vk.device, vk.scene.work[i], &req);
-            VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-            ai.allocationSize = req.size;
-            ai.memoryTypeIndex = findMemory(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-            ok = vkAllocateMemory(vk.device, &ai, NULL, &vk.scene.workMemory[i]) == VK_SUCCESS;
-            /* A full device: any other memory the image can live in (system
-             * memory, as the copy itself takes then), rather than frames
-             * without their blur among frames with it. */
-            for (uint32_t m = 0; !ok && m < vk.memProps.memoryTypeCount; m++) {
-                if (!(req.memoryTypeBits & (1u << m)) ||
-                    (vk.memProps.memoryTypes[m].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) continue;
-                ai.memoryTypeIndex = m;
-                ok = vkAllocateMemory(vk.device, &ai, NULL, &vk.scene.workMemory[i]) == VK_SUCCESS;
-            }
-            if (!ok) vk.scene.workMemory[i] = VK_NULL_HANDLE;
-            if (ok) ok = vkBindImageMemory(vk.device, vk.scene.work[i], vk.scene.workMemory[i], 0) == VK_SUCCESS;
-            if (ok) {
-                VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-                vi.image = vk.scene.work[i]; vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-                vi.format = VK_FORMAT_R16G16B16A16_SFLOAT; vi.subresourceRange = colorRange;
-                ok = vkCreateImageView(vk.device, &vi, NULL, &vk.scene.workView[i]) == VK_SUCCESS;
-                if (!ok) vk.scene.workView[i] = VK_NULL_HANDLE;
-            }
-        } else {
-            vk.scene.work[i] = VK_NULL_HANDLE;
-        }
-        if (!ok) {
+        int made = makeBlurImage(w, h, 1, releasePresent, &vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i]);
+        if (!made) {
             for (int k = 0; k <= i; k++) destroyImage(&vk.scene.work[k], &vk.scene.workMemory[k], &vk.scene.workView[k]);
             gpuWarnOnce("scenework", "scene: no room for the %dx%d blur images: no depth of field", w, h);
             return 0;
         }
+        if (made == 2) vk.scene.workSystem |= 1u << i;
     }
-    /* A failed allocation can now release the entire partial set. Record
-     * layout transitions only after all five images and views exist. */
+    if (vk.scene.workSystem) {
+        vk.scene.workRetryNs = SDL_GetTicksNS() + UINT64_C(2000000000);
+        gpuLog("scene: keeping %dx%d blur layers in compatible system memory", w, h);
+    }
     for (int i = 0; i < 6; i++) toGeneral(recording(), vk.scene.work[i]);
     vk.scene.workW = w; vk.scene.workH = h;
     vk.needBarrier = 1;
@@ -568,15 +655,21 @@ int sceneLightImages(int w, int h) {
     return 1;
 }
 
-/* Context f's lighting set for target t names the images as they are now
- * (as sceneSets: a view changes only after the device went idle). */
-void sceneLightSets(FrameCtx* f, int t) {
+static int sceneLightSet(FrameCtx* f, int t, int pair) {
+    VkDescriptorSet set = pair ? f->sceneLightPairSet : f->sceneLightSet[t];
+    VkImageView* current = pair ? f->sceneLightPairViews : f->sceneLightViews[t];
+    if (!set) return 0;
     VkImageView want[2 + SCENE_LIGHT_IMAGES];
     want[0] = t == SCENE_NARROW ? vk.hiVramView : t == SCENE_WIDE ? vk.hiWideView : vk.interpolationView[INTERP_FRAMES];
     want[1] = vk.scene.depthView[t];
     for (int i = 0; i < SCENE_LIGHT_IMAGES; i++) want[2 + i] = vk.scene.lightView[i];
-    for (int i = 0; i < 2 + SCENE_LIGHT_IMAGES; i++) if (want[i] == VK_NULL_HANDLE) return; /* nothing to light with yet */
-    if (memcmp(want, f->sceneLightViews[t], sizeof(want)) == 0) return;
+    if (pair) {
+        /* The paired composite binds the narrow copy in place of tempA and tempB. */
+        want[5] = vk.hiVramView;
+        want[6] = vk.scene.depthView[SCENE_NARROW];
+    }
+    for (int i = 0; i < 2 + SCENE_LIGHT_IMAGES; i++) if (want[i] == VK_NULL_HANDLE) return 0;
+    if (memcmp(want, current, sizeof(want)) == 0) return 1;
     VkDescriptorImageInfo ii[2 + SCENE_LIGHT_IMAGES + SCENE_LIGHT_FILTERED];
     VkWriteDescriptorSet w[SCENE_LIGHT_BINDINGS];
     /* light.comp's filtered reads, by its bindings: the surroundings'
@@ -588,18 +681,22 @@ void sceneLightSets(FrameCtx* f, int t) {
         ii[i] = (VkDescriptorImageInfo){sampled ? vk.scene.sampler : VK_NULL_HANDLE,
                                         want[sampled ? filtered[i - 2 - SCENE_LIGHT_IMAGES] : i], VK_IMAGE_LAYOUT_GENERAL};
         w[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        w[i].dstSet = f->sceneLightSet[t]; w[i].dstBinding = (uint32_t)i; w[i].descriptorCount = 1;
+        w[i].dstSet = set; w[i].dstBinding = (uint32_t)i; w[i].descriptorCount = 1;
         w[i].descriptorType = sampled ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         w[i].pImageInfo = &ii[i];
     }
     VkDescriptorBufferInfo bi = {f->spans.buffer, 0, VK_WHOLE_SIZE};
     w[SCENE_LIGHT_BINDINGS - 1] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    w[SCENE_LIGHT_BINDINGS - 1].dstSet = f->sceneLightSet[t]; w[SCENE_LIGHT_BINDINGS - 1].dstBinding = SCENE_LIGHT_BINDINGS - 1;
+    w[SCENE_LIGHT_BINDINGS - 1].dstSet = set; w[SCENE_LIGHT_BINDINGS - 1].dstBinding = SCENE_LIGHT_BINDINGS - 1;
     w[SCENE_LIGHT_BINDINGS - 1].descriptorCount = 1; w[SCENE_LIGHT_BINDINGS - 1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     w[SCENE_LIGHT_BINDINGS - 1].pBufferInfo = &bi;
     vkUpdateDescriptorSets(vk.device, SCENE_LIGHT_BINDINGS, w, 0, NULL);
-    memcpy(f->sceneLightViews[t], want, sizeof(want));
+    memcpy(current, want, sizeof(want));
+    return 1;
 }
+
+/* As sceneSets, a view changes only after the device went idle. */
+void sceneLightSets(FrameCtx* f, int t) { sceneLightSet(f, t, 0); }
 
 int gvkSceneBegin(VRect narrow, const VRect* wide, int insetX, int insetY) {
     vk.scene.active = 0;
@@ -612,6 +709,7 @@ int gvkSceneBegin(VRect narrow, const VRect* wide, int insetX, int insetY) {
     vk.scene.targets = 1;
     if (wide != NULL && vk.hiWide != VK_NULL_HANDLE) {
         hiWideRows(wide->y1 + 1); /* under memory pressure growth can turn upscaling off */
+        hiWideReserve(*wide);
         if (vk.hiN != n) return 0;
         if (vk.hiWide != VK_NULL_HANDLE) {
             /* Both copies or neither: the game can capture either, and they
@@ -651,7 +749,7 @@ int gvkSceneBegin(VRect narrow, const VRect* wide, int insetX, int insetY) {
 void sceneBlur(int primary, int x, int y, int w, int h, int second, int sx, int sy, int sw, int sh,
                       int layerX, int layerY, int n, const DofParams* p) {
     if (w <= 0 || h <= 0 || n <= 0) return;
-    if (!sceneWorkImages(w * dofScale(n), h * dofScale(n))) return;
+    if (!sceneWorkImages(w * dofScale(n), h * dofScale(n), 1)) return;
     if (primary != SCENE_REPLAY && vk.hiN != n) return;
     cpuResolveFlush();
     endBatch();
@@ -689,11 +787,13 @@ void sceneBlurRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int
     for (int k = 0; k < 8; k++) {
         int pass = order[k];
         if ((pass == 6 || pass == 7) && !(p->bokeh > 0)) continue;
+        if (pass == 5 && vk.scene.dofComposite)
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.dofComposite);
         c.pass = pass;
         vkCmdPushConstants(cmd, vk.scene.dofLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
         int gw = pass == 5 ? w * n : w * s, gh = pass == 5 ? h * n : h * s;
         vkCmdDispatch(cmd, (uint32_t)(gw + 7) / 8, (uint32_t)(gh + 7) / 8, 1);
-        rasterBarrier(cmd);
+        if (pass != 5) computeBarrier(cmd);
     }
     if (second >= 0 && sw > 0 && sh > 0) {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.dofLayout, 0, 1, &ctx->sceneDofSet[second], 0, NULL);
@@ -702,8 +802,9 @@ void sceneBlurRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int
         c.layerX = layerX; c.layerY = layerY;
         vkCmdPushConstants(cmd, vk.scene.dofLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
         vkCmdDispatch(cmd, (uint32_t)(sw * n + 7) / 8, (uint32_t)(sh * n + 7) / 8, 1);
-        rasterBarrier(cmd);
     }
+    /* Both composites read the same layers and write separate scene images. */
+    rasterBarrier(cmd);
     gtStop(cmd, q);
     vk.needBarrier = 1;
 }
@@ -853,6 +954,13 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
     /* With particles alone the composite would change nothing: not run. */
     int composite = p->all || surface || glow || bounce || shadows || fog || p->grade > 0 || p->vignette > 0 || shafts ||
                     clouds || dust || glare || (range && p->rangeOn) || surfaces;
+    /* A contained narrow view can take the wide pass's lighting. With dust,
+     * the workgroup bounds also have to match exactly, as they do at 8x.
+     * The shader checks the inputs and uses each copy's dither phase. */
+    int paired = composite && vk.scene.lightPair && primary == SCENE_WIDE && second == SCENE_NARROW && (n == 8 || !dust) &&
+        sw > 0 && sh > 0 && layerX >= 0 && layerY >= 0 && sw <= w - layerX && sh <= h - layerY &&
+        sx >= 0 && sy >= 0 && sx * n < 65536 && sy * n < 65536 && sw * n < 65536 && sh * n < 65536 &&
+        sceneLightSet(ctx, primary, 1);
     for (int pass = 0; pass <= LIGHT_COMPOSITE; pass++) {
         int needed = pass == 0 || (pass == LIGHT_COMPOSITE && composite) ||
                      (pass >= 1 && pass <= 3 && (glow || bounce || particles)) || /* the surroundings (the particles' light too), the glow's wide spreads */
@@ -899,8 +1007,18 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
             lightingPassBarrier(cmd);
             continue;
         }
-        lightPipeline(cmd, c.pass, &bound);
-        vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+        if (paired && pass == LIGHT_COMPOSITE) {
+            LightConstants pair = c;
+            pair.pass = (int32_t)((uint32_t)(sy * n) << 16 | (uint32_t)(sx * n));
+            pair.taps = (int32_t)((uint32_t)(sh * n) << 16 | (uint32_t)(sw * n));
+            pair.layerX = layerX; pair.layerY = layerY;
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightPair);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightPairSet, 0, NULL);
+            vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pair), &pair);
+        } else {
+            lightPipeline(cmd, c.pass, &bound);
+            vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+        }
         /* The PS1's grid, a quarter of it (the surroundings' brightness and
          * the glow's wide spreads, 1-3; the bounce, 10 and 11), and the
          * copy's own for the composite. */
@@ -910,6 +1028,10 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
         int gh = pass == LIGHT_COMPOSITE ? h * n : quarter ? (h + 3) / 4 : h;
         vkCmdDispatch(cmd, (uint32_t)(gw + 7) / 8, (uint32_t)(gh + 7) / 8, 1);
         lightingPassBarrier(cmd);
+        if (paired && pass == LIGHT_COMPOSITE) {
+            bound = vk.scene.lightPair;
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[primary], 0, NULL);
+        }
     }
     if (range && composite && p->rangeMeasure) {
         /* 'Keep contrast': the ends of the picture as shown, for the host to read when this context comes round. */
@@ -931,7 +1053,7 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
         ctx->rangeGen = p->rangeGen;
         ctx->rangeSeq = p->rangeSeq;
     }
-    if (second >= 0 && sw > 0 && sh > 0 && composite) {
+    if (!paired && second >= 0 && sw > 0 && sh > 0 && composite) {
         lightPipeline(cmd, LIGHT_COMPOSITE, &bound);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[second], 0, NULL);
         c.pass = LIGHT_COMPOSITE;

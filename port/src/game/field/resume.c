@@ -8,6 +8,9 @@
 #include "pc_state.h"
 #include "pc_game.h"
 
+extern u16 g_padButtonForField;
+void pcDiscardQueuedFieldStart(void);
+
 static struct {
     s32 firstFrame;
     s32 comboHeld;
@@ -29,6 +32,9 @@ s32 pcFieldResume(s32* firstFrame, s32* comboHeld) {
     if (pcResumeMenu()) {
         return 2;
     }
+    /* Ignore stale pause presses while keeping movement and action inputs. */
+    pcDiscardQueuedFieldStart();
+    g_padButtonForField &= (u16)~0x0800;
     pcResumeDone();
     return 1;
 }

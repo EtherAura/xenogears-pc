@@ -9,7 +9,9 @@ static int checks;
 
 using menu::SavedShaderResult;
 using menu::SaveShaderResult;
+using menu::DeleteShaderResult;
 using menu::chooseSavedShader;
+using menu::deleteSavedShader;
 using menu::modifyPictureShader;
 using menu::savePictureShader;
 
@@ -223,7 +225,63 @@ static int checkModify(const std::string& ini, const std::string& file) {
     return 0;
 }
 
-int main() {
+static int checkDeleteSurvivors(const std::string& file, bool deleted) {
+    CHECK(checkModifiedEntry(0, "Living room ### 50%", file, "MASK=4", 0) == 0);
+    CHECK(checkModifiedEntry(1, "Defaults", file, "", 1) == 0);
+    unsigned next = deleted ? 2 : 3;
+    CHECK(checkModifiedEntry(next++, "My revised picture", file, "", 0) == 0);
+    CHECK(checkModifiedEntry(next++, "PS1 defaults", file, "", 1) == 0);
+    SettingsShaderPreset extra{};
+    CHECK(settingsShaderPresetGet(next, &extra) == 0);
+    return 0;
+}
+
+static int checkDelete(const char* executable, const std::string& ini, const std::string& folder,
+                       const std::string& file, const std::string& missing) {
+    chain = 1;
+    calls.clear();
+    SettingsShaderPreset target{};
+    CHECK(settingsShaderPresetGet(2, &target) == 1);
+    CHECK(chooseSavedShader(folder, target) == SavedShaderResult::Missing);
+    const unsigned revision = settingsRevision();
+    CHECK(deleteSavedShader("Unknown preset") == DeleteShaderResult::Rejected);
+    const std::string temp = ini + ".tmp";
+    CHECK(SDL_CreateDirectory(temp.c_str()));
+    CHECK(deleteSavedShader(target.name) == DeleteShaderResult::WriteFailed);
+    CHECK(settingsRevision() == revision);
+    CHECK(checkModifiedEntry(2, "Moved", missing, "MASK=0", 0) == 0);
+    CHECK(checkDeleteSurvivors(file, false) == 0);
+    CHECK(SDL_RemovePath(temp.c_str()));
+    CHECK(deleteSavedShader(target.name) == DeleteShaderResult::Deleted);
+    settingsShaderPresetFree(&target);
+    CHECK(checkDeleteSurvivors(file, true) == 0);
+    CHECK(calls.empty() && chain == 1 && active == file && native == 0);
+    CHECK(params[0].value == params[0].def && params[1].value == params[1].def);
+    CHECK(std::string(settingsGet("present_shader_params")) == "");
+    CHECK(std::string(settingsGet("present_movie_shader_params")) == "MASK=0");
+    CHECK(!SDL_GetPathInfo(missing.c_str(), nullptr));
+    size_t bytes = 0;
+    void* contents = SDL_LoadFile(file.c_str(), &bytes);
+    CHECK(contents != nullptr && bytes == 7 && memcmp(contents, "fixture", bytes) == 0);
+    SDL_free(contents);
+
+    // Reopen before this process exits or performs another settings write.
+    const char* args[] = {executable, "--reopen-deleted", ini.c_str(), file.c_str(), nullptr};
+    SDL_Process* child = SDL_CreateProcess(args, false);
+    CHECK(child != nullptr);
+    int code;
+    CHECK(SDL_WaitProcess(child, true, &code) && code == 0);
+    SDL_DestroyProcess(child);
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 4 && std::string(argv[1]) == "--reopen-deleted") {
+        CHECK(SDL_setenv_unsafe("XG_SETTINGS", argv[2], 1) == 0);
+        CHECK(checkDeleteSurvivors(argv[3], true) == 0);
+        std::printf("ui_shader_presettest (reopen deleted): %d checks passed\n", checks);
+        return 0;
+    }
     // The runner uses a disposable working directory. Keep parallel runs independent.
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const std::string folder = "xg-ui-shader-presettest-" + std::to_string(stamp);
@@ -235,12 +293,13 @@ int main() {
                              "present_shader_user_preset_1=1\tDefaults\t" + file + "\t\t1\n" +
                              "present_shader_user_preset_2=1\tMoved\t" + missing + "\tMASK=0\t0\n";
     CHECK(SDL_CreateDirectory(folder.c_str()));
-    CHECK(SDL_SaveFile(shader.c_str(), "", 0));
+    CHECK(SDL_SaveFile(shader.c_str(), "fixture", 7));
     CHECK(SDL_SaveFile(ini.c_str(), seed.data(), seed.size()));
     CHECK(SDL_setenv_unsafe("XG_SETTINGS", ini.c_str(), 1) == 0);
     int result = checkSelection(folder, file, missing);
     if (result == 0) result = checkSave(folder, file);
     if (result == 0) result = checkModify(ini, file);
+    if (result == 0) result = checkDelete(argv[0], ini, folder, file, missing);
     CHECK(SDL_RemovePath(ini.c_str()));
     CHECK(SDL_RemovePath(shader.c_str()));
     CHECK(SDL_RemovePath(folder.c_str()));

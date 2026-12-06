@@ -336,6 +336,18 @@ void pcPadVSyncBufferPutBack(void) {
     inputReplayOffset = pcPadKeptOffset;
 }
 
+#ifdef PLATFORM_PC
+/* A restored Start press can enter the field pause before its first new frame. */
+void pcDiscardQueuedFieldStart(void) {
+    unsigned i;
+
+    for (i = 0; i < inputReplayPosition && i < 16; ++i) {
+        unsigned slot = ((unsigned)inputReplayOffset + i) & 15;
+        inputReplayFieldButtons[slot] &= (u16)~0x0800;
+    }
+}
+#endif
+
 void resetInputs(void) {
     inputReplayPosition = 0;
     inputReplayPosition2 = 0;

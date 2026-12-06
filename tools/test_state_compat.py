@@ -317,6 +317,29 @@ class BothEnginesTest(TestCase):
             self.assertEqual(self.found(second), [("us-enhanced", second, other, False)])
             self.assertEqual([x.engine_env() for x in cs.resolve_builds(root)], [{}, {}])
 
+    def test_installed_region_discovery_requires_readelf(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            exe = put(root / "bin/xenogears", b"\x7fELF")
+            put(root / "share" / cs.PACKAGE / "xenogears.xgschema", schema_of("us"))
+            with patch("state_schema.subprocess.run",
+                       side_effect=FileNotFoundError(2, "No such file or directory", "readelf")) as inspect:
+                with self.assertRaisesRegex(cs.CorpusError, "readelf is missing.*cannot determine.*regions") as error:
+                    cs.resolve_builds(root)
+                self.assertIn(str(exe), str(error.exception))
+                inspect.assert_called_once_with(["readelf", "-SW", str(exe)], capture_output=True, text=True)
+
+                inspect.reset_mock()
+                with self.assertRaisesRegex(cs.CorpusError, "no xenogears or xenogears-enhanced executable"):
+                    cs.resolve_builds(root / "missing")
+                inspect.assert_not_called()
+
+                put(exe.parent / "CMakeCache.txt",
+                    "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n")
+                self.assertEqual([b.config for b in cs.resolve_builds(exe)],
+                                 ["us-original", "us-enhanced", "jp-original", "jp-enhanced"])
+                inspect.assert_not_called()
+
     def test_an_executable_with_both_schemas_beside_it(self):
         with TemporaryDirectory() as t:
             for name in ("xenogears", "xenogears.exe"):

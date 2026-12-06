@@ -225,6 +225,7 @@ void gvkUploadWide(VRect r, const uint16_t* src, int pitch);
  * without treating the storage width as an active high-resolution width. */
 int gvkWideUsedWidth(void);
 void gvkRestoreWideWidth(int columns);
+void gvkRestoreWideState(int columns, int rows);
 void gvkRestoreWide(VRect r, const uint16_t* src, int pitch);
 /* Copy a rectangle inside VRAM to another place inside VRAM. Both pieces of a
  * copy go through a scratch image, so overlap behaves like a snapshot. */
@@ -256,6 +257,9 @@ void gvkDrawSpansWide(GpuVertex* v, int n, const int32_t* spans, int ints);
 /* Copy a rectangle w x h from (sx, sy) to (dx, dy); `from`/`to` are 0 for
  * VRAM, 1 for the wide target. Regions inside one image must not overlap. */
 void gvkCopy(int from, int sx, int sy, int to, int dx, int dy, int w, int h);
+void gvkWidePictureReset(void);
+int gvkWidePictureBegin(int w, int h);
+void gvkWidePictureEnd(int x, int y, int w, int h, int margin);
 /* Read a rectangle of the wide target (w*h halfwords), waiting. */
 void gvkReadWide(uint16_t* dst, int x, int y, int w, int h);
 /* Rewind captures: a copy of VRAM (wide 0) or the wide target (wide 1) queued
@@ -635,6 +639,7 @@ typedef struct {
     int32_t codes;     /* its xbr codes, -1 none */
     int32_t hdrHighlights; /* encode highlight strength in the HDR composition pass */
     int32_t tv;        /* TV colour (tvcolor.h): its block's first word in the span buffer, -1 none */
+    int32_t wideSize[2]; /* logical extent when presenting enhanced wide VRAM */
 } PresentConstants;
 
 /* TV colour's block for this picture (tvcolor.h, TV_COLOR_WORDS floats): 1

@@ -71,6 +71,7 @@
     X(vkGetPhysicalDeviceMemoryProperties)      \
     X(vkGetPhysicalDeviceMemoryProperties2)     \
     X(vkGetPhysicalDeviceFormatProperties)      \
+    X(vkGetPhysicalDeviceSparseImageFormatProperties) \
     X(vkEnumerateDeviceExtensionProperties)     \
     X(vkCreateDevice)                           \
     X(vkGetDeviceProcAddr)                      \
@@ -86,9 +87,12 @@
     X(vkDestroyDevice)                  \
     X(vkGetDeviceQueue)                 \
     X(vkDeviceWaitIdle)                 \
+    X(vkQueueWaitIdle) \
+    X(vkQueueBindSparse) \
     X(vkCreateImage)                    \
     X(vkDestroyImage)                   \
     X(vkGetImageMemoryRequirements)     \
+    X(vkGetImageSparseMemoryRequirements) \
     X(vkAllocateMemory)                 \
     X(vkFreeMemory)                     \
     X(vkBindImageMemory)                \
@@ -302,6 +306,8 @@ typedef struct {
     /* The scene's lighting: the same for light.comp's set. */
     VkDescriptorSet sceneLightSet[3];
     VkImageView sceneLightViews[3][2 + SCENE_LIGHT_IMAGES];
+    VkDescriptorSet sceneLightPairSet;
+    VkImageView sceneLightPairViews[2 + SCENE_LIGHT_IMAGES];
     /* First-person look's focus (sceneFocusRead): the depth round the view's
      * centre, copied here and read when this context comes round again. */
     HostBuffer focusRead;
@@ -352,11 +358,18 @@ typedef struct {
     VkImage hiVram;
     VkDeviceMemory hiVramMemory;
     VkImageView hiVramView;
+    int hiVramSystem;
     VkImage hiWide;
     VkDeviceMemory hiWideMemory;
     VkImageView hiWideView;
     int hiWideW, hiWideH; /* allocated 1x extent; unused rows come from native on growth */
     int hiWideSystem;
+    VkImage widePicture;
+    VkDeviceMemory widePictureMemory;
+    VkImageView widePictureView;
+    VkDescriptorSet widePictureSet;
+    int widePictureW, widePictureH, widePictureN;
+    int widePictureBuilding, widePictureReady;
     int hiFailN; /* a scale whose wide copy could not grow: later copies stay below it */
     VkImage hiWideCold; VkDeviceMemory hiWideColdMemory; VkImageView hiWideColdView;
     int hiWideColdW, hiWideColdH, hiWideColdY, hiWideRecentH, hiWideTrimClock; /* cold: canvas rows ColdY..ColdH-1 */
@@ -373,6 +386,8 @@ typedef struct {
     VkDeviceMemory hiScratchMemory;
     VkImageView hiScratchView;
     int hiScratchW, hiScratchH; /* in hi-res pixels */
+    int hiScratchSystem;
+    uint64_t hiResidencyRetryNs;
     VkDescriptorSet effectSet; /* set 1: private source, separate from movie frames */
     VkImage hiEffect;
     VkDeviceMemory hiEffectMemory;
@@ -417,6 +432,8 @@ typedef struct {
         VRect rect[3];             /* each target's frame, 1x */
         VkImage depth[3]; VkDeviceMemory depthMemory[3]; VkImageView depthView[3];
         int depthW[3], depthH[3];  /* hi-res pixels allocated */
+        unsigned depthSystem;
+        uint64_t depthRetryNs[3];
         /* With tile passes (tileHiDepthPass): the narrow and wide targets'
          * depth in the copy's own pixel grid while the scene draws, the
          * pass's second attachment; copied into depth[] at gvkSceneEnd. */
@@ -425,6 +442,8 @@ typedef struct {
         int planes; /* this scene's batches draw their depth into the planes */
         VkImage work[6]; VkDeviceMemory workMemory[6]; VkImageView workView[6]; /* the blur's five, and bokeh's */
         int workW, workH;
+        unsigned workSystem;
+        uint64_t workRetryNs;
         /* [wide][coarse][unordered] */
         VkPipeline draw[2][2][2];
         int insetX, insetY;        /* the copy of VRAM's frame inside the wide one, 1x */
@@ -433,13 +452,13 @@ typedef struct {
          * sets it while its passes are recorded, the copies are at 0. */
         int ditherX, ditherY;
         VkSampler sampler;
-        VkPipeline dof;
+        VkPipeline dof, dofComposite;
         VkPipelineLayout dofLayout;
         VkDescriptorSetLayout dofSetLayout;
         VkDescriptorPool pool;
         /* The lighting (shaders/light.comp): its pipeline with the rest, its
          * working images at the first scene that is lit. */
-        VkPipeline light;
+        VkPipeline light, lightPair;
         /* The passes that take the most time, each a pipeline made for
          * that pass alone (light.comp ONLY_PASS; sceneCompile's list);
          * VK_NULL_HANDLE: light's (lightPipeline). */
@@ -526,6 +545,8 @@ typedef struct {
     VkQueue presentQueue;
     VkQueue copyQueue;
     int copyPresent,bufferedMode;
+    int timingSwapchainReadback;
+    int graphicsPresentQueue; /* the presentation worker can record graphics on its queue */
     int radeonFifoCopy; /* Windows Radeon with a separate present-capable transfer family. */
     VkCommandPool rescuePool;
     VkCommandBuffer rescueCmd;
@@ -774,6 +795,7 @@ void writeMovieSet(FrameCtx* f);
 /* Barriers. */
 void fullBarrier(VkCommandBuffer cmd);
 void rasterBarrier(VkCommandBuffer cmd);
+void computeBarrier(VkCommandBuffer cmd);
 void lightingPassBarrier(VkCommandBuffer cmd);
 void hostReadBarrier(VkCommandBuffer cmd);
 void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
@@ -797,10 +819,12 @@ extern size_t frameVertexBytes; /* a frame context's vertex room (gpuPackPrepare
 #define HI_TRIM_HEAP_PERCENT 70 /* device heap fill (percent of budget) from which the wide canvas is trimmed and captures stay out of device memory */
 #define HI_TRIM_WINDOWS 10 /* about ten seconds of native vblanks */
 void hiWideRows(int rows);
+void hiWideReserve(VRect rect);
 int hiWidePressure(int* percent);
 void hiSpareAhead(int w, int h);
 int hiWideToSystem(void);
 int hiScratchFor(int w, int h);
+void hiRecoverImages(void);
 int deviceHeapPercent(VkDeviceSize extra);
 /* The pack images kept on the GPU: placed (an offset in words, or -1), their copies recorded. */
 int64_t resPlace(const TextureSample* s, size_t pixels, int kind);
@@ -843,6 +867,7 @@ void presentShutdown(void);
 int createSwapchain(void);
 void destroySwapchain(void);
 void presentCopyShutdown(void);
+int presentReleaseSpare(void);
 void destroyDumpTarget(void);
 void destroyRotation(void);
 void destroyPicturePrepass(void);
@@ -867,8 +892,9 @@ int sceneMakeNow(int now);
 int sceneBuildCollect(int wait);
 void sceneDestroy(void);
 int sceneDepthImage(int t, int w, int h);
-int sceneWorkImages(int w, int h);
+int sceneWorkImages(int w, int h, int releasePresent);
 int sceneLightImages(int w, int h);
+int gvkCompactPackCache(void); /* after draining, when a render target allocation failed */
 void sceneSets(FrameCtx* f, int t);
 void sceneLightSets(FrameCtx* f, int t);
 void scenePlanesFlush(VkCommandBuffer cmd);

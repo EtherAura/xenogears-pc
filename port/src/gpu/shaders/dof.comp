@@ -338,6 +338,9 @@ void composite(ivec2 l) {
 
 void main() {
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+#ifdef DOF_COMPOSITE
+    if (t.x < pc.size.x && t.y < pc.size.y) composite(t);
+#else
     if (pc.pass == 5) {
         if (t.x < pc.size.x && t.y < pc.size.y) composite(t);
         return;
@@ -350,4 +353,5 @@ void main() {
     else if (pc.pass == 4) nearBlur(t, ivec2(0, 1), true);
     else if (pc.pass == 6) bokehFirst(t);
     else bokehSecond(t);
+#endif
 }

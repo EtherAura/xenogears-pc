@@ -515,6 +515,44 @@ void savedShaderControls(bool canSave, const SettingsShaderPreset* selected) {
     ImGui::EndPopup();
 }
 
+void savedShaderDeleteDialog(const std::string& requested) {
+    if (opt::indexing()) return;
+    static std::string name;
+    static DeleteShaderResult result;
+    const char* popup = "##delete-slang-preset";
+    if (!requested.empty()) {
+        name = requested;
+        result = DeleteShaderResult::Deleted;
+        ImGui::OpenPopup(popup);
+    }
+    nextModal();
+    bool open = ImGui::BeginPopupModal(popup, nullptr,
+                                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                                          ImGuiWindowFlags_NoTitleBar);
+    modalStyleEnd();
+    if (!open) return;
+    skin::frameWindow(true);
+    textLines(N_("Delete this saved slang preset? The shader folder stays unchanged."));
+    ImGui::TextUnformatted(name.c_str());
+    if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Delete"))) {
+        result = deleteSavedShader(name.c_str());
+        if (result == DeleteShaderResult::Deleted) {
+            if (name == savedName) clearSavedSelection();
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    if (result != DeleteShaderResult::Deleted) {
+        ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
+        textLines(result == DeleteShaderResult::WriteFailed
+                      ? N_("Could not write the slang preset to the settings file.")
+                      : N_("Could not delete the saved slang preset."));
+        ImGui::PopStyleColor();
+    }
+    ImGui::EndPopup();
+}
+
 void recommendedRow(bool available) {
     int found = 0;
     for (int r = 0; r < RECOMMENDED; r += VARIANTS) found += recommendedIndex(r) >= 0;
@@ -535,7 +573,8 @@ void recommendedRow(bool available) {
     shaderChainEdit(0);
     bool custom = !savedName.empty() && samePath(savedPath.c_str(), shaderChainPath());
     int inUse = custom ? -1 : recommendedInUse();
-    ImGui::BeginDisabled(!available);
+    ImGui::BeginDisabled(!available && saved.entries.empty());
+    std::string deleteName;
     const char* preview = inUse >= 0 ? recommendedLabel(inUse) : tr(NC_("shader preset", "None chosen"));
     ImVec2 pos = ImGui::GetCursorScreenPos();
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -553,8 +592,8 @@ void recommendedRow(bool available) {
             int at = recommendedIndex(r);
             if (r % VARIANTS == 0) ImGui::SeparatorText(recommendedShader(r).name); // each shader's variants under it
             ImGui::PushID(r);
-            ImGui::BeginDisabled(at < 0);
-            if (skin::comboItem(tr(variantNames[r % VARIANTS]), r == inUse) && at >= 0) {
+            ImGui::BeginDisabled(!available || at < 0);
+            if (skin::comboItem(tr(variantNames[r % VARIANTS]), r == inUse) && available && at >= 0) {
                 choose(at, false);
                 useRecommended(r);
             }
@@ -567,7 +606,13 @@ void recommendedRow(bool available) {
         for (const auto& entry : saved.entries) {
             ImGui::PushID(index++);
             bool selected = custom && savedName == entry.name;
-            if (savedComboItem(entry.name, selected)) {
+            if (ImGui::SmallButton(tr("Delete"))) {
+                deleteName = entry.name;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!available);
+            if (savedComboItem(entry.name, selected) && available) {
                 SavedShaderResult result = chooseSavedShader(shaderFolder(), entry);
                 if (result != SavedShaderResult::Missing) {
                     clearSavedSelection();
@@ -581,15 +626,18 @@ void recommendedRow(bool available) {
                 }
             }
             if (selected) ImGui::SetItemDefaultFocus();
+            ImGui::EndDisabled();
             ImGui::PopID();
         }
         ImGui::PopID();
         skin::endCombo();
     }
-    if (inUse >= 0 && !recommendedAsSet(inUse)) {
-        if (ImGui::Button(tr("Use its settings"))) useRecommended(inUse); // (its own line, as the preset row's buttons)
-    }
     ImGui::EndDisabled();
+    if (inUse >= 0 && !recommendedAsSet(inUse)) {
+        ImGui::BeginDisabled(!available);
+        if (ImGui::Button(tr("Use its settings"))) useRecommended(inUse); // (its own line, as the preset row's buttons)
+        ImGui::EndDisabled();
+    }
     const SettingsShaderPreset* selected = nullptr;
     if (!savedName.empty() && samePath(savedPath.c_str(), shaderChainPath())) {
         for (const auto& entry : saved.entries) {
@@ -600,6 +648,7 @@ void recommendedRow(bool available) {
         }
     }
     savedShaderControls(available && pictureShaderInUse(), selected);
+    savedShaderDeleteDialog(deleteName);
     if (savedFileMissing) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
         textLines(N_("The saved shader preset's file is missing from the shader folder."));

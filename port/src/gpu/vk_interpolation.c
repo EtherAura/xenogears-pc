@@ -606,7 +606,7 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                 if (vk.interpolationVertices[i].sample[3] & (INTERP_SAMPLE_CAPTURE | INTERP_SAMPLE_EVOLVING | INTERP_SAMPLE_NATIVE_CACHE)) plain = 0;
             if (!plain || !sceneMake() ||
                 !sceneDepthImage(SCENE_REPLAY, vk.interpolationCanvasW * vk.interpolationN, vk.interpolationCanvasH * vk.interpolationN) ||
-                (f->sceneBlur && !sceneWorkImages(f->viewW * dofScale(vk.interpolationN), f->viewH * dofScale(vk.interpolationN))) ||
+                (f->sceneBlur && !sceneWorkImages(f->viewW * dofScale(vk.interpolationN), f->viewH * dofScale(vk.interpolationN), 0)) ||
                 ((f->sceneLight || f->sceneFilm) && !sceneLightImages(f->viewW, f->viewH))) {
                 interpolationReport("native", f->sceneBlur ? "depth-of-field-replay" : "scene-lighting-replay", vblank, alpha); return 0;
             }

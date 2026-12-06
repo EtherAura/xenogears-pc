@@ -910,7 +910,7 @@ void hiresDump(const GpuDisplay* d, uint32_t vblank, int frameWritten) {
     hr.dumpLast = vblank;
     dumpHi("hires", vblank, 0, d->x * n, d->y * n, d->w * n, d->h * n);
     const WideView* v = wideCurrentView();
-    if (v->has && v->w > 0 && v->x + v->w <= gvkHiWideWidth()) {
+    if (v->has && v->w > 0 && (v->y == WIDE_VIEW_Y || v->x + v->w <= gvkHiWideWidth())) {
         dumpHi("hireswide", vblank, 1, v->x * n, v->y * n, v->w * n, v->h * n);
     }
 }

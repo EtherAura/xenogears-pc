@@ -13903,3 +13903,9 @@ msgstr "Не удалось сохранить пресет slang. Введит�
 
 msgid "Could not write the slang preset to the settings file."
 msgstr "Не удалось записать пресет slang в файл настроек."
+
+msgid "Delete this saved slang preset? The shader folder stays unchanged."
+msgstr "Удалить эту сохранённую предустановку slang? Папка шейдеров останется без изменений."
+
+msgid "Could not delete the saved slang preset."
+msgstr "Не удалось удалить сохранённую предустановку slang."

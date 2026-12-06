@@ -13975,3 +13975,9 @@ msgstr "Não foi possível salvar a predefinição slang. Digite um nome válido
 
 msgid "Could not write the slang preset to the settings file."
 msgstr "Não foi possível gravar a predefinição slang no arquivo de configurações."
+
+msgid "Delete this saved slang preset? The shader folder stays unchanged."
+msgstr "Excluir esta predefinição slang salva? A pasta de shaders permanece inalterada."
+
+msgid "Could not delete the saved slang preset."
+msgstr "Não foi possível excluir a predefinição slang salva."

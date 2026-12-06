@@ -413,15 +413,8 @@ void rasterBarrier(VkCommandBuffer cmd) {
     vkCmdPipelineBarrier2(cmd,&dep);
 }
 
-/* Lighting's internal passes only exchange compute shader writes. The
- * barriers at the edges of the chain still cover raster and transfer. */
-void lightingPassBarrier(VkCommandBuffer cmd) {
-    static int computeOnly = -1;
-    if (computeOnly < 0) computeOnly = envFlag("XG_EXPERIMENT_LIGHT_BARRIERS");
-    if (!computeOnly) {
-        rasterBarrier(cmd);
-        return;
-    }
+/* Intermediate scene effects only exchange compute shader writes. */
+void computeBarrier(VkCommandBuffer cmd) {
     VkMemoryBarrier2 memory = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
         .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -436,6 +429,13 @@ void lightingPassBarrier(VkCommandBuffer cmd) {
     };
     vkCmdPipelineBarrier2(cmd, &dependency);
 }
+void lightingPassBarrier(VkCommandBuffer cmd) {
+    static int computeOnly = -1;
+    if (computeOnly < 0) computeOnly = envFlag("XG_EXPERIMENT_LIGHT_BARRIERS");
+    if (computeOnly) computeBarrier(cmd);
+    else rasterBarrier(cmd);
+}
+
 
 /* A copy into a host buffer, for the host to read once the submission's
  * fence is signalled: the fence alone does not make device writes visible
@@ -902,6 +902,8 @@ static DeviceChoice rateDevice(VkPhysicalDevice pd) {
     return c;
 }
 
+static int sparseWideSupported;
+
 static int createDevice(void) {
     uint32_t n = 0;
     vkEnumeratePhysicalDevices(vk.instance, &n, NULL);
@@ -1009,6 +1011,24 @@ static int createDevice(void) {
     f2.pNext = &f13;
     f2.features.fragmentStoresAndAtomics = VK_TRUE;
     f2.features.shaderStorageImageExtendedFormats = VK_TRUE;
+    sparseWideSupported = 0;
+    if (!envFlag("XG_VK_NO_SPARSE_WIDE") && !vk.tileImage) {
+        VkPhysicalDeviceFeatures2 sparse = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceFeatures2(vk.physical, &sparse);
+        vkGetPhysicalDeviceProperties(vk.physical, &props);
+        uint32_t count = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(vk.physical, &count, NULL);
+        VkQueueFamilyProperties *queues = calloc(count, sizeof(*queues));
+        if (queues) {
+            vkGetPhysicalDeviceQueueFamilyProperties(vk.physical, &count, queues);
+            sparseWideSupported = sparse.features.sparseBinding && sparse.features.sparseResidencyImage2D &&
+                props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
+                props.sparseProperties.residencyNonResidentStrict && (queues[vk.queueFamily].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT);
+            free(queues);
+        }
+        f2.features.sparseBinding = f2.features.sparseResidencyImage2D = sparseWideSupported;
+    }
 
 #if defined(VK_EXT_present_timing) && defined(VK_KHR_present_id2)
     timingEnabled=0;
@@ -1074,6 +1094,7 @@ static int createDevice(void) {
 #endif
     vkGetDeviceQueue(vk.device, vk.queueFamily, 0, &vk.queue);
     if (qi.queueCount >= 3) vkGetDeviceQueue(vk.device, vk.queueFamily, 2, &vk.presentQueue);
+    vk.graphicsPresentQueue = qi.queueCount >= 3 && !transferPresent;
     if(vk.copyFamily!=vk.queueFamily) {
         vkGetDeviceQueue(vk.device,vk.copyFamily,0,&vk.copyQueue);
         if(transferPresent)vkGetDeviceQueue(vk.device,vk.copyFamily,1,&vk.presentQueue);
@@ -1211,14 +1232,15 @@ static void createLayouts(void) {
     dpi.poolSizeCount = 2;
     dpi.pPoolSizes = ps;
     VK_CHECK(vkCreateDescriptorPool(vk.device, &dpi, NULL, &vk.descriptorPool));
-    VkDescriptorPoolSize mps = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, FRAMES + 1};
-    dpi.maxSets = FRAMES + 1;
+    VkDescriptorPoolSize mps = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, FRAMES + 2};
+    dpi.maxSets = FRAMES + 2;
     dpi.poolSizeCount = 1;
     dpi.pPoolSizes = &mps;
     VK_CHECK(vkCreateDescriptorPool(vk.device, &dpi, NULL, &vk.moviePool));
     VkDescriptorSetAllocateInfo effect = {.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     effect.descriptorPool=vk.moviePool; effect.descriptorSetCount=1; effect.pSetLayouts=&vk.movieSetLayout;
     VK_CHECK(vkAllocateDescriptorSets(vk.device,&effect,&vk.effectSet));
+    VK_CHECK(vkAllocateDescriptorSets(vk.device,&effect,&vk.widePictureSet));
     VkDescriptorPoolSize ips[2] = {
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, SET_BINDINGS * FRAMES * (INTERP_SETS)},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * FRAMES * (INTERP_SETS)}};
@@ -2764,7 +2786,8 @@ static int resMake(void) {
                      textureUsePack(PC_TEX_3D) && texturePackActive() ? 128 : 64;
     for (mb = mb < initialMb ? mb : initialMb; mb >= 1; mb /= 2) {
         if (deviceBuffer(&vk.resBuf, &vk.resMem, (VkDeviceSize)mb << 20,
-                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT)) {
+                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) {
             vk.resCapWords = (uint32_t)(((VkDeviceSize)mb << 20) / 4);
             vk.resState = 1;
             break;
@@ -2795,7 +2818,7 @@ static void resGrow(uint32_t wanted) {
     deviceIdle(DEVICE_IDLE_FLUSH);
     VkBuffer buffer; VkDeviceMemory memory;
     if (deviceBuffer(&buffer,&memory,(VkDeviceSize)capacity*4,
-                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT)) {
+                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) {
         vkDestroyBuffer(vk.device,vk.resBuf,NULL); vkFreeMemory(vk.device,vk.resMem,NULL);
         vk.resBuf=buffer; vk.resMem=memory; vk.resCapWords=capacity;
         for (int i=0;i<FRAMES;i++) resWriteSet(&vk.frames[i]);
@@ -2804,6 +2827,36 @@ static void resGrow(uint32_t wanted) {
     /* As at the configured ceiling, eviction is only a cache miss. All old
      * references have drained and future draws re-upload their exact data. */
     resClear();
+}
+
+/* Lend the unused end of the pack cache to a render target. The device has
+ * already drained for the target allocation. Keep the resident data and its
+ * offsets so a larger scene does not have to upload its textures again. */
+int gvkCompactPackCache(void) {
+    const uint32_t minimum = (16u << 20) / sizeof(uint32_t);
+    uint32_t capacity = vk.resCapWords / 2;
+    if (!vk.resBuf || capacity < minimum || vk.resTopWords > capacity / 2) return 0;
+    VkBuffer buffer;
+    VkDeviceMemory memory;
+    if (!deviceBuffer(&buffer, &memory, (VkDeviceSize)capacity * sizeof(uint32_t),
+                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) return 0;
+    if (vk.resTopWords) {
+        VkCommandBuffer cmd = recording();
+        fullBarrier(cmd);
+        VkBufferCopy region = {.size = (VkDeviceSize)vk.resTopWords * sizeof(uint32_t)};
+        vkCmdCopyBuffer(cmd, vk.resBuf, buffer, 1, &region);
+        fullBarrier(cmd);
+        deviceIdle(DEVICE_IDLE_FLUSH);
+    }
+    vkDestroyBuffer(vk.device, vk.resBuf, NULL);
+    vkFreeMemory(vk.device, vk.resMem, NULL);
+    vk.resBuf = buffer;
+    vk.resMem = memory;
+    vk.resCapWords = capacity;
+    for (int i = 0; i < FRAMES; i++) resWriteSet(&vk.frames[i]);
+    gpuLog("vulkan: released unused pack cache space, keeping %u MiB", capacity / (262144u));
+    return 1;
 }
 
 /* The pending uploads of this context, before the draws that read them. */
@@ -3016,13 +3069,18 @@ void gvkUpload(VRect r, const uint16_t* src, int pitch) {
 }
 
 static void hiReplicate(int target, int srcKind, VRect r, int sx, int sy);
+static int sparseWideRestore(VRect r, const uint16_t *src, int pitch);
+static void hiWideExhausted(int n, int w, int h);
 
 void gvkUploadWide(VRect r, const uint16_t* src, int pitch) {
     if (vk.device != VK_NULL_HANDLE) {
         wideTouch(r.x1);
-        hiWideRows(r.y1+1);
+        if (!vk.widePictureBuilding) {
+            hiWideRows(r.y1 + 1);
+            hiWideReserve(r);
+        }
         uploadImage(vk.wide, r, src, pitch);
-        if (vk.hiN != 0) {
+        if (vk.hiN != 0 && !vk.widePictureBuilding) {
             hiReplicate(1, 1, r, r.x0, r.y0);
         }
     }
@@ -3034,6 +3092,7 @@ int gvkWideUsedWidth(void) {
 
 void gvkRestoreWideWidth(int columns) {
     if (vk.device == VK_NULL_HANDLE) return;
+    gvkWidePictureReset();
     vk.wideExtent = columns < 0 ? 0 : columns > WIDE_W ? WIDE_W : columns;
     if (vk.wideExtent > 0) wideTouch(vk.wideExtent - 1);
 }
@@ -3048,7 +3107,8 @@ void gvkRestoreWide(VRect r, const uint16_t* src, int pitch) {
     if (vk.hiN != 0 && vk.hiWideW > r.x0 && vk.hiWideH > r.y0) {
         r.x1 = r.x1 < vk.hiWideW ? r.x1 : vk.hiWideW - 1;
         r.y1 = r.y1 < vk.hiWideH ? r.y1 : vk.hiWideH - 1;
-        hiReplicate(1, 1, r, r.x0, r.y0);
+        if (sparseWideRestore(r, src, pitch)) hiReplicate(1, 1, r, r.x0, r.y0);
+        else hiWideExhausted(vk.hiN, vk.hiWideW, vk.hiWideH);
     }
 }
 
@@ -3142,15 +3202,8 @@ void gvkDrawSpansWide(GpuVertex* v, int n, const int32_t* spans, int ints) {
     vk.wideCount += (uint32_t)n;
 }
 
-void copyImage(VkImage from, int fx, int fy, VkImage to, int tx, int ty, int w, int h) {
-    if(from==vk.hiVram || to==vk.hiVram)cpuResolveFlush();
-    int narrowFrom = from == vk.vram || from == vk.hiVram || from == vk.scratch || from == vk.hiScratch;
-    int narrowTo = to == vk.vram || to == vk.hiVram || to == vk.scratch || to == vk.hiScratch;
-    if (narrowFrom && narrowTo) endNativeBatch();
-    else endBatch();
-    VkCommandBuffer cmd = recording();
-    barrierIfNeeded(cmd);
-    int q = gtStart(cmd, GT_COPY);
+static void recordImageCopy(VkCommandBuffer cmd, VkImage from, int fx, int fy,
+                            VkImage to, int tx, int ty, int w, int h) {
     VkImageCopy c = {0};
     c.srcSubresource = colorLayers;
     c.srcOffset.x = fx;
@@ -3162,6 +3215,18 @@ void copyImage(VkImage from, int fx, int fy, VkImage to, int tx, int ty, int w, 
     c.extent.height = (uint32_t)h;
     c.extent.depth = 1;
     vkCmdCopyImage(cmd, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+}
+
+void copyImage(VkImage from, int fx, int fy, VkImage to, int tx, int ty, int w, int h) {
+    if(from==vk.hiVram || to==vk.hiVram)cpuResolveFlush();
+    int narrowFrom = from == vk.vram || from == vk.hiVram || from == vk.scratch || from == vk.hiScratch;
+    int narrowTo = to == vk.vram || to == vk.hiVram || to == vk.scratch || to == vk.hiScratch;
+    if (narrowFrom && narrowTo) endNativeBatch();
+    else endBatch();
+    VkCommandBuffer cmd = recording();
+    barrierIfNeeded(cmd);
+    int q = gtStart(cmd, GT_COPY);
+    recordImageCopy(cmd, from, fx, fy, to, tx, ty, w, h);
     gtStop(cmd, q);
     vk.needBarrier = 1;
 }
@@ -3325,22 +3390,39 @@ void gvkCopy(int from, int sx, int sy, int to, int dx, int dy, int w, int h) {
     }
     if (to) {
         wideTouch(dx + w - 1);
-        hiWideRows(dy+h);
+        if (!vk.widePictureBuilding) {
+            hiWideRows(dy + h);
+            hiWideReserve((VRect){dx, dy, dx + w - 1, dy + h - 1});
+        }
     }
     if (from) hiWideRows(sy+h);
-    copyDisplayImage(from ? vk.wide : vk.vram, sx, sy, to ? vk.wide : vk.vram, dx, dy, w, h);
+    VkImage src = from ? vk.wide : vk.vram, dst = to ? vk.wide : vk.vram;
     int n = vk.hiN;
-    if (n != 0) {
-        /* The copy's side: the same rectangle N times (a column of the wide
-         * target past its copy holds nothing yet). */
-        if (from && sx + w > vk.hiWideW) {
-            w = vk.hiWideW - sx;
-        }
-        if (w > 0) {
-            copyDisplayImage(from ? vk.hiWide : vk.hiVram, sx * n, sy * n, to ? vk.hiWide : vk.hiVram, dx * n, dy * n, w * n,
-                      h * n);
-        }
+    /* The enhanced wide copy has only the columns allocated so far. */
+    int hiWidth = from && sx + w > vk.hiWideW ? vk.hiWideW - sx : w;
+    if (!n || vk.widePictureBuilding || hiWidth <= 0) {
+        copyDisplayImage(src, sx, sy, dst, dx, dy, w, h);
+        return;
     }
+    VkImage hiSrc = from ? vk.hiWide : vk.hiVram, hiDst = to ? vk.hiWide : vk.hiVram;
+    int overlap = src == dst && dx < sx + w && sx < dx + w && dy < sy + h && sy < dy + h;
+    if (overlap) {
+        copyDisplayImage(src, sx, sy, dst, dx, dy, w, h);
+        copyDisplayImage(hiSrc, sx * n, sy * n, hiDst, dx * n, dy * n, hiWidth * n, h * n);
+        return;
+    }
+
+    /* The native and enhanced transfers use separate images. Complete
+     * their producers once so both transfers can run without an intervening barrier. */
+    if (!from || !to) cpuResolveFlush();
+    endBatch();
+    VkCommandBuffer cmd = recording();
+    barrierIfNeeded(cmd);
+    int q = gtStart(cmd, GT_COPY);
+    recordImageCopy(cmd, src, sx, sy, dst, dx, dy, w, h);
+    recordImageCopy(cmd, hiSrc, sx * n, sy * n, hiDst, dx * n, dy * n, hiWidth * n, h * n);
+    gtStop(cmd, q);
+    vk.needBarrier = 1;
 }
 
 void gvkReadWide(uint16_t* dst, int x, int y, int w, int h) {
@@ -3514,9 +3596,12 @@ void gvkKeepWidePutBack(void) {
     if (vk.device == VK_NULL_HANDLE || vk.wide == VK_NULL_HANDLE) return;
     int n = keep.wn;
     wideTouch(keep.wx + keep.ww - 1);
+    if (keep.whw && n == vk.hiN && vk.hiWide) {
+        hiWideRows(keep.wy + keep.whh);
+        hiWideReserve((VRect){keep.wx, keep.wy, keep.wx + keep.whw - 1, keep.wy + keep.whh - 1});
+    }
     copyImage(keep.wide, 0, 0, vk.wide, keep.wx, keep.wy, keep.ww, keep.wh);
     if (keep.whw != 0 && n == vk.hiN && vk.hiWide != VK_NULL_HANDLE) {
-        hiWideRows(keep.wy + keep.whh);
         if (n == vk.hiN && keep.wx + keep.whw <= vk.hiWideW && keep.wy + keep.whh <= vk.hiWideH) {
             copyImage(keep.hiWide, 0, 0, vk.hiWide, keep.wx * n, keep.wy * n, keep.whw * n, keep.whh * n);
         }
@@ -3722,6 +3807,7 @@ void deviceIdle(int how) {
         if (vk.scene.state > 0) {
             memset(vk.frames[i].sceneViews, 0, sizeof(vk.frames[i].sceneViews));
             memset(vk.frames[i].sceneLightViews, 0, sizeof(vk.frames[i].sceneLightViews));
+            memset(vk.frames[i].sceneLightPairViews, 0, sizeof(vk.frames[i].sceneLightPairViews));
         }
         if (vk.hiSetsStale & (1u << i)) writeHiSet(&vk.frames[i]);
     }
@@ -3757,12 +3843,11 @@ void toGeneral(VkCommandBuffer cmd, VkImage image) {
     }
 }
 
-/* One pass of hires_util.frag over (x, y, w, h), hi-res pixels of the
- * target (u->target: 0 the copy of VRAM, 1 of the wide target). */
+/* One pass of hires_util.frag over (x, y, w, h), hi-res pixels of the target. */
 static void hiUtil(const HiUtilConstants* u, int x, int y, int w, int h) {
     cpuResolveFlush();
-    int tw = u->target ? vk.hiWideW * vk.hiN : VRAM_W * vk.hiN;
-    int th = u->target ? vk.hiWideH * vk.hiN : VRAM_H * vk.hiN;
+    int tw = u->target == 2 ? vk.widePictureW : (u->target ? vk.hiWideW : VRAM_W) * vk.hiN;
+    int th = u->target == 2 ? vk.widePictureH : (u->target ? vk.hiWideH : VRAM_H) * vk.hiN;
     if (x < 0) {
         w += x;
         x = 0;
@@ -3788,7 +3873,7 @@ static void hiUtil(const HiUtilConstants* u, int x, int y, int w, int h) {
     ri.layerCount = 1;
     vkCmdBeginRendering(cmd, &ri);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.hiUtilPipeline);
-    VkDescriptorSet sets[2] = {frame()->set, vk.effectSet};
+    VkDescriptorSet sets[2] = {frame()->set, u->target == 2 ? vk.widePictureSet : vk.effectSet};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.hiLayout, 0, 2, sets, 0, NULL);
     VkViewport viewport = {0.0f, 0.0f, (float)tw, (float)th, 0.0f, 1.0f};
     VkRect2D scissor = {{x, y}, {(uint32_t)w, (uint32_t)h}};
@@ -3819,6 +3904,245 @@ static void hiReplicate(int target, int srcKind, VRect r, int sx, int sy) {
     u.src0[0] = sx;
     u.src0[1] = sy;
     hiUtil(&u, r.x0 * n, r.y0 * n, (r.x1 - r.x0 + 1) * n, (r.y1 - r.y0 + 1) * n);
+}
+
+#define WIDE_PAGE_CHUNK 64
+#define WIDE_CAPTURE_LOCAL_COLUMNS 64
+enum {WIDE_PAGE_UNBOUND, WIDE_PAGE_BOUND, WIDE_PAGE_PENDING_LOCAL, WIDE_PAGE_PENDING_SYSTEM};
+static struct {
+    VkImage image;
+    VkDeviceMemory *chunks, *coldChunks;
+    unsigned char *pages;
+    unsigned count, bound, chunkCount, coldBound, coldChunkCount;
+    unsigned typeBits;
+    VkDeviceSize alignment;
+    int cols, pageW, pageH;
+} widePages;
+
+static void freeWidePages(void) {
+    for (unsigned i = 0; i < widePages.chunkCount; i++) vkFreeMemory(vk.device, widePages.chunks[i], NULL);
+    for (unsigned i = 0; i < widePages.coldChunkCount; i++) vkFreeMemory(vk.device, widePages.coldChunks[i], NULL);
+    free(widePages.coldChunks);
+    free(widePages.chunks);
+    free(widePages.pages);
+    memset(&widePages, 0, sizeof(widePages));
+}
+
+static void destroyHiWide(void) {
+    destroyImage(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView);
+    freeWidePages();
+}
+
+/* Bind only new pages. Flush earlier accesses before updating the sparse
+ * mappings, then finish the bind before replication or new draw commands. */
+static int sparseWideBind(int initialize, int cold) {
+    unsigned *bound = cold ? &widePages.coldBound : &widePages.bound;
+    unsigned *chunks = cold ? &widePages.coldChunkCount : &widePages.chunkCount;
+    VkDeviceMemory *arena = cold ? widePages.coldChunks : widePages.chunks;
+    int pending = cold ? WIDE_PAGE_PENDING_SYSTEM : WIDE_PAGE_PENDING_LOCAL;
+    unsigned count = 0;
+    for (unsigned i = 0; i < widePages.count; i++) count += widePages.pages[i] == pending;
+    if (!count) return 1;
+    VkSparseImageMemoryBind *bindings = calloc(count, sizeof(*bindings));
+    if (!bindings) return 0;
+    unsigned needed = (*bound + count + WIDE_PAGE_CHUNK - 1) / WIDE_PAGE_CHUNK;
+    for (; *chunks < needed; (*chunks)++) {
+        VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                                   .allocationSize = widePages.alignment * WIDE_PAGE_CHUNK};
+        VkResult result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        VkDeviceMemory *memory = &arena[*chunks];
+        for (int pass = 0; pass < 2 && result != VK_SUCCESS; pass++) {
+            int local = cold ? pass : 1-pass;
+            for (unsigned i = 0; i < vk.memProps.memoryTypeCount; i++) {
+                if (!(widePages.typeBits & (1u << i)) ||
+                    !!(vk.memProps.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != local) continue;
+                ai.memoryTypeIndex = i;
+                result = vkAllocateMemory(vk.device, &ai, NULL, memory);
+                if (result == VK_SUCCESS) break;
+            }
+        }
+        if (result != VK_SUCCESS) {
+            free(bindings);
+            return 0;
+        }
+    }
+    unsigned at = 0;
+    for (unsigned i = 0; i < widePages.count; i++) {
+        if (widePages.pages[i] != pending) continue;
+        unsigned slot = *bound + at;
+        bindings[at++] = (VkSparseImageMemoryBind){
+            .subresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0},
+            .offset = {(i % widePages.cols) * widePages.pageW * vk.hiN,
+                       (i / widePages.cols) * widePages.pageH * vk.hiN, 0},
+            .extent = {widePages.pageW * vk.hiN, widePages.pageH * vk.hiN, 1},
+            .memory = arena[slot / WIDE_PAGE_CHUNK],
+            .memoryOffset = (slot % WIDE_PAGE_CHUNK) * widePages.alignment
+        };
+    }
+    VkSparseImageMemoryBindInfo region = {widePages.image, count, bindings};
+    VkBindSparseInfo bind = {.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO, .imageBindCount = 1, .pImageBinds = &region};
+    deviceIdle(DEVICE_IDLE_FLUSH);
+    VkResult result = vkQueueBindSparse(vk.queue, 1, &bind, VK_NULL_HANDLE);
+    if (result != VK_SUCCESS) {
+        free(bindings);
+        return 0;
+    }
+    VK_CHECK(vkQueueWaitIdle(vk.queue));
+    *bound += count;
+    for (unsigned j = 0; j < count; j++) {
+        int x = bindings[j].offset.x / vk.hiN, y = bindings[j].offset.y / vk.hiN;
+        widePages.pages[y / widePages.pageH * widePages.cols + x / widePages.pageW] = WIDE_PAGE_BOUND;
+        if (initialize) hiReplicate(1, 1, (VRect){x, y, x + widePages.pageW - 1, y + widePages.pageH - 1}, x, y);
+    }
+    gpuLog("hires: sparse wide %s backing %u pages (%.1f MiB), +%u", cold ? "cold" : "hot", *bound,
+           (double)*chunks * WIDE_PAGE_CHUNK * widePages.alignment / 1048576.0, count);
+    free(bindings);
+    return 1;
+}
+
+void hiWideReserve(VRect r) {
+    if (!widePages.pages || r.y1 < VRAM_H) return;
+    if (r.x0 < 0) r.x0 = 0;
+    if (r.y0 < VRAM_H) r.y0 = VRAM_H;
+    if (r.x1 >= vk.hiWideW) r.x1 = vk.hiWideW - 1;
+    if (r.y1 >= vk.hiWideH) r.y1 = vk.hiWideH - 1;
+    if (r.x0 > r.x1 || r.y0 > r.y1) return;
+    int needed = 0;
+    for (int y = r.y0 / widePages.pageH; y <= r.y1 / widePages.pageH; y++) {
+        for (int x = r.x0 / widePages.pageW; x <= r.x1 / widePages.pageW; x++) {
+            unsigned idx = y * widePages.cols + x;
+            if (widePages.pages[idx] == WIDE_PAGE_UNBOUND) {
+                widePages.pages[idx] = WIDE_PAGE_PENDING_LOCAL;
+                needed = 1;
+            }
+        }
+    }
+    if (needed && !sparseWideBind(1, 0)) hiWideExhausted(vk.hiN, vk.hiWideW, vk.hiWideH);
+}
+
+/* The save supplies native pixels for all capture rows. Nonzero pages
+ * outside the usual small capture strips can be kept in system memory.
+ * Strict sparse residency returns zero for the remaining untouched pages. */
+static int sparseWideRestore(VRect r, const uint16_t *src, int pitch) {
+    if (!widePages.pages || r.y1 < VRAM_H) return 1;
+    int needed = 0;
+    int first = r.y0 < VRAM_H ? VRAM_H : r.y0;
+    for (int y = first; y <= r.y1; y++) {
+        const uint16_t *row = src + (y - r.y0) * pitch;
+        for (int x = r.x0; x <= r.x1; x++) {
+            unsigned idx = y / widePages.pageH * widePages.cols + x / widePages.pageW;
+            if (row[x - r.x0] && widePages.pages[idx] == WIDE_PAGE_UNBOUND) {
+                widePages.pages[idx] = x < WIDE_SLOT_X + WIDE_CAPTURE_LOCAL_COLUMNS ?
+                    WIDE_PAGE_PENDING_LOCAL : WIDE_PAGE_PENDING_SYSTEM;
+                needed = 1;
+            }
+        }
+    }
+    return !needed || (sparseWideBind(0, 0) && sparseWideBind(0, 1));
+}
+
+static int sparseWideImage(int columns, VkImage *image, VkImageView *view) {
+    int n = vk.hiN;
+    VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .flags = VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT,
+        .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R32_UINT,
+        .extent = {WIDE_W*n, WIDE_H*n, 1}, .mipLevels = 1, .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+    uint32_t formatCount = 0;
+    vkGetPhysicalDeviceSparseImageFormatProperties(vk.physical, ii.format, ii.imageType, ii.samples,
+                                                    ii.usage, ii.tiling, &formatCount, NULL);
+    if (!formatCount || vkCreateImage(vk.device, &ii, NULL, image) != VK_SUCCESS) return 0;
+    uint32_t count = 0;
+    vkGetImageSparseMemoryRequirements(vk.device, *image, &count, NULL);
+    if (count == 1) {
+        VkSparseImageMemoryRequirements sparse;
+        vkGetImageSparseMemoryRequirements(vk.device, *image, &count, &sparse);
+        VkExtent3D block = sparse.formatProperties.imageGranularity;
+        if (sparse.formatProperties.aspectMask == VK_IMAGE_ASPECT_COLOR_BIT && !sparse.imageMipTailSize &&
+            block.width && block.height && block.width % n == 0 && block.height % n == 0 &&
+            (WIDE_W*n) % block.width == 0 && (WIDE_H*n) % block.height == 0 &&
+            (VRAM_H*n) % block.height == 0 && (WIDE_CAPTURE_LOCAL_COLUMNS*n) % block.width == 0) {
+            VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                .image = *image, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ii.format, .subresourceRange = colorRange};
+            if (vkCreateImageView(vk.device, &vi, NULL, view) == VK_SUCCESS) {
+                VkMemoryRequirements req;
+                vkGetImageMemoryRequirements(vk.device, *image, &req);
+                widePages.typeBits = req.memoryTypeBits;
+                widePages.alignment = req.alignment;
+                widePages.pageW = block.width / n;
+                widePages.pageH = block.height / n;
+                widePages.cols = ii.extent.width / block.width;
+                widePages.count = widePages.cols * (ii.extent.height / block.height);
+                widePages.pages = calloc(widePages.count, 1);
+                widePages.chunks = calloc((widePages.count + WIDE_PAGE_CHUNK - 1) / WIDE_PAGE_CHUNK,
+                                          sizeof(*widePages.chunks));
+                widePages.coldChunks = calloc((widePages.count + WIDE_PAGE_CHUNK - 1) / WIDE_PAGE_CHUNK, sizeof(*widePages.coldChunks));
+                widePages.image = *image;
+                if (widePages.pages && widePages.chunks && widePages.coldChunks) {
+                    for (int y = 0; y < VRAM_H / widePages.pageH; y++) {
+                        for (int x = 0; x < columns / widePages.pageW; x++)
+                            widePages.pages[y * widePages.cols + x] = WIDE_PAGE_PENDING_LOCAL;
+                    }
+                    if (sparseWideBind(0, 0)) return 1;
+                }
+                vkDestroyImageView(vk.device, *view, NULL);
+            }
+        }
+    }
+    vkDestroyImage(vk.device, *image, NULL);
+    freeWidePages();
+    return 0;
+}
+
+void gvkWidePictureReset(void) {
+    vk.widePictureReady = 0;
+}
+
+/* The display-only strip has native coordinates after the capture slots.
+ * Its enhanced copy stays separate so gaps between those slots and the
+ * strip take no device memory. A failed allocation keeps the old path. */
+int gvkWidePictureBegin(int w, int h) {
+    int n = vk.hiN;
+    if (!n || (vk.hiWideH >= WIDE_VIEW_Y + h && vk.hiWideW >= w)) return 0;
+    w *= n;
+    h *= n;
+    if (!vk.widePicture || vk.widePictureW != w || vk.widePictureH != h) {
+        VkImage image;
+        VkDeviceMemory memory;
+        VkImageView view;
+        if (!createImage32(&image, &memory, &view, w, h) &&
+            !createImage32Memory(&image, &memory, &view, w, h, 1)) return 0;
+        if (vk.widePicture) deviceIdle(DEVICE_IDLE_FLUSH);
+        destroyImage(&vk.widePicture, &vk.widePictureMemory, &vk.widePictureView);
+        vk.widePicture = image;
+        vk.widePictureMemory = memory;
+        vk.widePictureView = view;
+        vk.widePictureW = w;
+        vk.widePictureH = h;
+        VkDescriptorImageInfo info = {VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
+        VkWriteDescriptorSet write = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = vk.widePictureSet;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        write.pImageInfo = &info;
+        vkUpdateDescriptorSets(vk.device, 1, &write, 0, NULL);
+        toGeneral(recording(), image);
+        vk.needBarrier = 1;
+        gpuLog("hires: compact wide display %dx%d", w, h);
+    }
+    vk.widePictureBuilding = 1;
+    return 1;
+}
+
+void gvkWidePictureEnd(int x, int y, int w, int h, int margin) {
+    vk.widePictureBuilding = 0;
+    int n = vk.hiN;
+    hiReplicate(2, 1, (VRect){0, 0, vk.widePictureW / n - 1, vk.widePictureH / n - 1}, 0, WIDE_VIEW_Y);
+    if (w > 0 && h > 0)
+        copyImage(vk.hiVram, x*n, y*n, vk.widePicture, margin*n, 0, w*n, h*n);
+    vk.widePictureN = n;
+    vk.widePictureReady = 1;
 }
 
 /* The copy of the wide target as wide as the columns used so far: made or
@@ -4015,6 +4339,7 @@ static void hiWideGrow(int rows) {
 static void hiWideGrowBody(int rows) {
     int n = vk.hiN;
     int w = (vk.wideExtent + 63) & ~63;
+    int required = w > vk.hiWideW ? w : vk.hiWideW;
     /* Growing reallocates the whole copy (about 0.6 GB at 12x) with the device idle: when the
      * used columns outgrow it, take 128 more for what comes next. A battle's start grew it
      * twice in one frame, 448 -> 512 -> 576 columns (a 60 ms stall,). */
@@ -4031,6 +4356,30 @@ static void hiWideGrowBody(int rows) {
     if (n == 0 || (w <= vk.hiWideW && h <= vk.hiWideH)) {
         return;
     }
+    if (widePages.pages) {
+        deviceIdle(DEVICE_IDLE_FLUSH);
+        int oldW = vk.hiWideW, oldH = vk.hiWideH;
+        vk.hiWideW = w;
+        vk.hiWideH = h;
+        if (w > oldW) {
+            for (int y = 0; y < VRAM_H / widePages.pageH; y++) {
+                for (int x = oldW / widePages.pageW; x < w / widePages.pageW; x++)
+                    widePages.pages[y * widePages.cols + x] = WIDE_PAGE_PENDING_LOCAL;
+            }
+            if (!sparseWideBind(1, 0)) {
+                hiWideExhausted(n, w, h);
+                return;
+            }
+            hiWideReserve((VRect){oldW, VRAM_H, w - 1, h - 1});
+        }
+        if (h > oldH && vk.hiN) hiWideReserve((VRect){0, oldH, w - 1, h - 1});
+        return;
+    }
+    /* Unused columns are only a reserve for future draws. Keep that space
+     * available for the render targets when the local heap is tight. */
+    int captureHeight = h > WIDE_VIEW_Y ? h : WIDE_VIEW_Y;
+    if (required < w && deviceHeapPercent((VkDeviceSize)w * captureHeight * n * n * 4) >= HI_TRIM_HEAP_PERCENT)
+        w = required;
     deviceIdle(DEVICE_IDLE_FLUSH);
     int old = vk.hiWideW, oldH = vk.hiWideH;
     VkImage image;
@@ -4044,9 +4393,21 @@ static void hiWideGrowBody(int rows) {
      * (1, or 2 through system memory); 3 also fails the allocation after
      * the old canvas is released, 4 its host staging copy. */
     int fail = old ? (int)envTestInt("XG_TEST_HI_WIDE_GROW_FAIL", 0) : 0;
-    if (fail < 3 && (vk.hiWideSystem || envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM"))) fail = 2;
+    if (fail < 3 && envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM")) fail = 2;
     int system = 0;
-    if (fail || !createImage32(&image, &memory, &view, w * n, h * n)) {
+    int madeLocal = !fail && createImage32(&image, &memory, &view, w * n, h * n);
+    if (!madeLocal && !fail && required < w) {
+        w = required;
+        madeLocal = createImage32(&image, &memory, &view, w * n, h * n);
+    }
+    if (!madeLocal && !fail && gvkCompactPackCache())
+        madeLocal = createImage32(&image, &memory, &view, w * n, h * n);
+    /* If the old canvas already lives in RAM, another RAM allocation can
+     * grow it directly. Under a recovered budget the local attempt above
+     * returns it to VRAM. Neither needs a second staging copy. */
+    if (!madeLocal && !fail && vk.hiWideSystem)
+        system = createImage32Memory(&image, &memory, &view, w * n, h * n, 1);
+    if (!madeLocal && !system) {
         if (!vk.hiWideSystem) interpolationColdSystem();
         /* Preserve every enhanced bit, including hidden capture rows.
          * Unlike another device image this cached host buffer does not
@@ -4059,7 +4420,7 @@ static void hiWideGrowBody(int rows) {
             vkCmdCopyImageToBuffer(cmd, vk.hiWide, VK_IMAGE_LAYOUT_GENERAL, saved.buffer, 1, &copy);
             vk.needBarrier = 1;
             deviceIdle(DEVICE_IDLE_FLUSH);
-            destroyImage(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView);
+            destroyHiWide();
         }
         int made = old && !saved.buffer ? 0 : fail >= 3 ? 0 :
                    fail == 2 ? createImage32Memory(&image,&memory,&view,w*n,h*n,1) :
@@ -4086,7 +4447,7 @@ static void hiWideGrowBody(int rows) {
     }
     vk.needBarrier = 1;
     deviceIdle(DEVICE_IDLE_FLUSH);
-    destroyImage(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView);
+    destroyHiWide();
     destroyHostBuffer(&saved);
     vk.hiWide = image;
     vk.hiWideMemory = memory;
@@ -4106,7 +4467,7 @@ static void hiWideGrowBody(int rows) {
 }
 
 int hiWideToSystem(void) {
-    if (!vk.hiWide || vk.hiWideSystem) return 0;
+    if (!vk.hiWide || vk.hiWideSystem || widePages.pages) return 0;
     VkImage image; VkDeviceMemory memory; VkImageView view;
     int w=vk.hiWideW*vk.hiN,h=vk.hiWideH*vk.hiN;
     if (!createImage32Memory(&image,&memory,&view,w,h,1)) return 0;
@@ -4115,7 +4476,7 @@ int hiWideToSystem(void) {
     fullBarrier(recording());
     copyImage(vk.hiWide,0,0,image,0,0,w,h);
     deviceIdle(DEVICE_IDLE_FLUSH);
-    destroyImage(&vk.hiWide,&vk.hiWideMemory,&vk.hiWideView);
+    destroyHiWide();
     vk.hiWide=image; vk.hiWideMemory=memory; vk.hiWideView=view; vk.hiWideSystem=1;
     writeHiSets();
     gpuLog("hires: native wide canvas moved to system memory, keeping %dx and all enhanced pixels",vk.hiN);
@@ -4127,7 +4488,7 @@ static void wideTouch(int x1) {
     if (x1 >= vk.wideExtent) {
         vk.wideExtent = x1 + 1 > WIDE_W ? WIDE_W : x1 + 1;
     }
-    if (vk.hiN != 0 && vk.wideExtent > vk.hiWideW) {
+    if (vk.hiN != 0 && vk.wideExtent > vk.hiWideW && !vk.widePictureBuilding) {
         hiWideGrow(vk.hiWideH);
     }
 }
@@ -4139,6 +4500,49 @@ static void wideTouch(int x1) {
 void hiWideRows(int rows) {
     if (rows > vk.hiWideRecentH) vk.hiWideRecentH=rows;
     if (vk.hiN && vk.hiWideW && rows > vk.hiWideH) hiWideGrow(rows);
+}
+
+/* A full state supplies every native capture row. Set up its enhanced
+ * extent once, before the uploads, so the next field does not copy the
+ * same canvas through a series of overlapping allocations. */
+void gvkRestoreWideState(int columns, int rows) {
+    int n = vk.hiN;
+    if (n && rows > vk.hiWideH && columns > 0 && columns <= WIDE_W) {
+        int w = (columns + 63) & ~63;
+        VkImage image;
+        VkDeviceMemory memory;
+        VkImageView view;
+        int sparse = sparseWideSupported && n == 8 && rows == WIDE_VIEW_Y && !widePages.pages &&
+                     vk.limits.maxImageDimension2D >= WIDE_W * 8;
+        memory = VK_NULL_HANDLE;
+        if (sparse) {
+            deviceIdle(DEVICE_IDLE_FLUSH);
+            while (gvkCompactPackCache()) {}
+            sparse = sparseWideImage(w, &image, &view);
+        }
+        if (sparse || createImage32(&image, &memory, &view, w*n, rows*n)) {
+            if (!sparse) deviceIdle(DEVICE_IDLE_FLUSH);
+            /* A successful sparse allocation already owns its pages.
+             * The replaced image was dense. */
+            if (sparse) destroyImage(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView);
+            else destroyHiWide();
+            destroyImage(&vk.hiWideCold, &vk.hiWideColdMemory, &vk.hiWideColdView);
+            vk.hiWideColdW = vk.hiWideColdH = vk.hiWideColdY = 0;
+            vk.hiWideColdPxW = vk.hiWideColdPxH = 0;
+            vk.hiWide = image;
+            vk.hiWideMemory = memory;
+            vk.hiWideView = view;
+            vk.hiWideW = w;
+            vk.hiWideH = rows;
+            vk.hiWideSystem = 0;
+            vk.hiWideRecentH = 0;
+            vk.hiWideQuiet = vk.hiWideQuietH = vk.hiWideKept = 0;
+            toGeneral(recording(), image);
+            vk.needBarrier = 1;
+            writeHiSets();
+        }
+    }
+    gvkRestoreWideWidth(columns);
 }
 
 /* Keep inactive enhanced rows in an exact system-memory image. Their
@@ -4165,7 +4569,7 @@ int hiWidePressure(int* percent) {
 static void hiTrimWideBody(int rows) {
     int h=(rows+63)&~63;
     if (h<VRAM_H) h=VRAM_H;
-    if (!vk.hiN || !vk.hiWide || h+256>vk.hiWideH) return;
+    if (!vk.hiN || !vk.hiWide || h+256>vk.hiWideH || widePages.pages) return;
     if (vk.hiWideCold) hiWideGrow(vk.hiWideColdH);
     if (!vk.hiN) return; /* that growth turned upscaling off */
     int n=vk.hiN,w=vk.hiWideW,oldH=vk.hiWideH;
@@ -4211,7 +4615,7 @@ static void hiTrimWideBody(int rows) {
         }
         toGeneral(recording(),kept);fullBarrier(recording());
         copyImage(vk.hiWide,0,0,kept,0,0,w*n,h*n);deviceIdle(DEVICE_IDLE_FLUSH);
-        destroyImage(&vk.hiWide,&vk.hiWideMemory,&vk.hiWideView);
+        destroyHiWide();
         made=createNativeImage32(&image,&memory,&view,w*n,h*n);
         if (made) {
             toGeneral(recording(),image);fullBarrier(recording());
@@ -4242,7 +4646,14 @@ int hiScratchFor(int w, int h) {
     deviceIdle(DEVICE_IDLE_FLUSH);
     destroyImage(&vk.hiScratch, &vk.hiScratchMemory, &vk.hiScratchView);
     vk.hiScratchW = vk.hiScratchH = 0;
-    int ok = createNativeImage32(&vk.hiScratch, &vk.hiScratchMemory, &vk.hiScratchView, w, h);
+    int ok = 0;
+    if (!envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM")) {
+        ok = createImage32(&vk.hiScratch, &vk.hiScratchMemory, &vk.hiScratchView, w, h);
+        if (!ok && gvkCompactPackCache())
+            ok = createImage32(&vk.hiScratch, &vk.hiScratchMemory, &vk.hiScratchView, w, h);
+    }
+    if (!ok) ok = createNativeImage32(&vk.hiScratch, &vk.hiScratchMemory, &vk.hiScratchView, w, h);
+    vk.hiScratchSystem = ok == 2;
     if (ok) {
         vk.hiScratchW = w;
         vk.hiScratchH = h;
@@ -4253,6 +4664,45 @@ int hiScratchFor(int w, int h) {
     }
     writeHiSets();
     return ok;
+}
+
+/* Preserve the live canvas and feedback pixels when a temporarily full heap
+ * can take them again. One image per retry bounds the transfer burst. */
+static int hiRestoreImage(VkImage* image, VkDeviceMemory* memory, VkImageView* view, int w, int h) {
+    if (deviceHeapPercent((VkDeviceSize)w * h * 4) >= 92) return 0;
+    VkImage local;
+    VkDeviceMemory localMemory;
+    VkImageView localView;
+    if (!createImage32(&local, &localMemory, &localView, w, h)) return 0;
+    uint64_t began = SDL_GetTicksNS();
+    toGeneral(recording(), local);
+    vk.needBarrier = 1;
+    copyImage(*image, 0, 0, local, 0, 0, w, h);
+    deviceIdle(DEVICE_IDLE_FLUSH);
+    destroyImage(image, memory, view);
+    *image = local;
+    *memory = localMemory;
+    *view = localView;
+    writeHiSets();
+    stallEnd(began);
+    gpuLog("hires: %dx%d native storage returned to device memory", w, h);
+    return 1;
+}
+
+void hiRecoverImages(void) {
+    if (!vk.hiN || !(vk.hiVramSystem || vk.hiWideSystem || vk.hiScratchSystem) ||
+        envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM") || envTestInt("XG_TEST_HI_WIDE_GROW_FAIL", 0) ||
+        envTestFlag("XG_TEST_INTERPOLATION_SPILL")) return;
+    uint64_t now = SDL_GetTicksNS();
+    if (now < vk.hiResidencyRetryNs) return;
+    vk.hiResidencyRetryNs = now + UINT64_C(2000000000);
+    int n = vk.hiN;
+    if (vk.hiVramSystem && hiRestoreImage(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView, VRAM_W*n, VRAM_H*n))
+        vk.hiVramSystem = 0;
+    else if (vk.hiWideSystem && hiRestoreImage(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView, vk.hiWideW*n, vk.hiWideH*n))
+        vk.hiWideSystem = 0;
+    else if (vk.hiScratchSystem && hiRestoreImage(&vk.hiScratch, &vk.hiScratchMemory, &vk.hiScratchView, vk.hiScratchW, vk.hiScratchH))
+        vk.hiScratchSystem = 0;
 }
 
 
@@ -4292,7 +4742,10 @@ int gvkHiEffectBlur(int target,VRect dst,int narrowCentre) {
     int n=vk.hiN, w=dst.x1-dst.x0+1, h=dst.y1-dst.y0+1;
     if (!vk.hiEffectValid || target<0 || target>1 || w!=vk.hiEffectWidth[target] ||
         h!=vk.hiEffectHeight || n<=1) return 0;
-    if (target) hiWideRows(dst.y1+1);
+    if (target) {
+        hiWideRows(dst.y1 + 1);
+        hiWideReserve(dst);
+    }
     if (vk.hiN!=n || !vk.hiEffectValid) return 0; /* growth turned upscaling off */
     int sx=target ? vk.hiEffectWidth[0]*n : 0;
     HiUtilConstants u={0}; u.n=n; u.op=HI_OP_BLUR; u.target=target;
@@ -4328,7 +4781,9 @@ static int hiConfigure(int n, int color) {
     destroyImage(&vk.hiEffect,&vk.hiEffectMemory,&vk.hiEffectView);
     vk.hiEffectW=vk.hiEffectH=0;
     destroyImage(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView);
-    destroyImage(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView);
+    destroyImage(&vk.widePicture, &vk.widePictureMemory, &vk.widePictureView);
+    gvkWidePictureReset();
+    destroyHiWide();
     destroyImage(&vk.hiWideCold,&vk.hiWideColdMemory,&vk.hiWideColdView);
     hiSpareFree();
     vk.hiWideColdW=vk.hiWideColdH=vk.hiWideColdY=vk.hiWideRecentH=vk.hiWideTrimClock=0;
@@ -4338,23 +4793,37 @@ static int hiConfigure(int n, int color) {
     destroyImage(&vk.hiStash, &vk.hiStashMemory, &vk.hiStashView);
     vk.hiN = 0;
     vk.hiWideW = vk.hiWideH = 0;
-    vk.hiWideSystem = 0;
+    vk.hiVramSystem = vk.hiWideSystem = vk.hiScratchSystem = 0;
     vk.hiScratchW = vk.hiScratchH = 0;
     vk.hiCount = vk.hiWideCount = 0;
     vk.hiWideScanned = 0; vk.hiWideDependent = 0;
     if (n > 0) {
         int ww = (vk.wideExtent + 63) & ~63;
         ww = ww > WIDE_W ? WIDE_W : ww;
-        int ok = createNativeImage32(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView, VRAM_W * n, VRAM_H * n) &&
-                 createImage32Memory(&vk.hiStash, &vk.hiStashMemory, &vk.hiStashView, HI_STASH_W * n,
-                                     HI_STASH_SLOTS * HI_STASH_H * n,1);
+        int narrow = 0;
+        if (n == 8 && sparseWideSupported && !envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM")) {
+            /* The enhanced framebuffer is read and written by the scene
+             * passes every frame. Give it a chance to allocate locally
+             * before keeping display buffers or spare texture-cache space. */
+            do {
+                if (createImage32(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView, VRAM_W * n, VRAM_H * n)) {
+                    narrow = 1;
+                    break;
+                }
+            } while (gvkCompactPackCache() || presentReleaseSpare());
+        }
+        if (!narrow)
+            narrow = createNativeImage32(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView, VRAM_W * n, VRAM_H * n);
+        vk.hiVramSystem = narrow == 2;
+        int ok = narrow && createImage32Memory(&vk.hiStash, &vk.hiStashMemory, &vk.hiStashView,
+                                              HI_STASH_W * n, HI_STASH_SLOTS * HI_STASH_H * n, 1);
         int made = !ww ? 1 : ok ? createNativeImage32(&vk.hiWide,&vk.hiWideMemory,&vk.hiWideView,ww*n,VRAM_H*n) : 0;
         ok = ok && made;
         vk.hiWideSystem = made == 2;
         if (!ok) {
             gpuLog("hires: no room for the copy at %dx; upscaling off", n);
             destroyImage(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView);
-            destroyImage(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView);
+            destroyHiWide();
             destroyImage(&vk.hiStash, &vk.hiStashMemory, &vk.hiStashView);
             n = 0;
         } else {
@@ -4522,9 +4991,29 @@ static void hiSharedNote(int wide, uint32_t first, uint32_t count) {
     for (uint32_t i = 0; i < count / 3; ++i) hiSharedPackets[wide][first / 3 + i] = hiShared.packet;
 }
 
+/* Reserve the rectangle before a wide batch may record stores to it.
+ * The common live framebuffer fits inside pages already backed at load. */
+static void sparseWideDraw(const HiVertex *v, int n) {
+    if (!widePages.pages) return;
+    VRect r = {WIDE_W, WIDE_H, -1, -1};
+    for (int i = 0; i < n; i++) {
+        if (!isfinite(v[i].x) || !isfinite(v[i].y)) {
+            hiWideReserve((VRect){0, VRAM_H, vk.hiWideW - 1, vk.hiWideH - 1});
+            return;
+        }
+        int x = (int)floorf(fminf(fmaxf(v[i].x, -1), WIDE_W));
+        int y = (int)floorf(fminf(fmaxf(v[i].y, -1), WIDE_H));
+        if (x - 1 < r.x0) r.x0 = x - 1;
+        if (x + 2 > r.x1) r.x1 = x + 2;
+        if (y - 1 < r.y0) r.y0 = y - 1;
+        if (y + 2 > r.y1) r.y1 = y + 2;
+    }
+    hiWideReserve(r);
+}
+
 static void hiDrawTexture(const HiVertex* v, int n, int wide, const TextureSample* sample, int filter,
                           int captured, int face, const TexturePackMip* packMip) {
-    if (vk.hiN == 0 || n <= 0 || (wide && vk.hiWide == VK_NULL_HANDLE)) return;
+    if (vk.hiN == 0 || n <= 0 || (wide && (vk.hiWide == VK_NULL_HANDLE || vk.widePictureBuilding))) return;
     /* A live face stays within its scissor and ordinary indexed textures
      * read native VRAM. Once those rows exist the copy cannot grow. */
     int rowsFit = face && !(v->mode & DRAW_FILL) && (int)(v->clipMax >> 16) < vk.hiWideH &&
@@ -4550,6 +5039,8 @@ static void hiDrawTexture(const HiVertex* v, int n, int wide, const TextureSampl
         hiWideRows(rows);
         if (vk.hiN == 0) return; /* growth under memory pressure turned upscaling off */
     }
+    if (wide) sparseWideDraw(v, n);
+    if (!vk.hiN) return;
     if (cpuResolve && cpuResolve->pending && hiNeedsNative(v,n,wide)) cpuResolveFlush();
     hiReserve(n, wide);
     uint32_t info[4] = {0};
@@ -4623,6 +5114,8 @@ int gvkHiSealFace(const HiVertex src[3], unsigned perimeter, int depth, int wide
     if (!vk.hiN || (wide && (!vk.hiWide || (src->mode & DRAW_FILL) ||
         (int)(src->clipMax >> 16) >= vk.hiWideH ||
         ((src->mode & DRAW_TEXTURED) && ((src->tex >> 7) & 3) >= 2 && src->wideTex)))) return 0;
+    if (wide) sparseWideDraw(src, 3);
+    if (!vk.hiN) return 0;
     if (cpuResolve && cpuResolve->pending && hiNeedsNative(src, 3, wide)) cpuResolveFlush();
     int maximum = 3 + 6 * ((perimeter & 1) + ((perimeter >> 1) & 1) + ((perimeter >> 2) & 1));
     hiReserve(maximum, wide);
@@ -5216,9 +5709,9 @@ void hiMsaaDraw(VkCommandBuffer cmd, VkPipeline pipeline, VkDescriptorSet target
      * expands to fine rows starting at ceil(y * n / scale). Size the buffer
      * for those fine pixels so mixed-scale blending stays exact. */
     c->sampleX = clip.offset.x * n / scale;
-    c->sampleStride = (int)clip.extent.width * n / scale;
-    int fineRows = hiMsaaPoints(samples) / c->sampleStride;
-    int maxRows = fineRows * scale / n;
+    int single = count == 3;
+    c->sampleStride = single ? 0 : (int)clip.extent.width * n / scale;
+    int maxRows = single ? (int)clip.extent.height : ((int)hiMsaaPoints(samples) / c->sampleStride) * scale / n;
     int bottom = clip.offset.y + (int)clip.extent.height;
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk.hiLayout, 2, 1, &vk.msaa.set, 0, NULL);
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .layerCount = 1};
@@ -5226,7 +5719,7 @@ void hiMsaaDraw(VkCommandBuffer cmd, VkPipeline pipeline, VkDescriptorSet target
         int rows = bottom - clip.offset.y;
         if (rows > maxRows) rows = maxRows;
         clip.extent.height = (uint32_t)rows;
-        c->sampleEpoch = hiMsaaEpoch(cmd);
+        c->sampleEpoch = single ? 0 : hiMsaaEpoch(cmd);
         c->sampleY = (clip.offset.y * n + scale - 1) / scale;
         ri.renderArea = clip;
         vkCmdBeginRendering(cmd, &ri);
@@ -6291,7 +6784,8 @@ void gvkUploadWideMasked(VRect r, const uint16_t* src, int pitch) {
         return;
     }
     wideTouch(r.x1);
-    hiWideRows(r.y1+1);
+    hiWideRows(r.y1 + 1);
+    hiWideReserve(r);
     uploadImage(vk.wide, r, src, pitch);
     int n = vk.hiN;
     if (n != 0 && vk.hiWide != VK_NULL_HANDLE) {
@@ -6336,6 +6830,9 @@ static int readImage32(VkImage image, uint32_t* dst, int x, int y, int w, int h,
 int gvkHiRead(int wide, uint32_t* dst, int x, int y, int w, int h) {
     if(!wide)cpuResolveFlush();
     if (!vk.hiN) return 0;
+    int stripY = WIDE_VIEW_Y * vk.hiN;
+    if (wide && vk.widePictureReady && y >= stripY && y - stripY + h <= vk.widePictureH && x + w <= vk.widePictureW)
+        return readImage32(vk.widePicture, dst, x, y - stripY, w, h, vk.widePictureW, vk.widePictureH);
     if (wide && y>=0 && h>0 && y+h<=WIDE_H*vk.hiN) hiWideRows((y+h+vk.hiN-1)/vk.hiN);
     return readImage32(wide?vk.hiWide:vk.hiVram,dst,x,y,w,h,(wide?vk.hiWideW:VRAM_W)*vk.hiN,(wide?vk.hiWideH:VRAM_H)*vk.hiN);
 }
@@ -6893,8 +7390,9 @@ void gvkShutdown(void) {
     vkDestroyPipelineLayout(vk.device, hiShared.layout, NULL);
     memset(&hiShared, 0, sizeof(hiShared));
     vkDestroyPipelineLayout(vk.device, vk.hiLayout, NULL);
+    destroyImage(&vk.widePicture, &vk.widePictureMemory, &vk.widePictureView);
     destroyImage(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView);
-    destroyImage(&vk.hiWide, &vk.hiWideMemory, &vk.hiWideView);
+    destroyHiWide();
     destroyImage(&vk.hiWideCold,&vk.hiWideColdMemory,&vk.hiWideColdView);
     hiSpareFree();
     vk.hiWideColdW=vk.hiWideColdH=vk.hiWideColdY=vk.hiWideRecentH=vk.hiWideTrimClock=0;

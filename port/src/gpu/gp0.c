@@ -2291,31 +2291,56 @@ static int cacheRow(const SelfDraw* s, const int32_t* row, int clutClean, int32_
  * semi-transparency on the 5-bit values for texels with bit 15 (psx-spx
  * "Semi-transparency"; quantising before blending was measured, M-G6). */
 static void cacheShade(const SelfDraw* s, const int32_t* row, int x, int y, uint16_t texel) {
+    unsigned mode = s->mode;
+    int textured = (mode & DRAW_TEXTURED) != 0;
     uint16_t dst = vramShadow[y][x];
-    if (((s->mode & DRAW_TEXTURED) && !texel) || ((s->mode & DRAW_CHECK_MASK) && (dst & 0x8000))) return;
-    int color[3] = {s->color->r, s->color->g, s->color->b};
-    if (s->mode & DRAW_GOURAUD) for (int c = 0; c < 3; c++)
-        color[c] = wrap32(row[4 + c] + (int64_t)(x - row[0]) * spanBuf[4 + c]) >> 16;
+    if ((textured && !texel) || ((mode & DRAW_CHECK_MASK) && (dst & 0x8000))) return;
+    int blend = (mode & DRAW_SEMI) && (!textured || (texel & 0x8000));
+    uint16_t mask = mode & DRAW_SET_MASK ? 0x8000 : 0;
+    if (textured && (mode & DRAW_RAW) && !(mode & DRAW_DITHER) && !blend) {
+        vramShadow[y][x] = texel | mask;
+        return;
+    }
+
+    int color[3];
+    int raw = textured && (mode & DRAW_RAW);
+    if (!raw) {
+        if (mode & DRAW_GOURAUD) {
+            for (int c = 0; c < 3; c++)
+                color[c] = wrap32(row[4 + c] + (int64_t)(x - row[0]) * spanBuf[4 + c]) >> 16;
+        } else {
+            color[0] = s->color->r;
+            color[1] = s->color->g;
+            color[2] = s->color->b;
+        }
+    }
+    if (textured) {
+        mask |= texel & 0x8000;
+        for (int c = 0; c < 3; c++) {
+            int channel = (texel >> (c * 5)) & 31;
+            color[c] = raw ? channel << 3 : channel * color[c] >> 4;
+        }
+    }
+
     static const int8_t dither[16] = {-4,0,-3,1,2,-2,3,-1,-3,1,-4,0,3,-1,2,-2};
-    int d = s->mode & DRAW_DITHER ? dither[(y & 3) * 4 + (x & 3)] : 0;
-    uint16_t result = (s->mode & DRAW_TEXTURED ? texel & 0x8000 : 0) | (s->mode & DRAW_SET_MASK ? 0x8000 : 0);
+    int d = mode & DRAW_DITHER ? dither[(y & 3) * 4 + (x & 3)] : 0;
     for (int c = 0; c < 3; c++) {
-        int front8 = s->mode & DRAW_TEXTURED ? (((texel >> (c * 5)) & 31) * (s->mode & DRAW_RAW ? 128 : color[c]) >> 4) : color[c];
-        int front = (front8 + d) >> 3;
-        front = front < 0 ? 0 : front > 31 ? 31 : front;
-        int back = (dst >> (c * 5)) & 31;
-        if ((s->mode & DRAW_SEMI) && (!(s->mode & DRAW_TEXTURED) || (texel & 0x8000))) {
-            switch ((s->mode >> DRAW_SEMI_SHIFT) & 3) {
+        int front = (color[c] + d) >> 3;
+        color[c] = front < 0 ? 0 : front > 31 ? 31 : front;
+    }
+    if (blend) {
+        for (int c = 0; c < 3; c++) {
+            int front = color[c], back = (dst >> (c * 5)) & 31;
+            switch ((mode >> DRAW_SEMI_SHIFT) & 3) {
             case 0: front = (back + front) >> 1; break;
             case 1: front += back; break;
             case 2: front = back - front; break;
             case 3: front = back + (front >> 2); break;
             }
-            front = front < 0 ? 0 : front > 31 ? 31 : front;
+            color[c] = front < 0 ? 0 : front > 31 ? 31 : front;
         }
-        result |= front << (c * 5);
     }
-    vramShadow[y][x] = result;
+    vramShadow[y][x] = mask | color[0] | (color[1] << 5) | (color[2] << 10);
 }
 
 static void cacheHiResolve(VRect box) {

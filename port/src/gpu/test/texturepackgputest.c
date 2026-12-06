@@ -7,6 +7,7 @@
 #include "common.h"
 #include "psyq.h"
 #include "pc_wide.h"
+#include "gpu/vk_internal.h"
 #include "test/env.h"
 #include "pack_fixture.h"
 void SetTile(void* p);
@@ -137,6 +138,15 @@ int main(int argc,char** argv) {
     /* A live CLUT swap at a different VRAM address uses the same index PNG. */
     pal.x=944; palette[2]=0x801f; LoadImage(&pal,palette); int swap=GetClut(944,480);
     quad(&p,40,20,tp,swap,4); DrawPrim(&p); CHECK(pixel(160,80)==0x10000ff);
+    /* The unused cache capacity can go to a render target under pressure.
+     * The next draw still samples the resident index map at its old offset. */
+    deviceIdle(DEVICE_IDLE_FLUSH);
+    CHECK(vk.resTopWords > 0);
+    uint64_t uploads = vk.resUploads;
+    CHECK(gvkCompactPackCache());
+    quad(&p,40,24,tp,swap,4); DrawPrim(&p);
+    CHECK(pixel(160,96)==0x10000ff);
+    CHECK(vk.resUploads == uploads);
     /* RGBA replaces only the exact texel+palette pair; reload does not
      * overwrite a snapshot already queued in this command buffer. */
     d=*textureCacheGet(req);

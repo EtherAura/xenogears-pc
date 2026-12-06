@@ -1439,6 +1439,7 @@ void wideVBlank(const GpuDisplay* d) {
     wd.disp = *d;
     WideView* v = &wd.view;
     memset(v, 0, sizeof(*v));
+    gvkWidePictureReset();
     for (int i = 0; i < MAX_FBS; i++) {
         flushDirty(&wd.fb[i]);
     }
@@ -1468,9 +1469,11 @@ void wideVBlank(const GpuDisplay* d) {
              * captures. */
             int w = d->x + d->w <= VRAM_W ? d->w : VRAM_W - d->x;
             int h = d->y + d->h <= VRAM_H ? d->h : VRAM_H - d->y;
+            int compact = gvkWidePictureBegin(d->w + 2 * next, d->h);
             gvkUploadWide((VRect){0, WIDE_VIEW_Y, d->w + 2 * next - 1, WIDE_VIEW_Y + d->h - 1}, blackRow, 0);
             gvkCopy(0, d->x, d->y, 1, next, WIDE_VIEW_Y, w, h);
             plainMargins(d->x, d->x + w - 1, d->y, d->y + h - 1, WIDE_VIEW_Y, next, d->w);
+            if (compact) gvkWidePictureEnd(d->x, d->y, w, h, next);
             v->has = 1;
             v->m = next;
             v->x = 0;
@@ -2029,7 +2032,7 @@ static void wideStateIoImpl(XgState* s, int fallback) {
     size_t rows = xgStateLen(s, "wide.rows", saving && !fallback && (wideActive() || wideSlotsLive) ? STATE_WIDE_ROWS : 0);
     int columns = fallback ? 0 : gvkWideUsedWidth();
     xgStateIo(s, STATE_WIDE_COLUMNS, &columns, sizeof columns);
-    if (xgStateLoading(s)) gvkRestoreWideWidth(columns);
+    if (xgStateLoading(s)) gvkRestoreWideState(columns, rows == STATE_WIDE_ROWS ? STATE_WIDE_ROWS : 0);
     uint16_t* px = rows > 0 ? malloc(strip * sizeof(uint16_t)) : NULL;
     for (size_t y = 0; y < rows && y < STATE_WIDE_ROWS; y += STATE_WIDE_STRIP) {
         if (px != NULL && saving && !xgStateLate(s, 1, 0, (int)y, WIDE_W, STATE_WIDE_STRIP, px, WIDE_W)) {

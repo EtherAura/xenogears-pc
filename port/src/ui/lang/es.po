@@ -14088,3 +14088,9 @@ msgstr "No se pudo guardar el preajuste slang. Introduce un nombre válido que n
 
 msgid "Could not write the slang preset to the settings file."
 msgstr "No se pudo escribir el preajuste slang en el archivo de ajustes."
+
+msgid "Delete this saved slang preset? The shader folder stays unchanged."
+msgstr "¿Eliminar este preajuste slang guardado? La carpeta de sombreadores no se modificará."
+
+msgid "Could not delete the saved slang preset."
+msgstr "No se pudo eliminar el preajuste slang guardado."

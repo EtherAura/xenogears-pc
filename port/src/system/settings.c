@@ -582,7 +582,7 @@ int settingsShaderPresetUpdate(const char* oldName, const char* name, const char
     return status == 0 && found && shaderPresetStore(target, name, file, params, native);
 }
 
-int settingsShaderPresetDelete(const char* name) {
+static int shaderPresetDelete(const char* name, int save) {
     if (name == NULL || settingsPath() == NULL) {
         return 0;
     }
@@ -625,12 +625,59 @@ int settingsShaderPresetDelete(const char* name) {
             return 0;
         }
     }
+    if (!save) {
+        for (unsigned i = target; i + 1 < count; i++) {
+            shaderPresetKey(key, i);
+            shaderPresetKey(next, i + 1);
+            settingsSet(key, find(next)->value);
+        }
+        shaderPresetKey(key, count - 1);
+        settingsUnset(key);
+        return 1;
+    }
+
+    /* Stage the compaction without freeing any strings or dropping overrides.
+     * A failed write restores the exact original line order and dirty state. */
+    size_t bytes = (size_t)st.count * sizeof(*st.lines);
+    Line* original = need(malloc(bytes));
+    memcpy(original, st.lines, bytes);
+    int dirty = st.dirty;
+    shaderPresetKey(key, target);
+    char* deletedValue = find(key)->value;
     for (unsigned i = target; i + 1 < count; i++) {
         shaderPresetKey(key, i);
         shaderPresetKey(next, i + 1);
-        settingsSet(key, find(next)->value);
+        find(key)->value = find(next)->value;
     }
     shaderPresetKey(key, count - 1);
-    settingsUnset(key);
+    Line* last = find(key);
+    Line removed = *last;
+    st.count--;
+    memmove(last, last + 1, (size_t)(st.lines + st.count - last) * sizeof(*last));
+    st.dirty = 1;
+    if (!settingsSave()) {
+        memcpy(st.lines, original, bytes);
+        st.count++;
+        st.dirty = dirty;
+        free(original);
+        return -1;
+    }
+    free(original);
+    free(deletedValue);
+    free(removed.key);
+    free(removed.text);
+    for (unsigned i = target; i < count; i++) {
+        shaderPresetKey(key, i);
+        drop(key);
+        st.revision++;
+    }
     return 1;
+}
+
+int settingsShaderPresetDelete(const char* name) {
+    return shaderPresetDelete(name, 0);
+}
+
+int settingsShaderPresetDeleteAndSave(const char* name) {
+    return shaderPresetDelete(name, 1);
 }

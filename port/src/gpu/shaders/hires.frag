@@ -1054,61 +1054,103 @@ void main() {
     }
     END_ORDERED();
 #else
+    // These opaque fragments replace the destination's colour and flags.
+    // Shade them before taking the pixel interlock and skip the image load.
+    bool opaque = !semi && textCover >= 1.0 &&
+        (mode & (DRAW_FRINGE | DRAW_CHECK_MASK)) == 0u &&
+        (resolved || (mode & (DRAW_SURFACE | DRAW_FILL)) != 0u);
+#ifdef MSAA
+    uint allSamples = (1u << sampleCount) - 1u;
+    uint coverageMask = uint(gl_SampleMaskIn[0]) & allSamples;
+    opaque = opaque && coverageMask == allSamples;
+#endif
+#ifndef COARSE
+    uint opaqueWord = write && opaque ?
+        hiPixel(0u, p, q, mode, resolved, fill, raw, false, semiMode,
+                dithered, front8, front5, maskOut, emission) : 0u;
+#endif
     BEGIN_ORDERED();
     if (write) for (int by = 0; by < extent.y; by++) for (int bx = 0; bx < extent.x; bx++) {
         ivec2 pp = p + ivec2(bx, by); // the block's pixel (p itself at full resolution)
         bool ownsDepth;
+#ifdef COARSE
+        uint opaqueWord = opaque ?
+            hiPixel(0u, pp, q, mode, resolved, fill, raw, false, semiMode,
+                    dithered, front8, front5, maskOut, emission) : 0u;
+#endif
 #ifdef MSAA
-        uint allSamples = (1u << sampleCount) - 1u;
-        uint coverageMask = uint(gl_SampleMaskIn[0]) & allSamples;
         ivec2 sp = pp + vRasterShift - ivec2(pc.sampleX, pc.sampleY);
         uint point = uint(sp.y * pc.sampleStride + sp.x);
-        uint at = point * sampleCount;
-        bool split = sampleStamps[point] == pc.sampleEpoch;
-
-        // An opaque surface covering every sample replaces the whole pixel.
-        // Uniform pixels can otherwise take the usual path when fully covered.
-        bool opaqueSurface = !semi && textCover >= 1.0 &&
-            (mode & (DRAW_SURFACE | DRAW_FRINGE | DRAW_CHECK_MASK)) == DRAW_SURFACE;
-        // A full opaque write supplies color, coverage and mask and clears
-        // the previous HDR emission without reading the destination.
-        uint dst = coverageMask == allSamples && opaqueSurface ? 0u : imageLoad(DST, pp).r;
-        ownsDepth = hiKeeps(dst, mode);
-        if (coverageMask == allSamples && (!split || opaqueSurface)) {
-            if (split) sampleStamps[point] = 0u;
-            if (ownsDepth) {
-                imageStore(DST, pp, uvec4(hiPixel(dst, pp, q, mode, resolved, fill, raw, semi, semiMode,
-                                                  dithered, front8, front5, maskOut, emission)));
-            }
+        // A single triangle has no second fragment that can read this sample history.
+        bool keepSamples = pc.sampleStride != 0;
+        if (opaque) {
+            if (keepSamples) sampleStamps[point] = 0u;
+            imageStore(DST, pp, uvec4(opaqueWord));
+            ownsDepth = true;
         } else {
-            ivec3 sum = ivec3(0);
-            uint energy = 0u, flags = 0u;
-            for (uint s = 0u; s < sampleCount; ++s) {
-                uint word = split ? sceneSamples[at + s] : dst;
-                bool replace = (coverageMask & (1u << s)) != 0u && hiKeeps(word, mode);
-                if (replace)
-                    word = hiPixel(word, pp, q, mode, resolved, fill, raw, semi, semiMode,
-                                   dithered, front8, front5, maskOut, emission);
-                sceneSamples[at + s] = word;
-                sum += rgb8(word);
-                energy += word >> HDR_SHIFT;
-                // Mask, seam coverage and scene depth are categorical.
-                // Use the same reference sample for all three at resolve.
-                if (s == 0u) {
-                    flags = word & (MASK | COVERED);
-                    ownsDepth = replace;
+            uint dst = imageLoad(DST, pp).r;
+            bool split = keepSamples && sampleStamps[point] == pc.sampleEpoch;
+            ownsDepth = hiKeeps(dst, mode);
+            if (coverageMask == allSamples && !split) {
+                if (ownsDepth)
+                    imageStore(DST, pp, uvec4(hiPixel(dst, pp, q, mode, resolved, fill, raw, semi, semiMode,
+                                                      dithered, front8, front5, maskOut, emission)));
+            } else if (!split) {
+                // Before this pixel has individual sample values, every
+                // covered sample blends against the same destination.
+                uint front = ownsDepth ? hiPixel(dst, pp, q, mode, resolved, fill, raw, semi, semiMode,
+                                                dithered, front8, front5, maskOut, emission) : dst;
+                uint covered = uint(bitCount(coverageMask));
+                uint uncovered = sampleCount - covered;
+                ivec3 sum = rgb8(front) * int(covered) + rgb8(dst) * int(uncovered);
+                uint energy = (front >> HDR_SHIFT) * covered + (dst >> HDR_SHIFT) * uncovered;
+                bool first = (coverageMask & 1u) != 0u;
+                uint flags = (first ? front : dst) & (MASK | COVERED);
+                ownsDepth = first && ownsDepth;
+                if (keepSamples) {
+                    uint at = point * sampleCount;
+                    for (uint s = 0u; s < sampleCount; ++s)
+                        sceneSamples[at + s] = (coverageMask & (1u << s)) != 0u ? front : dst;
+                    sampleStamps[point] = pc.sampleEpoch;
                 }
+                uint hdr = ((energy + sampleCount / 2u) / sampleCount) << HDR_SHIFT;
+                imageStore(DST, pp, uvec4(pack8((sum + int(sampleCount / 2u)) / int(sampleCount)) | flags | hdr));
+            } else {
+                uint at = point * sampleCount;
+                ivec3 sum = ivec3(0);
+                uint energy = 0u, flags = 0u;
+                for (uint s = 0u; s < sampleCount; ++s) {
+                    uint word = sceneSamples[at + s];
+                    bool replace = (coverageMask & (1u << s)) != 0u && hiKeeps(word, mode);
+                    if (replace)
+                        word = hiPixel(word, pp, q, mode, resolved, fill, raw, semi, semiMode,
+                                       dithered, front8, front5, maskOut, emission);
+                    sceneSamples[at + s] = word;
+                    sum += rgb8(word);
+                    energy += word >> HDR_SHIFT;
+                    // Mask, seam coverage and scene depth are categorical.
+                    // Use the same reference sample for all three at resolve.
+                    if (s == 0u) {
+                        flags = word & (MASK | COVERED);
+                        ownsDepth = replace;
+                    }
+                }
+                sampleStamps[point] = pc.sampleEpoch;
+                uint hdr = ((energy + sampleCount / 2u) / sampleCount) << HDR_SHIFT;
+                imageStore(DST, pp, uvec4(pack8((sum + int(sampleCount / 2u)) / int(sampleCount)) | flags | hdr));
             }
-            sampleStamps[point] = pc.sampleEpoch;
-            uint hdr = ((energy + sampleCount / 2u) / sampleCount) << HDR_SHIFT;
-            imageStore(DST, pp, uvec4(pack8((sum + int(sampleCount / 2u)) / int(sampleCount)) | flags | hdr));
         }
 #else
-        uint dst = imageLoad(DST, pp).r;
-        ownsDepth = hiKeeps(dst, mode);
-        if (ownsDepth) {
-            imageStore(DST, pp, uvec4(hiPixel(dst, pp, q, mode, resolved, fill, raw, semi, semiMode, dithered,
-                                              front8, front5, maskOut, emission)));
+        if (opaque) {
+            imageStore(DST, pp, uvec4(opaqueWord));
+            ownsDepth = true;
+        } else {
+            uint dst = imageLoad(DST, pp).r;
+            ownsDepth = hiKeeps(dst, mode);
+            if (ownsDepth) {
+                imageStore(DST, pp, uvec4(hiPixel(dst, pp, q, mode, resolved, fill, raw, semi, semiMode, dithered,
+                                                  front8, front5, maskOut, emission)));
+            }
         }
 #endif
 #ifdef DEPTH

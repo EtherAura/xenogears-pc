@@ -12941,3 +12941,9 @@ msgstr "slangプリセットを保存できませんでした。まだ使われ�
 
 msgid "Could not write the slang preset to the settings file."
 msgstr "slangプリセットを設定ファイルに書き込めませんでした。"
+
+msgid "Delete this saved slang preset? The shader folder stays unchanged."
+msgstr "保存したこのslangプリセットを削除しますか？シェーダーフォルダーはそのままです。"
+
+msgid "Could not delete the saved slang preset."
+msgstr "保存したslangプリセットを削除できませんでした。"

@@ -14046,3 +14046,9 @@ msgstr "Das Slang-Preset konnte nicht gespeichert werden. Gib einen gültigen Na
 
 msgid "Could not write the slang preset to the settings file."
 msgstr "Das Slang-Preset konnte nicht in die Einstellungsdatei geschrieben werden."
+
+msgid "Delete this saved slang preset? The shader folder stays unchanged."
+msgstr "Dieses gespeicherte Slang-Preset löschen? Der Shader-Ordner bleibt unverändert."
+
+msgid "Could not delete the saved slang preset."
+msgstr "Das gespeicherte Slang-Preset konnte nicht gelöscht werden."

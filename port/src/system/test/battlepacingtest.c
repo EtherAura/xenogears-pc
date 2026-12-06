@@ -80,6 +80,8 @@ static int replayPacing(void) {
     /* Consecutive commands with the same opcode have different durations. */
     fraction = 0.125;
     CHECK(fabs(slowdownCdCommand(1) - 0.125 / 60.0) < 1e-9);
+    fraction = 0.250;
+    CHECK(slowdownCdCommand(2) == -1);
     fraction = 0.375;
     CHECK(fabs(slowdownCdCommand(1) - 0.250 / 60.0) < 1e-9);
 

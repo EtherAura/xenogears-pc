@@ -12778,3 +12778,9 @@ msgstr "无法保存 slang 预设。请输入一个尚未使用的有效名称�
 
 msgid "Could not write the slang preset to the settings file."
 msgstr "无法将 slang 预设写入设置文件。"
+
+msgid "Delete this saved slang preset? The shader folder stays unchanged."
+msgstr "删除此已保存的 slang 预设？着色器文件夹保持不变。"
+
+msgid "Could not delete the saved slang preset."
+msgstr "无法删除已保存的 slang 预设。"

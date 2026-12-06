@@ -31,12 +31,12 @@ layout(set = 0, binding = 5, r16ui) uniform readonly uimage2D scratch;
 layout(set = 0, binding = 6, r32ui) uniform readonly uimage2D hiScratch;
 layout(set = 0, binding = 7, r32ui) uniform readonly uimage2D hiStash;
 
-layout(set = 1, binding = 0, r32ui) uniform readonly uimage2D hiEffect;
+layout(set = 1, binding = 0, r32ui) uniform uimage2D privatePicture;
 
 layout(push_constant) uniform Util {
     int n;
     int op;
-    int target;  // 0: the hi-res VRAM, 1: the hi-res wide target
+    int target;  // 0: hi-res VRAM, 1: hi-res wide target, 2: the wide display strip
     int srcKind; // REPLICATE: 0 VRAM, 1 wide target, 2 scratch; BLIT: 0 hi-res VRAM, 1 hi-res scratch
     ivec2 dst0;  // the rectangle's 1x origin in the target
     ivec2 src0;  // REPLICATE/LOAD: the source's 1x origin; BLIT: hi-res origin
@@ -69,8 +69,10 @@ uint loadTarget(ivec2 p) {
 void store(ivec2 p, uint v) {
     if (pc.target == 0) {
         imageStore(hiVram, p, uvec4(v));
-    } else {
+    } else if (pc.target == 1) {
         imageStore(hiWide, p, uvec4(v));
+    } else {
+        imageStore(privatePicture, p, uvec4(v));
     }
 }
 
@@ -82,7 +84,7 @@ uint effectPixel(ivec2 p) {
     int w=pc.ref0.x*pc.n, h=pc.ref0.y*pc.n;
     if (p.x>=w) { p.x-=w; p.y+=pc.n; }
     if (p.y>=h) return 0u;
-    return imageLoad(hiEffect,p+pc.src0).r;
+    return imageLoad(privatePicture,p+pc.src0).r;
 }
 uvec3 rgb5(uint p) { return uvec3(p,p>>8,p>>16) / 8u & 31u; }
 
@@ -109,7 +111,7 @@ void main() {
         uint v=effectPixel(a);
         if (pc.target==1 && pc.flags!=0 && a.x>=pc.hi0.x && a.x<pc.hi0.x+320*pc.n) {
             // XG_WIDE_NOSHIFT retains the independently blurred 4:3 centre.
-            v=imageLoad(hiEffect,ivec2(a.x-pc.hi0.x,a.y)).r;
+            v=imageLoad(privatePicture,ivec2(a.x-pc.hi0.x,a.y)).r;
         } else if (pixel<end) {
             uvec3 c=(rgb5(v)+rgb5(effectPixel(a+ivec2(pc.n,0)))+
                      rgb5(effectPixel(a+ivec2(0,pc.n)))+rgb5(effectPixel(a+ivec2(pc.n))))/4u;
