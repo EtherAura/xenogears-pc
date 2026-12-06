@@ -967,6 +967,7 @@ static void testHeadphoneVoiceSeparation(void) {
 }
 
 static void testHeadphoneSwitchPcm(void);
+static void testHeadphoneSwitchOnPcm(void);
 
 static void testHeadphoneSwitch(void) {
     SpuHeadphones h = {0};
@@ -982,6 +983,7 @@ static void testHeadphoneSwitch(void) {
     SpuHeadphones empty = {0};
     EXPECT(memcmp(&h, &empty, sizeof h) == 0);
     testHeadphoneSwitchPcm();
+    testHeadphoneSwitchOnPcm();
 }
 
 /* The PCM across the fade-out handoff (spuRunHeadphones to spuRun). From a
@@ -993,8 +995,7 @@ enum { SWITCH_WARM = 64, SWITCH_HANDOFF = BINAURAL_FADE, SWITCH_FRAMES = BINAURA
 /* Every render starts here: a looping saw on voice 0 at an uneven pitch, so
  * neighbouring frames differ, panned left with some right; the headphones on
  * at full blend and warmed so their delay lines hold sound. */
-static void headphoneSwitchFixture(SpuHeadphones* h) {
-    static int16_t warm[2 * SWITCH_WARM];
+static void headphoneSwitchVoice(void) {
     int8_t saw[28];
     for (int i = 0; i < 28; i++) saw[i] = (int8_t)(i % 16 - 8);
     reset();
@@ -1004,6 +1005,11 @@ static void headphoneSwitchFixture(SpuHeadphones* h) {
     regs.m0_voice[0].m2_volR = 0x0800;
     regs.m180_mainVolL = regs.m182_mainVolR = 0x3fff;
     keyOn(0);
+}
+
+static void headphoneSwitchFixture(SpuHeadphones* h) {
+    static int16_t warm[2 * SWITCH_WARM];
+    headphoneSwitchVoice();
     memset(h, 0, sizeof *h);
     h->blend = BINAURAL_FADE;
     spuRunHeadphones(warm, SWITCH_WARM, h, 1);
@@ -1080,6 +1086,92 @@ static void testHeadphoneSwitchPcm(void) {
     headphoneSwitchFixture(&h);
     for (int n = 0; n < N; n++) spuRunHeadphones(parts + 2 * n, 1, &h, 0);
     EXPECT(memcmp(&h, &empty, sizeof h) == 0);
+    EXPECT(memcmp(parts, whole, sizeof whole) == 0);
+}
+
+/* The mirror: the PCM across the fade-in (headphones switched on). From
+ * blend 0 and empty delay lines, frame n of the switched-on render mixes with
+ * blend n + 1, so frame BINAURAL_FADE - 1 is the first at full blend. The
+ * same fixture, but warmed with the headphones off (plain spuRun frames). */
+enum { SWITCH_ON_FULL = BINAURAL_FADE - 1 };
+
+static void headphoneSwitchOnFixture(SpuHeadphones* h) {
+    static int16_t warm[2 * SWITCH_WARM];
+    SpuHeadphones empty = {0};
+    headphoneSwitchVoice();
+    memset(h, 0, sizeof *h);
+    spuRunHeadphones(warm, SWITCH_WARM, h, 0);
+    EXPECT(memcmp(h, &empty, sizeof *h) == 0);
+}
+
+static void testHeadphoneSwitchOnPcm(void) {
+    static int16_t whole[2 * SWITCH_FRAMES];
+    static int16_t parts[2 * SWITCH_FRAMES];
+    static int16_t plain[2 * SWITCH_FRAMES];
+    static int16_t full[2 * SWITCH_FRAMES];
+    static SpuHeadphones h;
+    const int F = SWITCH_ON_FULL;
+    const int N = SWITCH_FRAMES;
+    const int16_t sentinel = 0x5555;
+
+    /* The transition inside one call. */
+    headphoneSwitchOnFixture(&h);
+    spuRunHeadphones(whole, N, &h, 1);
+    EXPECT(h.blend == BINAURAL_FADE && h.enabled == 1);
+
+    /* The plain stereo of the same fixture. */
+    headphoneSwitchOnFixture(&h);
+    spuRun(plain, N);
+
+    /* The same fixture at full blend from the first frame: the delay lines
+     * fill the same way, so from the first full-blend frame on the fade-in
+     * render is this one exactly. */
+    headphoneSwitchOnFixture(&h);
+    h.blend = BINAURAL_FADE;
+    spuRunHeadphones(full, N, &h, 1);
+
+    /* Both channels sound, the fade-in departs from the plain stereo in both
+     * ears, and it differs from the full-blend render while it fades. */
+    int sound[2] = {0}, differs[2] = {0}, fading[2] = {0};
+    for (int n = 0; n < N; n++) {
+        for (int ear = 0; ear < 2; ear++) {
+            if (whole[2 * n + ear] != 0) sound[ear] = 1;
+            if (whole[2 * n + ear] != plain[2 * n + ear]) differs[ear] = 1;
+            if (n < F && whole[2 * n + ear] != full[2 * n + ear]) fading[ear] = 1;
+        }
+    }
+    EXPECT(sound[0] && sound[1]);
+    EXPECT(differs[0] && differs[1]);
+    EXPECT(fading[0] && fading[1]);
+    EXPECT(memcmp(whole + 2 * F, full + 2 * F, 2 * (size_t)(N - F) * sizeof *whole) == 0);
+
+    /* Calls split around the switch and the end of the fade: the same PCM,
+     * byte for byte. The frame after the first call is still the sentinel. */
+    const int splits[] = {1, F - 1, F, F + 1, N - 1};
+    for (size_t s = 0; s < sizeof splits / sizeof *splits; s++) {
+        int at = splits[s];
+        memset(parts, 0x55, sizeof parts);
+        headphoneSwitchOnFixture(&h);
+        spuRunHeadphones(parts, (uint32_t)at, &h, 1);
+        int blend = at < BINAURAL_FADE ? at : BINAURAL_FADE;
+        EXPECTF(h.blend == blend, "split %d: blend %d", at, h.blend);
+        EXPECTF(parts[2 * at] == sentinel && parts[2 * at + 1] == sentinel,
+                "split %d: frame %d written early (%d %d)", at, at, parts[2 * at], parts[2 * at + 1]);
+        spuRunHeadphones(parts + 2 * at, (uint32_t)(N - at), &h, 1);
+        EXPECT(h.blend == BINAURAL_FADE);
+        EXPECTF(memcmp(parts, whole, sizeof whole) == 0, "fade-in split at frame %d", at);
+    }
+
+    /* One frame per call. */
+    memset(parts, 0x55, sizeof parts);
+    headphoneSwitchOnFixture(&h);
+    int early = 0;
+    for (int n = 0; n < N; n++) {
+        spuRunHeadphones(parts + 2 * n, 1, &h, 1);
+        if (n + 1 < N && (parts[2 * n + 2] != sentinel || parts[2 * n + 3] != sentinel)) early = 1;
+    }
+    EXPECT(!early);
+    EXPECT(h.blend == BINAURAL_FADE);
     EXPECT(memcmp(parts, whole, sizeof whole) == 0);
 }
 

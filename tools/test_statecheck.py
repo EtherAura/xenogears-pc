@@ -96,6 +96,43 @@ class ExitStatusTest(TestCase):
         self.assertEqual([], self.run_case(True, None))
         self.assertEqual([], self.run_case(False, None))
 
+    def test_load_replay_uses_plain_run_mask(self):
+        """The load comparison's mask comes from the two plain runs (C/D), never from the resumed capture: C differs
+        from D at +0 (masked, widened to its 8-byte word), B differs from A at +0 and +8, and only +8 is reported."""
+        chunk = StateDiffTest.chunk
+        zeros = bytes(9)
+        bodies = {
+            "a": zeros,
+            "b": bytes([1]) + bytes(7) + bytes([1]),  # +0 and +8 changed against A
+            "c": bytes([1]) + bytes(8),  # +0 changed against D
+            "d": zeros,
+        }
+        for body in bodies.values():
+            self.assertEqual(9, len(body))
+
+        def fake_run(build, out, disc, quit_at, env):
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "audio.pcm").write_bytes(b"")
+            for save in env.get("XG_STATE_SAVE", "").split(","):
+                Path(save.split(":", 1)[1]).write_bytes(state_file(chunk(b"toy.replay", bodies[out.name])))
+            return 0
+
+        with TemporaryDirectory() as tmp, \
+                patch.object(statecheck, "run_port", side_effect=fake_run), \
+                patch.object(statecheck, "compare_frames", return_value=[]):
+            case = Path(tmp) / "case"
+            problems = statecheck.scene_test(Path(tmp), case, "field", False)[0]
+
+            # The fixture is meaningful: unmasked, A/B shows both offsets; a mask learned from A/B would hide +8.
+            ab_header, ab_diffs = statecheck.state_diffs(case / "a_m.xgs", case / "b_m.xgs", build=None)
+            self.assertEqual({"toy.replay": {0, 8}}, ab_diffs)
+            self.assertEqual(["toy.replay: 2 bytes differ, first at +0x0"], statecheck.describe_diffs(ab_header, ab_diffs))
+            self.assertEqual([], statecheck.describe_diffs(ab_header, ab_diffs, ab_diffs))
+            self.assertEqual(([], {"toy.replay": {0}}),
+                             statecheck.state_diffs(case / "c_m.xgs", case / "d_m.xgs", build=None))
+
+        self.assertEqual(["B/A (loading): toy.replay: 1 bytes differ, first at +0x8"], problems)
+
 
 def state_file(body: bytes, thumb: bytes = b"thumb", exact: bytes = b"", flags: int = 0) -> bytes:
     """A state file as statefile.c lays one out: the header's fields a reader takes, what the header gives as the

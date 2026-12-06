@@ -754,6 +754,10 @@ xg_port_test(pwbrulestest src/game/battle/test/pwbrulestest.c src/game/battle/pw
 xg_gameplay_test(gameplay_pwbattletest SOURCES src/game/battle/test/pwbattletest.c
     GAME gameplay_deathblow_code gameplay_pwb_code)
 
+# The party COM's plan on foot (revive, heal item, Combo, attack or defend) and its first press.
+xg_gameplay_code(gameplay_com_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/com.c")
+xg_gameplay_test(gameplay_comtest SOURCES src/game/battle/test/comtest.c GAME gameplay_com_code)
+
 # Uninterrupted combos: the setting and its decisions for the battle sprite VM.
 xg_gameplay_code(gameplay_uninterrupted_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/combo.c")
 xg_gameplay_test(gameplay_uninterruptedtest SOURCES src/system/test/uninterruptedtest.c GAME gameplay_uninterrupted_code)

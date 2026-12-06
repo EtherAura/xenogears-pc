@@ -746,6 +746,150 @@ static int storyEtherPicker(u8 button, u16 flags, u16 expectedMask, u8 expectedS
     return failed;
 }
 
+static int checkEtherNoKOAlly(u8 result, const u8 savedPriorities[11],
+                              const sBattleVar48 savedDamages[32], u8 savedIndex) {
+    const u16 storedTarget = characterIdToTargetBitmask(ETHER_PRIOR_TARGET);
+    CHECK(result == 0);
+    CHECK(targetChoiceReads == 0);
+    CHECK(abilitySelectedTarget == 0xFF);
+    CHECK(abilityTargetBitmask == 0);
+    for (int i = 0; i < 11; i++) {
+        CHECK(savedPriorities[i] != 0xFF);
+        CHECK(targetsPerPriority[i] == 0xFF);
+    }
+    CHECK(battleEntities.m0_entities[ETHER_ACTOR].m0_base.m50_MP == 9);
+    CHECK(battleSoundRequests == 0);
+    CHECK(battleVar1->mC6_isTargetSelectionCursorVisible == 0);
+    CHECK(checkEtherList(1) == 0);
+    CHECK(cameraMask == (s32)(characterIdToTargetBitmask(ETHER_ACTOR) | storedTarget));
+    CHECK(blinkMask == storedTarget);
+    CHECK(memcmp(battleCurrentDamages, savedDamages, sizeof(battleCurrentDamages)) == 0);
+    CHECK(battleVar2->m2DA_indexInBattleVar48 == savedIndex);
+    CHECK(battleVar2->m2D4_remainingAP == ETHER_REMAINING_AP);
+    CHECK(battleVar2->m2DE_actionDone == 0);
+    CHECK(battleVar2->m2DB_turnEnded == 0);
+    return 0;
+}
+
+/* KO-only story Ether (flags 0x8000) with every ally alive: the real picker finds no
+ * target, never pumps input, and useAbility takes its cancel arm. */
+static int storyEtherNoKOAlly(void) {
+    enum { ALLY = 0, INITIAL_EP = 9 };
+    const u8 slots[] = { ETHER_ACTOR, ALLY, ETHER_PRIOR_TARGET };
+    const size_t slotCount = sizeof(slots) / sizeof(slots[0]);
+    sBattleEntity savedEntities[3];
+    u8 savedHidden[3], savedGear[3];
+    BattleBss_800D2DCC savedFilled = isBattleSlotFilled;
+    sBattleVar1 display = {0};
+    sBattleVar2 vars = {0};
+    sBattle800c3e24 cursor = {0};
+    sBattleVar1* savedDisplay = battleVar1;
+    sBattleVar2* savedVars = battleVar2;
+    sBattle800c3e24* savedCursor = battleG3;
+    sBattle800CDD40Sub* command = &BATTLE_FOOT_COMMANDS(ETHER_ACTOR)[0x19];
+    sBattle800CDD40Sub savedCommand = *command;
+    u16* learned = &gameState.m16C0_abilities[ETHER_CHARACTER].m0_unlockedAbilitiesBitField[1];
+    u16 savedLearned = *learned;
+    u8 savedSelected = abilitySelectedTarget, savedTargetCount = numValidTarget;
+    u16 savedMask = abilityTargetBitmask;
+    u8 savedPriorities[sizeof(targetsPerPriority)];
+    u8 presetPriorities[11];
+    u16 savedBlink = blinkMask, savedPreviousBlink = previousBlinkMask;
+    s32 savedCamera = cameraMask, savedPreviousCamera = previousCameraMask;
+    unsigned savedSounds = battleSoundRequests;
+    u8 savedSound = lastBattleSound;
+    u8 savedInput = battleInputButton;
+    int savedButton = targetChoiceButton;
+    unsigned savedReads = targetChoiceReads;
+    TargetChoiceEP* savedSample = targetChoiceEP;
+    int savedObserveHandoff = observeEtherHandoff;
+    sBattleVar48 savedDamages[32];
+    sBattleVar48 presetDamages[32];
+    u16* casterEP = &battleEntities.m0_entities[ETHER_ACTOR].m0_base.m50_MP;
+
+    memcpy(savedPriorities, targetsPerPriority, sizeof(savedPriorities));
+    memcpy(savedDamages, battleCurrentDamages, sizeof(savedDamages));
+
+    battleVar1 = &display;
+    battleVar2 = &vars;
+    battleG3 = &cursor;
+    display.mB7_openMenuType = ETHER_MENU;
+    display.m9C_renderBA8 = display.m9D_render1E68 = display.m9E_render27C8 = 1;
+    memset(display.mB0_isDialogWindowInitialized, 1, 4);
+    vars.m2D3_currentEntityTurn = ETHER_ACTOR;
+    vars.m0_entityMenus[ETHER_ACTOR].m3C_currentTarget = ETHER_PRIOR_TARGET;
+    vars.m2D4_remainingAP = ETHER_REMAINING_AP;
+    vars.m2DA_indexInBattleVar48 = 1;
+    const u8 savedIndex = vars.m2DA_indexInBattleVar48;
+    memset(&isBattleSlotFilled, 0, sizeof(isBattleSlotFilled));
+    for (size_t i = 0; i < slotCount; i++) {
+        u8 slot = slots[i];
+        sBattleEntity* entity = &battleEntities.m0_entities[slot];
+        memcpy(&savedEntities[i], entity, sizeof(*entity));
+        savedHidden[i] = battleVisualEntities[slot].m3_hidden;
+        savedGear[i] = apConfigArray[slot].m1_gearState;
+        isBattleSlotFilled.m0_isBattleSlotFilled[slot] = 1;
+        battleVisualEntities[slot].m3_hidden = 0;
+        apConfigArray[slot].m1_gearState = 0;
+        entity->m0_base.m4C_HP = 100;
+        memset(entity->m0_base.m7C_statusFlags, 0, sizeof(entity->m0_base.m7C_statusFlags));
+    }
+    *casterEP = INITIAL_EP;
+    *learned = 0x1000;
+    *command = (sBattle800CDD40Sub){ .m0_flags = 0x8000, .m13_cost = ETHER_COST };
+    abilitySelectedTarget = 0;
+    abilityTargetBitmask = 0xFFFF;
+    /* Stale entries prove the picker rewrites every priority slot. */
+    memset(targetsPerPriority, 0, sizeof(targetsPerPriority));
+    memcpy(presetPriorities, targetsPerPriority, sizeof(presetPriorities));
+    memcpy(presetDamages, battleCurrentDamages, sizeof(presetDamages));
+    cameraMask = previousCameraMask = 0;
+    blinkMask = previousBlinkMask = 0;
+    battleSoundRequests = 0;
+    lastBattleSound = 0;
+    targetChoiceButton = ETHER_CANCEL_BUTTON;
+    targetChoiceReads = 0;
+    targetChoiceEP = NULL;
+    observeEtherHandoff = 0;
+
+    u8 result = useAbility(ETHER_ACTOR, ETHER_CMD, ETHER_PAGE);
+    int failed = checkEtherNoKOAlly(result, presetPriorities, presetDamages, savedIndex);
+    if (!failed) {
+        printf("Story Ether with no KO ally: no target, %u inputs, cancel arm reopened the list\n",
+               targetChoiceReads);
+    }
+
+    observeEtherHandoff = savedObserveHandoff;
+    targetChoiceEP = savedSample;
+    targetChoiceButton = savedButton;
+    targetChoiceReads = savedReads;
+    battleInputButton = savedInput;
+    memcpy(battleCurrentDamages, savedDamages, sizeof(savedDamages));
+    memcpy(targetsPerPriority, savedPriorities, sizeof(savedPriorities));
+    numValidTarget = savedTargetCount;
+    abilitySelectedTarget = savedSelected;
+    abilityTargetBitmask = savedMask;
+    *command = savedCommand;
+    *learned = savedLearned;
+    for (size_t i = 0; i < slotCount; i++) {
+        u8 slot = slots[i];
+        memcpy(&battleEntities.m0_entities[slot], &savedEntities[i], sizeof(savedEntities[i]));
+        battleVisualEntities[slot].m3_hidden = savedHidden[i];
+        apConfigArray[slot].m1_gearState = savedGear[i];
+    }
+    isBattleSlotFilled = savedFilled;
+    battleSoundRequests = savedSounds;
+    lastBattleSound = savedSound;
+    blinkMask = savedBlink;
+    previousBlinkMask = savedPreviousBlink;
+    cameraMask = savedCamera;
+    previousCameraMask = savedPreviousCamera;
+    battleG3 = savedCursor;
+    battleVar2 = savedVars;
+    battleVar1 = savedDisplay;
+    return failed;
+}
+
 static int checkGearFuel(u16 fuel, const GearFuelTrace* trace) {
     const int admitted = fuel == GEAR_COST;
     CHECK(trace->count == (admitted ? 3u : 1u));
@@ -1530,6 +1674,7 @@ int main(int argc, char** argv) {
         CHECK(storyEtherPicker(ETHER_CONFIRM_BUTTON, 0x1000, 0x0008, 3) == 0);
         CHECK(storyEtherPicker(ETHER_CANCEL_BUTTON, 0x8000, 0x0004, 2) == 0);
         CHECK(storyEtherPicker(ETHER_CANCEL_BUTTON, 0x0000, 0x0003, 0) == 0);
+        CHECK(storyEtherNoKOAlly() == 0);
 #endif
 #endif
     }

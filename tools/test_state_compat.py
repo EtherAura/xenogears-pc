@@ -363,6 +363,50 @@ class BothEnginesTest(TestCase):
             inspect.assert_called_once_with(["readelf", "-SW", str(exe)], capture_output=True, text=True)
             self.assertFalse(out.exists())
 
+    def test_release_cli_reports_missing_readelf_during_unpacked_archive_discovery(self):
+        """state_corpus.py release unpacks a release's tarball (an installed prefix with no CMake cache) and
+        discovers its regions from the executable's sections: with no readelf it stops with why, before any game."""
+        tag = "v2099.01.0"
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            name = cs.tarball_name(tag)
+            top = name.removesuffix(".tar.gz")
+            assets = root / "assets" / tag
+            assets.mkdir(parents=True)
+            make_tarball(assets / name, top, {
+                "bin/xenogears": b"\x7fELF synthetic release image",
+                f"share/{cs.PACKAGE}/xenogears.xgschema": schema_of("us").encode(),
+                f"share/{cs.PACKAGE}/xenogears-enhanced.xgschema": schema_of("us").encode()})
+            (assets / f"{name}.sha256").write_text(f"{cs.sha256(assets / name)}  {name}\n")
+            corpora, cache = root / "corpora", root / "cache"
+            stdout, stderr = io.StringIO(), io.StringIO()
+            argv = [cs.__file__, "release", tag, "--assets-from", str(root / "assets"), "--cache", str(cache),
+                    "--corpora", str(corpora)]
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(stdout), \
+                    contextlib.redirect_stderr(stderr), \
+                    patch("urllib.request.urlopen", side_effect=AssertionError("network")) as network, \
+                    patch("subprocess.Popen", side_effect=AssertionError("game launch")) as launch, \
+                    patch("state_schema.subprocess.run",
+                          side_effect=FileNotFoundError(2, "No such file or directory", "readelf")) as inspect:
+                with self.assertRaises(SystemExit) as exit_status:
+                    runpy.run_path(argv[0], run_name="__main__")
+
+            exe = cache / tag
+            unpacked = [p for p in exe.glob(f"unpacked-*/{top}/bin/xenogears") if p.is_file()]
+            self.assertEqual(len(unpacked), 1)  # the real release path unpacked the archive
+            exe = unpacked[0]
+            self.assertFalse((exe.parent.parent / "CMakeCache.txt").exists())
+            self.assertFalse((exe.parent / "CMakeCache.txt").exists())
+            self.assertEqual(exit_status.exception.code, 1)
+            self.assertIn(f"state_corpus: {exe}:", stderr.getvalue())
+            self.assertRegex(stderr.getvalue(), "readelf is missing.*cannot determine.*regions")
+            self.assertNotIn("Traceback", stderr.getvalue() + stdout.getvalue())
+            self.assertNotIn("canonical", stdout.getvalue())
+            inspect.assert_called_once_with(["readelf", "-SW", str(exe)], capture_output=True, text=True)
+            launch.assert_not_called()
+            network.assert_not_called()
+            self.assertFalse(corpora.exists())
+
     def test_an_executable_with_both_schemas_beside_it(self):
         with TemporaryDirectory() as t:
             for name in ("xenogears", "xenogears.exe"):
