@@ -461,6 +461,22 @@ class EngineDiffLogTest(TestCase):
                 engine_diff.log_diff(a, b, "invariants", tolerate=2),
             )
 
+    def test_missing_world_hash_with_position_tolerance(self):
+        with TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.log", Path(tmp) / "b.log"
+            a.write_text("v 101 m 3 gs 0000000000000001 w -12 4 8 000000000000000a\n")
+            b.write_text("v 101 m 3 gs 0000000000000001 w -10 4 8 000000000000000a\n")
+
+            self.assertIsNone(engine_diff.log_diff(a, b, "invariants", tolerate=2))
+
+            b.write_text("v 101 m 3 gs 0000000000000001 w -10 4 8\n")
+            self.assertEqual(
+                "invariants: line 1 of 1/1:\n"
+                "    a: v 101 m 3 gs 0000000000000001 w -12 4 8 000000000000000a\n"
+                "    b: v 101 m 3 gs 0000000000000001 w -10 4 8",
+                engine_diff.log_diff(a, b, "invariants", tolerate=2),
+            )
+
 
 if __name__ == "__main__":
     main()

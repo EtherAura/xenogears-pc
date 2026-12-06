@@ -167,6 +167,33 @@ static int worldmapRollCases(void) {
     CHECK(memcmp(&battleConfigs, &table.m0_battleSetup, sizeof(battleConfigs)) == 0);
     CHECK(requestedBattleConfig == 3);
 
+    /* The cutoff between two nonadjacent slots, with rand() fixed at 32767:
+     * total 10 gives r = 32767 % 10 + 1 = 8, exactly slot 2's weight, so slot
+     * 2 (a strict boundary or a modulo by total + 1 would pick slot 9). */
+    memset(table.m200_weights[0], 0, sizeof(table.m200_weights[0]));
+    table.m200_weights[0][2] = 8;
+    table.m200_weights[0][9] = 2;
+    battleConfigs = seededSetup;
+    requestedBattleConfig = 7;
+    draws = 0;
+    CHECK(rollWorldmapRandomEncounter(&pos, 0) == 1);
+    CHECK(draws == 1);
+    CHECK(memcmp(&battleConfigs, &table.m0_battleSetup, sizeof(battleConfigs)) == 0);
+    CHECK(requestedBattleConfig == 2);
+
+    /* Total 11 gives r = 32767 % 11 + 1 = 10, one past slot 2's 9, so slot 9
+     * across the zeros between them (a dropped + 1 would stay on slot 2). */
+    memset(table.m200_weights[0], 0, sizeof(table.m200_weights[0]));
+    table.m200_weights[0][2] = 9;
+    table.m200_weights[0][9] = 2;
+    battleConfigs = seededSetup;
+    requestedBattleConfig = 7;
+    draws = 0;
+    CHECK(rollWorldmapRandomEncounter(&pos, 0) == 1);
+    CHECK(draws == 1);
+    CHECK(memcmp(&battleConfigs, &table.m0_battleSetup, sizeof(battleConfigs)) == 0);
+    CHECK(requestedBattleConfig == 9);
+
     pcGameplaySetBattleClass(savedClass);
     draws = savedDraws;
     requestedBattleConfig = savedConfig;
