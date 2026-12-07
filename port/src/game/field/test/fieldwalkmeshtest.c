@@ -90,6 +90,31 @@ static int checkAltitudeSentinel(u32 flags, s32 expectedAltitude) {
     return 0;
 }
 
+/* Same-mesh altitude on triangle 0 at (2,2), plain material, m72_elevation 9 against the
+ * Y=7 plane: an all-zero step reports the sampled plane height, any non-zero component
+ * (vy alone included) reports m72_elevation. Fresh actor and outputs for each call. */
+static int checkSameMeshAltitude(s32 stepVx, s32 stepVy, s32 stepVz, s32 expectedAltitude) {
+    sFieldScriptEntity actor = {
+        .m4_flags = 0,
+        .m8_currentWalkMeshTriangle = { 0 },
+        .m10_walkmeshId = 0,
+        .m20_position = { 2 << 16, 7 << 16, 2 << 16 },
+        .m30_stepVector = { stepVx, stepVy, stepVz },
+        .m72_elevation = 9,
+    };
+    s16 triangleId = triangleSentinel;
+    s32 altitude = -101;
+    s32 altitude2 = -102;
+    VECTOR normal = { -103, -104, -105, -106 };
+    s32 status = EntityMoveCheck1Sub1(&actor, 0, &altitude, &normal, &triangleId, &altitude2);
+
+    CHECK(status == 0);
+    CHECK(triangleId == 0);
+    CHECK(altitude == expectedAltitude);
+    CHECK(altitude2 == expectedAltitude);
+    return 0;
+}
+
 static int checkProbe(int withFlags, s32 expectedStatus) {
     sFieldScriptEntity actor = {
         .m8_currentWalkMeshTriangle = { 0 },
@@ -252,6 +277,16 @@ int main(void) {
         op9DVar1.m48_noUpdatesToPartyMembers = savedNoUpdates;
         CHECK(sentinel == 0);
         CHECK(exempt == 0);
+    }
+
+    /* Same-mesh altitude source (xg-ob5b): plane height for a zero step, m72_elevation
+     * for a vertical-only step. Material 0 is plain and the plane is flat at Y=7. */
+    {
+        CHECK(triangles[0].mC_indexInWalkmeshData1 == 0 && materialFlags[0] == 0);
+        CHECK(triangles[0].mD_thicknessDiv4 == 0);
+        CHECK(vertices[0].vy == 7 && vertices[1].vy == 7 && vertices[2].vy == 7);
+        CHECK(checkSameMeshAltitude(0, 0, 0, 7) == 0);
+        CHECK(checkSameMeshAltitude(0, 1 << 16, 0, 9) == 0);
     }
 
     triangles[0].m6_connectivity[1] = -1;
