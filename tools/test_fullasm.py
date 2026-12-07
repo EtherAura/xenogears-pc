@@ -395,6 +395,73 @@ class ObjdiffConfigTests(unittest.TestCase):
                         self.assertFalse(Path(unit[key]).is_absolute())
                         self.assertEqual((output.parent / unit[key]).resolve(), path)
 
+    def test_us_report_excludes_jp_and_unlinked_units(self):
+        with tempfile.TemporaryDirectory(dir=objdiff_config.ROOT) as directory:
+            root = Path(directory).resolve()
+            for region in ("us", "jp"):
+                config = root / "config" / region
+                config.mkdir(parents=True)
+                (config / "disc.yaml").write_text(
+                    "files:\n  - name: shared\n  - name: idle\n", encoding="utf-8",
+                )
+                for module in ("shared", "idle"):
+                    (config / f"{module}.yaml").write_text("options: {}\n", encoding="utf-8")
+
+            us_build = root / "build/us"
+            jp_build = root / "build/jp"
+            inscope = Path("src/shared/inscope.c.o")
+            jponly = Path("src/shared/jponly.c.o")
+            stale = Path("src/idle/stale.c.o")
+            for path in (
+                us_build / inscope,
+                us_build / "expected" / inscope,
+                jp_build / jponly,
+                jp_build / "expected" / jponly,
+                us_build / stale,
+                us_build / "expected" / stale,
+            ):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            (us_build / "shared.map").write_text(
+                f"LOAD build/us/{inscope.as_posix()}\n", encoding="utf-8",
+            )
+            (jp_build / "shared.map").write_text(
+                f"LOAD build/jp/{jponly.as_posix()}\n", encoding="utf-8",
+            )
+            self.assertFalse((us_build / "idle.map").exists())
+
+            output = root / "reports/objdiff.json"
+            argv = ["objdiff_config.py", "us", "--output", str(output)]
+            stdout = io.StringIO()
+            with (
+                patch.object(objdiff_config, "ROOT", root),
+                patch.object(objdiff_expected, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(stdout),
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertIsNone(objdiff_config.main())
+
+            config = json.loads(output.read_text(encoding="utf-8"))
+            units = config["units"]
+            self.assertEqual([unit["name"] for unit in units], ["shared/inscope"])
+            unit = units[0]
+            for key, path in (
+                ("base_path", us_build / inscope),
+                ("target_path", us_build / "expected" / inscope),
+            ):
+                with self.subTest(field=key):
+                    self.assertEqual((output.parent / unit[key]).resolve(), path)
+            for unit in units:
+                for text in (unit["name"], unit["base_path"], unit["target_path"]):
+                    for forbidden in ("jponly", "stale", "build/jp"):
+                        with self.subTest(text=text, forbidden=forbidden):
+                            self.assertNotIn(forbidden, text)
+            self.assertEqual(
+                [category["id"] for category in config["progress_categories"]], ["shared"],
+            )
+            self.assertEqual(stdout.getvalue(), f"wrote {output}: 1 units\n")
+
 
 if __name__ == "__main__":
     unittest.main()

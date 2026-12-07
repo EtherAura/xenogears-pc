@@ -109,6 +109,47 @@ class ProgressTests(unittest.TestCase):
                 capture_output=True, text=True, check=True,
             )
 
+    def test_default_discovery_ignores_markers_without_elf(self):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            root = Path(scratch)
+            config = root / "config"
+            config.mkdir()
+            (config / "handwritten.yaml").write_text("{}\n", encoding="utf-8")
+
+            us_elf = root / "build/us/alpha.elf"
+            us_elf.parent.mkdir(parents=True)
+            us_elf.touch()
+            us_elf.with_suffix(".ok").touch()
+            (root / "build/us/orphan.ok").touch()
+            jp_ok = root / "build/jp/alpha.ok"
+            jp_ok.parent.mkdir(parents=True)
+            jp_ok.touch()
+            (root / "build/empty").mkdir()
+
+            def readelf(args, **kwargs):
+                self.assertEqual(Path(args[-1]), us_elf)
+                return CompletedProcess(
+                    args, 0, stdout="1: 00000000 16 FUNC GLOBAL DEFAULT 1 us_func\n"
+                )
+
+            stdout = io.StringIO()
+            with patch.object(progress, "ROOT", root), patch.object(
+                sys, "argv", ["progress.py", "--json"]
+            ), patch.object(
+                progress.subprocess, "run", side_effect=readelf
+            ) as run, redirect_stdout(stdout):
+                self.assertEqual(progress.main(), 0)
+
+            report = json.loads(stdout.getvalue())
+            self.assertEqual(set(report), {"us"})
+            self.assertEqual(set(report["us"]), {"alpha"})
+            self.assertIs(report["us"]["alpha"]["verified"], True)
+            self.assertEqual(report["us"]["alpha"]["code"], 16)
+            run.assert_called_once_with(
+                [str(progress.READELF), "-sW", str(us_elf)],
+                capture_output=True, text=True, check=True,
+            )
+
     def test_verified_module_excludes_external_functions(self):
         with tempfile.TemporaryDirectory(dir=".") as scratch:
             root = Path(scratch)

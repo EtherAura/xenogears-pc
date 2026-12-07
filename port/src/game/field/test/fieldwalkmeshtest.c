@@ -154,6 +154,32 @@ static int checkCornerProbe(int stepX, int stepZ, const SVECTOR* expectedStart,
     return 0;
 }
 
+/* Linked step from (2,2) to (6,5) on triangle 1: only mode 0 samples the destination
+ * plane into hit.vy; mode -1 leaves the 0 it wrote. Fresh outputs for each call. */
+static int checkProbeSlope(s32 mode, s16 expectedY) {
+    sFieldScriptEntity actor = {
+        .m8_currentWalkMeshTriangle = { 0 },
+        .m10_walkmeshId = 0,
+        .m20_position = { 2 << 16, 0, 2 << 16 },
+        .m30_stepVector = { 4 << 16, 0, 3 << 16 },
+    };
+    SVECTOR edge[2] = { { -1, -2, -3, -4 }, { -5, -6, -7, -8 } };
+    SVECTOR hit = { -9, -10, -11, -12 };
+    u8 savedNoUpdates = op9DVar1.m48_noUpdatesToPartyMembers;
+    s32 status;
+
+    op9DVar1.m48_noUpdatesToPartyMembers = 0;
+    status = updateEntityEventCode3Sub4Sub1(&actor.m30_stepVector, &actor.m20_position,
+                                           &actor, edge, &hit, mode);
+    op9DVar1.m48_noUpdatesToPartyMembers = savedNoUpdates;
+
+    CHECK(status == 0);
+    CHECK(hit.vx == 6 && hit.vy == expectedY && hit.vz == 5);
+    CHECK(edge[0].vx == -1 && edge[0].vy == -2 && edge[0].vz == -3 && edge[0].pad == -4);
+    CHECK(edge[1].vx == -5 && edge[1].vy == -6 && edge[1].vz == -7 && edge[1].pad == -8);
+    return 0;
+}
+
 int main(void) {
     _Alignas(s32) SVECTOR vertices[] = {
         { 0, 7, 0, 0 }, { 0, 7, 8, 0 }, { 8, 7, 0, 0 }, { 8, 7, 8, 0 },
@@ -211,6 +237,23 @@ int main(void) {
     int materialProbe = checkProbe(0, -1);
     materialFlags[1] &= ~0x800000;
     CHECK(materialProbe == 0);
+
+    /* Mode 0 writes the destination slope height (the selector's 10 at (6,5), xg-li44). */
+    {
+        SVECTOR savedVertices[4];
+        for (int i = 0; i < 4; i++) {
+            savedVertices[i] = vertices[i];
+            vertices[i].vy = 7;
+        }
+        vertices[3].vy = 15;
+        int slopeMode0 = checkProbeSlope(0, 10);
+        int slopeModeNone = checkProbeSlope(-1, 0);
+        for (int i = 0; i < 4; i++) {
+            vertices[i] = savedVertices[i];
+        }
+        CHECK(slopeMode0 == 0);
+        CHECK(slopeModeNone == 0);
+    }
 
     /* Corner tie-break: triangle 0 is linked {-1, 1, -1} here, so both edges at vertex 0
      * are unlinked and the probe stops on whichever edge the tie-break picks. */

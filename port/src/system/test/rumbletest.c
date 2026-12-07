@@ -170,6 +170,50 @@ int main(void) {
     rumbleSetMode(RUMBLE_OFF);
     CHECK(rumbleTest(withMotors) == 0);
 
+    /* the strength's bounds: clamped when read (a hand-edited settings.ini)
+     * and when written */
+    settingsSet("vibration_strength", "150");
+    CHECK(rumbleStrength() == 100);
+    settingsSet("vibration_strength", "-5");
+    CHECK(rumbleStrength() == 0);
+    rumbleSetStrength(250);
+    CHECK(settingsInt("vibration_strength", -1) == 100);
+    rumbleSetStrength(-20);
+    CHECK(settingsInt("vibration_strength", -1) == 0);
+
+    /* 0%, the game's motor on: no motor call at all. Nothing has been sent
+     * since the pad was forgotten, and the pad's motors last got the test
+     * pulse above (nonzero), so even a stray stop would reach the callback. */
+    rumbleSetMode(RUMBLE_GAME);
+    rumbleSetStrength(0);
+    act[0] = on;
+    before = calls;
+    run(pads, act, 0, 1);
+    CHECK(calls == before);
+    run(pads, act, 0, 5);
+    CHECK(calls == before);
+    rumbleSetStrength(100); /* the same vblanks at full: the motor was live */
+    run(pads, act, 0, 1);
+    CHECK(calls == before + 1 && lastSmall == 65535 && lastLarge == 0);
+    rumbleStopAll(); /* teardown: its stop is outside both counts */
+
+    /* 0%, an enhanced effect playing: no motor call at all. The test pulse
+     * leaves the pad's motors nonzero again (the port's sent levels stay 0). */
+    rumbleSetMode(RUMBLE_ENHANCED);
+    act[0] = NULL;
+    CHECK(rumbleTest(withMotors) == 1 && lastLarge != 0);
+    rumbleSetStrength(0);
+    rumbleAdd(0.8f, 0.4f, 0, 30, 0, "test silent");
+    before = calls;
+    run(pads, act, 0, 1);
+    CHECK(calls == before);
+    run(pads, act, 0, 5);
+    CHECK(calls == before);
+    rumbleSetStrength(100); /* still within its hold: the effect was live */
+    run(pads, act, 0, 1);
+    CHECK(calls == before + 1 && near(lastLarge, 0.8) && near(lastSmall, 0.4));
+    rumbleStopAll();
+
     SDL_CloseGamepad(withMotors);
     SDL_CloseGamepad(without);
     SDL_Quit();

@@ -157,11 +157,20 @@ void slowdownCdRead(int command, int32_t lba) {
 double slowdownCdFirst(void) {
     return -1;
 }
-/* The replay's hold: sector holdLba no sooner than holdUntil. */
+/* The replay's hold: sector holdLba no sooner than holdUntil, and a second
+ * pair (holdLba2, holdUntil2) checked the same way; -1 disables a pair. */
 static int holdLba = -1;
 static double holdUntil;
+static int holdLba2 = -1;
+static double holdUntil2;
 double slowdownCdHold(double at, int32_t lba) {
-    return lba == holdLba && holdUntil > at ? holdUntil : at;
+    if (lba == holdLba && holdUntil > at) {
+        return holdUntil;
+    }
+    if (lba == holdLba2 && holdUntil2 > at) {
+        return holdUntil2;
+    }
+    return at;
 }
 
 /* ---- the disc: 6000 mode 2 sectors; 200..263 XA audio (file 1, channel 0 on
@@ -746,6 +755,73 @@ static void testReplaceReadFromReplayCallback(void) {
     advanceTo(t + 0.2);
 }
 
+/* The INT1s (DATAREADY) at or after `from`: how many, their indices (up to 4). */
+static int readySince(double from, int idx[4]) {
+    int n = 0;
+    for (int k = 0; k < intCount; k++) {
+        if (ints[k].type == CDI_DATAREADY && ints[k].at >= from - 1e-12) {
+            if (n < 4) {
+                idx[n] = k;
+            }
+            n++;
+        }
+    }
+    return n;
+}
+
+/* Two consecutive data sectors held in one uninterrupted ReadN: each LBA has
+ * its own release, so the successor of a held sector, queued half a period
+ * after its release, must ask for its own hold again instead of catching up. */
+static void testReplayDoubleHold(void) {
+    setmode(0x80);
+    readyCallback = 1;
+    intCount = 0;
+    double t = setloc(60);
+    advanceTo(t + 0.01);
+    t = cmd(CDC_READN, NULL, 0);
+    double first = t + readLatency(60, 1);
+    double h1 = first + 10 * P2;
+    double h2 = h1 + 3 * P2;
+    holdLba = 60;
+    holdUntil = h1;
+    holdLba2 = 61;
+    holdUntil2 = h2;
+    int idx[4] = {-1, -1, -1, -1};
+
+    advanceTo(first + P2 + 1e-6);
+    EXPECTF(readySince(t, idx) == 0, "double hold: no INT1 before sector 60's release");
+
+    advanceTo(h1 + 1e-6);
+    int n = readySince(t, idx);
+    EXPECTF(n == 1 && ints[idx[0]].lba == 60 && CLOSE(ints[idx[0]].at, h1),
+          "double hold: sector 60 alone at its release %f (%d INT1s, first at %f)", h1, n, n > 0 ? ints[idx[0]].at : -1);
+
+    advanceTo(h1 + 0.5 * P2 + 1e-6);
+    n = readySince(t, idx);
+    EXPECTF(n == 1 && ints[idx[0]].lba == 60, "double hold: sector 61 not delivered at its catch-up slot (%d INT1s)", n);
+
+    advanceTo(h2 - 1e-6);
+    n = readySince(t, idx);
+    EXPECTF(n == 1 && ints[idx[0]].lba == 60, "double hold: sector 61 not delivered before its own release (%d INT1s)", n);
+
+    advanceTo(h2 + 1e-6);
+    n = readySince(t, idx);
+    EXPECTF(n == 2 && ints[idx[0]].lba == 60 && ints[idx[1]].lba == 61 && CLOSE(ints[idx[1]].at, h2),
+          "double hold: sector 61 at its release %f (%d INT1s, second at %f)", h2, n, n > 1 ? ints[idx[1]].at : -1);
+
+    advanceTo(h2 + 0.5 * P2 + 1e-6);
+    n = readySince(t, idx);
+    EXPECTF(n == 3 && ints[idx[0]].lba == 60 && ints[idx[1]].lba == 61 && ints[idx[2]].lba == 62 &&
+                CLOSE(ints[idx[2]].at, h2 + 0.5 * P2),
+          "double hold: sector 62 half a period after 61's release %f (%d INT1s, third at %f)", h2 + 0.5 * P2, n,
+          n > 2 ? ints[idx[2]].at : -1);
+
+    holdLba = holdLba2 = -1;
+    readyCallback = 0;
+    t = cmd(CDC_PAUSE, NULL, 0);
+    advanceTo(t + 0.2);
+}
+
 /* Compare the same real FIFO payloads, event ordering and stream clocks,
  * not merely a helper returning a larger multiplier. Reset to the same
  * stopped head before each load so seek latency is comparable. */
@@ -884,6 +960,7 @@ int main(void) {
     testReplayHold();
     testReplaceReplayHold();
     testReplaceReadFromReplayCallback();
+    testReplayDoubleHold();
     testSpeedup();
     testFlood();
     printf("%d checks, %d failed\n", checks, failures);
