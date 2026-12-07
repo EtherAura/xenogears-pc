@@ -824,6 +824,53 @@ static int testConsumableSales(void) {
     gameState = savedState;
     return failed;
 }
+
+/* The sale stores the caller's final gold, capped at 9999999. At exactly
+ * 9999999 a > or >= cap stores the same value, so that sale only shows the
+ * gold stays put; the 10000000 sale is the one that exercises the cap. */
+static int runConsumableSaleGoldCap(void) {
+    enum { SALE_SLOT = 41, CONTROL_SLOT = 137, SALE_ID = 17, CONTROL_ID = 29,
+           CONTROL_COUNT = 4, CONSUMABLE_KIND = 2, GOLD_CAP = 9999999,
+           INVENTORY_SIZE = sizeof(gameState.m2026_inventory0Ids) };
+    u8* invIds = gameState.m2026_inventory0Ids;
+    u8* invCounts = gameState.m1F90_inventory0Counts;
+    u8 ids[INVENTORY_SIZE] = {SALE_ID, CONTROL_ID};
+    u8 counts[INVENTORY_SIZE] = {1};
+    u8 kinds[INVENTORY_SIZE];
+    memset(kinds, CONSUMABLE_KIND, sizeof(kinds));
+    memset(invIds, 0, sizeof(gameState.m2026_inventory0Ids));
+    memset(invCounts, 0, sizeof(gameState.m1F90_inventory0Counts));
+    invIds[SALE_SLOT] = SALE_ID;
+    invCounts[SALE_SLOT] = 3;
+    invIds[CONTROL_SLOT] = CONTROL_ID;
+    invCounts[CONTROL_SLOT] = CONTROL_COUNT;
+    gameState.m1924_gold = 9999990;
+
+    shop_completeShopSale(10000000, ids, counts, INVENTORY_SIZE, invIds, invCounts, kinds, 1, 0);
+    CHECK(gameState.m1924_gold == GOLD_CAP);
+    CHECK(invIds[SALE_SLOT] == SALE_ID);
+    CHECK(invCounts[SALE_SLOT] == 2);
+    CHECK(invIds[CONTROL_SLOT] == CONTROL_ID);
+    CHECK(invCounts[CONTROL_SLOT] == CONTROL_COUNT);
+
+    shop_completeShopSale(GOLD_CAP, ids, counts, INVENTORY_SIZE, invIds, invCounts, kinds, 1, 0);
+    CHECK(gameState.m1924_gold == GOLD_CAP);
+    CHECK(invIds[SALE_SLOT] == SALE_ID);
+    CHECK(invCounts[SALE_SLOT] == 1);
+    CHECK(invIds[CONTROL_SLOT] == CONTROL_ID);
+    CHECK(invCounts[CONTROL_SLOT] == CONTROL_COUNT);
+    return 0;
+}
+
+static int testConsumableSaleGoldCap(void) {
+    GameState savedState = gameState;
+    u8 savedSoundEnabled = gMenuContext->m32A_soundEnabled;
+    gMenuContext->m32A_soundEnabled = 0;
+    int failed = runConsumableSaleGoldCap();
+    gMenuContext->m32A_soundEnabled = savedSoundEnabled;
+    gameState = savedState;
+    return failed;
+}
 #endif
 
 /* The party menu's info card labels (menu_party setupPartyCardLabels): nine
@@ -1753,6 +1800,7 @@ int main(int argc, char** argv) {
         CHECK(testConsumableQuote() == 0);
         CHECK(testConsumablePurchase() == 0);
         CHECK(testConsumableSales() == 0);
+        CHECK(testConsumableSaleGoldCap() == 0);
 #endif
         CHECK(testPartyCardLabels() == 0);
         CHECK(testFieldSfx() == 0);
