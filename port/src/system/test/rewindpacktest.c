@@ -756,6 +756,74 @@ static int checkCaptureAtDueVblank(void) {
     return 0;
 }
 
+/* Letting go of a held rewind restarts the capture cadence from the restored
+ * clock: nothing at the restored moment itself, nothing early, then the next
+ * capture exactly one interval later. */
+static int checkCadenceAfterHeldRelease(void) {
+    static const uint8_t payloads[][4] = {{11, 12, 13, 14}, {15, 16, 17, 18}, {19, 20, 21, 22}};
+    static const uint8_t clocks[][4] = {{101, 0, 0, 0}, {108, 0, 0, 0}, {106, 0, 0, 0}};
+    StateChunkRef chunks[] = {
+        {.tag = "test.live", .tagLen = sizeof("test.live") - 1, .size = sizeof(payloads[0])},
+        {.tag = "test.clock", .tagLen = sizeof("test.clock") - 1, .size = sizeof(clocks[0])},
+    };
+    rewindReset();
+    CHECK(!packing.thread);
+    rewindSetOn(1);
+    rewindSetInterval(5);
+    memset(&heldRewind, 0, sizeof(heldRewind));
+    captureChunks = chunks;
+    captureCount = 2;
+    for (int i = 0; i < 2; i++) {
+        chunks[0].data = payloads[i];
+        chunks[1].data = clocks[i];
+        captureVblank = get32(clocks[i]);
+        rewindServe(REWIND_CAPTURE);
+        rewindSettle();
+    }
+    CHECK(ring.count == 1 && run.lastCapture == 108);
+
+    harness.parsed = 1; /* Keep XG_REWIND_AT inactive. */
+    hold.read = 1;
+    hold.at = 109;
+    hold.frames = 2;
+    heldRewind.enabled = 1;
+    dueCaptureEnabled = 1;
+    captureVblank = 109;
+    int request = rewindWanted(hwVSyncCount());
+    CHECK(request == REWIND_BACK);
+    rewindServe(request);
+    heldRewind.enabled = 0;
+
+    CHECK(heldRewind.presented == 2 && heldRewind.restores == 2);
+    CHECK(heldRewind.frames[0].vblank == 108 && heldRewind.frames[1].vblank == 101);
+    CHECK(ring.count == 0 && hold.frames == 0);
+    CHECK(hwVSyncCount() == 101 && run.lastCapture == 101);
+
+    /* The release itself requests nothing, and no capture comes early. */
+    CHECK(rewindWanted(101) == 0);
+    captureVblank = 105;
+    CHECK(rewindWanted(105) == 0);
+    CHECK(run.lastCapture == 101);
+
+    captureVblank = 106;
+    chunks[0].data = payloads[2];
+    chunks[1].data = clocks[2];
+    request = rewindWanted(106);
+    CHECK(request == REWIND_CAPTURE);
+    rewindServe(request);
+    rewindSettle();
+    CHECK(run.lastCapture == 106 && img.meta.vblank == 106);
+
+    memset(&hold, 0, sizeof(hold));
+    memset(&harness, 0, sizeof(harness));
+    memset(&heldRewind, 0, sizeof(heldRewind));
+    dueCaptureEnabled = 0;
+    captureChunks = NULL;
+    captureCount = 0;
+    captureVblank = 0;
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "sync")) SDL_setenv_unsafe("XG_REWIND_PACK_SYNC", "1", 1);
     CHECK(SDL_Init(0));
@@ -842,6 +910,7 @@ int main(int argc, char** argv) {
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkDurationCapRestore()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkHeldRewindAtOldest()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkCaptureAtDueVblank()) return 1;
+    if (envTestFlag("XG_REWIND_PACK_SYNC") && checkCadenceAfterHeldRelease()) return 1;
     rewindReset();
     /* Shutdown may encounter a just-started job and is idempotent before
      * SDL_Quit; the registered exit handler will run once more afterward. */

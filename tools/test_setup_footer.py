@@ -11,7 +11,30 @@ import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import l10n
 import test_field_speed_ui as fx
+
+
+# The keyboard reset hint's Delete key: the key's name (msgctxt "key"), not the
+# verb "Delete" the catalogs also have.
+DELETE_KEY = "key" + l10n.CONTEXT_END + "Delete"
+
+
+def delete_key_text(menu: Path) -> str:
+    """The real French catalog's text for the key menu.cpp looks up: the
+    extractor must find that key in menu.cpp, and fr.po must translate it to
+    something other than the English and the verb."""
+    if DELETE_KEY not in l10n.extract([menu]):
+        raise fx.Broken(f"{menu.name} does not look up the Delete key's name (NC_(\"key\", \"Delete\"))")
+    catalog = fx.UI / "lang/fr.po"
+    entries = {e.key: e for e in l10n.read_po(catalog) if not e.obsolete}
+    key = entries.get(DELETE_KEY)
+    if key is None or l10n.usable(key) is not None:
+        raise fx.Broken(f"{catalog.name} has no usable msgctxt \"key\" entry for Delete")
+    verb = entries.get("Delete")
+    if key.msgstr in ("Delete", verb.msgstr if verb else None):
+        raise fx.Broken(f"{catalog.name}'s Delete key is not told from the English or the verb")
+    return key.msgstr
 
 
 PROBE = r'''
@@ -19,6 +42,11 @@ PROBE = r'''
 
 static bool nativeSkin, translated = true, noDisc = true, boundReset = true;
 static bool squareTranslation = true;
+// The keyboard reset hint's Delete key (menu.cpp resetText): off, the catalog
+// gives nothing for it (as before); on, the real catalog's key entry (@KEY_TEXT@,
+// fr.po's msgctxt "key") and " or " answer.
+static bool keyCatalog, keyEntry = true, boundKey = true;
+static const char keyId[] = @KEY_ID@;
 static int padLookups;
 
 namespace ImGui {
@@ -49,7 +77,14 @@ const char* padActionLabel(const char* button) {
     if (!strcmp(button, "l1")) return "LB";
     return nullptr;
 }
-const char* l10nText(const char* english) { return english; }
+const char* l10nText(const char* english) {
+    // l10n.cpp: "context\004text" (NC_) looks up the pair; the context is never shown.
+    const char* plain = strchr(english, '\004') != nullptr ? strchr(english, '\004') + 1 : english;
+    if (!keyCatalog || !translated) return plain;
+    if (keyEntry && !strcmp(english, keyId)) return @KEY_TEXT@;
+    if (!strcmp(english, " or ")) return " ou ";
+    return plain;
+}
 const char* l10nTextIn(const char* context, const char* english) {
     if (strcmp(context, "pad")) return english;
     ++padLookups;
@@ -61,7 +96,7 @@ const char* l10nTextIn(const char* context, const char* english) {
     return english;
 }
 const char* padButtonName(int button) { return button == 0 ? "square" : ""; }
-SDL_Scancode padKey(int, int slot) { return slot == 0 ? SDL_SCANCODE_X : SDL_SCANCODE_UNKNOWN; }
+SDL_Scancode padKey(int, int slot) { return slot == 0 && boundKey ? SDL_SCANCODE_X : SDL_SCANCODE_UNKNOWN; }
 const char* SDLCALL SDL_GetScancodeName(SDL_Scancode key) { return key == SDL_SCANCODE_X ? "X" : ""; }
 SDL_JoystickID* SDLCALL SDL_GetGamepads(int* count) { *count = 0; return nullptr; }
 void SDLCALL SDL_free(void*) {}
@@ -133,6 +168,28 @@ int main() {
     expect("keyboard reset", resetText(), "X or Delete");
     expect("keyboard skips pad translation", padLookups ? "lookup" : "none", "none");
 
+    // The Delete key's name from the catalog (the key, not the verb), with
+    // the translated separator only after an assigned key.
+    keyCatalog = true;
+    expect("translated keyboard reset", resetText(), "X ou " @KEY_TEXT@);
+    boundKey = false;
+    expect("translated keyboard reset without a key", resetText(), @KEY_TEXT@);
+    boundKey = true;
+    keyEntry = false;
+    expect("keyboard reset with missing key entry", resetText(), "X ou Delete");
+    boundKey = false;
+    expect("unassigned keyboard reset with missing key entry", resetText(), "Delete");
+    boundKey = true;
+    keyEntry = true;
+    translated = false;
+    expect("English keyboard reset", resetText(), "X or Delete");
+    boundKey = false;
+    expect("English keyboard reset without a key", resetText(), "Delete");
+    boundKey = true;
+    translated = true;
+    keyCatalog = false;
+    expect("keyboard skips pad translation after key lookups", padLookups ? "lookup" : "none", "none");
+
     st.wizard = true;
     st.section = 1; // Game setup
     st.closing = false;
@@ -191,10 +248,14 @@ def main():
         if not re.search(rf"^XG_VERSION:\w+={args.ver.upper()}$", cache, re.M):
             raise fx.Broken(f"{build} is not a configured {args.ver.upper()} PC build")
         menu = fx.UI / "menu.cpp"
+        key_text = delete_key_text(menu)
         compiler, _ = fx.statement(build, "ui", menu)
         with TemporaryDirectory(prefix="setup-footer-", dir=build) as scratch:
             source = Path(scratch) / "probe.cpp"
-            source.write_text(PROBE.replace("@MENU@", menu.as_posix()), encoding="utf-8")
+            probe = (PROBE.replace("@MENU@", menu.as_posix())
+                     .replace("@KEY_ID@", l10n.c_string(DELETE_KEY))
+                     .replace("@KEY_TEXT@", l10n.c_string(key_text)))
+            source.write_text(probe, encoding="utf-8")
             exe = source.with_suffix("")
             compiled = fx.run([fx.ROOT / "tools/yield.sh", *compiler, *fx.EXTRA_FLAGS,
                                source, "-Wl,--gc-sections", "-o", exe], 900, cwd=build,

@@ -90,14 +90,22 @@ static Listing* list(const char* dir) {
 
 typedef int (*Verify)(const char* path, CdImageInfo* info, char* why, size_t size);
 
-/* The images of one folder (no deeper). */
+/* A raw image's name: .bin, or .iso/.img as some dumps name a raw 2352-byte image. `verify` opens any of them as
+ * one raw data track and keeps only a sector-aligned image that identifies as a Xenogears disc, so a cooked
+ * 2048-byte .iso is left out. */
+static int isRawName(const char* name) {
+    return hasExtension(name, "bin") || hasExtension(name, "iso") || hasExtension(name, "img");
+}
+
+/* The images of one folder (no deeper). A folder with cue sheets is taken by them alone: their tracks are raw
+ * files beside them. */
 static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count, int max) {
     Listing* l = list(dir);
     if (l == NULL) return count;
     int cues = 0;
     for (int i = 0; i < l->count; i++) cues += hasExtension(l->names[i], "cue");
     for (int i = 0; i < l->count && count < max; i++) {
-        if (!hasExtension(l->names[i], cues ? "cue" : "bin")) continue;
+        if (cues ? !hasExtension(l->names[i], "cue") : !isRawName(l->names[i])) continue;
         char path[4096], why[256];
         joinPath(path, sizeof path, dir, l->names[i]);
         if (!isFile(path, NULL) || !verify(path, &out[count].info, why, sizeof why)) continue;

@@ -3849,6 +3849,11 @@ msgstr "Закладка"
 msgid "Delete"
 msgstr "Удалить"
 
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Delete"
+msgstr "Delete"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "Закладка удалена"

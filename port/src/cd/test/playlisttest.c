@@ -78,6 +78,7 @@ int uiDiscSetup(const char* region, int flags, char* chosen, unsigned long size)
 int uiDiscSetupReleaseSwitch(char* folder, unsigned long size) { (void)folder; (void)size; abort(); }
 void releaseLog(void) {}
 void regionalInit(void) {}
+void coresPlayerPriority(void) {}
 void portModulesInit(void) {}
 void kromInit(const char* path) { (void)path; }
 const char* kromPath(void) { return playlistLaunch ? NULL : "synthetic BIOS"; }

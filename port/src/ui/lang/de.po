@@ -3875,6 +3875,11 @@ msgstr "Lesezeichen"
 msgid "Delete"
 msgstr "Löschen"
 
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Delete"
+msgstr "Entf"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "Lesezeichen gelöscht"

@@ -3710,6 +3710,11 @@ msgstr "ブックマーク"
 msgid "Delete"
 msgstr "削除"
 
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Delete"
+msgstr "Deleteキー"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "ブックマークを削除しました"

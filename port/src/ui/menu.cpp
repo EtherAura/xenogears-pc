@@ -1204,14 +1204,16 @@ Legend legend() {
 }
 
 // What resets a row (menu.h resetKeysText): Square's glyph on a controller,
-// else its key and Delete.
+// else its key and Delete (the key's label in the catalog, msgctxt "key", not
+// the verb "Delete").
 const char* resetText() {
     static char text[96];
     if (usingPad()) {
         snprintf(text, sizeof text, "%s", footerPadLabel("square", "Square"));
     } else {
         const char* k = buttonKeyName("square");
-        snprintf(text, sizeof text, "%s%sDelete", k != nullptr ? k : "", k != nullptr ? tr(" or ") : "");
+        snprintf(text, sizeof text, "%s%s%s", k != nullptr ? k : "", k != nullptr ? tr(" or ") : "",
+                 tr(NC_("key", "Delete")));
     }
     return text;
 }

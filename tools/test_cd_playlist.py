@@ -236,6 +236,67 @@ def run_discovery_cases(work, exe):
     discover(loose_us, (loose_second, "US", 2))
 
 
+def run_raw_image_cases(work, exe):
+    """Raw .iso/.img images: accepted only when sector-aligned with a Xenogears identity."""
+    folder = work / "raw images"
+    folder.mkdir()
+
+    def discover(*expected, limit=None, reason=None):
+        args = [str(exe), "discover", str(folder)]
+        if limit is not None:
+            args.append(str(limit))
+        result = subprocess.run(args, cwd=work, timeout=10, capture_output=True, encoding="utf-8")
+        assert result.returncode == 0, result
+        rows = [f"{path}: {region} Disc {disc}" for path, region, disc in expected]
+        assert result.stdout.splitlines() == rows, (rows, result)
+        if reason:
+            assert reason in result.stderr, (reason, result)
+
+    first = folder / "opening.iso"
+    second = folder / "encore.IMG"
+    write_image(first, 1, "SLUS_006.64")
+    write_image(second, 2, "SLUS_006.69")
+    # A cooked image of 2048-byte sectors, its identity where a cooked sector 23 would be.
+    cooked = bytearray(80 * 2048)
+    cooked[23 * 2048:23 * 2048 + 14] = b"DS01_XENOGEARS"
+    (folder / "cooked.iso").write_bytes(cooked)
+    (folder / "one sector.iso").write_bytes(bytes(2048))
+    (folder / "wrong.img").write_bytes(bytes(80 * 2352))  # sector-aligned, no identity
+    discover((first, "US", 1), (second, "US", 2),
+             reason=f"{folder / 'cooked.iso'} is not a raw image of 2352-byte sectors")
+
+    # Beside the CUE/BIN and loose BIN discoveries already supported, in release order, within the limit.
+    cue_folder = folder / "cue"
+    cue_folder.mkdir()
+    japanese_first = cue_folder / "arrival.cue"
+    japanese_first.write_text('FILE "arrival.bin" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n',
+                              encoding="ascii")
+    write_image(japanese_first.with_suffix(".bin"), 1, "SLPS_011.60")
+    bin_folder = folder / "bin"
+    bin_folder.mkdir()
+    japanese = bin_folder / "import.bin"
+    write_image(japanese, 2, "SLPS_011.61")
+    discover((first, "US", 1), (second, "US", 2), (japanese_first, "JP", 1), (japanese, "JP", 2))
+    discover((first, "US", 1), (second, "US", 2), (japanese, "JP", 2), limit=3)
+    discover((second, "US", 2), limit=1)  # the first found in name order, as for .bin
+
+    # A raw image with no pair of its own keeps a folder playlist's pair merged in ahead of it.
+    other = work / "raw beside playlist"
+    nested = other / "collection" / "release" / "images" / "originals"
+    nested.mkdir(parents=True)
+    cue = nested / "opening.cue"
+    cue.write_text('FILE "opening.bin" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n', encoding="ascii")
+    write_image(cue.with_suffix(".bin"), 1, "SLUS_006.64")
+    encore = nested / "encore.bin"
+    write_image(encore, 2, "SLUS_006.69")
+    (other / "pair.m3u").write_text(
+        f"{encore.relative_to(other).as_posix()}\n{cue.relative_to(other).as_posix()}\n", encoding="utf-8")
+    raw_japanese = other / "arrival.img"
+    write_image(raw_japanese, 1, "SLPS_011.60")
+    folder = other
+    discover((cue, "US", 1), (encore, "US", 2), (raw_japanese, "JP", 1))
+
+
 def main():
     flags = shlex.split(subprocess.check_output(
         ["pkg-config", "--cflags", "--libs", "sdl3"], text=True))
@@ -258,6 +319,7 @@ def main():
                        check=True)
         run_cases(work, exe)
         run_discovery_cases(work, exe)
+        run_raw_image_cases(work, exe)
     print("CD playlist: production folder discovery, verification, desktop startup, drive selection and swap checks passed")
 
 

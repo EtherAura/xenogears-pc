@@ -3879,6 +3879,11 @@ msgstr "Segnalibro"
 msgid "Delete"
 msgstr "Elimina"
 
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Delete"
+msgstr "Canc"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "Segnalibro eliminato"

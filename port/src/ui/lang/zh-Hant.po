@@ -3693,6 +3693,11 @@ msgstr "書籤"
 msgid "Delete"
 msgstr "刪除"
 
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Delete"
+msgstr "Delete 鍵"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "已刪除書籤"

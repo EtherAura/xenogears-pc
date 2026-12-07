@@ -3867,6 +3867,11 @@ msgstr "Favorito"
 msgid "Delete"
 msgstr "Excluir"
 
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Delete"
+msgstr "Delete"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "Favorito excluído"

@@ -214,6 +214,48 @@ int main(void) {
     CHECK(calls == before + 1 && near(lastLarge, 0.8) && near(lastSmall, 0.4));
     rumbleStopAll();
 
+    /* settings.ini's vibration= as written by hand or by an older build: any
+     * case, the numeric aliases, and anything else is the game's */
+    static const struct {
+        const char* raw;
+        int mode;
+    } aliases[] = {
+        {"off", RUMBLE_OFF},           {"OFF", RUMBLE_OFF},   {"0", RUMBLE_OFF},
+        {"enhanced", RUMBLE_ENHANCED}, {"Enhanced", RUMBLE_ENHANCED}, {"2", RUMBLE_ENHANCED},
+        {"game", RUMBLE_GAME},         {"bogus", RUMBLE_GAME}, {"1", RUMBLE_GAME},
+    };
+    for (size_t i = 0; i < sizeof aliases / sizeof aliases[0]; i++) {
+        settingsSet("vibration", aliases[i].raw);
+        CHECK(rumbleMode() == aliases[i].mode);
+    }
+
+    /* a raw "OFF": the game's motor on makes no motor call. First the same
+     * stimulus in the game's mode reaches the callback (the fixture is live),
+     * then a stop leaves the port's sent levels at 0, so a misread "OFF"
+     * (the game's mode) would send full again and be counted. */
+    rumbleSetStrength(100);
+    settingsSet("vibration", "game");
+    act[0] = on;
+    before = calls;
+    run(pads, act, 0, 1);
+    CHECK(calls == before + 1 && lastSmall == 65535 && lastLarge == 0);
+    rumbleStopAll();
+    CHECK(calls == before + 2 && lastSmall == 0 && lastLarge == 0);
+    settingsSet("vibration", "OFF");
+    before = calls;
+    run(pads, act, 0, 5);
+    CHECK(calls == before);
+    CHECK(rumbleTest(withMotors) == 0 && calls == before);
+    settingsSet("vibration", "game"); /* the same vblanks in the game's mode: the motor was live */
+    run(pads, act, 0, 1);
+    CHECK(calls == before + 1 && lastSmall == 65535);
+    rumbleStopAll();
+
+    /* an out-of-range mode is written as the game's */
+    rumbleSetMode(99);
+    CHECK(SDL_strcmp(settingsGet("vibration") ? settingsGet("vibration") : "", "game") == 0);
+    CHECK(rumbleMode() == RUMBLE_GAME);
+
     SDL_CloseGamepad(withMotors);
     SDL_CloseGamepad(without);
     SDL_Quit();

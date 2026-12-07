@@ -3691,6 +3691,11 @@ msgstr "书签"
 msgid "Delete"
 msgstr "删除"
 
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Delete"
+msgstr "Delete 键"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "书签已删除"

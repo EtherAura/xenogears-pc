@@ -3878,6 +3878,11 @@ msgstr "Marcador"
 msgid "Delete"
 msgstr "Eliminar"
 
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Delete"
+msgstr "Supr"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "Marcador eliminado"
