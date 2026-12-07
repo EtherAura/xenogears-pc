@@ -1,3 +1,7 @@
+/* Which render case a failed check was in (empty outside the matrix). */
+static const char* renderCase = "";
+#define CHECK_CONTEXT fprintf(stderr, "%s%s", renderCase, *renderCase ? ": " : "")
+
 #include "pc_wide.h"
 #include "system/settings.h"
 #include <SDL3/SDL.h>
@@ -26,6 +30,20 @@ s16 compassArrowCurrentDirection, compassArrowTargetDirection;
 u32 pcSlideEdgeStack[4];
 
 static int uploads, wideTags, hudTags;
+/* Per polygon of the current frame's buffer: how often the placement hook
+ * and the texture classifier reached it, and what they were given. */
+static int wideHits[25], wideDx[25], hudHits[25], hudKind[25];
+static unsigned wideFlags[25];
+static int strayWide, strayHud;
+
+static int compassPolyIndex(const void* prim) {
+    for (int i = 0; i < 25; i++) {
+        if (prim == &fieldCompassVar2[i].m20_poly[g_frameOddOrEven]) {
+            return i;
+        }
+    }
+    return -1;
+}
 
 void pcPrimLinked(void) {
 }
@@ -37,8 +55,14 @@ void LoadImage(RECT* rect, void* data) {
 }
 
 void pcTextureClass(void* prim, int kind) {
-    (void)prim;
     hudTags += kind == PC_TEX_HUD;
+    int index = compassPolyIndex(prim);
+    if (index < 0) {
+        strayHud++;
+        return;
+    }
+    hudHits[index]++;
+    hudKind[index] = kind;
 }
 
 int pcFieldCompassViewOffset(PcFieldCompassAnchor anchor) {
@@ -76,6 +100,16 @@ void pcWidePrim(void* prim, int dx, unsigned int flags) {
     taggedDx = dx;
 #ifndef _WIN32
     wideTags += prim != NULL;
+    if (prim != NULL) {
+        int index = compassPolyIndex(prim);
+        if (index < 0) {
+            strayWide++;
+        } else {
+            wideHits[index]++;
+            wideDx[index] = dx;
+            wideFlags[index] = flags;
+        }
+    }
 #endif
 }
 
@@ -118,6 +152,86 @@ static int checkRender(void) {
     CHECK(link == OT_LINK(&sentinel));
     return 0;
 }
+
+/* The real renderCompass with every visible placement at each named view
+ * width. The view margins are the right-hand widening of a 320-wide field
+ * (8 clocks per pixel) on 240 lines, half the extra width rounded up to four
+ * pixels: 4:3 none; 16:9 (426.7 - 320) / 2 -> 56; 21:9 (560 - 320) / 2 = 120;
+ * 32:9 (853.3 - 320) / 2 -> 268. A frame setting caps the shift at its own
+ * margin (4:3 0, 16:9 56, 21:9 120); the screen edge takes the whole margin. */
+static int checkPlacementMatrix(void) {
+    static const struct {
+        const char* name;
+        int viewMargin;
+        int dx[4]; /* by PcFieldCompassAnchor: edge, 4:3, 16:9, 21:9 */
+    } views[] = {
+        { "4:3 view", 0, { 0, 0, 0, 0 } },
+        { "16:9 view", 56, { 56, 0, 56, 56 } },
+        { "21:9 view", 120, { 120, 0, 56, 120 } },
+        { "32:9 view", 268, { 268, 0, 56, 120 } },
+    };
+    static const char* const anchorNames[4] = { "screen edge", "4:3 frame", "16:9 frame", "21:9 frame" };
+    static OTag sentinels[16];
+    static char name[64];
+    int n = 0;
+    for (unsigned v = 0; v < sizeof(views) / sizeof(views[0]); v++) {
+        for (int anchor = PC_FIELD_COMPASS_SCREEN_EDGE; anchor <= PC_FIELD_COMPASS_21_9; anchor++, n++) {
+            SDL_snprintf(name, sizeof(name), "%s, %s", views[v].name, anchorNames[anchor]);
+            renderCase = name;
+            int expected = views[v].dx[anchor];
+            int parity = n & 1;
+            OTag* sentinel = &sentinels[n];
+            OTag* ot = context.m80D4_uiOT;
+
+            /* A fresh fixture: nothing an earlier draw left can pass below. */
+            g_frameOddOrEven = parity;
+            pcWideView = views[v].viewMargin;
+            *sentinel = 0;
+            ot[0] = ot[1] = OT_LINK(sentinel);
+            wideTags = hudTags = strayWide = strayHud = 0;
+            SDL_memset(wideHits, 0, sizeof(wideHits));
+            SDL_memset(hudHits, 0, sizeof(hudHits));
+            for (int i = 0; i < 25; i++) {
+                wideDx[i] = hudKind[i] = -1;
+                wideFlags[i] = ~0u;
+            }
+            compassArrowCurrentDirection = 0;
+            int uploadsBefore = uploads;
+
+            settingsSetInt("field_compass", anchor);
+            CHECK(pcFieldCompassAnchor() == (PcFieldCompassAnchor)anchor);
+            renderCompass();
+
+            /* Palette upload and one arrow step, as in every frame. */
+            CHECK(uploads == uploadsBefore + 1 && compassArrowCurrentDirection == 0x40);
+            /* Every polygon of this frame's buffer placed and classed once. */
+            CHECK(wideTags == 25 && hudTags == 25 && strayWide == 0 && strayHud == 0);
+            for (int i = 0; i < 25; i++) {
+                CHECK(wideHits[i] == 1 && hudHits[i] == 1);
+                CHECK(wideDx[i] == expected && wideFlags[i] == 0);
+                CHECK(hudKind[i] == PC_TEX_HUD);
+            }
+            /* The draw mode heads slot 0; the 25 polygons are linked in slot 1. */
+            CHECK(ot[0] == OT_LINK(&gDialogDrModes[parity][1]));
+            CHECK((OTag)(uptr)getaddr(&gDialogDrModes[parity][1]) == OT_LINK(sentinel));
+            unsigned seen = 0;
+            OTag link = ot[1];
+            for (int i = 0; i < 25; i++) {
+                int index = 0;
+                while (index < 25 && link != OT_LINK(&fieldCompassVar2[index].m20_poly[parity])) {
+                    index++;
+                }
+                CHECK(index < 25 && !(seen & (1u << index)));
+                seen |= 1u << index;
+                link = (OTag)(uptr)getaddr(&fieldCompassVar2[index].m20_poly[parity]);
+            }
+            CHECK(link == OT_LINK(sentinel));
+        }
+    }
+    renderCase = "";
+    CHECK(n == 16);
+    return 0;
+}
 #endif
 
 int main(void) {
@@ -152,6 +266,9 @@ int main(void) {
     CHECK(pcFieldCompassAnchor() == PC_FIELD_COMPASS_SCREEN_EDGE);
 #ifndef _WIN32
     if (checkRender() != 0) {
+        return 1;
+    }
+    if (checkPlacementMatrix() != 0) {
         return 1;
     }
 #endif
