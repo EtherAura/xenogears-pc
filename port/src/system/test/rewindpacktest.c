@@ -661,6 +661,67 @@ static int checkDurationCapRestore(void) {
     return 0;
 }
 
+/* Shortening the duration trims the oldest steps at once, without a capture;
+ * the kept steps restore newest to oldest and the trimmed ones are gone. */
+static int checkDurationShrinkRestore(void) {
+    uint8_t payload[] = {0, 128, 3, 4};
+    uint8_t clock[4] = {0};
+    const StateChunkRef chunks[] = {
+        {.tag = "test.live", .tagLen = sizeof("test.live") - 1, .data = payload, .size = sizeof(payload)},
+        {.tag = "test.clock", .tagLen = sizeof("test.clock") - 1, .data = clock, .size = sizeof(clock)},
+    };
+    rewindReset();
+    CHECK(!packing.thread);
+    rewindSetInterval(10);
+    rewindSetSeconds(6);
+    rewindSetLanes(1);
+    rewindSetBudget(32);
+    CHECK(maxSteps() == 37);
+    captureChunks = chunks;
+    captureCount = 2;
+    for (int i = 0; i <= 34; i++) {
+        captureVblank = 100 + 10 * i;
+        payload[0] = (uint8_t)i;
+        payload[1] = (uint8_t)(128 + i);
+        clock[0] = (uint8_t)captureVblank;
+        clock[1] = (uint8_t)(captureVblank >> 8);
+        rewindServe(REWIND_CAPTURE);
+        rewindSettle();
+    }
+    CHECK(ring.count == 34 && ring.s[ring.head].meta.vblank == 100);
+    CHECK(img.valid && img.count == 2 && img.meta.vblank == 440);
+    CHECK(img.bytes + ring.bytes < (32u << 20));
+    const uint8_t newestPayload[] = {34, 162, 3, 4};
+    const uint8_t newestClock[] = {440 & 0xff, 440 >> 8, 0, 0};
+
+    durationRestoreCalls = 0;
+    rewindSetSeconds(5); /* stateRestoreChunks aborts here: durationRestoreEnabled is 0. */
+    CHECK(durationRestoreCalls == 0);
+    CHECK(maxSteps() == 31);
+    CHECK(ring.count == 31 && ring.s[ring.head].meta.vblank == 130 && ring.bytes > 0);
+    CHECK(img.valid && img.count == 2 && img.meta.vblank == 440);
+    CHECK(img.c[0].size == sizeof(newestPayload) && !memcmp(img.c[0].data, newestPayload, sizeof(newestPayload)));
+    CHECK(img.c[1].size == sizeof(newestClock) && !memcmp(img.c[1].data, newestClock, sizeof(newestClock)));
+
+    for (int i = 33; i >= 3; i--) {
+        uint32_t vblank = 100 + 10 * i;
+        const uint8_t wantPayload[] = {(uint8_t)i, (uint8_t)(128 + i), 3, 4};
+        const uint8_t wantClock[] = {(uint8_t)vblank, (uint8_t)(vblank >> 8), 0, 0};
+        CHECK(stepBack());
+        CHECK(img.valid && img.count == 2 && img.meta.vblank == vblank);
+        CHECK(img.c[0].size == sizeof(wantPayload) && !memcmp(img.c[0].data, wantPayload, sizeof(wantPayload)));
+        CHECK(img.c[1].size == sizeof(wantClock) && !memcmp(img.c[1].data, wantClock, sizeof(wantClock)));
+    }
+    /* 100, 110 and 120 were trimmed: the oldest reachable image is 130. */
+    CHECK(ring.count == 0 && ring.bytes == 0);
+    CHECK(!stepBack());
+    CHECK(img.valid && img.count == 2 && img.meta.vblank == 130);
+    CHECK(durationRestoreCalls == 0);
+    captureChunks = NULL;
+    captureCount = 0;
+    return 0;
+}
+
 static int checkHeldRewindAtOldest(void) {
     static const uint8_t payloads[][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}};
     static const uint8_t clocks[][4] = {{100, 0, 0, 0}, {110, 0, 0, 0}};
@@ -908,6 +969,7 @@ int main(int argc, char** argv) {
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkSeparatedDeltaRuns()) return 1;
     if (checkIntervalResetAndDisable()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkDurationCapRestore()) return 1;
+    if (envTestFlag("XG_REWIND_PACK_SYNC") && checkDurationShrinkRestore()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkHeldRewindAtOldest()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkCaptureAtDueVblank()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkCadenceAfterHeldRelease()) return 1;
