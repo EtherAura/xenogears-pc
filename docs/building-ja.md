@@ -66,7 +66,7 @@ build/pc/release/xenogears --setup
 
 ## 強化エンジン
 
-移植版には 2 つのエンジンがあります。PlayStation と同じ動作のオリジナルエンジンと、移植版独自の強化エンジンです。リリースのパッケージには、どれも両方のエンジンを含む 1 つの実行ファイル `xenogears` が入っています。エンジンは初回起動時のセットアップ画面か **F1 → システム（System） → Engine** で選びます。切り替えるとゲームが再起動します。
+移植版には 2 つのエンジンがあります。PlayStation と同じ動作のオリジナルエンジンと、移植版独自の強化エンジンです。リリースのパッケージに入っている実行ファイルは、どれも両方のエンジンを含みます。FreeBSD のパッケージには、北米版と日本版の実行ファイルが 1 つずつ入っています。エンジンは初回起動時のセットアップ画面か **F1 → システム（System） → Engine** で選びます。切り替えるとゲームが再起動します。
 
 `-DXG_ENGINE=both` を付けると、この実行ファイルがビルドされます。両方のエンジンをビルドするので、時間はおよそ 2 倍かかります。開発用には、`-DXG_ENGINE=original`（標準。上の手順で使っています）と `-DXG_ENGINE=enhanced` でエンジンを 1 つだけビルドでき、それぞれ `xenogears` と `xenogears-enhanced` になります。後者を `build/pc/enhanced` にビルドするか `xenogears` と同じ場所に置けば、**F1 → システム → Engine** で 2 つを切り替えられます。
 
@@ -79,6 +79,8 @@ build/pc/release/xenogears --setup
 [リリースのページ](https://github.com/EtherAura/xenogears-pc/releases/latest)から amd64 の `.deb` をダウンロードし、`sudo apt install ./FILE.deb` を実行します。ファイル名は、ダウンロードしたファイルの名前に置き換えてください。対応する Ubuntu は 26.04 LTS 以降です。同じパッケージを Debian Forky（testing）でもインストールし、ディスクのセットアップ画面まで進むことを確認しました。
 
 Windows x64 では、ダウンロードした `setup.exe` を実行して移植版をインストールします。ポータブル版として使うには、`.zip` を展開し、展開したフォルダーの `xenogears.exe` を起動します。どちらのダウンロードにも SDL のランタイムが入っていて、Vulkan 1.3 に対応したドライバーが必要です。
+
+FreeBSD 15 amd64 では、リリースのパッケージが北米版と日本版のディスクに対応しています。`pkg install ./xenogears-pc-VERSION-freebsd15-amd64.pkg` でインストールします。VERSION は、ダウンロードしたファイルのバージョンに置き換えてください。パッケージの起動コマンド `xenogears-pc` は北米版のビルドを起動し、デスクトップエントリーも北米版のビルドを起動します。日本版のディスクでは `xenogears-pc --jp` を実行します。`--jp` オプションはこの FreeBSD の起動コマンドだけのもので、最初に指定する必要があります。`xenogears-pc --jp --setup` は日本版のビルドのセットアップ画面を開きますが、ほかの引数のあとに置いた `--jp` は、そのまま北米版のビルドに渡されます。パッケージには北米版と日本版の実行ファイルが 1 つずつ入っていて、どちらも両方のエンジンを含みます。オリジナルエンジンか強化エンジンかは、初回起動時のセットアップ画面か **F1 → システム → Engine** で選びます。Vulkan 1.3 に対応したドライバーが必要です。
 
 Linux x86-64 のホストでは、リリースを作るコマンドに bubblewrap、Python 3、Docker が必要です。Docker は、キャッシュする 2 つのビルド環境を一度だけ準備します。Linux 向けビルドと NSIS コンパイラーに使う Ubuntu の環境と、Windows 向けビルドに使う Debian の MinGW-w64 の環境です（`packaging/deb_ubuntu.Dockerfile` と `packaging/mingw_debian.Dockerfile`。どちらもイメージのダイジェストとアーカイブのスナップショットで固定してあるので、誰がビルドしても同じコンパイラーになります）。ビルドはその中で、オフラインで行います。
 

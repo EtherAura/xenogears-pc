@@ -91,8 +91,8 @@ Settings, memory cards and save states are kept in
 ## Enhanced engine
 
 The port has two engines: Original, the game as the PlayStation ran it, and
-Enhanced, the port's own. Every release package holds one `xenogears` with
-both. Choose the engine on the first run's setup screen or in F1 > System >
+Enhanced, the port's own. Every executable in a release package has both;
+the FreeBSD package has one per region. Choose the engine on the first run's setup screen or in F1 > System >
 Engine; a change restarts the game.
 
 `-DXG_ENGINE=both` builds that executable. It builds both engines, so it
@@ -129,6 +129,17 @@ On Windows x64, run the `setup.exe` download to install the port. For a
 portable copy, extract the `.zip` and launch `xenogears.exe` from the
 extracted folder. Both downloads include the SDL runtime and require a
 Vulkan 1.3 driver.
+
+On FreeBSD 15 amd64, the release's package supports US and Japanese discs.
+Install it with `pkg install ./xenogears-pc-VERSION-freebsd15-amd64.pkg`,
+substituting the downloaded version. Its launcher, `xenogears-pc`, starts the
+US build, and so does its desktop entry. For Japanese discs, run
+`xenogears-pc --jp`. The `--jp` option belongs to this FreeBSD launcher only,
+and it must come first: `xenogears-pc --jp --setup` opens the Japanese build's
+setup screen, while a `--jp` after any other argument is passed to the US
+build unchanged. The package holds one executable per region, and each has
+both engines: choose Original or Enhanced on the first run's setup screen or
+in F1 > System > Engine. It needs a Vulkan 1.3 driver.
 
 On a Linux x86-64 host, the release command needs bubblewrap, Python 3 and
 Docker. Docker prepares two cached build environments once: Ubuntu's for the
