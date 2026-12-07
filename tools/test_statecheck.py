@@ -66,6 +66,20 @@ class ExitStatusTest(TestCase):
         pcm = {"c": same, "d": same, "r1": same, "r2": changed}
         self.assertEqual(["R2/C: audio differs"], self.run_case(True, None, meta=meta, pcm=pcm))
 
+    def test_rewind_ignores_pcm_after_saved_frames(self):
+        """Audio past C's dumpFrames is not compared: R2 differing only after the prefix passes."""
+        meta = {"vblank": 1700, "dumpFrames": 2}  # 2 frames x 2 channels x 2 bytes: an 8-byte prefix
+        prefix = bytes.fromhex("0100020003000400")  # (L 1, R 2), (L 3, R 4), signed 16-bit little-endian
+        same = prefix + bytes.fromhex("05000600")  # one more stereo frame, (L 5, R 6)
+        later = prefix + bytes.fromhex("07000600")  # that frame's left sample (bytes 8-9) now 7
+        pcm = {"c": same, "d": same, "r1": same, "r2": later}
+        for audio in pcm.values():
+            self.assertEqual(12, len(audio))
+        self.assertEqual(prefix, later[:8])
+        self.assertNotEqual(same[8:10], later[8:10])  # the first sample after the prefix differs
+        self.assertEqual(same[10:], later[10:])  # and nothing else does
+        self.assertEqual([], self.run_case(True, None, meta=meta, pcm=pcm))
+
     def test_save_crash_after_capture(self):
         self.assertIn("A exited 134", self.run_case(False, "a"))
 

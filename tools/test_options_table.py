@@ -114,9 +114,8 @@ TABLE_FX = fx.COMMON + r"""
 #include <map>
 #include <vector>
 #include <fstream>
-#ifdef MODE_PROBE
 #include <iterator>
-#endif
+#include <sstream>
 // The index's rows whose controls are drawn, and their drop-downs' entries.
 static std::map<size_t, std::vector<std::string>> entriesOf;
 static std::string holdPreview, holdSelected;
@@ -144,6 +143,8 @@ static std::vector<std::string> autoRunSelected;
 static bool audioProbe, editCeiling;
 static bool baseLatencyProbe, editBaseLatency;
 static bool releaseCeiling, ceilingDeactivated;
+static bool volumeProbe, editVolume, releaseVolume;
+static const char* deactivatedId;
 #ifdef MODE_PROBE
 static bool pressEnter, modeCombo;
 static const char* searchShowClick;
@@ -301,12 +302,20 @@ bool selectable(const char* label, bool, ImGuiSelectableFlags, ImVec2) {
 }
 #endif
 bool sliderInt(const char* id, int* value, int lo, int hi, const char* format, ImGuiSliderFlags, int) {
-    const bool isCeiling = audioProbe && !baseLatencyProbe && strcmp(id, "##latency_max") == 0;
+    const bool isCeiling = audioProbe && !baseLatencyProbe && !volumeProbe && strcmp(id, "##latency_max") == 0;
     const bool isBase = baseLatencyProbe && strcmp(id, "##latency") == 0;
-    ceilingDeactivated = isCeiling && releaseCeiling;
-    if (!isCeiling && !isBase) return false;
+    const bool isVolume = volumeProbe && strcmp(id, "##volume") == 0;
+    // Only the slider this call drew can be the item a following IsItemDeactivatedAfterEdit asks about.
+    ceilingDeactivated = (isCeiling && releaseCeiling) || (isVolume && releaseVolume);
+    deactivatedId = ceilingDeactivated ? id : nullptr;
+    if (!isCeiling && !isBase && !isVolume) return false;
     printf("audio-slider\t%s\t%s\t%d\t%d\t%d\t%s\n",
            menu::opt::pg.rowLabel.c_str(), id, *value, lo, hi, format);
+    if (isVolume) {
+        if (!editVolume) return false;
+        *value = 82;
+        return true;
+    }
     if (!(isBase ? editBaseLatency : editCeiling)) return false;
     *value = isBase ? 91 : 233;
     return true;
@@ -324,6 +333,8 @@ bool BeginTable([[maybe_unused]] const char* id, int, ImGuiTableFlags, const ImV
 bool IsItemDeactivatedAfterEdit() {
     const bool deactivated = ceilingDeactivated;
     ceilingDeactivated = false;
+    if (deactivated && volumeProbe) printf("audio-release\t%s\n", deactivatedId);
+    deactivatedId = nullptr;
     return deactivated;
 }
 #ifdef MODE_PROBE
@@ -417,7 +428,11 @@ int regionalCaptionsAvailable(void) { return 1; }
 const char* regionalSourcePath(int) { return ""; }
 const char* SDLCALL SDL_GetCurrentAudioDriver(void) { return nullptr; }
 void spuOutputApplySettings(void) {
-    printf("audio-apply\t%d\t%d\n", settingsInt("audio_latency_max", -1), settingsInt("audio_latency", -1));
+    if (volumeProbe)
+        printf("audio-apply\t%d\t%d\t%d\n", settingsInt("volume", -1), settingsInt("audio_latency_max", -1),
+               settingsInt("audio_latency", -1));
+    else
+        printf("audio-apply\t%d\t%d\n", settingsInt("audio_latency_max", -1), settingsInt("audio_latency", -1));
 }
 int hwSpinWait(void) {
     const char* value = settingsGet("vsync_wait");
@@ -926,6 +941,36 @@ int main(int argc, char** argv) {
                 if (line.compare(0, 14, "audio_latency=") == 0) base = line.substr(14);
             }
             printf("audio-ini\t%s\t%s\n", ceiling.c_str(), base.c_str());
+        }
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--audio-volume") == 0) {
+        audioProbe = volumeProbe = true;
+        for (int frame = 0; frame < 3; ++frame) {
+            editVolume = frame == 1;
+            releaseVolume = frame == 2;
+            menu::drawSection(menu::AUDIO);
+            // The whole INI on disk, read right after this frame is drawn: before the next frame's edit and
+            // before process exit can flush pending settings. Hex of every byte, one record, nothing parsed.
+            std::ifstream file(getenv("XG_SETTINGS"), std::ios::binary);
+            std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            if (!file.is_open() || file.bad()) {
+                printf("audio-file\tunreadable\n");
+            } else {
+                printf("audio-file\thex:");
+                for (unsigned char c : bytes) printf("%02x", c);
+                printf("\n");
+            }
+            printf("audio-after\t%d\t%d\t%d\n", settingsInt("volume", -1), settingsInt("audio_latency_max", -1),
+                   settingsInt("audio_latency", -1));
+            std::istringstream ini(bytes);
+            std::string volume, ceiling, base;
+            for (std::string line; std::getline(ini, line);) {
+                if (line.compare(0, 7, "volume=") == 0) volume = line.substr(7);
+                if (line.compare(0, 18, "audio_latency_max=") == 0) ceiling = line.substr(18);
+                if (line.compare(0, 14, "audio_latency=") == 0) base = line.substr(14);
+            }
+            printf("audio-ini\t%s\t%s\t%s\n", volume.c_str(), ceiling.c_str(), base.c_str());
         }
         return 0;
     }
@@ -1474,7 +1519,7 @@ class Records:
         self.audio_draw = []
         for line in out.splitlines():
             f = line.split("\t")
-            if f[0] in ("audio-slider", "audio-apply", "audio-after", "audio-ini"):
+            if f[0] in ("audio-slider", "audio-apply", "audio-after", "audio-ini", "audio-release", "audio-file"):
                 self.audio_draw.append(f)
             if f[0] == "row" and len(f) == 7:
                 self.rows.append({"section": f[1], "submenu": f[2], "group": f[3], "label": f[4], "keys": f[5].split(),
@@ -1609,6 +1654,45 @@ def checks(rec: Records, others: dict[str, list[str]], calls: list[Call], check)
           f"table: every tracked setting has a label, and a named one's default is one of its values "
           f"({len(rec.specs)} entries, {sum(1 for s in rec.specs.values() if not s['tracked'])} named only)",
           "; ".join(bad))
+
+
+VOLUME_INI = b"volume=37\naudio_latency=63\naudio_latency_max=187\n"
+# audioSection's Volume row with its live apply, then its save on release, taken out (sections.cpp copies only).
+VOLUME_MUTANTS = (
+    ("volume-no-apply",
+     "settingsSetInt(\"volume\", volume);\n            spuOutputApplySettings();\n",
+     "settingsSetInt(\"volume\", volume);\n",
+     "Audio volume edit: apply once with volume 82 and latency 63/187, memory 82, INI still the seeded file"),
+    ("volume-no-save",
+     "spuOutputApplySettings();\n        }\n        if (ImGui::IsItemDeactivatedAfterEdit()) {\n"
+     "            settingsSave();\n        }\n        hint(\"The game's sound is paused",
+     "spuOutputApplySettings();\n        }\n        if (ImGui::IsItemDeactivatedAfterEdit()) {\n"
+     "        }\n        hint(\"The game's sound is paused",
+     "Audio volume release: the ##volume slider's release saves volume=82, keeps latency 63/187, no further apply"),
+)
+
+
+def audio_volume_checks(draw: list, seeded: bytes, check) -> None:
+    """F1 > Audio > Volume over three frames of one process and one INI (seeded, the bytes written before the
+    run): idle, edit to 82, release. After each frame the child records the whole INI on disk as one hex record
+    (audio-file), read before the next frame is drawn and before exit, then memory and the INI's three keys."""
+    slider = ["audio-slider", "Volume", "##volume", "37", "0", "100", "%d%%"]
+    unchanged = ["audio-file", "hex:" + seeded.hex()]
+    check(draw[:4] == [slider, unchanged, ["audio-after", "37", "187", "63"], ["audio-ini", "37", "187", "63"]],
+          "Audio volume idle: slider reads 37 with bounds 0..100 and format %d%%, no apply, memory unchanged, "
+          "INI on disk byte-for-byte the seeded file",
+          repr(draw))
+    check(draw[4:9] == [slider, ["audio-apply", "82", "187", "63"], unchanged, ["audio-after", "82", "187", "63"],
+                        ["audio-ini", "37", "187", "63"]],
+          "Audio volume edit: apply once with volume 82 and latency 63/187, memory 82, INI still the seeded file",
+          repr(draw))
+    released = ["audio-slider", "Volume", "##volume", "82", "0", "100", "%d%%"]
+    saved = draw[11] if len(draw) > 11 else []
+    check(draw[9:11] == [released, ["audio-release", "##volume"]] and len(saved) == 2 and saved[0] == "audio-file"
+          and saved[1].startswith("hex:") and saved != unchanged
+          and draw[12:] == [["audio-after", "82", "187", "63"], ["audio-ini", "82", "187", "63"]],
+          "Audio volume release: the ##volume slider's release saves volume=82, keeps latency 63/187, no further apply",
+          repr(draw))
 
 
 def audio_checks(rec: Records, check) -> None:
@@ -2381,6 +2465,33 @@ def main() -> int:
         check(audio_draw == [base_slider, ["audio-apply", "187", "91"], ["audio-after", "187", "91"]],
               "Audio base edit: slider starts at 63 with expected bounds and format, apply once with base 91 and ceiling 187, unchanged after apply",
               repr(audio_draw))
+        ini = "audio-volume.ini"
+        (work / ini).write_bytes(VOLUME_INI)
+        audio_volume_checks(records(exe, ini, "--audio-volume").audio_draw, VOLUME_INI, check)
+        ini = "audio-volume-default.ini"
+        (work / ini).write_text("audio_latency=63\naudio_latency_max=187\n", encoding="utf-8")
+        audio_draw = records(exe, ini, "--audio-volume").audio_draw
+        check(audio_draw[:1] == [["audio-slider", "Volume", "##volume", "100", "0", "100", "%d%%"]],
+              "Audio volume default: with no volume key the slider reads 100", repr(audio_draw))
+        source = SECTIONS.read_text(encoding="utf-8")
+        for name, old, new, must in VOLUME_MUTANTS:
+            if source.count(old) != 1:
+                check(False, f"control {name}: its line is in sections.cpp once")
+                continue
+            try:
+                copy = work / f"{name}-sections.cpp"
+                copy.write_text(source.replace(old, new), encoding="utf-8")
+                old_exe, _ = fixtures.build("table", name, {SECTIONS: copy}, extra_objects=(rumble_obj,))
+                ini = f"{name}.ini"
+                (work / ini).write_bytes(VOLUME_INI)
+                missed: list[str] = []
+                audio_volume_checks(records(old_exe, ini, "--audio-volume").audio_draw, VOLUME_INI,
+                                    lambda ok, what, detail="": None if ok else missed.append(what))
+                check(must in missed, f"control {name}: fails '{must}' ({len(missed)} check(s) failed)",
+                      "; ".join(missed))
+            except fx.Broken as e:
+                check(False, f"control {name}: the changed copy builds and runs to the end (a break is not a catch)",
+                      str(e))
         mode_exe, _ = fixtures.build("mode", "mode")
         tv_colour_checks(fixtures, mode_exe, rec, work, check)
         battle_rewards_checks(fixtures, mode_exe, rec, work, check)
