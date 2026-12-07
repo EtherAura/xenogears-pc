@@ -105,6 +105,79 @@ static void previewOverwriteCheck(const char* base, const StateHeader* h, const 
     CHECK(SDL_RemovePath(path));
 }
 
+/* A held image is the file as it was read (one read): a save writing slot B over the path
+ * leaves the held image's header and body slot A's, and a fresh read gives slot B. */
+static void heldImageCheck(const char* base, const StateHeader* h, const uint8_t* thumb) {
+    char path[1100], why[256];
+    snprintf(path, sizeof path, "%s-held-image.xgs", base);
+
+    uint8_t slotA[64], slotB[64];
+    size_t sizeA =
+        appendChunk(slotA, "test.slot", "slot A body, the longer one", sizeof "slot A body, the longer one" - 1);
+    size_t sizeB = appendChunk(slotB, "test.slot", "B", sizeof "B" - 1);
+    CHECK(sizeB < sizeA);
+
+    StateHeader a = *h;
+    snprintf(a.label, sizeof a.label, "Held slot A");
+    a.vblank = h->vblank + 1000;
+    a.bodySize = sizeA;
+    a.bodyHash = stateHash(slotA, sizeA, 0);
+    int written = stateFileWrite(path, &a, thumb, slotA, why, sizeof why);
+    CHECK(written);
+    if (!written) return;
+
+    StateFileImage held;
+    int read = stateFileImageRead(path, &held, why, sizeof why);
+    CHECK(read);
+    if (!read) {
+        CHECK(SDL_RemovePath(path));
+        return;
+    }
+
+    StateHeader b = *h;
+    snprintf(b.label, sizeof b.label, "Replacing slot B");
+    b.vblank = h->vblank + 2000;
+    b.bodySize = sizeB;
+    b.bodyHash = stateHash(slotB, sizeB, 0);
+    CHECK(stateFileWrite(path, &b, thumb, slotB, why, sizeof why));
+
+    /* The held image still slot A's. */
+    CHECK(strcmp(held.header.label, a.label) == 0);
+    CHECK(held.header.vblank == a.vblank);
+    CHECK(held.header.bodySize == a.bodySize && held.header.bodyHash == a.bodyHash);
+    StateHeader r;
+    uint8_t* back = NULL;
+    int body = stateFileImageBody(&held, 0, &r, &back, why, sizeof why);
+    CHECK(body && back != NULL);
+    if (body && back != NULL) {
+        CHECK(strcmp(r.label, a.label) == 0 && r.vblank == a.vblank);
+        CHECK(r.bodySize == sizeA && r.bodyHash == a.bodyHash);
+        CHECK(r.bodySize == sizeA && memcmp(back, slotA, sizeA) == 0);
+    }
+    free(back);
+    stateFileImageFree(&held);
+
+    /* A fresh read of the path: slot B. */
+    StateFileImage fresh;
+    read = stateFileImageRead(path, &fresh, why, sizeof why);
+    CHECK(read);
+    if (read) {
+        CHECK(strcmp(fresh.header.label, b.label) == 0 && fresh.header.vblank == b.vblank);
+        CHECK(fresh.header.bodySize == b.bodySize && fresh.header.bodyHash == b.bodyHash);
+        back = NULL;
+        body = stateFileImageBody(&fresh, 0, &r, &back, why, sizeof why);
+        CHECK(body && back != NULL);
+        if (body && back != NULL) {
+            CHECK(strcmp(r.label, b.label) == 0 && r.vblank == b.vblank);
+            CHECK(r.bodySize == sizeB && r.bodyHash == b.bodyHash);
+            CHECK(r.bodySize == sizeB && memcmp(back, slotB, sizeB) == 0);
+        }
+        free(back);
+        stateFileImageFree(&fresh);
+    }
+    CHECK(SDL_RemovePath(path));
+}
+
 static void wideSnapshotChecks(const char* path, const StateHeader* h, const StatePortable* portable) {
     uint8_t exact[128], body[256], expected[256];
     size_t payload = appendChunk(exact, "wide.wd.head", "full", 4);
@@ -911,6 +984,7 @@ int main(int argc, char** argv) {
     storedBodyCheck(path, &h, thumb);
     multiblockBodyCheck(path, &h, thumb);
     previewOverwriteCheck(base, &h, thumb);
+    heldImageCheck(base, &h, thumb);
     CHECK(SDL_RemovePath(path));
     CHECK(!SDL_GetPathInfo(path, NULL) && !SDL_GetPathInfo(badMagic, NULL) && !SDL_GetPathInfo(badFormat, NULL));
     SDL_RemovePath(keyPath);

@@ -803,7 +803,9 @@ static int cardImagePathProbe() {
     return 0;
 }
 
-static void cardRestoreProbe(bool busyCase) {
+enum CardRestoreCase { RESTORE_PLAIN, RESTORE_BUSY, RESTORE_IMAGE };
+
+static void cardRestoreProbe(CardRestoreCase kind) {
     using namespace menu;
     seedCardProbe();
     auto frame = [](const char* phase, const char* click) {
@@ -816,7 +818,19 @@ static void cardRestoreProbe(bool busyCase) {
     };
     frame("slot", "Slot 2");
     frame("backup", "1 earlier");
-    if (busyCase) {
+    if (kind == RESTORE_IMAGE) {
+        // The opener captures Slot 2's image; the confirmation then checks it against the card.
+        char original[sizeof(cards[1].path)];
+        snprintf(original, sizeof(original), "%s", cards[1].path);
+        frame("opener", "Restore selected backup");
+        snprintf(cards[1].path, sizeof(cards[1].path), "%s", "fixture-slot2-other.mcd");
+        frame("changed confirm", "Restore whole card");
+        snprintf(cards[1].path, sizeof(cards[1].path), "%s", original);
+        cards[1].present = 0;
+        frame("absent confirm", "Restore whole card");
+        cards[1].present = 1;
+        frame("present confirm", "Restore whole card");
+    } else if (kind == RESTORE_BUSY) {
         cardInUse = true;
         frame("busy opener", "Restore selected backup");
         cardInUse = false;
@@ -966,11 +980,15 @@ int main(int argc, char** argv) {
     if (argc == 2 && strcmp(argv[1], "--card-image-path") == 0) return cardImagePathProbe();
     if (argc == 2 && strcmp(argv[1], "--card-default-pick") == 0) return cardDefaultPickProbe();
     if (argc == 2 && strcmp(argv[1], "--card-restore") == 0) {
-        cardRestoreProbe(false);
+        cardRestoreProbe(RESTORE_PLAIN);
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--card-restore-busy") == 0) {
-        cardRestoreProbe(true);
+        cardRestoreProbe(RESTORE_BUSY);
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--card-restore-image") == 0) {
+        cardRestoreProbe(RESTORE_IMAGE);
         return 0;
     }
     if (argc == 1) return subtitleProbe();
@@ -2132,6 +2150,19 @@ def card_restore_checks(exe: Path, work: Path, check) -> None:
         ["idle confirm", "1", "0", "1"],
     ] and calls == [["1", "slot2-older.mcd"]],
           "Memory cards: busy Slot 2 blocks opening and confirmation until it is idle",
+          repr((frames, calls)))
+
+    frames, calls = run("card-restore-image")
+    check(frames == [
+        ["slot", "1", "0", "0"],
+        ["backup", "1", "0", "0"],
+        ["opener", "1", "1", "0"],
+        ["changed confirm", "0", "1", "0"],
+        ["absent confirm", "0", "1", "0"],
+        ["present confirm", "1", "0", "1"],
+    ] and calls == [["1", "slot2-older.mcd"]],
+          "Memory cards: restore stays blocked while Slot 2's image differs from the one it opened "
+          "with or the card is out, then confirms once",
           repr((frames, calls)))
 
 
