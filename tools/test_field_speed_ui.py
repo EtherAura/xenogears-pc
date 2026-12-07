@@ -498,7 +498,77 @@ static void captureOtherDevice(int cross, const SDL_JoystickID ids[2], bool dist
            consumed, active, crossIsMisc1, bindingsAre(expected));
 }
 
-static int captureGamepadProfile(int cross, int r2 = -1, char** motions = nullptr, bool otherDevice = false) {
+// Unplugging a pad during profile 0's Cross capture: `gone` is the index of the virtual pad detached. Its removal
+// reaches pad.c (padDeviceEvent) and then the capture (menu::captureEvent), as the frontend's event loop routes it.
+static void captureRemoved(int cross, const SDL_JoystickID ids[2], const char guids[2][33], bool distinctProfiles,
+                           const int original[2][PAD_BUTTONS], int gone) {
+    // Save profile 0 as it is (Cross stays South) and profile 1 with Cross moved to East, so the synthetic INI holds
+    // two distinct saved mappings, one under each virtual pad's GUID, to protect.
+    padSelectProfile(0);
+    padSetGamepadInput(cross, original[0][cross]);
+    const bool savedUnchanged = bindingsAre(original);
+    padSelectProfile(1);
+    padSetGamepadInput(cross, SDL_GAMEPAD_BUTTON_EAST);
+    int seeded[2][PAD_BUTTONS];
+    for (int profile = 0; profile < 2; profile++) {
+        padSelectProfile(profile);
+        for (int b = 0; b < PAD_BUTTONS; b++) seeded[profile][b] = padGamepadInput(b);
+    }
+    padSelectProfile(0);
+    const bool seededDistinct = seeded[0][cross] == SDL_GAMEPAD_BUTTON_SOUTH
+        && seeded[1][cross] == SDL_GAMEPAD_BUTTON_EAST;
+    const std::string originalIni = iniBytes();
+    // The seeded INI as saved on disk, for the Python checks to compare the final INI against.
+    std::ofstream(std::string(getenv("XG_SETTINGS")) + ".seeded", std::ios::binary) << originalIni;
+    menu::startCapture(true, cross, 0);
+    printf("op\top=removed-open\tgone=%d\tguid=%s\tguid1=%s\tcrossName=%s\tcross1Name=%s\tmisc1Name=%s\t"
+           "distinctProfiles=%d\tsavedUnchanged=%d\tseededDistinct=%d\topened=%d\tcaptureDevice0=%d\t"
+           "crossWasSouth=%d\n",
+           gone, guids[0], guids[1], padInputName(seeded[0][cross]), padInputName(seeded[1][cross]),
+           padInputName(SDL_GAMEPAD_BUTTON_MISC1), distinctProfiles, savedUnchanged, seededDistinct,
+           menu::capturing(), padProfileDevice(0) == ids[0], original[0][cross] == SDL_GAMEPAD_BUTTON_SOUTH);
+
+    const bool detached = SDL_DetachVirtualJoystick(ids[gone]);
+    SDL_Event removed = {};
+    removed.type = SDL_EVENT_GAMEPAD_REMOVED;
+    removed.gdevice.which = ids[gone];
+    padDeviceEvent(&removed);
+    const SDL_JoystickID device0 = padProfileDevice(0), device1 = padProfileDevice(1);
+    const bool consumed = menu::captureEvent(&removed);
+    const bool active = menu::capturing();
+    // The pad still connected keeps its own profile; the INI (profile 0's saved bindings among it) is untouched.
+    const int kept = 1 - gone;
+    padSelectProfile(kept);
+    bool keptUnchanged = true;
+    for (int b = 0; b < PAD_BUTTONS; b++) {
+        if (padGamepadInput(b) != seeded[kept][b]) keptUnchanged = false;
+    }
+    padSelectProfile(0);
+    printf("op\top=removed\tdetached=%d\tdevice0Gone=%d\tdevice0Kept=%d\tdevice1Gone=%d\tdevice1Kept=%d\t"
+           "consumed=%d\tactive=%d\tkeptUnchanged=%d\tiniUnchanged=%d\n",
+           detached, device0 == 0, device0 == ids[0], device1 == 0, device1 == ids[1], consumed, active,
+           keptUnchanged, iniBytes() == originalIni);
+    if (gone == 0) return;
+
+    SDL_Event press = {};
+    press.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    press.gbutton.which = ids[0];
+    press.gbutton.button = SDL_GAMEPAD_BUTTON_MISC1;
+    const bool pressConsumed = menu::captureEvent(&press);
+    const bool pressActive = menu::capturing();
+    padSelectProfile(0);
+    const bool crossIsMisc1 = padGamepadInput(cross) == SDL_GAMEPAD_BUTTON_MISC1;
+    bool othersUnchanged = true;
+    for (int b = 0; b < PAD_BUTTONS; b++) {
+        if (b != cross && padGamepadInput(b) != seeded[0][b]) othersUnchanged = false;
+    }
+    // Profile 1's pad is gone, so its slot reads the shared defaults in memory; its saved mapping is checked in the INI.
+    printf("op\top=owner-button\tconsumed=%d\tactive=%d\tcrossIsMisc1=%d\tothersUnchanged=%d\tdevice0Kept=%d\n",
+           pressConsumed, pressActive, crossIsMisc1, othersUnchanged, padProfileDevice(0) == ids[0]);
+}
+
+static int captureGamepadProfile(int cross, int r2 = -1, char** motions = nullptr, bool otherDevice = false,
+                                 int removed = -1) {
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "gamepad capture: SDL_Init: %s\n", SDL_GetError());
         return 2;
@@ -535,6 +605,11 @@ static int captureGamepadProfile(int cross, int r2 = -1, char** motions = nullpt
         for (int b = 0; b < PAD_BUTTONS; b++) original[profile][b] = padGamepadInput(b);
     }
     padSelectProfile(0);
+    if (removed >= 0) {
+        captureRemoved(cross, ids, guids, distinctProfiles, original, removed);
+        SDL_Quit();
+        return 0;
+    }
     if (otherDevice) {
         captureOtherDevice(cross, ids, distinctProfiles, original);
         SDL_Quit();
@@ -599,6 +674,17 @@ int main(int argc, char** argv) {
     if (argc == 5 && strcmp(argv[1], "gamepad-other-device") == 0 && strcmp(argv[2], "other-button") == 0
         && strcmp(argv[3], "other-trigger") == 0 && strcmp(argv[4], "owner-button") == 0) {
         const int result = captureGamepadProfile(cross, -1, nullptr, true);
+        stubsOut();
+        return result;
+    }
+    if (argc == 3 && strcmp(argv[1], "gamepad-owner-removed") == 0 && strcmp(argv[2], "removed") == 0) {
+        const int result = captureGamepadProfile(cross, -1, nullptr, false, 0);
+        stubsOut();
+        return result;
+    }
+    if (argc == 4 && strcmp(argv[1], "gamepad-other-removed") == 0 && strcmp(argv[2], "removed") == 0
+        && strcmp(argv[3], "owner-button") == 0) {
+        const int result = captureGamepadProfile(cross, -1, nullptr, false, 1);
         stubsOut();
         return result;
     }
@@ -1093,6 +1179,70 @@ def capture_checks(exe: Path, work: Path, check) -> None:
     check(num(owner, "consumed", "active", "crossIsMisc1", "bindingsMatch") == (1, 0, 1, 1),
           "capture: the owning pad's Misc 1 press is consumed and closes the prompt, changing only "
           "profile 0's Cross to Misc 1", str(owner))
+
+    for gone, args in ((0, ["gamepad-owner-removed", "removed"]),
+                       (1, ["gamepad-other-removed", "removed", "owner-button"])):
+        removed_ini = work / f"capture-removed{gone}.ini"
+        removed_ini.write_bytes(b"# unplugged-pad capture fixture\n")
+        seeded_ini = removed_ini.with_name(removed_ini.name + ".seeded")
+        seeded_ini.unlink(missing_ok=True)
+        frames = play(exe, removed_ini, args, "capture")
+        opened, removed = frames[0], frames[1]
+        whose = "the capturing pad (profile 0)" if gone == 0 else "the other pad (profile 1)"
+        check(num(opened, "gone", "distinctProfiles", "savedUnchanged", "seededDistinct", "opened",
+                  "captureDevice0", "crossWasSouth")
+              == (gone, 1, 1, 1, 1, 1, 1) and opened["crossName"] not in ("", "none"),
+              f"capture: with two virtual gamepads and both profiles saved, Cross capture is open on profile 0 "
+              f"before {whose} is unplugged", str(opened))
+        # The saved mappings before the removal, read back from the INI the fixture wrote: one per virtual pad's
+        # GUID, each with every key profile 0 has, holding the seeded bindings and differing from each other.
+        baseline = keys(seeded_ini)
+        prefix0, prefix1 = f"pad_{opened['guid']}_", f"pad_{opened['guid1']}_"
+        saved0 = {k[len(prefix0):]: v for k, v in baseline.items() if k.startswith(prefix0)}
+        saved1 = {k[len(prefix1):]: v for k, v in baseline.items() if k.startswith(prefix1)}
+        check(prefix0 != prefix1 and len(saved0) > 2 and saved0.keys() == saved1.keys()
+              and saved0.get("cross") == opened["crossName"] and saved1.get("cross") == opened["cross1Name"]
+              and opened["cross1Name"] not in ("", "none", opened["crossName"]) and saved0 != saved1
+              and opened["misc1Name"] not in ("", "none") and opened["misc1Name"] not in saved0.values(),
+              f"capture: before {whose} is unplugged, the INI holds distinct saved mappings under both pads' "
+              f"GUIDs (profile 0 Cross {opened['crossName']}, profile 1 Cross {opened['cross1Name']})",
+              f"{opened}; INI {baseline}")
+        expected_saved = dict(baseline)
+        if gone == 1:
+            expected_saved[prefix0 + "cross"] = opened["misc1Name"]
+        final_saved = keys(removed_ini)
+        if gone == 0:
+            saved = final_saved
+            check(num(removed, "detached", "device0Gone", "device1Kept") == (1, 1, 1),
+                  "capture: unplugging the capturing pad empties profile 0's slot (padProfileDevice(0) is 0) "
+                  "and keeps profile 1's pad", str(removed))
+            check(num(removed, "consumed", "active") == (0, 0),
+                  "capture: the capturing pad's removal is not consumed by captureEvent and closes the bind prompt",
+                  str(removed))
+            check(num(removed, "keptUnchanged", "iniUnchanged") == (1, 1)
+                  and saved.get(f"pad_{opened['guid']}_cross") == opened["crossName"],
+                  "capture: the capturing pad's removal leaves profile 1's bindings and profile 0's saved bindings "
+                  "in the INI unchanged", f"{removed}; INI {saved}")
+            check(final_saved == expected_saved,
+                  "capture: after the capturing pad's removal, the saved INI equals the seeded one, both pads' "
+                  "saved mappings keys and values unchanged", f"seeded {baseline}; final {final_saved}")
+        else:
+            owner = frames[2]
+            check(num(removed, "detached", "device0Kept", "device1Gone") == (1, 1, 1),
+                  "capture: unplugging the other pad empties profile 1's slot and keeps profile 0's pad", str(removed))
+            check(num(removed, "consumed", "active", "keptUnchanged", "iniUnchanged") == (0, 1, 1, 1),
+                  "capture: the other pad's removal is not consumed and keeps profile 0's bind prompt open, "
+                  "leaving profile 0's bindings and the INI unchanged", str(removed))
+            check(num(owner, "consumed", "active", "crossIsMisc1", "othersUnchanged", "device0Kept")
+                  == (1, 0, 1, 1, 1),
+                  "capture: after the other pad's removal, the capturing pad's Misc 1 press is consumed and closes "
+                  "the prompt, changing only profile 0's Cross to Misc 1", str(owner))
+            changed = {k for k in expected_saved.keys() | final_saved.keys()
+                       if baseline.get(k) != final_saved.get(k)}
+            check(final_saved == expected_saved and changed == {prefix0 + "cross"},
+                  "capture: the press saves only profile 0's Cross as Misc 1; every other saved profile 0 binding "
+                  "and profile 1's whole saved mapping keep their keys and values",
+                  f"changed {sorted(changed)}; seeded {baseline}; final {final_saved}")
 
     trigger_ini = work / "capture-trigger.ini"
     trigger_ini.write_bytes(b"# right-trigger capture fixture\n")

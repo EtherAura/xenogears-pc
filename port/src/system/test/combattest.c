@@ -478,6 +478,99 @@ static int itemTargetReopen(void) {
     return 0;
 }
 
+/* Confirm on an empty Item cell buzzes and leaves the list, picker and turn alone. */
+static int itemEmptySlotReject(void) {
+    enum { ACTOR = 2, PRIOR_TARGET = 3 };
+    enum { ITEM = 1, COUNT = 3, ITEM_SLOT = 3, EMPTY_COL = 0, EMPTY_ROW = 0 };
+    enum { ITEM_MENU = 2, SAME_POSITION_GROUP = 2, REMAINING_AP = 4, DAMAGE_INDEX = 1 };
+    enum { PRESET_TARGET = 0x5A, PRESET_BITMASK = 0x1234, EMPTY_SOUND = 0x4F };
+    const u16 priorBlink = 1u << PRIOR_TARGET;
+    const s32 priorCamera = priorBlink | (1u << ACTOR);
+    unsigned savedSounds = battleSoundRequests;
+    u8 savedSound = lastBattleSound;
+    sBattleVar48 savedDamages[32];
+    u8 presetPriorities[sizeof(targetsPerPriority)];
+
+    memset(&nativeBattleDisplay, 0, sizeof(nativeBattleDisplay));
+    memset(&nativeBattleVars, 0, sizeof(nativeBattleVars));
+    memset(&nativeTargetCursor, 0, sizeof(nativeTargetCursor));
+    memset(&battleEffectBF, 0, sizeof(battleEffectBF));
+    memset(D_800D2204, 0, sizeof(D_800D2204));
+    memset(battleCurrentDamages, 0, sizeof(battleCurrentDamages));
+    battleCurrentDamages[0].m16_targetBitMask = priorBlink;
+    memcpy(savedDamages, battleCurrentDamages, sizeof(savedDamages));
+    for (size_t i = 0; i < sizeof(targetsPerPriority); i++) {
+        targetsPerPriority[i] = (u8)(0x10 + i);
+    }
+    memcpy(presetPriorities, targetsPerPriority, sizeof(presetPriorities));
+    abilitySelectedTarget = PRESET_TARGET;
+    abilityTargetBitmask = PRESET_BITMASK;
+
+    /* One occupied control cell; the confirmed cell (col 0, row 0) is empty. */
+    battleEffectBF.m42_ids[ITEM_SLOT] = ITEM;
+    battleEffectBF.m12_counts[ITEM_SLOT] = COUNT;
+    D_800D2204[ITEM].m0_targetFlags = SAME_POSITION_GROUP;
+    nativeBattleDisplay.mB7_openMenuType = ITEM_MENU;
+    nativeBattleDisplay.mC6_isTargetSelectionCursorVisible = 0;
+    nativeBattleDisplay.m9C_renderBA8 = 1;
+    nativeBattleDisplay.m9D_render1E68 = 1;
+    nativeBattleDisplay.m9E_render27C8 = 1;
+    nativeBattleDisplay.mB0_isDialogWindowInitialized[0] = 1;
+    nativeBattleDisplay.mB0_isDialogWindowInitialized[1] = 1;
+    nativeBattleVars.m2D3_currentEntityTurn = ACTOR;
+    nativeBattleVars.m0_entityMenus[ACTOR].m3C_currentTarget = PRIOR_TARGET;
+    nativeBattleVars.m2E8_currentTarget = PRIOR_TARGET;
+    nativeBattleVars.m2D4_remainingAP = REMAINING_AP;
+    nativeBattleVars.m2DA_indexInBattleVar48 = DAMAGE_INDEX;
+    cameraMask = priorCamera;
+    blinkMask = priorBlink;
+    previousCameraMask = 0;
+    previousBlinkMask = 0;
+    battleSoundRequests = 0;
+    lastBattleSound = 0;
+    /* No scripted picker input: entering the target pump aborts. */
+    targetChoiceButton = -1;
+    targetChoiceReads = 0;
+    CHECK(battleEffectBF.m42_ids[EMPTY_ROW * 2 + EMPTY_COL] == 0);
+
+    u8 result = useItemInSlot(ACTOR, EMPTY_COL, EMPTY_ROW, 0);
+    unsigned sounds = battleSoundRequests;
+    u8 sound = lastBattleSound;
+    battleSoundRequests = savedSounds;
+    lastBattleSound = savedSound;
+
+    CHECK(result == 0);
+    CHECK(targetChoiceReads == 0);
+    CHECK(sounds == 1);
+    CHECK(sound == EMPTY_SOUND);
+    CHECK(nativeBattleDisplay.mC6_isTargetSelectionCursorVisible == 0);
+    CHECK(nativeBattleDisplay.mB7_openMenuType == ITEM_MENU);
+    CHECK(nativeBattleDisplay.m9C_renderBA8 == 1);
+    CHECK(nativeBattleDisplay.m9D_render1E68 == 1);
+    CHECK(nativeBattleDisplay.m9E_render27C8 == 1);
+    CHECK(nativeBattleDisplay.mB0_isDialogWindowInitialized[0] == 1);
+    CHECK(nativeBattleDisplay.mB0_isDialogWindowInitialized[1] == 1);
+    CHECK(cameraMask == priorCamera);
+    CHECK(blinkMask == priorBlink);
+    CHECK(previousCameraMask == 0);
+    CHECK(previousBlinkMask == 0);
+    CHECK(abilitySelectedTarget == PRESET_TARGET);
+    CHECK(abilityTargetBitmask == PRESET_BITMASK);
+    CHECK(memcmp(targetsPerPriority, presetPriorities, sizeof(presetPriorities)) == 0);
+    CHECK(battleEffectBF.m42_ids[ITEM_SLOT] == ITEM);
+    CHECK(battleEffectBF.m12_counts[ITEM_SLOT] == COUNT);
+    CHECK(nativeBattleVars.m0_entityMenus[ACTOR].m3C_currentTarget == PRIOR_TARGET);
+    CHECK(nativeBattleVars.m2E8_currentTarget == PRIOR_TARGET);
+    CHECK(nativeBattleVars.m2D4_remainingAP == REMAINING_AP);
+    CHECK(nativeBattleVars.m2DA_indexInBattleVar48 == DAMAGE_INDEX);
+    CHECK(memcmp(battleCurrentDamages, savedDamages, sizeof(savedDamages)) == 0);
+    CHECK(nativeBattleVars.m2DE_actionDone == 0);
+    CHECK(nativeBattleVars.m2DB_turnEnded == 0);
+    printf("Item empty slot: rejected with sound 0x%02X, %u picker input\n",
+           sound, targetChoiceReads);
+    return 0;
+}
+
 enum { ETHER_ACTOR = 1, ETHER_CHARACTER = 0, ETHER_CMD = 1, ETHER_PAGE = 1 };
 enum { ETHER_COST = 5, ETHER_FLAGS = 2, ETHER_MENU = 1, ETHER_PRIOR_SELECTION = 6 };
 enum { ETHER_REMAINING_AP = 4, ETHER_PRIOR_TARGET = 2 };
@@ -1672,6 +1765,7 @@ int main(int argc, char** argv) {
         CHECK(escapeConfirmation(49, 0x40, 31, 9) == 0);
         CHECK(escapeConfirmation(50, 0, 72, 16) == 0);
         CHECK(itemTargetReopen() == 0);
+        CHECK(itemEmptySlotReject() == 0);
         CHECK(storyEtherAdmission(ETHER_COST) == 0);
         CHECK(storyEtherAdmission(ETHER_COST - 1) == 0);
         CHECK(storyEtherPicker(ETHER_CONFIRM_BUTTON, 0x1000, 0x0008, 3) == 0);
