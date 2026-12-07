@@ -1221,6 +1221,44 @@ class ReleaseTests(unittest.TestCase):
             self.assertFalse((out / sums).exists())
             self.assertFalse(list(root.glob(".xenogears-release-*")))
 
+    def test_without_discs_rejects_missing_linux_schema(self):
+        """A Linux build that returns normally with its executable and the Original's schema but no Enhanced
+        state schema: build_free refuses it and writes neither the released folder nor its checksum file."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            checkout, ubuntu, out = root / "checkout", root / "ubuntu", root / "fresh-out"
+            (checkout / "port/link-tables/us").mkdir(parents=True)
+            (checkout / "port/link-tables/us/asm-layout.json").write_text("{}")
+            (ubuntu / release.UBUNTU_MARK).parent.mkdir(parents=True)
+            (ubuntu / release.UBUNTU_MARK).touch()
+            enhanced = release.SCHEMAS["linux"][1]
+            returned = []
+
+            def builder(rootfs, tree, build, *command, out=None, writable=False):
+                if "bash" in command[0]:
+                    stage = build / "us-stage"
+                    self.installed(stage)  # the executable and both schemas, then the Enhanced's is lost
+                    executable = stage / release.EXECUTABLE["linux"]
+                    executable.chmod(executable.stat().st_mode | stat.S_IXUSR)
+                    (stage / enhanced).unlink()
+                    self.assertTrue((stage / release.SCHEMAS["linux"][0]).is_file())
+                returned.append(command[-2:] if "bash" in command[0] else command[-1:])
+
+            self.assertFalse(out.exists())
+            args = argparse.Namespace(out=out, scratch=root, region="us", reproduce=False, tables=None, only="linux")
+            with patch.object(release, "ROOT", checkout), patch.object(release, "builder", side_effect=builder), \
+                 patch.object(release.shutil, "which", return_value="bwrap"), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(release.ReleaseError,
+                                            r"the builder left no share/xenogears-pc/xenogears-enhanced\.xgschema$"):
+                    release.build_free(args, root / "cache", ubuntu, root / "mingw", "v2026.11.0")
+            # the fake Linux build ran and returned normally: the refusal is build_free's own stage check
+            self.assertEqual(returned, [("/work/source/tools/pc_sources.py",), ("us", "v2026.11.0")])
+            folder, sums = "xenogears-pc-2026.11.0-linux-x86_64", "xenogears-pc-2026.11.0-us-executables.sha256"
+            self.assertFalse(out.exists())
+            self.assertFalse((out / folder).exists())
+            self.assertFalse((out / sums).exists())
+            self.assertFalse(list(root.glob(".xenogears-release-*")))
+
     def test_without_discs_builds_windows_in_its_builder_and_compares_it(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
