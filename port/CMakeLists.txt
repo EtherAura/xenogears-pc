@@ -705,6 +705,11 @@ xg_port_test(gameplay_worldmapexitlookuptest src/system/test/worldmapexitlookupt
     $<TARGET_OBJECTS:gameplay_worldmapentryinput_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
+# Cheats: the settings, and the battle's side (damage, EP and fuel, costs, knock-out statuses); the
+# combat test below links its hooks too.
+xg_gameplay_code(gameplay_cheats_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/cheats.c")
+xg_gameplay_test(gameplay_cheatstest SOURCES src/game/battle/test/cheatstest.c GAME gameplay_cheats_code)
+
 # Perfect Works Build's battle rules (port/src/game/battle/pwb_*.c): the battle's C calls them, so the tests that
 # link the battle's C link them and the switchboard too (port/src/system/perfectworks.c).
 xg_gameplay_code(gameplay_pwb_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/pwb_rules.c"
@@ -722,7 +727,7 @@ if(NOT WIN32)
         "${XG_GAME_ROOT}/src/battle/b_8008AC88.c")
 endif()
 xg_gameplay_test(gameplay_combattest SOURCES src/system/test/combattest.c PORT ${XG_PW_TEST_PORT}
-    GAME gameplay_combat_code gameplay_pwb_code HOST src/gte/libgte.c)
+    GAME gameplay_combat_code gameplay_pwb_code gameplay_cheats_code HOST src/gte/libgte.c)
 if(NOT WIN32)
     target_link_options(gameplay_combattest PRIVATE -Wl,--wrap=rand
         -Wl,--wrap=freeBattleVar1_AE -Wl,--wrap=freeBattleVar1_96

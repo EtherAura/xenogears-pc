@@ -44,6 +44,14 @@ and Gears you had. F1 > Gameplay > Retry lost battles.
 Random encounters: Off, Reduced, Normal, Increased, or 0% to 400%. Story
 battles still happen. F1 > Gameplay > Random encounters.
 
+Cheats, each off by default: Invincible party (no damage on foot or in a
+Gear, and no status knocks anyone out), Infinite EP and Infinite Gear fuel
+(full in every battle, and nothing uses them up), Items not used up (in
+battle and from the menu) and One-hit kills (in random battles or in all
+battles). Story battles you are meant to lose stay as they are, and no cheat
+applies in a versus match. Online, both players use the host's.
+F1 > Battles > Cheats.
+
 ## Changing discs
 
 The game asks for Disc 2 at the end of Disc 1, and for the other disc when

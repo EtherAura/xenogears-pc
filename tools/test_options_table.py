@@ -2084,7 +2084,7 @@ def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: 
     # Restore the old wrapper around the two groups in a compiled copy.
     source = SECTIONS.read_text(encoding="utf-8")
     start = '    opt::group(N_("More battles"));\n'
-    end = '\n    opt::endPage();'
+    end = '\n    opt::group(N_("Cheats"));'  # the groups the submenu held, up to the page's later Cheats group
     if source.count(start) != 1:
         check(False, "control old-battle-rewards: More battles occurs once")
         return

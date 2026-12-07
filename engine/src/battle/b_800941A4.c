@@ -1263,6 +1263,10 @@ s8 startBattleAttackAnimationVar8_2Sub0(u8 chance, u8 type, u16 mask) {
     if (chance < rand() % 100) {
         return 0;
     }
+    /* cheats (off by default): an invincible party member is not knocked out */
+    if (type == 0 && (mask & 0xC000) && pcCheatShielded((s32)(startBattleAttackAnimationVar5 - pBattleEntities->m0_entities))) {
+        return 0;
+    }
     switch (type) {
     case 0:
         others = mask & ~2;

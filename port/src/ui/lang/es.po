@@ -6861,6 +6861,13 @@ msgstr ""
 "guardan como registros."
 
 #: port/src/ui/gauntlet.cpp
+msgid ""
+"A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record."
+msgstr ""
+"Hay un truco activado (F1 > Combates > Trucos): un intento superado no se "
+"guarda como registro."
+
+#: port/src/ui/gauntlet.cpp
 msgid "When you leave the gauntlet, play resumes where you were."
 msgstr "Cuando abandonas el desafío, el juego se reanuda donde estabas."
 
@@ -7961,6 +7968,34 @@ msgstr "Info del enemigo"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Retry lost battles"
 msgstr "Reintentar combates"
+
+#: port/src/ui/options.cpp
+msgid "Invincible party"
+msgstr "Grupo invencible"
+
+#: port/src/ui/options.cpp
+msgid "Infinite EP"
+msgstr "EP infinitos"
+
+#: port/src/ui/options.cpp
+msgid "Infinite Gear fuel"
+msgstr "Combustible infinito"
+
+#: port/src/ui/options.cpp
+msgid "Items not used up"
+msgstr "Objetos sin gastar"
+
+#: port/src/ui/options.cpp
+msgid "One-hit kills"
+msgstr "K.O. de un golpe"
+
+#: port/src/ui/options.cpp
+msgid "Random battles"
+msgstr "Combates aleatorios"
+
+#: port/src/ui/options.cpp
+msgid "All battles"
+msgstr "Todos los combates"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Text speed"
@@ -11315,6 +11350,56 @@ msgstr ""
 "como están. La dificultad que cambies aquí antes de elegir se aplica al "
 "reintento."
 
+#: port/src/ui/options.cpp
+msgid ""
+"Party members take no damage in battle, on foot or in a Gear, and no status "
+"knocks them out. Damage numbers still show. Story battles you are meant to "
+"lose stay as they are. Off: the original."
+msgstr ""
+"Los miembros del grupo no reciben daño en combate, a pie o en un Gear, y "
+"ningún estado los deja fuera de combate. Los números de daño se siguen "
+"mostrando. Los combates de la historia que debes perder se quedan como "
+"están. Desactivado: el original."
+
+#: port/src/ui/options.cpp
+msgid ""
+"The party's EP is full in every battle, and Ethers and abilities cost none. "
+"Enemies cannot drain it. Off: the original."
+msgstr ""
+"Los EP del grupo están al máximo en cada combate, y los Éteres y las "
+"habilidades no cuestan nada. Los enemigos no pueden absorberlos. "
+"Desactivado: el original."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Gears start every battle with a full tank, and attacks and Gear abilities "
+"use no fuel. Enemies cannot drain it. Off: the original."
+msgstr ""
+"Los Gears empiezan cada combate con el depósito lleno, y los ataques y las "
+"habilidades de Gear no gastan combustible. Los enemigos no pueden "
+"absorberlo. Desactivado: el original."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Items used in battle or from the menu stay in your inventory. Off: the "
+"original."
+msgstr ""
+"Los objetos que usas en combate o desde el menú se quedan en tu inventario. "
+"Desactivado: el original."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Any hit from the party that does damage defeats the enemy. Random battles: "
+"only the encounters the encounter rate controls. All battles: bosses and "
+"story fights too. Story battles you are meant to lose stay as they are. "
+"Off: the original."
+msgstr ""
+"Cualquier golpe del grupo que haga daño derrota al enemigo. Combates "
+"aleatorios: solo los encuentros que controla la tasa de encuentros. Todos "
+"los combates: también los jefes y los combates de la historia. Los combates "
+"de la historia que debes perder se quedan como están. Desactivado: el "
+"original."
+
 #: port/src/ui/sections.cpp
 msgid ""
 "Select, pressed and released on its own, opens and closes a window in the "
@@ -11430,6 +11515,22 @@ msgstr "Restablecer recompensas"
 #: port/src/ui/sections.cpp
 msgid "Every reward multiplier at 100%%."
 msgstr "Todos los multiplicadores de recompensas al 100%%."
+
+#: port/src/ui/sections.cpp
+msgid "Cheats"
+msgstr "Trucos"
+
+#: port/src/ui/sections.cpp
+msgid "Turn cheats off"
+msgstr "Desactivar trucos"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Cheats apply to the party in battle, and never in a versus match. Online, "
+"both players use the host's."
+msgstr ""
+"Los trucos se aplican al grupo en combate, y nunca en un combate versus. En "
+"línea, ambos jugadores usan los del anfitrión."
 
 #: port/src/ui/sections.cpp
 msgid ""

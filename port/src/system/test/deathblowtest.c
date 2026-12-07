@@ -48,6 +48,7 @@ void setGearStatusEffectMessage(u8 type, u16 mask) { (void)type; (void)mask; }
 /* This fixture runs story battles. No entity uses the Versus stat rows. */
 int pcArenaRosterMixed(void) { return 0; }
 int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
+int pcCheatShielded(int entity) { (void)entity; return 0; } /* cheats (cheats.c): off */
 sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) {
     (void)entity;
     (void)gear;

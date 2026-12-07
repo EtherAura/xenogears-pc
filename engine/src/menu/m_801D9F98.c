@@ -8,6 +8,7 @@
 #include "main/memory.h"
 #include "main/game_state.h"
 #include "main/dialog.h"
+#include "pc_gameplay.h"
 
 /* Noah processLoadSaveMenu (the switch needs a dead `case 3`) */
 u8 processLoadSaveMenu(u8 arg0, u8 arg1) {
@@ -533,6 +534,7 @@ u8 useItemOnParty(s32 page, s32 sel) {
                 if (used) {
                     playMenuSoundEffect(0x37);
                     redraw = 1;
+                    if (!pcGameplayCheat(PC_CHEAT_KEEP_ITEMS)) /* cheats (off by default): not used up */
                     if (--gameState.m1F90_inventory0Counts[page * 2 + sel] == 0) {
                         gameState.m2026_inventory0Ids[page * 2 + sel] = 0;
                     }

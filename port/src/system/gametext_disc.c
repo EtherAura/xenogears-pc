@@ -27,7 +27,9 @@
 
 #include "cd/cd_internal.h"
 #include "cd/verify.h"
+#include "common.h"
 #include "gametext.h"
+#include "pc_gametext.h"
 
 #define RAW_SECTOR 2352
 #define USER_OFFSET 24
@@ -192,14 +194,13 @@ uint8_t* gtFieldSection(GtImage* im, int field, int section, int* size) {
 }
 
 /* 737's J2C font as the stock format: its glyphs are 13 bytes, which its printer (0x80018D70 in its 00/02)
- * unpacks to the stock 22: three groups of a byte of high bits (two a row, lowest first) and then four, four
- * and two row bytes give ten rows, each its byte and then the two high bits as bits 7-6 of the row's second
- * byte; the eleventh row stays empty. The header's +6 (where the lead pages start) counts the same glyphs. */
+ * unpacks to the stock 22 (pc_gametext.h pcFontUnpackGlyph, which the port's printer uses too, playing its
+ * discs). The header's +6 (where the lead pages start) counts the same glyphs. */
 uint8_t* gtFontUnpackJ2c(const uint8_t* packed, int size, int* outSize) {
     *outSize = 0;
     if (packed == NULL || size < 14) return NULL;
     int at = le16(packed + 2), lead = le16(packed + 4), first = le16(packed + 12);
-    if (at < 14 || at >= size || first < 0x10 || lead <= first || lead > 0xFF || le16(packed + 6) != (lead - first) * 13)
+    if (at < 14 || at >= size || first < 0x10 || lead > 0xFF || !pcFontPacked(lead, le16(packed + 6), first))
         return NULL;
     int count = (size - at) / 13;
     uint8_t* out = malloc((size_t)at + (size_t)count * 22 + 16);
@@ -208,17 +209,13 @@ uint8_t* gtFontUnpackJ2c(const uint8_t* packed, int size, int* outSize) {
     out[6] = (uint8_t)((lead - first) * 22);
     out[7] = (uint8_t)((lead - first) * 22 >> 8);
     for (int g = 0; g < count; g++) {
-        const uint8_t* src = packed + at + 13 * g;
+        u16 rows[11];
         uint8_t* row = out + at + 22 * g;
-        int k = 0, rows = 0;
-        for (int group = 0; group < 3; group++) {
-            int high = src[k++];
-            for (int r = 0; r < 4 && rows < 10; r++, rows++, high >>= 2) {
-                row[2 * rows] = src[k++];
-                row[2 * rows + 1] = (uint8_t)((high & 3) << 6);
-            }
+        pcFontUnpackGlyph(packed + at + 13 * g, rows);
+        for (int r = 0; r < 11; r++) {
+            row[2 * r] = (uint8_t)rows[r];
+            row[2 * r + 1] = (uint8_t)(rows[r] >> 8);
         }
-        row[20] = row[21] = 0;
     }
     memset(out + at + count * 22, 0, 16);
     *outSize = at + count * 22;
@@ -387,17 +384,12 @@ static void visitRekeyed(void* user, const GtKey* key, const uint8_t* table, int
     r->visit(r->user, &r->key, table, size);
 }
 
-/* 737's Chinese patch prints every world map configuration's place names from the kernel bundle's 25th member
- * (its hook at 0x80018100 in 00/02 swaps worldmapFile1Buffer_1C's table for it; the world files keep the Japanese),
- * so that member is no kernel table there. */
-#define J2C_WORLD_MEMBER 25
-
 /* The file's tables: visit(user, key, table, size), each member's own copy. */
 static int fileTables(GtImage* im, int kind, int file, int onlyMember, GtVisit visit, void* user) {
     int bytes, visited = 0;
     if (kind == GT_KIND_WORLD && im->info.j2cChinese) {
         Rekeyed r = {visit, user, {kind, file, 0}};
-        return fileTables(im, GT_KIND_KERNEL, kinds[GT_KIND_KERNEL].first, J2C_WORLD_MEMBER, visitRekeyed, &r);
+        return fileTables(im, GT_KIND_KERNEL, kinds[GT_KIND_KERNEL].first, GT_J2C_WORLD_MEMBER, visitRekeyed, &r);
     }
     uint8_t* raw = gtImageFile(im, kinds[kind].dir, file, &bytes);
     if (raw == NULL) return 0;
@@ -416,7 +408,7 @@ static int fileTables(GtImage* im, int kind, int file, int onlyMember, GtVisit v
         if (n == 0 || n > 512 || 4 + 4 * n > (uint32_t)size) n = 0;
         for (uint32_t m = 1; m <= n; m++) {
             if (onlyMember && (int)m != onlyMember) continue;
-            if (kind == GT_KIND_KERNEL && m == J2C_WORLD_MEMBER && im->info.j2cChinese && visit != visitRekeyed)
+            if (kind == GT_KIND_KERNEL && m == GT_J2C_WORLD_MEMBER && im->info.j2cChinese && visit != visitRekeyed)
                 continue;
             uint32_t at = le32(data + 4 * m);
             if (at >= (uint32_t)size) continue;

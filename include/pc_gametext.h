@@ -37,6 +37,32 @@ s32 pcGameTextTallWindows(void);
  * and its width in 4-pixel units; NULL when `s` is not one. */
 const u16* pcGameTextGlyph(const u8* s, u16* width);
 
+/* 737's Chinese patch (J2C 1.21) packs its font's glyphs in 13 bytes, the
+ * dialogue font's are 22 (11 rows of u16): three groups of a byte of high bits
+ * (two a row, lowest first) and then four, four and two row bytes make ten
+ * rows, each its byte and the two high bits as the row's bits 15-14; the
+ * eleventh row stays empty. Its header's +6 (where the lead pages start)
+ * counts packed glyphs: (lead - first) * 13, where a retail font's is * 22.
+ * Its printer unpacked each glyph as it drew it; the port's does the same with
+ * this, and system/gametext_disc.c unpacks a whole font with it. */
+static inline int pcFontPacked(int lead, int pages, int first) {
+    return lead > first && pages == (lead - first) * 13;
+}
+static inline void pcFontUnpackGlyph(const u8* packed, u16 rows[11]) {
+    int k = 0, r = 0, group, i;
+    for (group = 0; group < 3; group++) {
+        unsigned high = packed[k++];
+        for (i = 0; i < 4 && r < 10; i++, r++, high >>= 2) rows[r] = (u16)(packed[k++] | (high & 3) << 14);
+    }
+    rows[10] = 0;
+}
+
+/* The table the world map prints its place names from, given the world
+ * file's (worldmapFile1Buffer_1C): on 737's Chinese discs the kernel bundle's
+ * 25th member, as the patch's getDialogParamPointer hook gives (its world
+ * files keep the Japanese names); else `table`. */
+u8* pcGameTextWorldPlaces(u8* table);
+
 /* A member the game decompresses (mallocAndDecompress): the menus' or the
  * battle's word pictures (or their sprite table) from the chosen source when
  * the player opted in, in a heap block of `flags`; NULL: the disc's. */

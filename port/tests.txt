@@ -61,6 +61,7 @@ gameplay_autoruntest        settings
 gameplay_battleflashestest  settings
 gameplay_battlejumptest     settings
 gameplay_bugfixtest         settings
+gameplay_cheatstest         settings
 gameplay_combattest         settings
 gameplay_comtest            plain
 gameplay_deathblowtest      settings

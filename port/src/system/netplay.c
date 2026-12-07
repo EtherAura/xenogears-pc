@@ -328,6 +328,11 @@ static void logicList(NpSession* s) {
     }
     logicAdd(s, "deathblow_learning", 0, 1000, K_INT, pcGameplayDeathblowLearning());
     logicAdd(s, "battle_retry", 0, 1, K_BOOL, pcGameplayBattleRetry() != 0);
+    /* the cheats (xg-htn.35.170): one-hit kills 0 off, 1 random battles, 2 every battle */
+    for (int i = 0; i < PC_CHEAT_COUNT; i++) {
+        int top = i == PC_CHEAT_ONE_HIT_KILLS ? GAMEPLAY_ONE_HIT_ALL : 1;
+        logicAdd(s, pcGameplayCheatKey(i), 0, top, top == 1 ? K_BOOL : K_INT, pcGameplayCheatSetting(i));
+    }
     logicAdd(s, "text_speed", 0, 8, K_TEXT_SPEED, pcGameplayTextSpeed());
     logicAdd(s, "text_hold_fast", 0, 8, K_INT, pcGameplayTextHold());
     logicAdd(s, "text_auto_advance", 0, 10, K_INT, pcGameplayTextAutoAdvance());

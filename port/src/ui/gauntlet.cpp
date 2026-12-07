@@ -20,6 +20,7 @@
 extern "C" {
 #include "system/arena.h"
 #include "system/gauntlet.h"
+#include "system/gameplay.h"
 #include "cd/cd.h"
 }
 
@@ -239,6 +240,9 @@ void gauntletSection(void (*resumeGame)()) {
         hint("Only disc %d is configured. The boss list uses that disc.", G.discs == 1 ? 1 : 2);
     }
     if (com) hint("The COM fights with your party while you watch. Its clears are not kept as records.");
+    bool cheats = false;
+    for (int i = 0; i < PC_CHEAT_COUNT; i++) cheats = cheats || pcGameplayCheatSetting(i) != 0;
+    if (cheats) hint("A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record.");
     hint("When you leave the gauntlet, play resumes where you were.");
     hint("Between fights: Full restores HP, EP, Gear HP and fuel; None keeps them as the fight left them; "
          "25%% or 50%% of each maximum; Revive only brings a knocked-out member back at 10%% HP. Items used "

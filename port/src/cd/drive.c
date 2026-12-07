@@ -1117,6 +1117,12 @@ int cdReadRawSector(int lba, uint8_t out[CD_RAW_SECTOR]) {
     return disc != NULL && discRead(disc, lba, out);
 }
 
+extern int cdReadExeTables(CdDisc* d, uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_EXE_DIRECTORY_BYTES])
+    __attribute__((weak));
+int driveExeTables(uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_EXE_DIRECTORY_BYTES]) {
+    return disc != NULL && cdReadExeTables != NULL && cdReadExeTables(disc, table, dirs);
+}
+
 /* ---- a world of its own (cd.h cdWorldCreate) ---- */
 
 /* What a world has of this file: a drive with its own disc, its timeline

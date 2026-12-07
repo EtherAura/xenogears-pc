@@ -375,6 +375,9 @@ void battleMain(void) {
 #ifdef PLATFORM_PC
     pcVersusBattleLoaded(); /* a mirror match: player 2's copy of the party into entities 3-5 (mirror.c) */
     pcVersusRosterHideParty();
+    if (!battlePreviewLoading()) {
+        pcCheatBattleLoaded(); /* cheats (off by default): the party's EP and fuel full (cheats.c) */
+    }
 #endif
     checkWinConditions();
     currentBattleMode = 2;

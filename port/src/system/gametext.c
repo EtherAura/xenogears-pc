@@ -1400,6 +1400,14 @@ s32 pcGameTextWindowOverridesScript(u8* table, s32 index) {
            pcGameTextWindow(table, index, 0) >= 0;
 }
 
+u8* pcGameTextWorldPlaces(u8* table) {
+    u32* bundle = getTextBundle(); /* u32 count, then each member's offset from the bundle's start */
+    if (table == NULL || bundle == NULL || bundle[0] < GT_J2C_WORLD_MEMBER ||
+        !gtImageJ2cChinese(retailImage(currentDisc())))
+        return table;
+    return (u8*)bundle + bundle[GT_J2C_WORLD_MEMBER];
+}
+
 s32 pcGameTextTallWindows(void) {
     return cfg.source[GT_DIALOGUE] == GT_SOURCE_IMAGE && gtImageMegeraRussian(textImage(currentDisc()));
 }

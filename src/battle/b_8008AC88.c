@@ -7,6 +7,7 @@
 #include "main/dialog.h"
 #include "main/debug_font.h"
 #include "battle/battle.h"
+#include "pc_gameplay.h"
 
 extern sBattle800cdd40 partyBattleStats[3] PORT_ALIAS;
 extern sBattle800CEF10 mechaBattleStats[3] PORT_ALIAS;
@@ -273,6 +274,9 @@ u8 useAbility(u8 entity, u8 cmd, u8 page) {
         drawCircleMenuChi_updateSub5(1);
         battleVar1->mC6_isTargetSelectionCursorVisible = 1;
         if (abilitySelectTarget(flags, entity, 0)) {
+#ifdef PLATFORM_PC
+            if (pcCheatFree(PC_CHEAT_INFINITE_EP, entity)) cost = 0; /* cheats (off by default) */
+#endif
             battleEntities.m0_entities[entity].m0_base.m50_MP -= cost;
             result = 1;
         } else {

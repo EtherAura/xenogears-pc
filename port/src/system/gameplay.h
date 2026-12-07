@@ -1,6 +1,8 @@
 #ifndef PORT_GAMEPLAY_H
 #define PORT_GAMEPLAY_H
 
+#include "pc_gameplay.h" /* PC_CHEAT_* */
+
 int pcGameplayEncounterRate(void);
 void pcGameplaySetEncounterRate(int percent);
 
@@ -28,6 +30,15 @@ const char* pcGameplayRewardKey(int reward);
 enum GameplayBattleClass { GAMEPLAY_BATTLE_SCRIPTED, GAMEPLAY_BATTLE_RANDOM };
 int pcGameplayBattleClass(void);
 void pcGameplaySetBattleClass(int cls); /* tests */
+
+/* Cheats (pc_gameplay.h PC_CHEAT_*): the stored setting (one-hit kills:
+ * GAMEPLAY_ONE_HIT_*), its key, and the setter. */
+#define GAMEPLAY_ONE_HIT_OFF 0
+#define GAMEPLAY_ONE_HIT_RANDOM 1
+#define GAMEPLAY_ONE_HIT_ALL 2
+int pcGameplayCheatSetting(int cheat);
+void pcGameplaySetCheat(int cheat, int value);
+const char* pcGameplayCheatKey(int cheat);
 
 /* Deathblow practice per eligible attack, 0..1000 percent (100: original). */
 int pcGameplayDeathblowLearning(void);

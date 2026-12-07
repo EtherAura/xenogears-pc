@@ -2768,6 +2768,15 @@ void battlesSection() {
         hint("Every reward multiplier at 100%%.");
     }
 
+    opt::group(N_("Cheats"));
+    for (int cheat = 0; cheat < PC_CHEAT_COUNT; cheat++) opt::specRow(pcGameplayCheatKey(cheat));
+    if (row("Turn cheats off")) {
+        if (ImGui::Button(tr("Turn cheats off"))) {
+            for (int cheat = 0; cheat < PC_CHEAT_COUNT; cheat++) pcGameplaySetCheat(cheat, 0);
+        }
+        hint("Cheats apply to the party in battle, and never in a versus match. Online, both players use the host's.");
+    }
+
     opt::endPage();
 }
 

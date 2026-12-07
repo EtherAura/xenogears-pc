@@ -230,8 +230,8 @@ static uint8_t* readModule(CdDisc* d, const CdImageInfo* info, const uint8_t* ta
     int lba;
     uint32_t bytes, got;
     if (m->dir < 0) {
-        if (!isoFind(d, info->boot, &lba, &bytes)) {
-            fail(why, size, "Cannot find the boot executable %s on the disc.", info->boot);
+        if (!isoFind(d, info->exe, &lba, &bytes)) {
+            fail(why, size, "Cannot find the game's executable %s on the disc.", info->exe);
             return NULL;
         }
     } else {

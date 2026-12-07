@@ -35,6 +35,8 @@ card/image.c * host the cards' images (disk-backed: never rolled back); flagNew 
 card/mcs.c * host the --card command
 card/savecheck_game.c disc host the save check's tables, read once per disc from the image in use (xg-89ft.8)
 cd/boot.c dirs derived scratch
+cd/boot.c exeDirs derived scratch
+cd/boot.c exeTable derived scratch
 cd/boot.c reload state
 cd/boot.c table derived scratch
 cd/boot.c tablesDone state

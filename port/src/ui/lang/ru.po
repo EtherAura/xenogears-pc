@@ -6770,6 +6770,12 @@ msgstr ""
 "попадают в рекорды."
 
 #: port/src/ui/gauntlet.cpp
+msgid ""
+"A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record."
+msgstr ""
+"Включён чит (F1 > Бои > Читы): пройденная серия не попадает в рекорды."
+
+#: port/src/ui/gauntlet.cpp
 msgid "When you leave the gauntlet, play resumes where you were."
 msgstr ""
 "Когда вы покинете серию, игра продолжится с того места, где вы были."
@@ -7869,6 +7875,34 @@ msgstr "Сведения о врагах"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Retry lost battles"
 msgstr "Повтор проигранных боёв"
+
+#: port/src/ui/options.cpp
+msgid "Invincible party"
+msgstr "Неуязвимый отряд"
+
+#: port/src/ui/options.cpp
+msgid "Infinite EP"
+msgstr "Бесконечные EP"
+
+#: port/src/ui/options.cpp
+msgid "Infinite Gear fuel"
+msgstr "Бесконечное топливо"
+
+#: port/src/ui/options.cpp
+msgid "Items not used up"
+msgstr "Предметы не тратятся"
+
+#: port/src/ui/options.cpp
+msgid "One-hit kills"
+msgstr "Убийство с одного удара"
+
+#: port/src/ui/options.cpp
+msgid "Random battles"
+msgstr "Случайные бои"
+
+#: port/src/ui/options.cpp
+msgid "All battles"
+msgstr "Все бои"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Text speed"
@@ -11184,6 +11218,53 @@ msgstr ""
 "остаются как есть. Сложность, изменённая здесь до выбора, применяется к "
 "повтору."
 
+#: port/src/ui/options.cpp
+msgid ""
+"Party members take no damage in battle, on foot or in a Gear, and no status "
+"knocks them out. Damage numbers still show. Story battles you are meant to "
+"lose stay as they are. Off: the original."
+msgstr ""
+"Участники отряда не получают урона в бою — ни пешком, ни в Гире, — и "
+"никакое состояние не выводит их из строя. Числа урона по-прежнему видны. "
+"Сюжетные бои, которые положено проиграть, остаются как есть. Выкл.: как в "
+"оригинале."
+
+#: port/src/ui/options.cpp
+msgid ""
+"The party's EP is full in every battle, and Ethers and abilities cost none. "
+"Enemies cannot drain it. Off: the original."
+msgstr ""
+"В каждом бою EP отряда на максимуме, а Эфир и способности их не расходуют. "
+"Враги не могут их отнять. Выкл.: как в оригинале."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Gears start every battle with a full tank, and attacks and Gear abilities "
+"use no fuel. Enemies cannot drain it. Off: the original."
+msgstr ""
+"Гиры начинают каждый бой с полным баком, а атаки и способности Гиров не "
+"расходуют топлива. Враги не могут его отнять. Выкл.: как в оригинале."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Items used in battle or from the menu stay in your inventory. Off: the "
+"original."
+msgstr ""
+"Предметы, использованные в бою или из меню, остаются в инвентаре. Выкл.: "
+"как в оригинале."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Any hit from the party that does damage defeats the enemy. Random battles: "
+"only the encounters the encounter rate controls. All battles: bosses and "
+"story fights too. Story battles you are meant to lose stay as they are. "
+"Off: the original."
+msgstr ""
+"Любой удар отряда, наносящий урон, побеждает врага. «Случайные бои»: только "
+"бои, которыми управляет частота случайных боёв. «Все бои»: также боссы и "
+"бои по сюжету. Сюжетные бои, которые положено проиграть, остаются как есть. "
+"Выкл.: как в оригинале."
+
 #: port/src/ui/sections.cpp
 msgid ""
 "Select, pressed and released on its own, opens and closes a window in the "
@@ -11294,6 +11375,22 @@ msgstr "Сбросить награды"
 #: port/src/ui/sections.cpp
 msgid "Every reward multiplier at 100%%."
 msgstr "Все множители наград 100%%."
+
+#: port/src/ui/sections.cpp
+msgid "Cheats"
+msgstr "Читы"
+
+#: port/src/ui/sections.cpp
+msgid "Turn cheats off"
+msgstr "Отключить читы"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Cheats apply to the party in battle, and never in a versus match. Online, "
+"both players use the host's."
+msgstr ""
+"Читы действуют на отряд в бою и никогда — в версус-бою. В сетевой игре у "
+"обоих игроков действуют читы хоста."
 
 #: port/src/ui/sections.cpp
 msgid ""

@@ -25,13 +25,16 @@ static int user(CdDisc* d, int lba, uint8_t* out) {
     memcpy(out, raw + 24, 2048);
     return 1;
 }
-static int boot(CdDisc* d, char out[32]) {
+/* A file of the ISO root directory (`name` without its ";1"): its first sector and its length. 0 when the root has
+ * none, or a record before it is malformed. */
+static int rootFile(CdDisc* d, const char* name, uint32_t* file, uint32_t* length) {
     uint8_t p[2048], dir[2048];
     if (!user(d, 16, p) || p[0] != 1 || memcmp(p + 1, "CD001", 5))
         return 0;
     uint32_t lba = u32(p + 158), bytes = u32(p + 166);
     if (lba >= (unsigned)discSectorCount(d) || bytes == 0 || bytes > 128 * 1024)
         return 0;
+    size_t len = strlen(name);
     for (uint32_t done = 0; done < bytes; done += 2048) {
         if (!user(d, (int)lba + (int)(done / 2048), dir))
             return 0;
@@ -40,30 +43,36 @@ static int boot(CdDisc* d, char out[32]) {
             unsigned n = dir[at];
             if (n < 34 || n > limit - at || dir[at + 32] > n - 33)
                 return 0;
-            if (dir[at + 32] != 12 || memcmp(dir + at + 33, "SYSTEM.CNF;1", 12))
+            if (dir[at + 32] != len + 2 || memcmp(dir + at + 33, name, len) || memcmp(dir + at + 33 + len, ";1", 2))
                 continue;
-            uint32_t file = u32(dir + at + 2), length = u32(dir + at + 10);
-            if (file >= (unsigned)discSectorCount(d) || length == 0 || length > 2048 || !user(d, (int)file, p))
-                return 0;
-            char cnf[2049];
-            memcpy(cnf, p, length);
-            cnf[length] = 0;
-            char* name = strstr(cnf, "cdrom:");
-            if (!name)
-                return 0;
-            name += 6;
-            while (*name == '\\' || *name == '/')
-                name++;
-            unsigned k = 0;
-            while (name[k] && name[k] != ';' && name[k] != '\r' && name[k] != '\n' && k < 31) {
-                out[k] = name[k];
-                k++;
-            }
-            out[k] = 0;
-            return k != 0;
+            *file = u32(dir + at + 2);
+            *length = u32(dir + at + 10);
+            return *file < (unsigned)discSectorCount(d);
         }
     }
     return 0;
+}
+static int boot(CdDisc* d, char out[32]) {
+    uint8_t p[2048];
+    uint32_t file, length;
+    if (!rootFile(d, "SYSTEM.CNF", &file, &length) || length == 0 || length > 2048 || !user(d, (int)file, p))
+        return 0;
+    char cnf[2049];
+    memcpy(cnf, p, length);
+    cnf[length] = 0;
+    char* name = strstr(cnf, "cdrom:");
+    if (!name)
+        return 0;
+    name += 6;
+    while (*name == '\\' || *name == '/')
+        name++;
+    unsigned k = 0;
+    while (name[k] && name[k] != ';' && name[k] != '\r' && name[k] != '\n' && k < 31) {
+        out[k] = name[k];
+        k++;
+    }
+    out[k] = 0;
+    return k != 0;
 }
 int discIsJapanese(CdDisc* d) {
     char name[32];
@@ -108,7 +117,10 @@ static int perfectWorksIndex(const CdImageInfo* info, const uint8_t* table, cons
 /* 737's Chinese translation of the Japanese release (J2C 1.21: a PPF 2.0 patch a disc, made for SLPS-01160/01161)
  * keeps code of its own in file-table entries 280 to 360, which the retail discs leave empty and which read as entries
  * past the image's end. Measured on both patched images; identified whole, as Atelier's are. As a game disc their data
- * plays on the port's code (their code changes do not apply). Their font is not 01/06 (gametext_disc.c reads it). */
+ * plays on the port's code (their code changes do not apply). Their font is not 01/06 (gametext_disc.c reads it).
+ * Disc 1 boots a start menu of the patch's own (a new SLPS_011.60, 262144 bytes at the image's end), which loads
+ * cdrom:\OMEGA___.__;1: the release's executable under another name, in its place, patched in 684 bytes (J2C_EXE). */
+#define J2C_EXE "OMEGA___.__"
 static int j2cIndex(const CdImageInfo* info, const uint8_t* table, const uint8_t* dirs) {
     static const struct { int disc, sectors; uint32_t fileCrc, dirCrc; } editions[] = {
         {1, 305357, 0x915933a2, 0xcb8f1e5b}, {2, 310344, 0x225ad46b, 0x66a39725},
@@ -180,6 +192,7 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
                 megera = 1;
             } else
                 problem = "The boot executable does not match a supported US/JP Xenogears disc identity.";
+            strcpy(found.exe, found.boot);
         }
     }
     for (int i = 0; !problem && i < 16; i++)
@@ -221,6 +234,7 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
             memset(table + 280 * 7, 0, 81 * 7);
             found.j2cChinese = 1;
             found.mod = "737's Chinese translation (J2C 1.21)";
+            if (found.disc == 1) strcpy(found.exe, J2C_EXE);
         }
         int count = 0;
         for (; count < CD_FILE_TABLE_BYTES / 7; count++) {
@@ -249,6 +263,28 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
         return error(why, size, problem);
     *info = found;
     return 1;
+}
+/* The tables the disc's game executable (CdImageInfo.exe) embeds, which the kernel keeps (cd/boot.c): the file
+ * table at +0x804 (CD_FILE_TABLE_BYTES) and the directory table at +0x8804 (CD_EXE_DIRECTORY_BYTES). */
+int cdReadExeTables(CdDisc* d, uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_EXE_DIRECTORY_BYTES]) {
+    enum { TABLE_AT = 0x804, DIRS_AT = 0x8804, END = DIRS_AT + CD_EXE_DIRECTORY_BYTES, SECTORS = (END + 2047) / 2048 };
+    CdImageInfo info;
+    char why[256];
+    uint32_t file = 0, length = 0;
+    uint8_t* index = malloc(CD_FILE_TABLE_BYTES + CD_DIRECTORY_BYTES);
+    uint8_t* exe = malloc((size_t)SECTORS * 2048);
+    int ok = index != NULL && exe != NULL &&
+             cdReadImageIndex(d, 0, &info, index, index + CD_FILE_TABLE_BYTES, why, sizeof why) &&
+             rootFile(d, info.exe, &file, &length) && length >= END;
+    for (int i = 0; ok && i < SECTORS; i++)
+        ok = user(d, (int)file + i, exe + 2048 * i);
+    if (ok) {
+        memcpy(table, exe + TABLE_AT, CD_FILE_TABLE_BYTES);
+        memcpy(dirs, exe + DIRS_AT, CD_EXE_DIRECTORY_BYTES);
+    }
+    free(index);
+    free(exe);
+    return ok;
 }
 static int verifyAs(const char* path, int textSource, CdImageInfo* info, char* why, size_t size) {
     memset(info, 0, sizeof(*info));

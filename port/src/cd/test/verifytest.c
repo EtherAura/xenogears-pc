@@ -99,6 +99,34 @@ int main(int argc, char** argv) {
         CHECK(cdVerifyImage(paths[i], &info[0], why, sizeof why));
         CHECK(info[0].disc == 1 + (i & 1) && info[0].entries == 1 && info[0].sectors == 80);
         CHECK(!strcmp(info[0].region, i < 2 ? "US" : "JP"));
+        CHECK(!strcmp(info[0].exe, info[0].boot)); /* the release boots the game's executable */
+    }
+    /* The tables the game executable embeds (cdReadExeTables, cd/boot.c): none without the file in the ISO root,
+     * then its +0x804 and +0x8804, read through the root's record for the boot file. */
+    {
+        uint8_t table[CD_FILE_TABLE_BYTES], dirs[CD_EXE_DIRECTORY_BYTES];
+        fixture(1, 0);
+        CHECK(save(paths[0]));
+        CdDisc* d = discOpen(paths[0]);
+        CHECK(d != NULL && !cdReadExeTables(d, table, dirs));
+        discClose(d);
+        uint8_t* rec = sector(44) + 46;
+        rec[0] = 48;
+        put32(rec + 2, 50);
+        put32(rec + 10, 0x8884);
+        rec[32] = 13;
+        memcpy(rec + 33, "SLUS_006.64;1", 13);
+        for (int o = 0x804; o < 0x8884; o++) sector(50 + o / 2048)[o % 2048] = (uint8_t)(o * 7 + 3);
+        CHECK(save(paths[0]));
+        d = discOpen(paths[0]);
+        CHECK(d != NULL && cdReadExeTables(d, table, dirs));
+        discClose(d);
+        int same = 1;
+        for (int o = 0; o < CD_FILE_TABLE_BYTES; o++) same &= table[o] == (uint8_t)((o + 0x804) * 7 + 3);
+        for (int o = 0; o < CD_EXE_DIRECTORY_BYTES; o++) same &= dirs[o] == (uint8_t)((o + 0x8804) * 7 + 3);
+        CHECK(same);
+        fixture(1, 0);
+        CHECK(save(paths[0]));
     }
     CHECK(cdVerifyPair(paths[0], paths[1], "US", info, why, sizeof why));
     CHECK(cdVerifyPair(paths[1], paths[0], "US", info, why, sizeof why));
@@ -286,6 +314,22 @@ int main(int argc, char** argv) {
         CHECK(info[0].mod != NULL);
         CHECK(cdVerifyImage(path, &info[0], why, sizeof why) && info[0].mod != NULL &&
               (pw ? info[0].perfectWorks : j2c ? info[0].j2cChinese : info[0].atelierFrench));
+        if (j2c) {
+            /* Disc 1 boots the patch's menu, which loads the game from OMEGA___.__; both discs' executables point
+             * the font (01/06) at the patch's own, their sectors at the release's (xg-fnkw). */
+            CHECK(!strcmp(info[0].exe, info[0].disc == 1 ? "OMEGA___.__" : "SLPS_011.61"));
+            uint8_t* table = malloc(CD_FILE_TABLE_BYTES);
+            uint8_t* index = malloc(CD_FILE_TABLE_BYTES + CD_DIRECTORY_BYTES);
+            uint8_t dirs[CD_EXE_DIRECTORY_BYTES];
+            CdDisc* d = discOpen(path);
+            CHECK(d != NULL && table != NULL && index != NULL && cdReadExeTables(d, table, dirs));
+            CHECK(cdReadImageIndex(d, 0, &info[1], index, index + CD_FILE_TABLE_BYTES, why, sizeof why));
+            unsigned font = (unsigned)(dirs[2] | dirs[3] << 8) - 1 + 6 - 1;
+            CHECK(!memcmp(dirs, index + CD_FILE_TABLE_BYTES, 0x7A) && memcmp(table + 7 * font, index + 7 * font, 7));
+            discClose(d);
+            free(table);
+            free(index);
+        }
     }
 
     /* discLastError is each thread's own (xg-89ft.38): a probe thread's failed

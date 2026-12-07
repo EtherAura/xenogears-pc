@@ -3,18 +3,23 @@
  * and directory table (US SLUS_006.69 differs from disc 1's SLUS_006.64 only
  * there; main's discFileTable and discDirectoryTable), and the kernel uses the embedded
  * copy (initCDAndFileSystem in CD mode never reads them from the disc). The
- * PC links disc 1's executable, so when the run starts on another disc the
- * tables come from that disc's own sectors, as the game itself reloads them
- * after a disc change (the menu's checkInsertedDisc): the ID sector at LBA
- * 0x17 ("DS0n_XENOGEARS"), the file table at LBA 0x18 (0x8000 bytes) and the
- * directory table at LBA 0x28 (0x7A bytes). kernelMain passes its tables
- * (PLATFORM_PC) just before initCDAndFileSystem.
+ * PC takes main's data from the image it starts with (system/gamedata.c), so
+ * when the run starts on another disc the tables come from that disc: the ID
+ * sector at LBA 0x17 ("DS0n_XENOGEARS"), the file table at LBA 0x18 (0x8000
+ * bytes) and the directory table at LBA 0x28 (0x7A bytes), as the game itself
+ * reloads them after a disc change (the menu's checkInsertedDisc), and then
+ * every whole entry of the tables the disc's executable embeds over them
+ * (cdReadExeTables), as booting that executable gives. On the retail discs the
+ * two are the same (measured: all four, but for the table's last byte, past
+ * its last whole entry); 737's Chinese executables point the font (01/06)
+ * and a few files at the patch's own, its sectors at the release's.
+ * kernelMain passes its tables (PLATFORM_PC) just before initCDAndFileSystem.
  */
 
 #include <stdio.h>
 #include <string.h>
 
-#include "cd.h"
+#include "cd_internal.h"
 #include "../system/savestate.h"
 #include "pc_host.h"
 
@@ -67,6 +72,11 @@ void cdBootTables(uint8_t* fileTable, uint16_t* directoryTable) {
     if (!readUser(0x18, table, sizeof table) || !readUser(0x28, dirs, sizeof dirs)) {
         fprintf(stderr, "cd: cannot read disc %d's file tables\n", disc);
         return;
+    }
+    static unsigned char exeTable[CD_FILE_TABLE_BYTES], exeDirs[CD_EXE_DIRECTORY_BYTES];
+    if (driveExeTables(exeTable, exeDirs)) {
+        memcpy(table, exeTable, sizeof table / 7 * 7);
+        memcpy(dirs, exeDirs, sizeof dirs);
     }
     memcpy(fileTable, table, sizeof table);
     memcpy(directoryTable, dirs, sizeof dirs);

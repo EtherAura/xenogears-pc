@@ -289,7 +289,11 @@ void executeItem(u8 entity) {
     executeAbilitySub0(mask, entity);
     performAttackSub2();
     performItemOnTargets(entity, mask, battleVar2->m2E6_menuSelection);
+#ifdef PLATFORM_PC
+    if (!(battleEffectBF.m0_flags & 0x8000) && !pcCheatFree(PC_CHEAT_KEEP_ITEMS, entity)) { /* cheats (off by default) */
+#else
     if (!(battleEffectBF.m0_flags & 0x8000)) {
+#endif
         if (--battleEffectBF.m12_counts[selectedItemRow * 2 + selectedItemColumn] == 0) {
             battleEffectBF.m42_ids[selectedItemRow * 2 + selectedItemColumn] = 0;
         }
@@ -794,6 +798,9 @@ u8 useGearSpecial(u8 entity, u8 slot) {
         gearSpecialMenuHideWindows(1);
         battleVar1->mC6_isTargetSelectionCursorVisible = 1;
         if (abilitySelectTarget(id, entity, 0) != 0) {
+#ifdef PLATFORM_PC
+            if (pcCheatFree(PC_CHEAT_INFINITE_FUEL, entity)) cost = 0; /* cheats (off by default) */
+#endif
             battleEntities.m0_entities[entity].mA4_gear.m38_fuel -= cost;
             result = 1;
         } else {

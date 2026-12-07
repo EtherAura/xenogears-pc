@@ -100,6 +100,10 @@ const char* gtImagePath(const GtImage* image);
 const char* gtImageRegion(const GtImage* image); /* "US" or "JP" */
 int gtImageAtelierFrench(const GtImage* image);
 int gtImageJ2cChinese(const GtImage* image); /* 737's Chinese patch (cd/verify.c) */
+/* 737's Chinese patch prints every world map configuration's place names from the kernel bundle's 25th member (its
+ * hook at 0x80018100 in 00/02 swaps worldmapFile1Buffer_1C's table for it; the world files keep the Japanese), so
+ * that member is no kernel table there. */
+#define GT_J2C_WORLD_MEMBER 25
 int gtImageMegeraRussian(const GtImage* image); /* Megera's Russian discs (cd/verify.c) */
 uint64_t gtImageIdentity(GtImage* image); /* release, disc, file table, directories and font: a copy has the same */
 int gtImageDisc(const GtImage* image);           /* 1 or 2 */

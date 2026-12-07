@@ -6888,6 +6888,13 @@ msgstr ""
 "sont pas conservées dans les résultats."
 
 #: port/src/ui/gauntlet.cpp
+msgid ""
+"A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record."
+msgstr ""
+"Une triche est activée (F1 > Combats > Triches) : une série réussie n'est "
+"pas conservée dans les résultats."
+
+#: port/src/ui/gauntlet.cpp
 msgid "When you leave the gauntlet, play resumes where you were."
 msgstr "Quand vous quittez la série, le jeu reprend là où vous étiez."
 
@@ -7988,6 +7995,34 @@ msgstr "Infos des ennemis"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Retry lost battles"
 msgstr "Rejouer un combat perdu"
+
+#: port/src/ui/options.cpp
+msgid "Invincible party"
+msgstr "Équipe invincible"
+
+#: port/src/ui/options.cpp
+msgid "Infinite EP"
+msgstr "EP infinis"
+
+#: port/src/ui/options.cpp
+msgid "Infinite Gear fuel"
+msgstr "Carburant infini"
+
+#: port/src/ui/options.cpp
+msgid "Items not used up"
+msgstr "Objets non consommés"
+
+#: port/src/ui/options.cpp
+msgid "One-hit kills"
+msgstr "K.O. en un coup"
+
+#: port/src/ui/options.cpp
+msgid "Random battles"
+msgstr "Combats aléatoires"
+
+#: port/src/ui/options.cpp
+msgid "All battles"
+msgstr "Tous les combats"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Text speed"
@@ -11366,6 +11401,56 @@ msgstr ""
 "censé perdre restent tels quels. Une difficulté modifiée ici avant de "
 "choisir s'applique au nouvel essai."
 
+#: port/src/ui/options.cpp
+msgid ""
+"Party members take no damage in battle, on foot or in a Gear, and no status "
+"knocks them out. Damage numbers still show. Story battles you are meant to "
+"lose stay as they are. Off: the original."
+msgstr ""
+"Les membres de l'équipe ne subissent aucun dégât en combat, à pied ou en "
+"Gear, et aucun statut ne les met K.O. Les chiffres de dégâts s'affichent "
+"toujours. Les combats de l'histoire que vous êtes censé perdre restent tels "
+"quels. Désactivé : comme à l'origine."
+
+#: port/src/ui/options.cpp
+msgid ""
+"The party's EP is full in every battle, and Ethers and abilities cost none. "
+"Enemies cannot drain it. Off: the original."
+msgstr ""
+"Les EP de l'équipe sont au maximum à chaque combat, et les Ethers et les "
+"capacités ne coûtent rien. Les ennemis ne peuvent pas les drainer. "
+"Désactivé : comme à l'origine."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Gears start every battle with a full tank, and attacks and Gear abilities "
+"use no fuel. Enemies cannot drain it. Off: the original."
+msgstr ""
+"Les Gears commencent chaque combat avec le plein, et les attaques et les "
+"capacités des Gears ne consomment pas de carburant. Les ennemis ne peuvent "
+"pas le drainer. Désactivé : comme à l'origine."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Items used in battle or from the menu stay in your inventory. Off: the "
+"original."
+msgstr ""
+"Les objets utilisés en combat ou depuis le menu restent dans votre "
+"inventaire. Désactivé : comme à l'origine."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Any hit from the party that does damage defeats the enemy. Random battles: "
+"only the encounters the encounter rate controls. All battles: bosses and "
+"story fights too. Story battles you are meant to lose stay as they are. "
+"Off: the original."
+msgstr ""
+"Tout coup de l'équipe qui inflige des dégâts vainc l'ennemi. Combats "
+"aléatoires : seulement les rencontres que régit le taux de rencontres. Tous "
+"les combats : les boss et les combats de l'histoire aussi. Les combats de "
+"l'histoire que vous êtes censé perdre restent tels quels. Désactivé : comme "
+"à l'origine."
+
 #: port/src/ui/sections.cpp
 msgid ""
 "Select, pressed and released on its own, opens and closes a window in the "
@@ -11481,6 +11566,22 @@ msgstr "Récompenses par défaut"
 #: port/src/ui/sections.cpp
 msgid "Every reward multiplier at 100%%."
 msgstr "Tous les multiplicateurs de récompenses à 100 %%."
+
+#: port/src/ui/sections.cpp
+msgid "Cheats"
+msgstr "Triches"
+
+#: port/src/ui/sections.cpp
+msgid "Turn cheats off"
+msgstr "Désactiver les triches"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Cheats apply to the party in battle, and never in a versus match. Online, "
+"both players use the host's."
+msgstr ""
+"Les triches s'appliquent à l'équipe en combat, et jamais en combat versus. "
+"En ligne, les deux joueurs utilisent celles de l'hôte."
 
 #: port/src/ui/sections.cpp
 msgid ""

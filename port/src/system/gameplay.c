@@ -189,6 +189,49 @@ void pcGameplaySetBattleClass(int cls) {
     pendingRandomConfig = -1;
 }
 
+/* Cheats (F1 > Battles > Cheats, each off by default; GitHub #13,
+ * xg-htn.35.170). The battle applies them (port/src/game/battle/cheats.c),
+ * the field menu its items (src/menu/m_801D9F98.c). Online both sides play
+ * the host's (netplay.c logicList). One-hit kills cover random battles (the
+ * class above) or every battle. */
+static const char* const cheatKeys[PC_CHEAT_COUNT] = {
+    "cheat_invincible", "cheat_infinite_ep", "cheat_infinite_fuel", "cheat_keep_items", "cheat_one_hit_kills"};
+static const char* const cheatDescriptions[PC_CHEAT_COUNT] = {
+    "1: party HP (on foot and in Gears) never drops in battle, and no status knocks a member out; 0 (default): off",
+    "1: party EP full in every battle and no Ether or ability costs any; 0 (default): off",
+    "1: Gear fuel full in every battle and no Gear attack or ability uses any; 0 (default): off",
+    "1: items used in battle or from the menu are not used up; 0 (default): off",
+    "0 (default): off; 1: in random battles, any party hit that does damage defeats the enemy; 2: in every battle"};
+
+const char* pcGameplayCheatKey(int cheat) {
+    return cheat >= 0 && cheat < PC_CHEAT_COUNT ? cheatKeys[cheat] : NULL;
+}
+
+int pcGameplayCheatSetting(int cheat) {
+    const char* key = pcGameplayCheatKey(cheat);
+    int value;
+    if (key == NULL) return 0;
+    if (cheat != PC_CHEAT_ONE_HIT_KILLS) return settingsBool(key, 0) != 0;
+    value = settingsInt(key, GAMEPLAY_ONE_HIT_OFF);
+    return value < GAMEPLAY_ONE_HIT_OFF ? GAMEPLAY_ONE_HIT_OFF : value > GAMEPLAY_ONE_HIT_ALL ? GAMEPLAY_ONE_HIT_ALL : value;
+}
+
+void pcGameplaySetCheat(int cheat, int value) {
+    const char* key = pcGameplayCheatKey(cheat);
+    if (key == NULL) return;
+    if (cheat != PC_CHEAT_ONE_HIT_KILLS) value = value != 0;
+    else value = value < GAMEPLAY_ONE_HIT_OFF ? GAMEPLAY_ONE_HIT_OFF : value > GAMEPLAY_ONE_HIT_ALL ? GAMEPLAY_ONE_HIT_ALL : value;
+    settingsDescribe(key, cheatDescriptions[cheat]);
+    settingsSetInt(key, value);
+    settingsSave();
+}
+
+int pcGameplayCheat(int cheat) {
+    int value = pcGameplayCheatSetting(cheat);
+    if (cheat != PC_CHEAT_ONE_HIT_KILLS) return value;
+    return value == GAMEPLAY_ONE_HIT_ALL || (value == GAMEPLAY_ONE_HIT_RANDOM && battleClass == GAMEPLAY_BATTLE_RANDOM);
+}
+
 static unsigned int rewardScaled(unsigned int amount, int reward) {
     if (battleClass != GAMEPLAY_BATTLE_RANDOM) reward += GAMEPLAY_REWARD_SCRIPTED_EXP;
     int percent = pcGameplayRewardMultiplier(reward);

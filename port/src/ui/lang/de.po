@@ -6849,6 +6849,13 @@ msgstr ""
 "abgeschlossenen Durchgänge werden nicht als Rekorde gespeichert."
 
 #: port/src/ui/gauntlet.cpp
+msgid ""
+"A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record."
+msgstr ""
+"Ein Cheat ist an (F1 > Kämpfe > Cheats): Ein abgeschlossener Durchgang wird "
+"nicht als Rekord gespeichert."
+
+#: port/src/ui/gauntlet.cpp
 msgid "When you leave the gauntlet, play resumes where you were."
 msgstr ""
 "Wenn du den Boss-Rush verlässt, geht das Spiel dort weiter, wo du warst."
@@ -7951,6 +7958,34 @@ msgstr "Gegnerinfo"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Retry lost battles"
 msgstr "Kampfwiederholung"
+
+#: port/src/ui/options.cpp
+msgid "Invincible party"
+msgstr "Unverwundbare Gruppe"
+
+#: port/src/ui/options.cpp
+msgid "Infinite EP"
+msgstr "Unbegrenzte EP"
+
+#: port/src/ui/options.cpp
+msgid "Infinite Gear fuel"
+msgstr "Unbegrenztes Gear-Fuel"
+
+#: port/src/ui/options.cpp
+msgid "Items not used up"
+msgstr "Gegenstände behalten"
+
+#: port/src/ui/options.cpp
+msgid "One-hit kills"
+msgstr "Ein-Treffer-K.o."
+
+#: port/src/ui/options.cpp
+msgid "Random battles"
+msgstr "Zufallskämpfe"
+
+#: port/src/ui/options.cpp
+msgid "All battles"
+msgstr "Alle Kämpfe"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Text speed"
@@ -11287,6 +11322,54 @@ msgstr ""
 "wie sie sind. Eine hier geänderte Schwierigkeit gilt für den Neuversuch, "
 "wenn du sie vor deiner Wahl änderst."
 
+#: port/src/ui/options.cpp
+msgid ""
+"Party members take no damage in battle, on foot or in a Gear, and no status "
+"knocks them out. Damage numbers still show. Story battles you are meant to "
+"lose stay as they are. Off: the original."
+msgstr ""
+"Gruppenmitglieder erleiden im Kampf keinen Schaden, weder zu Fuß noch im "
+"Gear, und kein Status setzt sie außer Gefecht. Schadenszahlen werden "
+"weiterhin angezeigt. Story-Kämpfe, die du verlieren sollst, bleiben, wie "
+"sie sind. Aus: das Original."
+
+#: port/src/ui/options.cpp
+msgid ""
+"The party's EP is full in every battle, and Ethers and abilities cost none. "
+"Enemies cannot drain it. Off: the original."
+msgstr ""
+"Die EP der Gruppe sind in jedem Kampf voll, und Ether und Fähigkeiten "
+"kosten nichts. Gegner können sie nicht entziehen. Aus: das Original."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Gears start every battle with a full tank, and attacks and Gear abilities "
+"use no fuel. Enemies cannot drain it. Off: the original."
+msgstr ""
+"Gears beginnen jeden Kampf mit vollem Tank, und Angriffe und "
+"Gear-Fähigkeiten verbrauchen kein Fuel. Gegner können es nicht entziehen. "
+"Aus: das Original."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Items used in battle or from the menu stay in your inventory. Off: the "
+"original."
+msgstr ""
+"Im Kampf oder im Menü benutzte Gegenstände bleiben in deinem Inventar. Aus: "
+"das Original."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Any hit from the party that does damage defeats the enemy. Random battles: "
+"only the encounters the encounter rate controls. All battles: bosses and "
+"story fights too. Story battles you are meant to lose stay as they are. "
+"Off: the original."
+msgstr ""
+"Jeder Treffer der Gruppe, der Schaden macht, besiegt den Gegner. "
+"Zufallskämpfe: nur die Begegnungen, die die Begegnungsrate steuert. Alle "
+"Kämpfe: auch Bosse und Kämpfe der Handlung. Story-Kämpfe, die du verlieren "
+"sollst, bleiben, wie sie sind. Aus: das Original."
+
 #: port/src/ui/sections.cpp
 msgid ""
 "Select, pressed and released on its own, opens and closes a window in the "
@@ -11400,6 +11483,22 @@ msgstr "Belohnung zurücksetzen"
 #: port/src/ui/sections.cpp
 msgid "Every reward multiplier at 100%%."
 msgstr "Alle Belohnungs-Multiplikatoren auf 100%%."
+
+#: port/src/ui/sections.cpp
+msgid "Cheats"
+msgstr "Cheats"
+
+#: port/src/ui/sections.cpp
+msgid "Turn cheats off"
+msgstr "Cheats ausschalten"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Cheats apply to the party in battle, and never in a versus match. Online, "
+"both players use the host's."
+msgstr ""
+"Cheats gelten für die Gruppe im Kampf und nie in einem Versus-Kampf. Online "
+"gelten für beide Spieler die Cheats des Hosts."
 
 #: port/src/ui/sections.cpp
 msgid ""

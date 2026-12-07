@@ -17,6 +17,10 @@ enum { CD_FILE_TABLE_BYTES = 32768, CD_DIRECTORY_BYTES = 2048 };
  * recognized non-file data in otherwise unused slots. */
 int cdReadImageIndex(CdDisc* disc, int textSource, CdImageInfo* info, uint8_t table[CD_FILE_TABLE_BYTES],
                      uint8_t dirs[CD_DIRECTORY_BYTES], char* why, size_t size);
+/* The file and directory tables the disc's game executable embeds (CdImageInfo.exe; cd/boot.c), as the kernel
+ * keeps them: 1 when the disc verifies and they are read. */
+enum { CD_EXE_DIRECTORY_BYTES = 0x80 };
+int cdReadExeTables(CdDisc* disc, uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_EXE_DIRECTORY_BYTES]);
 
 CdDisc* discOpen(const char* path);
 int discIsJapanese(CdDisc* disc);
@@ -110,6 +114,9 @@ const uint8_t* driveCurrentSector(void);
 void driveFlush(void);
 
 uint8_t driveMode(void);
+
+/* cdReadExeTables of the disc in the drive (0 without one, or in a build without verify.c). */
+int driveExeTables(uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_EXE_DIRECTORY_BYTES]);
 
 /* ---- libcd.c: LIBCD's interrupt handler ---- */
 

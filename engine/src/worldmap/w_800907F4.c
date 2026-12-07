@@ -61,6 +61,9 @@ extern VECTOR worldmapGridInputPosition;
 extern s32 worldmapMatrixMode;
 extern s16 worldmapExitVar0;
 extern u8* worldmapFile1Buffer_1C;                      /* Noah: worldmapFile1Buffer_1C (text bundle) */
+#include "pc_gametext.h"
+/* 737's Chinese discs print the place names from a table of their own. */
+#define WORLD_PLACE_TEXTS pcGameTextWorldPlaces(worldmapFile1Buffer_1C)
 extern sWorldmapRenderingStruct* pCurrentWorldmapRenderingStruct;
 extern s32 worldmapOddOrEven;
 extern s16 worldmapExitVar1;
@@ -1420,7 +1423,7 @@ s32 worldmap_taskExit_update(s32 index) {
     case 0:
         if (worldmapExitVar0 != -1) {
             resetDialogWindow18(&worldmapExitDialogWindow);
-            addDialogWindowsToOTSub2(&worldmapExitDialogWindow, getDialogParamPointer(worldmapFile1Buffer_1C, worldmapExitVar0));
+            addDialogWindowsToOTSub2(&worldmapExitDialogWindow, getDialogParamPointer(WORLD_PLACE_TEXTS, worldmapExitVar0));
             p->m20_subState = 1;
             p->m50 = worldmapExitVar0;
         }
@@ -1431,7 +1434,7 @@ s32 worldmap_taskExit_update(s32 index) {
             p->m20_subState = 0;
         } else if (worldmapExitVar0 != p->m50) {
             resetDialogWindow18(&worldmapExitDialogWindow);
-            addDialogWindowsToOTSub2(&worldmapExitDialogWindow, getDialogParamPointer(worldmapFile1Buffer_1C, worldmapExitVar0));
+            addDialogWindowsToOTSub2(&worldmapExitDialogWindow, getDialogParamPointer(WORLD_PLACE_TEXTS, worldmapExitVar0));
             p->m50 = worldmapExitVar0;
         }
         break;
@@ -1491,7 +1494,7 @@ s32 worldmap_taskInfoDialog_update(s32 index) {
     case 0:
         if (worldmapExitVar1 != -1) {
             resetDialogWindow18(&worldmapInfoDialogWindow);
-            addDialogWindowsToOTSub2(&worldmapInfoDialogWindow, getDialogParamPointer(worldmapFile1Buffer_1C, worldmapExitVar1));
+            addDialogWindowsToOTSub2(&worldmapInfoDialogWindow, getDialogParamPointer(WORLD_PLACE_TEXTS, worldmapExitVar1));
             p->m20_subState = 1;
             p->m50 = worldmapExitVar1;
         }
@@ -1502,7 +1505,7 @@ s32 worldmap_taskInfoDialog_update(s32 index) {
             p->m20_subState = 0;
         } else if (worldmapExitVar1 != p->m50) {
             resetDialogWindow18(&worldmapInfoDialogWindow);
-            addDialogWindowsToOTSub2(&worldmapInfoDialogWindow, getDialogParamPointer(worldmapFile1Buffer_1C, worldmapExitVar1));
+            addDialogWindowsToOTSub2(&worldmapInfoDialogWindow, getDialogParamPointer(WORLD_PLACE_TEXTS, worldmapExitVar1));
             p->m50 = worldmapExitVar1;
         }
         break;

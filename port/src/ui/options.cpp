@@ -1243,6 +1243,28 @@ std::vector<Spec>& table() {
         .describe({N_("When the party falls in a battle that would end the game, choose Retry to fight it again from its "
                       "start, with the items, HP and Gears you had. Story battles you are meant to lose stay as they are. "
                       "Difficulty changed here before you choose applies to the retry.")});
+    // Cheats (gameplay.c, port/src/game/battle/cheats.c): four on/off, one-hit kills by battle class.
+    static const char* const cheatNames[] = {N_("Invincible party"), N_("Infinite EP"), N_("Infinite Gear fuel"),
+                                              N_("Items not used up"), N_("One-hit kills")};
+    static const char* const cheatHelp[] = {
+        N_("Party members take no damage in battle, on foot or in a Gear, and no status knocks them out. Damage "
+           "numbers still show. Story battles you are meant to lose stay as they are. Off: the original."),
+        N_("The party's EP is full in every battle, and Ethers and abilities cost none. Enemies cannot drain it. "
+           "Off: the original."),
+        N_("Gears start every battle with a full tank, and attacks and Gear abilities use no fuel. Enemies cannot "
+           "drain it. Off: the original."),
+        N_("Items used in battle or from the menu stay in your inventory. Off: the original."),
+        N_("Any hit from the party that does damage defeats the enemy. Random battles: only the encounters the "
+           "encounter rate controls. All battles: bosses and story fights too. Story battles you are meant to lose "
+           "stay as they are. Off: the original.")};
+    static const char* const oneHitNames[] = {N_("Off"), N_("Random battles"), N_("All battles")};
+    for (int cheat = 0; cheat < PC_CHEAT_COUNT && cheat < 5; cheat++) {
+        bool oneHit = cheat == PC_CHEAT_ONE_HIT_KILLS;
+        Spec& s = add(pcGameplayCheatKey(cheat), cheatNames[cheat], [](int a) { return pcGameplayCheatSetting(a); },
+                      [](int a, int v) { pcGameplaySetCheat(a, v); }, 0, oneHit ? oneHitNames : offOn, oneHit ? 3 : 2);
+        s.arg = cheat;
+        s.describe({cheatHelp[cheat]});
+    }
     add("text_speed", N_("Text speed"), [](int) { return pcGameplayTextSpeed(); },
         [](int, int v) { pcGameplaySetTextSpeed(v); }, 1, speedNames, 6, speedValues)
         .describe({N_("How fast dialogue appears. Pauses stay. Timed and slow text, such as lines that close by "
@@ -2362,6 +2384,11 @@ constexpr PresetValue faithfulValues[] = {
     {"deathblow_learning", 100, nullptr},
     {"enemy_info", 0, nullptr},
     {"battle_retry", 0, nullptr},
+    {"cheat_invincible", 0, nullptr},
+    {"cheat_infinite_ep", 0, nullptr},
+    {"cheat_infinite_fuel", 0, nullptr},
+    {"cheat_keep_items", 0, nullptr},
+    {"cheat_one_hit_kills", 0, nullptr},
     {"text_speed", 1, nullptr},
     {"text_hold_fast", 0, nullptr},
     {"text_auto_advance", 0, nullptr},
@@ -2526,6 +2553,11 @@ constexpr PresetValue enhancedValues[] = {
     {"deathblow_learning", 100, nullptr},
     {"enemy_info", 1, nullptr},
     {"battle_retry", 1, nullptr},
+    {"cheat_invincible", 0, nullptr},
+    {"cheat_infinite_ep", 0, nullptr},
+    {"cheat_infinite_fuel", 0, nullptr},
+    {"cheat_keep_items", 0, nullptr},
+    {"cheat_one_hit_kills", 0, nullptr},
     {"text_speed", 1, nullptr},
     {"text_hold_fast", 0, nullptr},
     {"text_auto_advance", 0, nullptr},

@@ -13,6 +13,7 @@
 #include "main/dialog.h"
 #include "main/debug_font.h"
 #include "battle/battle.h"
+#include "pc_gameplay.h"
 #include "pc_perfectworks.h"
 #include "pc_pwbattle.h"
 
@@ -277,6 +278,7 @@ void performAutoPartyMemberTurn(u8 arg0) {
         break;
     case 2:
         if (BATTLE_FOOT_COMMANDS(arg0)[cmd[1] + 0x16].m13_cost <= battleEntities.m0_entities[arg0].m0_base.m50_MP) {
+            if (!pcCheatFree(PC_CHEAT_INFINITE_EP, arg0)) /* cheats (off by default) */
             battleEntities.m0_entities[arg0].m0_base.m50_MP -= BATTLE_FOOT_COMMANDS(arg0)[cmd[1] + 0x16].m13_cost;
             battleVar2->m2E6_menuSelection = cmd[1];
             executeAbility(arg0);
@@ -1578,6 +1580,7 @@ s32 handleGearMenuSelectEnemy(u8 arg0) {
             }
             battleVar2->m2E4_deathblowCompleted = updateGearDeathblowComboInput(count - 1, arg0) == 0;
             performAttack(arg0, count);
+            if (!pcCheatFree(PC_CHEAT_INFINITE_FUEL, arg0)) /* cheats (off by default) */
             battleEntities.m0_entities[arg0].mA4_gear.m38_fuel -= D_800D2C0A.m0_fuelCosts[battleVar2->m2DC_attackIndex];
             updateGearHudFuel(arg0);
             battleVar2->m2E7_gearAttackCount++;

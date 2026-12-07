@@ -448,12 +448,26 @@ void dialogSpecialCase9AndA_2(DialogWindow18* p, u8* str) {
     p->m10_flags |= 0x80;
 }
 
+/* The font is 737's Chinese patch's, 13 bytes a glyph (pc_gametext.h): a
+ * glyph is where the lookup's * 22 and 0x1600 (256 glyphs a lead page) are
+ * * 13 and 0xD00, unpacked into rows as the patch's printer unpacked it. */
+static s32 pcPackedFont(void) {
+    return pcFontPacked(dialogFontVar0, dialogFontVar4, dialogFontVar1);
+}
+static const u16* pcPackedGlyph(u16 type, u16 id, u16 rows[11]) {
+    pcFontUnpackGlyph(type == 0 ? dialogFontVarPtr2 + (id - dialogFontVar1) * 13
+                                : dialogFontVarPtr2 + id * 13 + dialogFontVar4 + (type - dialogFontVar0) * 0xD00,
+                      rows);
+    return rows;
+}
+
 /* The glyph printDialogCharacter draws for (type, id), for the proportional
- * print (pcGameTextPrint: a pack's opt-in). */
-static const u16* pcDialogGlyph(u16 type, u16 id) {
+ * print (pcGameTextPrint: a pack's opt-in); a packed font's in rows. */
+static const u16* pcDialogGlyph(u16 type, u16 id, u16 rows[11]) {
     if (type == 0xFF && id >= 0xC0 && pcTextGlyph != NULL) return pcTextGlyph;
-    if (type == 0) return (u16*)(dialogFontVarPtr2 + (id - dialogFontVar1) * 22);
     if (type == 0xFF && id == 0xFF) return crossedBoxGlyph;
+    if (pcPackedFont()) return pcPackedGlyph(type, id, rows);
+    if (type == 0) return (u16*)(dialogFontVarPtr2 + (id - dialogFontVar1) * 22);
     return (u16*)(dialogFontVarPtr2 + id * 22 + dialogFontVar4 + (type - dialogFontVar0) * 0x1600);
 }
 
@@ -702,7 +716,8 @@ void updateDialogTextImage(DialogWindow18* p) {
             if (pcGameTextProportionalOn) {
                 /* a pack's text printing proportionally (its opt-in; off: never asked) */
                 s16 was = p->m0_cursorX;
-                s32 r = pcGameTextPrint(p, pcPadIsGlyph(c, id) ? NULL : pcDialogGlyph(c, id), w,
+                u16 rows[11];
+                s32 r = pcGameTextPrint(p, pcPadIsGlyph(c, id) ? NULL : pcDialogGlyph(c, id, rows), w,
                                         p->m2C_inRamDialogTextImage, p->m12_widthPadded,
                                         p->m28_perLineBuffer[p->m2_cursorLine].m5A_oddLine, &p->m0_cursorX,
                                         pcWidth);
@@ -1048,6 +1063,7 @@ u16 getDialogFontCharacterWidth(u16 type, u16 id) {
 
 void printDialogCharacter(u16 type, u16 id, u16* out, s16 stride, s32 odd) {
     u16* glyph;
+    u16 pcRows[11];
     s32 i;
     s32 ma;
     s32 mb;
@@ -1067,6 +1083,8 @@ void printDialogCharacter(u16 type, u16 id, u16* out, s16 stride, s32 odd) {
 
     if ((u16)type == 0xFF && id >= 0xC0 && pcTextGlyph != NULL) {
         glyph = (u16*)pcTextGlyph; /* updateDialogTextImage found it */
+    } else if (!((u16)type == 0xFF && id == 0xFF) && pcPackedFont()) {
+        glyph = (u16*)pcPackedGlyph(type, id, pcRows); /* 737's Chinese font: 13 bytes a glyph */
     } else
     if ((u16)type == 0) {
         glyph = (u16*)(dialogFontVarPtr2 + (id - dialogFontVar1) * 22);

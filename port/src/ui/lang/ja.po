@@ -6462,6 +6462,11 @@ msgid ""
 msgstr "COM があなたのパーティで戦い、あなたは観戦します。COM がクリアしても記録には残りません。"
 
 #: port/src/ui/gauntlet.cpp
+msgid ""
+"A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record."
+msgstr "チートがオンのため(F1 > バトル > チート)、クリアしても記録には残りません。"
+
+#: port/src/ui/gauntlet.cpp
 msgid "When you leave the gauntlet, play resumes where you were."
 msgstr "ボス連戦を終えると、中断したところから再開します。"
 
@@ -7542,6 +7547,34 @@ msgstr "敵の情報"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Retry lost battles"
 msgstr "負けたらやり直し"
+
+#: port/src/ui/options.cpp
+msgid "Invincible party"
+msgstr "パーティ無敵"
+
+#: port/src/ui/options.cpp
+msgid "Infinite EP"
+msgstr "EP 無限"
+
+#: port/src/ui/options.cpp
+msgid "Infinite Gear fuel"
+msgstr "ギアの燃料無限"
+
+#: port/src/ui/options.cpp
+msgid "Items not used up"
+msgstr "アイテムが減らない"
+
+#: port/src/ui/options.cpp
+msgid "One-hit kills"
+msgstr "一撃で倒す"
+
+#: port/src/ui/options.cpp
+msgid "Random battles"
+msgstr "ランダムバトル"
+
+#: port/src/ui/options.cpp
+msgid "All battles"
+msgstr "すべてのバトル"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Text speed"
@@ -10483,6 +10516,43 @@ msgid ""
 msgstr ""
 "ゲームオーバーになるバトルでパーティが倒れたとき、「リトライ」を選ぶと、そのときのアイテム、HP、ギアでバトルの最初からやり直せます。負けることになっているストーリーのバトルはそのままです。選ぶ前にここで変えた難易度はやり直しに適用されます。"
 
+#: port/src/ui/options.cpp
+msgid ""
+"Party members take no damage in battle, on foot or in a Gear, and no status "
+"knocks them out. Damage numbers still show. Story battles you are meant to "
+"lose stay as they are. Off: the original."
+msgstr ""
+"パーティのメンバーは、生身でもギアでもバトルでダメージを受けず、どの状態でも戦闘不能になりません。ダメージの数字は表示されます。負けることになっているストーリーのバトルはそのままです。オフで原作どおりです。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"The party's EP is full in every battle, and Ethers and abilities cost none. "
+"Enemies cannot drain it. Off: the original."
+msgstr ""
+"パーティの EP はどのバトルでも最大のままで、エーテルや技に EP を使いません。敵に吸収されることもありません。オフで原作どおりです。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Gears start every battle with a full tank, and attacks and Gear abilities "
+"use no fuel. Enemies cannot drain it. Off: the original."
+msgstr "ギアはどのバトルも燃料が最大の状態で始まり、攻撃やギアの技で燃料を使いません。敵に吸収されることもありません。オフで原作どおりです。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Items used in battle or from the menu stay in your inventory. Off: the "
+"original."
+msgstr "バトルやメニューで使ったアイテムが減りません。オフで原作どおりです。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Any hit from the party that does damage defeats the enemy. Random battles: "
+"only the encounters the encounter rate controls. All battles: bosses and "
+"story fights too. Story battles you are meant to lose stay as they are. "
+"Off: the original."
+msgstr ""
+"パーティの攻撃がダメージを与えれば、その一撃で敵を倒します。「ランダムバトル」: エンカウント率で決まるバトルだけです。「すべてのバトル」: "
+"ボスやストーリーのバトルも含みます。負けることになっているストーリーのバトルはそのままです。オフで原作どおりです。"
+
 #: port/src/ui/sections.cpp
 msgid ""
 "Select, pressed and released on its own, opens and closes a window in the "
@@ -10575,6 +10645,20 @@ msgstr "経験値とゴールドをリセット"
 #: port/src/ui/sections.cpp
 msgid "Every reward multiplier at 100%%."
 msgstr "経験値とゴールドの倍率をすべて 100%% にします。"
+
+#: port/src/ui/sections.cpp
+msgid "Cheats"
+msgstr "チート"
+
+#: port/src/ui/sections.cpp
+msgid "Turn cheats off"
+msgstr "チートをすべてオフ"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Cheats apply to the party in battle, and never in a versus match. Online, "
+"both players use the host's."
+msgstr "チートはバトル中のパーティにだけ効き、対戦バトルでは効きません。オンラインでは二人ともホストのチート設定を使います。"
 
 #: port/src/ui/sections.cpp
 msgid ""

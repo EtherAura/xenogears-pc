@@ -6853,6 +6853,13 @@ msgstr ""
 "não ficam guardadas nos registos."
 
 #: port/src/ui/gauntlet.cpp
+msgid ""
+"A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record."
+msgstr ""
+"Há uma batota ativada (F1 > Batalhas > Batotas): uma tentativa concluída "
+"não fica guardada nos registos."
+
+#: port/src/ui/gauntlet.cpp
 msgid "When you leave the gauntlet, play resumes where you were."
 msgstr "Ao sair da maratona, o jogo é retomado onde estava."
 
@@ -7952,6 +7959,34 @@ msgstr "Informação dos inimigos"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Retry lost battles"
 msgstr "Repetir batalha perdida"
+
+#: port/src/ui/options.cpp
+msgid "Invincible party"
+msgstr "Grupo invencível"
+
+#: port/src/ui/options.cpp
+msgid "Infinite EP"
+msgstr "EP infinitos"
+
+#: port/src/ui/options.cpp
+msgid "Infinite Gear fuel"
+msgstr "Combustível infinito"
+
+#: port/src/ui/options.cpp
+msgid "Items not used up"
+msgstr "Itens não consumidos"
+
+#: port/src/ui/options.cpp
+msgid "One-hit kills"
+msgstr "K.O. num só golpe"
+
+#: port/src/ui/options.cpp
+msgid "Random battles"
+msgstr "Batalhas aleatórias"
+
+#: port/src/ui/options.cpp
+msgid "All battles"
+msgstr "Todas as batalhas"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Text speed"
@@ -11289,6 +11324,55 @@ msgstr ""
 "As batalhas da história que é suposto perder ficam como estão. A "
 "dificuldade alterada aqui antes de escolher aplica-se à nova tentativa."
 
+#: port/src/ui/options.cpp
+msgid ""
+"Party members take no damage in battle, on foot or in a Gear, and no status "
+"knocks them out. Damage numbers still show. Story battles you are meant to "
+"lose stay as they are. Off: the original."
+msgstr ""
+"Os membros do grupo não sofrem dano em batalha, a pé ou num Gear, e nenhum "
+"estado os põe fora de combate. Os números de dano continuam a aparecer. As "
+"batalhas da história que é suposto perder ficam como estão. Desativado: o "
+"original."
+
+#: port/src/ui/options.cpp
+msgid ""
+"The party's EP is full in every battle, and Ethers and abilities cost none. "
+"Enemies cannot drain it. Off: the original."
+msgstr ""
+"Os EP do grupo estão cheios em todas as batalhas, e os Ethers e as "
+"habilidades não custam nada. Os inimigos não os podem drenar. Desativado: o "
+"original."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Gears start every battle with a full tank, and attacks and Gear abilities "
+"use no fuel. Enemies cannot drain it. Off: the original."
+msgstr ""
+"Os Gears começam todas as batalhas com o depósito cheio, e os ataques e as "
+"habilidades dos Gears não gastam combustível. Os inimigos não o podem "
+"drenar. Desativado: o original."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Items used in battle or from the menu stay in your inventory. Off: the "
+"original."
+msgstr ""
+"Os itens usados em batalha ou no menu continuam no inventário. Desativado: "
+"o original."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Any hit from the party that does damage defeats the enemy. Random battles: "
+"only the encounters the encounter rate controls. All battles: bosses and "
+"story fights too. Story battles you are meant to lose stay as they are. "
+"Off: the original."
+msgstr ""
+"Qualquer golpe do grupo que cause dano derrota o inimigo. Batalhas "
+"aleatórias: só os encontros que a taxa de encontros controla. Todas as "
+"batalhas: também os bosses e as batalhas da história. As batalhas da "
+"história que é suposto perder ficam como estão. Desativado: o original."
+
 #: port/src/ui/sections.cpp
 msgid ""
 "Select, pressed and released on its own, opens and closes a window in the "
@@ -11401,6 +11485,22 @@ msgstr "Repor as recompensas"
 #: port/src/ui/sections.cpp
 msgid "Every reward multiplier at 100%%."
 msgstr "Todos os multiplicadores de recompensas a 100%%."
+
+#: port/src/ui/sections.cpp
+msgid "Cheats"
+msgstr "Batotas"
+
+#: port/src/ui/sections.cpp
+msgid "Turn cheats off"
+msgstr "Desativar batotas"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Cheats apply to the party in battle, and never in a versus match. Online, "
+"both players use the host's."
+msgstr ""
+"As batotas aplicam-se ao grupo em batalha, e nunca numa batalha versus. "
+"Online, os dois jogadores usam as do anfitrião."
 
 #: port/src/ui/sections.cpp
 msgid ""

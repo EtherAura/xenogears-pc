@@ -23,10 +23,10 @@ extern "C" {
 #endif
 
 #define NP_MAGIC 0x504E4758u /* "XGNP" */
-#define NP_VERSION 8 /* 4: the battle music among the settings (xg-htn.35.146); 5: the opponent's HP (.143);
+#define NP_VERSION 9 /* 4: the battle music among the settings (xg-htn.35.146); 5: the opponent's HP (.143);
                       * 6: party vs party (.143: NP_PARTY pages, the parties' hashes in HELLO and WELCOME,
                       * the stage among the settings), 7: shared enemy loadouts use the same record pages,
-                      * 8: COM sides among the settings (xg-9rjj) */
+                      * 8: COM sides among the settings (xg-9rjj), 9: the cheats among them (xg-htn.35.170) */
 #define NP_VERSION_OLDEST 3 /* the first of the 80-byte packets: a peer from 3 on is told "another build" */
 #define NP_PACKET 80
 #define NP_TAG 72 /* the tag's place: SipHash-2-4 of bytes 0..71 */

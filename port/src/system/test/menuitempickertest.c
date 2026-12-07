@@ -230,6 +230,9 @@ void pcResumeDone(void) { abort(); }
 
 /* The synthetic HP item has no stat-drive effect. */
 int pcPerfectWorks(int feature) { abort(); }
+/* Cheats (F1 > Battles > Cheats): Items not used up, for the scenario that turns it on. */
+static int keepItems;
+int pcGameplayCheat(int cheat) { return cheat == PC_CHEAT_KEEP_ITEMS && keepItems; }
 
 static int runPicker(const char* name, const u8* script, size_t frames, u16 startHP,
                      u16 expectedHP, u8 expectedMask, u8 expectedId, u8 expectedCount) {
@@ -503,6 +506,9 @@ int main(void) {
 
     if (runPicker("wounded recipient cancel", cancel, sizeof(cancel), WOUNDED_HP, WOUNDED_HP, 0, ITEM_ID, 1) ||
         runPicker("last item confirm", confirm, sizeof(confirm), WOUNDED_HP, 90, 1u << TARGET_SLOT, 0, 0) ||
+        /* Items not used up: the last one heals and stays, so the list waits for Cancel. */
+        (keepItems = 1, runPicker("last item confirm, Items not used up", fullHP, sizeof(fullHP), WOUNDED_HP, 90, 0,
+                                  ITEM_ID, 1)) || (keepItems = 0) ||
         runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1) ||
         runSkillsSwitch() || runSkillsThreshold() || runItemList() ||
         runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },

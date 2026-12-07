@@ -414,6 +414,9 @@ static void writeRecord(uint32_t vblanks) {
     const char* path = pcGauntletRecordsPath();
     if (path == NULL) return;
     if (pcGauntletAutoSetting()) return; /* the records are the player's own clears */
+    for (int i = 0; i < PC_CHEAT_COUNT; i++) {
+        if (pcGameplayCheatSetting(i)) return; /* ... made without cheats (xg-htn.35.170) */
+    }
     char when[24];
     time_t t = time(NULL);
     struct tm* tm = localtime(&t);

@@ -6425,6 +6425,11 @@ msgid ""
 msgstr "由 COM 操控你的队伍战斗，你在一旁观看。它的通关不会计入记录。"
 
 #: port/src/ui/gauntlet.cpp
+msgid ""
+"A cheat is on (F1 > Battles > Cheats): a clear is not kept as a record."
+msgstr "已开启金手指（F1 > 战斗 > 金手指）：通关不会计入记录。"
+
+#: port/src/ui/gauntlet.cpp
 msgid "When you leave the gauntlet, play resumes where you were."
 msgstr "退出连战后，游戏会从你原来的位置继续。"
 
@@ -7504,6 +7509,34 @@ msgstr "敌人信息"
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Retry lost battles"
 msgstr "战败重试"
+
+#: port/src/ui/options.cpp
+msgid "Invincible party"
+msgstr "队伍无敌"
+
+#: port/src/ui/options.cpp
+msgid "Infinite EP"
+msgstr "EP 无限"
+
+#: port/src/ui/options.cpp
+msgid "Infinite Gear fuel"
+msgstr "机甲燃料无限"
+
+#: port/src/ui/options.cpp
+msgid "Items not used up"
+msgstr "物品不消耗"
+
+#: port/src/ui/options.cpp
+msgid "One-hit kills"
+msgstr "一击必杀"
+
+#: port/src/ui/options.cpp
+msgid "Random battles"
+msgstr "随机战斗"
+
+#: port/src/ui/options.cpp
+msgid "All battles"
+msgstr "所有战斗"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Text speed"
@@ -10382,6 +10415,42 @@ msgstr ""
 "队伍在会导致游戏结束的战斗中倒下时，选择“Retry”可从该场战斗开头重新挑战，并保有当时的物品、HP "
 "和机甲。剧情安排必败的战斗保持不变。在选择之前于此处更改的难度会应用到重试的战斗中。"
 
+#: port/src/ui/options.cpp
+msgid ""
+"Party members take no damage in battle, on foot or in a Gear, and no status "
+"knocks them out. Damage numbers still show. Story battles you are meant to "
+"lose stay as they are. Off: the original."
+msgstr ""
+"队伍成员在战斗中不受伤害，无论徒步还是乘坐机甲，也不会因任何异常状态倒下。伤害数字照常显示。剧情安排必败的战斗保持不变。关闭：原版方式。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"The party's EP is full in every battle, and Ethers and abilities cost none. "
+"Enemies cannot drain it. Off: the original."
+msgstr "每场战斗中队伍的 EP 都是满的，以太和技能不消耗 EP。敌人也无法吸取。关闭：原版方式。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Gears start every battle with a full tank, and attacks and Gear abilities "
+"use no fuel. Enemies cannot drain it. Off: the original."
+msgstr "每场战斗开始时机甲的燃料都是满的，攻击和机甲技能不消耗燃料。敌人也无法吸取。关闭：原版方式。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Items used in battle or from the menu stay in your inventory. Off: the "
+"original."
+msgstr "在战斗中或从菜单使用的物品仍会保留在物品栏中。关闭：原版方式。"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Any hit from the party that does damage defeats the enemy. Random battles: "
+"only the encounters the encounter rate controls. All battles: bosses and "
+"story fights too. Story battles you are meant to lose stay as they are. "
+"Off: the original."
+msgstr ""
+"队伍任何造成伤害的攻击都会直接击败敌人。“随机战斗”：仅限遇敌率控制的战斗。“所有战斗”：Boss "
+"战和剧情战斗也包括在内。剧情安排必败的战斗保持不变。关闭：原版方式。"
+
 #: port/src/ui/sections.cpp
 msgid ""
 "Select, pressed and released on its own, opens and closes a window in the "
@@ -10469,6 +10538,20 @@ msgstr "重置奖励"
 #: port/src/ui/sections.cpp
 msgid "Every reward multiplier at 100%%."
 msgstr "所有奖励倍率均为 100%%。"
+
+#: port/src/ui/sections.cpp
+msgid "Cheats"
+msgstr "金手指"
+
+#: port/src/ui/sections.cpp
+msgid "Turn cheats off"
+msgstr "关闭金手指"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Cheats apply to the party in battle, and never in a versus match. Online, "
+"both players use the host's."
+msgstr "金手指只对战斗中的队伍生效，在对战中始终无效。在线时，双方玩家都使用主机的金手指设置。"
 
 #: port/src/ui/sections.cpp
 msgid ""

@@ -318,6 +318,9 @@ void battleMain(void) {
     startBattleLoader(battleTransitionEffect);
     pcVersusBattleLoaded(); /* a mirror match: player 2's copy of the party into entities 3-5 (mirror.c) */
     pcVersusRosterHideParty();
+    if (!battlePreviewLoading()) {
+        pcCheatBattleLoaded(); /* cheats (off by default): the party's EP and fuel full (cheats.c) */
+    }
     checkWinConditions();
     currentBattleMode = 2;
     battleConfigFile3 = pcVersusRosterVisuals(battleConfigFile3);

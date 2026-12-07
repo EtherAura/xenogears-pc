@@ -51,6 +51,7 @@ int pcArenaRosterActive(void) { return 0; }
 int pcArenaRosterSide(int entity) { (void)entity; return 0; }
 u8 initBattleAttackStatusArray0[11];
 int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
+int pcCheatShielded(int entity) { (void)entity; return 0; } /* cheats (cheats.c): off */
 sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) { (void)entity; (void)gear; return NULL; }
 int pcVersusPartySlot(int slot) { return slot; }
 

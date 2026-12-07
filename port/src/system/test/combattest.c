@@ -354,6 +354,9 @@ int pcVersusInitCommandTargets(u8 actor, u16 flags, int useSelfTargets) {
     return 0;
 }
 int pcVersusSession(void) { return PC_VERSUS_IDLE; }
+/* The battle event's flags cheats.c reads (no battle event here). */
+u8 needBattleEventOverlay;
+u8 battleEventMenuEnabled;
 int pcVersusPartySlot(int slot) { return slot; }
 u16 pcVersusGroupTargets(u8 selected, u16 eligible, int rowOnly) {
     (void)selected; (void)eligible; (void)rowOnly;

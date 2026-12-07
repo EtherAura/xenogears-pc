@@ -4,6 +4,8 @@
 typedef struct {
     int disc, sectors, entries;
     char region[3], boot[32];
+    char exe[32];      /* the game's own executable in the ISO root: the boot file, or the one a mod's start program
+                        * loads in its place (737's Disc 1 boots its menu, which loads OMEGA___.__) */
     int atelierFrench; /* recognized text-source layout */
     int perfectWorks;  /* Perfect Works 0.11.4's full presets as a text source (slots past the image masked) */
     int j2cChinese;    /* 737's Chinese patch of the JP discs (J2C 1.21) as a text source (its code slots masked) */

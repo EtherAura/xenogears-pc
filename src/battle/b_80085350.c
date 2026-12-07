@@ -7,6 +7,7 @@
 #include "main/dialog.h"
 #include "main/debug_font.h"
 #include "battle/battle.h"
+#include "pc_gameplay.h"
 
 extern sBattle800cdd40 partyBattleStats[3];
 extern sBattle800CEF10 mechaBattleStats[3];
@@ -296,6 +297,9 @@ void applyChangeToHpOrMp(u8 arg0) {
             battleBssBlock.mA38_performAttackSub3_var0 |= characterIdToTargetBitmask(i);
             continue;
         }
+#ifdef PLATFORM_PC
+        pcCheatDamage(arg0, i); /* cheats (off by default): the change this entry makes, port/src/game/battle/cheats.c */
+#endif
         switch (battleCurrentDamages[arg0].m18_damageType[i]) {
         case 0:
         case 5:
