@@ -38,6 +38,7 @@
 #endif
 #include "system/cores.h"
 #include "system/env.h"
+#include "system/settings.h"
 
 /* system/quit.c, gpu/present.c (weak: the tests have no game to quit, no picture). */
 void quitNow(void) __attribute__((weak));
@@ -211,7 +212,7 @@ int updateInstallPlace(UpdateInstallPlace* p, char* why, size_t whySize) {
     } else {
         snprintf(p->exe, sizeof p->exe, "%s%s", name, ext);
     }
-    char* pref = SDL_GetPrefPath(NULL, "xenogears");
+    char* pref = userFolder();
     if (pref == NULL) {
         say(why, whySize, "no folder for the download: %s", SDL_GetError());
         return 0;
@@ -1050,7 +1051,7 @@ void updateInstallCleanup(void) {
     memset(&p, 0, sizeof p);
     ReleaseKind kind = releaseKind();
     if (kind == RELEASE_TARBALL || kind == RELEASE_ZIP) copyRoot(kind, p.root, sizeof p.root); /* what unpacks */
-    char* pref = SDL_GetPrefPath(NULL, "xenogears");
+    char* pref = userFolder();
     if (pref == NULL) return;
     snprintf(p.downloads, sizeof p.downloads, "%supdate%c", pref, pref[strlen(pref) - 1]);
     SDL_free(pref);

@@ -62,7 +62,7 @@ build/pc/release/xenogears --setup
 
 `--setup` を付けるとセットアップ画面が開きます。イメージを入れたフォルダー（3 階層下のフォルダーまで探して、両方のディスクを見つけます）と、必要なら PS1 の BIOS を選びます。BIOS がなくても、空欄のままになるのはメモリーカード画面のセーブ名と一部のスクロールする文字だけです。同じページで言語も設定します: ゲームの文字や翻訳、ムービーの音声と字幕、バトルのボイスです（[翻訳と MOD](translations-ja.md#choose-a-translation)）。2 回目以降の起動では、保存したパスが使われます。
 
-設定、メモリーカード、ステートセーブは `~/.local/share/xenogears/`（Windows では `%APPDATA%\xenogears\`）に保存されます。
+設定、メモリーカード、ステートセーブは `~/.local/share/xenogears/`（Windows では `%APPDATA%\xenogears\`）に保存されます。ポータブル版ではゲームの隣に保存されます（[ファイルの保存場所](gameplay-ja.md#where-your-files-are)）。
 
 ## 強化エンジン
 

@@ -11,7 +11,7 @@
  *   default   the first of the usual BIOS file names (scph5501.bin, ...,
  *             bios.bin) found beside the disc image, in the folder above
  *             it, or in the save folder (XG_CARD_DIR's default,
- *             SDL_GetPrefPath).
+ *             settings.h userFolder).
  * Without one, every character the BIOS has is a blank glyph.
  *
  * Two 16x15 charsets, 30 bytes a glyph (15 rows of 2 bytes, the left byte
@@ -141,7 +141,7 @@ static int searchDefault(void) {
         found = folderOf(discDir, up, dir, sizeof dir) && findIn(dir);
     }
     if (!found) {
-        char* pref = SDL_GetPrefPath(NULL, "xenogears");
+        char* pref = userFolder();
         found = pref != NULL && findIn(pref);
         SDL_free(pref);
     }

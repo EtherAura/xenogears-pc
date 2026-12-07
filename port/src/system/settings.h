@@ -1,12 +1,15 @@
 #ifndef PORT_SETTINGS_H
 #define PORT_SETTINGS_H
 
+#include <stddef.h>
+
 /*
  * Settings (port/src/system/settings.c): the player's settings.ini, a small
  * key=value store any module can use.
  *
- *   settings.ini     in SDL's pref path: ~/.local/share/xenogears/ on Linux,
- *                    %APPDATA%\xenogears\ on Windows. One "key=value" per
+ *   settings.ini     in the save folder (userFolder below): ~/.local/share/
+ *                    xenogears/ on Linux, %APPDATA%\xenogears\ on Windows,
+ *                    a portable copy's own folder. One "key=value" per
  *                    line; lines starting with '#' or ';' are comments. Keys
  *                    are lower case. Comments, blank lines and keys no module
  *                    knows are kept when the file is written again.
@@ -66,6 +69,40 @@ void settingsAbandon(void);
 
 /* The file's path, or NULL with XG_SETTINGS=none or no pref path. */
 const char* settingsPath(void);
+
+/*
+ * The folder the game writes its own files in: settings.ini, the memory
+ * cards, save states, caches, update downloads (the "save folder"; the menu's
+ * System > Advanced > Save folder shows it). Every module asks here, never
+ * SDL_GetPrefPath, so a portable copy keeps nothing anywhere else:
+ *
+ *   XG_DATA_DIR=folder  that folder
+ *   portable.txt        beside the executable (not on Android): a portable
+ *                       copy. Its first line that is not blank or a comment
+ *                       (# or ;) names the folder, a full path or one
+ *                       relative to the executable's; with none, userdata
+ *                       beside the executable. A folder that cannot be made
+ *                       or written is reported (userFolderMode) and SDL's
+ *                       folder below is used instead, so nothing is lost.
+ *   otherwise           SDL_GetPrefPath's: ~/.local/share/xenogears/ on
+ *                       Linux, %APPDATA%\xenogears\ on Windows
+ *
+ * The path ends with its separator and the folder exists; SDL_free it. NULL
+ * when there is none (SDL_GetError says why). Worked out once, by the first
+ * caller (thread-safe), and the same for the whole run.
+ */
+char* userFolder(void);
+
+typedef enum {
+    USER_FOLDER_DEFAULT,  /* SDL_GetPrefPath's */
+    USER_FOLDER_ENV,      /* XG_DATA_DIR */
+    USER_FOLDER_PORTABLE, /* portable.txt's */
+    USER_FOLDER_PORTABLE_FAILED /* portable.txt's could not be used: the default one instead */
+} UserFolderMode;
+
+/* How userFolder chose (its first call, if none yet); for
+ * USER_FOLDER_PORTABLE_FAILED, why: the folder and what went wrong. */
+UserFolderMode userFolderMode(char* why, size_t whySize);
 
 typedef struct {
     char* name;

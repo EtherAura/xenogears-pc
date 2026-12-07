@@ -14,6 +14,7 @@
 
 #include "backup.h"
 #include "cores.h"
+#include "settings.h"
 
 #define MAX_ENTRY (1024u * 1024u * 1024u) /* 1 GB: far above any save file */
 #define MAX_FILES 4096
@@ -322,7 +323,7 @@ static void setStatus(int error, const char* text) {
 
 static int SDLCALL work(void* arg) {
     char* zip = arg;
-    char* pref = SDL_GetPrefPath(NULL, "xenogears");
+    char* pref = userFolder();
     char why[1100], text[1200];
     int files = 0, ok = 0;
     if (pref == NULL) {

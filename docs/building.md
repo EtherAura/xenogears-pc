@@ -86,7 +86,8 @@ or a translation, the movies' voices and subtitles, and the battle voices
 use the saved paths.
 
 Settings, memory cards and save states are kept in
-`~/.local/share/xenogears/` (Windows: `%APPDATA%\xenogears\`).
+`~/.local/share/xenogears/` (Windows: `%APPDATA%\xenogears\`), or beside the
+game in a portable copy ([Where your files are](gameplay.md#where-your-files-are)).
 
 ## Enhanced engine
 

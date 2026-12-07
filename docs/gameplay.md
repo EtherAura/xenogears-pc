@@ -131,6 +131,36 @@ a memory card access) is refused.
 Rewind keeps the last 30 seconds: hold R, or Select + L2, to go back; let go
 to play on. F1 > Save states > Rewind (Off by default).
 
+## Where your files are
+
+Everything the game writes goes in one save folder: `settings.ini`, the
+memory cards and their backups, save states, the shader cache, language files
+and update downloads.
+
+| System | Save folder |
+|---|---|
+| Windows | `%APPDATA%\xenogears\` |
+| Linux and FreeBSD | `~/.local/share/xenogears/` |
+| Android | the app's own storage (Saves > Backup copies it to a `.zip` file) |
+
+**F1 > System > Advanced > Save folder** shows where it is, with a button that
+opens it. The game writes nothing in its install folder or the registry, and
+uninstalling leaves the save folder alone. To start again as on the first run,
+quit the game and rename or delete the save folder. To keep your saves, copy
+`card1.mcd` and `card2.mcd` somewhere else first.
+
+**Portable copy.** An empty file named `portable.txt` beside `xenogears.exe`
+(on Linux, beside `bin/xenogears` from the `.tar.gz`) makes the game keep
+everything in a `userdata` folder there instead. A line in `portable.txt`
+naming a folder, a full path or one relative to the game's folder, uses that
+folder; lines starting with `#` are ignored. The Windows setup offers this as
+its **Portable** component. A portable copy can't be in Program Files, which
+only administrators may write, so the setup proposes `C:\Games\Xenogears PC`.
+If the folder can't be written, the game says so at every start and uses the
+usual save folder. Saves don't move by themselves: copy the save folder's
+contents into `userdata`. The `XG_DATA_DIR` environment variable names a save
+folder for one run.
+
 ## Gauntlet
 
 ![Boss gauntlet setup](img/gameplay-gauntlet.png)

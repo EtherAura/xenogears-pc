@@ -14190,3 +14190,28 @@ msgstr "Uma imagem ISO de setores de 2048 bytes: os vídeos são reproduzidos co
 
 msgid "Keyboard: the keys bound to the buttons, drawn as keys."
 msgstr "Teclado: as teclas atribuídas aos botões, desenhadas como teclas."
+
+#: port/src/ui/sections.cpp
+msgid "Save folder"
+msgstr "Pasta de gravação"
+
+#: port/src/ui/sections.cpp
+msgid "None: nothing is kept"
+msgstr "Nenhuma: nada é guardado"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "portable.txt is beside the game, but its folder cannot be used: %s"
+msgstr ""
+"portable.txt está junto ao jogo, mas a respetiva pasta não pode ser usada: "
+"%s"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Settings, memory cards, save states and caches. A file named portable.txt "
+"beside the game keeps them in a userdata folder there instead, for a "
+"portable copy."
+msgstr ""
+"Definições, cartões de memória, estados guardados e caches. Um ficheiro "
+"chamado portable.txt junto ao jogo guarda-os antes numa pasta userdata aí, "
+"para uma cópia portátil."

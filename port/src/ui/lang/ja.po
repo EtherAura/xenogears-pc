@@ -13084,3 +13084,25 @@ msgstr "2048バイトのセクタのISOイメージです: ムービーの音声
 
 msgid "Keyboard: the keys bound to the buttons, drawn as keys."
 msgstr "キーボード: ボタンに割り当てたキーを、キーの形で表示します。"
+
+#: port/src/ui/sections.cpp
+msgid "Save folder"
+msgstr "セーブフォルダ"
+
+#: port/src/ui/sections.cpp
+msgid "None: nothing is kept"
+msgstr "なし: 何も保存されません"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "portable.txt is beside the game, but its folder cannot be used: %s"
+msgstr "ゲームの隣に portable.txt がありますが、そのフォルダを使用できません: %s"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Settings, memory cards, save states and caches. A file named portable.txt "
+"beside the game keeps them in a userdata folder there instead, for a "
+"portable copy."
+msgstr ""
+"設定、メモリーカード、ステートセーブ、キャッシュ。ゲームの隣に portable.txt という名前のファイルがあると、代わりにそこの "
+"userdata フォルダに保存されます(ポータブル版)。"

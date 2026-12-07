@@ -245,7 +245,7 @@ std::string logDir() {
         size_t slash = p.find_last_of("/\\");
         return slash == std::string::npos ? std::string(".") : p.substr(0, slash);
     }
-    char* pref = SDL_GetPrefPath(NULL, "xenogears");
+    char* pref = userFolder();
     std::string p = pref != nullptr ? pref : ".";
     SDL_free(pref);
     while (p.size() > 1 && (p.back() == '/' || p.back() == '\\')) p.pop_back();

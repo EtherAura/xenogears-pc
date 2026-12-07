@@ -2481,7 +2481,7 @@ void cardsSection() {
                 markPagingRow();
                 if (skin::selectable(saves[i].name, cardPick[cardSlot] == i, ImGuiSelectableFlags_SpanAllColumns)) {
                     cardPick[cardSlot] = i;
-                    char* pref = SDL_GetPrefPath(NULL, "xenogears");
+                    char* pref = userFolder();
                     snprintf(savePath, sizeof(savePath), "%s%s.mcs", pref != NULL ? pref : "", saves[i].name);
                     SDL_free(pref);
                 }
@@ -3418,6 +3418,31 @@ void systemSection() {
         if (row("Settings file")) {
             pathText(settingsPath(), "None (XG_SETTINGS=none): nothing is kept");
             hint("Every change here is written to it at once. XG_<KEY> in the environment overrides a key for one run.");
+        }
+        if (row("Save folder")) {
+            char* folder = userFolder(); // (settings.h: XG_DATA_DIR, a portable copy's, or the usual one)
+            pathText(folder, "None: nothing is kept");
+#ifndef __ANDROID__ // the app's own folder: no file manager opens it
+            if (folder != nullptr && ImGui::Button(tr("Open the folder"))) {
+                std::string url = "file://";
+#ifdef _WIN32
+                url += "/";
+#endif
+                url += folder;
+                SDL_OpenURL(url.c_str());
+            }
+#endif
+            SDL_free(folder);
+            char why[2600];
+            if (userFolderMode(why, sizeof why) == USER_FOLDER_PORTABLE_FAILED) {
+                ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
+                wrappedText(tr("portable.txt is beside the game, but its folder cannot be used: %s"), why);
+                ImGui::PopStyleColor();
+            }
+#ifndef __ANDROID__
+            hint("Settings, memory cards, save states and caches. A file named portable.txt beside the game keeps them "
+                 "in a userdata folder there instead, for a portable copy.");
+#endif
         }
         opt::endSubmenu();
     }

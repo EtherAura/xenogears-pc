@@ -42,6 +42,10 @@ Steam Deck で試す場合は、SDL3 と Vulkan 1.3 を使う Linux 版の tarba
 
 ステートセーブには専用の形式があります。持ち運べるステートを別の機器に移すには、セーブフォルダにある `.xgs` ファイルと `schemas/` フォルダをコピーします。移行先では、現在の配布版で同じエンジンとディスク地域を使ってください。**このバージョンのみ（This version only）** と表示されるスロットには、保存したときと同じ版が必要です。エミュレーターから移行する場合は、ゲーム内でメモリーカードに保存したセーブを使ってください。[ゲームプレイ](gameplay-ja.md#save-states-and-rewind)
 
+## 設定とセーブはどこにありますか？ ポータブルにできますか？
+
+ゲームが書き込むものは、すべて 1 つのセーブフォルダーにあります。Windows では `%APPDATA%\xenogears\`、Linux と FreeBSD では `~/.local/share/xenogears/` です。**F1 → システム（System） → 詳細設定（Advanced） → セーブフォルダ（Save folder）** に場所が表示され、開くこともできます。最初に起動したときの状態からやり直すには、このフォルダーを削除するか名前を変えます。ポータブル版にするには、`xenogears.exe` の隣に空の `portable.txt` を置くか、Windows のセットアップで **Portable** にチェックを入れます。すべてがゲームの隣の `userdata` フォルダーに保存されます。[ファイルの保存場所](gameplay-ja.md#where-your-files-are)
+
 ## Perfect Works Build で遊べますか？
 
 はい。お手持ちのディスクに Perfect Works Build `0.11.4` のパッチを当て、そのディスクから起動すると、バトルのルールや Basic アリーナなど、移植版が対応している機能を使えます。製品版のルールで改訂された英語のシナリオを読むには、元のディスクから起動し、動作確認済みの `story_mode_script` のペアを翻訳元に選びます。[Perfect Works Build の設定](translations-ja.md#perfect-works-build)

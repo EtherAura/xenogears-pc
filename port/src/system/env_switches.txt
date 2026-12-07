@@ -76,6 +76,7 @@ XG_CPU_TIMING                     developer text   1: a CPU time line per vblank
 XG_DARWIN_CC                      tool      path   darwin_link.py: a clang that targets AArch64 macOS
 XG_DARWIN_LD                      tool      path   darwin_link.py: the ld64 linker
 XG_DARWIN_LD_DIR                  tool      path   build_ld64.sh: where ld64 is built
+XG_DATA_DIR                       player    path   the save folder (settings, memory cards, save states, caches) instead of the usual one or a portable copy's (settings.h userFolder)
 XG_DEPS_CACHE                     tool      path   deps.py: the toolchain sources' cache
 XG_DIALOG_HISTORY                 developer flag   the extras' observer keeps the dialogue history (on unless 0)
 XG_DISPLAY_HZ                     developer number the display's refresh in Hz, instead of asking SDL

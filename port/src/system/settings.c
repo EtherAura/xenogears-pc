@@ -172,6 +172,202 @@ static char* readLine(SDL_IOStream* io) {
     return line;
 }
 
+/* ---- the save folder (settings.h userFolder) ------------------------------------------------------ */
+
+#define PORTABLE_FILE "portable.txt"
+#define PORTABLE_FOLDER "userdata"
+#ifdef _WIN32
+#define FOLDER_SEP '\\'
+#else
+#define FOLDER_SEP '/'
+#endif
+
+static struct {
+    SDL_InitState init;
+    char path[2048];  /* with its separator; "" for none */
+    char error[2048]; /* why there is none (each caller gets it as SDL's error) */
+    UserFolderMode mode;
+    char why[3200];   /* USER_FOLDER_PORTABLE_FAILED: the folder and what went wrong */
+} uf;
+
+static int isFolderSep(char c) {
+#ifdef _WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
+
+/* A whole path, not one relative to the executable's folder. */
+static int isWholePath(const char* p) {
+#ifdef _WIN32
+    return isFolderSep(p[0]) || (isalpha((unsigned char)p[0]) && p[1] == ':');
+#else
+    return p[0] == '/';
+#endif
+}
+
+/* dir as the save folder: made if missing and written to once, so a folder the player may not
+ * write (a portable copy in Program Files, which only administrators may change) is found now,
+ * not at the first save. 0 with why. */
+static int useFolder(const char* dir, char* why, size_t whySize) {
+    char path[sizeof uf.path];
+    size_t n = strlen(dir);
+    if (n == 0 || n + 2 > sizeof path) {
+        snprintf(why, whySize, "no folder, or a name too long");
+        return 0;
+    }
+    memcpy(path, dir, n + 1);
+    while (n > 1 && isFolderSep(path[n - 1])) {
+        path[--n] = '\0';
+    }
+    if (!SDL_CreateDirectory(path)) {
+        snprintf(why, whySize, "%s", SDL_GetError());
+        return 0;
+    }
+    if (!isFolderSep(path[n - 1])) {
+        path[n++] = FOLDER_SEP;
+        path[n] = '\0';
+    }
+    char probe[sizeof path + 32];
+    snprintf(probe, sizeof probe, "%s.xg-write-check", path);
+    SDL_IOStream* f = SDL_IOFromFile(probe, "wb");
+    if (f == NULL) {
+        snprintf(why, whySize, "%s", SDL_GetError());
+        return 0;
+    }
+    int ok = SDL_WriteIO(f, "x", 1) == 1;
+    ok = SDL_CloseIO(f) && ok;
+    SDL_RemovePath(probe);
+    if (!ok) {
+        snprintf(why, whySize, "%s", SDL_GetError());
+        return 0;
+    }
+    memcpy(uf.path, path, n + 1);
+    return 1;
+}
+
+#ifndef __ANDROID__
+/* portable.txt in base (the executable's folder, with its separator): 1 with the folder it names in
+ * out (made whole), 0 when there is no such file. */
+static int portableFolder(const char* base, char* out, size_t size) {
+    if (base == NULL) {
+        return 0;
+    }
+    char file[sizeof uf.path];
+    snprintf(file, sizeof file, "%s%s", base, PORTABLE_FILE);
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(file, &info) || info.type != SDL_PATHTYPE_FILE) {
+        return 0;
+    }
+    size_t length = 0;
+    char* text = info.size <= 65536 ? SDL_LoadFile(file, &length) : NULL; /* NUL-terminated */
+    char line[sizeof uf.path] = "";
+    for (char* at = text; at != NULL && *at != '\0';) {
+        char* end = strchr(at, '\n');
+        size_t n = end != NULL ? (size_t)(end - at) : strlen(at);
+        char* next = at + n + (end != NULL);
+        if (at == text && n >= 3 && memcmp(at, "\xEF\xBB\xBF", 3) == 0) { /* Notepad's byte order mark */
+            at += 3;
+            n -= 3;
+        }
+        while (n > 0 && isspace((unsigned char)at[n - 1])) {
+            n--;
+        }
+        while (n > 0 && isspace((unsigned char)*at)) {
+            at++;
+            n--;
+        }
+        if (n >= 2 && at[0] == '"' && at[n - 1] == '"') { /* Explorer's "Copy as path" */
+            at++;
+            n -= 2;
+        }
+        if (n > 0 && at[0] != '#' && at[0] != ';' && n < sizeof line) {
+            memcpy(line, at, n);
+            line[n] = '\0';
+            break;
+        }
+        at = next;
+    }
+    SDL_free(text);
+    if (line[0] == '\0') {
+        snprintf(out, size, "%s%s", base, PORTABLE_FOLDER);
+    } else if (isWholePath(line)) {
+        snprintf(out, size, "%s", line);
+    } else {
+        snprintf(out, size, "%s%s", base, line);
+    }
+    return 1;
+}
+#endif
+
+/* The choice (settings.h userFolder), once a run; base: where portable.txt would be (the
+ * executable's folder; the test's own folder for userfoldertest). */
+static void userFolderResolveIn(const char* base) {
+    if (!SDL_ShouldInit(&uf.init)) {
+        return;
+    }
+    char why[1024];
+    const char* env = envTextOf(SDL_getenv("XG_DATA_DIR"));
+    if (env != NULL) {
+        uf.mode = USER_FOLDER_ENV;
+        if (!useFolder(env, why, sizeof why)) {
+            snprintf(uf.error, sizeof uf.error, "XG_DATA_DIR %s: %s", env, why);
+        }
+        SDL_SetInitialized(&uf.init, true);
+        return;
+    }
+#ifndef __ANDROID__
+    char folder[sizeof uf.path];
+    if (portableFolder(base, folder, sizeof folder)) {
+        if (useFolder(folder, why, sizeof why)) {
+            uf.mode = USER_FOLDER_PORTABLE;
+            SDL_SetInitialized(&uf.init, true);
+            return;
+        }
+        uf.mode = USER_FOLDER_PORTABLE_FAILED;
+        snprintf(uf.why, sizeof uf.why, "%s: %s", folder, why);
+        fprintf(stderr, "xenogears: portable.txt's folder %s cannot be used (%s): the usual save folder instead\n",
+                folder, why);
+    }
+#else
+    (void)base;
+#endif
+    char* pref = SDL_GetPrefPath(NULL, "xenogears"); /* (made if missing) */
+    if (pref != NULL) {
+        snprintf(uf.path, sizeof uf.path, "%s", pref);
+        SDL_free(pref);
+    } else {
+        snprintf(uf.error, sizeof uf.error, "%s", SDL_GetError());
+    }
+    SDL_SetInitialized(&uf.init, true);
+}
+
+static void userFolderResolve(void) {
+#ifdef __ANDROID__
+    userFolderResolveIn(NULL);
+#else
+    userFolderResolveIn(SDL_GetBasePath()); /* the executable's folder, with its separator */
+#endif
+}
+
+char* userFolder(void) {
+    userFolderResolve();
+    if (uf.path[0] == '\0') {
+        SDL_SetError("%s", uf.error);
+        return NULL;
+    }
+    return SDL_strdup(uf.path);
+}
+
+UserFolderMode userFolderMode(char* why, size_t whySize) {
+    userFolderResolve();
+    if (why != NULL && whySize > 0) {
+        snprintf(why, whySize, "%s", uf.mode == USER_FOLDER_PORTABLE_FAILED ? uf.why : "");
+    }
+    return uf.mode;
+}
+
 static void load(void) {
     if (st.loaded) {
         return;
@@ -185,9 +381,9 @@ static void load(void) {
         }
         snprintf(st.path, sizeof(st.path), "%s", env);
     } else {
-        char* pref = SDL_GetPrefPath(NULL, "xenogears");
+        char* pref = userFolder();
         if (pref == NULL) {
-            fprintf(stderr, "settings: no pref path (%s); settings are not kept\n", SDL_GetError());
+            fprintf(stderr, "settings: no save folder (%s); settings are not kept\n", SDL_GetError());
             st.none = 1;
             return;
         }

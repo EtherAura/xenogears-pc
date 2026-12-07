@@ -531,8 +531,11 @@ xg_port_test(battlepacingtest src/system/test/battlepacingtest.c src/system/slow
 xg_port_test(hostpolltest src/system/test/hostpolltest.c LIBS SDL3::SDL3 m)
 # The game's identity in a save's free tail (gameid.c).
 xg_port_test(gameidtest src/system/test/gameidtest.c PORT src/system/gameid.c LIBS SDL3::SDL3 m)
+# The save folder (system/settings.h userFolder): XG_DATA_DIR, a portable copy's portable.txt, SDL's folder
+# otherwise. The test compiles settings.c in itself (each case starts from nothing).
+xg_port_test(userfoldertest src/system/test/userfoldertest.c LIBS SDL3::SDL3)
 # Saves backup (system/backup.c): a folder into a .zip and back; damaged archives refused.
-xg_port_test(backuptest src/system/test/backuptest.c PORT src/system/backup.c LIBS SDL3::SDL3 m)
+xg_port_test(backuptest src/system/test/backuptest.c PORT src/system/backup.c src/system/settings.c LIBS SDL3::SDL3 m)
 # Battle speed (xg-mrj.2): hw.c's audio clock, libapi.c's root counter 2 and
 # battlespeed.c's decisions (includes the three whole); gameplay.c's enemy-info
 # Select rule beside its chord. (settings.c and gameplay.c compiled here:

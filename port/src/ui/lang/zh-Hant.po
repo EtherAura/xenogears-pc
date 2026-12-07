@@ -12931,3 +12931,24 @@ msgstr "2048 位元組磁區的 ISO 映像檔：影片可以播放，部分音�
 
 msgid "Keyboard: the keys bound to the buttons, drawn as keys."
 msgstr "鍵盤：顯示對應到各按鈕的鍵盤按鍵。"
+
+#: port/src/ui/sections.cpp
+msgid "Save folder"
+msgstr "存檔資料夾"
+
+#: port/src/ui/sections.cpp
+msgid "None: nothing is kept"
+msgstr "無：不保留任何內容"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "portable.txt is beside the game, but its folder cannot be used: %s"
+msgstr "遊戲旁有 portable.txt，但無法使用它指定的資料夾：%s"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Settings, memory cards, save states and caches. A file named portable.txt "
+"beside the game keeps them in a userdata folder there instead, for a "
+"portable copy."
+msgstr ""
+"設定、記憶卡、即時存檔與快取。遊戲旁若有名為 portable.txt 的檔案，這些內容會改存到那裡的 userdata 資料夾，作為可攜版。"

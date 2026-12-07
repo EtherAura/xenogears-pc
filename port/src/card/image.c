@@ -313,7 +313,7 @@ static void defaultPath(int slot, char* out, size_t size) {
     const char* dir = envText("XG_CARD_DIR");
     char* pref = NULL;
     if (dir == NULL) {
-        pref = SDL_GetPrefPath(NULL, "xenogears");
+        pref = userFolder();
         dir = pref != NULL ? pref : ".";
     }
     size_t len = strlen(dir);

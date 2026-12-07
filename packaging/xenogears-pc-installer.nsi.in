@@ -14,6 +14,15 @@
 ; put there, such as a disc image beside the executable, stays.
 ; No file of the game is in the setup: the port reads the player's own disc.
 ;
+; A portable copy (the Portable component, off unless the folder already is
+; one): the setup writes portable.txt beside xenogears.exe, and the game keeps
+; everything it writes in a userdata folder there instead of %APPDATA%\xenogears
+; (port/src/system/settings.h userFolder). It must be a folder the player may
+; write, so the setup refuses Program Files for it and proposes C:\Games. A
+; silent setup (an update) leaves portable.txt as it is; one with pages
+; removes it when the component is unticked. The uninstaller removes
+; portable.txt but never userdata.
+;
 ; One executable, xenogears.exe, holds both engines, with one Start menu
 ; shortcut; the engine is chosen in the game. Earlier releases had an
 ; executable for each engine. Installed over such a copy, this setup removes
@@ -42,6 +51,7 @@ RequestExecutionLevel admin
 !include "LogicLib.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
+!include "Sections.nsh"
 
 !define PRODUCT "Xenogears PC"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\xenogears-pc"
@@ -63,6 +73,12 @@ VIAddVersionKey "LegalCopyright" "GNU GPL v3 or later (COPYING.txt)"
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "@LICENSE_FILE@"
+!define MUI_COMPONENTSPAGE_NODESC
+!define MUI_COMPONENTSPAGE_TEXT_TOP "A portable copy keeps its settings, memory cards and save states in a userdata folder beside the game instead of in your user profile."
+!define MUI_PAGE_CUSTOMFUNCTION_PRE KeepPortable
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE PortableFolder
+!insertmacro MUI_PAGE_COMPONENTS
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckPortableFolder
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -126,7 +142,7 @@ Function un.onInit
   SetShellVarContext all
 FunctionEnd
 
-Section "Install"
+Section "-Install"
   ${If} $UpdateExe != ""
     Call WaitForTheGame
   ${EndIf}
@@ -165,9 +181,70 @@ Section "Install"
   ${EndIf}
 SectionEnd
 
+Section /o "Portable: settings and saves in the game's folder" SecPortable
+  FileOpen $0 "$INSTDIR\portable.txt" w
+  FileWrite $0 "# This copy of the game keeps its settings, memory cards and save states in the userdata$\r$\n"
+  FileWrite $0 "# folder here. A line naming another folder (a full path, or one relative to this one)$\r$\n"
+  FileWrite $0 "# keeps them there instead. Delete this file to keep them in %APPDATA%\xenogears again.$\r$\n"
+  FileClose $0
+SectionEnd
+
+; Unticked on a setup with pages: the copy is no longer portable. A silent setup (an update) has no pages,
+; so the component is never ticked there, and portable.txt stays as the player left it.
+Section "-NotPortable"
+  ${IfNot} ${Silent}
+  ${AndIfNot} ${SectionIsSelected} ${SecPortable}
+    Delete "$INSTDIR\portable.txt"
+  ${EndIf}
+SectionEnd
+
+; The components page: ticked when the folder proposed (the installed copy's) is a portable one.
+Function KeepPortable
+  ${If} ${FileExists} "$INSTDIR\portable.txt"
+    !insertmacro SelectSection ${SecPortable}
+  ${EndIf}
+FunctionEnd
+
+; Whether $INSTDIR is in Program Files, which only administrators may write: 1 or 0 in $R0.
+Function InProgramFiles
+  StrCpy $R0 0
+  StrLen $R1 "$PROGRAMFILES64"
+  StrCpy $R2 "$INSTDIR" $R1
+  ${If} $R2 == "$PROGRAMFILES64"
+    StrCpy $R0 1
+  ${EndIf}
+  StrLen $R1 "$PROGRAMFILES32"
+  StrCpy $R2 "$INSTDIR" $R1
+  ${If} $R2 == "$PROGRAMFILES32"
+    StrCpy $R0 1
+  ${EndIf}
+FunctionEnd
+
+; Portable ticked with the folder in Program Files: propose Games on the Windows drive instead.
+Function PortableFolder
+  ${If} ${SectionIsSelected} ${SecPortable}
+    Call InProgramFiles
+    ${If} $R0 == 1
+      StrCpy $R1 "$WINDIR" 2 ; the drive, C:
+      StrCpy $INSTDIR "$R1\Games\${PRODUCT}"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function CheckPortableFolder
+  ${If} ${SectionIsSelected} ${SecPortable}
+    Call InProgramFiles
+    ${If} $R0 == 1
+      MessageBox MB_ICONEXCLAMATION "A portable copy keeps its settings and saves in its own folder, and Windows lets only administrators write in Program Files. Choose another folder, such as C:\Games\${PRODUCT}."
+      Abort
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
 Section "Uninstall"
 @UNINSTALL_FILES@
   Delete "$INSTDIR\release.txt"
+  Delete "$INSTDIR\portable.txt"
   Delete "$INSTDIR\uninstall.exe"
 @UNINSTALL_DIRS@
   RMDir "$INSTDIR"

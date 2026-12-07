@@ -1,5 +1,5 @@
 /*
- * Saves backup (system/backup.c; xg-mrj.3.7): the save folder (SDL_GetPrefPath:
+ * Saves backup (system/backup.c; xg-mrj.3.7): the save folder (settings.h userFolder:
  * settings.ini, the memory card images and their history, the save states)
  * as one .zip file the player puts where they like (the system's file
  * dialog), and back. Android keeps an app's own folder only as long as the

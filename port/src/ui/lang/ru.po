@@ -14054,3 +14054,27 @@ msgstr "ISO-образ с секторами по 2048 байт: видеоро�
 
 msgid "Keyboard: the keys bound to the buttons, drawn as keys."
 msgstr "Клавиатура: клавиши, назначенные кнопкам, в виде клавиш."
+
+#: port/src/ui/sections.cpp
+msgid "Save folder"
+msgstr "Папка сохранений"
+
+#: port/src/ui/sections.cpp
+msgid "None: nothing is kept"
+msgstr "Нет: ничего не сохраняется"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "portable.txt is beside the game, but its folder cannot be used: %s"
+msgstr ""
+"Рядом с игрой есть portable.txt, но его папку нельзя использовать: %s"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Settings, memory cards, save states and caches. A file named portable.txt "
+"beside the game keeps them in a userdata folder there instead, for a "
+"portable copy."
+msgstr ""
+"Настройки, карты памяти, сохранённые состояния и кэши. Файл portable.txt "
+"рядом с игрой хранит их вместо этого в папке userdata там же — для "
+"портативной копии."

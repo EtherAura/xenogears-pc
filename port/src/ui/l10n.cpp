@@ -265,7 +265,7 @@ void readPlayerCatalogs() {
         dir = env;
         if (dir.back() != '/' && dir.back() != '\\') dir += '/';
     } else {
-        char* pref = SDL_GetPrefPath(NULL, "xenogears");
+        char* pref = userFolder();
         if (pref == nullptr) return;
         dir = std::string(pref) + "lang/";
         SDL_free(pref);

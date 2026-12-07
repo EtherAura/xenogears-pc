@@ -266,6 +266,26 @@ static void noticeCookedDisc(void) {
     presentShowNote(note);
 }
 
+/* portable.txt's folder could not be made or written (system/settings.h userFolder): the usual save folder holds
+ * this run's settings and saves. In the log (settings.c), a corner note and a message box at every start, until the
+ * copy moves to a folder the player may write or the file goes. */
+static void noticeUserFolder(SDL_Window* window) {
+    char why[2600], text[3400];
+    if (userFolderMode(why, sizeof why) != USER_FOLDER_PORTABLE_FAILED) {
+        return;
+    }
+    presentShowNote("Portable folder not usable");
+    if (!envFlagOf(SDL_getenv("XG_HEADLESS"))) {
+        char* used = userFolder();
+        snprintf(text, sizeof text,
+                 "portable.txt is beside the game, but its folder cannot be used:\n%s\n\nThis time settings and saves "
+                 "are in %s. Move the game to a folder you can write to (not Program Files), or delete portable.txt.",
+                 why, used != NULL ? used : "no folder");
+        SDL_free(used);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Xenogears", text, window);
+    }
+}
+
 #ifdef XG_SHARED_LIBRARY
 /* A shared-library build (port/CMakeLists.txt XG_SHARED): the launcher
  * (port/src/launcher) calls this, the library's only export. */
@@ -489,6 +509,7 @@ int main(int argc, char** argv) {
     }
     noticeModifiedDisc(window);
     noticeCookedDisc();
+    noticeUserFolder(window);
     /* A translation's discs: the game's text and the movie captions follow them (once; system/gametext.h) */
     gameTextFollowDisc(portDataReport()->mod, portDataReport()->language);
     regionalInit();

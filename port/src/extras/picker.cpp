@@ -30,7 +30,7 @@ const char SEP = '/';
 #endif
 
 std::string defaultExportDir() {
-    char* pref = SDL_GetPrefPath(NULL, "xenogears");
+    char* pref = userFolder();
     std::string dir = pref != nullptr ? std::string(pref) + "exports" : std::string("exports");
     SDL_free(pref);
     return dir;

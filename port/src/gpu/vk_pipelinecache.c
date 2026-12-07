@@ -55,6 +55,7 @@
 #include "vk_internal.h"
 #include "pipelinecache.h"
 #include "system/env.h"
+#include "system/settings.h"
 #include "system/cores.h"
 
 #define PIPELINE_CACHE_SETTLE 3000000000ull /* ns without a new pipeline before the file is written */
@@ -86,7 +87,7 @@ void pipelineCachePath(int headless, char* out, size_t size) {
     }
     if (headless) return;
     static const char name[] = "/vulkan-pipelines.bin";
-    char* pref = SDL_GetPrefPath(NULL, "xenogears");
+    char* pref = userFolder();
     if (pref == NULL) return;
     int n = snprintf(out, size, "%scache", pref);
     SDL_free(pref);

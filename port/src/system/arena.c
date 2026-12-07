@@ -682,7 +682,7 @@ void pcArenaCaptureMenuPicture(void) {
 
 char* pcArenaWriteMenuPicture(void) {
     if (!haveMenuPicture) return NULL;
-    char* directory = SDL_GetPrefPath(NULL, "xenogears");
+    char* directory = userFolder();
     char* path = NULL;
     if (directory != NULL) {
         SDL_asprintf(&path, "%s.xg-arena-%016llx-%08x.rgb555", directory,

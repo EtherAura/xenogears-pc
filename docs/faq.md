@@ -42,6 +42,10 @@ Yes. The port reads and writes standard raw PlayStation memory cards such as `.m
 
 Save states have their own format. To move a portable state to another device, copy the `.xgs` file together with the `schemas/` directory from the save folder. Use a current release with the same engine and disc region. A slot marked **This version only** needs the build that saved it. For a move from an emulator, use an in-game memory-card save. [Save states and rewind](gameplay.md#save-states-and-rewind)
 
+## Where are my settings and saves? Can the game be portable?
+
+Everything the game writes is in one save folder: `%APPDATA%\xenogears\` on Windows, `~/.local/share/xenogears/` on Linux and FreeBSD. **F1 → System → Advanced → Save folder** shows it and opens it. Delete or rename it to start again as on the first run. For a portable copy, put an empty `portable.txt` beside `xenogears.exe`, or tick **Portable** in the Windows setup: everything then stays in a `userdata` folder beside the game. [Where your files are](gameplay.md#where-your-files-are)
+
 ## Can I play with Perfect Works Build?
 
 Yes. Start from your own discs patched with Perfect Works Build `0.11.4` to use supported features such as its battle rules and Basic arena. To use the revised English script with the retail rules, start from your original discs and choose a tested `story_mode_script` pair as the text source. [Perfect Works Build setup](translations.md#perfect-works-build)

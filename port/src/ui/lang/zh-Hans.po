@@ -12921,3 +12921,24 @@ msgstr "2048 字节扇区的 ISO 镜像：过场动画可以播放，部分音�
 
 msgid "Keyboard: the keys bound to the buttons, drawn as keys."
 msgstr "键盘：显示分配给各按键的键盘按键。"
+
+#: port/src/ui/sections.cpp
+msgid "Save folder"
+msgstr "存档文件夹"
+
+#: port/src/ui/sections.cpp
+msgid "None: nothing is kept"
+msgstr "无：不保存任何内容"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "portable.txt is beside the game, but its folder cannot be used: %s"
+msgstr "游戏旁有 portable.txt，但无法使用它指定的文件夹：%s"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Settings, memory cards, save states and caches. A file named portable.txt "
+"beside the game keeps them in a userdata folder there instead, for a "
+"portable copy."
+msgstr ""
+"设置、记忆卡、即时存档和缓存。游戏旁若有名为 portable.txt 的文件，这些内容会改存到那里的 userdata 文件夹，作为便携版。"

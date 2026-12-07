@@ -52,6 +52,7 @@
 #include "gametext.h"
 #include "gametext_fonts.h"
 #include "env.h"
+#include "settings.h"
 
 static const char* const escapeTags[16] = {"delay", "speed", "auto", "str", "ref", "name", "weapon", "b24",
                                            "b25", "num", "num1", "x6d", "snum", "closeafter", "slow", "button"};
@@ -609,7 +610,7 @@ const char* gtPackDir(void) {
         return dir;
     }
     if (dir[0] == '\0') {
-        char* pref = SDL_GetPrefPath(NULL, "xenogears");
+        char* pref = userFolder();
         if (pref == NULL) return NULL;
         snprintf(dir, sizeof(dir), "%spacks", pref);
         SDL_free(pref);

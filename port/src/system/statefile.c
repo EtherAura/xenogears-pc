@@ -649,7 +649,7 @@ static int keyPath(char* out, size_t size) {
             dir[0] = '\0';
         }
     } else {
-        char* pref = SDL_GetPrefPath(NULL, "xenogears"); /* (made if missing) */
+        char* pref = userFolder(); /* (made if missing) */
         if (pref == NULL) {
             return 0;
         }
