@@ -151,14 +151,31 @@ static int modifyPresets(const char* present, const char* replacement) {
     return 0;
 }
 
+/* Replace the INI behind the loaded store, as a player editing it while the
+ * game runs would, then require that a save with nothing pending succeeds
+ * without rewriting it or leaving its temporary file behind. */
+static int checkHandEditKept(const char* path, const char* tmp, const char* edit, size_t editBytes) {
+    CHECK(SDL_SaveFile(path, edit, editBytes));
+    CHECK(checkFile(path, edit, editBytes) == 0);
+    CHECK(settingsSave() == 1);
+    CHECK(checkFile(path, edit, editBytes) == 0);
+    CHECK(!SDL_GetPathInfo(tmp, NULL));
+    return 0;
+}
+
 static int checkStoreOverrides(const char* scratch) {
     static const char seeded[] = "fixture_alpha=10\nfixture_beta=20\n";
     static const char saved[] = "fixture_alpha=12\nfixture_beta=20\n";
-    char directory[1024], path[1024];
+    static const char handEdit1[] = "fixture_alpha=10\nfixture_beta=20\n; hand edit 1\n";
+    static const char handEdit2[] = "fixture_alpha=10\nfixture_beta=20\n; hand edit 2\n";
+    static const char handEdit3[] = "fixture_alpha=12\nfixture_beta=20\n; hand edit 3\n";
+    char directory[1024], path[1024], tmp[1100];
     CHECK(SDL_snprintf(directory, sizeof(directory), "%s/store-overrides", scratch) < (int)sizeof(directory));
     CHECK(SDL_CreateDirectory(directory));
     CHECK(SDL_snprintf(path, sizeof(path), "%s/settings.ini", directory) < (int)sizeof(path));
+    CHECK(SDL_snprintf(tmp, sizeof(tmp), "%s.tmp", path) < (int)sizeof(tmp));
     CHECK(SDL_SaveFile(path, seeded, sizeof(seeded) - 1));
+    CHECK(checkFile(path, seeded, sizeof(seeded) - 1) == 0);
     CHECK(SDL_setenv_unsafe("XG_SETTINGS", path, 1) == 0);
     CHECK(SDL_setenv_unsafe("XG_FIXTURE_ALPHA", "11", 1) == 0);
     CHECK(SDL_setenv_unsafe("XG_FIXTURE_BETA", "21", 1) == 0);
@@ -167,6 +184,8 @@ static int checkStoreOverrides(const char* scratch) {
     CHECK(overrideEquals("fixture_alpha", "11"));
     CHECK(settingEquals("fixture_beta", "21"));
     CHECK(overrideEquals("fixture_beta", "21"));
+    /* The store has loaded (the reads above); nothing is pending yet. */
+    CHECK(checkHandEditKept(path, tmp, handEdit1, sizeof(handEdit1) - 1) == 0);
 
     /* Setting the stored value still suppresses this key's launch override. */
     settingsSet("fixture_alpha", "10");
@@ -174,6 +193,8 @@ static int checkStoreOverrides(const char* scratch) {
     CHECK(settingsOverride("fixture_alpha") == NULL);
     CHECK(settingEquals("fixture_beta", "21"));
     CHECK(overrideEquals("fixture_beta", "21"));
+    /* ...but leaves nothing to save, as F1 re-picking the current value does. */
+    CHECK(checkHandEditKept(path, tmp, handEdit2, sizeof(handEdit2) - 1) == 0);
 
     settingsSet("fixture_alpha", "12");
     CHECK(settingsSave() == 1);
@@ -181,6 +202,9 @@ static int checkStoreOverrides(const char* scratch) {
     char* contents = SDL_LoadFile(path, &bytes);
     CHECK(contents != NULL && bytes == sizeof(saved) - 1 && memcmp(contents, saved, bytes) == 0);
     SDL_free(contents);
+    CHECK(!SDL_GetPathInfo(tmp, NULL));
+    /* Once that real change is written, the next save has nothing pending. */
+    CHECK(checkHandEditKept(path, tmp, handEdit3, sizeof(handEdit3) - 1) == 0);
     printf("shaderpresettest (store overrides): %d checks passed\n", checks);
     return 0;
 }

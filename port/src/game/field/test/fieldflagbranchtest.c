@@ -111,6 +111,62 @@ static void testCallReturnContinuation(void) {
     }
 }
 
+static void testNestedCallReturnUnwind(void) {
+    enum {
+        startPC = 0x0004, outerReturnPC = 0x0007, outerPC = 0x0100,
+        innerReturnPC = 0x0103, innerPC = 0x0140,
+    };
+    u8 script[innerPC + 1] = {
+        [startPC] = 0x05, 0x00, 0x01,   /* CALL 0x0100 */
+        [outerPC] = 0x05, 0x40, 0x01,   /* CALL 0x0140 */
+        [innerReturnPC] = 0x0D,         /* RETURN */
+        [innerPC] = 0x0D,               /* RETURN */
+    };
+    static const struct {
+        const char* step;
+        u16 pc;
+        unsigned depth;
+        int checkInner; /* stack[1] holds the inner return address from the inner CALL on */
+    } expected[] = {
+        { "outer CALL", outerPC, 1, 0 },
+        { "inner CALL", innerPC, 2, 1 },
+        { "inner RETURN", innerReturnPC, 1, 1 },
+        { "outer RETURN", outerReturnPC, 0, 1 },
+    };
+    sFieldScriptEntity actor = { .mCC_scriptPC = startPC };
+    FieldScriptData header = { 0 };
+
+    pCurrentFieldScriptActor = &actor;
+    pCurrentFieldScriptFile = script;
+    rawFieldScriptData = &header;
+    fieldExecuteVar1 = 0;
+    g_breakCurrentScript = 0;
+    currentScriptFinished = 1; /* Keep the one-opcode cycle budget. */
+
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        int priorFailures = failures;
+
+        executeFieldScript(1);
+        EXPECTF(actor.mCC_scriptPC == expected[i].pc && actor.m12C_x6_stackDepth == expected[i].depth,
+                "nested %s: expected PC 0x%04X and depth %u, got PC 0x%04X and depth %u",
+                expected[i].step, (unsigned)expected[i].pc, expected[i].depth,
+                (unsigned)actor.mCC_scriptPC, (unsigned)actor.m12C_x6_stackDepth);
+        EXPECTF(actor.m78_stack[0] == outerReturnPC,
+                "nested %s: expected stack[0] 0x%04X, got 0x%04X",
+                expected[i].step, (unsigned)outerReturnPC, (unsigned)actor.m78_stack[0]);
+        if (expected[i].checkInner) {
+            EXPECTF(actor.m78_stack[1] == innerReturnPC,
+                    "nested %s: expected stack[1] 0x%04X, got 0x%04X",
+                    expected[i].step, (unsigned)innerReturnPC, (unsigned)actor.m78_stack[1]);
+        }
+        EXPECTF(g_breakCurrentScript == 0,
+                "nested %s: expected break 0, got %d", expected[i].step, g_breakCurrentScript);
+        if (failures != priorFailures) {
+            return;
+        }
+    }
+}
+
 static void testWaitTicks(void) {
     enum { slotIndex = 3, scriptIndex = 5 };
     static const struct {
@@ -372,12 +428,13 @@ int main(void) {
     testCurrentActorRotation(1, 0, 0x8C37);
     testCurrentActorRotation(1, 1, 0x8C37);
     testCallReturnContinuation();
+    testNestedCallReturnUnwind();
 
     if (failures) {
         return 1;
     }
     printf("fieldflagbranchtest: predicates, WAIT ticks, item awards, variable-backed bit write, "
-           "actor rotation, and call/return continuation passed (%d checks)\n",
+           "actor rotation, call/return continuation, and nested call/return unwind passed (%d checks)\n",
            checks);
     return 0;
 }
