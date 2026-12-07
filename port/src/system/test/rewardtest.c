@@ -100,6 +100,50 @@ static int checkStoryBattleWallet(u32 initialGold, u32 expectedGold) {
     CHECK(gameState.m1924_gold == expectedGold);
     return 0;
 }
+
+/* Only a filled, shown, KO'd and not removed enemy pays out. Each other slot
+ * fails exactly one of those four conditions and carries its own rewards. */
+static int checkVictoryEnemyFilter(void) {
+    memset(&gameState, 0, sizeof(gameState));
+    memset(&battleEntities, 0, sizeof(battleEntities));
+    memset(&isBattleSlotFilled, 0, sizeof(isBattleSlotFilled));
+    memset(battleVisualEntities, 0, sizeof(battleVisualEntities));
+    memset(unknownMonsterStatus0, 0, sizeof(unknownMonsterStatus0));
+    memset(battleCharacters, 0xff, sizeof(battleCharacters));
+    gameState.m1924_gold = 1000;
+
+    /* Same all-KO party guard and no-results-screen flag as the wallet case. */
+    for (int i = 0; i < 3; ++i) {
+        battleEntities.m0_entities[i].m0_base.m7C_statusFlags[0] = 0x8000;
+    }
+    currentBattleConfig = (sBattleConfig){.m1_flags = 8};
+
+    static const struct {
+        u16 gold, exp;
+        u8 filled, hidden, ko, removed;
+    } enemies[] = {
+        {2, 5, 1, 0, 1, 0},   /* slot 3: qualifies */
+        {10, 50, 1, 1, 1, 0}, /* slot 4: hidden */
+        {20, 60, 1, 0, 1, 1}, /* slot 5: removed */
+        {40, 70, 1, 0, 0, 0}, /* slot 6: alive */
+        {80, 90, 0, 0, 1, 0}, /* slot 7: slot not filled */
+    };
+    for (int i = 0; i < (int)(sizeof(enemies) / sizeof(enemies[0])); ++i) {
+        sBattleEntity* enemy = &battleEntities.m0_entities[i + 3];
+        isBattleSlotFilled.m0_isBattleSlotFilled[i + 3] = enemies[i].filled;
+        battleVisualEntities[i + 3].m3_hidden = enemies[i].hidden;
+        enemy->m0_base.m7C_statusFlags[0] = enemies[i].ko ? 0x8000 : 0;
+        unknownMonsterStatus0[i].m3_removed = enemies[i].removed;
+        enemy->m156_gold = enemies[i].gold;
+        enemy->m14C_experience = enemies[i].exp;
+    }
+
+    processBattleRewards();
+    CHECK(gameState.m1924_gold == 1002);
+    CHECK(battleEntities.m5F9C_experience == 5);
+    CHECK(battleEntities.m5FB4_defeatedEnemies == 1);
+    return 0;
+}
 #endif
 
 static int checkDropRoll(const int script[2], u8 expectedId, u8 expectedCategory, int expectedDraws) {
@@ -615,6 +659,7 @@ int main(int argc, char** argv) {
         rate("XG_SCRIPTED_GOLD_MULTIPLIER", 100);
         if (checkStoryBattleWallet(9999996, 9999998)) return 1;
         if (checkStoryBattleWallet(9999998, 9999999)) return 1;
+        if (checkVictoryEnemyFilter()) return 1;
 #endif
 #endif
     }
