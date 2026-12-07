@@ -214,6 +214,21 @@ int main(void) {
     CHECK(calls == before + 1 && near(lastLarge, 0.8) && near(lastSmall, 0.4));
     rumbleStopAll();
 
+    /* leaving enhanced forgets its queued effects at once: enhanced -> game
+     * -> enhanced with no vblank between replays no stale hit. No actuator
+     * and no game motor here, so only the effect can move the motors. */
+    act[0] = NULL;
+    before = calls;
+    rumbleAdd(0.7f, 0.7f, 0, 30, 0, "test stale");
+    run(pads, act, 0, 1);
+    CHECK(calls == before + 1 && near(lastLarge, 0.7) && near(lastSmall, 0.7)); /* the effect was live */
+    rumbleSetMode(RUMBLE_GAME);
+    rumbleSetMode(RUMBLE_ENHANCED);
+    CHECK(calls == before + 1); /* the mode changes themselves send nothing */
+    run(pads, act, 0, 1);
+    CHECK(calls == before + 2 && lastLarge == 0 && lastSmall == 0); /* the stop is this vblank's */
+    rumbleStopAll();
+
     /* settings.ini's vibration= as written by hand or by an older build: any
      * case, the numeric aliases, and anything else is the game's */
     static const struct {
