@@ -192,7 +192,7 @@ int main(int argc, char** argv) {
         FILE* f = fopen(path, "w");
         const char* rows = "0 0080\n2 0000\n3 0040\n4 1020\n8 2000\n";
         if (script2)
-            rows = "0 0080\n3 0040\n7 0080\n8 0040\n";
+            rows = "0 0080\n3 0040\n7 0080\n8 0040\n10 0010\n11 0020\n12 0001\n15 0004\n";
         if (scriptDelayed)
             rows = "0 0080\n";
         CHECK(f != NULL && fputs(rows, f) >= 0 && fclose(f) == 0);
@@ -202,7 +202,8 @@ int main(int argc, char** argv) {
         /* port 2 from its own script (the Battle arena's player 2) */
         snprintf(path, sizeof(path), "%s/input2.pad", argv[1]);
         FILE* f = fopen(path, "w");
-        const char* rows = scriptDelayed ? "5 1020\n" : "0 1020\n6 0800\n8 0000\n";
+        const char* rows = scriptDelayed ? "5 1020\n"
+                                       : "0 1020\n6 0800\n8 0000\n9 0100\n13 0008\n14 0002\n";
         CHECK(f != NULL && fputs(rows, f) >= 0 && fclose(f) == 0);
         testSetEnv("XG_PAD_SCRIPT2", path);
     }
@@ -427,6 +428,24 @@ int main(int argc, char** argv) {
             padVBlank();
             CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0xbf);
             CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xff && second[3] == 0xff);
+
+            /* One skipped-span poll: port 1 crosses rows 10, 11 and 12 and port 2 rows 9
+             * and 13, each landing on its own last due row (not 0x0010/0x0020 or 0x0100),
+             * and neither takes its future row (15 and 14). */
+            testVSyncCount = 13;
+            padVBlank();
+            CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0xfe);
+            CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xff && second[3] == 0xf7);
+
+            testVSyncCount = 14;
+            padVBlank();
+            CHECK(first[2] == 0xff && first[3] == 0xfe);
+            CHECK(second[2] == 0xff && second[3] == 0xfd);
+
+            testVSyncCount = 15;
+            padVBlank();
+            CHECK(first[2] == 0xff && first[3] == 0xfb);
+            CHECK(second[2] == 0xff && second[3] == 0xfd);
         } else {
             CHECK(buttons == 0x0080 && second[0] == 0xff);
             testVSyncCount = 1;
