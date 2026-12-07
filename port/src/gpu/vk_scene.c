@@ -149,6 +149,7 @@ void sceneDestroy(void) {
  * with the game thread's. */
 typedef struct {
     VkPipeline dof, dofComposite, light, lightPair, lightOnly[LIGHT_PASS_COUNT], draw[2][2][2];
+    VkResult refused; /* the first pipeline the driver refused (VK_SUCCESS: none) */
 } ScenePipelines;
 static struct {
     SDL_Thread* thread;
@@ -157,16 +158,17 @@ static struct {
 } sceneBuild;
 
 static void sceneCompile(ScenePipelines* p) {
+    /* (on the game thread or a thread of its own: the refusals noted are this thread's) */
+    Making before = makingBegin(VK_FAIL_SCENE, 1);
     VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                                  .stage = VK_SHADER_STAGE_COMPUTE_BIT, .pName = "main"};
     ci.stage.module = shaderModule(dofCompSpv, sizeof(dofCompSpv));
     ci.layout = vk.scene.dofLayout;
-    if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &p->dof) != VK_SUCCESS) p->dof = VK_NULL_HANDLE;
+    p->dof = computePipeline(&ci);
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     ci.stage.module = shaderModule(xgSpv_dof_composite_comp, sizeof(xgSpv_dof_composite_comp));
-    if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &p->dofComposite) != VK_SUCCESS)
-        p->dofComposite = VK_NULL_HANDLE;
+    p->dofComposite = computePipeline(&ci);
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     /* The lighting (light.comp), and the passes that gained most from a
      * pipeline of their own (ONLY_PASS, constant 0; measured at 9x on an RTX
@@ -176,7 +178,7 @@ static void sceneCompile(ScenePipelines* p) {
      * a pass over every pixel of the copy as the composite, has one too. */
     ci.stage.module = shaderModule(lightCompSpv, sizeof(lightCompSpv));
     ci.layout = vk.scene.lightLayout;
-    if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &p->light) != VK_SUCCESS) p->light = VK_NULL_HANDLE;
+    p->light = computePipeline(&ci);
     /* Compare specialised stages with the shared pipeline on the PowerVR.
      * The specialisation changes only which branch the driver compiles. */
     int separateLighting = envFlag("XG_EXPERIMENT_LIGHT_SPECIALIZE");
@@ -188,13 +190,11 @@ static void sceneCompile(ScenePipelines* p) {
         VkSpecializationInfo spec = {1, &entry, sizeof(pass), &pass};
         VkComputePipelineCreateInfo one = ci;
         one.stage.pSpecializationInfo = &spec;
-        if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &one, NULL, &p->lightOnly[pass]) != VK_SUCCESS)
-            p->lightOnly[pass] = VK_NULL_HANDLE;
+        p->lightOnly[pass] = computePipeline(&one);
     }
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     ci.stage.module = shaderModule(xgSpv_light_pair_comp, sizeof(xgSpv_light_pair_comp));
-    if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &p->lightPair) != VK_SUCCESS)
-        p->lightPair = VK_NULL_HANDLE;
+    p->lightPair = computePipeline(&ci);
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     /* [wide][coarse][unordered]: as the copy's own eight pipelines (gvkInit). */
 #define SCENE_PIPELINE(w, c, u, vs, fsLocked, fsPlain) \
@@ -209,6 +209,8 @@ static void sceneCompile(ScenePipelines* p) {
     SCENE_PIPELINE(1, 1, 0, hiresWideCoarseDepthVertSpv, hiresWideCoarseDepthInterlockFragSpv, hiresWideCoarseDepthFragSpv);
     SCENE_PIPELINE(1, 1, 1, hiresWideCoarseDepthVertSpv, hiresWideCoarseDepthInterlockFragSpv, hiresWideCoarseDepthFragSpv);
 #undef SCENE_PIPELINE
+    p->refused = makingRefused();
+    makingEnd(before);
 }
 
 static int SDLCALL sceneBuildRun(void* arg) {
@@ -233,7 +235,11 @@ static int sceneFinish(const ScenePipelines* p) {
     if (!ok) {
         sceneDestroy();
         vk.scene.state = -1;
-        gpuLog("scene: the depth of field and the lighting could not be set up on this device");
+        if (p->refused != VK_SUCCESS) {
+            gpuLog("vulkan: a scene effect pipeline failed (VkResult %d): the scene effects off", (int)p->refused);
+        } else {
+            gpuLog("scene: the depth of field and the lighting could not be set up on this device");
+        }
         return 0;
     }
     vk.scene.state = 1;
@@ -260,6 +266,10 @@ int sceneMakeNow(int now) {
     if (!sceneBuildCollect(0)) return 0;
     if (vk.scene.state) return vk.scene.state > 0;
     vk.scene.state = -1;
+    if (vk.hiUnavailable) { /* the scene draws into the hi-res copy (vk.c createHiPipelines) */
+        gpuLog("scene: the depth of field and the lighting are off: no hi-res copy");
+        return 0;
+    }
     uint32_t families = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(vk.physical, &families, NULL);
     VkQueueFamilyProperties* props = calloc(families ? families : 1, sizeof(*props));

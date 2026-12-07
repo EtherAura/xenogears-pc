@@ -254,13 +254,110 @@ void deviceLost(void) {
     exit(EXIT_FAILURE);
 }
 
+/* The end after a failure: the log's last line out first. On Android the loader's thread copies stderr into
+ * last-run.log, which a player's crash report shows; an abort at once could leave the line in its pipe. */
+static _Noreturn void failedEnd(void) {
+    fflush(stderr);
+#ifdef __ANDROID__
+    SDL_Delay(200);
+#endif
+    abort();
+}
+
 void vkFailed(VkResult r, const char* call, const char* file, int line) {
     gpuLog("vulkan: %s failed (%d) at %s:%d", call, (int)r, file, line);
     if (r == VK_ERROR_DEVICE_LOST) {
         deviceLost();
         return;
     }
-    abort();
+    failedEnd();
+}
+
+/* ---- setup that falls back (xg-m4i71) ------------------------------------------------ */
+
+/* A driver may refuse a pipeline, an optional image or the optional device features at the start (a new
+ * driver's bug, as on a phone whose driver update made every start crash, GitHub #16). Each of those has a
+ * lower path, taken with a line that names the refusal ("vulkan: ... failed (VkResult N): ... off"): the device
+ * without its optional features and queues; no interlock (the ordered fallback or the exact split batches);
+ * no tile image passes (the ordered fallback's lists, as on a GPU without them); no ordered fallback (the exact
+ * split batches); no hi-res copy (the exact native picture); no scene effects. The plain path and the tile
+ * image's both draw the PS1's exact pixels; losing the hi-res copy changes the picture, and is taken only after
+ * such a refusal. Only the plain native draw and the presentation have nothing lower: their refusal ends the
+ * game with a line that names it (setupFatal).
+ *
+ * XG_VK_FAIL=device,interlock,attachment,tile,ordered,hires,scene,draw,present (a test switch) acts each
+ * named step out as a refusal (VK_ERROR_INITIALIZATION_FAILED for the device, VK_ERROR_OUT_OF_DEVICE_MEMORY
+ * otherwise, as drivers report a compiler's failure), so that every fallback runs. */
+static _Thread_local Making making;
+
+Making makingBegin(unsigned step, int optional) {
+    Making before = making;
+    making.step = step;
+    making.optional = optional;
+    making.refused = VK_SUCCESS;
+    return before;
+}
+
+VkResult makingRefused(void) {
+    return making.refused;
+}
+
+void makingEnd(Making before) {
+    making = before;
+}
+
+VkResult makingFailTest(void) {
+    return (vk.failTest & making.step) != 0 ? VK_ERROR_OUT_OF_DEVICE_MEMORY : VK_SUCCESS;
+}
+
+static void makingNote(VkResult r) {
+    if (r == VK_ERROR_DEVICE_LOST) deviceLost(); /* not a refusal: the device is gone (on the game thread, the end) */
+    if (making.refused == VK_SUCCESS) making.refused = r;
+}
+
+_Noreturn void setupFatal(const char* what, VkResult r) {
+    if (r == VK_ERROR_DEVICE_LOST) vkFailed(r, what, __FILE__, __LINE__); /* (the game ends there) */
+    gpuLog("vulkan: %s failed (VkResult %d): nothing lower to fall back to; the game ends", what, (int)r);
+    failedEnd();
+}
+
+VkPipeline computePipeline(const VkComputePipelineCreateInfo* ci) {
+    VkPipeline p = VK_NULL_HANDLE;
+    VkResult r = makingFailTest();
+    if (r == VK_SUCCESS) r = vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, ci, NULL, &p);
+    if (r != VK_SUCCESS) {
+        if (p != VK_NULL_HANDLE) vkDestroyPipeline(vk.device, p, NULL);
+        p = VK_NULL_HANDLE;
+        makingNote(r);
+    }
+    return p;
+}
+
+static void failTestParse(void) {
+    static const struct { const char* word; unsigned step; } steps[] = {
+        {"device", VK_FAIL_DEVICE}, {"interlock", VK_FAIL_INTERLOCK}, {"attachment", VK_FAIL_ATTACHMENT},
+        {"tile", VK_FAIL_TILE},     {"ordered", VK_FAIL_ORDERED},     {"hires", VK_FAIL_HIRES},
+        {"scene", VK_FAIL_SCENE},   {"draw", VK_FAIL_DRAW},           {"present", VK_FAIL_PRESENT},
+    };
+    vk.failTest = 0;
+    const char* text = envTestText("XG_VK_FAIL");
+    if (text == NULL) return;
+    char word[32];
+    for (const char* at = text; *at != '\0';) {
+        size_t n = strcspn(at, ", ");
+        if (n > 0) {
+            snprintf(word, sizeof word, "%.*s", (int)(n < sizeof word ? n : sizeof word - 1), at);
+            unsigned step = 0;
+            for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
+                if (envWord(word, steps[i].word)) step = steps[i].step;
+            }
+            if (step == 0) gpuLog("vulkan: XG_VK_FAIL: no step \"%s\"", word);
+            vk.failTest |= step;
+        }
+        at += n;
+        if (*at != '\0') at++;
+    }
+    if (vk.failTest != 0) gpuLog("vulkan: XG_VK_FAIL=%s: those steps act as though the driver refused them", text);
 }
 
 
@@ -347,7 +444,10 @@ void destroyHostBuffer(HostBuffer* b) {
     memset(b, 0, sizeof(*b));
 }
 
-void createImage16(VkImage* image, VkDeviceMemory* memory, VkImageUsageFlags usage, int w, int h) {
+/* A 16-bit image and its memory; nothing left made when the driver refuses either (its VkResult). */
+static VkResult tryImage16(VkImage* image, VkDeviceMemory* memory, VkImageUsageFlags usage, int w, int h) {
+    *image = VK_NULL_HANDLE;
+    *memory = VK_NULL_HANDLE;
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.imageType = VK_IMAGE_TYPE_2D;
     ii.format = VK_FORMAT_R16_UINT;
@@ -361,14 +461,30 @@ void createImage16(VkImage* image, VkDeviceMemory* memory, VkImageUsageFlags usa
     ii.usage = usage;
     ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VK_CHECK(vkCreateImage(vk.device, &ii, NULL, image));
+    VkResult r = vkCreateImage(vk.device, &ii, NULL, image);
+    if (r != VK_SUCCESS) {
+        *image = VK_NULL_HANDLE;
+        return r;
+    }
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(vk.device, *image, &req);
     VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = req.size;
     ai.memoryTypeIndex = findMemory(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-    VK_CHECK(vkAllocateMemory(vk.device, &ai, NULL, memory));
-    VK_CHECK(vkBindImageMemory(vk.device, *image, *memory, 0));
+    r = vkAllocateMemory(vk.device, &ai, NULL, memory);
+    if (r == VK_SUCCESS) r = vkBindImageMemory(vk.device, *image, *memory, 0);
+    if (r != VK_SUCCESS) {
+        if (*memory != VK_NULL_HANDLE) vkFreeMemory(vk.device, *memory, NULL);
+        vkDestroyImage(vk.device, *image, NULL);
+        *image = VK_NULL_HANDLE;
+        *memory = VK_NULL_HANDLE;
+    }
+    return r;
+}
+
+void createImage16(VkImage* image, VkDeviceMemory* memory, VkImageUsageFlags usage, int w, int h) {
+    VkResult r = tryImage16(image, memory, usage, w, h);
+    if (r != VK_SUCCESS) vkFailed(r, "a 16-bit image (vkCreateImage, vkAllocateMemory, vkBindImageMemory)", __FILE__, __LINE__);
 }
 
 static void createVramImage(VkImage* image, VkDeviceMemory* memory, VkImageUsageFlags usage) {
@@ -382,6 +498,20 @@ VkShaderModule shaderModule(const uint32_t* code, size_t size) {
     VkShaderModule m;
     VK_CHECK(vkCreateShaderModule(vk.device, &si, NULL, &m));
     return m;
+}
+
+/* A shader module for a pipeline that may be refused (optional): VK_NULL_HANDLE, noted, when the driver
+ * refuses it (some compile there). */
+static VkShaderModule shaderModuleFor(const uint32_t* code, size_t size, int optional) {
+    if (!optional) return shaderModule(code, size);
+    VkShaderModuleCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    si.codeSize = size;
+    si.pCode = code;
+    VkShaderModule m = VK_NULL_HANDLE;
+    VkResult r = vkCreateShaderModule(vk.device, &si, NULL, &m);
+    if (r == VK_SUCCESS) return m;
+    makingNote(r);
+    return VK_NULL_HANDLE;
 }
 
 
@@ -1065,7 +1195,7 @@ static int driverNarrow(const VkPhysicalDevice* pds, uint32_t n, uint32_t best, 
 #endif
 }
 
-static int createDevice(void) {
+static int createDevice(int headless) {
     uint32_t n = 0;
     vkEnumeratePhysicalDevices(vk.instance, &n, NULL);
     if (n == 0) {
@@ -1113,11 +1243,14 @@ static int createDevice(void) {
     int narrowed = driverNarrow(pds, n, (uint32_t)best, &bestChoice); /* (the instance and vk.physical may be new ones) */
     free(pds);
     if (!narrowed) return 0;
+    /* The device is known: a start that dies from here to its second picture leaves the safe start's marker
+     * (vk_safestart.c), and this start takes the level the last one's left it. */
+    safeStartBegin(headless);
     vk.queueFamily = bestChoice.family;
-    vk.interlock = bestChoice.interlock && !envFlag("XG_VK_NO_INTERLOCK");
+    vk.interlock = bestChoice.interlock && !envFlag("XG_VK_NO_INTERLOCK") && vk.safeLevel < 2;
     vkGetPhysicalDeviceMemoryProperties(vk.physical, &vk.memProps);
     vk.memoryBudget = vkGetPhysicalDeviceMemoryProperties2 != NULL && !envFlag("XG_VK_NO_MEMORY_BUDGET") &&
-                      hasDeviceExtension(vk.physical, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+                      hasDeviceExtension(vk.physical, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) && vk.safeLevel < 2;
 
     /* A second queue where there is one: stall reports read VRAM through it
      * from another thread (gvkRescueRead). */
@@ -1125,6 +1258,7 @@ static int createDevice(void) {
     VkDeviceQueueCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qi.queueFamilyIndex = vk.queueFamily;
     qi.queueCount = bestChoice.queues >= 4 ? 4 : bestChoice.queues >= 3 ? 3 : bestChoice.queues >= 2 ? 2 : 1;
+    if (vk.safeLevel >= 2) qi.queueCount = 1;
     qi.pQueuePriorities = priorities;
 
     VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT il = {
@@ -1147,7 +1281,7 @@ static int createDevice(void) {
     VkPhysicalDeviceShaderTileImageFeaturesEXT tile = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_TILE_IMAGE_FEATURES_EXT};
     vk.tileImage = 0;
-    if (!vk.interlock && !envFlag("XG_VK_NO_TILE_IMAGE") && vkGetPhysicalDeviceProperties2 != NULL &&
+    if (!vk.interlock && !envFlag("XG_VK_NO_TILE_IMAGE") && vk.safeLevel < 1 && vkGetPhysicalDeviceProperties2 != NULL &&
         hasDeviceExtension(vk.physical, VK_EXT_SHADER_TILE_IMAGE_EXTENSION_NAME)) {
         VkPhysicalDeviceVulkan13Features have13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         have13.pNext = &tile;
@@ -1175,7 +1309,7 @@ static int createDevice(void) {
     f2.features.fragmentStoresAndAtomics = VK_TRUE;
     f2.features.shaderStorageImageExtendedFormats = VK_TRUE;
     sparseWideSupported = 0;
-    if (!envFlag("XG_VK_NO_SPARSE_WIDE") && !vk.tileImage) {
+    if (!envFlag("XG_VK_NO_SPARSE_WIDE") && !vk.tileImage && vk.safeLevel < 1) {
         VkPhysicalDeviceFeatures2 sparse = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceFeatures2(vk.physical, &sparse);
@@ -1197,7 +1331,7 @@ static int createDevice(void) {
     timingEnabled=0;
     VkPhysicalDevicePresentTimingFeaturesEXT tf={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT};
     VkPhysicalDevicePresentId2FeaturesKHR idf={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR,.pNext=&tf};
-    if(envText("XG_PRESENT_TIMING_LOG") && vk.surface && hasDeviceExtension(vk.physical,VK_EXT_PRESENT_TIMING_EXTENSION_NAME) &&
+    if(envText("XG_PRESENT_TIMING_LOG") && vk.surface && vk.safeLevel < 1 && hasDeviceExtension(vk.physical,VK_EXT_PRESENT_TIMING_EXTENSION_NAME) &&
         hasDeviceExtension(vk.physical,VK_KHR_PRESENT_ID_2_EXTENSION_NAME) && hasDeviceExtension(vk.physical,VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) {
         VkPhysicalDeviceFeatures2 query={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,.pNext=&idf};vkGetPhysicalDeviceFeatures2(vk.physical,&query);
         timingEnabled=tf.presentTiming&&idf.presentId2;
@@ -1232,6 +1366,7 @@ static int createDevice(void) {
     vkGetPhysicalDeviceQueueFamilyProperties(vk.physical,&familyCount,families);
     for(uint32_t i=0;i<familyCount;i++) if((families[i].queueFlags&VK_QUEUE_TRANSFER_BIT) &&
         !(families[i].queueFlags&(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT))) { vk.copyFamily=i;break; }
+    if(vk.safeLevel>=2)vk.copyFamily=vk.queueFamily;
     VkBool32 transferPresent=VK_FALSE;
     if(vk.copyFamily!=vk.queueFamily && vk.surface && families[vk.copyFamily].queueCount>=2)
         vkGetPhysicalDeviceSurfaceSupportKHR(vk.physical,vk.copyFamily,vk.surface,&transferPresent);
@@ -1245,7 +1380,44 @@ static int createDevice(void) {
     di.pQueueCreateInfos = queues;
     di.enabledExtensionCount = extCount;
     di.ppEnabledExtensionNames = exts;
-    VkResult r = vkCreateDevice(vk.physical, &di, NULL, &vk.device);
+    /* XG_VK_FAIL=device acts out a refusal of the first try. Refused, the device is asked for again once, without
+     * anything optional: one queue, and of the extensions the swapchain's alone. */
+    VkResult r = vk.failTest & VK_FAIL_DEVICE ? VK_ERROR_INITIALIZATION_FAILED
+                                              : vkCreateDevice(vk.physical, &di, NULL, &vk.device);
+    if (r != VK_SUCCESS) {
+        char optional[160] = "";
+        size_t n = 0;
+#define DEVICE_OPTIONAL(on, name) \
+        if (on) n += (size_t)snprintf(optional + n, sizeof optional - n, "%s%s", n ? ", " : "", name)
+        DEVICE_OPTIONAL(vk.interlock, "interlock");
+        DEVICE_OPTIONAL(vk.tileImage, "tile image");
+        DEVICE_OPTIONAL(sparseWideSupported, "sparse images");
+        DEVICE_OPTIONAL(vk.memoryBudget, "the memory budget");
+#if defined(VK_EXT_present_timing) && defined(VK_KHR_present_id2)
+        DEVICE_OPTIONAL(timingEnabled, "present timing");
+#endif
+        DEVICE_OPTIONAL(qi.queueCount > 1 || di.queueCreateInfoCount > 1, "the extra queues");
+#undef DEVICE_OPTIONAL
+        gpuLog("vulkan: vkCreateDevice failed (VkResult %d): %s off; asking again without them", (int)r,
+               n ? optional : "nothing optional to leave");
+        vk.interlock = vk.tileImage = vk.memoryBudget = 0;
+        sparseWideSupported = 0;
+#if defined(VK_EXT_present_timing) && defined(VK_KHR_present_id2)
+        timingEnabled = 0;
+#endif
+        f13.pNext = NULL;
+        f2.features.sparseBinding = f2.features.sparseResidencyImage2D = VK_FALSE;
+        extCount = 0;
+        if (vk.surface != VK_NULL_HANDLE) exts[extCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+        di.enabledExtensionCount = extCount;
+        qi.queueCount = 1;
+        queues[0] = qi;
+        di.queueCreateInfoCount = 1;
+        vk.copyFamily = vk.queueFamily;
+        transferPresent = VK_FALSE;
+        vk.device = VK_NULL_HANDLE;
+        r = vkCreateDevice(vk.physical, &di, NULL, &vk.device);
+    }
     if (r != VK_SUCCESS) {
         gpuLog("vulkan: vkCreateDevice failed (%d)", (int)r);
         return 0;
@@ -1490,8 +1662,13 @@ VkPipeline createPipeline(const uint32_t* vs, size_t vsSize, const uint32_t* fs,
     if(draw==8)draw=4;
     int optional = draw >= 3;
     if(optional)draw-=2;
-    VkShaderModule vm = shaderModule(vs, vsSize);
-    VkShaderModule fm = shaderModule(fs, fsSize);
+    optional = optional || making.optional;
+    VkShaderModule vm = shaderModuleFor(vs, vsSize, optional);
+    VkShaderModule fm = vm != VK_NULL_HANDLE ? shaderModuleFor(fs, fsSize, optional) : VK_NULL_HANDLE;
+    if (fm == VK_NULL_HANDLE) {
+        if (vm != VK_NULL_HANDLE) vkDestroyShaderModule(vk.device, vm, NULL);
+        return VK_NULL_HANDLE;
+    }
     VkPipelineShaderStageCreateInfo stages[2] = {{.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                                  {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -1561,11 +1738,13 @@ VkPipeline createPipeline(const uint32_t* vs, size_t vsSize, const uint32_t* fs,
     gi.pDynamicState = &ds;
     gi.layout = vk.pipelineLayout;
     VkPipeline p = VK_NULL_HANDLE;
-    VkResult result=vkCreateGraphicsPipelines(vk.device,pipelineCacheUse(),1,&gi,NULL,&p);
+    VkResult result = makingFailTest();
+    if (result == VK_SUCCESS) result = vkCreateGraphicsPipelines(vk.device, pipelineCacheUse(), 1, &gi, NULL, &p);
     if(!optional) { VK_CHECK(result); }
     else if(result!=VK_SUCCESS) {
         if(p!=VK_NULL_HANDLE)vkDestroyPipeline(vk.device,p,NULL);
         p=VK_NULL_HANDLE;
+        makingNote(result);
     }
     vkDestroyShaderModule(vk.device, vm, NULL);
     vkDestroyShaderModule(vk.device, fm, NULL);
@@ -1611,8 +1790,13 @@ static VkPipeline makeHiPipeline(const uint32_t* vs, size_t vsSize, const uint32
     if (shared) vertices = 3;
     int optional = vertices >= 3;
     if(optional)vertices-=2;
-    VkShaderModule vm = shaderModule(vs, vsSize);
-    VkShaderModule fm = shaderModule(fs, fsSize);
+    optional = optional || making.optional;
+    VkShaderModule vm = shaderModuleFor(vs, vsSize, optional);
+    VkShaderModule fm = vm != VK_NULL_HANDLE ? shaderModuleFor(fs, fsSize, optional) : VK_NULL_HANDLE;
+    if (fm == VK_NULL_HANDLE) {
+        if (vm != VK_NULL_HANDLE) vkDestroyShaderModule(vk.device, vm, NULL);
+        return VK_NULL_HANDLE;
+    }
     VkPipelineShaderStageCreateInfo stages[2] = {{.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                                  {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -1702,11 +1886,13 @@ static VkPipeline makeHiPipeline(const uint32_t* vs, size_t vsSize, const uint32
     gi.pDynamicState = &ds;
     gi.layout = shared ? hiShared.layout : vk.hiLayout;
     VkPipeline p = VK_NULL_HANDLE;
-    VkResult result=vkCreateGraphicsPipelines(vk.device,pipelineCacheUse(),1,&gi,NULL,&p);
+    VkResult result = makingFailTest();
+    if (result == VK_SUCCESS) result = vkCreateGraphicsPipelines(vk.device, pipelineCacheUse(), 1, &gi, NULL, &p);
     if(!optional) { VK_CHECK(result); }
     else if(result!=VK_SUCCESS) {
         if(p!=VK_NULL_HANDLE)vkDestroyPipeline(vk.device,p,NULL);
         p=VK_NULL_HANDLE;
+        makingNote(result);
     }
     vkDestroyShaderModule(vk.device, vm, NULL);
     vkDestroyShaderModule(vk.device, fm, NULL);
@@ -1723,7 +1909,7 @@ static VkPipeline createHiPipeline(const uint32_t* vs, size_t vsSize, const uint
 
 
 static void hiSharedInit(void) {
-    if (!vk.interlock || vk.limits.maxPerStageDescriptorStorageImages < 9 ||
+    if (!vk.interlock || vk.hiUnavailable || vk.limits.maxPerStageDescriptorStorageImages < 9 ||
         vk.limits.maxDescriptorSetStorageImages < 9) return;
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(vk.physical, &props);
@@ -2684,6 +2870,20 @@ static void orderedDestroy(void) {
     vk.orderedNodesMemory=vk.orderedHeadsMemory=vk.orderedDepthsMemory=VK_NULL_HANDLE;
 }
 
+/* A tile image pass's pipeline refused: none of them, and no tile image passes from here on (the ordered
+ * fallback's lists draw those batches, as on a GPU without tile image reads). Made with the ordered fallback,
+ * before any is used. */
+static void tileRefuse(VkResult r) {
+    VkPipeline* made[] = {&vk.tileDraw, &vk.tileWideDraw, &vk.tileHiDraw, &vk.tileHiWideDraw,
+                          &vk.tileUnit[0][0], &vk.tileUnit[0][1]};
+    for (size_t i = 0; i < sizeof made / sizeof *made; i++) {
+        if (*made[i] != VK_NULL_HANDLE) vkDestroyPipeline(vk.device, *made[i], NULL);
+        *made[i] = VK_NULL_HANDLE;
+    }
+    gpuLog("vulkan: a tile image pipeline failed (VkResult %d): tile image off (the ordered fallback's lists)", (int)r);
+    vk.tileImage = 0;
+}
+
 static void orderedCoarseMake(int depth) {
     typedef struct { const uint32_t* code; size_t bytes; } Stage;
 #define ORDERED_STAGE(name) {name##Spv, sizeof(name##Spv)}
@@ -2712,6 +2912,7 @@ static int orderedMake(void) {
     int compute=vk.queueFamily<n&&(props[vk.queueFamily].queueFlags&VK_QUEUE_COMPUTE_BIT)!=0;
     free(props);
     if(!compute||envTestFlag("XG_ORDERED_TEST_FAIL"))return 0; /* (orderedgputest: no fallback) */
+    if(vk.safeLevel>=2)return 0; /* the safest start: the exact split batches */
     vk.orderedCapacity=ORDERED_CAPACITY;
     /* Small bounded arenas exercise horizontal and vertical partitioning in
      * tests (orderedgputest). Production uses 24 MiB, independent of render resolution. */
@@ -2737,19 +2938,37 @@ static int orderedMake(void) {
     for(int i=0;i<3;i++){writes[i].dstSet=vk.orderedSet;writes[i].dstBinding=(uint32_t)i;writes[i].descriptorCount=1;writes[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;writes[i].pBufferInfo=&bi[i];}
     vkUpdateDescriptorSets(vk.device,3,writes,0,NULL);
     /* Ordered MSAA's shaders only need the layouts. Compile them alongside
-     * these ordinary pipelines, after the ordered arena has been made. */
-    hiMsaaPrepare(1, 0);
+     * these ordinary pipelines, after the ordered arena has been made. Without
+     * the hi-res copy (hiUnavailable) its pipelines are left out. */
+    int hi=!vk.hiUnavailable;
+    if(hi)hiMsaaPrepare(1, 0);
+    Making before=makingBegin(VK_FAIL_ORDERED,1);
     vk.orderedDraw=createPipeline(draw_ordered_vertSpv,sizeof(draw_ordered_vertSpv),draw_ordered_fragSpv,sizeof(draw_ordered_fragSpv),3,VK_FORMAT_UNDEFINED);
     vk.orderedWide=createPipeline(draw_wide_ordered_vertSpv,sizeof(draw_wide_ordered_vertSpv),draw_wide_ordered_fragSpv,sizeof(draw_wide_ordered_fragSpv),4,VK_FORMAT_UNDEFINED);
-    vk.orderedHi=createHiPipeline(hires_ordered_vertSpv,sizeof(hires_ordered_vertSpv),hires_ordered_fragSpv,sizeof(hires_ordered_fragSpv),3);
-    vk.orderedHiWide=createHiPipeline(hires_wide_ordered_vertSpv,sizeof(hires_wide_ordered_vertSpv),hires_wide_ordered_fragSpv,sizeof(hires_wide_ordered_fragSpv),4);
-    if(!vk.orderedDraw||!vk.orderedWide||!vk.orderedHi||!vk.orderedHiWide)goto fail;
-    orderedCoarseMake(0);
+    if(hi) {
+        vk.orderedHi=createHiPipeline(hires_ordered_vertSpv,sizeof(hires_ordered_vertSpv),hires_ordered_fragSpv,sizeof(hires_ordered_fragSpv),3);
+        vk.orderedHiWide=createHiPipeline(hires_wide_ordered_vertSpv,sizeof(hires_wide_ordered_vertSpv),hires_wide_ordered_fragSpv,sizeof(hires_wide_ordered_fragSpv),4);
+    }
+    VkShaderModule module=shaderModuleFor(ordered_compSpv,sizeof(ordered_compSpv),1);
+    VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage=(VkPipelineShaderStageCreateInfo){.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=module,.pName="main"};
+    ci.layout=vk.orderedResolveLayout;
+    if(module)vk.orderedResolve=computePipeline(&ci);
+    if(module)vkDestroyShaderModule(vk.device,module,NULL);
+    VkResult refused=makingRefused();
+    makingEnd(before);
+    if(!vk.orderedDraw||!vk.orderedWide||(hi&&(!vk.orderedHi||!vk.orderedHiWide))||!vk.orderedResolve) {
+        gpuLog("vulkan: an ordered fallback pipeline failed (VkResult %d): the ordered fallback off (exact split batches)",(int)refused);
+        goto fail;
+    }
+    if(hi)orderedCoarseMake(0);
     /* A single pass per batch for each target where the device reads tile
      * memory. Without it (or a target's pipeline) the lists.
      * XG_VK_TILE_NATIVE_ONLY=1 keeps the wide target and the hi-res copies on
-     * the lists (the native picture's passes alone, for comparisons). */
-    int others=vk.tileImage&&!envFlag("XG_VK_TILE_NATIVE_ONLY");
+     * the lists (the native picture's passes alone, for comparisons). A
+     * driver that refuses one of them: no tile image passes at all (tileRefuse). */
+    int others=vk.tileImage&&hi&&!envFlag("XG_VK_TILE_NATIVE_ONLY");
+    before=makingBegin(VK_FAIL_TILE,1);
     if(vk.tileImage&&!vk.tileDraw)
         vk.tileDraw=createPipeline(drawVertSpv,sizeof(drawVertSpv),draw_tile_fragSpv,sizeof(draw_tile_fragSpv),7,VK_FORMAT_R16_UINT);
     if(others&&!vk.tileWideDraw)
@@ -2764,15 +2983,11 @@ static int orderedMake(void) {
     if (vk.tileHiWideDraw && !vk.tileUnit[0][1])
         vk.tileUnit[0][1] = makeHiPipeline(hiresWideVertSpv, sizeof(hiresWideVertSpv),
             hires_wide_tile_fragSpv, sizeof(hires_wide_tile_fragSpv), 5, 0, VK_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
-    VkShaderModule module=shaderModule(ordered_compSpv,sizeof(ordered_compSpv));
-    VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    ci.stage=(VkPipelineShaderStageCreateInfo){.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=module,.pName="main"};
-    ci.layout=vk.orderedResolveLayout;
-    VkResult result=vkCreateComputePipelines(vk.device,pipelineCacheUse(),1,&ci,NULL,&vk.orderedResolve);
-    vkDestroyShaderModule(vk.device,module,NULL);
-    if(result!=VK_SUCCESS)goto fail;
+    refused=makingRefused();
+    makingEnd(before);
+    if(refused!=VK_SUCCESS)tileRefuse(refused);
     /* The copies' opaque faces and fills beside the lists, where no tile pass draws them. */
-    if(!vk.tileHiDraw||!vk.tileHiWideDraw)hiDirectMake();
+    if(hi&&(!vk.tileHiDraw||!vk.tileHiWideDraw))hiDirectMake();
     VkCommandBuffer commands=recording();
     fullBarrier(commands);vkCmdFillBuffer(commands,vk.orderedNodes,4,4,0);fullBarrier(commands);
     vk.orderedState=1;
@@ -2790,20 +3005,23 @@ int orderedDepthMake(void) {
     if(vk.orderedDepthState)return vk.orderedDepthState>0;
     vk.orderedDepthState=-1;
     if(vk.orderedState<=0||vk.scene.state<=0)return 0;
+    Making before=makingBegin(VK_FAIL_ORDERED,1);
     hiPipelineDepth=1;
     vk.orderedHiDepth=createHiPipeline(hiresOrderedDepthVertSpv,sizeof(hiresOrderedDepthVertSpv),hiresOrderedDepthFragSpv,sizeof(hiresOrderedDepthFragSpv),3);
     vk.orderedHiWideDepth=createHiPipeline(hiresWideOrderedDepthVertSpv,sizeof(hiresWideOrderedDepthVertSpv),hiresWideOrderedDepthFragSpv,sizeof(hiresWideOrderedDepthFragSpv),4);
     hiPipelineDepth=0;
-    VkShaderModule module=shaderModule(orderedDepthCompSpv,sizeof(orderedDepthCompSpv));
+    VkShaderModule module=shaderModuleFor(orderedDepthCompSpv,sizeof(orderedDepthCompSpv),1);
     VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage=(VkPipelineShaderStageCreateInfo){.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=module,.pName="main"};
     ci.layout=vk.orderedResolveDepthLayout;
-    VkResult result=vkCreateComputePipelines(vk.device,pipelineCacheUse(),1,&ci,NULL,&vk.orderedResolveDepth);
-    vkDestroyShaderModule(vk.device,module,NULL);
-    if(result!=VK_SUCCESS)vk.orderedResolveDepth=VK_NULL_HANDLE;
+    if(module)vk.orderedResolveDepth=computePipeline(&ci);
+    if(module)vkDestroyShaderModule(vk.device,module,NULL);
+    VkResult refused=makingRefused();
+    makingEnd(before);
     /* The tile passes' own (tileHiDepthPass), where the copies take tile
      * passes; without them a scene's batches keep the lists. */
     if(vk.tileHiDraw&&vk.tileHiWideDraw) {
+        before=makingBegin(VK_FAIL_TILE,1);
         hiPipelineDepth=1;
         vk.tileHiDepthDraw=createHiPipeline(hiresDepthVertSpv,sizeof(hiresDepthVertSpv),hires_tile_depth_fragSpv,sizeof(hires_tile_depth_fragSpv),6);
         if (vk.tileHiDepthDraw && !vk.tileUnit[1][0])
@@ -2814,6 +3032,10 @@ int orderedDepthMake(void) {
             vk.tileUnit[1][1] = makeHiPipeline(hiresWideDepthVertSpv, sizeof(hiresWideDepthVertSpv),
                 hires_wide_tile_depth_fragSpv, sizeof(hires_wide_tile_depth_fragSpv), 6, 1, VK_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
         hiPipelineDepth=0;
+        VkResult tileRefused=makingRefused();
+        makingEnd(before);
+        if(tileRefused!=VK_SUCCESS)
+            gpuLog("vulkan: a tile image depth pipeline failed (VkResult %d): a scene's batches take the lists",(int)tileRefused);
         if(!vk.tileHiDepthDraw||!vk.tileHiWideDepthDraw) {
             if(vk.tileHiDepthDraw)vkDestroyPipeline(vk.device,vk.tileHiDepthDraw,NULL);
             if(vk.tileHiWideDepthDraw)vkDestroyPipeline(vk.device,vk.tileHiWideDepthDraw,NULL);
@@ -2824,7 +3046,8 @@ int orderedDepthMake(void) {
         VkPipeline* made[]={&vk.orderedHiDepth,&vk.orderedHiWideDepth,&vk.orderedResolveDepth,
                             &vk.tileHiDepthDraw,&vk.tileHiWideDepthDraw,&vk.tileUnit[1][0],&vk.tileUnit[1][1]};
         for(size_t i=0;i<sizeof(made)/sizeof(*made);i++){if(*made[i])vkDestroyPipeline(vk.device,*made[i],NULL);*made[i]=VK_NULL_HANDLE;}
-        gpuLog("scene: no depth in GPU ordering mode on this device");
+        if(refused!=VK_SUCCESS)gpuLog("scene: no depth in GPU ordering mode on this device (VkResult %d)",(int)refused);
+        else gpuLog("scene: no depth in GPU ordering mode on this device");
         return 0;
     }
     orderedCoarseMake(1);
@@ -4336,6 +4559,7 @@ static int hiConfigure(int n, int color);
  * failing reaches the exact picture in a few steps. A 1x copy is the
  * precise-geometry mode, never an automatic stand-in for an upscale. */
 static int hiScaleAllowed(int n) {
+    if (vk.hiUnavailable) return 0; /* (no copy's pipelines: createHiPipelines) */
     int want = n;
     while (vk.hiFailN && n > 0 && 2 * n * n > vk.hiFailN * vk.hiFailN) n--;
     return want >= 2 && n < 2 ? 0 : n;
@@ -5572,7 +5796,7 @@ static void tileHiDepthPass(FrameCtx* f, int wide, const HiVertex* v, VkDeviceSi
 #define HI_MSAA_STAMP_BYTES (8u << 20)
 
 static int hiMsaaSamplesSupported(int samples) {
-    return (samples == 2 || samples == 4) &&
+    return !vk.hiUnavailable && (samples == 2 || samples == 4) &&
            (vk.limits.framebufferNoAttachmentsSampleCounts & (unsigned)samples) != 0 &&
            (vk.msaa.unavailable & (unsigned)samples) == 0;
 }
@@ -7200,6 +7424,101 @@ int gvkRescueRead(int wide, uint16_t* dst, int x, int y, int w, int h) {
 
 /* ---- setup -------------------------------------------------------------------------- */
 
+/* VRAM and the wide target, each a colour attachment as well where the tile image passes read them. A driver
+ * that refuses them so: both without, and no tile image passes. */
+static void createTargets16(void) {
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (vk.tileImage) {
+        Making before = makingBegin(VK_FAIL_ATTACHMENT, 1);
+        VkResult r = makingFailTest();
+        if (r == VK_SUCCESS) r = tryImage16(&vk.vram, &vk.vramMemory, usage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VRAM_W, VRAM_H);
+        if (r == VK_SUCCESS) {
+            r = tryImage16(&vk.wide, &vk.wideMemory, usage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, WIDE_W, WIDE_H);
+            VkImageView none = VK_NULL_HANDLE;
+            if (r != VK_SUCCESS) destroyImage(&vk.vram, &vk.vramMemory, &none);
+        }
+        makingEnd(before);
+        if (r == VK_SUCCESS) return;
+        gpuLog("vulkan: VRAM and the wide target as tile image attachments failed (VkResult %d): tile image off", (int)r);
+        vk.tileImage = 0;
+    }
+    createVramImage(&vk.vram, &vk.vramMemory, usage);
+    createImage16(&vk.wide, &vk.wideMemory, usage, WIDE_W, WIDE_H);
+}
+
+/* The native draws' pipelines: with interlock where the device has it, and without it (the ordered fallback or
+ * the exact split batches) when the driver refuses those. Without interlock there is nothing lower. */
+static void createDrawPipelines(void) {
+    if (vk.interlock) {
+        Making before = makingBegin(VK_FAIL_INTERLOCK, 1);
+        vk.drawPipeline = createPipeline(drawVertSpv, sizeof(drawVertSpv), drawInterlockFragSpv,
+                                         sizeof(drawInterlockFragSpv), 1, VK_FORMAT_UNDEFINED);
+        vk.wideDrawPipeline = createPipeline(drawWideVertSpv, sizeof(drawWideVertSpv), drawWideInterlockFragSpv,
+                                             sizeof(drawWideInterlockFragSpv), 2, VK_FORMAT_UNDEFINED);
+        VkResult r = makingRefused();
+        makingEnd(before);
+        if (r == VK_SUCCESS) return;
+        vkDestroyPipeline(vk.device, vk.drawPipeline, NULL);
+        vkDestroyPipeline(vk.device, vk.wideDrawPipeline, NULL);
+        gpuLog("vulkan: an interlock draw pipeline failed (VkResult %d): interlock off (the ordered fallback or "
+               "exact split batches)", (int)r);
+        vk.interlock = 0;
+    }
+    Making before = makingBegin(VK_FAIL_DRAW, 1);
+    vk.drawPipeline = createPipeline(drawVertSpv, sizeof(drawVertSpv), drawFragSpv, sizeof(drawFragSpv), 1,
+                                     VK_FORMAT_UNDEFINED);
+    vk.wideDrawPipeline = createPipeline(drawWideVertSpv, sizeof(drawWideVertSpv), drawWideFragSpv,
+                                         sizeof(drawWideFragSpv), 2, VK_FORMAT_UNDEFINED);
+    VkResult r = makingRefused();
+    makingEnd(before);
+    if (r != VK_SUCCESS) setupFatal("the native draw pipeline", r);
+}
+
+/* The hi-res copy's own pipelines (its draws, smooth motion's replay and captures, its passes over the copy).
+ * Refused, or left out at the safest start: no copy at any scale, the exact native picture
+ * (hiScaleAllowed), and neither smooth motion nor the scene effects, which draw into it. */
+static void createHiPipelines(void) {
+    if (vk.safeLevel >= 2) {
+        vk.hiUnavailable = 1;
+        return;
+    }
+    Making before = makingBegin(VK_FAIL_HIRES, 1);
+    vk.hiDrawPipeline = createHiPipeline(hiresVertSpv, sizeof(hiresVertSpv),
+                                         vk.interlock ? hiresInterlockFragSpv : hiresFragSpv,
+                                         vk.interlock ? sizeof(hiresInterlockFragSpv) : sizeof(hiresFragSpv), 1);
+    vk.hiWidePipeline = createHiPipeline(hiresWideVertSpv, sizeof(hiresWideVertSpv),
+                                         vk.interlock ? hiresWideInterlockFragSpv : hiresWideFragSpv,
+                                         vk.interlock ? sizeof(hiresWideInterlockFragSpv) : sizeof(hiresWideFragSpv), 2);
+    /* Replay submits individual triangles or proved disjoint batches. Their
+     * destinations cannot race, so per-pixel fragment locks add no ordering. */
+    vk.interpolationWidePipeline=createHiPipeline(hiresWideVertSpv,sizeof(hiresWideVertSpv),hiresWideFragSpv,sizeof(hiresWideFragSpv),2);
+    vk.hiUnorderedPipeline=createHiPipeline(hiresVertSpv,sizeof(hiresVertSpv),hiresFragSpv,sizeof(hiresFragSpv),1);
+    vk.hiCoarsePipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv),
+                                           vk.interlock ? hiresCoarseInterlockFragSpv : hiresCoarseFragSpv,
+                                           vk.interlock ? sizeof(hiresCoarseInterlockFragSpv) : sizeof(hiresCoarseFragSpv), 1);
+    vk.hiCoarseUnorderedPipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv), hiresCoarseFragSpv, sizeof(hiresCoarseFragSpv), 1);
+    vk.hiWideCoarsePipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv),
+                                               vk.interlock ? hiresWideCoarseInterlockFragSpv : hiresWideCoarseFragSpv,
+                                               vk.interlock ? sizeof(hiresWideCoarseInterlockFragSpv) : sizeof(hiresWideCoarseFragSpv), 2);
+    vk.hiWideCoarseUnorderedPipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv), hiresWideCoarseFragSpv, sizeof(hiresWideCoarseFragSpv), 2);
+    vk.capturePipeline = createHiPipeline(presentVertSpv,sizeof(presentVertSpv),captureFragSpv,sizeof(captureFragSpv),0);
+    vk.hiUtilPipeline =
+        createHiPipeline(presentVertSpv, sizeof(presentVertSpv), hiresUtilFragSpv, sizeof(hiresUtilFragSpv), 0);
+    VkResult r = makingRefused();
+    makingEnd(before);
+    if (r == VK_SUCCESS) return;
+    VkPipeline* made[] = {&vk.hiDrawPipeline, &vk.hiWidePipeline, &vk.interpolationWidePipeline, &vk.hiUnorderedPipeline,
+                          &vk.hiCoarsePipeline, &vk.hiCoarseUnorderedPipeline, &vk.hiWideCoarsePipeline,
+                          &vk.hiWideCoarseUnorderedPipeline, &vk.capturePipeline, &vk.hiUtilPipeline};
+    for (size_t i = 0; i < sizeof made / sizeof *made; i++) {
+        if (*made[i] != VK_NULL_HANDLE) vkDestroyPipeline(vk.device, *made[i], NULL);
+        *made[i] = VK_NULL_HANDLE;
+    }
+    gpuLog("vulkan: a hi-res pipeline failed (VkResult %d): hi-res off (the native resolution), and smooth motion "
+           "and the scene effects with it", (int)r);
+    vk.hiUnavailable = 1;
+}
+
 static void createFrames(void) {
     /* Four Gears can exhaust an 8 MiB vertex buffer before one picture is
      * complete. Keep their tile passes together when the heap has room. All
@@ -7290,6 +7609,7 @@ int gvkInit(void* sdlWindow) {
     vk.env.interpolationLog = settingsBool("interpolation_log", 0); /* as interpolation.c reads it */
     vk.env.hiresStats = envFlag("XG_HIRES_STATS");
     vk.env.stats = envFlag("XG_VK_STATS");
+    failTestParse();
     int headless = envFlag("XG_HEADLESS") || sdlWindow == NULL;
     {
         long turn = envInt("XG_VK_ROTATE", LONG_MIN); /* pre-rotation's test: degrees clockwise */
@@ -7309,14 +7629,14 @@ int gvkInit(void* sdlWindow) {
         gpuLog("vulkan: no window surface (%s); rendering offscreen", SDL_GetError());
         vk.surface = VK_NULL_HANDLE;
     }
-    if (!createDevice()) {
+    if (!createDevice(headless)) {
+        safeStartEnd(); /* (no device: no crash either) */
         return 0;
     }
     pipelineCacheOpen(headless); /* every pipeline from here on is made through it */
+    safeStartCrashTest();
 
-    createVramImage(&vk.vram, &vk.vramMemory,
-                    VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                        (vk.tileImage ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0));
+    createTargets16();
     createVramImage(&vk.scratch, &vk.scratchMemory,
                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
     VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -7330,50 +7650,17 @@ int gvkInit(void* sdlWindow) {
     if (!createImage32(&vk.dummy32, &vk.dummy32Memory, &vk.dummy32View, 1, 1) ||
         !deviceBuffer(&vk.resDummy, &vk.resDummyMem, 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
         gpuLog("vulkan: no memory for a 1x1 image");
+        safeStartEnd();
         return 0;
     }
-    createImage16(&vk.wide, &vk.wideMemory,
-                  VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                      (vk.tileImage ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0),
-                  WIDE_W, WIDE_H);
     vi.image = vk.wide;
     VK_CHECK(vkCreateImageView(vk.device, &vi, NULL, &vk.wideView));
     createLayouts();
-    hiSharedInit();
-    if (vk.interlock) hiMsaaPrepare(0, 0); /* this backend is already known */
     writeEffectSet();
-    if (vk.interlock) {
-        vk.drawPipeline = createPipeline(drawVertSpv, sizeof(drawVertSpv), drawInterlockFragSpv,
-                                         sizeof(drawInterlockFragSpv), 1, VK_FORMAT_UNDEFINED);
-        vk.wideDrawPipeline = createPipeline(drawWideVertSpv, sizeof(drawWideVertSpv), drawWideInterlockFragSpv,
-                                             sizeof(drawWideInterlockFragSpv), 2, VK_FORMAT_UNDEFINED);
-    } else {
-        vk.drawPipeline = createPipeline(drawVertSpv, sizeof(drawVertSpv), drawFragSpv, sizeof(drawFragSpv), 1,
-                                         VK_FORMAT_UNDEFINED);
-        vk.wideDrawPipeline = createPipeline(drawWideVertSpv, sizeof(drawWideVertSpv), drawWideFragSpv,
-                                             sizeof(drawWideFragSpv), 2, VK_FORMAT_UNDEFINED);
-    }
-    vk.hiDrawPipeline = createHiPipeline(hiresVertSpv, sizeof(hiresVertSpv),
-                                         vk.interlock ? hiresInterlockFragSpv : hiresFragSpv,
-                                         vk.interlock ? sizeof(hiresInterlockFragSpv) : sizeof(hiresFragSpv), 1);
-    vk.hiWidePipeline = createHiPipeline(hiresWideVertSpv, sizeof(hiresWideVertSpv),
-                                         vk.interlock ? hiresWideInterlockFragSpv : hiresWideFragSpv,
-                                         vk.interlock ? sizeof(hiresWideInterlockFragSpv) : sizeof(hiresWideFragSpv), 2);
-    /* Replay submits individual triangles or proved disjoint batches. Their
-     * destinations cannot race, so per-pixel fragment locks add no ordering. */
-    vk.interpolationWidePipeline=createHiPipeline(hiresWideVertSpv,sizeof(hiresWideVertSpv),hiresWideFragSpv,sizeof(hiresWideFragSpv),2);
-    vk.hiUnorderedPipeline=createHiPipeline(hiresVertSpv,sizeof(hiresVertSpv),hiresFragSpv,sizeof(hiresFragSpv),1);
-    vk.hiCoarsePipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv),
-                                           vk.interlock ? hiresCoarseInterlockFragSpv : hiresCoarseFragSpv,
-                                           vk.interlock ? sizeof(hiresCoarseInterlockFragSpv) : sizeof(hiresCoarseFragSpv), 1);
-    vk.hiCoarseUnorderedPipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv), hiresCoarseFragSpv, sizeof(hiresCoarseFragSpv), 1);
-    vk.hiWideCoarsePipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv),
-                                               vk.interlock ? hiresWideCoarseInterlockFragSpv : hiresWideCoarseFragSpv,
-                                               vk.interlock ? sizeof(hiresWideCoarseInterlockFragSpv) : sizeof(hiresWideCoarseFragSpv), 2);
-    vk.hiWideCoarseUnorderedPipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv), hiresWideCoarseFragSpv, sizeof(hiresWideCoarseFragSpv), 2);
-    vk.capturePipeline = createHiPipeline(presentVertSpv,sizeof(presentVertSpv),captureFragSpv,sizeof(captureFragSpv),0);
-    vk.hiUtilPipeline =
-        createHiPipeline(presentVertSpv, sizeof(presentVertSpv), hiresUtilFragSpv, sizeof(hiresUtilFragSpv), 0);
+    createDrawPipelines(); /* (first: a refused interlock is off for the rest) */
+    if (vk.interlock) hiMsaaPrepare(0, 0); /* this backend is already known (its thread, beside the copy's) */
+    createHiPipelines();
+    hiSharedInit();
     createFrames();
     /* The depth of field's pipelines now when the option is on, rather than
      * at the first field frame (seconds of shader compiling on some drivers);
@@ -7415,6 +7702,9 @@ int gvkInit(void* sdlWindow) {
 
 void gvkShutdown(void) {
     vk.closing = 1; /* a lost device met from here on ends nothing more (deviceLost) */
+    /* A start that ends cleanly before its setup was behind did not die in it; one whose device was lost may
+     * have, and keeps the marker (vk_safestart.c). */
+    if (!__atomic_load_n(&vk.lost, __ATOMIC_ACQUIRE)) safeStartEnd();
     cpuResolveFlush();
     gpuHostInvalidate();
     if (vk.device == VK_NULL_HANDLE) {

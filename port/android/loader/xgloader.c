@@ -27,7 +27,9 @@
  *     descriptor's file name as XG_ANDROID_NAME_<FD> (the settings menu shows
  *     it for the /proc path: port/src/system/android.c androidPathName), and the
  *     app's version, "--app-version NAME" (XG_APP_VERSION: save states
- *     record it, port/src/system/statefile.c);
+ *     record it, port/src/system/statefile.c), and the app's processes the
+ *     system says crashed, "--crashed LIST" (XG_ANDROID_CRASHED: the safe
+ *     start's, port/src/gpu/vk_safestart.c);
  *   - picks the game library of the region (libxenogears-us.so or -jp.so:
  *     "--region jp", XG_REGION=jp, else the region of the discs found, US
  *     first) and of the engine (xg-mrj.3.21: libxenogears-enhanced-<region>.so
@@ -688,6 +690,8 @@ int SDL_main(int argc, char* argv[]) {
         } else if (strcmp(argv[i], "--app-version") == 0 && i + 1 < argc) {
             i++;
             if (getenv("XG_APP_VERSION") == NULL) setenv("XG_APP_VERSION", argv[i], 1);
+        } else if (strcmp(argv[i], "--crashed") == 0 && i + 1 < argc) {
+            setenv("XG_ANDROID_CRASHED", argv[++i], 1);
         } else if (strcmp(argv[i], "--bios") == 0 && i + 1 < argc) {
             snprintf(biosPath, sizeof biosPath, "/proc/self/fd/%d", atoi(argv[++i]));
             rememberName(argv[i]);

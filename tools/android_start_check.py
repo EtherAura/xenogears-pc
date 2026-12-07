@@ -30,6 +30,13 @@ headless, on KVM) once the system has finished starting, and starts it:
   on. Any run fails on a crash, and on the activity being made again in its process (a
   configuration change the manifest does not take), which ends an SDL app (xg-7xkb).
 
+--safe-start adds, on each "game" AVD, the safe start's sequence for the first run (xg-m4i71): a start with
+XG_VK_CRASH_IN_SETUP=1, which must crash inside the GPU's setup (the switch's line, then the crash); the next
+start, which must show the crash report (Back on it starts the game), be a safe start (vk_safestart.c's "safe start:
+the last start ended during GPU setup" line) and play to its vblank; and one more, which must stay safe (its
+"kept" line) and play. Only a test build has the switch (tools/build_android.sh --updater-test; a build to hand
+out reads no test switch): on another the first start plays on, and the sequence fails.
+
 The default AVDs: xg-check-a13 (Android 13, the app's minimum: load) and xg-check-a16 (a current
 Android with 16 KB pages: game).
 
@@ -238,6 +245,17 @@ def game_wants(library: str) -> list[tuple[str, str]]:
 
 def game_missing(log: str, library: str) -> list[str]:
     return missing(log, game_wants(library))
+
+
+# The safe start's sequence (--safe-start, port/src/gpu/vk_safestart.c).
+CRASH_SWITCH_LINE = "vulkan: XG_VK_CRASH_IN_SETUP: a crash inside GPU setup"
+SAFE_START_LINE = "vulkan: safe start: the last start ended during GPU setup"
+SAFE_KEPT_LINE = "vulkan: safe start: level 1 kept"
+REPORT_ACTIVITY = ".CrashReportActivity"  # what the app shows at the start after a crash (CrashReport.java)
+
+
+def is_report(component: str | None) -> bool:
+    return component is not None and component.endswith(REPORT_ACTIVITY)
 
 
 def twin_differences(apk: Path, twin: Path) -> list[str]:
@@ -730,9 +748,11 @@ def library(region: str, engine: str) -> str:
 
 class Check:
     def __init__(self, apk: Path, discs: dict[str, Path], runs: list[tuple[str, str]], quit_at: int, work: Path,
-                 layer: Path | None = None):
-        """layer: the validation layer's zip (layer_zip) for --validation, None without it."""
+                 safe: bool = False, layer: Path | None = None):
+        """safe: --safe-start's sequence after the game runs; layer: the validation layer's zip
+        (layer_zip) for --validation, None without it."""
         self.apk, self.discs, self.runs, self.quit_at, self.work = apk, discs, runs, quit_at, work
+        self.safe = safe
         self.package, self.activity = launcher_of(apk)
         self.files = f"/sdcard/Android/data/{self.package}/files"
         self.failed: list[str] = []
@@ -968,6 +988,78 @@ class Check:
                     f"{took:.0f} s" + (f"; {note}" if note else ""))
         emu.shell(f"am force-stop {self.package}")
 
+    def until_quit(self, emu: Emulator, pid: int | None, seen: set, start: float) -> bool:
+        """Waits for the game to end (XG_QUIT_AT); whether it is still running after RUN_TIMEOUT."""
+        while pid is not None and time.time() - start < RUN_TIMEOUT:
+            time.sleep(2)
+            now = emu.pid(self.package)
+            if now is None:
+                break
+            seen.add(now)
+        return emu.pid(self.package) is not None
+
+    def crash_run(self, emu: Emulator, avd: str, region: str, engine: str) -> bool:
+        """A start with XG_VK_CRASH_IN_SETUP=1: it must crash inside the GPU's setup."""
+        what = f"{region}:{engine} crash in setup"
+        options = self.env(engine, region, XG_DISC=self.disc_path(region), XG_QUIT_AT=str(self.quit_at),
+                           XG_VK_CRASH_IN_SETUP="1")
+        if not self.options(emu, avd, what, options):
+            return False
+        pid = self.start(emu)
+        start, seen = time.time(), {pid}
+        _, picker = close_picker(emu.top, emu.back, self.package)
+        running = self.until_quit(emu, pid, seen, start)
+        log = emu.log()
+        crashed, pids = self.judge(log, seen)
+        problems = self.gone(pid, pids) + picker + missing(log, [OPTIONS_READ, (CRASH_SWITCH_LINE,
+            "no XG_VK_CRASH_IN_SETUP line (a build without the test switches: tools/build_android.sh --updater-test)")])
+        if not crashed:
+            problems.append("the app did not crash")
+        if running:
+            problems.append(f"still running after {RUN_TIMEOUT} s")
+        self.result(avd, what, problems, log, "crashed inside the GPU's setup")
+        emu.shell(f"am force-stop {self.package}")
+        return not problems
+
+    def safe_run(self, emu: Emulator, avd: str, region: str, engine: str, report: bool, line: str,
+                 what: str) -> None:
+        """A start after the crash in setup: through the crash report when one is owed (Back on it starts
+        the game in a new process), then a game run that logs LINE."""
+        options = self.env(engine, region, XG_DISC=self.disc_path(region), XG_QUIT_AT=str(self.quit_at))
+        if not self.options(emu, avd, what, options):
+            return
+        emu.shell(f"am force-stop {self.package}")
+        emu.adb_run("logcat", "-b", "all", "-c")
+        emu.shell(self.start_command())
+        start, problems = time.time(), []
+        if report:
+            while not is_report(emu.top()) and time.time() - start < START_TIMEOUT:
+                time.sleep(0.5)
+            if is_report(emu.top()):
+                emu.back()
+            else:
+                problems.append(f"no crash report in front within {START_TIMEOUT} s of the start after the crash")
+        pid = None
+        while pid is None and time.time() - start < 2 * START_TIMEOUT:
+            time.sleep(0.5)
+            pid = emu.pid(self.package)
+        seen = {pid}
+        _, picker = close_picker(emu.top, emu.back, self.package)
+        running = self.until_quit(emu, pid, seen, start)
+        log = emu.log()
+        crashed, pids = self.judge(log, seen)
+        problems += self.gone(pid, pids) + crashed + picker + game_missing(log, library(region, engine))
+        problems += missing(log, [(line, f"no line \"{line}\"")])
+        if running:
+            problems.append(f"still running after {RUN_TIMEOUT} s")
+        self.result(avd, what, problems, log, f"{line[len('vulkan: '):]}, quit at vblank {self.quit_at}")
+        emu.shell(f"am force-stop {self.package}")
+
+    def safe_start(self, emu: Emulator, avd: str, region: str, engine: str) -> None:
+        if self.crash_run(emu, avd, region, engine):
+            self.safe_run(emu, avd, region, engine, True, SAFE_START_LINE, f"{region}:{engine} safe start")
+            self.safe_run(emu, avd, region, engine, False, SAFE_KEPT_LINE, f"{region}:{engine} safe start kept")
+
     def on(self, avd: str, mode: str) -> None:
         say(f"{avd}: booting")
         with Emulator(avd, self.work) as emu:
@@ -996,6 +1088,8 @@ class Check:
                             self.game_run(emu, avd, region, engine)
                         if self.layer is not None:
                             self.game_run(emu, avd, *self.runs[0], upscale=UPSCALE)
+                        if self.safe:
+                            self.safe_start(emu, avd, *self.runs[0])
             finally:
                 emu.layer_off()
             emu.adb_run("uninstall", self.package, timeout=120)
@@ -1026,6 +1120,8 @@ def main() -> int:
                     help="run the game under the Khronos validation layer (tools/deps.json " + LAYER_PIN + "): "
                          "fail on its errors and synchronisation hazards; one more game run at 4x")
     ap.add_argument("--work", type=Path, default=ROOT / "build" / "android" / "start-check")
+    ap.add_argument("--safe-start", action="store_true",
+                    help="on game AVDs, the first run's crash in GPU setup, then its safe starts (a test build)")
     a = ap.parse_args()
     try:
         if not a.apk.is_file():
@@ -1066,7 +1162,7 @@ def main() -> int:
         avds = [parse_avd(x) for x in a.avd] or list(DEFAULT_AVDS)
         layer = layer_zip() if a.validation else None
         a.work.mkdir(parents=True, exist_ok=True)
-        check = Check(a.apk.resolve(), discs, runs, a.quit_at, a.work.resolve(), layer)
+        check = Check(a.apk.resolve(), discs, runs, a.quit_at, a.work.resolve(), safe=a.safe_start, layer=layer)
         say(f"{a.apk.name} ({check.package}): first start, then "
             f"{', '.join(f'{r}:{e}' for r, e in runs) or 'no runs'}, on "
             f"{', '.join(f'{n} ({m})' for n, _, m in avds)}"

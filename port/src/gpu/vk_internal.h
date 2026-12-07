@@ -375,6 +375,9 @@ typedef struct {
     int widePictureW, widePictureH, widePictureN;
     int widePictureBuilding, widePictureReady;
     int hiFailN; /* a scale whose wide copy could not grow: later copies stay below it */
+    /* The copy's pipelines could not be made (vk.c hiRefuse), or a safe start left them out: no copy at any
+     * scale (the exact native picture), no smooth motion, no scene effects. */
+    int hiUnavailable;
     VkImage hiWideCold; VkDeviceMemory hiWideColdMemory; VkImageView hiWideColdView;
     int hiWideColdW, hiWideColdH, hiWideColdY, hiWideRecentH, hiWideTrimClock; /* cold: canvas rows ColdY..ColdH-1 */
     int hiWideColdPxW, hiWideColdPxH; /* the cold image's own extent (hi-res pixels; it may be larger) */
@@ -705,8 +708,48 @@ typedef struct {
      * begun, so a loss it meets changes nothing more. */
     int lost, closing;
     SDL_ThreadID thread;
+    /* The safe start's level for this start (vk_safestart.c, safestart.h): 0 the normal path; and whether
+     * the pipelines' cache is left out (its file removed): at the start after one that died in setup, and at
+     * the safest level. */
+    int safeLevel, safeNoCache;
+    /* XG_VK_FAIL's steps (VK_FAIL_*), read once at gvkInit: their refusal acted out. */
+    unsigned failTest;
 } GvkState;
 extern GvkState vk; /* vk.c */
+
+/* XG_VK_FAIL (a test switch, comma-separated words): the setup steps that act as though the driver refused
+ * them, so that each fallback runs (vk.c failTestParse). */
+enum {
+    VK_FAIL_DEVICE = 1u << 0,     /* "device": vkCreateDevice with the optional features and queues */
+    VK_FAIL_INTERLOCK = 1u << 1,  /* "interlock": the interlock draw pipelines */
+    VK_FAIL_ATTACHMENT = 1u << 2, /* "attachment": VRAM and the wide target as tile image attachments */
+    VK_FAIL_TILE = 1u << 3,       /* "tile": the tile image passes' pipelines */
+    VK_FAIL_ORDERED = 1u << 4,    /* "ordered": the ordered fallback's pipelines */
+    VK_FAIL_HIRES = 1u << 5,      /* "hires": the hi-res copy's pipelines */
+    VK_FAIL_SCENE = 1u << 6,      /* "scene": the scene effects' pipelines */
+    VK_FAIL_DRAW = 1u << 7,       /* "draw": the plain native draw pipelines (nothing lower: the game ends) */
+    VK_FAIL_PRESENT = 1u << 8,    /* "present": the presentation's pipeline (nothing lower: the game ends) */
+};
+
+/* What the pipelines this thread makes belong to, from makingBegin to makingEnd: the XG_VK_FAIL step whose
+ * refusal is acted out, whether a refusal is survived (the pipeline VK_NULL_HANDLE) rather than fatal, and the
+ * first refusal met (its VkResult, for the log; VK_SUCCESS while none). */
+typedef struct {
+    unsigned step;
+    int optional;
+    VkResult refused;
+} Making;
+Making makingBegin(unsigned step, int optional); /* returns what was being made before, for makingEnd */
+VkResult makingRefused(void);                    /* the first refusal since makingBegin */
+void makingEnd(Making before);
+/* XG_VK_FAIL's refusal for the step being made (VK_SUCCESS: none): a creation call's result before it is made. */
+VkResult makingFailTest(void);
+/* A compute pipeline through the cache, as createPipeline makes the graphics ones: VK_NULL_HANDLE when refused
+ * (noted for makingRefused). */
+VkPipeline computePipeline(const VkComputePipelineCreateInfo* ci);
+/* A setup step with nothing lower to fall back to was refused: the line that names it, then the end (an abort,
+ * so that a player's crash report carries the line). */
+_Noreturn void setupFatal(const char* what, VkResult r);
 
 /* A Vulkan call that must succeed. The report, "vulkan: CALL failed (N) at FILE:LINE" on a
  * line of its own, is what tools/port_tests.py and statecheck.py look for (-4 is
@@ -813,11 +856,20 @@ int gvkDriversDropped(void);
 
 /* vk_pipelinecache.c: the one VkPipelineCache every pipeline is created through, and its file (the file's
  * layout and checks: pipelinecache.h). */
-void pipelineCacheOpen(int headless);   /* once the device is there, before the first pipeline */
+void pipelineCacheOpen(int headless);   /* once the device is there, before the first pipeline (none at a safe start) */
 VkPipelineCache pipelineCacheUse(void); /* for a creation call (any thread); VK_NULL_HANDLE when there is none */
 void pipelineCacheTick(void);           /* each vblank (the game thread): writes the file once new pipelines settle */
 void pipelineCacheClose(int lost);      /* before the device goes: written if owed, then destroyed */
 size_t pipelineCacheTaken(void);        /* the data this start took from the file, bytes (0: none) */
+/* The cache file's path for this run into out ("": none: XG_VK_PIPELINE_CACHE=none, a headless run without one
+ * named, no save folder). The safe start keeps its marker and record beside it. */
+void pipelineCachePath(int headless, char* out, size_t size);
+
+/* vk_safestart.c: the safe start (safestart.h), its marker for the length of the setup and its record. */
+int safeStartBegin(int headless); /* the device chosen, before vkCreateDevice: this start's level, the marker up */
+void safeStartPresented(void);    /* each picture (the game thread): the marker removed once setup is behind */
+void safeStartEnd(void);          /* a start that ends without a crash (no device, a shutdown): the marker removed */
+void safeStartCrashTest(void);    /* XG_VK_CRASH_IN_SETUP (a test switch): a crash, as a driver's would be */
 int gtStart(VkCommandBuffer cmd, int kind);
 void gtStop(VkCommandBuffer cmd, int q);
 void gtVBlank(uint32_t vblank);

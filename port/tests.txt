@@ -120,6 +120,7 @@ releasetest                 plain
 retailheaptest              plain
 rewindpacktest              plain
 rumbletest                  plain
+safestarttest               plain
 seamreusetest               plain
 shaderpresettest            planned
 slangtest                   planned

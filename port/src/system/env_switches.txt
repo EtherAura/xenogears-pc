@@ -26,6 +26,7 @@
 XG_<key>                          player    text   a settings.ini key's value for this run (settings.h): XG_ASPECT=16:9 for aspect; a change made during the run wins
 XG_ABIS                           tool      text   test_android_alignment_flow.py: the ABIs the flow's fixture script sees
 XG_ANDROID_BIOS_ASK               handoff   flag   the Android loader: the disc folder has no BIOS and none was chosen, so ask for one at the start
+XG_ANDROID_CRASHED                handoff   text   the Android app: its processes that the system says crashed (native, Java, ANR), comma separated, or none (the safe start: a GPU setup marker of another process was not a crash)
 XG_ANDROID_ENGINES                handoff   text   the Android app: the engines whose game libraries it carries (their names)
 XG_ANDROID_ENGINE_ASKED           handoff   text   the Android loader: the engine it was asked for (original, enhanced) when it loaded the other
 XG_ANDROID_FILES                  handoff   path   the Android app's files folder, where the packs are
@@ -286,9 +287,11 @@ XG_VERSUS                         developer text   <table>,<config>, or mirror: 
 XG_VERSUS_VIEW                    developer int    1 or 2: this window shows that player's side in a mirror match
 XG_VK_ACQUIRE_US                  developer int    the swapchain acquire's timeout in microseconds (default 1000)
 XG_VK_ALL_DRIVERS                 developer flag   every Vulkan driver stays loaded, as before (by default only the chosen device's where another GPU's would stay open)
+XG_VK_CRASH_IN_SETUP              test      flag   a crash (SIGSEGV) inside GPU setup once the safe start's marker is down, as a driver's crash would be: the next start is a safe start
 XG_VK_DEVICE                      player    text   the Vulkan device: its number, or part of its name (intel)
 XG_VK_DIRECT_COARSE               developer flag   overrides direct coarse scene draws (on by default on Radeon)
 XG_VK_DIRECT_PRIORITY             developer flag   overrides primitive-depth rejection in direct passes (on by default on Radeon)
+XG_VK_FAIL                        test      text   setup steps that act as though the driver refused them, comma separated: device, interlock, attachment, tile, ordered, hires, scene, draw, present (each fallback, or the end where none is lower)
 XG_VK_FIFO                        developer flag   FIFO presentation (netplay sets it on Android)
 XG_VK_HI_SHARED                   developer flag   shares rasterization between eligible native and wide high-resolution draws (on by default on Intel with fragment interlock)
 XG_VK_NATIVE_DIRECT               developer flag   overrides direct native VRAM and wide draws (on by default on Radeon)
@@ -298,8 +301,9 @@ XG_VK_NO_INTERLOCK                developer flag   no fragment shader interlock
 XG_VK_NO_MEMORY_BUDGET            developer flag   no memory budget extension
 XG_VK_NO_SPARSE_WIDE              developer flag   the wide hi-res copy without sparse backing (one whole allocation, as before)
 XG_VK_NO_TILE_IMAGE               developer flag   no tile image extension
-XG_VK_PIPELINE_CACHE              developer path   the Vulkan pipelines' cache file (none: no cache and no file; unset: cache/vulkan-pipelines.bin in the save folder, no file in a headless run)
+XG_VK_PIPELINE_CACHE              developer path   the Vulkan pipelines' cache file (none: no cache and no file; unset: cache/vulkan-pipelines.bin in the save folder, no file in a headless run); the safe start's marker and record lie beside it
 XG_VK_ROTATE                      developer int    pre-rotation forced, in degrees clockwise (its test)
+XG_VK_SAFE_START                  developer int    the safe start's level for this start whatever its marker and record say (0 the normal path, 1 safe, 2 safest); the record is left as it is
 XG_VK_STATS                       developer flag   a line per vblank with batches, passes, submissions and readbacks, and the totals
 XG_VK_TILE_IMAGE                  developer flag   the tile image extension even where it is not accelerated
 XG_VK_TILE_NATIVE_ONLY            developer flag   the tile image only on native targets

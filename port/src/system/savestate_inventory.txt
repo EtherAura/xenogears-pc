@@ -663,4 +663,5 @@ gpu/prim.c pcPrimLinkOn derived whether that counts, set by ps1time.c's refresh
 gpu/vk_present.c * host Vulkan presentation: the swapchain, the presentation worker, host presentation's pacing
 gpu/vk_scene.c * host Vulkan: the scene's images and pipelines, and their build thread
 gpu/vk_pipelinecache.c * host Vulkan: the pipelines' cache, its file and the thread that writes it
+gpu/vk_safestart.c * host Vulkan: the safe start's marker and record (files beside the pipelines' cache, never in a state)
 gpu/vk_interpolation.c * host Vulkan: smooth motion's capture images and replay sets

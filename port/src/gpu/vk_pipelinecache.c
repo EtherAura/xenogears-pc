@@ -23,7 +23,11 @@
  * the cache folder out). XG_VK_PIPELINE_CACHE=<file> names another;
  * XG_VK_PIPELINE_CACHE=none: no cache object and no file, the pipelines made
  * as before. A headless run (XG_HEADLESS, the tests' devices) keeps no file
- * unless one is named: thousands of test runs would each write theirs.
+ * unless one is named: thousands of test runs would each write theirs. The
+ * start after one that died in the GPU's setup (vk_safestart.c) uses none and
+ * removes the file: what the driver wrote before is not handed back to a
+ * driver that may have died on it. Later safe starts make a new one, except
+ * at the safest level.
  *
  * Its layout and its checks are pipelinecache.h's: a head with the device,
  * the driver's version and the data's checksum, then the driver's data as
@@ -73,38 +77,49 @@ static struct {
     SDL_AtomicInt running;
 } pc;
 
-/* The file's path, or "" for none. */
-static void pathChoose(int headless) {
-    pc.path[0] = '\0';
+void pipelineCachePath(int headless, char* out, size_t size) {
+    out[0] = '\0';
     const char* named = envText("XG_VK_PIPELINE_CACHE");
     if (named != NULL) {
-        snprintf(pc.path, sizeof pc.path, "%s", named);
+        if (!envWord(named, "none")) snprintf(out, size, "%s", named);
         return;
     }
     if (headless) return;
     static const char name[] = "/vulkan-pipelines.bin";
     char* pref = SDL_GetPrefPath(NULL, "xenogears");
     if (pref == NULL) return;
-    int n = snprintf(pc.path, sizeof pc.path, "%scache", pref);
+    int n = snprintf(out, size, "%scache", pref);
     SDL_free(pref);
-    if (n < 0 || (size_t)n + sizeof name > sizeof pc.path || !SDL_CreateDirectory(pc.path)) {
-        pc.path[0] = '\0';
+    if (n < 0 || (size_t)n + sizeof name > size || !SDL_CreateDirectory(out)) {
+        out[0] = '\0';
         return;
     }
-    memcpy(pc.path + n, name, sizeof name);
+    memcpy(out + n, name, sizeof name);
 }
 
 void pipelineCacheOpen(int headless) {
     memset(&pc, 0, sizeof pc);
     const char* named = envText("XG_VK_PIPELINE_CACHE");
     if (named != NULL && envWord(named, "none")) return;
+    if (vk.safeNoCache) {
+        /* A safe start (vk_safestart.c): the driver is handed nothing it wrote before, and keeps nothing. */
+        char path[sizeof pc.path];
+        pipelineCachePath(headless, path, sizeof path);
+        if (path[0] != '\0' && SDL_GetPathInfo(path, NULL)) {
+            SDL_RemovePath(path);
+            gpuLog("vulkan: pipeline cache: off for a safe start (%s removed)", path);
+        } else {
+            gpuLog("vulkan: pipeline cache: off for a safe start");
+        }
+        return;
+    }
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(vk.physical, &props);
     pc.device.vendorID = props.vendorID;
     pc.device.deviceID = props.deviceID;
     pc.device.driverVersion = props.driverVersion;
     memcpy(pc.device.uuid, props.pipelineCacheUUID, sizeof pc.device.uuid);
-    pathChoose(headless);
+    pipelineCachePath(headless, pc.path, sizeof pc.path);
     size_t size = 0, dataSize = 0;
     void* file = pc.path[0] != '\0' ? SDL_LoadFile(pc.path, &size) : NULL;
     const void* data = NULL;

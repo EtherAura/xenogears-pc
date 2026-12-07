@@ -1073,8 +1073,12 @@ int createSwapchain(void) {
         if (vk.presentPipeline != VK_NULL_HANDLE) {
             vkDestroyPipeline(vk.device, vk.presentPipeline, NULL);
         }
+        Making before = makingBegin(VK_FAIL_PRESENT, 1);
         vk.presentPipeline = createPipeline(presentVertSpv, sizeof(presentVertSpv), presentFragSpv,
                                             sizeof(presentFragSpv), 0, composeFormat);
+        VkResult refused = makingRefused();
+        makingEnd(before);
+        if (vk.presentPipeline == VK_NULL_HANDLE) setupFatal("the presentation pipeline", refused);
         vk.presentFormat = composeFormat;
     }
     vk.swapchainFormat = format.format;
@@ -2013,6 +2017,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     int dump = menu ? shot != NULL : dumpPresentWanted(vblank) && (kind != 1 || hostPresent.dump);
     if (vk.surface == VK_NULL_HANDLE && !vk.surfaceLost && !dump) {
         submitFrame(NULL, NULL);
+        safeStartPresented();
         return;
     }
     if (vk.hdrPropertiesDirty && vk.surface != VK_NULL_HANDLE) checkHdrOutput();
@@ -2240,6 +2245,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
             dumpPresent(vblank, vk.dumpW, vk.dumpH, dumpPixels());
         }
     }
+    safeStartPresented(); /* (the setup behind once two have gone: vk_safestart.c) */
 }
 
 /* XG_HOST_STEP=1 records the host's display grid on the stepped clock

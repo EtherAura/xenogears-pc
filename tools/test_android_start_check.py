@@ -241,6 +241,11 @@ class Setup(unittest.TestCase):
         self.assertTrue(check.is_picker("com.android.documentsui/.picker.PickActivity"))
         self.assertFalse(check.is_picker(APP))
         self.assertFalse(check.is_picker(None))
+        # The crash report a start after a crash shows first (--safe-start), in a test build's package too.
+        self.assertTrue(check.is_report(f"{PKG}/io.github.etheraura.xgport.CrashReportActivity"))
+        self.assertTrue(check.is_report(f"{PKG}.safestart/io.github.etheraura.xgport.CrashReportActivity"))
+        self.assertFalse(check.is_report(f"{PKG}/.XgActivity"))
+        self.assertFalse(check.is_report(None))
 
     def test_picker_closed(self):
         dev = Device([(0, None), (1, APP), (3, PICKER)], after_back=lambda n: [(0.2, None), (1.0, APP)])
@@ -548,7 +553,7 @@ class Flow(unittest.TestCase):
                 calls.append("stop")
 
         c = object.__new__(check.Check)
-        c.package, c.apk, c.work, c.layer = PKG, Path("/app.apk"), Path("/work"), layer
+        c.package, c.apk, c.work, c.layer, c.safe = PKG, Path("/app.apk"), Path("/work"), layer, False
         c.runs, c.findings, c.failed = [("us", "original"), ("us", "enhanced")], {}, []
 
         def run(name):

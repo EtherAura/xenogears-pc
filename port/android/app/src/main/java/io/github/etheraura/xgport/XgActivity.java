@@ -290,6 +290,15 @@ public class XgActivity extends SDLActivity {
         } catch (Exception e) {
             Log.w(TAG, "no version: " + e);
         }
+        try {
+            String crashed = CrashReport.crashedProcesses(this);
+            if (crashed != null) {
+                args.add("--crashed"); // the safe start's (port/src/gpu/vk_safestart.c)
+                args.add(crashed);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "no exit reasons: " + e);
+        }
         String dir = devDiscsDir;
         Uri tree = discTree();
         FoundBios found = new FoundBios();

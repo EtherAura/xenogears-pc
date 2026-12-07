@@ -3,7 +3,8 @@
 verdict on what an emulator cannot see (the GPU driver's own behaviour).
 
     python tools/android_device_check.py --apk APK [--serial SERIAL] [--scene f13 --scene b3:0:1 ...]
-        [--upscale 1,4] [--disc IMAGE] [--out DIR] [--no-validation] [--keep] [--late-max N]
+        [--upscale 1,4] [--engine original,enhanced] [--disc IMAGE] [--out DIR] [--no-validation]
+        [--keep] [--late-max N]
 
 APK is a debuggable test build of the commit under test with a package of its own
 (tools/build_android.sh --abi arm64-v8a --id-suffix .devicecheck): it installs beside the player's
@@ -13,7 +14,8 @@ app and never touches its data; the check refuses the release package name. On t
 - the US Disc 1 image (--disc, default bin/'s Redump image) is copied into the test app's own
   storage once, and each scene starts there (the debug extras discs-dir and env, XgActivity.java);
 - each scene (tools/engine_diff.py's: fields fN, selector battles bFILE:SCENE[:GEAR], the
-  named statecheck scenes; default f13 and b3:0:1) runs at each upscale (default 1 and 4) with
+  named statecheck scenes; default f13 and b3:0:1) runs with each engine the APK carries (or
+  --engine; XG_ENGINE) at each upscale (default 1 and 4) with
   its pad script, XG_CPU_TIMING=summary and XG_QUIT_AT at its end, and 8 seconds of the screen
   are recorded (screenrecord) from 45% of the way into the scene, counted from the game's
   "entering kernelMain" (a fresh install compiles its pipelines first);
@@ -48,6 +50,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -255,18 +258,22 @@ def apk_facts(apk: Path) -> dict:
                          check=True).stdout
     package = re.search(r"package: name='([^']+)'", out).group(1)
     abis = re.search(r"native-code: (.*)", out)
+    with zipfile.ZipFile(apk) as z:
+        enhanced = any(re.fullmatch(r"lib/[^/]+/libxenogears-enhanced-us\.so", n) for n in z.namelist())
     return {"package": package, "debuggable": "application-debuggable" in out,
-            "abis": re.findall(r"'([^']+)'", abis.group(1)) if abis else []}
+            "abis": re.findall(r"'([^']+)'", abis.group(1)) if abis else [],
+            "engines": ["original", "enhanced"] if enhanced else ["original"]}
 
 
 # ---- one run ----------------------------------------------------------------------------------
 
 def run_scene(phone: Phone, package: str, scene: str, upscale: int, out: Path, validation: bool,
-              wait_unlock: int, late_max: float) -> dict:
+              wait_unlock: int, late_max: float, engine: str = "original") -> dict:
     import engine_diff as ed  # the scenes and their pads (statecheck's), as tools/bench.py has them
 
     spec = ed.scene_spec(scene, None)
-    name = f"{scene.replace(':', '-')}-{upscale}x" + ("-validated" if validation else "")
+    name = f"{scene.replace(':', '-')}-{upscale}x" + (f"-{engine}" if engine != "original" else "") + \
+        ("-validated" if validation else "")
     run = out / name
     run.mkdir(parents=True, exist_ok=True)
     ed.write_pad(run, spec)
@@ -274,7 +281,8 @@ def run_scene(phone: Phone, package: str, scene: str, upscale: int, out: Path, v
     phone.adb("push", str(run / "pad.txt"), "/data/local/tmp/xg-check-pad.txt")
     phone.shell(f"run-as {package} cp /data/local/tmp/xg-check-pad.txt {files}/pad.txt", check=True)
     vblanks = int(spec["m"])
-    env = {"XG_BIOS": "none", **spec["env"], "XG_UPSCALE": str(upscale), "XG_CPU_TIMING": "summary",
+    env = {"XG_BIOS": "none", **spec["env"], "XG_ENGINE": engine, "XG_UPSCALE": str(upscale),
+           "XG_CPU_TIMING": "summary",
            "XG_QUIT_AT": str(vblanks), "XG_PAD_SCRIPT": f"{files}/pad.txt"}
     if validation:
         env["XG_VK_VALIDATION"] = "1"
@@ -317,7 +325,7 @@ def run_scene(phone: Phone, package: str, scene: str, upscale: int, out: Path, v
     if still:
         failed.insert(0, f"still running {int(max(30.0, vblanks / 60 * 1.5))} s after its last vblank")
         phone.stop(package)
-    result = {"run": name, "scene": scene, "upscale": upscale, "validated": validation, "pid": pid, "vblanks": log["summary"],
+    result = {"run": name, "scene": scene, "upscale": upscale, "engine": engine, "validated": validation, "pid": pid, "vblanks": log["summary"],
               "late_frame": log["late_frame"], "validation_errors": log["validation_errors"],
               "validation_warnings": log["validation_warnings"],
               "frames": frames and {k: (len(v) if isinstance(v, list) else v) for k, v in frames.items()},
@@ -332,6 +340,8 @@ def main(argv=None) -> int:
     parser.add_argument("--serial", action="append", help="a phone (repeatable; default the one arm64 phone)")
     parser.add_argument("--scene", action="append", help="a scene as tools/bench.py takes it (repeatable)")
     parser.add_argument("--upscale", default="1,4", help="upscales to run each scene at (default 1,4)")
+    parser.add_argument("--engine", help="original, enhanced or both, comma-separated (default every engine "
+                        "the APK carries)")
     parser.add_argument("--disc", type=Path, default=DEFAULT_DISC, help="the US Disc 1 image")
     parser.add_argument("--layer", type=Path, help="libVkLayer_khronos_validation.so for the phone's ABI")
     parser.add_argument("--out", type=Path)
@@ -356,6 +366,9 @@ def main(argv=None) -> int:
         sys.exit(f"android_device_check.py: {len(serials)} arm64 phones connected ({', '.join(serials)}): "
                  "name the ones to use with --serial")
     scenes = args.scene or DEFAULT_SCENES
+    engines = [e.strip() for e in args.engine.split(",")] if args.engine else facts["engines"]
+    if any(e not in facts["engines"] for e in engines):
+        sys.exit(f"android_device_check.py: {args.apk} carries {', '.join(facts['engines'])}, not {args.engine}")
     upscales = [int(x) for x in args.upscale.split(",") if x.strip()]
     if not args.no_validation:
         layers = sorted(ROOT.glob("work/tools/vulkan-validation-layers-android-*/arm64-v8a/"
@@ -402,9 +415,11 @@ def main(argv=None) -> int:
                 ok &= not result["failed"]
 
             # Pictures and timing without the layer, which slows every Vulkan call.
-            for scene in scenes:
-                for upscale in upscales:
-                    report(run_scene(phone, package, scene, upscale, out, False, args.wait_unlock, args.late_max))
+            for engine in engines:
+                for scene in scenes:
+                    for upscale in upscales:
+                        report(run_scene(phone, package, scene, upscale, out, False, args.wait_unlock,
+                                         args.late_max, engine))
             # Then each scene once more under the layer, at the highest upscale: errors and hazards.
             if not args.no_validation:
                 phone.adb("push", str(layer), "/data/local/tmp/libVkLayer_khronos_validation.so")
@@ -415,9 +430,10 @@ def main(argv=None) -> int:
                 phone.shell("settings put global gpu_debug_layers VK_LAYER_KHRONOS_validation")
                 for key, value in LAYER_PROPS.items():
                     phone.shell(f"setprop debug.vulkan.khronos_validation.{key} {value}")
-                for scene in scenes:
-                    report(run_scene(phone, package, scene, max(upscales), out, True, args.wait_unlock,
-                                     args.late_max))
+                for engine in engines:
+                    for scene in scenes:
+                        report(run_scene(phone, package, scene, max(upscales), out, True, args.wait_unlock,
+                                         args.late_max, engine))
         finally:
             phone.stop(package)
             for key, value in saved_settings.items():

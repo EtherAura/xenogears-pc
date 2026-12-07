@@ -73,6 +73,23 @@ final class CrashReport {
                || reason == ApplicationExitInfo.REASON_ANR;
     }
 
+    /** The app's processes (any of them) whose exits the system keeps as crashes or ANRs, as decimal
+     *  numbers separated by commas, "none" for not one; null when the system says nothing. The game's
+     *  GPU setup reads it (XG_ANDROID_CRASHED, port/src/gpu/vk_safestart.c): a start that died in its
+     *  setup leaves a marker naming its process, and only a marker of one of these makes the next
+     *  start a safe start; another process's was ended (swept away, stopped by the system). */
+    static String crashedProcesses(Context context) {
+        ActivityManager am = context.getSystemService(ActivityManager.class);
+        if (am == null) return null;
+        StringBuilder pids = new StringBuilder();
+        for (ApplicationExitInfo exit : am.getHistoricalProcessExitReasons(context.getPackageName(), 0, EXITS)) {
+            if (!reported(exit.getReason())) continue;
+            if (pids.length() > 0) pids.append(',');
+            pids.append(exit.getPid());
+        }
+        return pids.length() > 0 ? pids.toString() : "none";
+    }
+
     /** The exit a report is owed for, or null. */
     static ApplicationExitInfo pending(Context context) {
         ActivityManager am = context.getSystemService(ActivityManager.class);

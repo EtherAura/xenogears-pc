@@ -26,6 +26,8 @@ xg_port_test(tvcolortest src/gpu/test/tvcolortest.c PORT src/gpu/tvcolor.c LIBS 
 xg_port_test(driverfiltertest src/gpu/test/driverfiltertest.c PORT src/gpu/driverfilter.c)
 # The pipeline cache's file (pipelinecache.c, xg-rsej) on synthetic bytes: no device needed.
 xg_port_test(pipelinecachetest src/gpu/test/pipelinecachetest.c PORT src/gpu/pipelinecache.c)
+# The safe start's marker and record (safestart.c, xg-m4i71) on synthetic text: no device needed.
+xg_port_test(safestarttest src/gpu/test/safestarttest.c PORT src/gpu/safestart.c)
 set(XG_GPU_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/gpu_shaders")
 set(XG_GPU_SHADER_INCS)
 # Pieces the shaders #include (filters.glsl): every shader is rebuilt when one changes.
