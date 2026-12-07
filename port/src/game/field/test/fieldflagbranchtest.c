@@ -167,6 +167,42 @@ static void testNestedCallReturnUnwind(void) {
     }
 }
 
+/* A CALL at full depth (4) must stop the script without touching the stack or PC. */
+static void testCallAtFullStackDepth(void) {
+    enum { startPC = 0x0004 };
+    static const u16 savedStack[4] = { 0x1111, 0x2222, 0x3333, 0x4444 };
+    u8 script[startPC + 3] = {
+        [startPC] = 0x05, 0x20, 0x01,   /* CALL 0x0120 */
+    };
+    sFieldScriptEntity actor = { .mCC_scriptPC = startPC };
+    FieldScriptData header = { 0 };
+
+    actor.m12C_x6_stackDepth = 4;
+    for (size_t i = 0; i < 4; i++) {
+        actor.m78_stack[i] = savedStack[i];
+    }
+    pCurrentFieldScriptActor = &actor;
+    pCurrentFieldScriptFile = script;
+    rawFieldScriptData = &header;
+    fieldExecuteVar1 = 0;
+    fieldDebugDisable = 1; /* Skip the STACKERR screen print. */
+    g_breakCurrentScript = 0;
+    currentScriptFinished = 1; /* Keep the one-opcode cycle budget. */
+
+    executeFieldScript(1);
+    EXPECTF(actor.mCC_scriptPC == startPC && actor.m12C_x6_stackDepth == 4,
+            "full-depth CALL: expected PC 0x%04X and depth 4, got PC 0x%04X and depth %u",
+            (unsigned)startPC, (unsigned)actor.mCC_scriptPC, (unsigned)actor.m12C_x6_stackDepth);
+    for (size_t i = 0; i < 4; i++) {
+        EXPECTF(actor.m78_stack[i] == savedStack[i],
+                "full-depth CALL: expected stack[%zu] 0x%04X, got 0x%04X",
+                i, (unsigned)savedStack[i], (unsigned)actor.m78_stack[i]);
+    }
+    EXPECTF(g_breakCurrentScript == 1,
+            "full-depth CALL: expected break 1, got %d", g_breakCurrentScript);
+    fieldDebugDisable = 0;
+}
+
 static void testWaitTicks(void) {
     enum { slotIndex = 3, scriptIndex = 5 };
     static const struct {
@@ -429,12 +465,14 @@ int main(void) {
     testCurrentActorRotation(1, 1, 0x8C37);
     testCallReturnContinuation();
     testNestedCallReturnUnwind();
+    testCallAtFullStackDepth();
 
     if (failures) {
         return 1;
     }
     printf("fieldflagbranchtest: predicates, WAIT ticks, item awards, variable-backed bit write, "
-           "actor rotation, call/return continuation, and nested call/return unwind passed (%d checks)\n",
+           "actor rotation, call/return continuation, nested call/return unwind, and full-depth call "
+           "refusal passed (%d checks)\n",
            checks);
     return 0;
 }
