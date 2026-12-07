@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include "system/stateimage.h"
 #include "cd/setup.h"
+#include "cd/verify.h"
 #include "cd/cd.h"
 #include "cd/regional.h"
 #include "system/gamedata.h"
@@ -42,6 +43,7 @@
 #include "system/system.h"
 #include "gpu/gpu.h"
 #include "ui/ui.h"
+#include "ui/l10n.h"
 #ifdef XG_UPDATER
 #include "update/update_check.h"
 #include "update/update_install.h"
@@ -247,6 +249,32 @@ static void noticeModifiedDisc(SDL_Window* window) {
     }
 }
 
+#ifndef __ANDROID__
+/* Says which explicit image was left out and why, after the checks' own lines
+ * (cd/verify.h cdRefusedImageKind). A Xenogears raw image refused for another
+ * reason (its region, its file table) or a cue sheet keeps those lines alone. */
+static void explainRefusedImage(const char* path) {
+    const char* text;
+    switch (cdRefusedImageKind(path)) {
+    case CD_REFUSED_COOKED:
+        text = l10nText("%s was left out: it is a 2048-byte ISO image, which lacks the audio of the movies and "
+                        "cutscenes. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc.");
+        break;
+    case CD_REFUSED_FOREIGN:
+        text = l10nText("%s was left out: it is not Xenogears (it has no Xenogears disc identity).");
+        break;
+    case CD_REFUSED_UNREADABLE:
+        text = l10nText("%s was left out: it cannot be read. Check that the file is there and can be opened.");
+        break;
+    default:
+        return;
+    }
+    fputs("disc setup: ", stderr);
+    fprintf(stderr, text, path);
+    fputc('\n', stderr);
+}
+#endif
+
 #ifdef XG_SHARED_LIBRARY
 /* A shared-library build (port/CMakeLists.txt XG_SHARED): the launcher
  * (port/src/launcher) calls this, the library's only export. */
@@ -423,6 +451,11 @@ int main(int argc, char** argv) {
 #endif
     {
         first = cdSetupFirst(window, disc, region, setupImage);
+#ifndef __ANDROID__
+        /* An image given on the command line that cannot be used: its name and
+         * why, in the player's language, where the person who ran it sees it. */
+        if (first != CD_SETUP_OK && argc > 1 && !extras && !netplay) explainRefusedImage(disc);
+#endif
     }
     int setupFlags = 0;
     setup |= first == CD_SETUP_FOUND;

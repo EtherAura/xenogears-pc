@@ -7,7 +7,10 @@ and tables only: no disc, no retail bytes."""
 import contextlib
 import io
 import json
+import platform
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -347,6 +350,156 @@ class Gather(unittest.TestCase):
             self.assertEqual(link_tables.main([str(self.dir / "untouched"), "--dest", str(self.dest)]), 1)
         self.assertIn("no run of 16 retail bytes", out.getvalue())
         self.assertIn("no link tables", err.getvalue())
+
+
+PORT_CMAKE = Path(__file__).resolve().parents[1] / "port" / "CMakeLists.txt"
+
+
+def port_block(pattern: str) -> str:
+    """One block of port/CMakeLists.txt as it stands (multiline, dot matches newlines)."""
+    found = re.search(pattern, PORT_CMAKE.read_text(), re.M | re.S)
+    if found is None:
+        raise AssertionError(f"port/CMakeLists.txt: no block matching {pattern!r} (moved? update this test)")
+    return found[0]
+
+
+@unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"), "needs CMake and Ninja")
+class FourPartConsumer(unittest.TestCase):
+    """What a disc-free build of four parts (XG_ENGINE=both, XG_BOTH_RELEASES, XG_LINK_FROM=tables) links
+    from: port/CMakeLists.txt's own blocks (the engine and release options, the link's choice of tables and
+    the configuring of the parts inside the build) run in a scratch project with synthetic tables, each part
+    configured by the command the build itself runs. Each part must take its own region's and engine's
+    tables, and a missing Japanese set must stop that part's configure, never fall back to the US tables."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="xg-link-from-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.plat = f"{platform.system()}-{platform.machine()}".lower()
+        (self.root / "engine" / "src").mkdir(parents=True)  # the Enhanced fork, as the engine block wants
+        for ver in ("us", "jp"):
+            (self.root / "asm" / ver).mkdir(parents=True)  # a PS1 split: "auto" would read the disc
+        fixture = "\n".join([
+            "cmake_minimum_required(VERSION 3.20)",
+            "project(link_from_fixture NONE)",
+            f'set(XG_ROOT "{self.root.as_posix()}")',
+            port_block(r'^set\(XG_ENGINE "original" CACHE .*?'
+                       r'^if\(XG_BOTH_RELEASES AND XG_ENGINE STREQUAL "both" AND NOT XG_VERSION STREQUAL "US"\)\n.*?^endif\(\)\n'),
+            port_block(r'^string\(TOLOWER "\$\{XG_VERSION\}" XG_VERSION_LOWER\)\n'),
+            port_block(r'^set\(XG_LINK_FROM "auto" CACHE .*?^else\(\)\n    message\(FATAL_ERROR "XG_LINK_FROM must be[^\n]*\n'
+                       r'^endif\(\)\n'),
+            'file(WRITE "${CMAKE_BINARY_DIR}/selection.txt" '
+            '"${XG_VERSION_LOWER} ${XG_TABLES_CONFIG} ${xg_link_from}\\n${XG_MODULE_PLAN_DIR}\\n${XG_LINK_INPUTS}\\n")',
+            "add_custom_target(engine_part)",
+            "add_custom_target(xenogears)",
+            port_block(r"^if\(XG_ENGINE STREQUAL \"both\"\)\n    # The other parts' builds, inside this one.*?^endif\(\)\n"),
+        ])
+        (self.root / "port").mkdir()
+        (self.root / "port" / "CMakeLists.txt").write_text(fixture)
+
+    def tables(self, name: str) -> Path:
+        """Both regions' Original and Enhanced sets, each facts.json naming its own region and engine."""
+        tables = self.root / name
+        for ver in ("us", "jp"):
+            (tables / ver).mkdir(parents=True)
+            (tables / ver / "asm-layout.json").write_text(f'{{"region": "{ver}"}}\n')
+            for engine in ("original", "enhanced"):
+                config = tables / ver / f"{engine}-{self.plat}"
+                (config / "srcdata").mkdir(parents=True)
+                (config / "facts.json").write_text(f"{ver} {engine}\n")
+        return tables
+
+    def run_cmd(self, *cmd) -> subprocess.CompletedProcess:
+        return subprocess.run([str(c) for c in cmd], cwd=self.root, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, timeout=3600)  # a host's build lock may queue it
+
+    def configure(self, name: str, tables: Path, *options: str) -> Path:
+        build = self.root / "build" / name
+        done = self.run_cmd("cmake", "-S", self.root / "port", "-B", build, "-G", "Ninja",
+                            "-DXG_LINK_FROM=tables", f"-DXG_LINK_TABLES={tables}", *options)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        return build
+
+    def parts(self, build: Path, *dirs: str) -> subprocess.CompletedProcess:
+        """Configure parts inside build as its own build does (ninja <part>/configured.stamp)."""
+        return self.run_cmd("ninja", "-C", build, *[f"{d}/configured.stamp" for d in dirs])
+
+    def assert_selects(self, build: Path, tables: Path, ver: str, engine: str):
+        lines = (build / "selection.txt").read_text().splitlines()
+        config = f"{engine}-{self.plat}"
+        self.assertEqual(lines[0], f"{ver} {config} tables", build)
+        self.assertEqual(lines[1], str(tables / ver / config / "srcdata"), build)
+        inputs = lines[2].split(";")
+        self.assertEqual(inputs, ["--facts", str(tables / ver / config / "facts.json"),
+                                  "--asm-layout", str(tables / ver / "asm-layout.json")], build)
+        self.assertEqual(Path(inputs[1]).read_text(), f"{ver} {engine}\n", build)
+        self.assertEqual(Path(inputs[3]).read_text(), f'{{"region": "{ver}"}}\n', build)
+
+    def test_four_parts_each_link_from_their_own_tables(self):
+        tables = self.tables("tables")
+        four = self.configure("four", tables, "-DXG_VERSION=US", "-DXG_ENGINE=both", "-DXG_BOTH_RELEASES=ON")
+        done = self.parts(four, "enhanced", "jp", "jp-enhanced")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assert_selects(four, tables, "us", "original")
+        self.assert_selects(four / "enhanced", tables, "us", "enhanced")
+        self.assert_selects(four / "jp", tables, "jp", "original")
+        self.assert_selects(four / "jp-enhanced", tables, "jp", "enhanced")
+        for part, engine in (("jp", "original"), ("jp-enhanced", "enhanced")):
+            cache = (four / part / "CMakeCache.txt").read_text()
+            for entry in ("XG_VERSION:STRING=JP", f"XG_ENGINE:STRING={engine}", "XG_ENGINE_PART:BOOL=ON",
+                          "XG_LINK_FROM:STRING=tables", f"XG_LINK_TABLES:PATH={tables}"):
+                self.assertIn(entry, cache, part)
+
+    def test_us_and_single_region_builds_are_unchanged(self):
+        tables = self.tables("tables")
+        two = self.configure("two", tables, "-DXG_VERSION=US", "-DXG_ENGINE=both")
+        self.assert_selects(two, tables, "us", "original")
+        self.assertTrue((two / "enhanced-options.cmake").is_file())
+        self.assertFalse((two / "jp-options.cmake").exists())
+        self.assertFalse((two / "jp-enhanced-options.cmake").exists())
+        one = self.configure("one-jp", tables, "-DXG_VERSION=JP", "-DXG_ENGINE=enhanced")
+        self.assert_selects(one, tables, "jp", "enhanced")
+        self.assertEqual(sorted(p.name for p in one.glob("*-options.cmake")), [])
+
+    def test_a_missing_japanese_set_stops_its_part(self):
+        """Each case's US tables are whole and its Japanese ones lack one file (or all of them): the US build
+        configures, the Japanese part without its tables stops naming the missing file, and where only the
+        Enhanced's facts are missing the Japanese Original still configures beside it (ninja -k 0)."""
+        for what, missing, failing, whole in (
+                ("no jp/enhanced facts", "jp/enhanced-{plat}/facts.json", ("jp-enhanced", "enhanced"), "jp"),
+                ("no jp layout", "jp/asm-layout.json", ("jp", "original"), None),
+                ("no jp tables at all", "jp", ("jp", "original"), None)):
+            with self.subTest(what=what):
+                tables = self.tables(f"tables-{len(list(self.root.iterdir()))}")
+                gone = tables / missing.format(plat=self.plat)
+                shutil.rmtree(gone) if gone.is_dir() else gone.unlink()
+                four = self.configure(f"four-{tables.name}", tables, "-DXG_VERSION=US", "-DXG_ENGINE=both",
+                                      "-DXG_BOTH_RELEASES=ON")
+                self.assert_selects(four, tables, "us", "original")
+                part, engine = failing
+                # Only the failing part's step, plus the whole one's where a case keeps it (it must still
+                # configure beside the failing one, hence -k 0).
+                targets = [f"{d}/configured.stamp" for d in ((whole, part) if whole else (part,))]
+                done = self.run_cmd("ninja", "-k", "0", "-C", four, *targets)
+                self.assertNotEqual(done.returncode, 0, done.stdout)
+                said = " ".join(done.stdout.split())
+                first = tables / ("jp/asm-layout.json" if missing == "jp/asm-layout.json" else f"jp/{engine}-{self.plat}/facts.json")
+                self.assertIn(f"No link table {first}.", said)
+                self.assertIn(f"no tables for JP {engine}-{self.plat}", said)
+                # The parts are configured in turn (the US Enhanced's first, legitimately from us/), so the
+                # checks below read the failing part's own configure only: from ninja's line for its step
+                # ("Configuring the ... build (<part>)", which must be there exactly once) to the next step's.
+                marker = f"build ({four / part})"
+                self.assertEqual(said.count(marker), 1, f"no single configure step for {part}:\n{done.stdout}")
+                own = re.split(r" \[\d+/\d+\] ", said.split(marker, 1)[1], maxsplit=1)[0]
+                self.assertRegex(own, r"FAILED: (\[code=\d+\] )?(\S*/)?" + re.escape(f"{part}/configured.stamp"))
+                self.assertIn(f"No link table {first}.", own)
+                self.assertIn(f"no tables for JP {engine}-{self.plat}", own)
+                self.assertNotIn(f"{tables}/us", own)
+                self.assertFalse((four / part / "selection.txt").exists(), "the part configured anyway")
+                self.assertFalse((four / part / "configured.stamp").exists(), "the part's step was marked done")
+                if whole:
+                    self.assert_selects(four / whole, tables, "jp", "original")
 
 
 if __name__ == "__main__":

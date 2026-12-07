@@ -425,6 +425,21 @@ msgstr "Source d'effet inconnue"
 msgid "Effect %s unavailable"
 msgstr "Effet %s indisponible"
 
+#: port/src/main.c
+#, c-format
+msgid "%s was left out: it is a 2048-byte ISO image, which lacks the audio of the movies and cutscenes. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc."
+msgstr "%s a été écarté : c'est une image ISO à secteurs de 2048 octets, sans le son des vidéos et des cinématiques. Créez une image .cue/.bin (secteurs bruts de 2352 octets) à partir de votre disque de Xenogears."
+
+#: port/src/main.c
+#, c-format
+msgid "%s was left out: it is not Xenogears (it has no Xenogears disc identity)."
+msgstr "%s a été écarté : ce n'est pas Xenogears (aucune identité de disque Xenogears)."
+
+#: port/src/main.c
+#, c-format
+msgid "%s was left out: it cannot be read. Check that the file is there and can be opened."
+msgstr "%s a été écarté : impossible de le lire. Vérifiez que le fichier existe et peut être ouvert."
+
 #: port/src/extras/battlefx.cpp
 msgid "Disc unavailable"
 msgstr "Disque indisponible"

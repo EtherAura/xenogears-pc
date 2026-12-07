@@ -13,6 +13,49 @@ static unsigned u16(const uint8_t* p) {
 static uint32_t u32(const uint8_t* p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
+/* "DS01_XENOGEARS" or "DS02_XENOGEARS": the disc identity at the start of sector 23's user data. */
+static int isIdentity(const uint8_t* id) {
+    return !memcmp(id, "DS0", 3) && (id[3] == '1' || id[3] == '2') && !memcmp(id + 4, "_XENOGEARS", 10);
+}
+
+/* `n` bytes at `offset`: 1, 0 past the end, -1 on a read failure. */
+static int readAt(FILE* fp, Sint64 size, Sint64 offset, uint8_t* out, size_t n) {
+    if (offset + (Sint64)n > size) return 0;
+    if (fseek(fp, (long)offset, SEEK_SET) != 0 || fread(out, 1, n, fp) != n) return -1;
+    return 1;
+}
+
+int cdRefusedImageKind(const char* path) {
+    SDL_PathInfo pathInfo;
+    if (path == NULL || !*path || !SDL_GetPathInfo(path, &pathInfo) || pathInfo.type != SDL_PATHTYPE_FILE)
+        return CD_REFUSED_UNREADABLE;
+    size_t n = strlen(path);
+    if (n > 4 && !SDL_strcasecmp(path + n - 4, ".cue")) return CD_REFUSED_OTHER;
+    FILE* fp = fopen(path, "rb");
+    if (fp == NULL) return CD_REFUSED_UNREADABLE;
+    Sint64 size = (Sint64)pathInfo.size;
+    uint8_t id[14], volume[6];
+    int kind = CD_REFUSED_FOREIGN;
+    /* Raw (2352-byte sectors, user data 24 bytes in): Xenogears whatever else was wrong. */
+    int raw = readAt(fp, size, 23 * CD_RAW_SECTOR + 24, id, sizeof id);
+    if (raw < 0) {
+        kind = CD_REFUSED_UNREADABLE;
+    } else if (raw && isIdentity(id)) {
+        kind = CD_REFUSED_OTHER;
+    } else if (size % 2048 == 0) {
+        /* Cooked (2048-byte user data only): its ISO 9660 volume descriptor at sector 16 and
+         * the identity at sector 23 where a cooked image keeps them, whatever the length. */
+        int pvd = readAt(fp, size, 16 * 2048, volume, sizeof volume);
+        int cooked = pvd > 0 ? readAt(fp, size, 23 * 2048, id, sizeof id) : pvd;
+        if (pvd < 0 || cooked < 0)
+            kind = CD_REFUSED_UNREADABLE;
+        else if (pvd && cooked && !memcmp(volume, "\x01" "CD001", 6) && isIdentity(id))
+            kind = CD_REFUSED_COOKED;
+    }
+    fclose(fp);
+    return kind;
+}
+
 static int error(char* why, size_t size, const char* text) {
     if (size)
         snprintf(why, size, "%s", text);

@@ -26,6 +26,8 @@ const char* settingsGet(const char* key) {
     if (!strcmp(key, "disc2")) return savedOther;
     if (!strcmp(key, "disc_swap")) return swapMode;
     if (!strcmp(key, "disc")) return "unusable saved starting image.bin";
+    /* The interface language as settings.ini's ui_language would give it. */
+    if (!strcmp(key, "ui_language")) return SDL_getenv("XG_UI_LANGUAGE");
     return NULL;
 }
 int settingsBool(const char* key, int def) {
@@ -109,13 +111,15 @@ static int driveNumber(void) {
     return cdReadRawSector(23, raw) ? raw[24 + 3] - '0' : 0;
 }
 
-static int launch(int argc, char** argv) {
+/* "image" is "launch" from a command line with no setup screen to fall back on
+ * (headless): an explicit image the game cannot use ends the run. */
+static int launch(int argc, char** argv, const char* headless) {
     if (argc != 6) return 2;
     savedOther = argv[3];
     swapMode = argv[4];
     allowReleasePass = !strcmp(argv[2], "handoff");
     playlistLaunch = cdIsPlaylist(argv[5]);
-    SDL_setenv_unsafe("XG_HEADLESS", "0", 1);
+    SDL_setenv_unsafe("XG_HEADLESS", headless, 1);
     SDL_setenv_unsafe("XG_STARTUP_DONE", "0", 1);
     char* args[] = {argv[0], argv[5], NULL};
     int result = !strcmp(argv[2], "JP") ? desktopJP(2, args) : desktopUS(2, args);
@@ -161,7 +165,8 @@ static int discover(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
-    if (!strcmp(argv[1], "launch")) return launch(argc, argv);
+    if (!strcmp(argv[1], "launch")) return launch(argc, argv, "0");
+    if (!strcmp(argv[1], "image")) return launch(argc, argv, "1");
     if (!strcmp(argv[1], "discover")) return discover(argc, argv);
     return cdVerifyCommand(argc - 2, argv + 2, strcmp(argv[1], "any") == 0 ? NULL : argv[1]);
 }

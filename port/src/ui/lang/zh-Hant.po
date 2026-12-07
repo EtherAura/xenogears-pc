@@ -414,6 +414,21 @@ msgstr "未知的特效來源"
 msgid "Effect %s unavailable"
 msgstr "特效 %s 無法使用"
 
+#: port/src/main.c
+#, c-format
+msgid "%s was left out: it is a 2048-byte ISO image, which lacks the audio of the movies and cutscenes. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc."
+msgstr "已略過 %s：這是 2048 位元組磁區的 ISO 映像檔，缺少影片和劇情場景的音訊。請用 Xenogears 光碟製作 .cue/.bin 映像檔（2352 位元組原始磁區）。"
+
+#: port/src/main.c
+#, c-format
+msgid "%s was left out: it is not Xenogears (it has no Xenogears disc identity)."
+msgstr "已略過 %s：它不是 Xenogears（沒有 Xenogears 光碟識別）。"
+
+#: port/src/main.c
+#, c-format
+msgid "%s was left out: it cannot be read. Check that the file is there and can be opened."
+msgstr "已略過 %s：無法讀取。請確認檔案存在並且可以開啟。"
+
 #: port/src/extras/battlefx.cpp
 msgid "Disc unavailable"
 msgstr "光碟無法使用"

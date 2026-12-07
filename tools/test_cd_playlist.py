@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run desktop folder discovery, verification and startup on synthetic images."""
 
+import os
 from pathlib import Path
 import shlex
 import struct
@@ -297,6 +298,91 @@ def run_raw_image_cases(work, exe):
     discover((cue, "US", 1), (encore, "US", 2), (raw_japanese, "JP", 1))
 
 
+def write_cooked(path, sectors):
+    """An original cooked image: 2048-byte user data only, ISO volume descriptor and
+    Xenogears identity where a cooked image keeps them."""
+    cooked = bytearray(sectors * 2048)
+    cooked[16 * 2048:16 * 2048 + 6] = b"\x01CD001"
+    cooked[23 * 2048:23 * 2048 + 14] = b"DS01_XENOGEARS"
+    path.write_bytes(cooked)
+
+
+def run_image_diagnostic_cases(work, exe):
+    """An explicit image the game cannot use: its name and why, in the player's language."""
+    folder = work / "explicit images"
+    folder.mkdir()
+    cooked = folder / "終幕 cooked.iso"
+    write_cooked(cooked, 80)
+    aligned = folder / "aligned cooked.img"
+    write_cooked(aligned, 147)  # 147 * 2048 == 128 * 2352: the length alone could be raw
+    assert aligned.stat().st_size % 2352 == 0
+    foreign = folder / "other game.img"
+    raw = bytearray(80 * 2352)
+    raw[16 * 2352 + 24:16 * 2352 + 30] = b"\x01CD001"  # a readable raw disc, no Xenogears identity
+    foreign.write_bytes(raw)
+    missing = folder / "absent disc.iso"
+    unreadable = folder / "folder.iso"
+    unreadable.mkdir()
+
+    def refused(path, language, *wanted, unwanted=()):
+        env = dict(os.environ, XG_UI_LANGUAGE=language)
+        result = subprocess.run([str(exe), "image", "US", "", "auto", str(path)], cwd=work, timeout=10,
+                                capture_output=True, encoding="utf-8", env=env)
+        assert result.returncode == 1, result  # as before: the run ends
+        assert result.stdout.splitlines() == ["startup 1, drive 0"], result
+        line = next((row for row in result.stderr.splitlines() if str(path) in row and "disc setup: " in row
+                     and wanted[0] in row), None)
+        assert line is not None, (path, language, wanted, result)
+        for text in wanted:
+            assert text in line, (text, line)
+        for text in unwanted:
+            assert text not in result.stderr, (text, result)
+
+    english_cooked = ("2048-byte ISO image", "movies and cutscenes", "Make a .cue/.bin image")
+    for path in (cooked, aligned):
+        refused(path, "en", "was left out", *english_cooked, unwanted=("not Xenogears",))
+        refused(path, "ja", "は使いません", "2048バイト", "ムービーとイベントシーンの音声", ".cue/.bin",
+                unwanted=(*english_cooked, "not Xenogears"))
+        refused(path, "fr", "a été écarté", "2048 octets", ".cue/.bin", unwanted=english_cooked)
+    refused(foreign, "en", "was left out", "it is not Xenogears", unwanted=english_cooked)
+    refused(foreign, "ja", "は使いません", "ゼノギアスではありません", unwanted=("not Xenogears", ".cue/.bin"))
+    for path in (missing, unreadable):
+        refused(path, "en", "was left out", "cannot be read",
+                unwanted=("not Xenogears", "2048-byte ISO", ".cue/.bin"))
+        refused(path, "ja", "は使いません", "読み取れません", unwanted=("ゼノギアスではありません", "2048バイト"))
+
+    # A valid raw image named .iso or .img starts as before, with nothing said against it.
+    for name in ("raw disc.iso", "raw disc.IMG"):
+        first = folder / name
+        write_image(first, 1, "SLUS_006.64")
+        other = folder / f"other {name}"
+        write_image(other, 2, "SLUS_006.69")
+        for command in ("launch", "image"):
+            result = subprocess.run([str(exe), command, "US", str(other), "auto", str(first)], cwd=work,
+                                    timeout=10, capture_output=True, encoding="utf-8",
+                                    env=dict(os.environ, XG_UI_LANGUAGE="ja"))
+            assert result.returncode == 0, result
+            assert result.stdout.splitlines()[:3] == ["startup 1, drive 1", f"first {first}", f"other {other}"], result
+            assert "left out" not in result.stderr and "使いません" not in result.stderr, result
+
+
+def build_l10n(work, flags):
+    """The port's own interface-language lookup and built-in catalogs, as the game links them."""
+    gen = work / "gen"
+    gen.mkdir()
+    subprocess.run(["python3", str(ROOT / "tools/l10n.py"), "embed", str(gen / "l10n_catalogs.h"),
+                    *map(str, sorted((CD.parent / "ui/lang").glob("*.po")))], check=True)
+    skin = work / "skin.cpp"
+    skin.write_text("namespace skin { bool native() { return true; } }\n", encoding="ascii")
+    objects = []
+    for source in (CD.parent / "ui/l10n.cpp", skin):
+        obj = work / f"{source.stem}.o"
+        subprocess.run(["c++", "-std=c++17", "-DPLATFORM_PC", "-I", str(CD.parent), "-I", str(CD.parent / "ui"),
+                        "-I", str(gen), *flags, "-c", str(source), "-o", str(obj)], check=True)
+        objects.append(str(obj))
+    return objects
+
+
 def main():
     flags = shlex.split(subprocess.check_output(
         ["pkg-config", "--cflags", "--libs", "sdl3"], text=True))
@@ -305,7 +391,7 @@ def main():
         exe = work / "playlisttest"
         cc = ["cc", "-std=c11", "-Wall", "-Wextra", "-DPLATFORM_PC", "-I", str(CD.parent),
               "-ffunction-sections", "-fdata-sections"]
-        entries = []
+        entries = build_l10n(work, flags)
         for region in ("US", "JP"):
             obj = work / f"desktop{region}.o"
             subprocess.run([*cc, *flags, f"-DVERSION_{region}", f"-DXG_ENGINE_ENTRY=desktop{region}",
@@ -315,11 +401,13 @@ def main():
         subprocess.run([*cc, *entries,
                         str(CD / "test/playlisttest.c"), str(CD / "setup.c"),
                         str(CD / "verify.c"), str(CD / "disc.c"), str(CD / "drive.c"),
-                        str(CD / "swap.c"), *flags, "-Wl,--gc-sections,--wrap=SDL_Init", "-lm", "-o", str(exe)],
+                        str(CD / "swap.c"), *flags, "-Wl,--gc-sections,--wrap=SDL_Init", "-lm", "-lstdc++",
+                        "-o", str(exe)],
                        check=True)
         run_cases(work, exe)
         run_discovery_cases(work, exe)
         run_raw_image_cases(work, exe)
+        run_image_diagnostic_cases(work, exe)
     print("CD playlist: production folder discovery, verification, desktop startup, drive selection and swap checks passed")
 
 
