@@ -203,6 +203,56 @@ static void testCallAtFullStackDepth(void) {
     fieldDebugDisable = 0;
 }
 
+/* A RETURN with an empty stack must free only the current slot and end the script. */
+static void testReturnOnEmptyStack(void) {
+    enum { startPC = 0x0004, slotIndex = 2 };
+    u8 script[startPC + 1] = {
+        [startPC] = 0x0D,               /* RETURN */
+    };
+    sFieldScriptEntity actor = { .mCC_scriptPC = startPC };
+    FieldScriptData header = { 0 };
+    sFieldScriptEntityScriptSlot* slot = &actor.m8C_scriptSlots[slotIndex];
+    sFieldScriptEntityScriptSlot initialSlots[8];
+
+    for (size_t i = 0; i < sizeof(initialSlots) / sizeof(initialSlots[0]); i++) {
+        actor.m8C_scriptSlots[i].m0_scriptPC = (u16)(0x0100 + i);
+        actor.m8C_scriptSlots[i].m2_delay = (u8)(i + 1);
+        actor.m8C_scriptSlots[i].m3_scriptIndex = (u8)(0x10 + i);
+        actor.m8C_scriptSlots[i].m4_x12_priority = (u8)(i & 7);
+    }
+    slot->m4_x12_priority = 5;
+    slot->m3_scriptIndex = 7;
+    memcpy(initialSlots, actor.m8C_scriptSlots, sizeof(initialSlots));
+    actor.m12C_x6_stackDepth = 0;
+    actor.mCE_currentScriptSlot = slotIndex;
+
+    pCurrentFieldScriptActor = &actor;
+    pCurrentFieldScriptFile = script;
+    rawFieldScriptData = &header;
+    fieldExecuteVar1 = 0;
+    fieldDebugDisable = 1; /* Skip the STACKERR screen print. */
+    g_breakCurrentScript = 0;
+    currentScriptFinished = 0; /* RETURN itself must end the script. */
+
+    executeFieldScript(1);
+    EXPECTF(slot->m4_x12_priority == 0xF && slot->m3_scriptIndex == 0xFF,
+            "empty-stack RETURN: expected slot %d priority 0xF and script 0xFF, got priority 0x%X and script 0x%02X",
+            slotIndex, (unsigned)slot->m4_x12_priority, (unsigned)slot->m3_scriptIndex);
+    for (size_t i = 0; i < sizeof(initialSlots) / sizeof(initialSlots[0]); i++) {
+        if (i != slotIndex) {
+            EXPECTF(memcmp(&actor.m8C_scriptSlots[i], &initialSlots[i], sizeof(initialSlots[i])) == 0,
+                    "empty-stack RETURN: sibling slot %zu changed", i);
+        }
+    }
+    EXPECTF(actor.mCC_scriptPC == startPC && actor.m12C_x6_stackDepth == 0,
+            "empty-stack RETURN: expected PC 0x%04X and depth 0, got PC 0x%04X and depth %u",
+            (unsigned)startPC, (unsigned)actor.mCC_scriptPC, (unsigned)actor.m12C_x6_stackDepth);
+    EXPECTF(currentScriptFinished == 1 && g_breakCurrentScript == 1,
+            "empty-stack RETURN: expected finished 1 and break 1, got finished %d and break %d",
+            currentScriptFinished, g_breakCurrentScript);
+    fieldDebugDisable = 0;
+}
+
 static void testWaitTicks(void) {
     enum { slotIndex = 3, scriptIndex = 5 };
     static const struct {
@@ -466,13 +516,14 @@ int main(void) {
     testCallReturnContinuation();
     testNestedCallReturnUnwind();
     testCallAtFullStackDepth();
+    testReturnOnEmptyStack();
 
     if (failures) {
         return 1;
     }
     printf("fieldflagbranchtest: predicates, WAIT ticks, item awards, variable-backed bit write, "
-           "actor rotation, call/return continuation, nested call/return unwind, and full-depth call "
-           "refusal passed (%d checks)\n",
+           "actor rotation, call/return continuation, nested call/return unwind, full-depth call "
+           "refusal, and empty-stack return passed (%d checks)\n",
            checks);
     return 0;
 }
