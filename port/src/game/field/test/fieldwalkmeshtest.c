@@ -66,6 +66,30 @@ static int checkCandidateStep(s32 expectedAltitude, s32 expectedAltitude2) {
     return 0;
 }
 
+/* Same-mesh step onto triangle 1 whose material carries 0x800000: the selector
+ * still accepts it, but reports the sentinel altitude unless m4_flags exempts the mesh. */
+static int checkAltitudeSentinel(u32 flags, s32 expectedAltitude) {
+    sFieldScriptEntity actor = {
+        .m4_flags = flags,
+        .m8_currentWalkMeshTriangle = { 0 },
+        .m10_walkmeshId = 0,
+        .m20_position = { 2 << 16, 7 << 16, 2 << 16 },
+        .m30_stepVector = { 4 << 16, 0, 3 << 16 },
+        .m72_elevation = 7,
+    };
+    s16 triangleId = triangleSentinel;
+    s32 altitude = -101;
+    s32 altitude2 = -102;
+    VECTOR normal = { -103, -104, -105, -106 };
+    s32 status = EntityMoveCheck1Sub1(&actor, 0, &altitude, &normal, &triangleId, &altitude2);
+
+    CHECK(status == 0);
+    CHECK(triangleId == 1);
+    CHECK(altitude == expectedAltitude);
+    CHECK(altitude2 == expectedAltitude);
+    return 0;
+}
+
 static int checkProbe(int withFlags, s32 expectedStatus) {
     sFieldScriptEntity actor = {
         .m8_currentWalkMeshTriangle = { 0 },
@@ -123,6 +147,22 @@ int main(void) {
     vertices[3].vy = 15; /* Only the destination triangle references this vertex. */
     CHECK(checkCandidateStep(10, 10) == 0);
     vertices[3].vy = 7;
+
+    /* The destination material's 0x800000 bit yields the 0x7FFFFFFF sentinel the caller
+     * sorts last, unless m4_flags bit walkmeshId+3 exempts the actor; never a rejection. */
+    {
+        u8 savedNoUpdates = op9DVar1.m48_noUpdatesToPartyMembers;
+        s32 material = triangles[1].mC_indexInWalkmeshData1;
+        op9DVar1.m48_noUpdatesToPartyMembers = 0;
+        materialFlags[material] |= 0x800000;
+        int sentinel = checkAltitudeSentinel(0, 0x7FFFFFFF);
+        int exempt = checkAltitudeSentinel(1u << 3, 7);
+        materialFlags[material] &= ~0x800000;
+        op9DVar1.m48_noUpdatesToPartyMembers = savedNoUpdates;
+        CHECK(sentinel == 0);
+        CHECK(exempt == 0);
+    }
+
     triangles[0].m6_connectivity[1] = -1;
     CHECK(checkStep(6, 5, -1, triangleSentinel) == 0); /* Across the disconnected edge. */
 

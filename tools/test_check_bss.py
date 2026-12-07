@@ -129,6 +129,33 @@ class CheckBssTests(unittest.TestCase):
             "check_bss: 1 modules, 1 problems",
         ])
 
+    def test_jp_two_bad_rows_in_one_map_count_two_problems(self):
+        with (self.root / "config" / "jp" / "alpha.yaml").open("a", encoding="utf-8") as config:
+            config.write("      - {type: .bss, name: ok, vram: 0x2010}\n")
+        map_path = self.map_path("jp", "alpha")
+        map_path.write_text(
+            " .bss 0x00002004 0x4 build/jp/src/alpha/state.c.o\n"
+            " .bss 0x00002010 0x4 build/jp/src/alpha/ok.c.o\n"
+            " .bss 0x00002020 0x8 build/jp/src/alpha/extra.c.o\n",
+            encoding="utf-8",
+        )
+        status, lines = self.run_checker("jp", "alpha")
+        self.assertEqual(status, 1)
+        self.assertEqual(lines, [
+            "jp alpha: alpha/state.c .bss at 0x00002004 (size 0x4): expected 0x00002000",
+            "jp alpha: alpha/extra.c .bss at 0x00002020 (size 0x8): no subsegment places it",
+            "check_bss: 1 modules, 2 problems",
+        ])
+
+        map_path.write_text(
+            " .bss 0x00002000 0x4 build/jp/src/alpha/state.c.o\n"
+            " .bss 0x00002010 0x4 build/jp/src/alpha/ok.c.o\n",
+            encoding="utf-8",
+        )
+        status, lines = self.run_checker("jp", "alpha")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines, ["check_bss: 1 modules, every C .sbss/.bss where its yaml puts it"])
+
     def test_named_module_skips_failing_unselected_map(self):
         self.map_path("jp", "beta").write_text(
             " .sbss 0x00002104 0x4 build/jp/src/beta/state.c.o\n",
