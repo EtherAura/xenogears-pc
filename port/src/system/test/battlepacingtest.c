@@ -126,6 +126,9 @@ static int replayPacing(void) {
     slowdownModeEntry(0);
     CHECK(count == 200 && waits == beforeWaits);
     CHECK(slowdownLogVBlank(&logged) && logged == 120);
+    /* The new mode's first command takes its own duration, not the unconsumed
+     * mode-1 command's (0.5) or one measured from the wrong segment. */
+    CHECK(fabs(slowdownCdCommand(1) - 0.375 / 60.0) < 1e-9);
     /* Repeat the last segment's VSync argument across the mode boundary. */
     VSync(0);
     CHECK(slowdownMatched() && count == 203 && waits - beforeWaits == 3);
@@ -165,7 +168,8 @@ static int loadReplayFixture(void) {
     }
     int written = fputs("m 1 100\nk 1 100.125\ns 3 100.250\nk 1 100.375\ns 3 100.625\n"
                         "v 1 100.75\nv -1 101.0\nv 0 103.0\nv 0 106.0\n"
-                        "m 0 120\nv 0 122.0\n", log);
+                        "k 1 106.250\ns 3 106.750\n"
+                        "m 0 120\nk 1 120.125\ns 3 120.500\nv 0 122.0\n", log);
     int closed = fclose(log);
     int replayEnv = -1, logEnv = -1;
     /* The first VSync loads the fixture. Replay stays inactive until the
