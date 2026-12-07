@@ -14172,3 +14172,18 @@ msgstr "Eliminar esta predefinição slang guardada? A pasta de shaders permanec
 
 msgid "Could not delete the saved slang preset."
 msgstr "Não foi possível eliminar a predefinição slang guardada."
+
+msgid "PlayStation"
+msgstr "PlayStation"
+
+msgid "Xbox"
+msgstr "Xbox"
+
+msgid "Nintendo"
+msgstr "Nintendo"
+
+msgid "Button symbols"
+msgstr "Símbolos dos botões"
+
+msgid "The symbols the game's prompts and the menus show for a controller's buttons. Automatic: the controller's own. PlayStation, Xbox or Nintendo: that family's on any controller, each for the button in its place."
+msgstr "Os símbolos que os avisos do jogo e os menus mostram para os botões do comando. Automático: os do próprio comando. PlayStation, Xbox ou Nintendo: os dessa família em qualquer comando, cada um para o botão na sua posição."

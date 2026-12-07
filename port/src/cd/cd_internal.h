@@ -117,6 +117,9 @@ uint8_t driveMode(void);
 
 /* cdReadExeTables of the disc in the drive (0 without one, or in a build without verify.c). */
 int driveExeTables(uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_EXE_DIRECTORY_BYTES]);
+/* The disc's file and directory tables as its check reads them (cdReadImageIndex): where its files are (Megera's
+ * Russian: its executable's copy), a known mod's code slots masked. 1 when the disc verifies. */
+int driveImageIndex(uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_DIRECTORY_BYTES]);
 
 /* ---- libcd.c: LIBCD's interrupt handler ---- */
 

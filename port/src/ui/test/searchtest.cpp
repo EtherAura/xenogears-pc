@@ -389,6 +389,15 @@ void checkSearch() {
     // Every term must match: each of these rows holds only one of the two.
     expect(!matched(CAMERA, "Camera stick", "Vertical speed"), "horizontal speed excludes Vertical speed");
     expect(!matched(CAMERA, "Camera stick", "Invert horizontal"), "horizontal speed excludes Invert horizontal");
+    // Terms match in any order; leading, trailing and repeated spaces add no empty terms.
+    frame(SEARCH, "  speed   horizontal  ");
+    expect(matched(CAMERA, "Camera stick", "Horizontal speed"),
+           "reversed, extra-spaced speed horizontal -> Horizontal speed");
+    expect(!matched(CAMERA, "Camera stick", "Vertical speed"),
+           "reversed, extra-spaced query still excludes Vertical speed");
+    // Each term is a substring, so partial words match.
+    frame(SEARCH, "horiz spee");
+    expect(matched(CAMERA, "Camera stick", "Horizontal speed"), "partial horiz spee -> Horizontal speed");
     frame(SEARCH, "invert");
     expect(matched(CAMERA, "Camera stick", "Invert horizontal"), "invert -> Invert horizontal");
     frame(SEARCH, "camera_invert_x");

@@ -933,6 +933,14 @@ std::vector<Spec>& table() {
     add("pad_stick_deadzone", N_("Stick dead zone"), [](int) { return padStickDeadzone(); },
         [](int, int v) { padSetStickDeadzone(v); }, 50, nullptr)
         .unit = "%";
+    // No preset sets it: the player's own controller (pad.h PAD_SYMBOLS_*, in this order).
+    static const char* const buttonSymbols[] = {N_("Automatic"), N_("PlayStation"), N_("Xbox"), N_("Nintendo")};
+    static_assert(IM_COUNTOF(buttonSymbols) == PAD_SYMBOLS_COUNT);
+    add("button_symbols", N_("Button symbols"), [](int) { return padButtonSymbols(); },
+        [](int, int v) { padSetButtonSymbols(v); }, PAD_SYMBOLS_AUTO, buttonSymbols, PAD_SYMBOLS_COUNT)
+        .describe({N_("The symbols the game's prompts and the menus show for a controller's buttons. Automatic: the "
+                      "controller's own. PlayStation, Xbox or Nintendo: that family's on any controller, each for "
+                      "the button in its place.")});
     add("mouse_game", N_("Mouse in the game"), [](int) { return mouseGameEnabled(); },
         [](int, int v) { keySet("mouse_game", v != 0 ? 1 : 0); }, 0)
         .describe({N_("Left click confirms, right click cancels, the wheel moves the cursor, the side buttons are L1 and "

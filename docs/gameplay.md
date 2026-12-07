@@ -162,6 +162,12 @@ on foot or in a Gear. Hold the run button (the game's Cancel) to walk, and to
 make the shorter jump. Rooms where the game allows no running stay as they are.
 It starts off: hold the button to run, as on the PlayStation.
 
+**Button symbols**, on the same page: the symbols the game's prompts and the
+menus show for the buttons. **Automatic** shows the controller's own, so an Xbox
+controller shows A, B, X and Y. **PlayStation**, **Xbox** or **Nintendo** shows
+that family's symbols on any controller, each for the button in its place: with
+PlayStation, the bottom button shows the game's own Cross.
+
 ![The touch pad over the game](img/gameplay-touch.webp)
 
 The touch pad draws a PlayStation pad over the game, for touch screens.

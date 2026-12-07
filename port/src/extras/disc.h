@@ -7,7 +7,8 @@
  * own: the drive and the paused game's reads are untouched), and the game's
  * own file system on it (docs/ASSETS.md "Disc and file table"; tools/xenofs.py):
  *
- *   - the file table: 16 sectors from LBA 0x18, 7-byte entries (u24 LBA,
+ *   - the file table: 16 sectors from LBA 0x18 (or the copy the disc's
+ *     executable keeps, which the game reads), 7-byte entries (u24 LBA,
  *     s32 size; 0 empty; negative: a group of -size entries that follow it,
  *     read as one; LBA 0xFFFFFF ends it);
  *   - the directory table at LBA 0x28: u16 one-based first entries of 60
@@ -74,6 +75,9 @@ uint8_t* xgDiscReadEntry(XgDisc* d, int index, int* size);
  * sectors, malloc'd; *size the file's bytes): NULL when the disc has no such file, or (cap > 0)
  * it is empty, a group or over `cap` bytes. The extras' one file reader (xg-89ft.50). */
 uint8_t* xgDiscReadFile(XgDisc* d, int dir, int file, int cap, int* size);
+/* The file table (16 sectors) as the game reads through it, the disc's
+ * executable's copy where it keeps one (Megera's Russian), malloc'd. */
+uint8_t* xgDiscReadTable(const XgDisc* d);
 /* Raw sectors' user data (2048 bytes each), malloc'd. */
 uint8_t* xgDiscReadSectors(XgDisc* d, int lba, int count);
 /* One raw 2352-byte sector (sync, header, subheader, data): XA audio is

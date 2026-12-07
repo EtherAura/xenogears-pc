@@ -296,13 +296,27 @@ int main(int argc, char** argv) {
     CHECK(!cdFindImageBeside("/proc/self/fd/0", "JP", 1, found, sizeof found));
     /* Optional compatibility check with player-provided Atelier 1.1 images, Perfect Works 0.11.4 full presets
      * given as pw:<path> (xg-g0ra.7), 737's Chinese J2C 1.21 images as j2c:<path> and Megera's Russian discs as
-     * ru:<path>: read as text sources and named; the first three are game discs too, whose data plays on the
-     * port's code (xg-mrj.4.9); Megera's stay refused as game discs. */
+     * ru:<path>: read as text sources and named, and game discs too, whose data plays on the port's code
+     * (xg-mrj.4.9). */
     for (int i = 2; i < argc; i++) {
         if (!strncmp(argv[i], "ru:", 3)) {
             CHECK(textIndex(argv[i] + 3, &info[0], why, sizeof why) && info[0].megeraRussian &&
                   !strcmp(info[0].region, "US") && !info[0].atelierFrench && !info[0].perfectWorks);
-            CHECK(!cdVerifyImage(argv[i] + 3, &info[0], why, sizeof why) && strstr(why, "boot executable"));
+            /* Its executable keeps the file table the game reads through (the sectors' is the release's) */
+            CHECK(cdVerifyImage(argv[i] + 3, &info[0], why, sizeof why) && info[0].megeraRussian &&
+                  !strcmp(info[0].exe, "XENOGEAR.EXE") && info[0].mod != NULL && !info[0].modPlays);
+            uint8_t* table = malloc(CD_FILE_TABLE_BYTES);
+            uint8_t* index = malloc(CD_FILE_TABLE_BYTES + CD_DIRECTORY_BYTES);
+            uint8_t dirs[CD_EXE_DIRECTORY_BYTES];
+            CdDisc* d = discOpen(argv[i] + 3);
+            CHECK(d != NULL && table != NULL && index != NULL && cdReadExeTables(d, table, dirs) &&
+                  cdReadImageIndex(d, 0, &info[1], index, index + CD_FILE_TABLE_BYTES, why, sizeof why) &&
+                  !memcmp(table, index, CD_FILE_TABLE_BYTES));
+            uint8_t sector[CD_RAW_SECTOR];
+            CHECK(d != NULL && discRead(d, 24, sector) && memcmp(sector + 24, table, 2048));
+            if (d) discClose(d);
+            free(table);
+            free(index);
             continue;
         }
         int pw = !strncmp(argv[i], "pw:", 3), j2c = !strncmp(argv[i], "j2c:", 4);

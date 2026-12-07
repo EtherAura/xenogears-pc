@@ -364,15 +364,23 @@ static void addImage(const char* arg) {
         fprintf(stderr, "loader: %s: not a disc image of this game\n", name ? name + 1 : arg);
         return;
     }
+    /* XENOGEAR.EXE: Megera's Russian edition of the US discs, either disc (its number in sector 23's
+     * DS01_XENOGEARS / DS02_XENOGEARS; the game checks the image, cd/verify.c) */
     static const struct { const char* boot; int region, disc; } known[] = {
-        {"SLUS_006.64", 0, 1}, {"SLUS_006.69", 0, 2}, {"SLPS_011.60", 1, 1}, {"SLPS_011.61", 1, 2}};
+        {"SLUS_006.64", 0, 1}, {"SLUS_006.69", 0, 2}, {"SLPS_011.60", 1, 1}, {"SLPS_011.61", 1, 2},
+        {"XENOGEAR.EXE", 0, 0}};
+    unsigned char id[2048];
     for (size_t k = 0; k < sizeof known / sizeof known[0]; k++) {
-        if (strcmp(boot, known[k].boot) == 0 && imageCount < 8) {
+        if (strcmp(boot, known[k].boot) != 0) continue;
+        int disc = known[k].disc;
+        if (disc == 0 && readUser(fd, 23, id) && memcmp(id, "DS0", 3) == 0 && memcmp(id + 4, "_XENOGEARS", 10) == 0)
+            disc = id[3] == '1' ? 1 : id[3] == '2' ? 2 : 0;
+        if (disc != 0 && imageCount < 8) {
             Image* im = &images[imageCount++];
             snprintf(im->path, sizeof im->path, "/proc/self/fd/%d", fd);
             rememberName(arg);
             im->region = known[k].region;
-            im->disc = known[k].disc;
+            im->disc = disc;
             fprintf(stderr, "loader: %s: %s Disc %d (%s)\n", name ? name + 1 : arg, im->region ? "JP" : "US",
                     im->disc, boot);
             return;

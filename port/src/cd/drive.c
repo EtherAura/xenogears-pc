@@ -1123,6 +1123,14 @@ int driveExeTables(uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_EXE_DIREC
     return disc != NULL && cdReadExeTables != NULL && cdReadExeTables(disc, table, dirs);
 }
 
+extern int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table[CD_FILE_TABLE_BYTES],
+                            uint8_t dirs[CD_DIRECTORY_BYTES], char* why, size_t size) __attribute__((weak));
+int driveImageIndex(uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_DIRECTORY_BYTES]) {
+    CdImageInfo info;
+    char why[256];
+    return disc != NULL && cdReadImageIndex != NULL && cdReadImageIndex(disc, 1, &info, table, dirs, why, sizeof why);
+}
+
 /* ---- a world of its own (cd.h cdWorldCreate) ---- */
 
 /* What a world has of this file: a drive with its own disc, its timeline

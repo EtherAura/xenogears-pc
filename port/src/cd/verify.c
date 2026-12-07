@@ -182,7 +182,7 @@ static int j2cIndex(const CdImageInfo* info, const uint8_t* table, const uint8_t
  * (00/02 from +0x804, the game's discFileTable at 0x80010004); the table at sector 24 is still the retail one.
  * Measured on both of its images:
  * the retail table and directories, its executable whole. The executable's table becomes the image's. As a game disc
- * they stay refused (the boot name is not the release's; not tried as a game disc, xg-mrj.4.9). */
+ * their data plays on the port's code, read through that table (gamedata.c, cd/boot.c), from XENOGEAR.EXE (exe). */
 static int megeraIndex(CdDisc* d, const CdImageInfo* info, uint8_t* table, const uint8_t* dirs) {
     static const struct { int disc; uint32_t fileCrc, dirCrc, exeCrc; } editions[] = {
         {1, 0x0bf6d113, 0xcb8f1e5b, 0x12da4727}, {2, 0x582759d6, 0xcc6fd9e9, 0x877754d6},
@@ -230,7 +230,7 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
                 strcpy(found.region, "US");
             else if (!strcmp(found.boot, expectedJP))
                 strcpy(found.region, "JP");
-            else if (textSource && !strcmp(found.boot, "XENOGEAR.EXE")) {
+            else if (!strcmp(found.boot, "XENOGEAR.EXE")) {
                 strcpy(found.region, "US");
                 megera = 1;
             } else

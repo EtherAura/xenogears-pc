@@ -105,6 +105,10 @@ int gtImageJ2cChinese(const GtImage* image); /* 737's Chinese patch (cd/verify.c
  * that member is no kernel table there. */
 #define GT_J2C_WORLD_MEMBER 25
 int gtImageMegeraRussian(const GtImage* image); /* Megera's Russian discs (cd/verify.c) */
+/* Megera's executable gives its Cyrillic lower case (first-page codes 93 to B6) the narrow width: its
+ * getDialogFontCharacterWidth jumps to a check of its own at 0x800180FC, after the game's. */
+#define GT_MEGERA_NARROW_FROM 0x93
+#define GT_MEGERA_NARROW_TO 0xB7
 uint64_t gtImageIdentity(GtImage* image); /* release, disc, file table, directories and font: a copy has the same */
 int gtImageDisc(const GtImage* image);           /* 1 or 2 */
 uint8_t* gtImageFile(GtImage* image, int dir, int file, int* size); /* malloc'd; NULL: none */

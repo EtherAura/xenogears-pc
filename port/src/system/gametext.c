@@ -60,10 +60,25 @@ static struct {
     unsigned generation;         /* any change of a source */
 } cfg;
 
+/* A game disc whose text the port prints right only as a text image's: Atelier's French, whose printer prints it
+ * proportionally (code the port does as its own for such an image: sourceTableSet). While no category has a text
+ * image of its own, the categories on the disc read the running disc as theirs (sourceUsed, textImage). */
+static int discAtelier, discAsImage;
+static void discAsImageSet(int on);
+
 static void updateOn(void) {
-    int on = 0;
-    for (int c = 0; c < GT_CATEGORIES; c++) on |= cfg.source[c] != GT_SOURCE_DISC;
-    pcGameTextOn = on;
+    int on = 0, image = 0;
+    for (int c = 0; c < GT_CATEGORIES; c++) {
+        on |= cfg.source[c] != GT_SOURCE_DISC;
+        image |= cfg.source[c] == GT_SOURCE_IMAGE;
+    }
+    discAsImageSet(discAtelier && !image);
+    pcGameTextOn = on || discAsImage;
+}
+
+/* The source category c's text comes from: the chosen one, or the running disc as its text image. */
+static int sourceUsed(int c) {
+    return discAsImage && cfg.source[c] == GT_SOURCE_DISC ? GT_SOURCE_IMAGE : cfg.source[c];
 }
 
 static void parseSource(int c, const char* v) {
@@ -112,8 +127,26 @@ void gameTextInit(void) {
     updateOn();
 }
 
+static int currentDisc(void);
+static GtImage* retailImage(int d);
+
+u16 pcFontNarrowFrom, pcFontNarrowTo;
+static int discTallWindows; /* pcGameTextTallWindows: the running disc's own text */
+
+/* What the running disc's code does to its text that the port does as its own: Megera's narrow lower case and tall
+ * field windows. */
+static void runningDiscText(void) {
+    int megera = gtImageMegeraRussian(retailImage(currentDisc()));
+    pcFontNarrowFrom = megera ? GT_MEGERA_NARROW_FROM : 0;
+    pcFontNarrowTo = megera ? GT_MEGERA_NARROW_TO : 0;
+    discTallWindows = megera;
+    discAtelier = gtImageAtelierFrench(retailImage(currentDisc()));
+    updateOn();
+}
+
 void pcGameTextInit(void) {
     gameTextInit();
+    runningDiscText();
     /* XG_TEXT_EXPORT=this, other or image: write that text pack now (headless runs, tests). */
     static int exported;
     const char* want = envTextOf(SDL_getenv("XG_TEXT_EXPORT"));
@@ -262,11 +295,21 @@ static int currentDisc(void) {
     return d == 1 || d == 2 ? d : 1;
 }
 
-/* The running release's disc `d`: the image in the drive or its pair. */
+/* The running release's disc `d`: the image in the drive or its pair (again when none was found and the drive's images
+ * changed: F1 may ask before the game has its discs). */
 static GtImage* retailImage(int d) {
+    static char triedPaths[2][2][1024];
     if (d < 1 || d > 2) return NULL;
+    for (int which = 0; which < 2 && retail.tried[d - 1] && retail.image[d - 1] == NULL; which++) {
+        const char* p = cdSwapPath(which);
+        if (strcmp(p ? p : "", triedPaths[d - 1][which])) retail.tried[d - 1] = 0;
+    }
     if (!retail.tried[d - 1]) {
         retail.tried[d - 1] = 1;
+        for (int which = 0; which < 2; which++) {
+            const char* p = cdSwapPath(which);
+            snprintf(triedPaths[d - 1][which], sizeof triedPaths[d - 1][which], "%s", p ? p : "");
+        }
         for (int which = 0; which < 2 && retail.image[d - 1] == NULL; which++) {
             const char* p = cdSwapPath(which);
             GtImage* im = p && p[0] ? gtImageOpen(p, retail.why[d - 1], sizeof(retail.why[d - 1])) : NULL;
@@ -317,6 +360,7 @@ static GtImage* otherImage(int d) {
  * (and its font, for their glyphs) are read, each text checked. */
 static GtImage* textImage(int d) {
     if (d < 1 || d > 2) return NULL;
+    if (discAsImage) return retailImage(d);
     GtImage** slot = &sources[SRC_IMAGE].image[d - 1];
     char* why = sources[SRC_IMAGE].why[d - 1];
     size_t whySize = sizeof(sources[SRC_IMAGE].why[d - 1]);
@@ -969,7 +1013,7 @@ static int sourceOf(int category);
  * may show such a text before any is looked up). */
 static void gtFontsReady(void) {
     for (int c = 0; c < GT_CATEGORIES; c++) {
-        if (cfg.source[c] == GT_SOURCE_OTHER || cfg.source[c] == GT_SOURCE_IMAGE) sourceFontReady(sourceOf(c));
+        if (sourceUsed(c) == GT_SOURCE_OTHER || sourceUsed(c) == GT_SOURCE_IMAGE) sourceFontReady(sourceOf(c));
         if (cfg.source[c] == GT_SOURCE_PACK) {
             packFontReady(c);
             otherFontReady();
@@ -990,6 +1034,7 @@ void gametextStateIo(XgState* s) {
     if (xgStateLoading(s)) {
         /* the game may never set its text up again after a load (pcGameTextInit) */
         gameTextInit();
+        runningDiscText();
         gtFontsReady();
         arenaUsed = used;
         arenaCount = count;
@@ -1137,7 +1182,15 @@ static void forgetSource(int src) {
 }
 
 static int sourceOf(int category) {
-    return cfg.source[category] == GT_SOURCE_OTHER ? SRC_OTHER : cfg.source[category] == GT_SOURCE_IMAGE ? SRC_IMAGE : -1;
+    int source = sourceUsed(category);
+    return source == GT_SOURCE_OTHER ? SRC_OTHER : source == GT_SOURCE_IMAGE ? SRC_IMAGE : -1;
+}
+
+static void discAsImageSet(int on) {
+    if (on == discAsImage) return;
+    discAsImage = on;
+    cfg.generation++;
+    forgetSource(SRC_IMAGE); /* its tables and font were the other image's */
 }
 
 /* ---- what a text needs in a window (a pack's windows=grow) -------------------------------- */
@@ -1343,10 +1396,11 @@ u8* pcGameTextString(u8* table, s32 index) {
     if (logOn > 0) fprintf(stderr, "gametext: table %p entry %d\n", (void*)table, (int)index);
     FieldText* f = currentField(table);
     if (f != NULL) {
-        switch (cfg.source[GT_DIALOGUE]) {
+        int source = sourceUsed(GT_DIALOGUE);
+        switch (source) {
         case GT_SOURCE_OTHER:
         case GT_SOURCE_IMAGE: {
-            SourceTable* s = fieldSource(f, sourceOf(GT_DIALOGUE));
+            SourceTable* s = fieldSource(f, source == GT_SOURCE_OTHER ? SRC_OTHER : SRC_IMAGE);
             return s != NULL ? sourceText(s, index, GT_DIALOGUE) : counted(GT_DIALOGUE, NULL);
         }
         case GT_SOURCE_PACK: {
@@ -1362,10 +1416,11 @@ u8* pcGameTextString(u8* table, s32 index) {
     if (table == rawFieldDialogBundle) return NULL; /* a field the retail images do not have */
     KnownTable* k = knownTable(table);
     if (k == NULL) return NULL;
-    switch (cfg.source[k->category]) {
+    int source = sourceUsed(k->category);
+    switch (source) {
     case GT_SOURCE_OTHER:
     case GT_SOURCE_IMAGE: {
-        SourceTable* s = knownSource(k, sourceOf(k->category));
+        SourceTable* s = knownSource(k, source == GT_SOURCE_OTHER ? SRC_OTHER : SRC_IMAGE);
         return s != NULL ? sourceText(s, index, k->category) : counted(k->category, NULL);
     }
     case GT_SOURCE_PACK: {
@@ -1386,7 +1441,7 @@ u8* pcGameTextString(u8* table, s32 index) {
 }
 
 s32 pcGameTextWindowOverridesScript(u8* table, s32 index) {
-    if (cfg.source[GT_DIALOGUE] == GT_SOURCE_IMAGE) {
+    if (sourceUsed(GT_DIALOGUE) == GT_SOURCE_IMAGE) {
         GtImage* im = textImage(currentDisc());
         return (gtImageAtelierFrench(im) || gtImageJ2cChinese(im) || gtImageMegeraRussian(im)) &&
                pcGameTextWindow(table, index, 0) >= 0;
@@ -1408,20 +1463,22 @@ u8* pcGameTextWorldPlaces(u8* table) {
     return (u8*)bundle + bundle[GT_J2C_WORLD_MEMBER];
 }
 
-s32 pcGameTextTallWindows(void) {
-    return cfg.source[GT_DIALOGUE] == GT_SOURCE_IMAGE && gtImageMegeraRussian(textImage(currentDisc()));
+s32 pcGameTextTallWindows(s32 supplied) {
+    if (!supplied) return discTallWindows;
+    return sourceUsed(GT_DIALOGUE) == GT_SOURCE_IMAGE && gtImageMegeraRussian(textImage(currentDisc()));
 }
 
 s32 pcGameTextWindow(u8* table, s32 index, s32 which) {
-    if (cfg.source[GT_DIALOGUE] == GT_SOURCE_DISC) return -1;
+    int source = sourceUsed(GT_DIALOGUE);
+    if (source == GT_SOURCE_DISC) return -1;
     FieldText* f = currentField(table);
     if (f == NULL || index < 0 || index > rd16(table)) return -1;
     GtLayout layout;
     u8* codes;
     int v;
     int disc = table[rd16(table) * 2 + 6 + index * 2 + (which ? 1 : 0)];
-    if (cfg.source[GT_DIALOGUE] == GT_SOURCE_OTHER || cfg.source[GT_DIALOGUE] == GT_SOURCE_IMAGE) {
-        SourceTable* s = fieldSource(f, sourceOf(GT_DIALOGUE));
+    if (source == GT_SOURCE_OTHER || source == GT_SOURCE_IMAGE) {
+        SourceTable* s = fieldSource(f, source == GT_SOURCE_OTHER ? SRC_OTHER : SRC_IMAGE);
         if (s == NULL || s->wh == NULL || index >= s->table.count) return -1;
         /* only with its text: a text the source could not give keeps its size */
         codes = sourceText(s, index, -1);
@@ -1429,7 +1486,7 @@ s32 pcGameTextWindow(u8* table, s32 index, s32 which) {
         v = s->wh[index * 2 + (which ? 1 : 0)];
         layout = s->layout;
         if (layout.windows != GT_WINDOWS_GROW) return v;
-    } else if (cfg.source[GT_DIALOGUE] == GT_SOURCE_PACK) {
+    } else if (source == GT_SOURCE_PACK) {
         char key[64];
         int w = 0, h = 0;
         snprintf(key, sizeof(key), "field/%d/%d/%d", f->disc, f->field, (int)index);

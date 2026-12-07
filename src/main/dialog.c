@@ -1100,6 +1100,7 @@ u16 getDialogFontCharacterWidth(u16 type, u16 id) {
 #ifdef PLATFORM_PC
     if (pcPadIsGlyph(type,id)) return 3;
     if (type == 0xFF && id >= 0xC0 && pcTextGlyph != NULL) return pcTextGlyphWidth;
+    if (type == 0 && id >= pcFontNarrowFrom && id < pcFontNarrowTo) return 2; /* the disc's code's (pc_gametext.h) */
 #endif
     if (type == 0) {
         if ((s32)(id - dialogFontVar1) < dialogFontVar2) {

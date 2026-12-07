@@ -328,8 +328,9 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
     width = ((s32 (*)(u8*, s32))getDialogParam0)(rawFieldDialogBundle, dialogIndex);
     height = ((s32 (*)(u8*, s32))getDialogParam1)(rawFieldDialogBundle, dialogIndex);
     pcPackWindow = pcGameTextOn && pcGameTextWindowOverridesScript(rawFieldDialogBundle, dialogIndex);
-    /* Megera's Russian keeps a taller text's height where the game forces 4 lines (its field code: 4 at least) */
-    pcTallWindow = pcPackWindow && pcGameTextTallWindows();
+    /* Megera's Russian keeps a taller text's height where the game forces 4 lines (its field code: 4 at least),
+     * from its discs as a text source or as the game's */
+    pcTallWindow = pcGameTextTallWindows(pcPackWindow);
 #if !VERSION_JP
     /* US only: the script's window size overrides the text size here too */
     if (mode == 0 || mode == 3) {

@@ -166,7 +166,7 @@ static void onFrame(u16 frame, u16 x, u16 y) {
 XgMovie* xgMovieCreate(XgDisc* disc, char* why, int whySize) {
     static const char* const modules[] = {"video_player", NULL};
     XgMovie* m = calloc(1, sizeof(XgMovie));
-    uint8_t* table = xgDiscReadSectors(disc, 0x18, 16);
+    uint8_t* table = xgDiscReadTable(disc);
     uint8_t* dirs = xgDiscReadSectors(disc, 0x28, 1);
     if (m != NULL) {
         m->sb = xgSandboxCreate(modules, 8u << 20);

@@ -12,7 +12,6 @@
 #include "common.h"
 #include "system/system.h"
 
-#define TABLE_LBA 0x18
 #define TABLE_SECTORS 16
 #define DIRS_LBA 0x28
 #define SECTOR 2048
@@ -169,7 +168,7 @@ XgHostFiles* xgHostFilesCreate(XgDisc* disc) {
         return NULL;
     }
     h->disc = disc;
-    h->table = xgDiscReadSectors(disc, TABLE_LBA, TABLE_SECTORS);
+    h->table = xgDiscReadTable(disc);
     h->dirs = (uint16_t*)xgDiscReadSectors(disc, DIRS_LBA, 1);
     /* one slot more: the table may start a slot in, so that the low 32 bits
      * of its address (getCdromFnd returns them as an s32) are never 0 or -1 */

@@ -1896,6 +1896,7 @@ def controls_checks(rec: Records, check) -> None:
         ("", "Controller", "US controls (JP)", "us_controls_jp"),
         ("", "Controller", "Auto-run", "auto_run"),
         ("", "Controller", "Controller profile", ""),
+        ("", "Controller", "Button symbols", "button_symbols"),
         ("", "Controller", "Background input", "pad_background"),
         ("", "Controller", "Left stick as D-pad", "pad_stick_dpad"),
         ("", "Controller", "Stick dead zone", "pad_stick_deadzone"),

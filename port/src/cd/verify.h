@@ -9,15 +9,15 @@ typedef struct {
     int atelierFrench; /* recognized text-source layout */
     int perfectWorks;  /* Perfect Works 0.11.4's full presets as a text source (slots past the image masked) */
     int j2cChinese;    /* 737's Chinese patch of the JP discs (J2C 1.21) as a text source (its code slots masked) */
-    int megeraRussian; /* Megera's Russian US discs as a text source (the file table its executable keeps) */
+    int megeraRussian; /* Megera's Russian US discs (the file table its executable keeps; table is that one) */
     const char* mod;   /* the name of a known mod's edition (above), else NULL (xg-mrj.4.9) */
     int modPlays;      /* that mod changes how the game plays, not only its text: netplay needs the same disc */
 } CdImageInfo;
 /* Read-only identity and file-table checks on an independently opened image.
  * Empty second paths are allowed. Neither function changes the drive/settings. */
 int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size);
-/* The same as a text source (system/gametext.h): also a known translation's own discs that
- * cannot start the game, such as Megera's Russian (info->megeraRussian). */
+/* The same as a text source (system/gametext.h). Every known translation's own discs start
+ * the game too, so both accept the same images. */
 int cdVerifyTextImage(const char* path, CdImageInfo* info, char* why, size_t size);
 int cdVerifyPair(const char* first, const char* other, const char* region, CdImageInfo info[2], char* why, size_t size);
 int cdImageSibling(const char* path, char* out, size_t size);

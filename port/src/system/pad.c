@@ -518,15 +518,63 @@ int padInputFromName(const char* name) {
     return b != SDL_GAMEPAD_BUTTON_INVALID ? (int)b : PAD_INPUT_NONE;
 }
 
-static const char* inputLabelFor(SDL_Gamepad* pad, int input) {
+static int psType(SDL_GamepadType type) {
+    return type == SDL_GAMEPAD_TYPE_PS3 || type == SDL_GAMEPAD_TYPE_PS4 || type == SDL_GAMEPAD_TYPE_PS5;
+}
+static int nintendoType(SDL_GamepadType type) {
+    return type >= SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO && type <= SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR;
+}
+static int xboxType(SDL_GamepadType type) {
+    return type == SDL_GAMEPAD_TYPE_XBOX360 || type == SDL_GAMEPAD_TYPE_XBOXONE || type == SDL_GAMEPAD_TYPE_STANDARD;
+}
+
+/* button_symbols, kept until the settings change (the prompts ask for it with every button they draw). */
+static struct { int valid; unsigned revision; int symbols; } symbolsSet;
+
+int padButtonSymbols(void) {
+    if (!symbolsSet.valid || symbolsSet.revision != settingsRevision()) {
+        int v = settingsInt("button_symbols", PAD_SYMBOLS_AUTO);
+        symbolsSet.symbols = v > PAD_SYMBOLS_AUTO && v < PAD_SYMBOLS_COUNT ? v : PAD_SYMBOLS_AUTO;
+        symbolsSet.revision = settingsRevision();
+        symbolsSet.valid = 1;
+    }
+    return symbolsSet.symbols;
+}
+
+void padSetButtonSymbols(int symbols) {
+    settingsDescribe("button_symbols", "button_symbols: the symbols prompts give a controller's buttons: 0 the "
+                                       "controller's own, 1 PlayStation, 2 Xbox, 3 Nintendo (by the button's place)");
+    settingsSetInt("button_symbols", symbols > PAD_SYMBOLS_AUTO && symbols < PAD_SYMBOLS_COUNT ? symbols : 0);
+    settingsSave();
+}
+
+/* The kind of controller whose symbols the buttons show: the pad's own (*own), or button_symbols' family.
+ * A pad of that family keeps its own kind (a DualSense's Create and Options); any other pad, or none, takes
+ * the family's PS3, Xbox One or Switch Pro symbols, each face button's by its place (south, east...). */
+static SDL_GamepadType symbolType(SDL_Gamepad* pad, int* own) {
     SDL_GamepadType type = pad != NULL ? SDL_GetGamepadType(pad) : SDL_GAMEPAD_TYPE_UNKNOWN;
-    int ps = type == SDL_GAMEPAD_TYPE_PS3 || type == SDL_GAMEPAD_TYPE_PS4 || type == SDL_GAMEPAD_TYPE_PS5;
-    int nintendo = type >= SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO && type <= SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR;
-    int xbox = type == SDL_GAMEPAD_TYPE_XBOX360 || type == SDL_GAMEPAD_TYPE_XBOXONE || type == SDL_GAMEPAD_TYPE_STANDARD;
+    SDL_GamepadType family = type;
+    switch (padButtonSymbols()) {
+    case PAD_SYMBOLS_PLAYSTATION: family = psType(type) ? type : SDL_GAMEPAD_TYPE_PS3; break;
+    case PAD_SYMBOLS_XBOX: family = xboxType(type) ? type : SDL_GAMEPAD_TYPE_XBOXONE; break;
+    case PAD_SYMBOLS_NINTENDO: family = nintendoType(type) ? type : SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO; break;
+    }
+    *own = pad != NULL && family == type;
+    return family;
+}
+
+static const char* inputLabelFor(SDL_Gamepad* pad, int input) {
+    int own;
+    SDL_GamepadType type = symbolType(pad, &own);
+    int ps = psType(type);
+    int nintendo = nintendoType(type);
+    int xbox = xboxType(type);
     if (input >= SDL_GAMEPAD_BUTTON_SOUTH && input <= SDL_GAMEPAD_BUTTON_NORTH) {
         static const char* const labels[] = {NULL, "A", "B", "X", "Y", "Cross", "Circle", "Square", "Triangle"};
-        SDL_GamepadButtonLabel label = pad != NULL ? SDL_GetGamepadButtonLabel(pad, (SDL_GamepadButton)input)
-                                                   : SDL_GAMEPAD_BUTTON_LABEL_UNKNOWN;
+        SDL_GamepadButtonLabel label =
+            own ? SDL_GetGamepadButtonLabel(pad, (SDL_GamepadButton)input)
+            : type != SDL_GAMEPAD_TYPE_UNKNOWN ? SDL_GetGamepadButtonLabelForType(type, (SDL_GamepadButton)input)
+                                               : SDL_GAMEPAD_BUTTON_LABEL_UNKNOWN;
         if (label > SDL_GAMEPAD_BUTTON_LABEL_UNKNOWN && label <= SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE) {
             return labels[label];
         }
@@ -644,6 +692,12 @@ int pcPadPromptGlyph(int originalSlot) {
     int slot = pcPadPromptSlot(originalSlot);
     if (slot < 0 || slot >= 8) return PAD_GLYPH_OTHER;
     int glyph = padActionGlyph(buttons[slot]);
+    if (glyph == PAD_GLYPH_NONE && padButtonSymbols() != PAD_SYMBOLS_AUTO) {
+        /* No controller: the chosen family's symbol for the default mapping's input. */
+        loadBindings();
+        for (int b = 0; b < PAD_BUTTONS; b++)
+            if (!strcmp(buttonInfo[b].name, buttons[slot])) glyph = inputGlyphFor(NULL, bind.gamepad.pad[b]);
+    }
     return glyph == PAD_GLYPH_NONE ? defaults[slot] : glyph;
 }
 

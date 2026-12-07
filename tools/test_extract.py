@@ -6,7 +6,7 @@ import io
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import call, patch
 
@@ -77,12 +77,12 @@ class ExtractCliTests(unittest.TestCase):
 class ExtractImageCheckTests(unittest.TestCase):
     IMAGE_BYTES = b"synthetic test image\x00\x01\x02" * 64
 
-    def make_root(self, image_sha256):
+    def make_root(self, image_sha256, files=()):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         (root / "config" / "fake").mkdir(parents=True)
-        manifest = {"image": "img.bin", "image_sha256": image_sha256, "files": []}
+        manifest = {"image": "img.bin", "image_sha256": image_sha256, "files": list(files)}
         (root / "config" / "fake" / "disc.yaml").write_text(yaml.safe_dump(manifest))
         (root / "img.bin").write_bytes(self.IMAGE_BYTES)
         return root
@@ -120,6 +120,60 @@ class ExtractImageCheckTests(unittest.TestCase):
         self.assertNotIn("image sha256 mismatch", stderr.getvalue())
         disc.assert_called_once_with(root / "img.bin")
         self.assertTrue((root / "disc" / "fake").is_dir())
+
+    # Invented per-file contents, keyed by (dir, file) as read_file receives them.
+    FILE_BYTES = {
+        (1, 2): b"synthetic entry alpha\x10\x20" * 8,
+        (3, 4): b"synthetic entry beta\x30\x40" * 8,
+    }
+
+    def run_two_entries(self, sha1_a):
+        sha1_b = hashlib.sha1(self.FILE_BYTES[(3, 4)]).hexdigest()
+        files = [
+            {"name": "ENTRYA", "dir": 1, "file": 2, "sha1": sha1_a},
+            {"name": "ENTRYB", "dir": 3, "file": 4, "sha1": sha1_b},
+        ]
+        root = self.make_root(None, files)
+        stdout = io.StringIO()
+
+        with (
+            patch.object(extract, "ROOT", root),
+            patch.object(extract, "Disc") as disc,
+            redirect_stdout(stdout),
+        ):
+            reader = disc.return_value.__enter__.return_value
+            reader.read_file.side_effect = lambda d, f, whole_sectors=False: self.FILE_BYTES[(d, f)]
+            result = extract.extract_version("fake", None, False)
+
+        self.assertEqual(reader.read_file.call_count, 2)
+        lines = stdout.getvalue().splitlines()
+        line_a = [line for line in lines if "ENTRYA" in line]
+        line_b = [line for line in lines if "ENTRYB" in line]
+        self.assertEqual(len(line_a), 1)
+        self.assertEqual(len(line_b), 1)
+        return result, stdout.getvalue(), line_a[0], line_b[0]
+
+    def test_file_sha1_mismatch_not_masked_by_later_match(self):
+        actual_a = hashlib.sha1(self.FILE_BYTES[(1, 2)]).hexdigest()
+        wrong_a = hashlib.sha1(b"different synthetic entry").hexdigest()
+        self.assertNotEqual(wrong_a, actual_a)
+
+        result, out, line_a, line_b = self.run_two_entries(wrong_a)
+
+        self.assertIs(result, False)
+        self.assertIn("MISMATCH " + actual_a, line_a)
+        self.assertTrue(line_b.endswith("  ok"), line_b)
+        self.assertNotIn("MISMATCH", line_b)
+
+    def test_file_sha1_all_match_passes(self):
+        actual_a = hashlib.sha1(self.FILE_BYTES[(1, 2)]).hexdigest()
+
+        result, out, line_a, line_b = self.run_two_entries(actual_a)
+
+        self.assertIs(result, True)
+        self.assertNotIn("MISMATCH", out)
+        self.assertTrue(line_a.endswith("  ok"), line_a)
+        self.assertTrue(line_b.endswith("  ok"), line_b)
 
 
 if __name__ == "__main__":

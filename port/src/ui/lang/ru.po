@@ -14036,3 +14036,18 @@ msgstr "Удалить этот сохранённый пресет slang? Па�
 
 msgid "Could not delete the saved slang preset."
 msgstr "Не удалось удалить сохранённый пресет slang."
+
+msgid "PlayStation"
+msgstr "PlayStation"
+
+msgid "Xbox"
+msgstr "Xbox"
+
+msgid "Nintendo"
+msgstr "Nintendo"
+
+msgid "Button symbols"
+msgstr "Символы кнопок"
+
+msgid "The symbols the game's prompts and the menus show for a controller's buttons. Automatic: the controller's own. PlayStation, Xbox or Nintendo: that family's on any controller, each for the button in its place."
+msgstr "Символы, которые подсказки игры и меню показывают для кнопок контроллера. Автоматически: символы самого контроллера. PlayStation, Xbox или Nintendo: символы этого семейства на любом контроллере, каждый для кнопки на своём месте."

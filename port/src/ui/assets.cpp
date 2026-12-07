@@ -49,8 +49,9 @@ bool readUser(int lba, uint8_t* out, int size, CdDisc* image = nullptr) {
 
 // File `file` (1-based) of directory `dir` through the disc's file table (16
 // sectors from LBA 0x18: u24 LBA, s32 size) and directory index (LBA 0x28:
-// one-based u16 first entries), whole sectors (LZSS streams may run into the
-// padding). Freed by the caller.
+// one-based u16 first entries), as the disc check reads them (Megera's Russian
+// keeps its table in its executable), whole sectors (LZSS streams may run into
+// the padding). Freed by the caller.
 uint8_t* readFile(int dir, int file, int* size, CdDisc* image = nullptr) {
     static uint8_t table[16 * USER_SIZE];
     static uint16_t dirs[USER_SIZE / 2];
@@ -61,8 +62,13 @@ uint8_t* readFile(int dir, int file, int* size, CdDisc* image = nullptr) {
         discClose(source);
         return data;
     }
+    CdImageInfo info;
+    char why[256];
+    bool indexed = image != nullptr ? cdReadImageIndex(image, 1, &info, table, (uint8_t*)dirs, why, sizeof why)
+                                    : driveImageIndex(table, (uint8_t*)dirs);
     if (dir < 0 || dir >= 0x3c || file < 1 ||
-        !readUser(0x18, table, sizeof(table), image) || !readUser(0x28, (uint8_t*)dirs, sizeof(dirs), image)) {
+        (!indexed &&
+         (!readUser(0x18, table, sizeof(table), image) || !readUser(0x28, (uint8_t*)dirs, sizeof(dirs), image)))) {
         return nullptr;
     }
     int entry = dirs[dir] - 1 + file - 1;

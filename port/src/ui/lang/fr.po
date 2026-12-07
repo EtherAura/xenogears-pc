@@ -14278,3 +14278,18 @@ msgstr "Supprimer ce préréglage slang enregistré ? Le dossier des shaders res
 
 msgid "Could not delete the saved slang preset."
 msgstr "Impossible de supprimer le préréglage slang enregistré."
+
+msgid "PlayStation"
+msgstr "PlayStation"
+
+msgid "Xbox"
+msgstr "Xbox"
+
+msgid "Nintendo"
+msgstr "Nintendo"
+
+msgid "Button symbols"
+msgstr "Symboles des boutons"
+
+msgid "The symbols the game's prompts and the menus show for a controller's buttons. Automatic: the controller's own. PlayStation, Xbox or Nintendo: that family's on any controller, each for the button in its place."
+msgstr "Les symboles que les indications du jeu et les menus affichent pour les boutons de la manette. Automatique : ceux de la manette. PlayStation, Xbox ou Nintendo : ceux de cette famille sur toute manette, chacun pour le bouton à sa place."

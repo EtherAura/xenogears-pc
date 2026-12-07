@@ -605,6 +605,13 @@ void showBootLogo(void) {
     s32 i;
 
     setHeapUser(6);
+#ifdef PLATFORM_PC
+    /* No compressed picture there, none to show: Atelier's French 1.1 keeps code of its own in its place (its
+     * showBootLogo jumps to it, to show its own pictures; its code does not apply) */
+    if (!pcLzssWhole(compressedBootLogo, sizeof compressedBootLogo, 0x40 + 0x40 * 2 * 0x30)) {
+        return;
+    }
+#endif
     data = mallocAndDecompress(compressedBootLogo, 1);
     rect.y = 0xF0;
     rect.w = 0x10;

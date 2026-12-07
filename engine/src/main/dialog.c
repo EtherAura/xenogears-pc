@@ -1048,6 +1048,7 @@ s32 renderString(u8* text, u16* image, s16 width, s32 odd) {
 u16 getDialogFontCharacterWidth(u16 type, u16 id) {
     if (pcPadIsGlyph(type,id)) return 3;
     if (type == 0xFF && id >= 0xC0 && pcTextGlyph != NULL) return pcTextGlyphWidth;
+    if (type == 0 && id >= pcFontNarrowFrom && id < pcFontNarrowTo) return 2; /* the disc's code's (pc_gametext.h) */
     if (type == 0) {
         if ((s32)(id - dialogFontVar1) < dialogFontVar2) {
             return 2;

@@ -12897,3 +12897,18 @@ msgstr "删除此已保存的 slang 预设？着色器文件夹保持不变。"
 
 msgid "Could not delete the saved slang preset."
 msgstr "无法删除已保存的 slang 预设。"
+
+msgid "PlayStation"
+msgstr "PlayStation"
+
+msgid "Xbox"
+msgstr "Xbox"
+
+msgid "Nintendo"
+msgstr "Nintendo"
+
+msgid "Button symbols"
+msgstr "按键符号"
+
+msgid "The symbols the game's prompts and the menus show for a controller's buttons. Automatic: the controller's own. PlayStation, Xbox or Nintendo: that family's on any controller, each for the button in its place."
+msgstr "游戏提示和菜单为控制器按键显示的符号。自动：控制器自身的符号。PlayStation、Xbox 或 Nintendo：在任何控制器上显示该系列的符号，每个符号对应其位置上的按键。"

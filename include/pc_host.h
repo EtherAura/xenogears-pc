@@ -53,6 +53,10 @@ void hwClockSettle(void);
 void pcVSyncBetween(void (*draw)(void));
 void pcVSyncFlipMark(void);
 
+/* The game's LZSS (port/src/game/main/lzss.c): whether the first `size`
+ * bytes at `src` hold a whole stream of at least `least` bytes. */
+int pcLzssWhole(const void* src, unsigned int size, unsigned int least);
+
 /* The disc (port/src/cd): the boot's file tables, a field the disc image
  * lacks, the regional files and movies (cd/regional.c). */
 void cdBootTables(unsigned char* fileTable, unsigned short* directoryTable);

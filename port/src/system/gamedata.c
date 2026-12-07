@@ -471,6 +471,12 @@ static int load(const char* image, int apply, char* why, size_t size) {
     if (!ok) {
         fail(why, size, "Cannot read the disc's file table.");
     }
+    /* The game reads its files through the table its executable keeps (cd/boot.c): Megera's Russian moved its files
+     * and wrote where in that one only. Every other disc's is the same as the sectors', or differs in its font. */
+    uint8_t exeDirs[CD_EXE_DIRECTORY_BYTES];
+    if (ok) {
+        cdReadExeTables(d, table, exeDirs);
+    }
     size_t total = 0;
     PortDataReport found;
     memset(&found, 0, sizeof found);

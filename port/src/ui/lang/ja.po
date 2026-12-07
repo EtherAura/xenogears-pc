@@ -13061,3 +13061,18 @@ msgstr "保存したこのslangプリセットを削除しますか？シェー�
 
 msgid "Could not delete the saved slang preset."
 msgstr "保存したslangプリセットを削除できませんでした。"
+
+msgid "PlayStation"
+msgstr "PlayStation"
+
+msgid "Xbox"
+msgstr "Xbox"
+
+msgid "Nintendo"
+msgstr "Nintendo"
+
+msgid "Button symbols"
+msgstr "ボタンの記号"
+
+msgid "The symbols the game's prompts and the menus show for a controller's buttons. Automatic: the controller's own. PlayStation, Xbox or Nintendo: that family's on any controller, each for the button in its place."
+msgstr "ゲームの操作案内とメニューが、コントローラーのボタンに表示する記号です。自動: そのコントローラー自身の記号。PlayStation、Xbox、Nintendo: どのコントローラーでもその機種の記号を、同じ位置のボタンに表示します。"

@@ -73,8 +73,9 @@ checksums `B7BBB193` (Disc 1) and `75885C20` (Disc 2) of the tested images.
 Start the game from your US or Japanese discs as usual. Enter copies of the
 two images under **Text images**, name the pair, and choose that name under
 **Language**. The port reads the Russian text and the edition's Cyrillic
-font from them. In disc setup, keep your own discs: the port uses Megera's
-discs for their text only. Russian needs a download newer than v2026.11.39.
+font from them. Russian needs a download newer than v2026.11.39. In
+downloads newer than v2026.12.06.0, Megera's discs can also start the game
+themselves: see [Playing a patched disc directly](#playing-a-patched-disc-directly).
 [RGdb's entry for the translation](https://rgdb.info/base/rus-01632)
 
 To read Japanese game text in the US build, supply your Japanese discs and
@@ -145,6 +146,13 @@ The port runs its own code, so at the start it says which of those changes do
 not apply, and **F1 → System → Current disc** says it too. Where a patch's
 code matters for its text, choosing it under **Language** while starting from
 the original discs usually looks better.
+
+Two translations print their text with code of their own, and the port prints
+it the same way when their discs start the game. Atelier's French prints
+proportionally, as it does when chosen under **Language**; the patch's own
+pictures at the start do not show. RGR Studio's Russian, in Megera's edition,
+prints its lower case narrower and keeps its taller dialogue windows. Both
+need a download newer than v2026.12.06.0.
 
 Online play works with a translation either way. Each player sees their own
 text, and players with different translations play together. A mod that
@@ -378,8 +386,6 @@ xenogears --verify-discs "/path/to/patched-disc-1.cue" "/path/to/patched-disc-2.
 A successful check confirms the images' identities and file tables. To
 confirm the translation, open a scene with a known wording change.
 
-The command refuses 737's Chinese images: they are Japanese discs. It refuses the
-Russian discs of RGR Studio's translation too, since they start a program
-of their own. Enter either
-pair under **Text images** instead. The game reads them only for their text, font and
+The command refuses 737's Chinese images: they are Japanese discs. Enter them
+under **Text images** instead. The game reads them only for their text, font and
 labels.

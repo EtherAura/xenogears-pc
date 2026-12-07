@@ -2062,6 +2062,7 @@ void controlsSection() {
         }
         SDL_free(ids);
     }
+    opt::specRow("button_symbols");
 
     opt::specRow("pad_background");
     opt::specRow("pad_stick_dpad");
@@ -3009,8 +3010,7 @@ void searchTextImages() {
 const char* translationOnly() {
     for (int i = 0; i < setup.textCount; i++) {
         const CdImageInfo& info = setup.texts[i].info;
-        if (info.mod != nullptr && !info.modPlays &&
-            (info.megeraRussian || (setup.region[0] && strcmp(info.region, setup.region) != 0)))
+        if (info.mod != nullptr && !info.modPlays && setup.region[0] && strcmp(info.region, setup.region) != 0)
             return info.mod;
     }
     return nullptr;
@@ -3031,8 +3031,8 @@ void searchImages() {
         verifySetup();
         rememberOtherDiscs();
     } else if (translated != nullptr) {
-        // A translation's own discs (Megera's Russian, 737's patched Japanese discs on the US build) are read for
-        // their text only: the game needs the unpatched discs of its release.
+        // A translation's discs of the other release (737's patched Japanese discs on the US build) are read for
+        // their text only: the game needs the discs of its release.
         if (!strcmp(setup.region, "JP"))
             setup.message.set(true, "Only a translation's discs are in %s (%s). Put your unpatched Japanese discs in "
                                     "this folder too: the game starts from them, and the translation is chosen "

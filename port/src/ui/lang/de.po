@@ -14181,3 +14181,18 @@ msgstr "Dieses gespeicherte Slang-Preset löschen? Der Shader-Ordner bleibt unve
 
 msgid "Could not delete the saved slang preset."
 msgstr "Das gespeicherte Slang-Preset konnte nicht gelöscht werden."
+
+msgid "PlayStation"
+msgstr "PlayStation"
+
+msgid "Xbox"
+msgstr "Xbox"
+
+msgid "Nintendo"
+msgstr "Nintendo"
+
+msgid "Button symbols"
+msgstr "Tastensymbole"
+
+msgid "The symbols the game's prompts and the menus show for a controller's buttons. Automatic: the controller's own. PlayStation, Xbox or Nintendo: that family's on any controller, each for the button in its place."
+msgstr "Die Symbole, die die Hinweise des Spiels und die Menüs für die Tasten eines Controllers zeigen. Automatisch: die des Controllers selbst. PlayStation, Xbox oder Nintendo: deren Symbole auf jedem Controller, jedes für die Taste an seiner Stelle."

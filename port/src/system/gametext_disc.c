@@ -108,12 +108,11 @@ uint64_t gtImageIdentity(GtImage* im) {
     return h;
 }
 
-/* Megera's executable gives its Cyrillic lower case (codes 93 to B6) the narrow width: its getDialogFontCharacterWidth
- * jumps to a check of its own at 0x800180FC, after the game's (codes below the header's narrow count). */
+/* Megera's narrow lower case (GT_MEGERA_NARROW_FROM), besides the game's (codes below the header's narrow count). */
 void gtImageFontWidths(const GtImage* im, GtFont* f) {
     if (!gtImageMegeraRussian(im) || f == NULL) return;
-    f->narrowFrom = 0x93 - f->first;
-    f->narrowTo = 0xB7 - f->first;
+    f->narrowFrom = GT_MEGERA_NARROW_FROM - f->first;
+    f->narrowTo = GT_MEGERA_NARROW_TO - f->first;
 }
 
 /* File `file` (from 1) of directory `dir`, whole sectors (an LZSS stream may

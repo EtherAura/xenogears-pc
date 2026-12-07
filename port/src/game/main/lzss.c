@@ -12,6 +12,7 @@
 #include "pc_retail_heap.h"
 #include "main/memory.h"
 #include "pc_gametext.h"
+#include "pc_host.h"
 
 u8* pcHeapBlockEnd(const void* p); /* main/heap.c */
 
@@ -61,6 +62,44 @@ void decompress(void* src, void* dst) {
     }
 }
 #undef IN
+
+/* Whether the first `size` bytes at `src` hold a whole stream of at least `least` bytes: its items make its declared
+ * size before they run out (pc_host.h). */
+s32 pcLzssWhole(const void* src, u32 size, u32 least) {
+    const u8* in = (const u8*)src;
+    u32 want, done = 0, at = 4, flags;
+    s32 i;
+
+    if (size < 4) {
+        return 0;
+    }
+    want = in[0] | in[1] << 8 | in[2] << 16 | (u32)in[3] << 24;
+    if (want < least) {
+        return 0;
+    }
+    while (done < want) {
+        if (at >= size) {
+            return 0;
+        }
+        flags = in[at++];
+        for (i = 0; i < 8 && done < want; i++, flags >>= 1) {
+            if (flags & 1) {
+                if (at + 2 > size) {
+                    return 0;
+                }
+                done += (in[at + 1] >> 4) + 3;
+                at += 2;
+            } else {
+                if (at >= size) {
+                    return 0;
+                }
+                done++;
+                at++;
+            }
+        }
+    }
+    return 1;
+}
 
 /* Noah: mallocAndDecompress. Allocates the decompressed size (the stream's
  * first word) with the caller's heap flags and decodes into it; NULL when the

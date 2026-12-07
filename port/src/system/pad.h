@@ -60,6 +60,11 @@ const char* padProfileName(int port);
 int padGamepadHeld(SDL_JoystickID device, int button);
 const char* padInputLabel(int input);      /* selected controller's physical label */
 const char* padActionLabel(const char* button); /* last deliberately used pad's mapped label, NULL without one */
+/* button_symbols: the symbols the labels and prompts give a controller's buttons. Automatic: the
+ * controller's own; else one family's on every controller, by the button's place on the pad. */
+enum { PAD_SYMBOLS_AUTO, PAD_SYMBOLS_PLAYSTATION, PAD_SYMBOLS_XBOX, PAD_SYMBOLS_NINTENDO, PAD_SYMBOLS_COUNT };
+int padButtonSymbols(void);
+void padSetButtonSymbols(int symbols);
 /* A launched netplay window owns the pad until the user focuses the lobby again. */
 void padSessionWindow(int open);
 SDL_JoystickID* padMenuGamepads(int* count);

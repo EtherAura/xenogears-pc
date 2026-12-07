@@ -99,7 +99,10 @@ static void readBootName(XgDisc* d) {
             }
             memcpy(d->boot, p, n);
             d->boot[n] = '\0';
-            d->region = strncmp(d->boot, "SLUS", 4) == 0 || strncmp(d->boot, "SCUS", 4) == 0   ? "US"
+            /* XENOGEAR.EXE: Megera's Russian edition of the US discs (cd/verify.c) */
+            d->region = strncmp(d->boot, "SLUS", 4) == 0 || strncmp(d->boot, "SCUS", 4) == 0 ||
+                                !strcmp(d->boot, "XENOGEAR.EXE")
+                            ? "US"
                         : strncmp(d->boot, "SLPS", 4) == 0 || strncmp(d->boot, "SLPM", 4) == 0 ? "JP"
                         : strncmp(d->boot, "SLES", 4) == 0 || strncmp(d->boot, "SCES", 4) == 0 ? "EU"
                                                                                                 : "?";
@@ -128,6 +131,9 @@ XgDisc* xgDiscOpen(const char* path, const char** why) {
         xgDiscClose(d);
         return NULL;
     }
+    /* The table the game reads through: its executable's copy (Megera's Russian keeps the real one there only) */
+    uint8_t exeDirs[CD_EXE_DIRECTORY_BYTES];
+    cdReadExeTables(d->image, d->table, exeDirs);
     for (d->entries = 0; d->entries < MAX_ENTRIES; d->entries++) {
         const uint8_t* e = d->table + d->entries * ENTRY_SIZE;
         if ((e[0] | e[1] << 8 | e[2] << 16) == 0xFFFFFF) {
@@ -235,6 +241,14 @@ int xgDiscEntryDir(const XgDisc* d, int index, int* dir, int* file) {
 
 int xgDiscReadRaw(XgDisc* d, int lba, uint8_t* out) {
     return discRead(d->image, lba, out);
+}
+
+uint8_t* xgDiscReadTable(const XgDisc* d) {
+    uint8_t* out = malloc(sizeof d->table);
+    if (out != NULL) {
+        memcpy(out, d->table, sizeof d->table);
+    }
+    return out;
 }
 
 uint8_t* xgDiscReadSectors(XgDisc* d, int lba, int count) {

@@ -864,7 +864,31 @@ int main(int argc, char** argv) {
     CHECK(padInputGlyph(PAD_INPUT_LEFT_TRIGGER)==PAD_GLYPH_ZL);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)==PAD_GLYPH_L);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_MISC1)==PAD_GLYPH_CAPTURE);
+    /* button_symbols: another family's symbols, each face button's by its place; the pad's own family
+     * keeps the pad's own symbols. */
+    padSetButtonSymbols(PAD_SYMBOLS_PLAYSTATION);
+    CHECK(padButtonSymbols()==PAD_SYMBOLS_PLAYSTATION && setting("button_symbols","1"));
+    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_SOUTH)==PAD_GLYPH_CROSS && padInputGlyph(SDL_GAMEPAD_BUTTON_EAST)==PAD_GLYPH_CIRCLE);
+    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_WEST)==PAD_GLYPH_SQUARE && padInputGlyph(SDL_GAMEPAD_BUTTON_NORTH)==PAD_GLYPH_TRIANGLE);
+    CHECK(padInputGlyph(PAD_INPUT_LEFT_TRIGGER)==PAD_GLYPH_L2 && padInputGlyph(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)==PAD_GLYPH_R1);
+    CHECK(strcmp(padInputLabel(SDL_GAMEPAD_BUTTON_BACK),"Select")==0 && strcmp(padActionLabel("cross"),"Cross")==0);
+    CHECK(pcPadPromptGlyph(1)==PAD_GLYPH_CROSS && pcPadPromptGlyph(0)==PAD_GLYPH_CIRCLE && pcPadDialogSlot(1)==1);
+    padSetButtonSymbols(PAD_SYMBOLS_XBOX);
+    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_SOUTH)==PAD_GLYPH_A && padInputGlyph(SDL_GAMEPAD_BUTTON_EAST)==PAD_GLYPH_B);
+    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_WEST)==PAD_GLYPH_X && padInputGlyph(SDL_GAMEPAD_BUTTON_NORTH)==PAD_GLYPH_Y);
+    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)==PAD_GLYPH_LB && pcPadPromptGlyph(1)==PAD_GLYPH_A);
+    padSetButtonSymbols(PAD_SYMBOLS_NINTENDO);
+    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_SOUTH)==PAD_GLYPH_B && padInputGlyph(SDL_GAMEPAD_BUTTON_MISC1)==PAD_GLYPH_CAPTURE);
+    settingsSet("button_symbols", "7"); /* out of range: Automatic */
+    CHECK(padButtonSymbols()==PAD_SYMBOLS_AUTO && padInputGlyph(SDL_GAMEPAD_BUTTON_EAST)==PAD_GLYPH_A);
     notify(SDL_EVENT_GAMEPAD_REMOVED,nintendo); CHECK(SDL_DetachVirtualJoystick(nintendo));
+    /* No controller: the menus show keys alone; the game's prompts take the family's symbol of the
+     * default mapping's input, or (Automatic) the game's own. */
+    padSetButtonSymbols(PAD_SYMBOLS_XBOX);
+    CHECK(padActionLabel("cross")==NULL && padActionGlyph("cross")==PAD_GLYPH_NONE);
+    CHECK(pcPadPromptGlyph(1)==PAD_GLYPH_A && pcPadPromptGlyph(0)==PAD_GLYPH_B);
+    padSetButtonSymbols(PAD_SYMBOLS_AUTO);
+    CHECK(pcPadPromptGlyph(1)==PAD_GLYPH_CROSS && setting("button_symbols","0"));
     SDL_CloseJoystick(xj);
     {
         /* The Battle arena's player 2 on the keyboard: with no second
