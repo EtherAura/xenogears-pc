@@ -64,6 +64,25 @@ private:
     bool available_;
 };
 
+// Unlike Last save, Last load needs a state that can load: a known,
+// existing but unusable kept state leaves it disabled.
+class UndoLastStateLoad {
+public:
+    UndoLastStateLoad(bool known, bool exists, bool usable) : available_(known && exists && usable) {}
+
+    bool available() const { return available_; }
+
+    template <typename Load>
+    bool activate(Load load) const {
+        if (!available()) return false;
+        load();
+        return true;
+    }
+
+private:
+    bool available_;
+};
+
 // The selection is read at the start of each page frame. Choosing a cell
 // also updates it for the popup drawn later in that same frame.
 class StateSlotActions {

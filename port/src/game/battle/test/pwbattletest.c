@@ -433,6 +433,27 @@ static int speedUpExpiration(void) {
     return 0;
 }
 
+/* An accessory's lock word (m84[1], set by accessory type 3 at equipment
+ * recompute) keeps a Speed UP an item also cast (m84[0] 0x8000) from ticking,
+ * while the cast Def UP runs out on its own timer. */
+static int lockedSpeedUp(void) {
+    setup();
+    sBattleEntity* entity = &battleEntities.m0_entities[0];
+    entity->m0_base.m84_statusFlags2[0] = 0xC000; /* Speed UP and Def UP */
+    entity->m0_base.m84_statusFlags2[1] = 0x8000; /* Speed UP locked */
+    entity->m15C_statusTimers[4] = 1;
+    entity->m15C_statusTimers[5] = 1;
+
+    CHECK(updateBattleEntityStatus(0) == 0x0400);
+    CHECK(entity->m0_base.m84_statusFlags2[0] == 0x8000);
+    CHECK(entity->m15C_statusTimers[4] == 1);
+    CHECK(entity->m15C_statusTimers[5] == 0);
+
+    CHECK(updateBattleEntityStatus(0) == 0);
+    CHECK(entity->m15C_statusTimers[4] == 1);
+    return 0;
+}
+
 static int footStatusExpiration(void) {
     setup();
     sBattleEntity* entity = &battleEntities.m0_entities[0];
@@ -672,7 +693,7 @@ static int rings(void) {
 int main(void) {
 #ifndef _WIN32
     if (defence() || footDefend() || damage() || deathblows() || gearAttacks() || statuses() || speedUpExpiration() ||
-        footStatusExpiration() || crits() || party() || divvy() || gears() || deus() || rings()) {
+        lockedSpeedUp() || footStatusExpiration() || crits() || party() || divvy() || gears() || deus() || rings()) {
         return 1;
     }
 #endif

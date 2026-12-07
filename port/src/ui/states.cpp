@@ -399,11 +399,12 @@ void statesSection() {
 
     if (opt::row("Last load")) {
         const Slot& undo = S.slot[STATE_UNDO];
-        bool canUndo = filled(STATE_UNDO) && undo.info.usable;
+        const UndoLastStateLoad lastLoad(undo.known, undo.info.exists != 0, undo.info.usable != 0);
+        const bool canUndo = lastLoad.available();
         ImGui::BeginDisabled(!canUndo);
         if (ImGui::Button(tr("Undo the last load"))) {
             sfx::play(sfx::CHOOSE);
-            stateRequestLoad(STATE_UNDO);
+            lastLoad.activate([] { stateRequestLoad(STATE_UNDO); });
             closeMenu();
         }
         ImGui::EndDisabled();

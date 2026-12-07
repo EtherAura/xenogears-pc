@@ -249,6 +249,7 @@ class GatesVerdicts(unittest.TestCase):
 class DarwinLinkVerdicts(unittest.TestCase):
     FIELD_SUCCESS = "pc_srcdata: field fixture linked"
     BATTLE_ERROR = "fixture linker: unresolved battle symbol"
+    IMPORTS_ERROR = "fixture game_check: import stand-in missing from the export list"
     FINAL_MISSING_SYMBOL = "_fixture_missing_import"
     FINAL_FIRST_ERROR = f'  "{FINAL_MISSING_SYMBOL}", referenced from fixture object'
     FINAL_RETRY_ERROR = "fixture linker: executable link failed on retry"
@@ -284,7 +285,7 @@ class DarwinLinkVerdicts(unittest.TestCase):
             self.assertFalse((out / "darwin-link.log").exists())
 
     def run_cli(self, *, fail_battle: bool, fail_verify: bool = False, fail_final: bool = False,
-                recover_final: bool = False):
+                recover_final: bool = False, fail_imports: bool = False):
         import darwin_link
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -329,6 +330,8 @@ class DarwinLinkVerdicts(unittest.TestCase):
                 stages.append(stage)
                 if stage == "battle" and fail_battle:
                     return subprocess.CompletedProcess(cmd, 1, "", self.BATTLE_ERROR + "\n")
+                if stage == "imports" and fail_imports:
+                    return subprocess.CompletedProcess(cmd, 1, "", self.IMPORTS_ERROR + "\n")
                 if stage == "final link" and fail_final:
                     stub = (out / "sdk/libSystem.tbd").read_text()
                     if stages.count("final link") == 1:
@@ -378,6 +381,22 @@ class DarwinLinkVerdicts(unittest.TestCase):
         self.assertEqual(stdout.splitlines(), [self.FIELD_SUCCESS, f"darwin-link: linking battle failed (log: {log}):",
                                                f"  {self.BATTLE_ERROR}"])
         self.assertIn(self.BATTLE_ERROR + "\n", log_text)
+
+    def test_imports_failure_stops_before_final_link(self):
+        import darwin_link
+
+        status, stdout, stages, log, log_text = self.run_cli(fail_battle=False, fail_imports=True)
+        self.assertEqual(status, 1)
+        # no compile imports.s, final link, verify or version after a failed imports step
+        self.assertEqual(stages, ["compile field.c", "field", "compile battle.c", "battle", "imports"])
+        self.assertEqual(stdout.splitlines(), [
+            self.FIELD_SUCCESS,
+            "pc_srcdata: battle fixture linked",
+            f"darwin-link: game_check.py imports failed (log: {log}):",
+            f"  {self.IMPORTS_ERROR}",
+        ])
+        self.assertIn(f"$ {sys.executable} {darwin_link.TESTS / 'game_check.py'} imports {log.parent}\n"
+                      f"{self.IMPORTS_ERROR}\n", log_text)
 
     def test_final_link_failure_stops_after_retry(self):
         status, stdout, stages, log, log_text = self.run_cli(fail_battle=False, fail_final=True)

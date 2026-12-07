@@ -11,6 +11,7 @@ using menu::StateDeletePrompt;
 using menu::StateSlotAction;
 using menu::StateSlotActions;
 using menu::StateSlotAvailability;
+using menu::UndoLastStateLoad;
 using menu::UndoLastStateSave;
 
 static void expect(bool condition, const char* step) {
@@ -58,6 +59,18 @@ struct Fixture {
             ++undoRequests;
             return 4;
         });
+    }
+
+    bool undoLoadKnown = true;
+    StateSlotAvailability undoLoad{true, true};
+    int undoLoadRequests = 0;
+
+    UndoLastStateLoad undoLastLoad() const {
+        return UndoLastStateLoad(undoLoadKnown, undoLoad.exists, undoLoad.usable);
+    }
+
+    bool activateUndoLastLoad() {
+        return undoLastLoad().activate([&]() { ++undoLoadRequests; });
     }
 };
 
@@ -186,6 +199,39 @@ static void checkDisabledUndoLastSave(int originalSlot, bool known, bool exists,
     expect(fixture.undoRequests == 0 && fixture.requests.empty(), "disabled Undo should make zero requests");
 }
 
+// Every combination of known, exists and usable: only all three offer Undo
+// the last load (a known, existing but unusable state stays disabled, unlike
+// Last save).
+static void checkUndoLastLoad() {
+    for (int bits = 0; bits < 8; ++bits) {
+        const bool known = (bits & 1) != 0;
+        const bool exists = (bits & 2) != 0;
+        const bool usable = (bits & 4) != 0;
+        const bool enabled = known && exists && usable;
+        Fixture fixture;
+        fixture.undoLoadKnown = known;
+        fixture.undoLoad = {exists, usable};
+        fixture.slots[7] = {true, true};
+        fixture.choose(7);
+        expect(fixture.undoLastLoad().available() == enabled,
+               enabled ? "a known existing usable state should offer Undo the last load"
+                       : "Undo the last load should require known, existing and usable");
+        expect(fixture.activateUndoLastLoad() == enabled,
+               enabled ? "enabled Undo the last load should report its request"
+                       : "disabled Undo the last load should report no request");
+        expect(fixture.undoLoadRequests == (enabled ? 1 : 0),
+               enabled ? "Undo the last load should request the undo load exactly once"
+                       : "disabled Undo the last load should make zero requests");
+        expect(fixture.requests.empty(), "Undo the last load should make zero ordinary Load/Save/Delete requests");
+        expect(fixture.prompt == StateDeletePrompt::None, "Undo the last load should open no prompt");
+        expect(fixture.selected == 7 && fixture.frame.selected() == 7, "Undo the last load should leave slot 7 selected");
+    }
+    Fixture fixture;
+    fixture.undoLoad = {true, false};
+    expect(!fixture.undoLastLoad().available(), "a known existing unusable state should not offer Undo the last load");
+    expect(fixture.undoLastSave().available(), "the same unusable kept state should still offer Undo the last save");
+}
+
 int main() {
     checkAvailability();
     checkDispatch(StateSlotAction::Load, "Load should request slot 7 exactly once");
@@ -202,5 +248,6 @@ int main() {
     checkDisabledUndoLastSave(0, true, true, "Undo should require an original slot");
     checkDisabledUndoLastSave(4, false, true, "Undo should require known metadata");
     checkDisabledUndoLastSave(4, true, false, "Undo should require an existing kept state");
+    checkUndoLastLoad();
     std::puts("ui_state_slot_actionstest: ok");
 }
