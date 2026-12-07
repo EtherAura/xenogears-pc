@@ -217,6 +217,53 @@ class TestPcSources(unittest.TestCase):
             with self.subTest(contract="output rewritten"):
                 self.assertNotEqual(second_bytes, first_bytes)
 
+    def test_inventory_keeps_declared_source_order(self):
+        checkout = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory(dir=checkout) as temp:
+            root = Path(temp) / "checkout"
+            source_dir = root / "src/main"
+            source_dir.mkdir(parents=True)
+            # Created in an order that is neither alphabetical nor the declared one.
+            for name in ("mid_data", "zeta", "alpha"):
+                (source_dir / f"{name}.c").write_text("/* Synthetic source. */\n", encoding="utf-8")
+
+            for version in ("us", "jp"):
+                config = root / "config" / version
+                config.mkdir(parents=True)
+                (config / "disc.yaml").write_text("files:\n  - name: main\n", encoding="utf-8")
+                # List and dict forms; a data-only file; zeta named again by a later section.
+                (config / "main.yaml").write_text(
+                    "segments:\n"
+                    "  - subsegments:\n"
+                    "      - [0, c, zeta]\n"
+                    "      - {start: 4, type: c, name: alpha}\n"
+                    "      - [8, .data, mid_data]\n"
+                    "      - [12, .rodata, zeta]\n",
+                    encoding="utf-8",
+                )
+
+            declared = [source_dir / "zeta.c", source_dir / "alpha.c", source_dir / "mid_data.c"]
+            output = Path(temp) / "generated/sources.cmake"
+            with patch.object(pc_sources, "ROOT", root):
+                for version in ("us", "jp"):
+                    with self.subTest(version=version, contract="modules"):
+                        self.assertEqual(pc_sources.modules(version), {"main": declared})
+                pc_sources.write(output)
+
+            generated = output.read_text(encoding="utf-8")
+            expected = [
+                "${XG_GAME_ROOT}/src/main/zeta.c",
+                "${XG_GAME_ROOT}/src/main/alpha.c",
+                "${XG_GAME_ROOT}/src/main/mid_data.c",
+            ]
+            for version in ("US", "JP"):
+                with self.subTest(version=version, contract="write"):
+                    main_lists = re.findall(rf"\bset\(XG_SOURCES_{version}_main(?=\s|\))([^)]*)\)", generated)
+                    self.assertEqual(len(main_lists), 1)
+                    body = main_lists[0].split()
+                    self.assertEqual(body, expected)
+                    self.assertEqual(body.count("${XG_GAME_ROOT}/src/main/zeta.c"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

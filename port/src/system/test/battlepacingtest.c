@@ -18,6 +18,7 @@
 #undef slowdownVSyncReturn
 int VSync(int mode);
 void ResetCallback(void);
+void etcSoftReset(void);
 void pcBattleVSync(void);
 void pcFieldVSync(void);
 static uint32_t count;
@@ -133,6 +134,29 @@ static int replayPacing(void) {
     VSync(0);
     CHECK(slowdownMatched() && count == 203 && waits - beforeWaits == 3);
 
+    /* A matched in-mode VSync(2) row stalls the missing whole vblanks, then
+     * moves to the row's fraction before LIBETC computes the return value.
+     * The native path would return 0 at count 205; dropping only the fraction
+     * would return 526. */
+    beforeWaits = waits;
+    beforeCatchups = catchups;
+    beforeResumes = resumes;
+    int r = VSync(2);
+    CHECK(r == 591);
+    CHECK(slowdownMatched());
+    CHECK(count == 206 && fraction == 0);
+    CHECK(waits == beforeWaits + 3);
+    CHECK(catchups == beforeCatchups);
+    CHECK(resumes == beforeResumes + 1);
+    CHECK(slowdownLogVBlank(&logged) && logged == 126);
+    printf("Replay VSync(2): matched %u, return %d, wait delta %d, resume delta %d\n",
+           (unsigned)count, r, waits - beforeWaits, resumes - beforeResumes);
+    /* Restore the baseline the following checks expect. */
+    count = 203;
+    fraction = 0;
+    etcSoftReset();
+    ResetCallback();
+
     slowdownModeEntry(0);
     CHECK(!slowdownLogVBlank(&logged));
     CHECK(hwVBlankNow() == 203.0);
@@ -169,7 +193,8 @@ static int loadReplayFixture(void) {
     int written = fputs("m 1 100\nk 1 100.125\ns 3 100.250\nk 1 100.375\ns 3 100.625\n"
                         "v 1 100.75\nv -1 101.0\nv 0 103.0\nv 0 106.0\n"
                         "k 1 106.250\ns 3 106.750\n"
-                        "m 0 120\nk 1 120.125\ns 3 120.500\nv 0 122.0\n", log);
+                        "m 0 120\nk 1 120.125\ns 3 120.500\nv 0 122.0\n"
+                        "v 2 125.25\n", log);
     int closed = fclose(log);
     int replayEnv = -1, logEnv = -1;
     /* The first VSync loads the fixture. Replay stays inactive until the

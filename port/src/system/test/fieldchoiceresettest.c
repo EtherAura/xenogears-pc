@@ -44,6 +44,37 @@ int main(void) {
     text->m6B_stopReason = 1;
     text->m6E_selectedLineForMultiChoice = lastLine;
 
+    /* Text still printing (stop bit 8 clear, no delay): the opcode must wait
+     * without arming the cursor or advancing, and Down must stay dead. */
+    enum { seededStart = 1, seededCount = 5 };
+    text->m10_flags = 4;
+    text->m84_delay = 0;
+    actor.m81_selectedMultichoiceLine = 1;
+    window->m37C_cursor.m2_startOfMultiChoice = seededStart;
+    window->m37C_cursor.m4_numMaxMultiChoiceSelection = seededCount;
+    g_breakCurrentScript = 0;
+
+    OP_SETUP_MULTICHOICE();
+
+    CHECK(g_breakCurrentScript == 1);
+    CHECK(actor.mCC_scriptPC == startPC);
+    CHECK(window->m37C_cursor.m0_state == -1);
+    CHECK(window->m37C_cursor.m6_currentMultiChoiceSelection == 1);
+    CHECK(window->m37C_cursor.m2_startOfMultiChoice == seededStart);
+    CHECK(window->m37C_cursor.m4_numMaxMultiChoiceSelection == seededCount);
+    CHECK(actor.m81_selectedMultichoiceLine == 1);
+
+    g_padButtonForField = 0x4000;
+    updateMultiChoice(slot, NULL, 0);
+    CHECK(text->m6E_selectedLineForMultiChoice == lastLine);
+    CHECK(window->m37C_cursor.m6_currentMultiChoiceSelection == 1);
+    g_padButtonForField = 0;
+
+    /* The printer stops at the end of text: the retry arms the choice. */
+    g_breakCurrentScript = 0;
+    text->m10_flags = 8;
+    text->m6B_stopReason = 1;
+
     OP_SETUP_MULTICHOICE();
 
     CHECK(actor.m81_selectedMultichoiceLine == 0xFF);
