@@ -256,6 +256,56 @@ void gameTextSetLanguage(int source, const char* pack) {
     regionalSetSubtitles(languageTrack(source)); /* saves the whole selection together */
 }
 
+/* The choices a translation's discs replaced (disc_language_saved): the game text's source and pack, the subtitle
+ * track and the caption language, as "source|track|caption|pack". */
+static void followSave(void) {
+    char saved[160];
+    snprintf(saved, sizeof saved, "%d|%d|%s|%s", gameTextLanguage(), regionalSubtitlesEnabled(),
+             regionalCaptionLanguage(), gameTextPack(GT_DIALOGUE));
+    settingsSet("disc_language_saved", saved);
+}
+
+static void followRestore(void) {
+    const char* saved = settingsGet("disc_language_saved");
+    int source = -1, track = 0;
+    char caption[16] = "auto", pack[80] = "";
+    if (saved == NULL || sscanf(saved, "%d|%d|%15[^|]|%79[^\n]", &source, &track, caption, pack) < 3) return;
+    if (source >= GT_SOURCE_DISC) gameTextSetLanguage(source, pack);
+    regionalSetCaptionLanguage(caption);
+    regionalSetSubtitles(track);
+}
+
+void gameTextFollowDisc(const char* name, const char* language) {
+    gameTextInit();
+    settingsDescribe("disc_language", "disc_language: the translation whose discs the game text and subtitles last "
+                                      "followed (set when they start the game; cleared when other discs do)");
+    settingsDescribe("disc_language_saved", "disc_language_saved: the choices before it, given back after it");
+    char applied[80];
+    snprintf(applied, sizeof applied, "%s", settingsGet("disc_language") ? settingsGet("disc_language") : "");
+    int was = applied[0] != '\0';
+    if (name != NULL && name[0] && language != NULL && language[0]) {
+        if (was && !strcmp(applied, name)) return; /* followed already: the player's later choices stay */
+        if (!was) followSave();
+        gameTextSetLanguage(GT_SOURCE_DISC, NULL);
+        /* Captions in its language (the Japanese script's, the track translated) wherever its movies have no
+         * subtitles of their own (cd/regional.c regionalSubtitle) */
+        if (regionalCaptionsAvailable()) {
+            regionalSetCaptionLanguage(language);
+            regionalSetSubtitles(2);
+        }
+        settingsSet("disc_language", name);
+        settingsSave();
+        fprintf(stderr, "gametext: %s: the game's text from the disc, movie captions in its language (%s)\n", name,
+                language);
+    } else if (was) {
+        followRestore();
+        settingsSet("disc_language", "");
+        settingsSet("disc_language_saved", "");
+        settingsSave();
+        fprintf(stderr, "gametext: the text and subtitle choices from before %s again\n", applied);
+    }
+}
+
 int gameTextLanguage(void) {
     gameTextInit();
     int source = cfg.source[GT_DIALOGUE];

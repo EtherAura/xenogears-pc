@@ -36,6 +36,7 @@ typedef struct {
 typedef struct {
     char mod[64]; /* a mod the disc check knows (cd/verify.h CdImageInfo.mod), else "" */
     int modPlays; /* that mod changes how the game plays (CdImageInfo.modPlays): netplay needs the same disc */
+    char language[8]; /* a known translation's language (CdImageInfo.language), else "" */
     int changes;  /* 0: the release */
     PortDataChange change[PORT_DATA_CHANGES];
     /* What the disc's modules hold where the port looks (each module's copied data, its code blocks and any bytes

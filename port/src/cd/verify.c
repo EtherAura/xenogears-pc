@@ -255,22 +255,26 @@ static int perfectWorksIndex(const CdImageInfo* info, const uint8_t* table, cons
  * patch, Romhack Hispano's "con videos" or SadNES cITy's, changes no table). Their data plays on the port's code.
  * SadNES cITy's Italian also carries Perfect Works' battle fixes and Japanese controls (the same code): perfectworks.c
  * finds those and plays them as the port's own. */
-static const char* translationName(const CdImageInfo* info, const uint8_t* table, const uint8_t* dirs) {
-    static const struct { int disc, sectors; uint32_t fileCrc, dirCrc; const char* name; } editions[] = {
-        {1, 305494, 0x138685b8, 0xcb8f1e5b, "Helsionium's German translation 1.03"},
-        {2, 307918, 0xae551d31, 0xcc6fd9e9, "Helsionium's German translation 1.03"},
-        {1, 305464, 0x91f898ab, 0xcb8f1e5b, "Romhack Hispano's Spanish translation v1"},
-        {2, 292674, 0xed7ba342, 0xcc6fd9e9, "Romhack Hispano's Spanish translation v1"},
-        {1, 305510, 0xd1c4116f, 0xcb8f1e5b, "SadNES cITy's Italian translation 1.2.1"},
-        {2, 307916, 0xf1fa9b16, 0xcc6fd9e9, "SadNES cITy's Italian translation 1.2.1"},
+static int translationName(CdImageInfo* info, const uint8_t* table, const uint8_t* dirs) {
+    static const struct { int disc, sectors; uint32_t fileCrc, dirCrc; const char *name, *language; } editions[] = {
+        {1, 305494, 0x138685b8, 0xcb8f1e5b, "Helsionium's German translation 1.03", "de"},
+        {2, 307918, 0xae551d31, 0xcc6fd9e9, "Helsionium's German translation 1.03", "de"},
+        {1, 305464, 0x91f898ab, 0xcb8f1e5b, "Romhack Hispano's Spanish translation v1", "es"},
+        {2, 292674, 0xed7ba342, 0xcc6fd9e9, "Romhack Hispano's Spanish translation v1", "es"},
+        {1, 305510, 0xd1c4116f, 0xcb8f1e5b, "SadNES cITy's Italian translation 1.2.1", "it"},
+        {2, 307916, 0xf1fa9b16, 0xcc6fd9e9, "SadNES cITy's Italian translation 1.2.1", "it"},
     };
-    if (strcmp(info->region, "US")) return NULL;
+    if (strcmp(info->region, "US")) return 0;
     uint32_t fileCrc = SDL_crc32(0, table, CD_FILE_TABLE_BYTES), dirCrc = SDL_crc32(0, dirs, CD_DIRECTORY_BYTES);
     for (size_t i = 0; i < SDL_arraysize(editions); i++) {
         if (info->disc == editions[i].disc && info->sectors == editions[i].sectors &&
-            fileCrc == editions[i].fileCrc && dirCrc == editions[i].dirCrc) return editions[i].name;
+            fileCrc == editions[i].fileCrc && dirCrc == editions[i].dirCrc) {
+            info->mod = editions[i].name;
+            info->language = editions[i].language;
+            return 1;
+        }
     }
-    return NULL;
+    return 0;
 }
 
 /* 737's Chinese translation of the Japanese release (J2C 1.21: a PPF 2.0 patch a disc, made for SLPS-01160/01161)
@@ -364,6 +368,7 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
         if (megeraIndex(d, &found, table, dirs)) {
             found.megeraRussian = 1;
             found.mod = "RGR Studio's Russian translation (Megera)";
+            found.language = "ru";
         }
         else
             problem = "The boot executable does not match a supported US/JP Xenogears disc identity.";
@@ -377,9 +382,11 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
             memset(table + 280 * 7, 0, 102 * 7);
             found.atelierFrench = 1;
             found.mod = "Atelier Traduction's French translation 1.1";
+            found.language = "fr";
         } else if (undubIndex(&found, table, dirs)) {
             memset(table + 280 * 7, 0, 102 * 7);
             found.mod = "Atelier Traduction's undub 1.01";
+            found.language = "en"; /* the English text, the Japanese voices */
         } else if (perfectWorksIndex(&found, table, dirs)) {
             for (int i = 0; i < CD_FILE_TABLE_BYTES / 7; i++) {
                 uint8_t* e = table + i * 7;
@@ -397,9 +404,10 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
             memset(table + 280 * 7, 0, 81 * 7);
             found.j2cChinese = 1;
             found.mod = "737's Chinese translation (J2C 1.21)";
+            found.language = "zh-Hans";
             if (found.disc == 1) strcpy(found.exe, J2C_EXE);
         } else if (found.mod == NULL) { /* Megera's is named already */
-            found.mod = translationName(&found, table, dirs);
+            translationName(&found, table, dirs);
         }
         int count = 0;
         for (; count < CD_FILE_TABLE_BYTES / 7; count++) {

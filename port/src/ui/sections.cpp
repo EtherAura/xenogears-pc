@@ -2982,6 +2982,9 @@ bool verifySetup() {
                            setup.info, why, sizeof why) != 0;
     if (ok) setup.message.set(false, "Image identity and file-table checks passed%s", setup.other[0] ? tr(" for both discs") : "");
     else setup.message.set(true, "%s", why);
+    // A translation's discs chosen to start the game: its text and movie captions now, so Game text language
+    // shows it and a choice made after it stays (system/gametext.h)
+    if (ok) gameTextFollowDisc(setup.info[0].mod, setup.info[0].language);
     return setup.valid = ok;
 }
 
@@ -4046,11 +4049,10 @@ void setupWizardStep1() {
     }
     if (row("Starting disc")) {
         setupStartingDisc();
-        // A translation's patched disc can start the game (its data on the port's code), but its text looks best
-        // read from it while the game runs from the unpatched discs (translations.md).
-        if (setup.valid && setup.info[0].mod != nullptr && !setup.info[0].modPlays)
-            hint("This disc is %s. A translation usually looks best chosen under Game text language while the game "
-                 "starts from your unpatched discs.", setup.info[0].mod);
+        // A translation's disc starts the game in its language (gameTextFollowDisc)
+        if (setup.valid && setup.info[0].mod != nullptr && setup.info[0].language != nullptr)
+            hint("This disc is %s. The game shows its text, with movie subtitles in its language where its movies "
+                 "have none of their own.", setup.info[0].mod);
     }
     if (row("BIOS folder")) {
         if (folderField("setup-biosdir", setup.biosDir, sizeof setup.biosDir, 43, nullptr, false, &setup.biosScroll)) {

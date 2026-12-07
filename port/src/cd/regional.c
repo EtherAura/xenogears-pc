@@ -41,6 +41,7 @@ static int cacheCount;
 typedef struct {
     int active, disc, clip, frame, baseLba, sourceClip;
     int sourceLba, sourceSectors, audio, japanese;
+    int ownPictures; /* clipOwnPictures: 1 the disc's movie has pictures of its own (subtitles in the picture) */
 } RegionalMovie;
 static RegionalMovie movie;
 
@@ -57,8 +58,15 @@ static int rawUser(CdDisc* image, int lba, uint8_t* out, int size) {
     }
     return 1;
 }
+/* drive.c (weak: the regional test links without it): the running disc's tables as its check reads them. */
+extern int driveImageIndex(uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_DIRECTORY_BYTES]) __attribute__((weak));
 static int tables(CdDisc* image, uint8_t* table, uint16_t* dirs) {
     uint8_t raw[2048];
+    /* The drive's: where the game finds its files (Megera's Russian keeps its table in its executable only) */
+    if (image==NULL && driveImageIndex && driveImageIndex(table,raw)) {
+        for (int i=0;i<61;i++) dirs[i]=(uint16_t)le16(raw+2*i);
+        return 1;
+    }
     if (!rawUser(image,24,table,32768) || !rawUser(image,40,raw,122)) return 0;
     for (int i=0;i<61;i++) dirs[i]=(uint16_t)le16(raw+2*i);
     return 1;
@@ -290,6 +298,95 @@ static int movieSourceFrame(int disc, int clip, int frame) {
     if (clip==11) return frame+2900;
     return frame;
 }
+/* The release's movies as the port knows them (no bytes of theirs): per release (0 US, 1 Japanese), disc and clip,
+ * its sectors and the CRC-32 of its picture sectors' user data (STR frame header 60 01 01 80) at every 32nd sector,
+ * measured on the four retail discs. */
+static const struct { unsigned char japanese, disc, clip; int sectors; uint32_t crc; } releaseClips[] = {
+    {0, 1, 0, 784, 0xae6f30bd},
+    {0, 1, 1, 3880, 0xa0f31352},
+    {0, 1, 2, 3720, 0xb4bb2b7f},
+    {0, 1, 3, 2630, 0x0ee844ec},
+    {0, 1, 4, 5688, 0x8c7f2a9f},
+    {0, 1, 5, 6168, 0x2b121c7c},
+    {0, 1, 6, 3030, 0x27f0de98},
+    {0, 1, 7, 10696, 0xcb3e1fea},
+    {0, 1, 8, 8944, 0xaaa3087c},
+    {0, 1, 9, 5312, 0xf544edd9},
+    {0, 1, 10, 1272, 0x54161785},
+    {0, 1, 11, 984, 0x16b86cd4},
+    {0, 1, 12, 984, 0x07d25f1a},
+    {0, 1, 13, 44784, 0x62e7edf2},
+    {0, 1, 14, 5780, 0x714ffea2},
+    {0, 1, 15, 1408, 0x16559055},
+    {0, 1, 16, 2456, 0xc4e09018},
+    {0, 2, 0, 67392, 0x448a4dc3},
+    {0, 2, 1, 5072, 0x2b8622a1},
+    {0, 2, 2, 1592, 0x2def476f},
+    {0, 2, 3, 5472, 0xa33abcd0},
+    {0, 2, 4, 38128, 0x5e90e20e},
+    {0, 2, 5, 2616, 0x26fb6142},
+    {0, 2, 6, 26544, 0xa5777e29},
+    {0, 2, 7, 2456, 0xc4e09018},
+    {0, 2, 8, 9064, 0x673c91f5},
+    {0, 2, 9, 2368, 0xd39c6a3a},
+    {0, 2, 10, 5552, 0xae987125},
+    {0, 2, 11, 6576, 0x1574b590},
+    {1, 1, 0, 784, 0xae6f30bd},
+    {1, 1, 1, 3848, 0xa0f31352},
+    {1, 1, 2, 3744, 0xb4bb2b7f},
+    {1, 1, 3, 2630, 0x0ee844ec},
+    {1, 1, 4, 5688, 0x8c7f2a9f},
+    {1, 1, 5, 6100, 0x2b121c7c},
+    {1, 1, 6, 3072, 0x27f0de98},
+    {1, 1, 7, 10672, 0xcb3e1fea},
+    {1, 1, 8, 8920, 0xaaa3087c},
+    {1, 1, 9, 5280, 0xf544edd9},
+    {1, 1, 10, 1272, 0x54161785},
+    {1, 1, 11, 984, 0x16b86cd4},
+    {1, 1, 12, 984, 0x07d25f1a},
+    {1, 1, 13, 44736, 0x690a3ffa},
+    {1, 1, 14, 5780, 0x714ffea2},
+    {1, 1, 15, 1408, 0x16559055},
+    {1, 1, 16, 2456, 0xc4e09018},
+    {1, 2, 0, 67368, 0xd8f2b59d},
+    {1, 2, 1, 5072, 0x2b8622a1},
+    {1, 2, 2, 1592, 0x2def476f},
+    {1, 2, 3, 5472, 0xa33abcd0},
+    {1, 2, 4, 38424, 0x5e90e20e},
+    {1, 2, 5, 2616, 0x26fb6142},
+    {1, 2, 6, 67368, 0xa29e404d},
+    {1, 2, 7, 2456, 0xc4e09018},
+};
+/* Whether the running disc's clip has pictures of its own: 1 (a translation subtitled it in the picture: German,
+ * Spanish and Italian with their movie patches, Atelier's French opening), 0 the release's, -1 not known. A
+ * translation's subtitles change the frames they show on, so they change some of the sampled sectors (a subtitle
+ * stays a second or more, 150 sectors and up). Remembered until the drive's disc changes. */
+extern int cdDiscSectorCount(void) __attribute__((weak)); /* drive.c (weak: the regional test links without it) */
+static int clipOwnPictures(int japanese, int disc, int clip, int lba, int sectors) {
+    static signed char known[2][2][32];
+    static int knownFor;
+    int discSectors=cdDiscSectorCount ? cdDiscSectorCount() : 0;
+    if (knownFor!=discSectors) { memset(known,0,sizeof known); knownFor=discSectors; }
+    if (disc<1 || disc>2 || clip<0 || clip>=32) return -1;
+    signed char* k=&known[japanese!=0][disc-1][clip];
+    if (*k) return *k>0 ? 1 : *k==-1 ? 0 : -1;
+    int found=-1;
+    for (int i=0;found<0 && i<(int)SDL_arraysize(releaseClips);i++)
+        if (releaseClips[i].japanese==(japanese!=0) && releaseClips[i].disc==disc && releaseClips[i].clip==clip) found=i;
+    if (found<0) { *k=-2; return -1; }
+    int own=sectors!=releaseClips[found].sectors;
+    uint32_t crc=0;
+    uint8_t raw[2352];
+    for (int s=0;!own && s<sectors;s+=32) {
+        if (!cdReadRawSector(lba+s,raw)) { *k=-2; return -1; }
+        if (raw[24]==0x60 && raw[25]==0x01 && raw[26]==0x01 && raw[27]==0x80) crc=SDL_crc32(crc,raw+24,2048);
+    }
+    if (!own) own=crc!=releaseClips[found].crc;
+    *k=own ? 1 : -1;
+    if (own) fprintf(stderr,"regional: disc %d cutscene %d has pictures of its own (subtitles in the picture?): "
+                     "no captions over it\n",disc,clip);
+    return own;
+}
 void regionalMovieBegin(int lba) {
     regionalMovieEnd();
     uint8_t table[32768]; uint16_t dirs[61];
@@ -302,6 +399,7 @@ void regionalMovieBegin(int lba) {
         int index=first+1+clip, begin=entryLba(table,index), sectors=entrySize(table,index)/2336;
         if (lba<begin || lba>=begin+sectors) continue;
         movie.active=1; movie.japanese=cdDiscIsJapanese(); movie.disc=dirs[60]; movie.clip=clip; movie.baseLba=begin;
+        movie.ownPictures=clipOwnPictures(movie.japanese,movie.disc,clip,begin,sectors);
         movie.sourceClip=movie.disc==2 && clip>=8 ? 6 : clip;
 #if !VERSION_JP
         if (!cdDiscIsJapanese() && regionalMovieEnabled() && !(movie.disc==2 && clip==6)) {
@@ -317,7 +415,8 @@ void regionalMovieBegin(int lba) {
             }
         }
 #endif
-        fprintf(stderr,"regional: disc %d cutscene %d (%s audio)\n",movie.disc,clip,movie.audio?"Japanese":"original");
+        fprintf(stderr,"regional: disc %d cutscene %d (%s audio%s)\n",movie.disc,clip,movie.audio?"Japanese":"original",
+                movie.ownPictures==1 ? ", the disc's own pictures" : "");
         if (movieVideoBegin) movieVideoBegin(movie.disc,clip,begin,sectors,count);
         break;
     }
@@ -506,6 +605,7 @@ static RegionalPackCaption packCaption;
 void regionalSetPackCaptionReader(RegionalPackCaption reader) { packCaption = reader; }
 const char* regionalSubtitle(void) {
     if (pwSubsMovie && pwSubsMovie()) return NULL; /* not two subtitle tracks */
+    if (movie.ownPictures==1) return NULL; /* the disc's own subtitles in the picture */
     return regionalCaptionWith(regionalSubtitlesEnabled(),regionalSoundCaptions());
 }
 const char* regionalCaption(int track) { return regionalCaptionWith(track,0); }

@@ -14080,12 +14080,8 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 #, c-format
-msgid ""
-"This disc is %s. A translation usually looks best chosen under Game text "
-"language while the game starts from your unpatched discs."
-msgstr ""
-"Este disco é %s. Uma tradução costuma ficar melhor quando é escolhida em "
-"Idioma do texto do jogo e o jogo arranca a partir dos seus discos sem patch."
+msgid "This disc is %s. The game shows its text, with movie subtitles in its language where its movies have none of their own."
+msgstr "Este disco é %s. O jogo mostra o texto dele, com legendas dos vídeos na língua dele onde os vídeos não têm legendas próprias."
 
 #: port/src/ui/sections.cpp
 msgid ""

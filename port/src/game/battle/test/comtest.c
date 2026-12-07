@@ -31,7 +31,8 @@ int pcComLevel(void) { return comLevel; }
 int pcComShow(void) { return 0; }
 int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
 sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) { (void)entity; (void)gear; return NULL; }
-int pcVersusPartyCanExitGear(int slot) { (void)slot; return 0; }
+static int canExitGear; /* a versus battle with Allow dismounting (the Special's place is the dismount's) */
+int pcVersusPartyCanExitGear(int slot) { (void)slot; return canExitGear; }
 u8 pcBattleCharacter(u32 entity) { return (u8)entity; }
 unsigned int hwVSyncCount(void) { return 0; }
 void battleSoundEffect2(u8 id) { (void)id; }
@@ -94,11 +95,15 @@ u16 characterIdToTargetBitmask(u8 i) { return (u16)(1u << i); }
 u16 bitmaskCharacterCheck(u16 mask, u8 i) { return (u16)(mask & (1u << i)); }
 u16 bitmaskCharacterCheckReverse(u16 a, u8 b) { return (u16)(a & (0x8000u >> b)); }
 u8 selectNewSlotByDirection(u8 inputSlot, u8 direction) { (void)direction; return inputSlot; }
-s32 isGearComboAttackAvailable(s32 cmd, u8 entity) { (void)cmd; (void)entity; return 0; }
+s32 isGearComboAttackAvailable(s32 cmd, u8 entity) { (void)cmd; (void)entity; return 1; } /* every Gear attack is open */
 
 #define B_RIGHT 0
 #define B_DOWN 1
 #define B_LEFT 2
+#define B_UP 3
+#define B_CROSS 4
+#define B_TRIANGLE 6
+#define B_SQUARE 7
 #define B_NONE 8
 #define C_TRIANGLE 0
 #define C_SQUARE 1
@@ -130,6 +135,9 @@ static void reset(int level) {
     memset(&var1, 0, sizeof var1);
     memset(&var2, 0, sizeof var2);
     memset(battlePartyCharacterIds, 0, sizeof battlePartyCharacterIds);
+    memset(&D_800D2C0A, 0, sizeof D_800D2C0A);
+    memset(gearDeathblowAbilityIds, 0, sizeof gearDeathblowAbilityIds);
+    canExitGear = 0;
     memset(logLines, 0, sizeof logLines);
     logCount = 0;
     randCount = randAt = 0;
@@ -292,11 +300,138 @@ static int defend(void) {
     CHECK(logHas("COM: entity 0 plans to defend"));
     return 0;
 }
+
+/* ---- in a Gear (xg-9rjj.10): entity 0 in its Gear, ally 1 and opponent 3 on foot ---- */
+
+#define LEVEL_HARD 2
+#define GEAR_SPECIAL 37         /* a Gear's four Specials in its command rows */
+#define GEAR_EFFECT_REPAIR 4    /* HP by the row's power */
+#define F_ENEMIES 0x1000
+#define BOOSTED 0x8000
+
+/* Entity 0 in its Gear, with these HP and fuel; its attacks of 1, 2, 3 AP cost 10, 20, 30 fuel. */
+static void gear(int hp, int maxHp, int fuel, int maxFuel) {
+    GameStateGear* g = &battleEntities.m0_entities[0].mA4_gear;
+    apConfigArray[0].m1_gearState = 1;
+    g->m60_hp = hp;
+    g->m64_maxHp = maxHp;
+    g->m38_fuel = (u16)fuel;
+    g->m3A_maxFuel = (u16)maxFuel;
+    D_800D2C0A.m0_fuelCosts[1] = 10;
+    D_800D2C0A.m0_fuelCosts[2] = 20;
+    D_800D2C0A.m0_fuelCosts[3] = 30;
+}
+
+/* Special 0 learned: a repair of its own side, 20 fuel. */
+static void repairSpecial(void) {
+    sBattle800CDD40Sub* row = &battleEntities.m2228_mechaBattleStats[0][GEAR_SPECIAL];
+    gameState.m16C0_abilities[0].m1A_unlockedGearAbilities = 0x8000;
+    row->m0_flags = F_SELF;
+    row->m16_effectType = GEAR_EFFECT_REPAIR;
+    row->m11_power = 10;
+    row->m24_fuelCost = 20;
+}
+
+/* (a) Gear HP 30 of 100 at Normal: the repair Special; where the Special's place is the dismount's, none. */
+static int gearRepair(void) {
+    reset(LEVEL_NORMAL);
+    gear(30, 100, 50, 100);
+    repairSpecial();
+    CHECK(firstPress() == B_UP);
+    CHECK(logHas("COM: entity 0 plans a Special"));
+    CHECK(logHas("COM: Special 0"));
+
+    reset(LEVEL_NORMAL);
+    gear(30, 100, 50, 100);
+    repairSpecial();
+    canExitGear = 1;
+    CHECK(firstPress() == B_RIGHT);
+    CHECK(!logHas("plans a Special"));
+    CHECK(!logHas("COM: Special"));
+    CHECK(logHas("COM: entity 0 plans an attack"));
+
+    /* comparison: the same Special aimed at the other side is not a repair */
+    reset(LEVEL_NORMAL);
+    gear(30, 100, 50, 100);
+    repairSpecial();
+    battleEntities.m2228_mechaBattleStats[0][GEAR_SPECIAL].m0_flags = F_ENEMIES;
+    CHECK(firstPress() == B_RIGHT);
+    CHECK(!logHas("COM: Special"));
+    return 0;
+}
+
+/* (b) Hard, HP full: the Booster with 70 of 100 fuel; not with 50, nor while it is on. */
+static int gearBooster(void) {
+    reset(LEVEL_HARD);
+    gear(100, 100, 70, 100);
+    CHECK(firstPress() == B_RIGHT);
+    CHECK(logHas("COM: entity 0 plans the Booster"));
+
+    reset(LEVEL_HARD);
+    gear(100, 100, 50, 100);
+    CHECK(firstPress() == B_RIGHT);
+    CHECK(!logHas("the Booster"));
+    CHECK(logHas("COM: entity 0 plans an attack"));
+
+    reset(LEVEL_HARD);
+    gear(100, 100, 70, 100);
+    battleEntities.m0_entities[0].mA4_gear.m80_statusFlags2 = BOOSTED;
+    CHECK(firstPress() == B_RIGHT);
+    CHECK(!logHas("the Booster"));
+    CHECK(logHas("COM: entity 0 plans an attack"));
+    return 0;
+}
+
+/* (c) Fuel below every attack's cost and no damage Ether: Charge (left on the ring); fuel for one: attack. */
+static int gearCharge(void) {
+    reset(LEVEL_NORMAL);
+    gear(100, 100, 5, 100);
+    CHECK(firstPress() == B_LEFT);
+    CHECK(logHas("COM: entity 0 plans to defend"));
+
+    reset(LEVEL_NORMAL);
+    gear(100, 100, 30, 100);
+    CHECK(firstPress() == B_RIGHT);
+    CHECK(logHas("COM: entity 0 plans an attack"));
+    return 0;
+}
+
+/* (d) Attack level 2 and a learned Deathblow for a 2 AP attack then a 3 AP one (35 fuel after the first): on
+ * the target menu, its target confirmed, the first attack is Square, which lets the Deathblow follow. */
+static void deathblowReady(int level, int fuel, int learned) {
+    reset(level);
+    gear(100, 100, fuel, 100);
+    D_800D2C0A.m2A_mode = 2;
+    D_800D2C0A.m0_fuelCosts[2 * 3 + 3] = 15;
+    gearDeathblowAbilityIds[2 * 3 + 3 - 1] = 4;
+    if (learned) {
+        gameState.m16C0_abilities[0].m0_unlockedAbilitiesBitField[2] = 0x8000 >> 4;
+    }
+    battleVar2->m2DD_currentActiveBattleMenu = 0x19; /* M_GEAR_TARGET */
+    battleVar2->m2E9_targetConfirmed = 1;
+}
+
+static int gearDeathblow(void) {
+    deathblowReady(LEVEL_NORMAL, 100, 1);
+    CHECK(firstPress() == B_SQUARE);
+    CHECK(logHas("COM: entity 0 plans an attack"));
+
+    deathblowReady(LEVEL_EASY, 100, 1); /* Easy: the strongest */
+    CHECK(firstPress() == B_CROSS);
+
+    deathblowReady(LEVEL_NORMAL, 100, 0); /* not learned */
+    CHECK(firstPress() == B_CROSS);
+
+    deathblowReady(LEVEL_NORMAL, 30, 1); /* 30 fuel: 10 after Square, the Deathblow's 15 not paid */
+    CHECK(firstPress() == B_CROSS);
+    return 0;
+}
 #endif
 
 int main(void) {
 #ifndef _WIN32
-    if (revive() || heal() || selfOnly() || combo() || defend()) {
+    if (revive() || heal() || selfOnly() || combo() || defend() || gearRepair() || gearBooster() || gearCharge() ||
+        gearDeathblow()) {
         return 1;
     }
 #endif

@@ -366,7 +366,8 @@ int main(int argc, char** argv) {
                   !strcmp(info[0].region, "US") && !info[0].atelierFrench && !info[0].perfectWorks);
             /* Its executable keeps the file table the game reads through (the sectors' is the release's) */
             CHECK(cdVerifyImage(argv[i] + 3, &info[0], why, sizeof why) && info[0].megeraRussian &&
-                  !strcmp(info[0].exe, "XENOGEAR.EXE") && info[0].mod != NULL && !info[0].modPlays);
+                  !strcmp(info[0].exe, "XENOGEAR.EXE") && info[0].mod != NULL && !info[0].modPlays &&
+                  info[0].language != NULL && !strcmp(info[0].language, "ru"));
             uint8_t* table = malloc(CD_FILE_TABLE_BYTES);
             uint8_t* index = malloc(CD_FILE_TABLE_BYTES + CD_DIRECTORY_BYTES);
             uint8_t dirs[CD_EXE_DIRECTORY_BYTES];
@@ -393,6 +394,9 @@ int main(int argc, char** argv) {
         CHECK(cdVerifyImage(path, &info[0], why, sizeof why) && info[0].mod != NULL &&
               (pw ? info[0].perfectWorks : j2c ? info[0].j2cChinese : undub ? !info[0].atelierFrench
                                                                              : info[0].atelierFrench));
+        /* The language a translation's discs set the game's text and captions to (gametext.h gameTextFollowDisc) */
+        const char* language = pw ? NULL : j2c ? "zh-Hans" : undub ? "en" : "fr";
+        CHECK(language ? info[0].language != NULL && !strcmp(info[0].language, language) : info[0].language == NULL);
         if (j2c) {
             /* Disc 1 boots the patch's menu, which loads the game from OMEGA___.__; both discs' executables point
              * the font (01/06) at the patch's own, their sectors at the release's (xg-fnkw). */

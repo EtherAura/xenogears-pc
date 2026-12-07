@@ -485,6 +485,9 @@ static int load(const char* image, int apply, char* why, size_t size) {
         snprintf(found.mod, sizeof found.mod, "%s", info.mod);
         found.modPlays = info.modPlays;
     }
+    if (info.language != NULL) {
+        snprintf(found.language, sizeof found.language, "%s", info.language);
+    }
     for (int i = 0; ok && i < portModuleCount; i++) {
         const PortModuleData* m = &portModuleData[i];
         const PortSrcData* src = &portSrcData[i];

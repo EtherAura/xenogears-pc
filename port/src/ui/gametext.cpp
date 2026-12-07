@@ -21,6 +21,7 @@ extern "C" {
 #include "cd/movievideo.h"
 #include "cd/regional.h"
 #include "cd/verify.h"
+#include "system/gamedata.h"
 #include "system/gametext.h"
 #include "system/settings.h"
 }
@@ -152,6 +153,25 @@ int otherDiscsBeside(const char* startingImage) {
     return mask;
 }
 
+// The disc's own text, by its name: a translation's when its discs start the game (or are chosen to, in the setup
+// wizard: `startingImage`), else the release's language (`release`).
+std::string discTextName(const char* startingImage, const char* release) {
+    if (startingImage != nullptr) {
+        static std::string path, name;
+        if (path != startingImage) {
+            path = startingImage;
+            CdImageInfo info;
+            char why[256];
+            name = cdVerifyImage(startingImage, &info, why, sizeof why) && info.mod != nullptr && info.language != nullptr
+                       ? info.mod
+                       : "";
+        }
+        return name.empty() ? release : name;
+    }
+    const PortDataReport* r = portDataReport();
+    return r->language[0] && r->mod[0] ? r->mod : release;
+}
+
 // In the setup wizard (`startingImage`: the image the game will start from) the row has no keys, the other
 // release is offered when its discs are beside that image, and so are the translations `found` in the disc
 // folder and Another translation... (`*entering`).
@@ -160,7 +180,8 @@ void languageSelector(const char* startingImage = nullptr, const std::vector<Fou
     const bool wizard = startingImage != nullptr;
     if (!opt::row("Game text language", wizard ? nullptr : "text_dialogue text_battle text_menus text_names")) return;
     const bool us = !strcmp(gameTextOtherRegion(), "JP");
-    const char* native = us ? tr("English") : tr("Japanese");
+    const std::string nativeName = discTextName(startingImage, us ? tr("English") : tr("Japanese"));
+    const char* native = nativeName.c_str();
     const char* other = us ? tr("Japanese") : tr("English");
     const int source = gameTextLanguage();
     auto current = currentPair();

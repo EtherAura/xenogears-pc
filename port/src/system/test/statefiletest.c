@@ -289,7 +289,7 @@ static void multiblockBodyCheck(const char* path, const StateHeader* h, const ui
     free(body);
 }
 
-static void storedBodyCheck(const char* path, const StateHeader* h, const uint8_t* thumb) {
+static void storedBodyCheck(const char* path, const char* base, const StateHeader* h, const uint8_t* thumb) {
     uint8_t payload[128], body[144];
     for (size_t i = 0; i < sizeof payload; i++) payload[i] = (uint8_t)(128 + i);
     /* The full chunk has no repeated four-byte window, so packing cannot save space. */
@@ -323,12 +323,70 @@ static void storedBodyCheck(const char* path, const StateHeader* h, const uint8_
             CHECK(memcmp(block + BLOCK_HEADER_SIZE, body, bodySize) == 0);
         }
     }
-    SDL_free(file);
 
     uint8_t* back = NULL;
     CHECK(stateFileRead(path, &read, &back, why, sizeof why) && back != NULL &&
           read.bodySize == bodySize && read.bodyHash == header.bodyHash && memcmp(back, body, bodySize) == 0);
     free(back);
+
+    /* An ordinary slot with one changed body byte: header, lengths and thumbnail as written, the
+     * stored block's byte 10 flipped, so only the body's hash disagrees. The load is refused as
+     * damaged; the image is read but not trusted, and its body refused the same way. */
+    if (file != NULL && fileSize >= HEADER_SIZE) {
+        size_t thumbPacked = le32(file + THUMB_PACKED_OFFSET);
+        size_t damagedAt = HEADER_SIZE + thumbPacked + BLOCK_HEADER_SIZE + 10;
+        /* the byte is inside the stored body, past the block header, and the file is whole */
+        CHECK(thumbPacked <= fileSize - HEADER_SIZE && 10 < bodySize &&
+              damagedAt < HEADER_SIZE + thumbPacked + BLOCK_HEADER_SIZE + bodySize && damagedAt < fileSize);
+        if (damagedAt < fileSize && 10 < bodySize) {
+            char damagedPath[1100];
+            snprintf(damagedPath, sizeof damagedPath, "%s-damaged.xgs", base);
+            CHECK(file[damagedAt] == body[10]);
+            file[damagedAt] ^= 0x5A;
+            put(damagedPath, file, fileSize);
+            file[damagedAt] ^= 0x5A;
+
+            size_t damagedSize = 0;
+            uint8_t* damaged = SDL_LoadFile(damagedPath, &damagedSize);
+            CHECK(damaged != NULL && damagedSize == fileSize);
+            if (damaged != NULL && damagedSize == fileSize) {
+                /* the header, the block's lengths and the thumbnail unchanged; only that byte differs */
+                CHECK(memcmp(damaged, file, damagedAt) == 0 && damaged[damagedAt] != file[damagedAt] &&
+                      memcmp(damaged + damagedAt + 1, file + damagedAt + 1, fileSize - damagedAt - 1) == 0);
+            }
+            SDL_free(damaged);
+
+            uint8_t sentinel;
+            back = &sentinel;
+            why[0] = 0;
+            CHECK(!stateFileRead(damagedPath, &read, &back, why, sizeof why));
+            CHECK(back == NULL);
+            CHECK(strcmp(why, "the file is damaged") == 0);
+            if (back != NULL && back != &sentinel) free(back);
+
+            StateFileImage image;
+            why[0] = 0;
+            int imageRead = stateFileImageRead(damagedPath, &image, why, sizeof why);
+            CHECK(imageRead == 1);
+            if (imageRead) {
+                CHECK(image.trusted == 0);
+                StateHeader imageHeader;
+                back = &sentinel;
+                why[0] = 0;
+                CHECK(!stateFileImageBody(&image, 0, &imageHeader, &back, why, sizeof why));
+                CHECK(back == NULL);
+                CHECK(strcmp(why, "the file is damaged") == 0);
+                if (back != NULL && back != &sentinel) free(back);
+                stateFileImageFree(&image);
+            }
+
+            StateHeader preview;
+            CHECK(stateFileReadHeader(damagedPath, &preview, NULL) == 1);
+            CHECK(strcmp(preview.label, header.label) == 0 && preview.bodySize == bodySize);
+            CHECK(SDL_RemovePath(damagedPath));
+        }
+    }
+    SDL_free(file);
 }
 
 /* A slot saved between safe points: h, thumb, body and portable are the safe point's state, as
@@ -981,7 +1039,7 @@ int main(int argc, char** argv) {
     SDL_free(file);
     macChecks(path, base, argv[0], &h, thumb, body);
     compressedBodyCheck(path, &h, thumb);
-    storedBodyCheck(path, &h, thumb);
+    storedBodyCheck(path, base, &h, thumb);
     multiblockBodyCheck(path, &h, thumb);
     previewOverwriteCheck(base, &h, thumb);
     heldImageCheck(base, &h, thumb);

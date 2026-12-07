@@ -32,6 +32,7 @@
 #include "cd/cd.h"
 #include "cd/regional.h"
 #include "system/gamedata.h"
+#include "system/gametext.h"
 #include "system/env.h"
 #include "system/cores.h"
 #include "system/gamestack.h"
@@ -252,7 +253,7 @@ static void noticeModifiedDisc(SDL_Window* window) {
  * with a modified disc's name when there is one (the corner's font is ASCII: F1's Current disc says it in the
  * player's language). */
 static void noticeCookedDisc(void) {
-    char text[700], note[64];
+    char text[700], note[96]; /* the corner keeps 63 bytes of it */
     if (!cdDiscCooked()) {
         return;
     }
@@ -488,6 +489,8 @@ int main(int argc, char** argv) {
     }
     noticeModifiedDisc(window);
     noticeCookedDisc();
+    /* A translation's discs: the game's text and the movie captions follow them (once; system/gametext.h) */
+    gameTextFollowDisc(portDataReport()->mod, portDataReport()->language);
     regionalInit();
     portModulesInit();
     kromInit(selected); /* the BIOS image's kanji font (system/krom.c, XG_BIOS) */

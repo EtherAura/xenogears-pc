@@ -11,6 +11,8 @@ typedef struct {
     int j2cChinese;    /* 737's Chinese patch of the JP discs (J2C 1.21) as a text source (its code slots masked) */
     int megeraRussian; /* Megera's Russian US discs (the file table its executable keeps; table is that one) */
     const char* mod;   /* the name of a known mod's edition (above), else NULL (xg-mrj.4.9) */
+    const char* language; /* a known translation's: its text's language (a caption track's code: fr, de, ..., en for an
+                           * undub of the English text), which the game's text and subtitles follow (gametext.h) */
     int modPlays;      /* that mod changes how the game plays, not only its text: netplay needs the same disc */
 } CdImageInfo;
 /* Read-only identity and file-table checks on an independently opened image.

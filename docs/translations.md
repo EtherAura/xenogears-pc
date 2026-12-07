@@ -154,6 +154,15 @@ pictures at the start do not show. RGR Studio's Russian, in Megera's edition,
 prints its lower case narrower and keeps its taller dialogue windows. Both
 need a download newer than v2026.12.06.0.
 
+In downloads newer than v2026.12.06.0, a translation's discs also set the
+language options when they start the game, or when you choose them in disc
+setup. **Game text language** then shows the translation's name. The movies
+get the port's own subtitles in the translation's language, translated from
+the Japanese script, except where the translation put subtitles into the
+picture. This happens the first time those discs are used, so a choice you
+make afterwards stays. Starting from other discs again restores your earlier
+choices.
+
 Online play works with a translation either way. Each player sees their own
 text, and players with different translations play together. A mod that
 changes the game itself, such as Perfect Works, plays online only against the

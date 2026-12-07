@@ -63,6 +63,11 @@ void gameTextSetSource(int category, int source, const char* pack); /* and setti
 /* Apply one choice to every category, word pictures and movie subtitles. */
 void gameTextSetLanguage(int source, const char* pack);
 int gameTextLanguage(void); /* source, or -1 for a custom combination */
+/* The game's discs are a translation's (cd/verify.h CdImageInfo: its name and language) or not (NULL): the first
+ * time a translation's start the game, or are chosen to, the game's text becomes the disc's and the movie captions
+ * its language's (shown where its movies have no subtitles of their own); later choices stay. Other discs give back
+ * the choices from before (settings disc_language, disc_language_saved). */
+void gameTextFollowDisc(const char* name, const char* language);
 int gameTextOtherDiscs(void); /* verified disc mask, refreshed when the selector opens */
 int gameTextPackHasMovies(void);
 const char* gameTextCategoryKey(int category); /* "dialogue", ... */

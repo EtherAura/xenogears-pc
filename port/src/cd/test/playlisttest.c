@@ -64,7 +64,8 @@ void quitShutdown(int gpu) { (void)gpu; }
 void quitNow(void) { abort(); }
 int cardCommand(int argc, char** argv) { (void)argc; (void)argv; abort(); }
 int portDataNotice(char* text, size_t size) { (void)text; (void)size; return 0; }
-const PortDataReport* portDataReport(void) { abort(); }
+void gameTextFollowDisc(const char* name, const char* language) { (void)name; (void)language; }
+const PortDataReport* portDataReport(void) { static PortDataReport none; return &none; } /* the release */
 const char* portDataRegionName(void) { abort(); }
 void presentShowNote(const char* text) { (void)text; }
 void gpuOverlayAdd(const GpuOverlay* overlay) { (void)overlay; }

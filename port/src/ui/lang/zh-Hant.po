@@ -12830,10 +12830,8 @@ msgstr "新遊戲從這片光碟開始。讀取另一片光碟的存檔時，會
 
 #: port/src/ui/sections.cpp
 #, c-format
-msgid ""
-"This disc is %s. A translation usually looks best chosen under Game text "
-"language while the game starts from your unpatched discs."
-msgstr "這片光碟是 %s。翻譯通常在「遊戲文字語言」中選擇、並讓遊戲從未套用修正檔的光碟啟動時，顯示效果最好。"
+msgid "This disc is %s. The game shows its text, with movie subtitles in its language where its movies have none of their own."
+msgstr "這張光碟是 %s。遊戲顯示它的文字，沒有自帶字幕的影片會顯示它的語言的字幕。"
 
 #: port/src/ui/sections.cpp
 msgid ""
