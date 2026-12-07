@@ -55,3 +55,7 @@ class StatecheckEngineTest(unittest.TestCase):
                 self.assertEqual(run.call_args.kwargs["env"].get("XG_ENGINE"), env.get("XG_ENGINE"))
                 self.assertNotIn("XG_ENGINE", os.environ)
             self.assertEqual(override, {"XG_ENGINE": "enhanced"})
+
+
+if __name__ == "__main__":
+    unittest.main()

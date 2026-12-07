@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <utility>
 #include <vector>
 
@@ -120,9 +121,11 @@ static void checkDecline() {
            "a later selection and frame should not repeat the declined Delete");
 }
 
-static void checkNewSave(bool slot8Filled, int expectedSlot, const char* step, int slot8SavedAt = 108) {
+static void checkNewSave(bool slot8Filled, int expectedSlot, const char* step, int slot8SavedAt = 108,
+                         std::initializer_list<int> emptySlots = {}, int startSelected = 2) {
     Fixture fixture;
     expect(fixture.selected == 2 && fixture.requests.empty(), "New save should start at slot 2 without requests");
+    fixture.selected = startSelected;
     constexpr int slotCount = 10;
     struct {
         bool filled;
@@ -133,15 +136,28 @@ static void checkNewSave(bool slot8Filled, int expectedSlot, const char* step, i
     }
     slots[4].savedAt = 10;
     slots[8] = {slot8Filled, slot8SavedAt};
+    for (int slot : emptySlots) {
+        slots[slot].filled = false;
+    }
 
     const NewStateSave newSave(slotCount, [&](int slot) { return slots[slot].filled; },
                               [&](int slot) { return slots[slot].savedAt; });
     expect(newSave.destination() == expectedSlot, step);
-    newSave.activate([&](int slot) { fixture.selected = slot; }, [&](int slot) {
-        expect(fixture.selected == slot, "New save should select the destination before requesting Save");
-        expect(fixture.selected == expectedSlot, step);
-        fixture.requests.emplace_back(StateSlotAction::Save, slot);
-    });
+    std::vector<std::pair<char, int>> calls;
+    newSave.activate(
+        [&](int slot) {
+            calls.emplace_back('L', slot);
+            fixture.selected = slot;
+        },
+        [&](int slot) {
+            calls.emplace_back('S', slot);
+            expect(fixture.selected == slot, "New save should select the destination before requesting Save");
+            expect(fixture.selected == expectedSlot, step);
+            fixture.requests.emplace_back(StateSlotAction::Save, slot);
+        });
+    expect(calls.size() == 2 && calls[0] == std::make_pair('L', expectedSlot) &&
+               calls[1] == std::make_pair('S', expectedSlot),
+           "New save should select its destination once, then save it once");
     expect(fixture.selected == expectedSlot, "New save should leave its destination selected");
     expect(fixture.requests.size() == 1 &&
                fixture.requests.front() == std::make_pair(StateSlotAction::Save, expectedSlot),
@@ -179,6 +195,9 @@ int main() {
     checkNewSave(false, 8, "New save should request the empty slot 8 exactly once");
     checkNewSave(true, 4, "New save should request the oldest slot 4 exactly once");
     checkNewSave(true, 4, "New save should request the lower-numbered tied slot 4 exactly once", 10);
+    // Slots 3 and 9 empty, slot 4 the oldest, slot 9 selected: the first empty
+    // slot wins over the last empty one, the selected one and the oldest one.
+    checkNewSave(true, 3, "New save should request the first empty slot 3, not 9 or 4, exactly once", 108, {3, 9}, 9);
     checkUndoLastSave();
     checkDisabledUndoLastSave(0, true, true, "Undo should require an original slot");
     checkDisabledUndoLastSave(4, false, true, "Undo should require known metadata");
