@@ -74,6 +74,90 @@ class HeapSizesTests(unittest.TestCase):
         self.assertEqual((by_line[4]["kind"], by_line[4]["lits"]), ("literal", [24]))
         self.assertEqual((by_line[5]["kind"], by_line[5]["lits"]), ("sizeof", []))
 
+    def test_analyse_skips_allocation_inside_included_header(self):
+        header = (
+            "void *allocateHeap(unsigned long size);\n"
+            "static inline void *header_alloc(void) { return allocateHeap(0x30); }\n"
+        )
+        source = (
+            '#include "synthetic_heap.h"\n'
+            "\n"
+            "/* Synthetic caller for the header-skip test. */\n"
+            "void sample(void) {\n"
+            "    allocateHeap(0x10);\n"
+            "}\n"
+        )
+        path = Path("synthetic_heap.c")
+        header_name = "synthetic_heap.h"
+        header_offset = header.index("allocateHeap(0x30)")
+        source_offset = source.index("allocateHeap(0x10)")
+        source_line = source.count("\n", 0, source_offset) + 1
+        # The fixture's premise: read as a C offset, the header call lands on another real C line.
+        misread_line = source.count("\n", 0, header_offset) + 1
+        self.assertLess(header_offset, len(source))
+        self.assertNotEqual(misread_line, source_line)
+        self.assertTrue(source.splitlines()[misread_line - 1].strip())
+
+        def allocation_call(offset, value):
+            # Clang omits 'file' when it matches the previous location, so neither call names one.
+            return {
+                "kind": "CallExpr",
+                "range": {"begin": {"offset": offset}},
+                "inner": [
+                    {
+                        "kind": "DeclRefExpr",
+                        "referencedDecl": {"kind": "FunctionDecl", "id": "0x1", "name": "allocateHeap"},
+                    },
+                    {"kind": "IntegerLiteral", "value": str(value)},
+                ],
+            }
+
+        ast = {
+            "kind": "TranslationUnitDecl",
+            "inner": [
+                {
+                    "kind": "FunctionDecl",
+                    "name": "header_alloc",
+                    "loc": {
+                        "offset": header.index("header_alloc"),
+                        "file": header_name,
+                        "includedFrom": {"file": str(path)},
+                    },
+                    "range": {"begin": {"offset": header.index("static")}},
+                    "inner": [{
+                        "kind": "CompoundStmt",
+                        "inner": [allocation_call(header_offset, 0x30)],
+                    }],
+                },
+                {
+                    "kind": "FunctionDecl",
+                    "name": "sample",
+                    "loc": {"offset": source.index("sample"), "file": str(path)},
+                    "range": {"begin": {"offset": source.index("void sample")}},
+                    "inner": [{
+                        "kind": "CompoundStmt",
+                        "inner": [allocation_call(source_offset, 0x10)],
+                    }],
+                },
+            ],
+        }
+        result = subprocess.CompletedProcess([], 0, stdout=json.dumps(ast), stderr="")
+        with tempfile.TemporaryDirectory(dir=heapsizes.ROOT) as tmp:
+            root = Path(tmp)
+            (root / path).write_text(source, encoding="utf-8")
+            (root / header_name).write_text(header, encoding="utf-8")
+            with (
+                mock.patch.object(heapsizes, "ROOT", root),
+                mock.patch.object(heapsizes.subprocess, "run", return_value=result) as run,
+            ):
+                sites, _ = heapsizes.analyse(path, "us", "clang", heapsizes.BASE_CALLS)
+
+        run.assert_called_once()
+        self.assertEqual(
+            [(site["file"], site["line"], site["kind"], site["lits"], site["src"]) for site in sites],
+            [(str(path), source_line, "literal", [16], "allocateHeap(0x10);")],
+        )
+
     def test_default_report_lists_only_literal_allocation_that_grows(self):
         path = Path("synthetic_heap.c")
 

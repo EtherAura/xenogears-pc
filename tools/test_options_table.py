@@ -181,6 +181,9 @@ struct RestoreCall {
     std::string basename;
 };
 static std::vector<RestoreCall> restoreCalls;
+// What the synthetic cardRestoreBackup answers, and how many times the menu listed backups.
+static bool restoreSucceeds = true;
+static int backupListCalls;
 // The Default image probe: cardSetSlot succeeds and the card lists two synthetic saves,
 // named OLD-... before a successful insert and NEW-... after it.
 static bool cardDefaultProbe;
@@ -490,6 +493,7 @@ int cardListBackups(int slot, CardBackup* out, int max) {
         {"slot1-latest.mcd", "slot1-older.mcd"},
         {"slot2-latest.mcd", "slot2-older.mcd"},
     };
+    ++backupListCalls;
     if (!cards[slot].present) return 0;
     const int count = max < 2 ? max : 2;
     for (int i = 0; i < count; ++i) {
@@ -500,8 +504,8 @@ int cardListBackups(int slot, CardBackup* out, int max) {
 }
 int cardRestoreBackup(int slot, const char* name, char* err, size_t errSize) {
     restoreCalls.push_back({slot, name});
-    snprintf(err, errSize, "Synthetic restore");
-    return 1;
+    snprintf(err, errSize, "%s", restoreSucceeds ? "Synthetic restore" : "Synthetic restore failed");
+    return restoreSucceeds ? 1 : 0;
 }
 int cardSetSlot(int slot, const char* path, char* msg, size_t msgSize) {
     if (!cardDefaultProbe) return 0;
@@ -851,6 +855,47 @@ static void cardRestoreProbe(CardRestoreCase kind) {
         printf("card_restore\t%d\t%s\n", call.slot, call.basename.c_str());
 }
 
+// A confirmed restore that succeeds or fails, then the frames after it. The list count is taken
+// after the pick, so the first listing of Slot 2's backups cannot count as a refresh.
+static void cardRestoreOutcomeProbe(bool succeeds) {
+    using namespace menu;
+    seedCardProbe();
+    restoreSucceeds = succeeds;
+    recordCardText = true;
+    static int listsAtPick;
+    auto frame = [](const char* phase, const char* click) {
+        cardClick = click;
+        cardText.clear();
+        opt::rowsNow.clear();
+        drawSection(CARDS);
+        bool okShown = false, failShown = false;
+        for (const auto& text : cardText) {
+            okShown |= text == "Synthetic restore";
+            failShown |= text == "Synthetic restore failed";
+        }
+        printf("card_outcome_frame\t%s\t%d\t%d\t%zu\t%d\t%d\t%d\t%d\n", phase, cardClick == nullptr,
+               restorePopup, restoreCalls.size(), backupListCalls - listsAtPick, okShown, failShown,
+               cardMsg.error);
+        cardClick = nullptr;
+    };
+    frame("slot", "Slot 2");
+    frame("backup", "1 earlier");
+    listsAtPick = backupListCalls;
+    frame("opener", "Restore selected backup");
+    frame("confirm", "Restore whole card");
+    frame("after confirm", nullptr);
+    frame("next opener", "Restore selected backup");
+    if (!succeeds) {
+        // The retained pick restores the same backup again.
+        frame("retry confirm", "Restore whole card");
+        frame("after retry", nullptr);
+    }
+    cardProbe = false;
+    recordCardText = false;
+    for (const auto& call : restoreCalls)
+        printf("card_outcome_restore\t%d\t%s\n", call.slot, call.basename.c_str());
+}
+
 static int cardDefaultPickProbe() {
     using namespace menu;
     seedCardProbe();
@@ -989,6 +1034,14 @@ int main(int argc, char** argv) {
     }
     if (argc == 2 && strcmp(argv[1], "--card-restore-image") == 0) {
         cardRestoreProbe(RESTORE_IMAGE);
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--card-restore-ok") == 0) {
+        cardRestoreOutcomeProbe(true);
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--card-restore-fail") == 0) {
+        cardRestoreOutcomeProbe(false);
         return 0;
     }
     if (argc == 1) return subtitleProbe();
@@ -2163,6 +2216,43 @@ def card_restore_checks(exe: Path, work: Path, check) -> None:
     ] and calls == [["1", "slot2-older.mcd"]],
           "Memory cards: restore stays blocked while Slot 2's image differs from the one it opened "
           "with or the card is out, then confirms once",
+          repr((frames, calls)))
+
+    def outcome(probe: str):
+        env = {"XG_SETTINGS": str(work / f"{probe}.ini"), "PATH": "/usr/bin:/bin"}
+        p = fx.run([exe, f"--{probe}"], 120, env=env)
+        if p.returncode != 0:
+            raise fx.Broken(f"{exe.parent.name} ({probe}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        return ([line[1:] for line in lines if line[0] == "card_outcome_frame"],
+                [line[1:] for line in lines if line[0] == "card_outcome_restore"])
+
+    # Each frame: phase, click consumed, popup open, cumulative restore calls, backup lists since the
+    # pick, the success text shown, the failure text shown, the card message is an error.
+    frames, calls = outcome("card-restore-ok")
+    check([f[:4] for f in frames[:2]] == [["slot", "1", "0", "0"], ["backup", "1", "0", "0"]]
+          and frames[2:] == [
+              ["opener", "1", "1", "0", "0", "0", "0", "0"],
+              ["confirm", "1", "0", "1", "0", "0", "0", "0"],
+              ["after confirm", "1", "0", "1", "1", "1", "0", "0"],
+              ["next opener", "0", "0", "1", "1", "1", "0", "0"],
+          ] and calls == [["1", "slot2-older.mcd"]],
+          "Memory cards: a successful Restore whole card lists Slot 2's backups again and clears the pick, "
+          "so Restore selected backup is disabled and opens nothing",
+          repr((frames, calls)))
+
+    frames, calls = outcome("card-restore-fail")
+    check([f[:4] for f in frames[:2]] == [["slot", "1", "0", "0"], ["backup", "1", "0", "0"]]
+          and frames[2:] == [
+              ["opener", "1", "1", "0", "0", "0", "0", "0"],
+              ["confirm", "1", "0", "1", "0", "0", "0", "1"],
+              ["after confirm", "1", "0", "1", "0", "0", "1", "1"],
+              ["next opener", "1", "1", "1", "0", "0", "1", "1"],
+              ["retry confirm", "1", "0", "2", "0", "0", "1", "1"],
+              ["after retry", "1", "0", "2", "0", "0", "1", "1"],
+          ] and calls == [["1", "slot2-older.mcd"], ["1", "slot2-older.mcd"]],
+          "Memory cards: a failed Restore whole card shows an error, lists no backups again and keeps the "
+          "pick, so Restore selected backup reopens the confirmation for the same backup",
           repr((frames, calls)))
 
 
