@@ -150,10 +150,14 @@ class FindTests(Fixture):
         }))
         self.cache.mkdir()
         (self.cache / PIN["file"]).write_bytes(GOOD)
+        # Both catalog entries have a valid cached archive (same SHA-256), so
+        # `path thing` must pick the named entry's file, not the first valid one.
+        (self.cache / "other-4.5.6.tar.gz").write_bytes(GOOD)
         for catalog, argv, expect in (
             (metadata, ["want", "thing"], f"thing-1.2.3.tar.gz {PIN['sha256']}\n"),
             (metadata, ["version", "thing"], "1.2.3\n"),
             (manifest, ["path", "thing", "--cache", str(self.cache)], f"{self.cache / PIN['file']}\n"),
+            (metadata, ["path", "thing", "--cache", str(self.cache)], f"{self.cache / PIN['file']}\n"),
         ):
             out = io.StringIO()
             with patch.object(D, "MANIFEST", catalog), redirect_stdout(out):
