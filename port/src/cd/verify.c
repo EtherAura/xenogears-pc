@@ -443,13 +443,16 @@ int cdFindImageBeside(const char* image, const char* region, int disc, char* out
                 continue;
             Names* list = namesIn(where);
             if (list == NULL) continue;
-            /* A folder without sheets: its raw images (as the setup's search, setup.c imagesIn). */
+            /* A folder without sheets: its raw images, .bin or a raw .iso/.img (as the setup's
+             * search, setup.c imagesIn); the verifier refuses a cooked one. */
             int cues = 0;
             for (int f = 0; f < list->count; f++) cues += endsWith(list->names[f], ".cue");
             for (int f = 0; f < list->count; f++) {
                 char path[4096], why[64];
                 CdImageInfo info;
-                if (!endsWith(list->names[f], cues ? ".cue" : ".bin") ||
+                const char* name = list->names[f];
+                int raw = endsWith(name, ".bin") || endsWith(name, ".iso") || endsWith(name, ".img");
+                if (!(cues ? endsWith(name, ".cue") : raw) ||
                     snprintf(path, sizeof path, "%s/%s", where, list->names[f]) >= (int)sizeof path)
                     continue;
                 if (pathIs(path, SDL_PATHTYPE_FILE) && cdVerifyImage(path, &info, why, sizeof why) &&

@@ -298,6 +298,52 @@ def run_raw_image_cases(work, exe):
     discover((cue, "US", 1), (encore, "US", 2), (raw_japanese, "JP", 1))
 
 
+def run_raw_beside_cases(work, exe):
+    """The other disc beside a chosen raw .iso/.img, found by desktop startup (cdFindImageBeside)
+    when no Disc 2 is saved: a raw image of the right region and disc, never a cooked one."""
+
+    def launch(path, region, other):
+        result = subprocess.run([str(exe), "launch", region, "", "auto", str(path)], cwd=work, timeout=10,
+                                capture_output=True, encoding="utf-8")
+        assert result.returncode == 0, result
+        assert result.stdout.splitlines()[:3] == ["startup 1, drive 1", f"first {path}", f"other {other}"], result
+
+    boots = {"US": ("SLUS_006.64", "SLUS_006.69"), "JP": ("SLPS_011.60", "SLPS_011.61")}
+    for case, (chosen, wanted) in enumerate((("opening.iso", "encore.iso"), ("opening.img", "encore.img"),
+                                            ("opening.ISO", "encore.Img"), ("opening.IMG", "encore.iSo"))):
+        for region, wrong in (("US", "JP"), ("JP", "US")):
+            images = work / f"raw beside {case} {region}" / "images"
+            images.mkdir(parents=True)
+            first = images / chosen
+            write_image(first, 1, boots[region][0])
+            # Ahead of it in name order: a cooked Disc 2, the other region's Disc 2 and another Disc 1.
+            write_cooked(images / "a cooked.iso", 80)
+            write_image(images / "b other region.img", 2, boots[wrong][1])
+            write_image(images / "c same disc.iso", 1, boots[region][0])
+            second = images / wanted
+            write_image(second, 2, boots[region][1])
+            launch(first, region, second)
+
+    # Cue sheets still take a folder alone, and a .bin and an .iso are taken in name order.
+    images = work / "raw beside sheets" / "images"
+    images.mkdir(parents=True)
+    first = images / "opening.iso"
+    write_image(first, 1, "SLUS_006.64")
+    write_image(images / "a encore.iso", 2, "SLUS_006.69")
+    sheet = images / "z encore.cue"
+    sheet.write_text('FILE "z encore.bin" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n', encoding="ascii")
+    write_image(sheet.with_suffix(".bin"), 2, "SLUS_006.69")
+    launch(first, "US", sheet)
+    for earlier, later in (("a encore.bin", "b encore.img"), ("a encore.IMG", "b encore.bin")):
+        images = work / f"raw beside {earlier}" / "images"
+        images.mkdir(parents=True)
+        first = images / "opening.img"
+        write_image(first, 1, "SLUS_006.64")
+        write_image(images / later, 2, "SLUS_006.69")
+        write_image(images / earlier, 2, "SLUS_006.69")
+        launch(first, "US", images / earlier)
+
+
 def write_cooked(path, sectors):
     """An original cooked image: 2048-byte user data only, ISO volume descriptor and
     Xenogears identity where a cooked image keeps them."""
@@ -469,6 +515,7 @@ def main():
         run_cases(work, exe)
         run_discovery_cases(work, exe)
         run_raw_image_cases(work, exe)
+        run_raw_beside_cases(work, exe)
         run_image_diagnostic_cases(work, exe)
         run_discovery_refusal_cases(work, exe)
     print("CD playlist: production folder discovery, verification, desktop startup, drive selection and swap checks passed")

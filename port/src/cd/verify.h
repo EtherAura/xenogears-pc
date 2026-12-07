@@ -23,8 +23,9 @@ int cdVerifyPair(const char* first, const char* other, const char* region, CdIma
 int cdImageSibling(const char* path, char* out, size_t size);
 /* An image of `region`'s Disc `disc` beside `image`, whatever its name: its
  * folder, the folder above and the folders in that (a folder per disc); in
- * each folder its .cue sheets, or its raw .bin images where it has none; the
- * first in name order that verifies. 1 and its path in `out`, else 0. */
+ * each folder its .cue sheets, or its raw .bin, .iso and .img images (any
+ * case) where it has none; the first in name order that cdVerifyImage
+ * accepts (a cooked .iso/.img is not). 1 and its path in `out`, else 0. */
 int cdFindImageBeside(const char* image, const char* region, int disc, char* out, size_t size);
 /* Why a single image file (not a cue sheet) that cdVerifyImage refused is of no
  * use, told from its contents, for a message that names it (main.c). Quiet:

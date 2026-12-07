@@ -43,8 +43,21 @@ void setVar(s32 index, s32 value) {
 /* The synthetic display actor never requests a script stop. */
 void OP_STOP(void) { abort(); }
 
-/* The prompt is already printed and timed advancement is disabled. */
-int pcGameplayDialogueAuto(int context, int waiting, unsigned int now) { return 0; }
+/* The prompt is already printed and timed advancement is disabled. With
+ * autoEcho set (off by default), the stub records its waiting argument and
+ * returns it, as an auto-advance whose timer has already run out would. */
+static int autoEcho;
+static int autoCalls;
+static int autoWaiting;
+
+int pcGameplayDialogueAuto(int context, int waiting, unsigned int now) {
+    if (!autoEcho) {
+        return 0;
+    }
+    autoCalls++;
+    autoWaiting = waiting;
+    return waiting;
+}
 s32 __wrap_addDialogWindowsToOTSub2(DialogWindow18* text, u8* page) { return 0; }
 void __wrap_updateAndRenderTextForDialogWindow(DialogWindow18* text, void* ot, s32 odd) {
     for (int slot = 0; slot < 2; slot++) {
@@ -142,6 +155,89 @@ static int checkPriorityConfirmation(int frontSlot) {
     return 0;
 }
 
+/* Auto-advance with an expired timer: one window, its choice armed
+ * (cursorState 0) or a stopped page with no choice (cursorState -1). */
+static int checkAutoAdvance(s16 cursorState) {
+    enum { ownerId = 0, displayId = 1, displaySentinel = 0x7E, stopBit = 0x8 };
+    sFieldScriptEntity scripts[] = {
+        [ownerId] = { .m81_selectedMultichoiceLine = 0xFF },
+        [displayId] = { .m81_selectedMultichoiceLine = displaySentinel },
+    };
+    sFieldEntity actors[] = {
+        [ownerId] = { .m4C_scriptEntity = &scripts[ownerId] },
+        [displayId] = { .m4C_scriptEntity = &scripts[displayId] },
+    };
+    sFieldEntity* savedActors = fieldSceneState.m290_actorArray;
+    DialogWindow* window = &gDialogWindows[0];
+    OTag ot = 0;
+
+    fieldSceneState.m290_actorArray = actors;
+    dialogWindowsFrameCount = 0;
+    dialogWindowsFrameCount2 = 0;
+    g_frameOddOrEven = 0;
+    gDialogDrModes[0][0] = (DR_MODE){ 0 };
+    g_playTimeInVsync = 0;
+    g_padButtonForField = 0;
+    padButtonForDialogs = 0;
+    for (int slot = 0; slot < 4; slot++) {
+        gDialogWindows[slot] = (DialogWindow){ .m40E_state = -1, .m410_priority = 0xFFFF };
+    }
+    textVisits[0] = 0;
+    textVisits[1] = 0;
+    *window = (DialogWindow){
+        .m408_openAnimationCounter = 0,
+        .m410_priority = 0,
+        .m414_keepOpen = 1,
+        .m416_fieldActorId = ownerId,
+        .m418_actorId = displayId,
+        .m37C_cursor = {
+            .m0_state = cursorState,
+            .m2_startOfMultiChoice = 2,
+            .m4_numMaxMultiChoiceSelection = 2,
+            .m6_currentMultiChoiceSelection = 1,
+        },
+        .m18_text = { .m10_flags = 0xC, .m6B_stopReason = 1 },
+    };
+    CHECK(window->m40E_state == 0);
+    CHECK(window->m18_text.m10_flags & stopBit);
+
+    autoEcho = 1;
+    autoCalls = 0;
+    autoWaiting = -1;
+    addDialogWindowsToOT(&ot, 0);
+    int calls = autoCalls;
+    int waiting = autoWaiting;
+    autoEcho = 0;
+    autoCalls = 0;
+    autoWaiting = -1;
+    fieldSceneState.m290_actorArray = savedActors;
+
+    CHECK(calls == 1);
+    CHECK(textVisits[0] == 1);
+    if (cursorState == 0) {
+        /* An armed choice: the auto press must wait, so nothing answers it. */
+        CHECK(waiting == 0);
+        CHECK(window->m37C_cursor.m0_state == 0);
+        CHECK(window->m37C_cursor.m6_currentMultiChoiceSelection == 1);
+        CHECK(window->m18_text.m10_flags & stopBit);
+        CHECK(scripts[ownerId].m81_selectedMultichoiceLine == 0xFF);
+    } else {
+        /* The control: the same press reaches a stopped page and advances it. */
+        CHECK(waiting == 1);
+        CHECK(window->m37C_cursor.m0_state == -1);
+        CHECK((window->m18_text.m10_flags & stopBit) == 0);
+    }
+    CHECK(window->m40E_state == 0);
+    CHECK(scripts[displayId].m81_selectedMultichoiceLine == displaySentinel);
+
+    for (int slot = 0; slot < 4; slot++) {
+        gDialogWindows[slot] = (DialogWindow){ .m40E_state = -1, .m410_priority = 0xFFFF };
+    }
+    textVisits[0] = 0;
+    textVisits[1] = 0;
+    return 0;
+}
+
 int main(void) {
     enum { ownerId = 0, displayId = 1, startPC = 4, displaySentinel = 0x7E };
     sFieldScriptEntity owner = {
@@ -204,6 +300,9 @@ int main(void) {
         if (checkPriorityConfirmation(frontSlot) != 0) {
             return 1;
         }
+    }
+    if (checkAutoAdvance(0) != 0 || checkAutoAdvance(-1) != 0) {
+        return 1;
     }
 
     printf("field choice confirm: %d checks passed\n", checks);
