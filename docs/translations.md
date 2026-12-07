@@ -101,10 +101,12 @@ original disc's line.
 ### With Japanese discs
 
 A translation made from the US release also works when the game runs from
-your Japanese discs. The Android app reads Japanese discs. On FreeBSD 15 amd64,
-the same package supports US and Japanese discs. To play from your Japanese
-discs, launch with `xenogears-pc --jp`. [Building](building.md) explains how
-to build the Japanese version. The translation's images are
+your Japanese discs. The Android app reads Japanese discs. The FreeBSD 15 amd64
+package supports US and Japanese discs: its launcher, `xenogears-pc`, starts
+the US build, and `xenogears-pc --jp` starts the Japanese build. The `--jp`
+option belongs to that FreeBSD launcher only. If you need a separate Japanese
+build, follow [Building](building.md): it builds the Japanese version with
+`-DXG_VERSION=JP` in its own build folder. The translation's images are
 still made from US discs. Enter them under **Text images** and choose the
 name under **Language** as above. The two releases' scripts differ in a few
 scenes. The port compares each scene's script with the translation's, and

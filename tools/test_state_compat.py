@@ -23,7 +23,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase, main, skipUnless
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import state_compat  # noqa: E402
@@ -363,49 +363,101 @@ class BothEnginesTest(TestCase):
             inspect.assert_called_once_with(["readelf", "-SW", str(exe)], capture_output=True, text=True)
             self.assertFalse(out.exists())
 
+    RELEASE_TAG = "v2099.01.0"
+    NO_READELF = FileNotFoundError(2, "No such file or directory", "readelf")
+
+    def release_archive(self, d: Path, region: str) -> Path:
+        """A synthetic region's release tarball (inert bytes, both engines' schemas), its .sha256 beside it."""
+        name = cs.tarball_name(self.RELEASE_TAG)
+        d.mkdir(parents=True)
+        make_tarball(d / name, name.removesuffix(".tar.gz"), {
+            "bin/xenogears": b"\x7fELF synthetic release image " + region.encode(),
+            f"share/{cs.PACKAGE}/xenogears.xgschema": schema_of(region).encode(),
+            f"share/{cs.PACKAGE}/xenogears-enhanced.xgschema": schema_of(region).encode()})
+        (d / f"{name}.sha256").write_text(f"{cs.sha256(d / name)}  {name}\n")
+        return d / name
+
+    def unpacked_exe(self, cache: Path, archive: Path) -> Path:
+        """Where the release CLI's cache unpacks this archive's executable (by the archive's digest)."""
+        top = cs.tarball_name(self.RELEASE_TAG).removesuffix(".tar.gz")
+        return cache / self.RELEASE_TAG / f"unpacked-{cs.sha256(archive)[:16]}" / top / "bin" / "xenogears"
+
+    def run_release_cli(self, root: Path, *source: str, readelf) -> tuple[int, str, str, object]:
+        """state_corpus.py release through its real entry point, parser, unpack and discovery: no network, no
+        game; readelf is the test's stand-in. Returns the exit status, stdout, stderr and the readelf mock."""
+        argv = [cs.__file__, "release", self.RELEASE_TAG, *source, "--cache", str(root / "cache"),
+                "--corpora", str(root / "corpora")]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", argv), contextlib.redirect_stdout(stdout), \
+                contextlib.redirect_stderr(stderr), \
+                patch("urllib.request.urlopen", side_effect=AssertionError("network")) as network, \
+                patch("subprocess.Popen", side_effect=AssertionError("game launch")) as launch, \
+                patch("state_schema.subprocess.run", side_effect=readelf) as inspect:
+            with self.assertRaises(SystemExit) as exit_status:
+                runpy.run_path(argv[0], run_name="__main__")
+        launch.assert_not_called()
+        network.assert_not_called()
+        self.assertFalse((root / "corpora").exists())  # no corpus made, staged or admitted
+        self.assertNotIn("Traceback", stderr.getvalue() + stdout.getvalue())
+        self.assertNotIn("canonical", stdout.getvalue())
+        return exit_status.exception.code, stdout.getvalue(), stderr.getvalue(), inspect
+
+    def assert_missing_readelf_at(self, exe: Path, code: int, stderr: str) -> None:
+        self.assertTrue(exe.is_file())  # the real release path unpacked the archive
+        self.assertFalse((exe.parent.parent / "CMakeCache.txt").exists())
+        self.assertFalse((exe.parent / "CMakeCache.txt").exists())
+        self.assertEqual(code, 1)
+        self.assertIn(f"state_corpus: {exe}:", stderr)
+        self.assertRegex(stderr, "readelf is missing.*cannot determine.*regions")
+
     def test_release_cli_reports_missing_readelf_during_unpacked_archive_discovery(self):
         """state_corpus.py release unpacks a release's tarball (an installed prefix with no CMake cache) and
-        discovers its regions from the executable's sections: with no readelf it stops with why, before any game."""
-        tag = "v2099.01.0"
+        discovers its regions from the executable's sections: with no readelf it stops with why, before any game.
+        The tarball comes from --assets-from (a rehearsal's published assets) or --tarball (the release run's)."""
+        for source in ("--assets-from", "--tarball"):
+            with self.subTest(source=source), TemporaryDirectory() as t:
+                root = Path(t)
+                assets = root / "assets"
+                archive = self.release_archive(assets / self.RELEASE_TAG, "us")
+                given = assets if source == "--assets-from" else archive
+                code, _, stderr, inspect = self.run_release_cli(root, source, str(given), readelf=self.NO_READELF)
+
+                exe = self.unpacked_exe(root / "cache", archive)
+                unpacked = [p for p in (root / "cache" / self.RELEASE_TAG).glob(
+                    f"unpacked-*/{exe.parent.parent.name}/bin/xenogears") if p.is_file()]
+                self.assertEqual(unpacked, [exe])
+                self.assert_missing_readelf_at(exe, code, stderr)
+                inspect.assert_called_once_with(["readelf", "-SW", str(exe)], capture_output=True, text=True)
+
+    def test_release_cli_reports_missing_readelf_for_the_extra_build_archive(self):
+        """release --build ARCHIVE: the primary --tarball's discovery succeeds (its sections name no Japanese
+        part: a US release), then the extra archive's discovery has no readelf and stops with why, naming the
+        extra archive's executable, before any game."""
         with TemporaryDirectory() as t:
             root = Path(t)
-            name = cs.tarball_name(tag)
-            top = name.removesuffix(".tar.gz")
-            assets = root / "assets" / tag
-            assets.mkdir(parents=True)
-            make_tarball(assets / name, top, {
-                "bin/xenogears": b"\x7fELF synthetic release image",
-                f"share/{cs.PACKAGE}/xenogears.xgschema": schema_of("us").encode(),
-                f"share/{cs.PACKAGE}/xenogears-enhanced.xgschema": schema_of("us").encode()})
-            (assets / f"{name}.sha256").write_text(f"{cs.sha256(assets / name)}  {name}\n")
-            corpora, cache = root / "corpora", root / "cache"
-            stdout, stderr = io.StringIO(), io.StringIO()
-            argv = [cs.__file__, "release", tag, "--assets-from", str(root / "assets"), "--cache", str(cache),
-                    "--corpora", str(corpora)]
-            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(stdout), \
-                    contextlib.redirect_stderr(stderr), \
-                    patch("urllib.request.urlopen", side_effect=AssertionError("network")) as network, \
-                    patch("subprocess.Popen", side_effect=AssertionError("game launch")) as launch, \
-                    patch("state_schema.subprocess.run",
-                          side_effect=FileNotFoundError(2, "No such file or directory", "readelf")) as inspect:
-                with self.assertRaises(SystemExit) as exit_status:
-                    runpy.run_path(argv[0], run_name="__main__")
+            primary = self.release_archive(root / "release", "us")
+            extra = self.release_archive(root / "extra", "jp")
+            self.assertNotEqual(cs.sha256(primary), cs.sha256(extra))
+            primary_exe = self.unpacked_exe(root / "cache", primary)
+            extra_exe = self.unpacked_exe(root / "cache", extra)
 
-            exe = cache / tag
-            unpacked = [p for p in exe.glob(f"unpacked-*/{top}/bin/xenogears") if p.is_file()]
-            self.assertEqual(len(unpacked), 1)  # the real release path unpacked the archive
-            exe = unpacked[0]
-            self.assertFalse((exe.parent.parent / "CMakeCache.txt").exists())
-            self.assertFalse((exe.parent / "CMakeCache.txt").exists())
-            self.assertEqual(exit_status.exception.code, 1)
-            self.assertIn(f"state_corpus: {exe}:", stderr.getvalue())
-            self.assertRegex(stderr.getvalue(), "readelf is missing.*cannot determine.*regions")
-            self.assertNotIn("Traceback", stderr.getvalue() + stdout.getvalue())
-            self.assertNotIn("canonical", stdout.getvalue())
-            inspect.assert_called_once_with(["readelf", "-SW", str(exe)], capture_output=True, text=True)
-            launch.assert_not_called()
-            network.assert_not_called()
-            self.assertFalse(corpora.exists())
+            def readelf(cmd, **kwargs):
+                self.assertEqual(cmd[:2], ["readelf", "-SW"])
+                if Path(cmd[2]) == extra_exe:
+                    raise self.NO_READELF
+                self.assertEqual(Path(cmd[2]), primary_exe)  # the primary's sections: no Japanese part
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            code, _, stderr, inspect = self.run_release_cli(
+                root, "--tarball", str(primary), "--build", str(extra), readelf=readelf)
+
+            self.assertTrue(primary_exe.is_file())
+            self.assertNotIn(f"state_corpus: {primary_exe}:", stderr)
+            self.assert_missing_readelf_at(extra_exe, code, stderr)
+            self.assertIn("discovery cannot determine which regions", stderr)
+            self.assertEqual(inspect.call_args_list, [
+                call(["readelf", "-SW", str(primary_exe)], capture_output=True, text=True),
+                call(["readelf", "-SW", str(extra_exe)], capture_output=True, text=True)])
 
     def test_an_executable_with_both_schemas_beside_it(self):
         with TemporaryDirectory() as t:

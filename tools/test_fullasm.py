@@ -141,6 +141,83 @@ class FullasmTests(unittest.TestCase):
             self.assertIn("synthetic split stderr", diagnostic)
             self.assertEqual(stdout.getvalue(), "")
 
+    def test_jp_preflight_ignores_us_metadata(self):
+        with tempfile.TemporaryDirectory(dir=fullasm.ROOT) as directory:
+            root = Path(directory).resolve()
+            module = "region probe"
+            us_paths = root / f"build/us/splat/{module}.paths.yaml"
+            us_paths.parent.mkdir(parents=True)
+            us_paths.write_text(
+                yaml.safe_dump({"options": {
+                    "symbol_addrs_path": ["symbols/us_probe.txt"],
+                    "region_marker": "us-generated",
+                }}),
+                encoding="utf-8",
+            )
+            jp_paths = root / f"build/jp/splat/{module}.paths.yaml"
+            argv = ["fullasm.py", "jp", module]
+            result = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+
+            with (
+                patch.object(fullasm, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                patch.object(fullasm.subprocess, "run", return_value=result) as run,
+                redirect_stdout(io.StringIO()) as stdout,
+                self.assertRaises(SystemExit) as raised,
+            ):
+                fullasm.main()
+
+            run.assert_not_called()
+            diagnostic = raised.exception.code
+            self.assertIsInstance(diagnostic, str)
+            self.assertIn(f"build/jp/splat/{module}.paths.yaml", diagnostic)
+            self.assertIn("run tools/configure.py first", diagnostic)
+            self.assertNotIn("build/us/", diagnostic)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertFalse((root / "work/fullasm/jp").exists())
+            self.assertTrue(us_paths.is_file())
+
+            jp_symbols = ["symbols/jp_probe.txt"]
+            jp_paths.parent.mkdir(parents=True)
+            jp_paths.write_text(
+                yaml.safe_dump({"options": {
+                    "symbol_addrs_path": jp_symbols,
+                    "region_marker": "jp-generated",
+                }}),
+                encoding="utf-8",
+            )
+            command = [
+                sys.executable, "-m", "splat", "split",
+                "config/splat.common.yaml",
+                "config/jp/splat.yaml",
+                f"work/fullasm/jp/{module}/paths.yaml",
+                f"config/jp/{module}.yaml",
+            ]
+            seen = []
+
+            def split(cmd, *, cwd, capture_output, text):
+                seen.append(yaml.safe_load((cwd / cmd[6]).read_text(encoding="utf-8"))["options"])
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with (
+                patch.object(fullasm, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                patch.object(fullasm.subprocess, "run", side_effect=split) as run,
+                redirect_stdout(io.StringIO()) as stdout,
+            ):
+                fullasm.main()
+
+            run.assert_called_once_with(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(len(seen), 1)
+            options = seen[0]
+            self.assertEqual(options["region_marker"], "jp-generated")
+            self.assertEqual(options["symbol_addrs_path"], jp_symbols)
+            self.assertEqual(options["asm_path"], f"work/fullasm/jp/{module}/asm")
+            self.assertIs(options["disassemble_all"], True)
+            self.assertTrue(us_paths.is_file())
+            self.assertFalse((root / "work/fullasm/us").exists())
+            self.assertEqual(stdout.getvalue(), f"wrote work/fullasm/jp/{module}/asm\n")
+
 
 class ObjdiffConfigTests(unittest.TestCase):
     def test_expected_modules_are_region_isolated(self):

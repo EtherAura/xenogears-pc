@@ -137,6 +137,69 @@ class ByteRangeTests(unittest.TestCase):
         self.assertEqual(output.getvalue().splitlines(), [f"OK   equal_func (0x4 bytes at {base + 4:#010x})"])
         self.assertEqual(disasm.call_args_list, [call(b"efgh", base + 4), call(b"efgh", base + 4)])
 
+    def test_explicit_matching_and_missing_symbols(self):
+        base = 0x80010000
+        symbols = {"unrequested_func": (base, 4), "equal_func": (base + 4, 4)}
+        known_row = f"OK   equal_func (0x4 bytes at {base + 4:#010x})"
+        known_disasm = [call(b"efgh", base + 4), call(b"efgh", base + 4)]
+        cases = (
+            ("known only", ["equal_func"], True),
+            ("known then absent", ["equal_func", "absent_func"], False),
+        )
+        for case, requested, valid in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory(dir=funcdiff.ROOT) as directory:
+                root = Path(directory)
+                config = root / "config" / "us"
+                config.mkdir(parents=True)
+                (config / "disc.yaml").write_text(f"files:\n  - name: sample\n    vram: {base:#x}\n")
+                for folder in ("disc", "build"):
+                    image_dir = root / folder / "us"
+                    image_dir.mkdir(parents=True)
+                    (image_dir / "sample.bin").write_bytes(b"abcdefgh")
+
+                output = io.StringIO()
+                argv = ["funcdiff.py", "us", "sample", *requested]
+                error = ""
+                with (
+                    patch.object(funcdiff, "ROOT", root),
+                    patch.object(funcdiff.sys, "argv", argv),
+                    patch.object(funcdiff, "symbols", return_value=(symbols, set())),
+                    patch.object(funcdiff, "disasm", return_value=[]) as disasm,
+                    redirect_stdout(output),
+                ):
+                    # The status the CLI's sys.exit(main()) would give: None
+                    # and a plain return of 0 both exit 0. Only the missing
+                    # symbol's own KeyError stands for the uncaught-exception
+                    # exit 1; any other exception propagates and errors the test.
+                    try:
+                        result = funcdiff.main()
+                    except SystemExit as exc:
+                        result = exc.code
+                    except KeyError as exc:
+                        if exc.args != ("absent_func",):
+                            raise
+                        result, error = 1, repr(exc)
+                    if result is None:
+                        status = 0
+                    elif isinstance(result, int):
+                        status = result
+                    else:  # sys.exit("message") exits 1 and shows the message.
+                        status, error = 1, str(result)
+
+                rows = output.getvalue().splitlines()
+                if valid:
+                    self.assertEqual(status, 0)
+                    self.assertEqual(error, "")
+                    self.assertEqual(rows, [known_row])
+                else:
+                    # A zero status fails here even when output names absent_func.
+                    self.assertNotEqual(status, 0, rows)
+                    self.assertIn("absent_func", error + output.getvalue())
+                    self.assertEqual(rows[0], known_row)
+                    self.assertTrue(all("absent_func" in row for row in rows[1:]), rows)
+                self.assertFalse(any("unrequested_func" in row for row in rows), rows)
+                self.assertEqual(disasm.call_args_list, known_disasm)
+
 
 class DisasmTests(unittest.TestCase):
     def test_disasm_address_prefix_boundary(self):
