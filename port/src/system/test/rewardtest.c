@@ -226,6 +226,39 @@ static int checkVictoryExpEmptySlot(void) {
     return 0;
 }
 
+/* The EXP penalty removes exp/4 per step from the pool before it is shared:
+ * party[0] is the one active member, party[1] a reserve. */
+static int checkVictoryExpPenalty(s32 penalty, u32 exp, u32 expectedActive, u32 expectedActiveEther,
+                                  u32 expectedReserve, u32 expectedReserveEther) {
+    GameState victoryState = {0};
+    BattleBss_800CCCE8 victoryEntities = {0};
+    const u8 slots[] = {0, 0xff, 0xff};
+    const u32 initialExp = 100;
+    const u32 initialEtherExp = 200;
+
+    victoryEntities.m5F9C_experience = exp;
+    victoryEntities.m5FC4_expPenalty = penalty;
+    victoryEntities.m0_entities[0].m0_base.m56_battleCommandLoadout = 0;
+    victoryEntities.m0_entities[0].m158_expShares[0] = 1;
+    victoryEntities.m0_entities[0].m158_expShares[1] = 1;
+    for (int i = 0; i < 11; ++i) {
+        GameStateCharacter* record = &victoryState.m26C_party[i];
+        record->m56_battleCommandLoadout = i;
+        record->m3C_experience = initialExp;
+        record->m40_experience2 = initialEtherExp;
+        record->m44_expToNextLevel = 1000;
+        record->m48_expToNextLevel2 = 1000;
+    }
+
+    distributeTestVictoryExp(&victoryState, &victoryEntities, slots);
+
+    CHECK(victoryState.m26C_party[0].m3C_experience == initialExp + expectedActive);
+    CHECK(victoryState.m26C_party[0].m40_experience2 == initialEtherExp + expectedActiveEther);
+    CHECK(victoryState.m26C_party[1].m3C_experience == initialExp + expectedReserve);
+    CHECK(victoryState.m26C_party[1].m40_experience2 == initialEtherExp + expectedReserveEther);
+    return 0;
+}
+
 static int checkVictoryExpCutoff(u32 remaining, u8 expectedLevel, u32 expectedRemaining,
                                  u16 expectedMaxHp) {
     GameState victoryState = {0};
@@ -572,6 +605,12 @@ int main(int argc, char** argv) {
         rate("XG_SCRIPTED_EXP_MULTIPLIER", 100);
         if (checkVictoryExpCutoff(6, 5, 1, 100)) return 1;
         if (checkVictoryExpCutoff(5, 6, 30, 102)) return 1;
+        /* Control: no penalty, 122 shared whole (reserve 122/3*3/4). */
+        if (checkVictoryExpPenalty(0, 122, 61, 61, 30, 30)) return 1;
+        /* 122 - 122/4*2 = 62; exp*2/4 first would leave 61 and +30. */
+        if (checkVictoryExpPenalty(2, 122, 31, 31, 15, 15)) return 1;
+        /* 120 - 120/4*4 = 0: the active member keeps the native minimum of 1. */
+        if (checkVictoryExpPenalty(4, 120, 1, 1, 0, 0)) return 1;
 #ifdef XG_REWARD_WALLET_TEST
         rate("XG_SCRIPTED_GOLD_MULTIPLIER", 100);
         if (checkStoryBattleWallet(9999996, 9999998)) return 1;
