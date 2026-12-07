@@ -358,6 +358,61 @@ class ProgressTests(unittest.TestCase):
             ]
             self.assertEqual(rows, ["fixture_amber", "fixture_zinc"])
 
+    def test_plain_text_second_verified_readelf_failure(self):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            root = Path(scratch)
+            config = root / "config"
+            config.mkdir()
+            (config / "handwritten.yaml").write_text("{}\n", encoding="utf-8")
+
+            alpha_elf = root / "build/us/alpha.elf"
+            beta_elf = root / "build/us/beta.elf"
+            alpha_elf.parent.mkdir(parents=True)
+            for elf in (alpha_elf, beta_elf):
+                elf.touch()
+                elf.with_suffix(".ok").touch()
+            beta_argv = [str(progress.READELF), "-sW", str(beta_elf)]
+            failure = CalledProcessError(1, beta_argv)
+
+            def readelf(args, **kwargs):
+                if Path(args[-1]) == beta_elf:
+                    raise failure
+                return CompletedProcess(
+                    args, 0, stdout="1: 00000000 16 FUNC GLOBAL DEFAULT 1 c_func\n"
+                )
+
+            stdout = io.StringIO()
+            with patch.object(progress, "ROOT", root), patch.object(
+                sys, "argv", ["progress.py", "us"]
+            ), patch.object(
+                progress.subprocess, "run", side_effect=readelf
+            ) as run, redirect_stdout(stdout), redirect_stderr(
+                io.StringIO()
+            ), self.assertRaises(CalledProcessError) as raised:
+                progress.main()
+
+            self.assertIs(raised.exception, failure)
+            self.assertEqual(
+                run.call_args_list,
+                [
+                    call(
+                        [str(progress.READELF), "-sW", str(alpha_elf)],
+                        capture_output=True, text=True, check=True,
+                    ),
+                    call(
+                        [str(progress.READELF), "-sW", str(beta_elf)],
+                        capture_output=True, text=True, check=True,
+                    ),
+                ],
+            )
+            self.assertFalse(
+                [
+                    line
+                    for line in stdout.getvalue().splitlines()
+                    if line.startswith("TOTAL")
+                ]
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
