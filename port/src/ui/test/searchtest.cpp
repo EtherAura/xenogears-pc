@@ -386,6 +386,9 @@ void checkSearch() {
            baseline ? "clipped lane tip: sensitivity misses Vertical speed" : "clipped index: sensitivity -> Vertical speed");
     frame(SEARCH, "horizontal speed");
     expect(matched(CAMERA, "Camera stick", "Horizontal speed"), "horizontal speed -> Horizontal speed");
+    // Every term must match: each of these rows holds only one of the two.
+    expect(!matched(CAMERA, "Camera stick", "Vertical speed"), "horizontal speed excludes Vertical speed");
+    expect(!matched(CAMERA, "Camera stick", "Invert horizontal"), "horizontal speed excludes Invert horizontal");
     frame(SEARCH, "invert");
     expect(matched(CAMERA, "Camera stick", "Invert horizontal"), "invert -> Invert horizontal");
     frame(SEARCH, "camera_invert_x");

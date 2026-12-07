@@ -238,6 +238,89 @@ static int checkAutoAdvance(s16 cursorState) {
     return 0;
 }
 
+/* One frame on an armed two-row choice (start 2, relative row 0, text
+ * highlight on row 2), its buffered input given by the two pad latches.
+ * Confirm with Down (combined): the priority pass latches the answer before
+ * updateMultiChoice, whose armed-state gate then skips the move, so the
+ * answer is the row highlighted before this frame's Down. Down alone (the
+ * control): the same window moves to relative row 1, highlight 3. */
+static int checkConfirmWithDown(int combined) {
+    enum { ownerId = 0, displayId = 1, displaySentinel = 0x7E, confirm = 0x20, down = 0x4000 };
+    sFieldScriptEntity scripts[] = {
+        [ownerId] = { .m81_selectedMultichoiceLine = 0xFF },
+        [displayId] = { .m81_selectedMultichoiceLine = displaySentinel },
+    };
+    sFieldEntity actors[] = {
+        [ownerId] = { .m4C_scriptEntity = &scripts[ownerId] },
+        [displayId] = { .m4C_scriptEntity = &scripts[displayId] },
+    };
+    sFieldEntity* savedActors = fieldSceneState.m290_actorArray;
+    DialogWindow* window = &gDialogWindows[0];
+    OTag ot = 0;
+
+    fieldSceneState.m290_actorArray = actors;
+    dialogWindowsFrameCount = 0;
+    dialogWindowsFrameCount2 = 0;
+    g_frameOddOrEven = 0;
+    gDialogDrModes[0][0] = (DR_MODE){ 0 };
+    g_playTimeInVsync = 0;
+    g_padButtonForField = 0;
+    padButtonForDialogs = 0;
+    for (int slot = 0; slot < 4; slot++) {
+        gDialogWindows[slot] = (DialogWindow){ .m40E_state = -1, .m410_priority = 0xFFFF };
+    }
+    textVisits[0] = 0;
+    textVisits[1] = 0;
+    *window = (DialogWindow){
+        .m408_openAnimationCounter = 0,
+        .m410_priority = 0,
+        .m414_keepOpen = 1,
+        .m416_fieldActorId = ownerId,
+        .m418_actorId = displayId,
+        .m37C_cursor = {
+            .m0_state = 0,
+            .m2_startOfMultiChoice = 2,
+            .m4_numMaxMultiChoiceSelection = 2,
+            .m6_currentMultiChoiceSelection = 0,
+        },
+        .m18_text = { .m10_flags = 0xC, .m6B_stopReason = 1, .m6E_selectedLineForMultiChoice = 2 },
+    };
+    CHECK(window->m40E_state == 0);
+    CHECK(window->m37C_cursor.m0_state == 0);
+    CHECK(window->m18_text.m6E_selectedLineForMultiChoice == 2);
+
+    padButtonForDialogs = combined ? confirm : 0;
+    g_padButtonForField = down;
+    addDialogWindowsToOT(&ot, 0);
+    padButtonForDialogs = 0;
+    g_padButtonForField = 0;
+    fieldSceneState.m290_actorArray = savedActors;
+
+    CHECK(textVisits[0] == 1);
+    if (combined) {
+        /* Latched before the move: the pre-Down row answers, not row 3. */
+        CHECK(window->m37C_cursor.m0_state == -1);
+        CHECK(window->m37C_cursor.m6_currentMultiChoiceSelection == 0);
+        CHECK(window->m18_text.m6E_selectedLineForMultiChoice == 2);
+        CHECK(scripts[ownerId].m81_selectedMultichoiceLine == 2);
+    } else {
+        /* The control: Down alone moves the cursor and its highlight. */
+        CHECK(window->m37C_cursor.m0_state == 0);
+        CHECK(window->m37C_cursor.m6_currentMultiChoiceSelection == 1);
+        CHECK(window->m18_text.m6E_selectedLineForMultiChoice == 3);
+        CHECK(scripts[ownerId].m81_selectedMultichoiceLine == 0xFF);
+    }
+    CHECK(window->m40E_state == 0);
+    CHECK(scripts[displayId].m81_selectedMultichoiceLine == displaySentinel);
+
+    for (int slot = 0; slot < 4; slot++) {
+        gDialogWindows[slot] = (DialogWindow){ .m40E_state = -1, .m410_priority = 0xFFFF };
+    }
+    textVisits[0] = 0;
+    textVisits[1] = 0;
+    return 0;
+}
+
 int main(void) {
     enum { ownerId = 0, displayId = 1, startPC = 4, displaySentinel = 0x7E };
     sFieldScriptEntity owner = {
@@ -302,6 +385,9 @@ int main(void) {
         }
     }
     if (checkAutoAdvance(0) != 0 || checkAutoAdvance(-1) != 0) {
+        return 1;
+    }
+    if (checkConfirmWithDown(1) != 0 || checkConfirmWithDown(0) != 0) {
         return 1;
     }
 
