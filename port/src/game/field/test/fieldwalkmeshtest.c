@@ -154,6 +154,41 @@ static int checkCornerProbe(int stepX, int stepZ, const SVECTOR* expectedStart,
     return 0;
 }
 
+/* Linked step from (2,2) to (6,5) in mode -1 with explicit actor flags: the destination
+ * material is masked unless m4_flags bit walkmeshId+3 is set, then tested against
+ * (m0_fieldScriptFlags>>9&3) & material>>3 and (m0_fieldScriptFlags>>8&7) & material>>5.
+ * Fresh outputs and actor for each call. */
+static int checkProbeActorMaterial(u32 scriptFlags, u32 flags, s32 expectedStatus) {
+    sFieldScriptEntity actor = {
+        .m0_fieldScriptFlags = scriptFlags,
+        .m4_flags = flags,
+        .m8_currentWalkMeshTriangle = { 0 },
+        .m10_walkmeshId = 0,
+        .m20_position = { 2 << 16, 0, 2 << 16 },
+        .m30_stepVector = { 4 << 16, 0, 3 << 16 },
+    };
+    SVECTOR edge[2] = { { -1, -2, -3, -4 }, { -5, -6, -7, -8 } };
+    SVECTOR hit = { -9, -10, -11, -12 };
+    u8 savedNoUpdates = op9DVar1.m48_noUpdatesToPartyMembers;
+    s32 status;
+
+    op9DVar1.m48_noUpdatesToPartyMembers = 0;
+    status = updateEntityEventCode3Sub4Sub1(&actor.m30_stepVector, &actor.m20_position,
+                                           &actor, edge, &hit, -1);
+    op9DVar1.m48_noUpdatesToPartyMembers = savedNoUpdates;
+
+    CHECK(status == expectedStatus);
+    CHECK(hit.vx == 6 && hit.vy == 0 && hit.vz == 5 && hit.pad == -12);
+    if (expectedStatus == 0) {
+        CHECK(edge[0].vx == -1 && edge[0].vy == -2 && edge[0].vz == -3 && edge[0].pad == -4);
+        CHECK(edge[1].vx == -5 && edge[1].vy == -6 && edge[1].vz == -7 && edge[1].pad == -8);
+    } else {
+        CHECK(edge[0].vx == 0 && edge[0].vy == 0 && edge[0].vz == 8 && edge[0].pad == -4);
+        CHECK(edge[1].vx == 8 && edge[1].vy == 0 && edge[1].vz == 0 && edge[1].pad == -8);
+    }
+    return 0;
+}
+
 /* Linked step from (2,2) to (6,5) on triangle 1: only mode 0 samples the destination
  * plane into hit.vy; mode -1 leaves the 0 it wrote. Fresh outputs for each call. */
 static int checkProbeSlope(s32 mode, s16 expectedY) {
@@ -237,6 +272,50 @@ int main(void) {
     int materialProbe = checkProbe(0, -1);
     materialFlags[1] &= ~0x800000;
     CHECK(materialProbe == 0);
+
+    /* Actor-class material bits (xg-rv31): with the edge still linked, the step is
+     * rejected only when the actor's flags overlap the destination material, and
+     * m4_flags bit 3 (walkmesh 0) masks the material off entirely. */
+    {
+        s32 material = triangles[1].mC_indexInWalkmeshData1;
+        s32 savedMaterial = materialFlags[material];
+        CHECK(triangles[0].m6_connectivity[1] == 1 && material == 1);
+        materialFlags[material] = 0x108;
+        int classA = checkProbeActorMaterial(1u << 9, 0, -1);
+        int classNone = checkProbeActorMaterial(0, 0, 0);
+        materialFlags[material] = 0x120;
+        int classB = checkProbeActorMaterial(1u << 8, 0, -1);
+        int classBypass = checkProbeActorMaterial(1u << 8, 1u << 3, 0);
+        /* Isolate each mask bit and shift. First check, (flags>>9&3) & material>>3:
+         * 1<<10 gives 2, 0x110>>3 = 0x22 overlaps it (an &1 mask or a >>8 shift, 0x110>>8
+         * = 1, would accept); the second check sees 4 & 8 = 0. 1<<11 gives 4, outside &3,
+         * against 0x120>>3 = 0x24 (a wider mask would reject). */
+        materialFlags[material] = 0x110;
+        int classA2 = checkProbeActorMaterial(1u << 10, 0, -1);
+        materialFlags[material] = 0x120;
+        int classAOut = checkProbeActorMaterial(1u << 11, 0, 0);
+        /* Second check, (flags>>8&7) & material>>5: 1<<9 gives 2 against 0x140>>5 = 0xA,
+         * 1<<10 gives 4 against 0x180>>5 = 0xC (an &5 or &3 mask, or a >>8 shift giving 1,
+         * would accept); the first check sees 1 & 0x28 and 2 & 0x30, both 0. 1<<11 gives
+         * 8, outside &7, against 0x100>>5 = 8 (a wider mask would reject). */
+        materialFlags[material] = 0x140;
+        int classB2 = checkProbeActorMaterial(1u << 9, 0, -1);
+        materialFlags[material] = 0x180;
+        int classB4 = checkProbeActorMaterial(1u << 10, 0, -1);
+        materialFlags[material] = 0x100;
+        int classBOut = checkProbeActorMaterial(1u << 11, 0, 0);
+        materialFlags[material] = savedMaterial;
+        CHECK(classA == 0);
+        CHECK(classNone == 0);
+        CHECK(classB == 0);
+        CHECK(classBypass == 0);
+        CHECK(classA2 == 0);
+        CHECK(classAOut == 0);
+        CHECK(classB2 == 0);
+        CHECK(classB4 == 0);
+        CHECK(classBOut == 0);
+        CHECK(materialFlags[material] == 0x100);
+    }
 
     /* Mode 0 writes the destination slope height (the selector's 10 at (6,5), xg-li44). */
     {

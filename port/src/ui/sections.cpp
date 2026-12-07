@@ -2379,6 +2379,7 @@ void cardsSection() {
         if (cardSetSlot(cardSlot, "", msg, sizeof(msg))) {
             cardMsg.set(false, "Inserted: %s", msg);
             snprintf(imagePath[cardSlot], sizeof(imagePath[cardSlot]), "%s", cards[cardSlot].path);
+            cardPick[cardSlot] = -1;
         } else {
             cardMsg.set(true, "%s", msg);
         }

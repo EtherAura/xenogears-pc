@@ -181,6 +181,10 @@ struct RestoreCall {
     std::string basename;
 };
 static std::vector<RestoreCall> restoreCalls;
+// The Default image probe: cardSetSlot succeeds and the card lists two synthetic saves,
+// named OLD-... before a successful insert and NEW-... after it.
+static bool cardDefaultProbe;
+static std::vector<std::string> cardSetCalls, cardExportCalls, cardSaveRows;
 static bool clickCardControl(const char* label) {
     if (!cardClick || strcmp(label, cardClick) != 0 ||
         (!paneDisabled.empty() && paneDisabled.back())) return false;
@@ -294,7 +298,9 @@ void endCombo() {
 #endif
 }
 #ifdef MODE_PROBE
-bool selectable(const char* label, bool, ImGuiSelectableFlags, ImVec2) {
+bool selectable(const char* label, bool selected, ImGuiSelectableFlags, ImVec2) {
+    if (cardDefaultProbe && strstr(label, "-SAVE-"))
+        cardSaveRows.push_back(std::string(label) + ":" + (selected ? "1" : "0"));
     if (clickCardControl(label)) return true;
     if (label != std::string(menu::sectionNames[menu::CAMERA]) + " > Camera stick") return false;
     ++cameraHeadingOffers;
@@ -497,12 +503,35 @@ int cardRestoreBackup(int slot, const char* name, char* err, size_t errSize) {
     snprintf(err, errSize, "Synthetic restore");
     return 1;
 }
-int cardSetSlot(int, const char*, char*, size_t) { return 0; }
-int cardListSaves(const uint8_t*, CardSave*, int) { return 0; }
+int cardSetSlot(int slot, const char* path, char* msg, size_t msgSize) {
+    if (!cardDefaultProbe) return 0;
+    cardSetCalls.push_back(std::to_string(slot) + ":" + path);
+    snprintf(msg, msgSize, "Synthetic insert");
+    return 1;
+}
+int cardListSaves(const uint8_t*, CardSave* out, int max) {
+    if (!cardDefaultProbe) return 0;
+    const char* prefix = cardSetCalls.empty() ? "OLD" : "NEW";
+    const int count = max < 2 ? max : 2;
+    for (int i = 0; i < count; ++i) {
+        out[i] = {};
+        out[i].block = 1 + i;
+        out[i].blocks = 1;
+        snprintf(out[i].name, sizeof(out[i].name), "%s-SAVE-%d", prefix, i + 1);
+        snprintf(out[i].title, sizeof(out[i].title), "Synthetic %s save %d", prefix, i + 1);
+    }
+    return count;
+}
 int cardFreeBlocks(const uint8_t*) { return 15; }
 int cardImportSave(uint8_t*, const char*, int, char*, size_t) { return 0; }
 int cardChangedByMenu(int) { return 0; }
-int cardExportSave(const uint8_t*, const char*, const char*, char*, size_t) { return 0; }
+int cardExportSave(const uint8_t*, const char* name, const char* path, char* msg, size_t msgSize) {
+    if (!cardDefaultProbe) return 0;
+    const char* base = strrchr(path, '/');
+    cardExportCalls.push_back(std::string(name) + ":" + (base ? base + 1 : path));
+    snprintf(msg, msgSize, "Synthetic export");
+    return 1;
+}
 const char* movieVideoSource(int disc) {
     if (disc == 1) return settingsGet("movie_image1");
     if (disc == 2) return settingsGet("movie_image2");
@@ -808,6 +837,33 @@ static void cardRestoreProbe(bool busyCase) {
         printf("card_restore\t%d\t%s\n", call.slot, call.basename.c_str());
 }
 
+static int cardDefaultPickProbe() {
+    using namespace menu;
+    seedCardProbe();
+    cardDefaultProbe = true;
+    auto frame = [](const char* phase, const char* click) {
+        cardClick = click;
+        cardSaveRows.clear();
+        opt::rowsNow.clear();
+        drawSection(CARDS);
+        printf("card_default_frame\t%s\t%d\t%zu\t%zu", phase, cardClick == nullptr,
+               cardSetCalls.size(), cardExportCalls.size());
+        for (const auto& row : cardSaveRows) printf("\t%s", row.c_str());
+        printf("\n");
+        cardClick = nullptr;
+    };
+    frame("slot", "Slot 2");
+    frame("save", "OLD-SAVE-2");
+    frame("selected", nullptr);
+    frame("default", "Default image");
+    frame("export", "Export to this file");
+    cardDefaultProbe = false;
+    cardProbe = false;
+    for (const auto& call : cardSetCalls) printf("card_default_set\t%s\n", call.c_str());
+    for (const auto& call : cardExportCalls) printf("card_default_export\t%s\n", call.c_str());
+    return 0;
+}
+
 static int pauseModeReadbackProbe() {
     using namespace menu;
     using namespace menu::opt;
@@ -908,6 +964,7 @@ int main(int argc, char** argv) {
         return sectionSearchProbe(menu::BATTLES, "multipliers", "battle", argc - 2, argv + 2);
     if (argc == 2 && strcmp(argv[1], "--no-disc-hotkeys") == 0) return hotkeysProbe();
     if (argc == 2 && strcmp(argv[1], "--card-image-path") == 0) return cardImagePathProbe();
+    if (argc == 2 && strcmp(argv[1], "--card-default-pick") == 0) return cardDefaultPickProbe();
     if (argc == 2 && strcmp(argv[1], "--card-restore") == 0) {
         cardRestoreProbe(false);
         return 0;
@@ -2013,6 +2070,33 @@ def card_image_path_checks(exe: Path, work: Path, check) -> None:
           repr(frames))
 
 
+def card_default_pick_checks(exe: Path, work: Path, check) -> None:
+    env = {"XG_SETTINGS": str(work / "card-default-pick.ini"), "XDG_DATA_HOME": str(work / "card-default-data"),
+           "PATH": "/usr/bin:/bin"}
+    p = fx.run([exe, "--card-default-pick"], 120, env=env)
+    if p.returncode != 0:
+        raise fx.Broken(f"{exe.parent.name} (card-default-pick): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    lines = [line.split("\t") for line in p.stdout.splitlines()]
+    frames = [line[1:] for line in lines if line[0] == "card_default_frame"]
+    sets = [line[1:] for line in lines if line[0] == "card_default_set"]
+    exports = [line[1:] for line in lines if line[0] == "card_default_export"]
+    old = ["OLD-SAVE-1:0", "OLD-SAVE-2:0"]
+    new = ["NEW-SAVE-1:0", "NEW-SAVE-2:0"]
+    # Each frame: click consumed, cardSetSlot calls, cardExportSave calls, then each save row drawn
+    # with its selected state.
+    check(frames[:3] == [
+        ["slot", "1", "0", "0"] + old,
+        ["save", "1", "0", "0"] + old,
+        ["selected", "1", "0", "0", "OLD-SAVE-1:0", "OLD-SAVE-2:1"],
+    ], "Memory cards: the fixture really selects Slot 2's second synthetic save", repr(frames))
+    check(frames[3:] == [
+        ["default", "1", "1", "0"] + new,
+        ["export", "0", "1", "0"] + new,
+    ] and sets == [["1:"]] and exports == [],
+          "Memory cards: a successful Default image clears the selected save, so Export to this file "
+          "cannot write the new card's save under the old save's name", repr((frames, sets, exports)))
+
+
 def card_restore_checks(exe: Path, work: Path, check) -> None:
     def run(probe: str):
         env = {"XG_SETTINGS": str(work / f"{probe}.ini"), "PATH": "/usr/bin:/bin"}
@@ -2503,6 +2587,7 @@ def main() -> int:
         search_recovery_checks(mode_exe, work, check)
         card_image_path_checks(mode_exe, work, check)
         card_restore_checks(mode_exe, work, check)
+        card_default_pick_checks(mode_exe, work, check)
         subtitle_checks(mode_exe, work, check)
         wizard_render_scale_checks(fixtures, work, args.ver, check)
         source = SECTIONS.read_text(encoding="utf-8")

@@ -2001,6 +2001,53 @@ class AslrTest(TestCase):
             self.assertEqual((rec["asked"], rec["vblank"]), (1000, 1010))
             self.assertEqual((work / "out" / "sweep.log").read_text().splitlines(), ["F 1011 1"])
 
+    def test_writer_preserves_case_pad_script(self):
+        """The case directory keeps exactly the pad script the writer launched with: the reader replays that file,
+        so a different path, seed or case, or a rewrite after launch, would replay other input."""
+        case = cs.find_cases(["f2"], "us")[0]
+        header = {"build": "77" * 16, "image": 0, "mode": 1, "place": 2, "label": "Lahan", "vblank": 1010}
+        trailer = {"schemaHash": "11" * 8, "safePoint": 0x101, "strings": {}}
+        launched = []
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            work = root / "work"
+            expected_path = root / "expected" / "pad.txt"
+            expected_path.parent.mkdir()
+            cs.write_pad(case, expected_path)
+            expected = expected_path.read_bytes()
+
+            def game(exe, out, disc, quit_at, env):
+                pad = Path(env["XG_PAD_SCRIPT"])
+                self.assertTrue(pad.is_absolute())
+                self.assertEqual(pad, work / "out" / "pad.txt")
+                launched.append(pad.read_bytes())
+                states = Path(env["XG_STATE_DIR"])
+                put(states / "slot1.xgs", BothEnginesTest.state(0))
+                put(states / "schemas" / f"{'11' * 8}.xgschema", b"XGSCHEMA")
+                put(out / "port.log", "state: saving slot1.xgs at vblank 1010\nstate: State saved (slot 1)\n")
+                put(out / "invariants.log", "v 1011 m 1 gs 1\n")
+                put(out / "sweep.log", "F 1010 0\nF 1011 1\n")
+                return 0
+
+            with patch.object(cs, "run_game", side_effect=game) as run, \
+                    patch.object(cs.sc, "exact_section", return_value=None), \
+                    patch.object(cs.sc, "read_trailer", return_value=trailer), \
+                    patch.object(cs.sc, "read_state", return_value=(header, b"")):
+                build = cs.Build("us", "original", root / "xenogears", None)
+                rec = cs.make_case(build, case, work, None, verify=False)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(len(launched), 1)
+            self.assertEqual((rec["asked"], rec["vblank"]), (1000, 1010))
+            at_launch = launched[0]
+            self.assertTrue(at_launch)
+            rows = [line.split() for line in at_launch.decode().splitlines() if line.strip()]
+            self.assertTrue(all(len(r) == 2 for r in rows), rows[:4])
+            self.assertGreaterEqual(int(rows[0][0]), 400)
+            self.assertTrue(any(b != "0000" for _, b in rows))
+            self.assertTrue(any(b == "0000" for _, b in rows))
+            self.assertEqual(at_launch, expected)
+            self.assertEqual((work / "out" / "pad.txt").read_bytes(), at_launch)
+
     def test_the_mode_takes_only_position_independent_builds(self):
         with TemporaryDirectory() as t:
             exe = put(Path(t) / "b" / "xenogears", b"\x7fELF\x02\x01\x01" + bytes(9) + (2).to_bytes(2, "little")
