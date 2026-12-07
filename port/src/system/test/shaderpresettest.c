@@ -327,9 +327,13 @@ int main(int argc, char** argv) {
     }
     if (argc == 3 && strcmp(argv[2], "startup-blank-preset") == 0) {
         CHECK(SDL_setenv_unsafe("XG_SETTINGS", argv[1], 1) == 0);
-        CHECK(SDL_unsetenv_unsafe("XG_PRESENT_SHADER_USER_PRESET_0") == 0);
-        CHECK(SDL_unsetenv_unsafe("XG_PRESENT_SHADER_USER_PRESET_1") == 0);
-        CHECK(SDL_unsetenv_unsafe("XG_PRESENT_SHADER_USER_PRESET_2") == 0);
+        /* Clear slots 0, 1 and 2's overrides (XG_<KEY>, settings.h). */
+        for (int slot = 0; slot < 3; slot++) {
+            char override[64];
+            CHECK(SDL_snprintf(override, sizeof(override), "XG_PRESENT_SHADER_USER_PRESET_%d", slot)
+                  < (int)sizeof(override));
+            CHECK(SDL_unsetenv_unsafe(override) == 0);
+        }
         CHECK(SDL_unsetenv_unsafe("XG_FIXTURE_BOOL_TRUE") == 0);
         CHECK(SDL_unsetenv_unsafe("XG_FIXTURE_BOOL_FALSE") == 0);
         CHECK(SDL_unsetenv_unsafe("XG_FIXTURE_BOOL_UNKNOWN") == 0);

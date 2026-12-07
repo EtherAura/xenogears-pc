@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 
+import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -575,6 +577,69 @@ class NinjaGraphTests(unittest.TestCase):
         assert_phony("check", [marker for markers in markers_by_region.values() for marker in markers])
         defaults = [line.split() for line in lines if line.startswith("default ")]
         self.assertEqual(defaults, [["default", "check"]])
+
+    def test_checksum_rule_requires_matching_image(self):
+        matching = b"synthetic scene image\x00\x01\x02"
+        mismatching = b"synthetic scene image\x00\x01\x03"
+        digest = hashlib.sha1(matching).hexdigest()
+        self.assertNotEqual(hashlib.sha1(mismatching).hexdigest(), digest)
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config"
+            module_config = config / "us" / "scene.yaml"
+            module_config.parent.mkdir(parents=True)
+            module_config.write_text("segments: []\n")
+            (config / "build.yaml").write_text(
+                "default: {cc: cc1-test, cflags: '-G0', maspsx: ''}\n"
+            )
+            mod = configure.Module("us", "scene", "scene-west.bin", digest, 0, module_config)
+            (root / mod.build).mkdir(parents=True)
+            script = root / mod.linker_script
+            script.parent.mkdir(parents=True)
+            script.write_text("SECTIONS {}\n")
+            with patch.object(configure, "ROOT", root), patch.object(configure, "CONFIG", config):
+                configure.write_ninja(["us"], [mod])
+            lines = (root / "build.ninja").read_text().splitlines()
+
+        marker = f"{mod.build}/scene.ok"
+        image = f"{mod.build}/scene-west.bin"
+        rule = lines.index("rule check")
+        rule_end = lines.index("", rule)
+        edges = [i for i, line in enumerate(lines) if line.startswith(f"build {marker}:")]
+        self.assertEqual(len(edges), 1, marker)
+        edge = edges[0]
+        self.assertEqual(lines[edge], f"build {marker}: check {image}")
+        self.assertEqual(lines[edge + 1], f"  sha1 = {digest}")
+        manifest = "\n".join(lines[rule:rule_end] + ["", lines[edge], lines[edge + 1], ""])
+        # sha1sum's status words are localized (German prints FEHLSCHLAG):
+        # pin the C locale for the Ninja runs only, keeping PATH and the rest.
+        env = dict(os.environ, LC_ALL="C")
+
+        for label, data in (("matching", matching), ("mismatching", mismatching)):
+            with self.subTest(control=label), tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+                fixture = Path(directory)
+                (fixture / "build.ninja").write_text(manifest)
+                leaf = fixture / image
+                leaf.parent.mkdir(parents=True)
+                leaf.write_bytes(data)
+                ok = fixture / marker
+                self.assertFalse(ok.exists(), "marker should start absent")
+
+                result = subprocess.run(
+                    ["ninja", marker], cwd=fixture, env=env, capture_output=True, text=True,
+                )
+                output = result.stdout + result.stderr
+
+                if data == matching:
+                    self.assertEqual(result.returncode, 0, output)
+                    self.assertTrue(ok.is_file(), "matching image should create the marker")
+                else:
+                    self.assertNotEqual(result.returncode, 0, output)
+                    self.assertRegex(output, rf"FAILED: (\[code=\d+\] )?{re.escape(marker)}")
+                    self.assertIn(f"{image}: FAILED", output)
+                    self.assertIn("computed checksum did NOT match", output)
+                    self.assertNotIn("FAILED open or read", output)
+                    self.assertFalse(ok.exists(), "mismatching image should leave the marker absent")
 
     def test_shared_c_region_settings(self):
         versions = ["us", "jp"]
