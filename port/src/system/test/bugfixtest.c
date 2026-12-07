@@ -871,6 +871,57 @@ static int testConsumableSaleGoldCap(void) {
     gameState = savedState;
     return failed;
 }
+
+/* Selling equipped accessories (fromInventory 0) clears only the selected
+ * character's slots whose row has a nonzero count; the inventory arrays and
+ * other characters stay put. Synthetic accessory IDs 40/41/42. */
+static int runEquippedAccessorySale(void) {
+    enum { SELLER = 2, CONTROL_CHARACTER = 0, ACC_A = 40, ACC_B = 41, ACC_C = 42,
+           CONTROL_SLOT = 0, CONTROL_COUNT = 3, ACCESSORY_KIND = 1, ROWS = 8 };
+    u8* invIds = gameState.m1EC8_inventory2Ids;
+    u8* invCounts = gameState.m1E00_inventory2Counts;
+    u8* sellerSlots = gameState.m26C_party[SELLER].m74_accessorySlots;
+    u8* controlSlots = gameState.m26C_party[CONTROL_CHARACTER].m74_accessorySlots;
+    u8 ids[ROWS] = {ACC_A, ACC_B, ACC_C};
+    u8 counts[ROWS] = {1, 0, 1, 1, 1, 1, 1, 1};
+    u8 kinds[ROWS];
+    u8 savedIds[sizeof(gameState.m1EC8_inventory2Ids)];
+    u8 savedCounts[sizeof(gameState.m1E00_inventory2Counts)];
+    memset(kinds, ACCESSORY_KIND, sizeof(kinds));
+    sellerSlots[0] = ACC_A;
+    sellerSlots[1] = ACC_B;
+    sellerSlots[2] = ACC_C;
+    controlSlots[0] = ACC_A;
+    memset(invIds, 0, sizeof(gameState.m1EC8_inventory2Ids));
+    memset(invCounts, 0, sizeof(gameState.m1E00_inventory2Counts));
+    invIds[CONTROL_SLOT] = ACC_A;
+    invCounts[CONTROL_SLOT] = CONTROL_COUNT;
+    memcpy(savedIds, invIds, sizeof(savedIds));
+    memcpy(savedCounts, invCounts, sizeof(savedCounts));
+    gameState.m1924_gold = 100;
+
+    /* The equipped-sale path hands the selection-row ids in both ID positions. */
+    shop_completeShopSale(500, ids, counts, ROWS, ids, invCounts, kinds, 0, SELLER);
+    CHECK(sellerSlots[0] == 0);
+    CHECK(sellerSlots[1] == ACC_B);
+    CHECK(sellerSlots[2] == 0);
+    CHECK(controlSlots[0] == ACC_A);
+    CHECK(memcmp(invIds, savedIds, sizeof(savedIds)) == 0);
+    CHECK(memcmp(invCounts, savedCounts, sizeof(savedCounts)) == 0);
+    CHECK(gameState.m1924_gold == 500);
+    puts("Equipped accessory sale: character 2 slots 40/41/42 became 0/41/0, character 0 and inventory2 unchanged, gold 500");
+    return 0;
+}
+
+static int testEquippedAccessorySale(void) {
+    GameState savedState = gameState;
+    u8 savedSoundEnabled = gMenuContext->m32A_soundEnabled;
+    gMenuContext->m32A_soundEnabled = 0;
+    int failed = runEquippedAccessorySale();
+    gMenuContext->m32A_soundEnabled = savedSoundEnabled;
+    gameState = savedState;
+    return failed;
+}
 #endif
 
 /* The party menu's info card labels (menu_party setupPartyCardLabels): nine
@@ -1801,6 +1852,7 @@ int main(int argc, char** argv) {
         CHECK(testConsumablePurchase() == 0);
         CHECK(testConsumableSales() == 0);
         CHECK(testConsumableSaleGoldCap() == 0);
+        CHECK(testEquippedAccessorySale() == 0);
 #endif
         CHECK(testPartyCardLabels() == 0);
         CHECK(testFieldSfx() == 0);
