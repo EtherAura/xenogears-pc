@@ -1,5 +1,7 @@
-/* Original 3x5 keycap lettering. Pure unsigned arithmetic is shared with C
- * so the 1x cache, native dialogue, ImGui and Vulkan use the same pixels. */
+/* The port's own button pictures, drawn in the style of the game's (its round
+ * dark buttons, its solid combo shapes, its dialogue font's ink and outline),
+ * with original 3x5 and 6x7 lettering. Pure unsigned arithmetic is shared with
+ * C so the 1x cache, native dialogue, ImGui and Vulkan use the same pixels. */
 #ifdef __STDC_VERSION__
 #define P_UINT uint32_t
 #define P_INLINE static inline
@@ -82,23 +84,117 @@ P_INLINE P_UINT promptLabel(P_UINT id) {
     }
 }
 
-P_INLINE P_UINT promptIndex(P_UINT id, P_UINT x, P_UINT y) {
-    if (x >= 12u || y >= 12u) return 0u;
-    if (x == 0u || x == 11u || y == 0u || y == 11u) return 0u;
-    if (x == 1u || x == 10u || y == 1u || y == 10u) return 1u;
-    P_UINT label = promptLabel(id), c = label & 255u, start = 4u;
+/* The face letters A, B, X and Y: Xbox's (PAD_GLYPH_A...) and Nintendo's (PAD_GLYPH_NINTENDO_A...), 0-3;
+ * any other glyph 4. */
+P_INLINE P_UINT promptFace(P_UINT id) {
+    id &= 255u;
+    if (id >= 4u && id < 8u) return id - 4u;
+    if (id >= 56u && id < 60u) return id - 56u;
+    return 4u;
+}
+
+/* A face letter's rows, six pixels wide with two-pixel strokes as the game's own symbols have (bit 0 the
+ * left). */
+P_INLINE P_UINT promptBoldRow(P_UINT face, P_UINT row) {
+    switch (face * 8u + row) {
+    case 0u: return 0x0cu; case 1u: return 0x1eu; case 2u: return 0x33u; case 3u: return 0x33u;
+    case 4u: return 0x3fu; case 5u: return 0x33u; case 6u: return 0x33u;
+    case 8u: return 0x1fu; case 9u: return 0x33u; case 10u: return 0x33u; case 11u: return 0x1fu;
+    case 12u: return 0x33u; case 13u: return 0x33u; case 14u: return 0x1fu;
+    case 16u: return 0x33u; case 17u: return 0x33u; case 18u: return 0x1eu; case 19u: return 0x0cu;
+    case 20u: return 0x1eu; case 21u: return 0x33u; case 22u: return 0x33u;
+    case 24u: return 0x33u; case 25u: return 0x33u; case 26u: return 0x1eu;
+    case 27u: case 28u: case 29u: case 30u: return 0x0cu;
+    default: return 0u;
+    }
+}
+
+/* The glyph's mark at (x, y) of its 12x12 picture, 1 or 0: a face letter's bold strokes (x 3-8, y 2-8),
+ * else promptLabel's 3x5 lettering (y 4-8). */
+P_INLINE P_UINT promptMark(P_UINT id, P_UINT x, P_UINT y) {
+    P_UINT face = promptFace(id);
+    if (face < 4u) {
+        if (x < 3u || x >= 9u || y < 2u || y >= 9u) return 0u;
+        return (promptBoldRow(face, y - 2u) >> (x - 3u)) & 1u;
+    }
+    P_UINT label = promptLabel(id & 255u), c = label & 255u, start = 4u;
     if (label > 255u) {
         start = x < 6u ? 2u : 6u;
         if (x >= 6u) c = label >> 8u;
     }
-    if (x >= start && x < start + 3u && y >= 4u && y < 9u &&
-        ((promptLetter(c) >> ((y - 4u) * 3u + x - start)) & 1u) != 0u) return 1u;
-    return 2u;
+    if (x >= start && x < start + 3u && y >= 4u && y < 9u)
+        return (promptLetter(c) >> ((y - 4u) * 3u + x - start)) & 1u;
+    return 0u;
 }
 
+/* The squared distance of (x, y) from the picture's centre, in half pixels. */
+P_INLINE P_UINT promptRadius2(P_UINT x, P_UINT y) {
+    P_UINT dx = x * 2u > 11u ? x * 2u - 11u : 11u - x * 2u;
+    P_UINT dy = y * 2u > 11u ? y * 2u - 11u : 11u - y * 2u;
+    return dx * dx + dy * dy;
+}
+
+/* The dialogue font's picture (two bits a pixel: 0 clear, 1 the text's ink, 2 its outline), in the ink and
+ * outline the font's own symbols have: a disc of ink in its outline, the mark cut out of it. */
+P_INLINE P_UINT promptIndex(P_UINT id, P_UINT x, P_UINT y) {
+    if (x >= 12u || y >= 12u) return 0u;
+    P_UINT r2 = promptRadius2(x, y);
+    if (r2 > 150u) return 0u;
+    if (r2 > 110u) return 2u;
+    return promptMark(id, x, y) != 0u ? 2u : 1u;
+}
+
+/* A face letter's colour (15-bit): Xbox's A green, B red, X blue, Y yellow; Nintendo's as the Super
+ * Famicom's, A red, B yellow, X blue, Y green. Any other glyph: 0. */
+P_INLINE P_UINT promptFaceColour(P_UINT id) {
+    switch (id & 255u) {
+    case 4u: return 0x1accu; case 5u: return 0x14dau; case 6u: return 0x6da6u; case 7u: return 0x12fdu;
+    case 56u: return 0x18b9u; case 57u: return 0x16fdu; case 58u: return 0x6545u; case 59u: return 0x2a65u;
+    default: return 0u;
+    }
+}
+
+/* Each channel of a 15-bit colour times mul/16, plus add, at most 31. */
+P_INLINE P_UINT promptShade(P_UINT c, P_UINT mul, P_UINT add) {
+    P_UINT r = (c & 31u) * mul / 16u + add, g = ((c >> 5u) & 31u) * mul / 16u + add;
+    P_UINT b = ((c >> 10u) & 31u) * mul / 16u + add;
+    return (r > 31u ? 31u : r) | (g > 31u ? 31u : g) << 5u | (b > 31u ? 31u : b) << 10u;
+}
+
+/* The menus' and the battles' button (the game's round dark button, styles 0-2): the mark in the letter's
+ * colour (other marks light grey) with a shadow below and right, a lit rim above and left, a dark edge. */
+P_INLINE P_UINT promptButtonTexel(P_UINT id, P_UINT x, P_UINT y) {
+    P_UINT r2 = promptRadius2(x, y), s = x + y;
+    if (r2 > 150u) return 0u;
+    if (r2 > 130u) return 0x0821u;
+    if (r2 > 110u) return 0x1063u;
+    if (promptMark(id, x, y) != 0u) return promptFace(id) < 4u ? promptFaceColour(id) : 0x5f18u;
+    if (x > 0u && y > 0u && promptMark(id, x - 1u, y - 1u) != 0u) return 0x1084u;
+    if (r2 > 64u && s < 9u) return 0x31aeu;
+    if (r2 > 64u && s > 14u) return 0x18a5u;
+    return 0x2529u;
+}
+
+/* The battle combo's solid shapes (style 3): a disc in the letter's colour (other glyphs grey), lit above
+ * and left, shaded below and right, the mark near white with a shadow. */
+P_INLINE P_UINT promptGemTexel(P_UINT id, P_UINT x, P_UINT y) {
+    P_UINT r2 = promptRadius2(x, y), s = x + y;
+    if (r2 > 140u) return 0u;
+    P_UINT base = promptFace(id) < 4u ? promptFaceColour(id) : 0x4210u;
+    if (promptMark(id, x, y) != 0u) return 0x77deu;
+    if (x > 0u && y > 0u && promptMark(id, x - 1u, y - 1u) != 0u) return promptShade(base, 7u, 0u);
+    if (r2 > 100u && s > 11u) return promptShade(base, 10u, 0u);
+    if (s < 7u) return promptShade(base, 19u, 5u);
+    if (s > 15u) return promptShade(base, 10u, 0u);
+    return base;
+}
+
+/* A glyph's 12x12 picture, 15-bit with the semi-transparency bit as the game's own button pictures have it
+ * on every visible texel. id: the glyph, the style above it (texture_prompt.c: id >> 8; 3 the solid). */
 P_INLINE P_UINT promptTexel(P_UINT id, P_UINT x, P_UINT y) {
-    P_UINT index = promptIndex(id,x,y);
-    return index == 1u ? 0x7bdeu : index == 2u ? 0x1084u : 0u;
+    if (x >= 12u || y >= 12u) return 0u;
+    P_UINT c = (id >> 8u) == 3u ? promptGemTexel(id, x, y) : promptButtonTexel(id, x, y);
+    return c != 0u ? c | 0x8000u : 0u;
 }
 #undef P_UINT
 #undef P_INLINE

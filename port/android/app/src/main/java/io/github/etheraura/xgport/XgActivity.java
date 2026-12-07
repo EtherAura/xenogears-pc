@@ -43,6 +43,10 @@
 // runs at 60, or at 120 showing each picture twice, instead of pacing 60
 // pictures into 90.
 //
+// After a crash or an ANR (xg-wm72t), the next start shows a report first, before SDL: the device,
+// the crash and the end of the game's log, for the player to copy or share (CrashReport,
+// CrashReportActivity, onCreate).
+//
 // A test's options, in every build: the lines KEY=VALUE (XG_* options) of xenogears.env in the
 // app's own folder, which no other app can write (port/android/loader/xgloader.c):
 //   adb push xenogears.env /sdcard/Android/data/io.github.etheraura.xgport/files/
@@ -136,6 +140,17 @@ public class XgActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // After a crash (xg-wm72t): its report first, before SDL and the game, in an activity of
+        // its own (CrashReportActivity), since a crash at the start would take a dialog over the
+        // game with it. This process then ends here, before SDLActivity.onCreate: SDL makes its
+        // activity once per process (made again, it ends the process: "activity finished"), and the
+        // report's Start the game starts this activity anew, in a new process. No report owed: the
+        // start goes on as before.
+        CrashReport.keepJavaCrashes(this);
+        if (offersCrashReport() && CrashReportActivity.offer(this)) {
+            finish();
+            System.exit(0);
+        }
         super.onCreate(savedInstanceState);
         readDevExtras();
         requestGameRefreshRate();
@@ -153,6 +168,12 @@ public class XgActivity extends SDLActivity {
                 moveTaskToBack(true);
             }, away);
         }
+    }
+
+    /** Whether this activity's start shows a crash report that is owed (XgNetplayActivity's does
+     *  not: it starts from the running game). */
+    boolean offersCrashReport() {
+        return true;
     }
 
     /* Match the 60 Hz game surface without changing the device's resolution. */

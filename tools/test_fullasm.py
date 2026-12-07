@@ -3,6 +3,7 @@
 
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -395,6 +396,67 @@ class ObjdiffConfigTests(unittest.TestCase):
                         self.assertFalse(Path(unit[key]).is_absolute())
                         self.assertEqual((output.parent / unit[key]).resolve(), path)
 
+    def test_unit_metadata_source_path_and_progress_category(self):
+        with tempfile.TemporaryDirectory(dir=objdiff_config.ROOT) as directory:
+            root = Path(directory).resolve()
+            # disc.yaml order is deliberately not sorted order
+            modules = ("zeta_module", "alpha_module")
+            files = {"zeta_module": "zfile", "alpha_module": "afile"}
+            config = root / "config/us"
+            config.mkdir(parents=True)
+            (config / "disc.yaml").write_text(
+                "files:\n" + "".join(f"  - name: {module}\n" for module in modules),
+                encoding="utf-8",
+            )
+
+            build = root / "build/us"
+            for module in modules:
+                (config / f"{module}.yaml").write_text("options: {}\n", encoding="utf-8")
+                object_path = Path("src") / module / f"{files[module]}.c.o"
+                for path in (build / object_path, build / "expected" / object_path):
+                    path.parent.mkdir(parents=True)
+                    path.touch()
+                (build / f"{module}.map").write_text(
+                    f"LOAD build/us/{object_path.as_posix()}\n", encoding="utf-8",
+                )
+
+            output = root / "reports/objdiff.json"
+            argv = ["objdiff_config.py", "us", "--output", str(output)]
+            with (
+                patch.object(objdiff_config, "ROOT", root),
+                patch.object(objdiff_expected, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(io.StringIO()),
+            ):
+                objdiff_config.main()
+
+            config_json = json.loads(output.read_text(encoding="utf-8"))
+            units = config_json["units"]
+            self.assertEqual(len(units), len(modules))
+            category_ids = [category["id"] for category in config_json["progress_categories"]]
+            self.assertEqual(category_ids, list(modules))
+            self.assertNotEqual(category_ids, sorted(category_ids))
+
+            # identify each unit by its base object, not by its metadata
+            units_by_base = {
+                (output.parent / unit["base_path"]).resolve(): unit for unit in units
+            }
+            for module in modules:
+                base = build / "src" / module / f"{files[module]}.c.o"
+                self.assertIn(base, units_by_base)
+                metadata = units_by_base[base]["metadata"]
+                with self.subTest(module=module, field="source_path"):
+                    source_path = metadata["source_path"]
+                    self.assertFalse(Path(source_path).is_absolute())
+                    self.assertEqual(
+                        (output.parent / source_path).resolve(),
+                        root / "src" / module / f"{files[module]}.c",
+                    )
+                with self.subTest(module=module, field="progress_categories"):
+                    self.assertEqual(metadata["progress_categories"], [module])
+                    for category in metadata["progress_categories"]:
+                        self.assertIn(category, category_ids)
+
     def test_us_report_excludes_jp_and_unlinked_units(self):
         with tempfile.TemporaryDirectory(dir=objdiff_config.ROOT) as directory:
             root = Path(directory).resolve()
@@ -461,6 +523,121 @@ class ObjdiffConfigTests(unittest.TestCase):
                 [category["id"] for category in config["progress_categories"]], ["shared"],
             )
             self.assertEqual(stdout.getvalue(), f"wrote {output}: 1 units\n")
+
+    def test_build_base_and_report_options_for_root_and_nested_output(self):
+        with tempfile.TemporaryDirectory(dir=objdiff_config.ROOT) as directory:
+            root = Path(directory).resolve()
+            config = root / "config/us"
+            config.mkdir(parents=True)
+            (config / "disc.yaml").write_text("files:\n  - name: probe_module\n", encoding="utf-8")
+            (config / "probe_module.yaml").write_text("options: {}\n", encoding="utf-8")
+
+            build = root / "build/us"
+            object_path = Path("src/probe_module/probe_file.c.o")
+            for path in (build / object_path, build / "expected" / object_path):
+                path.parent.mkdir(parents=True)
+                path.touch()
+            (build / "probe_module.map").write_text(
+                f"LOAD build/us/{object_path.as_posix()}\n", encoding="utf-8",
+            )
+
+            root_output = root / "objdiff.json"
+            nested_output = root / "reports/objdiff.json"
+            runs = (
+                ("root", ["objdiff_config.py", "us"], root_output, nested_output),
+                ("nested", ["objdiff_config.py", "us", "--output", str(nested_output)],
+                 nested_output, None),
+            )
+            reports = {}
+            for label, argv, output, absent in runs:
+                with (
+                    patch.object(objdiff_config, "ROOT", root),
+                    patch.object(objdiff_expected, "ROOT", root),
+                    patch.object(sys, "argv", list(argv)),
+                    redirect_stdout(io.StringIO()) as stdout,
+                ):
+                    self.assertIsNone(objdiff_config.main())
+                self.assertTrue(output.is_file(), label)
+                if absent is not None:
+                    self.assertFalse(absent.exists(), label)
+                self.assertEqual(stdout.getvalue(), f"wrote {output}: 1 units\n")
+                reports[label] = json.loads(output.read_text(encoding="utf-8"))
+
+            # the GUI may run ninja only from the repo root, where build.ninja lives
+            self.assertIs(reports["root"]["build_base"], True)
+            self.assertIs(reports["nested"]["build_base"], False)
+            for label, report in reports.items():
+                with self.subTest(report=label):
+                    self.assertEqual(report["custom_make"], "ninja")
+                    self.assertIs(report["build_target"], False)
+                    self.assertEqual(report["min_version"], "3.0.0")
+                    # without name_address, objdiff-cli reports ignore relocation targets
+                    self.assertEqual(
+                        report["options"],
+                        {"functionRelocDiffs": "name_address", "mips.instrCategory": "r3000gte"},
+                    )
+            self.assertEqual(
+                [unit["base_path"] for unit in reports["root"]["units"]],
+                ["build/us/src/probe_module/probe_file.c.o"],
+            )
+
+    def test_expected_override_sets_target_path(self):
+        with tempfile.TemporaryDirectory(dir=objdiff_config.ROOT) as directory:
+            root = Path(directory).resolve()
+            config = root / "config/us"
+            config.mkdir(parents=True)
+            (config / "disc.yaml").write_text("files:\n  - name: alt_module\n", encoding="utf-8")
+            (config / "alt_module.yaml").write_text("options: {}\n", encoding="utf-8")
+
+            build = root / "build/us"
+            object_path = Path("src/alt_module/alt_file.c.o")
+            (build / object_path).parent.mkdir(parents=True)
+            (build / object_path).touch()
+            (build / "expected").mkdir()
+            alternate = root / "alt_expected" / object_path
+            alternate.parent.mkdir(parents=True)
+            alternate.touch()
+            (build / "alt_module.map").write_text(
+                f"LOAD build/us/{object_path.as_posix()}\n", encoding="utf-8",
+            )
+
+            # relative --expected and --output are taken from the working directory
+            output = Path("reports/objdiff.json")
+            runs = (
+                ("override", ["--expected", "alt_expected"], 1, ""),
+                ("default", [], 0, ", 1 without an expected object "
+                 "(run tools/objdiff_expected.py us)"),
+            )
+            previous = Path.cwd()
+            os.chdir(root)
+            try:
+                for label, extra, count, tail in runs:
+                    argv = ["objdiff_config.py", "us", *extra, "--output", str(output)]
+                    with (
+                        self.subTest(run=label),
+                        patch.object(objdiff_config, "ROOT", root),
+                        patch.object(objdiff_expected, "ROOT", root),
+                        patch.object(sys, "argv", argv),
+                        redirect_stdout(io.StringIO()) as stdout,
+                    ):
+                        self.assertIsNone(objdiff_config.main())
+                        units = json.loads((root / output).read_text(encoding="utf-8"))["units"]
+                        self.assertEqual(len(units), count)
+                        self.assertEqual(stdout.getvalue(), f"wrote {output}: {count} units{tail}\n")
+                        if label == "override":
+                            unit = units[0]
+                            self.assertEqual(unit["name"], "alt_module/alt_file")
+                            self.assertFalse(Path(unit["target_path"]).is_absolute())
+                            self.assertEqual(
+                                unit["target_path"], "../alt_expected/src/alt_module/alt_file.c.o",
+                            )
+                            self.assertEqual((root / output.parent / unit["target_path"]).resolve(),
+                                             alternate)
+                            self.assertEqual((root / output.parent / unit["base_path"]).resolve(),
+                                             build / object_path)
+            finally:
+                os.chdir(previous)
+            self.assertEqual(list((build / "expected").iterdir()), [])
 
 
 if __name__ == "__main__":

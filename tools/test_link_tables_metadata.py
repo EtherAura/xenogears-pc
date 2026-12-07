@@ -450,6 +450,43 @@ class FourPartConsumer(unittest.TestCase):
                           "XG_LINK_FROM:STRING=tables", f"XG_LINK_TABLES:PATH={tables}"):
                 self.assertIn(entry, cache, part)
 
+    def test_writing_tables_reaches_the_japanese_parts(self):
+        """A disc-backed build of four parts (asm/us and asm/jp present, XG_LINK_FROM=disc) with the top-level
+        XG_WRITE_LINK_TABLES=ON: the Japanese Original and Enhanced parts, configured by the build's own
+        command, are each the JP engine meant and write their own tables (<part>/link-tables); left at its
+        default or OFF, neither Japanese part writes any."""
+        for what, options, writes in (("on", ("-DXG_WRITE_LINK_TABLES=ON",), True),
+                                      ("default", (), False),
+                                      ("off", ("-DXG_WRITE_LINK_TABLES=OFF",), False)):
+            with self.subTest(what=what):
+                four = self.root / "build" / f"write-{what}"
+                done = self.run_cmd("cmake", "-S", self.root / "port", "-B", four, "-G", "Ninja",
+                                    "-DXG_LINK_FROM=disc", "-DXG_VERSION=US", "-DXG_ENGINE=both",
+                                    "-DXG_BOTH_RELEASES=ON", *options)
+                self.assertEqual(done.returncode, 0, done.stdout)
+                self.assertFalse((four / "jp" / "CMakeCache.txt").exists(), "a Japanese part was configured early")
+                done = self.parts(four, "jp", "jp-enhanced")
+                self.assertEqual(done.returncode, 0, done.stdout)
+                for part, engine in (("jp", "original"), ("jp-enhanced", "enhanced")):
+                    build = four / part
+                    cache = (build / "CMakeCache.txt").read_text()
+                    for entry in ("XG_VERSION:STRING=JP", f"XG_ENGINE:STRING={engine}", "XG_ENGINE_PART:BOOL=ON",
+                                  "XG_LINK_FROM:STRING=disc",
+                                  f"XG_WRITE_LINK_TABLES:BOOL={'ON' if writes else 'OFF'}"):
+                        self.assertIn(entry, cache.splitlines(), f"{what} {part}")
+                    selection = (build / "selection.txt").read_text().splitlines()
+                    config = f"{engine}-{self.plat}"
+                    self.assertEqual(selection[0], f"jp {config} disc", f"{what} {part}")
+                    written = build / "link-tables"
+                    if writes:
+                        self.assertEqual(selection[2].split(";"),
+                                         ["--write-facts", str(written / "facts.json"),
+                                          "--write-asm-layout", str(written / "asm-layout.json")], f"{what} {part}")
+                        self.assertEqual((written / "config.txt").read_text(), f"jp {config}\n", f"{what} {part}")
+                    else:
+                        self.assertEqual(selection[2], "", f"{what} {part}")
+                        self.assertFalse(written.exists(), f"{what} {part} writes tables")
+
     def test_us_and_single_region_builds_are_unchanged(self):
         tables = self.tables("tables")
         two = self.configure("two", tables, "-DXG_VERSION=US", "-DXG_ENGINE=both")

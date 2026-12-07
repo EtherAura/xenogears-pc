@@ -14,7 +14,8 @@
 enum {
     ITEM_ID = 1, INVENTORY_SLOT = 1, TARGET_SLOT = 2, TARGET_ID = 5, CONTROL_ID = 3,
     WOUNDED_HP = 40, MAX_HP = 200, CONTROL_HP = 70,
-    IDLE = 0, RIGHT = 0, DOWN = 1, LEFT = 2, CONFIRM = 4, CANCEL = 5, NEXT_MEMBER = 9,
+    IDLE = 0, RIGHT = 0, DOWN = 1, LEFT = 2, UP = 3, CONFIRM = 4, CANCEL = 5, NEXT_MEMBER = 9,
+    R2 = 9, L2 = 10, /* openItemMenu's page jumps: page += 8 and page -= 8, clamped */
     LIST_ITEMS = 17, FIRST_LIST_ID = 20,
     QUANTITY_CELLS = 3,
     SKILL_ROWS = 13, COMBO_WIDTH = 5, LEARNED_ENTRY_BASE = 7,
@@ -57,6 +58,32 @@ static const u8 listScript[] = {
     DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN,
     DOWN, DOWN, RIGHT, RIGHT, LEFT, CANCEL,
 };
+/* Up and Left across the first-page boundary, with an in-page Up as the control. */
+static const u8 boundaryScript[] = {
+    DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN,
+    UP, UP, UP, UP, UP, UP, UP,
+    UP, UP, DOWN, UP,
+    DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN,
+    UP, UP, UP, UP, UP, UP, UP,
+    LEFT, LEFT, LEFT, CANCEL,
+};
+/* R2 and L2 page jumps, each pressed twice so the second clamps at the list's end. */
+static const u8 pageJumpScript[] = {
+    DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN,
+    R2, R2, L2, L2, CANCEL,
+};
+/* Confirm slot 16 on the second page, scroll to the first page's top row, Confirm again to swap. */
+static const u8 swapScript[] = {
+    DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN,
+    CONFIRM,
+    UP, UP, UP, UP, UP, UP, UP,
+    UP,
+    CONFIRM, CANCEL,
+};
+/* m50_draw444[1] (the swap pointer) as each menuDraw finds it: the previous frame's glyph update. */
+static u8 swapGlyphAtDraw[sizeof(swapScript)];
+/* useItemOnParty's recipient path: its window (index 2) and party cards. */
+static int recipientWindowHits, partyCardHits;
 static const u8 quantityScript[] = { RIGHT, RIGHT, CANCEL };
 static s32 descriptionId;
 static struct {
@@ -64,7 +91,7 @@ static struct {
     s32 cursor, page, id;
     u8 showSelected;
     u8 nameTag, countTag;
-} listSelections[sizeof(listScript)];
+} listSelections[sizeof(boundaryScript) > sizeof(listScript) ? sizeof(boundaryScript) : sizeof(listScript)];
 static size_t selectionCount;
 static int checks;
 #define CHECK_DETAIL scenario
@@ -95,6 +122,9 @@ void __wrap_menuDraw(void) {
         /* Observe depletion before setupItemMenuPage can normalize the slot. */
         idAfterConfirm = gameState.m2026_inventory0Ids[INVENTORY_SLOT];
         countAfterConfirm = gameState.m1F90_inventory0Counts[INVENTORY_SLOT];
+    }
+    if (inputs == swapScript) {
+        swapGlyphAtDraw[nextInput] = drawFlags.m50_draw444[1];
     }
     menu.m325_menuButton = inputs[nextInput++];
 }
@@ -166,9 +196,11 @@ void updateMenuSelection2(s32 count, MenuContext_4E0* rows, void* unused, s32* x
                           u8* flags, u8 sel, u8 base, u8 mode) {}
 void setMenuPolyShadeMode(POLY_FT4* poly, u8 mode) {}
 void setMenuBoxShadeMode(u8 box, u8 mode) {}
-void setupPartyCard(MenuContext_1E08* card, u8 id, u8 row, s32* x, s32* y, u8 mode) {}
+void setupPartyCard(MenuContext_1E08* card, u8 id, u8 row, s32* x, s32* y, u8 mode) { partyCardHits++; }
 void __wrap_iniMenuContext364And380(u8 index, u16 x, u16 y, u16 width, u16 height,
-                                   u8 animate, u8 transformDisabled, s32 arg7, u8 arg8) {}
+                                   u8 animate, u8 transformDisabled, s32 arg7, u8 arg8) {
+    recipientWindowHits += index == 2;
+}
 void __wrap_processLoadSaveMenuSub7Sub0(u8 index) {}
 void processLoadSaveMenuSub1(void) {}
 void processLoadSaveMenuSub2(u8 show, u8 hideGold) {}
@@ -405,25 +437,23 @@ static int runStatusSwitch(void) {
     return checkStatusSnapshot(expected, 2);
 }
 
-static int runItemList(void) {
-    /* Selection is presented before processing each frame's button. */
-    static const struct {
-        s32 cursor, offset, id;
-    } expected[] = {
-        { 0, 0, 20 }, { 2, 0, 22 }, { 4, 0, 24 }, { 6, 0, 26 },
-        { 8, 0, 28 }, { 10, 0, 30 }, { 12, 0, 32 }, { 14, 0, 34 },
-        { 14, 2, 36 }, { 14, 2, 36 }, { 15, 2, -1 }, { 15, 2, -1 }, { 14, 2, 36 },
-    };
+typedef struct {
+    s32 cursor, offset, id;
+} ListExpect;
+
+/* 17 contiguous synthetic entries (IDs 20..36); the script's selections must match expected. */
+static int runListScript(const char* name, const u8* script, size_t frames,
+                         const ListExpect* expected, size_t expectedCount) {
     static MenuUsableItem listItems[FIRST_LIST_ID + LIST_ITEMS];
     static MenuContext_330 listData = { .m1C_usableItems = listItems };
     static MenuContext_42C listMenu;
     u8 initialIds[sizeof(gameState.m2026_inventory0Ids)] = { 0 };
     u8 initialCounts[sizeof(gameState.m1F90_inventory0Counts)] = { 0 };
-    char frameDetail[64];
+    char frameDetail[96];
 
-    scenario = "Item list last row";
-    inputs = listScript;
-    inputCount = sizeof(listScript);
+    scenario = name;
+    inputs = script;
+    inputCount = frames;
     nextInput = selectionCount = 0;
     for (int slot = 0; slot < LIST_ITEMS; slot++) {
         initialIds[slot] = FIRST_LIST_ID + slot;
@@ -438,9 +468,9 @@ static int runItemList(void) {
 
     CHECK(openItemMenu() == 1);
     CHECK(nextInput == inputCount);
-    CHECK(selectionCount == sizeof(expected) / sizeof(expected[0]));
+    CHECK(selectionCount == expectedCount);
     for (size_t frame = 0; frame < selectionCount; frame++) {
-        snprintf(frameDetail, sizeof(frameDetail), "Item list last row, frame %zu", frame + 1);
+        snprintf(frameDetail, sizeof(frameDetail), "%s, frame %zu", name, frame + 1);
         scenario = frameDetail;
         CHECK(listSelections[frame].frame == frame + 1);
         CHECK(listSelections[frame].cursor == expected[frame].cursor);
@@ -448,9 +478,162 @@ static int runItemList(void) {
         CHECK(listSelections[frame].id == expected[frame].id);
         CHECK(listSelections[frame].showSelected == (expected[frame].id >= 0));
     }
-    scenario = "Item list inventory after Cancel";
+    snprintf(frameDetail, sizeof(frameDetail), "%s, inventory after Cancel", name);
+    scenario = frameDetail;
     CHECK(memcmp(gameState.m2026_inventory0Ids, initialIds, sizeof(initialIds)) == 0);
     CHECK(memcmp(gameState.m1F90_inventory0Counts, initialCounts, sizeof(initialCounts)) == 0);
+    scenario = name;
+    return 0;
+}
+
+static int runItemList(void) {
+    /* Selection is presented before processing each frame's button. */
+    static const ListExpect expected[] = {
+        { 0, 0, 20 }, { 2, 0, 22 }, { 4, 0, 24 }, { 6, 0, 26 },
+        { 8, 0, 28 }, { 10, 0, 30 }, { 12, 0, 32 }, { 14, 0, 34 },
+        { 14, 2, 36 }, { 14, 2, 36 }, { 15, 2, -1 }, { 15, 2, -1 }, { 14, 2, 36 },
+    };
+    return runListScript("Item list last row", listScript, sizeof(listScript),
+                         expected, sizeof(expected) / sizeof(expected[0]));
+}
+
+/* openItemMenu's page-- branches: Up keeps the cursor, Left lands on cursor 1. */
+static int runItemListBackward(void) {
+    /* Frame N shows the state after N-1 buttons; the Cancel frame shows the last. */
+    static const ListExpect expected[] = {
+        { 0, 0, 20 },
+        /* DOWN x9: the eighth crosses to offset 2, the ninth clamps on the last page. */
+        { 2, 0, 22 }, { 4, 0, 24 }, { 6, 0, 26 }, { 8, 0, 28 },
+        { 10, 0, 30 }, { 12, 0, 32 }, { 14, 0, 34 }, { 14, 2, 36 }, { 14, 2, 36 },
+        /* UP x7 within offset 2; the last is the in-page control from 2 to 0 (22, not 20). */
+        { 12, 2, 34 }, { 10, 2, 32 }, { 8, 2, 30 }, { 6, 2, 28 },
+        { 4, 2, 26 }, { 2, 2, 24 }, { 0, 2, 22 },
+        /* UP crosses to the first page with cursor 0; UP again clamps. */
+        { 0, 0, 20 }, { 0, 0, 20 },
+        /* DOWN, then an in-page UP back to the top. */
+        { 2, 0, 22 }, { 0, 0, 20 },
+        /* DOWN x7 and DOWN back to offset 2, then UP x7 to its top row. */
+        { 2, 0, 22 }, { 4, 0, 24 }, { 6, 0, 26 }, { 8, 0, 28 },
+        { 10, 0, 30 }, { 12, 0, 32 }, { 14, 0, 34 }, { 14, 2, 36 },
+        { 12, 2, 34 }, { 10, 2, 32 }, { 8, 2, 30 }, { 6, 2, 28 },
+        { 4, 2, 26 }, { 2, 2, 24 }, { 0, 2, 22 },
+        /* LEFT crosses to the first page with cursor 1 (21, not 20), LEFT to 0, LEFT clamps. */
+        { 1, 0, 21 }, { 0, 0, 20 }, { 0, 0, 20 },
+    };
+    _Static_assert(sizeof(expected) / sizeof(expected[0]) == sizeof(boundaryScript),
+                   "one selection per frame, Cancel included");
+    return runListScript("Item list first-page boundary", boundaryScript, sizeof(boundaryScript),
+                         expected, sizeof(expected) / sizeof(expected[0]));
+}
+
+/* openItemMenu's L2/R2 branches: the page jumps by 8 and clamps, the cursor stays, the selection redraws. */
+static int runItemListPageJumps(void) {
+    /* Frame N shows the state after N-1 buttons; the Cancel frame shows the last. */
+    static const ListExpect expected[] = {
+        { 0, 0, 20 },
+        /* DOWN x7 to the first page's last row. */
+        { 2, 0, 22 }, { 4, 0, 24 }, { 6, 0, 26 }, { 8, 0, 28 },
+        { 10, 0, 30 }, { 12, 0, 32 }, { 14, 0, 34 },
+        /* R2 clamps at itemListMaxPage 1 keeping cursor 14; R2 again stays. */
+        { 14, 2, 36 }, { 14, 2, 36 },
+        /* L2 clamps at page 0 keeping cursor 14; L2 again stays. */
+        { 14, 0, 34 }, { 14, 0, 34 },
+    };
+    _Static_assert(sizeof(expected) / sizeof(expected[0]) == sizeof(pageJumpScript),
+                   "one selection per frame, Cancel included");
+    if (runListScript("Item list page jumps", pageJumpScript, sizeof(pageJumpScript),
+                      expected, sizeof(expected) / sizeof(expected[0]))) {
+        return 1;
+    }
+    CHECK(itemListMaxPage == 1);
+    return 0;
+}
+
+/* openItemMenu's Confirm pair on two slots: swapInventorySlots, then the redrawn first page. */
+static int runItemListSwap(void) {
+    enum { SWAP_SLOT = 16, SWAP_CONFIRM_FRAME = 10, CROSS_FRAME = 18 };
+    /* Frame N shows the state after N-1 buttons. The first Confirm keeps prevCursor, so frame 11 has none. */
+    static const struct {
+        size_t frame;
+        ListExpect at;
+    } expected[] = {
+        { 1, { 0, 0, 20 } }, { 2, { 2, 0, 22 } }, { 3, { 4, 0, 24 } }, { 4, { 6, 0, 26 } },
+        { 5, { 8, 0, 28 } }, { 6, { 10, 0, 30 } }, { 7, { 12, 0, 32 } }, { 8, { 14, 0, 34 } },
+        { 9, { 14, 2, 36 } }, { 10, { 14, 2, 36 } },
+        /* UP x7 within offset 2 with the swap pending, then UP to the first page. */
+        { 12, { 12, 2, 34 } }, { 13, { 10, 2, 32 } }, { 14, { 8, 2, 30 } }, { 15, { 6, 2, 28 } },
+        { 16, { 4, 2, 26 } }, { 17, { 2, 2, 24 } }, { 18, { 0, 2, 22 } }, { 19, { 0, 0, 20 } },
+        /* After the swap: slot 0 now holds ID 36, not the stale 20. */
+        { 20, { 0, 0, 36 } },
+    };
+    static MenuUsableItem swapItems[FIRST_LIST_ID + LIST_ITEMS];
+    static MenuContext_330 swapData = { .m1C_usableItems = swapItems };
+    static MenuContext_42C swapMenu;
+    u8 initialIds[sizeof(gameState.m2026_inventory0Ids)] = { 0 };
+    u8 initialCounts[sizeof(gameState.m1F90_inventory0Counts)] = { 0 };
+    char frameDetail[96];
+    const char* name = "Item list swap across pages";
+
+    scenario = name;
+    inputs = swapScript;
+    inputCount = sizeof(swapScript);
+    nextInput = selectionCount = 0;
+    recipientWindowHits = partyCardHits = 0;
+    memset(swapGlyphAtDraw, 0xFF, sizeof(swapGlyphAtDraw));
+    for (int slot = 0; slot < LIST_ITEMS; slot++) {
+        initialIds[slot] = FIRST_LIST_ID + slot;
+        initialCounts[slot] = slot + 1;
+        /* Field-usable, so a same-slot Confirm would open useItemOnParty's recipient window. */
+        swapItems[FIRST_LIST_ID + slot] = (MenuUsableItem){ .m6_flags = 0x80, .m8_amount = 1, .mA_flags = 0x8000 };
+    }
+    gameState = (GameState){ 0 };
+    memcpy(gameState.m2026_inventory0Ids, initialIds, sizeof(initialIds));
+    memcpy(gameState.m1F90_inventory0Counts, initialCounts, sizeof(initialCounts));
+    drawFlags = (MenuContext_33C){ 0 };
+    swapMenu = (MenuContext_42C){ 0 };
+    menu = (MenuContext){ .m330_itemData = &swapData, .m33C_drawFlags = &drawFlags, .m42C_itemMenu = &swapMenu };
+
+    CHECK(openItemMenu() == 1);
+    CHECK(nextInput == inputCount);
+    CHECK(selectionCount == sizeof(expected) / sizeof(expected[0]));
+    for (size_t i = 0; i < selectionCount; i++) {
+        snprintf(frameDetail, sizeof(frameDetail), "%s, selection %zu", name, i + 1);
+        scenario = frameDetail;
+        CHECK(listSelections[i].frame == expected[i].frame);
+        CHECK(listSelections[i].cursor == expected[i].at.cursor);
+        CHECK(listSelections[i].page * 2 == expected[i].at.offset);
+        CHECK(listSelections[i].id == expected[i].at.id);
+        CHECK(listSelections[i].showSelected == 1);
+    }
+    /* The swap pointer: hidden until the first Confirm's frame updates it, shown on offset 2 through
+     * the frame that crosses to offset 0, hidden by the second Confirm's frame (swap 16 still pending
+     * when its glyph update ran, since swap resets after it). */
+    for (size_t frame = 1; frame <= sizeof(swapScript); frame++) {
+        snprintf(frameDetail, sizeof(frameDetail), "%s, swap pointer at draw %zu", name, frame);
+        scenario = frameDetail;
+        u8 shown = frame > SWAP_CONFIRM_FRAME + 1 && frame <= CROSS_FRAME + 1;
+        CHECK(swapGlyphAtDraw[frame - 1] == shown);
+    }
+    scenario = name;
+    CHECK(drawFlags.m50_draw444[1] == 0); /* freeMenuPointerGlyph on exit */
+
+    snprintf(frameDetail, sizeof(frameDetail), "%s, inventory after Cancel", name);
+    scenario = frameDetail;
+    CHECK(gameState.m2026_inventory0Ids[0] == FIRST_LIST_ID + SWAP_SLOT);
+    CHECK(gameState.m1F90_inventory0Counts[0] == SWAP_SLOT + 1);
+    CHECK(gameState.m2026_inventory0Ids[SWAP_SLOT] == FIRST_LIST_ID);
+    CHECK(gameState.m1F90_inventory0Counts[SWAP_SLOT] == 1);
+    for (size_t slot = 1; slot < sizeof(initialIds); slot++) {
+        if (slot != SWAP_SLOT) {
+            CHECK(gameState.m2026_inventory0Ids[slot] == initialIds[slot]);
+            CHECK(gameState.m1F90_inventory0Counts[slot] == initialCounts[slot]);
+        }
+    }
+
+    /* useItemOnParty never ran: no recipient window, no party cards (pcMenuChild aborts if reached). */
+    scenario = name;
+    CHECK(recipientWindowHits == 0);
+    CHECK(partyCardHits == 0);
     return 0;
 }
 
@@ -510,7 +693,8 @@ int main(void) {
         (keepItems = 1, runPicker("last item confirm, Items not used up", fullHP, sizeof(fullHP), WOUNDED_HP, 90, 0,
                                   ITEM_ID, 1)) || (keepItems = 0) ||
         runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1) ||
-        runSkillsSwitch() || runSkillsThreshold() || runItemList() ||
+        runSkillsSwitch() || runSkillsThreshold() || runItemList() || runItemListBackward() ||
+        runItemListPageJumps() || runItemListSwap() ||
         runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },
                           (const u8[]){ 7, 42, 0 }, (const u8[]){ 1, 1, 0 }) ||
         runItemQuantities("Item quantities across a hole", (const u8[]){ 29, 0, 20 },

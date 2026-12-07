@@ -73,6 +73,11 @@ Checks:
                  A narrowed Search heading focuses the surviving camera setting in its section.
   No-disc Hotkeys  Configured pad labels use the pad translation context and keep their action
                    pairings. English fallback, native glyphs and keyboard-only prompts still work.
+  Movie status  A separate fixture over production movies.cpp draws moviePackRows() with synthetic
+                stats: no movie seen (no row), pictures shown, first picture not decoded (with and
+                without a format), no pictures in the pack. English prints the previous rows; ja and
+                de print their built-in catalogs' entries (msgctxt "movie pack status"); without
+                those entries the English shows.
   Setup wizard  Performance sets render scale to 2x. Editing it to Fit to display persists
                 the choice while fullscreen stays On and its setter is never called.
                 Selecting Fullscreen Off dispatches once and reads back from the fake window
@@ -89,6 +94,9 @@ the end, and fail the named check (a control that does not build or run is a fai
   preset-typo    Faithful sets engine 7, no engine (every key it sets others set too: a misspelt key would not build)
 and, read from a changed copy's text (no build), one for the other files:
   literal-row    movies.cpp's Pack movies row is opt::row("Pack movies", "movie_replacements")
+and, built from a changed movies.cpp:
+  raw-english-row  the last-movie row is the previous "Last movie: %s" of moviepack.c's English
+                   message: every translated ja row fails
 
 It proves the table's coverage and the rows' wiring to it; not the menu's look. x86-64 only (the
 generated stubs are assembly). Exit 0 when everything held.
@@ -1575,6 +1583,176 @@ OWN = {OPTIONS.name, SECTIONS.name}
 MOVIES = UI / "movies.cpp"
 LITERAL_ROW = ('opt::specRow("movie_replacements")', 'opt::row("Pack movies", "movie_replacements")')
 
+# The movie pack's status rows: production movies.cpp (moviePackRows) over synthetic MoviePackStats, its
+# hint() formatting as menu.cpp's does (tr() of the format), l10nText a catalog the test writes from a
+# built-in .po (one entry a line: context, msgid, msgstr), with a context's fallback to the word alone.
+MOVIES_FX = r"""
+@INCLUDES@
+#include <fstream>
+#include <map>
+#include <stdarg.h>
+#include <string>
+#include <vector>
+static MoviePackStats probeStats;
+static std::map<std::string, std::string> catalog;
+static std::vector<std::string> hints;
+static const char* lookup(const std::string& context, const char* english) {
+    auto hit = catalog.find(context + '\t' + english);
+    if (hit == catalog.end() && !context.empty()) hit = catalog.find(std::string("\t") + english);
+    return hit != catalog.end() ? hit->second.c_str() : english;
+}
+extern "C" {
+long fixtureStub(const char*) { return 0; }
+const char* l10nText(const char* key) {
+    const char* end = strchr(key, '\x04');
+    return end ? lookup(std::string(key, end), end + 1) : lookup("", key);
+}
+const char* l10nTextIn(const char* context, const char* english) { return lookup(context, english); }
+void moviePackStats(MoviePackStats* out) { *out = probeStats; }
+}
+namespace menu {
+namespace opt {
+bool specRow(const char* key, bool, bool) { return strcmp(key, "movie_replacements") == 0; }
+}
+void hint(const char* fmt, ...) {
+    char text[4096];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof text, tr(fmt), ap);
+    va_end(ap);
+    hints.emplace_back(text);
+}
+}
+static void draw(const char* name, int active, int disc, int stream, int w, const char* format) {
+    probeStats = MoviePackStats{};
+    probeStats.active = active;
+    probeStats.disc = disc;
+    probeStats.stream = stream;
+    probeStats.w = w;
+    probeStats.h = w ? 240 : 0;
+    snprintf(probeStats.format, sizeof probeStats.format, "%s", format);
+    if (disc > 0)  // as moviepack.c writes it
+        snprintf(probeStats.message, sizeof probeStats.message, "disc %d stream %d: %s", disc, stream,
+                 active ? "pictures from the pack" : "no pictures in the pack");
+    hints.clear();
+    menu::moviePackRows();
+    printf("case\t%s\t%zu", name, hints.size());
+    for (const std::string& h : hints) printf("\t%s", h.c_str());
+    printf("\n");
+}
+int main(int argc, char** argv) {
+    if (argc == 2) {
+        std::ifstream in(argv[1]);
+        std::string line;
+        while (std::getline(in, line)) {
+            size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
+            if (b != std::string::npos) catalog[line.substr(0, b)] = line.substr(b + 1);
+        }
+    }
+    draw("none", 0, 0, 0, 0, "");
+    draw("frame", 1, 1, 7, 320, "PNG");
+    draw("first", 1, 2, 12, 0, "PNG");
+    draw("first-noformat", 1, 2, 12, 0, "");
+    draw("missing", 0, 1, 3, 0, "");
+    return 0;
+}
+"""
+fx.TEMPLATES["movies"] = MOVIES_FX
+fx.SOURCES["movies"] = [MOVIES]
+MOVIE_CONTEXT = "movie pack status"
+# case -> its last-movie row's msgid, disc and stream (the probe's draws); "none" has no row
+MOVIE_ROWS = {
+    "frame": ("Last movie: disc %d stream %d: pictures from the pack", 1, 7),
+    "first": ("Last movie: disc %d stream %d: pictures from the pack.", 2, 12),
+    "first-noformat": ("Last movie: disc %d stream %d: pictures from the pack.", 2, 12),
+    "missing": ("Last movie: disc %d stream %d: no pictures in the pack.", 1, 3),
+}
+# The rows as the previous code showed them in English ("Last movie: %s" of moviepack.c's message).
+MOVIE_ENGLISH = {
+    "frame": "Last movie: disc 1 stream 7: pictures from the pack",
+    "first": "Last movie: disc 2 stream 12: pictures from the pack.",
+    "first-noformat": "Last movie: disc 2 stream 12: pictures from the pack.",
+    "missing": "Last movie: disc 1 stream 3: no pictures in the pack.",
+}
+# The other hints each case draws after the row: none (the pack's folder), frame (stats, folder),
+# first (format, folder), first-noformat (folder), missing (folder).
+MOVIE_COUNTS = {"none": 1, "frame": 3, "first": 3, "first-noformat": 2, "missing": 2}
+MOVIE_OLD_ROW = '            hint(s.active && s.w > 0 ? "Last movie: %s" : "Last movie: %s.", s.message);\n'
+
+
+def movie_catalog(work: Path, lang: str, drop_new: bool = False) -> Path:
+    """A built-in catalog's usable entries as the probe reads them; drop_new leaves out the movie rows'."""
+    out = work / f"movies-{lang}{'-without-rows' if drop_new else ''}.tsv"
+    lines = []
+    for e in l10n.read_po(l10n.LANG_DIR / f"{lang}.po"):
+        if not e.msgid or l10n.usable(e) is not None or (drop_new and e.msgctxt == MOVIE_CONTEXT):
+            continue
+        if any(c in s for s in (e.msgctxt or "", e.msgid, e.msgstr) for c in "\t\n"):
+            continue
+        lines.append(f"{e.msgctxt or ''}\t{e.msgid}\t{e.msgstr}\n")
+    out.write_text("".join(lines), encoding="utf-8")
+    return out
+
+
+def movie_rows(exe: Path, catalog: Path | None) -> dict[str, list[str]]:
+    p = fx.run([exe, *([catalog] if catalog else [])], 120, env={"PATH": "/usr/bin:/bin"})
+    if p.returncode != 0:
+        raise fx.Broken(f"movie rows probe: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    rows = {}
+    for f in (line.split("\t") for line in p.stdout.splitlines()):
+        if f[0] == "case" and len(f) >= 3 and f[2].isdigit() and int(f[2]) == len(f) - 3:
+            rows[f[1]] = f[3:]
+    return rows
+
+
+def movie_case_checks(rows: dict[str, list[str]], expected: dict[str, str], name: str, check) -> None:
+    none = rows.get("none")
+    check(none is not None and len(none) == MOVIE_COUNTS["none"],
+          f"Movie status {name}: no last-movie row before a movie was seen", repr(none))
+    for case, want in expected.items():
+        got = rows.get(case)
+        check(got is not None and len(got) == MOVIE_COUNTS[case] and got[0] == want,
+              f"Movie status {name} {case}: the last-movie row and the rows after it", f"{got!r} vs {want!r}")
+
+
+def movie_row_checks(fixtures: fx.Fixtures, exe: Path, work: Path, check) -> None:
+    english = {case: fmt % (disc, stream) for case, (fmt, disc, stream) in MOVIE_ROWS.items()}
+    check(english == MOVIE_ENGLISH, "Movie status: the English formats print the previous English rows",
+          repr(english))
+    movie_case_checks(movie_rows(exe, None), MOVIE_ENGLISH, "English", check)
+    translated: dict[str, dict[str, str]] = {}
+    for lang in ("ja", "de"):
+        table = {e.msgid: e.msgstr for e in l10n.read_po(l10n.LANG_DIR / f"{lang}.po")
+                 if e.msgctxt == MOVIE_CONTEXT and l10n.usable(e) is None}
+        check(sorted(table) == sorted({fmt for fmt, _, _ in MOVIE_ROWS.values()}),
+              f"Movie status {lang}: the catalog translates every row under msgctxt {MOVIE_CONTEXT!r}", repr(table))
+        want = {case: table.get(fmt, fmt) % (disc, stream) for case, (fmt, disc, stream) in MOVIE_ROWS.items()}
+        check(all(want[case] != MOVIE_ENGLISH[case] for case in want),
+              f"Movie status {lang}: every expected row differs from the English", repr(want))
+        translated[lang] = want
+        movie_case_checks(movie_rows(exe, movie_catalog(work, lang)), want, lang, check)
+        movie_case_checks(movie_rows(exe, movie_catalog(work, lang, drop_new=True)), MOVIE_ENGLISH,
+                          f"{lang} without the rows' entries (English)", check)
+    # Control: the previous row (moviepack.c's English sentence through %s) fails the translated case.
+    text = MOVIES.read_text(encoding="utf-8")
+    start = text.find("            // The last movie's stream")
+    end = text.find("            if (s.active && s.w > 0) {", start)
+    if start < 0 or end < 0:
+        check(False, "control raw-english-row: the row's block is in movies.cpp")
+        return
+    copy = work / "raw-english-row-movies.cpp"
+    copy.write_text(text[:start] + MOVIE_OLD_ROW + text[end:], encoding="utf-8")
+    try:
+        old_exe, _ = fixtures.build("movies", "raw-english-row", {MOVIES: copy})
+        missed: list[str] = []
+        movie_case_checks(movie_rows(old_exe, movie_catalog(work, "ja")), translated["ja"], "ja",
+                          lambda ok, what, detail="": None if ok else missed.append(what))
+        check(len(missed) == len(MOVIE_ROWS) and all(m.startswith("Movie status ja ") for m in missed),
+              "control raw-english-row: the previous row fails every translated ja row (and only those)",
+              "; ".join(missed))
+    except fx.Broken as e:
+        check(False, "control raw-english-row: the changed copy builds and runs to the end", str(e))
+
 MUTANTS = [
     ("missing-key", OPTIONS, 'add("dialogue_backlog", N_("Dialogue backlog")',
      'add("dialogue_backlog_gone", N_("Dialogue backlog")', "keys: every key a row of sections.cpp or options.cpp names"),
@@ -2767,6 +2945,9 @@ def main() -> int:
         card_restore_checks(mode_exe, work, check)
         card_default_pick_checks(mode_exe, work, check)
         subtitle_checks(mode_exe, work, check)
+        movies_exe, n = fixtures.build("movies", "movies")
+        print(f"      movies fixture: production movies.cpp, {n} generated stubs")
+        movie_row_checks(fixtures, movies_exe, work, check)
         wizard_render_scale_checks(fixtures, work, args.ver, check)
         source = SECTIONS.read_text(encoding="utf-8")
         retained = "section == SEARCH || section == PRESETS || simpleGameplayPane(section);"

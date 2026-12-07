@@ -643,8 +643,15 @@ static int inputGlyphFor(SDL_Gamepad* pad, int input) {
         "D-pad up", "D-pad down", "D-pad left", "D-pad right", "South", "East", "West", "North", "-"
     };
     const char* label = inputLabelFor(pad,input);
-    for (int i=0;i<(int)(sizeof(labels)/sizeof(*labels));++i)
-        if (!strcmp(label,labels[i])) return i;
+    for (int i=0;i<(int)(sizeof(labels)/sizeof(*labels));++i) {
+        if (strcmp(label,labels[i]) != 0) continue;
+        if (i >= PAD_GLYPH_A && i <= PAD_GLYPH_Y) {
+            /* A Nintendo controller's letters (its own, or button_symbols'): Nintendo's colours. */
+            int own;
+            if (nintendoType(symbolType(pad, &own))) return PAD_GLYPH_NINTENDO_A + (i - PAD_GLYPH_A);
+        }
+        return i;
+    }
     if (input == SDL_GAMEPAD_BUTTON_LEFT_STICK) return PAD_GLYPH_L3;
     if (input == SDL_GAMEPAD_BUTTON_RIGHT_STICK) return PAD_GLYPH_R3;
     if (input == PAD_INPUT_LEFT_TRIGGER) return PAD_GLYPH_LT;

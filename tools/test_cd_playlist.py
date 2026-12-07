@@ -264,7 +264,7 @@ def run_raw_image_cases(work, exe):
     (folder / "one sector.iso").write_bytes(bytes(2048))
     (folder / "wrong.img").write_bytes(bytes(80 * 2352))  # sector-aligned, no identity
     discover((first, "US", 1), (second, "US", 2),
-             reason=f"{folder / 'cooked.iso'} is not a raw image of 2352-byte sectors")
+             reason=f"{folder / 'cooked.iso'} is not a disc image")
 
     # Beside the CUE/BIN and loose BIN discoveries already supported, in release order, within the limit.
     cue_folder = folder / "cue"
@@ -397,7 +397,50 @@ def run_image_diagnostic_cases(work, exe):
                 unwanted=("not Xenogears", "2048-byte ISO", ".cue/.bin"))
         refused(path, "ja", "は使いません", "読み取れません", unwanted=("ゼノギアスではありません", "2048バイト"))
 
-    # A valid raw image named .iso or .img starts as before, with nothing said against it.
+    # A cue sheet whose relative FILE names a cooked image: the sheet is named, with the cooked image's reason.
+    sheets = folder / "sheets"
+    (sheets / "tracks").mkdir(parents=True)
+    write_cooked(sheets / "tracks" / "aligned cooked.img", 147)  # takes the sheet's raw track type
+    cooked_sheets = []
+    for name, file, track in (("終幕 cooked.cue", "../終幕 cooked.iso", "MODE2/2048"),
+                              ("aligned cooked.cue", "tracks/aligned cooked.img", "MODE2/2352")):
+        sheet = sheets / name
+        sheet.write_text(f'FILE "{file}" BINARY\n  TRACK 01 {track}\n    INDEX 01 00:00:00\n', encoding="utf-8")
+        cooked_sheets.append(sheet)
+    for sheet in cooked_sheets:
+        refused(sheet, "en", "was left out", *english_cooked, unwanted=("not Xenogears",))
+        refused(sheet, "ja", "は使いません", "2048バイト", "ムービーとイベントシーンの音声", ".cue/.bin",
+                unwanted=(*english_cooked, "not Xenogears"))
+        refused(sheet, "fr", "a été écarté", "2048 octets", ".cue/.bin", unwanted=english_cooked)
+
+    # A sheet naming a foreign or missing image keeps its own reason, never the cooked-image advice.
+    for name, file in (("other game.cue", "../other game.img"), ("absent.cue", "absent disc.bin")):
+        sheet = sheets / name
+        sheet.write_text(f'FILE "{file}" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n', encoding="utf-8")
+        for language in ("en", "ja"):
+            result = subprocess.run([str(exe), "image", "US", "", "auto", str(sheet)], cwd=work, timeout=10,
+                                    capture_output=True, encoding="utf-8",
+                                    env=dict(os.environ, XG_UI_LANGUAGE=language))
+            assert result.returncode == 1, result
+            assert result.stdout.splitlines() == ["startup 1, drive 0"], result
+            for text in (*english_cooked, ".cue/.bin", "2048バイト", "2048-byte"):
+                assert text not in result.stderr, (sheet, text, result)
+
+    # A valid raw image named .iso or .img, or a cue sheet of one, starts as before, with nothing said against it.
+    raw_sheet = sheets / "raw disc.cue"
+    raw_sheet.write_text('FILE "tracks/raw disc.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n',
+                         encoding="utf-8")
+    write_image(sheets / "tracks" / "raw disc.bin", 1, "SLUS_006.64")
+    raw_other = sheets / "raw other.bin"
+    write_image(raw_other, 2, "SLUS_006.69")
+    for command in ("launch", "image"):
+        result = subprocess.run([str(exe), command, "US", str(raw_other), "auto", str(raw_sheet)], cwd=work,
+                                timeout=10, capture_output=True, encoding="utf-8",
+                                env=dict(os.environ, XG_UI_LANGUAGE="en"))
+        assert result.returncode == 0, result
+        assert result.stdout.splitlines()[:3] == ["startup 1, drive 1", f"first {raw_sheet}",
+                                                  f"other {raw_other}"], result
+        assert "left out" not in result.stderr, result
     for name in ("raw disc.iso", "raw disc.IMG"):
         first = folder / name
         write_image(first, 1, "SLUS_006.64")

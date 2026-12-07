@@ -201,6 +201,66 @@ class StateDiffTest(TestCase):
                 statecheck.describe_diffs(header, diffs, mask),
             )
 
+    def test_live_hides_dead_stack_below_sp_raw_reports_it(self):
+        chunk = self.chunk
+        bounds = chunk(b"mem.stack.low", struct.pack("<Q", 0x1000)) + chunk(b"mem.stack.sp", struct.pack("<Q", 0x1004))
+        before_stack = bytes(range(0x10, 0x18))
+        after_stack = bytearray(before_stack)
+        after_stack[1] ^= 0xFF  # below sp (0x1004 - 0x1000 = 4): dead
+        after_stack[6] ^= 0xFF  # above sp: still compared
+        after_stack = bytes(after_stack)
+        self.assertEqual([1, 6], [i for i in range(8) if before_stack[i] != after_stack[i]])
+        with TemporaryDirectory() as tmp:
+            a = Path(tmp) / "a.xgs"
+            b = Path(tmp) / "b.xgs"
+            a.write_bytes(state_file(bounds + chunk(b"mem.stack", before_stack)))
+            b.write_bytes(state_file(bounds + chunk(b"mem.stack", after_stack)))
+
+            live = statecheck.state_diffs(a, b, build=None)
+            self.assertEqual(([], {"mem.stack": {6}}), live)
+            self.assertEqual(["mem.stack: 1 bytes differ, first at +0x6"], statecheck.describe_diffs(*live))
+
+            raw = statecheck.state_diffs(a, b, build=None, live=False)
+            self.assertEqual(([], {"mem.stack": {1, 6}}), raw)
+            self.assertEqual(["mem.stack: 2 bytes differ, first at +0x1"], statecheck.describe_diffs(*raw))
+
+    def test_parked_stack_pointer_mismatch(self):
+        """Different parked stack pointers: the diagnostic, and nothing below either pointer is masked. The same
+        pointer as a control: [0, sp - low) is masked in both snapshots."""
+        chunk = self.chunk
+
+        def snapshot(sp: int, stack: bytes) -> bytes:
+            return state_file(chunk(b"mem.stack.low", struct.pack("<Q", 0x1000))
+                              + chunk(b"mem.stack.sp", struct.pack("<Q", sp))
+                              + chunk(b"mem.stack", stack))
+
+        stack_a = bytes(16)
+        stack_b = bytearray(stack_a)
+        stack_b[2] = 0x5A  # below both pointers' dead range ends (+4 and +8)
+        stack_b[12] = 0xA5  # above both: always live
+        stack_b = bytes(stack_b)
+        with TemporaryDirectory() as tmp:
+            a = Path(tmp) / "a.xgs"
+            b = Path(tmp) / "b.xgs"
+            c = Path(tmp) / "c.xgs"
+            a.write_bytes(snapshot(0x1004, stack_a))
+            b.write_bytes(snapshot(0x1008, stack_b))
+            c.write_bytes(snapshot(0x1004, stack_b))
+
+            mismatch = statecheck.state_diffs(a, b, build=None)
+            self.assertEqual(
+                (["mem.stack: the parked stack pointers differ"], {"mem.stack.sp": {0}, "mem.stack": {2, 12}}),
+                mismatch,
+            )
+            self.assertEqual(
+                ["mem.stack: the parked stack pointers differ",
+                 "mem.stack.sp: 1 bytes differ, first at +0x0",
+                 "mem.stack: 2 bytes differ, first at +0x2"],
+                statecheck.describe_diffs(*mismatch),
+            )
+
+            self.assertEqual(([], {"mem.stack": {12}}), statecheck.state_diffs(a, c, build=None))
+
     def test_header_metadata_mismatch(self):
         base = state_file(self.chunk(b"toy.shared", b"abc"))
         us = bytearray(base)

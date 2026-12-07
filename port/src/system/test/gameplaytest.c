@@ -321,6 +321,19 @@ int main(int argc, char** argv) {
         rate(100); world(); worldmapEncounterTimer = 1;
         updateWorldmapEncounterTimers();
         CHECK(draws == 1 && worldmapEncounterTimer == 384 && worldmapEncounterCountdowns[0] == 32767 % 384);
+        /* 400%: four ticks in one call. The period expiring on tick 2 re-rolls
+         * the countdown to 32767 % 384 + 1 = 128 and ticks 2-4 still run it to
+         * 125 (and the timer from 384 to 382); expiring on tick 4 leaves 127. */
+        rate(100); world(); updateWorldmapEncounterTimers(); /* neutral: clear the fraction */
+        rate(400); world(); worldmapEncounterTimer = 2;
+        updateWorldmapEncounterTimers();
+        CHECK(draws == 1 && worldmapEncounterTimer == 382 && worldmapEncounterCountdowns[0] == 125);
+        CHECK(worldmapEncounterTriggered == 0);
+        rate(100); world(); updateWorldmapEncounterTimers(); /* neutral: clear the fraction */
+        rate(400); world(); worldmapEncounterTimer = 4;
+        updateWorldmapEncounterTimers();
+        CHECK(draws == 1 && worldmapEncounterTimer == 384 && worldmapEncounterCountdowns[0] == 127);
+        CHECK(worldmapEncounterTriggered == 0);
         gameState.m1834_vehicleMode = 0; initWorldmapEncounterTimers(); CHECK(worldmapEncounterPeriod == 384);
         gameState.m1834_vehicleMode = 0x4000; initWorldmapEncounterTimers(); CHECK(worldmapEncounterPeriod == 768);
 

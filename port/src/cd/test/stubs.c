@@ -102,3 +102,8 @@ const char* l10nLanguageCode(int i) {
     (void)i;
     return "en";
 }
+
+/* cd/setup.c's messages about an image it leaves out (ui/l10n.h): English here. */
+const char* l10nText(const char* english) {
+    return english;
+}

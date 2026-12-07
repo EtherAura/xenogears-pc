@@ -93,9 +93,9 @@ static Listing* list(const char* dir) {
 
 typedef int (*Verify)(const char* path, CdImageInfo* info, char* why, size_t size);
 
-/* A raw image's name: .bin, or .iso/.img as some dumps name a raw 2352-byte image. `verify` opens any of them as
- * one raw data track and keeps only a sector-aligned image that identifies as a Xenogears disc, so a cooked
- * 2048-byte .iso is left out. */
+/* An image file's name: .bin, or .iso/.img as some dumps name a raw 2352-byte image (or a cooked 2048-byte or a
+ * MODE2/2336 one). `verify` opens any of them as one data track (disc.c) and keeps only an image that identifies
+ * as a Xenogears disc. */
 static int isRawName(const char* name) {
     return hasExtension(name, "bin") || hasExtension(name, "iso") || hasExtension(name, "img");
 }
@@ -105,8 +105,9 @@ void cdExplainRefusedImage(const char* path) {
     const char* text;
     switch (cdRefusedImageKind(path)) {
     case CD_REFUSED_COOKED:
-        text = l10nText("%s was left out: it is a 2048-byte ISO image, which lacks the audio of the movies and "
-                        "cutscenes. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc.");
+        text = l10nText("%s was left out: it is a 2048-byte ISO image that does not hold the whole disc. Make a "
+                        ".cue/.bin image (raw 2352-byte sectors) from your Xenogears disc: it also keeps all the sound "
+                        "of the movies and cutscenes.");
         break;
     case CD_REFUSED_FOREIGN:
         text = l10nText("%s was left out: it is not Xenogears (it has no Xenogears disc identity).");

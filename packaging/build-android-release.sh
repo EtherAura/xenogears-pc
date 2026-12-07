@@ -3,7 +3,7 @@
 # a git checkout), signed with the maintainer's key:
 #
 #   bash packaging/build-android-release.sh --discs DIR --cache DIR --version VERSION --out DIR
-#       [--no-start-check]
+#       [--symbols DIR] [--no-start-check]
 #
 # --discs holds the player's disc images in their Redump folders ("Xenogears (USA) (Disc 1)/...");
 # the US and Japanese Disc 1 images are extracted and checked (tools/extract.py --check-image), the
@@ -32,17 +32,25 @@
 # tool names; a failed or impossible start writes nothing to --out. --no-start-check skips it, for a
 # build that is not handed out. The signing certificate's SHA-256 digest is printed last, one line
 # per APK.
+#
+# Keeps each library's symbols in --symbols (default: --cache's android-symbols folder), in a folder
+# per version: the APKs' libraries are stripped, and the crash report the app offers after a crash
+# gives each frame as a library's build ID and an address in it, which tools/android_symbolize.py
+# names from these (its `keep`: about 55 MB for each ABI). Only the newest 25 versions' (SYMBOLS_KEEP)
+# are kept. Symbols that could not be kept are reported and do not hold back the APKs.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 die() { echo "build-android-release.sh: $*" >&2; exit 1; }
 
-DISCS= CACHE= VERSION= OUT= START_CHECK=1
+DISCS= CACHE= VERSION= OUT= SYMBOLS= START_CHECK=1
+SYMBOLS_KEEP=25
 while [ $# -gt 0 ]; do
     case "$1" in
     --discs) DISCS="$2"; shift ;;
     --cache) CACHE="$2"; shift ;;
     --version) VERSION="$2"; shift ;;
     --out) OUT="$2"; shift ;;
+    --symbols) SYMBOLS="$2"; shift ;;
     --no-start-check) START_CHECK=0 ;;
     -h | --help) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1" ;;
@@ -64,6 +72,9 @@ fi
 [ -d "$DISCS" ] || die "--discs $DISCS: not a folder"
 mkdir -p "$CACHE" "$OUT"
 DISCS="$(cd "$DISCS" && pwd)" CACHE="$(cd "$CACHE" && pwd)" OUT="$(cd "$OUT" && pwd)"
+SYMBOLS="${SYMBOLS:-$CACHE/android-symbols}"
+mkdir -p "$SYMBOLS"
+SYMBOLS="$(cd "$SYMBOLS" && pwd)"
 names=()
 for abi in arm64-v8a x86_64; do
     names+=("xenogears-pc-$VERSION-android-$abi.apk" "xenogears-pc-$VERSION-android-$abi.apk.sha256")
@@ -156,6 +167,20 @@ if [ "$START_CHECK" = 1 ]; then
         || die "the APKs did not pass the start check (tools/android_start_check.py above); nothing written to --out"
 else
     echo "build-android-release.sh: --no-start-check: the APKs were not started; not for handing out" >&2
+fi
+# The symbols of exactly the libraries the APKs carry, matched by build ID (unstripped, from jniLibs).
+rm -rf -- "${SYMBOLS:?}/$VERSION"
+symbols_kept=1
+for abi in arm64-v8a x86_64; do
+    "$PY" -B tools/android_symbolize.py keep --apk "$apks/app-$abi-release.apk" --libs "build/android/jniLibs/$abi" \
+        --into "$SYMBOLS/$VERSION" || symbols_kept=0
+done
+if [ "$symbols_kept" = 1 ]; then
+    "$PY" -B tools/android_symbolize.py prune "$SYMBOLS" --keep "$SYMBOLS_KEEP" \
+        || echo "build-android-release.sh: warning: older symbols in $SYMBOLS were not pruned (above)" >&2
+else
+    rm -rf -- "${SYMBOLS:?}/$VERSION"
+    echo "build-android-release.sh: warning: no symbols kept for $VERSION (above); its crash reports' frames stay unnamed" >&2
 fi
 apksigner="${ANDROID_HOME:-$HOME/Android/sdk}/build-tools/36.1.0/apksigner"
 for abi in arm64-v8a x86_64; do

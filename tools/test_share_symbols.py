@@ -222,6 +222,69 @@ class MapVersionsTests(unittest.TestCase):
 
             self.assertEqual(output.read_text(), "UniqueAction = 0x80002094; // type:func\n")
 
+    def test_positional_fallback_keeps_claimed_start(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            us_asm = root / "work" / "fullasm" / "us" / "main" / "asm"
+            jp_asm = root / "native-jp"
+            stub = ("jr $ra", "nop")
+            tail = ("addiu $v0, $zero, 1", "jr $ra", "nop")
+            # US StubThree has no JP copy; the stub before it is placed exactly,
+            # so position alone would put StubThree on JP Tail's start.
+            fixtures = (
+                (us_asm, (
+                    (0x80001000, "CallerAction", ("jal StubThree", "nop", "jr $ra", "nop")),
+                    (0x80001010, "StubOne", stub),
+                    (0x80001018, "StubTwo", stub),
+                    (0x80001020, "StubThree", stub),
+                    (0x80001028, "TailAction", tail),
+                )),
+                (jp_asm, (
+                    (0x80002000, "NativeCaller", ("jal NativeHelper", "nop", "jr $ra", "nop")),
+                    (0x80002010, "NativeStubOne", stub),
+                    (0x80002018, "NativeStubTwo", stub),
+                    (0x80002020, "NativeTail", tail),
+                )),
+            )
+            for directory, functions in fixtures:
+                directory.mkdir(parents=True)
+                lines = []
+                for address, name, body in functions:
+                    lines.append(f"glabel {name}")
+                    for offset, instruction in enumerate(body):
+                        lines.append(
+                            f"/* 000000 {address + offset * 4:08X} 00000000 */ {instruction}"
+                        )
+                    lines.append(f"endlabel {name}")
+                (directory / "fixture.s").write_text("\n".join(lines) + "\n")
+
+            # The Caller's call votes StubThree in first, at a JP-named address
+            # that the symbols output then leaves to JP's own name.
+            jp_symbols = root / "config" / "jp" / "symbols" / "main.txt"
+            jp_symbols.parent.mkdir(parents=True)
+            jp_symbols.write_text("NativeHelper = 0x80003000; // type:func\n")
+
+            output = root / "shared.txt"
+            argv = [
+                "map_versions.py", "us", "jp", "main",
+                "--symbols", str(output), "--b-asm", str(jp_asm),
+            ]
+            with (
+                patch.object(map_versions, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()),
+            ):
+                map_versions.main()
+
+            self.assertEqual(
+                output.read_text(),
+                "CallerAction = 0x80002000; // type:func\n"
+                "StubOne = 0x80002010; // type:func\n"
+                "StubTwo = 0x80002018; // type:func\n"
+                "TailAction = 0x80002020; // type:func\n",
+            )
+
 
 class ShareSymbolsTests(unittest.TestCase):
     def test_mapped_function_tag_at_interior_address(self):

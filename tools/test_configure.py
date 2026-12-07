@@ -263,6 +263,158 @@ class SplitCacheTests(unittest.TestCase):
                 self.assertEqual(configure.split(mod, force=False), (mod, True, "unchanged"))
                 self.assertEqual(run.call_count, 2)
 
+    def test_same_module_split_cache_is_region_isolated(self):
+        name = "synthetic_shared"
+        for change in ("target", "module_yaml"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+                root = Path(directory)
+                config = root / "config"
+                config.mkdir()
+                (config / "splat.common.yaml").write_text("options: {platform: psx}\n")
+                mods = {}
+                for version, address, payload in (
+                    ("us", "0x80100000", b"US synthetic target"),
+                    ("jp", "0x80180000", b"JP synthetic target"),
+                ):
+                    module_config = config / version / f"{name}.yaml"
+                    symbol_dir = module_config.parent / "symbols"
+                    symbol_dir.mkdir(parents=True)
+                    (module_config.parent / "splat.yaml").write_text(
+                        f"options: {{compiler: GCC, synthetic_region: {version}}}\n"
+                    )
+                    (symbol_dir / f"{name}.txt").write_text(
+                        f"{version}_func_{address[2:]} = {address}; // type:func\n"
+                    )
+                    (symbol_dir / "main.txt").write_text(
+                        f"{version}_main_func = 0x80010000; // type:func\n"
+                    )
+                    module_config.write_text(f"segments: []\n# region {version}\n")
+                    mod = configure.Module(version, name, f"{name}.bin", "0" * 40, 0, module_config)
+                    target = root / "disc" / version / mod.image
+                    target.parent.mkdir(parents=True)
+                    target.write_bytes(payload)
+                    mods[version] = mod
+                us, jp = mods["us"], mods["jp"]
+                self.assertNotEqual(us.linker_script, jp.linker_script)
+
+                region_log = []
+
+                def fake_splat(args, **kwargs):
+                    self.assertEqual(kwargs.get("cwd"), root)
+                    self.assertEqual(len(args), 8)
+                    self.assertEqual(args[1:4], ["-m", "splat", "split"])
+                    version = Path(args[5]).parent.name
+                    self.assertIn(version, mods)
+                    mod = mods[version]
+                    self.assertEqual(
+                        args[4:],
+                        [
+                            "config/splat.common.yaml",
+                            f"config/{version}/splat.yaml",
+                            f"build/{version}/splat/{name}.paths.yaml",
+                            f"config/{version}/{name}.yaml",
+                        ],
+                    )
+                    options = configure.yaml.safe_load((root / args[6]).read_text())["options"]
+                    self.assertEqual(options["basename"], name)
+                    self.assertEqual(options["target_path"], f"disc/{version}/{mod.image}")
+                    self.assertEqual(options["ld_script_path"], f"linker/{version}/{name}.ld")
+                    self.assertEqual(options["asm_path"], f"asm/{version}/{name}")
+                    self.assertEqual(options["cache_path"], f"build/{version}/splat/{name}.cache")
+                    self.assertIn(f"config/{version}/symbols/{name}.txt", options["symbol_addrs_path"])
+                    self.assertIn(f"config/{version}/symbols/main.txt", options["symbol_addrs_path"])
+                    # splat never deletes output; the cache file must be gone before each run.
+                    self.assertFalse((root / options["cache_path"]).exists())
+                    asm_dir = root / options["asm_path"]
+                    self.assertFalse(asm_dir.exists())
+
+                    region_log.append(version)
+                    call = region_log.count(version)
+                    target = (root / options["target_path"]).read_bytes().decode()
+                    script = root / options["ld_script_path"]
+                    script.parent.mkdir(parents=True, exist_ok=True)
+                    script.write_text(f"/* {version} call {call}: {target} */\nSECTIONS {{}}\n")
+                    asm_dir.mkdir(parents=True)
+                    (asm_dir / "synthetic.s").write_text(f"# {version} call {call}\n.text\n")
+                    (root / options["cache_path"]).write_text(f"{version} cache {call}\n")
+                    return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+                def stamp(mod):
+                    return root / mod.build / "splat" / f"{mod.name}.stamp"
+
+                def asm(mod):
+                    return root / "asm" / mod.version / mod.name / "synthetic.s"
+
+                with (
+                    patch.object(configure, "ROOT", root),
+                    patch.object(configure, "CONFIG", config),
+                    patch.object(configure.subprocess, "run", side_effect=fake_splat) as run,
+                ):
+                    # (1) Both regions split once, in order.
+                    self.assertEqual(configure.split(us, force=False), (us, True, "split"))
+                    self.assertEqual(configure.split(jp, force=False), (jp, True, "split"))
+                    self.assertEqual(region_log, ["us", "jp"])
+                    self.assertEqual(run.call_count, 2)
+                    us_script = (root / us.linker_script).read_bytes()
+                    jp_script = (root / jp.linker_script).read_bytes()
+                    self.assertEqual(us_script, b"/* us call 1: US synthetic target */\nSECTIONS {}\n")
+                    self.assertEqual(jp_script, b"/* jp call 1: JP synthetic target */\nSECTIONS {}\n")
+                    us_stamp = stamp(us).read_bytes()
+                    jp_stamp = stamp(jp).read_bytes()
+                    self.assertNotEqual(us_stamp, jp_stamp)
+                    us_asm = asm(us).read_bytes()
+                    self.assertEqual(us_asm, b"# us call 1\n.text\n")
+                    self.assertEqual(asm(jp).read_bytes(), b"# jp call 1\n.text\n")
+                    us_paths = (root / us.build / "splat" / f"{name}.paths.yaml").read_bytes()
+                    us_cache = (root / us.build / "splat" / f"{name}.cache").read_bytes()
+
+                    # (2) Repeating both without force reuses each region's stamp.
+                    self.assertEqual(configure.split(us, force=False), (us, True, "unchanged"))
+                    self.assertEqual(configure.split(jp, force=False), (jp, True, "unchanged"))
+                    self.assertEqual(region_log, ["us", "jp"])
+                    self.assertEqual(run.call_count, 2)
+
+                    # (3) Change only JP's inputs.
+                    if change == "target":
+                        target = root / "disc" / "jp" / jp.image
+                        original = target.stat()
+                        target.write_bytes(b"JP synthetic TARGET")
+                        os.utime(target, ns=(original.st_atime_ns, original.st_mtime_ns))
+                        rewritten = target.stat()
+                        self.assertEqual(rewritten.st_size, original.st_size)
+                        self.assertEqual(rewritten.st_mtime_ns, original.st_mtime_ns)
+                        jp_text = b"/* jp call 2: JP synthetic TARGET */\nSECTIONS {}\n"
+                    else:
+                        jp.config.write_text("segments: []\n# region jp, edited\n")
+                        jp_text = b"/* jp call 2: JP synthetic target */\nSECTIONS {}\n"
+
+                    self.assertEqual(configure.split(us, force=False), (us, True, "unchanged"))
+                    self.assertEqual(configure.split(jp, force=False), (jp, True, "split"))
+                    self.assertEqual(region_log, ["us", "jp", "jp"])
+                    self.assertEqual(run.call_count, 3)
+
+                    # (4) US outputs are untouched; JP's are the second run's.
+                    us_after = (root / us.linker_script).read_bytes()
+                    self.assertEqual(us_after, us_script)
+                    self.assertNotIn(b"jp", us_after)
+                    self.assertNotIn(b"JP", us_after)
+                    self.assertEqual(stamp(us).read_bytes(), us_stamp)
+                    self.assertEqual(asm(us).read_bytes(), us_asm)
+                    self.assertEqual(
+                        (root / us.build / "splat" / f"{name}.paths.yaml").read_bytes(), us_paths
+                    )
+                    self.assertEqual((root / us.build / "splat" / f"{name}.cache").read_bytes(), us_cache)
+                    self.assertEqual((root / jp.linker_script).read_bytes(), jp_text)
+                    self.assertNotEqual(jp_text, jp_script)
+                    self.assertEqual(asm(jp).read_bytes(), b"# jp call 2\n.text\n")
+                    self.assertNotEqual(stamp(jp).read_bytes(), jp_stamp)
+                    self.assertNotEqual(stamp(jp).read_bytes(), us_stamp)
+
+                    # Both are settled again afterwards.
+                    self.assertEqual(configure.split(us, force=False), (us, True, "unchanged"))
+                    self.assertEqual(configure.split(jp, force=False), (jp, True, "unchanged"))
+                    self.assertEqual(run.call_count, 3)
+
 
 class BssAddressTests(unittest.TestCase):
     def test_pins_first_bss_subsegment(self):
@@ -363,23 +515,41 @@ class PadImageTests(unittest.TestCase):
 
 
 class NinjaGraphTests(unittest.TestCase):
-    def write_scene_ninja(self, root):
+    def write_scene_ninja(self, root, version="us"):
         config = root / "config"
-        module_config = config / "us" / "scene.yaml"
+        module_config = config / version / "scene.yaml"
         module_config.parent.mkdir(parents=True)
         module_config.write_text("segments: []\n")
         (config / "build.yaml").write_text(
             "default: {cc: cc1-test, cflags: '-G0', maspsx: ''}\n"
         )
-        mod = configure.Module("us", "scene", "scene.bin", "0" * 40, 0, module_config)
+        mod = configure.Module(version, "scene", "scene.bin", "0" * 40, 0, module_config)
         (root / mod.build).mkdir(parents=True)
         script = root / mod.linker_script
         script.parent.mkdir(parents=True)
         script.touch()
 
         with patch.object(configure, "ROOT", root), patch.object(configure, "CONFIG", config):
-            configure.write_ninja(["us"], [mod])
+            configure.write_ninja([version], [mod])
         return mod
+
+    def regeneration_commands(self, root):
+        # `ninja -t commands` only prints the commands the target would run.
+        result = subprocess.run(
+            ["ninja", "-t", "commands", "build.ninja"], cwd=root, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout.splitlines()
+
+    def test_regeneration_preserves_region(self):
+        for region in ("jp", "us"):
+            with self.subTest(region=region), tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+                root = Path(directory)
+                self.write_scene_ninja(root, region)
+                self.assertEqual(
+                    self.regeneration_commands(root),
+                    [f"{sys.executable} tools/configure.py {region}"],
+                )
 
     def test_ninja_clean_preserves_manifest(self):
         with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
@@ -475,6 +645,87 @@ class NinjaGraphTests(unittest.TestCase):
                     if line.partition("=")[0].strip() in bindings:
                         edge_bindings.append(line.strip())
                 self.assertCountEqual(edge_bindings, [f"{key} = {value}" for key, value in bindings.items()])
+
+    def test_linker_objects_coalesce_repeats_and_keep_same_basenames(self):
+        # An invented linker script: one C object under every section selector,
+        # two distinct paths sharing the basename pad.c.o, and an assembly
+        # object named twice.
+        script_text = (
+            "SECTIONS {\n"
+            "  .text : { build/us/src/a.c.o(.text); build/us/src/pad.c.o(.text);"
+            " build/us/asm/us/scene/head.s.o(.text); build/us/src/lib/pad.c.o(.text); }\n"
+            "  .rodata : { build/us/src/a.c.o(.rodata); build/us/asm/us/scene/head.s.o(.rodata); }\n"
+            "  .data : { build/us/src/a.c.o(.data); build/us/src/lib/pad.c.o(.data); }\n"
+            "  .bss (NOLOAD) : { build/us/src/a.c.o(.bss); build/us/src/pad.c.o(.bss); }\n"
+            "}\n"
+        )
+        # Written out by hand, not derived from configure.objects().
+        expected = [
+            "build/us/src/a.c.o",
+            "build/us/src/pad.c.o",
+            "build/us/asm/us/scene/head.s.o",
+            "build/us/src/lib/pad.c.o",
+        ]
+        c_objects = {
+            "build/us/src/a.c.o": "src/a.c",
+            "build/us/src/pad.c.o": "src/pad.c",
+            "build/us/src/lib/pad.c.o": "src/lib/pad.c",
+        }
+        asm_objects = {"build/us/asm/us/scene/head.s.o": "asm/us/scene/head.s"}
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config"
+            module_config = config / "us" / "scene.yaml"
+            module_config.parent.mkdir(parents=True)
+            module_config.write_text("segments: []\n")
+            (config / "build.yaml").write_text(
+                "default: {cc: cc1-test, cflags: '-G0', maspsx: ''}\n"
+            )
+            mod = configure.Module("us", "scene", "scene.bin", "0" * 40, 0, module_config)
+            (root / mod.build).mkdir(parents=True)
+            script = root / mod.linker_script
+            script.parent.mkdir(parents=True)
+            script.write_text(script_text)
+
+            with patch.object(configure, "ROOT", root), patch.object(configure, "CONFIG", config):
+                found = configure.objects(mod)
+                configure.write_ninja(["us"], [mod])
+            lines = (root / "build.ninja").read_text().splitlines()
+
+        self.assertEqual(found, expected)
+
+        stamp = "build/us/splat/scene.stamp"
+        for obj in expected:
+            with self.subTest(obj=obj):
+                edges = [line for line in lines if line.startswith(f"build {obj}:")]
+                self.assertEqual(len(edges), 1, edges)
+                rule = edges[0].partition(":")[2].split()[0]
+                if obj in c_objects:
+                    base = obj.removesuffix(".o")
+                    self.assertEqual(rule, "maspsx")
+                    cpp = [line for line in lines if line.startswith(f"build {base}.i:")]
+                    self.assertEqual(cpp, [f"build {base}.i: cpp {c_objects[obj]} | {stamp}"])
+                else:
+                    self.assertEqual(rule, "as")
+                    self.assertEqual(edges[0].partition(":")[2].split()[1], asm_objects[obj])
+
+        object_edges = [
+            line for line in lines
+            if line.startswith("build ") and line.partition(":")[0].split()[1].endswith(".o")
+        ]
+        self.assertEqual(len(object_edges), len(expected), object_edges)
+        cpp_sources = [
+            line.partition(":")[2].split()[1] for line in lines
+            if line.startswith("build ") and line.partition(":")[2].split()[:1] == ["cpp"]
+        ]
+        self.assertEqual(cpp_sources, ["src/a.c", "src/pad.c", "src/lib/pad.c"])
+
+        elf = "build/us/scene.elf"
+        ld = [line for line in lines if line.startswith(f"build {elf} ")]
+        self.assertEqual(len(ld), 1, ld)
+        tokens = ld[0].split()
+        self.assertEqual(tokens[:5], ["build", elf, "|", "build/us/scene.map:", "ld"])
+        self.assertEqual(tokens[5:tokens.index("|", 5)], expected)
 
     def test_image_conversion_and_padding(self):
         versions = ["us", "jp"]

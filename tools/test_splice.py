@@ -291,6 +291,61 @@ class SpliceCliTests(unittest.TestCase):
                 b'INCLUDE_ASM("asm/example", finish);\n',
             )
 
+    def test_default_replaces_two_slots_from_reversed_candidates(self):
+        # Without --only every candidate function replaces the INCLUDE_ASM
+        # that names it, whatever order the candidate defines them in.
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "target.c"
+            candidate = Path(directory) / "candidate.c"
+            target.write_bytes(
+                b'INCLUDE_ASM("asm/example", alpha);\n'
+                b'\n'
+                b'/* Between alpha and beta */\n'
+                b'int keep_me;\n'
+                b'\n'
+                b'INCLUDE_ASM("asm/example", beta);\n'
+                b'\n'
+                b'/* After beta */\n'
+            )
+            candidate.write_bytes(
+                b'int beta(void)\n'
+                b'{\n'
+                b'    return 2;\n'
+                b'}\n'
+                b'\n'
+                b'int alpha(void)\n'
+                b'{\n'
+                b'    return 1;\n'
+                b'}\n'
+            )
+
+            result = subprocess.run(
+                [sys.executable, "-B", str(TOOLS / "splice.py"),
+                 str(target), str(candidate)],
+                capture_output=True, text=True, timeout=TIMEOUT,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(result.stdout, "moved 2 function(s): beta, alpha\n")
+            self.assertEqual(
+                target.read_bytes(),
+                b'int alpha(void)\n'
+                b'{\n'
+                b'    return 1;\n'
+                b'}\n'
+                b'\n'
+                b'/* Between alpha and beta */\n'
+                b'int keep_me;\n'
+                b'\n'
+                b'int beta(void)\n'
+                b'{\n'
+                b'    return 2;\n'
+                b'}\n'
+                b'\n'
+                b'/* After beta */\n',
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

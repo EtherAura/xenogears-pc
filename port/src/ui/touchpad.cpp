@@ -6,7 +6,9 @@
 // a soft shadow around it so the rim reads over a bright picture as over a
 // dark one; its mark drawn in lines, the lettering (L1, START, the hotkeys'
 // words: as a controller's print, the same in every language) a handful of
-// strokes of our own too. A control held turns light, with a ring of light
+// strokes of our own too. With Xbox or Nintendo symbols chosen (Button
+// symbols), the face buttons, shoulders and Start and Select carry that
+// family's letters instead. A control held turns light, with a ring of light
 // around it, and fades back when let go.
 
 #include "imgui.h"
@@ -17,6 +19,7 @@
 #include <math.h>
 
 extern "C" {
+#include "system/pad.h"
 #include "system/touch.h"
 }
 
@@ -210,21 +213,43 @@ const float* strokes(char c, float* width) {
     static const float V[] = {0.1f, 0, 2, 6, 3.9f, 0, -2};
     static const float ONE[] = {1.0f, 1.3f, 2.3f, 0, 2.3f, 6, -2};
     static const float TWO[] = {0.4f, 1.5f, 0.9f, 0.5f, 2, 0, 3.1f, 0.5f, 3.5f, 1.6f, 3.1f, 2.8f, 0.3f, 6, 3.8f, 6, -2};
+    // Xbox's and Nintendo's letters (Button symbols): A B X Y, LB LT, VIEW MENU, ZL ZR, + and -.
+    static const float B[] = {0.3f, 6, 0.3f, 0, 2.3f, 0, 3.3f, 0.4f, 3.6f, 1.4f, 3.2f, 2.5f, 2.2f, 3, 0.3f, 3, -1,
+                              2.2f, 3, 3.4f, 3.5f, 3.8f, 4.6f, 3.4f, 5.6f, 2.3f, 6, 0.3f, 6, -2};
+    static const float M[] = {0.3f, 6, 0.3f, 0, 2, 3.5f, 3.7f, 0, 3.7f, 6, -2};
+    static const float N[] = {0.3f, 6, 0.3f, 0, 3.7f, 6, 3.7f, 0, -2};
+    static const float U[] = {0.3f, 0, 0.3f, 4.5f, 0.9f, 5.6f, 2, 6, 3.1f, 5.6f, 3.7f, 4.5f, 3.7f, 0, -2};
+    static const float W[] = {0.1f, 0, 1.0f, 6, 2, 2.5f, 3.0f, 6, 3.9f, 0, -2};
+    static const float X[] = {0.2f, 0, 3.8f, 6, -1, 3.8f, 0, 0.2f, 6, -2};
+    static const float Y[] = {0.1f, 0, 2, 3, 3.9f, 0, -1, 2, 3, 2, 6, -2};
+    static const float Z[] = {0.3f, 0, 3.7f, 0, 0.3f, 6, 3.7f, 6, -2};
+    static const float PLUS[] = {0.4f, 3, 3.6f, 3, -1, 2, 1.4f, 2, 4.6f, -2};
+    static const float MINUS[] = {0.4f, 3, 3.6f, 3, -2};
     *width = c == 'I' ? 0.6f : 4;
     switch (c) {
     case 'A': return A;
+    case 'B': return B;
     case 'C': return C;
     case 'D': return D;
     case 'E': return E;
     case 'F': return F;
     case 'I': return I;
     case 'L': return L;
+    case 'M': return M;
+    case 'N': return N;
     case 'O': return O;
     case 'P': return P;
     case 'R': return R;
     case 'S': return S;
     case 'T': return T;
+    case 'U': return U;
     case 'V': return V;
+    case 'W': return W;
+    case 'X': return X;
+    case 'Y': return Y;
+    case 'Z': return Z;
+    case '+': return PLUS;
+    case '-': return MINUS;
     case '1': return ONE;
     case '2': return TWO;
     default: return nullptr;
@@ -400,6 +425,14 @@ float boxPlate(const Pen& pen, const TouchControl& c, float rounding, bool on) {
     return lit;
 }
 
+// The family whose symbols the face buttons, the shoulders and Start and Select show (pad.h
+// button_symbols): Xbox's or Nintendo's when chosen, each by its button's place; else the
+// PlayStation's, as the pad is drawn.
+int touchSymbols() {
+    int s = padButtonSymbols();
+    return s == PAD_SYMBOLS_XBOX || s == PAD_SYMBOLS_NINTENDO ? s : PAD_SYMBOLS_PLAYSTATION;
+}
+
 } // namespace
 
 void touchpadDraw(ImDrawList* d, float w, float h) {
@@ -415,6 +448,7 @@ void touchpadDraw(ImDrawList* d, float w, float h) {
     pen.s = powf(pen.a, 0.6f);
     pen.u = std::min(w, h) / 100 * touchFittedSizePercent(w, h) / 100;
     pen.line = std::max(1.5f, 0.3f * pen.u);
+    const int symbols = touchSymbols(), family = symbols == PAD_SYMBOLS_XBOX ? 1 : symbols == PAD_SYMBOLS_NINTENDO ? 2 : 0;
     // The hotkeys' row: its words all at the size the longest has room for.
     float rowHeight = FLT_MAX;
     for (int i = 0; i < n; i++) {
@@ -439,22 +473,27 @@ void touchpadDraw(ImDrawList* d, float w, float h) {
         case TOUCH_SQUARE:
         case TOUCH_TRIANGLE: {
             float lit = roundPlate(pen, c, on);
-            mark(d, c.kind, o, c.w / 2, ink(pen, lit), std::max(2.0f, 0.085f * c.w));
+            // cross, circle, square, triangle: the bottom, right, left and top buttons
+            static const char* const letters[2][4] = {{"A", "B", "X", "Y"}, {"B", "A", "Y", "X"}};
+            if (family == 0) mark(d, c.kind, o, c.w / 2, ink(pen, lit), std::max(2.0f, 0.085f * c.w));
+            else lettering(d, o, c.w * 0.36f, ink(pen, lit), letters[family - 1][c.kind - TOUCH_CROSS]);
             break;
         }
         case TOUCH_L1:
         case TOUCH_L2:
         case TOUCH_R1:
         case TOUCH_R2: {
-            static const char* const names[] = {"L1", "L2", "R1", "R2"};
+            static const char* const names[3][4] = {
+                {"L1", "L2", "R1", "R2"}, {"LB", "LT", "RB", "RT"}, {"L", "ZL", "R", "ZR"}};
             float lit = boxPlate(pen, c, c.h * 0.36f, on);
-            lettering(d, o, c.h * 0.42f, ink(pen, lit), names[c.kind - TOUCH_L1]);
+            lettering(d, o, c.h * 0.42f, ink(pen, lit), names[family][c.kind - TOUCH_L1]);
             break;
         }
         case TOUCH_SELECT:
         case TOUCH_START: {
+            static const char* const names[3][2] = {{"SELECT", "START"}, {"VIEW", "MENU"}, {"-", "+"}};
             float lit = boxPlate(pen, c, c.h / 2, on);
-            lettering(d, o, c.h * 0.34f, ink(pen, lit), c.kind == TOUCH_START ? "START" : "SELECT");
+            lettering(d, o, c.h * (family == 2 ? 0.5f : 0.34f), ink(pen, lit), names[family][c.kind - TOUCH_SELECT]);
             break;
         }
         case TOUCH_MENU: {

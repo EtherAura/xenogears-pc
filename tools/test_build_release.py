@@ -421,6 +421,17 @@ class ReleaseTests(unittest.TestCase):
                 for call in (fetch, build, self.tables, self.linux):
                     call.assert_not_called()
 
+    def test_without_discs_default_hands_one_cache_to_both_builders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp).resolve()
+            ubuntu, mingw = release.cached_tools(cache, [])[1:]  # computed here, not read back from the mocks
+            with patch.object(release, "DEFAULT_CACHE", Path(tmp)):
+                status, fetch, builder, build, free = self.main()
+        self.assertEqual(status, 0)
+        self.assertEqual(builder.call_args.args, (cache, ubuntu, mingw, ("linux", "windows")))
+        self.assertEqual(free.call_args.args[1:4], (cache, ubuntu, mingw))
+        self.assertIsNone(free.call_args.args[0].only)
+
     def test_options_of_the_other_mode_are_refused(self):
         for argv in (["--write-tables", "tables"], ["--makensis", "makensis"], ["--discs", "d", "--region", "us"],
                      ["--discs", "d", "--reproduce"], ["--fetch-only", "--reproduce"],
@@ -896,6 +907,102 @@ class ReleaseTests(unittest.TestCase):
                 self.gathered, self.unrecorded = configs, "enhanced-linux-x86_64"
                 with self.assertRaisesRegex(release.ReleaseError, "hold no us enhanced-linux-x86_64 with its executable"):
                     release.gather_tables(root, root / "tree", root / "python", builds, "us")
+
+    def fake_gather(self, regions: dict[str, list[str]]):
+        """tools/link_tables.py as run() stands in for it: each region's layout and each configuration's facts and
+        record, the configuration's name in its facts (one set per engine, each its own)."""
+        def gathers(*argv, **kwargs):
+            dest = Path(argv[-1])
+            for region, configs in regions.items():
+                (dest / region).mkdir(parents=True, exist_ok=True)
+                (dest / region / "asm-layout.json").write_text(f"{region} layout")
+                for config in configs:
+                    (dest / region / config / "srcdata").mkdir(parents=True, exist_ok=True)
+                    (dest / region / config / "facts.json").write_text(f"{region} {config}")
+                    (dest / region / config / "srcdata/main.json").write_text(f"{region} {config} plan")
+                    (dest / region / config / release.RECORD).write_text("{}")
+        return gathers
+
+    def archived(self, asset: Path) -> dict[str, str]:
+        import tarfile
+        with tarfile.open(asset) as archive:
+            return {m.name: archive.extractfile(m).read().decode() for m in archive.getmembers() if m.isfile()}
+
+    def test_four_part_tables_asset_carries_both_regions(self):
+        """A US-outer build of four parts: the asset holds the US layout and both engines' tables under
+        link-tables/us/ and the Japanese release's layout and both engines' tables under link-tables/jp/."""
+        configs = [release.TABLES_CONFIG[p].format(engine=e) for p in release.PLATFORMS for e in release.ENGINES]
+        with tempfile.TemporaryDirectory() as temp:
+            root, tag = Path(temp), "v2026.11.0"
+            (root / "pending").mkdir()
+            builds = [root / "tables/us-both", root / "windows/original", root / "windows/enhanced"]
+            with patch.object(release, "run", side_effect=self.fake_gather({"us": configs, "jp": configs})):
+                staged = release.gather_tables(root, root / "tree", root / "python", builds, "us", four_part=True)
+            release.pack_tables(staged, root / "pending", tag)
+            files = self.archived(root / "pending" / release.tables_asset(tag))
+            for region in ("us", "jp"):
+                self.assertEqual(files[f"link-tables/{region}/asm-layout.json"], f"{region} layout")
+                for config in configs:
+                    self.assertEqual(files[f"link-tables/{region}/{config}/facts.json"], f"{region} {config}")
+                    self.assertIn(f"link-tables/{region}/{config}/{release.RECORD}", files)
+                for platform in release.PLATFORMS:
+                    original, enhanced = (files[f"link-tables/{region}/{release.TABLES_CONFIG[platform].format(engine=e)}"
+                                                f"/facts.json"] for e in release.ENGINES)
+                    self.assertNotEqual(original, enhanced)  # two engines, two sets
+            self.assertEqual({name.split("/")[1] for name in files}, {"us", "jp"})
+            # a four-part build is the US one around the parts
+            with patch.object(release, "run", side_effect=self.fake_gather({"jp": configs})), \
+                 self.assertRaisesRegex(release.ReleaseError, "four parts .* the US build"):
+                release.gather_tables(root, root / "tree", root / "python", builds, "jp", four_part=True)
+
+    def test_one_region_tables_asset_keeps_its_layout_without_stale_regions(self):
+        """Without four parts the asset is one region's, as before, even when an earlier run left another region's
+        tables in the folder they are gathered into; a build giving tables of a region not asked for is refused."""
+        configs = [release.TABLES_CONFIG[p].format(engine=e) for p in release.PLATFORMS for e in release.ENGINES]
+        with tempfile.TemporaryDirectory() as temp:
+            root, tag = Path(temp), "v2026.11.0"
+            (root / "pending").mkdir()
+            (root / "link-tables/jp/original-linux-x86_64").mkdir(parents=True)  # stale, from another run
+            (root / "link-tables/jp/original-linux-x86_64/facts.json").write_text("stale")
+            (root / "link-tables/jp/asm-layout.json").write_text("stale")
+            builds = [root / "tables/us-both", root / "windows/original", root / "windows/enhanced"]
+            with patch.object(release, "run", side_effect=self.fake_gather({"us": configs})):
+                staged = release.gather_tables(root, root / "tree", root / "python", builds, "us")
+            release.pack_tables(staged, root / "pending", tag)
+            files = self.archived(root / "pending" / release.tables_asset(tag))
+            self.assertEqual(set(files), {"link-tables/us/asm-layout.json",
+                                          *(f"link-tables/us/{c}/{n}" for c in configs
+                                            for n in ("facts.json", "srcdata/main.json", release.RECORD))})
+            with patch.object(release, "run", side_effect=self.fake_gather({"us": configs, "jp": configs})), \
+                 self.assertRaisesRegex(release.ReleaseError, "tables of jp too"):
+                release.gather_tables(root, root / "tree", root / "python", builds, "us")
+
+    def test_four_part_tables_without_a_japanese_engine_replace_nothing(self):
+        """An input of four parts missing either Japanese engine is refused: the asset already packed stays as it
+        was and no partial asset or checksum is written."""
+        configs = [release.TABLES_CONFIG[p].format(engine=e) for p in release.PLATFORMS for e in release.ENGINES]
+        with tempfile.TemporaryDirectory() as temp:
+            root, tag = Path(temp), "v2026.11.0"
+            pending = root / "pending"
+            pending.mkdir()
+            builds = [root / "tables/us-both", root / "windows/original", root / "windows/enhanced"]
+            with patch.object(release, "run", side_effect=self.fake_gather({"us": configs, "jp": configs})):
+                release.pack_tables(release.gather_tables(root, root / "tree", root / "python", builds, "us",
+                                                          four_part=True), pending, tag)
+            before = {p.name: p.read_bytes() for p in pending.iterdir()}
+            for engine in release.ENGINES:
+                jp = [c for c in configs if not c.startswith(f"{engine}-")]
+                with self.subTest(missing=engine), \
+                     patch.object(release, "run", side_effect=self.fake_gather({"us": configs, "jp": jp})), \
+                     self.assertRaisesRegex(release.ReleaseError, f"hold no jp {engine}-"):
+                    release.pack_tables(release.gather_tables(root, root / "tree", root / "python", builds, "us",
+                                                              four_part=True), pending, tag)
+                self.assertEqual({p.name: p.read_bytes() for p in pending.iterdir()}, before)
+            # nothing half-written when packing itself fails: the asset already there stays
+            with patch.object(release.tarfile.TarFile, "addfile", side_effect=OSError("disk full")), \
+                 self.assertRaises(OSError):
+                release.pack_tables(root / "link-tables", pending, tag)
+            self.assertEqual({p.name: p.read_bytes() for p in pending.iterdir()}, before)
 
     def test_release_packs_the_tables_its_own_builds_made(self):
         """build(): the Linux tables of a build that must be the packaged bytes and the Windows build's own tables,

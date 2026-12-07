@@ -128,6 +128,68 @@ int main(int argc, char** argv) {
         fixture(1, 0);
         CHECK(save(paths[0]));
     }
+    /* The same disc as a cooked .iso (each sector's 2048 bytes of user data) and as a MODE2/2336 image, alone and
+     * in cue sheets, reads as the raw one (disc.c). In the cooked one a movie's audio sector, beside a picture's,
+     * gets audio's subheader and the mark of its lost sound groups, a picture's sector a picture's. */
+    {
+        static const uint8_t audio[4] = {1, 1, 0x64, 0x01}, picture[4] = {1, 1, 0x42, 0x80};
+        fixture(1, 0);
+        for (int i = 60; i < 69; i++) {
+            uint8_t* raw = image + i * 2352;
+            memcpy(raw + 16, i == 67 ? audio : picture, 4);
+            memcpy(raw + 20, i == 67 ? audio : picture, 4);
+            for (int k = 0; k < 2048; k++) sector(i)[k] = (uint8_t)(k * 13 + i);
+            if (i == 67) {
+                for (int g = 0; g < 18; g++)
+                    for (int k = 0; k < 16; k++) raw[24 + g * 128 + k] = (uint8_t)(0x12 + (k & 3));
+            } else {
+                memcpy(sector(i), "\x60\x01\x01\x80", 4);
+            }
+        }
+        CHECK(save(paths[0]));
+        char cooked[1024], m2336[1024], sheet[1024];
+        snprintf(cooked, sizeof cooked, "%s/us1 cooked.iso", dir);
+        snprintf(m2336, sizeof m2336, "%s/us1 2336.img", dir);
+        FILE* c = fopen(cooked, "wb");
+        FILE* m = fopen(m2336, "wb");
+        for (int i = 0; c && m && i < 80; i++) {
+            fwrite(image + i * 2352 + 24, 1, 2048, c);
+            fwrite(image + i * 2352 + 16, 1, 2336, m);
+        }
+        CHECK(c && m && fclose(c) == 0 && fclose(m) == 0);
+        const char* sheets[2][2] = {{"us1 cooked.cue", "FILE \"us1 cooked.iso\" BINARY\n TRACK 01 MODE1/2048\n"},
+                                    {"us1 2336.cue", "FILE \"us1 2336.img\" BINARY\n TRACK 01 MODE2/2336\n"}};
+        const char* images[4] = {cooked, m2336, sheet, sheet};
+        for (int k = 0; k < 4; k++) {
+            if (k >= 2) {
+                snprintf(sheet, sizeof sheet, "%s/%s", dir, sheets[k - 2][0]);
+                FILE* f = fopen(sheet, "w");
+                CHECK(f && fprintf(f, "%s  INDEX 01 00:00:00\n", sheets[k - 2][1]) > 0 && fclose(f) == 0);
+            }
+            CHECK(cdVerifyImage(images[k], &info[0], why, sizeof why) && info[0].disc == 1 && info[0].entries == 1 &&
+                  info[0].sectors == 80 && !strcmp(info[0].region, "US"));
+            CdDisc* d = discOpen(images[k]);
+            int cookedOne = k == 0 || k == 2, same = d != NULL && discCooked(d) == cookedOne;
+            uint8_t raw[2352];
+            for (int i = 0; same && i < 80; i++) {
+                const uint8_t* want = image + i * 2352;
+                same = discRead(d, i, raw) && raw[15] == 2 && !memcmp(raw + 24, want + 24, 2048);
+                if (same && (!cookedOne || (i >= 60 && i < 69))) same = !memcmp(raw + 16, want + 16, 8);
+                if (same && cookedOne)
+                    same = !memcmp(raw + 24 + 18 * 128, CD_XA_LOST_MARK, sizeof CD_XA_LOST_MARK - 1) == (i == 67);
+                if (same && !cookedOne) same = !memcmp(raw + 16, want + 16, 2336);
+            }
+            CHECK(same);
+            discClose(d);
+        }
+        /* A sheet's track type must fit its file. */
+        FILE* f = fopen(sheet, "w");
+        CHECK(f && fprintf(f, "FILE \"us1 cooked.iso\" BINARY\n TRACK 01 MODE2/2336\n  INDEX 01 00:00:00\n") > 0 &&
+              fclose(f) == 0);
+        CHECK(discOpen(sheet) == NULL && strstr(discLastError(), "2336-byte sectors"));
+        fixture(1, 0);
+        CHECK(save(paths[0]));
+    }
     CHECK(cdVerifyPair(paths[0], paths[1], "US", info, why, sizeof why));
     CHECK(cdVerifyPair(paths[1], paths[0], "US", info, why, sizeof why));
     CHECK(cdVerifyPair(paths[2], paths[3], "JP", info, why, sizeof why));
@@ -295,9 +357,9 @@ int main(int argc, char** argv) {
      * /proc/self (its root is /) never ended (xg-upqh). */
     CHECK(!cdFindImageBeside("/proc/self/fd/0", "JP", 1, found, sizeof found));
     /* Optional compatibility check with player-provided Atelier 1.1 images, Perfect Works 0.11.4 full presets
-     * given as pw:<path> (xg-g0ra.7), 737's Chinese J2C 1.21 images as j2c:<path> and Megera's Russian discs as
-     * ru:<path>: read as text sources and named, and game discs too, whose data plays on the port's code
-     * (xg-mrj.4.9). */
+     * given as pw:<path> (xg-g0ra.7), 737's Chinese J2C 1.21 images as j2c:<path>, Megera's Russian discs as
+     * ru:<path> and Atelier's undub of the US discs as undub:<path>: read as text sources and named, and game discs
+     * too, whose data plays on the port's code (xg-mrj.4.9). */
     for (int i = 2; i < argc; i++) {
         if (!strncmp(argv[i], "ru:", 3)) {
             CHECK(textIndex(argv[i] + 3, &info[0], why, sizeof why) && info[0].megeraRussian &&
@@ -319,15 +381,18 @@ int main(int argc, char** argv) {
             free(index);
             continue;
         }
-        int pw = !strncmp(argv[i], "pw:", 3), j2c = !strncmp(argv[i], "j2c:", 4);
-        const char* path = argv[i] + (pw ? 3 : j2c ? 4 : 0);
+        int pw = !strncmp(argv[i], "pw:", 3), j2c = !strncmp(argv[i], "j2c:", 4), undub = !strncmp(argv[i], "undub:", 6);
+        const char* path = argv[i] + (pw ? 3 : j2c ? 4 : undub ? 6 : 0);
         CHECK(textIndex(path, &info[0], why, sizeof why) &&
-              (pw    ? info[0].perfectWorks && !info[0].atelierFrench
-               : j2c ? info[0].j2cChinese && !info[0].perfectWorks && !info[0].atelierFrench
-                     : info[0].atelierFrench));
+              (pw      ? info[0].perfectWorks && !info[0].atelierFrench
+               : j2c   ? info[0].j2cChinese && !info[0].perfectWorks && !info[0].atelierFrench
+               : undub ? info[0].mod != NULL && strstr(info[0].mod, "undub") && !info[0].atelierFrench &&
+                             !info[0].perfectWorks
+                       : info[0].atelierFrench));
         CHECK(info[0].mod != NULL);
         CHECK(cdVerifyImage(path, &info[0], why, sizeof why) && info[0].mod != NULL &&
-              (pw ? info[0].perfectWorks : j2c ? info[0].j2cChinese : info[0].atelierFrench));
+              (pw ? info[0].perfectWorks : j2c ? info[0].j2cChinese : undub ? !info[0].atelierFrench
+                                                                             : info[0].atelierFrench));
         if (j2c) {
             /* Disc 1 boots the patch's menu, which loads the game from OMEGA___.__; both discs' executables point
              * the font (01/06) at the patch's own, their sectors at the release's (xg-fnkw). */

@@ -416,13 +416,13 @@ msgstr "特效 %s 不可用"
 
 #: port/src/main.c
 #, c-format
-msgid "%s was left out: it is a 2048-byte ISO image, which lacks the audio of the movies and cutscenes. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc."
-msgstr "已跳过 %s：这是 2048 字节扇区的 ISO 镜像，缺少过场动画和剧情场景的音频。请用 Xenogears 光盘制作 .cue/.bin 镜像（2352 字节原始扇区）。"
+msgid "%s was left out: it is a 2048-byte ISO image that does not hold the whole disc. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc: it also keeps all the sound of the movies and cutscenes."
+msgstr "已跳过 %s：这是 2048 字节扇区的 ISO 镜像，没有包含整张光盘。请用 Xenogears 光盘制作 .cue/.bin 镜像（2352 字节原始扇区），它也会保留过场动画和剧情场景的全部音频。"
 
 #: port/src/main.c
 #, c-format
 msgid "%s was left out: it is not Xenogears (it has no Xenogears disc identity)."
-msgstr "已跳过 %s：它不是 Xenogears（没有 Xenogears 光盘标识）。"
+msgstr "已跳过 %s：它不是 Xenogears（没有 Xenogears 光盘的标记）。"
 
 #: port/src/main.c
 #, c-format
@@ -6661,13 +6661,21 @@ msgstr "资源包影片"
 
 #: port/src/ui/movies.cpp
 #, c-format
-msgid "Last movie: %s"
-msgstr "上一段影片：%s"
+msgctxt "movie pack status"
+msgid "Last movie: disc %d stream %d: no pictures in the pack."
+msgstr "上一段影片：光盘 %d，流 %d：资源包中没有画面。"
 
 #: port/src/ui/movies.cpp
 #, c-format
-msgid "Last movie: %s."
-msgstr "上一段影片：%s。"
+msgctxt "movie pack status"
+msgid "Last movie: disc %d stream %d: pictures from the pack"
+msgstr "上一段影片：光盘 %d，流 %d：资源包中的画面"
+
+#: port/src/ui/movies.cpp
+#, c-format
+msgctxt "movie pack status"
+msgid "Last movie: disc %d stream %d: pictures from the pack."
+msgstr "上一段影片：光盘 %d，流 %d：资源包中的画面。"
 
 #: port/src/ui/movies.cpp
 #, c-format
@@ -11349,10 +11357,8 @@ msgid "Verify"
 msgstr "验证"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a raw "
-".bin image."
-msgstr "你的光盘 1 或光盘 2 的 .cue 文件（其 BINARY 文件放在旁边），或原始的 .bin 镜像。"
+msgid "Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin or .iso image."
+msgstr "你的光盘 1 或光盘 2 的 .cue 文件（其 BINARY 文件放在旁边），或 .bin 或 .iso 镜像。"
 
 #: port/src/ui/sections.cpp
 msgid "Other image"
@@ -12253,10 +12259,8 @@ msgid "No image of it was found beside %s."
 msgstr "在 %s 旁没有找到它的镜像。"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Choose its image (.cue or .bin), or a folder to search. It goes in at once "
-"and is used again at the next starts."
-msgstr "请选择它的镜像（.cue 或 .bin），或选择一个文件夹进行搜索。选择后会立即放入光驱，之后启动时也会使用。"
+msgid "Choose its image (.cue, .bin or .iso), or a folder to search. It goes in at once and is used again at the next starts."
+msgstr "请选择它的镜像（.cue、.bin 或 .iso），或选择一个文件夹进行搜索。选择后会立即放入光驱，之后启动时也会使用。"
 
 #: port/src/ui/sections.cpp
 msgid "Choose its image..."
@@ -12912,3 +12916,7 @@ msgstr "按键符号"
 
 msgid "The symbols the game's prompts and the menus show for a controller's buttons. Automatic: the controller's own. PlayStation, Xbox or Nintendo: that family's on any controller, each for the button in its place."
 msgstr "游戏提示和菜单为控制器按键显示的符号。自动：控制器自身的符号。PlayStation、Xbox 或 Nintendo：在任何控制器上显示该系列的符号，每个符号对应其位置上的按键。"
+
+#: port/src/ui/sections.cpp
+msgid "A 2048-byte ISO image: the movies play with part of their sound filled in. A .cue/.bin image of the disc plays all of it."
+msgstr "2048 字节扇区的 ISO 镜像：过场动画可以播放，部分音频是补上的。光盘的 .cue/.bin 镜像可完整播放音频。"

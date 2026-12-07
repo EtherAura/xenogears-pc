@@ -248,6 +248,23 @@ static void noticeModifiedDisc(SDL_Window* window) {
     }
 }
 
+/* A cooked .iso as the game disc (cd/disc.c): its movies' sound is partly filled in. A corner note at every start,
+ * with a modified disc's name when there is one (the corner's font is ASCII: F1's Current disc says it in the
+ * player's language). */
+static void noticeCookedDisc(void) {
+    char text[700], note[64];
+    if (!cdDiscCooked()) {
+        return;
+    }
+    if (portDataNotice(text, sizeof text)) {
+        const PortDataReport* r = portDataReport();
+        snprintf(note, sizeof note, "%s (2048-byte ISO)", r->mod[0] ? r->mod : "A modified disc");
+    } else {
+        snprintf(note, sizeof note, "2048-byte ISO: movie sound partly filled in");
+    }
+    presentShowNote(note);
+}
+
 #ifdef XG_SHARED_LIBRARY
 /* A shared-library build (port/CMakeLists.txt XG_SHARED): the launcher
  * (port/src/launcher) calls this, the library's only export. */
@@ -470,6 +487,7 @@ int main(int argc, char** argv) {
         mainPhase = MAIN_GPU;
     }
     noticeModifiedDisc(window);
+    noticeCookedDisc();
     regionalInit();
     portModulesInit();
     kromInit(selected); /* the BIOS image's kanji font (system/krom.c, XG_BIOS) */

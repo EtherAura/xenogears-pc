@@ -29,9 +29,10 @@ int texturePromptRemap(TextureRequest from, TextureRequest* to) {
     if (glyph == button->slot) return 0;
     *to = from;
     if (glyph >= 4 && glyph < PAD_GLYPH_COUNT) {
-        /* An internal texture type, never written to GP0 or native VRAM. */
+        /* An internal texture type, never written to GP0 or native VRAM. Its picture
+         * (prompt.glsl promptTexel) is the glyph in the style it replaces: the style above it. */
         to->tpage = 0x8180 | (from.tpage & 0x60);
-        to->clut = glyph;
+        to->clut = glyph | button->style << 8;
         to->u = to->v = 0;
         to->w = to->h = 12;
     } else if (glyph >= 0 && glyph < 4) {

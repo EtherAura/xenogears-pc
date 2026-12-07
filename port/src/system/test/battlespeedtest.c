@@ -152,6 +152,43 @@ static int queueFromState(void) {
     return 0;
 }
 
+/* Two handlers that only record who ran (xg-ts64): events due at the same
+ * time run in the order they were queued (hw.h), checked by identity through
+ * deliverDue, not by the heap's own comparator. */
+static char fifoWho[8];
+static intptr_t fifoTag[8];
+static int fifoLogged;
+static void fifoRecord(char who, void* arg) {
+    if (fifoLogged < 8) {
+        fifoWho[fifoLogged] = who;
+        fifoTag[fifoLogged] = (intptr_t)arg;
+    }
+    fifoLogged++;
+}
+static void recordA(void* arg) { fifoRecord('A', arg); }
+HW_EVENT_HANDLER(recordA)
+static void recordB(void* arg) { fifoRecord('B', arg); }
+HW_EVENT_HANDLER(recordB)
+
+/* Two events queued for one time T (`first`'s, then `second`'s) before the
+ * queued vblank: none runs before T, both at T in the order queued, none again. */
+static int equalTimeFifo(double t, HwEvent first, intptr_t firstTag, char firstWho, HwEvent second,
+                         intptr_t secondTag, char secondWho) {
+    int logged = fifoLogged;
+    CHECK(queueCount == 1 && queue[0].fn == vblankInterrupt && t < nextVBlank && hwNow() < t);
+    hwScheduleAt(t, first, (void*)firstTag);
+    CHECK(queueCount == 2);
+    hwScheduleAt(t, second, (void*)secondTag);
+    CHECK(queueCount == 3);
+    CHECK(deliverDue(nextafter(t, -INFINITY)) == 0 && fifoLogged == logged && queueCount == 3);
+    CHECK(deliverDue(t) == 2 && fifoLogged == logged + 2);
+    CHECK(fifoWho[logged] == firstWho && fifoTag[logged] == firstTag);
+    CHECK(fifoWho[logged + 1] == secondWho && fifoTag[logged + 1] == secondTag);
+    CHECK(deliverDue(t) == 0 && fifoLogged == logged + 2);
+    CHECK(queueCount == 1 && queue[0].fn == vblankInterrupt && queue[0].at == nextVBlank);
+    return 0;
+}
+
 static int vblanks(int n) {
     for (int i = 0; i < n; i++) hwWaitVSync();
     return n;
@@ -199,6 +236,13 @@ int main(void) {
     setEnv("XG_BATTLE_SPEED", "");
     CHECK(SDL_Init(0));
     CHECK(hwInit() && stepClock && isHandler(vblankInterrupt)); /* (hw.c's own, named there) */
+    /* Equal-time events in the order queued (xg-ts64), at explicit times before the one queued vblank. */
+    CHECK(queueCount == 1 && queue[0].fn == vblankInterrupt && queue[0].at == nextVBlank && nextVBlank > hwNow());
+    double fifoT = hwNow() + hwVSyncPeriod() / 2, fifoT2 = hwNow() + hwVSyncPeriod() * 3 / 4;
+    CHECK(fifoT < fifoT2 && fifoT2 < nextVBlank);
+    if (equalTimeFifo(fifoT, recordA, 0x11, 'A', recordB, 0x22, 'B')) return 1;
+    if (equalTimeFifo(fifoT2, recordB, 0x22, 'B', recordA, 0x11, 'A')) return 1;
+    CHECK(fifoLogged == 4);
     /* The battle of these checks is a random one, the saved speed's (xg-mrj.7:
      * a scripted one keeps a speed of its own, storyspeedtest.c). */
     pcGameplaySetBattleClass(GAMEPLAY_BATTLE_RANDOM);

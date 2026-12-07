@@ -32,6 +32,11 @@ public final class XgNetplayActivity extends XgActivity {
     };
 
     @Override
+    boolean offersCrashReport() {
+        return false; // started from the running game, which offered any report at its start
+    }
+
+    @Override
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
         registerReceiver(stop, new IntentFilter(STOP), Context.RECEIVER_NOT_EXPORTED);

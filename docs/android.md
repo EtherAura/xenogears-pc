@@ -10,7 +10,9 @@ own disc images every time it starts.
 
 - Android 13 or later and a GPU driver with Vulkan 1.3.
 - Your discs as Redump `.cue`/`.bin` images: US (SLUS-00664) or Japanese
-  (SLPS-01160), each `.cue` beside its `.bin`.
+  (SLPS-01160), each `.cue` beside its `.bin`. Downloads newer than
+  v2026.12.06.0 also read `.iso` and `.img` images. A 2048-byte `.iso` keeps
+  only part of each movie's sound, and the app fills the short gaps.
 
 Each release has two APKs. Phones and tablets take the one whose name has
 `arm64-v8a`; the `x86_64` one is for emulators and x86 Chromebooks.
@@ -100,3 +102,10 @@ starts again to switch.
 Packs live in the app's own folder (`Android/data/io.github.etheraura.xgport/files`).
 Copy one in from the menu (Packs > Copy in a pack, from a folder you pick) or
 over USB from a computer. See [Packs](packs.md) for what they are.
+
+## If the app closes unexpectedly
+
+The next time you start it, the app shows a crash report before the game: your
+device, what went wrong and the end of the game's log. Nothing is sent by
+itself: **Copy** or **Share** the report and attach it to your
+[issue](https://github.com/EtherAura/xenogears-pc/issues).

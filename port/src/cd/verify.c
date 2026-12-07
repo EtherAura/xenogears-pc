@@ -25,12 +25,88 @@ static int readAt(FILE* fp, Sint64 size, Sint64 offset, uint8_t* out, size_t n) 
     return 1;
 }
 
+static int imageKind(const char* path);
+
+/* A cue sheet's token: quoted, or up to the next space (as disc.c parseCue reads one). */
+static char* sheetToken(char** cursor) {
+    char* p = *cursor;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (!*p) return *cursor = p, NULL;
+    char* tok = p;
+    if (*p == '"') {
+        tok = ++p;
+        while (*p && *p != '"') p++;
+    } else
+        while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
+    if (*p) *p++ = '\0';
+    *cursor = p;
+    return tok;
+}
+static SDL_EnumerationResult SDLCALL sheetCase(void* user, const char* dirname, const char* fname) {
+    (void)dirname;
+    char* want = (char*)user; /* the name sought, then the one found: [0..1023] and [1024..2047] */
+    if (SDL_strcasecmp(fname, want) != 0) return SDL_ENUM_CONTINUE;
+    snprintf(want + 1024, 1024, "%s", fname);
+    return SDL_ENUM_SUCCESS;
+}
+/* A cue sheet the verifier refused: CD_REFUSED_COOKED when a FILE it names, found as parseCue finds it (beside
+ * the sheet, or in another case there), is a cooked Xenogears image; else its own reason stands. */
+static int sheetKind(const char* cuePath) {
+    char dir[1024], line[1024];
+    if (strlen(cuePath) >= sizeof dir) return CD_REFUSED_OTHER;
+    FILE* fp = fopen(cuePath, "r");
+    if (fp == NULL) return CD_REFUSED_OTHER;
+    snprintf(dir, sizeof dir, "%s", cuePath);
+    char* slash = strrchr(dir, '/');
+#ifdef _WIN32
+    char* bslash = strrchr(dir, '\\');
+    if (bslash != NULL && (slash == NULL || bslash > slash)) slash = bslash;
+#endif
+    if (slash != NULL) slash[1] = '\0';
+    else dir[0] = '\0';
+    int kind = CD_REFUSED_OTHER;
+    while (kind == CD_REFUSED_OTHER && fgets(line, sizeof line, fp) != NULL) {
+        char* cursor = line;
+        char* cmd = sheetToken(&cursor);
+        char* name = cmd && !strcmp(cmd, "FILE") ? sheetToken(&cursor) : NULL;
+        if (name == NULL || !*name) continue;
+        char path[2048];
+        int absolute = name[0] == '/';
+#ifdef _WIN32
+        absolute |= name[0] == '\\' || (SDL_isalpha((unsigned char)name[0]) && name[1] == ':');
+#endif
+        if (absolute) {
+            snprintf(path, sizeof path, "%s", name);
+        } else {
+            snprintf(path, sizeof path, "%s%s", dir, name);
+            char match[2048] = "";
+            snprintf(match, 1024, "%s", name);
+            if (!SDL_GetPathInfo(path, NULL) && strpbrk(name, "/\\") == NULL &&
+                SDL_EnumerateDirectory(dir[0] ? dir : ".", sheetCase, match) && match[1024])
+                snprintf(path, sizeof path, "%s%s", dir, match + 1024);
+        }
+        size_t n = strlen(path);
+        if (!(n > 4 && !SDL_strcasecmp(path + n - 4, ".cue")) && imageKind(path) == CD_REFUSED_COOKED)
+            kind = CD_REFUSED_COOKED;
+    }
+    fclose(fp);
+    return kind;
+}
+
 int cdRefusedImageKind(const char* path) {
     SDL_PathInfo pathInfo;
     if (path == NULL || !*path || !SDL_GetPathInfo(path, &pathInfo) || pathInfo.type != SDL_PATHTYPE_FILE)
         return CD_REFUSED_UNREADABLE;
     size_t n = strlen(path);
-    if (n > 4 && !SDL_strcasecmp(path + n - 4, ".cue")) return CD_REFUSED_OTHER;
+    if (n > 4 && !SDL_strcasecmp(path + n - 4, ".cue")) return sheetKind(path);
+    return imageKind(path);
+}
+
+/* An image file (not a sheet): raw Xenogears, cooked Xenogears, foreign or unreadable. */
+static int imageKind(const char* path) {
+    SDL_PathInfo pathInfo;
+    if (!SDL_GetPathInfo(path, &pathInfo) || pathInfo.type != SDL_PATHTYPE_FILE)
+        return CD_REFUSED_UNREADABLE;
     FILE* fp = fopen(path, "rb");
     if (fp == NULL) return CD_REFUSED_UNREADABLE;
     Sint64 size = (Sint64)pathInfo.size;
@@ -137,6 +213,23 @@ static int atelierIndex(const CdImageInfo* info, const uint8_t* table, const uin
     return 0;
 }
 
+/* Atelier Traduction's Undub patch 1.01 on the US discs (the English text, with the Japanese voices): code of its
+ * own in the same retail-empty entries as its French 1.1 (280 to 381; it hooks getFileStartSector and the SPU transfer
+ * _dws to load voices of its own, which the port's code does not), so they read as entries past the image. Measured
+ * on both of its images; identified whole, as Atelier's French are, and read with those entries masked. */
+static int undubIndex(const CdImageInfo* info, const uint8_t* table, const uint8_t* dirs) {
+    static const struct { int disc, sectors; uint32_t fileCrc, dirCrc; } editions[] = {
+        {1, 305677, 0xb27aabd3, 0xcb8f1e5b}, {2, 292885, 0x36f7031c, 0xcc6fd9e9},
+    };
+    if (strcmp(info->region, "US")) return 0;
+    for (size_t i = 0; i < SDL_arraysize(editions); i++) {
+        if (info->disc == editions[i].disc && info->sectors == editions[i].sectors &&
+            SDL_crc32(0, table, CD_FILE_TABLE_BYTES) == editions[i].fileCrc &&
+            SDL_crc32(0, dirs, CD_DIRECTORY_BYTES) == editions[i].dirCrc) return 1;
+    }
+    return 0;
+}
+
 /* Perfect Works 0.11.4's full presets (all_*: its script with its gameplay and graphics options; xg-g0ra.7) keep
  * code of their own in file-table slots the retail disc leaves empty (283 to 4463), which read as entries past the
  * image's end (its loader jumps there: they are code, not files). Measured on all twelve: two tables a disc (the
@@ -155,6 +248,29 @@ static int perfectWorksIndex(const CdImageInfo* info, const uint8_t* table, cons
             SDL_crc32(0, dirs, CD_DIRECTORY_BYTES) == editions[i].dirCrc) return 1;
     }
     return 0;
+}
+
+/* Translations of the US release that keep the release's table rules (no code in its slots), named for the player
+ * (setup, F1, the start notice): measured on the images their teams' patches make from Redump's US discs (a movie
+ * patch, Romhack Hispano's "con videos" or SadNES cITy's, changes no table). Their data plays on the port's code.
+ * SadNES cITy's Italian also carries Perfect Works' battle fixes and Japanese controls (the same code): perfectworks.c
+ * finds those and plays them as the port's own. */
+static const char* translationName(const CdImageInfo* info, const uint8_t* table, const uint8_t* dirs) {
+    static const struct { int disc, sectors; uint32_t fileCrc, dirCrc; const char* name; } editions[] = {
+        {1, 305494, 0x138685b8, 0xcb8f1e5b, "Helsionium's German translation 1.03"},
+        {2, 307918, 0xae551d31, 0xcc6fd9e9, "Helsionium's German translation 1.03"},
+        {1, 305464, 0x91f898ab, 0xcb8f1e5b, "Romhack Hispano's Spanish translation v1"},
+        {2, 292674, 0xed7ba342, 0xcc6fd9e9, "Romhack Hispano's Spanish translation v1"},
+        {1, 305510, 0xd1c4116f, 0xcb8f1e5b, "SadNES cITy's Italian translation 1.2.1"},
+        {2, 307916, 0xf1fa9b16, 0xcc6fd9e9, "SadNES cITy's Italian translation 1.2.1"},
+    };
+    if (strcmp(info->region, "US")) return NULL;
+    uint32_t fileCrc = SDL_crc32(0, table, CD_FILE_TABLE_BYTES), dirCrc = SDL_crc32(0, dirs, CD_DIRECTORY_BYTES);
+    for (size_t i = 0; i < SDL_arraysize(editions); i++) {
+        if (info->disc == editions[i].disc && info->sectors == editions[i].sectors &&
+            fileCrc == editions[i].fileCrc && dirCrc == editions[i].dirCrc) return editions[i].name;
+    }
+    return NULL;
 }
 
 /* 737's Chinese translation of the Japanese release (J2C 1.21: a PPF 2.0 patch a disc, made for SLPS-01160/01161)
@@ -216,6 +332,7 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
     uint8_t id[2048];
     const char* problem = NULL;
     int megera = 0; /* boots XENOGEAR.EXE: Megera's, if its executable says so */
+    (void)textSource; /* every known translation's discs start the game too: the same checks for both */
     found.sectors = discSectorCount(d);
     if (!user(d, 23, id) || memcmp(id, "DS0", 3) || (id[3] != '1' && id[3] != '2') || memcmp(id + 4, "_XENOGEARS", 10))
         problem = "No Xenogears disc identity at sector 23. Choose a complete raw disc image.";
@@ -260,6 +377,9 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
             memset(table + 280 * 7, 0, 102 * 7);
             found.atelierFrench = 1;
             found.mod = "Atelier Traduction's French translation 1.1";
+        } else if (undubIndex(&found, table, dirs)) {
+            memset(table + 280 * 7, 0, 102 * 7);
+            found.mod = "Atelier Traduction's undub 1.01";
         } else if (perfectWorksIndex(&found, table, dirs)) {
             for (int i = 0; i < CD_FILE_TABLE_BYTES / 7; i++) {
                 uint8_t* e = table + i * 7;
@@ -278,6 +398,8 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
             found.j2cChinese = 1;
             found.mod = "737's Chinese translation (J2C 1.21)";
             if (found.disc == 1) strcpy(found.exe, J2C_EXE);
+        } else if (found.mod == NULL) { /* Megera's is named already */
+            found.mod = translationName(&found, table, dirs);
         }
         int count = 0;
         for (; count < CD_FILE_TABLE_BYTES / 7; count++) {
@@ -443,8 +565,8 @@ int cdFindImageBeside(const char* image, const char* region, int disc, char* out
                 continue;
             Names* list = namesIn(where);
             if (list == NULL) continue;
-            /* A folder without sheets: its raw images, .bin or a raw .iso/.img (as the setup's
-             * search, setup.c imagesIn); the verifier refuses a cooked one. */
+            /* A folder without sheets: its images, .bin or .iso/.img (as the setup's search,
+             * setup.c imagesIn), raw, cooked or MODE2/2336 (disc.c). */
             int cues = 0;
             for (int f = 0; f < list->count; f++) cues += endsWith(list->names[f], ".cue");
             for (int f = 0; f < list->count; f++) {

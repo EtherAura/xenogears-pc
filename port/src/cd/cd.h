@@ -84,6 +84,9 @@ void cdBootTablesReload(void);
 /* Number of sectors on the disc (LBA 0 = 00:02:00), 0 without a disc. */
 int cdDiscSectorCount(void);
 int cdDiscIsJapanese(void); /* mounted image, including private preview drives */
+/* The image in the drive keeps 2048 bytes of each sector (a cooked .iso): its movies' sound is partly filled in
+ * (cd_internal.h discCooked). */
+int cdDiscCooked(void);
 
 /* Read the raw 2352-byte sector at `lba`. Returns 1 on success. */
 int cdReadRawSector(int lba, uint8_t out[CD_RAW_SECTOR]);

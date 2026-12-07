@@ -416,8 +416,8 @@ msgstr "エフェクト %s は使えません"
 
 #: port/src/main.c
 #, c-format
-msgid "%s was left out: it is a 2048-byte ISO image, which lacks the audio of the movies and cutscenes. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc."
-msgstr "%s は使いません: 2048バイトのセクタのISOイメージで、ムービーとイベントシーンの音声が入っていません。ゼノギアスのディスクから .cue/.bin イメージ（2352バイトのRAWセクタ）を作ってください。"
+msgid "%s was left out: it is a 2048-byte ISO image that does not hold the whole disc. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc: it also keeps all the sound of the movies and cutscenes."
+msgstr "%s は使いません: 2048バイトのセクタのISOイメージで、ディスク全体が入っていません。ゼノギアスのディスクから .cue/.bin イメージ（2352バイトのRAWセクタ）を作ってください。ムービーとイベントシーンの音声もすべて入ります。"
 
 #: port/src/main.c
 #, c-format
@@ -6698,13 +6698,21 @@ msgstr "パックのムービー"
 
 #: port/src/ui/movies.cpp
 #, c-format
-msgid "Last movie: %s"
-msgstr "最後のムービー: %s"
+msgctxt "movie pack status"
+msgid "Last movie: disc %d stream %d: no pictures in the pack."
+msgstr "最後のムービー: ディスク %d、ストリーム %d: パックに画像はありません。"
 
 #: port/src/ui/movies.cpp
 #, c-format
-msgid "Last movie: %s."
-msgstr "最後のムービー: %s。"
+msgctxt "movie pack status"
+msgid "Last movie: disc %d stream %d: pictures from the pack"
+msgstr "最後のムービー: ディスク %d、ストリーム %d: パックの画像"
+
+#: port/src/ui/movies.cpp
+#, c-format
+msgctxt "movie pack status"
+msgid "Last movie: disc %d stream %d: pictures from the pack."
+msgstr "最後のムービー: ディスク %d、ストリーム %d: パックの画像。"
 
 #: port/src/ui/movies.cpp
 #, c-format
@@ -11469,10 +11477,8 @@ msgid "Verify"
 msgstr "確認"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a raw "
-".bin image."
-msgstr "ディスク 1 かディスク 2 の .cue ファイル(BINARY ファイルを隣に置いたもの)、または生の .bin イメージ。"
+msgid "Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin or .iso image."
+msgstr "ディスク 1 かディスク 2 の .cue ファイル(BINARY ファイルを隣に置いたもの)、または .bin か .iso のイメージ。"
 
 #: port/src/ui/sections.cpp
 msgid "Other image"
@@ -12399,10 +12405,8 @@ msgid "No image of it was found beside %s."
 msgstr "%s の隣にイメージが見つかりませんでした。"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Choose its image (.cue or .bin), or a folder to search. It goes in at once "
-"and is used again at the next starts."
-msgstr "イメージ (.cue か .bin) を選ぶか、探すフォルダを選んでください。すぐにドライブに入り、次からの起動でも使われます。"
+msgid "Choose its image (.cue, .bin or .iso), or a folder to search. It goes in at once and is used again at the next starts."
+msgstr "イメージ (.cue、.bin、.iso のどれか) を選ぶか、探すフォルダを選んでください。すぐにドライブに入り、次からの起動でも使われます。"
 
 #: port/src/ui/sections.cpp
 msgid "Choose its image..."
@@ -13076,3 +13080,7 @@ msgstr "ボタンの記号"
 
 msgid "The symbols the game's prompts and the menus show for a controller's buttons. Automatic: the controller's own. PlayStation, Xbox or Nintendo: that family's on any controller, each for the button in its place."
 msgstr "ゲームの操作案内とメニューが、コントローラーのボタンに表示する記号です。自動: そのコントローラー自身の記号。PlayStation、Xbox、Nintendo: どのコントローラーでもその機種の記号を、同じ位置のボタンに表示します。"
+
+#: port/src/ui/sections.cpp
+msgid "A 2048-byte ISO image: the movies play with part of their sound filled in. A .cue/.bin image of the disc plays all of it."
+msgstr "2048バイトのセクタのISOイメージです: ムービーの音声は一部を補って再生します。ディスクの .cue/.bin イメージなら音声をすべて再生できます。"

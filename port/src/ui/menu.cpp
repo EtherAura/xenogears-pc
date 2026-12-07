@@ -1133,10 +1133,9 @@ void noteInput(const SDL_Event* e) {
         inputUse.note(LegendInputEvent::Controller);
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
-        int v = abs(e->gaxis.value);
         bool trigger = e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
-        int dead = std::max(padStickDeadzone(), 30) * 32767 / 100;
-        if (trigger ? v > 8192 : v > dead) inputUse.note(LegendInputEvent::Controller);
+        if (legendAxisDeliberate(e->gaxis.value, trigger, padStickDeadzone()))
+            inputUse.note(LegendInputEvent::Controller);
         break;
     }
     case SDL_EVENT_GAMEPAD_REMOVED: {
@@ -1144,8 +1143,7 @@ void noteInput(const SDL_Event* e) {
         SDL_JoystickID* ids = SDL_GetGamepads(&count);
         for (int i = 0; i < count; i++) left += ids[i] != e->gdevice.which;
         SDL_free(ids);
-        if (inputUse.family() == LegendFamily::Controller && left == 0)
-            inputUse.note(LegendInputEvent::KeyboardMouse);
+        inputUse.noteControllerRemoved(left);
         break;
     }
     default:

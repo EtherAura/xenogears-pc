@@ -23,7 +23,18 @@ void moviePackRows() {
     moviePackStats(&s);
     if (opt::specRow("movie_replacements")) {
         if (s.disc > 0) {
-            hint(s.active && s.w > 0 ? "Last movie: %s" : "Last movie: %s.", s.message);
+            // The last movie's stream (its disc and stream numbers) and whether the pack has its pictures: one
+            // whole sentence per state, so a translation words it as its language needs.
+            if (!s.active) {
+                hint(NC_("movie pack status", "Last movie: disc %d stream %d: no pictures in the pack."), s.disc,
+                     s.stream);
+            } else if (s.w > 0) {
+                hint(NC_("movie pack status", "Last movie: disc %d stream %d: pictures from the pack"), s.disc,
+                     s.stream);
+            } else {
+                hint(NC_("movie pack status", "Last movie: disc %d stream %d: pictures from the pack."), s.disc,
+                     s.stream);
+            }
             if (s.active && s.w > 0) {
                 hint("%s, %dx%d: %llu shown, %llu frames without one, %llu read late (the original or the last picture "
                      "showed); %.1f ms a picture to read, worst %.1f",

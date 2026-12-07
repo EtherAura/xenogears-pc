@@ -478,6 +478,35 @@ static int footStatusExpiration(void) {
     return 0;
 }
 
+/* Word 4 holds two item statuses as nibbles: 0xF000 on timer 0xC (returns 8)
+ * and 0x0F00 on timer 0xD (returns 4). Each nibble clears only itself. */
+static int nibbleStatusExpiration(void) {
+    setup();
+    sBattleEntity* entity = &battleEntities.m0_entities[0];
+    entity->m0_base.m84_statusFlags2[4] = 0x1200;
+    entity->m0_base.m84_statusFlags2[5] = 0;
+    entity->m15C_statusTimers[0xC] = 1;
+    entity->m15C_statusTimers[0xD] = 2;
+
+    CHECK(updateBattleEntityStatus(0) == 8);
+    CHECK(entity->m0_base.m84_statusFlags2[4] == 0x0200);
+    CHECK(entity->m15C_statusTimers[0xC] == 0);
+    CHECK(entity->m15C_statusTimers[0xD] == 1);
+
+    CHECK(updateBattleEntityStatus(0) == 4);
+    CHECK(entity->m0_base.m84_statusFlags2[4] == 0);
+    CHECK(entity->m15C_statusTimers[0xD] == 0);
+
+    /* Equal timers: both nibbles run out on the same tick. */
+    entity->m0_base.m84_statusFlags2[4] = 0x1200;
+    entity->m0_base.m84_statusFlags2[5] = 0;
+    entity->m15C_statusTimers[0xC] = 1;
+    entity->m15C_statusTimers[0xD] = 1;
+    CHECK(updateBattleEntityStatus(0) == 0x000C);
+    CHECK(entity->m0_base.m84_statusFlags2[4] == 0);
+    return 0;
+}
+
 static int crits(void) {
     u16 value;
 
@@ -693,7 +722,7 @@ static int rings(void) {
 int main(void) {
 #ifndef _WIN32
     if (defence() || footDefend() || damage() || deathblows() || gearAttacks() || statuses() || speedUpExpiration() ||
-        lockedSpeedUp() || footStatusExpiration() || crits() || party() || divvy() || gears() || deus() || rings()) {
+        lockedSpeedUp() || footStatusExpiration() || nibbleStatusExpiration() || crits() || party() || divvy() || gears() || deus() || rings()) {
         return 1;
     }
 #endif

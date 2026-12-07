@@ -270,6 +270,23 @@ class Runner(Base):
         self.assertEqual(lines[-1], "tool-tests: 2 run, 1 ok, 0 failed, 1 known, 0 skipped; 0 run by a gate or the "
                                     "port tests, 0 waived")
 
+    def test_passing_known_entry(self):
+        # A known-marked entry whose child now exits zero is ok, with a note to drop the stale mark.
+        self.manifest.write_text('[[test]]\nfile = "test_ok.py"\nrun = "tool-tests"\n'
+                                 '[[test]]\nname = "recovered_known"\nfile = "test_ok.py"\nrun = "tool-tests"\n'
+                                 'known = "tracked elsewhere"\n')
+        code, lines = self.main()
+
+        self.assertEqual(code, 0)
+        rows = [line.split(maxsplit=2) for line in lines[1:-1]]
+        self.assertEqual([row[:2] for row in rows], [["ok", "test_ok"], ["ok", "recovered_known"]])
+        self.assertIn("all good", rows[0][2])
+        self.assertNotIn("marked known", rows[0][2])
+        self.assertIn("all good", rows[1][2])
+        self.assertIn("(marked known: it passes now, drop the mark)", rows[1][2])
+        self.assertEqual(lines[-1], "tool-tests: 2 run, 2 ok, 0 failed, 0 known, 0 skipped; 0 run by a gate or the "
+                                    "port tests, 0 waived")
+
     def test_shared_script_keeps_named_logs(self):
         self.manifest.write_text("""\
 [[test]]

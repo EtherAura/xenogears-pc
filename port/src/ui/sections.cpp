@@ -1648,7 +1648,7 @@ void packsSection() {
 char japanesePaths[2][4096];
 bool japanesePathsLoaded;
 Message regionalMsg;
-const SDL_DialogFileFilter japaneseFilters[] = {{"Japanese Xenogears discs", "cue;bin;img"}, {"All files", "*"}};
+const SDL_DialogFileFilter japaneseFilters[] = {{"Japanese Xenogears discs", "cue;bin;iso;img"}, {"All files", "*"}};
 
 // A slider of milliseconds kept in settings.ini (the output reads it at once).
 void audioSlider(const char* id, const char* key, int def, int lo, int hi) {
@@ -2828,9 +2828,13 @@ void languageSection() {
 // ---- System -------------------------------------------------------------------------------------
 
 // The engine choice (system/engine.h): Original, the game as the PS1 ran it,
-// or Enhanced, the port's own engine in xenogears-enhanced. A choice other
-// than the running executable takes effect at the next launch, or now from
-// the settings menu (the game ends and the other executable starts).
+// or Enhanced, the port's own engine. The build that is handed out
+// (XG_ENGINE_BOTH) holds both engines in one executable, which runs the one
+// the setting names at start (engine.c enginePass). A choice other than the
+// running engine takes effect at the next launch, or now from the settings
+// menu (the game ends and this same file starts again as the chosen engine,
+// XG_ENGINE_PICK). A build of one engine alone starts the other engine's
+// executable (xenogears or xenogears-enhanced) found beside it instead.
 void engineRow(int* engine, bool live) {
     if (!(live ? opt::settingRow("engine") : row("Engine"))) return;
     *engine = opt::valueChoice("engine", *engine);
@@ -2870,7 +2874,7 @@ void engineRow(int* engine, bool live) {
 }
 
 const SDL_DialogFileFilter biosFilters[] = {{"BIOS images", "bin;rom"}, {"All files", "*"}};
-const SDL_DialogFileFilter discFilters[] = {{"Disc images", "cue;bin"}, {"All files", "*"}};
+const SDL_DialogFileFilter discFilters[] = {{"Disc images", "cue;bin;iso;img"}, {"All files", "*"}};
 
 #ifndef __ANDROID__ // there the activity picks the files (androidBiosChoose, androidDiscChoose)
 char biosPath[1024];
@@ -3325,6 +3329,9 @@ void systemSection() {
         if (row("Current disc")) {
             pathText(cdSwapPath(0), "-");
             hint("The disc image in the drive now.");
+            if (cdDiscCooked())
+                warning("A 2048-byte ISO image: the movies play with part of their sound filled in. A .cue/.bin image "
+                        "of the disc plays all of it.");
             // A modified disc (system/gamedata.h, xg-mrj.4.11): what of its mod plays here.
             const PortDataReport* disc = portDataReport();
             if (disc->changes > 0) {
@@ -3676,8 +3683,8 @@ bool drawDiscQuestion() {
     discAskMsg.draw();
 #else
     wrappedText(tr("No image of it was found beside %s."), shownPath(cdSwapPath(0)));
-    textLines("Choose its image (.cue or .bin), or a folder to search. It goes in at once and is used again at the "
-              "next starts.");
+    textLines("Choose its image (.cue, .bin or .iso), or a folder to search. It goes in at once and is used again at "
+              "the next starts.");
     ImGui::Spacing();
     ImGui::BeginDisabled(dialogOpen());
     bool row = buttonsFitOneRow({"Choose its image...", "Search a folder...", "Not now"});
@@ -4376,7 +4383,7 @@ void setupDiscs() {
     if (pathField("setup-first", setup.first, sizeof setup.first, 40, false, discFilters, 2, "Verify", true, true)) {
         verifySetup();
     }
-    hint("Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a raw .bin image.");
+    hint("Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin or .iso image.");
     row("Other image");
     if (pathField("setup-other", setup.other, sizeof setup.other, 41, false, discFilters, 2, "Verify", true, true)) {
         verifySetup();

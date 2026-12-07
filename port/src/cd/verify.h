@@ -25,7 +25,7 @@ int cdImageSibling(const char* path, char* out, size_t size);
  * folder, the folder above and the folders in that (a folder per disc); in
  * each folder its .cue sheets, or its raw .bin, .iso and .img images (any
  * case) where it has none; the first in name order that cdVerifyImage
- * accepts (a cooked .iso/.img is not). 1 and its path in `out`, else 0. */
+ * accepts. 1 and its path in `out`, else 0. */
 int cdFindImageBeside(const char* image, const char* region, int disc, char* out, size_t size);
 /* Why a single image file (not a cue sheet) that cdVerifyImage refused is of no
  * use, told from its contents, for a message that names it (main.c). Quiet:
@@ -33,7 +33,8 @@ int cdFindImageBeside(const char* image, const char* region, int disc, char* out
 enum {
     CD_REFUSED_OTHER,      /* a Xenogears raw image (or a cue sheet): cdVerifyImage's own reason stands */
     CD_REFUSED_UNREADABLE, /* missing, not a file, or a read failed */
-    CD_REFUSED_COOKED,     /* a Xenogears ISO of 2048-byte sectors: no CD-XA audio (movies, cutscenes) */
+    CD_REFUSED_COOKED,     /* a Xenogears ISO of 2048-byte sectors the port cannot read (one that left its
+                            * CD-XA audio sectors out does not line up with the disc) */
     CD_REFUSED_FOREIGN,    /* readable, with no Xenogears disc identity raw or cooked */
 };
 int cdRefusedImageKind(const char* path);

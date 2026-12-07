@@ -126,6 +126,7 @@ static int sectorCount;
 static int japaneseImage;
 extern int discIsJapanese(CdDisc* disc) __attribute__((weak));
 int cdDiscIsJapanese(void) { return japaneseImage; }
+int cdDiscCooked(void) { return disc != NULL && discCooked(disc); }
 static double speedFactor = 1.0;
 int cdLogLevel;
 
@@ -1050,6 +1051,10 @@ int cdOpenDisc(const char* cuePath) {
     japaneseImage = discIsJapanese && discIsJapanese(d);
     fprintf(stderr, "cd: %s (%d sectors, %d track%s)%s\n", cuePath, sectorCount, discTrackCount(d),
             discTrackCount(d) == 1 ? "" : "s", speedFactor != 1.0 ? " (XG_CD_SPEED)" : "");
+    if (discCooked(d)) {
+        fprintf(stderr, "cd: %s keeps 2048 bytes of each sector (a cooked .iso): the movies play, their sound with "
+                        "a gap every sector filled in (a .cue/.bin image keeps all of it)\n", cuePath);
+    }
     cdSwapInit(cuePath);
     return 1;
 }

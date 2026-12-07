@@ -144,6 +144,10 @@ def main() -> None:
     placed = {p[0][0]: p[1][0] for p in pairs if p[2]}
     placed.update({a: addr for a, (x, addr) in located.items()})
     paired_a = {p[0][0] for p in pairs}
+    # b addresses some pair or located function already owns: position alone
+    # must not hand them to a second function (a function deleted in b would
+    # otherwise take the start of the next one)
+    claimed = {p[1][0] for p in pairs} | {addr for x, addr in located.values()}
     for i in range(1, len(fa)):
         x, prev = fa[i], fa[i - 1]
         if x[0] in paired_a or x[0] in located or prev[0] not in placed:
@@ -151,6 +155,8 @@ def main() -> None:
         if prev[0] not in exact and prev[0] not in located:
             continue
         addr = placed[prev[0]] + 4 * len(prev[2])
+        if addr in claimed:
+            continue
         # only where b has a function start, or inside the b function that
         # starts where prev does (splat merged the two there)
         starts = {y[0]: y for y in fb}
@@ -159,6 +165,7 @@ def main() -> None:
             continue
         located[x[0]] = (x, addr)
         placed[x[0]] = addr
+        claimed.add(addr)
 
     # Gaps: an unplaced function whose neighbours are both placed, with exactly
     # one b function between them, is that function (its code changed).

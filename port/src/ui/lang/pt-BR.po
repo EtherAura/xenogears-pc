@@ -427,8 +427,8 @@ msgstr "Efeito %s indisponível"
 
 #: port/src/main.c
 #, c-format
-msgid "%s was left out: it is a 2048-byte ISO image, which lacks the audio of the movies and cutscenes. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc."
-msgstr "%s foi deixado de fora: é uma imagem ISO de setores de 2048 bytes, sem o áudio dos vídeos e das cenas. Crie uma imagem .cue/.bin (setores brutos de 2352 bytes) a partir do disco de Xenogears."
+msgid "%s was left out: it is a 2048-byte ISO image that does not hold the whole disc. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc: it also keeps all the sound of the movies and cutscenes."
+msgstr "%s foi deixado de fora: é uma imagem ISO de setores de 2048 bytes que não contém o disco inteiro. Crie uma imagem .cue/.bin (setores brutos de 2352 bytes) a partir do disco de Xenogears: ela também guarda todo o áudio dos vídeos e das cenas."
 
 #: port/src/main.c
 #, c-format
@@ -7073,13 +7073,21 @@ msgstr "Vídeos de pacotes"
 
 #: port/src/ui/movies.cpp
 #, c-format
-msgid "Last movie: %s"
-msgstr "Último vídeo: %s"
+msgctxt "movie pack status"
+msgid "Last movie: disc %d stream %d: no pictures in the pack."
+msgstr "Último vídeo: disco %d, fluxo %d: o pacote não tem imagens."
 
 #: port/src/ui/movies.cpp
 #, c-format
-msgid "Last movie: %s."
-msgstr "Último vídeo: %s."
+msgctxt "movie pack status"
+msgid "Last movie: disc %d stream %d: pictures from the pack"
+msgstr "Último vídeo: disco %d, fluxo %d: imagens do pacote"
+
+#: port/src/ui/movies.cpp
+#, c-format
+msgctxt "movie pack status"
+msgid "Last movie: disc %d stream %d: pictures from the pack."
+msgstr "Último vídeo: disco %d, fluxo %d: imagens do pacote."
 
 #: port/src/ui/movies.cpp
 #, c-format
@@ -12332,12 +12340,8 @@ msgid "Verify"
 msgstr "Verificar"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a raw "
-".bin image."
-msgstr ""
-"O arquivo .cue do seu Disco 1 ou Disco 2 (com os arquivos BINARY ao lado "
-"dele), ou uma imagem .bin bruta."
+msgid "Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin or .iso image."
+msgstr "O arquivo .cue do seu Disco 1 ou Disco 2 (com os arquivos BINARY ao lado dele), ou uma imagem .bin ou .iso."
 
 #: port/src/ui/sections.cpp
 msgid "Other image"
@@ -13383,12 +13387,8 @@ msgid "No image of it was found beside %s."
 msgstr "Nenhuma imagem dele foi encontrada ao lado de %s."
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Choose its image (.cue or .bin), or a folder to search. It goes in at once "
-"and is used again at the next starts."
-msgstr ""
-"Escolha a imagem dele (.cue ou .bin), ou uma pasta onde procurá-la. Ela "
-"entra na hora e é usada de novo nas próximas inicializações."
+msgid "Choose its image (.cue, .bin or .iso), or a folder to search. It goes in at once and is used again at the next starts."
+msgstr "Escolha a imagem dele (.cue, .bin ou .iso), ou uma pasta onde procurá-la. Ela entra na hora e é usada de novo nas próximas inicializações."
 
 #: port/src/ui/sections.cpp
 msgid "Choose its image..."
@@ -14125,3 +14125,7 @@ msgstr "Símbolos dos botões"
 
 msgid "The symbols the game's prompts and the menus show for a controller's buttons. Automatic: the controller's own. PlayStation, Xbox or Nintendo: that family's on any controller, each for the button in its place."
 msgstr "Os símbolos que os avisos do jogo e os menus mostram para os botões do controle. Automático: os do próprio controle. PlayStation, Xbox ou Nintendo: os dessa família em qualquer controle, cada um para o botão na sua posição."
+
+#: port/src/ui/sections.cpp
+msgid "A 2048-byte ISO image: the movies play with part of their sound filled in. A .cue/.bin image of the disc plays all of it."
+msgstr "Uma imagem ISO de setores de 2048 bytes: os vídeos tocam com parte do áudio preenchida. Uma imagem .cue/.bin do disco toca o áudio inteiro."

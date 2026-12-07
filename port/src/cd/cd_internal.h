@@ -28,6 +28,12 @@ const char* discLastError(void); /* this thread's last open failure */
 void discClose(CdDisc* disc);
 void discWarm(const CdDisc* disc); /* its files into the system's file cache, in the background (once per path) */
 int discRead(CdDisc* disc, int lba, uint8_t* out); /* 2352 bytes; 0 outside the disc */
+/* The image keeps 2048 bytes of each sector (a cooked .iso): discRead rebuilds the rest, all but the last two sound
+ * groups of each movie audio sector, which it marks so (CD_XA_LOST_MARK, in the 20 bytes the format leaves unused
+ * after a Form 2 sector's 18 groups) for the decoder to fill (xa.c). */
+int discCooked(const CdDisc* disc);
+#define CD_XA_LOST_MARK "xg:lost-2-groups"
+#define CD_XA_LOST_GROUPS 2
 int discSectorCount(const CdDisc* disc);
 int discTrackCount(const CdDisc* disc);
 int discTrackNumber(const CdDisc* disc, int i);

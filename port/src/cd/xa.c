@@ -17,6 +17,7 @@
 #include "../system/savestate.h"
 #include "../system/env.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,6 +64,39 @@ static void decodeUnit(const uint8_t* group, int unit, int eightBit, int16_t* hi
     }
 }
 
+/* The time of sound groups a sector rebuilt from a cooked image lacks (disc.c CD_XA_LOST_MARK): `missing` frames
+ * after the `have` decoded, per channel the waveform continued from its last stretch, the one whose lag (1 to 20 ms
+ * back) best matches its last 32 samples, so the sound runs on where the image kept none. The history becomes the
+ * filled samples'. */
+static void fillLost(int16_t* lr, int have, int missing, int channels, int16_t hist[2][2]) {
+    enum { MATCH = 32, LAG_LOW = 38, LAG_HIGH = 756 };
+    int high = have - MATCH < LAG_HIGH ? have - MATCH : LAG_HIGH;
+    for (int c = 0; c < channels; c++) {
+        int16_t* x = lr + c;
+        double end = 0, bestScore = -2;
+        int lag = have < LAG_LOW ? have : LAG_LOW;
+        for (int k = have - MATCH; k < have; k++) end += (double)x[2 * k] * x[2 * k];
+        for (int l = LAG_LOW; l <= high; l++) {
+            double cross = 0, back = 0;
+            for (int k = have - MATCH; k < have; k++) {
+                cross += (double)x[2 * k] * x[2 * (k - l)];
+                back += (double)x[2 * (k - l)] * x[2 * (k - l)];
+            }
+            double score = cross / (sqrt(end * back) + 1);
+            if (score > bestScore) {
+                bestScore = score;
+                lag = l;
+            }
+        }
+        for (int k = 0; k < missing; k++) x[2 * (have + k)] = lag > 0 ? x[2 * (have - lag + k % lag)] : 0;
+        hist[c][0] = x[2 * (have + missing - 1)];
+        hist[c][1] = x[2 * (have + missing - 2)];
+    }
+    if (channels == 1) {
+        for (int k = have; k < have + missing; k++) lr[2 * k + 1] = lr[2 * k];
+    }
+}
+
 /* Decode a raw 2352-byte XA audio sector into interleaved stereo frames (mono
  * is copied to both sides), with the decoder history `hist` (per channel, the
  * last two samples). Returns the number of frames and the sample rate. */
@@ -74,7 +108,8 @@ static int xaDecodeSectorWith(const uint8_t* raw, int16_t* lr, int* rate, int16_
     int frames = 0;
 
     *rate = (coding & 4) ? 18900 : 37800;
-    for (int g = 0; g < XA_GROUPS; g++) {
+    int lost = memcmp(raw + 24 + XA_GROUPS * 128, CD_XA_LOST_MARK, sizeof CD_XA_LOST_MARK - 1) ? 0 : CD_XA_LOST_GROUPS;
+    for (int g = 0; g < XA_GROUPS - lost; g++) {
         const uint8_t* group = raw + 24 + g * 128;
         if (stereo) {
             for (int u = 0; u < units; u += 2) {
@@ -91,6 +126,11 @@ static int xaDecodeSectorWith(const uint8_t* raw, int16_t* lr, int* rate, int16_
                 frames += 28;
             }
         }
+    }
+    if (lost) {
+        int perGroup = stereo ? units / 2 * 28 : units * 28;
+        fillLost(lr, frames, lost * perGroup, stereo ? 2 : 1, hist);
+        frames += lost * perGroup;
     }
     return frames;
 }

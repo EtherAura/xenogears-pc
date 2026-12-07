@@ -202,6 +202,11 @@ run = "tool-tests"
 args = ["--ver", "us"]
 
 [[test]]
+file = "test_android_symbolize.py"
+run = "tool-tests"
+needs = ["cc"]
+
+[[test]]
 file = "test_pngfast_fuzz.py"
 run = "tool-tests"
 args = ["--ver", "us"]

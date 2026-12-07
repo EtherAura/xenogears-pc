@@ -124,6 +124,26 @@ class SyntheticTests(Case):
         self.assertIn("lib16k.so: 2 LOAD, align 0x4000, 0x4000", out)
         self.assertIn("lib64k.so: 2 LOAD, align 0x10000, 0x10000", out)
 
+    def test_two_below_threshold_libraries_both_reported(self):
+        # An aligned library sits between the two offenders, so keeping only the first
+        # below-threshold failure (or stopping there) drops libzeta8k.so from both views.
+        apk = self.apk({
+            "lib/arm64-v8a/libalpha4k.so": synthetic_so([0x1000]),
+            "lib/arm64-v8a/libmid16k.so": synthetic_so([0x4000]),
+            "lib/arm64-v8a/libzeta8k.so": synthetic_so([0x2000]),
+        })
+        out = self.fails(apk)
+        self.assertIn("FAIL  lib/arm64-v8a/libalpha4k.so: LOAD alignment 0x1000 below 0x4000", out)
+        self.assertIn("FAIL  lib/arm64-v8a/libzeta8k.so: LOAD alignment 0x2000 below 0x4000", out)
+        self.assertIn("ok    lib/arm64-v8a/libmid16k.so: 1 LOAD, align 0x4000", out)
+        self.assertIn("3 lib/arm64-v8a/*.so", out)
+        self.assertIn("2 failure(s)", out)
+
+        failures = check_apk(apk, readelf=None)
+        self.assertEqual(len(failures), 2, failures)
+        prefixes = ("lib/arm64-v8a/libalpha4k.so: ", "lib/arm64-v8a/libzeta8k.so: ")
+        self.assertCountEqual([p for f in failures for p in prefixes if f.startswith(p)], prefixes)
+
     def test_just_below_16k_fails(self):
         self.fails(self.apk({"lib/arm64-v8a/lib8k.so": synthetic_so([0x2000])}))
 

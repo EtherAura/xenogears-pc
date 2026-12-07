@@ -447,19 +447,32 @@ def windows_tables(found: dict[str, tuple[Path, str]], region: str, digest: str,
     print(f"Link tables: {region} windows {made}", flush=True)
 
 
-def gather_tables(work: Path, tree: Path, python: Path, builds: list[Path], region: str) -> Path:
+def gather_tables(work: Path, tree: Path, python: Path, builds: list[Path], region: str,
+                  four_part: bool = False) -> Path:
     """The builds' tables gathered and scanned for retail bytes (tools/link_tables.py: a build of both engines
-    gives both of its sets); their folder. It must hold both engines' tables for Linux and for Windows, each
-    with the record of its executable: an executable links from both engines' tables or not at all."""
+    gives both of its sets); their folder, made afresh (nothing left from an earlier run). It must hold both
+    engines' tables for Linux and for Windows, each with the record of its executable: an executable links from
+    both engines' tables or not at all. With four_part (the US build around the four parts, XG_BOTH_RELEASES:
+    tools/link_tables.py gives the Japanese release's two under jp/ besides) the same is required of jp/ too;
+    otherwise tables of any region but the one asked for are refused."""
+    if four_part and region != "us":
+        raise ReleaseError(f"link tables of four parts for {region}: the build around the four parts is the US build")
+    regions = ("us", "jp") if four_part else (region,)
     staged = work / TABLES_FOLDER
+    if staged.exists():
+        shutil.rmtree(staged)
     run(*host_sandbox(work, tree, python), python / "bin/python3", "-E", "-s", "-B", tree / "tools/link_tables.py",
         *builds, "--dest", staged)
-    for platform in PLATFORMS:
-        for engine in ENGINES:
-            config = staged / region / TABLES_CONFIG[platform].format(engine=engine)
-            if not all((config / name).is_file() for name in ("facts.json", RECORD)):
-                raise ReleaseError(f"the gathered link tables hold no {region} {config.name} with its executable's "
-                                   "record")
+    if other := sorted(path.name for path in staged.iterdir() if path.name not in regions):
+        raise ReleaseError(f"the gathered link tables hold tables of {', '.join(other)} too, not only "
+                           f"{' and '.join(regions)}")
+    for want in regions:
+        for platform in PLATFORMS:
+            for engine in ENGINES:
+                config = staged / want / TABLES_CONFIG[platform].format(engine=engine)
+                if not all((config / name).is_file() for name in ("facts.json", RECORD)):
+                    raise ReleaseError(f"the gathered link tables hold no {want} {config.name} with its "
+                                       "executable's record")
     return staged
 
 
@@ -486,24 +499,32 @@ def packaged_windows(archive: Path, tag: str) -> str:
 
 def pack_tables(staged: Path, pending: Path, tag: str) -> None:
     """The gathered tables as the release's asset and its .sha256: one folder, fixed order, times and owners,
-    so the same tables give the same bytes."""
+    so the same tables give the same bytes. Written beside and then moved into place: a failure leaves the asset
+    and .sha256 already there as they were, and no partial one."""
     name = tables_asset(tag)
     paths = sorted(path for path in staged.rglob("*") if path.is_dir() or path.is_file())
-    with (pending / name).open("wb") as stream, \
-            gzip.GzipFile(filename="", mode="wb", fileobj=stream, compresslevel=9, mtime=0) as packed, \
-            tarfile.open(fileobj=packed, mode="w", format=tarfile.PAX_FORMAT) as archive:
-        for path in [staged, *paths]:
-            info = tarfile.TarInfo((Path(TABLES_FOLDER) / path.relative_to(staged)).as_posix())
-            info.uid = info.gid = info.mtime = 0
-            info.uname = info.gname = ""
-            if path.is_dir():
-                info.type, info.mode = tarfile.DIRTYPE, 0o755
-                archive.addfile(info)
-            else:
-                data = path.read_bytes()
-                info.size, info.mode = len(data), 0o644
-                archive.addfile(info, io.BytesIO(data))
-    (pending / f"{name}.sha256").write_text(f"{sha256(pending / name)}  {name}\n")
+    part, sums = pending / f".{name}.part", pending / f".{name}.sha256.part"
+    try:
+        with part.open("wb") as stream, \
+                gzip.GzipFile(filename="", mode="wb", fileobj=stream, compresslevel=9, mtime=0) as packed, \
+                tarfile.open(fileobj=packed, mode="w", format=tarfile.PAX_FORMAT) as archive:
+            for path in [staged, *paths]:
+                info = tarfile.TarInfo((Path(TABLES_FOLDER) / path.relative_to(staged)).as_posix())
+                info.uid = info.gid = info.mtime = 0
+                info.uname = info.gname = ""
+                if path.is_dir():
+                    info.type, info.mode = tarfile.DIRTYPE, 0o755
+                    archive.addfile(info)
+                else:
+                    data = path.read_bytes()
+                    info.size, info.mode = len(data), 0o644
+                    archive.addfile(info, io.BytesIO(data))
+        sums.write_text(f"{sha256(part)}  {name}\n")
+        os.replace(part, pending / name)
+        os.replace(sums, pending / f"{name}.sha256")
+    finally:
+        part.unlink(missing_ok=True)
+        sums.unlink(missing_ok=True)
 
 
 def unpack_tables(asset: Path, tree: Path) -> None:

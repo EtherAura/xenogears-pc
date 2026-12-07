@@ -2001,6 +2001,43 @@ class AslrTest(TestCase):
             self.assertEqual((rec["asked"], rec["vblank"]), (1000, 1010))
             self.assertEqual((work / "out" / "sweep.log").read_text().splitlines(), ["F 1011 1"])
 
+    def test_writer_nonzero_exit_fails_case(self):
+        """A writer that exits non-zero fails the case even when its slot, schema and logs all look usable: only
+        the exit code differs between the two runs."""
+        def writer(code: int):
+            def game(exe, out, disc, quit_at, env):
+                states = Path(env["XG_STATE_DIR"])
+                put(states / "slot1.xgs", BothEnginesTest.state(0))
+                put(states / "schemas" / f"{'11' * 8}.xgschema", b"XGSCHEMA")
+                put(out / "port.log", "state: saving slot1.xgs at vblank 1010\nstate: State saved (slot 1)\n")
+                put(out / "invariants.log", "v 1011 m 1 gs 1\n")
+                put(out / "sweep.log", "F 1010 0\nF 1011 1\n")
+                return code
+            return game
+
+        case = cs.find_cases(["f2"], "us")[0]
+        header = {"build": "77" * 16, "image": 0, "mode": 1, "place": 2, "label": "Lahan", "vblank": 1010}
+        trailer = {"schemaHash": "11" * 8, "safePoint": 0x101, "strings": {}}
+
+        def make(root: Path, code: int) -> dict:
+            with patch.object(cs, "run_game", side_effect=writer(code)), \
+                    patch.object(cs.sc, "exact_section", return_value=None), \
+                    patch.object(cs.sc, "read_trailer", return_value=trailer), \
+                    patch.object(cs.sc, "read_state", return_value=(header, b"")):
+                build = cs.Build("us", "original", root / "xenogears", None)
+                return cs.make_case(build, case, root / "work", None, verify=False)
+
+        with TemporaryDirectory() as t:
+            rec = make(Path(t), 0)
+            self.assertEqual(rec["vblank"], 1010)
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            with self.assertRaises(cs.CorpusError) as caught:
+                make(root, 1)
+            self.assertEqual(str(caught.exception), "us-original/f2: the writer exited 1 "
+                             "(state: saving slot1.xgs at vblank 1010; state: State saved (slot 1))")
+            self.assertFalse((root / "work" / "out" / "slot1.xgs").exists())
+
     def test_writer_preserves_case_pad_script(self):
         """The case directory keeps exactly the pad script the writer launched with: the reader replays that file,
         so a different path, seed or case, or a rewrite after launch, would replay other input."""

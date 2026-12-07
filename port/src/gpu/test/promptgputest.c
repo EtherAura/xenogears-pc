@@ -1,6 +1,6 @@
 /* Retail button resources are supplied locally, never embedded in fixtures.
  * Compare remapped draws against independently selected native atlas tiles,
- * and generated controller keycaps against the shared pixel specification. */
+ * and the port's own button pictures against the shared pixel specification. */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <stdio.h>
@@ -85,7 +85,8 @@ int main(int argc,char** argv) {
         CHECK(gvkHiConfigure(scale,HIRES_COLOR_RAW)==scale);
         for (drawSprite=0;drawSprite<2;++drawSprite)
         for (int i=0;i<count;++i) for (int glyph=0;glyph<PAD_GLYPH_COUNT;++glyph) {
-            if (glyph>=4 && i>0) continue;
+            /* A letter glyph: the first source, and the first of the solid style (its own picture). */
+            if (glyph>=4 && i>0 && !(styles[i]==3 && styles[i-1]!=3)) continue;
             identity(); mapping[slots[i]]=glyph;
             RECT clear={0,0,64,64}; ClearImage(&clear,0,0,0);
             quad(sources[i],sources[i].w,10);
@@ -105,11 +106,11 @@ int main(int argc,char** argv) {
                 CHECK(!memcmp(actual,reference,sources[i].w*12*2));
             } else {
                 for (int y=0;y<12;++y) for (int x=0;x<sources[i].w;++x)
-                    CHECK(actual[y*sources[i].w+x]==promptTexel(glyph,x,y));
+                    CHECK(actual[y*sources[i].w+x]==promptTexel(glyph|styles[i]<<8,x,y));
                 if (scale) {
                     uint32_t pixels[48*48]; gvkHiRead(0,pixels,40,80,48,48);
                     for (int y=0;y<48;++y) for (int x=0;x<48;++x) {
-                        unsigned c=promptTexel(glyph,x/4,y/4);
+                        unsigned c=promptTexel(glyph|styles[i]<<8,x/4,y/4);
                         /* word15 expands five bits by bit replication. */
                         unsigned rgba=(((c&31)<<3)|((c&31)>>2))|(((((c>>5)&31)<<3)|(((c>>5)&31)>>2))<<8)|
                              (((((c>>10)&31)<<3)|(((c>>10)&31)>>2))<<16);

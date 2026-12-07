@@ -434,7 +434,7 @@ xg_port_test(disc_setuptest src/cd/test/setuptest.c
 # Regional voice bundles and XA routing, using the player's original discs (regional.c's US build in every
 # build).
 xg_port_test(regional_audiotest src/cd/test/regionaltest.c src/cd/regional.c VERSION US
-    PORT src/cd/disc.c src/cd/verify.c src/cd/xa.c src/system/settings.c LIBS SDL3::SDL3)
+    PORT src/cd/disc.c src/cd/verify.c src/cd/xa.c src/system/settings.c LIBS SDL3::SDL3 m)
 
 # The movies' video from another image (xg-ga3x.1), using the player's discs
 # and a translation's patched copies: movievideotest <running> <source>.

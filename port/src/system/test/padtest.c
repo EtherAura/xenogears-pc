@@ -1,6 +1,8 @@
 /* Real SDL virtual devices exercise profile persistence and input boundaries.
  * Run write, read, script and script2 in separate processes, with the same
- * directory; script-delayed, ini and keyboard each use their own directory. */
+ * directory; script-delayed, script-replay, replay-missed, ini, camera and
+ * keyboard each use their
+ * own directory. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,8 +19,17 @@
 static uint32_t testVSyncCount;
 void hwSafePoint(void) {}
 uint32_t hwVSyncCount(void) { return testVSyncCount; }
-int slowdownLogVBlank(int64_t* n) { return 0; }
-int slowdownBiosMissed(void) { return 0; }
+/* slowdown.c's replay, fixture-controlled: off (no log vblank, nothing missed)
+ * unless the replay-missed or script-replay mode turns it on; the log's clock
+ * is this run's vblank plus fixtureReplayOffset (0 unless script-replay). */
+static int fixtureReplay, fixtureMissed;
+static int64_t fixtureReplayOffset;
+int slowdownLogVBlank(int64_t* n) {
+    if (!fixtureReplay) return 0;
+    *n = (int64_t)testVSyncCount + fixtureReplayOffset;
+    return 1;
+}
+int slowdownBiosMissed(void) { return fixtureMissed; }
 /* the settings menu (system/uihooks.h): none here */
 void uiRequestToggle(void) {}
 int uiEvent(const SDL_Event* e) { return 0; }
@@ -187,13 +198,14 @@ int main(int argc, char** argv) {
     }
     const bool script2 = strcmp(argv[2], "script2") == 0;
     const bool scriptDelayed = strcmp(argv[2], "script-delayed") == 0;
+    const bool scriptReplay = strcmp(argv[2], "script-replay") == 0;
     if (strncmp(argv[2], "script", 6) == 0) {
         snprintf(path, sizeof(path), "%s/input.pad", argv[1]);
         FILE* f = fopen(path, "w");
         const char* rows = "0 0080\n2 0000\n3 0040\n4 1020\n8 2000\n";
         if (script2)
             rows = "0 0080\n3 0040\n7 0080\n8 0040\n10 0010\n11 0020\n12 0001\n15 0004\n";
-        if (scriptDelayed)
+        if (scriptDelayed || scriptReplay)
             rows = "0 0080\n";
         CHECK(f != NULL && fputs(rows, f) >= 0 && fclose(f) == 0);
         testSetEnv("XG_PAD_SCRIPT", path);
@@ -206,6 +218,15 @@ int main(int argc, char** argv) {
                                        : "0 1020\n6 0800\n8 0000\n9 0100\n13 0008\n14 0002\n";
         CHECK(f != NULL && fputs(rows, f) >= 0 && fclose(f) == 0);
         testSetEnv("XG_PAD_SCRIPT2", path);
+    }
+    const bool replayMissed = strcmp(argv[2], "replay-missed") == 0;
+    if (replayMissed || scriptReplay) {
+        /* the reference run's pad (XG_SLOWDOWN_PAD), read on the log's vblanks */
+        snprintf(path, sizeof(path), "%s/replay.pad", argv[1]);
+        FILE* f = fopen(path, "w");
+        const char* rows = scriptReplay ? "10 0040\n13 0010\n" : "0 0040\n4 0010\n";
+        CHECK(f != NULL && fputs(rows, f) >= 0 && fclose(f) == 0);
+        testSetEnv("XG_SLOWDOWN_PAD", path);
     }
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
     SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, "", SDL_HINT_OVERRIDE);
@@ -384,6 +405,11 @@ int main(int argc, char** argv) {
         InitPAD(first, sizeof(first), second, sizeof(second));
         if (scriptDelayed)
             testVSyncCount = 4;
+        if (scriptReplay) {
+            /* the replay lined up with its log, 7 vblanks ahead of this run */
+            fixtureReplay = 1;
+            fixtureReplayOffset = 7;
+        }
         StartPAD(); padVBlank();
         unsigned buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
         unsigned buttons2 = ((unsigned)(uint8_t)~second[2] << 8) | (uint8_t)~second[3];
@@ -394,6 +420,38 @@ int main(int argc, char** argv) {
             padVBlank();
             CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0x7f);
             CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xef && second[3] == 0xdf);
+        } else if (scriptReplay) {
+            /* XG_SLOWDOWN_PAD wins over XG_PAD_SCRIPT while the replay is active, and
+             * its rows are read on the log's clock (vblank + 7): nothing before
+             * log 10, each row from its own log vblank on, never early. */
+            const struct {
+                uint32_t tick;
+                uint8_t port1[4];
+            } samples[] = {
+                {0, {0x00, 0x41, 0xff, 0xff}}, /* log 7: the StartPAD poll above */
+                {2, {0x00, 0x41, 0xff, 0xff}}, /* log 9: row 10 not yet due */
+                {3, {0x00, 0x41, 0xff, 0xbf}}, /* log 10: 0040 */
+                {5, {0x00, 0x41, 0xff, 0xbf}}, /* log 12: row 13 not yet due */
+                {6, {0x00, 0x41, 0xff, 0xef}}, /* log 13: 0010 */
+            };
+            for (size_t i = 0; i < SDL_arraysize(samples); i++) {
+                if (i > 0) {
+                    testVSyncCount = samples[i].tick;
+                    padVBlank();
+                }
+                printf("tick %u (log %lld): port 1 %02x %02x %02x %02x, port 2 %02x\n",
+                       (unsigned)samples[i].tick, (long long)samples[i].tick + fixtureReplayOffset,
+                       first[0], first[1], first[2], first[3], second[0]);
+                CHECK(memcmp(first, samples[i].port1, 4) == 0);
+                CHECK(second[0] == 0xff); /* port 2 disconnected */
+            }
+            /* The replay off: port 1 falls back to XG_PAD_SCRIPT's 0080. */
+            fixtureReplay = 0;
+            testVSyncCount = 7;
+            padVBlank();
+            CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0x7f);
+            CHECK(second[0] == 0xff);
+            fixtureReplayOffset = 0;
         } else if (script2) {
             CHECK(buttons == 0x0080 && second[0] == 0x00 && buttons2 == 0x1020);
             padSetKeyboardPort(1); /* a script's port 2 is the script's alone */
@@ -473,6 +531,37 @@ int main(int argc, char** argv) {
             CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xdf && first[3] == 0xff);
         }
         printf("pad scripted isolation (%s): %d checks passed\n", argv[2], checks);
+        SDL_Quit(); return 0;
+    }
+    if (replayMissed) {
+        /* One continuous replay (offset 0), no reset or rewind between ticks: a log
+         * vblank the PS1's BIOS pad handler skipped leaves both buffers unwritten,
+         * and the next one writes the row now due. */
+        uint8_t first[8] = {0}, second[8] = {0};
+        InitPAD(first, sizeof(first), second, sizeof(second));
+        fixtureReplay = 1;
+        testVSyncCount = 1;
+        StartPAD();
+        padVBlank();
+        CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0xbf);
+
+        memset(first, 0x5a, sizeof(first));
+        memset(second, 0x5a, sizeof(second));
+        fixtureMissed = 1;
+        testVSyncCount = 4; /* row 4 is due, but this vblank's handler skipped */
+        padVBlank();
+        CHECK(first[0] == 0x5a && first[1] == 0x5a && first[2] == 0x5a && first[3] == 0x5a);
+        CHECK(second[0] == 0x5a && second[1] == 0x5a && second[2] == 0x5a && second[3] == 0x5a);
+
+        fixtureMissed = 0;
+        testVSyncCount = 5;
+        padVBlank();
+        CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0xef);
+        CHECK(second[0] == 0xff);
+        fixtureReplay = 0;
+        StopPAD();
+        InitPAD(NULL, 0, NULL, 0);
+        printf("pad replay missed vblank (%s): %d checks passed\n", argv[2], checks);
         SDL_Quit(); return 0;
     }
     if (strcmp(argv[2], "write") == 0) {
@@ -733,6 +822,19 @@ int main(int argc, char** argv) {
         }
         for (int y=0;y<13;++y) CHECK(pixels[y*5+3]==0xa55a && pixels[y*5+4]==0xa55a);
     }
+    /* The pictures: a letter in its family's colour on the round button, near white on the solid style's
+     * disc, cut out of the dialogue's ink disc; every visible texel semi-transparent as the game's own. */
+    CHECK(promptTexel(PAD_GLYPH_A,5,2)==(0x8000|promptFaceColour(PAD_GLYPH_A)));
+    CHECK(promptTexel(PAD_GLYPH_NINTENDO_A,5,2)==(0x8000|promptFaceColour(PAD_GLYPH_NINTENDO_A)));
+    CHECK(promptFaceColour(PAD_GLYPH_A)!=promptFaceColour(PAD_GLYPH_NINTENDO_A));
+    CHECK(promptTexel(PAD_GLYPH_A|3<<8,5,2)==0xf7de && promptTexel(PAD_GLYPH_A|3<<8,5,5)!=promptTexel(PAD_GLYPH_A,5,5));
+    CHECK(promptIndex(PAD_GLYPH_A,5,2)==2 && promptIndex(PAD_GLYPH_A,5,9)==1 && promptIndex(PAD_GLYPH_A,0,0)==0);
+    for (int glyph=4;glyph<PAD_GLYPH_COUNT;++glyph) for (int style=0;style<4;++style)
+        for (int y=0;y<12;++y) for (int x=0;x<12;++x) {
+            unsigned c=promptTexel(glyph|style<<8,x,y);
+            CHECK(c==0 || (c&0x8000));
+            CHECK((c==0)==(promptRadius2(x,y)>(style==3?140u:150u)));
+        }
     SDL_SetJoystickVirtualButton(pj, SDL_GAMEPAD_BUTTON_EAST, true);
     SDL_SetJoystickVirtualButton(xj, SDL_GAMEPAD_BUTTON_SOUTH, true);
     SDL_UpdateJoysticks();
@@ -857,10 +959,10 @@ int main(int argc, char** argv) {
     CHECK(positions[0] == 0 && positions[1] == 1);
     CHECK(positions[2] == (padGamepadInput(6) == SDL_GAMEPAD_BUTTON_NORTH ? 3 : 2));
     CHECK(positions[2] + positions[3] == 5);
-    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_SOUTH)==PAD_GLYPH_B);
-    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_EAST)==PAD_GLYPH_A);
-    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_WEST)==PAD_GLYPH_Y);
-    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_NORTH)==PAD_GLYPH_X);
+    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_SOUTH)==PAD_GLYPH_NINTENDO_B);
+    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_EAST)==PAD_GLYPH_NINTENDO_A);
+    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_WEST)==PAD_GLYPH_NINTENDO_Y);
+    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_NORTH)==PAD_GLYPH_NINTENDO_X);
     CHECK(padInputGlyph(PAD_INPUT_LEFT_TRIGGER)==PAD_GLYPH_ZL);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)==PAD_GLYPH_L);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_MISC1)==PAD_GLYPH_CAPTURE);
@@ -878,15 +980,17 @@ int main(int argc, char** argv) {
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_WEST)==PAD_GLYPH_X && padInputGlyph(SDL_GAMEPAD_BUTTON_NORTH)==PAD_GLYPH_Y);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)==PAD_GLYPH_LB && pcPadPromptGlyph(1)==PAD_GLYPH_A);
     padSetButtonSymbols(PAD_SYMBOLS_NINTENDO);
-    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_SOUTH)==PAD_GLYPH_B && padInputGlyph(SDL_GAMEPAD_BUTTON_MISC1)==PAD_GLYPH_CAPTURE);
+    CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_SOUTH)==PAD_GLYPH_NINTENDO_B && padInputGlyph(SDL_GAMEPAD_BUTTON_MISC1)==PAD_GLYPH_CAPTURE);
     settingsSet("button_symbols", "7"); /* out of range: Automatic */
-    CHECK(padButtonSymbols()==PAD_SYMBOLS_AUTO && padInputGlyph(SDL_GAMEPAD_BUTTON_EAST)==PAD_GLYPH_A);
+    CHECK(padButtonSymbols()==PAD_SYMBOLS_AUTO && padInputGlyph(SDL_GAMEPAD_BUTTON_EAST)==PAD_GLYPH_NINTENDO_A);
     notify(SDL_EVENT_GAMEPAD_REMOVED,nintendo); CHECK(SDL_DetachVirtualJoystick(nintendo));
     /* No controller: the menus show keys alone; the game's prompts take the family's symbol of the
      * default mapping's input, or (Automatic) the game's own. */
     padSetButtonSymbols(PAD_SYMBOLS_XBOX);
     CHECK(padActionLabel("cross")==NULL && padActionGlyph("cross")==PAD_GLYPH_NONE);
     CHECK(pcPadPromptGlyph(1)==PAD_GLYPH_A && pcPadPromptGlyph(0)==PAD_GLYPH_B);
+    padSetButtonSymbols(PAD_SYMBOLS_NINTENDO);
+    CHECK(pcPadPromptGlyph(1)==PAD_GLYPH_NINTENDO_B && pcPadPromptGlyph(0)==PAD_GLYPH_NINTENDO_A);
     padSetButtonSymbols(PAD_SYMBOLS_AUTO);
     CHECK(pcPadPromptGlyph(1)==PAD_GLYPH_CROSS && setting("button_symbols","0"));
     SDL_CloseJoystick(xj);

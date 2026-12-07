@@ -61,12 +61,12 @@ and the folders in that. It reads what is on each image, so file names do not
 matter.
 
 If none is there, a box over the game's insert-disc screen asks for it:
-**Choose its image...** picks the `.cue` or `.bin`, and **Search a folder...**
+**Choose its image...** picks the `.cue`, `.bin` or `.iso`, and **Search a folder...**
 looks through a folder. The disc goes in at once and is used again at the next
 start. **Not now** leaves the game waiting: F1 > System > Discs and BIOS sets
 the image later, and F2 swaps discs while the game asks for one. On Android,
 the other disc is found in the disc folder; if it is not there, **Choose its
-image...** opens the system's file picker: choose the disc's `.bin`.
+image...** opens the system's file picker: choose the disc's `.bin` or `.iso`.
 
 ## Memory cards
 
@@ -166,7 +166,9 @@ It starts off: hold the button to run, as on the PlayStation.
 menus show for the buttons. **Automatic** shows the controller's own, so an Xbox
 controller shows A, B, X and Y. **PlayStation**, **Xbox** or **Nintendo** shows
 that family's symbols on any controller, each for the button in its place: with
-PlayStation, the bottom button shows the game's own Cross.
+PlayStation, the bottom button shows the game's own Cross. Xbox and Nintendo
+letters are drawn in the style of the game's own buttons, in each family's
+colours, and the touch pad shows them too.
 
 ![The touch pad over the game](img/gameplay-touch.webp)
 
