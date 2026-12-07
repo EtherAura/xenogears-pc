@@ -366,6 +366,68 @@ def run_image_diagnostic_cases(work, exe):
             assert "left out" not in result.stderr and "使いません" not in result.stderr, result
 
 
+def run_discovery_refusal_cases(work, exe):
+    """The folder search's .iso/.img it leaves out: their names and why, in the player's language."""
+    folder = work / "searched images"
+    nested = folder / "release"
+    nested.mkdir(parents=True)
+    cooked = nested / "終幕 cooked.iso"
+    write_cooked(cooked, 80)
+    foreign = folder / "other game.img"
+    raw = bytearray(80 * 2352)
+    raw[16 * 2352 + 24:16 * 2352 + 30] = b"\x01CD001"  # a readable raw disc, no Xenogears identity
+    foreign.write_bytes(raw)
+    valid = folder / "raw disc.iso"
+    write_image(valid, 1, "SLUS_006.64")
+    damaged = folder / "damaged raw.IMG"  # Xenogears by its identity, refused for its missing file table
+    raw = bytearray(80 * 2352)
+    raw[23 * 2352 + 24:23 * 2352 + 38] = b"DS01_XENOGEARS"
+    damaged.write_bytes(raw)
+    (folder / "unrelated.bin").write_bytes(bytes(80 * 2352))  # a .bin left out stays quiet (a BIOS is one)
+    # A folder with a cue sheet is taken by it alone: its cooked .iso is not examined, so not named.
+    sheet = folder / "sheet"
+    sheet.mkdir()
+    cue = sheet / "encore.cue"
+    cue.write_text('FILE "encore.bin" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n', encoding="ascii")
+    write_image(cue.with_suffix(".bin"), 2, "SLUS_006.69")
+    beside_cue = sheet / "beside cue.iso"
+    write_cooked(beside_cue, 80)
+
+    def discover(language):
+        env = dict(os.environ, XG_UI_LANGUAGE=language)
+        result = subprocess.run([str(exe), "discover", str(folder)], cwd=work, timeout=10,
+                                capture_output=True, encoding="utf-8", env=env)
+        assert result.returncode == 0, result
+        assert result.stdout.splitlines() == [f"{valid}: US Disc 1", f"{cue}: US Disc 2"], result
+        lines = [row for row in result.stderr.splitlines() if row.startswith("disc setup: ")]
+        for quiet in (valid, damaged, cue, beside_cue, folder / "unrelated.bin"):
+            assert not any(str(quiet) in row for row in lines), (quiet, result)
+        found = {}
+        for path in (cooked, foreign):
+            rows = [row for row in lines if str(path) in row]
+            assert len(rows) == 1, (path, language, result)
+            found[path] = rows[0]
+        assert len(lines) == 2, result
+        return found[cooked], found[foreign]
+
+    english_cooked = ("2048-byte ISO image", "movies and cutscenes", "Make a .cue/.bin image")
+    cooked_line, foreign_line = discover("en")
+    for text in ("was left out", *english_cooked):
+        assert text in cooked_line, (text, cooked_line)
+    assert "not Xenogears" not in cooked_line, cooked_line
+    assert "was left out" in foreign_line and "it is not Xenogears" in foreign_line, foreign_line
+    assert ".cue/.bin" not in foreign_line, foreign_line
+    cooked_line, foreign_line = discover("ja")
+    for text in ("は使いません", "2048バイト", "ムービーとイベントシーンの音声", ".cue/.bin"):
+        assert text in cooked_line, (text, cooked_line)
+    assert not any(text in cooked_line for text in english_cooked), cooked_line
+    assert "ゼノギアスではありません" in foreign_line and "not Xenogears" not in foreign_line, foreign_line
+    cooked_line, foreign_line = discover("fr")
+    for text in ("a été écarté", "2048 octets", ".cue/.bin"):
+        assert text in cooked_line, (text, cooked_line)
+    assert "a été écarté" in foreign_line and "not Xenogears" not in foreign_line, foreign_line
+
+
 def build_l10n(work, flags):
     """The port's own interface-language lookup and built-in catalogs, as the game links them."""
     gen = work / "gen"
@@ -408,6 +470,7 @@ def main():
         run_discovery_cases(work, exe)
         run_raw_image_cases(work, exe)
         run_image_diagnostic_cases(work, exe)
+        run_discovery_refusal_cases(work, exe)
     print("CD playlist: production folder discovery, verification, desktop startup, drive selection and swap checks passed")
 
 

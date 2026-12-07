@@ -69,6 +69,7 @@ Checks:
                  Pause when minimised reads back as On across both switches and is hidden in Simple.
                  Both modes draw the same retained panes in synthetic game and restricted contexts.
                  Memory cards exercises cancel and confirm for an older backup in Slot 2.
+                 A backup picked on Slot 2 does not carry over a switch to Slot 1 and back.
                  A narrowed Search heading focuses the surviving camera setting in its section.
   No-disc Hotkeys  Configured pad labels use the pad translation context and keep their action
                    pairings. English fallback, native glyphs and keyboard-only prompts still work.
@@ -855,6 +856,32 @@ static void cardRestoreProbe(CardRestoreCase kind) {
         printf("card_restore\t%d\t%s\n", call.slot, call.basename.c_str());
 }
 
+// A backup picked on Slot 2, then a switch to Slot 1 and back: each switch lists that slot's backups
+// again and drops the pick, so the opener stays disabled until a backup is picked on the slot shown.
+static void cardRestoreSwitchProbe() {
+    using namespace menu;
+    seedCardProbe();
+    auto frame = [](const char* phase, const char* click) {
+        cardClick = click;
+        opt::rowsNow.clear();
+        drawSection(CARDS);
+        printf("card_switch_frame\t%s\t%d\t%d\t%zu\t%d\t%d\n", phase, cardClick == nullptr,
+               restorePopup, restoreCalls.size(), cardSlot, restoreSlot);
+        cardClick = nullptr;
+    };
+    frame("slot 2", "Slot 2");
+    frame("pick on slot 2", "1 earlier");
+    frame("slot 1", "Slot 1");
+    frame("slot 1 opener", "Restore selected backup");
+    frame("back to slot 2", "Slot 2");
+    frame("slot 2 opener", "Restore selected backup");
+    frame("repick on slot 2", "1 earlier");
+    frame("repicked opener", "Restore selected backup");
+    cardProbe = false;
+    for (const auto& call : restoreCalls)
+        printf("card_switch_restore\t%d\t%s\n", call.slot, call.basename.c_str());
+}
+
 // A confirmed restore that succeeds or fails, then the frames after it. The list count is taken
 // after the pick, so the first listing of Slot 2's backups cannot count as a refresh.
 static void cardRestoreOutcomeProbe(bool succeeds) {
@@ -1034,6 +1061,10 @@ int main(int argc, char** argv) {
     }
     if (argc == 2 && strcmp(argv[1], "--card-restore-image") == 0) {
         cardRestoreProbe(RESTORE_IMAGE);
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--card-restore-switch") == 0) {
+        cardRestoreSwitchProbe();
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--card-restore-ok") == 0) {
@@ -2216,6 +2247,31 @@ def card_restore_checks(exe: Path, work: Path, check) -> None:
     ] and calls == [["1", "slot2-older.mcd"]],
           "Memory cards: restore stays blocked while Slot 2's image differs from the one it opened "
           "with or the card is out, then confirms once",
+          repr((frames, calls)))
+
+    p = fx.run([exe, "--card-restore-switch"], 120,
+               env={"XG_SETTINGS": str(work / "card-restore-switch.ini"), "PATH": "/usr/bin:/bin"})
+    if p.returncode != 0:
+        raise fx.Broken(f"{exe.parent.name} (card-restore-switch): exit {p.returncode}\n"
+                        f"{p.stdout[-1600:]}{p.stderr[-800:]}")
+    lines = [line.split("\t") for line in p.stdout.splitlines()]
+    frames = [line[1:] for line in lines if line[0] == "card_switch_frame"]
+    calls = [line[1:] for line in lines if line[0] == "card_switch_restore"]
+    # Each frame: phase, click consumed, popup open, cumulative restore calls, shown slot; the
+    # opener's restoreSlot only means something once the popup is open.
+    shown = [f[:5] for f in frames]
+    check(shown == [
+        ["slot 2", "1", "0", "0", "1"],
+        ["pick on slot 2", "1", "0", "0", "1"],
+        ["slot 1", "1", "0", "0", "0"],
+        ["slot 1 opener", "0", "0", "0", "0"],
+        ["back to slot 2", "1", "0", "0", "1"],
+        ["slot 2 opener", "0", "0", "0", "1"],
+        ["repick on slot 2", "1", "0", "0", "1"],
+        ["repicked opener", "1", "1", "0", "1"],
+    ] and frames[-1][5:] == ["1"] and calls == [],
+          "Memory cards: a backup picked on Slot 2 does not carry over a switch to Slot 1 or back, so "
+          "Restore selected backup opens nothing until one is picked again, then asks for Slot 2",
           repr((frames, calls)))
 
     def outcome(probe: str):

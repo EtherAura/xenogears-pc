@@ -36,4 +36,11 @@ enum {
     CD_REFUSED_FOREIGN,    /* readable, with no Xenogears disc identity raw or cooked */
 };
 int cdRefusedImageKind(const char* path);
+#ifndef __ANDROID__
+/* One 'disc setup:' line on stderr, in the interface language, naming `path` and
+ * saying why it was left out (cdRefusedImageKind); nothing for CD_REFUSED_OTHER,
+ * whose own reason stands. Defined in setup.c (it uses the interface's
+ * translations): an explicit image (main.c) and the folder search's .iso/.img. */
+void cdExplainRefusedImage(const char* path);
+#endif
 #endif

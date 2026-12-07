@@ -20,6 +20,13 @@
 static int checks;
 #include "test/check.h"
 
+/* The interface's translations (ui/l10n.cpp) are not linked here: the search's
+ * line for an image it left out (cd/verify.h cdExplainRefusedImage) in English. */
+const char* l10nText(const char* english);
+const char* l10nText(const char* english) {
+    return english;
+}
+
 /* A minimal raw image that cdVerifyImage accepts (as verifytest.c's). */
 static uint8_t image[80 * 2352];
 static uint8_t* sector(int i) {

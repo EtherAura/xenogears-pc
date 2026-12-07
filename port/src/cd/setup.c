@@ -1,6 +1,9 @@
 #include "setup.h"
 #include "verify.h"
 #include "../system/env.h"
+#ifndef __ANDROID__
+#include "../ui/l10n.h"
+#endif
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,8 +100,32 @@ static int isRawName(const char* name) {
     return hasExtension(name, "bin") || hasExtension(name, "iso") || hasExtension(name, "img");
 }
 
+#ifndef __ANDROID__
+void cdExplainRefusedImage(const char* path) {
+    const char* text;
+    switch (cdRefusedImageKind(path)) {
+    case CD_REFUSED_COOKED:
+        text = l10nText("%s was left out: it is a 2048-byte ISO image, which lacks the audio of the movies and "
+                        "cutscenes. Make a .cue/.bin image (raw 2352-byte sectors) from your Xenogears disc.");
+        break;
+    case CD_REFUSED_FOREIGN:
+        text = l10nText("%s was left out: it is not Xenogears (it has no Xenogears disc identity).");
+        break;
+    case CD_REFUSED_UNREADABLE:
+        text = l10nText("%s was left out: it cannot be read. Check that the file is there and can be opened.");
+        break;
+    default:
+        return;
+    }
+    fputs("disc setup: ", stderr);
+    fprintf(stderr, text, path);
+    fputc('\n', stderr);
+}
+#endif
+
 /* The images of one folder (no deeper). A folder with cue sheets is taken by them alone: their tracks are raw
- * files beside them. */
+ * files beside them. An .iso/.img the game's own search left out in a folder without one is named, with why
+ * (cdExplainRefusedImage), as an image given on the command line is; a .bin is not (a BIOS is one). */
 static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count, int max) {
     Listing* l = list(dir);
     if (l == NULL) return count;
@@ -108,7 +135,13 @@ static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count
         if (cues ? !hasExtension(l->names[i], "cue") : !isRawName(l->names[i])) continue;
         char path[4096], why[256];
         joinPath(path, sizeof path, dir, l->names[i]);
-        if (!isFile(path, NULL) || !verify(path, &out[count].info, why, sizeof why)) continue;
+        if (!isFile(path, NULL)) continue;
+        if (!verify(path, &out[count].info, why, sizeof why)) {
+#ifndef __ANDROID__
+            if (verify == cdVerifyImage && !cues && !hasExtension(l->names[i], "bin")) cdExplainRefusedImage(path);
+#endif
+            continue;
+        }
         snprintf(out[count].path, sizeof out[count].path, "%s", path);
         count++;
     }
