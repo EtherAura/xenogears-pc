@@ -870,6 +870,38 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
           "registry: applying My setup sets field once to 2x and leaves the omitted battle speed at 2x",
           f"{r}; file field_speed={k.get('field_speed')}, battle_speed={k.get('battle_speed')}")
 
+    # A text value holding ';' is saved (escaped) and restored, not left out (fixture paths, never created).
+    semi_ini = work / "preset-mine-semicolon.ini"
+    semi_ini.write_text("present_shader_dir=/tmp/xg;shaders\n")
+    play(exe, semi_ini, ["savemine"], kind)
+    check("present_shader_dir=/tmp/xg\\;shaders" in keys(semi_ini).get("preset_mine", ""),
+          "registry: My setup saves present_shader_dir=/tmp/xg;shaders with its ';' escaped",
+          keys(semi_ini).get("preset_mine", ""))
+    semi_ini.write_text(semi_ini.read_text().replace("present_shader_dir=/tmp/xg;shaders\n", "present_shader_dir=/tmp/other\n"))
+    r = play(exe, semi_ini, ["preset=My setup"], kind)[0]
+    check("Shader folder: /tmp/other -> /tmp/xg;shaders" in r["lines"]
+          and keys(semi_ini).get("present_shader_dir") == "/tmp/xg;shaders",
+          "registry: applying My setup lists Shader folder: /tmp/other -> /tmp/xg;shaders and restores it",
+          f"{r['lines'][:300]}; file present_shader_dir={keys(semi_ini).get('present_shader_dir')}")
+    # The escape character itself round-trips, next to a ';' and at the value's end.
+    slash = "/tmp/a\\b;c\\"
+    semi_ini.write_text(f"present_shader_dir={slash}\n")
+    play(exe, semi_ini, ["savemine"], kind)
+    semi_ini.write_text(semi_ini.read_text().replace(f"present_shader_dir={slash}\n", "present_shader_dir=/tmp/other\n"))
+    r = play(exe, semi_ini, ["preset=My setup"], kind)[0]
+    check(f"Shader folder: /tmp/other -> {slash}" in r["lines"] and keys(semi_ini).get("present_shader_dir") == slash,
+          "registry: My setup restores a folder holding '\\' and ';' and ending in '\\' exactly",
+          f"{r['lines'][:300]}; file present_shader_dir={keys(semi_ini).get('present_shader_dir')}")
+    # A snapshot saved before the escape is read as written: its backslashes kept, a trailing one too.
+    legacy = "/tmp/legacy\\x\\"
+    semi_ini.write_text(f"present_shader_dir=/tmp/other\nfield_speed=4\npreset_mine=present_shader_dir={legacy};field_speed=2\n")
+    r = play(exe, semi_ini, ["preset=My setup"], kind)[0]
+    k = keys(semi_ini)
+    check(f"Shader folder: /tmp/other -> {legacy}" in r["lines"] and "Field speed: 4x -> 2x" in r["lines"]
+          and k.get("present_shader_dir") == legacy and k.get("field_speed") == "2",
+          "registry: a legacy My setup restores its raw backslashed folder unchanged, and field 2x after it",
+          f"{r['lines'][:300]}; file {k}")
+
     ini = work / "preset-cancel.ini"
     ini.write_bytes(b"# preset cancel fixture\naudio_latency=80\naudio_latency_max=250\nother_key=kept\n")
     faithful, cancelled, idle, streaming, applied = play(

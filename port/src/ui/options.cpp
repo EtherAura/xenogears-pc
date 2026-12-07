@@ -2808,42 +2808,76 @@ const std::vector<Preset>& presets() {
 }
 
 // "Save my current setup": every known setting's value, key=value;... in settings.ini.
+// A snapshot saved since text values could hold ';' starts with the bare item MINE_ESCAPED (no '=',
+// so a build before it skips that item), and in it '\' escapes the next character, so "\;" is a ';'
+// inside a value and "\\" a '\'. A snapshot without it is read as before: split at every ';' and
+// its backslashes kept as written (its text values never held a ';', as they were left out).
 const char* const MINE_KEY = "preset_mine";
+const char* const MINE_ESCAPED = "escaped";
 
 std::vector<std::pair<std::string, std::string>> mine() {
     std::vector<std::pair<std::string, std::string>> out;
     const char* v = settingsGet(MINE_KEY);
     if (v == nullptr) return out;
     std::string all = v;
+    auto add = [&out](const std::string& key, const std::string& value) {
+        out.push_back({key, value});
+    };
+    const std::string marker = std::string(MINE_ESCAPED) + ";";
+    if (all == MINE_ESCAPED || all.compare(0, marker.size(), marker) == 0) {
+        // Escaped: walk it, a '\' taking the next character as it is.
+        std::string key, value;
+        bool inValue = false;
+        for (size_t at = all == MINE_ESCAPED ? all.size() : marker.size(); at < all.size(); at++) {
+            char c = all[at];
+            if (c == '\\' && at + 1 < all.size()) {
+                c = all[++at];
+            } else if (c == ';') {
+                if (inValue) add(key, value);
+                key.clear(), value.clear(), inValue = false;
+                continue;
+            } else if (c == '=' && !inValue) {
+                inValue = true;
+                continue;
+            }
+            (inValue ? value : key) += c;
+        }
+        if (inValue) add(key, value);
+        return out;
+    }
     size_t at = 0;
     while (at < all.size()) {
         size_t end = all.find(';', at);
         if (end == std::string::npos) end = all.size();
         std::string item = all.substr(at, end - at);
         size_t eq = item.find('=');
-        if (eq != std::string::npos) out.push_back({item.substr(0, eq), item.substr(eq + 1)});
+        if (eq != std::string::npos) add(item.substr(0, eq), item.substr(eq + 1));
         at = end + 1;
     }
     return out;
 }
 
 int saveMine() {
-    std::string all;
+    std::string all = MINE_ESCAPED;
     int n = 0;
     for (const Spec& s : table()) {
         if (!s.mine) continue;
         std::string v;
         if (s.text()) {
-            v = s.getText() ? s.getText() : "";
-            if (v.find(';') != std::string::npos) continue;
+            const char* t = s.getText() ? s.getText() : "";
+            for (; *t != '\0'; t++) {
+                if (*t == ';' || *t == '\\') v += '\\';
+                v += *t;
+            }
         } else {
             v = std::to_string(s.value());
         }
-        if (!all.empty()) all += ";";
+        all += ";";
         all += s.key + "=" + v;
         n++;
     }
-    settingsDescribe(MINE_KEY, "preset_mine: F1 > Presets' My setup: key=value;... of the settings it sets");
+    settingsDescribe(MINE_KEY, "preset_mine: F1 > Presets' My setup: escaped;key=value;... of the settings it sets "
+                               "('\\' escapes ';' and '\\' in a value)");
     settingsSet(MINE_KEY, all.c_str());
     settingsSave();
     return n;
