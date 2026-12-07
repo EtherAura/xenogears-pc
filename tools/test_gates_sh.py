@@ -210,6 +210,41 @@ class GatesVerdicts(unittest.TestCase):
         for name in ("hostcheck-us", "hostcheck-jp", "state-schema", "state-compat", "payload"):
             self.assertTrue((self.dir / f"{name}.txt").is_file(), name)
 
+    def test_require_cli_list_fails_a_skip(self):
+        # --require through gates.sh's own option parser, then its list splitter, gate helpers and summary
+        # footer: a parser that drops the --require list, or routes it elsewhere, leaves the skip a skip here.
+        text = GATES.read_text()
+        parser = re.search(r"(?ms)^NINJA=1\n.*?(?=^# The lists as words)", text)
+        self.assertIsNotNone(parser, "gates.sh: the argument parser moved")
+        summary = re.search(r'(?ms)^echo "gates \(full outputs in .*\Z', text)
+        self.assertIsNotNone(summary, "gates.sh: the summary heading moved")
+        body = "\n".join(["gate fixture-ok echo fine", "skip fixture-skip 'no fixture build'"])
+        script = "\n".join([
+            "set -uo pipefail", parser.group(0), gates_parts(),
+            "failed=0", "skipped=0", "summary=()", "recorded=()",
+            body, 'ROOT="$PWD"', summary.group(0)])
+        env = {k: v for k, v in os.environ.items() if k not in ("XG_GATES_ONLY", "XG_GATES_REQUIRE")}
+        env["OUT"] = str(self.dir)
+
+        def run(args: list[str]) -> tuple[int, list[list[str]], str]:
+            p = subprocess.run(["bash", "-c", script, str(GATES), *args],
+                               cwd=self.dir, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.stderr, "")
+            out = p.stdout.splitlines()
+            self.assertTrue(out[0].startswith("gates (full outputs in "))
+            return p.returncode, [line.split(None, 2) for line in out if line.startswith("  ")], out[-1]
+
+        status, rows, last = run(["--require", "fixture-skip"])
+        self.assertEqual(status, 1)
+        self.assertEqual(rows, [["ok", "fixture-ok", "fine"],
+                                ["FAIL", "fixture-skip", "required, but skipped: no fixture build"]])
+        self.assertEqual(last, "1 gate(s) failed")
+
+        status, rows, last = run([])  # the control: without --require the same skip stays a skip
+        self.assertEqual(status, 0)
+        self.assertEqual(rows, [["ok", "fixture-ok", "fine"], ["skip", "fixture-skip", "no fixture build"]])
+        self.assertEqual(last, "all gates pass (1 skipped: they prove nothing here)")
+
 
 class DarwinLinkVerdicts(unittest.TestCase):
     FIELD_SUCCESS = "pc_srcdata: field fixture linked"
