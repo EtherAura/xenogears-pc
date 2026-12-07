@@ -4,6 +4,7 @@ TMPDIR (stand-in tests that pass, fail, say they skipped, or need what is not he
 
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -184,6 +185,24 @@ class Runner(Base):
         self.assertTrue(args[2].endswith("/out/scratch/test_args"), args)
         self.assertEqual(lines[-1], "tool-tests: 4 run, 2 ok, 1 failed, 1 known, 2 skipped; 2 run by a gate or the "
                                     "port tests, 1 waived")
+
+    def test_scratch_with_a_space_is_one_argument(self):
+        # The runner passes a list to subprocess.run without a shell, so a spaced scratch path stays one argv entry.
+        out = Path(self.tmp.name) / "out dir"
+        self.manifest.write_text(MANIFEST.replace('args = ["--scratch", "x", "{scratch}"]',
+                                                  'args = ["--scratch", "x", "{scratch}/run", "tail"]'))
+        (self.tools / "test_args.py").write_text("import json, sys; print(json.dumps(sys.argv[1:]))\n")
+        stdout = io.StringIO()
+        with mock.patch.object(T, "TOOLS", self.tools), mock.patch.object(T, "MANIFEST", self.manifest), \
+                mock.patch.object(T, "OUT", out), \
+                mock.patch.object(sys, "argv", ["tool_tests.py", "-k", "test_args"]), \
+                contextlib.redirect_stdout(stdout):
+            code = T.main()
+
+        self.assertEqual(code, 0, stdout.getvalue())
+        logged = json.loads((out / "test_args.log").read_text())
+        self.assertEqual(logged, ["--scratch", "x", f"{out}/scratch/test_args/run", "tail"])
+        self.assertTrue((out / "scratch" / "test_args").is_dir())
 
     def test_a_filter(self):
         self.assertEqual(self.main("-k", "test_ok")[0], 0)
