@@ -543,7 +543,8 @@ int padButtonSymbols(void) {
 
 void padSetButtonSymbols(int symbols) {
     settingsDescribe("button_symbols", "button_symbols: the symbols prompts give a controller's buttons: 0 the "
-                                       "controller's own, 1 PlayStation, 2 Xbox, 3 Nintendo (by the button's place)");
+                                       "controller's own, 1 PlayStation, 2 Xbox, 3 Nintendo (by the button's place), "
+                                       "4 the keys bound to them");
     settingsSetInt("button_symbols", symbols > PAD_SYMBOLS_AUTO && symbols < PAD_SYMBOLS_COUNT ? symbols : 0);
     settingsSave();
 }
@@ -692,12 +693,56 @@ int padActionGlyph(const char* button) {
     return PAD_GLYPH_NONE;
 }
 
+_Static_assert(PAD_GLYPH_COUNT <= 64, "the dialogue's private glyphs are 0xFF 0x80-0xBF (0xC0 up: the text packs')");
+
+/* A key's label on its keycap (prompt.glsl promptKeyMark): its name if one character (a keypad key's too),
+ * the arrows ^ v < >, the others two letters; seven bits a character, the first low. */
+static unsigned keyLabel(SDL_Scancode key) {
+    static const struct { const char* name; const char* label; } named[] = {
+        {"Return", "EN"}, {"Keypad Enter", "EN"}, {"Up", "^"}, {"Down", "v"}, {"Left", "<"}, {"Right", ">"},
+        {"Space", "SP"}, {"Backspace", "BS"}, {"Tab", "TB"}, {"Escape", "ES"}, {"CapsLock", "CL"},
+        {"Left Shift", "SH"}, {"Right Shift", "SH"}, {"Left Ctrl", "CT"}, {"Right Ctrl", "CT"},
+        {"Left Alt", "AL"}, {"Right Alt", "AL"}, {"Home", "HM"}, {"End", "ED"}, {"PageUp", "PU"},
+        {"PageDown", "PD"}, {"Insert", "IN"}, {"Delete", "DL"},
+    };
+    const char* name = key != SDL_SCANCODE_UNKNOWN ? SDL_GetScancodeName(key) : "";
+    const char* label = NULL;
+    for (size_t i = 0; i < SDL_arraysize(named); i++)
+        if (!strcmp(name, named[i].name)) label = named[i].label;
+    if (label == NULL && !strncmp(name, "Keypad ", 7)) name += 7;
+    if (label == NULL && name[0] != '\0' && name[1] == '\0') label = name;
+    char two[3] = {0};
+    if (label == NULL) { /* the name's first two letters */
+        for (int i = 0, n = 0; name[i] != '\0' && n < 2; i++)
+            if (SDL_isalpha((unsigned char)name[i])) two[n++] = (char)name[i];
+        label = two[0] != '\0' ? two : "-";
+    }
+    unsigned first = (unsigned char)SDL_toupper((unsigned char)label[0]) & 127u;
+    unsigned second = label[1] != '\0' ? (unsigned char)SDL_toupper((unsigned char)label[1]) & 127u : 0u;
+    if (label[0] == 'v') first = 'v'; /* Down's arrow, not V */
+    return first | second << 7;
+}
+
+unsigned pcPadKeyLabel(int glyph) {
+    static const char* const buttons[] = {"circle", "cross", "triangle", "square"};
+    if (glyph < PAD_GLYPH_KEY_CIRCLE || glyph > PAD_GLYPH_KEY_SQUARE) return 0;
+    loadBindings();
+    for (int b = 0; b < PAD_BUTTONS; b++) {
+        if (strcmp(buttonInfo[b].name, buttons[glyph - PAD_GLYPH_KEY_CIRCLE]) != 0) continue;
+        return keyLabel(bind.keys[b][0] != SDL_SCANCODE_UNKNOWN ? bind.keys[b][0] : bind.keys[b][1]);
+    }
+    return 0;
+}
+
 int pcPadPromptGlyph(int originalSlot) {
     static const char* const buttons[] = {"circle","cross","triangle","square","l1","l2","r1","r2"};
     static const int defaults[] = {PAD_GLYPH_CIRCLE,PAD_GLYPH_CROSS,PAD_GLYPH_TRIANGLE,PAD_GLYPH_SQUARE,
                                   PAD_GLYPH_L1,PAD_GLYPH_L2,PAD_GLYPH_R1,PAD_GLYPH_R2};
     int slot = pcPadPromptSlot(originalSlot);
     if (slot < 0 || slot >= 8) return PAD_GLYPH_OTHER;
+    if (padButtonSymbols() == PAD_SYMBOLS_KEYBOARD)
+        /* The keys bound to the face buttons; the shoulders (only a 0F 0F escape's, none on the discs) the game's. */
+        return slot < 4 ? PAD_GLYPH_KEY_CIRCLE + slot : defaults[slot];
     int glyph = padActionGlyph(buttons[slot]);
     if (glyph == PAD_GLYPH_NONE && padButtonSymbols() != PAD_SYMBOLS_AUTO) {
         /* No controller: the chosen family's symbol for the default mapping's input. */
@@ -730,10 +775,13 @@ unsigned char* pcPadDialogText(int originalSlot) {
 
 void pcPadPrintGlyph(unsigned short* out, int stride, int odd, int glyph) {
     unsigned shift = (odd & 1) * 2;
+    int key = glyph >= PAD_GLYPH_KEY_CIRCLE && glyph <= PAD_GLYPH_KEY_SQUARE;
+    unsigned label = key ? pcPadKeyLabel(glyph) : 0;
     for (int y=0;y<13;++y) for (int x=0;x<12;++x) {
         unsigned bit = (x & 3) * 4 + shift;
         unsigned short* word = out + y * stride + x / 4;
-        *word = (*word & ~(3u << bit)) | (promptIndex(glyph,x,y) << bit);
+        unsigned index = key ? promptKeyIndex(label,x,y) : promptIndex(glyph,x,y);
+        *word = (*word & ~(3u << bit)) | (index << bit);
     }
 }
 
@@ -1142,7 +1190,8 @@ void pcPadAttackPositions(int positions[4]) {
     static const int faces[] = { SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_SOUTH,
                                  SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH };
     int swap = regionalSwap();
-    int port = promptPort();
+    /* Keys have no place on a pad: with Keyboard symbols the help keeps the game's own positions. */
+    int port = padButtonSymbols() == PAD_SYMBOLS_KEYBOARD ? -1 : promptPort();
     unsigned used = 0;
     for (int i = 0; i < 4; i++) {
         int regional = i ^ swap;

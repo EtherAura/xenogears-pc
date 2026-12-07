@@ -3,7 +3,7 @@
 
     python tools/android_start_check.py --apk APP-x86_64.apk [--twin APP-arm64-v8a.apk]
         --disc us=DISC1.bin [--disc jp=DISC1.bin] [--avd NAME=SYSTEM_IMAGE[=load|game] ...]
-        [--runs us:original,jp:enhanced] [--quit-at N] [--work DIR]
+        [--runs us:original,jp:enhanced] [--quit-at N] [--validation] [--work DIR]
 
 A release's APK once died in its activity's onCreate on every device (xg-vei1), and nothing in the
 release build had started it: the payload audit, the 16 KB alignment, the state schemas and the
@@ -32,6 +32,25 @@ headless, on KVM) once the system has finished starting, and starts it:
 
 The default AVDs: xg-check-a13 (Android 13, the app's minimum: load) and xg-check-a16 (a current
 Android with 16 KB pages: game).
+
+--validation runs the game under the Khronos validation layer, so that a misuse of the Vulkan API is
+caught before a release. The layer is the pinned Android build (tools/deps.json
+vulkan-validation-android, found with tools/deps.py: python tools/deps.py fetch
+vulkan-validation-android), pushed to /data/local/debug/vulkan, where Android's Vulkan loader takes
+layers from on a debuggable system image (the google_apis ones are; labelled as an installed app's
+code, LAYER_CONTEXT, for the app to load it with SELinux enforcing), and injected into the app's
+processes alone (the global settings enable_gpu_debug_layers, gpu_debug_app and gpu_debug_layers),
+the release APK included: the APK is not changed and the game is not asked for it. The layer's own
+settings (system properties debug.vulkan.khronos_validation.*, LAYER_SETTINGS) turn on
+synchronisation validation and best practices. Every load and game run then also fails on an error
+of the layer's, or a synchronisation hazard (SYNC-HAZARD-*), in the app's processes, each distinct
+one listed by its id and first message, unless VALIDATION_ALLOW names it with the reason it is not
+the game's; and on the layer not being active in the game (its status line at vkCreateInstance, with
+synchronisation validation on). Warnings, performance warnings and best practices are reported, not
+failed. On a game AVD one more run plays the first region and engine at 4x (XG_UPSCALE=4). Each
+run's messages, every distinct one with its count, go to --work beside its log (*-validation.txt).
+The layer and its settings are taken off again after the runs (and before them, in case an earlier
+check was stopped before it could).
 
 --twin names the arm64-v8a APK (an emulator here runs x86_64 only): its classes.dex,
 AndroidManifest.xml and resources.arsc must be the x86_64 APK's byte for byte, so that starting one
@@ -62,6 +81,9 @@ import sys
 import time
 import zipfile
 from pathlib import Path
+from typing import NamedTuple
+
+import deps
 
 ROOT = Path(__file__).resolve().parent.parent
 SDK = Path(os.environ.get("ANDROID_HOME") or Path.home() / "Android" / "sdk")
@@ -92,6 +114,26 @@ PICKER_PRESSES = 4   # Back presses at most (one may go up a folder, or close it
 ENV_FILE = "xenogears.env"  # the start options, read by port/android/loader/xgloader.c (readEnvFile)
 ENV_LINE_MAX = 2046  # characters of a line of it, its key and value (a longer one is refused whole)
 ENV_KEY_MAX = 127    # characters of a key
+# --validation: the Khronos validation layer, injected into the app's processes by Android's loader.
+LAYER = "VK_LAYER_KHRONOS_validation"
+LAYER_FILE = "libVkLayer_khronos_validation.so"
+LAYER_PIN = "vulkan-validation-android"  # tools/deps.json: the layer's Android binaries, one folder per ABI
+LAYER_DIR = "/data/local/debug/vulkan"   # where the loader takes layers from on a debuggable system
+# What LAYER_DIR and the layer are labelled for the app to list the one and load the other (dlopen maps it
+# executable): an installed app's code's context, which every app may read and run. Made by adb, they are
+# system_data_file, which an app may not read ("failed to open layer directory ...: Permission denied", an avc
+# denial of untrusted_app, measured on the Android 16 image); SELinux stays enforcing.
+LAYER_CONTEXT = "u:object_r:apk_data_file:s0"
+GPU_DEBUG = ("enable_gpu_debug_layers", "gpu_debug_app", "gpu_debug_layers")  # global settings
+LAYER_PROPERTY = "debug.vulkan.khronos_validation."  # its settings as system properties (its JSON's keys)
+LAYER_SETTINGS = {
+    "validate_sync": "true",                 # synchronisation validation: SYNC-HAZARD-* reports
+    "validate_best_practices": "true",       # reported, never failed
+    "report_flags": "error,warn,perf,info",  # info: the status line that says the layer is active
+    "duplicate_message_limit": "5",          # repeats of one message id logged at most
+}
+LOG_BUFFER = "16M"   # logcat's buffers under validation: a run's messages and its lines must all stay
+UPSCALE = "4"        # the extra game run's XG_UPSCALE under validation
 
 
 class SetupError(Exception):
@@ -210,6 +252,134 @@ def twin_differences(apk: Path, twin: Path) -> list[str]:
             if not same:
                 diffs.append(name)
     return diffs
+
+
+# ---- what the validation layer said (--validation) --------------------------------------------
+
+# Messages of the layer's that are not the game's fault, each by its id and a part of its text (empty: any text of
+# that id), with the reason. Never a blanket filter: an entry names one message, and why.
+VALIDATION_ALLOW: tuple[tuple[str, str, str], ...] = ()
+
+VALIDATION_TAG = "VALIDATION"  # the layer's logcat tag
+VALIDATION_HEAD = re.compile(r"^Validation ([A-Za-z ]+?): \[ (\S+) \]\s*(.*)$")
+SEVERITIES = {"Error": "error", "Warning": "warning", "Performance Warning": "performance",
+              "Information": "info", "Verbose": "verbose"}
+# Its status message at vkCreateInstance (an info message: report_flags must have info), a line for each part
+# that is on: "Validation Information: [ CURRENT-VALIDATION-ENABLED ] | MessageID = 0x...", "vkCreateInstance():
+# Current Validation Enabled:", "  - Core Checks", "  - Synchronization", ...
+LAYER_ACTIVE = "CURRENT-VALIDATION-ENABLED"
+SYNC_ON = re.compile(r"^- Synchronization$", re.M)
+
+
+class Message(NamedTuple):
+    severity: str  # error, warning, performance, info, verbose
+    id: str        # VUID-..., SYNC-HAZARD-..., BestPractices-..., UNASSIGNED-...
+    text: str      # its lines, joined
+
+
+def validation_messages(log: str, pids: set[int]) -> list[Message]:
+    """The layer's messages from the app's processes: its VALIDATION lines in a logcat -v threadtime log.
+    One message of several lines is logged as one entry, printed a line each under the same header: a
+    head line ("Validation Error: [ ID ] ...") starts a message, and the next lines of that thread
+    that are not a head belong to it."""
+    out: list[Message] = []
+    open_: dict[tuple[int, int], int] = {}  # (pid, tid): its message being read, an index in out
+    for line in log.splitlines():
+        m = LINE.match(line)
+        if not m or m.group(4) != VALIDATION_TAG or int(m.group(1)) not in pids:
+            continue
+        thread, text = (int(m.group(1)), int(m.group(2))), m.group(5).rstrip()
+        head = VALIDATION_HEAD.match(text)
+        if head:
+            severity = SEVERITIES.get(head.group(1), head.group(1).lower())
+            open_[thread] = len(out)
+            out.append(Message(severity, head.group(2), head.group(3).strip()))
+        elif thread in open_ and text.strip():
+            i = open_[thread]
+            out[i] = out[i]._replace(text=(out[i].text + "\n" + text.strip()).strip())
+    return out
+
+
+def allowed(message: Message, allow=VALIDATION_ALLOW) -> str | None:
+    """The reason the allowlist gives for this message, None when it names none."""
+    return next((why for vid, part, why in allow if message.id == vid and part in message.text), None)
+
+
+def fails(message: Message) -> bool:
+    """An error of the layer's, or a synchronisation hazard whatever its severity."""
+    return message.severity == "error" or message.id.startswith("SYNC-HAZARD")
+
+
+def first_line(text: str, width: int = 300) -> str:
+    """A message's text on one line, without its MessageID and its list of objects ("Objects: N" and a line
+    each), cut to width."""
+    parts = []
+    for part in text.splitlines():
+        part = part.strip()
+        if re.fullmatch(r"Objects: \d+", part):
+            break
+        part = re.sub(r"\|?\s*MessageID = 0x[0-9a-f]+\s*\|?", "", part).strip()
+        if part:
+            parts.append(part)
+    text = " ".join(parts)
+    return text if len(text) <= width else text[:width - 3] + "..."
+
+
+class Verdict(NamedTuple):
+    failing: list[tuple[str, int, str]]   # (id, count, first message): errors and hazards, not allowed
+    reported: list[tuple[str, int, str]]  # (severity id, count, first message): warnings and performance warnings
+    allowed: list[tuple[str, int, str]]   # (id, count, reason)
+    active: bool                          # the layer said it was active (its status line)
+    sync: bool                            # with synchronisation validation on
+
+
+def validation_verdict(messages: list[Message], allow=VALIDATION_ALLOW) -> Verdict:
+    """The messages of one run, each distinct one (by id) once with its count and its first text."""
+    counts: dict[str, int] = {}
+    first: dict[str, Message] = {}
+    active = sync = False
+    for message in messages:
+        if message.id == LAYER_ACTIVE:
+            active = True
+            sync = sync or SYNC_ON.search(message.text) is not None
+            continue
+        counts[message.id] = counts.get(message.id, 0) + 1
+        first.setdefault(message.id, message)
+    failing, reported, passed = [], [], []
+    for vid, message in first.items():
+        why = allowed(message, allow) if fails(message) else None
+        if why is not None:
+            passed.append((vid, counts[vid], why))
+        elif fails(message):
+            failing.append((vid, counts[vid], first_line(message.text)))
+        elif message.severity not in ("info", "verbose"):  # those only in the run's *-validation.txt
+            reported.append((f"{message.severity} {vid}", counts[vid], first_line(message.text)))
+    return Verdict(failing, reported, passed, active, sync)
+
+
+def validation_problems(verdict: Verdict) -> list[str]:
+    """A run's failures from its verdict: each error or hazard, and a layer that was not active."""
+    problems = [f"validation {vid} (x{count}): {text}" for vid, count, text in verdict.failing]
+    if not verdict.active:
+        problems.append(f"the validation layer was not active in the game (no {LAYER_ACTIVE} message of its "
+                        f"processes): nothing was validated")
+    elif not verdict.sync:
+        problems.append("the validation layer was active without synchronisation validation (validate_sync)")
+    return problems
+
+
+def validation_report(messages: list[Message], verdict: Verdict) -> str:
+    """The text of a run's *-validation.txt: every distinct message, its count and its whole first text."""
+    out = [f"{len(messages)} messages; {len(verdict.failing)} failing, {len(verdict.allowed)} allowed, "
+           f"{len(verdict.reported)} reported; layer active: {verdict.active}, synchronisation: {verdict.sync}", ""]
+    seen: set[str] = set()
+    for message in messages:
+        if message.id in seen:
+            continue
+        seen.add(message.id)
+        count = sum(1 for m in messages if m.id == message.id)
+        out += [f"{message.severity} {message.id} (x{count})", message.text, ""]
+    return "\n".join(out)
 
 
 # ---- the app set up over adb: its options file and the folder picker (tools/state_runtime.py too) -
@@ -436,6 +606,44 @@ class Emulator:
             return [f"the theme change did not happen (assets sequence {before} to {after})"]
         return []
 
+    def abi(self) -> str:
+        return self.shell("getprop ro.product.cpu.abi", timeout=15).stdout.strip()
+
+    def layer_on(self, package: str, library: Path) -> None:
+        """The validation layer (library, this emulator's ABI's) in LAYER_DIR, injected by the loader into
+        package's processes, with LAYER_SETTINGS; logcat's buffers made LOG_BUFFER. Needs adb root and a
+        debuggable system image: SetupError when a step did not take."""
+        target = f"{LAYER_DIR}/{LAYER_FILE}"
+        self.shell(f"mkdir -p {LAYER_DIR}")
+        push = self.adb_run("push", str(library), target, timeout=120)
+        if push.returncode != 0:
+            raise SetupError(f"{self.name}: adb push {library.name}: {(push.stdout + push.stderr).strip()[-200:]}")
+        self.shell(f"chmod 755 {LAYER_DIR} && chmod 644 {target} && chcon {LAYER_CONTEXT} {LAYER_DIR} {target}")
+        values = {"enable_gpu_debug_layers": "1", "gpu_debug_app": package, "gpu_debug_layers": LAYER}
+        for key, value in values.items():
+            self.shell(shlex.join(["settings", "put", "global", key, value]))
+        for key, value in LAYER_SETTINGS.items():
+            self.shell(shlex.join(["setprop", LAYER_PROPERTY + key, value]))
+        self.adb_run("logcat", "-G", LOG_BUFFER, timeout=30)
+        wrong = [key for key, value in values.items()
+                 if self.shell(f"settings get global {key}").stdout.strip() != value]
+        wrong += [key for key, value in LAYER_SETTINGS.items()
+                  if self.shell(f"getprop {LAYER_PROPERTY}{key}").stdout.strip() != value]
+        labels = self.shell(f"ls -dZ {LAYER_DIR} {target}").stdout.split()
+        if labels.count(LAYER_CONTEXT) != 2:
+            wrong.append(f"{target} labelled {LAYER_CONTEXT}")
+        if wrong:
+            raise SetupError(f"{self.name}: the validation layer could not be put on ({', '.join(wrong)})")
+
+    def layer_off(self) -> None:
+        """No layer injected any more, its settings and its library gone (layer_on undone; harmless when
+        nothing is there). The settings outlive the emulator: its data partition is kept."""
+        for key in GPU_DEBUG:
+            self.shell(f"settings delete global {key}")
+        for key in LAYER_SETTINGS:
+            self.shell(shlex.join(["setprop", LAYER_PROPERTY + key, ""]))
+        self.shell(f"rm -f {LAYER_DIR}/{LAYER_FILE}; rmdir {LAYER_DIR} 2>/dev/null; true")
+
     def stop(self) -> None:
         if self.proc is None:
             return
@@ -477,6 +685,27 @@ class Emulator:
 
 # ---- the check ------------------------------------------------------------------------------
 
+def layer_zip() -> Path:
+    """The pinned layer's zip (tools/deps.json LAYER_PIN) in the dependency cache, its sum checked."""
+    try:
+        return deps.find(LAYER_PIN, deps.load()[LAYER_PIN], deps.cache_dir(None))
+    except (deps.DepsError, KeyError) as exc:
+        raise SetupError(f"--validation: {exc}") from exc
+
+
+def layer_library(archive: Path, abi: str, out: Path) -> Path:
+    """The layer's library for abi, from its zip (<top folder>/<abi>/LAYER_FILE) into out."""
+    with zipfile.ZipFile(archive) as z:
+        name = next((n for n in z.namelist() if n.endswith(f"/{abi}/{LAYER_FILE}") or n == f"{abi}/{LAYER_FILE}"),
+                    None)
+        if name is None:
+            raise SetupError(f"{archive.name} has no {abi}/{LAYER_FILE}")
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / f"{abi}-{LAYER_FILE}"
+        path.write_bytes(z.read(name))
+    return path
+
+
 def launcher_of(apk: Path) -> tuple[str, str]:
     """The package and its launcher activity's class, by name: a test build's package has a suffix
     (tools/build_android.sh --id-suffix) that its classes do not, so "PACKAGE/.XgActivity" names
@@ -500,11 +729,16 @@ def library(region: str, engine: str) -> str:
 
 
 class Check:
-    def __init__(self, apk: Path, discs: dict[str, Path], runs: list[tuple[str, str]], quit_at: int, work: Path):
+    def __init__(self, apk: Path, discs: dict[str, Path], runs: list[tuple[str, str]], quit_at: int, work: Path,
+                 layer: Path | None = None):
+        """layer: the validation layer's zip (layer_zip) for --validation, None without it."""
         self.apk, self.discs, self.runs, self.quit_at, self.work = apk, discs, runs, quit_at, work
         self.package, self.activity = launcher_of(apk)
         self.files = f"/sdcard/Android/data/{self.package}/files"
         self.failed: list[str] = []
+        self.layer = layer
+        # Every distinct validation message of every run: id -> (failing, severity or reason, first text, runs)
+        self.findings: dict[str, tuple[bool, str, str, list[str]]] = {}
 
     def result(self, avd: str, what: str, problems: list[str], log: str, note: str = "") -> None:
         name = f"{avd}-{what.replace(':', '-').replace(' ', '-')}.log"
@@ -536,6 +770,42 @@ class Check:
         """Crashes and relaunches of the app's processes (those the system started, and those seen)."""
         pids = app_pids(log, self.package) | {p for p in seen if p}
         return crashes(log, self.package, pids) + relaunched(log, pids), pids
+
+    def validated(self, avd: str, what: str, log: str, pids: set[int]) -> tuple[list[str], str]:
+        """Under --validation: the run's failures from the layer's messages (each distinct error and
+        hazard printed whole), and a note of what was reported; its messages kept in *-validation.txt.
+        Nothing without --validation."""
+        if self.layer is None:
+            return [], ""
+        messages = validation_messages(log, pids)
+        verdict = validation_verdict(messages)
+        name = f"{avd}-{what.replace(':', '-').replace(' ', '-')}-validation.txt"
+        (self.work / name).write_text(validation_report(messages, verdict), encoding="utf-8")
+        run = f"{avd} {what}"
+        for vid, count, text in verdict.failing:
+            say(f"  {run}: validation {vid} (x{count}): {text}")
+            self.findings.setdefault(vid, (True, "error", text, []))[3].append(run)
+        for vid, count, why in verdict.allowed:
+            self.findings.setdefault(vid, (False, f"allowed: {why}", "", []))[3].append(run)
+        for kind, count, text in verdict.reported:
+            severity, vid = kind.split(" ", 1)
+            self.findings.setdefault(vid, (False, severity, text, []))[3].append(run)
+        note = (f"validated: no errors or hazards"
+                + (f", {len(verdict.allowed)} allowed" if verdict.allowed else "")
+                + (f", {len(verdict.reported)} other messages reported" if verdict.reported else "")
+                + f" ({name})")
+        return validation_problems(verdict), note
+
+    def validation_summary(self) -> None:
+        """Every distinct validation message of the check, once: failing ones first."""
+        if self.layer is None:
+            return
+        failing = sum(1 for f in self.findings.values() if f[0])
+        say(f"validation: {failing} distinct errors or hazards (failed), "
+            f"{len(self.findings) - failing} other distinct messages (reported, not failed)")
+        for vid, (fail, kind, text, runs) in sorted(self.findings.items(), key=lambda item: (not item[1][0], item[0])):
+            where = runs[0] + (f" and {len(runs) - 1} more runs" if len(runs) > 1 else "")
+            say(f"  {'FAIL ' if fail else ''}{kind} {vid} ({where}){': ' + text if text else ''}")
 
     def gone(self, pid: int | None, pids: set[int]) -> list[str]:
         if pid is not None:
@@ -642,7 +912,9 @@ class Check:
         problems = self.gone(pid, pids) + problems + picker + missing(log, load_wants(lib)) + theme
         if pid is not None and alive is None:
             problems.append("the app ended")
-        self.result(avd, f"{region}:{engine}", problems, log, f"{lib} loaded, the window open, a theme change kept")
+        layer, note = self.validated(avd, f"{region}:{engine}", log, pids)
+        self.result(avd, f"{region}:{engine}", problems + layer, log,
+                    f"{lib} loaded, the window open, a theme change kept" + (f"; {note}" if note else ""))
         emu.shell(f"am force-stop {self.package}")
 
     def disc_path(self, region: str) -> str:
@@ -663,9 +935,13 @@ class Check:
                 return False
         return self.adopt(emu, avd, "discs", f"{self.files}/discs")
 
-    def game_run(self, emu: Emulator, avd: str, region: str, engine: str) -> None:
-        options = self.env(engine, region, XG_DISC=self.disc_path(region), XG_QUIT_AT=str(self.quit_at))
-        if not self.options(emu, avd, f"{region}:{engine}", options):
+    def game_run(self, emu: Emulator, avd: str, region: str, engine: str, upscale: str | None = None) -> None:
+        """The region's engine plays to XG_QUIT_AT's vblank and quits by itself, a theme change on the way;
+        at upscale times the PS1's resolution when given (XG_UPSCALE)."""
+        what = f"{region}:{engine}" + (f" {upscale}x" if upscale else "")
+        options = self.env(engine, region, XG_DISC=self.disc_path(region), XG_QUIT_AT=str(self.quit_at),
+                           **({"XG_UPSCALE": upscale} if upscale else {}))
+        if not self.options(emu, avd, what, options):
             return
         pid = self.start(emu)
         start, seen = time.time(), {pid}
@@ -686,8 +962,10 @@ class Check:
         problems = self.gone(pid, pids) + problems + picker + game_missing(log, library(region, engine)) + theme
         if running:
             problems.append(f"still running after {RUN_TIMEOUT} s")
-        self.result(avd, f"{region}:{engine}", problems, log, f"a theme change kept, quit at vblank "
-                    f"{self.quit_at} after {time.time() - start:.0f} s")
+        took = time.time() - start
+        layer, note = self.validated(avd, what, log, pids)
+        self.result(avd, what, problems + layer, log, f"a theme change kept, quit at vblank {self.quit_at} after "
+                    f"{took:.0f} s" + (f"; {note}" if note else ""))
         emu.shell(f"am force-stop {self.package}")
 
     def on(self, avd: str, mode: str) -> None:
@@ -702,14 +980,24 @@ class Check:
                 self.result(avd, "install", [(inst.stdout + inst.stderr).strip()[-300:]], "")
                 return
             emu.make_theme_overlay()
-            self.first_start(emu, avd)
-            if self.runs and self.ensure_files(emu, avd):
-                if mode == "load":
-                    for region, engine in self.runs:
-                        self.load_run(emu, avd, region, engine)
-                elif self.push_discs(emu, avd):
-                    for region, engine in self.runs:
-                        self.game_run(emu, avd, region, engine)
+            emu.layer_off()  # none left by an earlier check that was stopped before it took it off
+            try:
+                if self.layer is not None:
+                    emu.layer_on(self.package, layer_library(self.layer, emu.abi(), self.work / "layer"))
+                    say(f"{avd}: the validation layer injected into {self.package}, with "
+                        + ", ".join(f"{k}={v}" for k, v in LAYER_SETTINGS.items()))
+                self.first_start(emu, avd)
+                if self.runs and self.ensure_files(emu, avd):
+                    if mode == "load":
+                        for region, engine in self.runs:
+                            self.load_run(emu, avd, region, engine)
+                    elif self.push_discs(emu, avd):
+                        for region, engine in self.runs:
+                            self.game_run(emu, avd, region, engine)
+                        if self.layer is not None:
+                            self.game_run(emu, avd, *self.runs[0], upscale=UPSCALE)
+            finally:
+                emu.layer_off()
             emu.adb_run("uninstall", self.package, timeout=120)
 
 
@@ -734,6 +1022,9 @@ def main() -> int:
     ap.add_argument("--runs", help="region:engine pairs, comma separated (default: every engine the APK carries "
                                    "for every region given a disc; 'none' for the first start only)")
     ap.add_argument("--quit-at", type=int, default=300, help="the vblank each game run quits at (XG_QUIT_AT)")
+    ap.add_argument("--validation", action="store_true",
+                    help="run the game under the Khronos validation layer (tools/deps.json " + LAYER_PIN + "): "
+                         "fail on its errors and synchronisation hazards; one more game run at 4x")
     ap.add_argument("--work", type=Path, default=ROOT / "build" / "android" / "start-check")
     a = ap.parse_args()
     try:
@@ -773,11 +1064,14 @@ def main() -> int:
                 runs.append((region, engine))
         discs = {r: d for r, d in discs.items() if any(r == region for region, _ in runs)}
         avds = [parse_avd(x) for x in a.avd] or list(DEFAULT_AVDS)
+        layer = layer_zip() if a.validation else None
         a.work.mkdir(parents=True, exist_ok=True)
-        check = Check(a.apk.resolve(), discs, runs, a.quit_at, a.work.resolve())
+        check = Check(a.apk.resolve(), discs, runs, a.quit_at, a.work.resolve(), layer)
         say(f"{a.apk.name} ({check.package}): first start, then "
             f"{', '.join(f'{r}:{e}' for r, e in runs) or 'no runs'}, on "
-            f"{', '.join(f'{n} ({m})' for n, _, m in avds)}")
+            f"{', '.join(f'{n} ({m})' for n, _, m in avds)}"
+            + (f"; under the validation layer ({layer.name}), and {runs[0][0]}:{runs[0][1]} at {UPSCALE}x "
+               f"on a game AVD" if layer is not None and runs else ""))
         for name, image, _ in avds:
             if image:
                 ensure_avd(name, image)
@@ -788,6 +1082,7 @@ def main() -> int:
     except SetupError as exc:
         say(f"cannot run: {exc}")
         return 2
+    check.validation_summary()
     if check.failed:
         say(f"{len(check.failed)} failed: {', '.join(check.failed)}")
         return 1

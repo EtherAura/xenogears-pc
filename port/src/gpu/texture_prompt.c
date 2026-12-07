@@ -3,6 +3,13 @@
 
 /* Standalone GPU tests have no input layer. */
 __attribute__((weak)) int pcPadPromptGlyph(int slot) { return slot; }
+__attribute__((weak)) unsigned pcPadKeyLabel(int glyph) { return glyph >= PAD_GLYPH_KEY_CIRCLE ? 'X' : 0; }
+
+unsigned texturePromptId(int glyph, int style) {
+    /* A keycap carries its label: the Vulkan pass draws it with no access to the bindings. */
+    if (glyph >= PAD_GLYPH_KEY_CIRCLE && glyph <= PAD_GLYPH_KEY_SQUARE) return 0x8000u | (pcPadKeyLabel(glyph) & 0x3fffu);
+    return (unsigned)glyph | (unsigned)style << 8;
+}
 
 typedef struct { uint64_t key; int slot, style, tpage, u, v; } Button;
 /* Index-image identities, verified from both local retail disc resources:
@@ -32,7 +39,7 @@ int texturePromptRemap(TextureRequest from, TextureRequest* to) {
         /* An internal texture type, never written to GP0 or native VRAM. Its picture
          * (prompt.glsl promptTexel) is the glyph in the style it replaces: the style above it. */
         to->tpage = 0x8180 | (from.tpage & 0x60);
-        to->clut = glyph | button->style << 8;
+        to->clut = texturePromptId(glyph, button->style);
         to->u = to->v = 0;
         to->w = to->h = 12;
     } else if (glyph >= 0 && glyph < 4) {

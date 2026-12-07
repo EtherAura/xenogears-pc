@@ -193,6 +193,39 @@ int main(int argc, char** argv) {
         InitPAD(NULL, 0, NULL, 0);
         liveKeys[SDL_SCANCODE_UP] = false;
         fixtureKeys = NULL;
+
+        /* button_symbols Keyboard: the face buttons' prompts are keycaps of their keys (here Circle has V, above),
+         * the shoulders the game's own; a key's label is its one character, an arrow or two letters. */
+        padSetButtonSymbols(PAD_SYMBOLS_KEYBOARD);
+        CHECK(padButtonSymbols() == PAD_SYMBOLS_KEYBOARD && setting("button_symbols", "4"));
+        CHECK(pcPadPromptGlyph(0) == PAD_GLYPH_KEY_CIRCLE && pcPadPromptGlyph(1) == PAD_GLYPH_KEY_CROSS);
+        CHECK(pcPadPromptGlyph(4) == PAD_GLYPH_L1 && pcPadDialogSlot(0) < 0);
+        CHECK(pcPadDialogText(0)[0] == 0xff && pcPadDialogText(0)[1] == 0x80 + PAD_GLYPH_KEY_CIRCLE);
+        CHECK(pcPadKeyLabel(PAD_GLYPH_KEY_CIRCLE) == 'V' && pcPadKeyLabel(PAD_GLYPH_KEY_TRIANGLE) == 'S');
+        CHECK(pcPadKeyLabel(PAD_GLYPH_KEY_SQUARE) == 'Z' && pcPadKeyLabel(PAD_GLYPH_A) == 0);
+        padSetKey(5, 0, SDL_SCANCODE_KP_ENTER);
+        CHECK(pcPadKeyLabel(PAD_GLYPH_KEY_CIRCLE) == ('E' | 'N' << 7));
+        padSetKey(5, 0, SDL_SCANCODE_SPACE);
+        CHECK(pcPadKeyLabel(PAD_GLYPH_KEY_CIRCLE) == ('S' | 'P' << 7));
+        padSetKey(5, 0, SDL_SCANCODE_KP_5);
+        CHECK(pcPadKeyLabel(PAD_GLYPH_KEY_CIRCLE) == '5');
+        padSetKey(5, 0, SDL_SCANCODE_PAGEDOWN);
+        CHECK(pcPadKeyLabel(PAD_GLYPH_KEY_CIRCLE) == ('P' | 'D' << 7));
+        padSetKey(0, 0, SDL_SCANCODE_UNKNOWN);
+        padSetKey(5, 0, SDL_SCANCODE_UP);
+        CHECK(pcPadKeyLabel(PAD_GLYPH_KEY_CIRCLE) == '^');
+        int positions[4];
+        pcPadAttackPositions(positions);
+        CHECK(positions[0] == 0 && positions[1] == 1 && positions[2] == 2 && positions[3] == 3);
+        /* The keycap in the dialogue: the label cut out of the ink, as the disc's letters. */
+        unsigned short pixels[13 * 5] = {0};
+        pcPadPrintGlyph(pixels, 5, 0, PAD_GLYPH_KEY_CIRCLE);
+        for (int y = 0; y < 12; ++y) for (int x = 0; x < 12; ++x)
+            CHECK(((pixels[y * 5 + x / 4] >> ((x % 4) * 4)) & 3) == promptKeyIndex('^', x, y));
+        CHECK(promptKeyIndex('^', 5, 3) == 2 && promptKeyIndex('^', 5, 6) == 1 && promptKeyIndex('^', 0, 0) == 0);
+        CHECK(promptTexel(0x8000 | 'X', 5, 5) == (0x8000 | 0x1084) && promptTexel(0x8000 | 'X', 5, 1) == (0x8000 | 0x7bde));
+        CHECK(promptTexel(0x8000 | 'X', 0, 0) == 0 && promptTexel(0x8000 | 'X', 5, 10) == (0x8000 | 0x3dce));
+        padSetButtonSymbols(PAD_SYMBOLS_AUTO);
         printf("pad keyboard (%s): %d checks passed\n", argv[2], checks);
         return 0;
     }
@@ -817,7 +850,8 @@ int main(int argc, char** argv) {
         pcPadPrintGlyph(pixels,5,odd,glyph);
         for (int y=0;y<13;++y) for (int x=0;x<12;++x) {
             unsigned bit=(x%4)*4+odd*2, mask=3u<<bit;
-            CHECK(((pixels[y*5+x/4]>>bit)&3)==promptIndex(glyph,x,y));
+            unsigned want = glyph >= PAD_GLYPH_KEY_CIRCLE ? promptKeyIndex(pcPadKeyLabel(glyph),x,y) : promptIndex(glyph,x,y);
+            CHECK(((pixels[y*5+x/4]>>bit)&3)==want);
             CHECK((pixels[y*5+x/4]&~(odd?0xcccc:0x3333))==(0xa55a&~(odd?0xcccc:0x3333)));
         }
         for (int y=0;y<13;++y) CHECK(pixels[y*5+3]==0xa55a && pixels[y*5+4]==0xa55a);

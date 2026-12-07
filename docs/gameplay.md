@@ -168,7 +168,9 @@ controller shows A, B, X and Y. **PlayStation**, **Xbox** or **Nintendo** shows
 that family's symbols on any controller, each for the button in its place: with
 PlayStation, the bottom button shows the game's own Cross. Xbox and Nintendo
 letters are drawn in the style of the game's own buttons, in each family's
-colours, and the touch pad shows them too.
+colours, and the touch pad shows them too. **Keyboard** shows the keys bound
+to the buttons, drawn as keys. The first setup offers the choice too, with
+**Advanced** settings.
 
 ![The touch pad over the game](img/gameplay-touch.webp)
 

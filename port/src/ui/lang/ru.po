@@ -14051,3 +14051,6 @@ msgstr "Символы, которые подсказки игры и меню �
 #: port/src/ui/sections.cpp
 msgid "A 2048-byte ISO image: the movies play with part of their sound filled in. A .cue/.bin image of the disc plays all of it."
 msgstr "ISO-образ с секторами по 2048 байт: видеоролики идут, часть их звука восполнена. Образ диска .cue/.bin воспроизводит звук полностью."
+
+msgid "Keyboard: the keys bound to the buttons, drawn as keys."
+msgstr "Клавиатура: клавиши, назначенные кнопкам, в виде клавиш."

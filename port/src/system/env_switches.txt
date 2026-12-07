@@ -35,6 +35,7 @@ XG_ANDROID_KEY_ALIAS              tool      text   build_android.sh: the signing
 XG_ANDROID_KEY_PASSWORD           tool      text   build_android.sh: the signing key's password
 XG_ANDROID_NAME_<fd>              handoff   text   the Android loader: the name of the disc file the app opened as /proc/self/fd/<fd>
 XG_ANDROID_OUT                    tool      path   build_android.sh: build there instead of build/android
+XG_ANDROID_SYMBOLS                tool      path   android_symbolize.py: more folders of release symbols to name a crash report's frames from (the path separator between them)
 XG_APP_VERSION                    handoff   text   the Android app's versionName: a release's version, for the update check and save states
 XG_APT_KEY_PASSPHRASE             tool      text   the APT repository's signing key's passphrase (packaging/apt_repo.py; never an argument)
 XG_ARENA                          developer text   1: the Battle arena asked for from the start (headless runs); 2,<match type>,<gear>,<gear>,<wins>: an event fight, the Gear select skipped
@@ -150,7 +151,9 @@ XG_LIGHTING_GAIN                  developer number the lighting multiplied by th
 XG_LIGHT_DEBUG                    developer flag   the lighting's debug picture
 XG_LIGHT_GAIN                     developer number the light's gain
 XG_LIGHT_RANGE_GROUPS             developer flag   0: Keep contrast measures the picture with one compute group, as before (64 groups by default)
+XG_LLVM_BIN                       tool      path   android_symbolize.py: the folder of llvm-symbolizer and llvm-objcopy, before the newest NDK's
 XG_LOAD_ADDRESS                   developer int    the Android loader: a fixed address for the game library (hexadecimal, 0x optional); unset or 0: the system's choice
+XG_MALIOC                         tool      path   check_mali_shaders.py: Arm's Mali Offline Compiler (malioc), before work/tools' copy
 XG_MENU_WIDE_LOG                  developer flag   the menu's parts on screen logged (wide-screen work)
 XG_MOUSE_LOG                      developer flag   the mouse's events and decisions on stderr
 XG_MOVIE                          developer text   <n>: the movie mode's first start plays movie n (sweeps)

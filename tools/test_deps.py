@@ -114,9 +114,33 @@ class ManifestTests(Fixture):
 
     def test_the_real_manifest_loads(self):
         pins = D.load()
-        self.assertEqual(sorted(pins), ["dav1d", "glslang", "sdl3"])
+        self.assertEqual(sorted(pins), ["dav1d", "glslang", "sdl3", "vulkan-validation-android"])
         for pin in pins.values():
             self.assertIn(pin["version"], pin["file"])
+        # The builds' set (fetch or check without names) leaves the test tool's download out.
+        self.assertEqual(sorted(D.chosen(pins, [])), ["dav1d", "glslang", "sdl3"])
+
+    def test_on_demand(self):
+        with self.assertRaisesRegex(D.DepsError, "on_demand"):
+            D.load(self.manifest(on_demand="yes"))
+        tool = {**PIN, "file": "tool-1.2.3.zip", "on_demand": True}
+        pins = {"thing": PIN, "tool": tool}
+        self.assertEqual(D.chosen(pins, []), {"thing": PIN})
+        self.assertEqual(D.chosen(pins, ["tool"]), {"tool": tool})
+        manifest = self.base / "deps.json"
+        manifest.write_text(json.dumps(pins))
+        calls, fetch_one = [], D.fetch_one
+        offline = lambda name, pin, cache: fetch_one(name, pin, cache, giving(GOOD, calls))  # noqa: E731
+        with patch.object(D, "MANIFEST", manifest), patch.object(D, "fetch_one", offline), \
+                redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
+            self.assertEqual(D.main(["fetch", "--cache", str(self.cache)]), 0)
+            self.assertEqual(D.main(["check", "--cache", str(self.cache)]), 0)
+            self.assertEqual(calls, [PIN["url"]])
+            self.assertEqual(D.main(["check", "tool", "--cache", str(self.cache)]), 1)
+            self.assertEqual(D.main(["fetch", "tool", "--cache", str(self.cache)]), 0)
+            self.assertEqual(D.main(["list", "--cache", str(self.cache)]), 0)
+        self.assertEqual(sorted(p.name for p in self.cache.iterdir()), [PIN["file"], tool["file"]])
+        self.assertIn("tool 1.2.3  tool-1.2.3.zip  in the cache, checked (on demand", out.getvalue())
 
 
 class FindTests(Fixture):

@@ -528,6 +528,10 @@ file = "test_deps.py"
 run = "gate:deps-tests"
 
 [[test]]
+file = "test_android_device_check.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_android_start_check.py"
 run = "gate:android-start-tests"
 

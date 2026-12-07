@@ -12928,3 +12928,6 @@ msgstr "遊戲提示和選單為手把按鈕顯示的符號。自動：手把本
 #: port/src/ui/sections.cpp
 msgid "A 2048-byte ISO image: the movies play with part of their sound filled in. A .cue/.bin image of the disc plays all of it."
 msgstr "2048 位元組磁區的 ISO 映像檔：影片可以播放，部分音訊是補上的。光碟的 .cue/.bin 映像檔可完整播放音訊。"
+
+msgid "Keyboard: the keys bound to the buttons, drawn as keys."
+msgstr "鍵盤：顯示對應到各按鈕的鍵盤按鍵。"

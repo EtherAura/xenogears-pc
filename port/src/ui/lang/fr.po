@@ -14293,3 +14293,6 @@ msgstr "Les symboles que les indications du jeu et les menus affichent pour les 
 #: port/src/ui/sections.cpp
 msgid "A 2048-byte ISO image: the movies play with part of their sound filled in. A .cue/.bin image of the disc plays all of it."
 msgstr "Une image ISO à secteurs de 2048 octets : les vidéos sont lues avec une partie de leur son reconstituée. Une image .cue/.bin du disque le lit en entier."
+
+msgid "Keyboard: the keys bound to the buttons, drawn as keys."
+msgstr "Clavier : les touches attribuées aux boutons, dessinées comme des touches."

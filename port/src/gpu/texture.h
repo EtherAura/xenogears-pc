@@ -236,6 +236,8 @@ int textureGlyphCompose(const DecodedTexture* texture, TextureSample* out);
 int textureGlyphCanvas(TextureRequest canvas);
 /* Content-verified retail button art only; the backing VRAM stays original. */
 int texturePromptRemap(TextureRequest from, TextureRequest* to);
+/* The internal prompt texture's id for a glyph in a style (prompt.glsl promptTexel). */
+unsigned texturePromptId(int glyph, int style);
 uint64_t textureGlyphKey(const uint8_t* indices, int w, int h, int depth);
 
 /* Opt-in draw observer, independent of resolution. Unset XG_TEXDUMP: no

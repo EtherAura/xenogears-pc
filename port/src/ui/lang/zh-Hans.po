@@ -12918,3 +12918,6 @@ msgstr "游戏提示和菜单为控制器按键显示的符号。自动：控制
 #: port/src/ui/sections.cpp
 msgid "A 2048-byte ISO image: the movies play with part of their sound filled in. A .cue/.bin image of the disc plays all of it."
 msgstr "2048 字节扇区的 ISO 镜像：过场动画可以播放，部分音频是补上的。光盘的 .cue/.bin 镜像可完整播放音频。"
+
+msgid "Keyboard: the keys bound to the buttons, drawn as keys."
+msgstr "键盘：显示分配给各按键的键盘按键。"

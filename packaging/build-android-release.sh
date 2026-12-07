@@ -3,7 +3,7 @@
 # a git checkout), signed with the maintainer's key:
 #
 #   bash packaging/build-android-release.sh --discs DIR --cache DIR --version VERSION --out DIR
-#       [--symbols DIR] [--no-start-check]
+#       [--symbols DIR] [--no-start-check | --no-validation]
 #
 # --discs holds the player's disc images in their Redump folders ("Xenogears (USA) (Disc 1)/...");
 # the US and Japanese Disc 1 images are extracted and checked (tools/extract.py --check-image), the
@@ -28,10 +28,14 @@
 # (tools/android_start_check.py: the x86_64 APK on headless emulators, Android 13 and a current
 # one, as a player's first start and a run per region and engine: each library loaded on Android
 # 13, the game itself played to a set vblank on the current one; the arm64-v8a APK's Java and
-# manifest must be the x86_64 one's). That needs the emulator, KVM and the system images the
-# tool names; a failed or impossible start writes nothing to --out. --no-start-check skips it, for a
-# build that is not handed out. The signing certificate's SHA-256 digest is printed last, one line
-# per APK.
+# manifest must be the x86_64 one's). Every run is made under the Khronos validation layer
+# (--validation: the pinned Android build, tools/deps.json vulkan-validation-android, fetched into
+# --cache), with synchronisation validation on, and one more game run at 4x: an error of the
+# layer's or a synchronisation hazard in the game fails the check, each listed by its message id;
+# warnings and best practices are reported only. That needs the emulator, KVM and the system images
+# the tool names; a failed or impossible start writes nothing to --out. --no-start-check skips it, for a
+# build that is not handed out; --no-validation makes the starts without the layer. The signing
+# certificate's SHA-256 digest is printed last, one line per APK.
 #
 # Keeps each library's symbols in --symbols (default: --cache's android-symbols folder), in a folder
 # per version: the APKs' libraries are stripped, and the crash report the app offers after a crash
@@ -42,7 +46,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 die() { echo "build-android-release.sh: $*" >&2; exit 1; }
 
-DISCS= CACHE= VERSION= OUT= SYMBOLS= START_CHECK=1
+DISCS= CACHE= VERSION= OUT= SYMBOLS= START_CHECK=1 VALIDATION=1
 SYMBOLS_KEEP=25
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -52,6 +56,7 @@ while [ $# -gt 0 ]; do
     --out) OUT="$2"; shift ;;
     --symbols) SYMBOLS="$2"; shift ;;
     --no-start-check) START_CHECK=0 ;;
+    --no-validation) VALIDATION=0 ;;
     -h | --help) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1" ;;
     esac
@@ -140,6 +145,10 @@ fi
 ln -sfn "$venv" .venv
 PY=.venv/bin/python
 "$PY" -I -B tools/deps.py fetch --cache "$CACHE"
+# The validation layer the start check runs the game under: a test tool's, fetched by its name only.
+if [ "$START_CHECK" = 1 ] && [ "$VALIDATION" = 1 ]; then
+    "$PY" -I -B tools/deps.py fetch --cache "$CACHE" vulkan-validation-android
+fi
 export XG_DEPS_CACHE="$CACHE"
 
 # Both regions' Disc 1, where disc.yaml names it (bin/<Redump folder>/<image>.bin).
@@ -162,8 +171,13 @@ apks=build/android/gradle/app/outputs/apk/release
 # Started before anything is written to --out (xg-o1dx): a release's APK once died in its activity's
 # onCreate on every device, and every check above looks at files only.
 if [ "$START_CHECK" = 1 ]; then
+    validation=(--validation)
+    if [ "$VALIDATION" = 0 ]; then
+        validation=()
+        echo "build-android-release.sh: --no-validation: the APKs are started without the validation layer" >&2
+    fi
     "$PY" -B tools/android_start_check.py --apk "$apks/app-x86_64-release.apk" \
-        --twin "$apks/app-arm64-v8a-release.apk" --disc us="${disc1[us]}" --disc jp="${disc1[jp]}" \
+        --twin "$apks/app-arm64-v8a-release.apk" --disc us="${disc1[us]}" --disc jp="${disc1[jp]}" ${validation[@]+"${validation[@]}"} \
         || die "the APKs did not pass the start check (tools/android_start_check.py above); nothing written to --out"
 else
     echo "build-android-release.sh: --no-start-check: the APKs were not started; not for handing out" >&2

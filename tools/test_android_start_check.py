@@ -3,11 +3,15 @@
 crashed, which processes are the app's, what a game run must have logged, and the twin APK check."""
 from __future__ import annotations
 
+import os
+import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -277,6 +281,320 @@ class Setup(unittest.TestCase):
         closed, problems = dev.close()
         self.assertTrue(closed)
         self.assertEqual(len(problems), 1)
+
+
+# The layer's own lines, as logcat printed them on the Android 16 image (1.4.363.1, sync validation and best
+# practices on): its status at vkCreateInstance, an info, a performance warning and a warning. The game's log
+# carries a copy of each under its own tag (its standard output), which does not count twice.
+GAME, LAYER_THREAD = 5360, 5398
+ACTIVE = "\n".join([
+    START.replace("3564", str(GAME)),
+    line(GAME, "xenogears", "Validation Information: [ CURRENT-VALIDATION-ENABLED ] | MessageID = 0xfd7b2292", tid=5392),
+    line(GAME, "VALIDATION", "Validation Information: [ CURRENT-VALIDATION-ENABLED ] | MessageID = 0xfd7b2292",
+         tid=LAYER_THREAD),
+    *(line(GAME, "VALIDATION", text, tid=LAYER_THREAD) for text in (
+        "vkCreateInstance(): Current Validation Enabled:", "  - Core Checks", "  - Synchronization",
+        "  - Stateless Parameter", "  - Object lifetime", "  - Thread Safety", "  - Handle Wrapping",
+        "  - Best Practices", "", "Objects: 1", "    [0] VkInstance 0x7244cec52f30")),
+    line(GAME, "VALIDATION", "Validation Information: [ WARNING-cache-file-error ] | MessageID = 0xb8515d13",
+         tid=LAYER_THREAD),
+    line(GAME, "VALIDATION", "vkCreateDevice(): Cannot open shader validation cache at "
+                             "/tmp/shader_validation_cache-10223.bin for reading (it may not exist yet)", tid=LAYER_THREAD),
+    line(GAME, "VALIDATION", "Validation Performance Warning: [ BestPractices-vkBindBufferMemory-small-dedicated-"
+                             "allocation ] | MessageID = 0x10b59d4b", tid=LAYER_THREAD),
+    line(GAME, "VALIDATION", "vkBindBufferMemory(): Trying to bind VkBuffer 0xc000000000c to a memory block which "
+                             "is fully consumed by the buffer.", tid=LAYER_THREAD),
+    line(GAME, "VALIDATION", "Validation Warning: [ BestPractices-Error-Result ] | MessageID = 0x53c1342f",
+         tid=LAYER_THREAD),
+    line(GAME, "VALIDATION", "vkGetPhysicalDeviceSurfaceCapabilitiesKHR(): Returned error VK_ERROR_SURFACE_LOST_KHR.",
+         tid=LAYER_THREAD),
+    line(GAME, "VALIDATION", "Objects: 1", tid=LAYER_THREAD),
+    line(GAME, "VALIDATION", "    [0] VkPhysicalDevice 0x7244dec7e650", tid=LAYER_THREAD),
+])
+HAZARD = [
+    "Validation Error: [ SYNC-HAZARD-WRITE-AFTER-READ ] | MessageID = 0x376bc9df",
+    "vkCmdCopyBufferToImage(): WRITE_AFTER_READ hazard detected. vkCmdCopyBufferToImage writes to VkImage 0x1c5, "
+    "which was previously read by vkCmdDraw.",
+    "Objects: 2",
+    "    [0] VkCommandBuffer 0x7244decbeb60",
+    "    [1] VkImage 0x1c500000001c5",
+]
+ERROR = [
+    "Validation Error: [ VUID-vkCmdDraw-None-08600 ] | MessageID = 0x4768cf39",
+    "vkCmdDraw(): The VkPipeline 0x2a statically uses descriptor set 0, but it is not bound.",
+    "The Vulkan spec states: For each set n that is statically used by a bound shader, a descriptor set must "
+    "have been bound to n at the same pipeline bind point",
+    "Objects: 1",
+    "    [0] VkCommandBuffer 0x7244decbeb60",
+]
+
+
+def layer_lines(texts, pid=GAME, tid=LAYER_THREAD) -> str:
+    return "\n".join(line(pid, "VALIDATION", text, tid=tid) for text in texts)
+
+
+class Validation(unittest.TestCase):
+    """What the validation layer said in a run, and what of it fails the run."""
+
+    def test_a_clean_run(self):
+        pids = check.app_pids(ACTIVE, PKG)
+        messages = check.validation_messages(ACTIVE, pids)
+        self.assertEqual([(m.severity, m.id) for m in messages],
+                         [("info", "CURRENT-VALIDATION-ENABLED"), ("info", "WARNING-cache-file-error"),
+                          ("performance", "BestPractices-vkBindBufferMemory-small-dedicated-allocation"),
+                          ("warning", "BestPractices-Error-Result")])
+        verdict = check.validation_verdict(messages)
+        self.assertTrue(verdict.active and verdict.sync)
+        self.assertEqual(verdict.failing, [])
+        self.assertEqual(verdict.reported, [
+            ("performance BestPractices-vkBindBufferMemory-small-dedicated-allocation", 1,
+             "vkBindBufferMemory(): Trying to bind VkBuffer 0xc000000000c to a memory block which is fully "
+             "consumed by the buffer."),
+            ("warning BestPractices-Error-Result", 1,
+             "vkGetPhysicalDeviceSurfaceCapabilitiesKHR(): Returned error VK_ERROR_SURFACE_LOST_KHR.")])
+        self.assertEqual(check.validation_problems(verdict), [])
+        report = check.validation_report(messages, verdict)
+        self.assertIn("info WARNING-cache-file-error (x1)", report)  # the info only there
+        self.assertIn("layer active: True, synchronisation: True", report)
+
+    def test_errors_and_hazards_fail_each_once(self):
+        log = "\n".join([ACTIVE, layer_lines(HAZARD), layer_lines(ERROR), layer_lines(HAZARD)])
+        verdict = check.validation_verdict(check.validation_messages(log, {GAME}))
+        self.assertEqual([(vid, n) for vid, n, _ in verdict.failing],
+                         [("SYNC-HAZARD-WRITE-AFTER-READ", 2), ("VUID-vkCmdDraw-None-08600", 1)])
+        self.assertEqual(verdict.failing[0][2], HAZARD[1])  # the first message, without its objects
+        self.assertTrue(verdict.failing[1][2].startswith("vkCmdDraw(): The VkPipeline 0x2a statically uses"))
+        problems = check.validation_problems(verdict)
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(problems[0].startswith("validation SYNC-HAZARD-WRITE-AFTER-READ (x2): vkCmdCopyBufferToImage"))
+
+    def test_a_hazard_fails_whatever_its_severity(self):
+        warned = [HAZARD[0].replace("Validation Error", "Validation Warning")] + HAZARD[1:]
+        verdict = check.validation_verdict(check.validation_messages(ACTIVE + "\n" + layer_lines(warned), {GAME}))
+        self.assertEqual([vid for vid, _, _ in verdict.failing], ["SYNC-HAZARD-WRITE-AFTER-READ"])
+
+    def test_only_the_apps_processes(self):
+        other = layer_lines(ERROR, pid=777, tid=778)
+        self.assertEqual(check.validation_messages(other, {GAME}), [])
+        # Another process's layer is not this game's: without the app's own status message nothing was checked.
+        problems = check.validation_problems(check.validation_verdict(check.validation_messages(other, {GAME})))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("not active", problems[0])
+
+    def test_threads_are_kept_apart(self):
+        # Two threads' messages interleaved: each line goes to its own thread's message.
+        log = "\n".join([line(GAME, "VALIDATION", ERROR[0], tid=1), line(GAME, "VALIDATION", HAZARD[0], tid=2),
+                         line(GAME, "VALIDATION", ERROR[1], tid=1), line(GAME, "VALIDATION", HAZARD[1], tid=2)])
+        messages = check.validation_messages(log, {GAME})
+        self.assertEqual([m.text.splitlines()[-1] for m in messages], [ERROR[1], HAZARD[1]])
+
+    def test_without_sync_validation(self):
+        log = ACTIVE.replace("  - Synchronization", "  - Shader Validation")
+        problems = check.validation_problems(check.validation_verdict(check.validation_messages(log, {GAME})))
+        self.assertEqual(problems, ["the validation layer was active without synchronisation validation (validate_sync)"])
+
+    def test_allowlist(self):
+        log = "\n".join([ACTIVE, layer_lines(ERROR), layer_lines(HAZARD)])
+        messages = check.validation_messages(log, {GAME})
+        allow = (("VUID-vkCmdDraw-None-08600", "statically uses descriptor set 0", "the emulator's fault, here why"),)
+        verdict = check.validation_verdict(messages, allow)
+        self.assertEqual(verdict.allowed, [("VUID-vkCmdDraw-None-08600", 1, "the emulator's fault, here why")])
+        self.assertEqual([vid for vid, _, _ in verdict.failing], ["SYNC-HAZARD-WRITE-AFTER-READ"])
+        # An entry names one message: the same id with another text still fails.
+        other = (("VUID-vkCmdDraw-None-08600", "descriptor set 1", "why"),)
+        self.assertEqual(len(check.validation_verdict(messages, other).failing), 2)
+        # Every entry of the real list has its id, a part of its text and a reason.
+        for entry in check.VALIDATION_ALLOW:
+            self.assertEqual(len(entry), 3)
+            self.assertTrue(entry[0] and entry[2], entry)
+
+    def test_a_run_judged(self):
+        printed = []
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(check, "say", printed.append):
+            c = object.__new__(check.Check)
+            c.work, c.findings, c.layer = Path(tmp), {}, None
+            self.assertEqual(c.validated("xg-check-a16", "us:original", ACTIVE, {GAME}), ([], ""))
+            self.assertEqual(list(Path(tmp).iterdir()), [])  # nothing without --validation
+            c.layer = Path("/layer.zip")
+            problems, note = c.validated("xg-check-a16", "us:original", ACTIVE, {GAME})
+            self.assertEqual(problems, [])
+            self.assertEqual(note, "validated: no errors or hazards, 2 other messages reported "
+                                   "(xg-check-a16-us-original-validation.txt)")
+            bad = "\n".join([ACTIVE, layer_lines(HAZARD)])
+            problems, _ = c.validated("xg-check-a16", "us:original 4x", bad, {GAME})
+            self.assertEqual(len(problems), 1)
+            self.assertTrue((Path(tmp) / "xg-check-a16-us-original-4x-validation.txt").is_file())
+            self.assertEqual(printed, [f"  xg-check-a16 us:original 4x: validation SYNC-HAZARD-WRITE-AFTER-READ (x1): "
+                                       f"{HAZARD[1]}"])
+            printed.clear()
+            c.validation_summary()
+        self.assertEqual(printed[0], "validation: 1 distinct errors or hazards (failed), 2 other distinct messages "
+                                     "(reported, not failed)")
+        self.assertTrue(printed[1].startswith("  FAIL error SYNC-HAZARD-WRITE-AFTER-READ (xg-check-a16 us:original 4x): "))
+        self.assertTrue(printed[2].startswith("  warning BestPractices-Error-Result (xg-check-a16 us:original and 1 more "
+                                             "runs): vkGetPhysicalDeviceSurfaceCapabilitiesKHR()"), printed[2])
+        self.assertEqual(len(printed), 4)
+
+    def test_first_line(self):
+        self.assertEqual(check.first_line("| MessageID = 0x4768cf39\nvkCmdDraw(): a\n  b\nObjects: 1\n  [0] x"),
+                         "vkCmdDraw(): a b")
+        self.assertEqual(len(check.first_line("x" * 400)), 300)
+
+
+class Shell:
+    """An emulator's adb, faked: every command recorded, settings and properties kept, so that what
+    layer_on sets reads back (or, with drop, a setting that does not take)."""
+
+    def __init__(self, drop: str = ""):
+        self.commands, self.values, self.drop = [], {}, drop
+
+    def shell(self, command: str, timeout: float = 60):
+        self.commands.append(command)
+        words = shlex.split(command)
+        out = ""
+        if words[:3] == ["settings", "put", "global"] and words[3] != self.drop:
+            self.values[words[3]] = words[4]
+        elif words[:2] == ["settings", "get"]:
+            out = self.values.get(words[3], "null")
+        elif words[:3] == ["settings", "delete", "global"]:
+            self.values.pop(words[3], None)
+        elif words[0] == "setprop":
+            self.values[words[1]] = words[2]
+        elif words[0] == "getprop":
+            out = self.values.get(words[1], "")
+        elif words[:2] == ["ls", "-dZ"] and self.drop != "label":
+            out = " ".join(f"{check.LAYER_CONTEXT} {path}" for path in words[2:])
+        return subprocess.CompletedProcess(command, 0, out + "\n", "")
+
+    def adb_run(self, *args, timeout: float = 120):
+        self.commands.append("adb " + " ".join(args))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+
+EMULATOR = check.Emulator  # the real class, while a test puts a fake in its place
+
+
+def emulator(fake: Shell):
+    emu = object.__new__(EMULATOR)
+    emu.name, emu.shell, emu.adb_run = "xg-check-a16", fake.shell, fake.adb_run
+    return emu
+
+
+class Layer(unittest.TestCase):
+    """--validation's set-up: the pinned layer's library, injected and taken off again."""
+
+    def test_library_from_the_zip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "android-binaries-1.4.363.1.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                for abi in ("arm64-v8a", "x86_64"):
+                    z.writestr(f"android-binaries-1.4.363.1/{abi}/{check.LAYER_FILE}", abi.encode())
+            got = check.layer_library(archive, "x86_64", Path(tmp) / "layer")
+            self.assertEqual(got.read_bytes(), b"x86_64")
+            with self.assertRaisesRegex(check.SetupError, "has no x86/"):
+                check.layer_library(archive, "x86", Path(tmp) / "layer")
+
+    def test_the_pin(self):
+        pin = check.deps.load()[check.LAYER_PIN]
+        self.assertTrue(pin.get("on_demand"))
+        self.assertIn(pin["version"], pin["url"])
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"XG_DEPS_CACHE": tmp}):
+            (Path(tmp) / pin["file"]).write_bytes(b"not the layer")
+            with self.assertRaisesRegex(check.SetupError, r"another SHA-256.*deps\.py fetch vulkan-validation-android"):
+                check.layer_zip()
+
+    def test_on_and_off(self):
+        fake = Shell()
+        emulator(fake).layer_on(PKG, Path("/work/layer/x86_64-libVkLayer_khronos_validation.so"))
+        self.assertIn(f"adb push /work/layer/x86_64-libVkLayer_khronos_validation.so "
+                      f"{check.LAYER_DIR}/{check.LAYER_FILE}", fake.commands)
+        self.assertEqual({k: fake.values[k] for k in check.GPU_DEBUG},
+                         {"enable_gpu_debug_layers": "1", "gpu_debug_app": PKG,
+                          "gpu_debug_layers": "VK_LAYER_KHRONOS_validation"})
+        self.assertEqual(fake.values["debug.vulkan.khronos_validation.validate_sync"], "true")
+        self.assertIn("info", fake.values["debug.vulkan.khronos_validation.report_flags"])  # the status line
+        self.assertIn(f"adb logcat -G {check.LOG_BUFFER}", fake.commands)
+        emulator(fake).layer_off()
+        self.assertFalse(any(k in fake.values for k in check.GPU_DEBUG))
+        self.assertTrue(all(fake.values[check.LAYER_PROPERTY + k] == "" for k in check.LAYER_SETTINGS))
+        self.assertIn(f"chcon {check.LAYER_CONTEXT} {check.LAYER_DIR} {check.LAYER_DIR}/{check.LAYER_FILE}",
+                      fake.commands[2])
+        self.assertTrue(any(c.startswith(f"rm -f {check.LAYER_DIR}/{check.LAYER_FILE}") for c in fake.commands))
+
+    def test_a_setting_that_does_not_take(self):
+        with self.assertRaisesRegex(check.SetupError, "gpu_debug_app"):
+            emulator(Shell(drop="gpu_debug_app")).layer_on(PKG, Path("/x.so"))
+        with self.assertRaisesRegex(check.SetupError, "labelled u:object_r:apk_data_file:s0"):
+            emulator(Shell(drop="label")).layer_on(PKG, Path("/x.so"))
+
+
+class Flow(unittest.TestCase):
+    """Check.on's runs with and without --validation, the emulator and each run faked."""
+
+    def check_on(self, layer, mode="game", fail_at=None):
+        fake, calls = Shell(), []
+
+        class Emu:
+            def __init__(self, name, work):
+                self.emu = emulator(fake)
+                self.emu.abi = lambda: "x86_64"
+                self.emu.serial = "emulator-5600"
+                self.emu.make_theme_overlay = lambda: None
+
+            def __enter__(self):
+                return self.emu
+
+            def __exit__(self, *exc):
+                calls.append("stop")
+
+        c = object.__new__(check.Check)
+        c.package, c.apk, c.work, c.layer = PKG, Path("/app.apk"), Path("/work"), layer
+        c.runs, c.findings, c.failed = [("us", "original"), ("us", "enhanced")], {}, []
+
+        def run(name):
+            def go(*args, **kw):
+                calls.append((name, *args[2:], *(f"{k}={v}" for k, v in kw.items())))
+                if name == fail_at:
+                    raise check.SetupError("stopped")
+            return go
+        c.first_start = run("first")
+        c.ensure_files = c.push_discs = lambda *a: True
+        c.game_run, c.load_run = run("game"), run("load")
+        fake.adb_run = lambda *args, timeout=120: subprocess.CompletedProcess(args, 0, "Success", "")
+        with mock.patch.object(check, "Emulator", Emu), \
+                mock.patch.object(check, "layer_library", lambda archive, abi, out: out / f"{abi}.so"), \
+                mock.patch.object(check, "say", lambda text: None):
+            try:
+                c.on("xg-check-a16", mode)
+            except check.SetupError:
+                calls.append("setup error")
+        return calls, fake
+
+    def test_without_validation(self):
+        calls, fake = self.check_on(None)
+        self.assertEqual(calls, [("first",), ("game", "us", "original"), ("game", "us", "enhanced"), "stop"])
+        self.assertNotIn("enable_gpu_debug_layers", fake.values)
+        # Still taken off: a layer an earlier stopped check left would otherwise be in these runs.
+        self.assertIn("settings delete global gpu_debug_app", fake.commands)
+
+    def test_with_validation(self):
+        calls, fake = self.check_on(Path("/cache/android-binaries-1.4.363.1.zip"))
+        self.assertEqual(calls, [("first",), ("game", "us", "original"), ("game", "us", "enhanced"),
+                                 ("game", "us", "original", "upscale=4"), "stop"])
+        self.assertNotIn("gpu_debug_app", fake.values)  # taken off after the runs
+        put = fake.commands.index(f"settings put global gpu_debug_app {PKG}")
+        self.assertLess(fake.commands.index("settings delete global gpu_debug_app"), put)
+        self.assertGreater(len(fake.commands) - 1 - fake.commands[::-1].index("settings delete global gpu_debug_app"),
+                           put)
+
+    def test_load_avd_has_no_4x_run(self):
+        calls, _ = self.check_on(Path("/layer.zip"), mode="load")
+        self.assertEqual(calls, [("first",), ("load", "us", "original"), ("load", "us", "enhanced"), "stop"])
+
+    def test_taken_off_when_a_run_stops_the_check(self):
+        calls, fake = self.check_on(Path("/layer.zip"), fail_at="game")
+        self.assertEqual(calls, [("first",), ("game", "us", "original"), "stop", "setup error"])
+        self.assertNotIn("gpu_debug_app", fake.values)
 
 
 if __name__ == "__main__":

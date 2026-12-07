@@ -26,12 +26,14 @@ P_INLINE P_UINT promptLetter(P_UINT c) {
     case 71u: return 0x6b4eu;
     case 72u: return 0x5bedu;
     case 73u: return 0x7497u;
+    case 74u: return 0x2b24u;
     case 75u: return 0x5aedu;
     case 76u: return 0x7249u;
     case 77u: return 0x5bfdu;
     case 78u: return 0x5ffdu;
     case 79u: return 0x2b6au;
     case 80u: return 0x12ebu;
+    case 81u: return 0x6b6au;
     case 82u: return 0x5aebu;
     case 83u: return 0x388eu;
     case 84u: return 0x2497u;
@@ -41,12 +43,26 @@ P_INLINE P_UINT promptLetter(P_UINT c) {
     case 88u: return 0x5aadu;
     case 89u: return 0x24adu;
     case 90u: return 0x72a7u;
+    case 48u: return 0x7b6fu;
     case 49u: return 0x749au;
     case 50u: return 0x72a3u;
     case 51u: return 0x38a3u;
     case 52u: return 0x49edu;
     case 53u: return 0x79cfu;
     case 54u: return 0x7bceu;
+    case 55u: return 0x2527u;
+    case 56u: return 0x7befu;
+    case 57u: return 0x79efu;
+    case 61u: return 0x0e38u;
+    case 91u: return 0x324bu;
+    case 93u: return 0x6926u;
+    case 59u: return 0x1410u;
+    case 39u: return 0x0012u;
+    case 44u: return 0x1400u;
+    case 46u: return 0x2000u;
+    case 47u: return 0x12a4u;
+    case 92u: return 0x4889u;
+    case 96u: return 0x0011u;
     case 43u: return 0x05d0u;
     case 45u: return 0x01c0u;
     case 60u: return 0x4454u;
@@ -189,11 +205,57 @@ P_INLINE P_UINT promptGemTexel(P_UINT id, P_UINT x, P_UINT y) {
     return base;
 }
 
+/* A keycap's label at (x, y): one character centred, or two (seven bits each, the first in the low bits), in
+ * promptLetter's 3x5 lettering on the key's top (y 3-7). */
+P_INLINE P_UINT promptKeyMark(P_UINT label, P_UINT x, P_UINT y) {
+    P_UINT c = label & 127u, second = (label >> 7u) & 127u, start = 4u;
+    if (second != 0u) {
+        start = x < 6u ? 2u : 6u;
+        if (x >= 6u) c = second;
+    }
+    if (c != 0u && x >= start && x < start + 3u && y >= 3u && y < 8u)
+        return (promptLetter(c) >> ((y - 3u) * 3u + x - start)) & 1u;
+    return 0u;
+}
+
+/* A keycap's outline (1) and the clear corners outside it (2), else 0: a 12x12 square, its corners cut one
+ * texel deep. The clear corners' neighbours are clear too: the Vulkan pass fills a quad's corner on its
+ * diagonal from a neighbouring texel. */
+P_INLINE P_UINT promptKeyEdge(P_UINT x, P_UINT y) {
+    P_UINT dx = x < 11u - x ? x : 11u - x, dy = y < 11u - y ? y : 11u - y;
+    if (dx + dy <= 1u) return 2u;
+    if (dx + dy == 2u || dx == 0u || dy == 0u) return 1u;
+    return 0u;
+}
+
+/* A keyboard key (button_symbols Keyboard): a light grey keycap with cut corners, a dark edge, a lit top
+ * row, its front darker below, and the key's label dark on its top. */
+P_INLINE P_UINT promptKeyTexel(P_UINT label, P_UINT x, P_UINT y) {
+    P_UINT edge = promptKeyEdge(x, y);
+    if (edge == 2u) return 0u;
+    if (edge == 1u) return 0x1063u;
+    if (y >= 9u) return 0x3dceu;
+    if (promptKeyMark(label, x, y) != 0u) return 0x1084u;
+    if (y == 1u) return 0x7bdeu;
+    return 0x5ef7u;
+}
+
+/* The dialogue font's keycap: the key in the text's ink inside its outline, the label cut out of it. */
+P_INLINE P_UINT promptKeyIndex(P_UINT label, P_UINT x, P_UINT y) {
+    if (x >= 12u || y >= 12u) return 0u;
+    P_UINT edge = promptKeyEdge(x, y);
+    if (edge == 2u) return 0u;
+    if (edge == 1u) return 2u;
+    return promptKeyMark(label, x, y) != 0u ? 2u : 1u;
+}
+
 /* A glyph's 12x12 picture, 15-bit with the semi-transparency bit as the game's own button pictures have it
- * on every visible texel. id: the glyph, the style above it (texture_prompt.c: id >> 8; 3 the solid). */
+ * on every visible texel. id: the glyph, the style above it (texture_prompt.c: id >> 8; 3 the solid); with
+ * 0x8000, a keycap and its label below (texturePromptId). */
 P_INLINE P_UINT promptTexel(P_UINT id, P_UINT x, P_UINT y) {
     if (x >= 12u || y >= 12u) return 0u;
-    P_UINT c = (id >> 8u) == 3u ? promptGemTexel(id, x, y) : promptButtonTexel(id, x, y);
+    P_UINT c = (id & 0x8000u) != 0u ? promptKeyTexel(id & 0x3fffu, x, y)
+             : (id >> 8u) == 3u ? promptGemTexel(id, x, y) : promptButtonTexel(id, x, y);
     return c != 0u ? c | 0x8000u : 0u;
 }
 #undef P_UINT

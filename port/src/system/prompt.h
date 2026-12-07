@@ -22,6 +22,10 @@ enum {
     PAD_GLYPH_MICROPHONE, PAD_GLYPH_CAPTURE,
     /* Nintendo's A, B, X and Y: the same letters as Xbox's, in Nintendo's colours (prompt.glsl). */
     PAD_GLYPH_NINTENDO_A, PAD_GLYPH_NINTENDO_B, PAD_GLYPH_NINTENDO_X, PAD_GLYPH_NINTENDO_Y,
+    /* The keys bound to Circle, Cross, Triangle and Square (button_symbols Keyboard): a keycap with the key's
+     * label (pcPadKeyLabel), in the face buttons' slot order. The dialogue's private glyphs are 0xFF 0x80 to
+     * 0xBF (0xC0 up are the text packs'): no more than 64 glyphs. */
+    PAD_GLYPH_KEY_CIRCLE, PAD_GLYPH_KEY_CROSS, PAD_GLYPH_KEY_TRIANGLE, PAD_GLYPH_KEY_SQUARE,
     PAD_GLYPH_COUNT
 };
 
@@ -32,5 +36,8 @@ int pcPadPromptGlyph(int originalSlot); /* retail symbol -> region -> physical b
 int pcPadDialogSlot(int originalSlot); /* native PS1 string slot, or -1 for a keycap */
 unsigned char* pcPadDialogText(int originalSlot);
 void pcPadPrintGlyph(unsigned short* out, int stride, int odd, int glyph);
+/* A key glyph's label (prompt.glsl promptKeyMark): the bound key's one or two characters, seven bits each,
+ * the first in the low bits; 0 for any other glyph. */
+unsigned pcPadKeyLabel(int glyph);
 
 #endif

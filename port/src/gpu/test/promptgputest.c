@@ -106,11 +106,11 @@ int main(int argc,char** argv) {
                 CHECK(!memcmp(actual,reference,sources[i].w*12*2));
             } else {
                 for (int y=0;y<12;++y) for (int x=0;x<sources[i].w;++x)
-                    CHECK(actual[y*sources[i].w+x]==promptTexel(glyph|styles[i]<<8,x,y));
+                    CHECK(actual[y*sources[i].w+x]==promptTexel(texturePromptId(glyph,styles[i]),x,y));
                 if (scale) {
                     uint32_t pixels[48*48]; gvkHiRead(0,pixels,40,80,48,48);
                     for (int y=0;y<48;++y) for (int x=0;x<48;++x) {
-                        unsigned c=promptTexel(glyph|styles[i]<<8,x/4,y/4);
+                        unsigned c=promptTexel(texturePromptId(glyph,styles[i]),x/4,y/4);
                         /* word15 expands five bits by bit replication. */
                         unsigned rgba=(((c&31)<<3)|((c&31)>>2))|(((((c>>5)&31)<<3)|(((c>>5)&31)>>2))<<8)|
                              (((((c>>10)&31)<<3)|(((c>>10)&31)>>2))<<16);

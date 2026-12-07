@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The source tarballs the PC port's builds download: one pinned list, fetched and checked.
+"""The source tarballs the PC port's builds download, and its tools' other downloads: one pinned
+list, fetched and checked.
 
     python tools/deps.py list                      # what is pinned, and what is in the cache
     python tools/deps.py fetch [--cache DIR] [NAME...]   # download what is missing, check every sum
@@ -22,6 +23,11 @@ with a wrong sum is never replaced silently: the command fails and names it.
 path prints a tarball only after checking its sum, looking in the cache
 (--cache, else $XG_DEPS_CACHE, else tools/toolchain-src) and then in
 /var/cache/distfiles, where a distribution may already keep the same file.
+
+A pin with "on_demand": true is a tool's, not a build's (the Khronos validation
+layer's Android binaries, for tools/android_start_check.py --validation): fetch
+and check without names leave it out, so a build's cache never needs it; name it
+to fetch or check it.
 
 Only https URLs are fetched, and a pinned file name is a plain name: nothing
 is written outside the cache. glslang's URL is an archive its host generates
@@ -74,6 +80,8 @@ def load(manifest: Path | None = None) -> dict[str, dict]:
             raise DepsError(f"{manifest}: {name}: only https URLs are fetched, not {pin['url']!r}")
         if not SHA256.match(pin["sha256"]):
             raise DepsError(f"{manifest}: {name}: sha256 is not 64 lower-case hex digits")
+        if not isinstance(pin.get("on_demand", False), bool):
+            raise DepsError(f"{manifest}: {name}: on_demand is true or false")
     return pins
 
 
@@ -148,10 +156,11 @@ def find(name: str, pin: dict, cache: Path, also: tuple[Path, ...] = ALSO) -> Pa
 
 
 def chosen(pins: dict, names: list[str]) -> dict:
+    """The pins named, or without names every pin a build uses (none on_demand)."""
     unknown = [n for n in names if n not in pins]
     if unknown:
         raise DepsError(f"not pinned: {', '.join(unknown)} (pinned: {', '.join(pins)})")
-    return {n: pins[n] for n in names} if names else pins
+    return {n: pins[n] for n in names} if names else {n: p for n, p in pins.items() if not p.get("on_demand")}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -180,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         cache = cache_dir(a.cache)
         failed = 0
-        for name, pin in chosen(pins, a.names).items():
+        for name, pin in (chosen(pins, a.names) if a.names or a.command != "list" else pins).items():
             try:
                 if a.command == "fetch":
                     print(f"{name} {pin['version']}: {fetch_one(name, pin, cache)} {cache / pin['file']}")
@@ -190,7 +199,9 @@ def main(argv: list[str] | None = None) -> int:
                     here = cache / pin["file"]
                     state = "in the cache, checked" if matches(here, pin) else \
                         "in the cache with ANOTHER SHA-256" if here.exists() else "not in the cache"
-                    print(f"{name} {pin['version']}  {pin['file']}  {state}\n    {pin['url']}\n    sha256 {pin['sha256']}")
+                    demand = " (on demand: fetched and checked by name only)" if pin.get("on_demand") else ""
+                    print(f"{name} {pin['version']}  {pin['file']}  {state}{demand}\n    {pin['url']}\n"
+                          f"    sha256 {pin['sha256']}")
             except DepsError as error:
                 print(f"deps: {error}", file=sys.stderr)
                 failed += 1

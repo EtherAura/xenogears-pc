@@ -19,5 +19,13 @@
     "url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz",
     "sha256": "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e",
     "for": "the Windows build's AV1 movie videos (tools/build_dav1d_mingw.sh)"
+  },
+  "vulkan-validation-android": {
+    "version": "1.4.363.1",
+    "file": "android-binaries-1.4.363.1.zip",
+    "url": "https://github.com/KhronosGroup/Vulkan-ValidationLayers/releases/download/vulkan-sdk-1.4.363.1/android-binaries-1.4.363.1.zip",
+    "sha256": "2c17b00a95b18fd63244b27332ef86f45c9269769f798a6261ce80b869c41af4",
+    "for": "the Khronos validation layer the Android release start check runs the game under (tools/android_start_check.py --validation); a test tool's, not a build's",
+    "on_demand": true
   }
 }

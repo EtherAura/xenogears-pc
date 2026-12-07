@@ -4007,6 +4007,21 @@ void controlSchemeRow() {
          "later.");
 }
 
+// The button symbols at the first setup (pad.h button_symbols, F1 > Controls; the same names and hint).
+void buttonSymbolsRow() {
+    if (!row("Button symbols")) return;
+    static const char* const names[] = {N_("Automatic"), N_("PlayStation"), N_("Xbox"), N_("Nintendo"),
+                                        N_("Keyboard")};
+    static_assert(IM_COUNTOF(names) == PAD_SYMBOLS_COUNT);
+    const int now = padButtonSymbols();
+    const int chosen = listChoice("##button_symbols", names, PAD_SYMBOLS_COUNT, now);
+    if (chosen >= 0 && chosen != now) padSetButtonSymbols(chosen);
+    hint("The symbols the game's prompts and the menus show for a controller's buttons. Automatic: the "
+         "controller's own. PlayStation, Xbox or Nintendo: that family's on any controller, each for "
+         "the button in its place.");
+    hint("Keyboard: the keys bound to the buttons, drawn as keys.");
+}
+
 void setupWizardStep1() {
     if (setup.chooseMode) {
         markBlock();
@@ -4077,6 +4092,7 @@ void setupWizardStep1() {
         if (track == 1 || track == 2) captionOptionRows(true);
         battleVoicesRow(setup.first);
         controlSchemeRow();
+        buttonSymbolsRow();
         startupMenuRow("##setup_wizard_menu_on_startup", true);
     }
     opt::endPage();

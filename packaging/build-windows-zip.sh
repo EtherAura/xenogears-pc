@@ -216,7 +216,9 @@ def cache(root, cache):
     if check.returncode != 0:
         fail(f"dependency cache {cache}: deps.py check exit {check.returncode}: {(check.stdout + check.stderr).strip()[-400:]}; "
              "nothing fetched, nothing built")
-    pins = json.loads((root / "tools" / "deps.json").read_text())
+    # A pin "on_demand" is a test tool's download, never a build's (tools/deps.py)
+    pins = {name: pin for name, pin in json.loads((root / "tools" / "deps.json").read_text()).items()
+            if not pin.get("on_demand")}
     if not pins:
         fail("tools/deps.json pins nothing")
     for name, pin in sorted(pins.items()):

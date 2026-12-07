@@ -2298,7 +2298,7 @@ def wizard_mode_checks(exe: Path, work: Path, ver: str, check) -> None:
         return frames, modes
 
     common = {"Disc folder", "Starting disc", "BIOS folder", "BIOS", "##ui_language", "Game text language", "Next"}
-    advanced_rows = {"##movie-language", "##control_scheme", "##setup_wizard_menu_on_startup"}
+    advanced_rows = {"##movie-language", "##control_scheme", "##button_symbols", "##setup_wizard_menu_on_startup"}
     for choice in ("Simple", "Advanced"):
         simple = choice == "Simple"
         ini = work / f"wizard-{choice}.ini"
