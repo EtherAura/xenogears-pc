@@ -1072,6 +1072,26 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
           "registry: Apply closes the Streaming popup and saves 100 ms, keeping the 250 ms ceiling and other_key",
           f"{applied}; INI {k}")
 
+    # My setup naming only values already in force: nothing to change, so Apply is disabled and writes nothing.
+    ini = work / "preset-mine-no-change.ini"
+    ini.write_text("field_speed=2\nbattle_speed=2\npreset_mine=field_speed=2;battle_speed=2\n")
+    asked, applied, cancelled = play(
+        exe, ini, ["presetframe=" + frame for frame in ("My setup", "apply", "cancel")], kind)
+    asked_lines = asked["lines"].split(";")
+    check(num(asked, "presetShown", "presetOpen") == (1, 1)
+          and "My setup: every setting it names is already so." in asked_lines
+          and not [line for line in asked_lines if " -> " in line],
+          "registry: My setup with nothing to change opens, says every setting it names is already so, lists no change",
+          str(asked))
+    check(num(applied, "presetOpen", "fieldSets", "battleSets", "revisionUnchanged", "iniUnchanged") == (1, 0, 0, 1, 1),
+          "registry: Apply is disabled on the no-change My setup: the popup stays open, no setter runs, nothing is written",
+          str(applied))
+    check(num(cancelled, "presetShown", "presetOpen", "iniUnchanged") == (1, 0, 1),
+          "registry: Cancel closes the no-change My setup popup and leaves the INI byte-identical", str(cancelled))
+    k = keys(ini)
+    check(k.get("field_speed") == "2" and k.get("battle_speed") == "2",
+          "registry: after the no-change My setup the file still has field_speed=2 and battle_speed=2", str(k))
+
     ini = work / "preset-active.ini"
     ini.write_text("expanded_vertical=0\n")
     applied, crisp, reframed = play(

@@ -85,6 +85,23 @@ class CheckBssTests(unittest.TestCase):
             "check_bss: 1 modules, 1 problems",
         ])
 
+    def test_jp_data_row_is_ignored_beside_checked_bss_row(self):
+        map_path = self.map_path("jp", "alpha")
+        data_row = " .data 0x00002400 0x10 build/jp/src/alpha/state.c.o\n"
+        bss_row = " .bss {} 0x4 build/jp/src/alpha/state.c.o\n"
+        map_path.write_text(data_row + bss_row.format("0x00002000"), encoding="utf-8")
+        status, lines = self.run_checker("jp", "alpha")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines, ["check_bss: 1 modules, every C .sbss/.bss where its yaml puts it"])
+
+        map_path.write_text(data_row + bss_row.format("0x00002004"), encoding="utf-8")
+        status, lines = self.run_checker("jp", "alpha")
+        self.assertEqual(status, 1)
+        self.assertEqual(lines, [
+            "jp alpha: alpha/state.c .bss at 0x00002004 (size 0x4): expected 0x00002000",
+            "check_bss: 1 modules, 1 problems",
+        ])
+
     def test_jp_nonzero_row_without_placement_fails_with_another_module_passing(self):
         with self.map_path("jp", "beta").open("a", encoding="utf-8") as link_map:
             link_map.write(" .sbss 0x00002104 0x4 build/jp/src/beta/extra.c.o\n")
