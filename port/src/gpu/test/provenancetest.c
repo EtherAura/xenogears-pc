@@ -25,6 +25,7 @@ struct XgState {
 };
 int xgStateLoading(const XgState* s) { return s->mode == 2; }
 int xgStateSaving(const XgState* s) { return s->mode == 0; }
+int xgStateListing(const XgState* s) { (void)s; return 0; }
 int xgStateLate(XgState* s, int wide, int x, int y, int w, int h, uint16_t* dst, int pitch) { return 0; }
 void xgStateIo(XgState* s, const char* tag, void* p, size_t n);
 void xgStateIoAside(XgState* s, const char* tag, void* p, size_t n) { xgStateIo(s, tag, p, n); }

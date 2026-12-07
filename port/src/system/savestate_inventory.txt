@@ -234,6 +234,7 @@ gpu/vram.c cpuWritten derived CPU-authoritative tiles awaiting physical upload; 
 gpu/vram.c drawnTiles derived cleared on load (the device gets the CPU copy)
 gpu/vram.c generation state
 gpu/vram.c generations state
+gpu/vram.c listTurn derived which of its two copies aside the last rewind capture's list took
 gpu/vram.c pageCache derived texture page cache: freed on load
 gpu/vram.c pageClock derived texture page cache's clock
 gpu/vram.c queue derived scratch of a stability scan

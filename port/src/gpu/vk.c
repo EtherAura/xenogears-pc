@@ -7032,55 +7032,66 @@ void gvkReadback(VRect r, uint16_t* dst, int pitch) {
         memcpy(dst + (size_t)y * pitch, vk.readback.map + (size_t)y * w * 2, (size_t)w * 2);
 }
 
-/* Late reads (save states' rewind captures): copies queued behind the work
- * recorded so far, into a buffer of their own, without waiting, and handed
- * to the device at the list's end (gvkLateSubmit), so the next capture finds
- * them done even one vblank on. */
+/* Late reads (save states: rewind's captures and the anchor): copies queued
+ * behind the work recorded so far, into a buffer of their own, without
+ * waiting, and handed to the device at the capture's end (gvkLateSubmit), so
+ * the next capture finds them done even one vblank on.
+ *
+ * Two sets, each with its own copies in flight and its own buffers, so that
+ * neither is waited for or written over on the other's account: a list's
+ * (GVK_LATE_LIST: a rewind capture, two buffers by turns, as rewind's pack
+ * worker may still be comparing the last list's pixels where they landed)
+ * and a body's (GVK_LATE_BODY: the anchor, one buffer: its pixels are copied
+ * out of it before its next). Until they were apart, the anchor had rewind's
+ * last capture completed first, worker and all: 4 ms of the game thread once
+ * a second with rewind on (xg-x0kf). */
 #define LATE_BYTES ((size_t)VRAM_W * VRAM_H * 2 + (size_t)WIDE_W * WIDE_VIEW_Y * 2 + (64u << 10))
-static struct {
-    HostBuffer bufs[2]; /* by turns: rewind's pack worker may still be comparing the last list's */
+typedef struct {
+    HostBuffer bufs[2]; /* (a body's set uses the first alone) */
     HostBuffer* buf;
     size_t used;
     int queued, frame;
     uint64_t use;
-} late;
+} LateSet;
+static LateSet lateSets[GVK_LATE_SETS];
 
-ptrdiff_t gvkLateRead(int wide, VRect r) {
+ptrdiff_t gvkLateRead(int set, int wide, VRect r) {
+    LateSet* late = &lateSets[set];
     if(!wide)vramFlushCpuWrites(r);
     int w = r.x1 - r.x0 + 1, h = r.y1 - r.y0 + 1;
     size_t bytes = (size_t)w * h * 2;
     if (vk.device == VK_NULL_HANDLE || (wide && vk.wide == VK_NULL_HANDLE) || w <= 0 || h <= 0) {
         return -1;
     }
-    if (!late.queued) {
-        late.used = 0;
-        late.buf = &late.bufs[late.buf == &late.bufs[0]];
+    if (!late->queued) {
+        late->used = 0;
+        late->buf = set == GVK_LATE_LIST ? &late->bufs[late->buf == &late->bufs[0]] : &late->bufs[0];
     }
-    if (late.used + bytes > LATE_BYTES) {
+    if (late->used + bytes > LATE_BYTES) {
         return -1;
     }
-    if (late.buf->buffer == VK_NULL_HANDLE) {
-        createHostBuffer(late.buf, LATE_BYTES, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1);
+    if (late->buf->buffer == VK_NULL_HANDLE) {
+        createHostBuffer(late->buf, LATE_BYTES, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1);
     }
     endBatch();
     VkCommandBuffer cmd = recording();
     barrierIfNeeded(cmd);
     VkBufferImageCopy c = {0};
-    c.bufferOffset = late.used;
+    c.bufferOffset = late->used;
     c.imageSubresource = colorLayers;
     c.imageOffset.x = r.x0;
     c.imageOffset.y = r.y0;
     c.imageExtent.width = (uint32_t)w;
     c.imageExtent.height = (uint32_t)h;
     c.imageExtent.depth = 1;
-    vkCmdCopyImageToBuffer(cmd, wide ? vk.wide : vk.vram, VK_IMAGE_LAYOUT_GENERAL, late.buf->buffer, 1, &c);
+    vkCmdCopyImageToBuffer(cmd, wide ? vk.wide : vk.vram, VK_IMAGE_LAYOUT_GENERAL, late->buf->buffer, 1, &c);
     hostReadBarrier(cmd);
     vk.needBarrier = 1;
-    late.queued = 1;
-    late.frame = vk.cur;
-    late.use = frame()->uses;
-    ptrdiff_t at = (ptrdiff_t)(late.used / 2);
-    late.used += (bytes + 15) & ~(size_t)15;
+    late->queued = 1;
+    late->frame = vk.cur;
+    late->use = frame()->uses;
+    ptrdiff_t at = (ptrdiff_t)(late->used / 2);
+    late->used += (bytes + 15) & ~(size_t)15;
     return at;
 }
 
@@ -7089,27 +7100,29 @@ ptrdiff_t gvkLateRead(int wide, VRect r) {
  * after (one vblank on at rewind_interval 1) would wait for that whole
  * frame's drawing: 7.6 ms a vblank in a Gear battle at 9x with the scene
  * effects (xg-28us). Handed over now, alone, they are long done by then. */
-void gvkLateSubmit(void) {
-    if (!late.queued) return;
-    FrameCtx* f = &vk.frames[late.frame];
-    if (f->uses != late.use || !f->recording) return; /* already on its way */
+void gvkLateSubmit(int set) {
+    LateSet* late = &lateSets[set];
+    if (!late->queued) return;
+    FrameCtx* f = &vk.frames[late->frame];
+    if (f->uses != late->use || !f->recording) return; /* already on its way */
     endBatch();
     submitFrame(NULL, NULL);
 }
 
-const uint16_t* gvkLateWait(void) {
-    if (late.queued) {
-        FrameCtx* f = &vk.frames[late.frame];
-        if (f->uses == late.use) { /* else used again since: its fence was waited for first */
+const uint16_t* gvkLateWait(int set) {
+    LateSet* late = &lateSets[set];
+    if (late->queued) {
+        FrameCtx* f = &vk.frames[late->frame];
+        if (f->uses == late->use) { /* else used again since: its fence was waited for first */
             if (f->recording) {
                 endBatch();
                 submitFrame(NULL, NULL); /* not handed over yet (no frame since) */
             }
             waitFrame(f);
         }
-        late.queued = 0;
+        late->queued = 0;
     }
-    return late.buf != NULL ? (const uint16_t*)late.buf->map : NULL;
+    return late->buf != NULL ? (const uint16_t*)late->buf->map : NULL;
 }
 
 int gvkHasInterlock(void) {
@@ -7482,9 +7495,11 @@ void gvkShutdown(void) {
     memset(&autoTime, 0, sizeof(autoTime));
     hiresSummary();
     destroyHostBuffer(&vk.readback);
-    destroyHostBuffer(&late.bufs[0]);
-    destroyHostBuffer(&late.bufs[1]);
-    memset(&late, 0, sizeof(late));
+    for (int set = 0; set < GVK_LATE_SETS; set++) {
+        destroyHostBuffer(&lateSets[set].bufs[0]);
+        destroyHostBuffer(&lateSets[set].bufs[1]);
+    }
+    memset(lateSets, 0, sizeof(lateSets));
     destroyDumpTarget();
     destroyRotation();
     destroyPicturePrepass();

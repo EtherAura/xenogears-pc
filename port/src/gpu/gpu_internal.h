@@ -262,14 +262,18 @@ int gvkWidePictureBegin(int w, int h);
 void gvkWidePictureEnd(int x, int y, int w, int h, int margin);
 /* Read a rectangle of the wide target (w*h halfwords), waiting. */
 void gvkReadWide(uint16_t* dst, int x, int y, int w, int h);
-/* Rewind captures: a copy of VRAM (wide 0) or the wide target (wide 1) queued
- * behind the work so far, not waited for; its pixels' place in the buffer
- * gvkLateWait gives (pitch w), or -1 (none: read now). gvkLateWait waits for
- * the copies if they are not done yet (normally they are long done). */
-ptrdiff_t gvkLateRead(int wide, VRect r);
-/* The copies queued so far handed to the device now, without waiting. */
-void gvkLateSubmit(void);
-const uint16_t* gvkLateWait(void);
+/* A capture's device pixels without waiting for them: a copy of VRAM (wide 0)
+ * or the wide target (wide 1) queued behind the work so far; its pixels'
+ * place in the buffer gvkLateWait gives (pitch w), or -1 (none: read now).
+ * gvkLateWait waits for the set's copies if they are not done yet (normally
+ * they are long done). The sets are apart: a list's (a rewind capture) and a
+ * body's (the anchor) are queued, handed over, waited for and kept each
+ * without the other (vk.c). */
+enum { GVK_LATE_LIST, GVK_LATE_BODY, GVK_LATE_SETS };
+ptrdiff_t gvkLateRead(int set, int wide, VRect r);
+/* The set's copies queued so far handed to the device now, without waiting. */
+void gvkLateSubmit(int set);
+const uint16_t* gvkLateWait(int set);
 /* Hand recorded work to the device without waiting. */
 void gvkSubmit(void);
 

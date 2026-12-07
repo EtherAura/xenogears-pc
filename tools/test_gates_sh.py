@@ -248,7 +248,8 @@ class DarwinLinkVerdicts(unittest.TestCase):
             run.assert_not_called()
             self.assertFalse((out / "darwin-link.log").exists())
 
-    def run_cli(self, *, fail_battle: bool, fail_verify: bool = False, fail_final: bool = False):
+    def run_cli(self, *, fail_battle: bool, fail_verify: bool = False, fail_final: bool = False,
+                recover_final: bool = False):
         import darwin_link
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -300,6 +301,14 @@ class DarwinLinkVerdicts(unittest.TestCase):
                         return subprocess.CompletedProcess(cmd, 1, "", self.FINAL_FIRST_ERROR + "\n")
                     self.assertIn(self.FINAL_MISSING_SYMBOL, stub)
                     return subprocess.CompletedProcess(cmd, 1, "", self.FINAL_RETRY_ERROR + "\n")
+                if stage == "final link" and recover_final:
+                    # first link names the undefined symbol; the rewritten stub exports it and the retry links
+                    stub = (out / "sdk/libSystem.tbd").read_text()
+                    if stages.count("final link") == 1:
+                        self.assertNotIn(self.FINAL_MISSING_SYMBOL, stub)
+                        return subprocess.CompletedProcess(cmd, 1, "", self.FINAL_FIRST_ERROR + "\n")
+                    self.assertIn(self.FINAL_MISSING_SYMBOL, stub)
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
                 if stage == "verify" and fail_verify:
                     return subprocess.CompletedProcess(cmd, 1, "", self.VERIFY_ERROR + "\n")
                 output = {"field": self.FIELD_SUCCESS + "\n", "battle": "pc_srcdata: battle fixture linked\n",
@@ -351,6 +360,21 @@ class DarwinLinkVerdicts(unittest.TestCase):
         ])
         self.assertIn(self.FINAL_FIRST_ERROR + "\n", log_text)
         self.assertIn(self.FINAL_RETRY_ERROR + "\n", log_text)
+
+    def test_final_link_recovers_on_retry_and_verifies(self):
+        status, stdout, stages, _, log_text = self.run_cli(fail_battle=False, recover_final=True)
+        self.assertEqual(status, 0)
+        self.assertEqual(stages, ["compile field.c", "field", "compile battle.c", "battle", "imports",
+                                  "compile imports.s", "compile game_reset.c", "compile memory.c",
+                                  "compile bounds.c", "compile field.src.c", "compile battle.src.c",
+                                  "final link", "final link", "verify", "version"])
+        lines = stdout.splitlines()
+        expected = ["final link: darwin_module_check (arm64 Mach-O; not run here)",
+                    "fixture link-only verification passed", self.SUMMARY]
+        positions = [lines.index(line) for line in expected]
+        self.assertEqual(positions, sorted(positions))
+        self.assertNotIn("the final link failed", stdout)
+        self.assertIn(self.FINAL_FIRST_ERROR, log_text)
 
     def test_link_only_verification_failure_stops_after_final_link(self):
         import darwin_link

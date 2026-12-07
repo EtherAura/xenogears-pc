@@ -44,10 +44,18 @@ uint64_t stateDiscIdentity(const char* path);
  * portable save's STATE_FLAG_WIDE_FULL. */
 uint8_t* stateCapture(size_t* size, uint32_t flags);
 /* The same into *body (cap bytes, grown as needed: the anchor's buffer, reused), the device's
- * pixels copied behind the frame: they land in the body at the next stateLateFinish, which
- * stateLateBodyOwed says is still to come. 0 with why (the buffer kept). */
+ * pixels copied behind the frame: they land in the body at the next stateLateBodyFinish (or
+ * stateLateFinish, which also completes a rewind capture's), which stateLateBodyOwed says is still
+ * to come. 0 with why (the buffer kept). A rewind capture still owed its own pixels is left as it
+ * is: the two kinds' copies are apart, in the device and here. */
 int stateCaptureLate(uint8_t** body, size_t* cap, size_t* size, int wideFull, char* why, size_t whySize);
 int stateLateBodyOwed(void);
+void stateLateBodyFinish(void);
+/* stateCapture, leaving the captures still owed their device pixels (the anchor, a rewind capture)
+ * as they are: the checks' second capture at the same park (XG_TEST_STATE_ANCHOR_CHECK,
+ * XG_TEST_REWIND_CHECK), beside what a run without the check has in flight there. Only in a build
+ * with the test hooks (env.h XG_TEST_HOOKS). */
+uint8_t* stateCaptureBeside(size_t* size, uint32_t flags);
 
 /* Whether a state loads here (stateUsable): as it is, by conversion, or not at all. */
 enum { LOADS_NOT, LOADS_RAW, LOADS_CONVERTED };

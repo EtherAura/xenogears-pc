@@ -12,7 +12,8 @@
  *
  * The anchor is taken at a safe point (stateSafePark) about once a second, as a rewind
  * capture is: the game parked for a copy of its memory, the pixels only the device has copied
- * behind the frame (xgStateLate) and in place by the next one, the clock going on. It costs a
+ * behind the frame (xgStateLate) and in place by the next one, the clock going on. It is taken
+ * beside rewind's captures, neither waiting for the other (stateAnchorTake). It costs a
  * few milliseconds of the game thread, so it is taken only after a frame that had that much
  * idle time (hwIdleSeconds), and at the latest every ANCHOR_LATEST vblanks. A load takes the
  * loaded slot's own (the game may be put back between safe points); a rewind keeps it while
@@ -71,6 +72,61 @@ static int anchorOn(void) {
 #endif
 }
 
+#if XG_TEST_HOOKS
+/* XG_TEST_STATE_ANCHOR_CHECK: each anchor against a capture made the plain way at the same park (every byte copied
+ * where it is listed, the device read on the spot), which leaves what is still in flight as it is, the anchor's own
+ * pixels and a rewind capture's (stateCaptureBeside). The anchor's own way (its chunks copied together after the
+ * walk, the device's pixels put in later, beside rewind's) must give the same body. They are compared once the
+ * anchor is whole (anchorSettle: when the next one is taken, or a save takes it), as a run without the check
+ * has it. A line for each that differs, and the count at the end. */
+static struct {
+    uint8_t* plain; /* the plain capture at the park of the anchor not yet whole */
+    size_t size;
+    uint32_t vblank;
+    int said, checked, differed;
+} anchorTruth;
+static void anchorCheckSay(void) {
+    fprintf(stderr, "state: anchor check: %d anchors, %d differ from a plain capture\n", anchorTruth.checked,
+            anchorTruth.differed);
+}
+static void anchorCheckTake(uint32_t vblank, int wideFull) {
+    free(anchorTruth.plain); /* (the one of an anchor dropped before it was whole: a load, a rewind) */
+    anchorTruth.plain = stateCaptureBeside(&anchorTruth.size, wideFull ? STATE_FLAG_WIDE_FULL : 0);
+    anchorTruth.vblank = vblank;
+    if (!anchorTruth.said) {
+        anchorTruth.said = 1;
+        atexit(anchorCheckSay);
+    }
+}
+static void anchorCheckWhole(const uint8_t* body, size_t size, uint32_t vblank) {
+    if (anchorTruth.plain == NULL || anchorTruth.vblank != vblank) return;
+    StateChunkIter ia, ib;
+    StateChunk ca, cb;
+    stateChunkBegin(&ia, body, size);
+    stateChunkBegin(&ib, anchorTruth.plain, anchorTruth.size);
+    int differ = size != anchorTruth.size, said = 0;
+    for (;;) {
+        int ha = stateChunkNext(&ia, &ca), hb = stateChunkNext(&ib, &cb);
+        if (!ha || !hb) {
+            differ |= ha != hb;
+            break;
+        }
+        if (ca.tagLen != cb.tagLen || memcmp(ca.tag, cb.tag, (size_t)ca.tagLen) != 0 || ca.size != cb.size ||
+            memcmp(ca.data, cb.data, ca.size) != 0) {
+            differ = 1;
+            if (said++ < 6) {
+                fprintf(stderr, "state: anchor check at vblank %u: %.*s differs (%zu and %zu bytes)\n", vblank,
+                        ca.tagLen, (const char*)ca.tag, ca.size, cb.size);
+            }
+        }
+    }
+    anchorTruth.checked++;
+    anchorTruth.differed += differ;
+    free(anchorTruth.plain);
+    anchorTruth.plain = NULL;
+}
+#endif
+
 /* The latest anchor made whole. */
 static void anchorSettle(void) {
     if (anchor.next.valid && !stateLateBodyOwed()) {
@@ -78,6 +134,9 @@ static void anchorSettle(void) {
         anchor.ready = anchor.next;
         anchor.next = was; /* its buffer, for the next one */
         anchor.next.valid = 0;
+#if XG_TEST_HOOKS
+        anchorCheckWhole(anchor.ready.body, anchor.ready.size, anchor.ready.header.vblank);
+#endif
     }
 }
 
@@ -128,48 +187,14 @@ static int anchorDue(void) {
     return 1;
 }
 
-#if XG_TEST_HOOKS
-/* XG_TEST_STATE_ANCHOR_CHECK: each anchor against a capture made the plain way at the same park (every byte copied
- * where it is listed, the device read on the spot): the anchor's own way (its chunks copied together after the
- * walk, the device's pixels put in later) must give the same body. A line for each, and the count at the end. */
-static int anchorChecked, anchorDiffered;
-static void anchorCheckSay(void) {
-    fprintf(stderr, "state: anchor check: %d anchors, %d differ from a plain capture\n", anchorChecked, anchorDiffered);
-}
-static void anchorCheck(const Anchor* a, int wideFull) {
-    size_t n = 0;
-    uint8_t* plain = stateCapture(&n, wideFull ? STATE_FLAG_WIDE_FULL : 0); /* (the anchor's pixels land first: stateLateFinish) */
-    if (plain == NULL) return;
-    if (anchorChecked++ == 0) atexit(anchorCheckSay);
-    StateChunkIter ia, ib;
-    StateChunk ca, cb;
-    stateChunkBegin(&ia, a->body, a->size);
-    stateChunkBegin(&ib, plain, n);
-    int differ = a->size != n, said = 0;
-    for (;;) {
-        int ha = stateChunkNext(&ia, &ca), hb = stateChunkNext(&ib, &cb);
-        if (!ha || !hb) {
-            differ |= ha != hb;
-            break;
-        }
-        if (ca.tagLen != cb.tagLen || memcmp(ca.tag, cb.tag, (size_t)ca.tagLen) != 0 || ca.size != cb.size ||
-            memcmp(ca.data, cb.data, ca.size) != 0) {
-            differ = 1;
-            if (said++ < 6) {
-                fprintf(stderr, "state: anchor check at vblank %u: %.*s differs (%zu and %zu bytes)\n", a->header.vblank,
-                        ca.tagLen, (const char*)ca.tag, ca.size, cb.size);
-            }
-        }
-    }
-    anchorDiffered += differ;
-    free(plain);
-}
-#endif
-
 void stateAnchorTake(void) {
     uint64_t t0 = SDL_GetTicksNS();
-    rewindSettle();    /* rewind's worker off its last capture's pixels: the device's copies go by turns */
-    stateLateFinish(); /* the anchor before's */
+    /* The anchor before's pixels (long done). A rewind capture still owed its own is left as it is: the two
+     * kinds' device copies, their queues and VRAM's copies aside are apart (vk.c's late sets, savestate.c's late
+     * reads, vram.c's snapshot), so nothing of rewind's is completed or waited for here. With them shared the
+     * anchor had that capture completed first, its pack worker's job waited for: 4 ms of the game thread at
+     * each anchor, 8x on an RTX 3070 Ti with rewind on, twice the anchor's own capture (xg-x0kf). */
+    stateLateBodyFinish();
     anchorSettle();
     Anchor* a = &anchor.next;
     int wideFull = wideStateNeedsFallback() != 0;
@@ -189,7 +214,7 @@ void stateAnchorTake(void) {
     double took = (double)(SDL_GetTicksNS() - t0) * 1e-9;
     anchor.cost += (took - anchor.cost) / 8.0;
 #if XG_TEST_HOOKS
-    if (envTestFlag("XG_TEST_STATE_ANCHOR_CHECK")) anchorCheck(a, wideFull);
+    if (envTestFlag("XG_TEST_STATE_ANCHOR_CHECK")) anchorCheckTake(a->header.vblank, wideFull);
 #endif
     if (stateLogOn()) {
         fprintf(stderr, "state: anchor at vblank %u: %zu bytes in %.2f ms%s\n", a->header.vblank, a->size, took * 1e3,

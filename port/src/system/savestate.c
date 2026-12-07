@@ -130,6 +130,10 @@ int xgStateSaving(const XgState* s) {
     return s->mode == MODE_SAVE || s->mode == MODE_LIST;
 }
 
+int xgStateListing(const XgState* s) {
+    return s->mode == MODE_LIST;
+}
+
 static void fail(XgState* s, const char* fmt, ...) {
     if (!s->failed) {
         va_list ap;
@@ -263,11 +267,12 @@ static int staticMemory(const void* p, size_t n) {
 }
 #endif
 
-/* ---- late reads: a rewind capture's device pixels ------------------------------------------- */
+/* ---- late reads: a capture's device pixels, not waited for ------------------------------------ */
 
 /* A copy queued in the device (gvkLateRead) and where its pixels go: into
  * static memory the listing points at, or into the listing's copy of the
- * chunk that held dst (an offset: the listing's buffer may still move). */
+ * chunk that held dst (an offset: the listing's buffer may still move), or
+ * into a body. */
 typedef struct {
     ptrdiff_t at;
     int w, h, pitch;
@@ -277,8 +282,17 @@ typedef struct {
                 * 4: lateBody + off (a body: the anchor's), 5: the same in a part saved aside */
 } LateRead;
 
-static LateRead* lates;
-static int lateCount, lateCap;
+/* Two queues, as the device keeps two sets of copies (gpu_internal.h): a list's (a rewind capture:
+ * bound 1 to 3) and a body's (the anchor: bound 4 and 5). Each is queued, waited for and put in
+ * place without the other. One queue made the anchor complete rewind's last capture before it could
+ * queue its own reads: the pack worker's whole job for that capture (its device pixels compared, its
+ * delta packed), waited for by the game thread, 4 ms once a second at 8x on an RTX 3070 Ti with
+ * rewind on (xg-x0kf). Now the anchor leaves that capture as it is, and rewind completes it at its
+ * next capture as if no anchor had been taken. */
+static struct {
+    LateRead* r;
+    int count, cap;
+} lateq[GVK_LATE_SETS];
 static XgState listing; /* the last list (its buffers reused) */
 /* The list before's copies, reused by turns: rewind's pack worker may still
  * be comparing its late chunks while the next list is made. */
@@ -288,7 +302,7 @@ static struct {
 } listingSpare;
 
 /* The body the late reads of a save go into (bound 4): the anchor being taken (stateCaptureLate),
- * owed them until stateLateFinish. */
+ * owed them until stateLateBodyFinish. */
 static uint8_t* lateBody;
 static int lateBodyOwed;
 
@@ -296,26 +310,29 @@ int xgStateLate(XgState* s, int wide, int x, int y, int w, int h, uint16_t* dst,
     if ((s->mode != MODE_LIST && s->mode != MODE_SAVE) || !s->late) {
         return 0;
     }
-    ptrdiff_t at = gvkLateRead(wide, (VRect){x, y, x + w - 1, y + h - 1});
+    int set = s->mode == MODE_LIST ? GVK_LATE_LIST : GVK_LATE_BODY;
+    ptrdiff_t at = gvkLateRead(set, wide, (VRect){x, y, x + w - 1, y + h - 1});
     if (at < 0) {
         return 0;
     }
-    if (lateCount == lateCap) {
-        int cap = lateCap ? lateCap * 2 : 64;
-        LateRead* more = realloc(lates, (size_t)cap * sizeof(*lates));
+    if (lateq[set].count == lateq[set].cap) {
+        int cap = lateq[set].cap ? lateq[set].cap * 2 : 64;
+        LateRead* more = realloc(lateq[set].r, (size_t)cap * sizeof(*more));
         if (more == NULL) {
             return 0; /* not queued: the caller reads the pixels itself */
         }
-        lates = more;
-        lateCap = cap;
+        lateq[set].r = more;
+        lateq[set].cap = cap;
     }
-    lates[lateCount++] = (LateRead){at, w, h, pitch, dst, 0, 0};
+    lateq[set].r[lateq[set].count++] = (LateRead){at, w, h, pitch, dst, 0, 0};
     return 1;
 }
 
 /* A chunk listed from p (in place, or copied to `off`) as entry `entry` of
  * the list being made: the late reads whose pixels lie in it now go there. */
 static int lateBind(const void* p, size_t n, int keep, size_t off, int entry, int* complete) {
+    LateRead* lates = lateq[GVK_LATE_LIST].r;
+    int lateCount = lateq[GVK_LATE_LIST].count;
     int any = 0, full = -1;
     *complete = 0;
     for (int i = 0; i < lateCount; i++) {
@@ -348,6 +365,8 @@ static int lateBind(const void* p, size_t n, int keep, size_t off, int entry, in
  * holds now (the caller's buffer, not yet read into) need not be copied first: the wide
  * target's strips were 6 MB of that in each anchor (xg-mnkt). */
 static int lateBindBody(const XgState* s, const void* p, size_t n, size_t off) {
+    LateRead* lates = lateq[GVK_LATE_BODY].r;
+    int lateCount = lateq[GVK_LATE_BODY].count;
     int whole = 0;
     for (int i = 0; i < lateCount; i++) {
         LateRead* l = &lates[i];
@@ -364,7 +383,8 @@ static int lateBindBody(const XgState* s, const void* p, size_t n, size_t off) {
 
 /* A part saved aside is now the chunk at `off` of the body: its late reads follow it there. */
 static void lateBindNested(size_t off) {
-    for (int i = 0; i < lateCount; i++) {
+    LateRead* lates = lateq[GVK_LATE_BODY].r;
+    for (int i = 0; i < lateq[GVK_LATE_BODY].count; i++) {
         if (lates[i].bound == 5) {
             lates[i].bound = 4;
             lates[i].off += off;
@@ -374,28 +394,17 @@ static void lateBindNested(size_t off) {
 
 static StateChunkRef* listed;
 
-void stateLateFinish(void) {
+/* The last list's device pixels where its chunks have them. */
+static void lateFinishList(void) {
+    const LateRead* lates = lateq[GVK_LATE_LIST].r;
+    int lateCount = lateq[GVK_LATE_LIST].count;
     if (lateCount == 0) {
         return;
     }
-    const uint16_t* px = gvkLateWait();
-    /* A body's whole strips (the anchor's wide target, megabytes) go in together (parcopy.h). */
-    ParCopyJob* whole = px != NULL && lateBody != NULL ? malloc((size_t)lateCount * sizeof(*whole)) : NULL;
-    int wholeCount = 0;
+    const uint16_t* px = gvkLateWait(GVK_LATE_LIST);
     for (int i = 0; px != NULL && i < lateCount; i++) {
         const LateRead* l = &lates[i];
-        if (l->bound == 0 || l->bound == 5) {
-            continue;
-        }
-        if (l->bound == 4) {
-            if (whole != NULL && l->pitch == l->w) {
-                whole[wholeCount++] = (ParCopyJob){lateBody + l->off, px + l->at, (size_t)l->w * (size_t)l->h * 2};
-                continue;
-            }
-            for (int y = 0; lateBody != NULL && y < l->h; y++) {
-                memcpy(lateBody + l->off + (size_t)y * (size_t)l->pitch * 2, px + l->at + (ptrdiff_t)y * l->w,
-                       (size_t)l->w * 2);
-            }
+        if (l->bound == 0) {
             continue;
         }
         if (l->bound == 3) {
@@ -412,18 +421,54 @@ void stateLateFinish(void) {
             memcpy(d + (size_t)y * (size_t)l->pitch, px + l->at + (ptrdiff_t)y * l->w, (size_t)l->w * 2);
         }
     }
+    lateq[GVK_LATE_LIST].count = 0;
+}
+
+void stateLateBodyFinish(void) {
+    const LateRead* lates = lateq[GVK_LATE_BODY].r;
+    int lateCount = lateq[GVK_LATE_BODY].count;
+    if (lateCount == 0) {
+        return;
+    }
+    const uint16_t* px = gvkLateWait(GVK_LATE_BODY);
+    /* A body's whole strips (the anchor's wide target, megabytes) go in together (parcopy.h). */
+    ParCopyJob* whole = px != NULL && lateBody != NULL ? malloc((size_t)lateCount * sizeof(*whole)) : NULL;
+    int wholeCount = 0;
+    for (int i = 0; px != NULL && lateBody != NULL && i < lateCount; i++) {
+        const LateRead* l = &lates[i];
+        if (l->bound != 4) {
+            continue; /* (0: a failed capture's, put nowhere) */
+        }
+        if (whole != NULL && l->pitch == l->w) {
+            whole[wholeCount++] = (ParCopyJob){lateBody + l->off, px + l->at, (size_t)l->w * (size_t)l->h * 2};
+            continue;
+        }
+        for (int y = 0; y < l->h; y++) {
+            memcpy(lateBody + l->off + (size_t)y * (size_t)l->pitch * 2, px + l->at + (ptrdiff_t)y * l->w,
+                   (size_t)l->w * 2);
+        }
+    }
     if (wholeCount > 0) parCopy(whole, wholeCount);
     free(whole);
-    lateCount = 0;
+    lateq[GVK_LATE_BODY].count = 0;
     lateBodyOwed = 0;
 }
 
+void stateLateFinish(void) {
+    lateFinishList();
+    stateLateBodyFinish();
+}
+
 /* A failed capture's queued reads: waited for (the device's copies end) and put nowhere. */
-static void lateDrop(void) {
-    for (int i = 0; i < lateCount; i++) {
-        lates[i].bound = 0;
+static void lateDrop(int set) {
+    for (int i = 0; i < lateq[set].count; i++) {
+        lateq[set].r[i].bound = 0;
     }
-    stateLateFinish();
+    if (set == GVK_LATE_LIST) {
+        lateFinishList();
+    } else {
+        stateLateBodyFinish();
+    }
 }
 
 void xgStateIoAside(XgState* s, const char* name, void* p, size_t n) {
@@ -479,7 +524,7 @@ void xgStateIo(XgState* s, const char* name, void* p, size_t n) {
             return;
         }
         s->size += stateChunkHead(s->out + s->size, (const uint8_t*)tag, len, n);
-        int owed = s->late && lateCount > 0 && lateBindBody(s, p, n, s->size);
+        int owed = s->late && lateq[GVK_LATE_BODY].count > 0 && lateBindBody(s, p, n, s->size);
         if (n > 0 && !owed && !copyLater(s, p, n)) {
             memcpy(s->out + s->size, p, n);
         }
@@ -887,14 +932,14 @@ uint8_t* stateThumbnail(void) {
 
 /* ---- capture and restore -------------------------------------------------------------- */
 
-uint8_t* stateCapture(size_t* size, uint32_t flags) {
+static uint8_t* capturePlain(size_t* size, uint32_t flags, int beside) {
     XgState s;
     memset(&s, 0, sizeof s);
     s.mode = MODE_SAVE;
     s.wideFull = (flags & STATE_FLAG_WIDE_FULL) != 0;
     s.later = 1;
     CPU_TIME_BEGIN(CPU_STATE);
-    stateLateFinish(); /* an anchor's pixels still on their way: this one reads the device itself */
+    if (!beside) stateLateFinish(); /* an anchor's pixels still on their way: this one reads the device itself */
     gp0StateFlush(); /* the batch ended: what the device drew can be read back */
     walk(&s);
     copiesFinish(&s);
@@ -909,6 +954,16 @@ uint8_t* stateCapture(size_t* size, uint32_t flags) {
     return s.out;
 }
 
+uint8_t* stateCapture(size_t* size, uint32_t flags) {
+    return capturePlain(size, flags, 0);
+}
+
+#if XG_TEST_HOOKS
+uint8_t* stateCaptureBeside(size_t* size, uint32_t flags) {
+    return capturePlain(size, flags, 1);
+}
+#endif
+
 int stateCaptureLate(uint8_t** body, size_t* cap, size_t* size, int wideFull, char* why, size_t whySize) {
     XgState s;
     memset(&s, 0, sizeof s);
@@ -919,21 +974,22 @@ int stateCaptureLate(uint8_t** body, size_t* cap, size_t* size, int wideFull, ch
     s.wideFull = wideFull;
     s.later = 1;
     CPU_TIME_BEGIN(CPU_STATE);
+    stateLateBodyFinish(); /* (the body before's, were it still owed: their set has one buffer) */
     gp0StateFlush();
     walk(&s);
-    gvkLateSubmit(); /* the device's copies start now, not with the frame's drawing */
+    gvkLateSubmit(GVK_LATE_BODY); /* the device's copies start now, not with the frame's drawing */
     copiesFinish(&s); /* (while the device copies its own) */
     CPU_TIME_END(CPU_STATE);
     *body = s.out; /* (on a failure the buffer as it was, kept for the next) */
     *cap = s.cap;
     if (s.failed) {
-        lateDrop();
+        lateDrop(GVK_LATE_BODY);
         snprintf(why, whySize, "%s", s.why);
         return 0;
     }
     *size = s.size;
     lateBody = s.out;
-    lateBodyOwed = lateCount > 0;
+    lateBodyOwed = lateq[GVK_LATE_BODY].count > 0;
     return 1;
 }
 
@@ -1060,17 +1116,17 @@ int stateListChunks(const StateChunkRef** chunks, int* count, int late) {
     listing.late = late;
     gp0StateFlush();
     walk(&listing);
-    if (late) gvkLateSubmit(); /* the device's copies start now, not with the frame's drawing */
+    if (late) gvkLateSubmit(GVK_LATE_LIST); /* the device's copies start now, not with the frame's drawing */
     if (listing.failed) {
         fprintf(stderr, "state: a capture's chunk list failed: %s\n", listing.why);
-        lateDrop();
+        lateDrop(GVK_LATE_LIST);
         return 0;
     }
     if (listedCap < listing.listCount) {
         StateChunkRef* more = realloc(listed, (size_t)listing.listCount * sizeof(*listed));
         if (more == NULL) {
             fprintf(stderr, "state: out of memory for a capture's chunk list\n");
-            lateDrop();
+            lateDrop(GVK_LATE_LIST);
             return 0;
         }
         listed = more;

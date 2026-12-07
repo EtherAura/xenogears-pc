@@ -124,6 +124,36 @@ static int checkProbe(int withFlags, s32 expectedStatus) {
     return 0;
 }
 
+/* Step out of triangle 0 past its corner vertex 0, outside edges 0->1 and 2->0 at once
+ * (collision case 5, both edges unlinked): NormalClip(vert0, end, start) picks which edge
+ * the probe reports, in vertex order. */
+static int checkCornerProbe(int stepX, int stepZ, const SVECTOR* expectedStart,
+                            const SVECTOR* expectedEnd) {
+    sFieldScriptEntity actor = {
+        .m8_currentWalkMeshTriangle = { 0 },
+        .m10_walkmeshId = 0,
+        .m20_position = { 2 << 16, 0, 2 << 16 },
+        .m30_stepVector = { stepX * 65536, 0, stepZ * 65536 },
+    };
+    SVECTOR edge[2] = { { -1, -2, -3, -4 }, { -5, -6, -7, -8 } };
+    SVECTOR hit = { -9, -10, -11, -12 };
+    u8 savedNoUpdates = op9DVar1.m48_noUpdatesToPartyMembers;
+    s32 status;
+
+    op9DVar1.m48_noUpdatesToPartyMembers = 0;
+    status = updateEntityEventCode3Sub4Sub1(&actor.m30_stepVector, &actor.m20_position,
+                                           &actor, edge, &hit, -1);
+    op9DVar1.m48_noUpdatesToPartyMembers = savedNoUpdates;
+
+    CHECK(status == -1);
+    CHECK(hit.vx == 2 + stepX && hit.vy == 0 && hit.vz == 2 + stepZ && hit.pad == -12);
+    CHECK(edge[0].vx == expectedStart->vx && edge[0].vy == expectedStart->vy &&
+          edge[0].vz == expectedStart->vz && edge[0].pad == -4);
+    CHECK(edge[1].vx == expectedEnd->vx && edge[1].vy == expectedEnd->vy &&
+          edge[1].vz == expectedEnd->vz && edge[1].pad == -8);
+    return 0;
+}
+
 int main(void) {
     _Alignas(s32) SVECTOR vertices[] = {
         { 0, 7, 0, 0 }, { 0, 7, 8, 0 }, { 8, 7, 0, 0 }, { 8, 7, 8, 0 },
@@ -181,6 +211,18 @@ int main(void) {
     int materialProbe = checkProbe(0, -1);
     materialFlags[1] &= ~0x800000;
     CHECK(materialProbe == 0);
+
+    /* Corner tie-break: triangle 0 is linked {-1, 1, -1} here, so both edges at vertex 0
+     * are unlinked and the probe stops on whichever edge the tie-break picks. */
+    {
+        static const SVECTOR v0 = { 0, 0, 0, 0 }, v1 = { 0, 0, 8, 0 }, v2 = { 8, 0, 0, 0 };
+        CHECK(triangles[0].m6_connectivity[0] == -1 && triangles[0].m6_connectivity[1] == 1 &&
+              triangles[0].m6_connectivity[2] == -1);
+        /* To (-1,-3): NormalClip(vert0, end, start) < 0, edge 2->0. */
+        CHECK(checkCornerProbe(-3, -5, &v2, &v0) == 0);
+        /* To (-3,-1): NormalClip(vert0, end, start) >= 0, edge 0->1. */
+        CHECK(checkCornerProbe(-5, -3, &v0, &v1) == 0);
+    }
 
     printf("fieldwalkmeshtest: selector and blocked/linked movement probe outputs passed (%d checks)\n", checks);
     return 0;

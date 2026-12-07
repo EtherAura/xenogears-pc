@@ -1101,17 +1101,27 @@ def cmd_rewind(args) -> int:
 def cmd_anchors(args) -> int:
     """The anchor (port/src/system/stateanchor.c) is taken another way than a plain capture: its large chunks
     are copied together after the walk, by several threads, and the device's pixels are put into it later.
-    XG_TEST_STATE_ANCHOR_CHECK has the game compare each anchor with a plain capture at the same park: in a
-    field with a wide picture (the wide target's strips are the pixels that come later), with the copy's
-    helpers and without them, and with rewind capturing beside it, none may differ."""
+    XG_TEST_STATE_ANCHOR_CHECK has the game compare each anchor, once it is whole, with a plain capture made at
+    its park: in a field with a wide picture (the wide target's strips are the pixels that come later), with
+    the copy's helpers and without them, and with rewind capturing beside it, none may differ.
+
+    Beside rewind the anchor completes nothing of rewind's first: a rewind capture owed its own device pixels
+    stays as it is while the anchor is taken, and rewind's worker compares them later. So in that case
+    XG_TEST_REWIND_CHECK also has the game compare rewind's image, chunk by chunk as each is taken in, with a
+    plain capture made at the capture's park: none may differ either (the anchor wrote nothing of rewind's).
+
+    The frames are not dumped here: a dump reads VRAM back every frame, and a capture then finds none of it
+    drawn since. Without it VRAM's drawn tiles come later too, as in play, into the anchor and into rewind's
+    image (the worker must have compared device pixels: the strips and VRAM, more than two chunks a capture)."""
     build = Path(args.build).resolve()
     out = Path(args.out).resolve()
     scene = SCENES["field"]
     disc = ("jp" if args.jp else "us") + scene["disc"]
-    cases = {"helpers": {}, "alone": {"XG_STATE_COPY_HELPERS": "0"}, "rewind": {"XG_REWIND": "1"}}
+    cases = {"helpers": {}, "alone": {"XG_STATE_COPY_HELPERS": "0"},
+             "rewind": {"XG_REWIND": "1", "XG_TEST_REWIND_CHECK": "1"}}
     failed = 0
     for name, extra in cases.items():
-        env = {**scene["env"], "XG_ASPECT": "16:9", "XG_TEST_STATE_ANCHOR_CHECK": "1", **extra}
+        env = {**scene["env"], "XG_ASPECT": "16:9", "XG_TEST_STATE_ANCHOR_CHECK": "1", "XG_DUMP_FRAMES": "", **extra}
         code = run_port(build, out / name, disc, scene["m"], env)
         log = (out / name / "port.log").read_text(errors="replace")
         found = re.search(r"^state: anchor check: (\d+) anchors, (\d+) differ", log, re.M)
@@ -1126,8 +1136,25 @@ def cmd_anchors(args) -> int:
             first = re.search(r"^state: anchor check at .*$", log, re.M)
             problem = f"{found.group(2)} of {found.group(1)} anchors differ from a plain capture" + (
                 f" ({first.group(0)[len('state: anchor check at '):]})" if first else "")
-        print(f"{name:10} {'ok' if problem is None else 'FAIL'}" + (f": {found.group(1)} anchors" if problem is None else ""),
-              flush=True)
+        said = f": {found.group(1)} anchors" if found else ""
+        if problem is None and "XG_TEST_REWIND_CHECK" in extra:
+            image = re.search(r"^rewind: check: (\d+) captures, (\d+) chunks compared at the park, (\d+) kept aside and "
+                              r"(\d+) of device pixels compared by the worker, (\d+) differ", log, re.M)
+            captures, live, aside, pixels, differ = (int(g) for g in image.groups()) if image else (0, 0, 0, 0, 0)
+            if image is None:
+                problem = "no rewind capture was checked"
+            elif captures < 50 or live < captures or aside < captures:
+                problem = f"only {captures} rewind captures ({live} and {aside} chunks) in {scene['m']} vblanks"
+            elif pixels <= 2 * captures:
+                problem = (f"the worker compared {pixels} chunks of device pixels in {captures} captures: "
+                           "the strips and VRAM's drawn tiles did not both come later")
+            elif differ != 0:
+                first = re.search(r"^rewind: check: the capture at .*$", log, re.M)
+                problem = f"{differ} of {live + aside + pixels} chunks of rewind's image differ from a plain capture" + (
+                    f" ({first.group(0)[len('rewind: check: the capture at '):]})" if first else "")
+            else:
+                said += f", {captures} rewind captures ({pixels} chunks of device pixels by the worker)"
+        print(f"{name:10} {'ok' if problem is None else 'FAIL'}" + (said if problem is None else ""), flush=True)
         if problem is not None:
             print(f"           {problem}")
             failed += 1

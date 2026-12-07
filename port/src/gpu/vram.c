@@ -899,13 +899,23 @@ int vramCopyStepRects(const uint16_t* step, int w, int h, int s, VRect* out) {
  * device's pixels where it has drawn since the last readback, the copy's
  * elsewhere. Nothing changes here (a readback into the copy would count as
  * VRAM changing for the texture cache's owed walks: saving changes nothing). */
-static uint16_t savings[2][VRAM_H][VRAM_W];
+static uint16_t savings[3][VRAM_H][VRAM_W];
 static uint16_t (*saving)[VRAM_W] = savings[0];
+static int listTurn; /* which of the first two the last list took */
 
 static void snapshot(XgState* s) {
-    /* Each in the other copy: rewind's pack worker may still be comparing
-     * the last rewind capture's (rewind.c settlePixels). */
-    saving = savings[saving == savings[0]];
+    /* A list's (a rewind capture's) in the first two by turns: rewind's pack
+     * worker may still be comparing the last list's (rewind.c settlePixels).
+     * A save's body (a slot, the anchor) in the third: it has copied what it
+     * takes by the time it returns, and it comes between two lists, whose
+     * turns it must not take (the anchor then needs nothing of rewind's
+     * finished first: xg-x0kf). */
+    if (xgStateListing(s)) {
+        listTurn ^= 1;
+        saving = savings[listTurn];
+    } else {
+        saving = savings[2];
+    }
     memcpy(saving, vramShadow, sizeof(savings[0]));
     for (int y = 0; y < TILES_Y; y++) {
         uint64_t bits = drawnTiles.rows[y];

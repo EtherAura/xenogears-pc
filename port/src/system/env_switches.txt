@@ -251,6 +251,7 @@ XG_TEST_HI_WIDE_GROW_FAIL         test      int    the wide hi-res canvas's grow
 XG_TEST_INTERPOLATION_ALLOC_FAIL  test      int    interpolation's allocations fail at stage n
 XG_TEST_INTERPOLATION_SPILL       test      flag   interpolation's cache spills
 XG_TEST_NATIVE_IMAGE_SYSTEM       test      flag   native images in system memory
+XG_TEST_REWIND_CHECK              test      flag   each rewind capture's image compared, chunk by chunk as it is taken in, with a plain capture at the same park (a line when they differ, the count at the end)
 XG_TEST_SHADER_FAIL               test      int    the shader chain's n-th compilation fails
 XG_TEST_STATE_ANCHOR_CHECK        test      flag   each anchor compared with a plain capture at the same park (a line when they differ, the count at the end)
 XG_TEST_VK_DRIVER_GLOBS           test      text   the loader's driver filter tried in place of the chosen device's own (one that matches no driver: the start goes back to every driver)

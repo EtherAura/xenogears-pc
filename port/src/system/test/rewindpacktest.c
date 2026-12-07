@@ -10,6 +10,7 @@ int settingsBool(const char* key, int def) { (void)key; return def; }
 void settingsSetInt(const char* key, int value) { (void)key; (void)value; }
 int settingsSave(void) { return 1; }
 void stateLateFinish(void) {}
+uint8_t* stateCaptureBeside(size_t* size, uint32_t flags) { (void)size; (void)flags; abort(); } /* (XG_TEST_REWIND_CHECK: not here) */
 /* Capture fixtures supply live chunks and synthetic metadata. */
 static const StateChunkRef* captureChunks;
 static int captureCount;

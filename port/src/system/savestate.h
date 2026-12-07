@@ -91,11 +91,15 @@ typedef struct XgState XgState;
  * in a pass that does neither: side effects belong under xgStateLoading). */
 int xgStateLoading(const XgState* s) XG_STATE_WEAK;
 int xgStateSaving(const XgState* s) XG_STATE_WEAK;
+/* Whether this saving pass is a rewind capture's list: its chunks are compared later, the game
+ * going on, so what a module keeps aside for it stays until the list after next (xgStateIoAside).
+ * A save's body has copied its bytes by the time the pass returns. */
+int xgStateListing(const XgState* s) XG_STATE_WEAK;
 /* n bytes at p, tagged: copied into the state, or back from it. */
 void xgStateIo(XgState* s, const char* tag, void* p, size_t n) XG_STATE_WEAK;
-/* The same for a copy the module made aside, kept until its next save or
- * capture (vram.c's snapshot): a rewind capture lists it as stable (rewind's
- * worker compares it later, the game going on) rather than copying it. */
+/* The same for a copy the module made aside, kept until its list after next
+ * (vram.c's snapshot): a rewind capture lists it as stable (rewind's worker
+ * compares it later, the game going on) rather than copying it. */
 void xgStateIoAside(XgState* s, const char* tag, void* p, size_t n) XG_STATE_WEAK;
 /* A length (or any value) that sizes what follows: saved as given, returned
  * as saved (in the checking pass too). */

@@ -40,7 +40,9 @@
  * for that many displayed frames (the interactive path, paced);
  * XG_REWIND_LOG=1 says where the deltas' bytes come from (every 300
  * captures); XG_REWIND_SHOTS=1 writes each picture shown while going back
- * (rewind_<n>.png, XG_DUMP_PRESENT's folder).
+ * (rewind_<n>.png, XG_DUMP_PRESENT's folder); XG_TEST_REWIND_CHECK=1 (a
+ * build with the test hooks) compares the image after each capture with a
+ * plain capture at the same park (truthTake).
  */
 
 #include "rewind.h"
@@ -56,6 +58,7 @@
 #include "settings.h"
 #include "statecodec.h"
 #include "savestate.h"
+#include "savestate_internal.h"
 #include "stateimage.h"
 #include "system.h"
 #include "cores.h"
@@ -310,6 +313,100 @@ static void imageFrom(const StateChunkRef* r, int n) {
     }
     img.valid = 1;
 }
+
+#if XG_TEST_HOOKS
+/* XG_TEST_REWIND_CHECK: each capture against a capture made the plain way at the same park, just
+ * before it (stateCaptureBeside: every byte copied where it is listed, the device read on the spot,
+ * nothing in flight touched). The image must hold that capture, chunk for chunk, once the chunk has
+ * been taken in: at the park for the game's live memory, and later, the game going on, for what the
+ * worker compares from where the capture left it (the device's pixels where they landed, the
+ * listing's copies, a module's snapshot aside), all of it kept by turns and none of it to be
+ * written meanwhile by anything else (a save, the anchor: xg-x0kf). Each chunk of the image is
+ * compared with the plain capture's right after it was taken in. A line for each that differs
+ * (the first few), and the count at the end. */
+typedef struct {
+    uint8_t* body;
+    const uint8_t** data;
+    size_t* size;
+    int count, cap;
+    uint32_t vblank;
+} Truth;
+static struct {
+    int on;     /* 0 unread, 1 on, -1 off */
+    Truth pend; /* the plain capture beside the capture owed its device pixels (pend) */
+    Truth job;  /* ... beside the one whose late chunks the job compares */
+    int captures;
+    SDL_AtomicInt chunks[3], differ, said; /* (the worker counts too) */
+} check;
+enum { CHECK_LIVE, CHECK_STABLE, CHECK_LATE }; /* how the chunk was taken in */
+
+static int checkOn(void) {
+    if (check.on == 0) {
+        check.on = envTestFlag("XG_TEST_REWIND_CHECK") ? 1 : -1;
+    }
+    return check.on > 0;
+}
+
+static void checkSay(void) {
+    fprintf(stderr, "rewind: check: %d captures, %d chunks compared at the park, %d kept aside and %d of device pixels "
+                    "compared by the worker, %d differ from a plain capture\n",
+            check.captures, SDL_GetAtomicInt(&check.chunks[CHECK_LIVE]), SDL_GetAtomicInt(&check.chunks[CHECK_STABLE]),
+            SDL_GetAtomicInt(&check.chunks[CHECK_LATE]), SDL_GetAtomicInt(&check.differ));
+}
+
+/* The plain capture at this park, its chunks by number (the worker idle). */
+static void truthTake(Truth* t) {
+    size_t n = 0;
+    free(t->body);
+    t->count = 0;
+    t->vblank = hwVSyncCount();
+    t->body = stateCaptureBeside(&n, 0);
+    if (t->body == NULL) {
+        return;
+    }
+    StateChunkIter it;
+    StateChunk c;
+    stateChunkBegin(&it, t->body, n);
+    while (stateChunkNext(&it, &c)) {
+        if (t->count == t->cap) {
+            int cap = t->cap ? t->cap * 2 : 512;
+            const uint8_t** data = realloc(t->data, (size_t)cap * sizeof(*data));
+            if (data != NULL) t->data = data;
+            size_t* size = realloc(t->size, (size_t)cap * sizeof(*size));
+            if (size != NULL) t->size = size;
+            if (data == NULL || size == NULL) {
+                free(t->body);
+                t->body = NULL; /* (no check of this capture) */
+                return;
+            }
+            t->cap = cap;
+        }
+        t->data[t->count] = c.data;
+        t->size[t->count] = c.size;
+        t->count++;
+    }
+    if (check.captures++ == 0) {
+        atexit(checkSay);
+    }
+}
+
+/* The image's chunk i, just taken in, against the plain capture's (the game thread, or the worker). */
+static void truthCompare(const Truth* t, int i, int how) {
+    if (t->body == NULL) {
+        return;
+    }
+    const Chunk* c = &img.c[i];
+    SDL_AddAtomicInt(&check.chunks[how], 1);
+    if (i < t->count && c->size == t->size[i] && (c->size == 0 || memcmp(c->data, t->data[i], c->size) == 0)) {
+        return;
+    }
+    SDL_AddAtomicInt(&check.differ, 1);
+    if (SDL_AddAtomicInt(&check.said, 1) < 8) {
+        fprintf(stderr, "rewind: check: the capture at vblank %u: %.*s differs from the plain capture (%zu and %zu bytes)\n",
+                t->vblank, c->tagLen, c->tag, c->size, i < t->count ? t->size[i] : (size_t)0);
+    }
+}
+#endif
 
 /* ---- deltas ----------------------------------------------------------------------------- */
 
@@ -757,6 +854,11 @@ static void compareChunks(const StateChunkRef* r, int n) {
     for (int m = 1; m < lanes.count; m++) {
         SDL_WaitSemaphore(lanes.done[m]);
     }
+#if XG_TEST_HOOKS
+    for (int i = 0; checkOn() && i < n; i++) {
+        if (!r[i].late && !r[i].stable) truthCompare(&check.pend, i, CHECK_LIVE);
+    }
+#endif
     packing.assemble = 1;
     packing.chunkCount = n;
 }
@@ -794,6 +896,9 @@ static void packDelta(void) {
     if (packing.hasDelta) {
         for (int k = 0; k < packing.lateCount; k++) {
             diffInto(&packing.d, packing.late[k].i, &packing.late[k].r);
+#if XG_TEST_HOOKS
+            if (checkOn()) truthCompare(&check.job, packing.late[k].i, CHECK_LATE);
+#endif
         }
         packing.step.rawSize = packing.d.size;
         packing.step.packed = packing.d.failed ? NULL : xrealloc(NULL, statePackBound(packing.d.size));
@@ -811,6 +916,9 @@ static void packDelta(void) {
             o->at = packing.own.size;
             diffInto(&packing.own, o->i, &o->r);
             o->len = packing.own.size - o->at;
+#if XG_TEST_HOOKS
+            if (checkOn()) truthCompare(&check.pend, o->i, CHECK_STABLE);
+#endif
         }
         assembleDelta();
     }
@@ -1072,12 +1180,22 @@ static void settlePixels(int background) {
     CPU_TIME_BEGIN(CPU_STATE);
     pend.active = 0;
     stateLateFinish();
+#if XG_TEST_HOOKS
+    if (checkOn()) { /* that capture's plain one is the job's now; the other's arrays for the next */
+        Truth was = check.job;
+        check.job = check.pend;
+        check.pend = was;
+    }
+#endif
     for (int i = 0; i < pend.n; i++) {
         if (!pend.r[i].late) {
             continue;
         }
         if (pend.first || pend.whole) {
             chunkSet(&img.c[i], &pend.r[i], 1);
+#if XG_TEST_HOOKS
+            if (checkOn()) truthCompare(&check.job, i, CHECK_LATE);
+#endif
         } else {
             /* Compared on the worker (the pixels stay put until the list
              * after next); its room here, as the image's size is the
@@ -1110,6 +1228,9 @@ static void capture(void) {
         return;
     }
     settlePixels(1);
+#if XG_TEST_HOOKS
+    if (checkOn()) truthTake(&check.pend);
+#endif
     uint64_t t0 = SDL_GetTicksNS();
     CPU_TIME_BEGIN(CPU_STATE);
     const StateChunkRef* r;
@@ -1160,6 +1281,11 @@ static void capture(void) {
             run.compareNs += SDL_GetTicksNS() - t1;
         }
     }
+#if XG_TEST_HOOKS
+    for (int i = 0; checkOn() && (pend.first || pend.whole) && img.valid && i < n; i++) {
+        if (!r[i].late) truthCompare(&check.pend, i, r[i].stable ? CHECK_STABLE : CHECK_LIVE); /* (imageFrom's copies) */
+    }
+#endif
     img.meta = now;
     pend.active = 1;
     /* wholeImage's record: the chunks' bytes and, per chunk, its tag and two words (generously) */
