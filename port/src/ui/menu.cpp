@@ -1193,8 +1193,9 @@ Legend legend() {
         join(l.section, footerPadLabel("l1"), footerPadLabel("r1"));
         join(l.help, footerPadLabel("triangle"), nullptr);
     } else {
-        join(l.choose, buttonKeyName(menuConfirmButton()), "Enter");
-        join(l.back, buttonKeyName(menuCancelButton()), "Esc");
+        // Enter and Esc: the keys' labels in the catalog (msgctxt "key", as Delete).
+        join(l.choose, buttonKeyName(menuConfirmButton()), tr(NC_("key", "Enter")));
+        join(l.back, buttonKeyName(menuCancelButton()), tr(NC_("key", "Esc")));
         // The arrows (the game's font has them; ImGui's own, without a disc, not).
         snprintf(l.move, sizeof(l.move), "%s", skin::native() ? "\xe2\x86\x91\xe2\x86\x93\xe2\x86\x90\xe2\x86\x92" : tr("Arrows"));
         join(l.section, buttonKeyName("l1"), buttonKeyName("r1"));

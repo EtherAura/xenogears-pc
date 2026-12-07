@@ -3895,6 +3895,16 @@ msgctxt "key"
 msgid "Delete"
 msgstr "Entf"
 
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Enter"
+msgstr "Eingabe"
+
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Esc"
+msgstr "Esc"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "Lesezeichen gelöscht"

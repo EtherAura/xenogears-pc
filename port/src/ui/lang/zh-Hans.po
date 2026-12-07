@@ -3711,6 +3711,16 @@ msgctxt "key"
 msgid "Delete"
 msgstr "Delete 键"
 
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Enter"
+msgstr "Enter 键"
+
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Esc"
+msgstr "Esc 键"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "书签已删除"

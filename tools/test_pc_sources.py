@@ -168,6 +168,55 @@ class TestPcSources(unittest.TestCase):
                     self.assertEqual(len(main_lists), 1)
                     self.assertEqual(main_lists[0].split(), [f"${{XG_GAME_ROOT}}/src/main/{name}.c"])
 
+    def test_inventory_replaced_when_region_selection_changes(self):
+        checkout = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory(dir=checkout) as temp:
+            root = Path(temp) / "checkout"
+            source_dir = root / "src/main"
+            source_dir.mkdir(parents=True)
+            for name in ("old_pick", "new_pick"):
+                (source_dir / f"{name}.c").write_text("/* Synthetic source. */\n", encoding="utf-8")
+
+            def select(version, name):
+                (root / "config" / version / "main.yaml").write_text(
+                    f"segments:\n  - subsegments:\n      - [0, c, {name}]\n",
+                    encoding="utf-8",
+                )
+
+            for version in ("us", "jp"):
+                config = root / "config" / version
+                config.mkdir(parents=True)
+                (config / "disc.yaml").write_text("files:\n  - name: main\n", encoding="utf-8")
+                select(version, "old_pick")
+
+            def main_list(generated, version):
+                variable = f"XG_SOURCES_{version}_main"
+                lists = re.findall(rf"\bset\({variable}(?=\s|\))([^)]*)\)", generated)
+                return [body.split() for body in lists]
+
+            old_entry = ["${XG_GAME_ROOT}/src/main/old_pick.c"]
+            new_entry = ["${XG_GAME_ROOT}/src/main/new_pick.c"]
+            output = Path(temp) / "generated/sources.cmake"
+            with patch.object(pc_sources, "ROOT", root):
+                pc_sources.write(output)
+                first_bytes = output.read_bytes()
+                first = first_bytes.decode("utf-8")
+                for version in ("US", "JP"):
+                    with self.subTest(version=version, contract="first write"):
+                        self.assertEqual(main_list(first, version), [old_entry])
+
+                select("us", "new_pick")
+                pc_sources.write(output)
+
+            second_bytes = output.read_bytes()
+            second = second_bytes.decode("utf-8")
+            with self.subTest(version="US", contract="selection replaced"):
+                self.assertEqual(main_list(second, "US"), [new_entry])
+            with self.subTest(version="JP", contract="selection kept"):
+                self.assertEqual(main_list(second, "JP"), [old_entry])
+            with self.subTest(contract="output rewritten"):
+                self.assertNotEqual(second_bytes, first_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()

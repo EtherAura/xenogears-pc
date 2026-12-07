@@ -3919,6 +3919,16 @@ msgctxt "key"
 msgid "Delete"
 msgstr "Suppr"
 
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Enter"
+msgstr "Entrée"
+
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Esc"
+msgstr "Échap"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "Signet supprimé"

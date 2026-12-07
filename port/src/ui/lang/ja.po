@@ -3730,6 +3730,16 @@ msgctxt "key"
 msgid "Delete"
 msgstr "Deleteキー"
 
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Enter"
+msgstr "Enterキー"
+
+#: port/src/ui/menu.cpp
+msgctxt "key"
+msgid "Esc"
+msgstr "Escキー"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "ブックマークを削除しました"
