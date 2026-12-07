@@ -370,6 +370,73 @@ static int checkVictoryExpCutoff(u32 remaining, u8 expectedLevel, u32 expectedRe
     CHECK(second->m4E_MaxHP == 140);
     return 0;
 }
+
+/* At level 99 (and ether level 99) the award still adds to the totals, but
+ * the gains are zeroed before the next-level counters, so no level-up runs.
+ * party[1] at 98/98 is the control: its counters still drop. Run first with
+ * capped counters of 1000: a missing cap then drops one to 990 without
+ * growth. Only then try 5, where a missing cap would level past 99. */
+static int checkVictoryExpLevel99(u32 cappedCounter) {
+    GameState victoryState = {0};
+    BattleBss_800CCCE8 victoryEntities = {0};
+    /* Zeroed growth, so a regressed level-up reads this fixture rather than
+     * whatever pLevelUpData held before. */
+    sLevelUpData growth = {0};
+    const u8 slots[] = {0, 1, 0xff};
+    sLevelUpData* savedGrowth = pLevelUpData;
+
+    /* Two active members split 40 EXP: 20 each, 10 regular and 10 ether. */
+    victoryEntities.m5F9C_experience = 40;
+    for (int i = 0; i < 2; ++i) {
+        sBattleEntity* entity = &victoryEntities.m0_entities[i];
+        entity->m0_base.m56_battleCommandLoadout = i;
+        entity->m158_expShares[0] = 1;
+        entity->m158_expShares[1] = 1;
+    }
+    /* Keep reserve growth out of the case. */
+    for (int i = 0; i < 11; ++i) {
+        GameStateCharacter* record = &victoryState.m26C_party[i];
+        record->m56_battleCommandLoadout = i;
+        record->m44_expToNextLevel = 1000;
+        record->m48_expToNextLevel2 = 1000;
+    }
+    GameStateCharacter* capped = &victoryState.m26C_party[0];
+    GameStateCharacter* control = &victoryState.m26C_party[1];
+    capped->m62_Level = 99;
+    capped->m63_Level2 = 99;
+    capped->m3C_experience = 1000;
+    capped->m40_experience2 = 2000;
+    capped->m44_expToNextLevel = cappedCounter;
+    capped->m48_expToNextLevel2 = cappedCounter;
+    control->m62_Level = 98;
+    control->m63_Level2 = 98;
+    for (int i = 0; i < 2; ++i) {
+        victoryEntities.m0_entities[i].m0_base.m62_Level = victoryState.m26C_party[i].m62_Level;
+        victoryEntities.m0_entities[i].m0_base.m63_Level2 = victoryState.m26C_party[i].m63_Level2;
+    }
+
+    pLevelUpData = &growth;
+    distributeTestVictoryExp(&victoryState, &victoryEntities, slots);
+    pLevelUpData = savedGrowth;
+
+    if (cappedCounter == 1000) {
+        /* The precheck's own lines: a missing cap stops the run here. */
+        CHECK(capped->m44_expToNextLevel == 1000);
+        CHECK(capped->m48_expToNextLevel2 == 1000);
+    }
+    CHECK(victoryState.m22B6_gameFlags == 0);
+    CHECK(capped->m3C_experience == 1010);
+    CHECK(capped->m40_experience2 == 2010);
+    CHECK(capped->m44_expToNextLevel == cappedCounter);
+    CHECK(capped->m48_expToNextLevel2 == cappedCounter);
+    CHECK(capped->m62_Level == 99);
+    CHECK(capped->m63_Level2 == 99);
+    CHECK(control->m44_expToNextLevel == 990);
+    CHECK(control->m48_expToNextLevel2 == 990);
+    CHECK(control->m62_Level == 98);
+    CHECK(control->m63_Level2 == 98);
+    return 0;
+}
 #endif
 
 static int checkFullInventoryAward(void) {
@@ -649,6 +716,9 @@ int main(int argc, char** argv) {
         rate("XG_SCRIPTED_EXP_MULTIPLIER", 100);
         if (checkVictoryExpCutoff(6, 5, 1, 100)) return 1;
         if (checkVictoryExpCutoff(5, 6, 30, 102)) return 1;
+        /* Precheck first: a missing cap fails here before the 5 case. */
+        if (checkVictoryExpLevel99(1000)) return 1;
+        if (checkVictoryExpLevel99(5)) return 1;
         /* Control: no penalty, 122 shared whole (reserve 122/3*3/4). */
         if (checkVictoryExpPenalty(0, 122, 61, 61, 30, 30)) return 1;
         /* 122 - 122/4*2 = 62; exp*2/4 first would leave 61 and +30. */

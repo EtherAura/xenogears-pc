@@ -446,7 +446,59 @@ static void captureRightTrigger(int cross, int r2, SDL_JoystickID id, const char
     }
 }
 
-static int captureGamepadProfile(int cross, int r2 = -1, char** motions = nullptr) {
+static bool bindingsAre(const int expected[2][PAD_BUTTONS]) {
+    bool match = true;
+    for (int profile = 0; profile < 2; profile++) {
+        padSelectProfile(profile);
+        for (int b = 0; b < PAD_BUTTONS; b++) {
+            if (padGamepadInput(b) != expected[profile][b]) match = false;
+        }
+    }
+    padSelectProfile(0);
+    return match;
+}
+
+static void captureOtherDevice(int cross, const SDL_JoystickID ids[2], bool distinctProfiles,
+                               const int original[2][PAD_BUTTONS]) {
+    menu::startCapture(true, cross, 0);
+    printf("op\top=other-open\tdistinctProfiles=%d\topened=%d\tcrossWasSouth=%d\n",
+           distinctProfiles, menu::capturing(), original[0][cross] == SDL_GAMEPAD_BUTTON_SOUTH);
+    const std::string originalIni = iniBytes();
+
+    SDL_Event press = {};
+    press.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    press.gbutton.which = ids[1];
+    press.gbutton.button = SDL_GAMEPAD_BUTTON_MISC1;
+    bool consumed = menu::captureEvent(&press);
+    bool active = menu::capturing();
+    printf("op\top=other-button\tconsumed=%d\tactive=%d\tbindingsMatch=%d\tiniUnchanged=%d\n",
+           consumed, active, bindingsAre(original), iniBytes() == originalIni);
+
+    SDL_Event motion = {};
+    motion.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    motion.gaxis.which = ids[1];
+    motion.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    motion.gaxis.value = 24000;
+    consumed = menu::captureEvent(&motion);
+    active = menu::capturing();
+    printf("op\top=other-trigger\tconsumed=%d\tactive=%d\tbindingsMatch=%d\tiniUnchanged=%d\n",
+           consumed, active, bindingsAre(original), iniBytes() == originalIni);
+
+    press.gbutton.which = ids[0];
+    consumed = menu::captureEvent(&press);
+    active = menu::capturing();
+    int expected[2][PAD_BUTTONS];
+    for (int profile = 0; profile < 2; profile++) {
+        for (int b = 0; b < PAD_BUTTONS; b++) expected[profile][b] = original[profile][b];
+    }
+    expected[0][cross] = SDL_GAMEPAD_BUTTON_MISC1;
+    padSelectProfile(0);
+    const bool crossIsMisc1 = padGamepadInput(cross) == SDL_GAMEPAD_BUTTON_MISC1;
+    printf("op\top=owner-button\tconsumed=%d\tactive=%d\tcrossIsMisc1=%d\tbindingsMatch=%d\n",
+           consumed, active, crossIsMisc1, bindingsAre(expected));
+}
+
+static int captureGamepadProfile(int cross, int r2 = -1, char** motions = nullptr, bool otherDevice = false) {
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "gamepad capture: SDL_Init: %s\n", SDL_GetError());
         return 2;
@@ -483,6 +535,11 @@ static int captureGamepadProfile(int cross, int r2 = -1, char** motions = nullpt
         for (int b = 0; b < PAD_BUTTONS; b++) original[profile][b] = padGamepadInput(b);
     }
     padSelectProfile(0);
+    if (otherDevice) {
+        captureOtherDevice(cross, ids, distinctProfiles, original);
+        SDL_Quit();
+        return 0;
+    }
     if (r2 >= 0) {
         captureRightTrigger(cross, r2, ids[0], guids[0], distinctProfiles, original, motions);
         SDL_Quit();
@@ -536,6 +593,12 @@ int main(int argc, char** argv) {
     }
     if (argc == 2 && strcmp(argv[1], "gamepad-profile-switch") == 0) {
         const int result = captureGamepadProfile(cross);
+        stubsOut();
+        return result;
+    }
+    if (argc == 5 && strcmp(argv[1], "gamepad-other-device") == 0 && strcmp(argv[2], "other-button") == 0
+        && strcmp(argv[3], "other-trigger") == 0 && strcmp(argv[4], "owner-button") == 0) {
+        const int result = captureGamepadProfile(cross, -1, nullptr, true);
         stubsOut();
         return result;
     }
@@ -1015,6 +1078,21 @@ def capture_checks(exe: Path, work: Path, check) -> None:
               "othersUnchanged", "secondUnchanged") == (1, 0, 1, 1, 1, 1),
           "capture: profile 0's Misc 1 press is consumed and closes the bind prompt, "
           "changing only profile 0's Cross from South to Misc 1", str(switched))
+
+    other_ini = work / "capture-other.ini"
+    other_ini.write_bytes(b"# other-device capture fixture\n")
+    other_open, other_button, other_trigger, owner = play(
+        exe, other_ini, ["gamepad-other-device", "other-button", "other-trigger", "owner-button"], "capture")
+    check(num(other_open, "distinctProfiles", "opened", "crossWasSouth") == (1, 1, 1),
+          "capture: two virtual gamepads have distinct profiles and Cross capture opens on profile 0",
+          str(other_open))
+    for frame, label in ((other_button, "Misc 1 press"), (other_trigger, "right trigger at 24000")):
+        check(num(frame, "consumed", "active", "bindingsMatch", "iniUnchanged") == (1, 1, 1, 1),
+              f"capture: the second pad's {label} is consumed but keeps profile 0's prompt open, "
+              "leaving both profiles' bindings and the INI unchanged", str(frame))
+    check(num(owner, "consumed", "active", "crossIsMisc1", "bindingsMatch") == (1, 0, 1, 1),
+          "capture: the owning pad's Misc 1 press is consumed and closes the prompt, changing only "
+          "profile 0's Cross to Misc 1", str(owner))
 
     trigger_ini = work / "capture-trigger.ini"
     trigger_ini.write_bytes(b"# right-trigger capture fixture\n")
