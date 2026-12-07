@@ -109,6 +109,65 @@ class ByteRangeTests(unittest.TestCase):
         self.assertEqual(match.split()[:2], ["OK", "equal_func"])
         self.assertEqual(summary.split()[0], "1/2")
 
+    def test_default_mode_skips_non_matching_marker(self):
+        base = 0x80010000
+        rows = [
+            "Symbol table '.symtab' contains 4 entries:",
+            "   Num:    Value  Size Type    Bind   Vis      Ndx Name",
+            "     0: 00000000     0 NOTYPE  LOCAL  DEFAULT  UND ",
+            f"     1: {base + 4:08x}     4 FUNC    GLOBAL DEFAULT    1 c_func",
+            f"     2: {base:08x}     4 FUNC    GLOBAL DEFAULT    1 asm_func",
+        ]
+        marker = f"     3: {base:08x}     0 OBJECT  GLOBAL DEFAULT    1 asm_func.NON_MATCHING"
+        cases = (("marker", True), ("no marker", False))
+        for case, marked in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory(dir=funcdiff.ROOT) as directory:
+                root = Path(directory)
+                config = root / "config" / "us"
+                config.mkdir(parents=True)
+                (config / "disc.yaml").write_text(f"files:\n  - name: sample\n    vram: {base:#x}\n")
+                for folder, payload in (("disc", b"abcdefgh"), ("build", b"Abcdefgh")):
+                    image_dir = root / folder / "us"
+                    image_dir.mkdir(parents=True)
+                    (image_dir / "sample.bin").write_bytes(payload)
+
+                elf = root / "build" / "us" / "sample.elf"
+                readelf_out = "\n".join(rows + [marker] if marked else rows) + "\n"
+                readelf_calls = []
+
+                def fake_run(cmd, *args, **kwargs):
+                    # Only the readelf call is synthetic; anything else would
+                    # be a real tool run and fails the test.
+                    if cmd[0] != f"{funcdiff.TC}readelf":
+                        raise AssertionError(f"unexpected subprocess.run {cmd!r}")
+                    readelf_calls.append(cmd)
+                    return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=readelf_out)
+
+                output = io.StringIO()
+                with (
+                    patch.object(funcdiff, "ROOT", root),
+                    patch.object(funcdiff.sys, "argv", ["funcdiff.py", "us", "sample"]),
+                    patch.object(funcdiff.subprocess, "run", side_effect=fake_run),
+                    patch.object(funcdiff, "disasm", return_value=[]) as disasm,
+                    redirect_stdout(output),
+                ):
+                    result = funcdiff.main()
+
+                self.assertEqual(readelf_calls, [[f"{funcdiff.TC}readelf", "-sW", str(elf)]])
+                lines = output.getvalue().splitlines()
+                ok_row = f"OK   c_func (0x4 bytes at {base + 4:#010x})"
+                if marked:
+                    self.assertEqual(result, 0)
+                    self.assertEqual(lines, [ok_row, "1/1 C functions match retail"])
+                    self.assertFalse(any("asm_func" in line for line in lines), lines)
+                    self.assertEqual(disasm.call_args_list, [])
+                else:
+                    self.assertEqual(result, 1)
+                    self.assertEqual(lines[0], f"DIFF asm_func (0x4 bytes at {base:#010x})")
+                    self.assertIn(ok_row, lines)
+                    self.assertEqual(lines[-1], "1/2 C functions match retail")
+                    self.assertEqual(disasm.call_args_list, [call(b"abcd", base), call(b"Abcd", base)])
+
     def test_explicit_matching_symbol(self):
         base = 0x80010000
         symbols = {"different_func": (base, 4), "equal_func": (base + 4, 4)}
