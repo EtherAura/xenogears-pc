@@ -466,6 +466,55 @@ class BssAddressTests(unittest.TestCase):
                 self.assertEqual(script.read_text(), pinned)
                 write_text.assert_not_called()
 
+    def test_main_bss_pinning_is_region_specific(self):
+        with tempfile.TemporaryDirectory(dir=configure.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config"
+            vram = {"us": "0x80051000", "jp": "0x80052340"}
+            unpinned = "SECTIONS\n{\n    .main_bss (NOLOAD) : {}\n    unrelated = 0x2000;\n}\n"
+            expected = {
+                ver: f"SECTIONS\n{{\n    .main_bss {vram[ver]} (NOLOAD) : {{}}\n    unrelated = 0x2000;\n}}\n"
+                for ver in ("us", "jp")
+            }
+            for ver in ("us", "jp"):
+                (config / ver).mkdir(parents=True)
+                (config / ver / "disc.yaml").write_text(
+                    f"files:\n  - name: main\n    sha1: {'0' * 40}\n"
+                )
+                (config / ver / "main.yaml").write_text(
+                    "segments:\n"
+                    "  - name: main\n"
+                    "    subsegments:\n"
+                    f"      - {{type: bss, vram: {vram[ver]}}}\n"
+                    "      - {type: .bss, vram: 0x80070000}\n"
+                )
+                script = root / "linker" / ver / "main.ld"
+                script.parent.mkdir(parents=True)
+                script.write_text(unpinned)
+            us_script = root / "linker" / "us" / "main.ld"
+            jp_script = root / "linker" / "jp" / "main.ld"
+
+            with (
+                patch.object(configure, "ROOT", root),
+                patch.object(configure, "CONFIG", config),
+            ):
+                modules = {ver: configure.load_modules(ver) for ver in ("us", "jp")}
+                for ver, mods in modules.items():
+                    self.assertEqual([m.name for m in mods], ["main"])
+                    self.assertEqual(mods[0].version, ver)
+                    self.assertEqual(mods[0].config, config / ver / "main.yaml")
+                    self.assertEqual(mods[0].linker_script, f"linker/{ver}/main.ld")
+                us, jp = modules["us"][0], modules["jp"][0]
+
+                configure.fix_bss_address(us)
+                self.assertEqual(us_script.read_text(), expected["us"])
+                self.assertEqual(jp_script.read_text(), unpinned)
+                us_after = us_script.read_bytes()
+
+                configure.fix_bss_address(jp)
+                self.assertEqual(jp_script.read_text(), expected["jp"])
+                self.assertEqual(us_script.read_bytes(), us_after)
+
 
 class PadImageTests(unittest.TestCase):
     def test_short_image_padding(self):

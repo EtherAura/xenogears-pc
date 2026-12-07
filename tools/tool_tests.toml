@@ -644,6 +644,16 @@ private = true
 # ---- run by nothing here ---------------------------------------------------------------------------------------
 
 [[test]]
+file = "check_mali_shaders.py"
+run = "gate:mali-shaders"
+private = true
+
+[[test]]
+file = "test_check_mali_shaders.py"
+run = "tool-tests"
+private = true
+
+[[test]]
 file = "check_android_alignment.py"
 run = "waived"
 why = """a release step's check, not a test: tools/build_android.sh runs it on every APK it builds; \

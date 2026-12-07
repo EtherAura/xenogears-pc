@@ -43,6 +43,10 @@
 #               build $XG_TEST_BUILD (default build/pc/gates, configured on
 #               first use: US Release with extras; never the user's launcher
 #               build/pc/release); skipped when an explicit one is missing
+#   mali-shaders every shader module of the port-tests build that Mali can
+#               use, compiled by Arm's Mali Offline Compiler for twelve Mali
+#               GPUs (tools/check_mali_shaders.py, xg-th6ej); skipped without
+#               malioc (Arm Performance Studio: XG_MALIOC or work/tools)
 #   uninit      possibly uninitialised locals in the game C (clang and gcc -O2,
 #               US+JP): each gets a PC fix or a reason in tools/uninit_allow.txt
 #   scratchpad  PS1 scratchpad addresses (0x1F800000-0x1F800FFF) in C only
@@ -551,6 +555,8 @@ if [ "$TESTS" = 1 ]; then
     else
         skip port-tests "$(no_build "$TEST_BUILD")"
     fi
+    # The shader modules port-tests' build made, through Arm's Mali compiler (xg-th6ej).
+    private_gate mali-shaders "$PY" tools/check_mali_shaders.py --shaders "$TEST_BUILD/gpu_shaders"
     # Share only the compiled objects between matching build profiles. The
     # package checks keep their own staging/fixture outputs and can run alone.
     deb_dev_build=()

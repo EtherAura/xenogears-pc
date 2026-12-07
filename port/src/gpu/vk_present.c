@@ -1667,8 +1667,22 @@ static void recordOutputPass(VkCommandBuffer cmd, VkImageView target, VkDescript
     vkCmdEndRendering(cmd);
 }
 
-/* Final presentation, after overlays and shaders have been composed in SDR. */
+/* Final presentation, after overlays and shaders have been composed in SDR.
+ *
+ * The full barrier first (xg-1r9s4): the image barrier below is all the
+ * specification asks for, but on the Pixel 10 Pro XL's PowerVR DXT-48-1536
+ * (December 2026 driver) the present pass and this pass then sometimes took
+ * each other's render area whenever upscaled tile-image passes had run before
+ * them in the frame: a third of the frames at 4x showed only the picture's
+ * first 1080 columns (the swapchain image's width), the rest black, or this
+ * pass wrote only the swapchain image's first 1080 rows. A barrier over all
+ * stages ends it (0 of about 480 recorded frames); one with the raster stages
+ * only does not. It is one barrier per presented frame, measured at 4x as no
+ * more late frames. Every device takes it: a tiler that starts a pass's
+ * geometry early is not PowerVR's alone, and nothing it orders changes a
+ * pixel. */
 static void recordOutput(VkCommandBuffer cmd, VkImageView target, int tw, int th, int hdr, int highlights) {
+    fullBarrier(cmd);
     imageBarrier(cmd, vk.rotImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
