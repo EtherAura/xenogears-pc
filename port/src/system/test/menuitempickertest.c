@@ -313,6 +313,59 @@ static int runSkillsSwitch(void) {
     return checkSkillRows(&skills, 1);
 }
 
+/* Unlearned on-foot deathblows: 50% shows the percentage bar, 49% stays hidden. */
+static int runSkillsThreshold(void) {
+    enum { SHOWN_ROW = 2, HIDDEN_ROW = 3, BAR_X = 0xD4, BAR_AT_50 = 27 };
+    static MenuStatTable requirements[11];
+    static MenuContext_438 skills;
+    static MenuContext_330 skillData;
+    char rowDetail[64];
+
+    memset(&gameState, 0, sizeof(gameState));
+    memset(requirements, 0, sizeof(requirements));
+    memset(&skills, 0, sizeof(skills));
+    memset(&skillData, 0, sizeof(skillData));
+    /* Every per-row flag must be written by the page setup, not left over. */
+    memset(skills.m2596_enabled, 0xFF, sizeof(skills.m2596_enabled));
+    memset(skills.m25A3_showBar, 0xFF, sizeof(skills.m25A3_showBar));
+    memset(skills.m257C_glyphCount, 0xFF, sizeof(skills.m257C_glyphCount));
+    memset(skills.m25B0_barOddOrEven, 0xFF, sizeof(skills.m25B0_barOddOrEven));
+    skills.m2578_skillRequirements = requirements;
+    drawFlags = (MenuContext_33C){ .m30_partyMemberId = { CONTROL_ID, 0xFF, TARGET_ID } };
+    menu = (MenuContext){ .m330_itemData = &skillData, .m33C_drawFlags = &drawFlags, .m438_skillMenu = &skills };
+    gameState.m16C0_abilities[TARGET_ID].m0_unlockedAbilitiesBitField[0] = 0;
+    gameState.m26C_party[TARGET_ID].m90_deathblowProgress[0] = 50;
+    requirements[TARGET_ID].m0_requirements[SHOWN_ROW][0] = 100;
+    requirements[TARGET_ID].m0_requirements[HIDDEN_ROW][0] = 101;
+    memset(skillComboGlyphs, 0xFF, sizeof(skillComboGlyphs));
+    for (int row = 0; row < SKILL_ROWS; row++) {
+        menu2BitmaskMsbFirst[row] = 0x8000u >> row;
+        skillComboGlyphs[row * COMBO_WIDTH] = row + 1;
+    }
+
+    scenario = "Skills threshold, 50% row (slot 2, ID 5)";
+    setupSkillMenuPage(TARGET_SLOT);
+    CHECK(skills.m2596_enabled[SHOWN_ROW] == 1);
+    CHECK(skills.m25A3_showBar[SHOWN_ROW] == 1);
+    CHECK(skills.m257C_glyphCount[SHOWN_ROW] == 0);
+    CHECK(skills.m25B0_barOddOrEven[SHOWN_ROW] == 0);
+    CHECK(skills.m21D0_bars[SHOWN_ROW][0].x0 == BAR_X);
+    CHECK(skills.m21D0_bars[SHOWN_ROW][0].x1 == BAR_X + BAR_AT_50);
+    CHECK(skills.m21D0_bars[SHOWN_ROW][0].x3 == BAR_X + BAR_AT_50);
+    for (int row = 0; row < SKILL_ROWS; row++) {
+        if (row == SHOWN_ROW) {
+            continue;
+        }
+        snprintf(rowDetail, sizeof(rowDetail), "Skills threshold, hidden row %d (49%% at row 3)", row);
+        scenario = rowDetail;
+        CHECK(skills.m2596_enabled[row] == 0);
+        CHECK(skills.m25A3_showBar[row] == 0);
+        CHECK(skills.m257C_glyphCount[row] == 0);
+    }
+    scenario = "Skills threshold";
+    return 0;
+}
+
 static int runStatusSwitch(void) {
     static MenuWeaponStats weapons[] = { [1] = { .mC_power = 9 }, [2] = { .mC_power = 2 } };
     static MenuAccessoryStats accessories[1];
@@ -451,7 +504,7 @@ int main(void) {
     if (runPicker("wounded recipient cancel", cancel, sizeof(cancel), WOUNDED_HP, WOUNDED_HP, 0, ITEM_ID, 1) ||
         runPicker("last item confirm", confirm, sizeof(confirm), WOUNDED_HP, 90, 1u << TARGET_SLOT, 0, 0) ||
         runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1) ||
-        runSkillsSwitch() || runItemList() ||
+        runSkillsSwitch() || runSkillsThreshold() || runItemList() ||
         runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },
                           (const u8[]){ 7, 42, 0 }, (const u8[]){ 1, 1, 0 }) ||
         runItemQuantities("Item quantities across a hole", (const u8[]){ 29, 0, 20 },
