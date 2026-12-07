@@ -96,6 +96,37 @@ class ApplyNamesTests(unittest.TestCase):
             self.assertEqual(selected.read_bytes(), expected)
             self.assertEqual(stdout.getvalue(), "src/boundary/fixture.c: renamed\n")
 
+    def test_explicit_jp_file_uses_jp_symbols(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            us_symbols = root / "config" / "us" / "symbols" / "region.txt"
+            jp_symbols = root / "config" / "jp" / "symbols" / "region.txt"
+            us_original = b"FixtureUsAction = 0x81DE5670; // type:func\n"
+            jp_original = b"FixtureJpAction = 0x81DE5670; // type:func\n"
+            for symbols, text in ((us_symbols, us_original), (jp_symbols, jp_original)):
+                symbols.parent.mkdir(parents=True)
+                symbols.write_bytes(text)
+
+            selected = root / "src" / "region" / "fixture.c"
+            selected.parent.mkdir(parents=True)
+            selected.write_bytes(b"void call_region(void) { func_81DE5670(); }\n")
+
+            stdout = io.StringIO()
+            argv = ["apply_names.py", "jp", "region", str(selected)]
+            with (
+                patch.object(apply_names, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(stdout),
+            ):
+                apply_names.main()
+
+            self.assertEqual(
+                selected.read_bytes(), b"void call_region(void) { FixtureJpAction(); }\n",
+            )
+            self.assertEqual(stdout.getvalue(), "src/region/fixture.c: renamed\n")
+            self.assertEqual(us_symbols.read_bytes(), us_original)
+            self.assertEqual(jp_symbols.read_bytes(), jp_original)
+
 
 class MapVersionsTests(unittest.TestCase):
     def test_handwritten_destination_names_win(self):
