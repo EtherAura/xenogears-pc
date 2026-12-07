@@ -12841,8 +12841,8 @@ msgstr "设置模式"
 msgid "Simple"
 msgstr "简易"
 
-msgid "The saved shader preset's file is missing from the shader folder."
-msgstr "着色器文件夹中缺少已保存的着色器预设文件。"
+msgid "The saved slang preset's file is missing from the shader folder."
+msgstr "着色器文件夹中缺少已保存的 slang 预设文件。"
 
 msgid "Modify slang preset"
 msgstr "修改 slang 预设"

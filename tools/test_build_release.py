@@ -130,6 +130,70 @@ class ReleaseTests(unittest.TestCase):
                 self.assertNotEqual(updated_python, python)
                 self.assertEqual((updated_ubuntu, updated_mingw), (ubuntu, mingw))
 
+    ANDROID_PIP_NAMES = ("pip_floor", "pip_wheel_url", "pip_wheel_sha")
+
+    @classmethod
+    def android_pip_bootstrap(cls, script):
+        """Read the Android script's pip declarations as data: each a single plain top-level assignment."""
+        found = {}
+        for line in script.splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name in cls.ANDROID_PIP_NAMES:
+                if name in found:
+                    raise ValueError(f"{name} is assigned more than once")
+                if not value or any(c in value for c in "\"'$`;# \t\\"):
+                    raise ValueError(f"{name} has no plain literal value: {value!r}")
+                found[name] = value
+        missing = [name for name in cls.ANDROID_PIP_NAMES if name not in found]
+        if missing:
+            raise ValueError(f"missing declarations: {', '.join(missing)}")
+        return found
+
+    @staticmethod
+    def pip_bootstrap_drift(android):
+        """Fields where the Android bootstrap differs from the desktop constants (empty when in step)."""
+        drift = []
+        if android["pip_floor"] != ".".join(map(str, release.PIP_FLOOR)):
+            drift.append("floor")
+        if android["pip_wheel_url"] != release.PIP_WHEEL_URL:
+            drift.append("url")
+        if android["pip_wheel_sha"] != release.PIP_WHEEL_SHA256:
+            drift.append("sha256")
+        return drift
+
+    def test_android_and_desktop_share_the_pip_bootstrap(self):
+        script = (packaging / "build-android-release.sh").read_text()
+        android = self.android_pip_bootstrap(script)
+        self.assertEqual(self.pip_bootstrap_drift(android), [])
+
+        # The issue's floor is a lower bound; a later pinned release may raise it.
+        self.assertGreaterEqual(release.PIP_FLOOR, (26, 2, 2))
+        self.assertEqual(len(release.PIP_FLOOR), 3)
+        self.assertRegex(release.PIP_WHEEL_SHA256, r"\A[0-9a-f]{64}\Z")
+        self.assertRegex(release.PIP_WHEEL_URL, r"\Ahttps://files\.pythonhosted\.org/packages/\S+\.whl\Z")
+        wheel_version = release.PIP_WHEEL_URL.rsplit("/", 1)[1].split("-")[1]
+        self.assertGreaterEqual(tuple(map(int, wheel_version.split("."))), release.PIP_FLOOR,
+                                "the pinned wheel must itself satisfy the floor")
+
+        # Harmless in-memory drift of one field at a time is caught; the real script is untouched.
+        drifted = {"pip_floor": ("floor", "26.2.1"), "pip_wheel_url": ("url", android["pip_wheel_url"] + ".old"),
+                   "pip_wheel_sha": ("sha256", "0" * 64)}
+        for name, (field, value) in drifted.items():
+            with self.subTest(drift=name):
+                line = f"{name}={android[name]}"
+                self.assertEqual(script.count(line), 1)
+                self.assertEqual(self.pip_bootstrap_drift(
+                    self.android_pip_bootstrap(script.replace(line, f"{name}={value}"))), [field])
+        for name in self.ANDROID_PIP_NAMES:
+            line = f"{name}={android[name]}"
+            for case, text in (("missing", script.replace(line, "")),
+                               ("commented", script.replace(line, f"# {line}")),
+                               ("empty", script.replace(line, f"{name}=")),
+                               ("indirect", script.replace(line, f"{name}=$other")),
+                               ("duplicate", script.replace(line, f"{line}\n{name}=other"))):
+                with self.subTest(name=name, case=case), self.assertRaises(ValueError):
+                    self.android_pip_bootstrap(text)
+
     def test_integrator_version_and_offline_dispatch(self):
         argv = ["build-release.sh", "--discs", "player discs", "--cache", "cache",
                 "--version", "2026.11.0", "--out", "out"]

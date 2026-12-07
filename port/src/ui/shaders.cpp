@@ -645,7 +645,7 @@ void recommendedRow(bool available) {
     savedShaderDeleteDialog(deleteName);
     if (savedFileMissing) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
-        textLines(N_("The saved shader preset's file is missing from the shader folder."));
+        textLines(N_("The saved slang preset's file is missing from the shader folder."));
         ImGui::PopStyleColor();
     }
     if (inUse >= 0) hint("%s", tr(recommendedShader(inUse).about));

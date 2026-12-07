@@ -13980,8 +13980,8 @@ msgstr "Режим настроек"
 msgid "Simple"
 msgstr "Простой"
 
-msgid "The saved shader preset's file is missing from the shader folder."
-msgstr "Файл сохранённого пресета шейдера отсутствует в папке шейдеров."
+msgid "The saved slang preset's file is missing from the shader folder."
+msgstr "Файл сохранённого пресета slang отсутствует в папке шейдеров."
 
 msgid "Modify slang preset"
 msgstr "Изменить пресет slang"
@@ -14002,7 +14002,7 @@ msgid "Could not write the slang preset to the settings file."
 msgstr "Не удалось записать пресет slang в файл настроек."
 
 msgid "Delete this saved slang preset? The shader folder stays unchanged."
-msgstr "Удалить эту сохранённую предустановку slang? Папка шейдеров останется без изменений."
+msgstr "Удалить этот сохранённый пресет slang? Папка шейдеров останется без изменений."
 
 msgid "Could not delete the saved slang preset."
-msgstr "Не удалось удалить сохранённую предустановку slang."
+msgstr "Не удалось удалить сохранённый пресет slang."

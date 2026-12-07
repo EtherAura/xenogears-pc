@@ -14188,8 +14188,8 @@ msgstr "Modalità impostazioni"
 msgid "Simple"
 msgstr "Semplice"
 
-msgid "The saved shader preset's file is missing from the shader folder."
-msgstr "Il file della preimpostazione salvata manca dalla cartella degli shader."
+msgid "The saved slang preset's file is missing from the shader folder."
+msgstr "Il file del preset slang salvato manca dalla cartella degli shader."
 
 msgid "Modify slang preset"
 msgstr "Modifica preset slang"
@@ -14210,7 +14210,7 @@ msgid "Could not write the slang preset to the settings file."
 msgstr "Impossibile scrivere il preset slang nel file delle impostazioni."
 
 msgid "Delete this saved slang preset? The shader folder stays unchanged."
-msgstr "Eliminare questa preimpostazione slang salvata? La cartella degli shader rimane invariata."
+msgstr "Eliminare questo preset slang salvato? La cartella degli shader rimane invariata."
 
 msgid "Could not delete the saved slang preset."
-msgstr "Impossibile eliminare la preimpostazione slang salvata."
+msgstr "Impossibile eliminare il preset slang salvato."

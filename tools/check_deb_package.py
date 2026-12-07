@@ -321,6 +321,32 @@ def matches_architecture(parsed: str | None, configured: str | None) -> bool:
     return bool(parsed) and parsed == configured
 
 
+def depends_names(field: str) -> list[str]:
+    r"""The package names of a control Depends field, each without its parenthesised version.
+
+    >>> names = depends_names(control_fields(" Depends: libc6 (>= 2.38), libvulkan1, libsdl3-0\n").get("Depends", ""))
+    >>> names
+    ['libc6', 'libvulkan1', 'libsdl3-0']
+    >>> depends_on_vulkan(names), "libc6" in names, "libc6 (>= 2.38)" in names
+    (True, True, False)
+    >>> names = depends_names(control_fields(" Depends: libvulkan1 (>= 1.3)\n").get("Depends", ""))
+    >>> names, depends_on_vulkan(names)
+    (['libvulkan1'], True)
+    >>> names = depends_names(control_fields(" Package: example\n").get("Depends", ""))
+    >>> names, depends_on_vulkan(names)
+    ([], False)
+    >>> names = depends_names(control_fields(" Depends: libvulkan1-dev, libvulkan10\n").get("Depends", ""))
+    >>> names, depends_on_vulkan(names)
+    (['libvulkan1-dev', 'libvulkan10'], False)
+    """
+    return [d.split("(")[0].strip() for d in field.split(",") if d.strip()]
+
+
+def depends_on_vulkan(names: list[str]) -> bool:
+    """Whether the parsed Depends names include libvulkan1 exactly (check_package's Vulkan check)."""
+    return "libvulkan1" in names
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--ver", choices=("us", "jp"), default="us")
@@ -421,8 +447,8 @@ def check_package(build: Path, output: Path, args: argparse.Namespace, package_v
         check(control.get("Version") == version, f"Version: {control.get('Version')}")
         check(matches_architecture(control.get("Architecture"), cpack.get("CPACK_DEBIAN_PACKAGE_ARCHITECTURE")),
               f"Architecture: {control.get('Architecture')}")
-        depends = [d.split("(")[0].strip() for d in control.get("Depends", "").split(",") if d.strip()]
-        check("libvulkan1" in depends, f"Depends: {control.get('Depends')}")
+        depends = depends_names(control.get("Depends", ""))
+        check(depends_on_vulkan(depends), f"Depends: {control.get('Depends')}")
         if cmake_sets(build / "CMakeCache.txt").get("XG_UPDATER") == "ON":
             check("libcurl4t64" in re.split(r"[,\s|]+", control.get("Recommends", "")),
                   f"Recommends: {control.get('Recommends')}")

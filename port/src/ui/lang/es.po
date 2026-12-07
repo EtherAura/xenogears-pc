@@ -14169,8 +14169,8 @@ msgstr "Modo de ajustes"
 msgid "Simple"
 msgstr "Simple"
 
-msgid "The saved shader preset's file is missing from the shader folder."
-msgstr "Falta el archivo del preajuste de sombreado guardado en la carpeta de sombreadores."
+msgid "The saved slang preset's file is missing from the shader folder."
+msgstr "Falta el archivo del preajuste slang guardado en la carpeta de shaders."
 
 msgid "Modify slang preset"
 msgstr "Modificar preajuste slang"
@@ -14182,7 +14182,7 @@ msgid "Save slang preset"
 msgstr "Guardar preajuste slang"
 
 msgid "Name this slang preset. It is saved in the port's settings, leaving the shader folder unchanged."
-msgstr "Ponle un nombre a este preajuste slang. Se guarda en los ajustes de la adaptación y la carpeta de sombreadores se mantiene intacta."
+msgstr "Ponle un nombre a este preajuste slang. Se guarda en los ajustes de la adaptación y la carpeta de shaders se mantiene intacta."
 
 msgid "Could not save the slang preset. Enter a valid name that is not already in use."
 msgstr "No se pudo guardar el preajuste slang. Introduce un nombre válido que no esté en uso."
@@ -14191,7 +14191,7 @@ msgid "Could not write the slang preset to the settings file."
 msgstr "No se pudo escribir el preajuste slang en el archivo de ajustes."
 
 msgid "Delete this saved slang preset? The shader folder stays unchanged."
-msgstr "¿Eliminar este preajuste slang guardado? La carpeta de sombreadores no se modificará."
+msgstr "¿Eliminar este preajuste slang guardado? La carpeta de shaders no se modificará."
 
 msgid "Could not delete the saved slang preset."
 msgstr "No se pudo eliminar el preajuste slang guardado."

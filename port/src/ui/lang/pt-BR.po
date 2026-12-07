@@ -14054,8 +14054,8 @@ msgstr "Modo de configurações"
 msgid "Simple"
 msgstr "Simples"
 
-msgid "The saved shader preset's file is missing from the shader folder."
-msgstr "O arquivo da predefinição de shader salva não está na pasta de shaders."
+msgid "The saved slang preset's file is missing from the shader folder."
+msgstr "O arquivo da predefinição slang salva não está na pasta de shaders."
 
 msgid "Modify slang preset"
 msgstr "Modificar predefinição slang"

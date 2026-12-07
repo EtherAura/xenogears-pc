@@ -13005,8 +13005,8 @@ msgstr "設定モード"
 msgid "Simple"
 msgstr "シンプル"
 
-msgid "The saved shader preset's file is missing from the shader folder."
-msgstr "保存したシェーダープリセットのファイルがシェーダーフォルダーにありません。"
+msgid "The saved slang preset's file is missing from the shader folder."
+msgstr "保存したslangプリセットのファイルがシェーダーフォルダーにありません。"
 
 msgid "Modify slang preset"
 msgstr "slangプリセットを変更"

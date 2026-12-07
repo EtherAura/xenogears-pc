@@ -24,7 +24,13 @@ A build of the executable with both engines (-DXG_ENGINE=both) holds two
 sets, one per engine: the Original's in BUILD/link-tables and the Enhanced's in
 BUILD/enhanced/link-tables, the build of that engine inside it. Give BUILD:
 both are gathered, each as its own configuration. A build of one engine gives
-its one set.
+its one set. The US build of both engines that also enables XG_BOTH_RELEASES
+(the executable of four parts) holds the Japanese release's two besides, in
+BUILD/jp/link-tables (the Original's) and BUILD/jp-enhanced/link-tables (the
+Enhanced's): BUILD gives all four, the US pair under us/ and the JP pair under
+jp/, each region with its own layout and checked against its own images.
+Without that option (off, or not in the cache) folders of those names are not
+gathered.
 
 All of a region's configurations are given together: its layout is written
 from the builds named, and a configuration left out keeps its folder but may
@@ -55,6 +61,10 @@ OPTIONAL = ("ps1-objects.json", "compiler.txt", "executable.json")
 # where that engine's tables are written; the build's own are the Original's.
 ENHANCED = "enhanced"
 ENGINE_KEY = re.compile(r"^XG_ENGINE:\w+=(.*?)\s*$", re.M)
+# With both releases too (XG_BOTH_RELEASES, a US build of both engines), the builds of the Japanese release's
+# Original and Enhanced inside it (port/CMakeLists.txt): folder, engine.
+BOTH_RELEASES_KEY = re.compile(r"^XG_BOTH_RELEASES:\w+=(.*?)\s*$", re.M)
+JP_PARTS = (("jp", "original"), ("jp-enhanced", "enhanced"))
 
 
 class TablesError(Exception):
@@ -74,21 +84,41 @@ def build_tables(build: Path) -> tuple[str, str, Path]:
     return ver, config, tables
 
 
-def build_engine(build: Path) -> str | None:
-    """What a build's CMakeCache.txt says XG_ENGINE is (None without a cache or the entry: a folder that only
-    holds link-tables/, as packaging/build-windows-zip.sh --tables-out writes one per engine)."""
+def cache_entry(build: Path, key: re.Pattern[str]) -> str | None:
+    """A build's CMakeCache.txt entry (None without a cache or the entry)."""
     try:
         cache = (build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    m = ENGINE_KEY.search(cache)
+    m = key.search(cache)
     return m.group(1) if m else None
+
+
+def build_engine(build: Path) -> str | None:
+    """What a build's CMakeCache.txt says XG_ENGINE is (None without a cache or the entry: a folder that only
+    holds link-tables/, as packaging/build-windows-zip.sh --tables-out writes one per engine)."""
+    return cache_entry(build, ENGINE_KEY)
+
+
+def cmake_true(value: str | None) -> bool:
+    """A cache value as CMake's if(<variable>) reads it: an absent entry, or a false constant, is off."""
+    if value is None or value.upper() == "NOTFOUND" or value.upper().endswith("-NOTFOUND"):
+        return False
+    return value.upper() not in {"", "0", "OFF", "NO", "FALSE", "N", "IGNORE"}
+
+
+def both_releases(build: Path) -> bool:
+    """Whether a build's cache enables XG_BOTH_RELEASES (the Japanese release's parts built inside it)."""
+    return cmake_true(cache_entry(build, BOTH_RELEASES_KEY))
 
 
 def table_sets(build: Path) -> list[tuple[str, str, Path]]:
     """(region, configuration, folder) of each set of tables a build holds: its own, and for a build of both
     engines the Enhanced engine's too, from the build inside it. The two must be one region's and one platform's
-    original-... and enhanced-... (a build inside left by another configuration is not gathered as this one's)."""
+    original-... and enhanced-... (a build inside left by another configuration is not gathered as this one's).
+    A build of both engines that also enables XG_BOTH_RELEASES (the US build around the four parts) gives the
+    Japanese release's two as well, from jp/ and jp-enhanced/ inside it: jp original-... and jp enhanced-... of
+    the same platform. Without that option (off, or not in the cache) folders of those names are not looked at."""
     own = build_tables(build)
     if build_engine(build) != "both":
         return [own]
@@ -98,7 +128,25 @@ def table_sets(build: Path) -> list[tuple[str, str, Path]]:
     if engine != "original" or (other_ver, other_config) != (ver, f"enhanced-{platform}"):
         raise TablesError(f"{build}: a build of both engines, but its tables are {ver} {config} and those of its "
                           f"{ENHANCED}/ {other_ver} {other_config}, not {ver} original-... and the same enhanced-...")
-    return [own, other]
+    if not both_releases(build):
+        return [own, other]
+    if ver != "us":
+        raise TablesError(f"{build}: a build of both releases (XG_BOTH_RELEASES), but its tables are {ver} {config}, "
+                          f"not us original-... (the build around the parts is the US one)")
+    sets = [own, other]
+    for folder, part_engine in JP_PARTS:
+        try:
+            part = build_tables(build / folder)
+        except TablesError as e:
+            raise TablesError(f"{build}: a build of both releases (XG_BOTH_RELEASES) without its Japanese "
+                              f"{part_engine.capitalize()}'s tables: {e}") from None
+        part_ver, part_config, _ = part
+        want = ("jp", f"{part_engine}-{platform}")
+        if (part_ver, part_config) != want:
+            raise TablesError(f"{build}: a build of both releases (XG_BOTH_RELEASES), but the tables of its {folder}/ "
+                              f"are {part_ver} {part_config}, not {want[0]} {want[1]}")
+        sets.append(part)
+    return sets
 
 
 def gather(builds: list[Path], dest: Path, keep: bool) -> list[str]:
@@ -167,7 +215,8 @@ def gather(builds: list[Path], dest: Path, keep: bool) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("builds", nargs="+", type=Path,
-                    help="build folders configured with XG_WRITE_LINK_TABLES (a build of both engines gives both sets)")
+                    help="build folders configured with XG_WRITE_LINK_TABLES (a build of both engines gives both sets; "
+                         "one with XG_BOTH_RELEASES too gives the Japanese release's two as well)")
     ap.add_argument("--dest", type=Path, default=pc_link.ROOT / "port" / "link-tables")
     ap.add_argument("--keep", action="store_true", help="merge the answers of the layout already in --dest")
     a = ap.parse_args(argv)
