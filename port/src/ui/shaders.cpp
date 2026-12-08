@@ -567,7 +567,7 @@ void recommendedRow(bool available) {
         if (status == 1) saved.entries.push_back(entry);
     }
     bool canSave = available && pictureShaderInUse();
-    if ((!canSave && found == 0 && saved.entries.empty()) || !opt::row("Recommended")) return;
+    if ((!canSave && found == 0 && saved.entries.empty()) || !opt::row("Recommended", nullptr, opt::SIMPLE)) return;
     shaderChainEdit(0);
     const std::string folder = shaderFolder();
     const SettingsShaderPreset* selected = nullptr;
@@ -707,7 +707,7 @@ void folderRows(bool available) {
     }
     if (lib.browseGroup < 0 || lib.browseGroup >= (int)lib.groups.size()) lib.browseGroup = 0;
     int g = lib.browseGroup;
-    if (lib.groups.size() > 1 && opt::row("Subfolder")) {
+    if (lib.groups.size() > 1 && opt::row("Subfolder", nullptr, opt::SIMPLE)) {
         ImGui::BeginDisabled(!available);
         if (skin::beginCombo("##shader_group", groupName(g), ImGuiComboFlags_HeightLarge)) {
             for (int i = 0; i < (int)lib.groups.size(); i++) {
@@ -722,7 +722,7 @@ void folderRows(bool available) {
         hint("The shader folder's subfolders that hold presets (/ is the folder itself): Shader preset lists "
              "this one's.");
     }
-    if (opt::row("Shader preset")) {
+    if (opt::row("Shader preset", nullptr, opt::SIMPLE)) {
         ImGui::BeginDisabled(!available);
         int first = lib.groupStart[g], end = lib.groupStart[g + 1];
         const char* preview = cur >= first && cur < end ? lib.presets[cur].name.c_str() : tr(NC_("shader preset", "None chosen"));
@@ -964,7 +964,7 @@ extern "C" int shaderPresetHotkey(int scancode, int mod) {
     return 1;
 }
 
-// The Display section's rows (options.h).
+// The Display section's Shaders rows: the folder, Recommended, the presets, Shader and its parameters.
 void shaderPresetRows() {
     if (pickLock == NULL) {
         pickLock = SDL_CreateMutex();
@@ -997,7 +997,14 @@ void shaderPresetRows() {
     if (available) {
         stateAndParams(0, shaderShown);
     }
+}
 
+// The Display section's Movies rows: Movie shader and its parameters (options.h).
+void movieShaderRows() {
+    if (pickLock == NULL) {
+        pickLock = SDL_CreateMutex();
+    }
+    bool available = shaderChainAvailable() != 0;
     static bool ownChosen; // "Its own" picked, its preset not chosen yet
     static const char builtin[] = "builtin:movie-smooth.slangp";
     int shown = 0;

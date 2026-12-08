@@ -62,7 +62,6 @@ extern const char* const sectionNames[SECTION_COUNT];
 void sectionsOpened(bool keepPlace = false);
 void drawSection(int section);   // inside the content pane
 bool simpleSettings();
-bool settingsSectionVisible(int section);
 enum class ArenaPart { Battling, Versus };
 void arenaSection(ArenaPart part, void (*resumeGame)());
 void arenaFallback(void (*resumeGame)());
@@ -104,6 +103,7 @@ bool pwSubsShown(const int* picture);
 void pwSubsDraw(ImDrawList* d, const int* picture);
 void markBlock();                // an option's block starts here (at the cursor): scrolling shows it whole
 void markPagingRow();            // a selectable row inside a shared settings layout block
+void markGroupBlock();           // markBlock() at a group's heading: L2/R2 and Ctrl+Up/Down jump to it
 SDL_Window* window();
 void closeMenu();                // leave the menu at the end of this frame
 // This frame the cursor was put on the section's first control (the section just opened from the
@@ -157,6 +157,7 @@ const char* resetKeysText();
 bool folderPicker(const char* id, char* buf, size_t size, int tag, const char* use);
 // shaders.cpp: the Display section's shader preset rows (options.h rows).
 void shaderPresetRows();
+void movieShaderRows();
 // The picture alone, the menu stepped aside (shaders.cpp's "See the picture"): no
 // panel and no dim; each frame shaderLookFrame() draws its bar instead, until it
 // returns false. lookAvailable: a game picture is behind the menu (not the setup screen).

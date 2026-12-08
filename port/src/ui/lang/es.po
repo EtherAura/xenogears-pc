@@ -7377,6 +7377,10 @@ msgstr "Pantalla completa"
 msgid "HDR output"
 msgstr "Salida HDR"
 
+#: port/src/ui/sections.cpp
+msgid "HDR"
+msgstr "HDR"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "HDR paper white"
 msgstr "Blanco de papel HDR"
@@ -8866,19 +8870,8 @@ msgstr ""
 "bien)."
 
 #: port/src/ui/sections.cpp
-msgid "More display"
-msgstr "Más opciones de pantalla"
-
-#: port/src/ui/sections.cpp
 msgid "Textures and art"
 msgstr "Texturas y arte"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Per-category texture filters, cel redraws, enhanced text and portrait packs."
-msgstr ""
-"Filtros de textura por categoría, redibujados cel, texto mejorado y packs "
-"de retratos."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -8946,19 +8939,6 @@ msgid "Shaders"
 msgstr "Shaders"
 
 #: port/src/ui/sections.cpp
-msgid "Post-processing shaders (.slangp / .slang) for the game and movies."
-msgstr ""
-"Shaders de posprocesado (.slangp / .slang) para el juego y los vídeos."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"GPU frame-time budget, half-resolution large surfaces and performance "
-"overlays."
-msgstr ""
-"Margen de tiempo de GPU por fotograma, superficies grandes a media "
-"resolución y monitores de rendimiento."
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Auto lowers resolution after sustained GPU load and restores it when there "
 "is headroom. Off by default on a discrete GPU; 8 ms on an integrated one "
@@ -9011,14 +8991,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Advanced"
 msgstr "Avanzado"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"GPU batch ordering, VSync wait, display lock, pause blur and geometry "
-"precision."
-msgstr ""
-"Ordenación de lotes en GPU, espera de VSync, bloqueo a la pantalla, "
-"desenfoque de pausa y precisión de la geometría."
 
 #: port/src/ui/sections.cpp
 msgid "Renderer inactive."
@@ -9192,28 +9164,13 @@ msgid ""
 "Sets every HD-2D effect together (depth of field, tilt-shift, lighting, "
 "glow, shadows, cloud shadows, light shafts, sun glare, fog, colour grade, "
 "vignette, keep contrast, bokeh, metal sheen, water glints and particles). "
-"Open a category below to tune individual effects."
+"Each effect has its own row below."
 msgstr ""
 "Ajusta a la vez todos los efectos HD-2D (profundidad de campo, tilt-shift, "
 "iluminación, resplandor, sombras, sombras de nubes, haces de luz, fulgor "
 "solar, niebla, gradación de color, viñeta, mantener contraste, bokeh, "
-"brillo metálico, destellos del agua y partículas). Abre una categoría de "
-"abajo para afinar cada efecto."
-
-#: port/src/ui/sections.cpp
-msgid "Categories"
-msgstr "Categorías"
-
-#: port/src/ui/sections.cpp
-#, c-format
-msgid "%d on"
-msgstr "%d activados"
-
-#: port/src/ui/sections.cpp
-msgid "Focus blur, focus range, dialogue focus and miniature tilt-shift."
-msgstr ""
-"Desenfoque focal, rango de enfoque, enfoque en diálogos y tilt-shift de "
-"miniatura."
+"brillo metálico, destellos del agua y partículas). Cada efecto tiene su "
+"propia fila más abajo."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9263,14 +9220,6 @@ msgstr ""
 "Con Profundidad de campo también activada, se muestra el desenfoque más "
 "fuerte de los dos. Los diálogos, los retratos y el HUD siguen nítidos. "
 "Desactivado por defecto."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Scene lighting, firelight flicker, character lighting, glow, shadows, "
-"clouds, shafts and sun glare."
-msgstr ""
-"Iluminación de la escena, parpadeo del fuego, luz sobre los personajes, "
-"resplandor, sombras, nubes, haces y fulgor solar."
 
 #: port/src/ui/sections.cpp
 msgid "Lighting and shadows"
@@ -9374,17 +9323,6 @@ msgstr ""
 "anillos de lente a través de ella, cuando por ese lado se ve cielo o "
 "decorado lejano. Los diálogos, los retratos y el HUD no se ven afectados. "
 "Desactivado por defecto."
-
-#: port/src/ui/sections.cpp
-msgid "Atmosphere"
-msgstr "Atmósfera"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Distance fog, colour grade, vignette, ambient particles and footstep dust."
-msgstr ""
-"Niebla en la distancia, gradación de color, viñeta, partículas ambientales "
-"y polvo de pisadas."
 
 #: port/src/ui/sections.cpp
 msgid "Atmosphere and colour"
@@ -9956,27 +9894,8 @@ msgstr ""
 "40 ms por defecto."
 
 #: port/src/ui/sections.cpp
-msgid "More audio"
-msgstr "Más opciones de audio"
-
-#: port/src/ui/sections.cpp
-msgid "Voices & cutscenes"
-msgstr "Voces y cinemáticas"
-
-#: port/src/ui/sections.cpp
-msgid "Cutscenes"
-msgstr "Cinemáticas"
-
-#: port/src/ui/sections.cpp
 msgid "Japanese audio"
 msgstr "Audio japonés"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Use Japanese battle voices and cutscene audio from your own Japanese discs."
-msgstr ""
-"Usa las voces de combate y el audio de cinemáticas en japonés de tus "
-"propios discos japoneses."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10475,19 +10394,8 @@ msgstr ""
 "se detiene mientras el juego está en pausa."
 
 #: port/src/ui/sections.cpp
-msgid "More controls"
-msgstr "Más opciones de control"
-
-#: port/src/ui/sections.cpp
 msgid "Button bindings"
 msgstr "Asignación de botones"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Rebind keyboard keys and gamepad buttons, or restore default mappings."
-msgstr ""
-"Reasigna las teclas del teclado y los botones del mando, o restaura las "
-"asignaciones por defecto."
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -10583,11 +10491,6 @@ msgid ""
 msgstr ""
 "Arrastra hacia los lados con el botón derecho en las zonas y en el "
 "mapamundi, igual que la giran L1 y R1."
-
-#: port/src/ui/sections.cpp
-msgid "On-screen touch pad visibility, layout, opacity and size."
-msgstr ""
-"Visibilidad, diseño, opacidad y tamaño del mando táctil en pantalla."
 
 #: port/src/ui/sections.cpp
 msgctxt "camera"
@@ -11085,10 +10988,6 @@ msgid "Enhanced engine only (System > Engine)."
 msgstr "Solo con el motor Mejorado (Sistema > Motor)."
 
 #: port/src/ui/sections.cpp
-msgid "General"
-msgstr "General"
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Reduces card/loading waits and field/battle stalls, and enables smooth "
 "field motion at 60 Hz by default. Gameplay, animation events, movies and "
@@ -11197,37 +11096,12 @@ msgstr ""
 "del juego."
 
 #: port/src/ui/sections.cpp
-msgid "Frame rate & motion"
-msgstr "Fotogramas y movimiento"
-
-#: port/src/ui/sections.cpp
-msgid "All 60 Hz"
-msgstr "Todo a 60 Hz"
-
-#: port/src/ui/sections.cpp
-#, c-format
-msgid "%d of 3 on"
-msgstr "%d de 3 activados"
-
-#: port/src/ui/sections.cpp
-msgid "30 Hz"
-msgstr "30 Hz"
-
-#: port/src/ui/sections.cpp
-msgid "Smoothed"
-msgstr "Suavizado"
-
-#: port/src/ui/sections.cpp
 msgid "60 Hz & motion"
 msgstr "60 Hz y movimiento"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"60 Hz fields, world map and battles (Enhanced engine), plus motion "
-"smoothing and high refresh rates."
-msgstr ""
-"Zonas, mapamundi y combates a 60 Hz (motor Mejorado), además de suavizado "
-"de movimiento y frecuencias de refresco altas."
+msgid "Fixes"
+msgstr "Correcciones"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11881,20 +11755,8 @@ msgstr ""
 "la lista de secciones."
 
 #: port/src/ui/sections.cpp
-msgid "More system"
-msgstr "Más opciones del sistema"
-
-#: port/src/ui/sections.cpp
 msgid "Discs and BIOS"
 msgstr "Discos y BIOS"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Configure your PS1 BIOS image, current disc, other disc and automatic disc "
-"swap."
-msgstr ""
-"Configura tu imagen de BIOS de PS1, el disco actual, el otro disco y el "
-"cambio de disco automático."
 
 #: port/src/ui/sections.cpp
 msgid "BIOS (kanji)"
@@ -12033,11 +11895,6 @@ msgid "Swap automatically when the game asks for the other disc."
 msgstr "Cambia automáticamente cuando el juego pide el otro disco."
 
 #: port/src/ui/sections.cpp
-msgid "Window minimisation behaviour and settings file path."
-msgstr ""
-"Comportamiento al minimizar la ventana y ruta del archivo de ajustes."
-
-#: port/src/ui/sections.cpp
 msgid ""
 "While the window is minimised the game waits as while this menu is open: "
 "its clock stands still and the sound fades out and back. A handheld's "
@@ -12062,16 +11919,6 @@ msgid ""
 msgstr ""
 "Cada cambio hecho aquí se escribe en él al instante. XG_<KEY> en el entorno "
 "sustituye una clave durante una sola ejecución."
-
-#: port/src/ui/sections.cpp
-msgid "About & licences"
-msgstr "Información y licencias"
-
-#: port/src/ui/sections.cpp
-msgid "Build version, Vulkan/SDL info and open-source licences."
-msgstr ""
-"Versión de la compilación, información de Vulkan/SDL y licencias de código "
-"abierto."
 
 #: port/src/ui/sections.cpp
 msgid "About"
@@ -14188,6 +14035,10 @@ msgstr "Muestra el coste completo de combustible de la reparación de PV del arm
 
 msgid "page up/down"
 msgstr "subir/bajar una página"
+
+#: port/src/ui/menu.cpp
+msgid "previous/next group"
+msgstr "grupo anterior/siguiente"
 
 msgid "Settings mode"
 msgstr "Modo de ajustes"

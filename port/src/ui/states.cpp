@@ -246,7 +246,7 @@ void rewindRow(const RewindStats& st) {
 }
 
 void rewindSettings(const RewindStats& st) {
-    opt::group("Advanced", opt::COLLAPSED);
+    opt::group("Advanced");
     opt::specRow("rewind_seconds", !st.on);
     opt::specRow("rewind_interval", !st.on);
     opt::specRow("rewind_budget", !st.on);

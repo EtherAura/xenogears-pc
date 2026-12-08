@@ -10,6 +10,7 @@
 #include <string.h>
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -107,7 +108,15 @@ struct Spec {
     bool tracked = true;  // a setting with a default (else only named: no marker, no reset, no preset)
     bool mine = true; // kept by "Save my current setup" (not a device's own)
     bool resetAll = true; // restored by "Reset all to defaults" (resetAllChanged says what it leaves)
+    // Its row shows in Simple settings too: a setting most players change, or one that turns an
+    // optional enhancement on or off or picks its strength (not its fine-tuning, the machine's
+    // timing, diagnostics, files and folders). xg-wnid; docs/F1_MENU_MAP.md.
+    bool simple = false;
 
+    Spec& inSimple() {
+        simple = true;
+        return *this;
+    }
     Spec& describe(std::initializer_list<const char*> lines) {
         about.assign(lines);
         return *this;
@@ -278,7 +287,7 @@ std::vector<Spec>& table() {
     };
     // A key a row shows that is no setting to compare or reset: a file or folder chosen, a hotkey,
     // the window's size, the update a player skipped (label: the row's it starts, if one does).
-    auto known = [&](const char* key, const char* label) {
+    auto known = [&](const char* key, const char* label) -> Spec& {
         Spec s;
         s.key = key;
         s.label = label;
@@ -286,24 +295,25 @@ std::vector<Spec>& table() {
         s.mine = false;
         s.resetAll = false;
         t.push_back(s);
+        return t.back();
     };
     // Display
     addText("aspect", N_("Aspect"), [] { return presentAspectText(); }, [](const char* v) { presentSetAspectText(v); },
-            "4:3tv");
+            "4:3tv").inSimple();
     static const char* const framing[] = {N_("Original"), N_("Expanded")};
     add("expanded_vertical", N_("Vertical framing"), [](int) { return presentExpandedVertical(); },
-        [](int, int v) { presentSetExpandedVertical(v); }, 0, framing)
+        [](int, int v) { presentSetExpandedVertical(v); }, 0, framing).inSimple()
         .describe({N_("Expanded draws more above and below fields, battles and the world map, including menu backdrops. "
                       "The title zooms to fill.")});
     static const char* const scales[] = {N_("Fit"), N_("Integer"), N_("Stretch")};
     static const char* const scaleHints[] = {N_("As large as the window allows, in the aspect's shape."),
                                              N_("Each PS1 pixel a whole number of window pixels: sharp and even."),
                                              N_("The whole window, whatever its shape.")};
-    add("scale", N_("Scale"), [](int) { return presentScaleMode(); }, [](int, int v) { presentSetScale(v); }, 0, scales, 3)
+    add("scale", N_("Scale"), [](int) { return presentScaleMode(); }, [](int, int v) { presentSetScale(v); }, 0, scales, 3).inSimple()
         .perValue(scaleHints);
     static const char* const fills[] = {N_("Bars"), N_("Zoom"), N_("Blur")};
     add("widefill", N_("Wide fill"), [](int) { return presentFillMode(); }, [](int, int v) { presentSetFill(v); }, 0,
-        fills, 3)
+        fills, 3).inSimple()
         .describe({N_("Beside a 4:3 picture in a wide frame (movies): black bars, the picture zoomed to the frame's width "
                       "(top and bottom cut), or the picture blurred.")});
     static const char* const compassNames[] = {N_("Screen edge"), N_("4:3 frame"), N_("16:9 frame"), N_("21:9 frame"),
@@ -315,14 +325,14 @@ std::vector<Spec>& table() {
         [](int) {
             return presentWindow() != NULL && (SDL_GetWindowFlags(presentWindow()) & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
         },
-        [](int, int v) { presentSetFullscreen(v); }, PRESENT_FULLSCREEN_DEFAULT)
+        [](int, int v) { presentSetFullscreen(v); }, PRESENT_FULLSCREEN_DEFAULT).inSimple()
         .describe({N_("F11 or Alt+Enter too.")})
         .rowOnly(); // the window, as its size and position
     // The window's size (its row's own control; kept as the window is resized): not reset.
-    known("window_width", N_("Window size"));
+    known("window_width", N_("Window size")).inSimple();
     known("window_height", N_("Window size"));
     add("hdr_output", N_("HDR output"), [](int) { return gpuHdrRequested(); },
-        [](int, int v) { gpuSetHdrRequested(v); }, 0).mine = false;
+        [](int, int v) { gpuSetHdrRequested(v); }, 0).inSimple().mine = false;
     // Numbers (nits, a percentage), not Off and On.
     add("hdr_paper_white", N_("HDR paper white"), [](int) { return gpuHdrPaperWhite(); },
         [](int, int v) { gpuSetHdrPaperWhite(v); }, GPU_HDR_PAPER_WHITE_DEFAULT, nullptr).mine = false;
@@ -333,11 +343,11 @@ std::vector<Spec>& table() {
         s.mine = false;
     }
     add("upscale", N_("Resolution"), [](int) { return hiresUpscale(); }, [](int, int v) { hiresSetUpscale(v); }, 1,
-        upscaleNames, IM_COUNTOF(upscaleNames));
+        upscaleNames, IM_COUNTOF(upscaleNames)).inSimple();
     add("scene_render_scale", N_("Scene render scale"), [](int) { return hiresSceneScale(); },
         [](int, int v) { hiresSetSceneScale(v); }, 0, sceneScaleNames, IM_COUNTOF(sceneScaleNames)).mine = false;
     add("scene_msaa", N_("Scene MSAA"), [](int) { return hiresSceneMsaa() / 2; },
-        [](int, int v) { hiresSetSceneMsaa(v * 2); }, 0, sceneMsaaNames, IM_COUNTOF(sceneMsaaNames)).mine = false;
+        [](int, int v) { hiresSetSceneMsaa(v * 2); }, 0, sceneMsaaNames, IM_COUNTOF(sceneMsaaNames)).inSimple().mine = false;
     add("scene_msaa_exact", N_("Exact scene MSAA"), [](int) { return hiresSceneMsaaExact(); },
         [](int, int v) { hiresSetSceneMsaaExact(v); }, 0)
         .describe({N_("GPUs that cannot order pixels themselves, such as every Radeon, smooth scene edges from the geometry "
@@ -348,7 +358,7 @@ std::vector<Spec>& table() {
         return (int)(at - std::begin(anisotropyLevels));
     }, [](int, int v) {
         if (v >= 0 && v < IM_COUNTOF(anisotropyLevels)) hiresSetAnisotropy(anisotropyLevels[v]);
-    }, 0, anisotropyNames, IM_COUNTOF(anisotropyNames))
+    }, 0, anisotropyNames, IM_COUNTOF(anisotropyNames)).inSimple()
         .describe({N_("Reduces shimmer on angled 3D textures, including texture packs.")})
         .mine = false;
     {
@@ -411,7 +421,7 @@ std::vector<Spec>& table() {
         colourNames, 4);
     static const char* const dofLevels[] = {N_("Off"), N_("Subtle"), N_("Medium"), N_("Strong")};
     add("depth_of_field", N_("Depth of field"), [](int) { return sceneLevelSetting("depth_of_field"); },
-        [](int, int v) { sceneSetDof(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetDof(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("In fields, battles and on the world map, scenery and characters behind and in front of the party "
                       "soften. Dialogue, portraits and the HUD stay sharp, and the PS1 picture itself is not changed. Off "
                       "by default.")})
@@ -423,18 +433,18 @@ std::vector<Spec>& table() {
                       "far behind or close to the camera.")})
         .badges(ENHANCED);
     add("depth_of_field_dialogue", N_("Dialogue focus"), [](int) { return sceneDofDialogue(); },
-        [](int, int v) { sceneSetDofDialogue(v); }, 1, offOn, 2)
+        [](int, int v) { sceneSetDofDialogue(v); }, 1, offOn, 2).inSimple()
         .describe({N_("In fields, while someone speaks the focus moves to them and the room around them softens a little "
                       "more, easing in and back out over half a second. On by default, with Depth of field.")})
         .badges(ENHANCED);
     add("tilt_shift", N_("Tilt-shift"), [](int) { return sceneLevelSetting("tilt_shift"); },
-        [](int, int v) { sceneSetTiltShift(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetTiltShift(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("In fields and on the world map, the picture blurs toward its edges, faintly at first and most at "
                       "the edge, the miniature look. With Depth of field on too, the stronger blur of the two shows. "
                       "Dialogue, portraits and the HUD stay sharp. Off by default.")})
         .badges(ENHANCED);
     add("lighting", N_("Lighting"), [](int) { return sceneLevelSetting("lighting"); },
-        [](int, int v) { sceneSetLighting(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetLighting(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("In fields, battles and on the world map, the scenery gets light from above, shade in corners and "
                       "under overhangs, and light from bright spots such as lamps and fires. Dialogue, portraits and the "
                       "HUD are not touched, and the PS1 picture itself is not changed. Off by default.")})
@@ -455,24 +465,24 @@ std::vector<Spec>& table() {
                       "On by default, with Lighting.")})
         .badges(ENHANCED);
     add("glow", N_("Glow"), [](int) { return sceneLevelSetting("glow"); },
-        [](int, int v) { sceneSetGlow(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetGlow(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("In fields, battles and on the world map, bright areas such as lamps, fires and windows glow softly. "
                       "Off by default.")})
         .badges(ENHANCED);
     add("shadows", N_("Shadows"), [](int) { return sceneLevelSetting("shadows"); },
-        [](int, int v) { sceneSetShadows(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetShadows(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("In fields, battles and on the world map, the scenery casts shadows from a sun set when each place "
                       "starts, and the characters cast theirs too. Dialogue, portraits and the HUD are not touched. Off by "
                       "default.")})
         .badges(ENHANCED);
     add("fog", N_("Fog"), [](int) { return sceneLevelSetting("fog"); },
-        [](int, int v) { sceneSetFog(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetFog(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("In fields, battles and on the world map, a haze that thickens past the characters, in the colour "
                       "of the farthest scenery. Small rooms barely change. Dialogue, portraits and the HUD are not "
                       "touched. Off by default.")})
         .badges(ENHANCED);
     add("color_grade", N_("Colour grade"), [](int) { return sceneLevelSetting("color_grade"); },
-        [](int, int v) { sceneSetGrade(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetGrade(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("In fields, battles and on the world map, shadows a little cool and highlights a little warm, with a "
                       "touch more colour and contrast. Dialogue, portraits and the HUD are not touched. Off by default.")})
         .badges(ENHANCED);
@@ -483,7 +493,7 @@ std::vector<Spec>& table() {
                       "HUD are not touched. On by default, with Colour grade.")})
         .badges(ENHANCED);
     add("particles", N_("Particles"), [](int) { return sceneLevelSetting("particles"); },
-        [](int, int v) { sceneSetParticles(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetParticles(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("In fields, battles and on the world map, fine dust drifting where the place is lit, and warm "
                       "embers where it is dark. Dialogue, portraits and the HUD are not touched. Off by default.")})
         .badges(ENHANCED);
@@ -493,18 +503,18 @@ std::vector<Spec>& table() {
         .describe({N_("How big the particles are. Small by default.")})
         .badges(ENHANCED);
     add("sun_glare", N_("Sun glare"), [](int) { return sceneLevelSetting("sun_glare"); },
-        [](int, int v) { sceneSetSunGlare(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetSunGlare(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("On the world map and in fields outdoors by day, a soft warm glow spills in from the sun's side of "
                       "the picture, with a few faint lens rings across it, where sky or far scenery shows that way. "
                       "Dialogue, portraits and the HUD are not touched. Off by default.")})
         .badges(ENHANCED);
     add("particles_footsteps", N_("Footstep dust"), [](int) { return sceneFootstepDust(); },
-        [](int, int v) { sceneSetFootstepDust(v); }, 1, offOn, 2)
+        [](int, int v) { sceneSetFootstepDust(v); }, 1, offOn, 2).inSimple()
         .describe({N_("Characters kick up a little dust where they walk on sand, dirt or a dusty floor, more when they "
                       "run, a step paler than the ground, lingering a moment. On by default, with Particles.")})
         .badges(ENHANCED);
     add("vignette", N_("Vignette"), [](int) { return sceneLevelSetting("vignette"); },
-        [](int, int v) { sceneSetVignette(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetVignette(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("In fields, battles and on the world map, the picture's edges a little darker, drawing the eye to "
                       "the middle. Dialogue, portraits and the HUD are not touched. Off by default.")})
         .badges(ENHANCED);
@@ -518,40 +528,40 @@ std::vector<Spec>& table() {
         .badges(ENHANCED);
     // Film (xg-rgcf.5.41): a matte finish and a still grain, the scene's last step.
     add("matte", N_("Matte"), [](int) { return sceneLevelSetting("matte"); },
-        [](int, int v) { sceneSetMatte(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetMatte(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("A matte finish on the picture in fields, battles and on the world map, characters included: the "
                       "deepest shadows lifted a little and cooled, the highlights rolled off softly, the middle as it is. "
                       "Dialogue, portraits and the HUD are not touched. Off by default.")})
         .badges(ENHANCED);
     add("film_grain", N_("Film grain"), [](int) { return sceneLevelSetting("film_grain"); },
-        [](int, int v) { sceneSetFilmGrain(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetFilmGrain(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("A fine film grain on the picture in fields, battles and on the world map, characters included. The "
                       "grain holds still: one pattern fixed to the screen, so it does not crawl or flicker. Dialogue, "
                       "portraits and the HUD are not touched. Off by default.")})
         .badges(ENHANCED);
     add("bokeh", N_("Bokeh"), [](int) { return sceneLevelSetting("bokeh"); },
-        [](int, int v) { sceneSetBokeh(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetBokeh(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("With the depth of field or the tilt-shift on, lamps, windows and sparks in the blurred parts of the "
                       "picture open into soft discs. A bright wall or sky makes none, and neither do the characters. Off "
                       "by default.")})
         .badges(ENHANCED);
     add("metal_sheen", N_("Metal sheen"), [](int) { return sceneLevelSetting("metal_sheen"); },
-        [](int, int v) { sceneSetMetalSheen(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetMetalSheen(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("Gears, ships and the other models the game lights itself take a highlight from the room's sun, as "
                       "metal does. Painted scenery and the characters are not touched. Off by default.")})
         .badges(ENHANCED);
     add("water_glints", N_("Water glints"), [](int) { return sceneLevelSetting("water_glints"); },
-        [](int, int v) { sceneSetWaterGlints(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetWaterGlints(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("The open sea round a ship and the pools in a room sparkle toward the room's sun: short glints that "
                       "gather on the waves and twinkle. Dialogue, portraits and the HUD are not touched. Off by default.")})
         .badges(ENHANCED);
     add("light_shafts", N_("Light shafts"), [](int) { return sceneLevelSetting("light_shafts"); },
-        [](int, int v) { sceneSetLightShafts(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetLightShafts(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("In fields and on the world map, light spills in shafts from windows, openings and the sky, and soft "
                       "sunbeams slant down from above. Dialogue, portraits and the HUD are not touched. Off by default.")})
         .badges(ENHANCED);
     add("cloud_shadows", N_("Cloud shadows"), [](int) { return sceneLevelSetting("cloud_shadows"); },
-        [](int, int v) { sceneSetCloudShadows(v); }, 0, dofLevels, 4)
+        [](int, int v) { sceneSetCloudShadows(v); }, 0, dofLevels, 4).inSimple()
         .describe({N_("On the world map and in fields outdoors, the soft shadows of clouds drift slowly over the ground. "
                       "Dialogue, portraits and the HUD are not touched. Off by default.")})
         .badges(ENHANCED);
@@ -563,10 +573,11 @@ std::vector<Spec>& table() {
         N_("The pixel art's edges smoothed (xBR): diagonals and curves without steps."),
     };
     add("present_filter", N_("Filter"), [](int) { return presentFilter(); }, [](int, int v) { presentSetFilter(v); }, 0,
-        filterNames, 5)
+        filterNames, 5).inSimple()
         .perValue(filterHints);
-    add("present_movie_filter", N_("Movies"), [](int) { return presentMovieFilter() - PRESENT_FILTER_SAME; },
-        [](int, int v) { presentSetMovieFilter(v + PRESENT_FILTER_SAME); }, 0, movieFilterNames, 6)
+    // Display > Movies: the movies' own filter.
+    add("present_movie_filter", N_("Filter"), [](int) { return presentMovieFilter() - PRESENT_FILTER_SAME; },
+        [](int, int v) { presentSetMovieFilter(v + PRESENT_FILTER_SAME); }, 0, movieFilterNames, 6).inSimple()
         .describe({N_("For the movies: the filter above, or one of their own (bicubic suits them).")});
     static const char* const pauseBlur[] = {N_("Original"), N_("High-res")};
     add("upscale_cpu_effects", N_("Pause blur"), [](int) { return hiresCpuEffects(); },
@@ -585,11 +596,11 @@ std::vector<Spec>& table() {
                       "stay at full. Cheaper on handheld GPUs; 2x2 blocks on their edges. Off by default.")})
         .badges(ENHANCED);
     add("geometry_precision", N_("Subpixel geometry"), [](int) { return hiresPrecision(); },
-        [](int, int v) { hiresSetPrecision(v); }, 0)
+        [](int, int v) { hiresSetPrecision(v); }, 0).inSimple()
         .describe({N_("Smooths projected vertices as the camera moves. Enabled by default with upscaling.")})
         .def = [](int) { return hiresUpscale() != 1 ? 1 : 0; };
     add("perspective_textures", N_("Perspective textures"), [](int) { return hiresPerspective(); },
-        [](int, int v) { hiresSetPerspective(v); }, 1)
+        [](int, int v) { hiresSetPerspective(v); }, 1).inSimple()
         .describe({N_("Corrects texture swim on 3D surfaces. Screen-space sprites and menus keep their original mapping.")});
     add("geometry_slivers", N_("Restore thin surfaces"), [](int) { return hiresSlivers(); },
         [](int, int v) { hiresSetSlivers(v); }, 0)
@@ -609,10 +620,11 @@ std::vector<Spec>& table() {
     for (const auto& k : kinds) {
         add(k.key, k.label, [](int kind) { return textureAppearance(kind); },
             [](int kind, int v) { textureSetAppearance(kind, v); }, 0, appearanceNames, 10)
+            .inSimple()
             .arg = k.kind;
     }
     add("texture_filter_interface", N_("Interface art"), [](int) { return textureInterfaceFilter(); },
-        [](int, int v) { textureSetInterfaceFilter(v); }, TEXTURE_FILTER_NEAREST, appearanceNames, TEXTURE_FILTER_COUNT)
+        [](int, int v) { textureSetInterfaceFilter(v); }, TEXTURE_FILTER_NEAREST, appearanceNames, TEXTURE_FILTER_COUNT).inSimple()
         .describe({N_("Smoothing for textured artwork in the in-game menus. Applies with upscaling or subpixel geometry.")});
     static const struct {
         const char* key;
@@ -624,6 +636,7 @@ std::vector<Spec>& table() {
     for (const auto& k : portraits) {
         add(k.key, k.label, [](int kind) { return storedFilter(kind); }, [](int kind, int v) { textureSetFilter(kind, v); },
             0, appearanceNames, 3)
+            .inSimple()
             .arg = k.kind;
     }
     // The portraits' art: the game's, a portrait pack's set (by its id) or the texture pack's pictures.
@@ -665,7 +678,7 @@ std::vector<Spec>& table() {
                 settingsSet("present_shader_dir", v);
                 settingsSave();
             },
-            "");
+            "").inSimple();
     // The movies' shader: the picture's, none, the built-in smoothing (named here: the row's list,
     // shaders.cpp, takes them, after them its own preset's path), or a preset's path.
     static const char* const movieShaderTexts[] = {"same", "none", "builtin:movie-smooth.slangp"};
@@ -681,7 +694,7 @@ std::vector<Spec>& table() {
                                     shaderChainEdit(1);
                                     shaderChainSetPath(v);
                                 },
-                                "same");
+                                "same").inSimple();
     movieShader.texts = movieShaderTexts;
     movieShader.names = movieShaderNames;
     movieShader.count = 3;
@@ -709,7 +722,7 @@ std::vector<Spec>& table() {
     known("present_movie_shader_params", N_("Movie parameters"));
     // TV colour (gpu/tvcolor.h): Display > TV colour
     add("tv_color", N_("TV colour"), [](int) { return presentTvColorOn(); },
-        [](int, int v) { presentSetTvColorOn(v); }, 0)
+        [](int, int v) { presentSetTvColorOn(v); }, 0).inSimple()
         .describe({N_("The picture's colours as a CRT television showed them: the set's own white, phosphors and knobs. "
                       "With a shader preset, the preset is given the picture in these colours. The Faithful and "
                       "Enhanced presets turn it on.")});
@@ -735,10 +748,10 @@ std::vector<Spec>& table() {
         s.unit = "%";
     }
     add("menu_scale", N_("Menu size"), [](int) { return skin::scalePercent(); },
-        [](int, int v) { skin::setScalePercent(v); }, skin::SCALE_DEFAULT, nullptr)
+        [](int, int v) { skin::setScalePercent(v); }, skin::SCALE_DEFAULT, nullptr).inSimple()
         .unit = "%";
     add("menu_font_scale", N_("Menu font size"), [](int) { return skin::fontScalePercent(); },
-        [](int, int v) { skin::setFontScalePercent(v); }, skin::FONT_SCALE_DEFAULT, nullptr)
+        [](int, int v) { skin::setFontScalePercent(v); }, skin::FONT_SCALE_DEFAULT, nullptr).inSimple()
         .unit = "%";
     static const char* const darkHints[] = {N_("This menu's windows in the game's own half-clear grey."),
                                             N_("This menu's windows darker than the game's grey.")};
@@ -767,10 +780,10 @@ std::vector<Spec>& table() {
                       "engine and restart-only settings apply immediately. Off (default): starts straight into the game "
                       "after first-run setup (--menu opens it for one run).")});
     // The interface's language (ui_language): the player's, kept by Reset all and out of My setup.
-    known("ui_language", N_("Interface language"));
+    known("ui_language", N_("Interface language")).inSimple();
     // Packs
     add("movie_replacements", N_("Pack movies"), [](int) { return moviePackEnabled(); },
-        [](int, int v) { moviePackSetEnabled(v); }, 1);
+        [](int, int v) { moviePackSetEnabled(v); }, 1).inSimple();
     static const char* const preloads[] = {N_("At their first draw"), N_("While the room loads")};
     add("sprite_preload", N_("Sprite preload"),
         [](int) {
@@ -793,16 +806,16 @@ std::vector<Spec>& table() {
         .mine = false;
     // The packs' folders (read where they are) and the order of two of them: the player's choices,
     // left by Reset all (resetAllChanged).
-    known("texture_pack", N_("Texture pack"));
-    known("beetle_pack", N_("Beetle PSX pack"));
+    known("texture_pack", N_("Texture pack")).inSimple();
+    known("beetle_pack", N_("Beetle PSX pack")).inSimple();
     static const char* const beetleOrders[] = {N_("Our texture pack first"), N_("Beetle pack first")};
     add("beetle_pack_order", N_("Beetle PSX pack"), [](int) { return texturePackBeetleFirst(); },
         [](int, int v) { texturePackBeetleSetFirst(v); }, 0, beetleOrders)
         .rowOnly();
-    known("ui_packs", N_("HUD packs"));
-    known("portrait_packs", N_("Portrait packs"));
-    known("sprite_packs", N_("Sprite packs"));
-    known("glyph_packs", N_("Glyph packs"));
+    known("ui_packs", N_("HUD packs")).inSimple();
+    known("portrait_packs", N_("Portrait packs")).inSimple();
+    known("sprite_packs", N_("Sprite packs")).inSimple();
+    known("glyph_packs", N_("Glyph packs")).inSimple();
     known("texture_dump", N_("Discovery"));
     add("dump_png_uncompressed", N_("Uncompressed discovery PNGs"), [](int) { return moviePackDumpStored(); },
         [](int, int v) {
@@ -818,10 +831,10 @@ std::vector<Spec>& table() {
             spuOutputApplySettings();
             settingsSave();
         },
-        100, nullptr)
+        100, nullptr).inSimple()
         .unit = "%";
     add("binaural_headphones", N_("Binaural audio"), [](int) { return spuHeadphonesEnabled(); },
-        [](int, int v) { spuHeadphonesSet(v); }, 0)
+        [](int, int v) { spuHeadphonesSet(v); }, 0).inSimple()
         .titled(N_("Binaural (headphones)"))
         .describe({N_("Hear instruments and sound effects across a front soundstage on stereo headphones. Movie audio "
                       "keeps its original mix.")});
@@ -842,34 +855,34 @@ std::vector<Spec>& table() {
         150, nullptr)
         .unit = " ms";
     add("japanese_battle_voices", N_("Battle voices"), [](int) { return settingsBool("japanese_battle_voices", 0); },
-        [](int, int v) { regionalSetBattle(v); }, 0)
+        [](int, int v) { regionalSetBattle(v); }, 0).inSimple()
         .describe({N_("Uses your Japanese discs. Restart the game after changing this option.")})
         .badges(RESTART);
     add("japanese_cutscene_audio", N_("Cutscene audio"), [](int) { return regionalMovieEnabled(); },
-        [](int, int v) { regionalSetMovie(v); }, 0)
+        [](int, int v) { regionalSetMovie(v); }, 0).inSimple()
         .describe({N_("Applies to the next cutscene. Keeps this version's video and text.")});
-    known("japanese_disc1", N_("Japanese Disc 1"));
-    known("japanese_disc2", N_("Japanese Disc 2"));
+    known("japanese_disc1", N_("Japanese Disc 1")).inSimple();
+    known("japanese_disc2", N_("Japanese Disc 2")).inSimple();
     static const char* const subtitles[] = {N_("Off"), N_("US dialogue"), N_("Japanese translation"), N_("Text pack")};
     add("cutscene_subtitles", N_("Subtitles"), [](int) { return regionalSubtitlesEnabled(); },
-        [](int, int v) { regionalSetSubtitles(v); }, 0, subtitles, 4);
+        [](int, int v) { regionalSetSubtitles(v); }, 0, subtitles, 4).inSimple();
     // The movies' own source images (Language and text > Subtitles).
     known("movie_video", N_("Subtitles"));
     known("movie_image1", N_("Subtitles"));
     known("movie_image2", N_("Subtitles"));
     addText("cutscene_caption_language", N_("Caption language"), [] { return regionalCaptionLanguage(); },
-            [](const char* v) { regionalSetCaptionLanguage(v); }, "auto");
+            [](const char* v) { regionalSetCaptionLanguage(v); }, "auto").inSimple();
     static const char* const soundCaptions[] = {N_("Off"), N_("Voices"), N_("All sounds")};
     add("cutscene_sound_captions", N_("Sound captions"), [](int) { return regionalSoundCaptions(); },
-        [](int, int v) { regionalSetSoundCaptions(v); }, 0, soundCaptions, 3)
+        [](int, int v) { regionalSetSoundCaptions(v); }, 0, soundCaptions, 3).inSimple()
         .describe({N_("With subtitles on, also captions sounds, for players who can't hear them: Voices such as "
                       "[screams], or all sounds such as [explosion] too.")});
     add("cutscene_lyrics", N_("Song lyrics"), [](int) { return regionalLyrics(); },
-        [](int, int v) { regionalSetLyrics(v); }, 0, offOn, 2)
+        [](int, int v) { regionalSetLyrics(v); }, 0, offOn, 2).inSimple()
         .describe({N_("With subtitles on, shows the words of the songs in the movies.")});
     static const char* const invented[] = {N_("Script spelling"), N_("As spoken")};
     add("cutscene_invented_language", N_("Invented language"), [](int) { return regionalInventedSpoken(); },
-        [](int, int v) { regionalSetInventedSpoken(v); }, 0, invented, 2)
+        [](int, int v) { regionalSetInventedSpoken(v); }, 0, invented, 2).inSimple()
         .describe({N_("Lines in the game's invented language: as the English script spells them, or as the Japanese "
                       "voice says them (Japanese translation track).")});
     // The game text's sources, a category each (gametext.cpp's rows; system/gametext.h): the disc's,
@@ -908,17 +921,17 @@ std::vector<Spec>& table() {
     // Controls: the player's own convention, as the first setup chose it (sections.cpp controlSchemeRow), like the
     // bindings: no preset sets it, My setup does not keep it and Reset all leaves it.
     add("jp_controls_us", N_("JP controls (US)"), [](int) { return padRegionalControls(0); },
-        [](int, int v) { padSetRegionalControls(0, v); }, 0)
+        [](int, int v) { padSetRegionalControls(0, v); }, 0).inSimple()
         .titled(N_("Japanese controls in the US version"))
         .describe({N_("Circle confirms, Cross cancels; Triangle and Square follow the Japanese convention too.")})
         .rowOnly();
     add("us_controls_jp", N_("US controls (JP)"), [](int) { return padRegionalControls(1); },
-        [](int, int v) { padSetRegionalControls(1, v); }, 0)
+        [](int, int v) { padSetRegionalControls(1, v); }, 0).inSimple()
         .titled(N_("US controls in the Japanese version"))
         .describe({N_("Cross confirms, Circle cancels. Your keyboard and controller bindings stay independent.")})
         .rowOnly();
     add("auto_run", N_("Auto-run"), [](int) { return pcGameplayAutoRunSetting(); },
-        [](int, int v) { pcGameplaySetAutoRun(v); }, 0)
+        [](int, int v) { pcGameplaySetAutoRun(v); }, 0).inSimple()
         .describe({N_("The party runs in fields without a button held, on foot or in a Gear. Hold the run button (Cancel) "
                       "to walk, and to make the shorter jump. Rooms where the game allows no running stay as they are, "
                       "and online play uses the original. Off: the original, hold the button to run.")});
@@ -927,7 +940,7 @@ std::vector<Spec>& table() {
         .titled(N_("Controller works when the window is not focused"))
         .describe({N_("Off: the controller is ignored while another window has the focus. On: it plays either way.")});
     add("pad_stick_dpad", N_("Left stick as D-pad"), [](int) { return padStickDpad(); },
-        [](int, int v) { padSetStickDpad(v); }, 1)
+        [](int, int v) { padSetStickDpad(v); }, 1).inSimple()
         .titled(N_("Left stick drives the D-pad"))
         .describe({N_("Left stick drives the D-pad directions.")});
     add("pad_stick_deadzone", N_("Stick dead zone"), [](int) { return padStickDeadzone(); },
@@ -938,13 +951,13 @@ std::vector<Spec>& table() {
                                                 N_("Keyboard")};
     static_assert(IM_COUNTOF(buttonSymbols) == PAD_SYMBOLS_COUNT);
     add("button_symbols", N_("Button symbols"), [](int) { return padButtonSymbols(); },
-        [](int, int v) { padSetButtonSymbols(v); }, PAD_SYMBOLS_AUTO, buttonSymbols, PAD_SYMBOLS_COUNT)
+        [](int, int v) { padSetButtonSymbols(v); }, PAD_SYMBOLS_AUTO, buttonSymbols, PAD_SYMBOLS_COUNT).inSimple()
         .describe({N_("The symbols the game's prompts and the menus show for a controller's buttons. Automatic: the "
                       "controller's own. PlayStation, Xbox or Nintendo: that family's on any controller, each for "
                       "the button in its place."),
                    N_("Keyboard: the keys bound to the buttons, drawn as keys.")});
     add("mouse_game", N_("Mouse in the game"), [](int) { return mouseGameEnabled(); },
-        [](int, int v) { keySet("mouse_game", v != 0 ? 1 : 0); }, 0)
+        [](int, int v) { keySet("mouse_game", v != 0 ? 1 : 0); }, 0).inSimple()
         .describe({N_("Left click confirms, right click cancels, the wheel moves the cursor, the side buttons are L1 and "
                       "R1.")});
     add("mouse_point", N_("Click menu entries"), [](int) { return mousePointEnabled(); },
@@ -977,13 +990,13 @@ std::vector<Spec>& table() {
 #endif
     // The touch pad is the device's: a setup saved on one is not another's.
     add("touch_pad", N_("Touch pad"), [](int) { return touchMode(); }, [](int, int v) { touchSetMode(v); },
-        touchDefault, touchModes, 3)
+        touchDefault, touchModes, 3).inSimple()
         .describe({N_("Automatic: shown from your first touch until you use a controller or a keyboard. The menu button "
                       "opens this menu, the four squares the hotkeys' row (save and load states, the disc, the picture). "
                       "Back opens and leaves the menu.")})
         .mine = false;
     add("touch_pad_layout", N_("Layout"), [](int) { return touchLayout(); },
-        [](int, int v) { touchSetLayout(v); }, 0, touchLayouts, 2)
+        [](int, int v) { touchSetLayout(v); }, 0, touchLayouts, 2).inSimple()
         .titled(N_("Touch pad layout"))
         .describe({N_("Buttons and sticks adds a left stick, which moves as the D-pad does. In the Enhanced engine, with "
                       "the free camera or the first-person look turned on (Camera), a right stick turns and tilts the "
@@ -992,20 +1005,20 @@ std::vector<Spec>& table() {
         .mine = false;
     {
         Spec& s = add("touch_pad_opacity", N_("Touch opacity"), [](int) { return touchOpacityPercent(); },
-                      [](int, int v) { touchSetOpacityPercent(v); }, 50, nullptr)
+                      [](int, int v) { touchSetOpacityPercent(v); }, 50, nullptr).inSimple()
                       .titled(N_("Touch pad opacity"));
         s.unit = "%";
         s.mine = false;
     }
     {
         Spec& s = add("touch_pad_size", N_("Touch size"), [](int) { return touchSizePercent(); },
-                      [](int, int v) { touchSetSizePercent(v); }, 100, nullptr)
+                      [](int, int v) { touchSetSizePercent(v); }, 100, nullptr).inSimple()
                       .titled(N_("Touch pad size"));
         s.unit = "%";
         s.mine = false;
     }
     add("free_camera", N_("Free camera"), [](int) { return pcFreeCameraEnabled(); },
-        [](int, int v) { pcFreeCameraSet(v); }, 0)
+        [](int, int v) { pcFreeCameraSet(v); }, 0).inSimple()
         .titled(N_("Free camera in fields"))
         .describe({N_("Enhanced engine. Turn and tilt the camera around the party with the right stick; hold L2 and move "
                       "the stick up or down to zoom (keyboard: J/L turn, I/K tilt, U/O zoom). R3 or Home returns to the "
@@ -1016,12 +1029,12 @@ std::vector<Spec>& table() {
         .describe({N_("Fade walls and scenery that hide the character while using the free camera.")})
         .badges(ENHANCED);
     add("first_person_look", N_("First-person look"), [](int) { return pcFirstPersonEnabled(); },
-        [](int, int v) { pcFirstPersonSet(v); }, 0)
+        [](int, int v) { pcFirstPersonSet(v); }, 0).inSimple()
         .describe({N_("Press V or hold L2 and click L3 to enter or leave. Look with the right stick, I/J/K/L, or a right "
                       "mouse drag.")})
         .badges(ENHANCED);
     add("first_person_navigation", N_("First-person move"), [](int) { return pcFirstPersonNavigation(); },
-        [](int, int v) { pcFirstPersonNavigationSet(v); }, 0)
+        [](int, int v) { pcFirstPersonNavigationSet(v); }, 0).inSimple()
         .titled(N_("First-person navigation"))
         .describe({N_("With first-person look enabled, move relative to the view. When navigation is off, moving leaves "
                       "first-person view.")})
@@ -1031,7 +1044,7 @@ std::vector<Spec>& table() {
             padSetCameraInvertX(v);
             settingsSave();
         },
-        0)
+        0).inSimple()
         .describe({N_("Invert the right stick's horizontal turning for free camera, world map and first-person look.")})
         .badges(ENHANCED);
     add("camera_invert_y", N_("Invert vertical"), [](int) { return padCameraInvertY(); },
@@ -1039,7 +1052,7 @@ std::vector<Spec>& table() {
             padSetCameraInvertY(v);
             settingsSave();
         },
-        0)
+        0).inSimple()
         .describe({N_("Invert the right stick's vertical tilting for free camera, world map and first-person look.")})
         .badges(ENHANCED);
     add("camera_turn_speed", N_("Horizontal speed"), [](int) { return padCameraTurnSpeed(); },
@@ -1047,7 +1060,7 @@ std::vector<Spec>& table() {
             padSetCameraTurnSpeed(v);
             settingsSave();
         },
-        100, nullptr)
+        100, nullptr).inSimple()
         .titled(N_("Camera horizontal speed"))
         .badges(ENHANCED)
         .unit = "%";
@@ -1056,7 +1069,7 @@ std::vector<Spec>& table() {
             padSetCameraTiltSpeed(v);
             settingsSave();
         },
-        100, nullptr)
+        100, nullptr).inSimple()
         .titled(N_("Camera vertical speed"))
         .badges(ENHANCED)
         .unit = "%";
@@ -1080,18 +1093,18 @@ std::vector<Spec>& table() {
             rumbleSetMode(v);
             settingsSave();
         },
-        RUMBLE_GAME, vibration, 3)
+        RUMBLE_GAME, vibration, 3).inSimple()
         .perValue(vibrationHints);
     add("vibration_strength", N_("Vibration strength"), [](int) { return rumbleStrength(); },
         [](int, int v) {
             rumbleSetStrength(v);
             settingsSave();
         },
-        100, nullptr)
+        100, nullptr).inSimple()
         .unit = "%";
     // Gameplay
     add("speedup", N_("Speedup"), [](int) { return speedupEnabled() != 0 ? 1 : 0; },
-        [](int, int v) { speedupSetEnabled(v); }, 0)
+        [](int, int v) { speedupSetEnabled(v); }, 0).inSimple()
         .describe({N_("Reduces card/loading waits and field/battle stalls, and enables smooth field motion at 60 Hz by "
                       "default. Gameplay, animation events, movies and audio stay at normal speed. Off keeps original "
                       "timing and frame cadence.")});
@@ -1104,7 +1117,7 @@ std::vector<Spec>& table() {
     static const char* const battleSpeedNames[] = {N_("Off"), "1x", N_("2x"), N_("4x")};
     static const int battleSpeedValues[] = {0, 1, 2, 4};
     add("battle_speed", N_("Battle speed"), [](int) { return battleSpeedChosen(); },
-        [](int, int v) { battleSpeedSetChosen(v); }, 0, battleSpeedNames, 4, battleSpeedValues)
+        [](int, int v) { battleSpeedSetChosen(v); }, 0, battleSpeedNames, 4, battleSpeedValues).inSimple()
         .describe({N_("Character and Gear battles at 2x or 4x: the game runs that many of its own frames per picture, so "
                       "turns, damage and every random roll come as at 1x, only sooner. Music keeps its tempo; sound "
                       "effects keep their pitch. Menus, target selection, dialogue and the first moments of each attack "
@@ -1112,7 +1125,7 @@ std::vector<Spec>& table() {
                       "the original speed, and the control does nothing.")})
         .alsoKeys("battle_speed_key");
     add("field_speed", N_("Field speed"), [](int) { return fieldSpeedChosen(); },
-        [](int, int v) { fieldSpeedSetChosen(v); }, 0, battleSpeedNames, 4, battleSpeedValues)
+        [](int, int v) { fieldSpeedSetChosen(v); }, 0, battleSpeedNames, 4, battleSpeedValues).inSimple()
         .describe({N_("The field and the world map at 2x or 4x, their scenes and dialogue included: the game runs that "
                       "many of its own frames per picture. Menus, movies and battles keep their own speed (Battle speed "
                       "above is the battles'). On the field and the world map, Tab (or Select + R2 together on a "
@@ -1131,7 +1144,7 @@ std::vector<Spec>& table() {
                       "for a room change). The menu itself, the field and every other screen keep their speed; music "
                       "keeps its tempo. Off: the original transitions.")});
     add("dialogue_backlog", N_("Dialogue backlog"), [](int) { return backlogChosen() != 0 ? 1 : 0; },
-        [](int, int v) { backlogSetChosen(v); }, 0)
+        [](int, int v) { backlogSetChosen(v); }, 0).inSimple()
         .describe({N_("Keeps the text the game shows (the field's and the world map's windows, a battle's story lines and "
                       "a movie's captions), so a line passed too soon can be read again: H, or Select + Square together "
                       "on a gamepad, opens it over the paused game, in the game's own window and letters. Up and Down "
@@ -1140,16 +1153,16 @@ std::vector<Spec>& table() {
                       "when pressed with Square or a shoulder button. Off: nothing is kept.")});
     static const char* const hz60[] = {N_("Off: 30 frames per second"), N_("On: 60 frames per second")};
     add("field60", N_("60 Hz fields"), [](int) { return pcGameplayField60(); },
-        [](int, int v) { pcGameplaySetField60(v); }, 0, hz60)
+        [](int, int v) { pcGameplaySetField60(v); }, 0, hz60).inSimple()
         .badges(ENHANCED)
         .def = [](int) { return engineThis() == ENGINE_ENHANCED ? 1 : 0; };
     add("worldmap60", N_("60 Hz world map"), [](int) { return pcGameplayWorldmap60(); },
-        [](int, int v) { pcGameplaySetWorldmap60(v); }, 0, hz60)
+        [](int, int v) { pcGameplaySetWorldmap60(v); }, 0, hz60).inSimple()
         .badges(ENHANCED)
         .def = [](int) { return engineThis() == ENGINE_ENHANCED ? 1 : 0; };
     add("battle60", N_("60 Hz battles"),
         [](int) { return storedBool("battle60", engineThis() == ENGINE_ENHANCED ? 1 : 0); }, // as gameplay.c reads it
-        [](int, int v) { pcGameplaySetBattle60(v); }, 0, hz60)
+        [](int, int v) { pcGameplaySetBattle60(v); }, 0, hz60).inSimple()
         .badges(ENHANCED)
         .def = [](int) { return engineThis() == ENGINE_ENHANCED ? 1 : 0; };
     static const char* const slowRooms[] = {N_("Authored rate"), N_("60 Hz")};
@@ -1167,7 +1180,7 @@ std::vector<Spec>& table() {
         .badges(ENHANCED | RESTART);
     add("interpolation", N_("Motion smoothing"),
         [](int) { return storedBool("interpolation", 1); }, // as interpolation.c reads it
-        [](int, int v) { interpolationSetEnabled(v); }, 1)
+        [](int, int v) { interpolationSetEnabled(v); }, 1).inSimple()
         .describe({N_("Smooths fields and the world map: models, Gears, terrain, character placement, camera motion, "
                       "particles, clouds and screen effects. Gameplay, animation events and audio keep their original "
                       "timing."),
@@ -1182,7 +1195,7 @@ std::vector<Spec>& table() {
                    N_("Rates above your monitor's refresh can be discarded. VRR availability depends on your display and "
                       "desktop; submission rate does not measure visible refreshes.")});
     add("original_bug_fixes", N_("Original-game bug fixes"), [](int) { return pcGameplayOriginalBugFixes(); },
-        [](int, int v) { pcGameplaySetOriginalBugFixes(v); }, 0)
+        [](int, int v) { pcGameplaySetOriginalBugFixes(v); }, 0).inSimple()
         .describe({N_("Fixes Gear-shop Ether amp, Billy's ammo elements on equipment/status refresh, Billy's item shop "
                       "attack preview, missing/stray portrait pixels on the next portrait load, Def UP, a name's "
                       "final 's' (US), the shop's Buy/Sell/Exit arrow (US), MP for EP in the party menu, field sound "
@@ -1190,7 +1203,7 @@ std::vector<Spec>& table() {
                       "jump pressed just as a random battle comes (the battle then starts when you land).")});
     // A Perfect Works Build disc (system/perfectworks.h): its rows show only with one in the drive.
     add("perfect_works", N_("Perfect Works"), [](int) { return perfectWorksSetting(); },
-        [](int, int v) { perfectWorksSetSetting(v); }, 1)
+        [](int, int v) { perfectWorksSetSetting(v); }, 1).inSimple()
         .rowOnly();
     add("perfect_works_fixes", N_("Perfect Works fixes"), [](int) { return perfectWorksFixesSetting(); },
         [](int, int v) { perfectWorksSetFixes(v); }, 0)
@@ -1201,18 +1214,18 @@ std::vector<Spec>& table() {
         [](int, int v) { pcGameplaySetDeusCameraFix(v); }, 1)
         .describe({N_("Prevents a camera stall during one late-game boss attack.")});
     add("uninterrupted_combos", N_("Uninterrupted combos"), [](int) { return pcGameplayUninterruptedCombos(); },
-        [](int, int v) { pcGameplaySetUninterruptedCombos(v); }, 0)
+        [](int, int v) { pcGameplaySetUninterruptedCombos(v); }, 0).inSimple()
         .describe({N_("A Combo's deathblows follow one another without a break: no charge-up pose before each one after "
                       "the first, and the jump back into the ready stance only where a deathblow needs it (to start on "
                       "the enemy's far side, or well away from where the last one ended). The moves, their damage, AP "
                       "and deathblow learning stay the game's own. Off: the original.")});
     add("disable_battle_flashes", N_("Disable battle flashes"), [](int) { return pcGameplayDisableBattleFlashes(); },
-        [](int, int v) { pcGameplaySetDisableBattleFlashes(v); }, 0)
+        [](int, int v) { pcGameplaySetDisableBattleFlashes(v); }, 0).inSimple()
         .describe({N_("Removes the white flash when a battle starts and the screen shatters, and the full-screen flashes "
                       "when performing attacks. Fades to and from black stay as they are. Off: the original.")});
     static const char* const difficulty[] = {N_("Normal"), N_("Hard")};
     add("difficulty", N_("Difficulty"), [](int) { return pcGameplayHardMode(); },
-        [](int, int v) { pcGameplaySetHardMode(v); }, 0, difficulty)
+        [](int, int v) { pcGameplaySetHardMode(v); }, 0, difficulty).inSimple()
         .describe({N_("Hard usually uses 2x enemy HP and 1.5x attack and ether, with boss, story and support exceptions. "
                       "Character starts and Gear equipment stay original. Battle changes apply when the next fight "
                       "loads. See Enemy stats below for individual multipliers.")});
@@ -1225,7 +1238,7 @@ std::vector<Spec>& table() {
         s.unit = "%";
     }
     add("encounter_rate", N_("Random encounters"), [](int) { return pcGameplayEncounterRate(); },
-        [](int, int v) { pcGameplaySetEncounterRate(v); }, 100, nullptr)
+        [](int, int v) { pcGameplaySetEncounterRate(v); }, 100, nullptr).inSimple()
         .unit = "%";
     static const char* const rewardNames[] = {N_("Random EXP"), N_("Random gold"), N_("Scripted EXP"),
                                               N_("Scripted gold")};
@@ -1233,14 +1246,15 @@ std::vector<Spec>& table() {
         Spec& s = add(pcGameplayRewardKey(reward), rewardNames[reward], [](int a) { return pcGameplayRewardMultiplier(a); },
                       [](int a, int v) { pcGameplaySetRewardMultiplier(a, v); }, 100, nullptr);
         s.arg = reward;
+        s.simple = reward == GAMEPLAY_REWARD_EXP || reward == GAMEPLAY_REWARD_GOLD; // (scripted: fine-tuning)
         s.unit = "%";
     }
     add("deathblow_learning", N_("Deathblow learning"), [](int) { return pcGameplayDeathblowLearning(); },
-        [](int, int v) { pcGameplaySetDeathblowLearning(v); }, 100, nullptr)
+        [](int, int v) { pcGameplaySetDeathblowLearning(v); }, 100, nullptr).inSimple()
         .unit = "%";
     static const char* const enemyInfo[] = {N_("Off"), N_("Always"), N_("HP once beaten")};
     add("enemy_info", N_("Enemy info"), [](int) { return pcGameplayEnemyInfoMode(); },
-        [](int, int v) { pcGameplaySetEnemyInfoMode(v); }, 0, enemyInfo, 3)
+        [](int, int v) { pcGameplaySetEnemyInfoMode(v); }, 0, enemyInfo, 3).inSimple()
         .describe({N_("Select, pressed and released on its own, opens and closes a window in the lower right of the "
                       "battle with each enemy's name, HP and active statuses, named as the game names them; while you "
                       "choose a target, only the enemy under the cursor. Hidden enemies are not listed; weaknesses stay "
@@ -1249,7 +1263,7 @@ std::vector<Spec>& table() {
                       "in one game shows its HP in the next). Select with L1, R1, L2 or R2 is another control (Select + "
                       "R2: battle speed).")});
     add("battle_retry", N_("Retry lost battles"), [](int) { return pcGameplayBattleRetry(); },
-        [](int, int v) { pcGameplaySetBattleRetry(v); }, 0)
+        [](int, int v) { pcGameplaySetBattleRetry(v); }, 0).inSimple()
         .describe({N_("When the party falls in a battle that would end the game, choose Retry to fight it again from its "
                       "start, with the items, HP and Gears you had. Story battles you are meant to lose stay as they are. "
                       "Difficulty changed here before you choose applies to the retry.")});
@@ -1273,22 +1287,23 @@ std::vector<Spec>& table() {
         Spec& s = add(pcGameplayCheatKey(cheat), cheatNames[cheat], [](int a) { return pcGameplayCheatSetting(a); },
                       [](int a, int v) { pcGameplaySetCheat(a, v); }, 0, oneHit ? oneHitNames : offOn, oneHit ? 3 : 2);
         s.arg = cheat;
+        s.simple = true; // optional, as the enhancements are (user)
         s.describe({cheatHelp[cheat]});
     }
     add("text_speed", N_("Text speed"), [](int) { return pcGameplayTextSpeed(); },
-        [](int, int v) { pcGameplaySetTextSpeed(v); }, 1, speedNames, 6, speedValues)
+        [](int, int v) { pcGameplaySetTextSpeed(v); }, 1, speedNames, 6, speedValues).inSimple()
         .describe({N_("How fast dialogue appears. Pauses stay. Timed and slow text, such as lines that close by "
                       "themselves or are cut off, keeps its original pace.")});
     add("text_hold_fast", N_("Text speed while holding confirm"), [](int) { return pcGameplayTextHold(); },
         [](int, int v) {
             settingsDescribe("text_hold_fast", "Dialogue text while holding confirm: 0=off, 1=instant, 2..8=steps per frame");
             keySet("text_hold_fast", v);
-        }, 0, holdNames, IM_COUNTOF(holdNames), holdValues)
+        }, 0, holdNames, IM_COUNTOF(holdNames), holdValues).inSimple()
         .describe({N_("Choose how text appears while holding confirm. Off keeps the normal speed. "
                       "For settings from 2x through 8x, the faster of the normal and selected speeds applies. "
                       "Instant shows the rest of the page at once. Press again to advance a page manually.")});
     add("text_auto_advance", N_("Auto-advance text"), [](int) { return pcGameplayTextAutoAdvance(); },
-        [](int, int v) { pcGameplaySetTextAutoAdvance(v); }, 0, autoNames, 6, autoValues)
+        [](int, int v) { pcGameplaySetTextAutoAdvance(v); }, 0, autoNames, 6, autoValues).inSimple()
         .describe({N_("A finished page continues by itself after this long, in fields and battle. Choices always wait "
                       "for you.")});
     // Saves
@@ -1347,15 +1362,15 @@ std::vector<Spec>& table() {
     // The memory cards in the slots and the discs (images chosen; Saves, System > Discs and BIOS).
     known("card1", N_("Image"));
     known("card2", N_("Image"));
-    known("disc2", N_("Other disc"));
-    known("bios", N_("BIOS (kanji)"));
+    known("disc2", N_("Other disc")).inSimple();
+    known("bios", N_("BIOS (kanji)")).inSimple();
     add("disc_swap", N_("Automatic disc swap"), [](int) { return cdSwapAutomatic(); },
-        [](int, int v) { cdSwapSetAutomatic(v); }, 1)
+        [](int, int v) { cdSwapSetAutomatic(v); }, 1).inSimple()
         .describe({N_("Swap automatically when the game asks for the other disc.")});
     // System
     static const char* const engines[] = {N_("Original"), N_("Enhanced")};
     add("engine", N_("Engine"), [](int) { return engineSetting() >= 0 ? engineSetting() : engineThis(); },
-        [](int, int v) { engineSetSetting(v); }, 0, engines)
+        [](int, int v) { engineSetSetting(v); }, 0, engines).inSimple()
         .badges(RESTART)
         .def = [](int) { return engineThis(); };
     add("pause_minimized", N_("Pause when minimised"), [](int) { return settingsBool("pause_minimized", 0); },
@@ -1376,16 +1391,16 @@ std::vector<Spec>& table() {
             updateSetSetting((UpdateSetting)v);
             if (v == UPDATE_ON) updateStart(0); // due at once when never checked (or a day ago)
         },
-        UPDATE_ASK, updateNames, 3)
+        UPDATE_ASK, updateNames, 3).inSimple()
         .describe({N_("Once a day at most, the game asks GitHub for the latest release's update file and its signature "
                       "(two small files), or the project's site (exodus.agartha.digital) if GitHub does not answer; "
                       "nothing about you is sent. A new version shows here and in a corner note. Ask: the question "
                       "before the game, at the next start.")})
         .rowOnly();
 #else
-    known("update_check", N_("Check for updates"));
+    known("update_check", N_("Check for updates")).inSimple();
 #endif
-    known("update_skip", N_("New version"));
+    known("update_skip", N_("New version")).inSimple();
     // Diagnostics (diagnostics.cpp): the overlay and its hotkeys.
     static const char* const overlayNames[] = {N_("Off"), N_("On: a panel in the corner")};
     add("perf_overlay", N_("Performance overlay"), [](int) { return diagnosticsOverlay(); },
@@ -1452,8 +1467,18 @@ void restoreAll(const std::vector<const Spec*>& specs) {
 enum Mode { MODE_NORMAL, MODE_FILTER, MODE_INDEX };
 Mode mode = MODE_NORMAL;
 
+// A category of a category page (opt::categories): one of its groups, as the page's root lists them.
+struct Category {
+    std::string id;    // the group's heading (N_)
+    int rows = 0;      // its rows (and plain blocks) the settings mode in use shows
+    std::string words; // its rows' labels, translated: its description at the page's root
+};
+
 struct Page {
     bool active;
+    bool categories;               // a category page: its root lists its groups, one opens its rows
+    std::string activeCategory;    // the group open (MODE_NORMAL; empty: the list)
+    std::vector<Category> cats;    // this pass's groups
     int section;
     bool stackedPage, stacked;
     bool tableOpen;
@@ -1477,6 +1502,8 @@ struct Page {
     std::string submenuLabel;
     std::string activeSubmenu;   // submenu open in this section (MODE_NORMAL)
     bool inActiveSubmenu;        // currently inside activeSubmenu's body
+    bool activeSubmenuSimple;    // that submenu says SIMPLE (Simple settings draw its plain() blocks)
+    bool headingPending;         // Simple settings: the group's heading waits for its first shown row
     int changedInSubmenu;
     std::string lastHeading; // the Search page: the section and group shown last
 } pg;
@@ -1522,6 +1549,7 @@ struct Target {
     std::string submenu, submenuLabel, group, label;
 };
 Target firstMatch;
+Target firstNameMatch; // the first whose name (or group) has every word: Enter goes there before firstMatch
 struct {
     bool pending, scroll;
     int section;
@@ -1541,7 +1569,9 @@ std::string submenuKey(int section, const std::string& id) {
 }
 
 bool hiddenBySubmenu() {
-    return mode == MODE_NORMAL && !pg.activeSubmenu.empty() && !pg.inActiveSubmenu;
+    if (mode != MODE_NORMAL) return false;
+    if (pg.categories) return pg.activeCategory.empty() || pg.group != pg.activeCategory;
+    return !pg.activeSubmenu.empty() && !pg.inActiveSubmenu;
 }
 
 void openTable() {
@@ -1599,9 +1629,10 @@ bool lower(std::string& s) {
 }
 
 // Every word of the query in the row's words (ASCII case ignored).
-bool matchesQuery(const Entry* e, const char* label) {
+// names: the row's name, keys and group alone, not its description.
+bool matchesQuery(const Entry* e, const char* label, bool names = false) {
     std::string words = std::string(tr(label)) + "\n" + label;
-    if (e != nullptr) words += "\n" + e->text + "\n" + e->keys + "\n" + tr(e->group.c_str()) + "\n" + e->group;
+    if (e != nullptr) words += "\n" + (names ? std::string() : e->text) + "\n" + e->keys + "\n" + tr(e->group.c_str()) + "\n" + e->group;
     lower(words);
     std::string q = query;
     lower(q);
@@ -1661,26 +1692,32 @@ static bool simpleFilter;
 
 void filterSimple(bool simple) { simpleFilter = simple; }
 
-static bool simpleSubmenu(int section, const std::string& id) {
-    return section == SYSTEM && id == "discs";
+// The submenus that said SIMPLE (submenuKey), as their root rows were drawn: one open when
+// Simple settings come on stays open only if it is one of them.
+static std::set<std::string> simpleSubmenus;
+static std::set<std::string> knownSubmenus; // every beginSubmenu()'s (a category is none of them)
+
+// Simple settings show a row that says SIMPLE, or whose setting (its first key) the table marks.
+static bool simpleRow(const char* keys, int flags) {
+    if (flags & SIMPLE) return true;
+    if (keys == nullptr) return false;
+    const char* end = strchr(keys, ' ');
+    const Spec* s = findSpec(keys, end ? (size_t)(end - keys) : std::string::npos);
+    return s != nullptr && s->simple;
 }
 
-static bool simpleRow(const char* label, const char* keys) {
-    switch (pg.section) {
-    case DISPLAY:
-        return keys && (!strcmp(keys, "fullscreen") || !strcmp(keys, "upscale"));
-    case LANGUAGE:
-        return !strcmp(label, "Game text language");
-    case PRESETS:
-        return !strcmp(label, "Preset");
-    case SYSTEM:
-        return pg.submenu == "discs"
-            ? ((keys && !strcmp(keys, "disc2")) || !strcmp(label, "Current disc") ||
-               !strcmp(label, "Disc folder"))
-            : !strcmp(label, "Settings mode");
-    default:
-        return false;
-    }
+// Simple settings: the group's heading (a plain one: no collapsed groups there), drawn with the
+// group's first shown row, so a group none of whose rows show leaves no heading behind.
+static void pendingHeading() {
+    if (!pg.headingPending) return;
+    pg.headingPending = false;
+    closeTable();
+    ImGui::Dummy(ImVec2(0, (pg.tables > 0 || ImGui::GetCursorPosY() > 8 * scale()) ? 6 * scale() : 0));
+    markGroupBlock();
+    pg.markPending = true; // the heading shows with its first row
+    ImGui::PushStyleColor(ImGuiCol_Text, skin::textHint);
+    ImGui::SeparatorText(tr(pg.group.c_str()));
+    ImGui::PopStyleColor();
 }
 
 void beginPage(const char* id, int section, bool stacked) {
@@ -1703,18 +1740,138 @@ void beginPage(const char* id, int section, bool stacked) {
     pg.changedInGroup = 0;
     pg.submenu.clear();
     pg.submenuLabel.clear();
-    if (simpleFilter && inSubmenu(section) && !simpleSubmenu(section, sectionSubmenu[section]))
+    if (simpleFilter && inSubmenu(section) && knownSubmenus.count(submenuKey(section, sectionSubmenu[section])) &&
+        !simpleSubmenus.count(submenuKey(section, sectionSubmenu[section])))
         clearSubmenu(section);
     pg.activeSubmenu = mode == MODE_NORMAL ? sectionSubmenu[section] : std::string();
     pg.inActiveSubmenu = false;
+    pg.activeSubmenuSimple = false;
+    pg.headingPending = false;
     pg.changedInSubmenu = 0;
+    pg.categories = false;
+    pg.activeCategory.clear();
+    pg.cats.clear();
     ImGui::PushID(id);
+}
+
+// The sections that are category pages, and their categories as last drawn (stepCategory).
+static std::set<int> categorySections;
+static std::map<int, std::vector<Category>> lastCategories;
+
+void categories() {
+    pg.categories = true;
+    categorySections.insert(pg.section);
+    // The menu's submenu of this section is the category open.
+    pg.activeCategory = pg.activeSubmenu;
+    pg.activeSubmenu.clear();
+}
+
+bool inCategory(int section) {
+    return categorySections.count(section) && inSubmenu(section);
+}
+
+bool categoryPage(int section) {
+    return categorySections.count(section) != 0;
+}
+
+bool stepCategory(int section, int step) {
+    auto it = lastCategories.find(section);
+    if (it == lastCategories.end() || !inCategory(section)) return false;
+    std::vector<const Category*> shown;
+    int at = -1;
+    for (const Category& c : it->second) {
+        if (c.rows == 0) continue;
+        if (c.id == sectionSubmenu[section]) at = (int)shown.size();
+        shown.push_back(&c);
+    }
+    int to = at + step;
+    if (at < 0 || to < 0 || to >= (int)shown.size()) return false;
+    sectionSubmenu[section] = shown[to]->id;
+    sectionSubmenuLabel[section] = shown[to]->id;
+    submenuEntered = true; // (the menu puts the cursor on its first row)
+    return true;
+}
+
+// A category page's root: its categories in two columns, as the game's Items window lists items;
+// the one chosen opens (the menu's submenu), Back returns to it here. Its description (the help
+// box) names its settings.
+static std::map<int, std::string> focusedCategory; // per section: the category the cursor was on last frame
+
+static void drawCategories() {
+    std::string focusedNow;
+    struct Keep { // (every return: this frame's cursor is next frame's)
+        std::string& now;
+        ~Keep() { focusedCategory[pg.section] = now; }
+    } keep{focusedNow};
+    std::vector<const Category*> shown;
+    for (const Category& c : pg.cats)
+        if (c.rows > 0) shown.push_back(&c);
+    if (shown.empty()) return;
+    ImGui::PushID("##categories");
+    if (ImGui::BeginTable("##categories", 2, ImGuiTableFlags_SizingStretchSame)) {
+        for (size_t i = 0; i < shown.size(); i++) {
+            const Category& c = *shown[i];
+            if (i % 2 == 0) {
+                ImGui::TableNextRow(0, skin::rowHeight());
+                ImGui::TableSetColumnIndex(0);
+                markBlock(); // a row of two: scrolling shows it whole
+            } else {
+                ImGui::TableSetColumnIndex(1);
+            }
+            if (returnSubmenu[pg.section] == c.id) {
+                ImGui::SetKeyboardFocusHere();
+                returnSubmenu[pg.section].clear();
+            }
+            ImGui::PushID(c.id.c_str());
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            // A row of the page (for the cursor's row and the menu's count): no setting, no pointer of
+            // finishPage's (two share a line; this one draws its own).
+            rowsNow.push_back({at.y, at.x, {}, true});
+            // As a row's label: purple under the cursor (as the rows, the item it was on last frame),
+            // no band behind it.
+            const bool cursor = focusedCategory[pg.section] == c.id;
+            skin::pushOptionText(cursor);
+            ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+            const bool chosen = ImGui::Selectable((std::string(tr(c.id.c_str())) + "###category").c_str(), false, 0,
+                                                  ImVec2(0, skin::rowHeight()));
+            ImGui::PopStyleColor(3);
+            skin::popOptionText();
+            const bool focused = ImGui::IsItemFocused();
+            ImGui::PopID();
+            if (focused) {
+                focusedNow = c.id;
+                skin::pointerRow(ImGui::GetCurrentWindow(), at.x, at.y, at.y + skin::rowHeight());
+                hint("%s", c.words.c_str());
+            }
+            if (chosen) {
+                sectionSubmenu[pg.section] = c.id;
+                sectionSubmenuLabel[pg.section] = c.id;
+                submenuEntered = true;
+                sfx::play(sfx::CHOOSE);
+            }
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopID();
 }
 
 void endPage() {
     emitTail();
     closeTable();
     if (!pg.group.empty() && !hiddenBySubmenu()) groupChangedCount[groupKey(pg.section, pg.group)] = pg.changedInGroup;
+    if (pg.categories && mode == MODE_NORMAL) {
+        lastCategories[pg.section] = pg.cats;
+        if (pg.activeCategory.empty()) {
+            drawCategories();
+        } else {
+            // The category open shows nothing in this mode (Simple chosen inside one of Advanced's): its list.
+            bool any = false;
+            for (const Category& c : pg.cats) any |= c.id == pg.activeCategory && c.rows > 0;
+            if (!any) clearSubmenu(pg.section);
+        }
+    }
     pg.active = false;
     ImGui::PopID();
 }
@@ -1728,16 +1885,30 @@ void group(const char* heading, int flags) {
     pg.changedInGroup = 0;
     pg.stacked = pg.stackedPage || (flags & STACKED) || ImGui::GetContentRegionAvail().x < 244.0f * scale();
     std::string key = groupKey(pg.section, heading);
+    if (pg.categories) {
+        Category c;
+        c.id = heading;
+        pg.cats.push_back(c);
+        pg.groupOpen = true;
+        pg.markPending = false;
+        pg.headingPending = false;
+        return;
+    }
     if ((flags & COLLAPSED) && jump.scroll && jump.section == pg.section && jump.group == heading) {
         groupOpenState[key] = true; // a search result in it
     }
     pg.groupOpen = simpleFilter || !(flags & COLLAPSED) || groupOpenState[key];
     pg.markPending = false;
-    if (simpleFilter || mode != MODE_NORMAL || heading[0] == '\0' || hiddenBySubmenu()) return;
+    pg.headingPending = false;
+    if (mode != MODE_NORMAL || heading[0] == '\0' || hiddenBySubmenu()) return;
+    if (simpleFilter) {
+        pg.headingPending = true; // pendingHeading(), with its first Simple row
+        return;
+    }
     ImGui::Dummy(ImVec2(0, (pg.tables > 0 || ImGui::GetCursorPosY() > 8 * scale()) ? 6 * scale() : 0));
     if (flags & COLLAPSED) {
         // A line the cursor can choose: "+ Advanced (2 changed)".
-        markBlock();
+        markGroupBlock();
         int changedCount = groupChangedCount[key];
         char text[160];
         if (changedCount > 0) {
@@ -1754,7 +1925,7 @@ void group(const char* heading, int flags) {
         }
         hint(pg.groupOpen ? "Choose to hide these settings again." : "Settings most players never need: choose to show them.");
     } else {
-        markBlock();
+        markGroupBlock();
         pg.markPending = true; // the heading shows with its first row
         ImGui::PushStyleColor(ImGuiCol_Text, skin::textHint);
         ImGui::SeparatorText(tr(heading));
@@ -1766,10 +1937,12 @@ float resetReserve() {
     return 0.0f; // no inline Reset any more (Square or Delete resets the cursor's row)
 }
 
-bool beginSubmenu(const char* id, const char* label, const char* summary, const char* about) {
+bool beginSubmenu(const char* id, const char* label, const char* summary, const char* about, int flags) {
     emitTail();
     if (!pg.active) return true;
-    if (simpleFilter && !simpleSubmenu(pg.section, id)) return false;
+    knownSubmenus.insert(submenuKey(pg.section, id));
+    if (flags & SIMPLE) simpleSubmenus.insert(submenuKey(pg.section, id));
+    if (simpleFilter && !(flags & SIMPLE)) return false;
     if (mode == MODE_INDEX || mode == MODE_FILTER) {
         pg.submenu = id;
         pg.submenuLabel = label;
@@ -1783,10 +1956,13 @@ bool beginSubmenu(const char* id, const char* label, const char* summary, const 
         pg.submenu = id;
         pg.submenuLabel = label;
         pg.inActiveSubmenu = true;
+        pg.activeSubmenuSimple = (flags & SIMPLE) != 0;
+        pg.headingPending = false; // the submenu's own groups head its rows
         pg.changedInSubmenu = 0;
         return true;
     }
     // Root view: a single 1-line clickable submenu row in the table.
+    pendingHeading();
     openTable();
     if (!pg.tableOpen) return false;
     if (ImGui::TableGetRowIndex() >= 0) ImGui::Dummy(ImVec2(0, 0));
@@ -1850,6 +2026,7 @@ void endSubmenu() {
         submenuChangedCount[submenuKey(pg.section, pg.submenu)] = pg.changedInSubmenu;
     }
     pg.inActiveSubmenu = false;
+    pg.activeSubmenuSimple = false;
     pg.submenu.clear();
     pg.submenuLabel.clear();
 }
@@ -1890,10 +2067,25 @@ bool takeSubmenuEnter() {
     return true;
 }
 
+// A line of the table's, or a hint without arguments, as hint() writes it ("%%" a percent sign).
+static std::string hintText(const char* text) {
+    std::string out;
+    for (const char* p = text; *p != '\0'; p++) {
+        out += *p;
+        if (p[0] == '%' && p[1] == '%') p++;
+    }
+    return out;
+}
+
 static bool rowWithHint(const char* label, const char* keys, int flags, const char* clippedHint) {
     emitTail();
     if (!pg.active) return true; // outside a page (no table): the caller lays it out
-    if (simpleFilter && !simpleRow(label, keys)) return false;
+    if (simpleFilter && !simpleRow(keys, flags)) return false;
+    if (pg.categories && mode == MODE_NORMAL && !pg.cats.empty()) {
+        Category& c = pg.cats.back();
+        if (c.rows++ < 8) c.words += std::string(c.words.empty() ? "" : ", ") + tr(label);
+        else if (c.rows == 9) c.words += ", ...";
+    }
     if (hiddenBySubmenu()) return false;
     std::vector<const Spec*> specs = specsOf(keys);
     bool isChanged = mode != MODE_INDEX && anyChanged(specs);
@@ -1910,6 +2102,13 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
         e.label = label;
         e.keys = keys != nullptr ? keys : "";
         entries.push_back(e);
+        // The table's description of the row's settings (each value's line too), as specRow writes
+        // it: searchable even when this pass cannot open the row's table (the menu drawn transparent
+        // as it fades in), and read from the table alone, so no row's body runs for it (xg-lnkr).
+        for (const Spec* s : specs) {
+            for (const char* text : s->about) noteHint(hintText(tr(text)).c_str());
+            for (int i = 0; s->hints != nullptr && i < s->count; i++) noteHint(hintText(tr(s->hints[i])).c_str());
+        }
         shown = true;
     } else if (mode == MODE_FILTER) {
         shown = (!changedOnly || isChanged) &&
@@ -1917,21 +2116,19 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
         if (shown) {
             matches++;
             if (!firstMatch.set) firstMatch = {true, pg.section, pg.submenu, pg.submenuLabel, pg.group, label};
+            if (!firstNameMatch.set && matchesQuery(entryFor(pg.section, pg.submenu, pg.group, label), label, true))
+                firstNameMatch = {true, pg.section, pg.submenu, pg.submenuLabel, pg.group, label};
             resultHeading(label);
         }
     } else {
         shown = pg.groupOpen;
     }
     if (!shown) return false;
+    pendingHeading();
     openTable();
     if (!pg.tableOpen) {
-        if (mode == MODE_INDEX && clippedHint != nullptr) {
-            // This call just registered entries.back(). The body cannot add its hint.
-            for (const char* p = tr(clippedHint); *p != '\0'; p++) {
-                entries.back().text += *p;
-                if (p[0] == '%' && p[1] == '%') p++;
-            }
-        }
+        // This call just registered entries.back(). The body cannot add its hint.
+        if (mode == MODE_INDEX && clippedHint != nullptr) noteHint(hintText(tr(clippedHint)).c_str());
         return false;
     }
     // One clean line per option (scaled to menu_font_scale).
@@ -2061,14 +2258,7 @@ bool specRow(const char* key, bool disabled, bool keyed) {
         at = s->indexOf(s->value());
     }
     // The table's lines are formats without arguments ("%%" a percent sign), as hint() takes them.
-    auto line = [](const char* text) {
-        std::string out;
-        for (const char* p = tr(text); *p != '\0'; p++) {
-            out += *p;
-            if (p[0] == '%' && p[1] == '%') p++;
-        }
-        hint("%s", out.c_str());
-    };
+    auto line = [](const char* text) { hint("%s", hintText(tr(text)).c_str()); };
     for (const char* text : s->about) line(text);
     if (at >= 0 && s->hints != nullptr) line(s->hints[at]);
     if (keyed) pg.tailNote = s->key.c_str();
@@ -2092,8 +2282,14 @@ int valueChoice(const char* key, int value) {
 bool plain() {
     emitTail();
     closeTable();
-    bool shown = !simpleFilter && mode == MODE_NORMAL && !hiddenBySubmenu() && pg.groupOpen;
+    // Simple settings: only inside a submenu that says SIMPLE (Button bindings' table).
+    const bool simpleOk = !simpleFilter || (pg.inActiveSubmenu && pg.activeSubmenuSimple) ||
+                          (pg.categories && (pg.groupFlags & SIMPLE_GROUP));
+    if (pg.categories && mode == MODE_NORMAL && simpleOk && !pg.cats.empty() && pg.cats.back().rows == 0)
+        pg.cats.back().rows = 1; // (a category of plain blocks alone)
+    bool shown = simpleOk && mode == MODE_NORMAL && !hiddenBySubmenu() && pg.groupOpen;
     if (shown) {
+        pendingHeading();
         // The cursor in it is on no setting's row: the row above is not the one it highlights or resets.
         rowsNow.push_back({ImGui::GetCursorScreenPos().y, ImGui::GetCursorScreenPos().x, {}, true});
     }
@@ -2102,8 +2298,10 @@ bool plain() {
 
 void noteHint(const char* text) {
     if (mode == MODE_INDEX && !entries.empty() && entries.back().section == pg.section) {
-        if (!entries.back().text.empty()) entries.back().text += "\n";
-        entries.back().text += text;
+        std::string& words = entries.back().text;
+        if (words.find(text) != std::string::npos) return; // (the table's lines, noted as the row registered)
+        if (!words.empty()) words += "\n";
+        words += text;
     }
 }
 
@@ -2148,6 +2346,9 @@ bool takeJump(int* section) {
     if (!jump.submenu.empty()) {
         sectionSubmenu[jump.section] = jump.submenu;
         sectionSubmenuLabel[jump.section] = jump.submenuLabel.empty() ? jump.submenu : jump.submenuLabel;
+    } else if (categorySections.count(jump.section) && !jump.group.empty()) {
+        sectionSubmenu[jump.section] = jump.group; // the row's category
+        sectionSubmenuLabel[jump.section] = jump.group;
     } else {
         sectionSubmenu.erase(jump.section);
         sectionSubmenuLabel.erase(jump.section);
@@ -2244,6 +2445,7 @@ void searchPage(void (*drawPage)(int section), int sections) {
     }
     matches = 0;
     firstMatch = {};
+    firstNameMatch = {};
     mode = MODE_FILTER;
     for (int s = 0; s < sections; s++) {
         pg.lastHeading.clear();
@@ -2257,13 +2459,14 @@ void searchPage(void (*drawPage)(int section), int sections) {
         textLines(changedOnly && query[0] == '\0' ? "Every setting is at its default." : "No setting matches.");
     }
     if (enter && firstMatch.set) {
+        const Target& to = firstNameMatch.set ? firstNameMatch : firstMatch; // a name before a description
         jump = {};
         jump.pending = true;
-        jump.section = firstMatch.section;
-        jump.submenu = firstMatch.submenu;
-        jump.submenuLabel = firstMatch.submenuLabel;
-        jump.group = firstMatch.group;
-        jump.label = firstMatch.label;
+        jump.section = to.section;
+        jump.submenu = to.submenu;
+        jump.submenuLabel = to.submenuLabel;
+        jump.group = to.group;
+        jump.label = to.label;
         sfx::play(sfx::CHOOSE);
     }
 }
@@ -3011,7 +3214,7 @@ void presetRows(bool compact, const char* startingImage) {
             activeNames = names;
         }
     }
-    if (compact && row("Preset")) {
+    if (compact && row("Preset", nullptr, SIMPLE)) {
         int current = active >= 0 ? active : total;
         const char* preview = current < total ? tr(presetName(current)) : tr("Current settings");
         if (skin::beginCombo("##preset", preview)) {

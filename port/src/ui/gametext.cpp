@@ -178,7 +178,8 @@ std::string discTextName(const char* startingImage, const char* release) {
 void languageSelector(const char* startingImage = nullptr, const std::vector<FoundTranslation>* found = nullptr,
                       bool* entering = nullptr) {
     const bool wizard = startingImage != nullptr;
-    if (!opt::row("Game text language", wizard ? nullptr : "text_dialogue text_battle text_menus text_names")) return;
+    if (!opt::row("Game text language", wizard ? nullptr : "text_dialogue text_battle text_menus text_names", opt::SIMPLE))
+        return;
     const bool us = !strcmp(gameTextOtherRegion(), "JP");
     const std::string nativeName = discTextName(startingImage, us ? tr("English") : tr("Japanese"));
     const char* native = nativeName.c_str();

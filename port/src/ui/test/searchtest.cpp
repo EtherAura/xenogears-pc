@@ -11,6 +11,7 @@ bool searchTestImportReady();
 int searchTestImportCount();
 void finishSearchTestImport();
 void shaderPresetRows();
+void movieShaderRows();
 void resetSearchTestMenu();
 int searchTestMenuFrame(SDL_Window* window);
 int searchTestToggleFrame(SDL_Window* window);
@@ -179,6 +180,7 @@ void drawShaderRows() {
     ImGui::Begin("Visible shader settings");
     opt::beginPage("shader-test", DISPLAY);
     shaderPresetRows();
+    movieShaderRows();
     opt::endPage();
     ImGui::End();
     ImGui::EndFrame();
@@ -335,13 +337,13 @@ void checkSearch() {
     frame(SEARCH, "replacement draws");
     expect(matched(PACKS, "Pack folders", "Texture pack"), "ordinary index: replacement draws -> Texture pack");
     frame(SEARCH, "gives way");
-    expect(matched(DISPLAY, "Shaders", "Movie shader"), "ordinary index: gives way -> Movie shader");
+    expect(matched(DISPLAY, "Movies", "Movie shader"), "ordinary index: gives way -> Movie shader");
 
     constexpr char bugFixKey[] = "original_bug_fixes";
     frame(SEARCH, bugFixKey);
-    const auto* bugFixRow = opt::entryFor(GAMEPLAY, "", "General", "Original-game bug fixes");
-    expect(bugFixRow && bugFixRow->keys == bugFixKey && matched(GAMEPLAY, "General", "Original-game bug fixes"),
-           "ordinary index: original_bug_fixes -> Gameplay > General > Original-game bug fixes");
+    const auto* bugFixRow = opt::entryFor(GAMEPLAY, "", "Fixes", "Original-game bug fixes");
+    expect(bugFixRow && bugFixRow->keys == bugFixKey && matched(GAMEPLAY, "Fixes", "Original-game bug fixes"),
+           "ordinary index: original_bug_fixes -> Gameplay > Fixes > Original-game bug fixes");
     const auto* bugFixes = opt::findSpec(bugFixKey);
     expect(bugFixes && bugFixes->get && bugFixes->set, "Original-game bug fixes has spec callbacks");
     if (bugFixes && bugFixes->get && bugFixes->set) {
@@ -376,6 +378,22 @@ void checkSearch() {
     opt::indexReady = false;
     frame(SEARCH, "threshold", true);
     expect(opt::indexReady, "forced clipping rebuilt the index");
+    if (!baseline) {
+        // Every indexed row carries its settings' descriptions from the table, though no row's table
+        // opened in this pass (xg-lnkr).
+        int missing = 0;
+        for (const auto& entry : opt::entries) {
+            for (const opt::Spec* s : opt::specsOf(entry.keys.c_str())) {
+                for (const char* text : s->about) {
+                    if (entry.text.find(opt::hintText(tr(text))) != std::string::npos) continue;
+                    if (missing++ < 5) printf("  no description: %s (%s)\n", entry.label.c_str(), s->key.c_str());
+                }
+            }
+        }
+        expect(missing == 0, "clipped index: every row carries its settings' descriptions");
+        frame(SEARCH, "shimmer"); // only in Anisotropic filtering's description
+        expect(matched(DISPLAY, "Quality", "Anisotropic filtering"), "clipped index: shimmer -> Anisotropic filtering");
+    }
     frame(SEARCH, "threshold");
     expect(matched(CONTROLS, "Controller", "Stick dead zone") != baseline,
            baseline ? "clipped lane tip: threshold misses Stick dead zone" : "clipped index: threshold -> Stick dead zone");

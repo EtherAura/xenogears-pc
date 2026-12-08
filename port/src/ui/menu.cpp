@@ -144,6 +144,7 @@ struct State {
     int arcTop;         // the first entry shown on the commands' arc when the window holds fewer than all
     int shownSection;   // the section the pane showed last frame
     bool currentBlockTall; // the cursor's block in the pane is taller than the pane (an open licence)
+    bool groupAtTop;       // the cursor went to a group (L2/R2): its block goes to the pane's top
     unsigned long openedAt; // st.frames when the menu last opened
     ImGuiID lastContentNav;  // the pane's cursor item last frame (scrollToBlock)
     unsigned long closedAt;
@@ -292,6 +293,7 @@ ImGuiKey padKey(const char* name) {
                 {"a", ImGuiKey_GamepadFaceDown},      {"b", ImGuiKey_GamepadFaceRight},
                 {"x", ImGuiKey_GamepadFaceLeft},      {"y", ImGuiKey_GamepadFaceUp},
                 {"triangle", ImGuiKey_GamepadFaceUp}, {"l1", ImGuiKey_GamepadL1}, {"r1", ImGuiKey_GamepadR1},
+                {"l2", ImGuiKey_GamepadL2},           {"r2", ImGuiKey_GamepadR2},
                 {"start", ImGuiKey_GamepadStart},     {"back", ImGuiKey_GamepadBack}};
     for (const auto& k : keys) {
         if (SDL_strcasecmp(name, k.name) == 0) {
@@ -333,7 +335,7 @@ void runStep(Step& s) {
     } else if (strcmp(s.cmd, "pad") == 0) {
         ImGuiKey key = padKey(s.arg);
         if (key == ImGuiKey_None || !st.open) {
-            fprintf(stderr, "ui: script: pad '%s' (up down left right a b x y l1 r1 start back, menu open)\n", s.arg);
+            fprintf(stderr, "ui: script: pad '%s' (up down left right a b x y l1 r1 l2 r2 start back, menu open)\n", s.arg);
             return;
         }
         ImGui::GetIO().AddKeyEvent(key, true);
@@ -565,7 +567,7 @@ const NavButton navButtons[] = {
     {"up", ImGuiKey_GamepadDpadUp},     {"down", ImGuiKey_GamepadDpadDown},   {"left", ImGuiKey_GamepadDpadLeft},
     {"right", ImGuiKey_GamepadDpadRight}, {"confirm", ImGuiKey_GamepadFaceDown}, {"cancel", ImGuiKey_GamepadFaceRight},
     {"triangle", ImGuiKey_GamepadFaceUp}, {"l1", ImGuiKey_GamepadL1}, {"r1", ImGuiKey_GamepadR1},
-    {"start", ImGuiKey_GamepadStart},
+    {"l2", ImGuiKey_GamepadL2},         {"r2", ImGuiKey_GamepadR2},           {"start", ImGuiKey_GamepadStart},
 };
 #define NAV_BUTTONS (int)IM_COUNTOF(navButtons)
 
@@ -814,6 +816,7 @@ OptionHelp settingsHelp;
 OptionHelp* activeHelp = nullptr;
 std::string helpText;
 ImVector<float> blocks; // screen y of each block's top, this frame
+ImVector<float> groupTops; // screen y of each group heading's block (markGroupBlock), this frame
 SettingsPaging settingsPaging;
 
 bool settingsPageKeys() {
@@ -870,6 +873,8 @@ void smoothScrollEnd(ImGuiWindow* w) {
 
 void scrollToBlock(ImGuiWindow* w, float endY) {
     ImGuiContext& g = *ImGui::GetCurrentContext();
+    const bool groupAtTop = st.groupAtTop; // (this frame's only)
+    st.groupAtTop = false;
     if (g.NavWindow != w || g.NavId == 0 || g.NavId == st.lastContentNav || !g.NavCursorVisible ||
         ImGui::IsAnyItemActive()) {
         if (g.NavWindow == w) {
@@ -900,8 +905,16 @@ void scrollToBlock(ImGuiWindow* w, float endY) {
     float view = w->Size.y - w->WindowPadding.y * 2;
     st.currentBlockTall = y1 - y0 > view;
     float scroll = w->Scroll.y, want = scroll;
+    if (groupAtTop) {
+        // A group reached by L2/R2: its heading at the top (above the cursor's row when the group's
+        // first rows cannot take the cursor), its rows below.
+        float top = y0;
+        for (float g : groupTops)
+            if (g - origin <= mid) top = g - origin;
+        if (iy1 - top <= view) y0 = top;
+    }
     if (y1 - y0 <= view) {
-        if (y0 < scroll) {
+        if (y0 < scroll || groupAtTop) {
             want = y0;
         } else if (y1 > scroll + view) {
             want = y1 - view;
@@ -1376,7 +1389,7 @@ void changePage(const Arc& arc, int step) {
 void searchKeys() {
     ImGuiIO& io = ImGui::GetIO();
     int jumpTo = 0;
-    if (opt::takeJump(&jumpTo) && settingsSectionVisible(jumpTo)) {
+    if (opt::takeJump(&jumpTo)) {
         st.section = jumpTo;
         st.opened = true;
         st.jumpFocus = true;
@@ -1667,6 +1680,7 @@ ImGuiWindow* beginPane(const ImRect& pane, float u, float rightStick, const Pane
         st.enterContent = false;
     }
     blocks.resize(0);
+    groupTops.resize(0);
     settingsHelp.begin();
     return content;
 }
@@ -1955,20 +1969,6 @@ void drawWizardScreen() {
 void drawSettingsScreen() {
     const float u = skin::unit();
     Arc arc = screenArc(SECTION_COUNT, st.preGameSettings ? 1 : 3);
-    if (simpleSettings()) {
-        arc.sections = 0;
-        for (int section : arc.order) {
-            if (!settingsSectionVisible(section)) continue;
-            arc.place[section] = arc.sections;
-            arc.order[arc.sections++] = section;
-        }
-        arc.entries = arc.sections + (st.preGameSettings ? 1 : 3);
-        if (!settingsSectionVisible(st.section)) {
-            opt::clearSubmenu(st.section);
-            st.section = arc.order[0];
-            st.resetScroll = true;
-        }
-    }
     auto leavePage = [] { opt::clearSubmenu(st.section); }; // another section: this one's submenu closes
     auto stepBack = [] {
         if (!popSubmenu()) backToArc();
@@ -2034,8 +2034,18 @@ void drawSettingsScreen() {
             L.sheet, u, rightStick, {tr("< Back"), tr(sectionNames[st.section]), opt::submenuTitle(st.section), nullptr},
             &headerStep);
         if (settingsPageKeys() && settingsPagingAllowed()) settingsPaging.begin(content);
+        if (opt::inCategory(st.section)) {
+            // Inside a category: L2/R2 and Ctrl+Up/Down open the category before or after it.
+            if (int step = settingsPaging.groupStep()) {
+                settingsPaging.cancel();
+                if (opt::stepCategory(st.section, step)) sfx::play(sfx::MOVE);
+            }
+        }
         if (st.section != EXTRAS || !canOpenExtras()) drawSection(st.section);
-        if (settingsPaging.finish(settingsPagingAllowed())) smooth.snap = true;
+        if (settingsPaging.finish(settingsPagingAllowed())) {
+            smooth.snap = true;
+            st.groupAtTop = settingsPaging.movedByGroup();
+        }
         helpText = settingsHelp.finish();
         if (opt::takeSubmenuEnter()) {
             st.resetScroll = true;
@@ -2051,6 +2061,12 @@ void drawSettingsScreen() {
             helpText = text;
         }
         appendSettingsPagingHelp(helpText, settingsPageKeys(), tr("page up/down"));
+        char groupKeys[96]; // L2/R2 on a controller; Ctrl and the arrows on the keyboard
+        if (usingPad()) snprintf(groupKeys, sizeof groupKeys, "%s/%s", footerPadLabel("l2", "L2"), footerPadLabel("r2", "R2"));
+        else snprintf(groupKeys, sizeof groupKeys, "Ctrl+%s", skin::native() ? "\xe2\x86\x91/\xe2\x86\x93" : "Up/Down");
+        // (Not on a category page's list: there they move nothing.)
+        appendSettingsGroupHelp(helpText, settingsPageKeys() && (!opt::categoryPage(st.section) || opt::inCategory(st.section)),
+                                groupKeys, tr("previous/next group"));
         endPane(content, u);
         if (headerStep != 0) {
             leavePage();
@@ -2761,6 +2777,12 @@ void markBlock() {
 
 void markPagingRow() {
     settingsPaging.block();
+}
+
+void markGroupBlock() {
+    settingsPaging.heading();
+    if (!activeHelp || activeHelp == &settingsHelp) groupTops.push_back(ImGui::GetCursorScreenPos().y);
+    markBlock();
 }
 
 SDL_Window* window() {

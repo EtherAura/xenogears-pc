@@ -7284,6 +7284,10 @@ msgstr "Полный экран"
 msgid "HDR output"
 msgstr "Вывод HDR"
 
+#: port/src/ui/sections.cpp
+msgid "HDR"
+msgstr "HDR"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "HDR paper white"
 msgstr "Опорный белый HDR"
@@ -8765,19 +8769,8 @@ msgstr ""
 "бикубический)."
 
 #: port/src/ui/sections.cpp
-msgid "More display"
-msgstr "Прочие настройки экрана"
-
-#: port/src/ui/sections.cpp
 msgid "Textures and art"
 msgstr "Текстуры и графика"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Per-category texture filters, cel redraws, enhanced text and portrait packs."
-msgstr ""
-"Фильтры текстур по категориям, перерисовки Cel, улучшенный текст и пакеты "
-"портретов."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -8845,18 +8838,6 @@ msgid "Shaders"
 msgstr "Шейдеры"
 
 #: port/src/ui/sections.cpp
-msgid "Post-processing shaders (.slangp / .slang) for the game and movies."
-msgstr "Шейдеры постобработки (.slangp / .slang) для игры и роликов."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"GPU frame-time budget, half-resolution large surfaces and performance "
-"overlays."
-msgstr ""
-"Бюджет времени GPU на кадр, большие поверхности в половинном разрешении и "
-"оверлеи быстродействия."
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Auto lowers resolution after sustained GPU load and restores it when there "
 "is headroom. Off by default on a discrete GPU; 8 ms on an integrated one "
@@ -8911,14 +8892,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Advanced"
 msgstr "Дополнительно"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"GPU batch ordering, VSync wait, display lock, pause blur and geometry "
-"precision."
-msgstr ""
-"Упорядочение батчей на GPU, ожидание VSync, привязка к дисплею, размытие "
-"паузы и точность геометрии."
 
 #: port/src/ui/sections.cpp
 msgid "Renderer inactive."
@@ -9091,28 +9064,12 @@ msgid ""
 "Sets every HD-2D effect together (depth of field, tilt-shift, lighting, "
 "glow, shadows, cloud shadows, light shafts, sun glare, fog, colour grade, "
 "vignette, keep contrast, bokeh, metal sheen, water glints and particles). "
-"Open a category below to tune individual effects."
+"Each effect has its own row below."
 msgstr ""
 "Задаёт все эффекты HD-2D разом (глубина резкости, тилт-шифт, освещение, "
 "свечение, тени, тени облаков, лучи света, солнечная засветка, туман, "
 "цветокоррекция, виньетка, сохранение контраста, боке, блеск металла, блики "
-"на воде и частицы). Чтобы настроить отдельные эффекты, откройте категорию "
-"ниже."
-
-#: port/src/ui/sections.cpp
-msgid "Categories"
-msgstr "Категории"
-
-#: port/src/ui/sections.cpp
-#, c-format
-msgid "%d on"
-msgstr "включено: %d"
-
-#: port/src/ui/sections.cpp
-msgid "Focus blur, focus range, dialogue focus and miniature tilt-shift."
-msgstr ""
-"Размытие вне фокуса, зона резкости, фокус на диалоге и миниатюрный "
-"тилт-шифт."
+"на воде и частицы). Ниже у каждого эффекта своя строка."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9158,14 +9115,6 @@ msgstr ""
 "заметно, а у самого края сильнее всего; получается эффект миниатюры. Если "
 "включена и «Глубина резкости», видно более сильное из двух размытий. "
 "Диалоги, портреты и HUD остаются чёткими. По умолчанию выключено."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Scene lighting, firelight flicker, character lighting, glow, shadows, "
-"clouds, shafts and sun glare."
-msgstr ""
-"Освещение сцены, мерцание огня, свет на персонажах, свечение, тени, облака, "
-"лучи и солнечная засветка."
 
 #: port/src/ui/sections.cpp
 msgid "Lighting and shadows"
@@ -9265,16 +9214,6 @@ msgstr ""
 "льётся мягкое тёплое сияние с несколькими бледными кольцами от объектива — "
 "там, где в той стороне видно небо или дальние декорации. Диалоги, портреты "
 "и HUD не затрагиваются. По умолчанию выключено."
-
-#: port/src/ui/sections.cpp
-msgid "Atmosphere"
-msgstr "Атмосфера"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Distance fog, colour grade, vignette, ambient particles and footstep dust."
-msgstr ""
-"Туман вдали, цветокоррекция, виньетка, частицы в воздухе и пыль из-под ног."
 
 #: port/src/ui/sections.cpp
 msgid "Atmosphere and colour"
@@ -9836,27 +9775,8 @@ msgstr ""
 "мс."
 
 #: port/src/ui/sections.cpp
-msgid "More audio"
-msgstr "Прочие настройки звука"
-
-#: port/src/ui/sections.cpp
-msgid "Voices & cutscenes"
-msgstr "Голоса и кат-сцены"
-
-#: port/src/ui/sections.cpp
-msgid "Cutscenes"
-msgstr "Кат-сцены"
-
-#: port/src/ui/sections.cpp
 msgid "Japanese audio"
 msgstr "Японская озвучка"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Use Japanese battle voices and cutscene audio from your own Japanese discs."
-msgstr ""
-"Использовать японские голоса в бою и звук кат-сцен с ваших собственных "
-"японских дисков."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10353,19 +10273,8 @@ msgstr ""
 "паузе, вибрация прекращается."
 
 #: port/src/ui/sections.cpp
-msgid "More controls"
-msgstr "Прочие настройки управления"
-
-#: port/src/ui/sections.cpp
 msgid "Button bindings"
 msgstr "Назначение кнопок"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Rebind keyboard keys and gamepad buttons, or restore default mappings."
-msgstr ""
-"Переназначьте клавиши клавиатуры и кнопки геймпада или восстановите "
-"раскладки по умолчанию."
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -10460,11 +10369,6 @@ msgid ""
 msgstr ""
 "В локациях и на карте мира тяните в сторону с зажатой правой кнопкой — "
 "камера поворачивается, как от L1 и R1."
-
-#: port/src/ui/sections.cpp
-msgid "On-screen touch pad visibility, layout, opacity and size."
-msgstr ""
-"Видимость, раскладка, непрозрачность и размер сенсорного геймпада на экране."
 
 #: port/src/ui/sections.cpp
 msgctxt "camera"
@@ -10961,10 +10865,6 @@ msgid "Enhanced engine only (System > Engine)."
 msgstr "Только движок «Улучшенный» (Система > Движок)."
 
 #: port/src/ui/sections.cpp
-msgid "General"
-msgstr "Общие"
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Reduces card/loading waits and field/battle stalls, and enables smooth "
 "field motion at 60 Hz by default. Gameplay, animation events, movies and "
@@ -11067,37 +10967,12 @@ msgid "Prevents a camera stall during one late-game boss attack."
 msgstr "Устраняет зависание камеры во время одной из атак позднего босса."
 
 #: port/src/ui/sections.cpp
-msgid "Frame rate & motion"
-msgstr "Частота кадров и движение"
-
-#: port/src/ui/sections.cpp
-msgid "All 60 Hz"
-msgstr "Всё на 60 Гц"
-
-#: port/src/ui/sections.cpp
-#, c-format
-msgid "%d of 3 on"
-msgstr "включено: %d из 3"
-
-#: port/src/ui/sections.cpp
-msgid "30 Hz"
-msgstr "30 Гц"
-
-#: port/src/ui/sections.cpp
-msgid "Smoothed"
-msgstr "Сглажено"
-
-#: port/src/ui/sections.cpp
 msgid "60 Hz & motion"
 msgstr "60 Гц и движение"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"60 Hz fields, world map and battles (Enhanced engine), plus motion "
-"smoothing and high refresh rates."
-msgstr ""
-"60 Гц в локациях, на карте мира и в боях (движок «Улучшенный»), а также "
-"сглаживание движения и высокие частоты обновления."
+msgid "Fixes"
+msgstr "Исправления"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11731,19 +11606,8 @@ msgstr ""
 "всегда открывается на списке разделов."
 
 #: port/src/ui/sections.cpp
-msgid "More system"
-msgstr "Прочие настройки системы"
-
-#: port/src/ui/sections.cpp
 msgid "Discs and BIOS"
 msgstr "Диски и BIOS"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Configure your PS1 BIOS image, current disc, other disc and automatic disc "
-"swap."
-msgstr ""
-"Настройте образ BIOS PS1, текущий диск, другой диск и автосмену диска."
 
 #: port/src/ui/sections.cpp
 msgid "BIOS (kanji)"
@@ -11880,10 +11744,6 @@ msgid "Swap automatically when the game asks for the other disc."
 msgstr "Менять диск автоматически, когда игра просит другой."
 
 #: port/src/ui/sections.cpp
-msgid "Window minimisation behaviour and settings file path."
-msgstr "Поведение при сворачивании окна и путь к файлу настроек."
-
-#: port/src/ui/sections.cpp
 msgid ""
 "While the window is minimised the game waits as while this menu is open: "
 "its clock stands still and the sound fades out and back. A handheld's "
@@ -11908,14 +11768,6 @@ msgid ""
 msgstr ""
 "Каждое изменение здесь сразу записывается в него. XG_<KEY> в окружении "
 "переопределяет ключ на один запуск."
-
-#: port/src/ui/sections.cpp
-msgid "About & licences"
-msgstr "О программе и лицензии"
-
-#: port/src/ui/sections.cpp
-msgid "Build version, Vulkan/SDL info and open-source licences."
-msgstr "Версия сборки, сведения о Vulkan/SDL и лицензии открытого ПО."
 
 #: port/src/ui/sections.cpp
 msgid "About"
@@ -13999,6 +13851,10 @@ msgstr "Показывает полную стоимость восстанов�
 
 msgid "page up/down"
 msgstr "на страницу вверх/вниз"
+
+#: port/src/ui/menu.cpp
+msgid "previous/next group"
+msgstr "предыдущая/следующая группа"
 
 msgid "Settings mode"
 msgstr "Режим настроек"

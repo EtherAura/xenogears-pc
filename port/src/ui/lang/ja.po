@@ -6956,6 +6956,10 @@ msgstr "フルスクリーン"
 msgid "HDR output"
 msgstr "HDR 出力"
 
+#: port/src/ui/sections.cpp
+msgid "HDR"
+msgstr "HDR"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "HDR paper white"
 msgstr "HDR 基準白"
@@ -8361,17 +8365,8 @@ msgid ""
 msgstr "ムービー用: 上のフィルターか、ムービー専用のもの(バイキュービックが合います)。"
 
 #: port/src/ui/sections.cpp
-msgid "More display"
-msgstr "ほかの画面設定"
-
-#: port/src/ui/sections.cpp
 msgid "Textures and art"
 msgstr "テクスチャと画像"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Per-category texture filters, cel redraws, enhanced text and portrait packs."
-msgstr "種類ごとのテクスチャフィルター、セル画の描き直し、くっきり文字、顔グラフィックパック。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -8430,16 +8425,6 @@ msgid "Shaders"
 msgstr "シェーダー"
 
 #: port/src/ui/sections.cpp
-msgid "Post-processing shaders (.slangp / .slang) for the game and movies."
-msgstr "ゲームとムービーにかける後処理シェーダー(.slangp / .slang)。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"GPU frame-time budget, half-resolution large surfaces and performance "
-"overlays."
-msgstr "GPU の時間上限、半分の解像度の大きな面、パフォーマンス表示。"
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Auto lowers resolution after sustained GPU load and restores it when there "
 "is headroom. Off by default on a discrete GPU; 8 ms on an integrated one "
@@ -8486,12 +8471,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Advanced"
 msgstr "詳細設定"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"GPU batch ordering, VSync wait, display lock, pause blur and geometry "
-"precision."
-msgstr "GPU のバッチの描画順、VSync待機、ディスプレイ同期、ポーズぼかし、ジオメトリの精度。"
 
 #: port/src/ui/sections.cpp
 msgid "Renderer inactive."
@@ -8645,23 +8624,10 @@ msgid ""
 "Sets every HD-2D effect together (depth of field, tilt-shift, lighting, "
 "glow, shadows, cloud shadows, light shafts, sun glare, fog, colour grade, "
 "vignette, keep contrast, bokeh, metal sheen, water glints and particles). "
-"Open a category below to tune individual effects."
+"Each effect has its own row below."
 msgstr ""
 "HD-2D "
-"のエフェクトをまとめて設定します(ピントの奥行き、ティルトシフト、ライティング、グロー、影、雲の影、光の筋、太陽のまぶしさ、フォグ、カラーグレード、ビネット、コントラストを保つ、ボケ、金属のつや、水面のきらめき、パーティクル)。個々のエフェクトは下のカテゴリーを開いて調整します。"
-
-#: port/src/ui/sections.cpp
-msgid "Categories"
-msgstr "カテゴリー"
-
-#: port/src/ui/sections.cpp
-#, c-format
-msgid "%d on"
-msgstr "%d 個オン"
-
-#: port/src/ui/sections.cpp
-msgid "Focus blur, focus range, dialogue focus and miniature tilt-shift."
-msgstr "ピントのぼけ、ピントの合う範囲、会話のピント、ミニチュア風のティルトシフト。"
+"のエフェクトをまとめて設定します(ピントの奥行き、ティルトシフト、ライティング、グロー、影、雲の影、光の筋、太陽のまぶしさ、フォグ、カラーグレード、ビネット、コントラストを保つ、ボケ、金属のつや、水面のきらめき、パーティクル)。個々のエフェクトは下にそれぞれの行があります。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -8700,12 +8666,6 @@ msgid ""
 "stay sharp. Off by default."
 msgstr ""
 "フィールドとワールドマップで、画面のふちに向かって少しずつぼかし(ふちほど強く)、ミニチュアのように見せます。ピントの奥行きも使うと、強いほうのぼけが出ます。会話、顔グラフィック、HUD はくっきりしたままです。初期設定はオフです。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Scene lighting, firelight flicker, character lighting, glow, shadows, "
-"clouds, shafts and sun glare."
-msgstr "シーンのライティング、火のゆらめき、キャラクターへの光、グロー、影、雲の影、光の筋、太陽のまぶしさ。"
 
 #: port/src/ui/sections.cpp
 msgid "Lighting and shadows"
@@ -8786,15 +8746,6 @@ msgid ""
 "are not touched. Off by default."
 msgstr ""
 "ワールドマップと昼の屋外のフィールドで、太陽のある側に空や遠くの景色が見えていると、そちらから暖かな光がやわらかく差し込み、画面にうっすらとレンズの輪が浮かびます。会話、顔グラフィック、HUD には影響しません。初期設定はオフです。"
-
-#: port/src/ui/sections.cpp
-msgid "Atmosphere"
-msgstr "空気感"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Distance fog, colour grade, vignette, ambient particles and footstep dust."
-msgstr "遠くのフォグ、カラーグレード、ビネット、ただようパーティクル、足もとの土ぼこり。"
 
 #: port/src/ui/sections.cpp
 msgid "Atmosphere and colour"
@@ -9295,25 +9246,8 @@ msgid ""
 msgstr "音をデバイスに先に送っておく時間: 短いほど反応が速く、音が途切れるなら長いほど安全です。初期設定は 40 ミリ秒です。"
 
 #: port/src/ui/sections.cpp
-msgid "More audio"
-msgstr "ほかのサウンド設定"
-
-#: port/src/ui/sections.cpp
-msgid "Voices & cutscenes"
-msgstr "ボイスとカットシーン"
-
-#: port/src/ui/sections.cpp
-msgid "Cutscenes"
-msgstr "カットシーン"
-
-#: port/src/ui/sections.cpp
 msgid "Japanese audio"
 msgstr "日本語版の音声"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Use Japanese battle voices and cutscene audio from your own Japanese discs."
-msgstr "自分の日本語版ディスクから、日本語版のバトルボイスとカットシーン音声を使います。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9770,17 +9704,8 @@ msgid ""
 msgstr "どちらのモードでも。「テスト」でこの強さの短い振動を出します。ゲームが一時停止している間は振動しません。"
 
 #: port/src/ui/sections.cpp
-msgid "More controls"
-msgstr "ほかの操作設定"
-
-#: port/src/ui/sections.cpp
 msgid "Button bindings"
 msgstr "ボタンの割り当て"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Rebind keyboard keys and gamepad buttons, or restore default mappings."
-msgstr "キーボードのキーとゲームパッドのボタンを割り当て直すか、標準の割り当てにもどします。"
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -9863,10 +9788,6 @@ msgid ""
 "Drag sideways with the right button in fields and on the world map, as L1 "
 "and R1 turn it."
 msgstr "フィールドとワールドマップで右ボタンを押したまま横にドラッグすると、L1 と R1 と同じように回ります。"
-
-#: port/src/ui/sections.cpp
-msgid "On-screen touch pad visibility, layout, opacity and size."
-msgstr "画面上のタッチパッドの表示、配置、不透明度、サイズ。"
 
 #: port/src/ui/sections.cpp
 msgctxt "camera"
@@ -10309,10 +10230,6 @@ msgid "Enhanced engine only (System > Engine)."
 msgstr "強化エンジンのみです(「システム」→「エンジン」)。"
 
 #: port/src/ui/sections.cpp
-msgid "General"
-msgstr "全体"
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Reduces card/loading waits and field/battle stalls, and enables smooth "
 "field motion at 60 Hz by default. Gameplay, animation events, movies and "
@@ -10392,35 +10309,12 @@ msgid "Prevents a camera stall during one late-game boss attack."
 msgstr "後半のボス戦で、特定の攻撃中にカメラが止まって戦闘が進まなくなる不具合を修正します。"
 
 #: port/src/ui/sections.cpp
-msgid "Frame rate & motion"
-msgstr "フレームレートと動き"
-
-#: port/src/ui/sections.cpp
-msgid "All 60 Hz"
-msgstr "すべて 60 Hz"
-
-#: port/src/ui/sections.cpp
-#, c-format
-msgid "%d of 3 on"
-msgstr "3 個中 %d 個オン"
-
-#: port/src/ui/sections.cpp
-msgid "30 Hz"
-msgstr "30 Hz"
-
-#: port/src/ui/sections.cpp
-msgid "Smoothed"
-msgstr "補間あり"
-
-#: port/src/ui/sections.cpp
 msgid "60 Hz & motion"
 msgstr "60 Hz と動き"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"60 Hz fields, world map and battles (Enhanced engine), plus motion "
-"smoothing and high refresh rates."
-msgstr "60 Hz のフィールド、ワールドマップ、バトル(強化エンジン)と、動きの補間、高いリフレッシュレート。"
+msgid "Fixes"
+msgstr "修正"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10957,18 +10851,8 @@ msgstr ""
 "閉じたところ: ゲームを終えるまで、F1 は閉じたときのセクションと行で開きます。セクションの一覧: いつもセクションの一覧で開きます。"
 
 #: port/src/ui/sections.cpp
-msgid "More system"
-msgstr "ほかのシステム設定"
-
-#: port/src/ui/sections.cpp
 msgid "Discs and BIOS"
 msgstr "ディスクと BIOS"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Configure your PS1 BIOS image, current disc, other disc and automatic disc "
-"swap."
-msgstr "PS1 の BIOS イメージ、現在のディスク、もう一方のディスク、ディスクの自動入れ替えを設定します。"
 
 #: port/src/ui/sections.cpp
 msgid "BIOS (kanji)"
@@ -11098,10 +10982,6 @@ msgid "Swap automatically when the game asks for the other disc."
 msgstr "ゲームがもう一方のディスクを求めたときに、自動で入れ替えます。"
 
 #: port/src/ui/sections.cpp
-msgid "Window minimisation behaviour and settings file path."
-msgstr "ウィンドウを最小化したときの動作と、設定ファイルのパス。"
-
-#: port/src/ui/sections.cpp
 msgid ""
 "While the window is minimised the game waits as while this menu is open: "
 "its clock stands still and the sound fades out and back. A handheld's "
@@ -11124,14 +11004,6 @@ msgid ""
 "overrides a key for one run."
 msgstr ""
 "ここでの変更はすべて、すぐにこのファイルに書き込まれます。環境変数の XG_<KEY> は、1 回の実行の間だけそのキーを上書きします。"
-
-#: port/src/ui/sections.cpp
-msgid "About & licences"
-msgstr "情報とライセンス"
-
-#: port/src/ui/sections.cpp
-msgid "Build version, Vulkan/SDL info and open-source licences."
-msgstr "ビルドのバージョン、Vulkan/SDL の情報、オープンソースのライセンス。"
 
 #: port/src/ui/sections.cpp
 msgid "About"
@@ -13029,6 +12901,10 @@ msgstr "フレーム HP 回復に必要な燃料を、10,000 以上でもすべ�
 
 msgid "page up/down"
 msgstr "前ページ/次ページ"
+
+#: port/src/ui/menu.cpp
+msgid "previous/next group"
+msgstr "前のグループ/次のグループ"
 
 msgid "Settings mode"
 msgstr "設定モード"

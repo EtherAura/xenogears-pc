@@ -43,7 +43,7 @@ Checks:
            here: a window begun at alpha 0 skips its items, so no row's table would open and no
            description reach the index; the fixture's tables are scripted and cannot see it).
   audio    the Search index puts Latency ceiling and Output on the Audio root page and keeps
-           all four Japanese audio rows in their submenu. The base slider reads its saved
+           all four Japanese audio rows in their group. The base slider reads its saved
            value and applies an edit without changing the ceiling. The ceiling slider reads and edits
            its own setting, the output apply callback sees the new ceiling and unchanged base,
            and the isolated INI is saved when the ceiling slider deactivates after the edit.
@@ -55,17 +55,21 @@ Checks:
                   edit during the draw while preserving the neighboring settings.
   Vibration  Controls previews and selects The game's, saves Enhanced during the draw, and
              previews and selects Enhanced in a fresh process.
-  TV colour  Display indexes the nine rows under a root heading in Advanced and hides them in
-             Simple. Search jumps to and focuses each row. The prior layout fails the new route
+  TV colour  Display indexes the nine rows under a root heading in Advanced; Simple shows TV colour
+             and Television only. Search jumps to and focuses each row. The prior layout fails the new route
              checks while neighboring rows keep their membership and routes.
   Battles  Enemy stats and Rewards appear directly on the Battles page in Advanced. Search
-           focuses all twelve rows, including the resets. Simple still filters them out.
+           focuses all twelve rows, including the resets. Simple shows Random EXP and gold only.
            A compiled prior layout checks membership, order and sensitivity to the extra submenu.
   Subtitles  An unavailable saved video source previews Off and is selected again when eligible,
              without changing any settings on either draw.
   Menu sizes  Custom percentages preview verbatim. Each dropdown saves its own size, and the
               two settings reload and restore independently.
   Settings mode  The mode switch preserves saved settings and filters Search and stale routes.
+                 Simple indexes exactly the rows the table marks simple (Spec::simple) and the
+                 SIMPLE rows without a key, none stranded in a submenu Simple does not open, the
+                 user's (camera sensitivity, battle and field speed, cheats) among them; every
+                 settings section has Simple rows.
                  Pause when minimised reads back as On across both switches and is hidden in Simple.
                  Both modes draw the same retained panes in synthetic game and restricted contexts.
                  Memory cards exercises cancel and confirm for an older backup in Slot 2.
@@ -87,7 +91,7 @@ Checks:
 
 Negative controls: the fixture over a copy of a production file with one change must build, run to
 the end, and fail the named check (a control that does not build or run is a failure):
-  old-simple-filter  Simple hides the Save states, Memory cards and Extras sections
+  stranded-simple  Camera stick's rows in a submenu that does not say SIMPLE (its Simple rows unreachable)
   missing-key    the table has no dialogue_backlog
   literal-label  sections.cpp's Dialogue backlog row is row("Backlog", "dialogue_backlog")
   drifted-names  sections.cpp's Colour row lists names of its own
@@ -236,7 +240,7 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
     waitCombo = drawn() && strcmp(id, "##vsync_wait") == 0;
     if (waitCombo) waitPreview = preview;
     lockToleranceCombo = lockToleranceProbe && drawn() && strcmp(id, "##display_lock_tolerance") == 0
-        && menu::opt::entries.back().section == menu::DISPLAY && menu::opt::entries.back().submenu == "advanced";
+        && menu::opt::entries.back().section == menu::DISPLAY && menu::opt::entries.back().group == "Advanced";
     if (lockToleranceCombo) printf("lock-tolerance\tpreview\t%s\t%s\n", id, preview);
     compassCombo = drawn() && strcmp(id, "##field_compass") == 0;
     if (compassCombo) compassPreview = preview;
@@ -572,6 +576,29 @@ static std::string clean(std::string s) {
     for (char& c : s) if (c == '\t' || c == '\n') c = ' ';
     return s;
 }
+
+// The settings sections are category pages (opt::categories): a probe opens the category its rows are
+// in, as a player would (drawCategory), or each in turn (drawEveryCategory: every row the page has;
+// the rows its categories counted).
+static void drawCategory(int section, const char* category) {
+    menu::opt::sectionSubmenu[section] = category;
+    menu::opt::sectionSubmenuLabel[section] = category;
+    menu::drawSection(section);
+}
+static int drawEveryCategory(int section) {
+    using namespace menu::opt;
+    clearSubmenu(section);
+    menu::drawSection(section); // the list: its categories
+    const auto cats = lastCategories[section];
+    int rows = 0;
+    for (const auto& c : cats) {
+        if (c.rows == 0) continue;
+        rows += c.rows;
+        drawCategory(section, c.id.c_str());
+    }
+    clearSubmenu(section);
+    return rows;
+}
 #ifdef MODE_PROBE
 ImGuiContext* GImGui;
 namespace menu {
@@ -585,7 +612,7 @@ static int displayFullscreenReadbackProbe(bool startsFullscreen) {
     if (startsFullscreen) displayWindowFlags |= SDL_WINDOW_FULLSCREEN;
     for (int frame = 0; frame < 3; ++frame) {
         displayFullscreenClick = frame == 1 ? (startsFullscreen ? "Off" : "On") : nullptr;
-        menu::drawSection(menu::DISPLAY);
+        drawCategory(menu::DISPLAY, "display\004Picture"); // (NC_("display", "Picture"))
         printf("calls");
         for (int arg : displayFullscreenCalls) printf("\t%d", arg);
         printf("\nsaved\t%d\n", settingsInt("fullscreen", -1));
@@ -609,6 +636,7 @@ static int hotkeysProbe() {
         nativePad = layout == 2;
         havePad = layout < 2;
         hotkeyCells.clear();
+        menu::opt::sectionSubmenu[menu::HOTKEYS] = "This menu"; // (its category)
         menu::hotkeysSection();
         for (size_t i = 1; i < hotkeyCells.size(); i += 2) {
             const auto& action = hotkeyCells[i];
@@ -778,7 +806,7 @@ static void retainedPanes() {
         for (int section : {STATES, CARDS, EXTRAS}) {
             opt::rowsNow.clear();
             extrasFallbackCalls = 0;
-            printf("pane\t%s\t%s\t%d\n", context, sectionNames[section], settingsSectionVisible(section));
+            printf("pane\t%s\t%s\n", context, sectionNames[section]);
             reportPanes = true;
             drawSection(section);
             reportPanes = false;
@@ -975,7 +1003,7 @@ static int pauseModeReadbackProbe() {
         clearSubmenu(SYSTEM);
         modeItem = 0;
         modeClick = choice;
-        drawSection(SYSTEM);
+        drawCategory(SYSTEM, "This menu");
         modeClick = -1;
         // Snapshot the save before the next draw or process exit.
         std::ifstream ini(getenv("XG_SETTINGS"));
@@ -994,10 +1022,10 @@ static int pauseModeReadbackProbe() {
 static int modeProbe(int click) {
     using namespace menu;
     using namespace menu::opt;
-    search("text_speed"); // Leave an Advanced jump pending before switching.
+    search("audio_latency"); // Leave a jump to an Advanced-only row pending before switching.
     printf("before\t%d\t%d\n", simpleSettings(), jump.pending);
     modeClick = click;
-    drawSection(SYSTEM);
+    drawCategory(SYSTEM, "This menu");
     modeClick = -1;
     int section = -1;
     bool pending = takeJump(&section);
@@ -1008,36 +1036,45 @@ static int modeProbe(int click) {
     printf("text_search\t%d\t%d\n", matches, pending && section == LANGUAGE);
     search("pause_minimized");
     pending = takeJump(&section);
-    printf("system_search\t%d\t%d\n", matches, pending && section == SYSTEM && inSubmenu(SYSTEM));
+    printf("system_search\t%d\t%d\n", matches, pending && section == SYSTEM && sectionSubmenu[SYSTEM] == "Advanced");
     for (const Entry& e : entries)
         printf("route\t%d\t%s\t%s\t%s\n", e.section, e.submenu.c_str(), e.label.c_str(), e.keys.c_str());
     search("other disc2");
     pending = takeJump(&section);
-    printf("disc_search\t%d\t%d\n", matches, pending && section == SYSTEM && inSubmenu(SYSTEM));
+    printf("disc_search\t%d\t%d\n", matches, pending && section == SYSTEM && sectionSubmenu[SYSTEM] == "Discs and BIOS");
     if (simpleSettings()) {
+        // The disc's category, opened by the jump: its index rows, every one.
         rowsNow.clear();
+        const std::string open = sectionSubmenu[SYSTEM];
         drawSection(SYSTEM);
-        printf("disc_pane\t%zu\n", rowsNow.size());
+        int indexed = 0;
+        for (const Entry& e : entries) indexed += e.section == SYSTEM && e.group == open;
+        printf("disc_pane\t%zu\t%d\t%s\n", rowsNow.size(), indexed, open.c_str());
         reportControls = true;
-        drawSection(DISPLAY);
-        drawSection(LANGUAGE);
+        drawEveryCategory(DISPLAY);
+        drawEveryCategory(LANGUAGE);
         drawSection(PRESETS);
         reportControls = false;
     }
     clearSubmenu(SYSTEM);
 
     // Simulate a remembered submenu and a direct request for a hidden section.
-    sectionSubmenu[SYSTEM] = "advanced";
-    sectionSubmenuLabel[SYSTEM] = "Advanced";
+    // (A submenu of an earlier layout: System has none of its own now but About & licences.)
+    sectionSubmenu[SYSTEM] = "gone";
+    sectionSubmenuLabel[SYSTEM] = "Gone";
     modePreview.clear();
     rowsNow.clear();
     drawSection(SYSTEM);
     printf("stale_submenu\t%d\t%s\n", inSubmenu(SYSTEM), modePreview.c_str());
-    rowsNow.clear();
-    drawSection(AUDIO);
-    printf("stale_section\t%d\t%d\n", settingsSectionVisible(AUDIO), !rowsNow.empty());
-    for (int s = 0; s < SECTION_COUNT; s++)
-        if (settingsSectionVisible(s)) printf("section\t%s\n", sectionNames[s]);
+    clearSubmenu(SYSTEM);
+    // Every settings section has rows in both modes (Simple: its Simple ones; the retained panes: below).
+    for (int s = 0; s < SECTION_COUNT; s++) {
+        if (s == SEARCH || s == STATES || s == CARDS || s == EXTRAS) continue;
+        rowsNow.clear();
+        if (s == PRESETS) drawSection(s); // (a page of its own, no categories)
+        const size_t rows = s == PRESETS ? rowsNow.size() : (size_t)drawEveryCategory(s);
+        printf("section\t%s\t%zu\n", sectionNames[s], rows);
+    }
     retainedPanes();
     if (click == -1 && !settingsGet("menu_mode")) cameraHeadingProbe();
     return 0;
@@ -1089,7 +1126,7 @@ int main(int argc, char** argv) {
     if (argc == 3 && strcmp(argv[1], "--audio-base") == 0) {
         audioProbe = baseLatencyProbe = true;
         editBaseLatency = strcmp(argv[2], "edit") == 0;
-        menu::drawSection(menu::AUDIO);
+        drawCategory(menu::AUDIO, "Sound");
         printf("audio-after\t%d\t%d\n", settingsInt("audio_latency_max", -1), settingsInt("audio_latency", -1));
         return 0;
     }
@@ -1098,7 +1135,7 @@ int main(int argc, char** argv) {
         for (int frame = 0; frame < 3; ++frame) {
             editCeiling = frame == 1;
             releaseCeiling = frame == 2;
-            menu::drawSection(menu::AUDIO);
+            drawCategory(menu::AUDIO, "Sound");
             printf("audio-after\t%d\t%d\n", settingsInt("audio_latency_max", -1), settingsInt("audio_latency", -1));
             // Read the actual fixture before process exit can flush pending settings.
             std::ifstream ini(getenv("XG_SETTINGS"));
@@ -1116,7 +1153,7 @@ int main(int argc, char** argv) {
         for (int frame = 0; frame < 3; ++frame) {
             editVolume = frame == 1;
             releaseVolume = frame == 2;
-            menu::drawSection(menu::AUDIO);
+            drawCategory(menu::AUDIO, "Sound");
             // The whole INI on disk, read right after this frame is drawn: before the next frame's edit and
             // before process exit can flush pending settings. Hex of every byte, one record, nothing parsed.
             std::ifstream file(getenv("XG_SETTINGS"), std::ios::binary);
@@ -1214,8 +1251,9 @@ int main(int argc, char** argv) {
             names += (i ? "|" : "") + clean(s.names[i]);
             values += (i ? "|" : "") + (s.texts != nullptr ? std::string(s.texts[i]) : std::to_string(s.values ? s.values[i] : i));
         }
-        printf("spec\t%s\t%d\t%s\t%d\t%d\t%s\t%s\t%d\t%s\n", s.key.c_str(), s.tracked ? 1 : 0, s.label ? s.label : "",
-               s.text() ? 1 : 0, s.def != nullptr ? 1 : 0, names.c_str(), values.c_str(), s.defValue, s.defText);
+        printf("spec\t%s\t%d\t%s\t%d\t%d\t%s\t%s\t%d\t%s\t%d\n", s.key.c_str(), s.tracked ? 1 : 0, s.label ? s.label : "",
+               s.text() ? 1 : 0, s.def != nullptr ? 1 : 0, names.c_str(), values.c_str(), s.defValue, s.defText,
+               s.simple ? 1 : 0);
     }
     for (const Preset& p : presets())
         for (const PresetValue& v : p.values) printf("preset\t%s\t%s\t%d\t%s\n", p.name, v.key, v.value, v.text ? v.text : "");
@@ -1861,11 +1899,11 @@ class Records:
             if f[0] == "row" and len(f) == 7:
                 self.rows.append({"section": f[1], "submenu": f[2], "group": f[3], "label": f[4], "keys": f[5].split(),
                                   "items": [i for i in f[6].split("|") if i]})
-            elif f[0] == "spec" and len(f) == 10:
+            elif f[0] == "spec" and len(f) == 11:
                 names = f[6].split("|") if f[6] else []
                 self.specs[f[1]] = {"tracked": f[2] == "1", "label": f[3], "text": f[4] == "1", "def": f[5] == "1",
                                     "names": names, "values": f[7].split("|") if names else [], "default": f[8],
-                                    "defText": f[9]}
+                                    "defText": f[9], "simple": f[10] == "1"}
             elif f[0] == "preset" and len(f) == 5:
                 self.presets.append({"preset": f[1], "key": f[2], "value": f[3], "text": f[4]})
             elif f[0] == "default" and len(f) == 2:
@@ -2043,9 +2081,10 @@ def audio_checks(rec: Records, check) -> None:
     output = [r["submenu"] for r in rows if r["label"] == "Output"]
     check(output == [""], "Audio index: Output appears exactly once at the root", repr(output))
     japanese_keys = {"japanese_battle_voices", "japanese_cutscene_audio", "japanese_disc1", "japanese_disc2"}
-    japanese = sorted((key, r["submenu"]) for r in rows for key in r["keys"] if key in japanese_keys)
-    check(japanese == sorted((key, "japanese") for key in japanese_keys),
-          "Audio index: all four Japanese audio rows appear once under Japanese audio", repr(japanese))
+    japanese = sorted((key, r["submenu"], r["group"]) for r in rows for key in r["keys"] if key in japanese_keys)
+    check(japanese == sorted((key, "", "Japanese audio") for key in japanese_keys),
+          "Audio index: all four Japanese audio rows appear once, directly under Audio > Japanese audio",
+          repr(japanese))
 
 
 def controls_checks(rec: Records, check) -> None:
@@ -2080,10 +2119,10 @@ def controls_checks(rec: Records, check) -> None:
         ("", "Controller", "Stick dead zone", "pad_stick_deadzone"),
         ("", "Vibration", "Vibration", "vibration"),
         ("", "Vibration", "Vibration strength", "vibration_strength"),
-        ("touch", "Touch pad", "Touch pad", "touch_pad"),
-        ("touch", "Touch pad", "Layout", "touch_pad_layout"),
-        ("touch", "Touch pad", "Touch opacity", "touch_pad_opacity"),
-        ("touch", "Touch pad", "Touch size", "touch_pad_size"),
+        ("", "Touch pad", "Touch pad", "touch_pad"),
+        ("", "Touch pad", "Layout", "touch_pad_layout"),
+        ("", "Touch pad", "Touch opacity", "touch_pad_opacity"),
+        ("", "Touch pad", "Touch size", "touch_pad_size"),
     ], "Controls index: neighboring rows keep their membership and routes", repr(neighbors))
 
 
@@ -2128,7 +2167,8 @@ def tv_colour_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: Path,
               "TV colour index: same nine rows once, in order, directly under Display > TV colour", repr(moved))
         jumps = [line[1:] for line in lines if line[0] == "tv-search"]
         focus = [line[1:] for line in lines if line[0] == "row_focus"]
-        check(jumps == [[key or "tv colour television", "1", "1", "1", "0", "", "TV colour", label]
+        # (Television's query finds TV colour too, whose description names a television; Enter goes to the name.)
+        check(jumps == [[key or "tv colour television", "2" if not key else "1", "1", "1", "1", "", "TV colour", label]
                         for label, key, _ in TV_COLOUR_ROWS]
               and focus == [["0", key] if key else ["0"] for _, key, _ in TV_COLOUR_ROWS],
               "TV colour Search: each query focuses its row on the Display root", repr((jumps, focus)))
@@ -2136,10 +2176,13 @@ def tv_colour_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: Path,
     advanced = probe(exe, False)
     route_checks(advanced, check)
     simple = probe(exe, True)
-    simple_rows = [line[-1] for line in simple if line[0] == "tv-index"]
+    shown = {"TV colour", "Television"}  # Simple rows; the drives and the rest are fine-tuning
+    simple_rows, _ = split_index(simple)
     simple_jumps = [line[2:5] for line in simple if line[0] == "tv-search"]
-    check(simple_rows == ["fullscreen", "upscale"] and simple_jumps == [["0", "0", "0"]] * len(TV_COLOUR_ROWS),
-          "TV colour Simple: only Fullscreen and Resolution are indexed, and no TV query can jump",
+    check(simple_rows == [["", "TV colour", label, key] for label, key, _ in TV_COLOUR_ROWS if label in shown]
+          and simple_jumps == [["2" if not key else "1", "1", "1"] if label in shown else ["0", "0", "0"]
+                               for label, key, _ in TV_COLOUR_ROWS],
+          "TV colour Simple: only TV colour and Television are indexed, and only they can be jumped to",
           repr((simple_rows, simple_jumps)))
     specs = [(rec.specs[key]["label"], key, rec.specs[key]["default"])
              for _, key, _ in TV_COLOUR_ROWS if key and key in rec.specs and rec.specs[key]["tracked"]]
@@ -2148,11 +2191,9 @@ def tv_colour_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: Path,
 
     # Restore the submenu in a compiled copy and run the same route assertions.
     source = SECTIONS.read_text(encoding="utf-8")
-    heading = ('    if (!simpleSettings() && opt::atRoot()) {\n'
-               '        opt::group(N_("TV colour"));\n'
-               '        tvColorRows();\n'
-               '    }\n\n')
-    next_submenu = '    if (opt::beginSubmenu("performance",'
+    heading = ('    opt::group(N_("TV colour"));\n'
+               '    tvColorRows();\n\n')
+    next_submenu = "    // ---- what most players never change"  # Display's Advanced group
     toggle = ('    if (opt::specRow("tv_color"))\n'
               '        hint("The picture\'s colours as a CRT television showed them, with or without a shader.");')
     if any(source.count(anchor) != 1 for anchor in (heading, next_submenu, toggle)):
@@ -2581,7 +2622,7 @@ def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: 
         return [[submenu, group, label, key] for group, label, key, _, _ in BATTLE_MULTIPLIER_ROWS]
 
     def search_rows(submenu):
-        return [[query, str(count), "1", "1", str(int(bool(submenu))), submenu, group, label]
+        return [[query, str(count), "1", "1", "1", submenu, group, label]  # (in its category or submenu)
                 for group, label, _, query, count in BATTLE_MULTIPLIER_ROWS]
 
     expected_focus = [["0", key] if key else ["0"] for _, _, key, _, _ in BATTLE_MULTIPLIER_ROWS]
@@ -2596,9 +2637,12 @@ def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: 
     advanced = probe(exe, False)
     route_checks(advanced, check)
     simple = probe(exe, True)
-    check(not simple[0] and not simple[2]
-          and [jump[:4] for jump in simple[1]] == [[query, "0", "0", "0"] for query in queries],
-          "Battles Simple: rows stay hidden and Search cannot jump to them", repr(simple))
+    shown = {"Random EXP", "Random gold"}  # Simple rows; the scripted ones, enemy stats and resets: fine-tuning
+    check([row for row in simple[0] if moved(row)] == [row for row in index_rows("") if row[2] in shown]
+          and [jump[:4] for jump in simple[1]] == [[query, *(["1", "1", "1"] if label in shown else ["0", "0", "0"])]
+                                                   for _, label, _, query, _ in BATTLE_MULTIPLIER_ROWS]
+          and simple[2] == [focus for focus, row in zip(expected_focus, BATTLE_MULTIPLIER_ROWS) if row[1] in shown],
+          "Battles Simple: only Random EXP and gold show, and Search jumps only to them", repr(simple))
     specs = [(rec.specs[key]["label"], key, rec.specs[key]["default"])
              for key in sorted(keys) if key in rec.specs and rec.specs[key]["tracked"]]
     check(specs == sorted(((label, key, "100") for _, label, key, _, _ in BATTLE_MULTIPLIER_ROWS if key),
@@ -2626,13 +2670,11 @@ def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: 
     missed = []
     route_checks(old, lambda ok, what, detail: None if ok else missed.append(what.split(":")[0]))
     check([row for row in old[0] if moved(row)] == index_rows("multipliers")
-          and old[1] == search_rows("multipliers") and old[2] == expected_focus
           and missed == ["Battles index", "Battles Search"],
           "control old-battle-rewards: prior submenu builds, runs and fails both new route checks", repr(missed))
     neighbors = [row for row in old[0] if not moved(row)]
     check(bool(neighbors) and advanced[0] == [["" if moved(row) else row[0], *row[1:]] for row in old[0]],
           "Battles index: neighboring rows retain their position, membership and paths", repr(neighbors))
-    check(probe(old_exe, True) == simple, "Battles Simple: index and Search agree with the prior layout")
 
 
 def pause_mode_readback_checks(exe: Path, work: Path, check) -> None:
@@ -2687,23 +2729,39 @@ def display_fullscreen_checks(exe: Path, work: Path, check) -> None:
               repr((lines, fx.keys(ini))))
 
 
-def mode_checks(exe: Path, work: Path, check) -> None:
+# Simple rows the user asked for by name (camera sensitivity, fast-forward, cheats), and the
+# ones Simple has always had; and rows that are fine-tuning, which Simple leaves out.
+SIMPLE_REQUIRED = {
+    ("", "Fullscreen", "fullscreen"), ("", "Resolution", "upscale"), ("", "Interface language", "ui_language"),
+    ("", "Game text language", "text_dialogue text_battle text_menus text_names"),
+    ("", "Preset", ""), ("", "Settings mode", ""), ("", "Current disc", ""), ("", "Other disc", "disc2 disc_swap"),
+    ("", "Horizontal speed", "camera_turn_speed"), ("", "Vertical speed", "camera_tilt_speed"),
+    ("", "Battle speed", "battle_speed battle_speed_key"), ("", "Field speed", "field_speed field_speed_key"),
+    ("", "Invincible party", "cheat_invincible"), ("", "Infinite EP", "cheat_infinite_ep"),
+    ("", "Infinite Gear fuel", "cheat_infinite_fuel"), ("", "Items not used up", "cheat_keep_items"),
+    ("", "One-hit kills", "cheat_one_hit_kills"), ("", "Turn cheats off", ""),
+}
+SIMPLE_LEFT_OUT = {
+    ("", "Pause when minimised", "pause_minimized"), ("", "VSync wait", "vsync_wait"),
+    ("", "Latency", "audio_latency"), ("", "Enemy HP", "enemy_hp"), ("", "Scripted EXP", "scripted_exp_multiplier"),
+    ("", "Right stick dead zone", "camera_stick_deadzone"), ("", "Dark mode", "menu_dark"),
+}
+# Simple's own: Presets is one drop-down there (presetRows compact), the list in Advanced.
+SIMPLE_ONLY = {("", "Preset", "")}
+SETTINGS_SECTIONS = {"Display", "Effects", "Audio", "Controls", "Camera", "Hotkeys", "Gameplay", "Battles",
+                     "Language & text", "Packs", "System", "Presets"}
+
+
+def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
     ini = work / "mode.ini"
     advanced_setting = {"text_hold_fast": "4", "pause_minimized": "1"}
     ini.write_text("text_hold_fast=4\npause_minimized=1\n", encoding="utf-8")
-    simple_routes = {
-        ("", "Fullscreen", "fullscreen"), ("", "Resolution", "upscale"),
-        ("", "Interface language", "ui_language"),
-        ("", "Game text language", "text_dialogue text_battle text_menus text_names"),
-        ("", "Preset", ""), ("", "Settings mode", ""),
-        ("discs", "Current disc", ""), ("discs", "Other disc", "disc2"),
-    }
-    retained_sections = {"Save states", "Memory cards", "Extras"}
     full_routes = None
+    full_sections = None
     advanced_panes = None
 
     def probe(case, click, before, after, stored):
-        nonlocal full_routes, advanced_panes
+        nonlocal full_routes, full_sections, advanced_panes
         env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
         with folder_lock(work.parent, "options table mode probe"):
             p = fx.run([exe, str(click)], 120, env=env)
@@ -2718,7 +2776,8 @@ def mode_checks(exe: Path, work: Path, check) -> None:
                   "Search heading activation requests focus once for camera_invert_y only",
                   repr((heading, focus)))
         routes = [tuple(line[2:]) for line in lines if line[0] == "route"]
-        sections = {line[1] for line in lines if line[0] == "section"}
+        system = [tuple(line[2:]) for line in lines if line[0] == "route" and line[1] == "12"]  # (menu.h SYSTEM)
+        sections = {line[1]: int(line[2]) for line in lines if line[0] == "section"}
         controls = {line[1] for line in lines if line[0] == "control"}
         old, new = str(int(before)), str(int(after))
         check(rows.get("before") == [old, str(int(not before))] and
@@ -2727,48 +2786,64 @@ def mode_checks(exe: Path, work: Path, check) -> None:
               f"mode {case}: dropdown, saved preference, pending jump and preserved settings",
               str((rows.get("before"), rows.get("switch"), fx.keys(ini))))
         if after:
-            check(len(routes) == len(simple_routes) and set(routes) == simple_routes
-                  and sections - retained_sections == {"Display", "Language & text", "System", "Search", "Presets"}
-                  and rows.get("disc_pane") == ["2"]
-                  and controls == {"##fullscreen", "##upscale", "##ui_language", "##game-language", "##preset"},
-                  f"mode {case}: Simple index, pane controls and section navigation", str((routes, sections, controls,
-                                                                                          rows.get("disc_pane"))))
+            # A keyed row shows when its first key is a Simple setting; one of those that an Advanced
+            # route has and Simple's lacks sits in a submenu that does not say SIMPLE.
+            full = set(full_routes or [])
+            # (Game text language says SIMPLE over its four text sources' keys, fine-tuning on their own rows.)
+            wrong = sorted(r for r in routes if r[2] and r[2].split()[0] not in simple_keys and r not in SIMPLE_REQUIRED)
+            stranded = sorted(r for r in full - set(routes) if r[2] and r[2].split()[0] in simple_keys)
+            # The disc's category (Search opened it): its index rows, every one.
+            disc_pane = rows.get("disc_pane") or ["", "", ""]
+            check(set(routes) <= full | SIMPLE_ONLY and not wrong and not stranded
+                  and SIMPLE_REQUIRED <= set(routes) and not SIMPLE_LEFT_OUT & set(routes)
+                  and set(sections) == SETTINGS_SECTIONS and all(sections.values())
+                  and all(n <= full_sections[name] for name, n in sections.items())
+                  and sum(sections.values()) < sum(full_sections.values())
+                  and disc_pane[0] == disc_pane[1] != "0" and disc_pane[2] == "Discs and BIOS"
+                  and {"##fullscreen", "##upscale", "##ui_language", "##game-language", "##preset"} <= controls
+                  and not {"##field_compass", "##upscale_color", "##scene_render_scale"} & controls,
+                  f"mode {case}: Simple index, pane controls and section navigation",
+                  str({"not in Advanced": sorted(set(routes) - full - SIMPLE_ONLY), "not Simple settings": wrong,
+                       "stranded": stranded, "missing": sorted(SIMPLE_REQUIRED - set(routes)),
+                       "fine-tuning shown": sorted(SIMPLE_LEFT_OUT & set(routes)), "sections": sections,
+                       "disc category": disc_pane, "controls": sorted(controls)}))
         else:
             if full_routes is None:
                 full_routes = routes
-            check(routes == full_routes and len(routes) > 190 and len(sections) == 16
-                  and ("advanced", "Pause when minimised", "pause_minimized") in routes
+                full_sections = sections
+            check(routes == full_routes and len(routes) > 190
+                  and set(sections) == SETTINGS_SECTIONS and all(sections.values())
+                  and ("", "Pause when minimised", "pause_minimized") in routes
                   and ("", "Interface language", "ui_language") in routes
                   and ("", "Settings mode", "") in routes,
                   f"mode {case}: Advanced registration and section navigation", str((len(routes), sections)))
         panes = {}
         for line in lines:
             if line[0] == "pane":
-                context, name, visible_pane = line[1:]
-                pane = panes[context, name] = [visible_pane]
+                context, name = line[1:]
+                pane = panes[context, name] = []
             elif line[0] in ("pane_text", "pane_end"):
                 pane.append(line[1])
         if advanced_panes is None:
             advanced_panes = panes
-        check(sections >= retained_sections and panes == advanced_panes
+        check(panes == advanced_panes
               and "New save" in panes.get(("running", "Save states"), [])
               and "Card in" in panes.get(("running", "Memory cards"), [])
-              and panes.get(("running", "Extras")) == ["1", "1"],
+              and panes.get(("running", "Extras")) == ["1"],
               f"mode {case}: retained gameplay panes and section navigation", repr(panes))
         check("Save states" in panes.get(("restricted", "Save states"), [])
               and "New save" not in panes.get(("restricted", "Save states"), [])
               and "Default image disabled=0" in panes.get(("running", "Memory cards"), [])
               and "Default image disabled=1" in panes.get(("restricted", "Memory cards"), [])
-              and all(panes.get(("no disc", name)) == ["1", message, "0"] for name, message in (
+              and all(panes.get(("no disc", name)) == [message, "0"] for name, message in (
                   ("Save states", "Save states become available once the game is running."),
                   ("Memory cards", "Memory cards become available once a disc image is selected."),
                   ("Extras", "Extras become available once a disc image is selected."))),
               f"mode {case}: retained pane availability guards", repr(panes))
-        visible = "0" if after else "1"
-        check(rows.get("text_search") == [visible, visible] and rows.get("system_search") == [visible, visible]
+        visible = "0" if after else "1"  # Pause when minimised: fine-tuning (Text speed shows in both)
+        check(rows.get("text_search") == ["1", "1"] and rows.get("system_search") == [visible, visible]
               and rows.get("disc_search") == ["1", "1"]
-              and rows.get("stale_submenu") == (["0", "Simple"] if after else ["1", ""])
-              and rows.get("stale_section") == [visible, visible],
+              and rows.get("stale_submenu") == ["0", ""],  # (a category no page has: the list again)
               f"mode {case}: Search destinations and stale routes",
               str({k: v for k, v in rows.items() if k.endswith("_search") or k.startswith("stale_")}))
 
@@ -2936,7 +3011,8 @@ def main() -> int:
         tv_colour_checks(fixtures, mode_exe, rec, work, check)
         battle_rewards_checks(fixtures, mode_exe, rec, work, check)
         no_disc_hotkeys_checks(mode_exe, work, check)
-        mode_checks(mode_exe, work, check)
+        simple_keys = {key for key, spec in rec.specs.items() if spec["simple"]}
+        mode_checks(mode_exe, work, check, simple_keys)
         pause_mode_readback_checks(mode_exe, work, check)
         display_fullscreen_checks(mode_exe, work, check)
         search_reset_checks(mode_exe, work, check)
@@ -2950,20 +3026,26 @@ def main() -> int:
         movie_row_checks(fixtures, movies_exe, work, check)
         wizard_render_scale_checks(fixtures, work, args.ver, check)
         source = SECTIONS.read_text(encoding="utf-8")
-        retained = "section == SEARCH || section == PRESETS || simpleGameplayPane(section);"
-        if source.count(retained) != 1:
-            check(False, "control old-simple-filter: its line is present once")
+        stick = '    opt::group(N_("Camera stick"));\n'
+        if source.count(stick) != 1:
+            check(False, "control stranded-simple: Camera stick's group is present once")
         else:
-            copy = work / "old-simple-filter-sections.cpp"
-            copy.write_text(source.replace(retained, "section == SEARCH || section == PRESETS;"), encoding="utf-8")
-            old_exe, _ = fixtures.build("mode", "old-simple-filter", {SECTIONS: copy})
+            # Camera stick's rows (Simple ones among them) in a submenu that does not say SIMPLE.
+            i = source.index(stick)
+            j = source.index("    opt::endPage();\n}", i)
+            copy = work / "stranded-simple-sections.cpp"
+            copy.write_text(source[:i] + '    if (opt::beginSubmenu("stick", N_("Camera stick"))) {\n' + source[i:j]
+                            + "        opt::endSubmenu();\n    }\n" + source[j:], encoding="utf-8")
+            old_exe, _ = fixtures.build("mode", "stranded-simple", {SECTIONS: copy})
             missed = []
-            mode_checks(old_exe, work, lambda ok, what, detail="": None if ok else missed.append(what))
-            check(set(missed) == {
-                f"mode {case}: {assertion}"
-                for case in ("select Simple", "reload Simple")
-                for assertion in ("retained gameplay panes and section navigation", "retained pane availability guards")
-            }, "control old-simple-filter: only retained Simple panes and availability checks fail", "; ".join(missed))
+            mode_checks(old_exe, work, lambda ok, what, detail="": None if ok else missed.append(what), simple_keys)
+            # (A submenu inside a category page is reached neither by Simple nor by a Search jump: the
+            # camera heading's focus fails with it.)
+            check(set(missed) == {f"mode {case}: Simple index, pane controls and section navigation"
+                                  for case in ("select Simple", "reload Simple")}
+                  | {"Search heading activation requests focus once for camera_invert_y only"},
+                  "control stranded-simple: only the Simple index and Camera stick's Search focus fail",
+                  "; ".join(missed))
         old = '    return mode && !strcmp(mode, "simple");'
         if source.count(old) != 1:
             check(False, "control always-advanced: its line is present once")
@@ -2972,7 +3054,7 @@ def main() -> int:
             copy.write_text(source.replace(old, "    return false;"), encoding="utf-8")
             old_exe, _ = fixtures.build("mode", "always-advanced", {SECTIONS: copy})
             missed = []
-            mode_checks(old_exe, work, lambda ok, what, detail="": None if ok else missed.append(what))
+            mode_checks(old_exe, work, lambda ok, what, detail="": None if ok else missed.append(what), simple_keys)
             check(all(any(m.startswith(prefix) for m in missed) for prefix in (
                 "mode select Simple: dropdown", "mode reload Simple: Simple index",
                 "mode reload Simple: Search destinations")), "control always-advanced: old behavior fails mode checks",

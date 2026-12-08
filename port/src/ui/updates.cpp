@@ -294,7 +294,7 @@ void updatesRows() {
         }
     }
 
-    if (opt::row("Last check")) {
+    if (opt::row("Last check", nullptr, opt::SIMPLE)) {
         char when[32];
         localTime(s->checkedAt, when, sizeof when);
         if (s->running) {

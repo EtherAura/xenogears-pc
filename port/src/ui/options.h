@@ -70,10 +70,13 @@ extern const int anisotropyLevels[4];
 enum RowFlags {
     RESTART = 1,  // applies when the game starts again (badge "After restart")
     ENHANCED = 2, // the Enhanced engine only (badge "Enhanced only")
+    SIMPLE = 4,   // shown in Simple settings too (a row of no setting, or a submenu; a setting's row
+                  // takes it from the table's Spec::simple)
 };
 enum GroupFlags {
     COLLAPSED = 1, // closed until chosen (an "Advanced" group)
     STACKED = 2,   // one column: each label a line above its controls
+    SIMPLE_GROUP = 4, // Simple settings show its plain() blocks too (Button bindings' table)
 };
 
 // A section's page (id: an ImGui id; section: menu.h's Section).
@@ -112,8 +115,17 @@ float resetReserve();
 // Nested submenu inside a section: at the section's root, renders a single clickable
 // row (returning false); once entered (or during search/indexing), returns true so
 // its rows are drawn. Close with endSubmenu() only when beginSubmenu() returned true.
-bool beginSubmenu(const char* id, const char* label, const char* summary = nullptr, const char* about = nullptr);
+// flags: SIMPLE when Simple settings show it (it holds a Simple row); its rows still say for themselves.
+bool beginSubmenu(const char* id, const char* label, const char* summary = nullptr, const char* about = nullptr,
+                  int flags = 0);
 void endSubmenu();
+// After beginPage: a category page. Its root lists its groups (two columns, as the game's Items
+// window); the one chosen opens as the section's submenu and shows its rows alone (its name the
+// pane's title). Search's jump opens the category of the row it finds.
+void categories();
+bool categoryPage(int section);          // the section is a category page (as last drawn)
+bool inCategory(int section);            // a category of this category page is open
+bool stepCategory(int section, int step); // the category open: the next (1) or previous (-1) shown one
 bool atRoot();                   // true when no submenu is active (or during search/indexing)
 bool inSubmenu(int section);     // true when section currently has a submenu open
 const char* submenuTitle(int section); // translated title of active submenu, or nullptr
@@ -150,7 +162,8 @@ void focusSearch();
 // The menu opened (the index is made again when a search needs it). keepSubmenus: each section's
 // open submenu stays open (the menu opens where it was left).
 void opened(bool keepSubmenus = false);
-// Apply the F1 row filter for the duration of a settings pane draw.
+// Simple settings for the duration of a settings pane draw: only the rows the table marks simple
+// (Spec::simple) or that say SIMPLE, under the headings of the groups they are in.
 void filterSimple(bool simple);
 
 // Settings the menu knows (options.cpp's table): changed from the default?

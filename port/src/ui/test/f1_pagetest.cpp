@@ -21,6 +21,7 @@ struct Fixture {
     unsigned disabled;
     int count;
     bool grouped;
+    unsigned headings = 0; // rows that begin a group (their heading's block)
 
     Fixture(float height, unsigned disabled = 0, int count = 12, bool grouped = false)
         : height(height), disabled(disabled), count(count), grouped(grouped) {
@@ -74,6 +75,7 @@ struct Fixture {
 
     void drawRow(int row, bool inTable) {
         ImGui::PushID(row);
+        if (headings & (1u << row)) paging.heading();
         paging.block(); // paging boundary even when there is no new layout block
         if (row == 8) {
             ImGui::Dummy(ImVec2(50, 20)); // a heading, with no focusable item
@@ -97,7 +99,14 @@ struct Fixture {
 
     void press(ImGuiKey key, int expected, bool moves = true) {
         ImGui::GetIO().AddKeyEvent(key, true);
-        check(frame() == moves, "unexpected page movement");
+        const bool moved = frame();
+        int at = -1;
+        for (int i = 0; i < count; i++)
+            if (ids[i] && GImGui->NavId == ids[i]) at = i;
+        if (moved != moves || GImGui->NavId != (expected < 0 ? 0 : ids[expected]))
+            std::fprintf(stderr, "ui_f1_pagetest: %s: expected row %d (%s), got row %d (%s)\n", ImGui::GetKeyName(key),
+                         expected, moves ? "a move" : "no move", at, moved ? "a move" : "no move");
+        check(moved == moves, "unexpected page movement");
         check(GImGui->NavId == (expected < 0 ? 0 : ids[expected]), "unexpected landing row");
         ImGui::GetIO().AddKeyEvent(key, false);
         frame();
@@ -109,6 +118,58 @@ struct Fixture {
         }
     }
 };
+
+// L2/R2 and Ctrl+Up/Down: the next group's first row, or the one before the cursor's group's
+// (from inside the first group, its own first row); plain Up and Down still move one row.
+void checkGroups() {
+    {
+        Fixture f(100);
+        f.headings = (1u << 0) | (1u << 4) | (1u << 9);
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_HasGamepad; // (else ImGui drops the triggers, as feedButtons says)
+        f.select(0);
+        f.press(ImGuiKey_GamepadR2, 4);
+        f.press(ImGuiKey_GamepadR2, 9);
+        f.press(ImGuiKey_GamepadR2, 9, false);
+        f.press(ImGuiKey_GamepadL2, 4);
+        f.select(6);
+        f.press(ImGuiKey_GamepadL2, 0);
+        f.select(2);
+        f.press(ImGuiKey_GamepadL2, 0);
+        f.press(ImGuiKey_GamepadL2, 0, false);
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        io.AddKeyEvent(ImGuiKey_LeftCtrl, true);
+        f.frame();
+        f.press(ImGuiKey_DownArrow, 4);
+        f.press(ImGuiKey_DownArrow, 9);
+        f.press(ImGuiKey_UpArrow, 4);
+        io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        io.AddKeyEvent(ImGuiKey_LeftCtrl, false);
+        f.frame();
+        f.frame();
+        io.AddKeyEvent(ImGuiKey_DownArrow, true);
+        check(!f.frame(), "plain Down moved by groups");
+        io.AddKeyEvent(ImGuiKey_DownArrow, false);
+        f.frame();
+        check(GImGui->NavId == f.ids[5], "plain Down did not move one row");
+    }
+    {
+        // A group whose first row is disabled begins at its first row the cursor can take.
+        Fixture f(100, 1u << 4);
+        f.headings = (1u << 0) | (1u << 4) | (1u << 9);
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        f.select(0);
+        f.press(ImGuiKey_GamepadR2, 5);
+        f.press(ImGuiKey_GamepadR2, 9);
+        f.press(ImGuiKey_GamepadL2, 5);
+    }
+    {
+        Fixture none(100);
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        none.select(2);
+        none.press(ImGuiKey_GamepadR2, 2, false); // a page without groups: the cursor stays
+    }
+}
 
 void checkHeldDpadDown() {
     Fixture f(200);
@@ -164,6 +225,10 @@ void checkLegendAndHelp() {
     menu::appendSettingsPagingHelp(help, false, actions[5]);
     check(help == "A described, unchanged setting.", "unsupported view advertised paging");
     menu::appendSettingsPagingHelp(help, true, actions[5]);
+    std::string groups = "x";
+    menu::appendSettingsGroupHelp(groups, false, "L2/R2", "previous/next group");
+    menu::appendSettingsGroupHelp(groups, true, "L2/R2", "previous/next group");
+    check(groups == "x\nL2/R2: previous/next group", "group help line");
     menu::openOptionHelp(false);
     check(ImGui::BeginPopupModal(menu::optionHelpPopup), "H did not open Option help");
     ImGui::TextUnformatted(help.c_str());
@@ -219,6 +284,7 @@ int main() {
         f.press(ImGuiKey_PageDown, -1, false);
     }
     checkLegendAndHelp();
+    checkGroups();
     checkHeldDpadDown();
-    std::puts("ui_f1_pagetest: settings paging, footer, Help and held D-pad Down passed");
+    std::puts("ui_f1_pagetest: settings paging, groups, footer, Help and held D-pad Down passed");
 }

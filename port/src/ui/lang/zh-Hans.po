@@ -6918,6 +6918,10 @@ msgstr "全屏"
 msgid "HDR output"
 msgstr "HDR 输出"
 
+#: port/src/ui/sections.cpp
+msgid "HDR"
+msgstr "HDR"
+
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "HDR paper white"
 msgstr "HDR 纸白"
@@ -8315,17 +8319,8 @@ msgid ""
 msgstr "影片用的滤镜：沿用上面的滤镜，或使用单独的滤镜（双三次比较适合）。"
 
 #: port/src/ui/sections.cpp
-msgid "More display"
-msgstr "更多显示设置"
-
-#: port/src/ui/sections.cpp
 msgid "Textures and art"
 msgstr "纹理与美术"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Per-category texture filters, cel redraws, enhanced text and portrait packs."
-msgstr "各类别的纹理滤镜、赛璐珞重绘、增强文字和头像包。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -8379,16 +8374,6 @@ msgid "Shaders"
 msgstr "着色器"
 
 #: port/src/ui/sections.cpp
-msgid "Post-processing shaders (.slangp / .slang) for the game and movies."
-msgstr "用于游戏和影片的后期处理着色器（.slangp / .slang）。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"GPU frame-time budget, half-resolution large surfaces and performance "
-"overlays."
-msgstr "GPU 帧时间预算、大型表面半分辨率和性能叠加层。"
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Auto lowers resolution after sustained GPU load and restores it when there "
 "is headroom. Off by default on a discrete GPU; 8 ms on an integrated one "
@@ -8434,12 +8419,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Advanced"
 msgstr "高级"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"GPU batch ordering, VSync wait, display lock, pause blur and geometry "
-"precision."
-msgstr "GPU 批次排序、垂直同步等待、显示锁定、暂停模糊和几何精度。"
 
 #: port/src/ui/sections.cpp
 msgid "Renderer inactive."
@@ -8588,23 +8567,10 @@ msgid ""
 "Sets every HD-2D effect together (depth of field, tilt-shift, lighting, "
 "glow, shadows, cloud shadows, light shafts, sun glare, fog, colour grade, "
 "vignette, keep contrast, bokeh, metal sheen, water glints and particles). "
-"Open a category below to tune individual effects."
+"Each effect has its own row below."
 msgstr ""
 "同时设置所有 HD-2D "
-"特效（景深、移轴、光照、辉光、阴影、云影、光束、阳光眩光、雾气、调色、暗角、保持对比度、散景、金属光泽、水面波光和粒子）。打开下方的类别可单独调整各项特效。"
-
-#: port/src/ui/sections.cpp
-msgid "Categories"
-msgstr "类别"
-
-#: port/src/ui/sections.cpp
-#, c-format
-msgid "%d on"
-msgstr "已开启 %d 项"
-
-#: port/src/ui/sections.cpp
-msgid "Focus blur, focus range, dialogue focus and miniature tilt-shift."
-msgstr "对焦模糊、对焦范围、对话对焦和微缩景观式移轴。"
+"特效（景深、移轴、光照、辉光、阴影、云影、光束、阳光眩光、雾气、调色、暗角、保持对比度、散景、金属光泽、水面波光和粒子）。下方每项特效各有一行。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -8640,12 +8606,6 @@ msgid ""
 msgstr ""
 "在场景和世界地图中，画面越靠近边缘越模糊，起初很轻微，边缘处最强，呈现微缩景观的效果。若同时开启“景深”，则显示两者中较强的模糊。对话、头像和 HUD "
 "保持清晰。默认关闭。"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Scene lighting, firelight flicker, character lighting, glow, shadows, "
-"clouds, shafts and sun glare."
-msgstr "景物光照、火光闪烁、人物光照、辉光、阴影、云影、光束和阳光眩光。"
 
 #: port/src/ui/sections.cpp
 msgid "Lighting and shadows"
@@ -8725,15 +8685,6 @@ msgid ""
 msgstr ""
 "在世界地图和白天的室外场景中，柔和的暖光从画面中太阳所在的一侧溢入，并带有几圈淡淡的镜头光环；仅在那一侧能看到天空或远景时出现。对话、头像和 HUD "
 "不受影响。默认关闭。"
-
-#: port/src/ui/sections.cpp
-msgid "Atmosphere"
-msgstr "氛围"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Distance fog, colour grade, vignette, ambient particles and footstep dust."
-msgstr "远景雾气、调色、暗角、环境粒子和脚步扬尘。"
 
 #: port/src/ui/sections.cpp
 msgid "Atmosphere and colour"
@@ -9215,25 +9166,8 @@ msgid ""
 msgstr "为设备预先排队的声音长度：调低响应更快，调高则在声音出现爆音时更稳妥。默认为 40 毫秒。"
 
 #: port/src/ui/sections.cpp
-msgid "More audio"
-msgstr "更多音频设置"
-
-#: port/src/ui/sections.cpp
-msgid "Voices & cutscenes"
-msgstr "语音与过场"
-
-#: port/src/ui/sections.cpp
-msgid "Cutscenes"
-msgstr "过场"
-
-#: port/src/ui/sections.cpp
 msgid "Japanese audio"
 msgstr "日语音频"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Use Japanese battle voices and cutscene audio from your own Japanese discs."
-msgstr "使用你自己日版光盘中的日语战斗语音和过场音频。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9686,17 +9620,8 @@ msgid ""
 msgstr "对两种模式均有效。“测试”会以此强度播放一次短促的振动。游戏暂停时振动停止。"
 
 #: port/src/ui/sections.cpp
-msgid "More controls"
-msgstr "更多操作设置"
-
-#: port/src/ui/sections.cpp
 msgid "Button bindings"
 msgstr "按键绑定"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Rebind keyboard keys and gamepad buttons, or restore default mappings."
-msgstr "重新绑定键盘按键和手柄按键，或恢复默认映射。"
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -9775,10 +9700,6 @@ msgid ""
 "Drag sideways with the right button in fields and on the world map, as L1 "
 "and R1 turn it."
 msgstr "在场景和世界地图中按住右键左右拖动，效果与用 L1 和 R1 转动镜头相同。"
-
-#: port/src/ui/sections.cpp
-msgid "On-screen touch pad visibility, layout, opacity and size."
-msgstr "屏幕虚拟手柄的显示方式、布局、不透明度和大小。"
 
 #: port/src/ui/sections.cpp
 msgctxt "camera"
@@ -10217,10 +10138,6 @@ msgid "Enhanced engine only (System > Engine)."
 msgstr "仅限增强引擎（系统 > 引擎）。"
 
 #: port/src/ui/sections.cpp
-msgid "General"
-msgstr "常规"
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Reduces card/loading waits and field/battle stalls, and enables smooth "
 "field motion at 60 Hz by default. Gameplay, animation events, movies and "
@@ -10300,35 +10217,12 @@ msgid "Prevents a camera stall during one late-game boss attack."
 msgstr "防止镜头在游戏后期某个 Boss 的一次攻击中卡住。"
 
 #: port/src/ui/sections.cpp
-msgid "Frame rate & motion"
-msgstr "帧率与动态"
-
-#: port/src/ui/sections.cpp
-msgid "All 60 Hz"
-msgstr "全部 60 Hz"
-
-#: port/src/ui/sections.cpp
-#, c-format
-msgid "%d of 3 on"
-msgstr "已开启 %d/3"
-
-#: port/src/ui/sections.cpp
-msgid "30 Hz"
-msgstr "30 Hz"
-
-#: port/src/ui/sections.cpp
-msgid "Smoothed"
-msgstr "已平滑"
-
-#: port/src/ui/sections.cpp
 msgid "60 Hz & motion"
 msgstr "60 Hz 与动态"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"60 Hz fields, world map and battles (Enhanced engine), plus motion "
-"smoothing and high refresh rates."
-msgstr "60 Hz 的场景、世界地图和战斗（增强引擎），以及动态平滑和高刷新率。"
+msgid "Fixes"
+msgstr "修正"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10847,18 +10741,8 @@ msgid ""
 msgstr "“在上次离开处”：F1 会打开到上次关闭时所在的分类和行，直到退出游戏。“在分类列表”：始终打开到分类列表。"
 
 #: port/src/ui/sections.cpp
-msgid "More system"
-msgstr "更多系统设置"
-
-#: port/src/ui/sections.cpp
 msgid "Discs and BIOS"
 msgstr "光盘与 BIOS"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Configure your PS1 BIOS image, current disc, other disc and automatic disc "
-"swap."
-msgstr "配置 PS1 BIOS 镜像、当前光盘、另一张光盘和自动换盘。"
 
 #: port/src/ui/sections.cpp
 msgid "BIOS (kanji)"
@@ -10986,10 +10870,6 @@ msgid "Swap automatically when the game asks for the other disc."
 msgstr "游戏要求另一张光盘时自动换盘。"
 
 #: port/src/ui/sections.cpp
-msgid "Window minimisation behaviour and settings file path."
-msgstr "窗口最小化时的行为与设置文件路径。"
-
-#: port/src/ui/sections.cpp
 msgid ""
 "While the window is minimised the game waits as while this menu is open: "
 "its clock stands still and the sound fades out and back. A handheld's "
@@ -11009,14 +10889,6 @@ msgid ""
 "Every change here is written to it at once. XG_<KEY> in the environment "
 "overrides a key for one run."
 msgstr "此处的每项更改都会立即写入该文件。环境变量 XG_<KEY> 可在一次运行中覆盖某个键。"
-
-#: port/src/ui/sections.cpp
-msgid "About & licences"
-msgstr "关于与许可"
-
-#: port/src/ui/sections.cpp
-msgid "Build version, Vulkan/SDL info and open-source licences."
-msgstr "构建版本、Vulkan/SDL 信息和开源许可。"
 
 #: port/src/ui/sections.cpp
 msgid "About"
@@ -12866,6 +12738,10 @@ msgstr "机体 HP 修复消耗的燃料达到 10,000 时也会完整显示。关
 
 msgid "page up/down"
 msgstr "向上/向下翻页"
+
+#: port/src/ui/menu.cpp
+msgid "previous/next group"
+msgstr "上一组/下一组"
 
 msgid "Settings mode"
 msgstr "设置模式"
