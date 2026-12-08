@@ -40,7 +40,7 @@
 
 ## 対応プラットフォーム
 
-- **Android 13 以降、arm64 と x86-64。** すべての[リリース](https://github.com/EtherAura/xenogears-pc/releases/latest)に、それぞれ向けの署名済み APK があります。どちらを使うかとインストール方法は [Android のページ](docs/android-ja.md)にあります。Pixel 10 Pro XL（arm64）と Android 17 x86-64 のエミュレーターでテストしました。
+- **Android 11 以降、arm64 と x86-64。** すべての[リリース](https://github.com/EtherAura/xenogears-pc/releases/latest)に、それぞれ向けの署名済み APK があります。どちらを使うかとインストール方法は [Android のページ](docs/android-ja.md)にあります。Pixel 10 Pro XL（arm64）と、Android 11 と Android 17 の x86-64 エミュレーターでテストしました。
 - **FreeBSD 15 amd64。** どの[リリース](https://github.com/EtherAura/xenogears-pc/releases/latest)にも、北米版と日本版の両方のディスクに対応するネイティブパッケージが 1 つあります。`pkg install ./xenogears-pc-<バージョン>-freebsd15-amd64.pkg` でインストールします。起動コマンド `xenogears-pc` とデスクトップエントリーは北米版のビルドを起動し、`xenogears-pc --jp` は日本版のビルドを起動します。`--jp` はほかのオプションより先に書いてください。このオプションはこの FreeBSD の起動コマンドだけのものです。パッケージには地域版ごとに 1 つずつ実行ファイルがあり、どちらでも両方のエンジンが動きます。オリジナルエンジン（Original）か強化エンジン（Enhanced）を、初回起動時のセットアップ画面か **F1 → システム（System） → エンジン（Engine）** で選びます。以前、ソフトウェア Vulkan を使う VM 上の FreeBSD 15.1 amd64 で、インストールと起動を確認しました。
 - **Linux x86-64 と Windows x64。** [ダウンロード](https://github.com/EtherAura/xenogears-pc/releases/latest)を公開しています。
 - **アップデート。** 初回に尋ねられたときに許可した場合に限り、リリースは新しいリリースを確認し、アプリが自分のファイルを管理している形態では自分でインストールします。`.deb` には APT リポジトリがあります。[アップデート](docs/building-ja.md#updates)を参照してください。

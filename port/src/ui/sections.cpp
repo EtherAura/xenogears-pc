@@ -2020,16 +2020,21 @@ void controlsSection() {
         }
         hint("Profiles follow your controller. Some identical controllers share a profile. Keyboard settings apply "
              "to all profiles.");
-        int count = 0;
-        SDL_JoystickID* ids = SDL_GetGamepads(&count);
-        if (count == 0) {
+        // The pads as the game reads them: pad 1 follows the controller played last (system/pad.c, xg-zag0g).
+        int pads = 0;
+        for (int p = 0; p < 2; p++) {
+            if (padProfileDevice(p) != 0) {
+                const char* name = padProfileName(p);
+                hint("Pad %d: %s", p + 1, name != NULL ? name : tr("gamepad"));
+                pads++;
+            }
+        }
+        if (pads == 0) {
             hint("No gamepad connected. The first one is pad 1 (with the keyboard), the second pad 2.");
+        } else if (pads == 2) {
+            hint("The controller you last pressed a button on is pad 1 (with the keyboard). While player 2 plays "
+                 "(Battling, versus battles), each pad keeps its controller.");
         }
-        for (int i = 0; i < count; i++) {
-            const char* name = SDL_GetGamepadNameForID(ids[i]);
-            hint("Pad %d: %s", i + 1, name != NULL ? name : tr("gamepad"));
-        }
-        SDL_free(ids);
     }
     opt::specRow("button_symbols");
 

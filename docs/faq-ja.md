@@ -32,7 +32,7 @@ Project Exodus の一部として公開している、無料でオープンソ�
 
 ## 自分の機器で動きますか？
 
-Windows x64、Linux x86-64、FreeBSD 15 amd64、Android 13 以降向けに配布しています。グラフィックスドライバーには Vulkan 1.3 が必要です。v2026.12.07.1 より新しいダウンロード版は、多くの Adreno 搭載スマートフォンのように、シェーダーのデモートに対応した Vulkan 1.1 と 1.2 のドライバーでも動きます。Android では、一般的なスマートフォン、タブレット、携帯ゲーム機には `arm64-v8a`、x86 のエミュレーターや Chromebook には `x86_64` を選んでください。携帯ゲーム機では Android のバージョンと Vulkan ドライバーを確認してください。[Android のセットアップ](android-ja.md)
+Windows x64、Linux x86-64、FreeBSD 15 amd64、Android 11 以降（v2026.12.07.2 までは Android 13 以降）向けに配布しています。グラフィックスドライバーには Vulkan 1.3 が必要です。v2026.12.07.1 より新しいダウンロード版は、多くの Adreno 搭載スマートフォンのように、シェーダーのデモートに対応した Vulkan 1.1 と 1.2 のドライバーでも動きます。v2026.12.07.2 より新しいダウンロード版は、古い Adreno 搭載スマートフォンのように、デモートに対応していないドライバーでも動きます。Android では、一般的なスマートフォン、タブレット、携帯ゲーム機には `arm64-v8a`、x86 のエミュレーターや Chromebook には `x86_64` を選んでください。携帯ゲーム機では Android のバージョンと Vulkan ドライバーを確認してください。[Android のセットアップ](android-ja.md)
 
 Steam Deck で試す場合は、SDL3 と Vulkan 1.3 を使う Linux 版の tarball を選んでください。SteamOS での動作は未確認です。macOS と Nintendo Switch は現在の配布対象外です。[リリースのダウンロード](https://github.com/EtherAura/xenogears-pc/releases/latest)
 

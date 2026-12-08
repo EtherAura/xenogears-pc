@@ -567,6 +567,7 @@ system/overlay_cd.c * host XG_OVERLAY_CD (states refused in that mode)
 system/pad.c actuator state
 system/pad.c bind host devices, bindings, scripts (re-positioned on load)
 system/pad.c gamepads host devices, bindings, scripts (re-positioned on load)
+system/pad.c gamepadHeld host each pad's controller's buttons at the last vblank (the controller played last takes pad 1): live, never loaded
 system/pad.c heldAfterMenu host devices, bindings, scripts (re-positioned on load)
 system/pad.c keyboardPort derived set from the restored arena session on load
 system/pad.c padBuffer state

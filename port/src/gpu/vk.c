@@ -73,6 +73,14 @@ static void hiWideGrow(int rows);
 #define hiresCoarseInterlockFragSpv xgSpv_hires_coarse_interlock_frag
 #include "hires_wide_coarse.frag.spv.h"
 #define hiresWideCoarseFragSpv xgSpv_hires_wide_coarse_frag
+#include "hires_o0.frag.spv.h"
+#define hiresFragO0Spv xgSpv_hires_o0_frag
+#include "hires_wide_o0.frag.spv.h"
+#define hiresWideFragO0Spv xgSpv_hires_wide_o0_frag
+#include "hires_coarse_o0.frag.spv.h"
+#define hiresCoarseFragO0Spv xgSpv_hires_coarse_o0_frag
+#include "hires_wide_coarse_o0.frag.spv.h"
+#define hiresWideCoarseFragO0Spv xgSpv_hires_wide_coarse_o0_frag
 #include "hires_wide_coarse_interlock.frag.spv.h"
 #define hiresWideCoarseInterlockFragSpv xgSpv_hires_wide_coarse_interlock_frag
 #include "capture.frag.spv.h"
@@ -1005,7 +1013,7 @@ typedef struct {
     int interlock;
     uint32_t api;         /* the device's Vulkan version */
     int compat;           /* below 1.3 (or XG_VK_COMPAT): its 1.3 calls said its way (vk_compat.c) */
-    GvkCompatPaths paths; /* (compat) how */
+    GvkCompatPaths paths; /* (compat) how; (any) .terminate: no demotion to a helper invocation */
     char lacks[160];      /* (not usable) what it lacks, in Vulkan's names: gpuFailure */
 } DeviceChoice;
 
@@ -1037,9 +1045,13 @@ static DeviceChoice rateDevice(VkPhysicalDevice pd) {
         return c;
     }
     c.compat = props.apiVersion < VK_API_VERSION_1_3 || forced;
-    /* XG_VK_FAIL=unsuited: every device as one of 1.1 without the demotion (the player's message, xg-4w3us). */
+    /* XG_VK_NO_DEMOTE (a developer's switch): the device as one without the demotion to a helper invocation, its
+     * discards ending the invocation (vk_compat.c), for tests on any GPU. */
+    c.paths.terminate = envFlag("XG_VK_NO_DEMOTE");
+    /* XG_VK_FAIL=unsuited: every device as one of 1.1 without R16_UINT storage images (the player's message,
+     * xg-4w3us; the LG V20's Adreno 530). */
     if (vk.failTest & VK_FAIL_UNSUITED) {
-        lacking(&c, VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME);
+        lacking(&c, "R16_UINT storage images");
         c.api = VK_API_VERSION_1_1;
         return c;
     }
@@ -1087,8 +1099,10 @@ static DeviceChoice rateDevice(VkPhysicalDevice pd) {
     if (!f2.features.fragmentStoresAndAtomics) lacking(&c, "fragmentStoresAndAtomics");
     if (!f2.features.shaderStorageImageExtendedFormats) lacking(&c, "shaderStorageImageExtendedFormats");
     if (c.compat) {
-        /* Its discard is SPIR-V 1.6's demotion to a helper invocation, the extension's in 1.3 (spirv_compat.c). */
-        if (!dm.shaderDemoteToHelperInvocation) lacking(&c, VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME);
+        /* Its discard is SPIR-V 1.6's demotion to a helper invocation, the extension's in 1.3 (spirv_compat.c); a
+         * driver without it (Qualcomm's older Vulkan 1.1 ones: the Galaxy S20's Adreno 650, xg-8tzb0) has
+         * each discard end the invocation instead, which draws the same (spvCompatTerminate). */
+        if (!dm.shaderDemoteToHelperInvocation) c.paths.terminate = 1;
         c.paths.sync2 = forced >= 3 || distrusted || !s2.synchronization2 ? GVK_COMPAT_LEGACY
                         : hasSync2                          ? GVK_COMPAT_KHR
                                                             : GVK_COMPAT_CORE;
@@ -1305,11 +1319,13 @@ static void compatExtensions(const DeviceChoice* c, const char** exts, uint32_t*
             exts[(*count)++] = VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME;
         }
     }
-    if (c->api < VK_API_VERSION_1_3) exts[(*count)++] = VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME;
+    if (c->api < VK_API_VERSION_1_3 && !c->paths.terminate) {
+        exts[(*count)++] = VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME;
+    }
 }
 
-/* ... and its features: the demotion always, synchronization2 and dynamic rendering where it takes them, then
- * the optional ones (tail: interlock, present timing). */
+/* ... and its features: the demotion where it has it, synchronization2 and dynamic rendering where it takes them,
+ * then the optional ones (tail: interlock, present timing). */
 static void compatFeatures(const DeviceChoice* c, VkPhysicalDeviceFeatures2* f2, void* tail,
                            VkPhysicalDeviceSynchronization2FeaturesKHR* s2,
                            VkPhysicalDeviceDynamicRenderingFeaturesKHR* dr,
@@ -1317,8 +1333,8 @@ static void compatFeatures(const DeviceChoice* c, VkPhysicalDeviceFeatures2* f2,
     void* chain = tail;
     if (c->paths.sync2 != GVK_COMPAT_LEGACY) s2->pNext = chain, chain = s2;
     if (c->paths.rendering != GVK_COMPAT_EMULATED) dr->pNext = chain, chain = dr;
-    dm->pNext = chain;
-    f2->pNext = dm;
+    if (!c->paths.terminate) dm->pNext = chain, chain = dm;
+    f2->pNext = chain;
 }
 
 static int createDevice(int headless) {
@@ -1372,8 +1388,8 @@ static int createDevice(int headless) {
             snprintf(named, sizeof named, "XG_VK_DEVICE=%s", pick);
             if (unsuitedFrom < 0) failSay(GPU_FAIL_NO_DEVICE, "", 0, named);
         } else {
-            gpuLog("vulkan: no usable device (needs Vulkan 1.1 with VK_EXT_shader_demote_to_helper_invocation, "
-                   "or 1.3; R16_UINT storage images)");
+            gpuLog("vulkan: no usable device (needs Vulkan 1.1 with fragmentStoresAndAtomics, "
+                   "shaderStorageImageExtendedFormats and R16_UINT storage images)");
         }
         return 0;
     }
@@ -1410,8 +1426,9 @@ static int createDevice(int headless) {
     f13.synchronization2 = VK_TRUE;
     /* Every Vulkan 1.3 device has it, and glslang makes a GLSL discard a demotion to a
      * helper invocation when it targets SPIR-V 1.6: any shader's discard stays valid
-     * (the tile passes', the overlays'). */
-    f13.shaderDemoteToHelperInvocation = VK_TRUE;
+     * (the tile passes', the overlays'). Not with XG_VK_NO_DEMOTE: the discards end the
+     * invocation (vk_compat.c). */
+    f13.shaderDemoteToHelperInvocation = !bestChoice.paths.terminate;
     f13.pNext = vk.interlock ? &il : NULL;
     /* Without interlock, a tile-based GPU can still order a pixel's reads
      * and writes by primitive: VK_EXT_shader_tile_image reads the colour
@@ -1422,7 +1439,8 @@ static int createDevice(int headless) {
     VkPhysicalDeviceShaderTileImageFeaturesEXT tile = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_TILE_IMAGE_FEATURES_EXT};
     vk.tileImage = 0;
-    if (!vk.interlock && !bestChoice.compat && !envFlag("XG_VK_NO_TILE_IMAGE") && vk.safeLevel < 1 &&
+    if (!vk.interlock && !bestChoice.compat && !bestChoice.paths.terminate && !envFlag("XG_VK_NO_TILE_IMAGE") &&
+        vk.safeLevel < 1 &&
         vkGetPhysicalDeviceProperties2 != NULL && hasDeviceExtension(vk.physical, VK_EXT_SHADER_TILE_IMAGE_EXTENSION_NAME)) {
         VkPhysicalDeviceVulkan13Features have13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         have13.pNext = &tile;
@@ -1525,6 +1543,33 @@ static int createDevice(int headless) {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES_EXT,
         .shaderDemoteToHelperInvocation = VK_TRUE};
     if (bestChoice.compat) compatFeatures(&bestChoice, &f2, f13.pNext, &s2, &dr, &dm);
+    /* Robust buffer and image access on ARM's Mali driver (vendor 0x13B5), where the device has them: there
+     * a read or a write of ours outside a buffer or an image faults, and the device is lost. The Pixel 9 and
+     * 10a's Mali-G715 lost it at the setup screen's third picture at every start, on every path below (tile
+     * image or not, either safe start level, the compat ways, no pre-rotation), and kept the menu up with
+     * these on (xg-c4lww, GitHub #16; Firebase Test Lab, Android 16). Other GPUs drop such a write and read
+     * whatever is there; the access is ours to find still. XG_VK_ROBUST=1 asks for both on any GPU, 0 for
+     * neither, buffer or image for that one alone. */
+    {
+        const char* asked = envText("XG_VK_ROBUST");
+        VkPhysicalDeviceProperties rp;
+        vkGetPhysicalDeviceProperties(vk.physical, &rp);
+        int buffers = asked == NULL ? rp.vendorID == 0x13B5 : envWord(asked, "buffer") || (!envWord(asked, "image") && envFlagOf(asked));
+        int images = asked == NULL ? rp.vendorID == 0x13B5 : envWord(asked, "image") || (!envWord(asked, "buffer") && envFlagOf(asked));
+        if (buffers || images) {
+            VkPhysicalDeviceVulkan13Features q13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+            VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                                           .pNext = bestChoice.compat ? NULL : &q13};
+            vkGetPhysicalDeviceFeatures2(vk.physical, &q);
+            f2.features.robustBufferAccess = buffers && q.features.robustBufferAccess;
+            if (!bestChoice.compat) f13.robustImageAccess = images && q13.robustImageAccess;
+            gpuLog("vulkan: robust buffer access %s, robust image access %s (%s)",
+                   f2.features.robustBufferAccess ? "on" : buffers ? "not offered" : "off",
+                   f13.robustImageAccess ? "on" : !images ? "off" : bestChoice.compat ? "not asked below Vulkan 1.3"
+                                                                                       : "not offered",
+                   asked != NULL ? "XG_VK_ROBUST" : "Mali: xg-c4lww");
+        }
+    }
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     di.pNext = &f2;
     di.queueCreateInfoCount = vk.copyFamily==vk.queueFamily?1:2;
@@ -1579,7 +1624,9 @@ static int createDevice(int headless) {
         return 0;
     }
     /* Its 1.3 calls as it takes them (all its own on a device of 1.3: nothing wrapped). */
-    GvkCompatPaths paths = bestChoice.compat ? bestChoice.paths : (GvkCompatPaths){GVK_COMPAT_CORE, GVK_COMPAT_CORE, 0};
+    GvkCompatPaths paths = bestChoice.compat ? bestChoice.paths
+                                             : (GvkCompatPaths){GVK_COMPAT_CORE, GVK_COMPAT_CORE, 0,
+                                                                bestChoice.paths.terminate};
     if (!gvkCompatBegin(vk.device, vk.physical, &paths)) {
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(vk.physical, &props);
@@ -7647,46 +7694,80 @@ static void createDrawPipelines(void) {
     if (r != VK_SUCCESS) setupFatal("the native draw pipeline", r);
 }
 
-/* The hi-res copy's own pipelines (its draws, smooth motion's replay and captures, its passes over the copy).
- * Refused, or left out at the safest start: no copy at any scale, the exact native picture
- * (hiScaleAllowed), and neither smooth motion nor the scene effects, which draw into it. */
-static void createHiPipelines(void) {
-    if (vk.safeLevel >= 2) {
-        vk.hiUnavailable = 1;
-        return;
-    }
+/* The hi-res copy's own pipelines (its draws, smooth motion's replay and captures, its passes over the copy). */
+static VkPipeline* const hiPipelines[] = {&vk.hiDrawPipeline, &vk.hiWidePipeline, &vk.interpolationWidePipeline,
+                                          &vk.hiUnorderedPipeline, &vk.hiCoarsePipeline, &vk.hiCoarseUnorderedPipeline,
+                                          &vk.hiWideCoarsePipeline, &vk.hiWideCoarseUnorderedPipeline, &vk.capturePipeline,
+                                          &vk.hiUtilPipeline};
+
+/* The group made, the four plain fragment shaders as spirv-opt left them or, unoptimised, as glslc wrote them
+ * (gpu.cmake: the same source); the first refusal of any. */
+static VkResult makeHiPipelines(int unoptimised) {
+    const uint32_t* plain = unoptimised ? hiresFragO0Spv : hiresFragSpv;
+    size_t plainSize = unoptimised ? sizeof(hiresFragO0Spv) : sizeof(hiresFragSpv);
+    const uint32_t* wide = unoptimised ? hiresWideFragO0Spv : hiresWideFragSpv;
+    size_t wideSize = unoptimised ? sizeof(hiresWideFragO0Spv) : sizeof(hiresWideFragSpv);
+    const uint32_t* coarse = unoptimised ? hiresCoarseFragO0Spv : hiresCoarseFragSpv;
+    size_t coarseSize = unoptimised ? sizeof(hiresCoarseFragO0Spv) : sizeof(hiresCoarseFragSpv);
+    const uint32_t* wideCoarse = unoptimised ? hiresWideCoarseFragO0Spv : hiresWideCoarseFragSpv;
+    size_t wideCoarseSize = unoptimised ? sizeof(hiresWideCoarseFragO0Spv) : sizeof(hiresWideCoarseFragSpv);
     Making before = makingBegin(VK_FAIL_HIRES, 1);
     vk.hiDrawPipeline = createHiPipeline(hiresVertSpv, sizeof(hiresVertSpv),
-                                         vk.interlock ? hiresInterlockFragSpv : hiresFragSpv,
-                                         vk.interlock ? sizeof(hiresInterlockFragSpv) : sizeof(hiresFragSpv), 1);
+                                         vk.interlock ? hiresInterlockFragSpv : plain,
+                                         vk.interlock ? sizeof(hiresInterlockFragSpv) : plainSize, 1);
     vk.hiWidePipeline = createHiPipeline(hiresWideVertSpv, sizeof(hiresWideVertSpv),
-                                         vk.interlock ? hiresWideInterlockFragSpv : hiresWideFragSpv,
-                                         vk.interlock ? sizeof(hiresWideInterlockFragSpv) : sizeof(hiresWideFragSpv), 2);
+                                         vk.interlock ? hiresWideInterlockFragSpv : wide,
+                                         vk.interlock ? sizeof(hiresWideInterlockFragSpv) : wideSize, 2);
     /* Replay submits individual triangles or proved disjoint batches. Their
      * destinations cannot race, so per-pixel fragment locks add no ordering. */
-    vk.interpolationWidePipeline=createHiPipeline(hiresWideVertSpv,sizeof(hiresWideVertSpv),hiresWideFragSpv,sizeof(hiresWideFragSpv),2);
-    vk.hiUnorderedPipeline=createHiPipeline(hiresVertSpv,sizeof(hiresVertSpv),hiresFragSpv,sizeof(hiresFragSpv),1);
+    vk.interpolationWidePipeline=createHiPipeline(hiresWideVertSpv,sizeof(hiresWideVertSpv),wide,wideSize,2);
+    vk.hiUnorderedPipeline=createHiPipeline(hiresVertSpv,sizeof(hiresVertSpv),plain,plainSize,1);
     vk.hiCoarsePipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv),
-                                           vk.interlock ? hiresCoarseInterlockFragSpv : hiresCoarseFragSpv,
-                                           vk.interlock ? sizeof(hiresCoarseInterlockFragSpv) : sizeof(hiresCoarseFragSpv), 1);
-    vk.hiCoarseUnorderedPipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv), hiresCoarseFragSpv, sizeof(hiresCoarseFragSpv), 1);
+                                           vk.interlock ? hiresCoarseInterlockFragSpv : coarse,
+                                           vk.interlock ? sizeof(hiresCoarseInterlockFragSpv) : coarseSize, 1);
+    vk.hiCoarseUnorderedPipeline = createHiPipeline(hiresCoarseVertSpv, sizeof(hiresCoarseVertSpv), coarse, coarseSize, 1);
     vk.hiWideCoarsePipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv),
-                                               vk.interlock ? hiresWideCoarseInterlockFragSpv : hiresWideCoarseFragSpv,
-                                               vk.interlock ? sizeof(hiresWideCoarseInterlockFragSpv) : sizeof(hiresWideCoarseFragSpv), 2);
-    vk.hiWideCoarseUnorderedPipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv), hiresWideCoarseFragSpv, sizeof(hiresWideCoarseFragSpv), 2);
+                                               vk.interlock ? hiresWideCoarseInterlockFragSpv : wideCoarse,
+                                               vk.interlock ? sizeof(hiresWideCoarseInterlockFragSpv) : wideCoarseSize, 2);
+    vk.hiWideCoarseUnorderedPipeline = createHiPipeline(hiresWideCoarseVertSpv, sizeof(hiresWideCoarseVertSpv), wideCoarse, wideCoarseSize, 2);
     vk.capturePipeline = createHiPipeline(presentVertSpv,sizeof(presentVertSpv),captureFragSpv,sizeof(captureFragSpv),0);
     vk.hiUtilPipeline =
         createHiPipeline(presentVertSpv, sizeof(presentVertSpv), hiresUtilFragSpv, sizeof(hiresUtilFragSpv), 0);
     VkResult r = makingRefused();
     makingEnd(before);
-    if (r == VK_SUCCESS) return;
-    VkPipeline* made[] = {&vk.hiDrawPipeline, &vk.hiWidePipeline, &vk.interpolationWidePipeline, &vk.hiUnorderedPipeline,
-                          &vk.hiCoarsePipeline, &vk.hiCoarseUnorderedPipeline, &vk.hiWideCoarsePipeline,
-                          &vk.hiWideCoarseUnorderedPipeline, &vk.capturePipeline, &vk.hiUtilPipeline};
-    for (size_t i = 0; i < sizeof made / sizeof *made; i++) {
-        if (*made[i] != VK_NULL_HANDLE) vkDestroyPipeline(vk.device, *made[i], NULL);
-        *made[i] = VK_NULL_HANDLE;
+    return r;
+}
+
+static void destroyHiPipelines(void) {
+    for (size_t i = 0; i < sizeof hiPipelines / sizeof *hiPipelines; i++) {
+        if (*hiPipelines[i] != VK_NULL_HANDLE) vkDestroyPipeline(vk.device, *hiPipelines[i], NULL);
+        *hiPipelines[i] = VK_NULL_HANDLE;
     }
+}
+
+/* The hi-res copy's pipelines made. Refused, or left out at the safest start: no copy at any scale, the exact
+ * native picture (hiScaleAllowed), and neither smooth motion nor the scene effects, which draw into it. */
+static void createHiPipelines(void) {
+    if (vk.safeLevel >= 2) {
+        vk.hiUnavailable = 1;
+        return;
+    }
+    /* A driver may refuse the optimised plain shaders and take the same source unoptimised: the Galaxy S20's
+     * Adreno 650 (its 2021 compiler) failed them with 'PSEUDOIMUL32 must not be seen here' and linked the -O0 ones
+     * (xg-10frl). XG_VK_HIRES_O0=1 takes the unoptimised ones from the start (their test on any GPU). */
+    int unoptimised = envFlag("XG_VK_HIRES_O0");
+    VkResult r = makeHiPipelines(unoptimised);
+    if (r != VK_SUCCESS && !unoptimised) {
+        destroyHiPipelines();
+        gpuLog("vulkan: a hi-res pipeline failed (VkResult %d): again with the plain shaders unoptimised", (int)r);
+        unoptimised = 1;
+        r = makeHiPipelines(1);
+    }
+    if (r == VK_SUCCESS) {
+        if (unoptimised) gpuLog("vulkan: hi-res with the plain shaders unoptimised");
+        return;
+    }
+    destroyHiPipelines();
     gpuLog("vulkan: a hi-res pipeline failed (VkResult %d): hi-res off (the native resolution), and smooth motion "
            "and the scene effects with it", (int)r);
     vk.hiUnavailable = 1;

@@ -19,7 +19,7 @@
 // The crash: a native crash's tombstone (Tombstone); a Java crash's exception, which Android does
 // not keep (its trace is empty), so keepJavaCrashes writes it to JAVA_CRASH; an ANR's trace, its
 // start. The log: the loader writes the game's stderr to last-run.log, moving the run before's to
-// previous-run.log first (port/android/loader/xgloader.c), in the external files folder (the
+// previous-run.log first (port/android/loader/runlog.c), in the external files folder (the
 // internal one when there is none). XgActivity shows the report before the loader runs at that
 // start, so the crashed run's log is still last-run.log then; the file whose first line names the
 // exit's pid is the one shown, wherever it is, and none when neither does.
@@ -81,7 +81,8 @@ final class CrashReport {
     /** Whether an exit looked like a crash to the player: a crash or an ANR of any of the app's
      *  processes; and of the game's own process (xg-kj77p, GitHub #16, where a Pixel 10a's game
      *  closed at every start and no report came), an end of its own with a status other than 0 (a
-     *  start that failed: port/android/loader/xgloader.c ended; a quit is 0), a start that failed to
+     *  start that failed: port/android/loader/xgloader.c ended; a quit is 0, and EXPLAINED, a failure
+     *  the game showed its own message for, is not one either), a start that failed to
      *  initialise, and a kill while on the screen: for low memory, for too much of a resource, or by
      *  a signal other than the one the engine change's restart sends it (RestartActivity, restarted).
      *  A kill while in the background, a force stop, an update and the like are not. */
@@ -94,7 +95,7 @@ final class CrashReport {
         if (!context.getPackageName().equals(exit.getProcessName())) return false; // the game's own process only
         switch (reason) {
         case ApplicationExitInfo.REASON_EXIT_SELF:
-            return exit.getStatus() != 0;
+            return exit.getStatus() != 0 && exit.getStatus() != EXPLAINED;
         case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE:
             return true;
         case ApplicationExitInfo.REASON_LOW_MEMORY:
@@ -106,6 +107,10 @@ final class CrashReport {
             return false;
         }
     }
+
+    /** The game's status after a failure it told the player about in a message of its own (a GPU that cannot
+     *  run it: port/src/main.c MAIN_EXPLAINED): no report for that one, which would only repeat it. */
+    private static final int EXPLAINED = 3;
 
     /** The process was on the screen when it ended (its importance then: foreground or visible). */
     private static boolean onScreen(ApplicationExitInfo exit) {
@@ -347,8 +352,14 @@ final class CrashReport {
 
     private static void device(StringBuilder out) {
         out.append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL);
-        if (!Build.SOC_MODEL.isEmpty() && !Build.UNKNOWN.equals(Build.SOC_MODEL)) {
-            out.append(", chip ").append(Build.SOC_MANUFACTURER).append(' ').append(Build.SOC_MODEL);
+        if (Build.VERSION.SDK_INT >= 31) {
+            if (!Build.SOC_MODEL.isEmpty() && !Build.UNKNOWN.equals(Build.SOC_MODEL)) {
+                out.append(", chip ").append(Build.SOC_MANUFACTURER).append(' ').append(Build.SOC_MODEL);
+            }
+        } else {
+            // Android 11 names no chip (Build.SOC_MODEL is Android 12's): the board and the
+            // hardware's names, which usually say it ("msm8996", "qcom").
+            out.append(", board ").append(Build.BOARD).append(", hardware ").append(Build.HARDWARE);
         }
         out.append('\n');
         out.append("Android: ").append(Build.VERSION.RELEASE).append(" (SDK ").append(sdk()).append("), security patch ")
@@ -384,7 +395,8 @@ final class CrashReport {
         int reason = exit.getReason();
         out.append(reason(reason));
         if (reason == ApplicationExitInfo.REASON_EXIT_SELF) {
-            out.append(" (status ").append(exit.getStatus()).append(')');
+            out.append(" (status ").append(exit.getStatus())
+               .append(exit.getStatus() == EXPLAINED ? ": after a message saying why" : "").append(')');
         } else if (reason == ApplicationExitInfo.REASON_SIGNALED || reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
             out.append(" (signal ").append(exit.getStatus()).append(')');
         }
@@ -427,7 +439,10 @@ final class CrashReport {
     private static void nativeCrash(ApplicationExitInfo exit, StringBuilder out) throws IOException {
         byte[] tombstone = readAll(exit.getTraceInputStream(), TOMBSTONE_MAX);
         if (tombstone == null) {
-            out.append("No tombstone: Android kept no trace of this crash.\n");
+            // Android 11 hands an app no tombstone (ApplicationExitInfo's native crash trace is
+            // Android 12's): the exit above and the log below are the report.
+            out.append(Build.VERSION.SDK_INT < 31 ? "No tombstone: Android 11 gives an app none.\n"
+                                                  : "No tombstone: Android kept no trace of this crash.\n");
             return;
         }
         try {
@@ -496,7 +511,7 @@ final class CrashReport {
     // ---- the log --------------------------------------------------------------------------------
 
     /** The loader's file of a process: "last-run.log", "previous-run.log", and for a process other
-     *  than the main one, its name's part after ':' too ("last-run-netplay.log"; xgloader.c
+     *  than the main one, its name's part after ':' too ("last-run-netplay.log"; runlog.c
      *  processSuffix keeps the same characters). */
     static String logName(String processName, boolean previous) {
         StringBuilder suffix = new StringBuilder();

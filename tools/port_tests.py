@@ -766,6 +766,9 @@ class Runner:
         self.run("pad_profiletest-ini", b / "pad_profiletest", d, "ini", target="pad_profiletest")
         d = self.scratch("pad_camera", "pad_profiletest-camera")
         self.run("pad_profiletest-camera", b / "pad_profiletest", d, "camera", target="pad_profiletest")
+        # Pad 1 follows the controller played last, outside two-player play (xenogears-pc #17).
+        d = self.scratch("pad_follow", "pad_profiletest-follow")
+        self.run("pad_profiletest-follow", b / "pad_profiletest", d, "follow", target="pad_profiletest")
         d = self.scratch("pad_keyboard", "pad_profiletest-keyboard")
         self.run("pad_profiletest-keyboard", b / "pad_profiletest", d, "keyboard", target="pad_profiletest")
 
@@ -810,6 +813,12 @@ class Runner:
         # shader presets again through render passes and Vulkan 1.0's barriers, every shader said in SPIR-V 1.3.
         for t in ("gputest", "slangtest"):
             self.run(f"{t}-vk11", b / t, self.scratch(f"{t}-vk11"), env=dict(self.env, XG_VK_COMPAT="legacy"), target=t)
+        # ... and as a Vulkan 1.1 phone without the demotion to a helper invocation (xg-8tzb0: the Galaxy S20's
+        # Adreno 650) takes them: each discard ending the invocation, without interlock (the direct passes, whose
+        # shaders discard), the native draws direct too.
+        self.run("gputest-nodemote", b / "gputest", self.scratch("gputest-nodemote"),
+                 env=dict(self.env, XG_VK_COMPAT="legacy", XG_VK_NO_DEMOTE="1", XG_VK_NO_INTERLOCK="1",
+                          XG_VK_NATIVE_DIRECT="1"), target="gputest")
 
         d = self.scratch("card_history", "card_historytest", "card_historytest-restart") / "cards"
         self.run("card_historytest", b / "card_historytest", d)

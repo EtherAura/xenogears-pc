@@ -9641,6 +9641,13 @@ msgid ""
 msgstr "ゲームパッドがつながっていません。1 台目がパッド 1(キーボードと一緒)、2 台目がパッド 2 です。"
 
 #: port/src/ui/sections.cpp
+msgid ""
+"The controller you last pressed a button on is pad 1 (with the keyboard). "
+"While player 2 plays (Battling, versus battles), each pad keeps its "
+"controller."
+msgstr "最後にボタンを押したゲームパッドがパッド 1(キーボードと一緒)です。プレイヤー 2 が遊んでいる間(バトリング、対戦バトル)は、どのゲームパッドも今のパッドのままです。"
+
+#: port/src/ui/sections.cpp
 msgid "gamepad"
 msgstr "ゲームパッド"
 

@@ -6,6 +6,11 @@
  * extension where the module demotes, and nothing else changed (every other instruction word for word). Where
  * spirv-val is installed, each result is also checked by it for Vulkan 1.1 (as a device of 1.1 takes it) and
  * the original for Vulkan 1.3, the control. Small made-up modules cover the refusals and the edge cases.
+ *
+ * And for a device without the demotion to a helper invocation (spvCompatTerminate, xg-8tzb0): every shader taken
+ * with each discard ending the invocation (none refused: nothing that takes the other invocations of a quad or
+ * subgroup follows a discard in any of them), each demotion a call of the one function added, nothing else
+ * changed; checked by spirv-val for Vulkan 1.3, then downgraded as above and checked for Vulkan 1.1.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -313,11 +318,170 @@ static void madeUp(void) {
           "a select of a struct taken (%s)", why);
 }
 
+/* The made-up modules of spvCompatTerminate's tests (spirv-as for Vulkan 1.3): Shader and DemoteToHelperInvocation,
+ * Logical GLSL450, Fragment %1 "main" OriginUpperLeft, %2 void, %3 void(), %4 float, %5 1.0, %6 bool, %7 true; then
+ * a body. */
+static const uint32_t fragmentPrefix[] = {0x00020011, 1, 0x00020011, 5379, 0x0003000e, 0, 1,
+                                          0x0005000f, 4, 1, 0x6e69616d, 0, 0x00030010, 1, 7,
+                                          0x00020013, 2, 0x00030021, 3, 2, 0x00030016, 4, 32,
+                                          0x0004002b, 4, 5, 0x3f800000, 0x00020014, 6, 0x00030029, 6, 7};
+#define FRAGMENT_PREFIX (sizeof fragmentPrefix / 4)
+
+static size_t fragment(uint32_t* m, uint32_t version, const uint32_t* body, size_t n) {
+    uint32_t words[200];
+    memcpy(words, fragmentPrefix, sizeof fragmentPrefix);
+    memcpy(&words[FRAGMENT_PREFIX], body, n * 4);
+    return module(m, version, words, FRAGMENT_PREFIX + n);
+}
+
+/* spvCompatTerminate into out (room for 200 words): 1 done, 0 refused. */
+static int end(const uint32_t* m, size_t n, uint32_t* out, size_t* outN, char* why, size_t whySize) {
+    uint32_t* d = spvCompatTerminate(m, n, outN, why, whySize);
+    if (d == NULL) return 0;
+    if (*outN > 200) {
+        free(d);
+        return 0;
+    }
+    memcpy(out, d, *outN * 4);
+    free(d);
+    return 1;
+}
+
+static int validate; /* spirv-val is here */
+
+static void madeUpEnded(void) {
+    uint32_t m[200], out[200], down13[200];
+    size_t n, outN, downN;
+    char why[160];
+    /* A derivative, then a demotion in a branch, then the merge: taken. The capability goes, the demotion is a call
+     * (result 66) of the function added at the end (64, its label 65), and the bound is 67. */
+    static const uint32_t before[] = {0x00050036, 2, 1, 0, 3, 0x000200f8, 8,
+                                      0x000400cf, 4, 9, 5,           /* %9 = OpDPdx %5 */
+                                      0x000300f7, 10, 0, 0x000400fa, 7, 11, 10,
+                                      0x000200f8, 11, 0x00011504,    /* OpDemoteToHelperInvocation */
+                                      0x000200f9, 10, 0x000200f8, 10, 0x000100fd, 0x00010038};
+    n = fragment(m, 0x00010600u, before, sizeof before / 4);
+    CHECK(end(m, n, out, &outN, why, sizeof why), "a derivative before the discard refused (%s)", why);
+    CHECK(outN == n - 2 + 3 + 9 && out[3] == 67, "ended: %zu words (not %zu), bound %u", outN, n - 2 + 3 + 9, out[3]);
+    CHECK(out[5] == 0x00020011 && out[6] == 1 && out[7] == 0x0003000e, "the demotion's capability still there");
+    size_t call = 5 + FRAGMENT_PREFIX - 2 + 20;
+    CHECK(out[call] == 0x00040039 && out[call + 1] == 2 && out[call + 2] == 66 && out[call + 3] == 64,
+          "the demotion not a call of the end");
+    CHECK(out[outN - 9] == 0x00050036 && out[outN - 7] == 64 && out[outN - 5] == 3 && out[outN - 4] == 0x000200f8 &&
+              out[outN - 3] == 65 && out[outN - 2] == 0x00011140 && out[outN - 1] == 0x00010038,
+          "the end is not OpTerminateInvocation in a function of its own");
+    if (validate) CHECK(spirvVal(out, outN, "vulkan1.3", "made-up ended") == 1, "the ended module is not valid");
+    CHECK(down(out, outN, down13, &downN, why, sizeof why), "the ended module not downgraded (%s)", why);
+    CHECK(down13[downN - 2] == 0x000100fc, "the end not OpKill in SPIR-V 1.3");
+    if (validate) {
+        CHECK(spirvVal(down13, downN, "vulkan1.1", "made-up ended, 1.3") == 1, "the ended module in 1.3 is not valid");
+    }
+    /* ... said in SPIR-V 1.3 to begin with: OpKill. */
+    n = fragment(m, 0x00010300u, before, sizeof before / 4);
+    CHECK(end(m, n, out, &outN, why, sizeof why) && out[outN - 2] == 0x000100fc, "a 1.3 module's end not OpKill");
+    /* A demotion in a function called after the derivative: taken, the callee's demotion a call too. */
+    static const uint32_t calledAfter[] = {0x00050036, 2, 1, 0, 3, 0x000200f8, 8,
+                                           0x000400cf, 4, 11, 5, 0x00040039, 2, 9, 10, 0x000100fd, 0x00010038,
+                                           0x00050036, 2, 10, 0, 3, 0x000200f8, 12, 0x00011504, 0x000100fd, 0x00010038};
+    n = fragment(m, 0x00010600u, calledAfter, sizeof calledAfter / 4);
+    CHECK(end(m, n, out, &outN, why, sizeof why), "a discarding function called last refused (%s)", why);
+    if (validate) CHECK(spirvVal(out, outN, "vulkan1.3", "made-up called") == 1, "the called one is not valid");
+    /* A switch after the discard whose case literal (8) is the number of the derivative's block: a literal, not a
+     * way back there. Taken. */
+    static const uint32_t switchCase[] = {0x00040015, 20, 32, 0, 0x0004002b, 20, 21, 0, /* %20 uint, %21 0 */
+                                          0x00050036, 2, 1, 0, 3, 0x000200f8, 8, 0x000400cf, 4, 30, 5,
+                                          0x000200f9, 9, 0x000200f8, 9, 0x00011504, 0x000300f7, 11, 0,
+                                          0x000500fb, 21, 11, 8, 10, /* OpSwitch %21 default %11, case 8: %10 */
+                                          0x000200f8, 10, 0x000200f9, 11, 0x000200f8, 11, 0x000100fd, 0x00010038};
+    n = fragment(m, 0x00010600u, switchCase, sizeof switchCase / 4);
+    CHECK(end(m, n, out, &outN, why, sizeof why), "a switch's literal taken as a block (%s)", why);
+    if (validate) CHECK(spirvVal(out, outN, "vulkan1.3", "made-up switch") == 1, "the switch one is not valid");
+    /* Refused: a derivative after the demotion in its block, in the block it leads to, in a loop's header that the
+     * back edge reaches again, after a call of a function that demotes; and a module asking whether it is a helper. */
+    static const uint32_t sameBlock[] = {0x00050036, 2, 1, 0, 3, 0x000200f8, 8, 0x00011504, 0x000400cf, 4, 9, 5,
+                                         0x000100fd, 0x00010038};
+    static const uint32_t later[] = {0x00050036, 2, 1, 0, 3, 0x000200f8, 8, 0x000300f7, 9, 0, 0x000400fa, 7, 10, 9,
+                                     0x000200f8, 10, 0x00011504, 0x000200f9, 9,
+                                     0x000200f8, 9, 0x000400d1, 4, 11, 5, /* %11 = OpFwidth %5 */
+                                     0x000100fd, 0x00010038};
+    static const uint32_t loop[] = {0x00050036, 2, 1, 0, 3, 0x000200f8, 8, 0x000200f9, 9,
+                                    0x000200f8, 9, 0x000400d0, 4, 10, 5, /* %10 = OpDPdy %5, in the header */
+                                    0x000400f6, 11, 12, 0, 0x000400fa, 7, 13, 11,
+                                    0x000200f8, 13, 0x00011504, 0x000200f9, 12,
+                                    0x000200f8, 12, 0x000200f9, 9, /* the back edge */
+                                    0x000200f8, 11, 0x000100fd, 0x00010038};
+    static const uint32_t callee[] = {0x00050036, 2, 1, 0, 3, 0x000200f8, 8, 0x00040039, 2, 9, 10,
+                                      0x000400cf, 4, 11, 5, 0x000100fd, 0x00010038,
+                                      0x00050036, 2, 10, 0, 3, 0x000200f8, 12, 0x00011504, 0x000100fd, 0x00010038};
+    static const uint32_t helper[] = {0x00050036, 2, 1, 0, 3, 0x000200f8, 8, 0x00031505, 6, 9, 0x000100fd,
+                                      0x00010038};
+    static const struct {
+        const char* name;
+        const uint32_t* body;
+        size_t n;
+        const char* named;
+    } refused[] = {{"a derivative after the discard in its block", sameBlock, sizeof sameBlock / 4, "207"},
+                   {"a derivative in the block after the discard", later, sizeof later / 4, "209"},
+                   {"a derivative the loop's back edge reaches after the discard", loop, sizeof loop / 4, "208"},
+                   {"a derivative after a call of a discarding function", callee, sizeof callee / 4, "207"},
+                   {"OpIsHelperInvocationEXT", helper, sizeof helper / 4, "helper"}};
+    for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+        n = fragment(m, 0x00010600u, refused[i].body, refused[i].n);
+        why[0] = '\0';
+        CHECK(!end(m, n, out, &outN, why, sizeof why) && strstr(why, refused[i].named) != NULL, "%s taken (%s)",
+              refused[i].name, why);
+    }
+    /* A module that does not demote: the capability goes, the rest stays word for word. */
+    static const uint32_t plain[] = {0x00050036, 2, 1, 0, 3, 0x000200f8, 8, 0x000100fd, 0x00010038};
+    n = fragment(m, 0x00010600u, plain, sizeof plain / 4);
+    CHECK(end(m, n, out, &outN, why, sizeof why) && outN == n - 2 && out[3] == m[3] &&
+              memcmp(&out[7], &m[9], (n - 9) * 4) == 0,
+          "a module without a discard changed beyond its capability");
+}
+
+/* The checks on one ended module against its original: demotions calls of the one end, the capability and the
+ * extension gone, the end last; every other instruction word for word. The number of demotions. */
+static size_t checkEnded(const char* name, const uint32_t* in, size_t inN, const uint32_t* out, size_t outN) {
+    size_t i = 5, j = 5, demotes = 0;
+    uint32_t voidType = 0, ender = in[3];
+    while (i < inN && j < outN) {
+        uint32_t op = in[i] & 0xffff, n = in[i] >> 16, m = out[j] >> 16;
+        if (op == 19) voidType = in[i + 1];
+        if ((op == 17 && n == 2 && in[i + 1] == 5379) ||
+            (op == 10 && strcmp((const char*)&in[i + 1], "SPV_EXT_demote_to_helper_invocation") == 0)) {
+            i += n; /* left out */
+            continue;
+        }
+        if (op == 5380) {
+            CHECK(out[j] == 0x00040039 && out[j + 1] == voidType && out[j + 2] >= in[3] + 2 && out[j + 3] == ender,
+                  "%s: a demotion at word %zu is not a call of the end", name, i);
+            demotes++;
+            i += n;
+            j += m;
+            continue;
+        }
+        CHECK(n == m && memcmp(&in[i], &out[j], n * 4) == 0, "%s: instruction %u at word %zu changed", name, op, i);
+        CHECK(op != 5381, "%s: asks whether it is a helper", name);
+        i += n;
+        j += m;
+    }
+    CHECK(i == inN, "%s: the original's end not reached (%zu of %zu)", name, i, inN);
+    if (demotes != 0) {
+        CHECK(j + 9 == outN && out[j] == 0x00050036 && out[j + 2] == ender && out[j + 7] == 0x00011140 &&
+                  out[j + 8] == 0x00010038 && out[3] == in[3] + 2 + demotes,
+              "%s: the end is not the last function, or the bound is wrong", name);
+    } else {
+        CHECK(j == outN && out[3] == in[3], "%s: something added to a module that does not demote", name);
+    }
+    return demotes;
+}
+
 int main(void) {
     madeUp();
-    int validate = haveSpirvVal();
+    validate = haveSpirvVal();
+    madeUpEnded();
     if (!validate) fprintf(stderr, "spirvcompattest: no spirv-val here: the modules' own checks only\n");
-    size_t count = sizeof shaders / sizeof shaders[0], invalid = 0, controlInvalid = 0;
+    size_t count = sizeof shaders / sizeof shaders[0], invalid = 0, controlInvalid = 0, endedInvalid = 0, discarding = 0;
     for (size_t s = 0; s < count; s++) {
         const Shader* sh = &shaders[s];
         CHECK(spvCompatNewer(sh->words, sh->count), "%s: not newer than 1.3 (%08x)", sh->name, sh->words[1]);
@@ -334,11 +498,30 @@ int main(void) {
             }
         }
         free(out);
+        /* For a device without the demotion: each discard ends the invocation, then (below 1.3) in SPIR-V 1.3. */
+        size_t endedN = 0;
+        uint32_t* ended = spvCompatTerminate(sh->words, sh->count, &endedN, why, sizeof why);
+        CHECK(ended != NULL, "%s: not ended: %s", sh->name, why);
+        if (ended == NULL) continue;
+        discarding += checkEnded(sh->name, sh->words, sh->count, ended, endedN) != 0;
+        out = spvCompatDowngrade(ended, endedN, &outN, why, sizeof why);
+        CHECK(out != NULL, "%s: ended, not downgraded: %s", sh->name, why);
+        if (out != NULL) {
+            checkModule(sh->name, ended, endedN, out, outN);
+            if (validate) {
+                if (spirvVal(ended, endedN, "vulkan1.3", sh->name) == 0) endedInvalid++;
+                if (spirvVal(out, outN, "vulkan1.1", sh->name) == 0) endedInvalid++;
+            }
+        }
+        free(out);
+        free(ended);
     }
     CHECK(invalid == 0, "%zu of %zu shaders not valid SPIR-V for Vulkan 1.1", invalid, count);
+    CHECK(endedInvalid == 0, "%zu ended shaders (in SPIR-V 1.6 or 1.3) not valid", endedInvalid);
+    CHECK(discarding > 0, "no shader discards: the ended way is not tested");
     CHECK(controlInvalid == 0, "%zu of %zu original shaders not valid for Vulkan 1.3 (the control)", controlInvalid,
           count);
-    printf("spirvcompattest: %zu shaders%s, %d failure%s\n", count, validate ? " (spirv-val for Vulkan 1.1)" : "",
-           failures, failures == 1 ? "" : "s");
+    printf("spirvcompattest: %zu shaders (%zu discard)%s, %d failure%s\n", count, discarding,
+           validate ? " (spirv-val for Vulkan 1.1 and 1.3)" : "", failures, failures == 1 ? "" : "s");
     return failures != 0;
 }

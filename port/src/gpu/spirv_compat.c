@@ -292,3 +292,253 @@ uint32_t* spvCompatDowngrade(const uint32_t* words, size_t count, size_t* outCou
     *outCount = o;
     return out;
 }
+
+/* ---- a discard that ends the invocation (spvCompatTerminate, xg-8tzb0) ------------------------------------- */
+
+enum {
+    OP_TYPE_VOID = 19,
+    OP_TYPE_FUNCTION = 33,
+    OP_FUNCTION = 54,
+    OP_FUNCTION_END = 56,
+    OP_FUNCTION_CALL = 57,
+    OP_LABEL = 248,
+    OP_BRANCH = 249,
+    OP_BRANCH_CONDITIONAL = 250,
+    OP_SWITCH = 251,
+};
+#define SPV_1_6 0x00010600u
+
+/* 1 when the instruction's result, or what it does, takes the other invocations of the quad or subgroup (the
+ * SPIR-V grammar's Derivative and Non-Uniform classes, its Group ones a fragment shader can name, the samples at an
+ * implicit level of detail, the control barriers, the fragment interlock). */
+static int takesOthers(uint32_t op) {
+    static const uint16_t ranges[][2] = {
+        {87, 87},     {89, 89},     {91, 91},     {93, 93},     /* OpImageSample...ImplicitLod */
+        {105, 105},                                             /* OpImageQueryLod */
+        {207, 215},                                             /* OpDPdx .. OpFwidthCoarse */
+        {224, 224},                                             /* OpControlBarrier */
+        {259, 271},                                             /* OpGroupAsyncCopy .. OpGroupSMax */
+        {305, 305},   {307, 307},   {309, 309},   {311, 311},   /* OpImageSparseSample...ImplicitLod */
+        {333, 366},                                             /* OpGroupNonUniformElect .. QuadSwap */
+        {4421, 4422}, {4428, 4432},                             /* OpSubgroup*KHR, OpGroupNonUniformRotateKHR */
+        {5000, 5007},                                           /* OpGroup*NonUniformAMD */
+        {5110, 5111},                                           /* OpGroupNonUniformQuadAllKHR, ...AnyKHR */
+        {5283, 5283},                                           /* OpImageSampleFootprintNV */
+        {5296, 5296},                                           /* OpGroupNonUniformPartitionEXT */
+        {5364, 5365},                                           /* OpBegin/EndInvocationInterlockEXT */
+        {5571, 5581},                                           /* OpSubgroup*INTEL */
+        {6142, 6143},                                           /* OpControlBarrierArrive/WaitEXT */
+        {6401, 6408},                                           /* OpGroup*KHR */
+    };
+    for (size_t i = 0; i < sizeof ranges / sizeof ranges[0]; i++) {
+        if (op >= ranges[i][0] && op <= ranges[i][1]) return 1;
+    }
+    return 0;
+}
+
+typedef struct {
+    size_t begin, end;    /* its words: OpFunction .. past OpFunctionEnd */
+    uint32_t id;
+    int demotes, others;  /* it (or a function it calls) demotes; takes the others (takesOthers) */
+} Function;
+
+/* What the instruction at w does here: 2 demotes (or calls a function that does), 1 takes the others (or calls a
+ * function that does), 3 both (a call), 0 neither. */
+static int effectOf(const uint32_t* w, const Function* fn, size_t fnCount, const uint32_t* fnOf, uint32_t bound) {
+    uint32_t op = w[0] & 0xffff, n = w[0] >> 16;
+    if (op == OP_DEMOTE) return 2;
+    if (takesOthers(op)) return 1;
+    if (op == OP_FUNCTION_CALL && n >= 4 && w[3] < bound && fnOf[w[3]] != 0 && fnOf[w[3]] <= fnCount) {
+        const Function* callee = &fn[fnOf[w[3]] - 1];
+        return (callee->demotes ? 2 : 0) | (callee->others ? 1 : 0);
+    }
+    return 0;
+}
+
+/* The function at f: 0 when nothing that takes the others can run after one of its demotions, else the word at
+ * which one can. blockOf (by id: a block's index + 1), start (by index: its label's word) and reached (by index)
+ * are filled here; queue has room for twice the module's blocks. */
+static size_t othersAfterDemotion(const uint32_t* words, const Function* f, const Function* fn, size_t fnCount,
+                                  const uint32_t* fnOf, uint32_t bound, uint32_t* blockOf, size_t* start,
+                                  unsigned char* reached, size_t* queue) {
+    size_t blocks = 0, head = 0, tail = 0;
+    int after = 0; /* in the block being read, a demotion has run */
+    for (size_t i = f->begin; i < f->end; i += words[i] >> 16) {
+        const uint32_t* w = &words[i];
+        uint32_t op = w[0] & 0xffff;
+        if (op == OP_LABEL) {
+            if (w[1] < bound) blockOf[w[1]] = (uint32_t)(blocks + 1);
+            start[blocks] = i;
+            reached[blocks++] = 0;
+            after = 0;
+            continue;
+        }
+        int effect = effectOf(w, fn, fnCount, fnOf, bound);
+        if (after && (effect & 1)) return i;
+        if (effect & 2) after = 1;
+        /* Every block this one leads to runs after the demotion. */
+        if (after && (op == OP_BRANCH || op == OP_BRANCH_CONDITIONAL || op == OP_SWITCH)) queue[tail++] = i;
+    }
+    /* Then every block reachable from those: none may take the others. */
+#define IS_BLOCK(id) ((id) < bound && blockOf[id] != 0 && blockOf[id] <= blocks && \
+                      words[start[blockOf[id] - 1] + 1] == (id) && start[blockOf[id] - 1] >= f->begin)
+    while (head < tail) {
+        const uint32_t* w = &words[queue[head++]];
+        uint32_t op = w[0] & 0xffff, n = w[0] >> 16;
+        /* The targets: OpBranch's one, OpBranchConditional's two (then its weights), OpSwitch's default and each
+         * case's after its literal, of one word or two (a 64-bit selector): the width every case's target is a
+         * block at. Where neither is, every operand that names a block (a stricter test). */
+        size_t first = op == OP_BRANCH ? 1 : 2, last = op == OP_BRANCH ? 2 : op == OP_BRANCH_CONDITIONAL ? 4 : n;
+        size_t width = 0; /* (OpSwitch: its literals' words; 0: every operand) */
+        for (size_t words1 = 1; op == OP_SWITCH && words1 <= 2 && width == 0; words1++) {
+            int all = (n - 3) % (words1 + 1) == 0;
+            for (size_t k = 3 + words1; k < n && all; k += words1 + 1) all = IS_BLOCK(w[k]);
+            if (all) width = words1;
+        }
+        for (size_t k = first; k < last && k < n;
+             k = op != OP_SWITCH || width == 0 ? k + 1 : k == 2 ? 3 + width : k + width + 1) {
+            uint32_t target = w[k];
+            if (!IS_BLOCK(target)) continue;
+            size_t index = blockOf[target] - 1;
+            if (reached[index]) continue;
+            reached[index] = 1;
+            for (size_t i = start[index] + 2; i < f->end; i += words[i] >> 16) {
+                uint32_t iop = words[i] & 0xffff;
+                if (iop == OP_LABEL) break;
+                if (effectOf(&words[i], fn, fnCount, fnOf, bound) & 1) return i;
+                if (iop == OP_BRANCH || iop == OP_BRANCH_CONDITIONAL || iop == OP_SWITCH) queue[tail++] = i;
+            }
+        }
+    }
+#undef IS_BLOCK
+    return 0;
+}
+
+/* NULL when no demotion in words (count of them, bound ids, fnCount functions, labels blocks) can be followed by
+ * something that takes the others, else what can (a format of one %u, *at). */
+static const char* demotionFollowed(const uint32_t* words, size_t count, uint32_t bound, size_t fnCount,
+                                    size_t labels, uint32_t* at) {
+    Function* fn = calloc(fnCount ? fnCount : 1, sizeof *fn);
+    uint32_t* fnOf = calloc(bound ? bound : 1, sizeof *fnOf); /* a function's id: its index + 1 */
+    uint32_t* blockOf = calloc(bound ? bound : 1, sizeof *blockOf);
+    size_t* start = calloc(labels ? labels : 1, sizeof *start);
+    unsigned char* reached = calloc(labels ? labels : 1, 1);
+    size_t* queue = calloc(labels * 2 + 1, sizeof *queue); /* (a block's branch: once as the demoting block's, once reached) */
+    const char* followed = NULL;
+    size_t k = 0;
+    if (!fn || !fnOf || !blockOf || !start || !reached || !queue) followed = "out of memory";
+    for (size_t i = 5; i < count && followed == NULL; i += words[i] >> 16) {
+        uint32_t op = words[i] & 0xffff;
+        if (op == OP_FUNCTION && (words[i] >> 16) >= 5 && k < fnCount) {
+            fn[k].begin = i;
+            fn[k].id = words[i + 2];
+            if (fn[k].id < bound) fnOf[fn[k].id] = (uint32_t)(k + 1);
+        } else if (op == OP_FUNCTION_END && k < fnCount) {
+            fn[k++].end = i + 1;
+        }
+    }
+    if (followed == NULL && k != fnCount) followed = "a function without its end";
+    /* What each function does, with what the ones it calls do, until nothing changes. */
+    for (int changed = followed == NULL; changed;) {
+        changed = 0;
+        for (size_t f = 0; f < fnCount; f++) {
+            int effects = 0;
+            for (size_t i = fn[f].begin; i < fn[f].end; i += words[i] >> 16) {
+                effects |= effectOf(&words[i], fn, fnCount, fnOf, bound);
+            }
+            int demotesNow = fn[f].demotes || (effects & 2), othersNow = fn[f].others || (effects & 1);
+            changed |= demotesNow != fn[f].demotes || othersNow != fn[f].others;
+            fn[f].demotes = demotesNow;
+            fn[f].others = othersNow;
+        }
+    }
+    for (size_t f = 0; f < fnCount && followed == NULL; f++) {
+        if (!fn[f].demotes) continue;
+        size_t i = othersAfterDemotion(words, &fn[f], fn, fnCount, fnOf, bound, blockOf, start, reached, queue);
+        if (i != 0) {
+            followed = "instruction %u, which takes the other invocations of its quad or subgroup, can run after a "
+                       "discard";
+            *at = words[i] & 0xffff;
+        }
+    }
+    free(fn);
+    free(fnOf);
+    free(blockOf);
+    free(start);
+    free(reached);
+    free(queue);
+    return followed;
+}
+
+uint32_t* spvCompatTerminate(const uint32_t* words, size_t count, size_t* outCount, char* why, size_t whySize) {
+    if (words == NULL || count < 5 || words[0] != SPV_MAGIC) return refuse(NULL, why, whySize, "not SPIR-V", 0);
+    uint32_t bound = words[3];
+    size_t fnCount = 0, demotes = 0, labels = 0;
+    uint32_t voidType = 0, voidFunction = 0;
+    for (size_t i = 5; i < count;) {
+        const uint32_t* w = &words[i];
+        uint32_t n = w[0] >> 16, op = w[0] & 0xffff;
+        if (n == 0 || i + n > count) {
+            return refuse(NULL, why, whySize, "an instruction at word %u runs past the end", (uint32_t)i);
+        }
+        if (op == OP_IS_HELPER) {
+            return refuse(NULL, why, whySize, "the module asks whether it is a helper invocation (word %u)", (uint32_t)i);
+        }
+        if (op == OP_DEMOTE) demotes++;
+        if (op == OP_FUNCTION) fnCount++;
+        if (op == OP_LABEL) labels++;
+        if (op == OP_TYPE_VOID && n == 2) voidType = w[1];
+        if (op == OP_TYPE_FUNCTION && n == 3 && voidType != 0 && w[2] == voidType && voidFunction == 0) {
+            voidFunction = w[1];
+        }
+        i += n;
+    }
+    if (demotes != 0) {
+        if (voidFunction == 0) return refuse(NULL, why, whySize, "the module demotes but has no type void()", 0);
+        uint32_t at = 0;
+        const char* followed = demotionFollowed(words, count, bound, fnCount, labels, &at);
+        if (followed != NULL) return refuse(NULL, why, whySize, followed, at);
+    }
+    /* The module again: each demotion a call of the function that ends the invocation (its id the old bound, its
+     * label's the next, then each call's result), the demotion's capability and extension left out. */
+    uint32_t ender = bound, label = bound + 1, call = bound + 2;
+    uint32_t* out = malloc((count + demotes * 3 + 9) * sizeof *out);
+    if (out == NULL) return refuse(NULL, why, whySize, "out of memory", 0);
+    memcpy(out, words, 5 * sizeof *out);
+    size_t o = 5;
+    for (size_t i = 5; i < count;) {
+        const uint32_t* w = &words[i];
+        uint32_t n = w[0] >> 16, op = w[0] & 0xffff;
+        if (op == OP_CAPABILITY && n == 2 && w[1] == CAP_DEMOTE) {
+            /* (left out: nothing demotes now) */
+        } else if (op == OP_EXTENSION && extensionIs(w, n, DEMOTE_EXTENSION)) {
+            /* (the same) */
+        } else if (op == OP_DEMOTE && n == 1) {
+            out[o++] = 4u << 16 | OP_FUNCTION_CALL;
+            out[o++] = voidType;
+            out[o++] = call++;
+            out[o++] = ender;
+        } else {
+            memcpy(&out[o], w, n * sizeof *w);
+            o += n;
+        }
+        i += n;
+    }
+    if (demotes != 0) {
+        /* void end() { OpTerminateInvocation (SPIR-V 1.6), OpKill (below it: the same meaning, which Vulkan gives
+         * both); } as the module's last function. A call of it is a GLSL discard as glslang said it before 1.6,
+         * and wherever the demotion stood (a continue construct too: spirv-opt's wrap-opkill makes the same). */
+        out[o++] = 5u << 16 | OP_FUNCTION;
+        out[o++] = voidType;
+        out[o++] = ender;
+        out[o++] = 0; /* FunctionControl None */
+        out[o++] = voidFunction;
+        out[o++] = 2u << 16 | OP_LABEL;
+        out[o++] = label;
+        out[o++] = 1u << 16 | (words[1] >= SPV_1_6 ? OP_TERMINATE_INVOCATION : OP_KILL);
+        out[o++] = 1u << 16 | OP_FUNCTION_END;
+        out[3] = call;
+    }
+    *outCount = o;
+    return out;
+}

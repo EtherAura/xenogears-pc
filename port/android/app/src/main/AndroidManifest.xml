@@ -15,6 +15,13 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- The app's own broadcasts on Android 11 and 12, which lack RECEIVER_NOT_EXPORTED: their
+         receivers ask the sender for this permission, which only an app signed with this app's
+         key can hold (XgActivity.registerPrivateReceiver). Named after the package, so a test
+         build installed beside the app (an id suffix) declares its own. -->
+    <permission android:name="${applicationId}.PRIVATE_BROADCAST" android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.PRIVATE_BROADCAST" />
+
     <!-- appCategory="game" (xg-098): Android 16+ ignores an app's orientation and resizing limits on
          screens 600 dp wide or more (tablets, foldables, desktop windows), except for games. -->
     <!-- The launcher icon (xg-bze9): res/mipmap-anydpi/ic_launcher.xml, the round one the same. -->

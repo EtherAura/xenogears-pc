@@ -76,6 +76,13 @@ xg_gpu_shader(hires.frag hires_coarse.frag -DCOARSE)
 xg_gpu_shader(hires.frag hires_coarse_interlock.frag -DINTERLOCK -DCOARSE)
 xg_gpu_shader(hires.frag hires_wide_coarse.frag -DWIDE -DCOARSE)
 xg_gpu_shader(hires.frag hires_wide_coarse_interlock.frag -DINTERLOCK -DWIDE -DCOARSE)
+# The four plain ones again without spirv-opt (-O0 after the rule's -O): a driver that refuses the optimised
+# one (the Galaxy S20's Adreno 650, its 2021 compiler: 'PSEUDOIMUL32 must not be seen here', xg-10frl) is given
+# these instead (vk.c createHiPipelines). The same source, the same pictures.
+xg_gpu_shader(hires.frag hires_o0.frag -O0)
+xg_gpu_shader(hires.frag hires_wide_o0.frag -DWIDE -O0)
+xg_gpu_shader(hires.frag hires_coarse_o0.frag -DCOARSE -O0)
+xg_gpu_shader(hires.frag hires_wide_coarse_o0.frag -DWIDE -DCOARSE -O0)
 # The scene's depth image and the depth of field (scene.c): the same draws
 # with DEPTH also write each replaced pixel's view depth; light.comp lights
 # the scene by it and dof.comp blurs by it.

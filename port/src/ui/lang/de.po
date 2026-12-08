@@ -10298,6 +10298,16 @@ msgstr ""
 "Tastatur), das zweite Pad 2."
 
 #: port/src/ui/sections.cpp
+msgid ""
+"The controller you last pressed a button on is pad 1 (with the keyboard). "
+"While player 2 plays (Battling, versus battles), each pad keeps its "
+"controller."
+msgstr ""
+"Das Gamepad, auf dem zuletzt eine Taste gedrückt wurde, ist Pad 1 (zusammen "
+"mit der Tastatur). Solange Spieler 2 spielt (Battling, Versus-Kämpfe), "
+"behält jedes Pad sein Gamepad."
+
+#: port/src/ui/sections.cpp
 msgid "gamepad"
 msgstr "Gamepad"
 

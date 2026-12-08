@@ -67,6 +67,7 @@
 #define MODE_PVC 1      /* battlingGameMode: BONUS BATTLING's PLAYER1 VS COM, */
 #define MODE_PVP 2      /* PLAYER1 VS PLAYER2 */
 #define MODE_CVC 3      /* and COM VS COM */
+#define MODE_PRACTICE 4 /* PRACTICE: Gear 2 the COM's unless its settings give it to USER2 (pad 2) */
 #define MENU_MAIN 3     /* battlingMenus: the main menu, */
 #define MENU_BONUS 4    /* BONUS BATTLING (its first item; its modes 1-3 in order) */
 
@@ -224,6 +225,10 @@ void pcArenaBattlingOpenMode(void) {
     battlingMenus[MENU_BONUS].m12_selected = mode - 1;   /* on this mode, back from its Gear select */
     startBattlingGearSelect(mode);
     pcArenaLog("Battling: the match's mode %d at its Gear select, COM level %d", mode, level);
+}
+
+int pcBattlingPad2Playing(void) {
+    return battlingGameMode == MODE_PVP || (battlingGameMode == MODE_PRACTICE && battlingSettings.m6_p2Com == 0);
 }
 
 int pcArenaBattlingVictory(void) {

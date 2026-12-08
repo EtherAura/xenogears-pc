@@ -4,6 +4,7 @@ crashed, which processes are the app's, what a game run must have logged, and th
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -147,6 +148,15 @@ class Judgement(unittest.TestCase):
         with self.assertRaises(check.SetupError):
             check.parse_avd(f"a13={image}=fast")
 
+    def test_minimum_avd(self):
+        """The first default AVD runs the app's minimum: Gradle's minSdk, the native libraries' API level."""
+        gradle = (check.ROOT / "port/android/app/build.gradle").read_text(encoding="utf-8")
+        script = (check.ROOT / "tools/build_android.sh").read_text(encoding="utf-8")
+        min_sdk = int(re.search(r"^\s*minSdk = (\d+)", gradle, re.M).group(1))
+        self.assertEqual(int(re.search(r"^API=(\d+)", script, re.M).group(1)), min_sdk)
+        name, image, _ = check.DEFAULT_AVDS[0]
+        self.assertEqual(int(re.search(r";android-(\d+);", image).group(1)), min_sdk, name)
+
     def test_twin(self):
         with tempfile.TemporaryDirectory() as tmp:
             def apk(name, dex, extra=b""):
@@ -235,6 +245,11 @@ class Setup(unittest.TestCase):
         a16 = f"    topResumedActivity=ActivityRecord{{186235142 u0 {PKG}/.XgActivity t7}}"
         self.assertEqual(check.top_activity(a13), PICKER)
         self.assertEqual(check.top_activity(a16), f"{PKG}/.XgActivity")
+        # Android 11 prints no topResumedActivity (measured on its image).
+        a11 = (f"    mResumedActivity: ActivityRecord{{12b0636 u0 {PICKER} t19}}\n"
+               f"  ResumedActivity: ActivityRecord{{12b0636 u0 {PICKER} t19}}\n")
+        self.assertEqual(check.top_activity(a11), PICKER)
+        self.assertEqual(check.top_activity(f"    mResumedActivity: ActivityRecord{{1 u0 {APP} t3}}\n" + a16), f"{PKG}/.XgActivity")
         self.assertIsNone(check.top_activity(""))
         self.assertIsNone(check.top_activity("  topResumedActivity=null"))
         self.assertTrue(check.is_picker(PICKER))

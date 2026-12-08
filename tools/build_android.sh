@@ -127,7 +127,7 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/sdk}"
 NDK_VERSION="${XG_NDK_VERSION:-29.0.14206865}"
 NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
 GRADLE="${XG_GRADLE:-$HOME/Android/gradle-9.9.0/bin/gradle}"
-API=33 # Android 13: Vulkan 1.3 on current drivers (docs/ANDROID_PLAN.md decisions)
+API=30 # Android 11, the app's minimum (port/android/app/build.gradle minSdk)
 OUT="${XG_ANDROID_OUT:-$ROOT/build/android}"
 # A build to hand out maps the repository's and the home's paths out of its debug information
 # (port/CMakeLists.txt XG_DIST), not other folders': SDL3's headers under an OUT outside both

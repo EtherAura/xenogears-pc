@@ -14,8 +14,7 @@ be the release the build was made for.
 - LLVM's `llvm-dwarfdump`, which writes each build's state schema: with it,
   a save state slot loads in other versions of the port too
   (`-DXG_STATE_SCHEMA=OFF` builds without it).
-- A GPU and driver with Vulkan 1.3, or with Vulkan 1.1 or 1.2 and shader
-  demotion (`VK_EXT_shader_demote_to_helper_invocation`).
+- A GPU and driver with Vulkan 1.1 or later.
 - Optional: Khronos glslang (shader presets) and dav1d (AV1 movie packs).
 - Your discs as Redump `.cue`/`.bin` images: US (SLUS-00664) or Japanese
   (SLPS-01160).

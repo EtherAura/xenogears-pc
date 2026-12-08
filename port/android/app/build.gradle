@@ -78,7 +78,7 @@ android {
 
     defaultConfig {
         applicationId = 'io.github.etheraura.xgport' + idSuffix
-        minSdk = 33
+        minSdk = 30 // Android 11; the native libraries' API level is the same (tools/build_android.sh API)
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName

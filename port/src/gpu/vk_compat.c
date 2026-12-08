@@ -21,11 +21,18 @@
  *     command buffer can still use it then: none can use the view).
  *   - SPIR-V: each module said in SPIR-V 1.3 (spirv_compat.c).
  *
+ * And a device without the demotion to a helper invocation (Vulkan 1.1 and 1.2 drivers without
+ * VK_EXT_shader_demote_to_helper_invocation: Qualcomm's older ones, the Galaxy S20's Adreno 650 on Android 13
+ * among them, xg-8tzb0) gets each shader's discard as the end of the invocation (spirv_compat.c
+ * spvCompatTerminate), at any version: the same pictures, as no shader takes its quad's other invocations after a
+ * discard (spirvcompattest checks every one).
+ *
  * Every part of the program that draws takes its functions through one loader (gvkCompatInstanceProcAddr: the
  * overlays, ImGui's backend, the shader chain; vk.c's own through gvkCompatDeviceProcAddr), so each gets these.
  *
  * XG_VK_COMPAT (vk.c) takes a way below the device's own on a device of 1.3, for tests on any GPU: "khr" the
- * extensions' entry points, "renderpass" render passes too, "legacy" Vulkan 1.0's barriers as well.
+ * extensions' entry points, "renderpass" render passes too, "legacy" Vulkan 1.0's barriers as well; and
+ * XG_VK_NO_DEMOTE=1 the discards that end the invocation (with "legacy": a Vulkan 1.1 phone's whole way).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,7 +67,7 @@ static struct {
     PFN_vkGetSwapchainImagesKHR getSwapchainImages;
 } real;
 
-static GvkCompatPaths paths = {GVK_COMPAT_CORE, GVK_COMPAT_CORE, 0};
+static GvkCompatPaths paths = {GVK_COMPAT_CORE, GVK_COMPAT_CORE, 0, 0};
 static int on;
 static VkDevice device;
 static uint32_t maxWidth, maxHeight, maxLayers; /* the device's framebuffer limits */
@@ -584,24 +591,40 @@ static void VKAPI_CALL compatWriteTimestamp2(VkCommandBuffer cmd, VkPipelineStag
     real.cmdWriteTimestamp(cmd, one, pool, query);
 }
 
-/* ---- SPIR-V 1.3 ------------------------------------------------------------------------------------------ */
+/* ---- SPIR-V 1.3, and discards that end the invocation ---------------------------------------------------- */
 
 static VkResult VKAPI_CALL compatCreateShaderModule(VkDevice d, const VkShaderModuleCreateInfo* ci,
                                               const VkAllocationCallbacks* a, VkShaderModule* module) {
-    size_t count = ci->codeSize / 4;
-    if (!spvCompatNewer(ci->pCode, count)) return real.createShaderModule(d, ci, a, module);
+    const uint32_t* code = ci->pCode;
+    size_t count = ci->codeSize / 4, n = 0;
     char why[160] = "";
-    size_t n = 0;
-    uint32_t* words = spvCompatDowngrade(ci->pCode, count, &n, why, sizeof why);
-    if (words == NULL) {
-        gpuLog("vulkan: a shader cannot be said in SPIR-V 1.3 for this device (%s)", why);
-        return VK_ERROR_INITIALIZATION_FAILED;
+    uint32_t* ended = NULL;
+    if (paths.terminate) {
+        ended = spvCompatTerminate(code, count, &n, why, sizeof why);
+        if (ended == NULL) {
+            gpuLog("vulkan: a shader's discard cannot end the invocation on this device (%s)", why);
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+        code = ended;
+        count = n;
+    }
+    uint32_t* words = NULL;
+    if (paths.spirv13 && spvCompatNewer(code, count)) {
+        words = spvCompatDowngrade(code, count, &n, why, sizeof why);
+        if (words == NULL) {
+            gpuLog("vulkan: a shader cannot be said in SPIR-V 1.3 for this device (%s)", why);
+            free(ended);
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+        code = words;
+        count = n;
     }
     VkShaderModuleCreateInfo c = *ci;
-    c.pCode = words;
-    c.codeSize = n * 4;
+    c.pCode = code;
+    c.codeSize = count * 4;
     VkResult r = real.createShaderModule(d, &c, a, module);
     free(words);
+    free(ended);
     return r;
 }
 
@@ -642,7 +665,9 @@ static PFN_vkVoidFunction compatFunction(const char* name) {
             if (IS("vkGetSwapchainImagesKHR")) return (PFN_vkVoidFunction)compatGetSwapchainImages;
         }
     }
-    if (paths.spirv13 && IS("vkCreateShaderModule")) return (PFN_vkVoidFunction)compatCreateShaderModule;
+    if ((paths.spirv13 || paths.terminate) && IS("vkCreateShaderModule")) {
+        return (PFN_vkVoidFunction)compatCreateShaderModule;
+    }
     if (IS("vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)gvkCompatDeviceProcAddr;
 #undef IS
     return NULL;
@@ -681,17 +706,20 @@ const char* gpuVulkanCompat(void) {
     if (!on) return "";
     static const char* const barriers[] = {"Vulkan 1.0 barriers", "VK_KHR_synchronization2", ""};
     static const char* const rendering[] = {"", "VK_KHR_dynamic_rendering", "", "render passes"};
-    snprintf(text, sizeof text, "%s%s%s%s%s", rendering[paths.rendering],
-             rendering[paths.rendering][0] && barriers[paths.sync2][0] ? ", " : "", barriers[paths.sync2],
-             paths.spirv13 && (rendering[paths.rendering][0] || barriers[paths.sync2][0]) ? ", " : "",
-             paths.spirv13 ? "SPIR-V 1.3" : "");
+    const char* parts[] = {rendering[paths.rendering], barriers[paths.sync2], paths.spirv13 ? "SPIR-V 1.3" : "",
+                           paths.terminate ? "no demotion" : ""};
+    text[0] = '\0';
+    for (size_t i = 0, n = 0; i < sizeof parts / sizeof parts[0]; i++) {
+        if (!parts[i][0] || n >= sizeof text) continue;
+        n += (size_t)snprintf(text + n, sizeof text - n, "%s%s", n ? ", " : "", parts[i]);
+    }
     return text;
 }
 
 int gvkCompatBegin(VkDevice d, VkPhysicalDevice physical, const GvkCompatPaths* p) {
     paths = *p;
     device = d;
-    on = paths.sync2 != GVK_COMPAT_CORE || paths.rendering != GVK_COMPAT_CORE || paths.spirv13;
+    on = paths.sync2 != GVK_COMPAT_CORE || paths.rendering != GVK_COMPAT_CORE || paths.spirv13 || paths.terminate;
     if (!on) return 1;
     real.getDeviceProcAddr = vkGetDeviceProcAddr;
 #define REAL(field, name) real.field = (void*)realDevice(name)
@@ -731,8 +759,9 @@ int gvkCompatBegin(VkDevice d, VkPhysicalDevice physical, const GvkCompatPaths* 
     maxLayers = props.limits.maxFramebufferLayers ? props.limits.maxFramebufferLayers : 1;
     if (lock == NULL) lock = SDL_CreateMutex();
     static const char* const ways[] = {"Vulkan 1.0's", "the extension's", "the core's", "render passes"};
-    gpuLog("vulkan: compatibility: barriers %s, rendering %s, shaders in SPIR-V %s", ways[paths.sync2],
-           paths.rendering == GVK_COMPAT_EMULATED ? ways[3] : ways[paths.rendering], paths.spirv13 ? "1.3" : "1.6");
+    gpuLog("vulkan: compatibility: barriers %s, rendering %s, shaders in SPIR-V %s, discards %s", ways[paths.sync2],
+           paths.rendering == GVK_COMPAT_EMULATED ? ways[3] : ways[paths.rendering], paths.spirv13 ? "1.3" : "1.6",
+           paths.terminate ? "ending the invocation (no demotion to a helper)" : "demoting to a helper");
     return 1;
 }
 

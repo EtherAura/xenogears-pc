@@ -1,8 +1,7 @@
 /* Real SDL virtual devices exercise profile persistence and input boundaries.
  * Run write, read, script and script2 in separate processes, with the same
- * directory; script-delayed, script-replay, replay-missed, ini, camera and
- * keyboard each use their
- * own directory. */
+ * directory; script-delayed, script-replay, replay-missed, ini, camera,
+ * follow and keyboard each use their own directory. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,10 +37,15 @@ int slowdownLogVBlank(int64_t* n) {
     return 1;
 }
 int slowdownBiosMissed(void) { return fixtureMissed; }
-/* the settings menu (system/uihooks.h): none here */
+/* the settings menu (system/uihooks.h): none here, unless the follow mode closes it for one vblank */
+static int testMenuClosed;
 void uiRequestToggle(void) {}
 int uiEvent(const SDL_Event* e) { return 0; }
-int uiVBlank(void) { return 0; }
+int uiVBlank(void) { int closed = testMenuClosed; testMenuClosed = 0; return closed; }
+/* arena.c's pad 2 player (Battling's PLAYER1 VS PLAYER2, a versus battle): pad.c then keeps each pad's
+ * controller; otherwise the controller played last is pad 1 */
+static int testPad2Playing;
+int pcArenaPad2Playing(void) { return testPad2Playing; }
 int uiIsOpen(void) { return 0; }
 int diagnosticsHotkey(int scancode, int mod) { return 0; }
 int shaderPresetHotkey(int scancode, int mod) { return 0; }
@@ -410,6 +414,89 @@ int main(int argc, char** argv) {
         printf("pad camera (%s): %d checks passed\n", argv[2], checks);
         SDL_Quit(); return 0;
     }
+    if (strcmp(argv[2], "follow") == 0) {
+        /* Pad 1 is the controller played last (xg-zag0g, xenogears-pc #17): the PlayStation pad stands for a
+         * receiver that shows up as a controller first, with its own pad off; the Xbox pad is the one played. */
+        uint8_t first[8] = {0}, second[8] = {0};
+#define LOW(b) ((uint8_t)~pcPadRegionalButtons(b)) /* the low button byte of b alone, as fillBuffer writes it */
+#define SAMPLE(j, button, down) \
+    (SDL_SetJoystickVirtualButton(j, button, down), SDL_UpdateJoysticks(), padVBlank())
+        CHECK(SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"));
+        InitPAD(first, sizeof(first), second, sizeof(second));
+        StartPAD();
+        padVBlank();
+        CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox);
+        padSelectProfile(1); /* the settings menu shows the Xbox pad's profile */
+        /* Its first press: pad 1 from this vblank, the press the game's, the menu's profile still its. */
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        CHECK(padProfileDevice(0) == xbox && padProfileDevice(1) == ps && padProfilePort() == 0);
+        CHECK(first[0] == 0x00 && first[3] == LOW(0x40) && second[0] == 0x00 && second[3] == 0xff);
+        padVBlank(); /* held: nothing moves */
+        CHECK(padProfileDevice(0) == xbox && first[3] == LOW(0x40));
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, false);
+        CHECK(padProfileDevice(0) == xbox && first[3] == 0xff);
+        /* The other one pressed: back to it. */
+        SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, true);
+        CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox && padProfilePort() == 1);
+        CHECK(first[3] == LOW(0x20) && second[3] == 0xff);
+        SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, false);
+        /* Both in one vblank: pad 1 keeps its controller. */
+        SDL_SetJoystickVirtualButton(pj, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_EAST, true);
+        CHECK(padProfileDevice(0) == ps && first[3] == LOW(0x40) && second[3] == LOW(0x20));
+        neutral(pj); neutral(xj);
+        padVBlank();
+        /* Pad 2 has a player (Battling's PLAYER1 VS PLAYER2, a versus battle): each pad keeps its own. */
+        testPad2Playing = 1;
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_EAST, true);
+        CHECK(padProfileDevice(0) == ps && first[3] == 0xff && second[3] == LOW(0x20));
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_EAST, false);
+        testPad2Playing = 0;
+        /* The keyboard plays on pad 2 (the Battle arena): the same. */
+        padSetKeyboardPort(1);
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_EAST, true);
+        CHECK(padProfileDevice(0) == ps && second[3] == LOW(0x20));
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_EAST, false);
+        padSetKeyboardPort(0);
+        /* The menu just closed: what is pressed then, and held, is not the game's and moves nothing; the next
+         * press does. */
+        testMenuClosed = 1;
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        CHECK(padProfileDevice(0) == ps && first[3] == 0xff && second[3] == 0xff);
+        padVBlank();
+        CHECK(padProfileDevice(0) == ps);
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, false);
+        CHECK(padProfileDevice(0) == ps);
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        CHECK(padProfileDevice(0) == xbox && first[3] == LOW(0x40));
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, false);
+        /* A controller held as it connects: no press until let go. */
+        SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, true); /* the PlayStation pad back on pad 1 */
+        SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, false);
+        CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox);
+        CHECK(SDL_SetJoystickVirtualButton(xj, SDL_GAMEPAD_BUTTON_NORTH, true));
+        SDL_UpdateJoysticks();
+        notify(SDL_EVENT_GAMEPAD_REMOVED, xbox);
+        notify(SDL_EVENT_GAMEPAD_ADDED, xbox);
+        CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox);
+        padVBlank();
+        CHECK(padProfileDevice(0) == ps && second[3] == LOW(0x10));
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_NORTH, false);
+        /* Pad 1's controller gone: the one left moves to pad 1 at its next press. */
+        SDL_CloseJoystick(pj);
+        CHECK(SDL_DetachVirtualJoystick(ps));
+        padVBlank(); /* takes the removal */
+        CHECK(padProfileDevice(0) == 0 && padProfileDevice(1) == xbox && first[0] == 0x00 && second[0] == 0x00);
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        CHECK(padProfileDevice(0) == xbox && padProfileDevice(1) == 0);
+        CHECK(first[0] == 0x00 && first[3] == LOW(0x40) && second[0] == 0xff);
+#undef SAMPLE
+#undef LOW
+        StopPAD();
+        InitPAD(NULL, 0, NULL, 0);
+        printf("pad follows the controller played (%s): %d checks passed\n", argv[2], checks);
+        SDL_Quit(); return 0;
+    }
     /* Regional conventions compose with bindings; both face pairs change,
      * and directions/shoulders/Start are untouched. */
     padSetRegionalControls(0, 1);
@@ -699,8 +786,10 @@ int main(int argc, char** argv) {
         CHECK(padKey(13, 0) == SDL_SCANCODE_BACKSPACE && padKey(13, 1) == SDL_SCANCODE_RSHIFT);
         CHECK(padKey(5, 0) == SDL_SCANCODE_C);
 
-        /* Sample the reloaded 25% and 75% stick thresholds on the live ports. */
+        /* Sample the reloaded 25% and 75% stick thresholds on the live ports, each with its player (the Xbox
+         * pad's stick passing its threshold alone would otherwise make it pad 1: the follow mode). */
         uint8_t first[8] = {0}, second[8] = {0};
+        testPad2Playing = 1;
         CHECK(SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"));
         InitPAD(first, sizeof(first), second, sizeof(second));
         StartPAD();
@@ -762,6 +851,7 @@ int main(int argc, char** argv) {
             }
             CHECK(firstMatches && secondMatches);
         }
+        testPad2Playing = 0;
         InitPAD(NULL, 0, NULL, 0);
         SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
     }

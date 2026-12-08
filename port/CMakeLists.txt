@@ -1333,8 +1333,9 @@ if(XG_SHARED)
         # through their descriptors (/proc/self/fd/N): port/src/system/android.c.
         target_link_options(xenogears_game PRIVATE -Wl,--wrap=fopen)
         # It tells the discs in a .chd or .pbp apart as the game reads them (container.c).
-        add_library(xgloader SHARED android/loader/xgloader.c src/cd/container.c third_party/puff/puff.c
-            ${XG_CHDR_SOURCES})
+        # Its run's log file: runlog.c.
+        add_library(xgloader SHARED android/loader/xgloader.c android/loader/runlog.c src/cd/container.c
+            third_party/puff/puff.c ${XG_CHDR_SOURCES})
         target_include_directories(xgloader PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
         target_link_libraries(xgloader PRIVATE SDL3::SDL3 log dl)
     else()

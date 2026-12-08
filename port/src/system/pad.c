@@ -8,6 +8,14 @@
  * R1 Triangle Circle Cross Square). Port 1 is the keyboard and the first
  * gamepad; port 2 the second gamepad (no controller without one).
  *
+ * Pad 1 is the controller played last (xg-zag0g): a new press on pad 2's
+ * controller, or on the only one left when pad 1 has none, moves it to pad 1
+ * and pad 1's to pad 2, unless pad 2 has a player of its own (arena.h
+ * pcArenaPad2Playing: Battling's PLAYER1 VS PLAYER2 or a PRACTICE with USER
+ * on Gear 2, a versus battle whose player 2 is not the COM; the keyboard or a
+ * script on pad 2). A receiver that shows up as a controller with its own pad
+ * off takes pad 1 when it connects first; the one played then takes it over.
+ *
  * Keyboard:  arrows      D-pad          X  Cross       C  Circle
  *            Z  Square   S  Triangle    Q  L1          E  R1
  *            1  L2       3  R2          Return  Start  Backspace or Right Shift  Select
@@ -113,6 +121,8 @@
 /* perfectworks.c (weak: the pad test links this file without it) */
 extern int pcPerfectWorks(int feature) __attribute__((weak));
 extern int perfectWorksJapaneseControlsData(void) __attribute__((weak));
+/* arena.c (weak, as above): pad 2 has a player of its own now */
+extern int pcArenaPad2Playing(void) __attribute__((weak));
 
 #define BTN_L2 0x0001
 #define BTN_R2 0x0002
@@ -155,6 +165,7 @@ static void padLogOpen(void) {
 }
 static u8* actuator[2];
 static SDL_Gamepad* gamepads[2];
+static u16 gamepadHeld[2]; /* each pad's controller's buttons at the last vblank (0xFFFF: just connected) */
 static int sessionWindowOpen;
 static enum { PAD_HERE, PAD_IN_SESSION, PAD_WAIT_RELEASE } padOwner;
 static int returnTaken; /* Return went down as Alt+Enter: not Start until released */
@@ -830,6 +841,7 @@ static void addGamepad(SDL_JoystickID id) {
                     snprintf(profiles[i].prefix, sizeof(profiles[i].prefix), "%s_", guid);
                 }
                 loadProfile(i);
+                gamepadHeld[i] = 0xFFFF; /* what it holds as it connects is no press */
                 fprintf(stderr, "pad: port %d is %s\n", i + 1, SDL_GetGamepadName(gamepads[i]));
             }
             return;
@@ -843,8 +855,40 @@ static void removeGamepad(SDL_JoystickID id) {
             rumbleForget(gamepads[i]);
             SDL_CloseGamepad(gamepads[i]);
             gamepads[i] = NULL;
+            gamepadHeld[i] = 0;
         }
     }
+}
+
+static u16 readGamepad(SDL_Gamepad* pad, const GamepadBindings* profile);
+
+/* The controller played last takes pad 1 (the header): each pad's buttons now, in gamepadHeld; quiet: what is
+ * pressed is not the game's (the menu just closed), so it moves nothing. */
+static void followPlayedPad(int quiet) {
+    u16 pressed[2];
+    for (int i = 0; i < 2; i++) {
+        u16 now = gamepads[i] != NULL ? readGamepad(gamepads[i], &profiles[i]) : 0;
+        pressed[i] = now & ~gamepadHeld[i];
+        gamepadHeld[i] = now;
+    }
+    if (quiet || gamepads[1] == NULL || pressed[1] == 0 || pressed[0] != 0 || keyboardPort || script2.count > 0 ||
+        (pcArenaPad2Playing != NULL && pcArenaPad2Playing())) {
+        return;
+    }
+    rumbleStopAll(); /* each motor stops on the controller it ran on */
+    SDL_Gamepad* pad = gamepads[0];
+    gamepads[0] = gamepads[1];
+    gamepads[1] = pad;
+    GamepadBindings profile = profiles[0];
+    profiles[0] = profiles[1];
+    profiles[1] = profile;
+    u16 held = gamepadHeld[0];
+    gamepadHeld[0] = gamepadHeld[1];
+    gamepadHeld[1] = held;
+    if (selectedProfile >= 0) {
+        selectedProfile ^= 1; /* the settings menu's profile stays its controller's */
+    }
+    fprintf(stderr, "pad: port 1 is %s (played last)\n", SDL_GetGamepadName(gamepads[0]));
 }
 
 /* The lobby and battle are separate SDL processes. Polling a gamepad can see
@@ -854,8 +898,6 @@ void padSessionWindow(int open) {
     sessionWindowOpen = open;
     padOwner = open ? PAD_IN_SESSION : PAD_WAIT_RELEASE;
 }
-
-static u16 readGamepad(SDL_Gamepad* pad, const GamepadBindings* profile);
 
 SDL_JoystickID* padMenuGamepads(int* count) {
     if (padOwner == PAD_WAIT_RELEASE) {
@@ -1595,9 +1637,10 @@ void padVBlank(void) {
     u16 logMouse = live1, logKbd = 0, logPad = 0;
     if (!scripted) {
         logKbd = readKeyboard();
+        followPlayedPad(heldAfterMenu); /* reads both pads' controllers (gamepadHeld) */
     }
     if (!scripted && gamepads[0] != NULL) {
-        logPad = readGamepad(gamepads[0], &profiles[0]);
+        logPad = gamepadHeld[0];
         live1 |= logPad;
     }
     padLogOpen();
@@ -1608,7 +1651,7 @@ void padVBlank(void) {
         fflush(padLog);
     }
     if (!scripted && gamepads[1] != NULL) {
-        live2 |= readGamepad(gamepads[1], &profiles[1]);
+        live2 |= gamepadHeld[1];
     }
     int connected2 = !scripted && (gamepads[1] != NULL || keyboardPort);
     if (script2.count > 0) {

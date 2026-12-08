@@ -207,6 +207,11 @@ run = "tool-tests"
 needs = ["cc"]
 
 [[test]]
+file = "test_android_run_log.py"
+run = "tool-tests"
+needs = ["cc"]
+
+[[test]]
 file = "test_pngfast_fuzz.py"
 run = "tool-tests"
 args = ["--ver", "us"]

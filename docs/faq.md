@@ -32,7 +32,7 @@ If setup has trouble finding a disc, check that the `.cue` names the `.bin` besi
 
 ## Will it run on my device?
 
-Downloads cover Windows x64, Linux x86-64, FreeBSD 15 amd64 and Android 13 or later. Your graphics driver needs Vulkan 1.3; downloads newer than v2026.12.07.1 also run on Vulkan 1.1 and 1.2 drivers with shader demotion, as on many Adreno phones. On Android, choose `arm64-v8a` for most phones, tablets and handhelds, or `x86_64` for an x86 emulator or Chromebook. Check your handheld’s Android version and Vulkan driver. [Android setup](android.md)
+Downloads cover Windows x64, Linux x86-64, FreeBSD 15 amd64 and Android 11 or later (Android 13 or later up to v2026.12.07.2). Your graphics driver needs Vulkan 1.3; downloads newer than v2026.12.07.1 also run on Vulkan 1.1 and 1.2 drivers with shader demotion, as on many Adreno phones, and downloads newer than v2026.12.07.2 on those without it, as on older Adreno phones. On Android, choose `arm64-v8a` for most phones, tablets and handhelds, or `x86_64` for an x86 emulator or Chromebook. Check your handheld’s Android version and Vulkan driver. [Android setup](android.md)
 
 On Steam Deck, the Linux tarball is the build to try with SDL3 and Vulkan 1.3. Compatibility on SteamOS is unverified. macOS and Nintendo Switch are outside the current release lineup. [Release downloads](https://github.com/EtherAura/xenogears-pc/releases/latest)
 

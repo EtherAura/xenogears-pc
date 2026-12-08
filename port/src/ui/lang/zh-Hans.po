@@ -9557,6 +9557,13 @@ msgid ""
 msgstr "未连接手柄。第一个连接的是手柄 1（与键盘共用），第二个是手柄 2。"
 
 #: port/src/ui/sections.cpp
+msgid ""
+"The controller you last pressed a button on is pad 1 (with the keyboard). "
+"While player 2 plays (Battling, versus battles), each pad keeps its "
+"controller."
+msgstr "最后按过按钮的手柄是手柄 1（与键盘共用）。玩家 2 游玩时（Battling、对战），每个手柄保持原来的编号。"
+
+#: port/src/ui/sections.cpp
 msgid "gamepad"
 msgstr "手柄"
 

@@ -302,6 +302,11 @@ int pcArenaPromptStep(int* sound); /* each frame: PC_PROMPT_*, once; the sound t
 int pcArenaPromptState(int* pick, int* ready, int* players);
 /*   battling (port/src/game/battling/arena.c): updateBattlingVictoryScreen */
 int pcArenaBattlingVictory(void); /* 1: the prompt holds the screen (its confirm ends nothing) */
+/*   battling: pad 2 has a player in Battling (PLAYER1 VS PLAYER2, or a
+ *   PRACTICE with USER on Gear 2); the platform asks only while Battling runs
+ *   (port/src/system/arena.c pcArenaPad2Playing: pad.c keeps each pad's
+ *   controller then) */
+int pcBattlingPad2Playing(void);
 /*   battling: battlingMainTask at its main menu's entry: a match asked for one
  *   of BONUS BATTLING's modes opens that mode's Gear select (xg-9rjj.1) */
 void pcArenaBattlingOpenMode(void);

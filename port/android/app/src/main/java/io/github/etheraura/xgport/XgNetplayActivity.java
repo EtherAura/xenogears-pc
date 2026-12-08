@@ -39,7 +39,7 @@ public final class XgNetplayActivity extends XgActivity {
     @Override
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        registerReceiver(stop, new IntentFilter(STOP), Context.RECEIVER_NOT_EXPORTED);
+        registerPrivateReceiver(stop, new IntentFilter(STOP));
         // The handshake runs before the game creates its renderer.
         waiting = new Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen);
         waiting.getWindow().setBackgroundDrawableResource(android.R.color.transparent);

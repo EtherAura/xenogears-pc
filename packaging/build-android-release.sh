@@ -25,13 +25,14 @@
 #   xenogears-pc-<version>-android-<abi>.apk and its .sha256
 # after tools/build_android.sh has run the payload check on every game library, the 16 KB
 # alignment check (arm64-v8a) and apksigner verify, and after the APKs were started
-# (tools/android_start_check.py: the x86_64 APK on headless emulators, Android 13 and a current
-# one, as a player's first start and a run per region and engine: each library loaded on Android
-# 13, the game itself played to a set vblank on the current one; the arm64-v8a APK's Java and
-# manifest must be the x86_64 one's). Every run is made under the Khronos validation layer
-# (--validation: the pinned Android build, tools/deps.json vulkan-validation-android, fetched into
-# --cache), with synchronisation validation on, and one more game run at 4x: an error of the
-# layer's or a synchronisation hazard in the game fails the check, each listed by its message id;
+# (tools/android_start_check.py: the x86_64 APK on headless emulators, Android 11 (the app's
+# minimum), 13 and a current one, as a player's first start and a run per region and engine: each
+# library loaded on Android 11 and 13, the game itself played to a set vblank on the current one;
+# the arm64-v8a APK's Java and manifest must be the x86_64 one's). Every run is made under the
+# Khronos validation layer (--validation: the pinned Android build, tools/deps.json
+# vulkan-validation-android, fetched into --cache), with synchronisation validation on, and one
+# more game run at 4x: an error of the layer's or a synchronisation hazard in the game fails the
+# check, each listed by its message id;
 # warnings and best practices are reported only. That needs the emulator, KVM and the system images
 # the tool names; a failed or impossible start writes nothing to --out. --no-start-check skips it, for a
 # build that is not handed out; --no-validation makes the starts without the layer. The signing

@@ -83,6 +83,10 @@ char* pcArenaWriteMenuPicture(void); /* SDL-allocated path, owned by the session
 void pcArenaCancel(void); /* a request not taken yet */
 int pcArenaPhase(void);
 int pcArenaKeyboardOffered(void); /* the keyboard can play as player 2 (pad.c padSetKeyboardPort) */
+/* Pad 2 has a player of its own now: Battling's PLAYER1 VS PLAYER2 or a PRACTICE with USER on Gear 2, or a
+ * versus battle whose player 2 is not the COM. pad.c (weak there) then keeps each pad's controller; otherwise
+ * the controller played last is pad 1 (xg-zag0g). */
+int pcArenaPad2Playing(void);
 int pcArenaPlayer2Keyboard(void);
 void pcArenaSetPlayer2Keyboard(int on);
 int pcArenaAllGearsSetting(void); /* every Gear in the arena's Gear select */

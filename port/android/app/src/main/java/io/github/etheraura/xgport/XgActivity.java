@@ -49,6 +49,9 @@
 // The launcher icon's Report a problem (published at each start: CrashReport.publishShortcut)
 // shows the report itself, crash or none, without this activity.
 //
+// SDL's message boxes, the game's and the loader's, show in the game's look (MenuLook), not as
+// Android's dialogs (messageboxCreateAndShow, xg-yop1v).
+//
 // A test's options, in every build: the lines KEY=VALUE (XG_* options) of xenogears.env in the
 // app's own folder, which no other app can write (port/android/loader/xgloader.c):
 //   adb push xenogears.env /sdcard/Android/data/io.github.etheraura.xgport/files/
@@ -75,6 +78,7 @@
 //                            activity brings it back), for the lifecycle tests
 package io.github.etheraura.xgport;
 
+import android.app.Dialog;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -85,6 +89,7 @@ import android.content.pm.ApplicationInfo;
 import android.database.Cursor;
 import android.graphics.Rect;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -240,8 +245,14 @@ public class XgActivity extends SDLActivity {
             Surface surface = holder.getSurface();
             if (surface != null && surface.isValid()) {
                 try {
-                    surface.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                                         Surface.CHANGE_FRAME_RATE_ALWAYS);
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        surface.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                                             Surface.CHANGE_FRAME_RATE_ALWAYS);
+                    } else {
+                        // Android 11 has no change strategy: the rate changes only where the
+                        // switch is seamless (Surface.setFrameRate's two-argument form).
+                        surface.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+                    }
                     Log.i(TAG, "surface " + width + "x" + height + ": 60 Hz asked for");
                 } catch (Exception e) {
                     Log.w(TAG, "surface: no frame rate: " + e);
@@ -261,6 +272,40 @@ public class XgActivity extends SDLActivity {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             Log.i(TAG, "orientation: landscape kept (SDL asked for a " + w + "x" + h
                        + (resizable ? " resizable" : "") + " window, hint '" + hint + "')");
+        });
+    }
+
+    // SDL's message boxes (SDL_ShowMessageBox, which calls SDLActivity.messageboxShowMessageBox): the
+    // game's own, a GPU it cannot run among them (port/src/main.c explainGpuFailure), and the loader's
+    // (a game library that did not load: port/android/loader/xgloader.c), in the game's look (MenuLook)
+    // instead of Android's dialog, which neither can draw with the game's renderer. The text comes in
+    // the language the game gave it. SDL's thread waits on messageboxSelection until the dialog goes,
+    // then returns the id of the button taken (-1 for none). The return key's button is the one the
+    // pointer starts at, the escape key's the one Back takes; SDL's colours and kind (error, warning,
+    // information) are not shown, as the game's messages show neither.
+    @Override
+    protected void messageboxCreateAndShow(Bundle args) {
+        int[] flags = args.getIntArray("buttonFlags");
+        int[] ids = args.getIntArray("buttonIds");
+        String[] texts = args.getStringArray("buttonTexts");
+        int count = texts == null || ids == null || flags == null ? 0
+                    : Math.min(texts.length, Math.min(ids.length, flags.length));
+        String[] choices = new String[count];
+        int chosen = 0;
+        int back = MenuLook.BACK_NONE;
+        for (int i = 0; i < count; i++) {
+            choices[i] = texts[i];
+            if ((flags[i] & 0x1) != 0) chosen = i; // SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT
+            if ((flags[i] & 0x2) != 0) back = i;   // SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT
+        }
+        Dialog box = MenuLook.message(this, null, args.getString("message"), choices, chosen, back, taken -> {
+            if (taken >= 0) messageboxSelection[0] = ids[taken];
+        });
+        box.setTitle(args.getString("title")); // what accessibility services read for the window
+        box.setOnDismissListener(gone -> {
+            synchronized (messageboxSelection) {
+                messageboxSelection.notify();
+            }
         });
     }
 
@@ -963,6 +1008,20 @@ public class XgActivity extends SDLActivity {
         runOnUiThread(() -> new Thread(() -> installUpdate(descriptor), "xg-update-apk").start());
     }
 
+    /** A receiver for this app's own broadcasts only (the install's status, the netplay stop).
+     *  Android 13 and later take RECEIVER_NOT_EXPORTED; Android 11 and 12 do not know the flag
+     *  and would hand the receiver anyone's broadcast with its action, so there the sender must
+     *  hold the app's own signature permission (AndroidManifest.xml, PRIVATE_BROADCAST), which
+     *  only this app has: a broadcast this app sends, or a PendingIntent it made, carries it. */
+    @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag") // the flag is Android 13's
+    void registerPrivateReceiver(android.content.BroadcastReceiver receiver, android.content.IntentFilter filter) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(receiver, filter, getPackageName() + ".PRIVATE_BROADCAST", null);
+        }
+    }
+
     private final android.content.BroadcastReceiver updateReceiver = new android.content.BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -971,7 +1030,7 @@ public class XgActivity extends SDLActivity {
             String message = intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE);
             Log.i(TAG, "update: install status " + status + (message != null ? ": " + message : ""));
             if (status == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
+                Intent confirm = RestartActivity.intentExtra(intent, Intent.EXTRA_INTENT);
                 if (confirm != null) {
                     updateState = "waiting";
                     startActivity(confirm);
@@ -991,8 +1050,7 @@ public class XgActivity extends SDLActivity {
         // file offset with this duplicate, and its last hash left it at the end.
         try (ParcelFileDescriptor apk = ParcelFileDescriptor.adoptFd(descriptor)) {
             if (!updateReceiving) {
-                registerReceiver(updateReceiver, new android.content.IntentFilter(UPDATE_STATUS),
-                        Context.RECEIVER_NOT_EXPORTED);
+                registerPrivateReceiver(updateReceiver, new android.content.IntentFilter(UPDATE_STATUS));
                 updateReceiving = true;
             }
             long size = apk.getStatSize();
@@ -1005,8 +1063,10 @@ public class XgActivity extends SDLActivity {
             params.setAppPackageName(getPackageName());
             params.setSize(size);
             // Without asking again, where Android allows it: this app updating itself once it is the
-            // app that installed it (Android 12 and later).
-            params.setRequireUserAction(android.content.pm.PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+            // app that installed it (Android 12 and later; Android 11 always asks).
+            if (Build.VERSION.SDK_INT >= 31) {
+                params.setRequireUserAction(android.content.pm.PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+            }
             int id = installer.createSession(params);
             try (android.content.pm.PackageInstaller.Session session = installer.openSession(id)) {
                 try (java.io.OutputStream out = session.openWrite("xenogears.apk", 0, size)) {

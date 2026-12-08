@@ -18,7 +18,6 @@
 package io.github.etheraura.xgport;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ContentResolver;
 import android.database.Cursor;
 import android.net.Uri;
@@ -241,21 +240,26 @@ final class PackCopy {
             for (Part p : there) {
                 names.append(names.length() > 0 ? ", " : "").append(p.dest);
             }
-            activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
-                .setTitle("Already there")
-                .setMessage(names + " already in the packs folder. Replace with the copy, or keep what is there?")
-                .setPositiveButton("Replace", (d, w) -> background(() -> copy(src, parts, true)))
-                .setNegativeButton("Keep", (d, w) -> background(() -> {
-                    List<Part> rest = new ArrayList<>(parts);
-                    rest.removeAll(there);
-                    if (rest.isEmpty()) {
-                        set(false, false, "Kept the packs already there; nothing copied");
+            // In the game's look (MenuLook), over the game; the pointer starts at Keep, Back copies nothing.
+            String question = names + " already in the packs folder. Replace with the copy, or keep what is there?";
+            activity.runOnUiThread(() -> MenuLook.message(activity, "Already there", question,
+                new String[] {"Replace", "Keep"}, 1, MenuLook.BACK_CANCELS, taken -> {
+                    if (taken == 0) {
+                        background(() -> copy(src, parts, true));
+                    } else if (taken == 1) {
+                        background(() -> {
+                            List<Part> rest = new ArrayList<>(parts);
+                            rest.removeAll(there);
+                            if (rest.isEmpty()) {
+                                set(false, false, "Kept the packs already there; nothing copied");
+                            } else {
+                                copy(src, rest, false);
+                            }
+                        });
                     } else {
-                        copy(src, rest, false);
+                        set(false, false, "Nothing copied");
                     }
-                }))
-                .setOnCancelListener(d -> set(false, false, "Nothing copied"))
-                .show());
+                }));
         } catch (Exception e) {
             set(false, true, "Cannot read the folder: " + e.getMessage());
         }

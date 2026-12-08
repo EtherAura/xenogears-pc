@@ -44,7 +44,7 @@ GitHub CI covers checks that need no game data; full builds and retail checks ru
 
 ## Platforms
 
-- **Android 13 or later, arm64 and x86-64.** Every [release](https://github.com/EtherAura/xenogears-pc/releases/latest) has a signed APK for each; the [Android page](docs/android.md) says which to take and how to install it. Tested on a Pixel 10 Pro XL (arm64) and in an Android 17 x86-64 emulator.
+- **Android 11 or later, arm64 and x86-64.** Every [release](https://github.com/EtherAura/xenogears-pc/releases/latest) has a signed APK for each; the [Android page](docs/android.md) says which to take and how to install it. Tested on a Pixel 10 Pro XL (arm64) and in Android 11 and Android 17 x86-64 emulators.
 - **FreeBSD 15 amd64.** Every [release](https://github.com/EtherAura/xenogears-pc/releases/latest) has one native package that supports US and Japanese discs. Install it with `pkg install ./xenogears-pc-<version>-freebsd15-amd64.pkg`. Its launcher, `xenogears-pc`, starts the US build, and so does its desktop entry; `xenogears-pc --jp` starts the Japanese build. Put `--jp` first, before any other option. It belongs to this FreeBSD launcher only. The package holds one executable per region, and each runs both engines. Choose Original or Enhanced on the first-run setup screen or under **F1 > System > Engine**. Install and launch previously passed on FreeBSD 15.1 amd64 in a VM with software Vulkan.
 - **Linux x86-64 and Windows x64.** [Public downloads](https://github.com/EtherAura/xenogears-pc/releases/latest) are available.
 - **Updates.** Releases can check for new ones, only if you allow it when first asked, and install them where the app owns its files; the `.deb` has an APT repository. See [Updates](docs/building.md#updates).

@@ -16,9 +16,10 @@ headless, on KVM) once the system has finished starting, and starts it:
                 us:original, us:enhanced, jp:original, jp:enhanced), no settings file, no BIOS, the
                 update check off. On a "game" AVD with the region's Disc 1 in the app's own folder and
                 XG_QUIT_AT: the loader must load that engine's library for the region, and the game must
-                reach kernelMain and quit by itself at that vblank. On a "load" AVD, one whose emulated
-                GPU has no Vulkan 1.3 device the game can use (the Android 13 image's), without a disc:
-                the loader must load the library and the game open its window.
+                reach kernelMain and quit by itself at that vblank. On a "load" AVD, without a disc: the
+                loader must load the library and the game open its window (the Android 13 image's emulated
+                GPU has no Vulkan device the game can use; on the Android 11 one, whose has, a load run
+                keeps the check short).
   Every start is the launcher's: no intent extras, which a release build does not take (XgActivity
   readDevExtras: a debuggable build's only). A run's options, its region and its disc go in
   xenogears.env in the app's own files folder (adb push; port/android/loader/xgloader.c reads it at
@@ -27,8 +28,8 @@ headless, on KVM) once the system has finished starting, and starts it:
   (close_picker), and the game then starts with the options' disc.
   Each run changes the theme while the game is up (a fabricated overlay of one system colour, turned
   on and off, as a new wallpaper's dynamic colours change the resource overlays): the game must go
-  on. Any run fails on a crash, and on the activity being made again in its process (a
-  configuration change the manifest does not take), which ends an SDL app (xg-7xkb).
+  on. Not on Android 11 (THEME_SDK). Any run fails on a crash, and on the activity being made again
+  in its process (a configuration change the manifest does not take), which ends an SDL app (xg-7xkb).
 
 --safe-start adds, on each "game" AVD, the safe start's sequence for the first run (xg-m4i71): a start with
 XG_VK_CRASH_IN_SETUP=1, which must crash inside the GPU's setup (the switch's line, then the crash); the next
@@ -37,8 +38,9 @@ the last start ended during GPU setup" line) and play to its vblank; and one mor
 "kept" line) and play. Only a test build has the switch (tools/build_android.sh --updater-test; a build to hand
 out reads no test switch): on another the first start plays on, and the sequence fails.
 
-The default AVDs: xg-check-a13 (Android 13, the app's minimum: load) and xg-check-a16 (a current
-Android with 16 KB pages: game).
+The default AVDs: xg-check-a11 (Android 11, the app's minimum: load), xg-check-a13 (Android 13, the
+first with the typed extras and RECEIVER_NOT_EXPORTED the app takes from there on: load) and
+xg-check-a16 (a current Android with 16 KB pages: game).
 
 --validation runs the game under the Khronos validation layer, so that a misuse of the Vulkan API is
 caught before a release. The layer is the pinned Android build (tools/deps.json
@@ -95,10 +97,13 @@ import deps
 ROOT = Path(__file__).resolve().parent.parent
 SDK = Path(os.environ.get("ANDROID_HOME") or Path.home() / "Android" / "sdk")
 BUILD_TOOLS = "36.1.0"
-# (name, system image, mode): the Android 13 image's emulated Vulkan has no device the game can use
-# (SwiftShader without Vulkan 1.3), so there the libraries are loaded and the game's window opened.
+# (name, system image, mode): the Android 13 image's emulated Vulkan has no device the game can use, so
+# there the libraries are loaded and the game's window opened; on the Android 11 one too, to keep the
+# check short (its SwiftShader plays the game: --avd NAME=IMAGE=game). The first is the app's minimum
+# (port/android/app/build.gradle minSdk; test_android_start_check.py checks the two agree).
 DEFAULT_AVDS = (
-    ("xg-check-a13", "system-images;android-33;google_apis;x86_64", "load"),         # the app's minimum
+    ("xg-check-a11", "system-images;android-30;google_apis;x86_64", "load"),         # the app's minimum
+    ("xg-check-a13", "system-images;android-33;google_apis;x86_64", "load"),
     ("xg-check-a16", "system-images;android-36.1;google_apis_ps16k;x86_64", "game"),  # current, 16 KB pages
 )
 MODES = ("load", "game")
@@ -106,6 +111,13 @@ ENGINES = ("original", "enhanced")
 AVD_CONFIG = {"hw.ramSize": "4096", "disk.dataPartition.size": "8G", "hw.cpu.ncore": "4"}
 TWIN_ENTRIES = ("classes.dex", "AndroidManifest.xml", "resources.arsc")
 THEME_OVERLAY = "com.android.shell:xgcheck"  # Emulator.make_theme_overlay
+# The theme change from Android 12 (API 31): there a change of the system's resource overlays is a
+# configuration change (assetsPaths, the global configuration's " as.N"), which the manifest takes, and
+# overlays can be fabricated. Android 11 has neither: it makes every activity of every app again on such
+# a change, whatever the manifest takes (ActivityThread.handleApplicationInfoChanged), and its global
+# configuration names no assets sequence. There the runs make no theme change, and the settling after
+# the boot only waits.
+THEME_SDK = 31
 FIRST_WAIT = 15      # seconds the first start must live
 BOOT_TIMEOUT = 300   # seconds for an emulator to boot
 SETTLE_MIN = 30      # seconds after the boot before the app starts, at least
@@ -432,8 +444,10 @@ def adopt_command(folder: str, *paths: str) -> str:
 
 def top_activity(dumpsys: str) -> str | None:
     """The activity in front, "package/class", from dumpsys activity activities' topResumedActivity
-    line (ActivityRecord{HASH uUSER COMPONENT tTASK}); None when none is resumed."""
-    m = re.search(r"topResumedActivity=ActivityRecord\{([^}]*)\}", dumpsys)
+    line (ActivityRecord{HASH uUSER COMPONENT tTASK}), or on Android 11, which prints none, its
+    ResumedActivity line; None when none is resumed."""
+    m = (re.search(r"topResumedActivity=ActivityRecord\{([^}]*)\}", dumpsys)
+         or re.search(r"ResumedActivity: ActivityRecord\{([^}]*)\}", dumpsys))
     return next((part for part in m.group(1).split() if "/" in part), None) if m else None
 
 
@@ -546,6 +560,7 @@ class Emulator:
         self.port = free_port(self.adb)
         self.serial = f"emulator-{self.port}"
         self.proc: subprocess.Popen | None = None
+        self.sdk = 0  # the system's API level, read once it has booted
 
     def __enter__(self) -> "Emulator":
         cmd = [str(tool("emulator", "emulator")), "-avd", self.name, "-port", str(self.port), "-no-window",
@@ -559,6 +574,8 @@ class Emulator:
             self.adb_run("root", timeout=60)
             self.adb_run("wait-for-device", timeout=60)
             self.wait_boot()
+            sdk = self.shell("getprop ro.build.version.sdk", timeout=15).stdout.strip()
+            self.sdk = int(sdk) if sdk.isdigit() else 0
             self.wait_settled()
         except BaseException:
             self.stop()
@@ -584,14 +601,16 @@ class Emulator:
         configuration's assets sequence (dumpsys window, " as.N") the same for SETTLE_STABLE seconds,
         and SETTLE_MIN seconds at least. While they change, Android makes every activity again; both
         images change them a few seconds after BOOT_COMPLETED (Config changes=80000000), and on the
-        Android 13 one the app's activity was made again 3 s after its start, so SDL ended the game."""
+        Android 13 one the app's activity was made again 3 s after its start, so SDL ended the game.
+        Android 11 names no sequence (THEME_SDK): there SETTLE_MIN seconds."""
         start = since = time.time()
         last = None
         while time.time() - start < SETTLE_TIMEOUT:
             seq = self.assets()
             if seq != last:
                 last, since = seq, time.time()
-            elif seq is not None and time.time() - start >= SETTLE_MIN and time.time() - since >= SETTLE_STABLE:
+            elif ((seq is not None or self.sdk < THEME_SDK) and time.time() - start >= SETTLE_MIN
+                  and time.time() - since >= SETTLE_STABLE):
                 return
             time.sleep(2)
         say(f"{self.name}: the resource overlays still changed {SETTLE_TIMEOUT} s after the boot; going on "
@@ -603,7 +622,10 @@ class Emulator:
     def make_theme_overlay(self) -> None:
         """A fabricated overlay of one system colour (THEME_OVERLAY, disabled; needs adb root): turned on
         and off, it changes the resource overlays as a dynamic-colour theme does (a new wallpaper's
-        colours), which made Android recreate the activity and SDL end the game (xg-7xkb)."""
+        colours), which made Android recreate the activity and SDL end the game (xg-7xkb). None on
+        Android 11 (THEME_SDK)."""
+        if self.sdk < THEME_SDK:
+            return
         self.shell(shlex.join(["cmd", "overlay", "fabricate", "--target", "android", "--name",
                                THEME_OVERLAY.split(":")[1], "android:color/system_accent1_100", "0x1c",
                                "0xff336699"]))
@@ -613,7 +635,10 @@ class Emulator:
 
     def theme_change(self) -> list[str]:
         """The theme overlay turned on and off while the game runs: two changes of the resource
-        overlays. Problems if the system's assets sequence did not move (the change did not happen)."""
+        overlays. Problems if the system's assets sequence did not move (the change did not happen).
+        None on Android 11 (THEME_SDK)."""
+        if self.sdk < THEME_SDK:
+            return []
         before = self.assets()
         self.shell(f"cmd overlay enable {THEME_OVERLAY}")
         time.sleep(2)
@@ -695,7 +720,8 @@ class Emulator:
         return self.adb_run("logcat", "-d", "-b", "main,system,crash", "-v", "threadtime", timeout=60).stdout
 
     def top(self) -> str | None:
-        return top_activity(self.shell("dumpsys activity activities | grep -m1 topResumedActivity", timeout=30).stdout)
+        return top_activity(self.shell("dumpsys activity activities | grep -E 'topResumedActivity=|ResumedActivity: '",
+                                       timeout=30).stdout)
 
     def back(self) -> None:
         self.shell("input keyevent KEYCODE_BACK", timeout=30)
@@ -934,7 +960,8 @@ class Check:
             problems.append("the app ended")
         layer, note = self.validated(avd, f"{region}:{engine}", log, pids)
         self.result(avd, f"{region}:{engine}", problems + layer, log,
-                    f"{lib} loaded, the window open, a theme change kept" + (f"; {note}" if note else ""))
+                    f"{lib} loaded, the window open" + (", a theme change kept" if emu.sdk >= THEME_SDK else "")
+                    + (f"; {note}" if note else ""))
         emu.shell(f"am force-stop {self.package}")
 
     def disc_path(self, region: str) -> str:
@@ -984,8 +1011,8 @@ class Check:
             problems.append(f"still running after {RUN_TIMEOUT} s")
         took = time.time() - start
         layer, note = self.validated(avd, what, log, pids)
-        self.result(avd, what, problems + layer, log, f"a theme change kept, quit at vblank {self.quit_at} after "
-                    f"{took:.0f} s" + (f"; {note}" if note else ""))
+        self.result(avd, what, problems + layer, log, ("a theme change kept, " if emu.sdk >= THEME_SDK else "")
+                    + f"quit at vblank {self.quit_at} after {took:.0f} s" + (f"; {note}" if note else ""))
         emu.shell(f"am force-stop {self.package}")
 
     def until_quit(self, emu: Emulator, pid: int | None, seen: set, start: float) -> bool:

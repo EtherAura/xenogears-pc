@@ -187,6 +187,10 @@ F1 > Controls. The first setup asks which buttons confirm and cancel, starting
 on Circle for Japanese discs or a Japanese system; presets leave your choice
 alone.
 
+With two controllers, the one you last pressed a button on is pad 1, the pad
+the game reads; the other is pad 2. While a second player plays (Battling's
+PLAYER1 VS PLAYER2, versus battles), each controller keeps its pad.
+
 **Auto-run**, on the same page: the party runs in fields without a button held,
 on foot or in a Gear. Hold the run button (the game's Cancel) to walk, and to
 make the shorter jump. Rooms where the game allows no running stay as they are.

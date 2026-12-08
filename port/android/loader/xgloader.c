@@ -81,8 +81,6 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/system_properties.h>
-#include <sys/uio.h>
-#include <time.h>
 #include <unistd.h>
 
 #include <SDL3/SDL.h>
@@ -90,6 +88,7 @@
 #include <SDL3/SDL_system.h>
 
 #include "cd/cd_internal.h" /* the .chd and .pbp reader (container.c) */
+#include "runlog.h"
 
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -118,127 +117,9 @@
 
 /* ---- stdout and stderr to logcat, and to a file ---------------------------------- */
 
-/* The file (xg-wm72t) is what the crash report on the next start shows of the run
- * (port/android/app/.../CrashReport.java, which reads these names and this first line): one
- * file per run, last-run.log, the run before's moved to previous-run.log at the start, before
- * anything is written. A process of the app other than its main one (XgNetplayActivity's
- * ":netplay") runs beside the main one and keeps files of its own (last-run-netplay.log). The
- * first line names the process, which the report matches with the exit's pid. Each line is
- * written as it comes, in one writev and no stdio buffer, so what a crash leaves is in the
- * file. At LOG_CAP the file keeps its start (the first line and LOG_HEAD_LINES more: the
- * loader's lines, the GPU's) and its newest LOG_KEEP bytes: a crash after hours of play still
- * has its end. Only the pump thread writes it. */
-#define LOG_CAP (1 << 20)
-#define LOG_KEEP (256 << 10)
-#define LOG_HEAD_LINES 40
-#define LOG_HEAD_MAX (16 << 10)
+/* The file is runlog.c's (runlog.h says what it keeps). */
 
 static int logPipe[2];
-static int logFile = -1;
-static off_t logSize;  /* the file's size */
-static off_t logHead;  /* the end of its start, kept when it is trimmed */
-static int logHeadLines;
-
-/* The part of this process's name after ':' ("netplay"), "" for the app's main process; only
- * letters, digits, '_' and '.' (CrashReport.logName keeps the same). */
-static void processSuffix(char* out, size_t size) {
-    out[0] = '\0';
-    char name[256];
-    int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return;
-    ssize_t n = read(fd, name, sizeof name - 1);
-    close(fd);
-    if (n <= 0) return;
-    name[n] = '\0';
-    const char* colon = strchr(name, ':');
-    if (colon == NULL) return;
-    size_t k = 0;
-    for (const char* c = colon + 1; *c != '\0' && k + 1 < size; c++) {
-        if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '_' ||
-            *c == '.') {
-            out[k++] = *c;
-        }
-    }
-    out[k] = '\0';
-}
-
-static void logFileOff(void) {
-    if (logFile >= 0) close(logFile);
-    logFile = -1;
-}
-
-static void openLogFile(const char* folder) {
-    char suffix[40], last[1024], previous[1024];
-    if (folder == NULL) return;
-    processSuffix(suffix, sizeof suffix);
-    const char* dash = suffix[0] != '\0' ? "-" : "";
-    if (snprintf(last, sizeof last, "%s/last-run%s%s.log", folder, dash, suffix) >= (int)sizeof last ||
-        snprintf(previous, sizeof previous, "%s/previous-run%s%s.log", folder, dash, suffix) >= (int)sizeof previous) {
-        return;
-    }
-    rename(last, previous); /* none at the first start */
-    logFile = open(last, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600); /* read back by trimLog */
-    if (logFile < 0) return;
-    char when[32] = "?", header[160];
-    time_t now = time(NULL);
-    struct tm utc;
-    if (gmtime_r(&now, &utc) != NULL) strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S UTC", &utc);
-    int n = snprintf(header, sizeof header, "xenogears log: process %d%s%s%s, started %s\n", (int)getpid(),
-                     suffix[0] != '\0' ? " (" : "", suffix, suffix[0] != '\0' ? ")" : "", when);
-    if (n <= 0 || n >= (int)sizeof header || write(logFile, header, (size_t)n) != n) {
-        logFileOff();
-        return;
-    }
-    logSize = logHead = n;
-}
-
-/* At LOG_CAP: the start, a line that says lines were left out, then the newest LOG_KEEP bytes
- * from their first whole line on. */
-static void trimLog(void) {
-    static const char mark[] = "[... lines left out: this file keeps the start of the run and its newest lines ...]\n";
-    off_t from = logSize - LOG_KEEP > logHead ? logSize - LOG_KEEP : logHead;
-    size_t want = (size_t)(logSize - from);
-    char* keep = malloc(want > 0 ? want : 1);
-    if (keep == NULL || pread(logFile, keep, want, from) != (ssize_t)want) {
-        free(keep);
-        logFileOff();
-        return;
-    }
-    size_t skip = 0;
-    if (from > logHead) {
-        const char* nl = memchr(keep, '\n', want);
-        skip = nl != NULL ? (size_t)(nl - keep) + 1 : want;
-    }
-    size_t rest = want - skip;
-    off_t end = logHead + (off_t)(sizeof mark - 1) + (off_t)rest;
-    if (pwrite(logFile, mark, sizeof mark - 1, logHead) != (ssize_t)(sizeof mark - 1) ||
-        pwrite(logFile, keep + skip, rest, logHead + (off_t)(sizeof mark - 1)) != (ssize_t)rest ||
-        ftruncate(logFile, end) != 0 || lseek(logFile, end, SEEK_SET) != end) {
-        free(keep);
-        logFileOff();
-        return;
-    }
-    free(keep);
-    logSize = end;
-}
-
-static void logLine(const char* line, size_t len) {
-    if (logFile < 0) return;
-    if (logSize + (off_t)len + 1 > LOG_CAP) trimLog();
-    if (logFile < 0) return;
-    struct iovec parts[2] = {{(void*)line, len}, {(void*)"\n", 1}};
-    if (writev(logFile, parts, 2) != (ssize_t)len + 1) {
-        logFileOff(); /* storage full, or gone: logcat only from here */
-        return;
-    }
-    logSize += (off_t)len + 1;
-    if (logHeadLines < LOG_HEAD_LINES && logSize <= LOG_HEAD_MAX) {
-        logHead = logSize;
-        logHeadLines++;
-    } else {
-        logHeadLines = LOG_HEAD_LINES;
-    }
-}
 
 static void* logPump(void* arg) {
     (void)arg;
@@ -257,13 +138,13 @@ static void* logPump(void* arg) {
         while ((nl = strchr(start, '\n')) != NULL) {
             *nl = '\0';
             __android_log_write(ANDROID_LOG_INFO, TAG, start);
-            logLine(start, (size_t)(nl - start));
+            runLogLine(start, (size_t)(nl - start));
             start = nl + 1;
         }
         have = strlen(start);
         if (have == sizeof buffer - 1) { /* a line longer than the buffer: as it is */
             __android_log_write(ANDROID_LOG_INFO, TAG, start);
-            logLine(start, have);
+            runLogLine(start, have);
             have = 0;
         } else {
             memmove(buffer, start, have);
@@ -274,7 +155,7 @@ static void* logPump(void* arg) {
 
 static void logToLogcat(const char* folder) {
     if (pipe(logPipe) != 0) return;
-    openLogFile(folder);
+    runLogOpen(folder);
     setvbuf(stdout, NULL, _IOLBF, 0);
     setvbuf(stderr, NULL, _IOLBF, 0);
     dup2(logPipe[1], STDOUT_FILENO);
@@ -868,7 +749,9 @@ int SDL_main(int argc, char* argv[]) {
     }
     void* game = loadGame(name);
     if (game == NULL) {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Xenogears", "The game library did not load (logcat: xenogears).",
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Xenogears",
+                                 "The game could not start: its library did not load. The next start shows a "
+                                 "report of why, to copy or share; installing the app again may help.",
                                  NULL);
         return ended(1);
     }

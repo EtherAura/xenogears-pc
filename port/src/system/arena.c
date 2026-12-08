@@ -676,6 +676,18 @@ static int matchOnline(void) {
     return netplayActive != NULL && netplayActive();
 }
 
+/* Pad 2 has a player of its own (arena.h; pad.c then keeps each pad's controller, xg-zag0g): a versus battle
+ * whose player 2 is not the COM, or Battling's own two-player play while Battling runs (battlingGameMode is the
+ * last Battling's outside it). Weak: a link without Battling's game C has none. */
+int pcBattlingPad2Playing(void) __attribute__((weak));
+
+int pcArenaPad2Playing(void) {
+    if (pcVersusSession() != PC_VERSUS_IDLE && !pcVersusComSetting(1)) {
+        return 1;
+    }
+    return portGameMode() == 4 && pcBattlingPad2Playing != NULL && pcBattlingPad2Playing();
+}
+
 void pcArenaCaptureMenuPicture(void) {
     haveMenuPicture = gpuCaptureMenu15(menuPicture, MENU_PICTURE_W, MENU_PICTURE_H);
 }

@@ -230,6 +230,11 @@ static int loadGameData(SDL_Window* window, const char* image, int extras) {
  * catalogs). */
 const char* l10nText(const char* english);
 
+/* main's status after a failure the player has been told about (explainGpuFailure): not a crash. Android's
+ * crash report leaves such an end out (CrashReport.java EXPLAINED; the loader ends the process with main's
+ * status), so a phone whose GPU cannot run the game shows its message, not a report at the next start. */
+#define MAIN_EXPLAINED 3
+
 /* The GPU could not start (gpuInit): why, in the log and, in the player's language, where they see it: a GPU
  * without what the game draws with used to look like a missing disc or a crash (xg-4w3us). */
 static void explainGpuFailure(SDL_Window* window) {
@@ -509,7 +514,7 @@ int main(int argc, char** argv) {
     if (first == CD_SETUP_NONE) {
         if (!gpuInit(window)) {
             explainGpuFailure(window); /* (the setup screen, which would find the disc, draws with it too) */
-            return mainEnd(1);
+            return mainEnd(MAIN_EXPLAINED);
         }
         mainPhase = MAIN_GPU;
         if (!uiDiscSetup(region, UI_SETUP_NO_DISC, setupImage, sizeof setupImage)) {
@@ -535,7 +540,7 @@ int main(int argc, char** argv) {
     if (mainPhase < MAIN_GPU) {
         if (!gpuInit(window)) {
             explainGpuFailure(window);
-            return mainEnd(1);
+            return mainEnd(MAIN_EXPLAINED);
         }
         mainPhase = MAIN_GPU;
     }

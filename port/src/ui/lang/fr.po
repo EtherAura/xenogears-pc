@@ -10364,6 +10364,16 @@ msgstr ""
 "clavier), la seconde le port manette 2."
 
 #: port/src/ui/sections.cpp
+msgid ""
+"The controller you last pressed a button on is pad 1 (with the keyboard). "
+"While player 2 plays (Battling, versus battles), each pad keeps its "
+"controller."
+msgstr ""
+"La manette sur laquelle vous avez appuyé en dernier occupe le port manette "
+"1 (avec le clavier). Tant que le Joueur 2 joue (Battling, combats versus), "
+"chaque manette garde son port."
+
+#: port/src/ui/sections.cpp
 msgid "gamepad"
 msgstr "manette"
 

@@ -8,7 +8,9 @@ package io.github.etheraura.xgport;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Parcelable;
 import android.os.Process;
 import android.util.Log;
 
@@ -24,7 +26,7 @@ public class RestartActivity extends Activity {
             CrashReport.restarting(this, pid); // the kill is no crash (the next start's report)
             Process.killProcess(pid);
         }
-        Intent next = getIntent().getParcelableExtra(NEXT, Intent.class);
+        Intent next = intentExtra(getIntent(), NEXT);
         if (next == null) {
             next = new Intent(this, XgActivity.class);
         }
@@ -34,5 +36,15 @@ public class RestartActivity extends Activity {
         startActivity(next);
         finish();
         Runtime.getRuntime().exit(0);
+    }
+
+    /** An Intent extra, null when there is none or it is something else: the typed read from
+     *  Android 13, the untyped one with its type checked after on Android 11 and 12, which lack
+     *  the typed one. */
+    @SuppressWarnings("deprecation")
+    static Intent intentExtra(Intent from, String name) {
+        if (Build.VERSION.SDK_INT >= 33) return from.getParcelableExtra(name, Intent.class);
+        Parcelable extra = from.getParcelableExtra(name);
+        return extra instanceof Intent ? (Intent) extra : null;
     }
 }

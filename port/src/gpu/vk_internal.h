@@ -182,9 +182,10 @@ typedef struct {
     int sync2;     /* GVK_COMPAT_CORE, _KHR (VK_KHR_synchronization2) or _LEGACY */
     int rendering; /* GVK_COMPAT_CORE, _KHR (VK_KHR_dynamic_rendering) or _EMULATED */
     int spirv13;   /* shader modules said in SPIR-V 1.3 (spirv_compat.c) */
+    int terminate; /* no demotion to a helper invocation: each discard ends the invocation (spvCompatTerminate) */
 } GvkCompatPaths;
 /* The device made (before its functions are loaded) and how it takes them: 0 when the driver lacks a function
- * its extensions promise. All CORE and no SPIR-V 1.3: nothing is wrapped. */
+ * its extensions promise. All CORE, no SPIR-V 1.3 and the demotion: nothing is wrapped. */
 int gvkCompatBegin(VkDevice device, VkPhysicalDevice physical, const GvkCompatPaths* paths);
 void gvkCompatEnd(void); /* before vkDestroyDevice */
 int gvkCompatOn(void);
@@ -751,7 +752,7 @@ enum {
     VK_FAIL_SCENE = 1u << 6,      /* "scene": the scene effects' pipelines */
     VK_FAIL_DRAW = 1u << 7,       /* "draw": the plain native draw pipelines (nothing lower: the game ends) */
     VK_FAIL_PRESENT = 1u << 8,    /* "present": the presentation's pipeline (nothing lower: the game ends) */
-    VK_FAIL_UNSUITED = 1u << 9,   /* "unsuited": every device rated as one of 1.1 without the demotion (no device) */
+    VK_FAIL_UNSUITED = 1u << 9,   /* "unsuited": every device rated as one of 1.1 without R16_UINT storage images */
     VK_FAIL_LOST = 1u << 10,      /* "lost": the submit after the second picture reported lost (submitFrame) */
 };
 

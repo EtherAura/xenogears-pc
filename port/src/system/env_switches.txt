@@ -293,17 +293,20 @@ XG_VK_CRASH_IN_SETUP              test      flag   a crash (SIGSEGV) inside GPU 
 XG_VK_DEVICE                      player    text   the Vulkan device: its number, or part of its name (intel)
 XG_VK_DIRECT_COARSE               developer flag   overrides direct coarse scene draws (on by default on Radeon)
 XG_VK_DIRECT_PRIORITY             developer flag   overrides primitive-depth rejection in direct passes (on by default on Radeon)
-XG_VK_FAIL                        test      text   setup steps that act as though the driver refused them, comma separated: device, interlock, attachment, tile, ordered, hires, scene, draw, present (each fallback, or the end where none is lower); unsuited: every device as one of Vulkan 1.1 without the demotion (the player's message)
+XG_VK_FAIL                        test      text   setup steps that act as though the driver refused them, comma separated: device, interlock, attachment, tile, ordered, hires, scene, draw, present (each fallback, or the end where none is lower); unsuited: every device as one of Vulkan 1.1 without R16_UINT storage images (the player's message)
 XG_VK_FIFO                        developer flag   FIFO presentation (netplay sets it on Android)
+XG_VK_HIRES_O0                    developer flag   the hi-res copy's four plain fragment shaders unoptimised from the start (taken by themselves where a driver refuses the optimised ones, xg-10frl)
 XG_VK_HI_SHARED                   developer flag   shares rasterization between eligible native and wide high-resolution draws (on by default on Intel with fragment interlock)
 XG_VK_NATIVE_DIRECT               developer flag   overrides direct native VRAM and wide draws (on by default on Radeon)
 XG_VK_NO_COMPACT_HDR              developer flag   HDR presentation without the compact display strips (the full-size buffers, as before)
+XG_VK_NO_DEMOTE                   developer flag   the device taken as one without the demotion to a helper invocation: each shader's discard ends the invocation (vk_compat.c), as on a Vulkan 1.1 driver without VK_EXT_shader_demote_to_helper_invocation; with XG_VK_COMPAT=legacy, such a phone's whole way
 XG_VK_NO_DIRECT                   developer flag   keeps every eligible primitive on the ordered lists
 XG_VK_NO_INTERLOCK                developer flag   no fragment shader interlock
 XG_VK_NO_MEMORY_BUDGET            developer flag   no memory budget extension
 XG_VK_NO_SPARSE_WIDE              developer flag   the wide hi-res copy without sparse backing (one whole allocation, as before)
 XG_VK_NO_TILE_IMAGE               developer flag   no tile image extension
 XG_VK_PIPELINE_CACHE              developer path   the Vulkan pipelines' cache file (none: no cache and no file; unset: cache/vulkan-pipelines.bin in the save folder, no file in a headless run); the safe start's marker and record lie beside it
+XG_VK_ROBUST                      developer text   robust buffer and image access: 1 both on any GPU, 0 neither, buffer or image that one alone (unset: both on ARM's Mali driver, xg-c4lww)
 XG_VK_ROTATE                      developer int    pre-rotation forced, in degrees clockwise (its test)
 XG_VK_SAFE_START                  developer int    the safe start's level for this start whatever its marker and record say (0 the normal path, 1 safe, 2 safest); the record is left as it is
 XG_VK_STATS                       developer flag   a line per vblank with batches, passes, submissions and readbacks, and the totals
