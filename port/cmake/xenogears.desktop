@@ -7,3 +7,8 @@ Icon=xenogears
 Terminal=false
 Categories=Game;RolePlaying;
 StartupWMClass=xenogears
+Actions=setup;
+
+[Desktop Action setup]
+Name=Setup screen
+Exec=xenogears --setup

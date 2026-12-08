@@ -379,6 +379,20 @@ int main(int argc, char** argv) {
 #endif
     const char* savedDisc = settingsGet("disc");
     setup |= argc == 1 && (savedDisc == NULL || savedDisc[0] == 0) && cdSetupInteractive();
+    /* The Windows setup's "Setup screen at the next start" (system/release.h setup=): as --setup, once for each
+     * setup that asked, recorded in settings.ini as it opens. Not for the extras alone, nor in the process an engine
+     * hand-over from the setup screen starts (XG_STARTUP_DONE). */
+    const char* setupRequest = releaseSetupRequest();
+    if (argc == 1 && setupRequest[0] != 0 && !extras && !netplay && cdSetupInteractive() &&
+        !envFlagOf(SDL_getenv("XG_STARTUP_DONE"))) {
+        const char* seen = settingsGet("setup_request_seen");
+        if (seen == NULL || SDL_strcmp(seen, setupRequest) != 0) {
+            fprintf(stderr, "xenogears: the setup asked for the setup screen (%s)\n", setupRequest);
+            setup = 1;
+            settingsSet("setup_request_seen", setupRequest);
+            settingsSave();
+        }
+    }
     const char* disc = argc > 1 ? argv[1] : defaultDisc();
     int fromPlaylist = 0;
 #ifndef __ANDROID__

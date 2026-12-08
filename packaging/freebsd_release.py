@@ -16,7 +16,8 @@ The package installs under /usr/local:
   libexec/xenogears-pc/<us|jp>/xenogears.xgschema      each engine's state schema, under the name that engine
   libexec/xenogears-pc/<us|jp>/xenogears-enhanced.xgschema  looks for (port/src/system/stateportable.c)
   libexec/xenogears-pc/share/xenogears-pc/release.txt  bin/.. of both executables (port/src/system/release.h)
-  share/applications/xenogears.desktop                 the port's entry, starting xenogears-pc
+  share/applications/xenogears.desktop                 the port's entry, starting xenogears-pc (its setup
+                                                       screen action, xenogears-pc --setup)
   share/icons/hicolor/scalable/apps/xenogears.svg
   share/doc/xenogears-pc/                              the licences
 
@@ -91,13 +92,18 @@ def check_freebsd_elf(data: bytes, rel: str) -> None:
 
 
 def desktop_entry(data: bytes) -> bytes:
-    """The port's desktop entry, starting the launcher instead of an executable in bin/."""
+    """The port's desktop entry, starting the launcher instead of an executable in bin/: the game's Exec line
+    and each action's (the setup screen's, xenogears --setup), with their options."""
     text = data.decode("utf-8")
     lines = text.splitlines(keepends=True)
     execs = [i for i, line in enumerate(lines) if line.startswith("Exec=")]
-    if len(execs) != 1 or lines[execs[0]].rstrip("\n") != "Exec=xenogears":
-        raise ReleaseError(f"{linux_release.DESKTOP}: expected one Exec=xenogears line")
-    lines[execs[0]] = f"Exec={PACKAGE}\n"
+    commands = [lines[i].rstrip("\n") for i in execs]
+    if not commands or commands[0] != "Exec=xenogears" or any(
+            c != "Exec=xenogears" and not c.startswith("Exec=xenogears --") for c in commands):
+        raise ReleaseError(f"{linux_release.DESKTOP}: expected Exec lines that start xenogears, the first with no "
+                           "option")
+    for i in execs:
+        lines[i] = f"Exec={PACKAGE}" + lines[i][len("Exec=xenogears"):]
     return "".join(lines).encode()
 
 

@@ -23,6 +23,13 @@
 ; removes it when the component is unticked. The uninstaller removes
 ; portable.txt but never userdata.
 ;
+; The setup screen at the next start (the Setup screen component, off): the
+; game opens its setup screen once more, as on a first run, without the player
+; deleting settings.ini or moving the disc images. The setup adds
+; setup=<the time it ran> to release.txt, which every setup writes anew, and the
+; game opens the screen once for each such time (port/src/system/release.h;
+; settings.ini setup_request_seen). A silent setup (an update) never ticks it.
+;
 ; One executable, xenogears.exe, holds both engines, with one Start menu
 ; shortcut; the engine is chosen in the game. Earlier releases had an
 ; executable for each engine. Installed over such a copy, this setup removes
@@ -74,7 +81,7 @@ VIAddVersionKey "LegalCopyright" "GNU GPL v3 or later (COPYING.txt)"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "@LICENSE_FILE@"
 !define MUI_COMPONENTSPAGE_NODESC
-!define MUI_COMPONENTSPAGE_TEXT_TOP "A portable copy keeps its settings, memory cards and save states in a userdata folder beside the game instead of in your user profile."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "Portable keeps settings, memory cards and save states in a userdata folder beside the game instead of in your user profile. Setup screen opens the game's setup (discs, languages, engine) again at its next start."
 !define MUI_PAGE_CUSTOMFUNCTION_PRE KeepPortable
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE PortableFolder
 !insertmacro MUI_PAGE_COMPONENTS
@@ -196,6 +203,16 @@ Section "-NotPortable"
   ${AndIfNot} ${SectionIsSelected} ${SecPortable}
     Delete "$INSTDIR\portable.txt"
   ${EndIf}
+SectionEnd
+
+; The game's setup screen at its next start: this setup's time, which the game opens it once for, added to the
+; release.txt the -Install section has just written.
+Section /o "Setup screen at the next start" SecSetupScreen
+  ${GetTime} "" "L" $0 $1 $2 $3 $4 $5 $6
+  FileOpen $7 "$INSTDIR\release.txt" a
+  FileSeek $7 0 END
+  FileWrite $7 "setup=$2$1$0$4$5$6$\n"
+  FileClose $7
 SectionEnd
 
 ; The components page: ticked when the folder proposed (the installed copy's) is a portable one.

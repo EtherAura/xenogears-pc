@@ -21,7 +21,8 @@ static struct {
     char version[16];
     ReleaseKind kind;
     char path[1024];
-    char why[96]; /* a development build's reason, for the log */
+    char why[96];   /* a development build's reason, for the log */
+    char setup[32]; /* setup=: the setup screen at the next start (release.h) */
 } rel;
 
 const char* releaseKindName(ReleaseKind kind) {
@@ -170,6 +171,25 @@ int releaseParse(const char* text, char* version, size_t size, ReleaseKind* kind
     return 1;
 }
 
+void releaseParseSetupRequest(const char* text, char* out, size_t size) {
+    if (size == 0) return;
+    out[0] = '\0';
+    if (text == NULL) return;
+    size_t length = strlen(text);
+    if (length >= RELEASE_FILE_MAX) return;
+    char copy[RELEASE_FILE_MAX];
+    memcpy(copy, text, length + 1);
+    for (char* line = copy; line != NULL;) {
+        char* next = strchr(line, '\n');
+        if (next != NULL) *next++ = '\0';
+        char *key, *value;
+        if (splitLine(line, &key, &value) && strcmp(key, "setup") == 0) {
+            snprintf(out, size, "%s", strlen(value) < size ? value : "");
+        }
+        line = next;
+    }
+}
+
 #ifndef __ANDROID__
 /* Where this copy's release file is: XG_RELEASE_FILE, or beside the executable as release.h says. */
 static void filePath(char* out, size_t size) {
@@ -229,6 +249,9 @@ static void load(void) {
         !releaseParse(text, rel.version, sizeof rel.version, &rel.kind)) {
         snprintf(rel.why, sizeof rel.why, "its release file names no release");
     }
+    if (size < RELEASE_FILE_MAX && memchr(text, '\0', size) == NULL) {
+        releaseParseSetupRequest(text, rel.setup, sizeof rel.setup);
+    }
     SDL_free(text);
 #endif
 }
@@ -246,6 +269,11 @@ ReleaseKind releaseKind(void) {
 const char* releaseFilePath(void) {
     load();
     return rel.path;
+}
+
+const char* releaseSetupRequest(void) {
+    load();
+    return rel.setup;
 }
 
 void releaseForget(void) {

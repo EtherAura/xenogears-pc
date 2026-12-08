@@ -38,7 +38,13 @@
  *   kind=tarball
  *
  * and release=, when given, is the version, with version= its legacy form
- * (releaseLegacyVersion) or the file names no release. */
+ * (releaseLegacyVersion) or the file names no release.
+ *
+ * The Windows setup adds setup=<the time it ran> when the player ticked its
+ * "Setup screen at the next start": the game then opens its setup screen once
+ * (main.c, settings.ini setup_request_seen). Every setup writes the file anew,
+ * so the request lasts until the next one, and an update (a silent setup)
+ * never makes it. */
 
 #include <stddef.h>
 
@@ -64,6 +70,11 @@ const char* releaseVersion(void);
 ReleaseKind releaseKind(void);
 /* The file read (or looked for), for messages; "" on Android. */
 const char* releaseFilePath(void);
+/* The setup's request to open the setup screen at the next start: its setup= (at most 31 characters), or "" for
+ * none. Read from the release file whether or not it names a release. */
+const char* releaseSetupRequest(void);
+/* A release file's setup=, the last one (at most size - 1 characters, else none); "" when it has none. */
+void releaseParseSetupRequest(const char* text, char* out, size_t size);
 /* The word release.txt spells it with ("tarball"; "dev" for a development build). The menu has the
  * titles for people (port/src/ui/sections.cpp, translated). */
 const char* releaseKindName(ReleaseKind kind);

@@ -28,7 +28,7 @@ Yes, you can play all of Disc 2. Its story and pacing follow the retail PlayStat
 
 Use your own disc dumps in `.cue` and `.bin` format. Keep each `.cue` beside the `.bin` it names and select the folder with both discs at first launch. Downloads newer than v2026.12.06.0 also read a `.iso` or `.img` image. A 2048-byte `.iso` keeps only part of each movie's sound: the port fills the short gaps, and a `.cue`/`.bin` dump plays all of it. Start with the supported US or Japanese release for your build. The install guide lists the regions available in each download. An optional 512 KB PlayStation BIOS supplies the font for save names and some scrolling text. [Install guide](https://exodus.agartha.digital/install/)
 
-If setup has trouble finding a disc, check that the `.cue` names the `.bin` beside it. To pick a different image after setup, open **F1 → System → Discs and BIOS**. The gamepad’s Guide button and the Android touch pad’s menu button also open the settings. [First start](building.md#first-start)
+If setup has trouble finding a disc, check that the `.cue` names the `.bin` beside it. To pick a different image after setup, open **F1 → System → Discs and BIOS**. To go through the setup screen again, tick **Setup screen at the next start** in the Windows setup, or on Linux and FreeBSD right-click the game in your applications menu and choose **Setup screen**. Starting the game with `--setup` opens it too. The gamepad’s Guide button and the Android touch pad’s menu button also open the settings. [First start](building.md#first-start)
 
 ## Will it run on my device?
 

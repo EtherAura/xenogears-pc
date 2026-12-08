@@ -4,6 +4,7 @@
  * of later versions, and a day release's release= with its legacy version=;
  * files that name no release (no kind, an unknown one, dev, a bad version, a
  * version= that is not release='s legacy form) read as a development build;
+ * the Windows setup's setup= (the setup screen at the next start);
  * then this process's own release from a file named by XG_RELEASE_FILE, and the
  * save state header's version taken from it (statefile.c, with no
  * XG_APP_VERSION). */
@@ -134,6 +135,26 @@ int main(void) {
         CHECK(small[0] == '\0' && k == RELEASE_DEV);
     }
 
+    /* The setup's request for the setup screen at the next start (setup=): the last one, any release or none. */
+    {
+        char s[32] = "x";
+        releaseParseSetupRequest("version=2026.12.07.0\nkind=setup\nsetup=20261207172101\n", s, sizeof s);
+        CHECK(strcmp(s, "20261207172101") == 0);
+        releaseParseSetupRequest("setup = a \r\nsetup=b\r\n", s, sizeof s);
+        CHECK(strcmp(s, "b") == 0);
+        releaseParseSetupRequest("version=2026.12.07.0\nkind=setup\n", s, sizeof s);
+        CHECK(s[0] == '\0');
+        releaseParseSetupRequest("#setup=1\nsetup=\n", s, sizeof s);
+        CHECK(s[0] == '\0');
+        releaseParseSetupRequest(NULL, s, sizeof s);
+        CHECK(s[0] == '\0');
+        char small[4] = "x";
+        releaseParseSetupRequest("setup=1234\n", small, sizeof small); /* too long for out: none */
+        CHECK(small[0] == '\0');
+        releaseParseSetupRequest("setup=123\n", small, sizeof small);
+        CHECK(strcmp(small, "123") == 0);
+    }
+
     /* Kinds. */
     CHECK(strcmp(releaseKindName(RELEASE_DEV), "dev") == 0);
     CHECK(strcmp(releaseKindName(RELEASE_ANDROID), "android") == 0);
@@ -148,7 +169,7 @@ int main(void) {
 
     /* This process's release: the file XG_RELEASE_FILE names (the working folder is the test's own). */
     const char* path = "releasetest-release.txt";
-    const char* text = "# xenogears-pc\nversion=2026.11.26\nkind=tarball\n";
+    const char* text = "# xenogears-pc\nversion=2026.11.26\nkind=tarball\nsetup=20261207172101\n";
     SDL_IOStream* io = SDL_IOFromFile(path, "wb");
     CHECK(io != NULL && SDL_WriteIO(io, text, strlen(text)) == strlen(text));
     if (io != NULL) SDL_CloseIO(io);
@@ -157,8 +178,16 @@ int main(void) {
     CHECK(strcmp(releaseVersion(), "2026.11.26") == 0);
     CHECK(releaseKind() == RELEASE_TARBALL);
     CHECK(strcmp(releaseFilePath(), path) == 0);
+    CHECK(strcmp(releaseSetupRequest(), "20261207172101") == 0);
     CHECK(strcmp(stateAppVersion(), "2026.11.26") == 0);
     releaseLog();
+    /* A file that names no release still carries the request. */
+    const char* bare = "setup=20261207172102\n";
+    io = SDL_IOFromFile(path, "wb");
+    CHECK(io != NULL && SDL_WriteIO(io, bare, strlen(bare)) == strlen(bare));
+    if (io != NULL) SDL_CloseIO(io);
+    releaseForget();
+    CHECK(releaseKind() == RELEASE_DEV && strcmp(releaseSetupRequest(), "20261207172102") == 0);
     remove(path);
 
     if (failures) {
