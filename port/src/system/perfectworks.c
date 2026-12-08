@@ -171,6 +171,18 @@ int perfectWorksFixesSetting(void) {
     return fixesOn;
 }
 
+int perfectWorksOriginalWords(void) {
+    return settingsBool("perfect_works_original_words", 0);
+}
+
+void perfectWorksSetOriginalWords(int on) {
+    settingsDescribe("perfect_works_original_words", "perfect_works_original_words: a Perfect Works Build disc's word "
+                                                     "pictures as the original release has them, from your unpatched "
+                                                     "US disc (1), or as PW redrew them (0, default)");
+    settingsSetInt("perfect_works_original_words", on != 0);
+    settingsSave();
+}
+
 void perfectWorksSetFixes(int on) {
     settingsDescribe("perfect_works_fixes", "Perfect Works' defects as its documents describe them (0: as it ships)");
     settingsSetInt("perfect_works_fixes", on != 0);

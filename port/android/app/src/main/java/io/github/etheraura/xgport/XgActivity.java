@@ -43,9 +43,11 @@
 // runs at 60, or at 120 showing each picture twice, instead of pacing 60
 // pictures into 90.
 //
-// After a crash or an ANR (xg-wm72t), the next start shows a report first, before SDL: the device,
-// the crash and the end of the game's log, for the player to copy or share (CrashReport,
-// CrashReportActivity, onCreate).
+// After a crash or an ANR (xg-wm72t), or a start that failed or was killed on the screen
+// (xg-kj77p), the next start shows a report first, before SDL: the device, the crash and the end
+// of the game's log, for the player to copy or share (CrashReport, CrashReportActivity, onCreate).
+// The launcher icon's Report a problem (published at each start: CrashReport.publishShortcut)
+// shows the report itself, crash or none, without this activity.
 //
 // A test's options, in every build: the lines KEY=VALUE (XG_* options) of xenogears.env in the
 // app's own folder, which no other app can write (port/android/loader/xgloader.c):
@@ -147,6 +149,7 @@ public class XgActivity extends SDLActivity {
         // report's Start the game starts this activity anew, in a new process. No report owed: the
         // start goes on as before.
         CrashReport.keepJavaCrashes(this);
+        CrashReport.publishShortcut(this); // before anything that can fail (the native game)
         if (offersCrashReport() && CrashReportActivity.offer(this)) {
             finish();
             System.exit(0);
@@ -320,37 +323,6 @@ public class XgActivity extends SDLActivity {
     private static boolean isImageName(String lower) {
         return lower.endsWith(".bin") || lower.endsWith(".iso") || lower.endsWith(".img") || lower.endsWith(".chd")
                || lower.endsWith(".pbp");
-    }
-
-    /** As scan, from a folder the app reads directly (tests: its own storage). */
-    private void scanFiles(File folder, String prefix, int depth, ArrayList<String> args, FoundBios found) {
-        File[] files = folder.listFiles();
-        for (int i = 0; files != null && i < files.length; i++) {
-            File f = files[i];
-            if (f.isDirectory()) {
-                if (depth < 1) {
-                    scanFiles(f, prefix + f.getName() + "/", depth + 1, args, found);
-                }
-                continue;
-            }
-            String lower = f.getName().toLowerCase(Locale.ROOT);
-            boolean image = isImageName(lower) && f.length() >= 100_000_000L;
-            boolean bios = lower.endsWith(".bin") && f.length() == BIOS_SIZE;
-            if (bios && found.name == null) {
-                found.file = f;
-                found.name = prefix + f.getName();
-            }
-            if (!image || args == null) {
-                continue;
-            }
-            try {
-                ParcelFileDescriptor pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
-                args.add("--image");
-                args.add(pfd.detachFd() + ":" + prefix + f.getName());
-            } catch (Exception e) {
-                Log.w(TAG, "discs: " + f + ": " + e);
-            }
-        }
     }
 
     // ---- the BIOS image ---------------------------------------------------------------
@@ -1127,46 +1099,120 @@ public class XgActivity extends SDLActivity {
         return null;
     }
 
-    /** Images (.bin, .iso, .img of 100 MB or more) in the folder and one folder down, as
-     *  "--image fd:name" arguments (none opened when args is null), and the first BIOS image (a
-     *  512 KB .bin) into found. */
+    /** A file or folder the scans pass over (xg-hmz8c, GitHub #16): a hidden one, as Android's own
+     *  copies are named: a file in the trash (".trashed-TIME-NAME", kept 30 days in the folder it was
+     *  deleted from) or one still being written (".pending-TIME-NAME"), and folders such as
+     *  ".thumbnails". Either could otherwise be taken for the disc and survives a reinstall. */
+    private static boolean hidden(String name) {
+        return name == null || name.isEmpty() || name.charAt(0) == '.';
+    }
+
+    /** A folder's entries in the order the scans read them: by name, so the same folder gives the same
+     *  disc at every start (the Storage Access Framework's listing has no order of its own, and the
+     *  loader keeps the first whole copy of each disc). */
+    private static final java.util.Comparator<String> BY_NAME =
+        java.util.Comparator.comparing((String s) -> s.toLowerCase(Locale.ROOT)).thenComparing(s -> s);
+
+    /** As scan, from a folder the app reads directly (tests: its own storage). */
+    private void scanFiles(File folder, String prefix, int depth, ArrayList<String> args, FoundBios found) {
+        File[] files = folder.listFiles();
+        if (files == null) return;
+        java.util.Arrays.sort(files, (a, b) -> BY_NAME.compare(a.getName(), b.getName()));
+        for (File f : files) {
+            if (hidden(f.getName())) {
+                continue;
+            }
+            if (f.isDirectory()) {
+                if (depth < 1) {
+                    scanFiles(f, prefix + f.getName() + "/", depth + 1, args, found);
+                }
+                continue;
+            }
+            String lower = f.getName().toLowerCase(Locale.ROOT);
+            boolean image = isImageName(lower) && f.length() >= 100_000_000L;
+            boolean bios = lower.endsWith(".bin") && f.length() == BIOS_SIZE;
+            if (bios && found.name == null) {
+                found.file = f;
+                found.name = prefix + f.getName();
+            }
+            if (!image || args == null) {
+                continue;
+            }
+            try {
+                ParcelFileDescriptor pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+                args.add("--image");
+                args.add(pfd.detachFd() + ":" + prefix + f.getName());
+            } catch (Exception e) {
+                Log.w(TAG, "discs: " + f + ": " + e);
+            }
+        }
+    }
+
+    /** A row of a folder's listing (scan). */
+    private static final class Row {
+        final String id, name, mime;
+        final long size;
+
+        Row(String id, String name, String mime, long size) {
+            this.id = id;
+            this.name = name;
+            this.mime = mime;
+            this.size = size;
+        }
+    }
+
+    /** Images (.bin, .iso, .img, .chd, .pbp of 100 MB or more) in the folder and one folder down, by
+     *  name and leaving out hidden files and folders, as "--image fd:name" arguments (none opened when
+     *  args is null), and the first BIOS image (a 512 KB .bin) into found. */
     private void scan(ContentResolver cr, Uri tree, String docId, String prefix, int depth, ArrayList<String> args,
                       FoundBios found) {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
         String[] columns = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
                             Document.COLUMN_SIZE};
+        ArrayList<Row> rows = new ArrayList<>();
         try (Cursor c = cr.query(children, columns, null, null, null)) {
             while (c != null && c.moveToNext()) {
-                String id = c.getString(0);
                 String name = c.getString(1);
-                String mime = c.getString(2);
-                long size = c.isNull(3) ? 0 : c.getLong(3);
-                if (Document.MIME_TYPE_DIR.equals(mime)) {
-                    if (depth < 1) {
-                        scan(cr, tree, id, prefix + name + "/", depth + 1, args, found);
+                if (hidden(name)) {
+                    if (args != null && isImageName(name.toLowerCase(Locale.ROOT))) {
+                        Log.i(TAG, "disc folder: " + prefix + name + " left out (a hidden file)");
                     }
                     continue;
                 }
-                String lower = name.toLowerCase(Locale.ROOT);
-                boolean image = isImageName(lower) && size >= 100_000_000L;
-                boolean bios = lower.endsWith(".bin") && size == BIOS_SIZE;
+                rows.add(new Row(c.getString(0), name, c.getString(2), c.isNull(3) ? 0 : c.getLong(3)));
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "disc folder: " + e);
+        }
+        rows.sort((a, b) -> BY_NAME.compare(a.name, b.name));
+        for (Row row : rows) {
+            try {
+                if (Document.MIME_TYPE_DIR.equals(row.mime)) {
+                    if (depth < 1) {
+                        scan(cr, tree, row.id, prefix + row.name + "/", depth + 1, args, found);
+                    }
+                    continue;
+                }
+                String lower = row.name.toLowerCase(Locale.ROOT);
+                boolean image = isImageName(lower) && row.size >= 100_000_000L;
+                boolean bios = lower.endsWith(".bin") && row.size == BIOS_SIZE;
                 if (bios && found.name == null) {
-                    found.doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
-                    found.name = prefix + name;
+                    found.doc = DocumentsContract.buildDocumentUriUsingTree(tree, row.id);
+                    found.name = prefix + row.name;
                 }
                 if (!image || args == null) {
                     continue;
                 }
-                ParcelFileDescriptor pfd = cr.openFileDescriptor(DocumentsContract.buildDocumentUriUsingTree(tree, id),
+                ParcelFileDescriptor pfd = cr.openFileDescriptor(DocumentsContract.buildDocumentUriUsingTree(tree, row.id),
                                                                  "r");
                 if (pfd == null) {
                     continue;
                 }
                 args.add("--image");
-                args.add(pfd.detachFd() + ":" + prefix + name);
+                args.add(pfd.detachFd() + ":" + prefix + row.name);
+            } catch (Exception e) {
+                Log.w(TAG, "disc folder: " + prefix + row.name + ": " + e);
             }
-        } catch (Exception e) {
-            Log.w(TAG, "disc folder: " + e);
         }
     }
 }

@@ -39,14 +39,16 @@ body:
     id: system
     attributes:
       label: System, GPU and driver
-      placeholder: "Fedora 42, Radeon RX 7800 XT, Mesa 25.1"
+      description: On Android, the phone or tablet and its Android version.
+      placeholder: "Fedora 42, Radeon RX 7800 XT, Mesa 25.1 (or: Pixel 9, Android 16)"
     validations:
       required: true
   - type: input
     id: commit
     attributes:
-      label: The commit you built
-      placeholder: "451de04"
+      label: Version
+      description: The release you run (F1 > About; on Android also Settings > Apps > the app), or the commit you built.
+      placeholder: "the release's number, or a commit such as 451de04"
     validations:
       required: true
   - type: textarea
@@ -58,5 +60,8 @@ body:
     id: log
     attributes:
       label: Output
-      description: What the terminal printed, or the end of the build log.
+      description: >-
+        What the terminal printed, or the end of the build log. On Android: the crash report the app
+        shows at the start after a crash, or, at any time, touch and hold the app's icon and choose
+        Report a problem; then Copy and paste it here.
       render: text

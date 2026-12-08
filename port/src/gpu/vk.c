@@ -241,6 +241,7 @@ void quitShutdown(int gpu) __attribute__((weak));
 void deviceLost(void) {
     if (!__atomic_exchange_n(&vk.lost, 1, __ATOMIC_ACQ_REL)) {
         gpuLog("vulkan: the graphics device was lost (a driver reset or a GPU fault); the game ends");
+        safeStartLost(); /* lost in a start's first pictures: the next start a safe one (xg-c4lww) */
     }
     if (vk.closing || SDL_GetCurrentThreadID() != vk.thread) {
         return;
@@ -288,7 +289,9 @@ void vkFailed(VkResult r, const char* call, const char* file, int line) {
  * XG_VK_FAIL=device,interlock,attachment,tile,ordered,hires,scene,draw,present (a test switch) acts each
  * named step out as a refusal (VK_ERROR_INITIALIZATION_FAILED for the device, VK_ERROR_OUT_OF_DEVICE_MEMORY
  * otherwise, as drivers report a compiler's failure), so that every fallback runs. XG_VK_FAIL=unsuited rates every
- * device as one of Vulkan 1.1 without the demotion its shaders need: no device, and the player's message (xg-4w3us). */
+ * device as one of Vulkan 1.1 without the demotion its shaders need: no device, and the player's message (xg-4w3us).
+ * XG_VK_FAIL=lost reports the device lost at the submit after the second picture (submitFrame), as a Mali-G715 did
+ * (xg-c4lww): the game ends, and the next start is a safe one (vk_safestart.c safeStartLost). */
 static _Thread_local Making making;
 
 Making makingBegin(unsigned step, int optional) {
@@ -339,7 +342,7 @@ static void failTestParse(void) {
         {"device", VK_FAIL_DEVICE}, {"interlock", VK_FAIL_INTERLOCK}, {"attachment", VK_FAIL_ATTACHMENT},
         {"tile", VK_FAIL_TILE},     {"ordered", VK_FAIL_ORDERED},     {"hires", VK_FAIL_HIRES},
         {"scene", VK_FAIL_SCENE},   {"draw", VK_FAIL_DRAW},           {"present", VK_FAIL_PRESENT},
-        {"unsuited", VK_FAIL_UNSUITED},
+        {"unsuited", VK_FAIL_UNSUITED}, {"lost", VK_FAIL_LOST},
     };
     vk.failTest = 0;
     const char* text = envTestText("XG_VK_FAIL");
@@ -2713,7 +2716,13 @@ void submitFrame(const VkSemaphore* wait, const VkSemaphore* signal) {
     si.pCommandBuffers = &f->cmd;
     si.signalSemaphoreCount = signal != NULL;
     si.pSignalSemaphores = signal;
-    VK_CHECK(vkQueueSubmit(vk.queue, 1, &si, f->fence));
+    VkResult submitted = vkQueueSubmit(vk.queue, 1, &si, f->fence);
+    /* XG_VK_FAIL=lost: the submit after the second picture is reported lost, as the Pixel 9 and 10a's
+     * Mali-G715 report theirs (xg-c4lww); the work itself was submitted, so the shutdown's waits end. */
+    if (submitted == VK_SUCCESS && (vk.failTest & VK_FAIL_LOST) && safeStartPictures() >= 2) {
+        submitted = VK_ERROR_DEVICE_LOST;
+    }
+    VK_CHECK(submitted);
     vk.statSubmits++;
     f->recording = 0;
     f->submitted = 1;

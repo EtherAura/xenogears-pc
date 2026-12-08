@@ -14,6 +14,7 @@ typedef struct {
     const char* language; /* a known translation's: its text's language (a caption track's code: fr, de, ..., en for an
                            * undub of the English text), which the game's text and subtitles follow (gametext.h) */
     int modPlays;      /* that mod changes how the game plays, not only its text: netplay needs the same disc */
+    int release;       /* the release's own disc, unpatched: its file and directory tables (verify.c releaseIndex) */
 } CdImageInfo;
 /* Read-only identity and file-table checks on an independently opened image.
  * Empty second paths are allowed. Neither function changes the drive/settings. */
@@ -29,6 +30,8 @@ int cdImageSibling(const char* path, char* out, size_t size);
  * case) where it has none; the first in name order that cdVerifyImage
  * accepts. 1 and its path in `out`, else 0. */
 int cdFindImageBeside(const char* image, const char* region, int disc, char* out, size_t size);
+/* The same, the release's own disc only (CdImageInfo.release): no mod's, known or not. */
+int cdFindReleaseBeside(const char* image, const char* region, int disc, char* out, size_t size);
 /* Why a single image file (not a cue sheet) that cdVerifyImage refused is of no
  * use, told from its contents, for a message that names it (main.c). Quiet:
  * it prints nothing. */

@@ -74,4 +74,9 @@ int pcPerfectWorksFixes(void);
  * data was read from the disc, else 0 and out is left alone. */
 int pcPerfectWorksData(int feature, void* out, int size);
 
+/* The game's decompression of a sprite table with words drawn as pictures (game/main/lzss.c mallocAndDecompress):
+ * on a PW disc with the original words chosen, that table with the release's words (port/src/system/wordpictures.c),
+ * in the game's heap; NULL: decompress the disc's as it is. */
+unsigned char* pcWordPicturesMember(void* src, int flags);
+
 #endif /* PC_PERFECTWORKS_H */

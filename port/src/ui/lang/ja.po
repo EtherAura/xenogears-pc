@@ -12572,6 +12572,27 @@ msgstr "Perfect Works"
 msgid "Perfect Works fixes"
 msgstr "Perfect Works の修正"
 
+#: port/src/ui/options.cpp
+msgid "Original word pictures"
+msgstr "元の文字画像"
+
+#: port/src/ui/options.cpp
+msgid ""
+"The words the menus and battles draw as pictures (New Game, Deathblows...) "
+"as the original release has them, read from your unpatched US disc beside "
+"these discs, instead of as Perfect Works redrew them. A menu or battle shows "
+"them the next time it opens."
+msgstr ""
+"メニューと戦闘が画像で描く文字（New Game、Deathblows…）を、Perfect Works "
+"が描き直したものでなく元のリリースのものにします。これらのディスクの隣にある、パッチを当てていない US "
+"版ディスクから読み込みます。メニューや戦闘は次に開いたときに表示します。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your unpatched US disc was not found beside these discs: Perfect Works' "
+"words stay."
+msgstr "これらのディスクの隣に、パッチを当てていない US 版ディスクが見つかりません。Perfect Works の文字のままです。"
+
 #: port/src/ui/sections.cpp
 msgid "bug fixes"
 msgstr "バグ修正"

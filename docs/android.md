@@ -39,7 +39,10 @@ Each release has two APKs. Phones and tablets take the one whose name has
 4. Start the app. The first time, the system's folder picker asks for the
    folder that holds your disc images. They are read where they are (also
    from one folder down, as a folder per disc), nothing is copied, and the
-   app keeps access to that folder. A PlayStation BIOS image (a 512 KB
+   app keeps access to that folder. Hidden files (names that start with a
+   dot, such as the copies Android keeps of deleted files) are left out, and
+   when the folder holds two copies of a disc, the first whole one by name is
+   used. A PlayStation BIOS image (a 512 KB
    `.bin`) in the same folder is used too: its font draws the chapter names
    of your saves on the memory card screens. Without one, the app asks for
    one at the start; System > Discs and BIOS chooses another file, the
@@ -115,3 +118,7 @@ The next time you start it, the app shows a crash report before the game: your
 device, what went wrong and the end of the game's log. Nothing is sent by
 itself: **Copy** or **Share** the report and attach it to your
 [issue](https://github.com/EtherAura/xenogears-pc/issues).
+
+If no report appears, or the game closes at every start, touch and hold the
+app's icon and choose **Report a problem**: it shows how the app last closed
+and the game's newest log, whether or not anything crashed.

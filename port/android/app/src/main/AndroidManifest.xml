@@ -80,7 +80,9 @@
         <!-- The crash report (CrashReportActivity.java, xg-wm72t): XgActivity starts it after a
              crash, before SDL and the game, and ends its own process; this one runs in a process
              of its own and loads no native library. Its own task, kept in the recent apps while
-             the player copies the report elsewhere and comes back. -->
+             the player copies the report elsewhere and comes back. The launcher icon's shortcut
+             starts it too (CrashReport.publishShortcut): not exported, as a shortcut starts its
+             own app's activities as that app. -->
         <activity android:name=".CrashReportActivity"
             android:process=":report"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"

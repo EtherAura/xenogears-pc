@@ -104,6 +104,7 @@ int main(int argc, char** argv) {
         CHECK(info[0].disc == 1 + (i & 1) && info[0].entries == 1 && info[0].sectors == 80);
         CHECK(!strcmp(info[0].region, i < 2 ? "US" : "JP"));
         CHECK(!strcmp(info[0].exe, info[0].boot)); /* the release boots the game's executable */
+        CHECK(!info[0].release); /* not the release's file table */
     }
     /* The tables the game executable embeds (cdReadExeTables, cd/boot.c): none without the file in the ISO root,
      * then its +0x804 and +0x8804, read through the root's record for the boot file. */
@@ -374,6 +375,8 @@ int main(int argc, char** argv) {
     }
     CHECK(cdFindImageBeside(game, "US", 1, found, sizeof found) && !strcmp(found, game));
     CHECK(!cdFindImageBeside(game, "US", 2, found, sizeof found));
+    /* The release's own disc only: a table not the release's is no use as one (system/wordpictures.c). */
+    CHECK(!cdFindReleaseBeside(game, "US", 1, found, sizeof found));
     CHECK(!cdFindImageBeside("", "JP", 1, found, sizeof found) && !cdFindImageBeside(NULL, "JP", 1, found, sizeof found));
     /* An image picked as an open file (Android: /proc/self/fd/N) has no folder to search: walking
      * /proc/self (its root is /) never ended (xg-upqh). */
@@ -381,15 +384,21 @@ int main(int argc, char** argv) {
     /* Optional compatibility check with player-provided Atelier 1.1 images, Perfect Works 0.11.4 full presets
      * given as pw:<path> (xg-g0ra.7), 737's Chinese J2C 1.21 images as j2c:<path>, Megera's Russian discs as
      * ru:<path> and Atelier's undub of the US discs as undub:<path>: read as text sources and named, and game discs
-     * too, whose data plays on the port's code (xg-mrj.4.9). */
+     * too, whose data plays on the port's code (xg-mrj.4.9). The release's own discs as release:<path>, and any
+     * other disc as other:<path> (a mod no table names: Perfect Works' story preset), which is not the release. */
     for (int i = 2; i < argc; i++) {
+        if (!strncmp(argv[i], "release:", 8) || !strncmp(argv[i], "other:", 6)) {
+            int release = argv[i][0] == 'r';
+            CHECK(cdVerifyImage(argv[i] + (release ? 8 : 6), &info[0], why, sizeof why) && info[0].release == release);
+            continue;
+        }
         if (!strncmp(argv[i], "ru:", 3)) {
             CHECK(textIndex(argv[i] + 3, &info[0], why, sizeof why) && info[0].megeraRussian &&
                   !strcmp(info[0].region, "US") && !info[0].atelierFrench && !info[0].perfectWorks);
             /* Its executable keeps the file table the game reads through (the sectors' is the release's) */
             CHECK(cdVerifyImage(argv[i] + 3, &info[0], why, sizeof why) && info[0].megeraRussian &&
                   !strcmp(info[0].exe, "XENOGEAR.EXE") && info[0].mod != NULL && !info[0].modPlays &&
-                  info[0].language != NULL && !strcmp(info[0].language, "ru"));
+                  info[0].language != NULL && !strcmp(info[0].language, "ru") && !info[0].release);
             uint8_t* table = malloc(CD_FILE_TABLE_BYTES);
             uint8_t* index = malloc(CD_FILE_TABLE_BYTES + CD_DIRECTORY_BYTES);
             uint8_t dirs[CD_EXE_DIRECTORY_BYTES];
@@ -412,7 +421,7 @@ int main(int argc, char** argv) {
                : undub ? info[0].mod != NULL && strstr(info[0].mod, "undub") && !info[0].atelierFrench &&
                              !info[0].perfectWorks
                        : info[0].atelierFrench));
-        CHECK(info[0].mod != NULL);
+        CHECK(info[0].mod != NULL && !info[0].release);
         CHECK(cdVerifyImage(path, &info[0], why, sizeof why) && info[0].mod != NULL &&
               (pw ? info[0].perfectWorks : j2c ? info[0].j2cChinese : undub ? !info[0].atelierFrench
                                                                              : info[0].atelierFrench));

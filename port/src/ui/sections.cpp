@@ -2636,6 +2636,8 @@ void gameplaySection() {
                  parts.c_str());
         }
         opt::specRow("perfect_works_fixes");
+        if (opt::specRow("perfect_works_original_words") && perfectWorksOriginalWords() && !pcWordPicturesRelease())
+            hint("Your unpatched US disc was not found beside these discs: Perfect Works' words stay.");
     }
     opt::specRow("deus_camera_fix");
     opt::endPage();

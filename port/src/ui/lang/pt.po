@@ -13621,6 +13621,30 @@ msgstr "Perfect Works"
 msgid "Perfect Works fixes"
 msgstr "Correções do Perfect Works"
 
+#: port/src/ui/options.cpp
+msgid "Original word pictures"
+msgstr "Imagens de palavras originais"
+
+#: port/src/ui/options.cpp
+msgid ""
+"The words the menus and battles draw as pictures (New Game, Deathblows...) "
+"as the original release has them, read from your unpatched US disc beside "
+"these discs, instead of as Perfect Works redrew them. A menu or battle shows "
+"them the next time it opens."
+msgstr ""
+"As palavras que os menus e os combates desenham como imagens (New Game, "
+"Deathblows...) tal como a versão original as tem, lidas do seu disco "
+"americano sem patch ao lado destes discos, em vez de como o Perfect Works as "
+"redesenhou. Um menu ou um combate mostra-as da próxima vez que abrir."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your unpatched US disc was not found beside these discs: Perfect Works' "
+"words stay."
+msgstr ""
+"O seu disco americano sem patch não foi encontrado ao lado destes discos: as "
+"palavras do Perfect Works mantêm-se."
+
 #: port/src/ui/sections.cpp
 msgid "bug fixes"
 msgstr "correções de erros"

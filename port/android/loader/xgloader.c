@@ -77,7 +77,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/system_properties.h>
 #include <sys/uio.h>
 #include <time.h>
@@ -509,8 +511,10 @@ static int bootName(const Source* src, char* out, size_t size) {
 
 typedef struct {
     char path[64];
-    int region; /* 0 US, 1 JP */
-    int disc;   /* 1, 2 */
+    char name[96]; /* as the folder names it (the log's) */
+    int region;    /* 0 US, 1 JP */
+    int disc;      /* 1, 2 */
+    int cut;       /* shorter than its volume descriptor says (wholeness) */
 } Image;
 
 static Image images[8];
@@ -525,6 +529,24 @@ static void rememberName(const char* arg) {
     if (name == NULL || name[1] == '\0') return;
     snprintf(key, sizeof key, "XG_ANDROID_NAME_%d", atoi(arg));
     setenv(key, name + 1, 1);
+}
+
+/* Whether a raw image holds all its volume (xg-hmz8c, GitHub #16): the sectors its ISO 9660 volume
+ * descriptor counts (sector 16, offset 80, little-endian) times its sector size, against the file's
+ * size. A copy that stopped early (a download or a copy cut short) is shorter; the retail images are
+ * exactly that long (all four measured), a patched one may be longer. A container's is not
+ * looked at (1). */
+static int wholeness(const Source* src, long long* have, long long* want) {
+    *have = *want = 0;
+    if (src->disc != NULL) return 1;
+    unsigned char s[2048];
+    struct stat st;
+    int bytes = sectorBytes(src->fd);
+    if (bytes == 0 || !readUser(src, 16, s) || fstat(src->fd, &st) != 0) return 1;
+    uint32_t sectors = s[80] | s[81] << 8 | s[82] << 16 | (uint32_t)s[83] << 24;
+    *have = (long long)st.st_size;
+    *want = (long long)sectors * bytes;
+    return *have >= *want;
 }
 
 /* Disc `number` of a container's (1 for a raw image's): the release and disc by the boot file. */
@@ -550,11 +572,17 @@ static void identify(const Source* src, int number, const char* arg) {
         if (disc != 0 && imageCount < 8) {
             Image* im = &images[imageCount++];
             snprintf(im->path, sizeof im->path, number == 1 ? "/proc/self/fd/%d" : "/proc/self/fd/%d#%d", fd, number);
+            snprintf(im->name, sizeof im->name, "%s", name ? name + 1 : arg);
             rememberName(arg);
             im->region = known[k].region;
             im->disc = disc;
-            fprintf(stderr, "loader: %s: %s Disc %d (%s)\n", name ? name + 1 : arg, im->region ? "JP" : "US",
-                    im->disc, boot);
+            long long have, want;
+            im->cut = !wholeness(src, &have, &want);
+            fprintf(stderr, "loader: %s: %s Disc %d (%s)\n", im->name, im->region ? "JP" : "US", im->disc, boot);
+            if (im->cut) {
+                fprintf(stderr, "loader: %s: %lld bytes, but its volume needs %lld: cut short (a whole copy of "
+                        "this disc is used before it)\n", im->name, have, want);
+            }
             return;
         }
     }
@@ -601,11 +629,40 @@ static void addImage(const char* arg) {
     }
 }
 
-static const char* imageFor(int region, int disc) {
+/* The image of a release's disc: the first whole copy (the activity passes the folder's images by
+ * name), else the first copy. */
+static const Image* imageOf(int region, int disc) {
+    const Image* first = NULL;
     for (int i = 0; i < imageCount; i++) {
-        if (images[i].region == region && images[i].disc == disc) return images[i].path;
+        if (images[i].region != region || images[i].disc != disc) continue;
+        if (!images[i].cut) return &images[i];
+        if (first == NULL) first = &images[i];
     }
-    return NULL;
+    return first;
+}
+
+static const char* imageFor(int region, int disc) {
+    const Image* im = imageOf(region, disc);
+    return im != NULL ? im->path : NULL;
+}
+
+/* Which copy is used, when the folder holds more than one of a disc: the log names each. */
+static void logCopies(void) {
+    for (int region = 0; region < 2; region++) {
+        for (int disc = 1; disc <= 2; disc++) {
+            const Image* used = imageOf(region, disc);
+            int copies = 0;
+            for (int i = 0; i < imageCount; i++) copies += images[i].region == region && images[i].disc == disc;
+            if (used == NULL || copies < 2) continue;
+            fprintf(stderr, "loader: %d copies of %s Disc %d; %s is used\n", copies, region ? "JP" : "US", disc,
+                    used->name);
+            for (int i = 0; i < imageCount; i++) {
+                if (images[i].region == region && images[i].disc == disc && &images[i] != used) {
+                    fprintf(stderr, "loader:   %s left out%s\n", images[i].name, images[i].cut ? " (cut short)" : "");
+                }
+            }
+        }
+    }
 }
 
 /* ---- the game library -------------------------------------------------------- */
@@ -703,6 +760,29 @@ static void* gameThread(void* arg) {
     return NULL;
 }
 
+/* A start that failed (status not 0: the game's main or the loader) ends its process here, with that
+ * status (xg-kj77p, GitHub #16). Returned to SDL, it finished the activity and left the process
+ * cached: Android kept no exit of it (or the system's sweep, much later), so the player saw the game
+ * close and the next start offered no report. Ended here, it is an exit of its own with that status
+ * (ApplicationExitInfo REASON_EXIT_SELF), which the next start's report shows with this run's log
+ * (CrashReport.java). The log's last lines reach the pump first, as port/src/system/quit.c
+ * processEnd waits for them. The app's other processes (XgNetplayActivity's ":netplay", whose
+ * activity hands the player back to the game when it finishes) return to SDL as before. */
+static int ended(int status) {
+    char suffix[40];
+    processSuffix(suffix, sizeof suffix);
+    if (status == 0 || suffix[0] != '\0') return status;
+    fprintf(stderr, "loader: the game ended with status %d\n", status);
+    fflush(NULL);
+    for (int i = 0; i < 50; i++) { /* at most half a second */
+        int unread = 0;
+        if (ioctl(STDERR_FILENO, FIONREAD, &unread) != 0 || unread == 0) break;
+        usleep(10000);
+    }
+    usleep(20000); /* the pump's last line on its way to the file and logcat */
+    _exit(status & 0xff ? status & 0xff : 1);
+}
+
 /* xenogearsMain on a thread whose stack is below the library (above). */
 static int runGame(int (*entry)(int, char**), int argc, char** argv) {
     GameRun run = {entry, argc, argv, 1};
@@ -764,6 +844,7 @@ int SDL_main(int argc, char* argv[]) {
     argc = out;
     /* The region: asked for, else the discs' (US first), else US. */
     int jp = region != NULL ? SDL_strcasecmp(region, "jp") == 0 : imageFor(0, 1) == NULL && imageFor(1, 1) != NULL;
+    logCopies();
     const char* disc1 = imageFor(jp, 1);
     const char* disc2 = imageFor(jp, 2);
     if (disc1 != NULL && getenv("XG_DISC") == NULL) setenv("XG_DISC", disc1, 1);
@@ -789,14 +870,14 @@ int SDL_main(int argc, char* argv[]) {
     if (game == NULL) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Xenogears", "The game library did not load (logcat: xenogears).",
                                  NULL);
-        return 1;
+        return ended(1);
     }
     int (*entry)(int, char**) = (int (*)(int, char**))dlsym(game, "xenogearsMain");
     if (entry == NULL) {
         fprintf(stderr, "loader: %s has no xenogearsMain\n", name);
-        return 1;
+        return ended(1);
     }
     int status = runGame(entry, argc, argv);
     fprintf(stderr, "loader: the game returned %d\n", status);
-    return status;
+    return ended(status);
 }

@@ -5,10 +5,16 @@
 // holds the app and the device, the exit, the crash and the game's log of that run. Nothing is
 // sent anywhere: the player copies or shares it.
 //
-// Which exits: the newest native crash, Java crash or ANR of any of the app's processes, newer
-// than the last one offered (OFFERED, so each is offered once) and than this version's install (a
-// crash of an earlier version has another version's log, or none). The report's own process
-// (":report") is left out: a report that crashed would be offered again at every start.
+// Which exits (reported): the newest native crash, Java crash or ANR of any of the app's processes,
+// or of the game's own process an end that looked like one to the player (a start that failed and
+// ended itself with a status other than 0, a kill while on the screen: xg-kj77p), newer than the
+// last one offered (OFFERED, so each is offered once) and than this version's install (a crash of
+// an earlier version has another version's log, or none). The report's own process (":report") is
+// left out: a report that crashed would be offered again at every start.
+//
+// The same report without a crash (overview): the launcher icon's shortcut, Report a problem
+// (publishShortcut), shows the newest exits Android keeps, whatever they were, and the game's
+// newest log, for a player whose game closes in a way none of the above catches.
 //
 // The crash: a native crash's tombstone (Tombstone); a Java crash's exception, which Android does
 // not keep (its trace is empty), so keepJavaCrashes writes it to JAVA_CRASH; an ANR's trace, its
@@ -22,8 +28,12 @@ package io.github.etheraura.xgport;
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Process;
 
@@ -68,12 +78,53 @@ final class CrashReport {
 
     // ---- which exit -----------------------------------------------------------------------------
 
-    static boolean reported(int reason) {
-        return reason == ApplicationExitInfo.REASON_CRASH_NATIVE || reason == ApplicationExitInfo.REASON_CRASH
-               || reason == ApplicationExitInfo.REASON_ANR;
+    /** Whether an exit looked like a crash to the player: a crash or an ANR of any of the app's
+     *  processes; and of the game's own process (xg-kj77p, GitHub #16, where a Pixel 10a's game
+     *  closed at every start and no report came), an end of its own with a status other than 0 (a
+     *  start that failed: port/android/loader/xgloader.c ended; a quit is 0), a start that failed to
+     *  initialise, and a kill while on the screen: for low memory, for too much of a resource, or by
+     *  a signal other than the one the engine change's restart sends it (RestartActivity, restarted).
+     *  A kill while in the background, a force stop, an update and the like are not. */
+    static boolean reported(Context context, ApplicationExitInfo exit) {
+        int reason = exit.getReason();
+        if (reason == ApplicationExitInfo.REASON_CRASH_NATIVE || reason == ApplicationExitInfo.REASON_CRASH
+            || reason == ApplicationExitInfo.REASON_ANR) {
+            return true;
+        }
+        if (!context.getPackageName().equals(exit.getProcessName())) return false; // the game's own process only
+        switch (reason) {
+        case ApplicationExitInfo.REASON_EXIT_SELF:
+            return exit.getStatus() != 0;
+        case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE:
+            return true;
+        case ApplicationExitInfo.REASON_LOW_MEMORY:
+        case ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE:
+            return onScreen(exit);
+        case ApplicationExitInfo.REASON_SIGNALED:
+            return onScreen(exit) && !restarted(context, exit);
+        default:
+            return false;
+        }
     }
 
-    /** The app's processes (any of them) whose exits the system keeps as crashes or ANRs, as decimal
+    /** The process was on the screen when it ended (its importance then: foreground or visible). */
+    private static boolean onScreen(ApplicationExitInfo exit) {
+        return exit.getImportance() <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE;
+    }
+
+    /** RestartActivity ends the game's process for a change of engine (a kill, which Android keeps as
+     *  REASON_SIGNALED): it names the process here first (restarting), and that exit is no crash. */
+    private static final String RESTARTED = "restartedPid";
+
+    static void restarting(Context context, int pid) {
+        prefs(context).edit().putInt(RESTARTED, pid).commit(); // commit: the kill comes right after
+    }
+
+    private static boolean restarted(Context context, ApplicationExitInfo exit) {
+        return prefs(context).getInt(RESTARTED, 0) == exit.getPid();
+    }
+
+    /** The app's processes (any of them) whose exits looked like crashes (reported), as decimal
      *  numbers separated by commas, "none" for not one; null when the system says nothing. The game's
      *  GPU setup reads it (XG_ANDROID_CRASHED, port/src/gpu/vk_safestart.c): a start that died in its
      *  setup leaves a marker naming its process, and only a marker of one of these makes the next
@@ -83,7 +134,7 @@ final class CrashReport {
         if (am == null) return null;
         StringBuilder pids = new StringBuilder();
         for (ApplicationExitInfo exit : am.getHistoricalProcessExitReasons(context.getPackageName(), 0, EXITS)) {
-            if (!reported(exit.getReason())) continue;
+            if (!reported(context, exit)) continue;
             if (pids.length() > 0) pids.append(',');
             pids.append(exit.getPid());
         }
@@ -98,7 +149,7 @@ final class CrashReport {
         String own = context.getPackageName() + REPORT_PROCESS;
         ApplicationExitInfo newest = null;
         for (ApplicationExitInfo exit : am.getHistoricalProcessExitReasons(context.getPackageName(), 0, EXITS)) {
-            if (!reported(exit.getReason()) || exit.getTimestamp() <= since || own.equals(exit.getProcessName())) continue;
+            if (!reported(context, exit) || exit.getTimestamp() <= since || own.equals(exit.getProcessName())) continue;
             if (newest == null || exit.getTimestamp() > newest.getTimestamp()) newest = exit;
         }
         return newest;
@@ -159,15 +210,10 @@ final class CrashReport {
     static String text(Context context, ApplicationExitInfo exit) {
         StringBuilder out = new StringBuilder("Xenogears crash report\n\n");
         app(context, out);
-        out.append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL);
-        if (!Build.SOC_MODEL.isEmpty() && !Build.UNKNOWN.equals(Build.SOC_MODEL)) {
-            out.append(", chip ").append(Build.SOC_MANUFACTURER).append(' ').append(Build.SOC_MODEL);
-        }
+        device(out);
+        out.append("Exit: ");
+        exitLine(exit, out);
         out.append('\n');
-        out.append("Android: ").append(Build.VERSION.RELEASE).append(" (SDK ").append(sdk()).append("), security patch ")
-           .append(Build.VERSION.SECURITY_PATCH).append(", build ").append(Build.ID).append('\n');
-        out.append("Exit: ").append(reason(exit.getReason())).append(", ").append(utc(exit.getTimestamp()))
-           .append(", process ").append(exit.getProcessName()).append(" (pid ").append(exit.getPid()).append(")\n");
         String description = exit.getDescription();
         if (description != null && !description.isEmpty()) {
             out.append("Description: ").append(cut(description, 1000)).append('\n');
@@ -178,8 +224,12 @@ final class CrashReport {
                 nativeCrash(exit, out);
             } else if (exit.getReason() == ApplicationExitInfo.REASON_CRASH) {
                 javaCrash(context, exit, out);
-            } else {
+            } else if (exit.getReason() == ApplicationExitInfo.REASON_ANR) {
                 anr(exit, out);
+            } else if (exit.getReason() == ApplicationExitInfo.REASON_EXIT_SELF) {
+                out.append("The game stopped by itself after an error: its log below says why.\n");
+            } else {
+                out.append("Android ended the game while it was on the screen.\n");
             }
         } catch (Throwable e) {
             out.append("(the crash's trace could not be read: ").append(e).append(")\n");
@@ -191,6 +241,118 @@ final class CrashReport {
             out.append("(the log could not be read: ").append(e).append(")\n");
         }
         return out.toString();
+    }
+
+    /** The report a player asks for (the launcher icon's Report a problem, xg-kj77p): whether or not
+     *  anything crashed, the app and the device, the newest exits of the app's processes as Android
+     *  keeps them, and the game's newest log (the run on now, or the last one). */
+    static String overview(Context context) {
+        StringBuilder out = new StringBuilder("Xenogears report\n\n");
+        app(context, out);
+        device(out);
+        out.append('\n');
+        try {
+            exits(context, out);
+        } catch (Throwable e) {
+            out.append("(the exits could not be read: ").append(e).append(")\n");
+        }
+        out.append('\n');
+        ApplicationExitInfo owed = null;
+        try {
+            owed = pending(context);
+        } catch (Throwable e) {
+            out.append("(the crash owed could not be read: ").append(e).append(")\n");
+        }
+        if (owed != null) {
+            // The crash the next start would have offered, in full (its trace and its run's log),
+            // offered here instead.
+            offered(context, owed);
+            out.append("The newest crash in full:\n\n").append(text(context, owed));
+            return out.toString();
+        }
+        try {
+            newestLog(context, out);
+        } catch (Throwable e) {
+            out.append("(the log could not be read: ").append(e).append(")\n");
+        }
+        return out.toString();
+    }
+
+    private static final int OVERVIEW_EXITS = 8;
+    private static final String SHORTCUT = "report";
+
+    /** The launcher icon's Report a problem (touch and hold the icon): a shortcut to the report the
+     *  player asks for (CrashReportActivity.REPORT), published by the app at each start
+     *  (XgActivity.onCreate, before the game, so a game that dies at once has it from its first
+     *  start) and left alone when it is there already. A dynamic shortcut, not one in the manifest:
+     *  a manifest shortcut names its package as written (a test copy's has a suffix), and a launcher
+     *  starts either in a cleared task, which is why it opens the report and never the game. */
+    static void publishShortcut(Context context) {
+        try {
+            ShortcutManager shortcuts = context.getSystemService(ShortcutManager.class);
+            if (shortcuts == null) return;
+            String label = context.getString(R.string.shortcut_report_long);
+            for (ShortcutInfo have : shortcuts.getDynamicShortcuts()) {
+                if (SHORTCUT.equals(have.getId()) && have.getLongLabel() != null
+                    && label.contentEquals(have.getLongLabel())) {
+                    return;
+                }
+            }
+            Intent report = new Intent(CrashReportActivity.REPORT).setClass(context, CrashReportActivity.class);
+            ShortcutInfo info = new ShortcutInfo.Builder(context, SHORTCUT)
+                                    .setShortLabel(context.getString(R.string.shortcut_report_short))
+                                    .setLongLabel(label)
+                                    .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
+                                    .setIntent(report)
+                                    .build();
+            shortcuts.setDynamicShortcuts(List.of(info));
+        } catch (Throwable e) {
+            android.util.Log.w("xenogears", "crash report: no Report a problem shortcut: " + e);
+        }
+    }
+
+    private static void exits(Context context, StringBuilder out) {
+        ActivityManager am = context.getSystemService(ActivityManager.class);
+        List<ApplicationExitInfo> list = am != null
+            ? am.getHistoricalProcessExitReasons(context.getPackageName(), 0, OVERVIEW_EXITS) : null;
+        if (list == null || list.isEmpty()) {
+            out.append("How the app last closed: Android keeps no record.\n");
+            return;
+        }
+        out.append("How the app last closed (newest first):\n");
+        for (ApplicationExitInfo exit : list) {
+            out.append("- ");
+            exitLine(exit, out);
+            if (reported(context, exit)) out.append(" [looks like a crash]");
+            out.append('\n');
+            String description = exit.getDescription();
+            if (description != null && !description.isEmpty()) {
+                out.append("  ").append(cut(description.replace('\n', ' '), 300)).append('\n');
+            }
+        }
+    }
+
+    /** The game process's newest log, last-run.log (the running game's when it runs now). */
+    private static void newestLog(Context context, StringBuilder out) throws IOException {
+        File external = context.getExternalFilesDir(null);
+        for (File folder : external != null ? new File[] {external, context.getFilesDir()} : new File[] {context.getFilesDir()}) {
+            File file = new File(folder, logName(context.getPackageName(), false));
+            if (file.isFile()) {
+                logLines(file, "The game's newest log", out);
+                return;
+            }
+        }
+        out.append("No log of the game is kept yet: it has not started since this version was installed.\n");
+    }
+
+    private static void device(StringBuilder out) {
+        out.append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL);
+        if (!Build.SOC_MODEL.isEmpty() && !Build.UNKNOWN.equals(Build.SOC_MODEL)) {
+            out.append(", chip ").append(Build.SOC_MANUFACTURER).append(' ').append(Build.SOC_MODEL);
+        }
+        out.append('\n');
+        out.append("Android: ").append(Build.VERSION.RELEASE).append(" (SDK ").append(sdk()).append("), security patch ")
+           .append(Build.VERSION.SECURITY_PATCH).append(", build ").append(Build.ID).append('\n');
     }
 
     private static void app(Context context, StringBuilder out) {
@@ -215,11 +377,40 @@ final class CrashReport {
         return String.valueOf(Build.VERSION.SDK_INT);
     }
 
+    /** How an exit is named: "native crash, DATE TIME UTC, process NAME (pid N)", with its
+     *  status where it says something (an exit's code, a signal's number) and when it was not on the
+     *  screen. */
+    private static void exitLine(ApplicationExitInfo exit, StringBuilder out) {
+        int reason = exit.getReason();
+        out.append(reason(reason));
+        if (reason == ApplicationExitInfo.REASON_EXIT_SELF) {
+            out.append(" (status ").append(exit.getStatus()).append(')');
+        } else if (reason == ApplicationExitInfo.REASON_SIGNALED || reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+            out.append(" (signal ").append(exit.getStatus()).append(')');
+        }
+        out.append(", ").append(utc(exit.getTimestamp())).append(", process ").append(exit.getProcessName())
+           .append(" (pid ").append(exit.getPid()).append(')');
+        if (!onScreen(exit)) out.append(", in the background");
+    }
+
     private static String reason(int reason) {
         switch (reason) {
         case ApplicationExitInfo.REASON_CRASH_NATIVE: return "native crash";
         case ApplicationExitInfo.REASON_CRASH: return "Java crash";
         case ApplicationExitInfo.REASON_ANR: return "not responding (ANR)";
+        case ApplicationExitInfo.REASON_EXIT_SELF: return "ended itself";
+        case ApplicationExitInfo.REASON_SIGNALED: return "killed by a signal";
+        case ApplicationExitInfo.REASON_LOW_MEMORY: return "killed for low memory";
+        case ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE: return "killed for using too much of a resource";
+        case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE: return "failed to start";
+        case ApplicationExitInfo.REASON_USER_REQUESTED: return "stopped (force stop)";
+        case ApplicationExitInfo.REASON_USER_STOPPED: return "stopped by the user";
+        case ApplicationExitInfo.REASON_PERMISSION_CHANGE: return "ended for a permission change";
+        case ApplicationExitInfo.REASON_DEPENDENCY_DIED: return "ended when something it used died";
+        case ApplicationExitInfo.REASON_FREEZER: return "ended while frozen";
+        case ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE: return "ended for a change of the app's state";
+        case ApplicationExitInfo.REASON_PACKAGE_UPDATED: return "ended for an update";
+        case ApplicationExitInfo.REASON_OTHER: return "ended by the system";
         default: return "reason " + reason;
         }
     }
@@ -329,7 +520,7 @@ final class CrashReport {
             for (boolean previous : new boolean[] {false, true}) {
                 File file = new File(folder, logName(exit.getProcessName(), previous));
                 if (file.isFile() && logOf(file) == exit.getPid()) {
-                    logLines(file, out);
+                    logLines(file, "The game's log of that run", out);
                     return;
                 }
             }
@@ -349,7 +540,7 @@ final class CrashReport {
     }
 
     /** Its first LOG_HEAD lines and its last LOG_TAIL (all of it when that is about as long). */
-    private static void logLines(File file, StringBuilder out) throws IOException {
+    private static void logLines(File file, String what, StringBuilder out) throws IOException {
         List<String> head = new ArrayList<>();
         ArrayDeque<String> tail = new ArrayDeque<>();
         int count = 0;
@@ -364,7 +555,7 @@ final class CrashReport {
                 if (tail.size() > LOG_TAIL + 10) tail.removeFirst();
             }
         }
-        out.append("The game's log of that run (").append(file.getName()).append(", ").append(count).append(" lines):\n");
+        out.append(what).append(" (").append(file.getName()).append(", ").append(count).append(" lines):\n");
         for (String line : head) out.append(line).append('\n');
         int dropped = count - head.size() - tail.size(); // let go while reading
         if (dropped > 0 || tail.size() > LOG_TAIL + 5) {

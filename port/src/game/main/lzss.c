@@ -12,6 +12,7 @@
 #include "pc_retail_heap.h"
 #include "main/memory.h"
 #include "pc_gametext.h"
+#include "pc_perfectworks.h"
 #include "pc_host.h"
 
 u8* pcHeapBlockEnd(const void* p); /* main/heap.c */
@@ -109,6 +110,10 @@ u8* mallocAndDecompress(void* src, s32 flags) {
 
     /* a picture with text from the player's text source (system/gametext.h; opt-in) */
     if (pcGameTextOn && (dst = pcGameTextMember(src, flags)) != NULL) {
+        return dst;
+    }
+    /* a PW disc's word pictures as the original release has them (port/src/system/wordpictures.c; opt-in) */
+    if ((dst = pcWordPicturesMember(src, flags)) != NULL) {
         return dst;
     }
     dst = allocateHeap(PC_HEAP_BYTES(*(s32*)src), flags);

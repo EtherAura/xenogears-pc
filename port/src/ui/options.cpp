@@ -1228,6 +1228,12 @@ std::vector<Spec>& table() {
     add("perfect_works", N_("Perfect Works"), [](int) { return perfectWorksSetting(); },
         [](int, int v) { perfectWorksSetSetting(v); }, 1).inSimple()
         .rowOnly();
+    add("perfect_works_original_words", N_("Original word pictures"), [](int) { return perfectWorksOriginalWords(); },
+        [](int, int v) { perfectWorksSetOriginalWords(v); }, 0)
+        .describe({N_("The words the menus and battles draw as pictures (New Game, Deathblows...) as the original "
+                      "release has them, read from your unpatched US disc beside these discs, instead of as Perfect "
+                      "Works redrew them. A menu or battle shows them the next time it opens.")})
+        .rowOnly();
     add("perfect_works_fixes", N_("Perfect Works fixes"), [](int) { return perfectWorksFixesSetting(); },
         [](int, int v) { perfectWorksSetFixes(v); }, 0)
         .describe({N_("Where Perfect Works' own program does not do what its documents describe, plays it as they "

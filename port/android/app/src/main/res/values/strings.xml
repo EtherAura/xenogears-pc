@@ -2,4 +2,9 @@
 <resources>
     <string name="app_name">Xenogears port</string>
     <string name="netplay_connecting">Connecting to the online battle…</string>
+    <!-- The launcher icon's shortcut (CrashReport.publishShortcut): plain English, as the report itself. -->
+    <!-- The same words in both: the Pixel's launcher shows the short one in the icon's menu, others
+         the long one, and the pages and the report's own title say Report a problem. -->
+    <string name="shortcut_report_short">Report a problem</string>
+    <string name="shortcut_report_long">Report a problem</string>
 </resources>

@@ -8,7 +8,13 @@
  * removed once the setup is behind (the second picture presented: the first
  * one's own commands, and the pipelines they use, have reached the driver by
  * then) or when the start ends without a crash (no device it can use, a
- * shutdown). Found at a start, the start before died in between.
+ * shutdown). Found at a start, the start before died in between. A device
+ * lost within the start's first EARLY_PRESENTS pictures puts it up again
+ * (safeStartLost): a driver that gives up on the first pictures it draws is
+ * the setup's fault as much as one that crashes in it, and the game then ends
+ * (exit status 1; on Android an exit the loader's report counts as a crash,
+ * CrashReport.reported). The Pixel 9 and 10a's Mali-G715 lost the device at
+ * the submit after the second picture, at every start (xg-c4lww).
  *
  * The record: the level a safe start took, for the device, its driver
  * (driverVersion, pipelineCacheUUID) and the app's version (Android: the app's
@@ -17,7 +23,8 @@
  *
  * The marker names its process. On Android the app passes the processes of
  * its own that the system says crashed (XG_ANDROID_CRASHED: ApplicationExitInfo's
- * native crashes, Java crashes and ANRs; XgActivity): a marker of a process
+ * native crashes, Java crashes and ANRs, and the game process's failed ends and
+ * kills while on the screen; CrashReport.reported, XgActivity): a marker of a process
  * not among them was left by a start that was ended (the player swept the app
  * away, the system stopped it), and is forgotten. Elsewhere a marker is a
  * crash.
@@ -55,12 +62,16 @@
 const char* releaseVersion(void) __attribute__((weak));
 const char* stateImageIdText(void) __attribute__((weak));
 
-#define SETUP_PRESENTS 2 /* pictures presented before the setup counts as behind */
+#define SETUP_PRESENTS 2   /* pictures presented before the setup counts as behind */
+#define EARLY_PRESENTS 600 /* a device lost before this many (about 10 s; a start from a disc submits its first
+                              * picture after the boot, near 190 headless): the marker up again */
 
 static struct {
     char marker[1024], record[1024]; /* "": none */
     int up;                          /* the marker is on disk */
-    int presents;
+    int presents;                    /* pictures presented, counted up to EARLY_PRESENTS */
+    char text[SAFE_START_TEXT_MAX];  /* the marker's text (safeStartLost writes it again) */
+    size_t textSize;
 } ss;
 
 static void appIdentity(char* out, size_t size) {
@@ -181,17 +192,31 @@ int safeStartBegin(int headless) {
                      (plan.level > 0 && (forced >= 0 || plan.why == SAFE_START_CRASHED || plan.why == SAFE_START_BOTTOM));
 
     if (ss.marker[0] != '\0') {
-        char text[SAFE_START_TEXT_MAX];
-        size_t n = safeStartFormat(&dev, plan.level, processId(), text, sizeof text);
-        ss.up = n > 0 && writeWhole(ss.marker, text, n);
+        size_t n = safeStartFormat(&dev, plan.level, processId(), ss.text, sizeof ss.text);
+        ss.textSize = n;
+        ss.up = n > 0 && writeWhole(ss.marker, ss.text, n);
     }
     return plan.level;
 }
 
 void safeStartPresented(void) {
-    if (!ss.up || ++ss.presents < SETUP_PRESENTS) return;
+    if (ss.presents < EARLY_PRESENTS) ss.presents++;
+    if (!ss.up || ss.presents < SETUP_PRESENTS) return;
     SDL_RemovePath(ss.marker);
     ss.up = 0;
+}
+
+int safeStartPictures(void) {
+    return ss.presents;
+}
+
+void safeStartLost(void) {
+    if (ss.up || ss.textSize == 0 || ss.presents >= EARLY_PRESENTS) return;
+    ss.up = writeWhole(ss.marker, ss.text, ss.textSize);
+    if (ss.up) {
+        gpuLog("vulkan: safe start: the device was lost %d picture%s into this start; the next start takes a safer "
+               "path (level %d now)", ss.presents, ss.presents == 1 ? "" : "s", vk.safeLevel);
+    }
 }
 
 void safeStartEnd(void) {

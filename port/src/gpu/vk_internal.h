@@ -752,6 +752,7 @@ enum {
     VK_FAIL_DRAW = 1u << 7,       /* "draw": the plain native draw pipelines (nothing lower: the game ends) */
     VK_FAIL_PRESENT = 1u << 8,    /* "present": the presentation's pipeline (nothing lower: the game ends) */
     VK_FAIL_UNSUITED = 1u << 9,   /* "unsuited": every device rated as one of 1.1 without the demotion (no device) */
+    VK_FAIL_LOST = 1u << 10,      /* "lost": the submit after the second picture reported lost (submitFrame) */
 };
 
 /* What the pipelines this thread makes belong to, from makingBegin to makingEnd: the XG_VK_FAIL step whose
@@ -892,6 +893,8 @@ void pipelineCachePath(int headless, char* out, size_t size);
 int safeStartBegin(int headless); /* the device chosen, before vkCreateDevice: this start's level, the marker up */
 void safeStartPresented(void);    /* each picture (the game thread): the marker removed once setup is behind */
 void safeStartEnd(void);          /* a start that ends without a crash (no device, a shutdown): the marker removed */
+void safeStartLost(void);         /* the device lost (deviceLost, once): early in a start, the marker up again */
+int safeStartPictures(void);      /* the pictures this start has presented (counted up to the early ones' end) */
 void safeStartCrashTest(void);    /* XG_VK_CRASH_IN_SETUP (a test switch): a crash, as a driver's would be */
 int gtStart(VkCommandBuffer cmd, int kind);
 void gtStop(VkCommandBuffer cmd, int q);

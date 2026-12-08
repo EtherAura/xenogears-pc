@@ -184,6 +184,15 @@ same disc layout starts too, unnamed. Perfect Works is the
 work. This port is not affiliated with it and includes none of its text or
 code.
 
+A Perfect Works disc with its Japanese controls (Circle confirms) starts with
+them. **F1 → Controls → JP controls (US)** switches to the US buttons, and the
+button pictures in text, menus and battles follow the buttons in use.
+**Original word pictures**, under Perfect Works, draws the words the menus and
+battles show as pictures as the original release has them, such as Skills
+where Perfect Works has Deathblows. It reads them from your unpatched US disc in
+the Perfect Works discs' folder, the folder above it or a folder beside theirs.
+Both need a download newer than v2026.12.07.2.
+
 <a id="names"></a>
 ## Names
 

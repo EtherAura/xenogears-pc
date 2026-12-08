@@ -12417,6 +12417,26 @@ msgstr "Perfect Works"
 msgid "Perfect Works fixes"
 msgstr "Perfect Works 修正"
 
+#: port/src/ui/options.cpp
+msgid "Original word pictures"
+msgstr "原版文字图片"
+
+#: port/src/ui/options.cpp
+msgid ""
+"The words the menus and battles draw as pictures (New Game, Deathblows...) "
+"as the original release has them, read from your unpatched US disc beside "
+"these discs, instead of as Perfect Works redrew them. A menu or battle shows "
+"them the next time it opens."
+msgstr ""
+"菜单和战斗以图片绘制的文字（New Game、Deathblows……）使用原版的样子，从这些光盘旁边你未打补丁的美版光盘读取，而不是 Perfect "
+"Works 重绘的样子。菜单或战斗下次打开时显示。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your unpatched US disc was not found beside these discs: Perfect Works' "
+"words stay."
+msgstr "在这些光盘旁边没有找到你未打补丁的美版光盘：保留 Perfect Works 的文字。"
+
 #: port/src/ui/sections.cpp
 msgid "bug fixes"
 msgstr "问题修正"

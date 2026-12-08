@@ -16,6 +16,7 @@ system/invariants.c * host the XG_INVARIANT_LOG file (tools/engine_diff.py): nev
 system/gamedata.c retailHeapStarts host original boot-header boundaries from the current disc image
 system/gamedata.c report host what the disc in use changes from the release (the start notice, xg-mrj.4.9)
 system/perfectworks.c * host Perfect Works Build's parts on the disc in use and the cached settings (xg-mrj.4)
+system/wordpictures.c * host the original release's disc found for a PW disc's word pictures, and the tables read from both discs (files on disk, never in a state)
 
 gpu/interpolation.c * host immutable presentation snapshots and lifetime identities, reset on timeline changes
 
@@ -108,6 +109,8 @@ cd/regional.c both derived a caption's joined lines, written again at each call
 cd/regional.c cache derived merged voice files, rebuilt as needed
 cd/regional.c cacheCount derived with cache
 cd/regional.c initialized host voice bundles' files and settings
+cd/regional.c known host whether the disc in use's movies have pictures of their own, read from the image once per disc (keyed by its size)
+cd/regional.c knownFor host whether the disc in use's movies have pictures of their own, read from the image once per disc (keyed by its size)
 cd/regional.c movie state its head (fadeOut lives inside one sector's mixing)
 cd/regional.c packCaption host the movie captions' reader, installed once at startup (a function)
 cd/regional.c sources host voice bundles' files and settings
@@ -582,6 +585,7 @@ system/pad.c selectedProfile host devices, bindings, scripts (re-positioned on l
 system/pad.c strings host devices, bindings, scripts (re-positioned on load)
 system/pad.c camIn host the free camera's stick and keys this frame
 system/pad.c camSet host the player's camera settings (settings.ini camera_*), read again when a setting changes
+system/pad.c symbolsSet host the player's Button symbols (settings.ini button_symbols), read again when a setting changes
 system/pad.c cameraScript host XG_CAMERA_SCRIPT's lines (a harness script, found by the vblank count)
 system/pad.c cameraScriptCount host XG_CAMERA_SCRIPT's lines (a harness script, found by the vblank count)
 system/pad.c chordHeld host the first-person look chord's edge (Enhanced builds only; live input, as camIn)

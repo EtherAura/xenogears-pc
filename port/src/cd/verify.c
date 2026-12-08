@@ -341,6 +341,22 @@ static int megeraIndex(CdDisc* d, const CdImageInfo* info, uint8_t* table, const
     return ok;
 }
 
+/* The release's own discs, US and JP (Redump's,): their file and directory tables, the tables any
+ * dump of those discs has, whatever its container. A mod that moves a file (every one known) changes the file table;
+ * one that only rewrote a file in place, at its size, would still read as the release. */
+static int releaseIndex(const CdImageInfo* info, const uint8_t* table, const uint8_t* dirs) {
+    static const struct { const char* region; int disc; uint32_t fileCrc, dirCrc; } editions[] = {
+        {"US", 1, 0x0bf6d113, 0xcb8f1e5b}, {"US", 2, 0x582759d6, 0xcc6fd9e9},
+        {"JP", 1, 0xbf42cc5d, 0xcb8f1e5b}, {"JP", 2, 0x0c412b94, 0x66a39725},
+    };
+    uint32_t fileCrc = SDL_crc32(0, table, CD_FILE_TABLE_BYTES), dirCrc = SDL_crc32(0, dirs, CD_DIRECTORY_BYTES);
+    for (size_t i = 0; i < SDL_arraysize(editions); i++) {
+        if (!strcmp(info->region, editions[i].region) && info->disc == editions[i].disc &&
+            fileCrc == editions[i].fileCrc && dirCrc == editions[i].dirCrc) return 1;
+    }
+    return 0;
+}
+
 int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table[CD_FILE_TABLE_BYTES],
                      uint8_t dirs[CD_DIRECTORY_BYTES], char* why, size_t size) {
     if (size)
@@ -424,6 +440,7 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
         } else if (found.mod == NULL) { /* Megera's is named already */
             translationName(&found, table, dirs);
         }
+        found.release = found.mod == NULL && releaseIndex(&found, table, dirs);
         if (found.mod == NULL && !strcmp(found.region, "US")) {
             /* A mod no table above knows yet (a newer Perfect Works, whose every release so far keeps its code in
              * entries 283 to 376, 57 of them past the image): entries 280 to 381, which both US discs leave empty,
@@ -587,7 +604,7 @@ static int endsWith(const char* name, const char* ext) {
     size_t n = strlen(name), e = strlen(ext);
     return n > e && SDL_strcasecmp(name + n - e, ext) == 0;
 }
-int cdFindImageBeside(const char* image, const char* region, int disc, char* out, size_t size) {
+static int findBeside(const char* image, const char* region, int disc, int releaseOnly, char* out, size_t size) {
     char dir[4096], parent[4096];
     /* An image given as an open file (Android's picker: /proc/self/fd/N) is in no folder to look in. */
     if (image == NULL || image[0] == '\0' || SDL_strncmp(image, "/proc/", 6) == 0 ||
@@ -626,7 +643,7 @@ int cdFindImageBeside(const char* image, const char* region, int disc, char* out
                 for (int k = 1; k <= discs; k++) {
                     snprintf(path, sizeof path, k == 1 ? "%s" : "%s#%d", file, k);
                     if (cdVerifyImage(path, &info, why, sizeof why) && !strcmp(info.region, region) &&
-                        info.disc == disc) {
+                        info.disc == disc && (!releaseOnly || info.release)) {
                         snprintf(out, size, "%s", path);
                         SDL_free(list);
                         SDL_free(sub);
@@ -639,4 +656,12 @@ int cdFindImageBeside(const char* image, const char* region, int disc, char* out
         SDL_free(sub);
     }
     return 0;
+}
+
+int cdFindImageBeside(const char* image, const char* region, int disc, char* out, size_t size) {
+    return findBeside(image, region, disc, 0, out, size);
+}
+
+int cdFindReleaseBeside(const char* image, const char* region, int disc, char* out, size_t size) {
+    return findBeside(image, region, disc, 1, out, size);
 }

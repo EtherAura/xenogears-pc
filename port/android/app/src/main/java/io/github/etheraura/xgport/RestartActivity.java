@@ -21,6 +21,7 @@ public class RestartActivity extends Activity {
         super.onCreate(savedInstanceState);
         int pid = getIntent().getIntExtra(PID, 0);
         if (pid > 0 && pid != Process.myPid()) {
+            CrashReport.restarting(this, pid); // the kill is no crash (the next start's report)
             Process.killProcess(pid);
         }
         Intent next = getIntent().getParcelableExtra(NEXT, Intent.class);

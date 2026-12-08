@@ -39,6 +39,13 @@ int perfectWorksSetting(void);
 void perfectWorksSetSetting(int on);
 int perfectWorksFixesSetting(void);
 void perfectWorksSetFixes(int on);
+/* settings.ini perfect_works_original_words: the menus' and battles' word pictures as the release has them, read from
+ * the player's unpatched US disc (wordpictures.c), not as PW redrew them (0, default). */
+int perfectWorksOriginalWords(void);
+void perfectWorksSetOriginalWords(int on);
+/* The original release's disc of the disc number in use is found beside the discs in use, for those words
+ * (wordpictures.c). */
+int pcWordPicturesRelease(void);
 
 #ifdef __cplusplus
 }

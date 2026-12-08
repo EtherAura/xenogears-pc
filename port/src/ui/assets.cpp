@@ -737,12 +737,12 @@ const WideSign ruWide[] = {
 
 #define SIGNS(t) t, (int)(sizeof(t) / sizeof(t[0]))
 const KnownFont knownFonts[] = {
-    {110, 110, 0x702b646d1bfa6601ull, deNarrow, SIGNS(deWide), false},  // German
-    {106, 106, 0x3ae70c1c1b575641ull, frNarrow, SIGNS(frWide), true},   // French
-    {106, 106, 0xb194e78092107595ull, esNarrow, SIGNS(esWide), false},  // Spanish
-    {106, 106, 0xed0d304c0916bba5ull, itNarrow, SIGNS(itWide), false},  // Italian
-    {84, 112, 0x1a77f43bc4ac6e76ull, pwNarrow, SIGNS(pwWide), false},   // Perfect Works
-    {84, 112, 0x5b701d7310a12c6eull, pwNarrow, SIGNS(usWide), false},   // Perfect Works' story mode
+    {110, 110, 0x702b646d1bfa6601ull, deNarrow, SIGNS(deWide), false, 0, 0},  // German
+    {106, 106, 0x3ae70c1c1b575641ull, frNarrow, SIGNS(frWide), true, 0, 0},   // French
+    {106, 106, 0xb194e78092107595ull, esNarrow, SIGNS(esWide), false, 0, 0},  // Spanish
+    {106, 106, 0xed0d304c0916bba5ull, itNarrow, SIGNS(itWide), false, 0, 0},  // Italian
+    {84, 112, 0x1a77f43bc4ac6e76ull, pwNarrow, SIGNS(pwWide), false, 0, 0},   // Perfect Works
+    {84, 112, 0x5b701d7310a12c6eull, pwNarrow, SIGNS(usWide), false, 0, 0},   // Perfect Works' story mode
     {81, 81, 0xb53703f45c28e0a9ull, ruNarrow, SIGNS(ruWide), false, 131, 167}, // Russian
 };
 #undef SIGNS
