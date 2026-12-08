@@ -136,6 +136,10 @@ bool takeSubmenuEnter();         // true once after entering a submenu (menu.cpp
 // it is to be drawn (never in the Search page's results, nor while indexing,
 // nor in a collapsed group).
 bool plain();
+// After a row (row, settingRow) was shown: the rest of its controls span the page's width, below
+// its label (its table closed; the next row opens another). For a row of many controls of its own,
+// each too long for the value column (a shader preset's parameters).
+void fullWidth();
 // hint() lines (menu.cpp): while indexing, the words of the row they describe.
 void noteHint(const char* text);
 // The page is being indexed for the Search page (invisibly): no popups, no

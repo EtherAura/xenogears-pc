@@ -847,6 +847,7 @@ void stateAndParams(int which, bool rowShown) {
     }
     hint("The preset's own parameters, as its author named them. Defaults puts them all back.");
     if (which == 0) hint("Kept for each preset.");
+    opt::fullWidth(); // the sliders across the page, below the row's label: their names are long
     ImGui::PushID(which ? "movieparams" : "shaderparams");
     for (int i = 0; i < n; i++) {
         const SlangParam* p = shaderChainParam(i);

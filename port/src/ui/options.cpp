@@ -1599,23 +1599,27 @@ void closeTable() {
     pg.tableOpen = false;
 }
 
+// The end of the row's controls' group, its width kept for the next frame's alignment.
+void endAligned() {
+    if (!pg.aligned) return;
+    pg.aligned = false;
+    ImGui::EndGroup();
+    skin::setRowAvail(0.0f);
+    ImVec2 size = ImGui::GetItemRectSize();
+    rowWidths[pg.alignId] = size.x;
+    rowColAvail[pg.alignId] = pg.alignAvail;
+    // Multi-line or full-width rows stay unshifted (shifting an avail-relative
+    // widget like -1 or -buttons would shrink it by the shift every frame).
+    if (size.y > skin::rowHeight() * 1.5f || (pg.alignShift == 0.0f && size.x >= pg.alignAvail - 1.5f)) {
+        rowNoAlign[pg.alignId] = true;
+    }
+}
+
 // The last row's own lines, after its controls (Square or Delete resets a changed row: finishPage).
 void emitTail() {
     if (!pg.tail) return;
     pg.tail = false;
-    if (pg.aligned) {
-        pg.aligned = false;
-        ImGui::EndGroup();
-        skin::setRowAvail(0.0f);
-        ImVec2 size = ImGui::GetItemRectSize();
-        rowWidths[pg.alignId] = size.x;
-        rowColAvail[pg.alignId] = pg.alignAvail;
-        // Multi-line or full-width rows stay unshifted (shifting an avail-relative
-        // widget like -1 or -buttons would shrink it by the shift every frame).
-        if (size.y > skin::rowHeight() * 1.5f || (pg.alignShift == 0.0f && size.x >= pg.alignAvail - 1.5f)) {
-            rowNoAlign[pg.alignId] = true;
-        }
-    }
+    endAligned();
     if (mode == MODE_INDEX) return;
     if (pg.tailNote != nullptr) overrideNote(pg.tailNote);
     if (pg.tailFlags & RESTART) hint("Takes effect the next time the game starts.");
@@ -2294,6 +2298,12 @@ bool plain() {
         rowsNow.push_back({ImGui::GetCursorScreenPos().y, ImGui::GetCursorScreenPos().x, {}, true});
     }
     return shown;
+}
+
+void fullWidth() {
+    if (!pg.active || !pg.tail) return; // (no row shown: the caller lays it out)
+    endAligned(); // its lines (the tail's too) still the row's
+    closeTable();
 }
 
 void noteHint(const char* text) {
