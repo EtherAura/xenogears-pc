@@ -544,11 +544,27 @@ const struct {
 const char usNarrow[] = " +,-./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ[]=abcdefghijklmnopqrstuvwxyz!\"#%&'():?";
 const char jpNarrow[] = " ()+,-./0123456789=ACDEFGILMNOPRSTUVXYZ[]\1abcdefgiklmnoprstuwxy";
 
-// Helsionium's German translation 1.03 (cd/verify.c): the US font's layout with 110 narrow glyphs, the
-// first 81 the US font's characters but four (where the US font has [ ] " ', ¡, a glyph of its own, another
-// of its own and ’), then its accented letters, quotation marks and signs; its wide glyphs mostly two
-// letters each, a few of the US font's signs elsewhere. 0: a glyph whose character is not known. Read
-// from the translation's font (01/06), facts only.
+// Translations' fonts the menu knows (cd/verify.c names their discs), each read from its font (01/06),
+// facts only: its narrow glyphs' characters (0: a glyph whose character is not known) and the US font's
+// signs it has elsewhere. Known by the header's narrow count and those glyphs' FNV-1a 64.
+struct WideSign {
+    char32_t c;
+    int glyph;
+};
+struct KnownFont {
+    int narrow;
+    uint64_t hash;
+    const char32_t* chars;
+    const WideSign* wide;
+    int wideCount;
+    // Its letters drawn for a proportional print (some wider than the game's 8 pixels): printed so, as
+    // the port prints its text in the game (system/gametext.c: 2 pixels between letters, a blank 4).
+    bool proportional;
+};
+
+// Helsionium's German translation 1.03: the US font's layout with 110 narrow glyphs, the first 81 the US
+// font's characters but four (where the US font has [ ] " ', ¡, a glyph of its own, another of its own
+// and ’), then its accented letters, quotation marks and signs; its wide glyphs mostly two letters each.
 const char32_t deNarrow[110] = {
     U' ', U'+', U',', U'-', U'.', U'/', U'0', U'1', U'2', U'3', U'4', U'5', U'6', U'7', U'8', U'9',
     U'A', U'B', U'C', U'D', U'E', U'F', U'G', U'H', U'I', U'J', U'K', U'L', U'M', U'N', U'O', U'P',
@@ -558,23 +574,46 @@ const char32_t deNarrow[110] = {
     U'?', U'à', U'á', U'‚', 0, U';', U'è', U'é', U'Ō', U'É', U'ì', U'í', U'ò', U'*', U'ō', U'ó',
     U'ö', U'„', U'“', U'ä', U'ū', U'ú', U'ü', U'‘', U'ā', U'ñ', U'Ä', U'Ö', U'Ü', U'ß',
 };
-const struct {
-    char32_t c;
-    int glyph;
-} deWide[] = {
+const WideSign deWide[] = {
     {U'→', 199}, {U'←', 200}, {U'↑', 201}, {U'↓', 202}, {U'○', 195}, {U'□', 196},
     {U'−', 162}, {U'×', 163}, {U'＜', 164}, {U'＞', 165}, {U'％', 166}, {U'＆', 167},
     {U'＃', 170}, {U'／', 157},
 };
-// That font: its header's layout and its narrow glyphs' FNV-1a 64.
-constexpr uint64_t DE_NARROW_HASH = 0x702b646d1bfa6601ull;
 
-// (Asked when a glyph is first drawn: the menu's font can change with the disc.)
-bool germanFont() {
-    if (font == nullptr || fontFirst != 0x10 || fontNarrow != 110 || fontGlyphs + 110 * 22 > fontSize) return false;
-    uint64_t h = 0xcbf29ce484222325ull;
-    for (int i = 0; i < 110 * 22; i++) h = (h ^ font[fontGlyphs + i]) * 0x100000001b3ull;
-    return h == DE_NARROW_HASH;
+// Atelier Traduction's French translation 1.1 (its undub too): a font of its own, its letters drawn for
+// its proportional print, in the US font's order: its 81 characters, then its accented letters, ; * and
+// the ligatures, 7 blanks; its wide signs redrawn, in the US font's order from glyph 157 (the US font's
+// 105) and 182 (its 81).
+const char32_t frNarrow[106] = {
+    U' ', U'+', U',', U'-', U'.', U'/', U'0', U'1', U'2', U'3', U'4', U'5', U'6', U'7', U'8', U'9',
+    U'A', U'B', U'C', U'D', U'E', U'F', U'G', U'H', U'I', U'J', U'K', U'L', U'M', U'N', U'O', U'P',
+    U'Q', U'R', U'S', U'T', U'U', U'V', U'W', U'X', U'Y', U'Z', U'[', U']', U'=', U'a', U'b', U'c',
+    U'd', U'e', U'f', U'g', U'h', U'i', U'j', U'k', U'l', U'm', U'n', U'o', U'p', U'q', U'r', U's',
+    U't', U'u', U'v', U'w', U'x', U'y', U'z', U'!', U'"', U'#', U'%', U'&', U'\'', U'(', U')', U':',
+    U'?', U'à', U'â', U'é', U'è', U'ê', U'ë', U'ï', U'î', U'ô', U'ù', U'û', U'ü', U'ç', U';', U'*',
+    U'Ç', U'œ', U'Œ', 0, 0, 0, 0, 0, 0, 0,
+};
+const WideSign frWide[] = {
+    {U'→', 199}, {U'←', 200}, {U'↑', 201}, {U'↓', 202}, {U'○', 195}, {U'□', 196}, {U'△', 197},
+    {U'☆', 194}, {U'※', 198}, {U'−', 162}, {U'×', 163}, {U'＜', 164}, {U'＞', 165}, {U'％', 192},
+    {U'＆', 167}, {U'＃', 170}, {U'／', 157}, {U'…', 178},
+};
+
+const KnownFont knownFonts[] = {
+    {110, 0x702b646d1bfa6601ull, deNarrow, deWide, (int)(sizeof(deWide) / sizeof(deWide[0])), false},
+    {106, 0x3ae70c1c1b575641ull, frNarrow, frWide, (int)(sizeof(frWide) / sizeof(frWide[0])), true},
+};
+
+// The running font when it is one of those (asked when a glyph is first drawn: it can change with the disc).
+const KnownFont* knownFont() {
+    if (font == nullptr || fontFirst != 0x10) return nullptr;
+    for (const KnownFont& k : knownFonts) {
+        if (fontNarrow != k.narrow || fontGlyphs + k.narrow * 22 > fontSize) continue;
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (int i = 0; i < k.narrow * 22; i++) h = (h ^ font[fontGlyphs + i]) * 0x100000001b3ull;
+        if (h == k.hash) return &k;
+    }
+    return nullptr;
 }
 
 constexpr int FALLBACK_FONT_BASE = 0x40000;
@@ -596,15 +635,19 @@ int fontCode(uint32_t c) {
         us = true;
     } else if (font != nullptr && fontFirst == 0x10 && fontNarrow == (int)sizeof(jpNarrow) - 1) {
         narrow = jpNarrow;
-    } else if (germanFont()) {
-        // Its own letters and signs; an apostrophe its ’ (it has no straight one); then what the
-        // US font's other characters come from but the US font's wide signs (not where it has them).
-        if (c == U'\'') c = U'’';
-        for (int i = 0; i < 110; i++) {
-            if (deNarrow[i] != 0 && c == deNarrow[i]) return 0x10 + i;
+    } else if (const KnownFont* known = knownFont()) {
+        // Its own letters and signs (an apostrophe and ’ each the other where it has only one); then
+        // what the US font's other characters come from but the US font's wide signs (not where it has
+        // them).
+        for (uint32_t want = c, pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < known->narrow; i++) {
+                if (known->chars[i] != 0 && want == known->chars[i]) return 0x10 + i;
+            }
+            if (want != U'\'' && want != U'’') break;
+            want = want == U'\'' ? U'’' : U'\'';
         }
-        for (const auto& w : deWide) {
-            if (c == w.c) return 0x10 + w.glyph;
+        for (int i = 0; i < known->wideCount; i++) {
+            if (c == known->wide[i].c) return 0x10 + known->wide[i].glyph;
         }
         for (int i = 0; i < (int)(sizeof(extra) / sizeof(extra[0])); i++) {
             if (c == extra[i].c) return 0x100 + i;
@@ -651,7 +694,7 @@ int fontCode(uint32_t c) {
 bool fontGlyph(int code, uint8_t px[13][14], int* advance) {
     memset(px, 0, 13 * 14);
     bool bits[11][12] = {};
-    bool proportionalFallback = false, latinFallback = false;
+    bool proportionalFallback = false, latinFallback = false, proportionalKnown = false;
     int inkWidth = 0;
     int count = (int)(sizeof(extra) / sizeof(extra[0]));
     if (code >= 0x100 && code < 0x100 + count && font != nullptr) {
@@ -705,6 +748,8 @@ bool fontGlyph(int code, uint8_t px[13][14], int* advance) {
             if (code < fontFirst || code >= fontTwoByte) return false;
             at = fontGlyphs + (code - fontFirst) * 22;
             *advance = code - fontFirst < fontNarrow ? 8 : 12;
+            const KnownFont* known = code - fontFirst < fontNarrow ? knownFont() : nullptr;
+            proportionalKnown = known != nullptr && known->proportional;
         }
         if (!fallback && (!data || at < 0 || at + 22 > size)) return false;
         // printDialogCharacter: row r's 12 pixels are the low byte's bits
@@ -718,6 +763,24 @@ bool fontGlyph(int code, uint8_t px[13][14], int* advance) {
                 bits[r][c] = (row >> order[c]) & 1;
                 if (proportionalFallback && bits[r][c]) inkWidth = std::max(inkWidth, c + 1);
             }
+        }
+    }
+    // A known font's letter printed proportionally: from its first inked column, as wide as its ink and
+    // the gap after it (gtPenGlyph: the outlines and 2 pixels), a blank 4.
+    if (proportionalKnown) {
+        int first = 12, last = -1;
+        for (int r = 0; r < 11; r++) {
+            for (int c = 0; c < 12; c++) {
+                if (bits[r][c]) first = std::min(first, c), last = std::max(last, c);
+            }
+        }
+        if (last < 0) {
+            *advance = 4;
+        } else {
+            for (int r = 0; r < 11; r++) {
+                for (int c = 0; c < 12; c++) bits[r][c] = c + first < 12 && bits[r][c + first];
+            }
+            *advance = last - first + 3;
         }
     }
     // Its own width; a Latin letter or mark never less than the game's own letters' (8), so an
