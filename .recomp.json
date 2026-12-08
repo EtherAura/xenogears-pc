@@ -1,0 +1,27 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Xenogears",
+  "wikidata": "Q583360",
+  "system": "PS1",
+  "type": "port",
+  "project": "Xenogears PC port",
+  "status": "released",
+  "targets": ["Windows", "Linux", "Android", "FreeBSD"],
+  "toolchain": "SDL3",
+  "approach": "Native port of the matching C, on SDL3, for the US and Japanese retail releases. Runs on Android, FreeBSD, Linux and Windows.",
+  "original": [
+    {"region": "USA", "serial": "SLUS-00664"},
+    {"region": "USA", "serial": "SLUS-00669"},
+    {"region": "Japan", "serial": "SLPS-01160"},
+    {"region": "Japan", "serial": "SLPS-01161"}
+  ],
+  "maintainers": [
+    {"name": "EtherAura", "link": "https://github.com/EtherAura"}
+  ],
+  "links": [
+    {"label": "Decomp", "url": "https://github.com/EtherAura/xenogears"},
+    {"label": "Website", "url": "https://exodus.agartha.digital/"},
+    {"label": "Discussions", "url": "https://github.com/EtherAura/xenogears-pc/discussions"}
+  ],
+  "notes": "Supported retail serials: US SLUS-00664 and SLUS-00669, Japan SLPS-01160 and SLPS-01161. Public builds run on Android, FreeBSD, Linux and Windows from your own discs. Both discs are playable from New Game through the credits. Default settings keep the PlayStation presentation. Optional extras add widescreen, higher internal resolution, motion smoothing, texture, sprite and text packs, speed settings and a map viewer."
+}
