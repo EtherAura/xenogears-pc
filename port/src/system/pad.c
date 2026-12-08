@@ -112,6 +112,7 @@
 #include "env.h"
 /* perfectworks.c (weak: the pad test links this file without it) */
 extern int pcPerfectWorks(int feature) __attribute__((weak));
+extern int perfectWorksJapaneseControlsData(void) __attribute__((weak));
 
 #define BTN_L2 0x0001
 #define BTN_R2 0x0002
@@ -762,6 +763,18 @@ int pcPadDialogSlot(int originalSlot) {
     if (glyph == PAD_GLYPH_R1) return 6;
     if (glyph == PAD_GLYPH_R2) return 7;
     return -1;
+}
+
+int pcPadDiscButtonPictures(void) {
+    return perfectWorksJapaneseControlsData != NULL && perfectWorksJapaneseControlsData();
+}
+
+int pcPadUndoDiscButtons(void) {
+#if VERSION_JP
+    return 0;
+#else
+    return pcPadDiscButtonPictures() && !padJapaneseControls();
+#endif
 }
 
 unsigned char* pcPadDialogText(int originalSlot) {

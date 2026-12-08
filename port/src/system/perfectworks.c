@@ -131,6 +131,10 @@ int perfectWorksOnDisc(void) {
     return partsOnDisc != 0;
 }
 
+int perfectWorksJapaneseControlsData(void) {
+    return perfectWorksPartOnDisc(PWP_JP_CONTROLS);
+}
+
 int perfectWorksPlaysDifferently(void) {
     for (int p = 0; p < PWP_PARTS; p++) {
         if (partPlays[p] && perfectWorksPartOnDisc(p)) return 1;

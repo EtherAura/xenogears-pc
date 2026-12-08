@@ -1158,8 +1158,71 @@ void pcVramKeepDevicePutBack(RECT* rect) {
     hiresDetailPutBack();
 }
 
+/* The menus' face-button pictures: the menu file's strip (24 x 12 halfwords at 448,120, 8-bit: circle, square,
+ * triangle, cross, 12 pixels each), its CLUT the row at 0,511 the same image uploads first. A disc that ships them
+ * in its Japanese buttons' places (Perfect Works' JPN controls) while the US buttons are in use (pc_pad.h
+ * pcPadUndoDiscButtons): each picture goes to its button's place, known by its colour (circle red, square
+ * magenta, triangle green, cross blue). */
+extern int pcPadUndoDiscButtons(void) __attribute__((weak)); /* pad.c: GPU tests link this file without it */
+static uint16_t faceStripClut[256];
+static int faceStripClutLoaded;
+
+static const void* faceStrip(const RECT* r, const void* data, uint8_t out[48 * 12]) {
+    static const int perms[24][4] = {{0,1,2,3},{0,1,3,2},{0,2,1,3},{0,2,3,1},{0,3,1,2},{0,3,2,1},{1,0,2,3},{1,0,3,2},
+                                     {1,2,0,3},{1,2,3,0},{1,3,0,2},{1,3,2,0},{2,0,1,3},{2,0,3,1},{2,1,0,3},{2,1,3,0},
+                                     {2,3,0,1},{2,3,1,0},{3,0,1,2},{3,0,2,1},{3,1,0,2},{3,1,2,0},{3,2,0,1},{3,2,1,0}};
+    const uint8_t* px = data;
+    float score[4][4]; /* [picture][button: circle, square, triangle, cross] */
+    int best = 0;
+    float bestScore = -1e9f;
+
+    if (r->x == 0 && r->y == 511 && r->w == 256 && r->h == 1) {
+        memcpy(faceStripClut, data, sizeof faceStripClut);
+        faceStripClutLoaded = 1;
+        return data;
+    }
+    if (r->x != 448 || r->y != 120 || r->w != 24 || r->h != 12 || !faceStripClutLoaded || pcPadUndoDiscButtons == NULL ||
+        !pcPadUndoDiscButtons()) {
+        return data;
+    }
+    for (int b = 0; b < 4; b++) {
+        float s[3] = {0, 0, 0};
+        int n = 0;
+        for (int y = 0; y < 12; y++) {
+            for (int x = 0; x < 12; x++) {
+                uint16_t c = faceStripClut[px[y * 48 + b * 12 + x]];
+                if (c == 0) continue;
+                s[0] += c & 31;
+                s[1] += (c >> 5) & 31;
+                s[2] += (c >> 10) & 31;
+                n++;
+            }
+        }
+        if (n == 0) return data;
+        float red = s[0] / n, green = s[1] / n, blue = s[2] / n;
+        score[b][0] = red - (green > blue ? green : blue);
+        score[b][1] = (red < blue ? red : blue) - green;
+        score[b][2] = green - (red > blue ? red : blue);
+        score[b][3] = blue - red;
+    }
+    for (int p = 0; p < 24; p++) {
+        float total = 0;
+        for (int k = 0; k < 4; k++) total += score[perms[p][k]][k];
+        if (total > bestScore) {
+            bestScore = total;
+            best = p;
+        }
+    }
+    for (int k = 0; k < 4; k++) {
+        for (int y = 0; y < 12; y++) memcpy(out + y * 48 + k * 12, px + y * 48 + perms[best][k] * 12, 12);
+    }
+    return out;
+}
+
 void LoadImage(RECT* rect, void* data) {
+    uint8_t faceButtons[48 * 12];
     hwSafePoint();
+    data = (void*)faceStrip(rect, data, faceButtons);
     if (capture != NULL) {
         if (clampRect(rect, VRAM_W, VRAM_H)) {
             capture->load(capture->user, rect->x, rect->y, rect->w, rect->h, data);

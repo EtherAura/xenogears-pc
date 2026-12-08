@@ -145,6 +145,9 @@ void pcDialogButtonChar(void* window, const u8* at, u16* c, s32* id) {
         pcDialogDecode(getDialogParamPointer(bank, slot), &sc, &sid);
         if (sc != *c || sid != *id) continue;
         to = pcPadDialogSlot(slot);
+        /* A font with the face buttons' pictures swapped (Perfect Works' JPN controls, its text the US
+         * text's codes): button `to`'s picture is at to ^ 1's code, whether its controls apply or not. */
+        if (to >= 0 && to < 4 && pcPadDiscButtonPictures()) to ^= 1;
         if (to == slot || !pcDialogNamesButton(p, at, *c, *id, bank)) return;
         if (to >= 0 && to < 4) {
             pcDialogDecode(getDialogParamPointer(bank, to), c, id);

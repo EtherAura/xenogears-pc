@@ -200,6 +200,8 @@ gpu/jpeg.c * host JPEG decoder (shader preset pictures): constant tables
 gpu/libgpu.c capture host capture, traces, logging
 gpu/libgpu.c loadNoWide derived set and cleared inside one pcVramPutBack call (the wide picture left alone)
 gpu/libgpu.c drawQuiet derived set around the Battling between's DrawOTagEnv and VRAM put back (pcGpuQuiet)
+gpu/libgpu.c faceStripClut derived the CLUT row LoadImage last sent to 0,511, read by the face-button strip the same image uploads next
+gpu/libgpu.c faceStripClutLoaded derived with faceStripClut
 gpu/libgpu.c g state environments, display, DrawSync callback and flags, vblanks (ready, externalVBlank, nextVBlank kept)
 gpu/libgpu.c moving derived only inside gpuMove
 gpu/libgpu.c rects derived gpuMove scratch
@@ -478,6 +480,7 @@ system/gametext_font.c glyphSnapshots state immutable glyph pixels referenced by
 system/gametext_font.c glyphSnapshotCount state number of glyph snapshots
 system/gametext_font.c glyphSnapshotHash derived rebuilt from glyphSnapshots on load
 system/gametext_pack.c * host text packs
+system/gametext_names.c * host the player's spellings of names (settings.ini) and a text's scratch tokens; the texts made are the arena's (gametext.c)
 system/gametext_picture.c * host the discs' pictures with text (what the game gets is copied into its heap)
 system/gauntlet.c R state the run (autostarted stays the process's)
 system/gauntlet.c checked host records file path, autostart

@@ -13,6 +13,7 @@
 #include "pc_perfectworks.h"
 #include "pc_gameplay.h"
 #include "pc_pwbattle.h"
+#include "pc_pad.h"
 
 extern void battleRenderDebugAndMain(void);
 extern s32 battleSetupStringInPolyFT4Small(s32 character, POLY_FT4 (*polys)[2], s16 x, s16 y);
@@ -904,9 +905,9 @@ s32 updateBattleMenuSpriteForMenu(u8 entity, u8 set, u8 dimOnly) {
         makeAllBattleCommandsDisabled();
         return battleVar1->mA3_641COddOrEven;
     }
-    /* Perfect Works' Japanese controls play through the port's regional option: the release's attack-ring
-     * pages (docs/pwb/battle-attacks-gears.md 20) */
-    if (pcPerfectWorks(PW_JP_CONTROLS)) {
+    /* A disc with Perfect Works' Japanese buttons' pictures plays them through the port's regional option, in use
+     * or not: the release's attack-ring pages (docs/pwb/battle-attacks-gears.md 20) */
+    if (pcPadDiscButtonPictures()) {
         pwbRingLayouts();
     }
     for (i = 0; i < 2; i++) {

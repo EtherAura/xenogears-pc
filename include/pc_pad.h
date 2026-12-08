@@ -5,6 +5,13 @@ int pcPadPromptSlot(int slot);
 void pcPadAttackPositions(int positions[4]); /* right, bottom, left, top */
 int pcPadDialogSlot(int slot);
 unsigned char* pcPadDialogText(int slot);
+/* The disc's pictures of the face buttons are its Japanese buttons' (Perfect Works' JPN controls): swapped in
+ * pairs, circle/cross and triangle/square, in its font (button t's picture at button t ^ 1's code), its menus'
+ * strip and its battle's sprites, whether those buttons are in use or not. */
+int pcPadDiscButtonPictures(void);
+/* The disc's pictures of the face buttons are its Japanese buttons' (pcPadDiscButtonPictures) while the US
+ * buttons are in use (the player's choice, pad.h padDiscControlsFollowed): the pictures go back in place. */
+int pcPadUndoDiscButtons(void);
 int pcPadIsGlyph(unsigned type, unsigned id);
 void pcPadPrintGlyph(unsigned short* out, int stride, int odd, int glyph);
 /* Vibration (port/src/system/rumble_game.c): HP damage of `value` shown on an

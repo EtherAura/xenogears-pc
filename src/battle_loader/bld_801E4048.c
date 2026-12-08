@@ -8,6 +8,7 @@
 #include "battle/battle.h"
 #ifdef PLATFORM_PC
 #include "pc_arena.h"
+#include "pc_pwbattle.h"
 extern const unsigned char* pcArenaRosterBank(int, int*, int*) __attribute__((weak));
 #endif
 #include "battle_loader/battle_loader.h"
@@ -556,6 +557,7 @@ void loadPartyMembers(void) {
     uploadTextureToVram((s32*)p, 0, 0, 0, 0, 0, 0);
     freeHeap(p);
     battleFont = mallocAndDecompress(reloc[1], 0);
+    PC_ONLY(pwbBattleSprites(battleFont)); /* PW's Japanese buttons' pictures (port/src/game/battle/pwb_battle.c) */
     initFontPalettes(0, 0x1F0);
     battleItemNameStrings = mallocAndDecompress(reloc[16], 0);
     p = mallocAndDecompress(reloc[36], 1);

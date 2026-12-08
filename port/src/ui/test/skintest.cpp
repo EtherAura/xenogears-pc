@@ -26,6 +26,7 @@ namespace assets {
 bool load(const char*) { return false; }
 const Image* sprite(int, bool) { return nullptr; }
 Image vramImage(int, int, int, int, int, int, int, int, int, bool) { return {}; }
+int facePictureU(int picture) { return 12 * picture; }
 int fallbackFontCode(uint32_t) { return -1; }
 int fontCode(uint32_t) { return -1; }
 bool fontGlyph(int, uint8_t[13][14], int*) { return false; }

@@ -43,6 +43,10 @@ const Image* sprite(int id, bool semi);
 // A rectangle of the menu's VRAM through a CLUT: depth 0 4-bit, 1 8-bit;
 // tpage the texture page's VRAM x, y; u, v inside the page.
 Image vramImage(int depth, int tpageX, int tpageY, int clutX, int clutY, int u, int v, int w, int h, bool semi);
+// Where the menu file's strip of face-button pictures (8-bit at 448,120, CLUT 0,511) has a picture: 0 circle,
+// 1 square, 2 triangle, 3 cross (the release's order, u 0, 12, 24, 36), found by its colour, as a mod may
+// ship them in other places (Perfect Works' JPN controls: its Japanese buttons').
+int facePictureU(int picture);
 
 // The dialogue font: the game's character code for a Unicode code point
 // (-1: none), and that character as the game prints it: a 14 x 13 picture of

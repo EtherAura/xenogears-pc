@@ -48,7 +48,7 @@ Steam Deck で試す場合は、SDL3 と Vulkan 1.3 を使う Linux 版の tarba
 
 ## Perfect Works Build で遊べますか？
 
-はい。お手持ちのディスクに Perfect Works Build `0.11.4` のパッチを当て、そのディスクから起動すると、バトルのルールや Basic アリーナなど、移植版が対応している機能を使えます。製品版のルールで改訂された英語のシナリオを読むには、元のディスクから起動し、動作確認済みの `story_mode_script` のペアを翻訳元に選びます。[Perfect Works Build の設定](translations-ja.md#perfect-works-build)
+はい。お手持ちのディスクに Perfect Works Build `0.11.4` または `0.12.1` のパッチを当て、そのディスクから起動すると、バトルのルールや Basic アリーナなど、移植版が対応している機能を使えます。製品版のルールで改訂された英語のシナリオを読むには、元のディスクから起動し、動作確認済みの `story_mode_script` のペアを翻訳元に選びます。英語版と書き方が違う名前は、一つずつ設定できます。[Perfect Works Build の設定](translations-ja.md#perfect-works-build) · [名前](translations-ja.md#names)
 
 ## ファン翻訳や日本語版の音声を使えますか？
 

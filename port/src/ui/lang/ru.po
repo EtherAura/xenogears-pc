@@ -14464,3 +14464,61 @@ msgstr ""
 msgctxt "save state"
 msgid "Slot %d: %s"
 msgstr "Слот %d: %s"
+
+#: port/src/ui/gametext.cpp
+msgid "Names"
+msgstr "Имена"
+
+#: port/src/ui/gametext.cpp port/src/ui/gametext.cpp
+msgid "Names preset"
+msgstr "Пресет имён"
+
+#: port/src/ui/gametext.cpp port/src/ui/options.cpp
+msgid "As the disc has it"
+msgstr "Как на диске"
+
+#: port/src/ui/gametext.cpp
+msgid "Original English names"
+msgstr "Имена английского оригинала"
+
+#: port/src/ui/gametext.cpp
+msgid "Fan retranslation's names"
+msgstr "Имена фанатского перевода"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Names the original English release and a fan retranslation spell "
+"differently (Krelian and Karellen, Aveh and Av), each as you want it, on "
+"any disc. Start from a preset, then change single names below: Original "
+"English names on the retranslation's discs keep its script with the "
+"release's names."
+msgstr ""
+"Имена, которые оригинальное английское издание и фанатский перевод пишут "
+"по-разному (Krelian и Karellen, Aveh и Av), можно задать каждое по-своему, "
+"на любом диске. Начните с пресета, затем меняйте отдельные имена ниже: на "
+"дисках фанатского перевода «Имена английского оригинала» оставляют его "
+"текст с именами оригинального издания."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Applies to text shown from now on. A dialogue window widens for a longer "
+"name."
+msgstr ""
+"Действует для текста, показанного с этого момента. Для более длинного имени "
+"окно диалога становится шире."
+
+#: port/src/ui/gametext.cpp
+msgid "People"
+msgstr "Персонажи"
+
+#: port/src/ui/gametext.cpp
+msgid "Places"
+msgstr "Места"
+
+#: port/src/ui/gametext.cpp
+msgid "Groups and terms"
+msgstr "Группы и термины"
+
+#: port/src/ui/gametext.cpp
+msgid "Gears and monsters"
+msgstr "Гиры и монстры"

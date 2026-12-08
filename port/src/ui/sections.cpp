@@ -2760,6 +2760,7 @@ void languageSection() {
     interfaceLanguageRow();
     translationReloadRow();
     gameTextRows(); // gametext.cpp: Game text language, plus collapsed Individual text settings & Translation sources
+    nameRows();     // gametext.cpp: Names (the original English release's or a fan retranslation's spellings)
 
     opt::group(N_("Text"));
     opt::specRow("text_speed");

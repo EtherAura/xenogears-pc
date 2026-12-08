@@ -238,24 +238,30 @@ static int undubIndex(const CdImageInfo* info, const uint8_t* table, const uint8
     return 0;
 }
 
-/* Perfect Works 0.11.4's full presets (all_*: its script with its gameplay and graphics options; xg-g0ra.7) keep
- * code of their own in file-table slots the retail disc leaves empty (283 to 4463), which read as entries past the
- * image's end (its loader jumps there: they are code, not files). Measured on all twelve: two tables a disc (the
- * normal-text presets', and the fast-text and no-graphics ones'), the retail directory tables. Identified whole, as
- * Atelier's are, and read with those entries masked: as a text source, or as a game disc whose data plays on the
- * port's code (its code changes do not apply). */
-static int perfectWorksIndex(const CdImageInfo* info, const uint8_t* table, const uint8_t* dirs) {
+/* Perfect Works' full presets (all_*: its script with its gameplay and graphics options; xg-g0ra.7) keep code of
+ * their own in file-table slots the retail disc leaves empty (283 to 376), which read as entries past the image's end
+ * (its loader jumps there: they are code, not files). Measured on all twelve of 0.11.4 and of 0.12.1: two tables a
+ * disc (the normal-text presets', and the fast-text and no-graphics ones'), the retail directory tables. Identified
+ * whole, as Atelier's are, and read with those entries masked: as a text source, or as a game disc whose data plays
+ * on the port's code (its code changes do not apply); the edition's name, or NULL. Its other presets (bug fixes,
+ * story mode) keep the release's table rules and are named by their parts (system/perfectworks.c). */
+static const char* perfectWorksIndex(const CdImageInfo* info, const uint8_t* table, const uint8_t* dirs) {
     static const struct { int disc, sectors; uint32_t fileCrc, dirCrc; } editions[] = {
         {1, 305561, 0x1fbab9ec, 0xcb8f1e5b}, {1, 305561, 0xde3d7305, 0xcb8f1e5b},
         {2, 292787, 0xda28fe92, 0xcc6fd9e9}, {2, 292787, 0x53aeb278, 0xcc6fd9e9},
+        /* 0.12.1 (its xdelta presets on Redump's discs,): the same two tables a disc, laid out as
+         * 0.11.4's (entries 283 to 376 past the image), three sectors longer. */
+        {1, 305564, 0xf2f81507, 0xcb8f1e5b}, {1, 305564, 0xb8bdff25, 0xcb8f1e5b},
+        {2, 292789, 0xc4482747, 0xcc6fd9e9}, {2, 292789, 0x7a157644, 0xcc6fd9e9},
     };
-    if (strcmp(info->region, "US")) return 0;
+    static const char* const names[] = {"Perfect Works Build 0.11.4", "Perfect Works Build 0.12.1"};
+    if (strcmp(info->region, "US")) return NULL;
     for (size_t i = 0; i < SDL_arraysize(editions); i++) {
         if (info->disc == editions[i].disc && info->sectors == editions[i].sectors &&
             SDL_crc32(0, table, CD_FILE_TABLE_BYTES) == editions[i].fileCrc &&
-            SDL_crc32(0, dirs, CD_DIRECTORY_BYTES) == editions[i].dirCrc) return 1;
+            SDL_crc32(0, dirs, CD_DIRECTORY_BYTES) == editions[i].dirCrc) return names[i / 4];
     }
-    return 0;
+    return NULL;
 }
 
 /* Translations of the US release that keep the release's table rules (no code in its slots), named for the player
@@ -385,6 +391,7 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
         /* A known mod's edition is named, and its code in retail-empty slots masked, for a text source and a
          * game disc alike: a game disc plays the mod's data on the port's code (gamedata.c, xg-mrj.4.9), and
          * the game never reads those slots. */
+        const char* pwName;
         if (atelierIndex(&found, table, dirs)) {
             /* The patch occupies retail-empty entries 280 through 381. */
             memset(table + 280 * 7, 0, 102 * 7);
@@ -395,7 +402,7 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
             memset(table + 280 * 7, 0, 102 * 7);
             found.mod = "Atelier Traduction's undub 1.01";
             found.language = "en"; /* the English text, the Japanese voices */
-        } else if (perfectWorksIndex(&found, table, dirs)) {
+        } else if ((pwName = perfectWorksIndex(&found, table, dirs)) != NULL) {
             for (int i = 0; i < CD_FILE_TABLE_BYTES / 7; i++) {
                 uint8_t* e = table + i * 7;
                 unsigned sector = e[0] | (unsigned)e[1] << 8 | (unsigned)e[2] << 16;
@@ -406,7 +413,7 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
                     memset(e, 0, 7);
             }
             found.perfectWorks = 1;
-            found.mod = "Perfect Works Build 0.11.4";
+            found.mod = pwName;
             found.modPlays = 1; /* its party, items, enemies, arena and battle rules */
         } else if (j2cIndex(&found, table, dirs)) {
             memset(table + 280 * 7, 0, 81 * 7);
@@ -416,6 +423,25 @@ int cdReadImageIndex(CdDisc* d, int textSource, CdImageInfo* info, uint8_t table
             if (found.disc == 1) strcpy(found.exe, J2C_EXE);
         } else if (found.mod == NULL) { /* Megera's is named already */
             translationName(&found, table, dirs);
+        }
+        if (found.mod == NULL && !strcmp(found.region, "US")) {
+            /* A mod no table above knows yet (a newer Perfect Works, whose every release so far keeps its code in
+             * entries 283 to 376, 57 of them past the image): entries 280 to 381, which both US discs leave empty,
+             * read past the image by the dozen only as code, as every known edition's do. Then they are masked, as
+             * a known edition's are, and its data plays on the port's code, unnamed. A few past the image (a file
+             * of the mod's own in an image cut short) or one anywhere else still say the image is cut. */
+            enum { CODE_ENTRIES = 16 };
+            int past[382 - 280], pastCount = 0;
+            for (int i = 280; i < 382; i++) {
+                const uint8_t* e = table + i * 7;
+                unsigned sector = e[0] | (unsigned)e[1] << 8 | (unsigned)e[2] << 16;
+                if (sector == 0xFFFFFF) break;
+                int32_t bytes = (int32_t)u32(e + 3);
+                if (bytes > 0 && (sector >= (unsigned)found.sectors ||
+                                  ((uint32_t)bytes + 2047u) / 2048u > (unsigned)found.sectors - sector))
+                    past[pastCount++] = i;
+            }
+            for (int k = 0; pastCount >= CODE_ENTRIES && k < pastCount; k++) memset(table + past[k] * 7, 0, 7);
         }
         int count = 0;
         for (; count < CD_FILE_TABLE_BYTES / 7; count++) {

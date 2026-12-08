@@ -311,4 +311,45 @@ uint16_t* gtDerivedUnicode(const GtFont* font, const GtFont* base, const uint16_
 int gameTextExportImage(GtImage* disc1, GtImage* disc2, const GtFont* base, const uint16_t* baseUni, int baseUniCount,
                         const char* dir, const char* name, const GtExportFilter* filter, char* why, size_t size);
 
+/* ---- names (gametext_names.c) ------------------------------------------------------------- */
+
+/*
+ * The names a fan retranslation spells otherwise than the original English
+ * release (Krelian and Karellen, Aveh and Av...), each as the player wants it,
+ * on any disc (xg-1p6wc): per name the disc's spelling (nothing changes), the
+ * original release's or the retranslation's (settings.ini name_<key> 0, 1, 2).
+ * Whatever text the game is given (the disc's, or a source's above) has the
+ * chosen spelling in place of the other: pcGameTextString, on the game's text
+ * tables only.
+ */
+enum { GT_NAMES_PEOPLE, GT_NAMES_PLACES, GT_NAMES_TERMS, GT_NAMES_GEARS, GT_NAMES_GROUPS };
+enum { GT_NAME_DISC, GT_NAME_ORIGINAL, GT_NAME_RETRANSLATION, GT_NAME_CHOICES };
+/* The tables a spelling is changed in (a name the world map spells otherwise than the dialogue). */
+enum { GT_SCOPE_FIELD = 1, GT_SCOPE_WORLD = 2, GT_SCOPE_BATTLE = 4, GT_SCOPE_MENUS = 8, GT_SCOPE_NAMES = 16 };
+
+int gtNamesCount(void);
+const char* gtNameKey(int name);               /* its setting is name_<key> */
+int gtNameGroup(int name);                     /* GT_NAMES_* */
+const char* gtNameSpelling(int name, int which); /* GT_NAME_ORIGINAL or GT_NAME_RETRANSLATION */
+int gtNameChoice(int name);                    /* GT_NAME_* */
+void gtNameSetChoice(int name, int choice);    /* and settings.ini */
+/* One choice for every name (a preset); the one every name has, or -1 (each its own). */
+void gtNamesSetAll(int choice);
+int gtNamesAll(void);
+int gtNamesActive(void);                       /* a name has a choice other than the disc's */
+unsigned gtNamesId(void);                      /* the choices (a text made for them is good for them again) */
+void gameTextNamesChanged(void);               /* gametext.c: a choice changed */
+
+/* The game's codes as characters: the code point of the glyph at s (0: a glyph of no letter, a space or
+ * sign), its length in *length, -1 when s is no glyph of the font; a character's code (its length, 0: the
+ * font has none). */
+typedef struct {
+    int (*decode)(void* ctx, const uint8_t* s, int* length);
+    int (*encode)(void* ctx, unsigned codePoint, uint8_t out[3]);
+    void* ctx;
+} GtNamesCodec;
+/* `text` (the game's codes, up to its end code) with each chosen spelling in place of the other in a table of
+ * `scope` (GT_SCOPE_*), into out: its length with the end code, or 0 when nothing changed (or it did not fit). */
+int gtNamesApply(const uint8_t* text, unsigned scope, const GtNamesCodec* codec, uint8_t* out, int cap);
+
 #endif

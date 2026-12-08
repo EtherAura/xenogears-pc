@@ -914,6 +914,24 @@ std::vector<Spec>& table() {
                        "pictures. From the next menu or battle.")})
             .rowOnly();
     }
+    // Names as the player spells them (system/gametext.h "names"; gametext.cpp nameRows): per name the disc's
+    // spelling, the original English release's or a fan retranslation's, a text preference as the language is
+    // (rowOnly). Its label gives both spellings (a search finds either); its values are the spellings themselves.
+    static std::vector<std::string> nameLabels;
+    static std::vector<std::vector<const char*>> nameValues;
+    nameLabels.reserve(gtNamesCount()); // c_str()s the table keeps: never moved
+    nameValues.reserve(gtNamesCount());
+    for (int i = 0; i < gtNamesCount(); i++) {
+        const char* original = gtNameSpelling(i, GT_NAME_ORIGINAL);
+        const char* retranslation = gtNameSpelling(i, GT_NAME_RETRANSLATION);
+        nameLabels.push_back(std::string(original) + " / " + retranslation);
+        nameValues.push_back({N_("As the disc has it"), original, retranslation});
+        Spec& s = add(("name_" + std::string(gtNameKey(i))).c_str(), nameLabels.back().c_str(),
+                      [](int n) { return gtNameChoice(n); }, [](int n, int v) { gtNameSetChoice(n, v); }, GT_NAME_DISC,
+                      nameValues.back().data(), GT_NAME_CHOICES);
+        s.arg = i;
+        s.rowOnly();
+    }
     // The text images chosen (files).
     known("text_image1", N_("Text images"));
     known("text_image2", N_("Text images"));

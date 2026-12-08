@@ -168,6 +168,8 @@ bool shaderLookFrame();
 void moviePackRows();
 // gametext.cpp: System's game text sources.
 void gameTextRows();
+// gametext.cpp: the names as the player spells them (system/gametext.h "names"): a preset, then each name.
+void nameRows();
 // gametext.cpp, for the setup wizard: the Game text language row with the other
 // release looked for beside `startingImage` (nothing is in the drive yet), the
 // translations `found` in the disc folder by name (chosen: saved and used), and

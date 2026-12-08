@@ -438,6 +438,47 @@ bool loaded() {
     return ok;
 }
 
+int facePictureU(int picture) {
+    static const int perms[24][4] = {{0,1,2,3},{0,1,3,2},{0,2,1,3},{0,2,3,1},{0,3,1,2},{0,3,2,1},{1,0,2,3},{1,0,3,2},
+                                     {1,2,0,3},{1,2,3,0},{1,3,0,2},{1,3,2,0},{2,0,1,3},{2,0,3,1},{2,1,0,3},{2,1,3,0},
+                                     {2,3,0,1},{2,3,1,0},{3,0,1,2},{3,0,2,1},{3,1,0,2},{3,1,2,0},{3,2,0,1},{3,2,1,0}};
+    if (picture < 0 || picture > 3) return 0;
+    if (!ok || vram == nullptr) return 12 * picture;
+    float score[4][4]; // [place][picture: circle, square, triangle, cross]
+    for (int b = 0; b < 4; b++) {
+        float s[3] = {0, 0, 0};
+        int n = 0;
+        for (int y = 0; y < 12; y++) {
+            for (int x = 0; x < 12; x++) {
+                int u = b * 12 + x;
+                uint16_t c = vramAt(0 + ((vramAt(448 + u / 2, 120 + y) >> ((u & 1) * 8)) & 0xFF), 511);
+                if (c == 0) continue;
+                s[0] += c & 31;
+                s[1] += (c >> 5) & 31;
+                s[2] += (c >> 10) & 31;
+                n++;
+            }
+        }
+        if (n == 0) return 12 * picture;
+        float red = s[0] / n, green = s[1] / n, blue = s[2] / n;
+        score[b][0] = red - std::max(green, blue);
+        score[b][1] = std::min(red, blue) - green;
+        score[b][2] = green - std::max(red, blue);
+        score[b][3] = blue - red;
+    }
+    int best = 0;
+    float bestScore = -1e9f;
+    for (int p = 0; p < 24; p++) {
+        float total = 0;
+        for (int k = 0; k < 4; k++) total += score[perms[p][k]][k];
+        if (total > bestScore) {
+            bestScore = total;
+            best = p;
+        }
+    }
+    return 12 * perms[best][picture];
+}
+
 Image vramImage(int depth, int tpageX, int tpageY, int clutX, int clutY, int u, int v, int w, int h, bool semi) {
     Image im;
     im.w = w;

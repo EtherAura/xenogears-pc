@@ -10,6 +10,7 @@
 #include "pc_gameplay.h"
 #include "pc_perfectworks.h"
 #include "pc_pwbattle.h"
+#include "pc_pad.h"
 
 extern BattleBss_800CCCE8* pBattleEntities;
 extern sBattle800CDD40Sub* currentEntityBattleStats;
@@ -331,8 +332,9 @@ void pwbDeusClear(void) {
 /* Attacks 20: the attack rings' second pages (layouts 4, foot, and 18, Gear) as the release has them. PW's
  * Japanese controls swap which command greys each button in these tables, and PW's disc brings them whatever
  * the setting; the port plays Japanese controls with its own regional option, which moves the release's prompts
- * to the swapped buttons (port/src/game/battle/attackprompts.c), so the release's records are put back while
- * PW's Japanese controls are on: {layout, record, id, x, y, flags}. */
+ * to the swapped buttons (port/src/game/battle/attackprompts.c), so the release's records are put back on any
+ * disc that carries them (pc_pad.h pcPadDiscButtonPictures), its Japanese buttons in use or not:
+ * {layout, record, id, x, y, flags}. */
 static const u16 ringRecords[][6] = {
     {4, 0, 3, 214, 110, 0},           {4, 1, 0, 176, 144, 0x2002},      {4, 2, 1, 140, 112, 0x2001},
     {4, 3, 2, 176, 72, 0x2000},       {4, 4, 0xB, 192, 112, 0},         {4, 5, 0xC, 176, 128, 0x2002},
@@ -343,6 +345,68 @@ static const u16 ringRecords[][6] = {
     {18, 11, 0x4015, 149, 70, 0x2001}, {18, 12, 0x4016, 155, 70, 0x2001}, {18, 13, 0xB, 192, 112, 0},
     {18, 14, 0xC, 176, 128, 0x2002},  {18, 15, 0xD, 160, 112, 0x2001},  {18, 16, 0xE, 176, 96, 0x2000},
 };
+
+/* PW's JPN controls' battle pictures (xg-2nv9v; measured on PW 0.12.1's JPN controls files against the release):
+ * its disc swaps, for its Japanese buttons, the attack pages' captions (sprites 0 and 3, 1 and 2: bottom and
+ * right, left and top), each placed at its new button's place, a pair of labels (50 and 51) and the button
+ * pictures (93 and 96, 94 and 95: cross and circle, triangle and square). The captions go with the port's own
+ * prompts, which move the release's to the buttons in use (attackprompts.c, pwbRingLayouts): put back always.
+ * The rest show the buttons as PW's while its Japanese buttons are in use, the release's while the US ones are.
+ * The table: u32 sprites, a halfword offset each; a sprite: u32 pieces, 0x1C bytes each (+8 x, +10 y). */
+static u16* spriteOffset(u8* font, u32 sprite) {
+    return (u16*)(font + 4 + 2 * sprite);
+}
+
+static u32 spritePieces(u8* font, u32 sprite) {
+    return *(u32*)(font + *spriteOffset(font, sprite));
+}
+
+static s16* spritePiece(u8* font, u32 sprite, u32 piece) {
+    return (s16*)(font + *spriteOffset(font, sprite) + 4 + 0x1C * piece);
+}
+
+/* The sprite's top left (its pieces' least x and y). */
+static void spriteCorner(u8* font, u32 sprite, s32* x, s32* y) {
+    u32 i;
+
+    *x = 0x7FFF;
+    *y = 0x7FFF;
+    for (i = 0; i < spritePieces(font, sprite); i++) {
+        if (spritePiece(font, sprite, i)[4] < *x) *x = spritePiece(font, sprite, i)[4];
+        if (spritePiece(font, sprite, i)[5] < *y) *y = spritePiece(font, sprite, i)[5];
+    }
+}
+
+/* Sprites a and b change places; `placed`: each moved to the other's top left, as PW placed them. */
+static void swapSprites(u8* font, u32 a, u32 b, s32 placed) {
+    s32 ax, ay, bx, by;
+    u32 i;
+    u16 t;
+
+    spriteCorner(font, a, &ax, &ay);
+    spriteCorner(font, b, &bx, &by);
+    t = *spriteOffset(font, a);
+    *spriteOffset(font, a) = *spriteOffset(font, b);
+    *spriteOffset(font, b) = t;
+    for (i = 0; placed && i < spritePieces(font, a); i++) {
+        spritePiece(font, a, i)[4] += ax - bx;
+        spritePiece(font, a, i)[5] += ay - by;
+    }
+    for (i = 0; placed && i < spritePieces(font, b); i++) {
+        spritePiece(font, b, i)[4] += bx - ax;
+        spritePiece(font, b, i)[5] += by - ay;
+    }
+}
+
+void pwbBattleSprites(u8* font) {
+    if (font == NULL || !pcPadDiscButtonPictures() || *(u32*)font <= 96) return;
+    swapSprites(font, 0, 3, 1);
+    swapSprites(font, 1, 2, 1);
+    if (!pcPadUndoDiscButtons()) return;
+    swapSprites(font, 50, 51, 0);
+    swapSprites(font, 93, 96, 0);
+    swapSprites(font, 94, 95, 0);
+}
 
 void pwbRingLayouts(void) {
     u32 i;

@@ -68,5 +68,8 @@ void pwbDeusFlagSet(const u8* script);
 s32 pwbDeusSkip(void);
 void pwbDeusClear(void);
 void pwbRingLayouts(void);
+/* The battle's sprite table (0C/03's first member, battleFont) as it loads: PW's JPN controls pictures put back
+ * where the port's own prompts or the buttons in use need them (pwb_battle.c). */
+void pwbBattleSprites(u8* font);
 
 #endif /* PC_PWBATTLE_H */

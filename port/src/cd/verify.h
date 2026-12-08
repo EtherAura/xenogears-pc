@@ -7,7 +7,7 @@ typedef struct {
     char exe[32];      /* the game's own executable in the ISO root: the boot file, or the one a mod's start program
                         * loads in its place (737's Disc 1 boots its menu, which loads OMEGA___.__) */
     int atelierFrench; /* recognized text-source layout */
-    int perfectWorks;  /* Perfect Works 0.11.4's full presets as a text source (slots past the image masked) */
+    int perfectWorks;  /* Perfect Works' full presets (0.11.4, 0.12.1) as a text source (slots past the image masked) */
     int j2cChinese;    /* 737's Chinese patch of the JP discs (J2C 1.21) as a text source (its code slots masked) */
     int megeraRussian; /* Megera's Russian US discs (the file table its executable keeps; table is that one) */
     const char* mod;   /* the name of a known mod's edition (above), else NULL (xg-mrj.4.9) */

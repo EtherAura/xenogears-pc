@@ -147,7 +147,9 @@ bool fontLoadGlyph(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, vo
         int glyph = c - 0xe000;
         advance = 14;
         if (glyph < 4) {
-            static const int u[] = {0,36,24,12};
+            static const int picture[] = {0, 3, 2, 1}; // circle, cross, triangle, square: assets.h facePictureU's
+            const int u[] = {assets::facePictureU(picture[0]), assets::facePictureU(picture[1]),
+                             assets::facePictureU(picture[2]), assets::facePictureU(picture[3])};
             assets::Image im = assets::vramImage(1,448,0,0,511,u[glyph],120,12,12,false);
             for (int y=0;im.rgba && y<12;++y) for (int x=0;x<12;++x) {
                 icon[y][x]=im.rgba[y*12+x];
@@ -286,7 +288,9 @@ const Sprite* getSprite(int id) {
     if (st.native && id >= SPRITE_CROSS && id <= SPRITE_SQUARE) {
         // The buttons' 12 x 12 pictures, 8-bit at page (448, 0) row 120 with
         // the CLUT at (0, 511): cross, circle, triangle, square.
-        static const int u[4] = {36, 0, 24, 12};
+        static const int picture[4] = {3, 0, 2, 1}; // cross, circle, triangle, square: assets.h facePictureU's
+        const int u[4] = {assets::facePictureU(picture[0]), assets::facePictureU(picture[1]),
+                          assets::facePictureU(picture[2]), assets::facePictureU(picture[3])};
         Sprite& b = st.buttons[id - SPRITE_CROSS];
         if (!b.tried) {
             b.tried = true;

@@ -170,16 +170,31 @@ same disc image.
 
 ## Perfect Works Build
 
-A disc patched with Perfect Works Build 0.11.4, made from your own copy with
-the team's patcher, plays with Perfect Works' features: its battle rules, its
-Basic arena, its menus, its encounter options, fast text, Japanese controls
-and its movie subtitles, written in the port's own code. **F1 → Gameplay →
-Perfect Works** turns them off; the disc's data then plays on the original
-game's rules. **Perfect Works fixes** plays the few places where its program
-differs from its documents as the documents describe. Perfect Works is the
+A disc patched with Perfect Works Build 0.11.4 or 0.12.1, made from your own
+copy with the team's patcher, plays with Perfect Works' features: its battle
+rules, its Basic arena, its menus, its encounter options, fast text, Japanese
+controls and its movie subtitles, written in the port's own code. **F1 →
+Gameplay → Perfect Works** turns them off; the disc's data then plays on the
+original game's rules. **Perfect Works fixes** plays the few places where its
+program differs from its documents as the documents describe. Downloads up to
+v2026.12.07.2 refuse 0.12.1 discs made with an `all_*` preset at the start;
+newer downloads start them, and a later Perfect Works release that keeps the
+same disc layout starts too, unnamed. Perfect Works is the
 [Perfect Works Build team's](https://github.com/PWBuild-Team/Perfect_Works_Build)
 work. This port is not affiliated with it and includes none of its text or
 code.
+
+<a id="names"></a>
+## Names
+
+Perfect Works' script spells some names differently from the original English
+release: Krelian is Karellen, Aveh is Av, Nortune is Noatun. **F1 → System →
+Language and text → Names** sets each of about 60 names as the disc has it, as
+the original release spells it or as the retranslation does, on any disc.
+Start from a preset, such as **Original English names**, which keeps Perfect
+Works' script with the release's names, then change single names. A dialogue
+window widens for a longer name. This needs a download newer than
+v2026.12.07.2.
 
 ## Translated movies
 

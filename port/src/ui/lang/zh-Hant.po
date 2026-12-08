@@ -13345,3 +13345,56 @@ msgstr ""
 msgctxt "save state"
 msgid "Slot %d: %s"
 msgstr "欄位 %d：%s"
+
+#: port/src/ui/gametext.cpp
+msgid "Names"
+msgstr "名稱"
+
+#: port/src/ui/gametext.cpp port/src/ui/gametext.cpp
+msgid "Names preset"
+msgstr "名稱預設組"
+
+#: port/src/ui/gametext.cpp port/src/ui/options.cpp
+msgid "As the disc has it"
+msgstr "依光碟原樣"
+
+#: port/src/ui/gametext.cpp
+msgid "Original English names"
+msgstr "英文原版名稱"
+
+#: port/src/ui/gametext.cpp
+msgid "Fan retranslation's names"
+msgstr "粉絲重譯版名稱"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Names the original English release and a fan retranslation spell "
+"differently (Krelian and Karellen, Aveh and Av), each as you want it, on "
+"any disc. Start from a preset, then change single names below: Original "
+"English names on the retranslation's discs keep its script with the "
+"release's names."
+msgstr ""
+"英文原版與粉絲重譯版拼法不同的名稱（Krelian 與 Karellen、Aveh 與 "
+"Av），可在任何光碟上逐一依你的喜好選擇。先選一個預設組，再於下方更改個別名稱：在重譯版光碟上選擇「英文原版名稱」，會保留重譯版的劇本，只把名稱換成原版的。"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Applies to text shown from now on. A dialogue window widens for a longer "
+"name."
+msgstr "對此後顯示的文字生效。名稱變長時，對話視窗會隨之加寬。"
+
+#: port/src/ui/gametext.cpp
+msgid "People"
+msgstr "人物"
+
+#: port/src/ui/gametext.cpp
+msgid "Places"
+msgstr "地點"
+
+#: port/src/ui/gametext.cpp
+msgid "Groups and terms"
+msgstr "組織與術語"
+
+#: port/src/ui/gametext.cpp
+msgid "Gears and monsters"
+msgstr "機甲與怪物"

@@ -1154,6 +1154,9 @@ xg_port_test(gametexttest src/system/test/gametexttest.c PORT src/system/gametex
     src/system/gametext_picture.c src/cd/verify.c ${XG_DISC_PORT} src/cd/swap.c src/system/settings.c LIBS SDL3::SDL3)
 # Bounded authored sprite placement, including aliased records and atomic fallback.
 xg_port_test(gametext_spritetest src/system/test/gametext_spritetest.c PORT src/system/gametext_sprite.c)
+# Names as the player spells them (system/gametext_names.c): a synthetic font, no disc.
+xg_port_test(gametext_namestest src/system/test/gametext_namestest.c PORT src/system/gametext_names.c
+    src/system/settings.c LIBS SDL3::SDL3)
 xg_port_test(ui_l10ntest src/ui/test/l10ntest.cpp src/ui/l10n.cpp CXX PORT src/system/settings.c
     INCLUDES "${CMAKE_BINARY_DIR}/gen" LIBS SDL3::SDL3)
 add_dependencies(ui_l10ntest ui_l10n)

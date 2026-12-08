@@ -73,8 +73,10 @@ static void updateOn(void) {
         image |= cfg.source[c] == GT_SOURCE_IMAGE;
     }
     discAsImageSet(discAtelier && !image);
-    pcGameTextOn = on || discAsImage;
+    pcGameTextOn = on || discAsImage || gtNamesActive(); /* names: gametext_names.c, namesText */
 }
+
+void gameTextNamesChanged(void) { updateOn(); }
 
 /* The source category c's text comes from: the chosen one, or the running disc as its text image. */
 static int sourceUsed(int c) {
@@ -1450,11 +1452,15 @@ static u8* counted(int c, u8* text) {
     return text;
 }
 
-u8* pcGameTextString(u8* table, s32 index) {
+/* Entry `index` of a table from the chosen source (NULL: the table's own); *scope the names' (GT_SCOPE_*) for one
+ * of the game's text tables, 0 for any other table. */
+static u8* sourceString(u8* table, s32 index, unsigned* scope) {
+    *scope = 0;
     if (table == NULL) return NULL;
     if (logOn > 0) fprintf(stderr, "gametext: table %p entry %d\n", (void*)table, (int)index);
     FieldText* f = currentField(table);
     if (f != NULL) {
+        *scope = GT_SCOPE_FIELD;
         int source = sourceUsed(GT_DIALOGUE);
         switch (source) {
         case GT_SOURCE_OTHER:
@@ -1472,9 +1478,16 @@ u8* pcGameTextString(u8* table, s32 index) {
             return NULL;
         }
     }
-    if (table == rawFieldDialogBundle) return NULL; /* a field the retail images do not have */
+    if (table == rawFieldDialogBundle) { /* a field the retail images do not have */
+        *scope = GT_SCOPE_FIELD;
+        return NULL;
+    }
     KnownTable* k = knownTable(table);
     if (k == NULL) return NULL;
+    *scope = k->key.kind == GT_KIND_KERNEL ? GT_SCOPE_NAMES
+             : k->key.kind == GT_KIND_MENU ? GT_SCOPE_MENUS
+             : k->key.kind == GT_KIND_WORLD ? GT_SCOPE_WORLD
+                                             : GT_SCOPE_BATTLE;
     int source = sourceUsed(k->category);
     switch (source) {
     case GT_SOURCE_OTHER:
@@ -1497,6 +1510,94 @@ u8* pcGameTextString(u8* table, s32 index) {
     default:
         return NULL;
     }
+}
+
+/* ---- names as the player spells them (gametext.h; gametext_names.c) ---------------------------- */
+
+#ifdef VERSION_JP
+#define THIS_REGION "JP"
+#else
+#define THIS_REGION "US"
+#endif
+
+static int namesDecode(void* ctx, const uint8_t* s, int* length) {
+    int count, i = gtFontDecode((const GtFont*)ctx, s, length);
+    const uint16_t* uni = gtFontUnicode(THIS_REGION, &count);
+    return i < 0 ? -1 : uni != NULL && i < count ? uni[i] : 0;
+}
+
+static int namesEncode(void* ctx, unsigned codePoint, uint8_t out[3]) {
+    const GtFont* f = ctx;
+    int wide, i = gtUnicodeGlyph(THIS_REGION, codePoint, &wide);
+    return i >= 0 && i < f->count ? gtFontEncode(f, i, out) : 0;
+}
+
+/* A text's bytes with its end code, as the printer reads them; 0 past `max`. */
+static int textBytes(const u8* s, int max) {
+    static const int8_t escape[16] = {3, 3, 3, 4, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3};
+    const GtFont* f = runningFont();
+    int at = 0, n;
+    while (at < max && s[at] != 0) {
+        if (s[at] == 0x0F) at += escape[s[at + 1] & 15];
+        else if (s[at] < 0x10) at++;
+        else if (s[at] == 0xFF && s[at + 1] == 0xFF) at += 2;
+        else if (s[at] == 0xFF && s[at + 1] >= 0xC0) at += 3;
+        else at += f != NULL && gtFontDecode(f, s + at, &n) >= 0 ? n : 1;
+    }
+    return at < max ? at + 1 : 0;
+}
+
+/* The text with the player's spellings (made once for these choices, kept in the arena: the game keeps
+ * pointers to it, a save state restores it); `text` itself when none changes. */
+static u8* namesText(u8* text, unsigned scope) {
+    const GtFont* f = runningFont();
+    int n = text != NULL && scope != 0 && f != NULL ? textBytes(text, 4096) : 0;
+    if (n == 0) return text;
+    unsigned names = gtNamesId();
+    uint64_t key = fnv(FNV_START, "names", 5);
+    key = fnv(key, &names, sizeof(names));
+    key = fnv(key, &scope, sizeof(scope));
+    key = fnv(key, f->data, 14); /* the font's header: whose codes */
+    key = fnv(key, text, (size_t)n);
+    u8* found = arenaFind(key);
+    if (found != NULL) return found == KEPT_TEXT ? text : found;
+    GtNamesCodec codec = {namesDecode, namesEncode, (void*)f};
+    uint8_t out[4096];
+    int length = gtNamesApply(text, scope, &codec, out, sizeof(out));
+    if (length > 0 && logOn > 0) fprintf(stderr, "gametext: names: %d bytes, now %d\n", n, length);
+    u8* made = arenaAdd(key, out, length, NULL);
+    return made == KEPT_TEXT ? text : made;
+}
+
+u8* pcGameTextString(u8* table, s32 index) {
+    unsigned scope;
+    u8* s = sourceString(table, index, &scope);
+    if (scope == 0 || !gtNamesActive()) return s;
+    u8* text = s != NULL ? s : table + rd16(table + 4 + index * 2); /* the table's own (getDialogParamPointer) */
+    u8* named = namesText(text, scope);
+    return named != text ? named : s;
+}
+
+s32 pcGameTextFitWidth(u8* table, s32 index, s32 width, s32 most) {
+    /* the table's first u16 is its last entry's number (getDialogParam0) */
+    if (!gtNamesActive() || table == NULL || table != rawFieldDialogBundle || index < 0 || index > rd16(table) ||
+        width <= 0)
+        return width;
+    unsigned scope;
+    u8* s = sourceString(table, index, &scope);
+    u8* text = s != NULL ? s : table + rd16(table + 4 + index * 2);
+    u8* named = namesText(text, GT_SCOPE_FIELD);
+    if (named == text) return width;
+    /* a longer name widens the window as much as it lengthens the text's longest line, no more: a text that ran
+     * past its window (the printer breaks it) keeps doing so */
+    GtLayout native = {0, GT_WINDOWS_NATIVE, 0, 0};
+    int was = measuredWidth(text, &native), now = measuredWidth(named, &native);
+    int want = SDL_min(now - SDL_max(0, was - width), most);
+    if (want <= width) return width;
+    if (logOn > 0)
+        fprintf(stderr, "gametext: names: window width %d, was %d (the text's widest line %d, now %d)\n", want,
+                (int)width, was, now);
+    return want;
 }
 
 s32 pcGameTextWindowOverridesScript(u8* table, s32 index) {

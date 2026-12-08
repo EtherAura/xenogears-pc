@@ -13505,3 +13505,56 @@ msgstr ""
 msgctxt "save state"
 msgid "Slot %d: %s"
 msgstr "スロット %d: %s"
+
+#: port/src/ui/gametext.cpp
+msgid "Names"
+msgstr "名前"
+
+#: port/src/ui/gametext.cpp port/src/ui/gametext.cpp
+msgid "Names preset"
+msgstr "名前のプリセット"
+
+#: port/src/ui/gametext.cpp port/src/ui/options.cpp
+msgid "As the disc has it"
+msgstr "ディスクのまま"
+
+#: port/src/ui/gametext.cpp
+msgid "Original English names"
+msgstr "英語版の元の名前"
+
+#: port/src/ui/gametext.cpp
+msgid "Fan retranslation's names"
+msgstr "ファン再翻訳の名前"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Applies to text shown from now on. A dialogue window widens for a longer "
+"name."
+msgstr "これから表示されるテキストに適用されます。名前が長くなると会話ウィンドウが広がります。"
+
+#: port/src/ui/gametext.cpp
+msgid "People"
+msgstr "人物"
+
+#: port/src/ui/gametext.cpp
+msgid "Places"
+msgstr "場所"
+
+#: port/src/ui/gametext.cpp
+msgid "Gears and monsters"
+msgstr "ギア・モンスター"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Names the original English release and a fan retranslation spell "
+"differently (Krelian and Karellen, Aveh and Av), each as you want it, on "
+"any disc. Start from a preset, then change single names below: Original "
+"English names on the retranslation's discs keep its script with the "
+"release's names."
+msgstr ""
+"英語版とファンの再翻訳とで書き方が違う名前（Krelian と Karellen、Aveh と "
+"Av）を、どのディスクでも一つずつ好きな方にできます。プリセットから始めて、下で個々の名前を変えてください。再翻訳のディスクで「英語版の元の名前」を選ぶと、再翻訳の台本のまま名前だけが英語版になります。"
+
+#: port/src/ui/gametext.cpp
+msgid "Groups and terms"
+msgstr "グループ・用語"

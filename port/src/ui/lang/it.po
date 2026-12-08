@@ -14669,3 +14669,61 @@ msgstr ""
 msgctxt "save state"
 msgid "Slot %d: %s"
 msgstr "Slot %d: %s"
+
+#: port/src/ui/gametext.cpp
+msgid "Names"
+msgstr "Nomi"
+
+#: port/src/ui/gametext.cpp port/src/ui/gametext.cpp
+msgid "Names preset"
+msgstr "Preset dei nomi"
+
+#: port/src/ui/gametext.cpp port/src/ui/options.cpp
+msgid "As the disc has it"
+msgstr "Come sul disco"
+
+#: port/src/ui/gametext.cpp
+msgid "Original English names"
+msgstr "Nomi inglesi originali"
+
+#: port/src/ui/gametext.cpp
+msgid "Fan retranslation's names"
+msgstr "Nomi della ritraduzione dei fan"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Names the original English release and a fan retranslation spell "
+"differently (Krelian and Karellen, Aveh and Av), each as you want it, on "
+"any disc. Start from a preset, then change single names below: Original "
+"English names on the retranslation's discs keep its script with the "
+"release's names."
+msgstr ""
+"I nomi che l'edizione inglese originale e una ritraduzione dei fan scrivono "
+"in modo diverso (Krelian e Karellen, Aveh e Av), ognuno come preferisci, "
+"con qualsiasi disco. Parti da un preset, poi cambia i singoli nomi qui "
+"sotto: sui dischi della ritraduzione, Nomi inglesi originali mantiene il "
+"suo copione con i nomi dell'edizione originale."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Applies to text shown from now on. A dialogue window widens for a longer "
+"name."
+msgstr ""
+"Vale per il testo mostrato da ora in poi. Una finestra di dialogo si "
+"allarga per un nome più lungo."
+
+#: port/src/ui/gametext.cpp
+msgid "People"
+msgstr "Personaggi"
+
+#: port/src/ui/gametext.cpp
+msgid "Places"
+msgstr "Luoghi"
+
+#: port/src/ui/gametext.cpp
+msgid "Groups and terms"
+msgstr "Gruppi e termini"
+
+#: port/src/ui/gametext.cpp
+msgid "Gears and monsters"
+msgstr "Gear e mostri"

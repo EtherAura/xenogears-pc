@@ -27,6 +27,12 @@ s32 pcGameTextWindow(u8* table, s32 index, s32 which);
  * size, ahead of field-script overrides. Native layout keeps the script's. */
 s32 pcGameTextWindowOverridesScript(u8* table, s32 index);
 
+/* A field dialogue's text width (its window's, a portrait's part left out:
+ * `width`) for the text the game is given: wider by what the player's
+ * spellings of names lengthen its longest line, `most` at most (the screen's
+ * room), else `width` (system/gametext.h "names"). */
+s32 pcGameTextFitWidth(u8* table, s32 index, s32 width, s32 most);
+
 /* A field window keeps a height taller than the 4 lines the game forces on
  * portrait and fixed windows: its text is Megera's Russian, whose field code
  * makes 4 the least height there. `supplied`: the source gave the window

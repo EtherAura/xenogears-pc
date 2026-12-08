@@ -576,4 +576,44 @@ void gameTextRows() {
          "colours): draw over them in the same places, then choose Pictures with text too.");
 }
 
+// The names the original English release and a fan retranslation spell differently (system/gametext.h "names";
+// xg-1p6wc): a preset for every name, then each one (the options table's name_<key> rows: Krelian / Karellen).
+// The rows name no mod: they are the same on any disc.
+void nameRows() {
+    opt::group(N_("Names"));
+    static std::string keys; // every name's: the preset row's changed marker and Reset
+    if (keys.empty()) {
+        for (int i = 0; i < gtNamesCount(); i++) {
+            if (i > 0) keys += ' ';
+            keys += "name_";
+            keys += gtNameKey(i);
+        }
+    }
+    if (opt::row(N_("Names preset"), keys.c_str())) {
+        static const char* const presets[] = {N_("As the disc has it"), N_("Original English names"),
+                                              N_("Fan retranslation's names")};
+        int now = gtNamesAll();
+        int chosen = opt::listChoice("##names_preset", presets, GT_NAME_CHOICES, now);
+        if (chosen != now && chosen >= 0 && chosen < GT_NAME_CHOICES) gtNamesSetAll(chosen);
+        hint("Names the original English release and a fan retranslation spell differently (Krelian and Karellen, "
+             "Aveh and Av), each as you want it, on any disc. Start from a preset, then change single names below: "
+             "Original English names on the retranslation's discs keep its script with the release's names.");
+        hint("Applies to text shown from now on. A dialogue window widens for a longer name.");
+    }
+    static const char* const headings[GT_NAMES_GROUPS] = {N_("People"), N_("Places"), N_("Groups and terms"),
+                                                          N_("Gears and monsters")};
+    for (int g = 0; g < GT_NAMES_GROUPS; g++) {
+        if (opt::plain()) textLines(tr(headings[g])); // a line between the rows (hint() would be help text)
+        for (int i = 0; i < gtNamesCount(); i++) {
+            if (gtNameGroup(i) != g) continue;
+            char key[48];
+            snprintf(key, sizeof key, "name_%s", gtNameKey(i));
+            if (!opt::settingRow(key)) continue; // the table's row (options.cpp): its label, its values
+            int now = gtNameChoice(i), chosen = opt::valueChoice(key, now);
+            if (chosen != now) gtNameSetChoice(i, chosen);
+            overrideNote(key);
+        }
+    }
+}
+
 } // namespace menu

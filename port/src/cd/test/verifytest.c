@@ -30,6 +30,10 @@ static uint8_t image[80 * 2352];
 static uint8_t* sector(int i) {
     return image + i * 2352 + 24;
 }
+/* Byte `at` of the file table (sectors 24 to 39, 2048 bytes each). */
+static uint8_t* tableByte(int at) {
+    return sector(24 + at / 2048) + at % 2048;
+}
 static void put32(uint8_t* p, unsigned n) {
     for (int i = 0; i < 4; i++)
         p[i] = (uint8_t)(n >> (8 * i));
@@ -241,6 +245,24 @@ int main(int argc, char** argv) {
     f = fopen(bad, "wb");
     CHECK(f && fwrite(image, 2352, 79, f) == 79 && fclose(f) == 0);
     CHECK(!textIndex(bad, &info[0], why, sizeof why) && strstr(why, "beyond"));
+    /* A mod's code in the entries the release leaves empty (280 to 381; a Perfect Works release no table names
+     * yet): read past the image by the dozen it is masked and the disc plays unnamed; a few past the image are
+     * files of an image cut short. */
+    for (int many = 40; many >= 8; many -= 32) {
+        fixture(1, 0);
+        memset(sector(24) + 7, 0, 7);
+        for (int i = 0; i < many; i++) {
+            static const uint8_t code[7] = {0x00, 0xa4, 0xaf, 0x0e, 0x00, 0x40, 0x10}; /* past the image */
+            for (int k = 0; k < 7; k++) *tableByte((283 + i) * 7 + k) = code[k];
+        }
+        for (int k = 0; k < 3; k++) *tableByte((283 + many) * 7 + k) = 255;
+        CHECK(save(bad));
+        if (many > 8) {
+            CHECK(cdVerifyImage(bad, &info[0], why, sizeof why) && info[0].mod == NULL && !info[0].perfectWorks);
+        } else {
+            CHECK(!cdVerifyImage(bad, &info[0], why, sizeof why) && strstr(why, "beyond"));
+        }
+    }
     fixture(1, 0);
     sector(40)[120] = 2;
     CHECK(save(bad));

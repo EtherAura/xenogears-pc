@@ -15,6 +15,8 @@
 #include "system/uihooks.h"
 #include "test/env.h"
 #include "gpu/shaders/prompt.glsl"
+#include "pc_perfectworks.h"
+#include "pc_pad.h"
 
 static uint32_t testVSyncCount;
 void hwSafePoint(void) {}
@@ -22,6 +24,12 @@ uint32_t hwVSyncCount(void) { return testVSyncCount; }
 /* slowdown.c's replay, fixture-controlled: off (no log vblank, nothing missed)
  * unless the replay-missed or script-replay mode turns it on; the log's clock
  * is this run's vblank plus fixtureReplayOffset (0 unless script-replay). */
+/* Perfect Works on the disc (perfectworks.c is not linked here; pad.c's declarations are weak): its JPN
+ * controls while set. */
+static int testPwJpControls;
+int pcPerfectWorks(int feature) { return feature == PW_JP_CONTROLS && testPwJpControls; }
+int perfectWorksJapaneseControlsData(void) { return testPwJpControls; }
+
 static int fixtureReplay, fixtureMissed;
 static int64_t fixtureReplayOffset;
 int slowdownLogVBlank(int64_t* n) {
@@ -430,6 +438,19 @@ int main(int argc, char** argv) {
     padSetRegionalControls(1, 0);
     CHECK(pcPadRegionalButtons(0x10) == 0x10 && pcPadRegionalButtons(0x20) == 0x20);
     CHECK(pcPadPromptSlot(1) == 1);
+#if !VERSION_JP
+    /* A disc that comes with the Japanese buttons (PW's JPN controls): them by default, the player's own with
+     * disc_controls 0; its font's pictures swapped either way. */
+    testPwJpControls = 1;
+    CHECK(padDiscJapaneseControls() && padDiscControlsFollowed() && padJapaneseControls());
+    CHECK(pcPadRegionalButtons(0x20) == 0x40 && pcPadPromptSlot(0) == 1 && pcPadDiscButtonPictures());
+    padSetDiscControlsFollowed(0);
+    CHECK(!padJapaneseControls() && pcPadRegionalButtons(0x20) == 0x20 && pcPadPromptSlot(0) == 0);
+    CHECK(pcPadDiscButtonPictures() && !strcmp(padConfirmButton(), "cross"));
+    padSetDiscControlsFollowed(1);
+    testPwJpControls = 0;
+    CHECK(!padJapaneseControls() && !pcPadDiscButtonPictures());
+#endif
     CHECK(padProfileDevice(0) == ps && padProfileDevice(1) == xbox);
     if (strncmp(argv[2], "script", 6) == 0) {
         SDL_SetJoystickVirtualButton(pj, SDL_GAMEPAD_BUTTON_SOUTH, true);

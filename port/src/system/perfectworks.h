@@ -28,6 +28,9 @@ int perfectWorksPartOnDisc(int part);
 int perfectWorksParts(void);
 /* Any part: the disc is a Perfect Works one. */
 int perfectWorksOnDisc(void);
+/* Its JPN controls' pictures: the font's, the menus' and the battle's face-button pictures swapped in pairs
+ * (circle/cross, triangle/square), whether those controls apply or not (pad.h padDiscControlsFollowed). */
+int perfectWorksJapaneseControlsData(void);
 /* Whether the disc's parts change how the game plays (not only how it looks or reads). */
 int perfectWorksPlaysDifferently(void);
 

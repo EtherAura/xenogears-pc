@@ -519,6 +519,31 @@ s32 showDialogWindowForActor(s32 actorId, s32 mode) {
     } else if (flagFromScript & 4) {
         flags = 0x400;
     }
+#ifdef PLATFORM_PC
+    /* the player's spellings of names may lengthen a line: the window widens to it about its middle (a script's
+     * place stays), within the screen as the clamps above keep it (system/gametext.h "names") */
+    if (pcGameTextOn) {
+        s32 portrait = (mode == 0 || mode == 3) && pCurrentFieldScriptActor->m80_dialogPortrait != 0xFF &&
+                               !(flagFromScript & 2)
+                           ? 0x11
+                           : 0;
+        s32 grown = pcGameTextFitWidth(rawFieldDialogBundle, dialogIndex, width - portrait, 0x48 - portrait) + portrait;
+        if (grown > width) {
+            if (!((mode == 0 || mode == 3) && pCurrentFieldScriptActor->m88_dialogWindowPosition[0] != 0)) {
+                boxX -= (grown - width) * 2;
+                wideWantX -= (grown - width) * 2;
+            }
+            width = grown;
+            wideWidth = width;
+            if (boxX < 0xC) {
+                boxX = 0xC;
+            }
+            if (boxX + 0x10 + width * 4 >= 0x135) {
+                boxX = 0x124 - width * 4;
+            }
+        }
+    }
+#endif
     createDialogWindow(boxX, boxY, dialogIndex, windowIndex, width, height, currentFieldActorId, actorId, mode, flags, flagFromScript);
 #ifdef PLATFORM_PC
     if (pcGameTextWrapOn) {
