@@ -12125,10 +12125,6 @@ msgid "Verify"
 msgstr "Проверить"
 
 #: port/src/ui/sections.cpp
-msgid "Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin or .iso image."
-msgstr "Файл .cue вашего диска 1 или диска 2 (его файлы BINARY лежат рядом) либо образ .bin или .iso."
-
-#: port/src/ui/sections.cpp
 msgid "Other image"
 msgstr "Другой образ"
 
@@ -13167,10 +13163,6 @@ msgid "No image of it was found beside %s."
 msgstr "Рядом с %s его образ не найден."
 
 #: port/src/ui/sections.cpp
-msgid "Choose its image (.cue, .bin or .iso), or a folder to search. It goes in at once and is used again at the next starts."
-msgstr "Выберите его образ (.cue, .bin или .iso) или папку для поиска. Он сразу вставляется в привод и используется и при следующих запусках."
-
-#: port/src/ui/sections.cpp
 msgid "Choose its image..."
 msgstr "Выбрать образ..."
 
@@ -13822,6 +13814,16 @@ msgstr "Японская: Круг — подтверждение"
 
 #: port/src/ui/sections.cpp
 msgid ""
+"This disc comes with the Japanese buttons: Circle confirms, Cross cancels. "
+"The US ones can be chosen instead; button pictures in the disc's own text "
+"may still show the Japanese ones."
+msgstr ""
+"Этот диск идёт с японской схемой кнопок: Круг — подтверждение, Крест — "
+"отмена. Вместо неё можно выбрать US; изображения кнопок в тексте самого "
+"диска могут по-прежнему показывать японскую."
+
+#: port/src/ui/sections.cpp
+msgid ""
 "Which button confirms and which cancels, with Triangle and Square to match. "
 "F1 > Controls changes it later."
 msgstr ""
@@ -13991,6 +13993,30 @@ msgstr "Более новый графический драйвер может �
 #, c-format
 msgid "No graphics device matches %s."
 msgstr "Нет графического устройства, подходящего под %s."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose its image (.cue, .bin, .iso, .chd or .pbp), or a folder to search. "
+"It goes in at once and is used again at the next starts."
+msgstr ""
+"Выберите его образ (.cue, .bin, .iso, .chd или .pbp) или папку для поиска. "
+"Он сразу вставляется в привод и используется и при следующих запусках."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin, "
+".iso, .chd or .pbp image."
+msgstr ""
+"Файл .cue вашего диска 1 или диска 2 (его файлы BINARY лежат рядом) либо "
+"образ .bin, .iso, .chd или .pbp."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"libchdr, Zstandard, miniz, LZMA SDK and dr_flac (BSD, MIT and public "
+"domain; .chd discs)"
+msgstr ""
+"libchdr, Zstandard, miniz, LZMA SDK и dr_flac (BSD, MIT и общественное "
+"достояние; диски .chd)"
 
 #: port/src/cd/swap.c port/src/ui/sections.cpp
 #, c-format

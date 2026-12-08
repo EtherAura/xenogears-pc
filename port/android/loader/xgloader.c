@@ -21,7 +21,9 @@
  *   - takes the disc images the activity opened in the player's disc folder
  *     ("--image FD:NAME", "--bios FD:NAME": Storage Access Framework file
  *     descriptors, read in place through /proc/self/fd/FD), reads each
- *     image's SYSTEM.CNF for its release and disc, and sets XG_DISC,
+ *     image's SYSTEM.CNF for its release and disc (each disc of a .chd or
+ *     .pbp through port/src/cd/container.c, as the game reads them; a .pbp's
+ *     second disc is /proc/self/fd/FD#2), and sets XG_DISC,
  *     XG_DISC2 and XG_BIOS (unless the options set them already;
  *     "--bios-ask", no BIOS image: XG_ANDROID_BIOS_ASK, the game asks), each
  *     descriptor's file name as XG_ANDROID_NAME_<FD> (the settings menu shows
@@ -84,6 +86,8 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_system.h>
+
+#include "cd/cd_internal.h" /* the .chd and .pbp reader (container.c) */
 
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -446,8 +450,23 @@ static int sectorBytes(int fd) {
     return 0;
 }
 
-static int readUser(int fd, long lba, unsigned char* out) {
+/* An image being told apart: a raw file's descriptor, or one disc of a .chd or .pbp (container.c). */
+typedef struct {
+    int fd;
+    CdContainer* disc;
+} Source;
+
+static int readUser(const Source* src, long lba, unsigned char* out) {
     unsigned char raw[SECTOR];
+    if (src->disc != NULL) {
+        /* LBA 0 is track 1's INDEX 01: after its pregap when the image keeps that. */
+        const CdContainerTrack* t = cdContainerTrack(src->disc, 0);
+        int bytes = t->sectorBytes;
+        if (!cdContainerRead(src->disc, 0, (int)lba + (t->pregapStored ? t->pregap : 0), raw)) return 0;
+        memcpy(out, raw + (bytes == 2048 ? 0 : bytes == 2336 ? 8 : raw[15] == 2 ? 24 : 16), 2048);
+        return 1;
+    }
+    int fd = src->fd;
     int bytes = sectorBytes(fd);
     if (bytes == 2048 || bytes == 2336) {
         return pread(fd, out, 2048, (off_t)lba * bytes + (bytes == 2336 ? 8 : 0)) == 2048;
@@ -459,19 +478,19 @@ static int readUser(int fd, long lba, unsigned char* out) {
 
 /* The boot file SYSTEM.CNF names (cdrom:\SLUS_006.64;1 -> SLUS_006.64), from the ISO 9660
  * root directory. */
-static int bootName(int fd, char* out, size_t size) {
+static int bootName(const Source* src, char* out, size_t size) {
     unsigned char s[2048];
-    if (!readUser(fd, 16, s) || memcmp(s + 1, "CD001", 5) != 0) return 0;
+    if (!readUser(src, 16, s) || memcmp(s + 1, "CD001", 5) != 0) return 0;
     uint32_t root = s[156 + 2] | s[156 + 3] << 8 | s[156 + 4] << 16 | (uint32_t)s[156 + 5] << 24;
     uint32_t rootSize = s[156 + 10] | s[156 + 11] << 8 | s[156 + 12] << 16 | (uint32_t)s[156 + 13] << 24;
     for (uint32_t at = 0; at < rootSize && at < 16 * 2048; at += 2048) {
-        if (!readUser(fd, root + at / 2048, s)) return 0;
+        if (!readUser(src, root + at / 2048, s)) return 0;
         for (int i = 0; i < 2048 && s[i] != 0; i += s[i]) {
             int len = s[i + 32];
             if (len >= 10 && memcmp(s + i + 33, "SYSTEM.CNF", 10) == 0) {
                 uint32_t lba = s[i + 2] | s[i + 3] << 8 | s[i + 4] << 16 | (uint32_t)s[i + 5] << 24;
                 unsigned char cnf[2049];
-                if (!readUser(fd, lba, cnf)) return 0;
+                if (!readUser(src, lba, cnf)) return 0;
                 cnf[2048] = 0;
                 const char* p = strstr((const char*)cnf, "cdrom:");
                 if (p == NULL) return 0;
@@ -508,12 +527,12 @@ static void rememberName(const char* arg) {
     setenv(key, name + 1, 1);
 }
 
-/* "--image FD:NAME": the release and disc by the boot file. */
-static void addImage(const char* arg) {
-    int fd = atoi(arg);
+/* Disc `number` of a container's (1 for a raw image's): the release and disc by the boot file. */
+static void identify(const Source* src, int number, const char* arg) {
+    int fd = src->fd;
     const char* name = strchr(arg, ':');
     char boot[32];
-    if (fd <= 0 || !bootName(fd, boot, sizeof boot)) {
+    if (!bootName(src, boot, sizeof boot)) {
         fprintf(stderr, "loader: %s: not a disc image of this game\n", name ? name + 1 : arg);
         return;
     }
@@ -526,11 +545,11 @@ static void addImage(const char* arg) {
     for (size_t k = 0; k < sizeof known / sizeof known[0]; k++) {
         if (strcmp(boot, known[k].boot) != 0) continue;
         int disc = known[k].disc;
-        if (disc == 0 && readUser(fd, 23, id) && memcmp(id, "DS0", 3) == 0 && memcmp(id + 4, "_XENOGEARS", 10) == 0)
+        if (disc == 0 && readUser(src, 23, id) && memcmp(id, "DS0", 3) == 0 && memcmp(id + 4, "_XENOGEARS", 10) == 0)
             disc = id[3] == '1' ? 1 : id[3] == '2' ? 2 : 0;
         if (disc != 0 && imageCount < 8) {
             Image* im = &images[imageCount++];
-            snprintf(im->path, sizeof im->path, "/proc/self/fd/%d", fd);
+            snprintf(im->path, sizeof im->path, number == 1 ? "/proc/self/fd/%d" : "/proc/self/fd/%d#%d", fd, number);
             rememberName(arg);
             im->region = known[k].region;
             im->disc = disc;
@@ -540,6 +559,46 @@ static void addImage(const char* arg) {
         }
     }
     fprintf(stderr, "loader: %s: boot file %s is not Xenogears\n", name ? name + 1 : arg, boot);
+}
+
+/* A stream of the descriptor's file of its own (container.c takes and closes it), or NULL. */
+static FILE* streamOf(int fd) {
+    int copy = dup(fd);
+    FILE* f = copy >= 0 ? fdopen(copy, "rb") : NULL;
+    if (f == NULL && copy >= 0) close(copy);
+    return f;
+}
+
+/* "--image FD:NAME": the disc, or each disc of a .chd or .pbp. */
+static void addImage(const char* arg) {
+    int fd = atoi(arg);
+    const char* name = strchr(arg, ':');
+    name = name ? name + 1 : arg;
+    if (fd <= 0) {
+        fprintf(stderr, "loader: %s: not a disc image of this game\n", name);
+        return;
+    }
+    FILE* probe = streamOf(fd);
+    int kind = cdContainerKind(probe);
+    if (probe != NULL) fclose(probe);
+    if (kind == CD_CONTAINER_NONE) {
+        Source raw = {fd, NULL};
+        identify(&raw, 1, arg);
+        return;
+    }
+    int discs = 1;
+    for (int k = 1; k <= discs; k++) {
+        char why[256] = "it cannot be opened";
+        FILE* f = streamOf(fd);
+        Source src = {fd, f != NULL ? cdContainerOpen(f, k, why, sizeof why) : NULL};
+        if (src.disc == NULL) {
+            fprintf(stderr, "loader: %s: %s\n", name, why);
+            return;
+        }
+        discs = cdContainerDiscCount(src.disc);
+        identify(&src, k, arg);
+        cdContainerClose(src.disc);
+    }
 }
 
 static const char* imageFor(int region, int disc) {

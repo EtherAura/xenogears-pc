@@ -913,7 +913,7 @@ void filesPane(ImVec2 min, ImVec2 max) {
         }
         if (ImGui::Button(tr("Image..."))) {
             openPicker("browser-image", "Open a Xenogears disc image", S->discs.empty() ? "" : S->discs[0].path.c_str(),
-                       ".cue;.bin;.img", false);
+                       ".cue;.bin;.img;.chd;.pbp", false);
         }
         ImGui::Separator();
         if (S->rowsDirty) {

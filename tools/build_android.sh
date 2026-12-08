@@ -303,15 +303,18 @@ mkdir -p "$licences"
 cp -f port/COPYING "$licences/COPYING-GPL-3.0.txt"
 cp -f "$SDL3_SOURCE/LICENSE.txt" "$licences/LICENSE-SDL3.txt"
 cp -f port/third_party/imgui/LICENSE.txt "$licences/LICENSE-Dear-ImGui.txt"
+cp -f port/third_party/libchdr/LICENSES.txt "$licences/LICENSE-libchdr.txt"
 cp -f port/third_party/jukebox-font/LICENSE.txt "$licences/LICENSE-Jukebox-font-Noto-Sans-CJK.txt"
 cp -f port/third_party/llvm-libcxx/LICENSE.txt "$licences/LICENSE-LLVM-libcxx-libunwind.txt"
 cat > "$licences/README.txt" <<'NOTICE'
 Xenogears PC port for Android: its code is under the GNU General Public
 License, version 3 or later (COPYING-GPL-3.0.txt). It contains SDL 3 (zlib
-licence), Dear ImGui (MIT), a Japanese font subset of Noto Sans CJK (SIL Open
-Font Licence 1.1) and the Android NDK's LLVM libc++ and libunwind (Apache 2.0
-with LLVM exceptions); their licences are beside this file. The game's own data
-is read from the player's discs and is not part of this app.
+licence), Dear ImGui (MIT), libchdr with Zstandard, miniz, the LZMA SDK and
+dr_flac (BSD, MIT and public domain; the .chd reader), a Japanese font subset of
+Noto Sans CJK (SIL Open Font Licence 1.1) and the Android NDK's LLVM libc++ and
+libunwind (Apache 2.0 with LLVM exceptions); their licences are beside this
+file. The game's own data is read from the player's discs and is not part of
+this app.
 NOTICE
 
 # The APKs, one per ABI: SDL's Java glue from its source, the libraries above. The variant's

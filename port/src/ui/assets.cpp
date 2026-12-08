@@ -339,7 +339,8 @@ void loadJapaneseFont() {
             if (images.size() >= 512) break;
             std::string ext = pathUtf8(it->path().extension());
             std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : c; });
-            if ((ext == ".cue" || ext == ".bin") && it->is_regular_file(ec)) images.push_back(it->path());
+            if ((ext == ".cue" || ext == ".bin" || ext == ".chd" || ext == ".pbp") && it->is_regular_file(ec))
+                images.push_back(it->path());
         }
     }
     std::sort(images.begin(), images.end());
@@ -537,6 +538,13 @@ const struct {
     {'#', {"", ".#.#", ".#.#", "#####", ".#.#", ".#.#", "#####", ".#.#", ".#.#", "", ""}},
     {'%', {"", ".#..#", "#.#.#", ".#.#", "...#", "..#", ".#", ".#.#", "#.#.#", "#..#", ""}},
     {'&', {"", ".##", "#..#", "#..#", ".##", ".#", "#.#.#", "#..#", "#..##", ".##.#", ""}},
+    // Drawn for translations' fonts that use their places for letters of their own (knownFonts).
+    {'4', {"", "...#", "..##", ".#.#", "#..#", "#####", "...#", "...#", "...#", "...#", ""}},
+    {'b', {"", "#", "#", "#.##", "##..#", "#...#", "#...#", "#...#", "##..#", "#.##", ""}},
+    {'k', {"", "#", "#", "#...#", "#..#", "#.#", "##", "#.#", "#..#", "#...#", ""}},
+    {'m', {"", "", "", "##.#", "#.#.#", "#.#.#", "#.#.#", "#.#.#", "#.#.#", "#.#.#", ""}},
+    {'[', {"", ".###", ".#", ".#", ".#", ".#", ".#", ".#", ".#", ".###", ""}},
+    {']', {"", ".###", "...#", "...#", "...#", "...#", "...#", "...#", "...#", ".###", ""}},
 };
 
 // The fonts' narrow one-byte codes from 0x10, in their order; \1 for a code
@@ -545,14 +553,18 @@ const char usNarrow[] = " +,-./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ[]=abcdefghij
 const char jpNarrow[] = " ()+,-./0123456789=ACDEFGILMNOPRSTUVXYZ[]\1abcdefgiklmnoprstuwxy";
 
 // Translations' fonts the menu knows (cd/verify.c names their discs), each read from its font (01/06),
-// facts only: its narrow glyphs' characters (0: a glyph whose character is not known) and the US font's
-// signs it has elsewhere. Known by the header's narrow count and those glyphs' FNV-1a 64.
+// facts only: its narrow glyphs' characters (0: a glyph whose character is not known, or a letter of its
+// own in a US letter's place: the menu draws that one, extra) and the US font's signs, where it has them
+// (the arrows the menu's own, extra, as with the US font).
+// Known by the header's narrow count and its first glyphs' FNV-1a 64. The US font's own (the undub and
+// the Italian FMV translations') and a font none of these is (the substitute font) as before.
 struct WideSign {
     char32_t c;
     int glyph;
 };
 struct KnownFont {
     int narrow;
+    int hashed; // glyphs in the hash (its narrow ones; more where two fonts differ only after them)
     uint64_t hash;
     const char32_t* chars;
     const WideSign* wide;
@@ -560,6 +572,7 @@ struct KnownFont {
     // Its letters drawn for a proportional print (some wider than the game's 8 pixels): printed so, as
     // the port prints its text in the game (system/gametext.c: 2 pixels between letters, a blank 4).
     bool proportional;
+    int narrowFrom, narrowTo; // glyphs after its narrow ones its game prints narrow too (Megera's Cyrillic)
 };
 
 // Helsionium's German translation 1.03: the US font's layout with 110 narrow glyphs, the first 81 the US
@@ -575,7 +588,7 @@ const char32_t deNarrow[110] = {
     U'ö', U'„', U'“', U'ä', U'ū', U'ú', U'ü', U'‘', U'ā', U'ñ', U'Ä', U'Ö', U'Ü', U'ß',
 };
 const WideSign deWide[] = {
-    {U'→', 199}, {U'←', 200}, {U'↑', 201}, {U'↓', 202}, {U'○', 195}, {U'□', 196},
+    {U'○', 195}, {U'□', 196},
     {U'−', 162}, {U'×', 163}, {U'＜', 164}, {U'＞', 165}, {U'％', 166}, {U'＆', 167},
     {U'＃', 170}, {U'／', 157},
 };
@@ -594,23 +607,112 @@ const char32_t frNarrow[106] = {
     U'Ç', U'œ', U'Œ', 0, 0, 0, 0, 0, 0, 0,
 };
 const WideSign frWide[] = {
-    {U'→', 199}, {U'←', 200}, {U'↑', 201}, {U'↓', 202}, {U'○', 195}, {U'□', 196}, {U'△', 197},
+    {U'○', 195}, {U'□', 196}, {U'△', 197},
     {U'☆', 194}, {U'※', 198}, {U'−', 162}, {U'×', 163}, {U'＜', 164}, {U'＞', 165}, {U'％', 192},
     {U'＆', 167}, {U'＃', 170}, {U'／', 157}, {U'…', 178},
 };
 
-const KnownFont knownFonts[] = {
-    {110, 0x702b646d1bfa6601ull, deNarrow, deWide, (int)(sizeof(deWide) / sizeof(deWide[0])), false},
-    {106, 0x3ae70c1c1b575641ull, frNarrow, frWide, (int)(sizeof(frWide) / sizeof(frWide[0])), true},
+// The Spanish and the Italian translations (each in several sets, one font each): the US font's 81
+// characters, then their accented letters, ; ¡ ¿, in the US font's places from 81; their signs as the
+// French font's (from 157 and 182), the Italian font's ○ × △ □ in another order.
+const char32_t esNarrow[106] = {
+    U' ', U'+', U',', U'-', U'.', U'/', U'0', U'1', U'2', U'3', U'4', U'5', U'6', U'7', U'8', U'9',
+    U'A', U'B', U'C', U'D', U'E', U'F', U'G', U'H', U'I', U'J', U'K', U'L', U'M', U'N', U'O', U'P',
+    U'Q', U'R', U'S', U'T', U'U', U'V', U'W', U'X', U'Y', U'Z', U'[', U']', U'=', U'a', U'b', U'c',
+    U'd', U'e', U'f', U'g', U'h', U'i', U'j', U'k', U'l', U'm', U'n', U'o', U'p', U'q', U'r', U's',
+    U't', U'u', U'v', U'w', U'x', U'y', U'z', U'!', U'"', U'#', U'%', U'&', U'\'', U'(', U')', U':',
+    U'?', U'à', U'á', U'â', U'Á', U';', U'è', U'é', U'È', U'É', U'ì', U'í', U'¡', U'Í', U'ò', U'ó',
+    U'ö', U'Ó', U'Õ', U'¿', U'ù', U'ú', U'ü', U'Ú', U'ç', U'ñ',
 };
+const char32_t itNarrow[106] = {
+    U' ', U'+', U',', U'-', U'.', U'/', U'0', U'1', U'2', U'3', U'4', U'5', U'6', U'7', U'8', U'9',
+    U'A', U'B', U'C', U'D', U'E', U'F', U'G', U'H', U'I', U'J', U'K', U'L', U'M', U'N', U'O', U'P',
+    U'Q', U'R', U'S', U'T', U'U', U'V', U'W', U'X', U'Y', U'Z', U'[', U']', U'=', U'a', U'b', U'c',
+    U'd', U'e', U'f', U'g', U'h', U'i', U'j', U'k', U'l', U'm', U'n', U'o', U'p', U'q', U'r', U's',
+    U't', U'u', U'v', U'w', U'x', U'y', U'z', U'!', U'"', U'#', U'%', U'&', U'\'', U'(', U')', U':',
+    U'?', U'à', U'á', U'â', U'À', U';', U'è', U'é', U'È', U'É', U'ì', U'í', U'Ì', U'î', U'ò', U'ó',
+    U'ö', U'Ò', U'Õ', U'¿', U'ù', U'ú', U'ü', U'Ù', U'ç', U'ñ',
+};
+const WideSign esWide[] = {
+    {U'○', 195}, {U'□', 196}, {U'△', 197},
+    {U'☆', 194}, {U'※', 198}, {U'−', 162}, {U'×', 163}, {U'＜', 164}, {U'＞', 165}, {U'％', 166},
+    {U'＆', 167}, {U'＃', 170}, {U'／', 157}, {U'…', 178},
+};
+const WideSign itWide[] = {
+    {U'○', 193}, {U'□', 197}, {U'△', 196},
+    {U'☆', 194}, {U'※', 198}, {U'−', 162}, {U'×', 163}, {U'＜', 164}, {U'＞', 165}, {U'％', 166},
+    {U'＆', 167}, {U'＃', 170}, {U'／', 157}, {U'…', 178},
+};
+
+// Perfect Works (its story mode's script too): the US font's characters but [ and ] (pictures of its
+// own there), then * ; ö; its wide glyphs mostly pictures and letter pairs, the US font's signs in their
+// places but ○ × △ □ (the standard script's in other places of those four) and its arrows redrawn.
+const char32_t pwNarrow[84] = {
+    U' ', U'+', U',', U'-', U'.', U'/', U'0', U'1', U'2', U'3', U'4', U'5', U'6', U'7', U'8', U'9',
+    U'A', U'B', U'C', U'D', U'E', U'F', U'G', U'H', U'I', U'J', U'K', U'L', U'M', U'N', U'O', U'P',
+    U'Q', U'R', U'S', U'T', U'U', U'V', U'W', U'X', U'Y', U'Z', 0, 0, U'=', U'a', U'b', U'c',
+    U'd', U'e', U'f', U'g', U'h', U'i', U'j', U'k', U'l', U'm', U'n', U'o', U'p', U'q', U'r', U's',
+    U't', U'u', U'v', U'w', U'x', U'y', U'z', U'!', U'"', U'#', U'%', U'&', U'\'', U'(', U')', U':',
+    U'?', U'*', U';', U'ö',
+};
+const WideSign pwWide[] = {
+    {U'○', 111}, {U'□', 96}, {U'△', 95}, {U'×', 94},
+    {U'☆', 93}, {U'※', 97}, {U'−', 110}, {U'＜', 112}, {U'＞', 113}, {U'％', 91}, {U'＆', 92}, {U'＃', 118},
+    {U'／', 105}, {U'…', 126},
+};
+// The US font's signs, where Perfect Works' story mode keeps them (Megera's Russian too: ruWide).
+const WideSign usWide[] = {
+    {U'○', 94}, {U'□', 95}, {U'△', 96}, {U'×', 111},
+    {U'☆', 93}, {U'※', 97}, {U'−', 110}, {U'＜', 112}, {U'＞', 113}, {U'％', 91}, {U'＆', 92}, {U'＃', 118},
+    {U'／', 105}, {U'…', 126},
+};
+
+// Megera's Russian: the US font with Cyrillic letters in some of its places (4 Ч, b Ь, k к, m т; its
+// kana: Б Г Д Ж И Й Л П У Ф Ц Щ Ш Ы Э Ю Я and its small letters, printed narrow:
+// gametext.h GT_MEGERA_NARROW_FROM), the rest as it was. The menu draws those four Latin letters
+// (extra) and writes Russian as its text does, the letters Latin ones look like in Latin's places
+// (З 3, и u, п n, д g...; read from its field dialogue); Ъ and ъ, which it lacks, the substitute font's.
+const char32_t ruNarrow[81] = {
+    U' ', U'+', U',', U'-', U'.', U'/', U'0', U'1', U'2', U'3', 0, U'5', U'6', U'7', U'8', U'9',
+    U'A', U'B', U'C', U'D', U'E', U'F', U'G', U'H', U'I', U'J', U'K', U'L', U'M', U'N', U'O', U'P',
+    U'Q', U'R', U'S', U'T', U'U', U'V', U'W', U'X', U'Y', U'Z', U'[', U']', U'=', U'a', 0, U'c',
+    U'd', U'e', U'f', U'g', U'h', U'i', U'j', 0, U'l', 0, U'n', U'o', U'p', U'q', U'r', U's',
+    U't', U'u', U'v', U'w', U'x', U'y', U'z', U'!', U'"', U'#', U'%', U'&', U'\'', U'(', U')', U':',
+    U'?',
+};
+
+const WideSign ruWide[] = {
+    {U'○', 94}, {U'□', 95}, {U'△', 96}, {U'×', 111}, {U'☆', 93}, {U'※', 97}, {U'−', 110}, {U'＜', 112},
+    {U'＞', 113}, {U'％', 91}, {U'＆', 92}, {U'＃', 118}, {U'／', 105}, {U'…', 126},
+    {U'А', 16}, {U'Б', 131}, {U'В', 17}, {U'Г', 132}, {U'Д', 133}, {U'Е', 20}, {U'Ё', 20}, {U'Ж', 134}, {U'З', 9},
+    {U'И', 135}, {U'Й', 136}, {U'К', 26}, {U'Л', 137}, {U'М', 28}, {U'Н', 23}, {U'О', 30}, {U'П', 138}, {U'Р', 31},
+    {U'С', 18}, {U'Т', 35}, {U'У', 139}, {U'Ф', 140}, {U'Х', 39}, {U'Ц', 141}, {U'Ч', 10}, {U'Ш', 143},
+    {U'Щ', 142}, {U'Ы', 144}, {U'Ь', 46}, {U'Э', 145}, {U'Ю', 146}, {U'Я', 147}, {U'а', 45}, {U'б', 148},
+    {U'в', 149}, {U'г', 150}, {U'д', 51}, {U'е', 49}, {U'ё', 49}, {U'ж', 151}, {U'з', 152}, {U'и', 65},
+    {U'й', 153}, {U'к', 55}, {U'л', 154}, {U'м', 155}, {U'н', 156}, {U'о', 59}, {U'п', 58}, {U'р', 60}, {U'с', 47},
+    {U'т', 57}, {U'у', 69}, {U'ф', 157}, {U'х', 68}, {U'ц', 158}, {U'ч', 159}, {U'ш', 161}, {U'щ', 160},
+    {U'ы', 163}, {U'ь', 162}, {U'э', 165}, {U'ю', 164}, {U'я', 166},
+};
+
+#define SIGNS(t) t, (int)(sizeof(t) / sizeof(t[0]))
+const KnownFont knownFonts[] = {
+    {110, 110, 0x702b646d1bfa6601ull, deNarrow, SIGNS(deWide), false},  // German
+    {106, 106, 0x3ae70c1c1b575641ull, frNarrow, SIGNS(frWide), true},   // French
+    {106, 106, 0xb194e78092107595ull, esNarrow, SIGNS(esWide), false},  // Spanish
+    {106, 106, 0xed0d304c0916bba5ull, itNarrow, SIGNS(itWide), false},  // Italian
+    {84, 112, 0x1a77f43bc4ac6e76ull, pwNarrow, SIGNS(pwWide), false},   // Perfect Works
+    {84, 112, 0x5b701d7310a12c6eull, pwNarrow, SIGNS(usWide), false},   // Perfect Works' story mode
+    {81, 81, 0xb53703f45c28e0a9ull, ruNarrow, SIGNS(ruWide), false, 131, 167}, // Russian
+};
+#undef SIGNS
 
 // The running font when it is one of those (asked when a glyph is first drawn: it can change with the disc).
 const KnownFont* knownFont() {
     if (font == nullptr || fontFirst != 0x10) return nullptr;
     for (const KnownFont& k : knownFonts) {
-        if (fontNarrow != k.narrow || fontGlyphs + k.narrow * 22 > fontSize) continue;
+        if (fontNarrow != k.narrow || fontGlyphs + k.hashed * 22 > fontSize) continue;
         uint64_t h = 0xcbf29ce484222325ull;
-        for (int i = 0; i < k.narrow * 22; i++) h = (h ^ font[fontGlyphs + i]) * 0x100000001b3ull;
+        for (int i = 0; i < k.hashed * 22; i++) h = (h ^ font[fontGlyphs + i]) * 0x100000001b3ull;
         if (h == k.hash) return &k;
     }
     return nullptr;
@@ -626,16 +728,11 @@ int fallbackFontCode(uint32_t c) {
 }
 
 int fontCode(uint32_t c) {
-    // The font's own layout: its first code and narrow glyphs tell the US
-    // font (81 from 0x10) from the Japanese one (63); another has no table.
-    const char* narrow = nullptr;
-    bool us = false;
-    if (font != nullptr && fontFirst == 0x10 && fontNarrow == (int)sizeof(usNarrow) - 1) {
-        narrow = usNarrow;
-        us = true;
-    } else if (font != nullptr && fontFirst == 0x10 && fontNarrow == (int)sizeof(jpNarrow) - 1) {
-        narrow = jpNarrow;
-    } else if (const KnownFont* known = knownFont()) {
+    // A translation's font the menu knows (knownFonts: Megera's has the US
+    // font's layout); else the font's own layout: its first code and narrow
+    // glyphs tell the US font (81 from 0x10) from the Japanese one (63);
+    // another has no table.
+    if (const KnownFont* known = knownFont()) {
         // Its own letters and signs (an apostrophe and ’ each the other where it has only one); then
         // what the US font's other characters come from but the US font's wide signs (not where it has
         // them).
@@ -654,6 +751,14 @@ int fontCode(uint32_t c) {
         }
         int g = japaneseFont != nullptr ? gtUnicodeGlyph("JP", c, nullptr) : -1;
         return g >= 0 ? 0x20000 + g : fallbackFontCode(c);
+    }
+    const char* narrow = nullptr;
+    bool us = false;
+    if (font != nullptr && fontFirst == 0x10 && fontNarrow == (int)sizeof(usNarrow) - 1) {
+        narrow = usNarrow;
+        us = true;
+    } else if (font != nullptr && fontFirst == 0x10 && fontNarrow == (int)sizeof(jpNarrow) - 1) {
+        narrow = jpNarrow;
     }
     if (narrow == nullptr) {
         return fallbackFontCode(c);
@@ -747,9 +852,10 @@ bool fontGlyph(int code, uint8_t px[13][14], int* advance) {
         } else {
             if (code < fontFirst || code >= fontTwoByte) return false;
             at = fontGlyphs + (code - fontFirst) * 22;
-            *advance = code - fontFirst < fontNarrow ? 8 : 12;
-            const KnownFont* known = code - fontFirst < fontNarrow ? knownFont() : nullptr;
-            proportionalKnown = known != nullptr && known->proportional;
+            const KnownFont* known = knownFont();
+            const int g = code - fontFirst;
+            *advance = g < fontNarrow || (known != nullptr && g >= known->narrowFrom && g < known->narrowTo) ? 8 : 12;
+            proportionalKnown = known != nullptr && known->proportional && g < fontNarrow;
         }
         if (!fallback && (!data || at < 0 || at + 22 > size)) return false;
         // printDialogCharacter: row r's 12 pixels are the low byte's bits

@@ -345,6 +345,29 @@ endif()
 
 find_package(SDL3 REQUIRED CONFIG)
 
+# The disc images in a container (port/src/cd/container.c, xg-6cb5): a .chd read with libchdr and the decoders it
+# carries (port/third_party/libchdr: its README says which files and why), a PSP .pbp with puff. Vendored as they
+# are: GCC's warnings there are for upstream. miniz without the parts libchdr does not call. libchdr's objects are
+# not link-time optimised: its decoders' length tables, runs of consecutive numbers a game table also holds, keep
+# their own file's name for tools/payloadcheck.py (an LTO partition gave them another file's).
+set(XG_CHDR_DIR third_party/libchdr)
+set(XG_CHDR_SOURCES
+    ${XG_CHDR_DIR}/src/libchdr_bitstream.c ${XG_CHDR_DIR}/src/libchdr_cdrom.c ${XG_CHDR_DIR}/src/libchdr_chd.c
+    ${XG_CHDR_DIR}/src/libchdr_codec_avhuff.c ${XG_CHDR_DIR}/src/libchdr_codec_cdfl.c
+    ${XG_CHDR_DIR}/src/libchdr_codec_cdlz.c ${XG_CHDR_DIR}/src/libchdr_codec_cdzl.c
+    ${XG_CHDR_DIR}/src/libchdr_codec_cdzs.c ${XG_CHDR_DIR}/src/libchdr_codec_flac.c
+    ${XG_CHDR_DIR}/src/libchdr_codec_huff.c ${XG_CHDR_DIR}/src/libchdr_codec_lzma.c
+    ${XG_CHDR_DIR}/src/libchdr_codec_zlib.c ${XG_CHDR_DIR}/src/libchdr_codec_zstd.c
+    ${XG_CHDR_DIR}/src/libchdr_flac.c ${XG_CHDR_DIR}/src/libchdr_huffman.c
+    ${XG_CHDR_DIR}/deps/lzma-26.02/src/LzmaDec.c ${XG_CHDR_DIR}/deps/miniz-3.1.2/miniz.c
+    ${XG_CHDR_DIR}/deps/zstd-1.5.7/zstddeclib.c)
+set_source_files_properties(third_party/puff/puff.c PROPERTIES COMPILE_OPTIONS "-w")
+set_source_files_properties(${XG_CHDR_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-fno-lto")
+set_source_files_properties(${XG_CHDR_SOURCES} PROPERTIES COMPILE_DEFINITIONS
+    "MINIZ_NO_ARCHIVE_APIS;MINIZ_NO_DEFLATE_APIS;MINIZ_NO_STDIO;MINIZ_NO_TIME")
+# What a test that opens images links with disc.c (PORT ${XG_DISC_PORT}).
+set(XG_DISC_PORT src/cd/disc.c src/cd/container.c third_party/puff/puff.c ${XG_CHDR_SOURCES})
+
 # ---- The port's unit tests ------------------------------------------------------------------------------------
 # Every test is an executable of xg_port_test (here, the gameplay tests' xg_gameplay_test below and the menu's
 # further down, and those of src/gpu/gpu.cmake and src/extras/extras.cmake), and every one is a line of
@@ -420,30 +443,35 @@ endfunction()
 
 # Synthetic raw images: identity, file-table bounds, pairing and rejected swaps.
 xg_port_test(disc_verifytest src/cd/test/verifytest.c
-    PORT src/cd/verify.c src/cd/disc.c src/cd/swap.c src/system/settings.c LIBS SDL3::SDL3)
+    PORT src/cd/verify.c ${XG_DISC_PORT} src/cd/swap.c src/system/settings.c LIBS SDL3::SDL3)
 
 # The game's data from a modified disc (system/gamedata.c, xg-mrj.4.9) on synthetic images: what loads, what is
 # reported, what is refused.
-xg_port_test(gamedatatest src/system/test/gamedatatest.c PORT src/system/gamedata.c src/cd/verify.c src/cd/disc.c
+xg_port_test(gamedatatest src/system/test/gamedatatest.c PORT src/system/gamedata.c src/cd/verify.c ${XG_DISC_PORT}
     src/system/settings.c src/system/perfectworks.c src/system/pwsig.c LIBS SDL3::SDL3)
 
 # The setup screen's discovery (images and BIOS in folders) on synthetic images.
 xg_port_test(disc_setuptest src/cd/test/setuptest.c
-    PORT src/cd/setup.c src/cd/verify.c src/cd/disc.c src/system/settings.c LIBS SDL3::SDL3)
+    PORT src/cd/setup.c src/cd/verify.c ${XG_DISC_PORT} src/system/settings.c LIBS SDL3::SDL3)
 
 # Regional voice bundles and XA routing, using the player's original discs (regional.c's US build in every
 # build).
 xg_port_test(regional_audiotest src/cd/test/regionaltest.c src/cd/regional.c VERSION US
-    PORT src/cd/disc.c src/cd/verify.c src/cd/xa.c src/system/settings.c LIBS SDL3::SDL3 m)
+    PORT ${XG_DISC_PORT} src/cd/verify.c src/cd/xa.c src/system/settings.c LIBS SDL3::SDL3 m)
 
 # The movies' video from another image (xg-ga3x.1), using the player's discs
 # and a translation's patched copies: movievideotest <running> <source>.
 xg_port_test(movievideotest src/cd/test/movievideotest.c VERSION US
-    PORT src/cd/movievideo.c src/cd/disc.c src/cd/verify.c src/system/settings.c LIBS SDL3::SDL3)
+    PORT src/cd/movievideo.c ${XG_DISC_PORT} src/cd/verify.c src/system/settings.c LIBS SDL3::SDL3)
+
+# The .chd and .pbp readers (cd/container.c, xg-6cb5) on synthetic images and chdman's fixtures of one
+# (src/cd/test/fixtures/README.md); with an image and a reference cue sheet, every sector of the image.
+xg_port_test(disc_containertest src/cd/test/containertest.c PORT ${XG_DISC_PORT} LIBS SDL3::SDL3
+    DEFINES "XG_CD_FIXTURES=\"${CMAKE_CURRENT_SOURCE_DIR}/src/cd/test/fixtures\"")
 
 # The CD drive's timing model on a synthetic disc and a stepped clock.
 xg_port_test(cd_drivetest src/cd/test/drivetest.c
-    PORT src/cd/drive.c src/cd/disc.c src/system/settings.c src/system/speedup.c LIBS m SDL3::SDL3)
+    PORT src/cd/drive.c ${XG_DISC_PORT} src/system/settings.c src/system/speedup.c LIBS m SDL3::SDL3)
 
 # Disposable files and SDL virtual devices; no game data or GPU needed.
 xg_port_test(card_historytest src/card/test/historytest.c PORT src/card/image.c src/system/settings.c
@@ -1027,15 +1055,17 @@ option(XG_UPDATER "the opt-in update check (port/src/update)" ${XG_DIST})
 # updater adds its Ed25519 below.
 target_sources(platform PRIVATE third_party/monocypher/monocypher.c)
 set_source_files_properties(third_party/monocypher/monocypher.c PROPERTIES COMPILE_OPTIONS "-w")
+# The .chd and .pbp readers' libraries (XG_CHDR_SOURCES above), in every build; puff serves the updater too.
+target_sources(platform PRIVATE ${XG_CHDR_SOURCES} third_party/puff/puff.c)
 if(XG_UPDATER)
     target_sources(platform PRIVATE src/update/update_check.c src/update/update_fetch.c
         src/update/update_manifest.c src/update/update_install.c src/update/update_archive.c
-        third_party/monocypher/monocypher-ed25519.c third_party/puff/puff.c)
+        third_party/monocypher/monocypher-ed25519.c)
     target_include_directories(platform PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher"
         "${CMAKE_CURRENT_SOURCE_DIR}/third_party/puff")
     # Vendored as they are (their READMEs): GCC's warnings there are for upstream, not for this build.
     set_source_files_properties(third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
-        third_party/puff/puff.c PROPERTIES COMPILE_OPTIONS "-w")
+        PROPERTIES COMPILE_OPTIONS "-w")
     # A test build of the updater, never a release: the tests' FIXTURE key trusted too, and with
     # XG_UPDATE_TEST_DIR set, the release's files read from that folder instead of the network: an
     # install run end to end on files made locally (docs: port/src/update/update_check.c).
@@ -1121,7 +1151,7 @@ set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/system/netplay.c" APPEND PR
 # The game's text from another source (system/gametext.h): fonts, codes, packs; a US disc's round trip.
 xg_port_test(gametexttest src/system/test/gametexttest.c PORT src/system/gametext_font.c src/system/gametext_disc.c
     src/system/gametext_pack.c src/system/gametext_member.c src/system/gametext_sprite.c
-    src/system/gametext_picture.c src/cd/verify.c src/cd/disc.c src/cd/swap.c src/system/settings.c LIBS SDL3::SDL3)
+    src/system/gametext_picture.c src/cd/verify.c ${XG_DISC_PORT} src/cd/swap.c src/system/settings.c LIBS SDL3::SDL3)
 # Bounded authored sprite placement, including aliased records and atomic fallback.
 xg_port_test(gametext_spritetest src/system/test/gametext_spritetest.c PORT src/system/gametext_sprite.c)
 xg_port_test(ui_l10ntest src/ui/test/l10ntest.cpp src/ui/l10n.cpp CXX PORT src/system/settings.c
@@ -1299,7 +1329,10 @@ if(XG_SHARED)
         # Images the activity opened through the Storage Access Framework are read
         # through their descriptors (/proc/self/fd/N): port/src/system/android.c.
         target_link_options(xenogears_game PRIVATE -Wl,--wrap=fopen)
-        add_library(xgloader SHARED android/loader/xgloader.c)
+        # It tells the discs in a .chd or .pbp apart as the game reads them (container.c).
+        add_library(xgloader SHARED android/loader/xgloader.c src/cd/container.c third_party/puff/puff.c
+            ${XG_CHDR_SOURCES})
+        target_include_directories(xgloader PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
         target_link_libraries(xgloader PRIVATE SDL3::SDL3 log dl)
     else()
         add_executable(xenogears src/launcher/launcher.c)
@@ -1589,6 +1622,7 @@ if(WIN32)
     install(FILES $<TARGET_RUNTIME_DLLS:xenogears> DESTINATION .)
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/jukebox-font/LICENSE.txt"
         DESTINATION . RENAME LICENSE-Jukebox-font.txt)
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libchdr/LICENSES.txt" DESTINATION . RENAME LICENSE-libchdr.txt)
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/COPYING" DESTINATION . RENAME COPYING.txt)
     if(XG_GLSLANG_LIBS)
         install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/glslang/LICENSE.txt"

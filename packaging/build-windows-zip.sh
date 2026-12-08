@@ -167,8 +167,8 @@ OK = re.compile(r"payload ok: generated 0 runs/0 bytes, port 0/0, other 0/0; lib
                 r"allowed [0-9]+/[0-9]+, symbol names [0-9]+/[0-9]+, src \(game C's own data\) 0/0")
 STRIP = re.compile(r'execute_process\(COMMAND ("[^"]*"(?: "[^"]*")*)\)')
 STAGE_FILES = {"xenogears.exe", "SDL3.dll", "COPYING.txt", "README.txt",
-               "LICENSE-SDL3.txt", "LICENSE-imgui.txt", "LICENSE-Jukebox-font.txt", "LICENSE-glslang.txt",
-               "LICENSE-dav1d.txt", "xenogears.xgschema", "xenogears-enhanced.xgschema"}
+               "LICENSE-SDL3.txt", "LICENSE-imgui.txt", "LICENSE-libchdr.txt", "LICENSE-Jukebox-font.txt",
+               "LICENSE-glslang.txt", "LICENSE-dav1d.txt", "xenogears.xgschema", "xenogears-enhanced.xgschema"}
 # The second executable of releases that had one for each engine: never in a stage.
 FORMER = "xenogears-enhanced.exe"
 EXECUTABLES = set(AUDIT_TARGETS.values())

@@ -29,6 +29,7 @@ celgputest                  planned
 celpacktest                 planned
 corestest                   plain
 cpueffecttest               plain
+disc_containertest          plain
 disc_setuptest              plain
 disc_verifytest             plain
 distortiontest              plain

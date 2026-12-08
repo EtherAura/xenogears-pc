@@ -523,7 +523,7 @@ void rowsPane(ImVec2 min, ImVec2 max) {
         ImGui::PopStyleColor();
         if (S->page == P_COMPARE) {
             if (ImGui::Button(tr("Compare with a disc image..."))) {
-                openPicker("tables-compare", "Compare with a Xenogears disc image", S->other.c_str(), ".cue;.bin;.img",
+                openPicker("tables-compare", "Compare with a Xenogears disc image", S->other.c_str(), ".cue;.bin;.img;.chd;.pbp",
                            false);
             }
             std::string path;

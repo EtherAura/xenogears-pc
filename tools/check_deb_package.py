@@ -79,7 +79,7 @@ RELEASE = "usr/share/xenogears-pc/release.txt"
 # The executable's two state schemas, the Original engine's and the Enhanced engine's (port/cmake/deb.cmake).
 SCHEMAS = ("usr/share/xenogears-pc/xenogears.xgschema", "usr/share/xenogears-pc/xenogears-enhanced.xgschema")
 JP_SCHEMAS = ("usr/share/xenogears-pc/xenogears-jp.xgschema", "usr/share/xenogears-pc/xenogears-enhanced-jp.xgschema")
-LICENCES = {"COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt"}
+LICENCES = {"COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt", "LICENSE-libchdr.txt"}
 OPTIONAL_LICENCES = {"LICENSE-glslang.txt": "glslang", "LICENSE-dav1d.txt": "dav1d"}
 
 check = Checks()

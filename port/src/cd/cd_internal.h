@@ -42,6 +42,35 @@ int discTrackIsAudio(const CdDisc* disc, int i);
 int discTrackAt(const CdDisc* disc, int lba);    /* index of the track holding lba */
 void discWriteHeader(uint8_t* raw, int lba, int mode);
 
+/* ---- container.c: a .chd or a PSP .pbp (disc.c opens them as it opens a cue sheet's files) ---- */
+
+#include <stdio.h>
+
+typedef struct CdContainer CdContainer;
+enum { CD_CONTAINER_NONE, CD_CONTAINER_CHD, CD_CONTAINER_PBP };
+typedef struct {
+    int number, audio;
+    int sectorBytes;  /* of its stored sectors: 2352, 2336 or 2048 */
+    int sectors;      /* stored, a stored pregap's among them */
+    int pregap;       /* sectors before INDEX 01 */
+    int pregapStored; /* 1: they are its first stored sectors; 0: not in the image (a cue sheet's PREGAP) */
+    int postgap;      /* sectors after it, never stored */
+} CdContainerTrack;
+int cdContainerKind(FILE* fp); /* by its first bytes: CD_CONTAINER_* */
+/* Disc `disc` (1 on) of the image open as fp, which it takes (closed on a failure too); NULL and why if not. */
+CdContainer* cdContainerOpen(FILE* fp, int disc, char* why, size_t size);
+void cdContainerClose(CdContainer* c);
+int cdContainerKindOf(const CdContainer* c);
+int cdContainerDiscCount(const CdContainer* c); /* in its file: a .pbp of several discs, 2 to 5; else 1 */
+int cdContainerTrackCount(const CdContainer* c);
+const CdContainerTrack* cdContainerTrack(const CdContainer* c, int i);
+int cdContainerRead(CdContainer* c, int track, int sector, uint8_t* out); /* the track's stored sector: 1 if read */
+/* A disc image's path: a file's, or "<file>#N", disc N of a .pbp of several discs. The file into `file`; the
+ * disc's number (1 for a plain path), 0 for a number out of range. */
+int cdImagePathDisc(const char* path, char* file, size_t size);
+/* The discs in the image file at path: those of a .pbp of several, else 1; 0 if it cannot be opened. */
+int cdImageDiscs(const char* path);
+
 /* ---- drive.c: the drive and its controller ---- */
 
 /* Controller commands (psx-spx numbering). */

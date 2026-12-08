@@ -89,6 +89,11 @@ int padKeyboardPort(void);
 int padRegionalControls(int japaneseGame);
 void padSetRegionalControls(int japaneseGame, int on);
 int padJapaneseControls(void);
+/* The disc in use comes with the Japanese buttons (a mod's own: pad.c regionalSwap), and whether they apply
+ * (settings.ini disc_controls, 1 by default; 0: the player's own, jp_controls_us). */
+int padDiscJapaneseControls(void);
+int padDiscControlsFollowed(void);
+void padSetDiscControlsFollowed(int on);
 const char* padConfirmButton(void);
 const char* padCancelButton(void);
 unsigned pcPadRegionalButtons(unsigned buttons);

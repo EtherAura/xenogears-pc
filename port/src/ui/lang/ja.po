@@ -11349,10 +11349,6 @@ msgid "Verify"
 msgstr "確認"
 
 #: port/src/ui/sections.cpp
-msgid "Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin or .iso image."
-msgstr "ディスク 1 かディスク 2 の .cue ファイル(BINARY ファイルを隣に置いたもの)、または .bin か .iso のイメージ。"
-
-#: port/src/ui/sections.cpp
 msgid "Other image"
 msgstr "もう一方のイメージ"
 
@@ -12277,10 +12273,6 @@ msgid "No image of it was found beside %s."
 msgstr "%s の隣にイメージが見つかりませんでした。"
 
 #: port/src/ui/sections.cpp
-msgid "Choose its image (.cue, .bin or .iso), or a folder to search. It goes in at once and is used again at the next starts."
-msgstr "イメージ (.cue、.bin、.iso のどれか) を選ぶか、探すフォルダを選んでください。すぐにドライブに入り、次からの起動でも使われます。"
-
-#: port/src/ui/sections.cpp
 msgid "Choose its image..."
 msgstr "イメージを選ぶ..."
 
@@ -12878,6 +12870,15 @@ msgstr "日本式: ○で決定"
 
 #: port/src/ui/sections.cpp
 msgid ""
+"This disc comes with the Japanese buttons: Circle confirms, Cross cancels. "
+"The US ones can be chosen instead; button pictures in the disc's own text "
+"may still show the Japanese ones."
+msgstr ""
+"このディスクは日本式の操作です：○で決定、×でキャンセル。代わりに US "
+"式を選べます。ディスク自身のテキスト内のボタン画像は日本式のままの場合があります。"
+
+#: port/src/ui/sections.cpp
+msgid ""
 "Which button confirms and which cancels, with Triangle and Square to match. "
 "F1 > Controls changes it later."
 msgstr "決定とキャンセルのボタンです。△と□もそれに合わせます。あとで F1 > 操作 で変えられます。"
@@ -13034,6 +13035,29 @@ msgstr "新しいグラフィックスドライバーで直る場合がありま
 #, c-format
 msgid "No graphics device matches %s."
 msgstr "%s に合うグラフィックスデバイスがありません。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose its image (.cue, .bin, .iso, .chd or .pbp), or a folder to search. "
+"It goes in at once and is used again at the next starts."
+msgstr ""
+"イメージ (.cue、.bin、.iso、.chd、.pbp のどれか) "
+"を選ぶか、探すフォルダを選んでください。すぐにドライブに入り、次からの起動でも使われます。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin, "
+".iso, .chd or .pbp image."
+msgstr ""
+"ディスク 1 かディスク 2 の .cue ファイル(BINARY ファイルを隣に置いたもの)、または .bin、.iso、.chd、.pbp "
+"のどれかのイメージ。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"libchdr, Zstandard, miniz, LZMA SDK and dr_flac (BSD, MIT and public "
+"domain; .chd discs)"
+msgstr ""
+"libchdr、Zstandard、miniz、LZMA SDK、dr_flac(BSD、MIT、パブリックドメイン; .chd のディスク)"
 
 #: port/src/cd/swap.c port/src/ui/sections.cpp
 #, c-format

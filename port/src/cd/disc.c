@@ -1,6 +1,8 @@
 /*
  * Disc images: a .cue sheet and its BINARY files of raw 2352-byte sectors
- * (redump style, any number of files and tracks), or a raw .bin alone. A
+ * (redump style, any number of files and tracks), a raw .bin alone, or a
+ * container (container.c): a .chd, or a PSP .pbp of one disc or of several
+ * ("<file>#2" its second), each of its tracks one of the files here. A
  * data track may also be a MODE2/2336 file (each sector without its sync and
  * header: nothing of the game lost) or a 2048-byte one, a "cooked" .iso
  * (each sector's user data alone): discRead rebuilds whole sectors from both
@@ -73,6 +75,8 @@ struct CdDisc {
     char* paths[MAX_FILES]; /* the files' paths (discWarm) */
     int64_t bytes[MAX_FILES];
     int sectorBytes[MAX_FILES]; /* 2352, 2336 or 2048 (0: no track has said yet) */
+    CdContainer* container;     /* a .chd or .pbp: each file one of its tracks (trackOf), files[] NULL */
+    int trackOf[MAX_FILES];
     uint8_t* kinds[MAX_FILES];  /* a 2048-byte file's sectors told apart (cooked), as found */
     int fileCount;
     Extent extents[MAX_EXTENTS];
@@ -94,6 +98,7 @@ void discClose(CdDisc* disc) {
         free(disc->paths[i]);
         free(disc->kinds[i]);
     }
+    cdContainerClose(disc->container);
     free(disc);
 }
 
@@ -446,17 +451,95 @@ static int endsWith(const char* s, const char* suffix) {
     return 1;
 }
 
+/* A container's tracks as files, its gaps as a cue sheet's (parseCue): a pregap not stored before the track's
+ * sectors, a postgap after them. */
+static int openContainer(CdDisc* disc, const char* file, int number) {
+    char why[512];
+    FILE* fp = fopen(file, "rb");
+    if (fp == NULL) {
+        imageError("cd: cannot open %s: %s\n", file, strerror(errno));
+        return 0;
+    }
+    disc->container = cdContainerOpen(fp, number, why, sizeof why);
+    if (disc->container == NULL) {
+        imageError("cd: %s: %s\n", file, why);
+        return 0;
+    }
+    int time = 0;
+    for (int i = 0; i < cdContainerTrackCount(disc->container); i++) {
+        const CdContainerTrack* t = cdContainerTrack(disc->container, i);
+        if (disc->fileCount >= MAX_FILES || disc->trackCount >= MAX_TRACKS ||
+            (int64_t)time + t->pregap + t->sectors + t->postgap > INT_MAX / 2) {
+            imageError("cd: %s has too many or too long tracks\n", file);
+            return 0;
+        }
+        int f = disc->fileCount++;
+        disc->paths[f] = strdup(file);
+        disc->sectorBytes[f] = t->sectorBytes;
+        disc->bytes[f] = (int64_t)t->sectors * t->sectorBytes;
+        disc->trackOf[f] = i;
+        Track* track = &disc->tracks[disc->trackCount++];
+        *track = (Track){ t->number, t->audio, time, time };
+        int ok;
+        if (t->pregapStored) {
+            ok = addExtent(disc, time, t->sectors, f, 0);
+            track->index1 = time + t->pregap;
+            time += t->sectors;
+        } else {
+            ok = addExtent(disc, time, t->pregap, -1, 0);
+            time += t->pregap;
+            track->index1 = time;
+            ok = ok && addExtent(disc, time, t->sectors, f, 0);
+            time += t->sectors;
+        }
+        ok = ok && addExtent(disc, time, t->postgap, -1, 0);
+        time += t->postgap;
+        if (!ok) return 0;
+    }
+    disc->origin = disc->tracks[0].index1;
+    disc->end = time;
+    return 1;
+}
+
+/* The container a path names, CD_CONTAINER_NONE for another image: the file itself, or "<file>#N" disc N of it
+ * (into file and *number). -1 (an error said) for a disc number of a file that is not a container. */
+static int containerOf(const char* path, char* file, size_t size, int* number) {
+    *number = 1;
+    snprintf(file, size, "%s", path);
+    FILE* fp = fopen(path, "rb");
+    if (fp == NULL) {
+        *number = cdImagePathDisc(path, file, size);
+        if (strcmp(file, path) == 0) return CD_CONTAINER_NONE;
+        fp = fopen(file, "rb");
+        if (fp == NULL) return CD_CONTAINER_NONE; /* addFile says why */
+    }
+    int kind = cdContainerKind(fp);
+    fclose(fp);
+    if (kind == CD_CONTAINER_NONE && strcmp(file, path) != 0) {
+        imageError("cd: %s is not a .pbp of several discs, so it has no disc %s\n", file, strrchr(path, '#') + 1);
+        return -1;
+    }
+    if (*number == 0) {
+        imageError("cd: %s: no disc %s (a .pbp holds 5 at most)\n", file, strrchr(path, '#') + 1);
+        return -1;
+    }
+    return kind;
+}
+
 CdDisc* discOpen(const char* path) {
     snprintf(lastError, sizeof(lastError), "Cannot open disc image");
-    if (!path || !*path) { imageError("Choose a .cue or raw .bin disc image"); return NULL; }
+    if (!path || !*path) { imageError("Choose a disc image: .cue or raw .bin, .chd or .pbp"); return NULL; }
     CdDisc* disc = calloc(1, sizeof *disc);
     if (disc == NULL) {
         imageError("Out of memory opening the disc image");
         return NULL;
     }
-    int ok;
+    int ok, number, kind = CD_CONTAINER_NONE;
+    char file[2048];
     if (endsWith(path, ".cue")) {
         ok = parseCue(disc, path);
+    } else if ((kind = containerOf(path, file, sizeof file, &number)) != CD_CONTAINER_NONE) {
+        ok = kind > 0 && openContainer(disc, file, number);
     } else {
         /* An image file alone: one data track. */
         int file = addFile(disc, path);
@@ -578,6 +661,7 @@ void discWriteHeader(uint8_t* raw, int lba, int mode) {
 
 /* Sector `sector` of file `file`, its bytes as the file keeps them. */
 static int fileRead(CdDisc* disc, int file, int sector, uint8_t* out) {
+    if (disc->container != NULL) return cdContainerRead(disc->container, disc->trackOf[file], sector, out);
     int bytes = disc->sectorBytes[file];
     return fseek64(disc->files[file], (int64_t)sector * bytes, SEEK_SET) == 0 &&
            fread(out, (size_t)bytes, 1, disc->files[file]) == 1;

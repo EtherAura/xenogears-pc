@@ -30,9 +30,10 @@ SRC_URI="https://github.com/EtherAura/xenogears-pc/releases/download/v${PV}/${P}
 S="${WORKDIR}/${P}"
 CMAKE_USE_DIR="${S}/port"
 
-# The port (GPL 3 or later), Dear ImGui (MIT) and the Jukebox font (OFL 1.1)
-# are in the executable; their licence files are the ones installed.
-LICENSE="GPL-3+ MIT OFL-1.1"
+# The port (GPL 3 or later), Dear ImGui (MIT), the Jukebox font (OFL 1.1) and
+# libchdr with its decoders (BSD, MIT, public domain) are in the executable;
+# their licence files are the ones installed.
+LICENSE="GPL-3+ BSD MIT OFL-1.1 public-domain"
 SLOT="0"
 KEYWORDS="~amd64"
 # The port's tests are separate targets that need more than this package has.

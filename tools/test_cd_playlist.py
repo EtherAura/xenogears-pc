@@ -100,7 +100,7 @@ def run_cases(work, exe):
     refuse("", "missing entries")
     refuse(f" # ignored\n\n{first_entry}\n", "missing entries")
     refuse(f"{first_entry}\n{second_entry}\nimport.bin\n", "extra entries")
-    refuse(f"{first_entry}\nunsupported.chd\n", ".chd is not supported")
+    refuse(f"{first_entry}\nunsupported.iso\n", "expected .cue, raw .bin, .chd or .pbp")
     refuse(f"{first_entry}\nnested.m3u\n", "unsupported playlist entry")
     refuse(f"{first_entry}\nabsent.bin\n", f"disc verification: cd: cannot open {library / 'absent.bin'}")
     refuse(f"{first_entry}\nbroken.cue\n", f"disc verification: cd: cannot open {library / 'absent.bin'}")
@@ -534,6 +534,22 @@ def build_l10n(work, flags):
     return objects
 
 
+def build_containers(work):
+    """The .chd and .pbp readers' libraries (port/CMakeLists.txt XG_CHDR_SOURCES, puff), as vendored: no warnings."""
+    third = CD.parent.parent / "third_party"
+    chdr = third / "libchdr"
+    sources = [third / "puff/puff.c", *sorted((chdr / "src").glob("*.c")), chdr / "deps/lzma-26.02/src/LzmaDec.c",
+               chdr / "deps/miniz-3.1.2/miniz.c", chdr / "deps/zstd-1.5.7/zstddeclib.c"]
+    objects = []
+    for source in sources:
+        obj = work / f"lib-{source.stem}.o"
+        subprocess.run(["cc", "-O1", "-w", "-ffunction-sections", "-fdata-sections", "-DMINIZ_NO_ARCHIVE_APIS",
+                        "-DMINIZ_NO_DEFLATE_APIS", "-DMINIZ_NO_STDIO", "-DMINIZ_NO_TIME", "-c", str(source),
+                        "-o", str(obj)], check=True)
+        objects.append(str(obj))
+    return objects
+
+
 def main():
     flags = shlex.split(subprocess.check_output(
         ["pkg-config", "--cflags", "--libs", "sdl3"], text=True))
@@ -542,7 +558,7 @@ def main():
         exe = work / "playlisttest"
         cc = ["cc", "-std=c11", "-Wall", "-Wextra", "-DPLATFORM_PC", "-I", str(CD.parent),
               "-ffunction-sections", "-fdata-sections"]
-        entries = build_l10n(work, flags)
+        entries = build_l10n(work, flags) + build_containers(work)
         for region in ("US", "JP"):
             obj = work / f"desktop{region}.o"
             subprocess.run([*cc, *flags, f"-DVERSION_{region}", f"-DXG_ENGINE_ENTRY=desktop{region}",
@@ -551,7 +567,7 @@ def main():
             entries.append(str(obj))
         subprocess.run([*cc, *entries,
                         str(CD / "test/playlisttest.c"), str(CD / "setup.c"),
-                        str(CD / "verify.c"), str(CD / "disc.c"), str(CD / "drive.c"),
+                        str(CD / "verify.c"), str(CD / "disc.c"), str(CD / "container.c"), str(CD / "drive.c"),
                         str(CD / "swap.c"), *flags, "-Wl,--gc-sections,--wrap=SDL_Init", "-lm", "-lstdc++",
                         "-o", str(exe)],
                        check=True)

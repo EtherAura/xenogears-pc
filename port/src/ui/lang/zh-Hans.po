@@ -11229,10 +11229,6 @@ msgid "Verify"
 msgstr "验证"
 
 #: port/src/ui/sections.cpp
-msgid "Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin or .iso image."
-msgstr "你的光盘 1 或光盘 2 的 .cue 文件（其 BINARY 文件放在旁边），或 .bin 或 .iso 镜像。"
-
-#: port/src/ui/sections.cpp
 msgid "Other image"
 msgstr "另一个镜像"
 
@@ -12131,10 +12127,6 @@ msgid "No image of it was found beside %s."
 msgstr "在 %s 旁没有找到它的镜像。"
 
 #: port/src/ui/sections.cpp
-msgid "Choose its image (.cue, .bin or .iso), or a folder to search. It goes in at once and is used again at the next starts."
-msgstr "请选择它的镜像（.cue、.bin 或 .iso），或选择一个文件夹进行搜索。选择后会立即放入光驱，之后启动时也会使用。"
-
-#: port/src/ui/sections.cpp
 msgid "Choose its image..."
 msgstr "选择镜像..."
 
@@ -12715,6 +12707,13 @@ msgstr "日版：圆圈确认"
 
 #: port/src/ui/sections.cpp
 msgid ""
+"This disc comes with the Japanese buttons: Circle confirms, Cross cancels. "
+"The US ones can be chosen instead; button pictures in the disc's own text "
+"may still show the Japanese ones."
+msgstr "此光盘自带日版按键：圆圈确认，叉取消。也可改选美版按键；光盘自身文字中的按键图示可能仍为日版。"
+
+#: port/src/ui/sections.cpp
+msgid ""
 "Which button confirms and which cancels, with Triangle and Square to match. "
 "F1 > Controls changes it later."
 msgstr "哪个按钮确认、哪个取消，三角和方块也随之调整。之后可在 F1 > 操作 中更改。"
@@ -12870,6 +12869,25 @@ msgstr "更新的显卡驱动可能会有帮助。"
 #, c-format
 msgid "No graphics device matches %s."
 msgstr "没有与 %s 相符的图形设备。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose its image (.cue, .bin, .iso, .chd or .pbp), or a folder to search. "
+"It goes in at once and is used again at the next starts."
+msgstr ""
+"请选择它的镜像（.cue、.bin、.iso、.chd 或 .pbp），或选择一个文件夹进行搜索。选择后会立即放入光驱，之后启动时也会使用。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin, "
+".iso, .chd or .pbp image."
+msgstr "你的光盘 1 或光盘 2 的 .cue 文件（其 BINARY 文件放在旁边），或 .bin、.iso、.chd 或 .pbp 镜像。"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"libchdr, Zstandard, miniz, LZMA SDK and dr_flac (BSD, MIT and public "
+"domain; .chd discs)"
+msgstr "libchdr、Zstandard、miniz、LZMA SDK 和 dr_flac（BSD、MIT 和公有领域；.chd 光盘）"
 
 #: port/src/cd/swap.c port/src/ui/sections.cpp
 #, c-format

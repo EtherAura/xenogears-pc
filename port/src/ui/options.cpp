@@ -925,6 +925,11 @@ std::vector<Spec>& table() {
         .titled(N_("Japanese controls in the US version"))
         .describe({N_("Circle confirms, Cross cancels; Triangle and Square follow the Japanese convention too.")})
         .rowOnly();
+    // A disc that comes with the Japanese buttons (pad.h padDiscControlsFollowed): their row is JP controls (US)'s
+    // on such a disc (sections.cpp controlsSection), whose reset gives them back.
+    add("disc_controls", N_("JP controls (US)"), [](int) { return padDiscControlsFollowed(); },
+        [](int, int v) { padSetDiscControlsFollowed(v); }, 1)
+        .rowOnly();
     add("us_controls_jp", N_("US controls (JP)"), [](int) { return padRegionalControls(1); },
         [](int, int v) { padSetRegionalControls(1, v); }, 0).inSimple()
         .titled(N_("US controls in the Japanese version"))

@@ -153,6 +153,9 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/COPYING" DESTINATION ${XG_DOC_DIR})
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/jukebox-font/LICENSE.txt"
     DESTINATION ${XG_DOC_DIR} RENAME LICENSE-Jukebox-font.txt)
 install(FILES "${XG_IMGUI_DIR}/LICENSE.txt" DESTINATION ${XG_DOC_DIR} RENAME LICENSE-imgui.txt)
+# libchdr and its decoders (the .chd reader), compiled into the executable.
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libchdr/LICENSES.txt" DESTINATION ${XG_DOC_DIR}
+    RENAME LICENSE-libchdr.txt)
 # As in the Windows install: their licences beside the port's whenever linked
 # (a distribution's glslang may be static libraries, compiled into the executable).
 if(XG_GLSLANG_LIBS)

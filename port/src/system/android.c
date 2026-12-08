@@ -378,12 +378,19 @@ const char* androidActivityText(const char* method, char* out, size_t size) {
 }
 
 const char* androidPathName(const char* path) {
-    int fd, end = 0;
+    int fd, end = 0, disc = 0, after = 0;
     char key[40];
-    if (path == NULL || sscanf(path, "/proc/self/fd/%d%n", &fd, &end) != 1 || end == 0 || path[end] != '\0') return path;
+    if (path == NULL || sscanf(path, "/proc/self/fd/%d%n", &fd, &end) != 1 || end == 0) return path;
+    /* "/proc/self/fd/N#2": the second disc of a .pbp (cd/container.c), named "<file>#2" */
+    if (path[end] != '\0' && (sscanf(path + end, "#%d%n", &disc, &after) != 1 || path[end + after] != '\0'))
+        return path;
     snprintf(key, sizeof key, "XG_ANDROID_NAME_%d", fd);
     const char* name = getenv(key);
-    return name != NULL && name[0] != '\0' ? name : path;
+    if (name == NULL || name[0] == '\0') return path;
+    if (disc == 0) return name;
+    static _Thread_local char named[512];
+    snprintf(named, sizeof named, "%s#%d", name, disc);
+    return named;
 }
 
 /* ---- the BIOS image ------------------------------------------------------------------

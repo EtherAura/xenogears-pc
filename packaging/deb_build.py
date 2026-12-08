@@ -33,8 +33,9 @@ The steps, each named in the failure message when it fails:
              mode 0755, owned by root), its desktop entry
              (/usr/share/applications/xenogears.desktop) and icon, the
              licences in /usr/share/doc/xenogears-pc (COPYING,
-             LICENSE-Jukebox-font.txt, LICENSE-imgui.txt, and LICENSE-glslang.txt
-             and LICENSE-dav1d.txt when the cache links them),
+             LICENSE-Jukebox-font.txt, LICENSE-imgui.txt, LICENSE-libchdr.txt,
+             and LICENSE-glslang.txt and LICENSE-dav1d.txt when the cache
+             links them),
              /usr/share/xenogears-pc/release.txt, exactly "version=<version>"
              and "kind=deb" (what the in-app updater reads), and the
              executable's two state schemas, one per engine,
@@ -97,7 +98,7 @@ DOC = "usr/share/doc/xenogears-pc"
 ICON = "usr/share/icons/hicolor/scalable/apps/xenogears.svg"
 EXE = "usr/bin/xenogears"  # the one executable, which holds both engines (port/CMakeLists.txt XG_ENGINE=both)
 DESKTOP = "usr/share/applications/xenogears.desktop"
-LICENCES = ("COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt")
+LICENCES = ("COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt", "LICENSE-libchdr.txt")
 RELEASE = "usr/share/xenogears-pc/release.txt"  # port/cmake/deb.cmake: what the in-app updater reads
 # port/cmake/deb.cmake: the executable's two state schemas, the Original engine's and the Enhanced engine's
 SCHEMAS = ("usr/share/xenogears-pc/xenogears.xgschema", "usr/share/xenogears-pc/xenogears-enhanced.xgschema")

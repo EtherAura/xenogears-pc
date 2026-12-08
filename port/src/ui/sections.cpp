@@ -1606,7 +1606,8 @@ void packsSection() {
 char japanesePaths[2][4096];
 bool japanesePathsLoaded;
 Message regionalMsg;
-const SDL_DialogFileFilter japaneseFilters[] = {{"Japanese Xenogears discs", "cue;bin;iso;img"}, {"All files", "*"}};
+const SDL_DialogFileFilter japaneseFilters[] = {{"Japanese Xenogears discs", "cue;bin;iso;img;chd;pbp"},
+                                                {"All files", "*"}};
 
 // A slider of milliseconds kept in settings.ini (the output reads it at once).
 void audioSlider(const char* id, const char* key, int def, int lo, int hi) {
@@ -1976,7 +1977,24 @@ void controlsSection() {
     opt::beginPage("controls", CONTROLS);
     opt::categories(); // its groups listed, one opened at a time
     opt::group(N_("Controller"));
-    opt::specRow("jp_controls_us");
+    if (padDiscJapaneseControls() && !opt::indexing()) {
+        // A disc that comes with the Japanese buttons (pad.h padDiscJapaneseControls): the buttons in use; Off
+        // plays it with the US ones (disc_controls 0), On with its own. Its reset gives the disc's back.
+        if (opt::settingRow("jp_controls_us", "disc_controls")) {
+            int count = 0;
+            const char* const* names = opt::namesOf("jp_controls_us", &count);
+            const int now = padJapaneseControls() ? 1 : 0;
+            const int chosen = opt::listChoice("##jp_controls_us", names, count, now);
+            if (chosen >= 0 && chosen != now) {
+                padSetDiscControlsFollowed(chosen == 1);
+                if (chosen == 0) padSetRegionalControls(0, 0);
+            }
+            hint("This disc comes with the Japanese buttons: Circle confirms, Cross cancels. The US ones can be "
+                 "chosen instead; button pictures in the disc's own text may still show the Japanese ones.");
+        }
+    } else {
+        opt::specRow("jp_controls_us");
+    }
     opt::specRow("us_controls_jp");
     opt::specRow("auto_run");
     if (row("Controller profile")) {
@@ -2803,7 +2821,7 @@ void engineRow(int* engine, bool live) {
 }
 
 const SDL_DialogFileFilter biosFilters[] = {{"BIOS images", "bin;rom"}, {"All files", "*"}};
-const SDL_DialogFileFilter discFilters[] = {{"Disc images", "cue;bin;iso;img"}, {"All files", "*"}};
+const SDL_DialogFileFilter discFilters[] = {{"Disc images", "cue;bin;iso;img;chd;pbp"}, {"All files", "*"}};
 
 #ifndef __ANDROID__ // there the activity picks the files (androidBiosChoose, androidDiscChoose)
 char biosPath[1024];
@@ -3483,6 +3501,17 @@ void aboutRows() {
         }
         markBlock();
 #ifdef XG_LICENSE_GLSLANG
+        if (ImGui::CollapsingHeader(tr("libchdr, Zstandard, miniz, LZMA SDK and dr_flac (BSD, MIT and public domain; "
+                                       ".chd discs)"))) {
+            static char chdText[sizeof(xgLicenseChd)];
+            if (chdText[0] == '\0') {
+                reflow(xgLicenseChd, chdText, sizeof(chdText));
+            }
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextUnformatted(chdText);
+            ImGui::PopTextWrapPos();
+        }
+        markBlock();
         if (ImGui::CollapsingHeader(tr("Khronos glslang (BSD, MIT, Apache 2.0; shader presets)"))) {
             static char glslangText[sizeof(xgLicenseGlslang)];
             if (glslangText[0] == '\0') {
@@ -3627,8 +3656,8 @@ bool drawDiscQuestion() {
     discAskMsg.draw();
 #else
     wrappedText(tr("No image of it was found beside %s."), shownPath(cdSwapPath(0)));
-    textLines("Choose its image (.cue, .bin or .iso), or a folder to search. It goes in at once and is used again at "
-              "the next starts.");
+    textLines("Choose its image (.cue, .bin, .iso, .chd or .pbp), or a folder to search. It goes in at once and is "
+              "used again at the next starts.");
     ImGui::Spacing();
     ImGui::BeginDisabled(dialogOpen());
     bool row = buttonsFitOneRow({"Choose its image...", "Search a folder...", "Not now"});
@@ -3939,11 +3968,18 @@ void controlSchemeRow() {
     if (!row("Control scheme")) return;
     const bool jpBuild = strcmp(gameTextOtherRegion(), "JP") != 0;
     const int game = jpBuild ? 1 : 0;
-    const bool swapped = padRegionalControls(game) != 0;
-    const int now = jpBuild != swapped ? 1 : 0; // 0 the US layout, 1 the Japanese one
+    // The buttons in use, as the footer's Choose and Back have them: a disc that comes with the Japanese buttons
+    // (pad.h padDiscJapaneseControls) plays with them unless the US ones are chosen here.
+    const bool disc = padDiscJapaneseControls() != 0;
+    const int now = padJapaneseControls() ? 1 : 0; // 0 the US layout, 1 the Japanese one
     static const char* const schemes[] = {N_("US: Cross confirms"), N_("Japanese: Circle confirms")};
     const int chosen = listChoice("##control_scheme", schemes, 2, now);
-    if (chosen >= 0 && chosen != now) padSetRegionalControls(game, jpBuild ? chosen == 0 : chosen == 1);
+    if (chosen >= 0 && chosen != now) {
+        if (disc) padSetDiscControlsFollowed(chosen == 1);
+        if (!disc || chosen == 0) padSetRegionalControls(game, jpBuild ? chosen == 0 : chosen == 1);
+    }
+    if (disc) hint("This disc comes with the Japanese buttons: Circle confirms, Cross cancels. The US ones can be "
+                   "chosen instead; button pictures in the disc's own text may still show the Japanese ones.");
     hint("Which button confirms and which cancels, with Triangle and Square to match. F1 > Controls changes it "
          "later.");
 }
@@ -4342,7 +4378,7 @@ void setupDiscs() {
     if (pathField("setup-first", setup.first, sizeof setup.first, 40, false, discFilters, 2, "Verify", true, true)) {
         verifySetup();
     }
-    hint("Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin or .iso image.");
+    hint("Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin, .iso, .chd or .pbp image.");
     row("Other image");
     if (pathField("setup-other", setup.other, sizeof setup.other, 41, false, discFilters, 2, "Verify", true, true)) {
         verifySetup();

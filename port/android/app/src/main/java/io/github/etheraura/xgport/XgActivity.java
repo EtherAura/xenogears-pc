@@ -315,6 +315,13 @@ public class XgActivity extends SDLActivity {
         return args.toArray(new String[0]);
     }
 
+    /** A disc image's name (lower case): a raw .bin, .iso or .img, or a .chd or PSP .pbp, which the loader
+     *  reads through port/src/cd/container.c (a .pbp may hold both discs). */
+    private static boolean isImageName(String lower) {
+        return lower.endsWith(".bin") || lower.endsWith(".iso") || lower.endsWith(".img") || lower.endsWith(".chd")
+               || lower.endsWith(".pbp");
+    }
+
     /** As scan, from a folder the app reads directly (tests: its own storage). */
     private void scanFiles(File folder, String prefix, int depth, ArrayList<String> args, FoundBios found) {
         File[] files = folder.listFiles();
@@ -327,8 +334,7 @@ public class XgActivity extends SDLActivity {
                 continue;
             }
             String lower = f.getName().toLowerCase(Locale.ROOT);
-            boolean image = (lower.endsWith(".bin") || lower.endsWith(".iso") || lower.endsWith(".img"))
-                            && f.length() >= 100_000_000L;
+            boolean image = isImageName(lower) && f.length() >= 100_000_000L;
             boolean bios = lower.endsWith(".bin") && f.length() == BIOS_SIZE;
             if (bios && found.name == null) {
                 found.file = f;
@@ -1142,8 +1148,7 @@ public class XgActivity extends SDLActivity {
                     continue;
                 }
                 String lower = name.toLowerCase(Locale.ROOT);
-                boolean image = (lower.endsWith(".bin") || lower.endsWith(".iso") || lower.endsWith(".img"))
-                                && size >= 100_000_000L;
+                boolean image = isImageName(lower) && size >= 100_000_000L;
                 boolean bios = lower.endsWith(".bin") && size == BIOS_SIZE;
                 if (bios && found.name == null) {
                     found.doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);

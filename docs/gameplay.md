@@ -58,15 +58,15 @@ The game asks for Disc 2 at the end of Disc 1, and for the other disc when
 you load a save made on it. The port puts the other disc in by itself. It
 looks beside the disc you started with: in its folder, the folder above it,
 and the folders in that. It reads what is on each image, so file names do not
-matter.
+matter. A `.pbp` that holds both discs gives the other disc itself.
 
 If none is there, a box over the game's insert-disc screen asks for it:
-**Choose its image...** picks the `.cue`, `.bin` or `.iso`, and **Search a folder...**
+**Choose its image...** picks the `.cue`, `.bin`, `.iso`, `.chd` or `.pbp`, and **Search a folder...**
 looks through a folder. The disc goes in at once and is used again at the next
 start. **Not now** leaves the game waiting: F1 > System > Discs and BIOS sets
 the image later, and F2 swaps discs while the game asks for one. On Android,
 the other disc is found in the disc folder; if it is not there, **Choose its
-image...** opens the system's file picker: choose the disc's `.bin` or `.iso`.
+image...** opens the system's file picker: choose the disc's `.bin`, `.iso`, `.chd` or `.pbp`.
 
 ## Memory cards
 

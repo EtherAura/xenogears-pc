@@ -85,6 +85,7 @@ class StaleBuildInputs(unittest.TestCase):
         license_file = self.write("imgui/LICENSE.txt", "fixture license\n")
         self.write("port/COPYING", "fixture port license\n")
         self.write("port/third_party/jukebox-font/LICENSE.txt", "fixture font license\n")
+        self.write("port/third_party/libchdr/LICENSES.txt", "fixture libchdr licenses\n")
         netplay_input = self.write("include/fixture.h", "#define FIXTURE 1\n")
         cmakelists = self.write("port/CMakeLists.txt", f"""\
 cmake_minimum_required(VERSION 3.25)

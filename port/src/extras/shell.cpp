@@ -1045,7 +1045,7 @@ void drawBookmark(size_t index) {
 
     menu::opt::row(N_("Source"));
     if (ImGui::Button(tr("Locate image..."))) {
-        openPicker("bookmark-image", tr("Locate the original disc image"), b.image.c_str(), ".cue;.bin", false);
+        openPicker("bookmark-image", tr("Locate the original disc image"), b.image.c_str(), ".cue;.bin;.chd;.pbp", false);
     }
     menu::hint("Source: %s", b.image.c_str());
     std::string path;

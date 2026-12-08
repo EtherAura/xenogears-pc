@@ -1157,12 +1157,33 @@ void padSetRegionalControls(int japaneseGame, int on) {
 /* Whether this build's buttons are swapped to the other region's layout. A Perfect Works Build disc patched
  * with its JPN controls (pc_perfectworks.h PW_JP_CONTROLS) plays with the Japanese buttons as PW ships them:
  * the same two swaps, Circle/Cross and Triangle/Square, so Circle also skips the movies; PW's own prompt
- * pictures (its font and icons) show the swapped buttons as the prompts below do. */
+ * pictures (its font and icons) show the swapped buttons as the prompts below do. The player can keep their
+ * own instead (disc_controls 0); PW's pictures in its text then still show its layout. */
+int padDiscJapaneseControls(void) {
+#if VERSION_JP
+    return 0;
+#else
+    return pcPerfectWorks != NULL && pcPerfectWorks(PW_JP_CONTROLS);
+#endif
+}
+
+int padDiscControlsFollowed(void) {
+    return settingsBool("disc_controls", 1);
+}
+
+void padSetDiscControlsFollowed(int on) {
+    settingsDescribe("disc_controls", "disc_controls: a disc that comes with the Japanese buttons (a mod's) plays "
+                                      "with them (1, default) or with yours, jp_controls_us (0)");
+    settingsSetInt("disc_controls", !!on);
+    settingsSave();
+    heldAfterMenu = 1;
+}
+
 static int regionalSwap(void) {
 #if VERSION_JP
     return padRegionalControls(1);
 #else
-    return padRegionalControls(0) || (pcPerfectWorks != NULL && pcPerfectWorks(PW_JP_CONTROLS));
+    return padRegionalControls(0) || (padDiscJapaneseControls() && padDiscControlsFollowed());
 #endif
 }
 

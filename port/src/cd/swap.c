@@ -78,7 +78,11 @@ static int settled;    /* this wait: no other disc even after a new search; noth
 static int missing;    /* that, for the menu's question (cdSwapTakeMissing) */
 
 static int readable(const char* path) {
+    char file[MAX_PATH_LEN];
     FILE* f = fopen(path, "rb");
+    if (f == NULL && cdImagePathDisc(path, file, sizeof file) > 0 && strcmp(file, path) != 0) {
+        f = fopen(file, "rb"); /* "<file>#2": a .pbp's second disc (container.c) */
+    }
     if (f == NULL) {
         return 0;
     }
@@ -101,12 +105,54 @@ static int takeOther(const char* other, const char* what) {
     return 1;
 }
 
-/* The other disc found where it usually is (the name with its disc number
- * exchanged, else by what is on the images near the one in the drive). */
+/* `path` as the other disc (takeOther), or, a .pbp of several discs given as itself, whichever of its discs is
+ * the pair of the one in the drive. */
+static int takeOtherOf(const char* path) {
+    FILE* f = fopen(path, "rb");
+    int discs = 1;
+    if (f != NULL) {
+        fclose(f);
+        discs = cdImageDiscs(path);
+    }
+    if (discs <= 1) return takeOther(path, "the image");
+    char found[MAX_PATH_LEN];
+    for (int k = 1; k <= discs; k++) {
+        if (snprintf(found, sizeof found, k == 1 ? "%s" : "%s#%d", path, k) >= (int)sizeof found) return 0;
+        if (takeOther(found, k == 1 ? "the image" : "the image's other disc")) return 1;
+    }
+    return 0;
+}
+
+/* Another disc in the file of the one in the drive: a .pbp of several ("<file>#2" its second, container.c). */
+static int otherInFile(void) {
+    char file[MAX_PATH_LEN - 8], found[MAX_PATH_LEN];
+    FILE* f = fopen(paths[0], "rb");
+    int mine = 1;
+    if (f != NULL) {
+        fclose(f);
+        if (strlen(paths[0]) >= sizeof file) return 0;
+        snprintf(file, sizeof file, "%.*s", (int)sizeof file - 1, paths[0]);
+    } else {
+        mine = cdImagePathDisc(paths[0], file, sizeof file);
+    }
+    int discs = mine > 0 ? cdImageDiscs(file) : 0;
+    for (int k = 1; k <= discs; k++) {
+        if (k == mine) continue;
+        snprintf(found, sizeof found, k == 1 ? "%s" : "%s#%d", file, k);
+        if (takeOther(found, "the image's other disc")) return 1;
+    }
+    return 0;
+}
+
+/* The other disc found where it usually is (in the same .pbp, the name with its disc number exchanged, else by
+ * what is on the images near the one in the drive). */
 static int findOther(void) {
     char found[MAX_PATH_LEN];
     paths[1][0] = '\0';
     numbers[1] = 0;
+    if (otherInFile()) {
+        return 1;
+    }
     if (cdImageSibling(paths[0], found, sizeof found) && readable(found) && takeOther(found, "the image")) {
         return 1;
     }
@@ -169,7 +215,7 @@ int cdSwapSetOther(const char* path) {
         /* The default: the other disc found beside the one in the drive
          * (optional: none found is no error). */
         findOther();
-    } else if (!readable(path) || !takeOther(path, "the image")) {
+    } else if (!readable(path) || !takeOtherOf(path)) {
         return 0; /* refused: the other disc as it was */
     }
     if (paths[1][0] != '\0') {

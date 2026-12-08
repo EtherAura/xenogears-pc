@@ -35,6 +35,7 @@ they are in, nothing else:
   share/doc/xenogears-pc/COPYING                   required
   share/doc/xenogears-pc/LICENSE-Jukebox-font.txt  required
   share/doc/xenogears-pc/LICENSE-imgui.txt         required
+  share/doc/xenogears-pc/LICENSE-libchdr.txt       required
   share/doc/xenogears-pc/LICENSE-glslang.txt       optional (when linked)
   share/doc/xenogears-pc/LICENSE-dav1d.txt         optional (when linked)
   share/xenogears-pc/release.txt                   optional (the .deb's; never packaged as it is)
@@ -177,7 +178,8 @@ DESKTOP = "share/applications/xenogears.desktop"
 # An executable of the Enhanced engine alone and a desktop entry for one: never in a release.
 ENGINE_ALONE = ("bin/xenogears-enhanced", "share/applications/xenogears-enhanced.desktop")
 LICENCES = {f"{DOC}/COPYING": True, f"{DOC}/LICENSE-Jukebox-font.txt": True, f"{DOC}/LICENSE-imgui.txt": True,
-            f"{DOC}/LICENSE-glslang.txt": False, f"{DOC}/LICENSE-dav1d.txt": False}
+            f"{DOC}/LICENSE-libchdr.txt": True, f"{DOC}/LICENSE-glslang.txt": False,
+            f"{DOC}/LICENSE-dav1d.txt": False}
 RELEASE = "share/xenogears-pc/release.txt"  # what the in-app updater reads (port/src/system/release.h)
 # The executable's two state schemas (port/CMakeLists.txt XG_STATE_SCHEMA), the Original engine's and the Enhanced
 # engine's, where the installed game reads them (port/src/system/stateportable.c: each engine looks for its own

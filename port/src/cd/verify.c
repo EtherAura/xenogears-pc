@@ -94,6 +94,14 @@ static int sheetKind(const char* cuePath) {
 }
 
 int cdRefusedImageKind(const char* path) {
+    char file[4096];
+    FILE* fp;
+    /* A .chd or .pbp (or "<file>#2"): its reader's own reason stands (discLastError, in cdVerifyImage's). */
+    if (path != NULL && cdImagePathDisc(path, file, sizeof file) > 0 && (fp = fopen(file, "rb")) != NULL) {
+        int kind = cdContainerKind(fp);
+        fclose(fp);
+        if (kind != CD_CONTAINER_NONE) return CD_REFUSED_OTHER;
+    }
     SDL_PathInfo pathInfo;
     if (path == NULL || !*path || !SDL_GetPathInfo(path, &pathInfo) || pathInfo.type != SDL_PATHTYPE_FILE)
         return CD_REFUSED_UNREADABLE;
@@ -574,23 +582,30 @@ int cdFindImageBeside(const char* image, const char* region, int disc, char* out
             Names* list = namesIn(where);
             if (list == NULL) continue;
             /* A folder without sheets: its images, .bin or .iso/.img (as the setup's search,
-             * setup.c imagesIn), raw, cooked or MODE2/2336 (disc.c). */
+             * setup.c imagesIn), raw, cooked or MODE2/2336 (disc.c); and in any folder each disc of a .chd
+             * or .pbp (container.c). */
             int cues = 0;
             for (int f = 0; f < list->count; f++) cues += endsWith(list->names[f], ".cue");
             for (int f = 0; f < list->count; f++) {
-                char path[4096], why[64];
+                char file[4096 - 8], path[4096], why[64];
                 CdImageInfo info;
                 const char* name = list->names[f];
                 int raw = endsWith(name, ".bin") || endsWith(name, ".iso") || endsWith(name, ".img");
-                if (!(cues ? endsWith(name, ".cue") : raw) ||
-                    snprintf(path, sizeof path, "%s/%s", where, list->names[f]) >= (int)sizeof path)
+                int container = endsWith(name, ".chd") || endsWith(name, ".pbp");
+                if (!(container || (cues ? endsWith(name, ".cue") : raw)) ||
+                    snprintf(file, sizeof file, "%s/%s", where, list->names[f]) >= (int)sizeof file ||
+                    !pathIs(file, SDL_PATHTYPE_FILE))
                     continue;
-                if (pathIs(path, SDL_PATHTYPE_FILE) && cdVerifyImage(path, &info, why, sizeof why) &&
-                    !strcmp(info.region, region) && info.disc == disc) {
-                    snprintf(out, size, "%s", path);
-                    SDL_free(list);
-                    SDL_free(sub);
-                    return 1;
+                int discs = container ? cdImageDiscs(file) : 1;
+                for (int k = 1; k <= discs; k++) {
+                    snprintf(path, sizeof path, k == 1 ? "%s" : "%s#%d", file, k);
+                    if (cdVerifyImage(path, &info, why, sizeof why) && !strcmp(info.region, region) &&
+                        info.disc == disc) {
+                        snprintf(out, size, "%s", path);
+                        SDL_free(list);
+                        SDL_free(sub);
+                        return 1;
+                    }
                 }
             }
             SDL_free(list);

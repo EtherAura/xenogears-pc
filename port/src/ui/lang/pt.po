@@ -12238,10 +12238,6 @@ msgid "Verify"
 msgstr "Verificar"
 
 #: port/src/ui/sections.cpp
-msgid "Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin or .iso image."
-msgstr "O ficheiro .cue do seu Disco 1 ou Disco 2 (com os ficheiros BINARY ao lado), ou uma imagem .bin ou .iso."
-
-#: port/src/ui/sections.cpp
 msgid "Other image"
 msgstr "Outra imagem"
 
@@ -13287,10 +13283,6 @@ msgid "No image of it was found beside %s."
 msgstr "Não foi encontrada nenhuma imagem dele junto a %s."
 
 #: port/src/ui/sections.cpp
-msgid "Choose its image (.cue, .bin or .iso), or a folder to search. It goes in at once and is used again at the next starts."
-msgstr "Escolha a imagem dele (.cue, .bin ou .iso), ou uma pasta onde a procurar. Entra de imediato e volta a ser usada nos próximos arranques."
-
-#: port/src/ui/sections.cpp
 msgid "Choose its image..."
 msgstr "Escolher a imagem..."
 
@@ -13954,6 +13946,16 @@ msgstr "Japonês: Círculo confirma"
 
 #: port/src/ui/sections.cpp
 msgid ""
+"This disc comes with the Japanese buttons: Circle confirms, Cross cancels. "
+"The US ones can be chosen instead; button pictures in the disc's own text "
+"may still show the Japanese ones."
+msgstr ""
+"Este disco vem com os botões japoneses: Círculo confirma, Cruz cancela. "
+"Podem escolher-se os americanos; as imagens de botões no próprio texto do "
+"disco podem continuar a mostrar os japoneses."
+
+#: port/src/ui/sections.cpp
+msgid ""
 "Which button confirms and which cancels, with Triangle and Square to match. "
 "F1 > Controls changes it later."
 msgstr ""
@@ -14128,6 +14130,30 @@ msgstr "Um controlador gráfico mais recente pode ajudar."
 #, c-format
 msgid "No graphics device matches %s."
 msgstr "Nenhum dispositivo gráfico corresponde a %s."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose its image (.cue, .bin, .iso, .chd or .pbp), or a folder to search. "
+"It goes in at once and is used again at the next starts."
+msgstr ""
+"Escolha a imagem dele (.cue, .bin, .iso, .chd ou .pbp), ou uma pasta onde a "
+"procurar. Entra de imediato e volta a ser usada nos próximos arranques."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin, "
+".iso, .chd or .pbp image."
+msgstr ""
+"O ficheiro .cue do seu Disco 1 ou Disco 2 (com os ficheiros BINARY ao "
+"lado), ou uma imagem .bin, .iso, .chd ou .pbp."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"libchdr, Zstandard, miniz, LZMA SDK and dr_flac (BSD, MIT and public "
+"domain; .chd discs)"
+msgstr ""
+"libchdr, Zstandard, miniz, LZMA SDK e dr_flac (BSD, MIT e domínio público; "
+"discos .chd)"
 
 #: port/src/cd/swap.c port/src/ui/sections.cpp
 #, c-format

@@ -41,7 +41,7 @@ set(XG_OTHER_STATE_SCHEMA_FILE xenogears-enhanced.xgschema)
 set(XG_IMGUI_DIR "${{CMAKE_CURRENT_SOURCE_DIR}}/imgui")
 include("{(deb.ROOT / "port/cmake/deb.cmake").as_posix()}")
 """)
-        for name in ("COPYING", "third_party/jukebox-font/LICENSE.txt",
+        for name in ("COPYING", "third_party/jukebox-font/LICENSE.txt", "third_party/libchdr/LICENSES.txt",
                      "imgui/LICENSE.txt", "cmake/xenogears.desktop", "cmake/xenogears.svg"):
             path = source / name
             path.parent.mkdir(parents=True, exist_ok=True)

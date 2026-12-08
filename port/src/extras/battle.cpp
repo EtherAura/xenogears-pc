@@ -649,7 +649,7 @@ void battleOptions() {
             xgBattlePreviewAudio(S->preview, S->playing && S->full && S->audio);
         lookOptions(battleLibraries, lookCovered(S->view.get(), battleLibraries));
         if (ImGui::Button(tr("Open disc image...")))
-            openPicker("battledisc", "Open a disc image", "", ".cue;.bin", false);
+            openPicker("battledisc", "Open a disc image", "", ".cue;.bin;.chd;.pbp", false);
         if (ImGui::Button(tr("Export PNG")))
             exportPng();
         wrappedText(tr("L2/R2: previous/next arena. Square: play/pause. Triangle: one frame. R3: fit."));

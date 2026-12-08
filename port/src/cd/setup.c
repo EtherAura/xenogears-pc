@@ -1,5 +1,6 @@
 #include "setup.h"
 #include "verify.h"
+#include "cd_internal.h" /* cdImageDiscs: the discs in a .pbp */
 #include "../system/env.h"
 #ifndef __ANDROID__
 #include "../ui/l10n.h"
@@ -100,6 +101,12 @@ static int isRawName(const char* name) {
     return hasExtension(name, "bin") || hasExtension(name, "iso") || hasExtension(name, "img");
 }
 
+/* A container's name (container.c): a .chd, or a PSP .pbp of one disc or several. Each holds its whole disc, so a
+ * folder takes one whether it has cue sheets or not. */
+static int isContainerName(const char* name) {
+    return hasExtension(name, "chd") || hasExtension(name, "pbp");
+}
+
 #ifndef __ANDROID__
 void cdExplainRefusedImage(const char* path) {
     const char* text;
@@ -124,27 +131,37 @@ void cdExplainRefusedImage(const char* path) {
 }
 #endif
 
-/* The images of one folder (no deeper). A folder with cue sheets is taken by them alone: their tracks are raw
- * files beside them. An .iso/.img the game's own search left out in a folder without one is named, with why
- * (cdExplainRefusedImage), as an image given on the command line is; a .bin is not (a BIOS is one). */
+/* The images of one folder (no deeper). A folder with cue sheets is taken by them alone (their tracks are raw
+ * files beside them) and its .chd and .pbp files; each disc of a .pbp of several ("<file>#2" its second). An
+ * .iso/.img the game's own search left out in a folder without sheets is named, with why
+ * (cdExplainRefusedImage), as an image given on the command line is, and a .chd or .pbp with its reader's reason;
+ * a .bin is not (a BIOS is one). */
 static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count, int max) {
     Listing* l = list(dir);
     if (l == NULL) return count;
     int cues = 0;
     for (int i = 0; i < l->count; i++) cues += hasExtension(l->names[i], "cue");
     for (int i = 0; i < l->count && count < max; i++) {
-        if (cues ? !hasExtension(l->names[i], "cue") : !isRawName(l->names[i])) continue;
-        char path[4096], why[256];
-        joinPath(path, sizeof path, dir, l->names[i]);
-        if (!isFile(path, NULL)) continue;
-        if (!verify(path, &out[count].info, why, sizeof why)) {
+        int container = isContainerName(l->names[i]);
+        if (!container && (cues ? !hasExtension(l->names[i], "cue") : !isRawName(l->names[i]))) continue;
+        char file[4096 - 8], path[4096], why[256];
+        joinPath(file, sizeof file, dir, l->names[i]);
+        if (!isFile(file, NULL)) continue;
+        int discs = container ? cdImageDiscs(file) : 1;
+        for (int k = 1; k <= discs && count < max; k++) {
+            snprintf(path, sizeof path, k == 1 ? "%s" : "%s#%d", file, k);
+            if (!verify(path, &out[count].info, why, sizeof why)) {
 #ifndef __ANDROID__
-            if (verify == cdVerifyImage && !cues && !hasExtension(l->names[i], "bin")) cdExplainRefusedImage(path);
+                if (verify == cdVerifyImage && container)
+                    fprintf(stderr, "disc setup: %s was left out: %s\n", path, why);
+                else if (verify == cdVerifyImage && !cues && !hasExtension(l->names[i], "bin"))
+                    cdExplainRefusedImage(path);
 #endif
-            continue;
+                continue;
+            }
+            snprintf(out[count].path, sizeof out[count].path, "%s", path);
+            count++;
         }
-        snprintf(out[count].path, sizeof out[count].path, "%s", path);
-        count++;
     }
     free(l);
     return count;
@@ -449,8 +466,10 @@ static const char* readPlaylist(FILE* file, const char* playlist, char paths[2][
         char* end = line + len;
         while (end[-1] == ' ' || end[-1] == '\t') *--end = '\0';
         if (count == 2) return "playlist has extra entries (expected exactly two)";
-        if (!hasExtension(entry, "cue") && !hasExtension(entry, "bin"))
-            return "unsupported playlist entry (expected .cue or raw .bin; .chd is not supported)";
+        char file[PLAYLIST_PATH_SIZE];
+        cdImagePathDisc(entry, file, sizeof file); /* "<file>#2": a .pbp's second disc */
+        if (!hasExtension(entry, "cue") && !hasExtension(entry, "bin") && !isContainerName(file))
+            return "unsupported playlist entry (expected .cue, raw .bin, .chd or .pbp)";
         if (!playlistPath(playlist, entry, paths[count]))
             return "cannot resolve playlist entry (ambiguous or overlong path)";
         count++;

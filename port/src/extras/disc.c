@@ -122,7 +122,7 @@ XgDisc* xgDiscOpen(const char* path, const char** why) {
     d->path = strdup(path);
     d->image = discOpen(path);
     if (d->image == NULL) {
-        *why = "not a readable disc image (.cue or raw .bin)";
+        *why = "not a readable disc image (.cue, raw .bin, .chd or .pbp)";
         xgDiscClose(d);
         return NULL;
     }

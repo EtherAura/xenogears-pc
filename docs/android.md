@@ -16,6 +16,9 @@ own disc images every time it starts.
   (SLPS-01160), each `.cue` beside its `.bin`. Downloads newer than
   v2026.12.06.0 also read `.iso` and `.img` images. A 2048-byte `.iso` keeps
   only part of each movie's sound, and the app fills the short gaps.
+  Downloads newer than v2026.12.07.2 also read `.chd` images (made with
+  `chdman createcd`) and PSP `.pbp` conversions, one disc or both discs in one
+  file. A PlayStation Store `.pbp` is encrypted, and the app cannot read it.
 
 Each release has two APKs. Phones and tablets take the one whose name has
 `arm64-v8a`; the `x86_64` one is for emulators and x86 Chromebooks.

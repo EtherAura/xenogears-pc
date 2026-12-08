@@ -421,7 +421,7 @@ void draw(const Area& a) {
     float split = std::min(155 * a.unit, a.size().x * .35f);
     if (beginPane("fxlist", a.min, ImVec2(a.min.x + split, a.max.y), "Source")) {
         if (S->discs.empty()) {
-            if (ImGui::Button(tr("Open image..."))) openPicker("fxdisc", "Open a disc image", "", ".cue;.bin", false);
+            if (ImGui::Button(tr("Open image..."))) openPicker("fxdisc", "Open a disc image", "", ".cue;.bin;.chd;.pbp", false);
         }
         std::string chosen;
         if (picker("fxdisc", &chosen)) image(chosen.c_str());
