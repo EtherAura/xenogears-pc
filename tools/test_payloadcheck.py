@@ -496,6 +496,34 @@ class PoolTests(unittest.TestCase):
         code, log = self.audit(exe, retail, 'port/src/extras/first.c 7 # a\nport/src/extras/second.c 12 # b\n')
         self.assertEqual(code, 1, log); self.assertIn('over budget: port/src/extras/first.c: 8 bytes', log)
 
+    def test_vote_tie_goes_to_the_object_the_run_continues_in(self):
+        """A run of consecutive numbers that one object's table holds and another object's lane constant counts
+        through too: both hold every window of it, and a stripped executable names no symbol. Each copy goes to the
+        object whose bytes go on matching past it, not to the source that sorts first (xg-myq2r)."""
+        objs = []
+        for where, name, values in (('src/gpu/a_lanes.c', 'lanes', range(16)),
+                                    ('third_party/z_table.c', 'table', [*range(1, 9), 100, 300, 500, 900])):
+            source = self.build / f'{name}.c'
+            body = ', '.join(map(str, values))
+            source.write_text(('void entry(void) {}\n' if name == 'lanes' else '') +
+                              f'const unsigned int {name}[] = {{ {body} }};\n')
+            obj = self.build / f'CMakeFiles/platform.dir/{where}.o'
+            obj.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(['cc', '-c', '-O0', str(source), '-o', str(obj)], check=True, capture_output=True)
+            objs.append(str(obj))
+        exe = self.build / 'xenogears'
+        subprocess.run(['cc', '-nostdlib', '-no-pie', '-Wl,-e,entry', '-Wl,--build-id=none', *objs, '-o', str(exe)],
+                       check=True, capture_output=True)
+        subprocess.run(['strip', str(exe)], check=True, capture_output=True)
+        counting = b''.join(v.to_bytes(4, 'little') for v in range(1, 9))
+        self.assertEqual(exe.read_bytes().count(counting), 2, 'both objects lay down the count')
+        retail = bytes(8) + counting + bytes(8)
+        allow = 'port/src/gpu/a_lanes.c 32 # a\nport/third_party/z_table.c 32 # b\n'
+        code, log = self.audit(exe, retail, allow)
+        self.assertEqual(code, 0, log)
+        self.assertRegex(log, r'allowed\s+29 bytes\s+1 runs\s+port/src/gpu/a_lanes\.c')
+        self.assertRegex(log, r'allowed\s+29 bytes\s+1 runs\s+port/third_party/z_table\.c')
+
     def test_bytes_entry_keeps_precedence(self):
         exe = self.link()
         run = FIRST[8:] + SECOND[:12]
