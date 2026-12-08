@@ -8,7 +8,10 @@ own disc images every time it starts.
 
 ## Requirements
 
-- Android 13 or later and a GPU driver with Vulkan 1.3.
+- Android 13 or later and a GPU driver with Vulkan 1.3. Downloads newer than
+  v2026.12.07.1 also run on Vulkan 1.1 and 1.2 drivers that have shader
+  demotion (`VK_EXT_shader_demote_to_helper_invocation`), as many Adreno
+  phones' drivers do, and say what a driver lacks when the game cannot start.
 - Your discs as Redump `.cue`/`.bin` images: US (SLUS-00664) or Japanese
   (SLPS-01160), each `.cue` beside its `.bin`. Downloads newer than
   v2026.12.06.0 also read `.iso` and `.img` images. A 2048-byte `.iso` keeps

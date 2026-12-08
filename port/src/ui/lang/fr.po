@@ -14175,3 +14175,63 @@ msgstr ""
 "Paramètres, cartes mémoire, sauvegardes d'état et caches. Un fichier nommé "
 "portable.txt à côté du jeu les place plutôt dans un dossier userdata à cet "
 "endroit, pour une copie portable."
+
+#: port/src/gpu/libgpu.c
+msgid "The Vulkan driver found no graphics device."
+msgstr "Le pilote Vulkan n'a trouvé aucun périphérique graphique."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid ""
+"The graphics driver of %s offers Vulkan %s. Xenogears needs %s or later."
+msgstr ""
+"Le pilote graphique de %s offre Vulkan %s. Xenogears demande %s ou plus "
+"récent."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid ""
+"The graphics driver of %s offers Vulkan %s without %s, which Xenogears "
+"needs."
+msgstr ""
+"Le pilote graphique de %s offre Vulkan %s sans %s, dont Xenogears a besoin."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid "Vulkan could not start on %s: the driver refused %s."
+msgstr "Vulkan n'a pas pu démarrer sur %s : le pilote a refusé %s."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid "Vulkan could not start: the driver refused %s."
+msgstr "Vulkan n'a pas pu démarrer : le pilote a refusé %s."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid ""
+"The Vulkan driver offers version %s. Xenogears needs Vulkan 1.1 or later."
+msgstr ""
+"Le pilote Vulkan offre la version %s. Xenogears demande Vulkan 1.1 ou plus "
+"récent."
+
+#: port/src/gpu/libgpu.c
+msgid ""
+"No Vulkan graphics driver was found. Xenogears draws with Vulkan 1.1 or "
+"later."
+msgstr ""
+"Aucun pilote graphique Vulkan n'a été trouvé. Xenogears dessine avec Vulkan "
+"1.1 ou plus récent."
+
+#: port/src/gpu/libgpu.c
+msgid "A system update may bring a newer graphics driver."
+msgstr ""
+"Une mise à jour du système peut apporter un pilote graphique plus récent."
+
+#: port/src/gpu/libgpu.c
+msgid "A newer graphics driver may help."
+msgstr "Un pilote graphique plus récent peut aider."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid "No graphics device matches %s."
+msgstr "Aucun périphérique graphique ne correspond à %s."

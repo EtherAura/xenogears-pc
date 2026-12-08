@@ -4,9 +4,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     android:installLocation="auto">
 
-    <!-- Vulkan 1.3 (port/src/gpu/vk.c): not required here, since some
-         Vulkan 1.3 systems (Remora's Venus) do not declare the feature. -->
-    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x403000" android:required="false" />
+    <!-- Vulkan 1.1 or later (port/src/gpu/vk.c; below 1.3 through vk_compat.c): not required here,
+         since some systems (Remora's Venus) do not declare the feature. -->
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />

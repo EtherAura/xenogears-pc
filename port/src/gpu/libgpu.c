@@ -24,6 +24,7 @@
 #include "system/cputime.h"
 
 #include "gpu_internal.h"
+#include "system/l10n.h" /* N_: gpuFailureMessage's text, translated by its caller (main.c: l10nText) */
 #include "interpolation.h"
 #include "../system/savestate.h"
 #include "../system/env.h"
@@ -365,6 +366,61 @@ int gpuInit(SDL_Window* window) {
     g.nextVBlank = hwNow() + VBLANK_PERIOD_NTSC;
     hwScheduleAt(g.nextVBlank, selfVBlank, NULL);
     return 1;
+}
+
+/* Why the start failed, for the player (gpu.h): two paragraphs, what is wrong and what may help, each an N_()
+ * format the caller's translate gives in the player's language (NULL: English). */
+void gpuFailureMessage(char* out, size_t size, const char* (*translate)(const char*)) {
+    const GpuFailure* f = gpuFailure();
+#define T(s) (translate != NULL ? translate(s) : (s))
+    const char* device = f->device;
+    char what[640];
+    switch (f->kind) {
+    case GPU_FAIL_NO_DEVICE:
+        if (f->lacks[0]) { /* (the device asked for by name: XG_VK_DEVICE) */
+            snprintf(what, sizeof what, T(N_("No graphics device matches %s.")), f->lacks);
+        } else {
+            snprintf(what, sizeof what, "%s", T(N_("The Vulkan driver found no graphics device.")));
+        }
+        break;
+    case GPU_FAIL_UNSUITED:
+        if (strncmp(f->lacks, "Vulkan ", 7) == 0) {
+            snprintf(what, sizeof what, T(N_("The graphics driver of %s offers Vulkan %s. Xenogears needs %s or later.")),
+                     device, f->version, f->lacks);
+        } else {
+            snprintf(what, sizeof what, T(N_("The graphics driver of %s offers Vulkan %s without %s, which Xenogears "
+                                             "needs.")),
+                     device, f->version, f->lacks);
+        }
+        break;
+    case GPU_FAIL_REFUSED:
+        if (device[0]) {
+            snprintf(what, sizeof what, T(N_("Vulkan could not start on %s: the driver refused %s.")), device, f->lacks);
+        } else {
+            snprintf(what, sizeof what, T(N_("Vulkan could not start: the driver refused %s.")), f->lacks);
+        }
+        break;
+    default: /* (GPU_FAIL_NO_VULKAN) */
+        if (f->version[0]) {
+            snprintf(what, sizeof what, T(N_("The Vulkan driver offers version %s. Xenogears needs Vulkan 1.1 or later.")),
+                     f->version);
+        } else {
+            snprintf(what, sizeof what, "%s",
+                     T(N_("No Vulkan graphics driver was found. Xenogears draws with Vulkan 1.1 or later.")));
+        }
+        break;
+    }
+#ifdef __ANDROID__
+    const char* help = T(N_("A system update may bring a newer graphics driver."));
+#else
+    const char* help = T(N_("A newer graphics driver may help."));
+#endif
+#undef T
+    if (f->kind == GPU_FAIL_NO_DEVICE && f->lacks[0]) {
+        snprintf(out, size, "%s", what); /* (a name asked for: no driver to blame) */
+    } else {
+        snprintf(out, size, "%s\n\n%s", what, help);
+    }
 }
 
 void gpuShutdown(void) {

@@ -127,7 +127,7 @@ static int overlayOpen(void) {
 
 /* The device as the overlays take it. */
 static GpuOverlayDevice overlayDevice(void) {
-    return (GpuOverlayDevice){(void*)vkGetInstanceProcAddr, vk.instance, vk.physical, vk.device, vk.queueFamily,
+    return (GpuOverlayDevice){(void*)gvkCompatInstanceProcAddr(), vk.instance, vk.physical, vk.device, vk.queueFamily,
                               vk.queue};
 }
 

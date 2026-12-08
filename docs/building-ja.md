@@ -9,7 +9,7 @@
 - bash、curl、tar、git、make、gcc、cpp、Python 3、Ninja、CMake 3.25 以降が入った Linux x86-64。
 - C と C++ のコンパイラー、SDL 3、Vulkan のヘッダー、`glslc`。
 - LLVM の `llvm-dwarfdump`。ビルドごとのステートスキーマを書き出すのに使い、これがあるとスロットのセーブステートを移植版の別のバージョンでも読み込めます（`-DXG_STATE_SCHEMA=OFF` を付けると、これなしでビルドできます）。
-- Vulkan 1.3 に対応した GPU とドライバー。
+- Vulkan 1.3 に対応した GPU とドライバー、またはシェーダーのデモート（`VK_EXT_shader_demote_to_helper_invocation`）に対応した Vulkan 1.1 か 1.2 のドライバー。
 - 任意: Khronos glslang（シェーダープリセット用）と dav1d（AV1 のムービーパック用）。
 - Redump 形式の `.cue`/`.bin` イメージにしたお手持ちのディスク: 北米版（SLUS-00664）または日本版（SLPS-01160）。
 
@@ -78,9 +78,9 @@ build/pc/release/xenogears --setup
 
 [リリースのページ](https://github.com/EtherAura/xenogears-pc/releases/latest)から amd64 の `.deb` をダウンロードし、`sudo apt install ./FILE.deb` を実行します。ファイル名は、ダウンロードしたファイルの名前に置き換えてください。対応する Ubuntu は 26.04 LTS 以降です。同じパッケージを Debian Forky（testing）でもインストールし、ディスクのセットアップ画面まで進むことを確認しました。
 
-Windows x64 では、ダウンロードした `setup.exe` を実行して移植版をインストールします。ポータブル版として使うには、`.zip` を展開し、展開したフォルダーの `xenogears.exe` を起動します。どちらのダウンロードにも SDL のランタイムが入っていて、Vulkan 1.3 に対応したドライバーが必要です。
+Windows x64 では、ダウンロードした `setup.exe` を実行して移植版をインストールします。ポータブル版として使うには、`.zip` を展開し、展開したフォルダーの `xenogears.exe` を起動します。どちらのダウンロードにも SDL のランタイムが入っていて、上に書いた Vulkan ドライバーが必要です。
 
-FreeBSD 15 amd64 では、リリースのパッケージが北米版と日本版のディスクに対応しています。`pkg install ./xenogears-pc-VERSION-freebsd15-amd64.pkg` でインストールします。VERSION は、ダウンロードしたファイルのバージョンに置き換えてください。パッケージの起動コマンド `xenogears-pc` は北米版のビルドを起動し、デスクトップエントリーも北米版のビルドを起動します。日本版のディスクでは `xenogears-pc --jp` を実行します。`--jp` オプションはこの FreeBSD の起動コマンドだけのもので、最初に指定する必要があります。`xenogears-pc --jp --setup` は日本版のビルドのセットアップ画面を開きますが、ほかの引数のあとに置いた `--jp` は、そのまま北米版のビルドに渡されます。パッケージには北米版と日本版の実行ファイルが 1 つずつ入っていて、どちらも両方のエンジンを含みます。オリジナルエンジンか強化エンジンかは、初回起動時のセットアップ画面か **F1 → システム → Engine** で選びます。Vulkan 1.3 に対応したドライバーが必要です。
+FreeBSD 15 amd64 では、リリースのパッケージが北米版と日本版のディスクに対応しています。`pkg install ./xenogears-pc-VERSION-freebsd15-amd64.pkg` でインストールします。VERSION は、ダウンロードしたファイルのバージョンに置き換えてください。パッケージの起動コマンド `xenogears-pc` は北米版のビルドを起動し、デスクトップエントリーも北米版のビルドを起動します。日本版のディスクでは `xenogears-pc --jp` を実行します。`--jp` オプションはこの FreeBSD の起動コマンドだけのもので、最初に指定する必要があります。`xenogears-pc --jp --setup` は日本版のビルドのセットアップ画面を開きますが、ほかの引数のあとに置いた `--jp` は、そのまま北米版のビルドに渡されます。パッケージには北米版と日本版の実行ファイルが 1 つずつ入っていて、どちらも両方のエンジンを含みます。オリジナルエンジンか強化エンジンかは、初回起動時のセットアップ画面か **F1 → システム → Engine** で選びます。上に書いた Vulkan ドライバーが必要です。
 
 Linux x86-64 のホストでは、リリースを作るコマンドに bubblewrap、Python 3、Docker が必要です。Docker は、キャッシュする 2 つのビルド環境を一度だけ準備します。Linux 向けビルドと NSIS コンパイラーに使う Ubuntu の環境と、Windows 向けビルドに使う Debian の MinGW-w64 の環境です（`packaging/deb_ubuntu.Dockerfile` と `packaging/mingw_debian.Dockerfile`。どちらもイメージのダイジェストとアーカイブのスナップショットで固定してあるので、誰がビルドしても同じコンパイラーになります）。ビルドはその中で、オフラインで行います。
 

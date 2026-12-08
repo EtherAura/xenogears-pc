@@ -126,6 +126,7 @@ shaderpresettest            planned
 slangtest                   planned
 slidestacktest              plain
 spansteptest                plain
+spirvcompattest             plain
 spu_outputtest              plain
 stallwatchtest              plain
 state_codectest             plain

@@ -12818,3 +12818,55 @@ msgid ""
 "portable copy."
 msgstr ""
 "设置、记忆卡、即时存档和缓存。游戏旁若有名为 portable.txt 的文件，这些内容会改存到那里的 userdata 文件夹，作为便携版。"
+
+#: port/src/gpu/libgpu.c
+msgid "The Vulkan driver found no graphics device."
+msgstr "Vulkan 驱动没有找到图形设备。"
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid ""
+"The graphics driver of %s offers Vulkan %s. Xenogears needs %s or later."
+msgstr "%s 的显卡驱动提供 Vulkan %s。Xenogears 需要 %s 或更高版本。"
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid ""
+"The graphics driver of %s offers Vulkan %s without %s, which Xenogears "
+"needs."
+msgstr "%s 的显卡驱动提供 Vulkan %s，但缺少 Xenogears 所需的 %s。"
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid "Vulkan could not start on %s: the driver refused %s."
+msgstr "Vulkan 无法在 %s 上启动：驱动拒绝了 %s。"
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid "Vulkan could not start: the driver refused %s."
+msgstr "Vulkan 无法启动：驱动拒绝了 %s。"
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid ""
+"The Vulkan driver offers version %s. Xenogears needs Vulkan 1.1 or later."
+msgstr "Vulkan 驱动提供的版本为 %s。Xenogears 需要 Vulkan 1.1 或更高版本。"
+
+#: port/src/gpu/libgpu.c
+msgid ""
+"No Vulkan graphics driver was found. Xenogears draws with Vulkan 1.1 or "
+"later."
+msgstr "未找到 Vulkan 显卡驱动。Xenogears 使用 Vulkan 1.1 或更高版本绘制画面。"
+
+#: port/src/gpu/libgpu.c
+msgid "A system update may bring a newer graphics driver."
+msgstr "系统更新可能会带来更新的显卡驱动。"
+
+#: port/src/gpu/libgpu.c
+msgid "A newer graphics driver may help."
+msgstr "更新的显卡驱动可能会有帮助。"
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid "No graphics device matches %s."
+msgstr "没有与 %s 相符的图形设备。"

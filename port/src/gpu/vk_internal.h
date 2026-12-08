@@ -172,6 +172,28 @@ VK_INSTANCE_FUNCS(VK_DECLARE)
 VK_DEVICE_FUNCS(VK_DECLARE)
 #undef VK_DECLARE
 
+/* ---- Vulkan 1.1 and 1.2 devices (vk_compat.c, xg-mrj.3.5) ------------------------- */
+
+/* How a device takes the renderer's Vulkan 1.3 calls: the driver's own (CORE), an extension's entry points
+ * (KHR), Vulkan 1.0's barriers (LEGACY, synchronization2 only) or render passes (EMULATED, dynamic rendering
+ * only). */
+enum { GVK_COMPAT_LEGACY, GVK_COMPAT_KHR, GVK_COMPAT_CORE, GVK_COMPAT_EMULATED };
+typedef struct {
+    int sync2;     /* GVK_COMPAT_CORE, _KHR (VK_KHR_synchronization2) or _LEGACY */
+    int rendering; /* GVK_COMPAT_CORE, _KHR (VK_KHR_dynamic_rendering) or _EMULATED */
+    int spirv13;   /* shader modules said in SPIR-V 1.3 (spirv_compat.c) */
+} GvkCompatPaths;
+/* The device made (before its functions are loaded) and how it takes them: 0 when the driver lacks a function
+ * its extensions promise. All CORE and no SPIR-V 1.3: nothing is wrapped. */
+int gvkCompatBegin(VkDevice device, VkPhysicalDevice physical, const GvkCompatPaths* paths);
+void gvkCompatEnd(void); /* before vkDestroyDevice */
+int gvkCompatOn(void);
+const GvkCompatPaths* gvkCompatPaths(void);
+/* vkGetDeviceProcAddr and vkGetInstanceProcAddr as the device takes them: every loader of device functions
+ * (vk.c's own, the overlays', the shader chain's) goes through these. */
+PFN_vkVoidFunction VKAPI_CALL gvkCompatDeviceProcAddr(VkDevice device, const char* name);
+PFN_vkGetInstanceProcAddr gvkCompatInstanceProcAddr(void);
+
 /* ---- the device's state (vk.c's vk) ------------------------------------------ */
 
 #define FRAMES SHADER_CHAIN_FRAMES
@@ -729,6 +751,7 @@ enum {
     VK_FAIL_SCENE = 1u << 6,      /* "scene": the scene effects' pipelines */
     VK_FAIL_DRAW = 1u << 7,       /* "draw": the plain native draw pipelines (nothing lower: the game ends) */
     VK_FAIL_PRESENT = 1u << 8,    /* "present": the presentation's pipeline (nothing lower: the game ends) */
+    VK_FAIL_UNSUITED = 1u << 9,   /* "unsuited": every device rated as one of 1.1 without the demotion (no device) */
 };
 
 /* What the pipelines this thread makes belong to, from makingBegin to makingEnd: the XG_VK_FAIL step whose

@@ -106,6 +106,23 @@ union SDL_Event;
 int gpuInit(struct SDL_Window* window);
 void gpuShutdown(void);
 
+/* Why gpuInit failed (vk.c), for the message the player sees (main.c, xg-4w3us): its kind; the GPU it looked
+ * at and that GPU's Vulkan version ("1.1"), or the loader's; and what is missing, in Vulkan's own names (a
+ * version, a feature or an extension: not translated), or the call the driver refused (vkCreateDevice ...). */
+enum { GPU_FAIL_NONE, GPU_FAIL_NO_VULKAN, GPU_FAIL_NO_DEVICE, GPU_FAIL_UNSUITED, GPU_FAIL_REFUSED };
+typedef struct {
+    int kind;
+    char device[256], version[16], lacks[160];
+} GpuFailure;
+const GpuFailure* gpuFailure(void);
+/* ... as the player is told it (libgpu.c): what is wrong and what may help, through translate (main.c: l10nText;
+ * NULL: English). */
+void gpuFailureMessage(char* out, size_t size, const char* (*translate)(const char*));
+
+/* How the device takes the renderer's Vulkan 1.3 calls (vk_compat.c), for F1 > About and reports: "" when all
+ * its own, else e.g. "render passes, Vulkan 1.0 barriers, SPIR-V 1.3" (Vulkan's terms: not translated). */
+const char* gpuVulkanCompat(void);
+
 /* main.c, once before the game starts: the scene's multisampled pipelines
  * built on a thread of their own (vk.c), the packs' indexes read (texture
  * packs, texture_pack.c) and, when a library is in use (texturePackLibraries),

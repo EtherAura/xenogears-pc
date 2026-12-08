@@ -665,3 +665,4 @@ gpu/vk_scene.c * host Vulkan: the scene's images and pipelines, and their build 
 gpu/vk_pipelinecache.c * host Vulkan: the pipelines' cache, its file and the thread that writes it
 gpu/vk_safestart.c * host Vulkan: the safe start's marker and record (files beside the pipelines' cache, never in a state)
 gpu/vk_interpolation.c * host Vulkan: smooth motion's capture images and replay sets
+gpu/vk_compat.c * host Vulkan below 1.3 (xg-mrj.3.5): the device's ways, its render passes and framebuffers, the views they are made of

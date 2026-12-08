@@ -14,7 +14,8 @@ be the release the build was made for.
 - LLVM's `llvm-dwarfdump`, which writes each build's state schema: with it,
   a save state slot loads in other versions of the port too
   (`-DXG_STATE_SCHEMA=OFF` builds without it).
-- A GPU and driver with Vulkan 1.3.
+- A GPU and driver with Vulkan 1.3, or with Vulkan 1.1 or 1.2 and shader
+  demotion (`VK_EXT_shader_demote_to_helper_invocation`).
 - Optional: Khronos glslang (shader presets) and dav1d (AV1 movie packs).
 - Your discs as Redump `.cue`/`.bin` images: US (SLUS-00664) or Japanese
   (SLPS-01160).
@@ -128,8 +129,8 @@ installed and reached the disc setup screen on Debian Forky (testing).
 
 On Windows x64, run the `setup.exe` download to install the port. For a
 portable copy, extract the `.zip` and launch `xenogears.exe` from the
-extracted folder. Both downloads include the SDL runtime and require a
-Vulkan 1.3 driver.
+extracted folder. Both downloads include the SDL runtime and need a Vulkan
+driver as above.
 
 On FreeBSD 15 amd64, the release's package supports US and Japanese discs.
 Install it with `pkg install ./xenogears-pc-VERSION-freebsd15-amd64.pkg`,
@@ -140,7 +141,7 @@ and it must come first: `xenogears-pc --jp --setup` opens the Japanese build's
 setup screen, while a `--jp` after any other argument is passed to the US
 build unchanged. The package holds one executable per region, and each has
 both engines: choose Original or Enhanced on the first run's setup screen or
-in F1 > System > Engine. It needs a Vulkan 1.3 driver.
+in F1 > System > Engine. It needs a Vulkan driver as above.
 
 On a Linux x86-64 host, the release command needs bubblewrap, Python 3 and
 Docker. Docker prepares two cached build environments once: Ubuntu's for the

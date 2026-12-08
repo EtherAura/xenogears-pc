@@ -287,7 +287,8 @@ void vkFailed(VkResult r, const char* call, const char* file, int line) {
  *
  * XG_VK_FAIL=device,interlock,attachment,tile,ordered,hires,scene,draw,present (a test switch) acts each
  * named step out as a refusal (VK_ERROR_INITIALIZATION_FAILED for the device, VK_ERROR_OUT_OF_DEVICE_MEMORY
- * otherwise, as drivers report a compiler's failure), so that every fallback runs. */
+ * otherwise, as drivers report a compiler's failure), so that every fallback runs. XG_VK_FAIL=unsuited rates every
+ * device as one of Vulkan 1.1 without the demotion its shaders need: no device, and the player's message (xg-4w3us). */
 static _Thread_local Making making;
 
 Making makingBegin(unsigned step, int optional) {
@@ -338,6 +339,7 @@ static void failTestParse(void) {
         {"device", VK_FAIL_DEVICE}, {"interlock", VK_FAIL_INTERLOCK}, {"attachment", VK_FAIL_ATTACHMENT},
         {"tile", VK_FAIL_TILE},     {"ordered", VK_FAIL_ORDERED},     {"hires", VK_FAIL_HIRES},
         {"scene", VK_FAIL_SCENE},   {"draw", VK_FAIL_DRAW},           {"present", VK_FAIL_PRESENT},
+        {"unsuited", VK_FAIL_UNSUITED},
     };
     vk.failTest = 0;
     const char* text = envTestText("XG_VK_FAIL");
@@ -832,6 +834,25 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debugMessage(VkDebugUtilsMessageSeverityFl
     return VK_FALSE;
 }
 
+/* Why the start failed, for the player (gpuFailure, gpu.h): the last said. */
+static GpuFailure failure;
+
+const GpuFailure* gpuFailure(void) {
+    return &failure;
+}
+
+static void failSay(int kind, const char* device, uint32_t version, const char* lacks) {
+    failure.kind = kind;
+    snprintf(failure.device, sizeof failure.device, "%s", device);
+    if (version != 0) {
+        snprintf(failure.version, sizeof failure.version, "%u.%u", VK_API_VERSION_MAJOR(version),
+                 VK_API_VERSION_MINOR(version));
+    } else {
+        failure.version[0] = '\0';
+    }
+    snprintf(failure.lacks, sizeof failure.lacks, "%s", lacks);
+}
+
 static int loadLoader(void) {
     vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
     if (vkGetInstanceProcAddr == NULL && SDL_Vulkan_LoadLibrary(NULL)) {
@@ -849,6 +870,7 @@ static int loadLoader(void) {
     }
     if (vkGetInstanceProcAddr == NULL) {
         gpuLog("vulkan: no loader (%s)", SDL_GetError());
+        failSay(GPU_FAIL_NO_VULKAN, "", 0, "");
         return 0;
     }
 #define VK_LOAD_GLOBAL(name) name = (PFN_##name)vkGetInstanceProcAddr(VK_NULL_HANDLE, #name);
@@ -902,8 +924,9 @@ static int createInstance(int wantSurface) {
     if (vkEnumerateInstanceVersion != NULL) {
         vkEnumerateInstanceVersion(&version);
     }
-    if (version < VK_API_VERSION_1_3) {
-        gpuLog("vulkan: loader %u.%u, need 1.3", VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version));
+    if (version < VK_API_VERSION_1_1) {
+        gpuLog("vulkan: loader %u.%u, need 1.1", VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version));
+        failSay(GPU_FAIL_NO_VULKAN, "", version, "Vulkan 1.1");
         return 0;
     }
     const char* exts[16];
@@ -932,7 +955,7 @@ static int createInstance(int wantSurface) {
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "Xenogears";
     app.pEngineName = "xenogears-pc";
-    app.apiVersion = VK_API_VERSION_1_3;
+    app.apiVersion = version < VK_API_VERSION_1_3 ? version : VK_API_VERSION_1_3; /* (a device below it: vk_compat.c) */
     VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ci.pApplicationInfo = &app;
     ci.enabledExtensionCount = extCount;
@@ -942,6 +965,7 @@ static int createInstance(int wantSurface) {
     VkResult r = vkCreateInstance(&ci, NULL, &vk.instance);
     if (r != VK_SUCCESS) {
         gpuLog("vulkan: vkCreateInstance failed (%d)", (int)r);
+        failSay(GPU_FAIL_REFUSED, "", 0, "vkCreateInstance");
         return 0;
     }
 #define VK_LOAD_INSTANCE(name) name = (PFN_##name)vkGetInstanceProcAddr(vk.instance, #name);
@@ -976,38 +1000,107 @@ typedef struct {
     uint32_t family;
     uint32_t queues; /* in that family */
     int interlock;
+    uint32_t api;         /* the device's Vulkan version */
+    int compat;           /* below 1.3 (or XG_VK_COMPAT): its 1.3 calls said its way (vk_compat.c) */
+    GvkCompatPaths paths; /* (compat) how */
+    char lacks[160];      /* (not usable) what it lacks, in Vulkan's names: gpuFailure */
 } DeviceChoice;
+
+/* XG_VK_COMPAT (a developer's switch, vk_compat.c): a device of Vulkan 1.3 takes the ways of one below it, for
+ * tests on any GPU. 0 none; 1 "khr": the extensions' entry points (where listed); 2 "renderpass": render passes
+ * for dynamic rendering too; 3 "legacy": and Vulkan 1.0's barriers. */
+static int compatForced(void) {
+    const char* v = envText("XG_VK_COMPAT");
+    if (v == NULL || v[0] == '\0' || strcmp(v, "0") == 0) return 0;
+    if (strcmp(v, "legacy") == 0) return 3;
+    if (strcmp(v, "renderpass") == 0) return 2;
+    if (strcmp(v, "khr") != 0 && strcmp(v, "1") != 0) gpuLog("vulkan: XG_VK_COMPAT=%s: taken as khr", v);
+    return 1;
+}
+
+static void lacking(DeviceChoice* c, const char* what) {
+    size_t n = strlen(c->lacks);
+    snprintf(c->lacks + n, sizeof c->lacks - n, "%s%s", n ? ", " : "", what);
+}
 
 static DeviceChoice rateDevice(VkPhysicalDevice pd) {
     DeviceChoice c = {0};
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(pd, &props);
-    if (props.apiVersion < VK_API_VERSION_1_3) {
+    c.api = props.apiVersion;
+    int forced = compatForced();
+    if (props.apiVersion < VK_API_VERSION_1_1) {
+        lacking(&c, "Vulkan 1.1");
+        return c;
+    }
+    c.compat = props.apiVersion < VK_API_VERSION_1_3 || forced;
+    /* XG_VK_FAIL=unsuited: every device as one of 1.1 without the demotion (the player's message, xg-4w3us). */
+    if (vk.failTest & VK_FAIL_UNSUITED) {
+        lacking(&c, VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME);
+        c.api = VK_API_VERSION_1_1;
         return c;
     }
     /* A device extension's features are asked for only when the device lists the extension (Vulkan's
      * rule for physical-device queries; the tile image query in createDevice does the same): the
-     * Android 13 emulator's Vulkan aborts the whole emulator on a structure it does not know (xg-o1dx). */
+     * Android 13 emulator's Vulkan aborts the whole emulator on a structure it does not know (xg-o1dx).
+     * Below 1.3 that goes for 1.3's own features too: each is asked for by its extension's structure. */
     int hasInterlock = hasDeviceExtension(pd, VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME);
+    int core13 = props.apiVersion >= VK_API_VERSION_1_3;
+    int hasSync2 = hasDeviceExtension(pd, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+    int hasDynamic = hasDeviceExtension(pd, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) &&
+                     (props.apiVersion >= VK_API_VERSION_1_2 ||
+                      (hasDeviceExtension(pd, VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME) &&
+                       hasDeviceExtension(pd, VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)));
+    int hasDemote = hasDeviceExtension(pd, VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME);
     VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT il = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT};
     VkPhysicalDeviceVulkan13Features f13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
-    f13.pNext = hasInterlock ? &il : NULL;
+    VkPhysicalDeviceSynchronization2FeaturesKHR s2 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR};
+    VkPhysicalDeviceDynamicRenderingFeaturesKHR dr = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR};
+    VkPhysicalDeviceShaderDemoteToHelperInvocationFeaturesEXT dm = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES_EXT};
     VkPhysicalDeviceFeatures2 f2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-    f2.pNext = &f13;
-    vkGetPhysicalDeviceFeatures2(pd, &f2);
-    if (!f2.features.fragmentStoresAndAtomics || !f2.features.shaderStorageImageExtendedFormats ||
-        !f13.dynamicRendering || !f13.synchronization2) {
-        return c;
+    int distrusted = 0;
+    if (!c.compat) {
+        f13.pNext = hasInterlock ? &il : NULL;
+        f2.pNext = &f13;
+        vkGetPhysicalDeviceFeatures2(pd, &f2);
+        /* A driver that says 1.3 without 1.3's dynamic rendering or synchronization2 takes the ways of one
+         * below 1.3, its safest: render passes and Vulkan 1.0's barriers. The Android 13 emulator's Vulkan
+         * (SwiftShader through gfxstream) answers the 1.3 query without them but each feature's own structure
+         * with them, and then aborts the whole emulator on synchronization2's and dynamic rendering's calls. */
+        c.compat = distrusted = !f13.dynamicRendering || !f13.synchronization2;
+    }
+    if (c.compat) {
+        void* chain = hasInterlock ? &il : NULL;
+        if (core13 || hasSync2) s2.pNext = chain, chain = &s2;
+        if (core13 || hasDynamic) dr.pNext = chain, chain = &dr;
+        if (core13 || hasDemote) dm.pNext = chain, chain = &dm;
+        f2.pNext = chain;
+        vkGetPhysicalDeviceFeatures2(pd, &f2);
+    }
+    if (!f2.features.fragmentStoresAndAtomics) lacking(&c, "fragmentStoresAndAtomics");
+    if (!f2.features.shaderStorageImageExtendedFormats) lacking(&c, "shaderStorageImageExtendedFormats");
+    if (c.compat) {
+        /* Its discard is SPIR-V 1.6's demotion to a helper invocation, the extension's in 1.3 (spirv_compat.c). */
+        if (!dm.shaderDemoteToHelperInvocation) lacking(&c, VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME);
+        c.paths.sync2 = forced >= 3 || distrusted || !s2.synchronization2 ? GVK_COMPAT_LEGACY
+                        : hasSync2                          ? GVK_COMPAT_KHR
+                                                            : GVK_COMPAT_CORE;
+        c.paths.rendering = forced >= 2 || distrusted || !dr.dynamicRendering ? GVK_COMPAT_EMULATED
+                            : hasDynamic                       ? GVK_COMPAT_KHR
+                                                               : GVK_COMPAT_CORE;
+        c.paths.spirv13 = 1;
     }
     VkFormatProperties fp;
     vkGetPhysicalDeviceFormatProperties(pd, VK_FORMAT_R16_UINT, &fp);
-    if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) {
-        return c;
-    }
+    if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) lacking(&c, "R16_UINT storage images");
     if (vk.surface != VK_NULL_HANDLE && !hasDeviceExtension(pd, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
-        return c;
+        lacking(&c, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     }
+    if (c.lacks[0]) return c;
     uint32_t n = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(pd, &n, NULL);
     VkQueueFamilyProperties* qf = calloc(n, sizeof(*qf));
@@ -1028,11 +1121,14 @@ static DeviceChoice rateDevice(VkPhysicalDevice pd) {
     }
     free(qf);
     if (!c.usable) {
+        lacking(&c, vk.surface != VK_NULL_HANDLE ? "a graphics queue that can show the window" : "a graphics queue");
         return c;
     }
     c.interlock = hasInterlock && il.fragmentShaderPixelInterlock;
+    /* A device of 1.3 before one that takes its calls another way. */
     c.score = (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 4
-               : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1) * 2 + c.interlock;
+               : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1) * 2 + c.interlock +
+              (props.apiVersion >= VK_API_VERSION_1_3 ? 16 : 0);
     return c;
 }
 
@@ -1195,11 +1291,39 @@ static int driverNarrow(const VkPhysicalDevice* pds, uint32_t n, uint32_t best, 
 #endif
 }
 
+/* Below 1.3 (vk_compat.c): the extensions its 1.3 calls are made through. */
+static void compatExtensions(const DeviceChoice* c, const char** exts, uint32_t* count) {
+    if (!c->compat) return;
+    if (c->paths.sync2 == GVK_COMPAT_KHR) exts[(*count)++] = VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME;
+    if (c->paths.rendering == GVK_COMPAT_KHR) {
+        exts[(*count)++] = VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME;
+        if (c->api < VK_API_VERSION_1_2) {
+            exts[(*count)++] = VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME;
+            exts[(*count)++] = VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME;
+        }
+    }
+    if (c->api < VK_API_VERSION_1_3) exts[(*count)++] = VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME;
+}
+
+/* ... and its features: the demotion always, synchronization2 and dynamic rendering where it takes them, then
+ * the optional ones (tail: interlock, present timing). */
+static void compatFeatures(const DeviceChoice* c, VkPhysicalDeviceFeatures2* f2, void* tail,
+                           VkPhysicalDeviceSynchronization2FeaturesKHR* s2,
+                           VkPhysicalDeviceDynamicRenderingFeaturesKHR* dr,
+                           VkPhysicalDeviceShaderDemoteToHelperInvocationFeaturesEXT* dm) {
+    void* chain = tail;
+    if (c->paths.sync2 != GVK_COMPAT_LEGACY) s2->pNext = chain, chain = s2;
+    if (c->paths.rendering != GVK_COMPAT_EMULATED) dr->pNext = chain, chain = dr;
+    dm->pNext = chain;
+    f2->pNext = dm;
+}
+
 static int createDevice(int headless) {
     uint32_t n = 0;
     vkEnumeratePhysicalDevices(vk.instance, &n, NULL);
     if (n == 0) {
         gpuLog("vulkan: no devices");
+        failSay(GPU_FAIL_NO_DEVICE, "", 0, "");
         return 0;
     }
     VkPhysicalDevice* pds = calloc(n, sizeof(*pds));
@@ -1211,15 +1335,22 @@ static int createDevice(int headless) {
      * never another device. */
     const char* pick = envText("XG_VK_DEVICE");
     int pickNumber = pick != NULL && strspn(pick, "0123456789") == strlen(pick);
-    int best = -1;
+    int best = -1, unsuitedFrom = -1, unsuitedCpu = 0;
     DeviceChoice bestChoice = {0};
     for (uint32_t i = 0; i < n; i++) {
         DeviceChoice c = rateDevice(pds[i]);
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(pds[i], &props);
-        gpuLog("vulkan: device %u: %s%s%s", i, props.deviceName, c.usable ? "" : " (unusable)",
-               c.interlock ? " (interlock)" : "");
+        gpuLog("vulkan: device %u: %s, Vulkan %u.%u%s%s%s%s", i, props.deviceName, VK_API_VERSION_MAJOR(props.apiVersion),
+               VK_API_VERSION_MINOR(props.apiVersion), c.usable ? "" : " (unusable: lacks ", c.usable ? "" : c.lacks,
+               c.usable ? "" : ")", c.interlock ? " (interlock)" : "");
         if (!c.usable) {
+            /* What the player is told when none is usable: a GPU's before a software renderer's. */
+            if (unsuitedFrom < 0 || (unsuitedCpu && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU)) {
+                unsuitedFrom = (int)i;
+                unsuitedCpu = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+                failSay(GPU_FAIL_UNSUITED, props.deviceName, c.api, c.lacks);
+            }
             continue;
         }
         int picked = pick == NULL ? c.score > bestChoice.score
@@ -1234,15 +1365,22 @@ static int createDevice(int headless) {
         free(pds);
         if (pick != NULL) {
             gpuLog("vulkan: XG_VK_DEVICE=%s: no usable device of that %s", pick, pickNumber ? "number" : "name");
+            char named[96];
+            snprintf(named, sizeof named, "XG_VK_DEVICE=%s", pick);
+            if (unsuitedFrom < 0) failSay(GPU_FAIL_NO_DEVICE, "", 0, named);
         } else {
-            gpuLog("vulkan: no usable device (needs Vulkan 1.3, R16_UINT storage images)");
+            gpuLog("vulkan: no usable device (needs Vulkan 1.1 with VK_EXT_shader_demote_to_helper_invocation, "
+                   "or 1.3; R16_UINT storage images)");
         }
         return 0;
     }
     vk.physical = pds[best];
     int narrowed = driverNarrow(pds, n, (uint32_t)best, &bestChoice); /* (the instance and vk.physical may be new ones) */
     free(pds);
-    if (!narrowed) return 0;
+    if (!narrowed) {
+        failSay(GPU_FAIL_REFUSED, "", 0, "vkCreateInstance");
+        return 0;
+    }
     /* The device is known: a start that dies from here to its second picture leaves the safe start's marker
      * (vk_safestart.c), and this start takes the level the last one's left it. */
     safeStartBegin(headless);
@@ -1281,8 +1419,8 @@ static int createDevice(int headless) {
     VkPhysicalDeviceShaderTileImageFeaturesEXT tile = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_TILE_IMAGE_FEATURES_EXT};
     vk.tileImage = 0;
-    if (!vk.interlock && !envFlag("XG_VK_NO_TILE_IMAGE") && vk.safeLevel < 1 && vkGetPhysicalDeviceProperties2 != NULL &&
-        hasDeviceExtension(vk.physical, VK_EXT_SHADER_TILE_IMAGE_EXTENSION_NAME)) {
+    if (!vk.interlock && !bestChoice.compat && !envFlag("XG_VK_NO_TILE_IMAGE") && vk.safeLevel < 1 &&
+        vkGetPhysicalDeviceProperties2 != NULL && hasDeviceExtension(vk.physical, VK_EXT_SHADER_TILE_IMAGE_EXTENSION_NAME)) {
         VkPhysicalDeviceVulkan13Features have13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         have13.pNext = &tile;
         VkPhysicalDeviceFeatures2 query = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &have13};
@@ -1339,11 +1477,12 @@ static int createDevice(int headless) {
         if(timingEnabled){tf.pNext=f13.pNext;f13.pNext=&idf;}
     }
 #endif
-    const char* exts[8];
+    const char* exts[16];
     uint32_t extCount = 0;
     if (vk.surface != VK_NULL_HANDLE) {
         exts[extCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     }
+    compatExtensions(&bestChoice, exts, &extCount);
     if (vk.interlock) {
         exts[extCount++] = VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME;
     }
@@ -1374,6 +1513,15 @@ static int createDevice(int headless) {
     float transferPriorities[2]={1,1};
     VkDeviceQueueCreateInfo queues[2]={qi,{.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueFamilyIndex=vk.copyFamily,.queueCount=transferPresent?2:1,.pQueuePriorities=transferPriorities}};
+    /* Below 1.3 (vk_compat.c): 1.3's features by their extensions' structures, before the optional ones. */
+    VkPhysicalDeviceSynchronization2FeaturesKHR s2 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR, .synchronization2 = VK_TRUE};
+    VkPhysicalDeviceDynamicRenderingFeaturesKHR dr = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR, .dynamicRendering = VK_TRUE};
+    VkPhysicalDeviceShaderDemoteToHelperInvocationFeaturesEXT dm = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES_EXT,
+        .shaderDemoteToHelperInvocation = VK_TRUE};
+    if (bestChoice.compat) compatFeatures(&bestChoice, &f2, f13.pNext, &s2, &dr, &dm);
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     di.pNext = &f2;
     di.queueCreateInfoCount = vk.copyFamily==vk.queueFamily?1:2;
@@ -1406,9 +1554,11 @@ static int createDevice(int headless) {
         timingEnabled = 0;
 #endif
         f13.pNext = NULL;
+        if (bestChoice.compat) compatFeatures(&bestChoice, &f2, NULL, &s2, &dr, &dm);
         f2.features.sparseBinding = f2.features.sparseResidencyImage2D = VK_FALSE;
         extCount = 0;
         if (vk.surface != VK_NULL_HANDLE) exts[extCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+        compatExtensions(&bestChoice, exts, &extCount);
         di.enabledExtensionCount = extCount;
         qi.queueCount = 1;
         queues[0] = qi;
@@ -1420,9 +1570,23 @@ static int createDevice(int headless) {
     }
     if (r != VK_SUCCESS) {
         gpuLog("vulkan: vkCreateDevice failed (%d)", (int)r);
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(vk.physical, &props);
+        failSay(GPU_FAIL_REFUSED, props.deviceName, props.apiVersion, "vkCreateDevice");
         return 0;
     }
-#define VK_LOAD_DEVICE(name) name = (PFN_##name)vkGetDeviceProcAddr(vk.device, #name);
+    /* Its 1.3 calls as it takes them (all its own on a device of 1.3: nothing wrapped). */
+    GvkCompatPaths paths = bestChoice.compat ? bestChoice.paths : (GvkCompatPaths){GVK_COMPAT_CORE, GVK_COMPAT_CORE, 0};
+    if (!gvkCompatBegin(vk.device, vk.physical, &paths)) {
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(vk.physical, &props);
+        failSay(GPU_FAIL_REFUSED, props.deviceName, props.apiVersion, "vkGetDeviceProcAddr");
+        PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)vkGetDeviceProcAddr(vk.device, "vkDestroyDevice");
+        if (destroy != NULL) destroy(vk.device, NULL); /* (its functions are not loaded yet) */
+        vk.device = VK_NULL_HANDLE;
+        return 0;
+    }
+#define VK_LOAD_DEVICE(name) name = (PFN_##name)gvkCompatDeviceProcAddr(vk.device, #name);
     VK_DEVICE_FUNCS(VK_LOAD_DEVICE)
 #if defined(VK_EXT_present_timing) && defined(VK_KHR_present_id2)
     presentTimingLoad();
@@ -7604,6 +7768,7 @@ static void chainWaitIdle(void* user) {
 
 int gvkInit(void* sdlWindow) {
     memset(&vk, 0, sizeof(vk));
+    memset(&failure, 0, sizeof failure);
     vk.window = sdlWindow;
     vk.thread = SDL_GetCurrentThreadID(); /* the game's (deviceLost) */
     vk.env.interpolationLog = settingsBool("interpolation_log", 0); /* as interpolation.c reads it */
@@ -7650,6 +7815,7 @@ int gvkInit(void* sdlWindow) {
     if (!createImage32(&vk.dummy32, &vk.dummy32Memory, &vk.dummy32View, 1, 1) ||
         !deviceBuffer(&vk.resDummy, &vk.resDummyMem, 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
         gpuLog("vulkan: no memory for a 1x1 image");
+        failSay(GPU_FAIL_REFUSED, "", 0, "vkAllocateMemory");
         safeStartEnd();
         return 0;
     }
@@ -7693,7 +7859,7 @@ int gvkInit(void* sdlWindow) {
     gvkSubmit();
     gvkSetOrderingMode(gpuOrderingMode());
     overlaysReady();
-    ShaderChainDevice chain = {(void*)vkGetInstanceProcAddr, vk.instance, vk.physical, vk.device, NULL,
+    ShaderChainDevice chain = {(void*)gvkCompatInstanceProcAddr(), vk.instance, vk.physical, vk.device, NULL,
                                chainCommands, chainSubmit, chainWaitIdle, pipelineCacheUse};
     shaderChainVulkanReady(&chain);
     texturePackSetGpu(1); /* whole pack images to the GPU, kept there (resPlace) */
@@ -7879,6 +8045,7 @@ void gvkShutdown(void) {
     vkDestroyImage(vk.device, vk.wide, NULL);
     vkFreeMemory(vk.device, vk.wideMemory, NULL);
     pipelineCacheClose(vk.lost); /* (every thread that makes pipelines has ended) */
+    gvkCompatEnd();
     vkDestroyDevice(vk.device, NULL);
     if (vk.surface != VK_NULL_HANDLE) {
         vkDestroySurfaceKHR(vk.instance, vk.surface, NULL);

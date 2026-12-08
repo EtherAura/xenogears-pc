@@ -190,6 +190,19 @@ foreach(name IN LISTS XG_GPU_SHADER_NAMES)
     string(APPEND xg_spv_all "#include \"${name}.spv.h\"\n")
 endforeach()
 file(GENERATE OUTPUT "${XG_GPU_SHADER_OUT}/xg_spv_all.h" CONTENT "${xg_spv_all}")
+# ... and their names as one list, XG_SPV_LIST(X): X(identifier, "file name") for each (the test below).
+set(xg_spv_list "/* Every shader by name (port/src/gpu/gpu.cmake; generated). */\n#define XG_SPV_LIST(X)")
+foreach(name IN LISTS XG_GPU_SHADER_NAMES)
+    string(REPLACE "." "_" ident "${name}")
+    string(APPEND xg_spv_list " \\\n    X(${ident}, \"${name}\")")
+endforeach()
+file(GENERATE OUTPUT "${XG_GPU_SHADER_OUT}/xg_spv_list.h" CONTENT "${xg_spv_list}\n")
+
+# Every shader said in SPIR-V 1.3 for a Vulkan 1.1 or 1.2 device (spirv_compat.c, xg-mrj.3.5), and checked by
+# spirv-val for Vulkan 1.1 where spirv-val is installed. No device needed.
+xg_port_test(spirvcompattest src/gpu/test/spirvcompattest.c PORT src/gpu/spirv_compat.c
+    INCLUDES "${XG_GPU_SHADER_OUT}")
+add_dependencies(spirvcompattest gpu_shaders)
 
 xg_port_test(texturecachetest src/gpu/test/texturecachetest.c PORT src/gpu/texture.c src/gpu/vram.c)
 xg_port_test(provenancetest src/gpu/test/provenancetest.c PORT src/gpu/texture.c src/gpu/vram.c)

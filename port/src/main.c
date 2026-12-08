@@ -225,6 +225,22 @@ static int loadGameData(SDL_Window* window, const char* image, int extras) {
     return 0;
 }
 
+/* The interface's language (ui/l10n.h; not included here, so that this file's own text stays out of the
+ * catalogs). */
+const char* l10nText(const char* english);
+
+/* The GPU could not start (gpuInit): why, in the log and, in the player's language, where they see it: a GPU
+ * without what the game draws with used to look like a missing disc or a crash (xg-4w3us). */
+static void explainGpuFailure(SDL_Window* window) {
+    char text[1400];
+    gpuFailureMessage(text, sizeof text, NULL);
+    fprintf(stderr, "xenogears: %s\n", text);
+    if (!envFlagOf(SDL_getenv("XG_HEADLESS"))) {
+        gpuFailureMessage(text, sizeof text, l10nText);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Xenogears", text, window);
+    }
+}
+
 /* A modified disc (system/gamedata.h portDataReport, xg-mrj.4.9): what of the mod plays here. In the log and a
  * corner note at every start; in a message box once per mod (settings.ini modified_disc_seen, a hash of the text),
  * when someone is there to read it. */
@@ -489,9 +505,7 @@ int main(int argc, char** argv) {
     }
     if (first == CD_SETUP_NONE) {
         if (!gpuInit(window)) {
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Xenogears",
-                                     "No Xenogears disc image was found, and the setup screen cannot start "
-                                     "(no Vulkan device). Run xenogears with your Disc 1 .cue file.", window);
+            explainGpuFailure(window); /* (the setup screen, which would find the disc, draws with it too) */
             return mainEnd(1);
         }
         mainPhase = MAIN_GPU;
@@ -517,6 +531,7 @@ int main(int argc, char** argv) {
     }
     if (mainPhase < MAIN_GPU) {
         if (!gpuInit(window)) {
+            explainGpuFailure(window);
             return mainEnd(1);
         }
         mainPhase = MAIN_GPU;

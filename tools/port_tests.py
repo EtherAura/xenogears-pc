@@ -806,6 +806,10 @@ class Runner:
         for t in ("glyphgputest", "texturepackgputest", "portraitgputest", "gputest", "card_biostest", "slangtest", "moviepacktest",
                   "presentfiltertest", "pipelinecachegputest", "driverfiltergputest"):
             self.run(t, b / t, self.scratch(t))
+        # A device below Vulkan 1.3 (port/src/gpu/vk_compat.c, xg-mrj.3.5), on any GPU: the primitives and the
+        # shader presets again through render passes and Vulkan 1.0's barriers, every shader said in SPIR-V 1.3.
+        for t in ("gputest", "slangtest"):
+            self.run(f"{t}-vk11", b / t, self.scratch(f"{t}-vk11"), env=dict(self.env, XG_VK_COMPAT="legacy"), target=t)
 
         d = self.scratch("card_history", "card_historytest", "card_historytest-restart") / "cards"
         self.run("card_historytest", b / "card_historytest", d)

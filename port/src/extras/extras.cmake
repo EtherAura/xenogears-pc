@@ -60,6 +60,12 @@ endforeach()
 add_custom_target(extras_shaders DEPENDS ${XG_EXTRAS_SHADER_INCS})
 add_dependencies(ui extras_shaders)
 target_include_directories(ui PRIVATE "${XG_EXTRAS_SHADER_OUT}")
+# ... and said in SPIR-V 1.3 too, with the renderer's (spirvcompattest, src/gpu/gpu.cmake; xg-mrj.3.5).
+if(TARGET spirvcompattest)
+    add_dependencies(spirvcompattest extras_shaders)
+    target_include_directories(spirvcompattest PRIVATE "${XG_EXTRAS_SHADER_OUT}")
+    target_compile_definitions(spirvcompattest PRIVATE XG_SPV_EXTRAS)
+endif()
 
 # The extras' tests (xg_port_test, port/CMakeLists.txt; not part of `all`): their C files from port_test_code
 # (PORT), their C++ files compiled by each test.

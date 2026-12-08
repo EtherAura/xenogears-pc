@@ -288,11 +288,12 @@ XG_VERSUS                         developer text   <table>,<config>, or mirror: 
 XG_VERSUS_VIEW                    developer int    1 or 2: this window shows that player's side in a mirror match
 XG_VK_ACQUIRE_US                  developer int    the swapchain acquire's timeout in microseconds (default 1000)
 XG_VK_ALL_DRIVERS                 developer flag   every Vulkan driver stays loaded, as before (by default only the chosen device's where another GPU's would stay open)
+XG_VK_COMPAT                      developer text   a device of Vulkan 1.3 takes the ways of one below it (vk_compat.c), for tests on any GPU: khr (the extensions' entry points), renderpass (render passes for dynamic rendering too), legacy (and Vulkan 1.0's barriers)
 XG_VK_CRASH_IN_SETUP              test      flag   a crash (SIGSEGV) inside GPU setup once the safe start's marker is down, as a driver's crash would be: the next start is a safe start
 XG_VK_DEVICE                      player    text   the Vulkan device: its number, or part of its name (intel)
 XG_VK_DIRECT_COARSE               developer flag   overrides direct coarse scene draws (on by default on Radeon)
 XG_VK_DIRECT_PRIORITY             developer flag   overrides primitive-depth rejection in direct passes (on by default on Radeon)
-XG_VK_FAIL                        test      text   setup steps that act as though the driver refused them, comma separated: device, interlock, attachment, tile, ordered, hires, scene, draw, present (each fallback, or the end where none is lower)
+XG_VK_FAIL                        test      text   setup steps that act as though the driver refused them, comma separated: device, interlock, attachment, tile, ordered, hires, scene, draw, present (each fallback, or the end where none is lower); unsuited: every device as one of Vulkan 1.1 without the demotion (the player's message)
 XG_VK_FIFO                        developer flag   FIFO presentation (netplay sets it on Android)
 XG_VK_HI_SHARED                   developer flag   shares rasterization between eligible native and wide high-resolution draws (on by default on Intel with fragment interlock)
 XG_VK_NATIVE_DIRECT               developer flag   overrides direct native VRAM and wide draws (on by default on Radeon)

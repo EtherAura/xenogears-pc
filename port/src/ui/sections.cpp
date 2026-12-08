@@ -3373,7 +3373,7 @@ void systemSection() {
 
 // ---- About (System's About group) ---------------------------------------------------------------
 
-char deviceLine[256] = "-";
+char deviceLine[320] = "-";
 
 // A licence's text as paragraphs: its hard line breaks joined, so it wraps
 // to the pane (blank lines and numbered clauses stay).
@@ -4674,8 +4674,11 @@ void sectionsVulkan(void* physical, void* getInstanceProcAddr, void* instance) {
     }
     VkPhysicalDeviceProperties p;
     props((VkPhysicalDevice)physical, &p);
-    snprintf(deviceLine, sizeof(deviceLine), "%.200s, Vulkan %u.%u.%u", p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion),
-             VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion));
+    // A device below 1.3 (vk_compat.c): how it takes the renderer's 1.3 calls, for a player's report.
+    const char* compat = gpuVulkanCompat();
+    snprintf(deviceLine, sizeof(deviceLine), "%.160s, Vulkan %u.%u.%u%s%.80s", p.deviceName,
+             VK_API_VERSION_MAJOR(p.apiVersion), VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion),
+             compat[0] ? "; " : "", compat);
 }
 
 } // namespace menu

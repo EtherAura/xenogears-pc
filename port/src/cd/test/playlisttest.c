@@ -48,6 +48,10 @@ int portDataLoad(const char* path, char* why, size_t size) {
     return 1;
 }
 int gpuInit(SDL_Window* window) { (void)window; return 1; }
+void gpuFailureMessage(char* out, size_t size, const char* (*translate)(const char*)) {
+    (void)translate;
+    if (size != 0) out[0] = '\0';
+}
 int hwInit(void) { return 1; }
 void engineInit(int argc, char** argv) { (void)argc; (void)argv; }
 int enginePass(void) { return 0; }

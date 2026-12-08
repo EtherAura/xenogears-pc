@@ -14118,3 +14118,65 @@ msgstr ""
 "Ajustes, tarjetas de memoria, estados guardados y cachés. Un archivo "
 "llamado portable.txt junto al juego los guarda en su lugar en una carpeta "
 "userdata allí, para una copia portátil."
+
+#: port/src/gpu/libgpu.c
+msgid "The Vulkan driver found no graphics device."
+msgstr "El controlador de Vulkan no encontró ningún dispositivo gráfico."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid ""
+"The graphics driver of %s offers Vulkan %s. Xenogears needs %s or later."
+msgstr ""
+"El controlador gráfico de %s ofrece Vulkan %s. Xenogears necesita %s o "
+"posterior."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid ""
+"The graphics driver of %s offers Vulkan %s without %s, which Xenogears "
+"needs."
+msgstr ""
+"El controlador gráfico de %s ofrece Vulkan %s sin %s, que Xenogears "
+"necesita."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid "Vulkan could not start on %s: the driver refused %s."
+msgstr "Vulkan no pudo iniciarse en %s: el controlador rechazó %s."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid "Vulkan could not start: the driver refused %s."
+msgstr "Vulkan no pudo iniciarse: el controlador rechazó %s."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid ""
+"The Vulkan driver offers version %s. Xenogears needs Vulkan 1.1 or later."
+msgstr ""
+"El controlador de Vulkan ofrece la versión %s. Xenogears necesita Vulkan "
+"1.1 o posterior."
+
+#: port/src/gpu/libgpu.c
+msgid ""
+"No Vulkan graphics driver was found. Xenogears draws with Vulkan 1.1 or "
+"later."
+msgstr ""
+"No se encontró ningún controlador gráfico de Vulkan. Xenogears dibuja con "
+"Vulkan 1.1 o posterior."
+
+#: port/src/gpu/libgpu.c
+msgid "A system update may bring a newer graphics driver."
+msgstr ""
+"Una actualización del sistema puede traer un controlador gráfico más "
+"reciente."
+
+#: port/src/gpu/libgpu.c
+msgid "A newer graphics driver may help."
+msgstr "Un controlador gráfico más reciente puede ayudar."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid "No graphics device matches %s."
+msgstr "Ningún dispositivo gráfico coincide con %s."

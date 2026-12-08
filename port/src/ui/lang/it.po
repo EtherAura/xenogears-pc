@@ -14137,3 +14137,62 @@ msgstr ""
 "Impostazioni, Memory Card, stati salvati e cache. Un file chiamato "
 "portable.txt accanto al gioco li tiene invece in una cartella userdata lì, "
 "per una copia portatile."
+
+#: port/src/gpu/libgpu.c
+msgid "The Vulkan driver found no graphics device."
+msgstr "Il driver Vulkan non ha trovato nessun dispositivo grafico."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid ""
+"The graphics driver of %s offers Vulkan %s. Xenogears needs %s or later."
+msgstr ""
+"Il driver grafico di %s offre Vulkan %s. Xenogears richiede %s o successivo."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid ""
+"The graphics driver of %s offers Vulkan %s without %s, which Xenogears "
+"needs."
+msgstr ""
+"Il driver grafico di %s offre Vulkan %s senza %s, che serve a Xenogears."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid "Vulkan could not start on %s: the driver refused %s."
+msgstr "Vulkan non è riuscito ad avviarsi su %s: il driver ha rifiutato %s."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid "Vulkan could not start: the driver refused %s."
+msgstr "Vulkan non è riuscito ad avviarsi: il driver ha rifiutato %s."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid ""
+"The Vulkan driver offers version %s. Xenogears needs Vulkan 1.1 or later."
+msgstr ""
+"Il driver Vulkan offre la versione %s. Xenogears richiede Vulkan 1.1 o "
+"successivo."
+
+#: port/src/gpu/libgpu.c
+msgid ""
+"No Vulkan graphics driver was found. Xenogears draws with Vulkan 1.1 or "
+"later."
+msgstr ""
+"Nessun driver grafico Vulkan trovato. Xenogears disegna con Vulkan 1.1 o "
+"successivo."
+
+#: port/src/gpu/libgpu.c
+msgid "A system update may bring a newer graphics driver."
+msgstr ""
+"Un aggiornamento di sistema può portare un driver grafico più recente."
+
+#: port/src/gpu/libgpu.c
+msgid "A newer graphics driver may help."
+msgstr "Un driver grafico più recente può aiutare."
+
+#: port/src/gpu/libgpu.c
+#, c-format
+msgid "No graphics device matches %s."
+msgstr "Nessun dispositivo grafico corrisponde a %s."
