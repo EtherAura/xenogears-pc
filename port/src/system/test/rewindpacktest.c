@@ -55,7 +55,17 @@ void gpuPresentMenu(const char* shot) {
     heldRewind.frames[i].vblank = hwVSyncCount();
     heldRewind.frames[i].restores = heldRewind.restores;
 }
-void presentShowNote(const char* text) { (void)text; if (!heldRewind.enabled) notReached("presentShowNote"); }
+void presentNotice(const char* fmt, ...) { (void)fmt; if (!heldRewind.enabled) notReached("presentNotice"); }
+void presentNoticeWhy(const char* why, const char* fmt, ...) {
+    (void)why;
+    (void)fmt;
+    if (!heldRewind.enabled) notReached("presentNoticeWhy");
+}
+void presentNoticeText(const char* text, const char* why) {
+    (void)text;
+    (void)why;
+    if (!heldRewind.enabled) notReached("presentNoticeText");
+}
 SDL_Scancode padKey(int button, int slot) {
     (void)button;
     (void)slot;

@@ -24,6 +24,7 @@
 
 #define XG_STATE_DEFINE /* this file defines them: not weak here (savestate.h) */
 #include "engine.h"
+#include "l10n.h" /* N_: the notices (gpu.h presentNotice) */
 #include "savestate.h"
 #include "savestate_internal.h"
 #include "env.h"
@@ -763,14 +764,13 @@ static void walk(XgState* s) {
 
 /* ---- notes ------------------------------------------------------------------------------ */
 
-void stateNote(const char* fmt, ...) {
+void stateLog(const char* fmt, ...) {
     char text[300];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(text, sizeof text, fmt, ap);
     va_end(ap);
     fprintf(stderr, "state: %s\n", text);
-    presentShowNote(text);
 }
 
 int stateLogOn(void) {
@@ -1048,18 +1048,28 @@ static int verified(const StateHeader* h, const uint8_t* body, char* why, size_t
     return 1;
 }
 
+static const char* refusal; /* stateUsableRefusal */
+
+const char* stateUsableRefusal(void) {
+    return refusal != NULL ? refusal : N_("This version cannot convert it");
+}
+
 int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int trusted, char* why, size_t size) {
+    refusal = NULL;
     if (h->engine != (uint32_t)engineThis()) {
         snprintf(why, size, "saved by the %s engine: load it there (F1 > System > Engine)",
                  engineTitle((int)h->engine));
+        refusal = N_("Saved by the other engine");
         return LOADS_NOT;
     }
     if (strcmp(h->region, REGION) != 0) {
         snprintf(why, size, "a %s state: this is the %s build", h->region, REGION);
+        refusal = strcmp(h->region, "JP") == 0 ? N_("Saved by the Japanese version") : N_("Saved by the US version");
         return LOADS_NOT;
     }
     if (!discAvailable((int)h->disc)) {
         snprintf(why, size, "it is on Disc %u: choose that disc's image in F1 > System", h->disc);
+        refusal = N_("It needs the other disc");
         return LOADS_NOT;
     }
     /* Made on another disc image (a mod's, or the release's while a mod plays): its modules' data and its files
@@ -1069,6 +1079,7 @@ int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int
         if (here != 0 && here != h->discId) {
             snprintf(why, size, "it was made on another disc image (%s): start the game from that one to load it",
                      h->discName[0] ? h->discName : "unnamed");
+            refusal = N_("Made on another disc image");
             return LOADS_NOT;
         }
     }
@@ -1327,7 +1338,8 @@ void stateRequestRestart(int keep, void (*entry)(void)) {
         return;
     }
     if (req.kind == REQ_SAVE || req.kind == REQ_LOAD) {
-        stateNote("%s dropped: the game is changing mode", pendingWhat());
+        stateLog("%s dropped: the game is changing mode", pendingWhat());
+        presentNoticeWhy(N_("The game is changing mode"), req.kind == REQ_SAVE ? N_("Not saved") : N_("Not loaded"));
     }
     req.kind = REQ_RESTART;
     req.keep = keep;
@@ -1343,7 +1355,8 @@ void stateRequestReturn(void) {
         return;
     }
     if (req.kind == REQ_SAVE || req.kind == REQ_LOAD) {
-        stateNote("%s dropped: the game is changing mode", pendingWhat());
+        stateLog("%s dropped: the game is changing mode", pendingWhat());
+        presentNoticeWhy(N_("The game is changing mode"), req.kind == REQ_SAVE ? N_("Not saved") : N_("Not loaded"));
     }
     req.kind = REQ_RETURN;
 }
@@ -1419,12 +1432,16 @@ static int requestFree(int kind, int slot) {
     const char* what = kind == REQ_SAVE ? "Not saved" : "Not loaded";
     char slotText[24] = "";
     if (slot > 0) snprintf(slotText, sizeof slotText, " (slot %d)", slot);
+    const char* shown = kind == REQ_SAVE ? N_("Not saved") : N_("Not loaded");
     if (req.kind == REQ_SAVE && req.safe && req.slot > 0) {
-        stateNote("%s%s: slot %d is still waiting for a safe point to save", what, slotText, req.slot);
+        stateLog("%s%s: slot %d is still waiting for a safe point to save", what, slotText, req.slot);
+        presentNoticeText(shown, N_("Another save waits for a safe point"));
     } else if (req.kind == REQ_RESTART || req.kind == REQ_RETURN) {
-        stateNote("%s%s: the game is changing mode", what, slotText);
+        stateLog("%s%s: the game is changing mode", what, slotText);
+        presentNoticeText(shown, N_("The game is changing mode"));
     } else {
-        stateNote("%s%s: %s is still going on", what, slotText, pendingWhat());
+        stateLog("%s%s: %s is still going on", what, slotText, pendingWhat());
+        presentNoticeText(shown, N_("Another save or load is under way"));
     }
     return 0;
 }
@@ -1433,7 +1450,8 @@ static int requestFree(int kind, int slot) {
 static int request(int kind, int slot, const char* path) {
     const char* why;
     if (!stateAvailable(&why)) {
-        stateNote("%s", why);
+        stateLog("%s", why);
+        presentNoticeText(why, NULL); /* (ui/states.cpp offReasons has them for the catalogs) */
         return 0;
     }
     if (!requestFree(kind, slot)) {
@@ -1449,7 +1467,8 @@ static int request(int kind, int slot, const char* path) {
     if (path != NULL) {
         snprintf(req.path, sizeof req.path, "%s", path);
     } else if (!stateSlotPath(slot, req.path, sizeof req.path)) {
-        stateNote("No folder for save states (XG_SETTINGS=none): set XG_STATE_DIR");
+        stateLog("No folder for save states (XG_SETTINGS=none): set XG_STATE_DIR");
+        presentNotice(N_("No folder for save states"));
         req.kind = REQ_NONE;
         return 0;
     }
@@ -1467,7 +1486,8 @@ void stateRequestSave(int slot) {
     {
         if (!statePortableOn()) {
             req.kind = REQ_NONE;
-            stateNote("State not saved (slot %d): this build has no state schema", slot);
+            stateLog("State not saved (slot %d): this build has no state schema", slot);
+            presentNoticeWhy(N_("This build has no state schema"), N_("Cannot save to slot %d"), slot);
             return;
         }
         req.safe = 1;
@@ -1554,7 +1574,8 @@ void stateVBlankPoint(void) {
             return;
         }
         if (req.notifyAt != 0 && (int32_t)(hwVSyncCount() - req.notifyAt) >= 0) {
-            stateNote("Slot %d is waiting for a safe point to save", req.slot);
+            stateLog("Slot %d is waiting for a safe point to save", req.slot);
+            presentNoticeWhy(N_("Waiting for a safe point"), N_("Saving to slot %d"), req.slot);
             req.notifyAt = 0;
         }
         return;
@@ -1581,7 +1602,12 @@ static int parkAllowed(void) {
     int quiet = req.kind == REQ_REWIND || req.kind == REQ_ANCHOR; /* nothing the player asked for */
     if (envText("XG_SLOWDOWN") != NULL || portOverlayCd() || (netplayActive != NULL && netplayActive())) {
         if (!quiet) {
-            stateNote("Save states are off during the slowdown replay, XG_OVERLAY_CD and online sessions");
+            stateLog("Save states are off during the slowdown replay, XG_OVERLAY_CD and online sessions");
+            if (netplayActive != NULL && netplayActive()) {
+                presentNotice(N_("Save states are off during an online session"));
+            } else {
+                presentNoticeWhy(N_("Not during the slowdown replay or with XG_OVERLAY_CD"), N_("Save states are off"));
+            }
         }
         req.kind = REQ_NONE;
         return 0;
@@ -1642,6 +1668,22 @@ static int serveSave(void) {
     return 1;
 }
 
+/* A load refused (serveLoad): its notice, reason a few words marked N_(). */
+static void loadRefused(const char* reason) {
+    if (req.slot > 0) {
+        presentNoticeWhy(reason, N_("Cannot load slot %d"), req.slot);
+    } else if (req.slot == STATE_UNDO) {
+        presentNoticeWhy(reason, N_("Cannot undo the load"));
+    } else {
+        presentNoticeWhy(reason, N_("Cannot load the state"));
+    }
+}
+
+/* A file that could not be read (stateFileImageRead, stateFileImageBody): its reason. */
+static const char* unreadable(const char* why) {
+    return strcmp(why, "out of memory") == 0 ? N_("Out of memory") : N_("The file is damaged");
+}
+
 static void serveLoad(void) {
     StateHeader h;
     uint8_t* body = NULL;
@@ -1664,11 +1706,14 @@ static void serveLoad(void) {
     StateFileImage file;
     if (!stateFileImageRead(req.path, &file, why, sizeof why)) {
         if (req.slot > 0 && strcmp(why, "there is no such file") == 0) {
-            stateNote("Slot %d is empty", req.slot);
+            stateLog("Slot %d is empty", req.slot);
+            presentNotice(N_("Slot %d: Empty"), req.slot);
         } else if (req.slot == STATE_UNDO && strcmp(why, "there is no such file") == 0) {
-            stateNote("No load to undo");
+            stateLog("No load to undo");
+            presentNotice(N_("No load to undo"));
         } else {
-            stateNote("Cannot load %s: %s", what, why);
+            stateLog("Cannot load %s: %s", what, why);
+            loadRefused(unreadable(why));
         }
         return;
     }
@@ -1689,13 +1734,15 @@ static void serveLoad(void) {
         }
     }
     if (!exact && !stateFileImageBody(&file, 0, &h, &body, why, sizeof why)) {
-        stateNote("Cannot load %s: %s", what, why);
+        stateLog("Cannot load %s: %s", what, why);
+        loadRefused(unreadable(why));
         stateFileImageFree(&file);
         return;
     }
     int how = exact ? LOADS_RAW : stateUsable(&h, body, req.path, trusted, why, sizeof why);
     if (how == LOADS_NOT) {
-        stateNote("Cannot load %s: %s", what, why);
+        stateLog("Cannot load %s: %s", what, why);
+        loadRefused(stateUsableRefusal());
         free(body);
         stateFileImageFree(&file);
         return;
@@ -1721,13 +1768,15 @@ static void serveLoad(void) {
     if (how == LOADS_CONVERTED) {
         now = stateCapture(&nowSize, 0);
         if (now == NULL) {
-            stateNote("Cannot load %s: out of memory", what);
+            stateLog("Cannot load %s: out of memory", what);
+            loadRefused(N_("Out of memory"));
             free(body);
             stateFileImageFree(&file);
             return;
         }
         if (!statePortableConvert(&h, body, req.path, now, nowSize, &conv, why, sizeof why)) {
-            stateNote("Cannot load %s: %s", what, why);
+            stateLog("Cannot load %s: %s", what, why);
+            loadRefused(strcmp(why, "out of memory") == 0 ? N_("Out of memory") : N_("This version cannot convert it"));
             free(now);
             free(body);
             stateFileImageFree(&file);
@@ -1739,7 +1788,8 @@ static void serveLoad(void) {
         memcpy(h.buildId, stateBuildId(), 16);
         h.bodySize = conv.size;
         if (!verified(&h, body, why, sizeof why)) {
-            stateNote("Cannot load %s: saved by %s; converted, it does not fit this build: %s", what, writer, why);
+            stateLog("Cannot load %s: saved by %s; converted, it does not fit this build: %s", what, writer, why);
+            loadRefused(N_("This version cannot convert it"));
             stateConvertResultFree(&conv);
             free(now);
             free(body);
@@ -1776,14 +1826,18 @@ static void serveLoad(void) {
         snprintf(from, sizeof from, ", %d s before it was saved", earlier);
     }
     if (req.slot > 0 && how == LOADS_CONVERTED && dropped > 0) {
-        stateNote("Loaded slot %d (%s), converted from %s%s: %lld values not carried (the log lists them)", req.slot,
+        stateLog("Loaded slot %d (%s), converted from %s%s: %lld values not carried (the log lists them)", req.slot,
              h.label, writer, from, (long long)dropped);
+        presentNoticeWhy(N_("Converted from another version"), N_("Loaded slot %d"), req.slot);
     } else if (req.slot > 0 && how == LOADS_CONVERTED) {
-        stateNote("Loaded slot %d (%s), converted from %s%s", req.slot, h.label, writer, from);
+        stateLog("Loaded slot %d (%s), converted from %s%s", req.slot, h.label, writer, from);
+        presentNoticeWhy(N_("Converted from another version"), N_("Loaded slot %d"), req.slot);
     } else if (req.slot > 0) {
-        stateNote("Loaded slot %d (%s)", req.slot, h.label);
+        stateLog("Loaded slot %d (%s)", req.slot, h.label);
+        presentNotice(N_("Loaded slot %d"), req.slot);
     } else if (req.slot == STATE_UNDO) {
-        stateNote("Back to the game before the last load (Shift+F8 again: forward)");
+        stateLog("Back to the game before the last load (Shift+F8 again: forward)");
+        presentNotice(N_("Load undone"));
     } else {
         fprintf(stderr, "state: loaded %s%s: vblank %u (audio dump frame %llu)\n", req.path,
                 how == LOADS_CONVERTED ? " (converted)" : "", h.vblank, (unsigned long long)h.dumpFrames);

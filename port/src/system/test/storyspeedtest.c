@@ -20,6 +20,7 @@
  *   - --override: XG_BATTLE_SPEED holds every battle at its speed, as before.
  */
 #include <math.h>
+#include <stdarg.h>
 
 #include "../hw.c"
 #include "../libapi.c"
@@ -50,15 +51,28 @@ static uint32_t cdQueued;
 uint32_t spuCdQueued(void) { return cdQueued; }
 void spuSync(double now) { (void)now; }
 
-/* The corner note (gpu/present.c): what was asked for. */
+/* The notice (gpu/present.c presentNotice): what was asked for, and its reason. */
 static int notes;
-static char lastNote[64];
-void presentShowNote(const char* text) {
+static char lastNote[64], lastWhy[64];
+static void noticeV(const char* why, const char* fmt, va_list ap) {
     notes++;
-    SDL_strlcpy(lastNote, text, sizeof lastNote);
+    vsnprintf(lastNote, sizeof lastNote, fmt, ap);
+    SDL_strlcpy(lastWhy, why != NULL ? why : "", sizeof lastWhy);
 }
-static int noteIs(const char* text) {
-    return strcmp(lastNote, text) == 0;
+void presentNotice(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    noticeV(NULL, fmt, ap);
+    va_end(ap);
+}
+void presentNoticeWhy(const char* why, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    noticeV(why, fmt, ap);
+    va_end(ap);
+}
+static int noteIs(const char* text, const char* why) {
+    return strcmp(lastNote, text) == 0 && strcmp(lastWhy, why) == 0;
 }
 
 /* A state: the two files' bytes in the order they give them (savestate.c's). */
@@ -184,11 +198,11 @@ static int choice(int saved, int first) {
     CHECK(scriptedStart(7, 0) && notes == 0);
     CHECK(run(30, 0, 0) == 1); /* 1x, whatever the saved speed */
     CHECK(notes == on);
-    CHECK(!on || noteIs("Battle speed 1x (story battle)"));
+    CHECK(!on || noteIs("Battle speed 1x", "This story battle only"));
     CHECK(battleSpeedKey(SDL_SCANCODE_TAB, SDL_KMOD_LSHIFT) == 0 && run(4, 0, 0) == 1); /* not the control's key */
     CHECK(battleSpeedKey(SDL_SCANCODE_TAB, 0) == on); /* Tab */
     CHECK(run(30, 0, 0) == (on ? 2 : 1));
-    CHECK(!on || noteIs("Battle speed 2x (story battle)"));
+    CHECK(!on || noteIs("Battle speed 2x", "This story battle only"));
     battleSpeedPad(0);
     battleSpeedPad(0x0100);
     battleSpeedPad(0x0102); /* Select, then R2: the chord */
@@ -197,7 +211,7 @@ static int choice(int saved, int first) {
     CHECK(run(4, 0, 0) == (on ? 4 : 1));
     battleSpeedPad(0);
     CHECK(notes == (on ? 3 : 0));
-    CHECK(!on || noteIs("Battle speed 4x (story battle)"));
+    CHECK(!on || noteIs("Battle speed 4x", "This story battle only"));
     CHECK(unchanged(saved, revision));
     CHECK(battleSpeedStep() == on && run(10, 0, 0) == 1); /* 4 -> 1 -> 2 -> 4 */
     CHECK(battleSpeedStep() == on && battleSpeedStep() == on && run(10, 0, 0) == (on ? 4 : 1));
@@ -222,7 +236,7 @@ static int choice(int saved, int first) {
         online = 1;
         n = notes;
         CHECK(run(20, 0, 0x4) == 1);
-        CHECK(battleSpeedStep() == 1 && notes == n + 1 && noteIs("Battle speed: 1x online"));
+        CHECK(battleSpeedStep() == 1 && notes == n + 1 && noteIs("Battle speed 1x", "Online play stays at 1x"));
         online = 0;
         CHECK(run(20, 0, 0x4) == 4); /* (the control changed nothing online) */
         replaying = 1;
@@ -293,7 +307,7 @@ static int sequences(void) {
     CHECK(battleSpeedStep() == 1 && battleSpeedStep() == 1 && run(10, 0, 0) == 4);
     n = notes;
     stateLoad(&stateA); /* a rewind inside the battle: 1x again, one note however many loads */
-    CHECK(run(10, 0, 0) == 1 && notes == n + 1 && noteIs("Battle speed 1x (story battle)"));
+    CHECK(run(10, 0, 0) == 1 && notes == n + 1 && noteIs("Battle speed 1x", "This story battle only"));
     stateLoad(&stateA);
     stateLoad(&stateA);
     CHECK(run(10, 0, 0) == 1 && notes == n + 1);
@@ -342,7 +356,7 @@ static int overridden(void) {
     CHECK(randomStart(3) && run(30, 0, 0) == 4 && notes == 0 && rest());
     CHECK(scriptedStart(8, 0) && run(30, 0, 0) == 4 && notes == 0);
     CHECK(battleSpeedStep() == 1 && battleSpeedChosen() == 1 && run(10, 0, 0) == 1); /* as before: 4 -> 1, written */
-    CHECK(noteIs("Battle speed 1x"));
+    CHECK(noteIs("Battle speed 1x", ""));
     CHECK(battleSpeedStep() == 1 && run(10, 0, 0) == 2); /* and on from the speed shown */
     CHECK(battleSpeedStep() == 1 && run(10, 0, 0) == 4);
     return 0;

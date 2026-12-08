@@ -38,12 +38,13 @@
 #endif
 #include "system/cores.h"
 #include "system/env.h"
+#include "system/l10n.h" /* N_: the notices (presentNotice) */
 #include "system/settings.h"
 
 /* system/quit.c, gpu/present.c (weak: the tests have no game to quit, no picture). */
 void quitNow(void) __attribute__((weak));
 void quitAndStart(const char* exe) __attribute__((weak));
-void presentShowNote(const char* text) __attribute__((weak));
+void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 2)));
 
 #define LIST_NAME "files.txt"
 #define RELEASE_FILE_MAX 4096 /* a release file is two lines (release.c's own limit) */
@@ -858,7 +859,7 @@ void updateInstallVBlank(void) {
 #endif
 #ifdef __ANDROID__
     if (I.watch && ++I.ticks % 30 == 0) { /* Android's answer, twice a second */
-        char state[300], note[340];
+        char state[300];
         androidActivityText("updateInstallState", state, sizeof state);
         if (strncmp(state, "failed:", 7) == 0) {
             I.watch = 0;
@@ -869,14 +870,21 @@ void updateInstallVBlank(void) {
                                     ? "it is signed with another key than this app"
                                 : strstr(said, "INSTALL_FAILED_ABORTED") != NULL ? "it was cancelled"
                                                                                  : said;
-            snprintf(note, sizeof note, "Android did not install the update: %s", words);
-            if (presentShowNote != NULL) presentShowNote(note);
+            if (presentNotice != NULL) {
+                if (strstr(said, "INSTALL_FAILED_UPDATE_INCOMPATIBLE") != NULL) {
+                    presentNotice(N_("Android did not install the update\nIt is signed with another key than this app"));
+                } else if (strstr(said, "INSTALL_FAILED_ABORTED") != NULL) {
+                    presentNotice(N_("Android did not install the update\nIt was cancelled"));
+                } else {
+                    presentNotice(N_("Android did not install the update\n%s"), said);
+                }
+            }
             snprintf(I.st.why, sizeof I.st.why, "Android did not install it: %s", words);
             SDL_SetAtomicInt(&I.stage, INSTALL_FAILED); /* the menu offers it again */
         }
     }
 #endif
-    char why[256] = "", note[300];
+    char why[256] = "";
 #ifdef _WIN32
     int asked = SDL_GetAtomicInt(&I.asking);
     if (asked == 1) return; /* Windows still asks */
@@ -890,8 +898,7 @@ void updateInstallVBlank(void) {
             return;
         }
         fprintf(stderr, "update: install: %s\n", I.askWhy);
-        snprintf(note, sizeof note, "The setup did not run: %s", I.askWhy);
-        if (presentShowNote != NULL) presentShowNote(note);
+        if (presentNotice != NULL) presentNotice(N_("The setup did not run\n%s"), I.askWhy);
         return;
     }
 #endif
@@ -921,8 +928,7 @@ void updateInstallVBlank(void) {
         }
         if (fd < 0) {
             fprintf(stderr, "update: install: %s\n", why);
-            snprintf(note, sizeof note, "The update stopped: %s", why);
-            if (presentShowNote != NULL) presentShowNote(note);
+            if (presentNotice != NULL) presentNotice(N_("The update stopped\n%s"), why);
             snprintf(I.st.why, sizeof I.st.why, "%s", why);
             heldClose(&I.held);
             SDL_SetAtomicInt(&I.stage, INSTALL_FAILED); /* the menu offers it again */
@@ -934,7 +940,7 @@ void updateInstallVBlank(void) {
     }
 #endif
     if (!updateInstallFinish(why, sizeof why)) {
-        snprintf(note, sizeof note, "The update stopped: %s", why);
+        if (presentNotice != NULL) presentNotice(N_("The update stopped\n%s"), why);
     } else {
 #ifdef _WIN32
         if (I.place.kind == RELEASE_SETUP) { /* Windows asks for admin on the asker's thread */
@@ -947,13 +953,12 @@ void updateInstallVBlank(void) {
 #endif
         updateInstallRestart(why, sizeof why); /* returns only when that could not start */
         fprintf(stderr, "update: install: %s\n", why);
-        if (I.place.kind == RELEASE_SETUP) {
-            snprintf(note, sizeof note, "The setup did not run: %s", why);
-        } else {
-            snprintf(note, sizeof note, "Xenogears PC port %s is installed: start the game again", I.st.version);
+        if (presentNotice != NULL && I.place.kind == RELEASE_SETUP) {
+            presentNotice(N_("The setup did not run\n%s"), why);
+        } else if (presentNotice != NULL) {
+            presentNotice(N_("Version %s is installed\nStart the game again"), I.st.version);
         }
     }
-    if (presentShowNote != NULL) presentShowNote(note);
 }
 
 /* ---- step 5 ------------------------------------------------------------------------------------ */

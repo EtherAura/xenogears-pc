@@ -12880,3 +12880,450 @@ msgstr "較新的顯示卡驅動程式可能會有幫助。"
 #, c-format
 msgid "No graphics device matches %s."
 msgstr "沒有符合 %s 的圖形裝置。"
+
+#: port/src/cd/swap.c port/src/ui/sections.cpp
+#, c-format
+msgid "Disc %d is in"
+msgstr "已放入光碟 %d"
+
+#: port/src/cd/swap.c port/src/ui/sections.cpp
+msgid "The other disc is in"
+msgstr "已放入另一張光碟"
+
+#: port/src/gpu/hires.c port/src/gpu/hires.c
+#, c-format
+msgid "Resolution: %s"
+msgstr "解析度：%s"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Aspect: %s"
+msgstr "長寬比：%s"
+
+#: port/src/gpu/present.c port/src/gpu/present.c
+#, c-format
+msgid "Scale: %s"
+msgstr "縮放：%s"
+
+#: port/src/gpu/present.c
+msgid "The window is too small: it fits"
+msgstr "視窗太小：以「符合視窗」顯示"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Scale: Integer %dx"
+msgstr "縮放：整數倍 %dx"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Scale: Integer %dx across, %dx down"
+msgstr "縮放：整數倍，橫向 %dx，縱向 %dx"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Filter: %s"
+msgstr "濾鏡：%s"
+
+#: port/src/gpu/present.c
+msgid "Not in integer scale"
+msgstr "整數倍縮放時無效"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Wide fill: %s"
+msgstr "寬螢幕填充：%s"
+
+#: port/src/gpu/present.c
+msgid "Fullscreen failed"
+msgstr "無法切換為全螢幕"
+
+#: port/src/gpu/present.c
+msgid "Windowed"
+msgstr "視窗模式"
+
+#: port/src/main.c port/src/main.c
+#, c-format
+msgid "Playing %s"
+msgstr "正在遊玩 %s"
+
+#: port/src/main.c port/src/main.c
+msgid "A mod that changes the game"
+msgstr "會改變遊戲內容的模組"
+
+#: port/src/main.c
+msgid "Movie sound is partly filled in"
+msgstr "影片的部分音訊是補上的"
+
+#: port/src/main.c port/src/main.c port/src/main.c
+msgid "A 2048-byte ISO image"
+msgstr "2048 位元組磁區的 ISO 映像檔"
+
+#: port/src/main.c
+msgid "Settings and saves are in the usual folder"
+msgstr "設定與存檔仍在一般資料夾中"
+
+#: port/src/main.c
+msgid "The portable folder cannot be used"
+msgstr "無法使用可攜版資料夾"
+
+#: port/src/system/battlespeed.c
+msgid "This story battle only"
+msgstr "僅限這場劇情戰鬥"
+
+#: port/src/system/battlespeed.c port/src/system/battlespeed.c port/src/system/battlespeed.c
+#, c-format
+msgid "Battle speed %dx"
+msgstr "戰鬥速度 %dx"
+
+#: port/src/system/battlespeed.c port/src/system/fieldspeed.c
+msgid "Online play stays at 1x"
+msgstr "線上遊玩時維持 1x"
+
+#: port/src/system/fieldspeed.c port/src/system/fieldspeed.c
+#, c-format
+msgid "Field speed %dx"
+msgstr "場景速度 %dx"
+
+#: port/src/system/freecam.c
+msgid "Needs player control on the world map"
+msgstr "需在世界地圖上由玩家操控"
+
+#: port/src/system/freecam.c port/src/system/freecam.c
+msgid "Stand still, with the player in control"
+msgstr "需在玩家操控時站著不動"
+
+#: port/src/system/freecam.c port/src/system/freecam.c port/src/system/freecam.c
+msgid "No first-person view now"
+msgstr "目前無法使用第一人稱視角"
+
+#: port/src/system/freecam.c
+msgid "Not in this room"
+msgstr "此房間無法使用"
+
+#: port/src/system/freecam.c
+msgid "Needs player control of the field camera"
+msgstr "需由玩家操控場景鏡頭"
+
+#: port/src/system/pad.c
+msgid "Only when the game asks for a disc"
+msgstr "僅限遊戲要求放入光碟時"
+
+#: port/src/system/pad.c
+msgid "No disc change now"
+msgstr "目前無法換片"
+
+#: port/src/system/pad.c
+msgid "Choose it in F1 > System > Discs and BIOS"
+msgstr "請在「F1 > 系統 > 光碟與 BIOS」中選擇"
+
+#: port/src/system/pad.c
+msgid "No image of the other disc"
+msgstr "沒有另一張光碟的映像檔"
+
+#: port/src/system/pad.c
+msgid "Disc swapped"
+msgstr "已換片"
+
+#: port/src/system/rewind.c
+msgid "Rewind is off"
+msgstr "倒帶已關閉"
+
+#: port/src/system/rewind.c
+msgid "Rewinding"
+msgstr "正在倒帶"
+
+#: port/src/system/rewind.c
+msgid "Rewind reached its oldest moment"
+msgstr "已倒帶至最早的時間點"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "This version cannot convert it"
+msgstr "此版本無法轉換"
+
+#: port/src/system/savestate.c
+msgid "Saved by the other engine"
+msgstr "由另一個引擎儲存"
+
+#: port/src/system/savestate.c
+msgid "Saved by the Japanese version"
+msgstr "由日版儲存"
+
+#: port/src/system/savestate.c
+msgid "Saved by the US version"
+msgstr "由美版儲存"
+
+#: port/src/system/savestate.c
+msgid "It needs the other disc"
+msgstr "需要另一張光碟"
+
+#: port/src/system/savestate.c
+msgid "Made on another disc image"
+msgstr "建立於另一個光碟映像檔"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "The game is changing mode"
+msgstr "遊戲正在切換模式"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "Not saved"
+msgstr "未儲存"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "Not loaded"
+msgstr "未載入"
+
+#: port/src/system/savestate.c
+msgid "Another save waits for a safe point"
+msgstr "另一次儲存正在等待安全時機"
+
+#: port/src/system/savestate.c
+msgid "Another save or load is under way"
+msgstr "另一次儲存或載入正在進行中"
+
+#: port/src/system/savestate.c
+msgid "No folder for save states"
+msgstr "沒有即時存檔資料夾"
+
+#: port/src/system/savestate.c
+msgid "This build has no state schema"
+msgstr "此組建沒有即時存檔的格式定義"
+
+#: port/src/system/savestate.c port/src/system/stateslots.c
+#, c-format
+msgid "Cannot save to slot %d"
+msgstr "無法儲存至欄位 %d"
+
+#: port/src/system/savestate.c
+msgid "Waiting for a safe point"
+msgstr "正在等待安全時機"
+
+#: port/src/system/savestate.c
+#, c-format
+msgid "Saving to slot %d"
+msgstr "正在儲存至欄位 %d"
+
+#: port/src/system/savestate.c
+msgid "Save states are off"
+msgstr "無法使用即時存檔"
+
+#: port/src/system/savestate.c
+#, c-format
+msgid "Cannot load slot %d"
+msgstr "無法載入欄位 %d"
+
+#: port/src/system/savestate.c
+msgid "Cannot undo the load"
+msgstr "無法復原載入"
+
+#: port/src/system/savestate.c
+msgid "Cannot load the state"
+msgstr "無法載入即時存檔"
+
+#: port/src/system/savestate.c
+msgid "The file is damaged"
+msgstr "檔案已損毀"
+
+#: port/src/system/savestate.c
+msgid "No load to undo"
+msgstr "沒有可復原的載入"
+
+#: port/src/system/savestate.c port/src/system/savestate.c
+msgid "Converted from another version"
+msgstr "已從其他版本轉換"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+#, c-format
+msgid "Loaded slot %d"
+msgstr "已載入欄位 %d"
+
+#: port/src/system/savestate.c
+msgid "Load undone"
+msgstr "已復原載入"
+
+#: port/src/system/stateslots.c
+msgid "State not saved"
+msgstr "即時存檔未儲存"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Saved to slot %d"
+msgstr "已儲存至欄位 %d"
+
+#: port/src/system/stateslots.c
+msgid "State saved"
+msgstr "即時存檔已儲存"
+
+#: port/src/system/stateslots.c port/src/system/stateslots.c port/src/ui/diagnostics.cpp
+msgid "The file cannot be written"
+msgstr "無法寫入檔案"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Slot %d: Empty"
+msgstr "欄位 %d：空"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid ""
+"Slot %d: %s\n"
+"%s"
+msgstr ""
+"欄位 %d：%s\n"
+"%s"
+
+#: port/src/system/stateslots.c
+msgid "No save to undo"
+msgstr "沒有可復原的儲存"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Cannot undo the save to slot %d"
+msgstr "無法復原對欄位 %d 的儲存"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Save to slot %d redone"
+msgstr "已重做對欄位 %d 的儲存"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Save to slot %d undone"
+msgstr "已復原對欄位 %d 的儲存"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Replacements shown"
+msgstr "已顯示替換素材"
+
+#: port/src/ui/diagnostics.cpp
+msgid "The original pictures, to compare"
+msgstr "顯示原始圖片以便比較"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Replacements hidden"
+msgstr "已隱藏替換素材"
+
+#: port/src/ui/diagnostics.cpp
+msgid "No performance log"
+msgstr "未建立效能紀錄"
+
+#: port/src/ui/diagnostics.cpp
+#, c-format
+msgid ""
+"Performance log on\n"
+"%s"
+msgstr ""
+"效能紀錄已開啟\n"
+"%s"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Performance log off"
+msgstr "效能紀錄已關閉"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Performance overlay on"
+msgstr "效能覆疊已開啟"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Performance overlay off"
+msgstr "效能覆疊已關閉"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid ""
+"Shader: %s\n"
+"%d of %d"
+msgstr ""
+"著色器：%s\n"
+"第 %d 個，共 %d 個"
+
+#: port/src/ui/shaders.cpp
+msgid "It did not start"
+msgstr "無法啟動"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Shader: %s"
+msgstr "著色器：%s"
+
+#: port/src/ui/shaders.cpp
+msgid "Not in this build"
+msgstr "此組建不支援"
+
+#: port/src/ui/shaders.cpp port/src/ui/shaders.cpp
+msgid "No shaders"
+msgstr "沒有著色器"
+
+#: port/src/ui/shaders.cpp
+msgid "Choose a folder in F1 > Display > Shaders"
+msgstr "請在「F1 > 顯示 > 著色器」中選擇資料夾"
+
+#: port/src/ui/shaders.cpp
+msgid "No .slangp presets in the shader folder"
+msgstr "著色器資料夾中沒有 .slangp 預設組"
+
+#: port/src/update/update_check.c
+#, c-format
+msgid ""
+"Version %s is out\n"
+"F1 > System > Updates"
+msgstr ""
+"版本 %s 已推出\n"
+"F1 > 系統 > 更新"
+
+#: port/src/update/update_install.c
+msgid ""
+"Android did not install the update\n"
+"It is signed with another key than this app"
+msgstr ""
+"Android 未安裝更新\n"
+"其簽署金鑰與此 App 不同"
+
+#: port/src/update/update_install.c
+msgid ""
+"Android did not install the update\n"
+"It was cancelled"
+msgstr ""
+"Android 未安裝更新\n"
+"安裝已取消"
+
+#: port/src/update/update_install.c
+#, c-format
+msgid ""
+"Android did not install the update\n"
+"%s"
+msgstr ""
+"Android 未安裝更新\n"
+"%s"
+
+#: port/src/update/update_install.c port/src/update/update_install.c
+#, c-format
+msgid ""
+"The setup did not run\n"
+"%s"
+msgstr ""
+"安裝程式未能執行\n"
+"%s"
+
+#: port/src/update/update_install.c port/src/update/update_install.c
+#, c-format
+msgid ""
+"The update stopped\n"
+"%s"
+msgstr ""
+"更新已中止\n"
+"%s"
+
+#: port/src/update/update_install.c
+#, c-format
+msgid ""
+"Version %s is installed\n"
+"Start the game again"
+msgstr ""
+"版本 %s 已安裝\n"
+"請重新啟動遊戲"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgctxt "save state"
+msgid "Slot %d: %s"
+msgstr "欄位 %d：%s"

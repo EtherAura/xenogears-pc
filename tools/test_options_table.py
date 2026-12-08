@@ -1610,7 +1610,7 @@ def menu_size_checks(fixtures: fx.Fixtures, work: Path, check) -> None:
     ], "Menu sizes reload: saved previews and selected items in a fresh process", repr(lines))
 
     for key, expected, changed in (("menu_scale", ("100", "120"), "0\t1"),
-                                   ("menu_font_scale", ("140", "100"), "1\t0")):
+                                   ("menu_font_scale", ("140", "85"), "1\t0")):
         ini.write_bytes(b"menu_scale=140\nmenu_font_scale=120\n")
         actual = (probe(key), stored())
         check(actual == (["before\t1\t1", f"after\t{changed}"], expected),

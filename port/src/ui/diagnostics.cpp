@@ -183,7 +183,8 @@ void setOverlay(bool on) {
 
 void setReplacements(bool shown) {
     textureReplacementsShow(shown ? 1 : 0);
-    presentShowNote(shown ? "Replacements shown" : "Replacements hidden (A/B)");
+    if (shown) presentNotice(N_("Replacements shown"));
+    else presentNoticeWhy(N_("The original pictures, to compare"), N_("Replacements hidden"));
 }
 
 // ---- the last second ------------------------------------------------------------------------
@@ -300,7 +301,7 @@ void startLog() {
     s.log = fopen(s.logPath.c_str(), "w");
     if (s.log == nullptr) {
         s.logError = "Cannot write " + s.logPath;
-        presentShowNote("Performance log: cannot write it");
+        presentNoticeWhy(N_("The file cannot be written"), N_("No performance log"));
         return;
     }
     s.logError.clear();
@@ -324,9 +325,7 @@ void startLog() {
     for (int k = 0; k < CPU_KINDS; k++) fprintf(s.log, " %s", cpuTimingKindName(k));
     fputs(" runq idle late gpu queue target dry cut starved field mode\n", s.log);
     applyTiming();
-    char note[96];
-    snprintf(note, sizeof(note), "Performance log: %s", name);
-    presentShowNote(note);
+    presentNotice(N_("Performance log on\n%s"), name);
 }
 
 void stopLog() {
@@ -366,7 +365,7 @@ void stopLog() {
     s.log = nullptr;
     applyTiming();
     fprintf(stderr, "diagnostics: performance log %s: %u vblanks\n", s.logPath.c_str(), n);
-    presentShowNote("Performance log stopped");
+    presentNotice(N_("Performance log off"));
 }
 
 // ---- the menu's rows ----------------------------------------------------------------------
@@ -454,7 +453,7 @@ extern "C" int diagnosticsHotkey(int scancode, int mod) {
     readKeys();
     if (hotkeyMatches(s.overlayKey, scancode, mod)) {
         setOverlay(!s.overlay);
-        presentShowNote(s.overlay ? "Performance overlay" : "Performance overlay off");
+        presentNotice(s.overlay ? N_("Performance overlay on") : N_("Performance overlay off"));
         return 1;
     }
     if (hotkeyMatches(s.logKey, scancode, mod)) {

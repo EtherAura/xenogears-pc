@@ -2080,9 +2080,10 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     if (menu) interpolationReport("native", "menu", (double)vblank, -1);
     /* The compositor already holds this exact built-in picture. No image
      * write, layout/note change, interpolation or overlay needs a new one.
-     * Animated shader presets and menus retain every presentation call. */
+     * Animated shader presets and menus retain every presentation call, and
+     * so does a notice in the game's window (present.c: it opens and closes). */
     int cacheable = !menu && !kind && !interpolated && !d->rgb24 && !shaderChainUse(d->rgb24) &&
-        !overlayOpen();
+        !overlayOpen() && !presentNoticeActive();
     PresentConstants heldPc; uint32_t heldBits[OSD_WORDS]; int heldWords=0, heldW=0, heldH=0;
     if (cacheable && vk.window) {
         SDL_GetWindowSizeInPixels(vk.window,&heldW,&heldH);

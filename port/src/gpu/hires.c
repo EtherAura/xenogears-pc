@@ -301,13 +301,18 @@ void hiresToggleUpscale(void) {
     if (hr.upscale != 1) {
         hr.lastUpscale = hr.upscale;
         hiresSetUpscale(1);
-        presentShowNote("RESOLUTION 1X (EXACT)");
+        presentNoticeValue(N_("Resolution: %s"), N_("1x (PS1 resolution)"), NULL);
         return;
     }
     hiresSetUpscale(hr.lastUpscale);
-    char text[32];
-    snprintf(text, sizeof(text), hr.lastUpscale == 0 ? "RESOLUTION AUTO" : "RESOLUTION %dX", hr.lastUpscale);
-    presentShowNote(text);
+    /* As the settings menu names them (ui/options.cpp upscaleNames). */
+    static const char* const labels[] = {N_("Auto (GPU limit)"), N_("1x (PS1 resolution)"), N_("2x"), N_("3x"),
+                                         N_("4x"), N_("5x"), N_("6x"), N_("7x"), N_("8x"), N_("9x"), N_("10x"),
+                                         N_("11x"), N_("12x"), N_("Fit to display")};
+    _Static_assert(sizeof(labels) / sizeof(labels[0]) == HIRES_UPSCALE_FIT + 1, "one label a choice");
+    if (hr.lastUpscale >= 0 && hr.lastUpscale <= HIRES_UPSCALE_FIT) {
+        presentNoticeValue(N_("Resolution: %s"), labels[hr.lastUpscale], NULL);
+    }
 }
 
 int hiresColor(void) {

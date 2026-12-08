@@ -13034,3 +13034,450 @@ msgstr "新しいグラフィックスドライバーで直る場合がありま
 #, c-format
 msgid "No graphics device matches %s."
 msgstr "%s に合うグラフィックスデバイスがありません。"
+
+#: port/src/cd/swap.c port/src/ui/sections.cpp
+#, c-format
+msgid "Disc %d is in"
+msgstr "ディスク %d を入れました"
+
+#: port/src/cd/swap.c port/src/ui/sections.cpp
+msgid "The other disc is in"
+msgstr "もう一方のディスクを入れました"
+
+#: port/src/gpu/hires.c port/src/gpu/hires.c
+#, c-format
+msgid "Resolution: %s"
+msgstr "解像度: %s"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Aspect: %s"
+msgstr "アスペクト比: %s"
+
+#: port/src/gpu/present.c port/src/gpu/present.c
+#, c-format
+msgid "Scale: %s"
+msgstr "拡大方法: %s"
+
+#: port/src/gpu/present.c
+msgid "The window is too small: it fits"
+msgstr "ウィンドウが小さいので「フィット」で表示します"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Scale: Integer %dx"
+msgstr "拡大方法: 整数倍(%d 倍)"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Scale: Integer %dx across, %dx down"
+msgstr "拡大方法: 整数倍(横 %d 倍、縦 %d 倍)"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Filter: %s"
+msgstr "フィルター: %s"
+
+#: port/src/gpu/present.c
+msgid "Not in integer scale"
+msgstr "整数倍では働きません"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Wide fill: %s"
+msgstr "ワイドの余白: %s"
+
+#: port/src/gpu/present.c
+msgid "Fullscreen failed"
+msgstr "フルスクリーンにできませんでした"
+
+#: port/src/gpu/present.c
+msgid "Windowed"
+msgstr "ウィンドウ表示"
+
+#: port/src/main.c port/src/main.c
+#, c-format
+msgid "Playing %s"
+msgstr "%s をプレイ中"
+
+#: port/src/main.c port/src/main.c
+msgid "A mod that changes the game"
+msgstr "ゲームを変える MOD"
+
+#: port/src/main.c
+msgid "Movie sound is partly filled in"
+msgstr "ムービーの音声は一部を補って再生します"
+
+#: port/src/main.c port/src/main.c port/src/main.c
+msgid "A 2048-byte ISO image"
+msgstr "2048 バイトのセクタの ISO イメージ"
+
+#: port/src/main.c
+msgid "Settings and saves are in the usual folder"
+msgstr "設定とセーブは通常のフォルダにあります"
+
+#: port/src/main.c
+msgid "The portable folder cannot be used"
+msgstr "ポータブル版のフォルダを使えません"
+
+#: port/src/system/battlespeed.c
+msgid "This story battle only"
+msgstr "このストーリーのバトルだけ"
+
+#: port/src/system/battlespeed.c port/src/system/battlespeed.c port/src/system/battlespeed.c
+#, c-format
+msgid "Battle speed %dx"
+msgstr "戦闘速度 %d 倍"
+
+#: port/src/system/battlespeed.c port/src/system/fieldspeed.c
+msgid "Online play stays at 1x"
+msgstr "オンラインでは 1 倍のまま"
+
+#: port/src/system/fieldspeed.c port/src/system/fieldspeed.c
+#, c-format
+msgid "Field speed %dx"
+msgstr "フィールド速度 %d 倍"
+
+#: port/src/system/freecam.c
+msgid "Needs player control on the world map"
+msgstr "ワールドマップで操作できるときだけです"
+
+#: port/src/system/freecam.c port/src/system/freecam.c
+msgid "Stand still, with the player in control"
+msgstr "操作できる状態で立ち止まってください"
+
+#: port/src/system/freecam.c port/src/system/freecam.c port/src/system/freecam.c
+msgid "No first-person view now"
+msgstr "今はファーストパーソン視点にできません"
+
+#: port/src/system/freecam.c
+msgid "Not in this room"
+msgstr "この部屋では使えません"
+
+#: port/src/system/freecam.c
+msgid "Needs player control of the field camera"
+msgstr "フィールドのカメラを操作できるときだけです"
+
+#: port/src/system/pad.c
+msgid "Only when the game asks for a disc"
+msgstr "ゲームがディスクを求めたときだけです"
+
+#: port/src/system/pad.c
+msgid "No disc change now"
+msgstr "今はディスクを入れ替えられません"
+
+#: port/src/system/pad.c
+msgid "Choose it in F1 > System > Discs and BIOS"
+msgstr "F1 > システム > ディスクと BIOS で選んでください"
+
+#: port/src/system/pad.c
+msgid "No image of the other disc"
+msgstr "もう一方のディスクのイメージがありません"
+
+#: port/src/system/pad.c
+msgid "Disc swapped"
+msgstr "ディスクを入れ替えました"
+
+#: port/src/system/rewind.c
+msgid "Rewind is off"
+msgstr "巻きもどしはオフになりました"
+
+#: port/src/system/rewind.c
+msgid "Rewinding"
+msgstr "巻きもどし中"
+
+#: port/src/system/rewind.c
+msgid "Rewind reached its oldest moment"
+msgstr "いちばん古い時点まで巻きもどしました"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "This version cannot convert it"
+msgstr "このバージョンでは変換できません"
+
+#: port/src/system/savestate.c
+msgid "Saved by the other engine"
+msgstr "もう一方のエンジンでセーブしたステートです"
+
+#: port/src/system/savestate.c
+msgid "Saved by the Japanese version"
+msgstr "日本語版でセーブしたステートです"
+
+#: port/src/system/savestate.c
+msgid "Saved by the US version"
+msgstr "US 版でセーブしたステートです"
+
+#: port/src/system/savestate.c
+msgid "It needs the other disc"
+msgstr "もう一方のディスクが必要です"
+
+#: port/src/system/savestate.c
+msgid "Made on another disc image"
+msgstr "別のディスクイメージで作ったステートです"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "The game is changing mode"
+msgstr "ゲームのモードを切り替え中です"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "Not saved"
+msgstr "セーブできませんでした"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "Not loaded"
+msgstr "ロードできませんでした"
+
+#: port/src/system/savestate.c
+msgid "Another save waits for a safe point"
+msgstr "別のセーブが安全な時点を待っています"
+
+#: port/src/system/savestate.c
+msgid "Another save or load is under way"
+msgstr "別のセーブかロードの途中です"
+
+#: port/src/system/savestate.c
+msgid "No folder for save states"
+msgstr "ステートセーブのフォルダがありません"
+
+#: port/src/system/savestate.c
+msgid "This build has no state schema"
+msgstr "このビルドにはステートのスキーマがありません"
+
+#: port/src/system/savestate.c port/src/system/stateslots.c
+#, c-format
+msgid "Cannot save to slot %d"
+msgstr "スロット %d にセーブできません"
+
+#: port/src/system/savestate.c
+msgid "Waiting for a safe point"
+msgstr "安全な時点を待っています"
+
+#: port/src/system/savestate.c
+#, c-format
+msgid "Saving to slot %d"
+msgstr "スロット %d にセーブ中"
+
+#: port/src/system/savestate.c
+msgid "Save states are off"
+msgstr "ステートセーブは使えません"
+
+#: port/src/system/savestate.c
+#, c-format
+msgid "Cannot load slot %d"
+msgstr "スロット %d をロードできません"
+
+#: port/src/system/savestate.c
+msgid "Cannot undo the load"
+msgstr "ロードを取り消せません"
+
+#: port/src/system/savestate.c
+msgid "Cannot load the state"
+msgstr "ステートをロードできません"
+
+#: port/src/system/savestate.c
+msgid "The file is damaged"
+msgstr "ファイルが壊れています"
+
+#: port/src/system/savestate.c
+msgid "No load to undo"
+msgstr "取り消すロードがありません"
+
+#: port/src/system/savestate.c port/src/system/savestate.c
+msgid "Converted from another version"
+msgstr "別のバージョンから変換しました"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+#, c-format
+msgid "Loaded slot %d"
+msgstr "スロット %d をロードしました"
+
+#: port/src/system/savestate.c
+msgid "Load undone"
+msgstr "ロードを取り消しました"
+
+#: port/src/system/stateslots.c
+msgid "State not saved"
+msgstr "ステートをセーブできませんでした"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Saved to slot %d"
+msgstr "スロット %d にセーブしました"
+
+#: port/src/system/stateslots.c
+msgid "State saved"
+msgstr "ステートをセーブしました"
+
+#: port/src/system/stateslots.c port/src/system/stateslots.c port/src/ui/diagnostics.cpp
+msgid "The file cannot be written"
+msgstr "ファイルに書き込めません"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Slot %d: Empty"
+msgstr "スロット %d: 空き"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid ""
+"Slot %d: %s\n"
+"%s"
+msgstr ""
+"スロット %d: %s\n"
+"%s"
+
+#: port/src/system/stateslots.c
+msgid "No save to undo"
+msgstr "取り消すセーブがありません"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Cannot undo the save to slot %d"
+msgstr "スロット %d へのセーブを取り消せません"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Save to slot %d redone"
+msgstr "スロット %d へのセーブをやり直しました"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Save to slot %d undone"
+msgstr "スロット %d へのセーブを取り消しました"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Replacements shown"
+msgstr "差し替えを表示"
+
+#: port/src/ui/diagnostics.cpp
+msgid "The original pictures, to compare"
+msgstr "くらべるための元の絵です"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Replacements hidden"
+msgstr "差し替えを非表示"
+
+#: port/src/ui/diagnostics.cpp
+msgid "No performance log"
+msgstr "パフォーマンスのログを記録できません"
+
+#: port/src/ui/diagnostics.cpp
+#, c-format
+msgid ""
+"Performance log on\n"
+"%s"
+msgstr ""
+"パフォーマンスのログ: オン\n"
+"%s"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Performance log off"
+msgstr "パフォーマンスのログ: オフ"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Performance overlay on"
+msgstr "パフォーマンス表示: オン"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Performance overlay off"
+msgstr "パフォーマンス表示: オフ"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid ""
+"Shader: %s\n"
+"%d of %d"
+msgstr ""
+"シェーダー: %s\n"
+"%d / %d"
+
+#: port/src/ui/shaders.cpp
+msgid "It did not start"
+msgstr "動きませんでした"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Shader: %s"
+msgstr "シェーダー: %s"
+
+#: port/src/ui/shaders.cpp
+msgid "Not in this build"
+msgstr "このビルドにはありません"
+
+#: port/src/ui/shaders.cpp port/src/ui/shaders.cpp
+msgid "No shaders"
+msgstr "シェーダーがありません"
+
+#: port/src/ui/shaders.cpp
+msgid "Choose a folder in F1 > Display > Shaders"
+msgstr "F1 > 画面 > シェーダー でフォルダを選んでください"
+
+#: port/src/ui/shaders.cpp
+msgid "No .slangp presets in the shader folder"
+msgstr "シェーダーのフォルダに .slangp のプリセットがありません"
+
+#: port/src/update/update_check.c
+#, c-format
+msgid ""
+"Version %s is out\n"
+"F1 > System > Updates"
+msgstr ""
+"バージョン %s が出ています\n"
+"F1 > システム > アップデート"
+
+#: port/src/update/update_install.c
+msgid ""
+"Android did not install the update\n"
+"It is signed with another key than this app"
+msgstr ""
+"Android がアップデートをインストールしませんでした\n"
+"このアプリとは別の鍵で署名されています"
+
+#: port/src/update/update_install.c
+msgid ""
+"Android did not install the update\n"
+"It was cancelled"
+msgstr ""
+"Android がアップデートをインストールしませんでした\n"
+"キャンセルされました"
+
+#: port/src/update/update_install.c
+#, c-format
+msgid ""
+"Android did not install the update\n"
+"%s"
+msgstr ""
+"Android がアップデートをインストールしませんでした\n"
+"%s"
+
+#: port/src/update/update_install.c port/src/update/update_install.c
+#, c-format
+msgid ""
+"The setup did not run\n"
+"%s"
+msgstr ""
+"セットアップが起動しませんでした\n"
+"%s"
+
+#: port/src/update/update_install.c port/src/update/update_install.c
+#, c-format
+msgid ""
+"The update stopped\n"
+"%s"
+msgstr ""
+"アップデートは中断しました\n"
+"%s"
+
+#: port/src/update/update_install.c
+#, c-format
+msgid ""
+"Version %s is installed\n"
+"Start the game again"
+msgstr ""
+"バージョン %s をインストールしました\n"
+"ゲームをもう一度起動してください"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgctxt "save state"
+msgid "Slot %d: %s"
+msgstr "スロット %d: %s"

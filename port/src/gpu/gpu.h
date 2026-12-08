@@ -235,11 +235,46 @@ void gpuSetCapture(const GpuCapture* capture);
 /* The game's window, as settings.ini left it (size, position, fullscreen). */
 struct SDL_Window* presentCreateWindow(const char* title);
 
+/* A notice for about 2 s: the game's message window in the window's top-left
+ * corner (the settings menu's overlay draws it with the disc's frame and
+ * dialogue font, opening and closing as the game's windows do), else one
+ * line of the corner's own bitmap font. fmt (printf) and why (a short reason
+ * on a second line) are English, short, and translated: tools/l10n.py
+ * extracts these functions' literals, the window shows them in the menu's
+ * language, the log ("present: ...") and the bitmap in English. The same
+ * notice again while it shows keeps it up (a held rewind). */
+void presentNotice(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void presentNoticeWhy(const char* why, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+/* fmt's second line (after a '\n'), when presentNotice has one, is the
+ * reason's (a value in it: "Slot %d: %s\n%s"); NC_() text works too (the log
+ * leaves its context out). presentNoticeText: text and why
+ * (NULL: none) strings marked N_() elsewhere, as they are (no printf). */
+void presentNoticeText(const char* text, const char* why);
+/* fmt with one %s, value: a label marked N_() (as the settings menu names a
+ * value: "Filter: %s", "Sharp"), both translated; why a reason, or NULL. */
+void presentNoticeValue(const char* fmt, const char* value, const char* why);
+/* One shown as it is: a name, or text already in the menu's language. */
+void presentShowNote(const char* text);
+/* For the settings menu's overlay (ui/menu.cpp): the notice as it shows,
+ * 1 from its post until PRESENT_NOTICE_NS + PRESENT_NOTICE_CLOSE_NS after its
+ * last (it closes in the second); presentNoticeDrawer(1) while the overlay
+ * draws it (no bitmap line then), and the present pass's held picture is not
+ * kept while one shows (presentNoticeActive). */
+#define PRESENT_NOTICE_NS 2000000000ull
+#define PRESENT_NOTICE_CLOSE_NS 250000000ull
+typedef struct {
+    char text[256], why[256];
+    uint64_t openedNs, postedNs, nowNs; /* SDL_GetTicksNS: shown first, posted last, now */
+    int below; /* target pixels the performance overlay's panel takes from the top (0: none) */
+} PresentNotice;
+int presentNoticeGet(PresentNotice* out);
+int presentNoticeActive(void);
+void presentNoticeDrawer(int ui);
+
 /* Hotkeys (port/src/system/pad.c): each changes an option, writes
- * settings.ini and shows a note in the window for about 2 s. */
+ * settings.ini and shows a notice (presentNotice). */
 void presentCycleAspect(void);      /* F3: 4:3 TV, 4:3 fill, 1:1, 16:9, 16:10, 21:9, 32:9 */
 void presentCycleScale(void);       /* F4: fit, integer, stretch */
-void presentShowNote(const char* text); /* a corner note, as the hotkeys show */
 void presentCycleFilter(void);      /* F5: nearest, linear, sharp, bicubic, xbr */
 void presentCycleFill(void);        /* F6: widefill bars, zoom, blur */
 void presentToggleFullscreen(void); /* F11, Alt+Enter */

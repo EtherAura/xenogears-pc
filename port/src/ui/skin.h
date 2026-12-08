@@ -68,9 +68,10 @@ int scalePercent();
 void setScalePercent(int percent); // also written to settings.ini
 float menuUnitFor(int w, int h);
 
-// The menu's font size (settings.ini menu_font_scale, percent, default 100):
-// scales the text independent of the panel's layout unit. Read each frame.
-enum { FONT_SCALE_MIN = 75, FONT_SCALE_MAX = 150, FONT_SCALE_DEFAULT = 100 };
+// The menu's font size (settings.ini menu_font_scale, percent, default 85):
+// scales the text independent of the panel's layout unit, each game pixel of
+// a letter the same size at any percentage (skin.cpp glyphScale). Read each frame.
+enum { FONT_SCALE_MIN = 75, FONT_SCALE_MAX = 150, FONT_SCALE_DEFAULT = 85 };
 int fontScalePercent();
 void setFontScalePercent(int percent); // also written to settings.ini
 float fontScale();

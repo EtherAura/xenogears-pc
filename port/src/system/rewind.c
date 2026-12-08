@@ -54,6 +54,7 @@
 
 #include "../gpu/gpu.h"
 #include "cputime.h"
+#include "l10n.h" /* N_: the notices (gpu.h presentNotice) */
 #include "pad.h"
 #include "settings.h"
 #include "statecodec.h"
@@ -1433,7 +1434,7 @@ static void offForMemory(void) {
     SDL_SetAtomicInt(&outOfMemory, 0); /* (the player may turn it on again: a fresh start) */
     cfg.on = 0;
     fprintf(stderr, "rewind: out of memory: rewind is off for this run (its history dropped)\n");
-    presentShowNote("Rewind is off: out of memory");
+    presentNoticeWhy(N_("Out of memory"), N_("Rewind is off"));
 }
 
 int rewindWanted(uint32_t vblank) {
@@ -1459,9 +1460,10 @@ int rewindWanted(uint32_t vblank) {
     return 0;
 }
 
+/* A notice, text marked N_(), also in the log. */
 static void note(const char* text) {
     fprintf(stderr, "rewind: %s\n", text);
-    presentShowNote(text);
+    presentNoticeText(text, NULL);
 }
 
 void rewindServe(int what) {
@@ -1498,9 +1500,7 @@ void rewindServe(int what) {
             if (!restoreImage()) {
                 break;
             }
-            char text[80];
-            snprintf(text, sizeof text, "Rewinding: %.1f s kept", ring.count * cfg.interval / 60.0);
-            presentShowNote(text);
+            presentNotice(N_("Rewinding")); /* (again each picture: it stays up while held) */
         }
         static int shots = -1;
         char shot[32];
@@ -1525,7 +1525,7 @@ void rewindServe(int what) {
     run.active = 0;
     run.lastCapture = hwVSyncCount();
     if (ring.count == 0) {
-        note("Rewind: the oldest moment kept");
+        note(N_("Rewind reached its oldest moment"));
     }
 }
 

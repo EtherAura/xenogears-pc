@@ -68,13 +68,16 @@
  * Hotkeys (port/src/system/pad.c): F3 aspect, F4 scale, F5 filter (in the
  * order above), F6 wide fill, F11 or Alt+Enter fullscreen; the settings menu
  * (F1, port/src/ui) sets the same through presentSet*. Each change is written
- * to settings.ini at once and shown for about 2 s (120 vblanks) in the
- * window's top-left corner, drawn by the present pass with the font below:
- * never in VRAM, never in the game's picture or its XG_DUMP_FRAMES dumps.
+ * to settings.ini at once and shown as a notice (gpu.h presentNotice, also
+ * every other module's: save states, speeds, discs ...): about 2 s in the
+ * window's top-left corner, the game's message window that the settings
+ * menu's overlay draws (ui/menu.cpp drawNotice), else, without the disc's
+ * art, one English line drawn by the present pass with the font below; never
+ * in VRAM, never in the game's picture or its XG_DUMP_FRAMES dumps.
  *
  * The settings menu's performance overlay (port/src/ui/diagnostics.cpp,
- * perf_overlay) is drawn the same way, a panel of lines in that corner (the
- * note, when there is one, as its first line).
+ * perf_overlay) is drawn by the present pass too, a panel of lines in that
+ * corner (the notice's line first when the overlay does not draw it).
  */
 
 #include <SDL3/SDL.h>
@@ -88,6 +91,7 @@
 #include "gpu_internal.h"
 #include "system/settings.h"
 #include "system/env.h"
+#include "system/l10n.h"   /* N_: the notices' text (presentNotice) */
 #include "system/uihooks.h" /* the settings menu: diagnosticsOverlayText */
 #include "tvcolor.h"
 
@@ -101,7 +105,8 @@ enum { FILL_BARS, FILL_ZOOM, FILL_BLUR };
 
 static const char* const scaleNames[] = {"fit", "integer", "stretch"};
 static const char* const filterNames[] = {"nearest", "linear", "sharp", "bicubic", "xbr"};
-static const char* const filterNotes[] = {"NEAREST", "LINEAR", "SHARP", "BICUBIC", "XBR (EDGES)"};
+/* As the settings menu names them (ui/options.cpp): the hotkeys' notices. */
+static const char* const filterLabels[] = {N_("Nearest"), N_("Linear"), N_("Sharp"), N_("Bicubic"), N_("xBR (edges)")};
 static const char* const fillNames[] = {"bars", "zoom", "blur"};
 static const char* const aspectPresets[] = {"4:3tv", "4:3fill", "1:1", "16:9", "16:10", "21:9", "32:9"};
 #define PRESET_COUNT (int)(sizeof(aspectPresets) / sizeof(aspectPresets[0]))
@@ -122,8 +127,8 @@ static struct {
     uint64_t createdNs;     /* ... and when: the compositor's own size for it is declined once */
     int sizeAsserted;
     int fill; /* widefill: FILL_* */
-    char note[64];
-    int noteLeft; /* vblanks */
+    char note[160]; /* the notice's English line: the corner's bitmap without the disc's art */
+    int noteLeft;   /* vblanks */
     /* The last picture and target, for the hotkeys' notes. */
     GpuDisplay last;
     int lastTargetW, lastTargetH;
@@ -752,18 +757,135 @@ static int rasterLines(const char* text, int maxChars, uint32_t* bits, int cap, 
     return words;
 }
 
-static void note(const char* fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(pr.note, sizeof(pr.note), fmt, ap);
-    va_end(ap);
-    pr.noteLeft = NOTE_VBLANKS;
-    fprintf(stderr, "present: %s\n", pr.note);
+/* ---- the notice (gpu.h presentNotice) ------------------------------------------------------ */
+
+/* ui/l10n.cpp: the menu's language (weak: the GPU's tests have no menu). */
+const char* l10nText(const char* english) __attribute__((weak, format_arg(1)));
+
+/* What the settings menu's overlay draws (presentNoticeGet), posted from any
+ * thread; pr.note is its English line, the corner's bitmap without the
+ * disc's art. */
+static struct {
+    SDL_SpinLock lock;
+    char text[256], why[256]; /* in the menu's language */
+    uint64_t openedNs, postedNs;
+    int uiDraws; /* presentNoticeDrawer */
+    int below;   /* the panel's bottom (presentConstants), for the window below it */
+} nt;
+
+/* English text without an NC_() context ("context\004text"). */
+static const char* plain(const char* english) {
+    const char* end = english != NULL ? strchr(english, L10N_CONTEXT_END[0]) : NULL;
+    return end != NULL ? end + 1 : english;
 }
 
-/* A short note in the window corner from another module (the disc swap key). */
+static const char* translated(const char* english) {
+    const char* t = english != NULL && l10nText != NULL ? l10nText(english) : plain(english);
+    return t != NULL ? t : plain(english);
+}
+
+/* text and why as the window shows them (why NULL: text's second line, after
+ * its first '\n', if any); english the same in English, its lines joined by
+ * ": " (why appended), for the log and the bitmap. The same line again while
+ * it shows (a rewind held) keeps it up without a new log line. */
+static void post(char* text, const char* why, char* english, const char* englishWhy) {
+    char* second = strchr(text, '\n');
+    if (second != NULL) {
+        *second = '\0';
+        if (why == NULL) why = second + 1;
+    }
+    char line[sizeof(pr.note)];
+    char* englishSecond = strchr(english, '\n');
+    if (englishSecond != NULL) {
+        *englishSecond = '\0';
+        if (englishWhy == NULL) englishWhy = englishSecond + 1;
+    }
+    if (englishWhy != NULL && englishWhy[0] != '\0') {
+        snprintf(line, sizeof(line), "%s: %s", english, englishWhy);
+    } else {
+        snprintf(line, sizeof(line), "%s", english);
+    }
+    uint64_t now = SDL_GetTicksNS();
+    SDL_LockSpinlock(&nt.lock);
+    int up = nt.postedNs != 0 && now - nt.postedNs < PRESENT_NOTICE_NS;
+    int same = up && pr.noteLeft > 0 && strcmp(pr.note, line) == 0;
+    snprintf(pr.note, sizeof(pr.note), "%s", line);
+    pr.noteLeft = NOTE_VBLANKS;
+    snprintf(nt.text, sizeof(nt.text), "%s", text);
+    snprintf(nt.why, sizeof(nt.why), "%s", why != NULL ? why : "");
+    if (!up) nt.openedNs = now;
+    nt.postedNs = now;
+    SDL_UnlockSpinlock(&nt.lock);
+    if (!same) fprintf(stderr, "present: %s\n", line);
+}
+
+static void noticeV(const char* why, const char* fmt, va_list ap) {
+    char english[240], text[256];
+    va_list again;
+    va_copy(again, ap);
+    vsnprintf(english, sizeof(english), plain(fmt), ap);
+    vsnprintf(text, sizeof(text), l10nText != NULL ? l10nText(fmt) : plain(fmt), again);
+    va_end(again);
+    post(text, why != NULL ? translated(why) : NULL, english, plain(why));
+}
+
+void presentNotice(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    noticeV(NULL, fmt, ap);
+    va_end(ap);
+}
+
+void presentNoticeWhy(const char* why, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    noticeV(why, fmt, ap);
+    va_end(ap);
+}
+
+void presentNoticeText(const char* text, const char* why) {
+    char shown[256], english[240];
+    snprintf(shown, sizeof(shown), "%s", translated(text));
+    snprintf(english, sizeof(english), "%s", plain(text));
+    post(shown, why != NULL ? translated(why) : NULL, english, plain(why));
+}
+
 void presentShowNote(const char* text) {
-    note("%s", text);
+    char shown[256], english[240];
+    snprintf(shown, sizeof(shown), "%s", text);
+    snprintf(english, sizeof(english), "%s", text);
+    post(shown, NULL, english, NULL);
+}
+
+int presentNoticeGet(PresentNotice* out) {
+    uint64_t now = SDL_GetTicksNS();
+    SDL_LockSpinlock(&nt.lock);
+    int on = nt.postedNs != 0 && now - nt.postedNs < PRESENT_NOTICE_NS + PRESENT_NOTICE_CLOSE_NS;
+    if (on && out != NULL) {
+        snprintf(out->text, sizeof(out->text), "%s", nt.text);
+        snprintf(out->why, sizeof(out->why), "%s", nt.why);
+        out->openedNs = nt.openedNs;
+        out->postedNs = nt.postedNs;
+        out->nowNs = now;
+        out->below = nt.below;
+    }
+    SDL_UnlockSpinlock(&nt.lock);
+    return on;
+}
+
+int presentNoticeActive(void) {
+    return nt.uiDraws && presentNoticeGet(NULL);
+}
+
+void presentNoticeDrawer(int ui) {
+    nt.uiDraws = ui != 0;
+}
+
+void presentNoticeValue(const char* fmt, const char* value, const char* why) {
+    char english[240], text[256];
+    snprintf(english, sizeof(english), plain(fmt), plain(value));
+    snprintf(text, sizeof(text), translated(fmt), translated(value));
+    post(text, why != NULL ? translated(why) : NULL, english, plain(why));
 }
 
 void presentVBlank(void) {
@@ -954,11 +1076,22 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
     pr.lastTargetW = W;
     pr.lastTargetH = H;
 
+    /* The notice's line, unless the settings menu's overlay draws it (the
+     * game's message window: presentNoticeDrawer). */
+    char line[sizeof(pr.note)] = "";
+    if (bits != NULL) {
+        nt.below = 0; /* (the panel's, drawn below: the target's pass, not a size query's) */
+    }
+    SDL_LockSpinlock(&nt.lock);
+    if (!nt.uiDraws && pr.noteLeft > 0) {
+        memcpy(line, pr.note, sizeof(line));
+    }
+    SDL_UnlockSpinlock(&nt.lock);
     if (bits != NULL && cap > 0) {
         char panel[1024];
         int at = 0;
-        if (pr.noteLeft > 0 && pr.note[0] != '\0') {
-            at = snprintf(panel, sizeof(panel), "%s\n", pr.note);
+        if (line[0] != '\0') {
+            at = snprintf(panel, sizeof(panel), "%s\n", line);
         }
         if (diagnosticsOverlayText(panel + at, (int)sizeof(panel) - at)) {
             /* A line about 1/60 of the window's height (whole font pixels), smaller if it would not fit across. */
@@ -977,6 +1110,7 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
             int bw, bh;
             int words = rasterLines(panel, maxChars, bits, cap, &bw, &bh);
             if (words > 0) {
+                nt.below = (NOTE_MARGIN + bh) * scale;
                 pc->osd[0] = NOTE_MARGIN * scale;
                 pc->osd[1] = NOTE_MARGIN * scale;
                 pc->osd[2] = bw * scale;
@@ -987,19 +1121,19 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
             }
         }
     }
-    if (pr.noteLeft <= 0 || pr.note[0] == '\0') {
+    if (line[0] == '\0' || bits == NULL || cap <= 0) {
         return 0;
     }
     /* About 1/40 of the window's height, smaller if the note would not fit
      * across; the smallest size cuts it short. */
-    int len = (int)strlen(pr.note);
+    int len = (int)strlen(line);
     int scale = H / 300 > 1 ? H / 300 : 1;
     while (scale > 1 && (len * 6 - 1 + 2 * NOTE_PAD + 2 * NOTE_MARGIN) * scale > W) {
         scale--;
     }
     int maxChars = (W / scale - 2 * NOTE_MARGIN - 2 * NOTE_PAD + 1) / 6;
     int bw, bh;
-    int words = rasterNote(pr.note, maxChars, bits, cap, &bw, &bh);
+    int words = rasterNote(line, maxChars, bits, cap, &bw, &bh);
     if (words == 0) {
         return 0;
     }
@@ -1045,15 +1179,12 @@ void presentCycleAspect(void) {
     setAspect(kind, w, h);
     settingsSet("aspect", pr.aspectText);
     settingsSave();
-    if (kind == PRESENT_ASPECT_4_3_TV) {
-        note("ASPECT 4:3 TV");
-    } else if (kind == PRESENT_ASPECT_4_3_FILL) {
-        note("ASPECT 4:3 FILL");
-    } else if (kind == PRESENT_ASPECT_SQUARE) {
-        note("ASPECT 1:1 (SQUARE PIXELS)");
-    } else {
-        note("ASPECT %s", pr.aspectText);
-    }
+    presentNoticeValue(N_("Aspect: %s"),
+                       kind == PRESENT_ASPECT_4_3_TV     ? N_("4:3 TV")
+                       : kind == PRESENT_ASPECT_4_3_FILL ? N_("4:3 fill")
+                       : kind == PRESENT_ASPECT_SQUARE   ? N_("1:1 square pixels")
+                                                         : pr.aspectText,
+                       NULL);
 }
 
 void presentCycleScale(void) {
@@ -1069,17 +1200,17 @@ void presentCycleScale(void) {
     settingsSet("scale", scaleNames[next]);
     settingsSave();
     if (next != SCALE_INTEGER) {
-        note("SCALE %s", next == SCALE_FIT ? "FIT" : "STRETCH");
+        presentNoticeValue(N_("Scale: %s"), next == SCALE_FIT ? N_("Fit") : N_("Stretch"), NULL);
         return;
     }
     Layout lay;
     layoutFor(&pr.last, pr.lastTargetW, pr.lastTargetH, &lay);
     if (lay.sx == 0) {
-        note("SCALE INTEGER: WINDOW BELOW 1X, FIT");
+        presentNoticeValue(N_("Scale: %s"), N_("Integer"), N_("The window is too small: it fits"));
     } else if (lay.sx == lay.sy) {
-        note("SCALE INTEGER %dX", lay.sx);
+        presentNotice(N_("Scale: Integer %dx"), lay.sx);
     } else {
-        note("SCALE INTEGER %dX ACROSS, %dX DOWN", lay.sx, lay.sy);
+        presentNotice(N_("Scale: Integer %dx across, %dx down"), lay.sx, lay.sy);
     }
 }
 
@@ -1091,8 +1222,8 @@ static int smoothing(int filter) {
 void presentCycleFilter(void) {
     loadOptions();
     presentSetFilter((pr.filter + 1) % PRESENT_FILTER_COUNT);
-    note(smoothing(pr.filter) && pr.scale == SCALE_INTEGER ? "FILTER %s (NOT IN INTEGER SCALE)" : "FILTER %s",
-         filterNotes[pr.filter]);
+    presentNoticeValue(N_("Filter: %s"), filterLabels[pr.filter],
+                       smoothing(pr.filter) && pr.scale == SCALE_INTEGER ? N_("Not in integer scale") : NULL);
 }
 
 void presentCycleFill(void) {
@@ -1100,7 +1231,8 @@ void presentCycleFill(void) {
     pr.fill = (pr.fill + 1) % 3;
     settingsSet("widefill", fillNames[pr.fill]);
     settingsSave();
-    note(pr.fill == FILL_BARS ? "WIDE FILL BARS" : pr.fill == FILL_ZOOM ? "WIDE FILL ZOOM" : "WIDE FILL BLUR");
+    presentNoticeValue(N_("Wide fill: %s"), pr.fill == FILL_BARS ? N_("Bars") : pr.fill == FILL_ZOOM ? N_("Zoom") : N_("Blur"),
+                       NULL);
 }
 
 void presentToggleFullscreen(void) {
@@ -1110,10 +1242,10 @@ void presentToggleFullscreen(void) {
     }
     int on = !(SDL_GetWindowFlags(pr.window) & SDL_WINDOW_FULLSCREEN);
     if (!presentSetFullscreen(on)) {
-        note("FULLSCREEN FAILED");
+        presentNotice(N_("Fullscreen failed"));
         return;
     }
-    note(on ? "FULLSCREEN" : "WINDOWED");
+    presentNotice(on ? N_("Fullscreen") : N_("Windowed"));
 }
 
 /* ---- the settings menu (port/src/ui) ---------------------------------------------------- */

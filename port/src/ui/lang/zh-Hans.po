@@ -12870,3 +12870,450 @@ msgstr "更新的显卡驱动可能会有帮助。"
 #, c-format
 msgid "No graphics device matches %s."
 msgstr "没有与 %s 相符的图形设备。"
+
+#: port/src/cd/swap.c port/src/ui/sections.cpp
+#, c-format
+msgid "Disc %d is in"
+msgstr "已放入光盘 %d"
+
+#: port/src/cd/swap.c port/src/ui/sections.cpp
+msgid "The other disc is in"
+msgstr "已放入另一张光盘"
+
+#: port/src/gpu/hires.c port/src/gpu/hires.c
+#, c-format
+msgid "Resolution: %s"
+msgstr "分辨率：%s"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Aspect: %s"
+msgstr "画面比例：%s"
+
+#: port/src/gpu/present.c port/src/gpu/present.c
+#, c-format
+msgid "Scale: %s"
+msgstr "缩放：%s"
+
+#: port/src/gpu/present.c
+msgid "The window is too small: it fits"
+msgstr "窗口太小：按“适应”显示"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Scale: Integer %dx"
+msgstr "缩放：整数倍 %dx"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Scale: Integer %dx across, %dx down"
+msgstr "缩放：整数倍，横向 %dx，纵向 %dx"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Filter: %s"
+msgstr "滤镜：%s"
+
+#: port/src/gpu/present.c
+msgid "Not in integer scale"
+msgstr "整数倍缩放时不生效"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Wide fill: %s"
+msgstr "宽屏填充：%s"
+
+#: port/src/gpu/present.c
+msgid "Fullscreen failed"
+msgstr "无法切换到全屏"
+
+#: port/src/gpu/present.c
+msgid "Windowed"
+msgstr "窗口模式"
+
+#: port/src/main.c port/src/main.c
+#, c-format
+msgid "Playing %s"
+msgstr "正在游玩 %s"
+
+#: port/src/main.c port/src/main.c
+msgid "A mod that changes the game"
+msgstr "改变游戏内容的模组"
+
+#: port/src/main.c
+msgid "Movie sound is partly filled in"
+msgstr "影片的部分音频是补上的"
+
+#: port/src/main.c port/src/main.c port/src/main.c
+msgid "A 2048-byte ISO image"
+msgstr "2048 字节扇区的 ISO 镜像"
+
+#: port/src/main.c
+msgid "Settings and saves are in the usual folder"
+msgstr "设置和存档仍在常规文件夹中"
+
+#: port/src/main.c
+msgid "The portable folder cannot be used"
+msgstr "无法使用便携文件夹"
+
+#: port/src/system/battlespeed.c
+msgid "This story battle only"
+msgstr "仅限本场剧情战斗"
+
+#: port/src/system/battlespeed.c port/src/system/battlespeed.c port/src/system/battlespeed.c
+#, c-format
+msgid "Battle speed %dx"
+msgstr "战斗速度 %dx"
+
+#: port/src/system/battlespeed.c port/src/system/fieldspeed.c
+msgid "Online play stays at 1x"
+msgstr "在线游玩时保持 1x"
+
+#: port/src/system/fieldspeed.c port/src/system/fieldspeed.c
+#, c-format
+msgid "Field speed %dx"
+msgstr "场景速度 %dx"
+
+#: port/src/system/freecam.c
+msgid "Needs player control on the world map"
+msgstr "需在世界地图上由玩家操控"
+
+#: port/src/system/freecam.c port/src/system/freecam.c
+msgid "Stand still, with the player in control"
+msgstr "需在玩家操控时站立不动"
+
+#: port/src/system/freecam.c port/src/system/freecam.c port/src/system/freecam.c
+msgid "No first-person view now"
+msgstr "现在无法使用第一人称视角"
+
+#: port/src/system/freecam.c
+msgid "Not in this room"
+msgstr "此房间内不可用"
+
+#: port/src/system/freecam.c
+msgid "Needs player control of the field camera"
+msgstr "需由玩家操控场景镜头"
+
+#: port/src/system/pad.c
+msgid "Only when the game asks for a disc"
+msgstr "仅在游戏要求放入光盘时可用"
+
+#: port/src/system/pad.c
+msgid "No disc change now"
+msgstr "现在无法换盘"
+
+#: port/src/system/pad.c
+msgid "Choose it in F1 > System > Discs and BIOS"
+msgstr "请在“F1 > 系统 > 光盘与 BIOS”中选择"
+
+#: port/src/system/pad.c
+msgid "No image of the other disc"
+msgstr "没有另一张光盘的镜像"
+
+#: port/src/system/pad.c
+msgid "Disc swapped"
+msgstr "已换盘"
+
+#: port/src/system/rewind.c
+msgid "Rewind is off"
+msgstr "倒带已关闭"
+
+#: port/src/system/rewind.c
+msgid "Rewinding"
+msgstr "正在倒带"
+
+#: port/src/system/rewind.c
+msgid "Rewind reached its oldest moment"
+msgstr "已倒带至最早的时刻"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "This version cannot convert it"
+msgstr "此版本无法转换"
+
+#: port/src/system/savestate.c
+msgid "Saved by the other engine"
+msgstr "由另一个引擎保存"
+
+#: port/src/system/savestate.c
+msgid "Saved by the Japanese version"
+msgstr "由日版保存"
+
+#: port/src/system/savestate.c
+msgid "Saved by the US version"
+msgstr "由美版保存"
+
+#: port/src/system/savestate.c
+msgid "It needs the other disc"
+msgstr "需要另一张光盘"
+
+#: port/src/system/savestate.c
+msgid "Made on another disc image"
+msgstr "在另一个光盘镜像上创建"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "The game is changing mode"
+msgstr "游戏正在切换模式"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "Not saved"
+msgstr "未保存"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "Not loaded"
+msgstr "未读取"
+
+#: port/src/system/savestate.c
+msgid "Another save waits for a safe point"
+msgstr "另一次保存正在等待安全时机"
+
+#: port/src/system/savestate.c
+msgid "Another save or load is under way"
+msgstr "另一次保存或读取正在进行中"
+
+#: port/src/system/savestate.c
+msgid "No folder for save states"
+msgstr "没有即时存档文件夹"
+
+#: port/src/system/savestate.c
+msgid "This build has no state schema"
+msgstr "此构建版本没有即时存档的格式定义"
+
+#: port/src/system/savestate.c port/src/system/stateslots.c
+#, c-format
+msgid "Cannot save to slot %d"
+msgstr "无法保存到槽位 %d"
+
+#: port/src/system/savestate.c
+msgid "Waiting for a safe point"
+msgstr "正在等待安全时机"
+
+#: port/src/system/savestate.c
+#, c-format
+msgid "Saving to slot %d"
+msgstr "正在保存到槽位 %d"
+
+#: port/src/system/savestate.c
+msgid "Save states are off"
+msgstr "无法使用即时存档"
+
+#: port/src/system/savestate.c
+#, c-format
+msgid "Cannot load slot %d"
+msgstr "无法读取槽位 %d"
+
+#: port/src/system/savestate.c
+msgid "Cannot undo the load"
+msgstr "无法撤销读取"
+
+#: port/src/system/savestate.c
+msgid "Cannot load the state"
+msgstr "无法读取即时存档"
+
+#: port/src/system/savestate.c
+msgid "The file is damaged"
+msgstr "文件已损坏"
+
+#: port/src/system/savestate.c
+msgid "No load to undo"
+msgstr "没有可撤销的读取"
+
+#: port/src/system/savestate.c port/src/system/savestate.c
+msgid "Converted from another version"
+msgstr "已从其他版本转换"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+#, c-format
+msgid "Loaded slot %d"
+msgstr "已读取槽位 %d"
+
+#: port/src/system/savestate.c
+msgid "Load undone"
+msgstr "已撤销读取"
+
+#: port/src/system/stateslots.c
+msgid "State not saved"
+msgstr "即时存档未保存"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Saved to slot %d"
+msgstr "已保存到槽位 %d"
+
+#: port/src/system/stateslots.c
+msgid "State saved"
+msgstr "即时存档已保存"
+
+#: port/src/system/stateslots.c port/src/system/stateslots.c port/src/ui/diagnostics.cpp
+msgid "The file cannot be written"
+msgstr "无法写入文件"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Slot %d: Empty"
+msgstr "槽位 %d：空"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid ""
+"Slot %d: %s\n"
+"%s"
+msgstr ""
+"槽位 %d：%s\n"
+"%s"
+
+#: port/src/system/stateslots.c
+msgid "No save to undo"
+msgstr "没有可撤销的保存"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Cannot undo the save to slot %d"
+msgstr "无法撤销对槽位 %d 的保存"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Save to slot %d redone"
+msgstr "已重做对槽位 %d 的保存"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Save to slot %d undone"
+msgstr "已撤销对槽位 %d 的保存"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Replacements shown"
+msgstr "已显示替换图"
+
+#: port/src/ui/diagnostics.cpp
+msgid "The original pictures, to compare"
+msgstr "显示原始图像以便对比"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Replacements hidden"
+msgstr "已隐藏替换图"
+
+#: port/src/ui/diagnostics.cpp
+msgid "No performance log"
+msgstr "未创建性能日志"
+
+#: port/src/ui/diagnostics.cpp
+#, c-format
+msgid ""
+"Performance log on\n"
+"%s"
+msgstr ""
+"性能日志已开启\n"
+"%s"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Performance log off"
+msgstr "性能日志已关闭"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Performance overlay on"
+msgstr "性能叠加层已开启"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Performance overlay off"
+msgstr "性能叠加层已关闭"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid ""
+"Shader: %s\n"
+"%d of %d"
+msgstr ""
+"着色器：%s\n"
+"第 %d 个，共 %d 个"
+
+#: port/src/ui/shaders.cpp
+msgid "It did not start"
+msgstr "未能启动"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Shader: %s"
+msgstr "着色器：%s"
+
+#: port/src/ui/shaders.cpp
+msgid "Not in this build"
+msgstr "此构建版本不支持"
+
+#: port/src/ui/shaders.cpp port/src/ui/shaders.cpp
+msgid "No shaders"
+msgstr "没有着色器"
+
+#: port/src/ui/shaders.cpp
+msgid "Choose a folder in F1 > Display > Shaders"
+msgstr "请在“F1 > 显示 > 着色器”中选择文件夹"
+
+#: port/src/ui/shaders.cpp
+msgid "No .slangp presets in the shader folder"
+msgstr "着色器文件夹中没有 .slangp 预设"
+
+#: port/src/update/update_check.c
+#, c-format
+msgid ""
+"Version %s is out\n"
+"F1 > System > Updates"
+msgstr ""
+"版本 %s 已发布\n"
+"F1 > 系统 > 更新"
+
+#: port/src/update/update_install.c
+msgid ""
+"Android did not install the update\n"
+"It is signed with another key than this app"
+msgstr ""
+"Android 未安装此更新\n"
+"其签名密钥与本应用不同"
+
+#: port/src/update/update_install.c
+msgid ""
+"Android did not install the update\n"
+"It was cancelled"
+msgstr ""
+"Android 未安装此更新\n"
+"安装已取消"
+
+#: port/src/update/update_install.c
+#, c-format
+msgid ""
+"Android did not install the update\n"
+"%s"
+msgstr ""
+"Android 未安装此更新\n"
+"%s"
+
+#: port/src/update/update_install.c port/src/update/update_install.c
+#, c-format
+msgid ""
+"The setup did not run\n"
+"%s"
+msgstr ""
+"安装程序未能运行\n"
+"%s"
+
+#: port/src/update/update_install.c port/src/update/update_install.c
+#, c-format
+msgid ""
+"The update stopped\n"
+"%s"
+msgstr ""
+"更新已中止\n"
+"%s"
+
+#: port/src/update/update_install.c
+#, c-format
+msgid ""
+"Version %s is installed\n"
+"Start the game again"
+msgstr ""
+"版本 %s 已安装\n"
+"请重新启动游戏"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgctxt "save state"
+msgid "Slot %d: %s"
+msgstr "槽位 %d：%s"

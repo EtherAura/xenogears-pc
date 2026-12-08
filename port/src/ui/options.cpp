@@ -2065,6 +2065,12 @@ void clearSubmenu(int section) {
     returnSubmenu.erase(section);
 }
 
+void openCategory(int section, const char* id) {
+    sectionSubmenu[section] = id;
+    sectionSubmenuLabel[section] = id;
+    returnSubmenu.erase(section);
+}
+
 bool takeSubmenuEnter() {
     if (!submenuEntered) return false;
     submenuEntered = false;

@@ -16,10 +16,11 @@
 #include "system/settings.h"
 #include "system/cores.h"
 #include "system/env.h"
+#include "system/l10n.h" /* N_: the notice (presentNotice) */
 
 /* system/netplay.c, gpu/present.c (weak: the tests have neither). */
 int netplayActive(void) __attribute__((weak));
-void presentShowNote(const char* text) __attribute__((weak));
+void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 2)));
 
 #define REPO_TAG_PAGE "https://github.com/EtherAura/xenogears-pc/releases/tag/v"
 #define LOOK_VBLANKS 3600 /* the daily rule looked at about once a minute in a long session */
@@ -365,10 +366,8 @@ static void apply(const UpdateStatus* r) {
                                              "found, and its release page (shown in F1 > System > Updates)");
         settingsSet("update_available", s->available);
         settingsSet("update_page", s->availablePage);
-        if (!r->forced && presentShowNote != NULL) {
-            char note[96];
-            snprintf(note, sizeof note, "Xenogears PC port %s is out: F1 > System > Updates", r->version);
-            presentShowNote(note);
+        if (!r->forced && presentNotice != NULL) {
+            presentNotice(N_("Version %s is out\nF1 > System > Updates"), r->version);
         }
         break;
     case UPDATE_LATEST:

@@ -17,9 +17,12 @@ FILES = {
     "port/src/ui/test/l10ntest.cpp": '#include "../l10n.h"\nvoid t() { tr("A test\'s own string"); }\n',
     "port/src/gpu/hires.c": '#include "ui/l10n.h"\nconst char* s(void) { return N_("Marked in port C"); }\n',
     "port/src/gpu/table.h": 'static const char* const names[] = {N_("In a header there")};\n',
+    # Outside ui/ and extras/ only the marks count: a status() or hint() there is no menu helper.
+    "port/src/gpu/notices.c": 'void n(void) { presentNotice(N_("A notice")); status("over desync"); hint("x y"); }\n',
     "port/src/system/other.c": 'const char* o(void) { return N_("No file here includes l10n.h"); }\n',
 }
-IN_SOURCES = ["Shown in the menu", "Hello", "No include, same folder", "Marked in port C", "In a header there"]
+IN_SOURCES = ["Shown in the menu", "Hello", "No include, same folder", "Marked in port C", "In a header there",
+              "A notice"]
 
 HEADER = 'msgid ""\nmsgstr ""\n"Language: xx\\n"\n"X-Language-Name: Test\\n"\n'
 
@@ -63,7 +66,7 @@ class Tree(unittest.TestCase):
     def test_complete(self):
         status, out = self.check(catalog({m: "x " + m for m in IN_SOURCES}))
         self.assertEqual(status, 0, out)
-        self.assertIn("l10n: 1 catalogs, 5 strings", out)
+        self.assertIn(f"l10n: 1 catalogs, {len(IN_SOURCES)} strings", out)
 
     def test_new(self):
         status, out = self.check(catalog({m: "x " + m for m in IN_SOURCES[1:]}))

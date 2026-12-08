@@ -13991,3 +13991,450 @@ msgstr "Более новый графический драйвер может �
 #, c-format
 msgid "No graphics device matches %s."
 msgstr "Нет графического устройства, подходящего под %s."
+
+#: port/src/cd/swap.c port/src/ui/sections.cpp
+#, c-format
+msgid "Disc %d is in"
+msgstr "Вставлен диск %d"
+
+#: port/src/cd/swap.c port/src/ui/sections.cpp
+msgid "The other disc is in"
+msgstr "Вставлен другой диск"
+
+#: port/src/gpu/hires.c port/src/gpu/hires.c
+#, c-format
+msgid "Resolution: %s"
+msgstr "Разрешение: %s"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Aspect: %s"
+msgstr "Соотношение сторон: %s"
+
+#: port/src/gpu/present.c port/src/gpu/present.c
+#, c-format
+msgid "Scale: %s"
+msgstr "Масштаб: %s"
+
+#: port/src/gpu/present.c
+msgid "The window is too small: it fits"
+msgstr "Окно слишком маленькое: изображение вписано"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Scale: Integer %dx"
+msgstr "Масштаб: Целочисленный %dx"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Scale: Integer %dx across, %dx down"
+msgstr "Масштаб: Целочисленный %dx по ширине, %dx по высоте"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Filter: %s"
+msgstr "Фильтр: %s"
+
+#: port/src/gpu/present.c
+msgid "Not in integer scale"
+msgstr "Не действует при целочисленном масштабе"
+
+#: port/src/gpu/present.c
+#, c-format
+msgid "Wide fill: %s"
+msgstr "Заполнение по бокам: %s"
+
+#: port/src/gpu/present.c
+msgid "Fullscreen failed"
+msgstr "Не удалось включить полный экран"
+
+#: port/src/gpu/present.c
+msgid "Windowed"
+msgstr "Оконный режим"
+
+#: port/src/main.c port/src/main.c
+#, c-format
+msgid "Playing %s"
+msgstr "Запущен мод %s"
+
+#: port/src/main.c port/src/main.c
+msgid "A mod that changes the game"
+msgstr "Мод, изменяющий игру"
+
+#: port/src/main.c
+msgid "Movie sound is partly filled in"
+msgstr "Звук роликов частично восполнен"
+
+#: port/src/main.c port/src/main.c port/src/main.c
+msgid "A 2048-byte ISO image"
+msgstr "ISO-образ с секторами по 2048 байт"
+
+#: port/src/main.c
+msgid "Settings and saves are in the usual folder"
+msgstr "Настройки и сохранения — в обычной папке"
+
+#: port/src/main.c
+msgid "The portable folder cannot be used"
+msgstr "Портативную папку нельзя использовать"
+
+#: port/src/system/battlespeed.c
+msgid "This story battle only"
+msgstr "Только для этого сюжетного боя"
+
+#: port/src/system/battlespeed.c port/src/system/battlespeed.c port/src/system/battlespeed.c
+#, c-format
+msgid "Battle speed %dx"
+msgstr "Скорость боя %dx"
+
+#: port/src/system/battlespeed.c port/src/system/fieldspeed.c
+msgid "Online play stays at 1x"
+msgstr "В сетевой игре скорость всегда 1x"
+
+#: port/src/system/fieldspeed.c port/src/system/fieldspeed.c
+#, c-format
+msgid "Field speed %dx"
+msgstr "Скорость в локациях %dx"
+
+#: port/src/system/freecam.c
+msgid "Needs player control on the world map"
+msgstr "На карте мира управление должно быть у вас"
+
+#: port/src/system/freecam.c port/src/system/freecam.c
+msgid "Stand still, with the player in control"
+msgstr "Стойте на месте, когда управление у вас"
+
+#: port/src/system/freecam.c port/src/system/freecam.c port/src/system/freecam.c
+msgid "No first-person view now"
+msgstr "Вид от первого лица сейчас недоступен"
+
+#: port/src/system/freecam.c
+msgid "Not in this room"
+msgstr "Нельзя в этой комнате"
+
+#: port/src/system/freecam.c
+msgid "Needs player control of the field camera"
+msgstr "Камера локации должна быть под вашим управлением"
+
+#: port/src/system/pad.c
+msgid "Only when the game asks for a disc"
+msgstr "Только когда игра просит диск"
+
+#: port/src/system/pad.c
+msgid "No disc change now"
+msgstr "Сейчас диск не сменить"
+
+#: port/src/system/pad.c
+msgid "Choose it in F1 > System > Discs and BIOS"
+msgstr "Выберите его в F1 > Система > Диски и BIOS"
+
+#: port/src/system/pad.c
+msgid "No image of the other disc"
+msgstr "Нет образа другого диска"
+
+#: port/src/system/pad.c
+msgid "Disc swapped"
+msgstr "Диск сменён"
+
+#: port/src/system/rewind.c
+msgid "Rewind is off"
+msgstr "Перемотка назад отключена"
+
+#: port/src/system/rewind.c
+msgid "Rewinding"
+msgstr "Идёт перемотка назад"
+
+#: port/src/system/rewind.c
+msgid "Rewind reached its oldest moment"
+msgstr "Перемотка дошла до самого раннего момента"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "This version cannot convert it"
+msgstr "Эта версия не может его преобразовать"
+
+#: port/src/system/savestate.c
+msgid "Saved by the other engine"
+msgstr "Сохранено другим движком"
+
+#: port/src/system/savestate.c
+msgid "Saved by the Japanese version"
+msgstr "Сохранено в японской версии"
+
+#: port/src/system/savestate.c
+msgid "Saved by the US version"
+msgstr "Сохранено в US-версии"
+
+#: port/src/system/savestate.c
+msgid "It needs the other disc"
+msgstr "Нужен другой диск"
+
+#: port/src/system/savestate.c
+msgid "Made on another disc image"
+msgstr "Создано на другом образе диска"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "The game is changing mode"
+msgstr "Игра меняет режим"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "Not saved"
+msgstr "Не сохранено"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+msgid "Not loaded"
+msgstr "Не загружено"
+
+#: port/src/system/savestate.c
+msgid "Another save waits for a safe point"
+msgstr "Другое сохранение ждёт безопасного момента"
+
+#: port/src/system/savestate.c
+msgid "Another save or load is under way"
+msgstr "Уже идёт другое сохранение или загрузка"
+
+#: port/src/system/savestate.c
+msgid "No folder for save states"
+msgstr "Нет папки для сохранённых состояний"
+
+#: port/src/system/savestate.c
+msgid "This build has no state schema"
+msgstr "В этой сборке нет схемы состояний"
+
+#: port/src/system/savestate.c port/src/system/stateslots.c
+#, c-format
+msgid "Cannot save to slot %d"
+msgstr "Невозможно сохранить в слот %d"
+
+#: port/src/system/savestate.c
+msgid "Waiting for a safe point"
+msgstr "Ожидание безопасного момента"
+
+#: port/src/system/savestate.c
+#, c-format
+msgid "Saving to slot %d"
+msgstr "Сохранение в слот %d"
+
+#: port/src/system/savestate.c
+msgid "Save states are off"
+msgstr "Сохранённые состояния отключены"
+
+#: port/src/system/savestate.c
+#, c-format
+msgid "Cannot load slot %d"
+msgstr "Невозможно загрузить слот %d"
+
+#: port/src/system/savestate.c
+msgid "Cannot undo the load"
+msgstr "Невозможно отменить загрузку"
+
+#: port/src/system/savestate.c
+msgid "Cannot load the state"
+msgstr "Невозможно загрузить состояние"
+
+#: port/src/system/savestate.c
+msgid "The file is damaged"
+msgstr "Файл повреждён"
+
+#: port/src/system/savestate.c
+msgid "No load to undo"
+msgstr "Нет загрузки для отмены"
+
+#: port/src/system/savestate.c port/src/system/savestate.c
+msgid "Converted from another version"
+msgstr "Преобразовано из другой версии"
+
+#: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
+#, c-format
+msgid "Loaded slot %d"
+msgstr "Загружен слот %d"
+
+#: port/src/system/savestate.c
+msgid "Load undone"
+msgstr "Загрузка отменена"
+
+#: port/src/system/stateslots.c
+msgid "State not saved"
+msgstr "Состояние не сохранено"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Saved to slot %d"
+msgstr "Сохранено в слот %d"
+
+#: port/src/system/stateslots.c
+msgid "State saved"
+msgstr "Состояние сохранено"
+
+#: port/src/system/stateslots.c port/src/system/stateslots.c port/src/ui/diagnostics.cpp
+msgid "The file cannot be written"
+msgstr "Не удаётся записать файл"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Slot %d: Empty"
+msgstr "Слот %d: пусто"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid ""
+"Slot %d: %s\n"
+"%s"
+msgstr ""
+"Слот %d: %s\n"
+"%s"
+
+#: port/src/system/stateslots.c
+msgid "No save to undo"
+msgstr "Нет сохранения для отмены"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Cannot undo the save to slot %d"
+msgstr "Невозможно отменить сохранение в слот %d"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Save to slot %d redone"
+msgstr "Сохранение в слот %d возвращено"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgid "Save to slot %d undone"
+msgstr "Сохранение в слот %d отменено"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Replacements shown"
+msgstr "Замены показаны"
+
+#: port/src/ui/diagnostics.cpp
+msgid "The original pictures, to compare"
+msgstr "Исходные изображения — для сравнения"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Replacements hidden"
+msgstr "Замены скрыты"
+
+#: port/src/ui/diagnostics.cpp
+msgid "No performance log"
+msgstr "Журнал быстродействия не создан"
+
+#: port/src/ui/diagnostics.cpp
+#, c-format
+msgid ""
+"Performance log on\n"
+"%s"
+msgstr ""
+"Журнал быстродействия включён\n"
+"%s"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Performance log off"
+msgstr "Журнал быстродействия выключен"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Performance overlay on"
+msgstr "Оверлей быстродействия включён"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Performance overlay off"
+msgstr "Оверлей быстродействия выключен"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid ""
+"Shader: %s\n"
+"%d of %d"
+msgstr ""
+"Шейдер: %s\n"
+"%d из %d"
+
+#: port/src/ui/shaders.cpp
+msgid "It did not start"
+msgstr "Не запустился"
+
+#: port/src/ui/shaders.cpp
+#, c-format
+msgid "Shader: %s"
+msgstr "Шейдер: %s"
+
+#: port/src/ui/shaders.cpp
+msgid "Not in this build"
+msgstr "Нет в этой сборке"
+
+#: port/src/ui/shaders.cpp port/src/ui/shaders.cpp
+msgid "No shaders"
+msgstr "Нет шейдеров"
+
+#: port/src/ui/shaders.cpp
+msgid "Choose a folder in F1 > Display > Shaders"
+msgstr "Выберите папку в F1 > Экран > Шейдеры"
+
+#: port/src/ui/shaders.cpp
+msgid "No .slangp presets in the shader folder"
+msgstr "В папке шейдеров нет пресетов .slangp"
+
+#: port/src/update/update_check.c
+#, c-format
+msgid ""
+"Version %s is out\n"
+"F1 > System > Updates"
+msgstr ""
+"Вышла версия %s\n"
+"F1 > Система > Обновления"
+
+#: port/src/update/update_install.c
+msgid ""
+"Android did not install the update\n"
+"It is signed with another key than this app"
+msgstr ""
+"Android не установил обновление\n"
+"Оно подписано не тем ключом, что это приложение"
+
+#: port/src/update/update_install.c
+msgid ""
+"Android did not install the update\n"
+"It was cancelled"
+msgstr ""
+"Android не установил обновление\n"
+"Установка отменена"
+
+#: port/src/update/update_install.c
+#, c-format
+msgid ""
+"Android did not install the update\n"
+"%s"
+msgstr ""
+"Android не установил обновление\n"
+"%s"
+
+#: port/src/update/update_install.c port/src/update/update_install.c
+#, c-format
+msgid ""
+"The setup did not run\n"
+"%s"
+msgstr ""
+"Установщик не запустился\n"
+"%s"
+
+#: port/src/update/update_install.c port/src/update/update_install.c
+#, c-format
+msgid ""
+"The update stopped\n"
+"%s"
+msgstr ""
+"Обновление прервано\n"
+"%s"
+
+#: port/src/update/update_install.c
+#, c-format
+msgid ""
+"Version %s is installed\n"
+"Start the game again"
+msgstr ""
+"Версия %s установлена\n"
+"Запустите игру заново"
+
+#: port/src/system/stateslots.c
+#, c-format
+msgctxt "save state"
+msgid "Slot %d: %s"
+msgstr "Слот %d: %s"

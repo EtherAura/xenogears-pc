@@ -43,6 +43,7 @@
 #include "system/android.h"
 #include "system/system.h"
 #include "gpu/gpu.h"
+#include "system/l10n.h" /* N_: the notices (gpu.h presentNotice) */
 #include "ui/ui.h"
 #ifdef XG_UPDATER
 #include "update/update_check.h"
@@ -242,17 +243,20 @@ static void explainGpuFailure(SDL_Window* window) {
 }
 
 /* A modified disc (system/gamedata.h portDataReport, xg-mrj.4.9): what of the mod plays here. In the log and a
- * corner note at every start; in a message box once per mod (settings.ini modified_disc_seen, a hash of the text),
+ * notice at every start; in a message box once per mod (settings.ini modified_disc_seen, a hash of the text),
  * when someone is there to read it. */
 static void noticeModifiedDisc(SDL_Window* window) {
-    char text[700], note[64], key[16];
+    char text[700], key[16];
     if (!portDataNotice(text, sizeof text)) {
         return;
     }
     fprintf(stderr, "xenogears: %s\n", text);
     const PortDataReport* r = portDataReport();
-    snprintf(note, sizeof note, "%s", r->mod[0] ? r->mod : "A modified disc");
-    presentShowNote(note);
+    if (r->mod[0]) {
+        presentNotice(N_("Playing %s"), r->mod);
+    } else {
+        presentNotice(N_("A mod that changes the game"));
+    }
     uint32_t h = 2166136261u;
     for (const char* p = text; *p; p++) {
         h = (h ^ (uint8_t)*p) * 16777619u;
@@ -265,21 +269,20 @@ static void noticeModifiedDisc(SDL_Window* window) {
     }
 }
 
-/* A cooked .iso as the game disc (cd/disc.c): its movies' sound is partly filled in. A corner note at every start,
- * with a modified disc's name when there is one (the corner's font is ASCII: F1's Current disc says it in the
- * player's language). */
+/* A cooked .iso as the game disc (cd/disc.c): its movies' sound is partly filled in. A notice at every start,
+ * with a modified disc's name when there is one (F1's Current disc says more). */
 static void noticeCookedDisc(void) {
-    char text[700], note[96]; /* the corner keeps 63 bytes of it */
+    char text[700];
     if (!cdDiscCooked()) {
         return;
     }
-    if (portDataNotice(text, sizeof text)) {
-        const PortDataReport* r = portDataReport();
-        snprintf(note, sizeof note, "%s (2048-byte ISO)", r->mod[0] ? r->mod : "A modified disc");
+    if (!portDataNotice(text, sizeof text)) {
+        presentNoticeWhy(N_("Movie sound is partly filled in"), N_("A 2048-byte ISO image"));
+    } else if (portDataReport()->mod[0]) {
+        presentNoticeWhy(N_("A 2048-byte ISO image"), N_("Playing %s"), portDataReport()->mod);
     } else {
-        snprintf(note, sizeof note, "2048-byte ISO: movie sound partly filled in");
+        presentNoticeWhy(N_("A 2048-byte ISO image"), N_("A mod that changes the game"));
     }
-    presentShowNote(note);
 }
 
 /* portable.txt's folder could not be made or written (system/settings.h userFolder): the usual save folder holds
@@ -290,7 +293,7 @@ static void noticeUserFolder(SDL_Window* window) {
     if (userFolderMode(why, sizeof why) != USER_FOLDER_PORTABLE_FAILED) {
         return;
     }
-    presentShowNote("Portable folder not usable");
+    presentNoticeWhy(N_("Settings and saves are in the usual folder"), N_("The portable folder cannot be used"));
     if (!envFlagOf(SDL_getenv("XG_HEADLESS"))) {
         char* used = userFolder();
         snprintf(text, sizeof text,

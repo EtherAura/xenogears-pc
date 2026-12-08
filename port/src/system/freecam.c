@@ -62,6 +62,7 @@
 #include "pc_wide.h"
 #include "gpu/gpu.h"
 #include "env.h"
+#include "l10n.h" /* N_: the notices (gpu.h presentNotice) */
 
 extern FieldBss_800AF880 fieldSceneState;
 extern FieldBss_800B2184 op9DVar1;
@@ -361,8 +362,9 @@ void pcFirstPersonWorldFrame(int leader, s16 facing, int moving, int followBeari
         return;
     }
     if (leader < 0 || (moving && !(look.active ? look.navigation : pcFirstPersonNavigation()))) {
-        if (toggle) presentShowNote(leader < 0 ? "First-person view needs player control on the world map" :
-                                                "First-person look needs a stationary player in control");
+        if (toggle) presentNoticeWhy(leader < 0 ? N_("Needs player control on the world map")
+                                                : N_("Stand still, with the player in control"),
+                                     N_("No first-person view now"));
         pcFirstPersonEnd();
         return;
     }
@@ -387,7 +389,7 @@ int pcFirstPersonView(VECTOR* eye, VECTOR* at, s16* spriteHeading, int playerCon
     look.toggle = 0;
     if (toggle && look.active) { pcFirstPersonEnd(); return 0; }
     if (toggle && firstPersonFixedRoom(field)) {
-        presentShowNote("First-person look unavailable in this room");
+        presentNoticeWhy(N_("Not in this room"), N_("No first-person view now"));
         return 0;
     }
     sFieldScriptEntity* e = fieldSceneState.m290_actorArray && actor >= 0 && actor < g_totalActors
@@ -399,8 +401,9 @@ int pcFirstPersonView(VECTOR* eye, VECTOR* at, s16* spriteHeading, int playerCon
          ((padButtonForScripts & 0xf000) || e->m30_stepVector.vx || e->m30_stepVector.vz ||
           (look.active && (e->m20_position.vx != look.feet.vx || e->m20_position.vy != look.feet.vy ||
                            e->m20_position.vz != look.feet.vz))))) {
-        if (toggle) presentShowNote(pcFirstPersonNavigation() ? "First-person view needs player control of the field camera" :
-                                                               "First-person look needs a stationary player in control");
+        if (toggle) presentNoticeWhy(pcFirstPersonNavigation() ? N_("Needs player control of the field camera")
+                                                               : N_("Stand still, with the player in control"),
+                                     N_("No first-person view now"));
         pcFirstPersonEnd();
         return 0;
     }

@@ -95,6 +95,7 @@
 #include "cd/cd.h"
 #include "common.h"
 #include "gpu/gpu.h"
+#include "l10n.h" /* N_: the notices (gpu.h presentNotice) */
 #include "mouse.h"
 #include "pc_camera.h"
 #include "rumble.h"
@@ -926,9 +927,13 @@ static void keyDown(SDL_Scancode key, SDL_Keymod mod) {
         /* The lid, but only while the game asks for a disc: a swap under the
          * running game breaks its next read (cd/swap.c). */
         int r = cdSwapRequest();
-        presentShowNote(r < 0    ? "Disc swap: only when the game asks for a disc"
-                        : r == 0 ? "Disc swap: no other disc image (set disc2 in the menu)"
-                                 : "Disc swapped");
+        if (r < 0) {
+            presentNoticeWhy(N_("Only when the game asks for a disc"), N_("No disc change now"));
+        } else if (r == 0) {
+            presentNoticeWhy(N_("Choose it in F1 > System > Discs and BIOS"), N_("No image of the other disc"));
+        } else {
+            presentNotice(N_("Disc swapped"));
+        }
         break;
     }
     case SDL_SCANCODE_F3:

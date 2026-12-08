@@ -40,6 +40,8 @@ int shaderPresetHotkey(int scancode, int mod) { return 0; }
 void quitNow(void) { exit(3); }
 int cdSwapRequest(void) { return 0; }
 void presentShowNote(const char* s) {}
+void presentNotice(const char* fmt, ...) {}
+void presentNoticeWhy(const char* why, const char* fmt, ...) {}
 void presentCycleAspect(void) {}
 void presentCycleScale(void) {}
 void hiresToggleUpscale(void) {}

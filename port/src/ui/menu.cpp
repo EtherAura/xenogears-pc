@@ -575,6 +575,66 @@ bool keyHeld[SDL_SCANCODE_COUNT]; // every key, from the events (open or not)
 static std::string netplayNotice;
 static Uint64 netplayNoticeUntil;
 static bool netplayNoticeModal;
+// Notices (gpu.h presentNotice) are this overlay's to draw while it can draw
+// the game's window (uiRecord); the open menu's frame draws them on a list of
+// their own, over everything.
+static bool noticeOwned;
+static ImDrawList* noticeList;
+
+// A notice (gpu.h presentNotice): the game's message window in the window's
+// top-left corner. It opens as the game's message boxes do (skin.h
+// frameWindow: from its middle, 32 game pixels wider and taller a frame, what
+// it holds two frames after it is whole) and closes the other way, its text
+// gone first; a frame is 1/60 s. Its reason, when it has one, is a second
+// line, smaller. Sizes in game pixels at the menu's whole-pixel unit.
+void drawNotice(ImDrawList* dl, int w, int h, const PresentNotice& n) {
+    ImFont* font = skin::dialogueFont();
+    if (font == nullptr || n.text[0] == '\0') return;
+    const double frameNs = 1e9 / 60;
+    // skin::box draws at the unit (setUnit, which also remakes the style): both as they were after.
+    float oldUnit = skin::unit();
+    ImGuiStyle oldStyle = ImGui::GetStyle();
+    float u = float(skin::unitFor(w, h));
+    skin::setUnit(u);
+    float size = 14 * u, whySize = 14 * std::max(1.0f, floorf(u * 3 / 4));
+    float wrap = std::max(32 * u, std::min(264 * u, w - 56 * u));
+    ImVec2 text = font->CalcTextSizeA(size, FLT_MAX, wrap, n.text);
+    ImVec2 why = n.why[0] ? font->CalcTextSizeA(whySize, FLT_MAX, wrap, n.why) : ImVec2(0, 0);
+    float gap = n.why[0] ? 2 * u : 0;
+    // On the game's pixel grid, as the netplay notice (drawNetplayNotice).
+    float boxW = ceilf((std::max(text.x, why.x) + 24 * u) / u) * u;
+    float boxH = ceilf((text.y + gap + why.y + 14 * u) / u) * u;
+    // Below the performance overlay's panel when it shows (present.c draws it in that corner).
+    ImVec2 min(16 * u, std::max(16 * u, ceilf((n.below + 16 * u) / u) * u));
+    float whole = std::max(boxW, boxH), k;
+    bool contents = false;
+    int64_t closing = int64_t(n.nowNs - n.postedNs) - int64_t(PRESENT_NOTICE_NS);
+    if (closing >= 0) {
+        k = whole - floorf(float(closing / frameNs) + 1) * 32 * u;
+    } else {
+        float frames = floorf(float((n.nowNs - n.openedNs) / frameNs));
+        k = (frames + 1) * 32 * u;
+        contents = frames >= ceilf(whole / (32 * u)) + 1;
+    }
+    if (k > 0) {
+        ImVec2 c(min.x + boxW * 0.5f, min.y + boxH * 0.5f);
+        ImVec2 half(floorf(std::min(boxW, k) * 0.5f / u) * u, floorf(std::min(boxH, k) * 0.5f / u) * u);
+        ImVec2 a(floorf(c.x / u) * u - half.x, floorf(c.y / u) * u - half.y), b(a.x + 2 * half.x, a.y + 2 * half.y);
+        if (k >= boxW && k >= boxH) a = min, b = ImVec2(min.x + boxW, min.y + boxH);
+        // Texel for texel, as drawNetplayNotice says why.
+        const ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+        if (pio.DrawCallback_SetSamplerNearest != nullptr) dl->AddCallback(pio.DrawCallback_SetSamplerNearest, nullptr);
+        skin::box(dl, a, b);
+        if (contents) {
+            ImVec2 at(min.x + 12 * u, min.y + 7 * u);
+            dl->AddText(font, size, at, IM_COL32_WHITE, n.text, nullptr, wrap);
+            if (n.why[0]) dl->AddText(font, whySize, ImVec2(at.x, at.y + text.y + gap), IM_COL32_WHITE, n.why, nullptr, wrap);
+        }
+        if (pio.DrawCallback_SetSamplerLinear != nullptr) dl->AddCallback(pio.DrawCallback_SetSamplerLinear, nullptr);
+    }
+    skin::setUnit(oldUnit);
+    ImGui::GetStyle() = oldStyle;
+}
 bool navDown[NAV_BUTTONS];        // what ImGui was last told
 
 int padButton(const char* name) {
@@ -2271,6 +2331,19 @@ void frame(SDL_Window* window) {
         pad->PopTexture();
         data->AddDrawList(pad);
     }
+    // A notice over the menu and the pad (a disc chosen, a shader preset's key).
+    PresentNotice notice;
+    if (noticeOwned && presentNoticeGet(&notice)) {
+        if (noticeList == nullptr) noticeList = IM_NEW(ImDrawList)(ImGui::GetDrawListSharedData());
+        ImDrawList* list = noticeList;
+        list->_ResetForNewFrame();
+        list->PushTexture(io.Fonts->TexRef);
+        list->PushClipRect(ImVec2(0, 0), io.DisplaySize, false);
+        drawNotice(list, int(io.DisplaySize.x), int(io.DisplaySize.y), notice);
+        list->PopClipRect();
+        list->PopTexture();
+        data->AddDrawList(list);
+    }
     data->TotalVtxCount = data->TotalIdxCount = 0;
     for (ImDrawList* list : data->CmdLists) {
         data->TotalVtxCount += list->VtxBuffer.Size; data->TotalIdxCount += list->IdxBuffer.Size;
@@ -2706,8 +2779,11 @@ bool OptionHelp::draw(const std::string& text, ImVec2 min, ImVec2 max, float u, 
     dl->PopClipRect();
     const ImGuiIO& io = ImGui::GetIO();
     const float descLeft = 12 * u, descRight = kMessageText * u;
-    const float lines = floorf((help.GetHeight() / u - kMessageText - 3) / 16 + 0.01f);
-    const float viewH = fmaxf(13.0f, lines * 16.0f - 3.0f) * u;
+    // As many whole lines as fit (textLines: a line and the gap below it, 16 game pixels at the
+    // font's 100%): at another font size a line cut by the view would show against the frame.
+    const float pitch = ImGui::GetTextLineHeightWithSpacing(), gap = ImGui::GetStyle().ItemSpacing.y;
+    const float lines = floorf((help.GetHeight() - (kMessageText + 3) * u) / pitch + 0.01f);
+    const float viewH = fmaxf(ImGui::GetFontSize(), lines * pitch - gap);
     ImGui::SetCursorScreenPos(ImVec2(help.Min.x + descLeft, help.Min.y + kMessageText * u));
     ImGui::SetNextWindowScroll(ImVec2(0.0f, scroll));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -3167,15 +3243,15 @@ static void ensurePipeline(VkFormat f) {
     st.pipelineFormat = f;
 }
 
-// Before the game starts (main.c), where the touch pad can show over it: the
-// menu's look read from the disc, ImGui's device objects and the overlay's
+// Before the game starts (main.c), where the touch pad or a notice
+// (drawNotice) can show over it: the menu's look read from the disc, ImGui's device objects and the overlay's
 // pipeline made, and the font atlas uploaded, all while the GPU is idle.
 // Left to the pad's first picture they cost that vblank 33-48 ms on the
 // Pixel (a Gear battle's start), most of it the atlas's upload, which waits
 // for the queue to go idle (imgui_impl_vulkan.cpp UpdateTexture) behind the
 // picture being drawn (xg-mrj.3.25).
 extern "C" void uiPrepare(void) {
-    if (touchMode() == 0) return;
+    if (touchMode() == 0 && SDL_getenv("XG_HEADLESS") != nullptr) return; // also the notices' (drawNotice)
     Uint64 from = SDL_GetTicksNS();
     if (!begin()) return;
     int format = gpuPresentFormat();
@@ -3194,7 +3270,7 @@ extern "C" void uiPrepare(void) {
         for (ImTextureData* tex : ImGui::GetPlatformIO().Textures)
             if (tex->Status != ImTextureStatus_OK) ImGui_ImplVulkan_UpdateTexture(tex);
     }
-    fprintf(stderr, "ui: ready before the game (the touch pad): %.1f ms\n", (double)(SDL_GetTicksNS() - from) * 1e-6);
+    fprintf(stderr, "ui: ready before the game (the touch pad, notices): %.1f ms\n", (double)(SDL_GetTicksNS() - from) * 1e-6);
 }
 
 extern "C" void uiNetplayNotice(const char* text, int wait) {
@@ -3251,13 +3327,27 @@ static void drawNetplayNotice(ImDrawList* dl, int w, int h) {
 
 extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture) {
     const bool notice = !netplayNotice.empty() && (netplayNoticeModal || SDL_GetTicks() < netplayNoticeUntil);
+    // The notices are ours while the game's look is here: present.c leaves
+    // its bitmap line out of the pictures after this one (the picture where
+    // they change hands shows the bitmap alone, never both). Not ready yet
+    // (uiPrepare skipped): made ready for the next, once.
+    static bool tried;
+    if (!st.ready && !tried && SDL_getenv("XG_HEADLESS") == nullptr && presentNoticeGet(nullptr)) {
+        tried = true;
+        begin();
+    }
+    bool owned = noticeOwned;
+    noticeOwned = st.ready && st.vkReady && skin::native();
+    presentNoticeDrawer(noticeOwned);
+    PresentNotice shown;
+    const bool gameNotice = owned && noticeOwned && presentNoticeGet(&shown);
     if (!st.open || notice) {
         // Over the game: a movie's captions, Perfect Works' movie subtitles (pwsubs.cpp), the touch pad
-        // (touchpad.cpp).
+        // (touchpad.cpp), a notice.
         const char* text = picture ? regionalSubtitle() : nullptr;
         bool pad = touchShown() != 0;
         bool pwSubs = pwSubsShown(picture);
-        if ((!text && !pad && !notice && !pwSubs) || !begin()) return;
+        if ((!text && !pad && !notice && !pwSubs && !gameNotice) || !begin()) return;
         if (!skin::native()) text = nullptr;
         // Zoom may put the movie's edges outside the presentation target.
         // Captions belong to the visible picture, including after a resize.
@@ -3269,7 +3359,7 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
             visibleWidth=visibleMax.x-visibleMin.x, visibleHeight=visibleMax.y-visibleMin.y;
             if (visibleWidth<16 || visibleHeight<24) text = nullptr;
         }
-        if (!text && !pad && !notice && !pwSubs) return;
+        if (!text && !pad && !notice && !pwSubs && !gameNotice) return;
         ImGui_ImplVulkan_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGuiIO& io = ImGui::GetIO();
@@ -3281,6 +3371,7 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
         if (text) skin::caption(overlay, text, visibleMin, visibleMax);
         if (pad) touchpadDraw(overlay, float(w), float(h));
         if (notice) drawNetplayNotice(overlay, w, h);
+        if (gameNotice) drawNotice(overlay, w, h, shown);
         ImGui::Render();
     } else if (!st.rendered || !st.vkReady) return;
     ImDrawData* dd = ImGui::GetDrawData();
@@ -3301,6 +3392,10 @@ extern "C" void uiVulkanShutdown(void) {
     projectedLists.clear();
     if (touchPadList != nullptr) IM_DELETE(touchPadList); // registered with the context's shared data
     touchPadList = nullptr;
+    if (noticeList != nullptr) IM_DELETE(noticeList);
+    noticeList = nullptr;
+    noticeOwned = false;
+    presentNoticeDrawer(0);
     dim::shutdown();
     if (st.vkReady) {
         ImGui_ImplVulkan_Shutdown();

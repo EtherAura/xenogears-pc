@@ -46,6 +46,7 @@
 #include "verify.h"
 #include "system/hw.h"
 #include "system/settings.h"
+#include "system/l10n.h" /* N_: the notice (presentNotice) */
 #include "../system/savestate.h"
 #ifndef __ANDROID__
 #include "setup.h"
@@ -64,8 +65,8 @@ int cdSwapOpenPlaylist(const CdPlaylist* pair, int (*openDisc)(const char*)) {
 #define AUTO_POLLS 4 /* the game polls every 1 to 3 vblanks: 4 polls are 70-200 ms */
 #define MAX_PATH_LEN 4096
 
-/* gpu/present.c: the corner note (weak: the cd tests link this file without it). */
-void presentShowNote(const char* text) __attribute__((weak));
+/* gpu/present.c: a notice (gpu.h; weak: the cd tests link this file without it). */
+void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 2)));
 
 static char paths[2][MAX_PATH_LEN]; /* [0] the disc in the drive, [1] the other one ("" if none) */
 static int numbers[2]; /* their disc numbers (1, 2; 0 unknown) */
@@ -272,8 +273,12 @@ static void swapEvent(void* arg) {
         settled = missing = 1;
         return;
     }
-    if (presentShowNote != NULL) {
-        presentShowNote(numbers[0] == 2 ? "Disc 2 is in" : numbers[0] == 1 ? "Disc 1 is in" : "The other disc is in");
+    if (presentNotice != NULL) {
+        if (numbers[0] == 1 || numbers[0] == 2) {
+            presentNotice(N_("Disc %d is in"), numbers[0]);
+        } else {
+            presentNotice(N_("The other disc is in"));
+        }
     }
 }
 HW_EVENT_HANDLER(swapEvent)

@@ -4,6 +4,7 @@
 #include "skin.h"
 
 #include <algorithm>
+#include <vector>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -105,11 +106,12 @@ ImFontAtlasRectId addPicture(const uint32_t* rgba, int w, int h) {
 
 // ---- the game's font as an ImGui font --------------------------------------------------
 
-// Its glyphs drawn at a whole number of pixels per game pixel: the size asked
-// for in pixels over the game's 13-row line. A whole number but for the
-// menu's percentage scale (scalePercent): then each glyph is drawn at that
-// scale into whole pixels (some game pixels one window pixel wider than
-// others), so the letters keep the menu's proportions.
+// Its glyphs drawn at a number of pixels per game pixel: the size asked for in
+// pixels over the game's 13-row line. A whole number but for the menu's
+// percentages (scalePercent, fontScalePercent: 85 by default): then every game
+// pixel is that many window pixels wide, the window pixel where two meet
+// covered by each by its share (fontLoadGlyph), so no letter has some of its
+// game pixels a window pixel wider than others.
 float glyphScale(ImFontConfig* src, ImFontBaked* baked, float* density) {
     *density = src->RasterizerDensity * baked->RasterizerDensity;
     float k = baked->Size * *density / LINE;
@@ -164,13 +166,16 @@ bool fontLoadGlyph(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, vo
     }
     float density;
     float k = glyphScale(src, baked, &density);
+    // Whole pixels from one letter to the next (at a fraction of a pixel per game pixel too), so each
+    // starts on a pixel where its picture begins and the gaps between letters are alike.
+    float advancePixels = roundf(advance * k);
     if (outAdvance != nullptr) {
-        *outAdvance = advance * k / density;
+        *outAdvance = advancePixels / density;
         return true;
     }
     out->Codepoint = c;
     out->Colored = button;
-    out->AdvanceX = advance * k / density;
+    out->AdvanceX = advancePixels / density;
     bool visible = false;
     for (int y = 0; y < 13; y++) {
         for (int x = 0; x < 14; x++) {
@@ -188,14 +193,63 @@ bool fontLoadGlyph(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, vo
     ImTextureRect* r = ImFontAtlasPackGetRect(atlas, id);
     ImVector<uint32_t> pixels;
     pixels.resize(w * h);
-    for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-            int ty = std::min(12, (int)(y / k)), tx = std::min(13, (int)(x / k));
-            uint8_t v = px[ty][tx];
-            int palette = src->FontLoaderFlags & 1;
-            if (fallback) pixels[y * w + x] = v == 1 ? IM_COL32_WHITE : 0;
-            else if (button) pixels[y * w + x] = icon[ty][tx];
-            else pixels[y * w + x] = v == 1 ? st.textBody[palette] : v == 2 ? st.textOutline[palette] : 0;
+    const int palette = src->FontLoaderFlags & 1;
+    auto texel = [&](int ty, int tx) -> uint32_t {
+        uint8_t v = px[ty][tx];
+        if (fallback) return v == 1 ? IM_COL32_WHITE : 0;
+        if (button) return icon[ty][tx];
+        return v == 1 ? st.textBody[palette] : v == 2 ? st.textOutline[palette] : 0;
+    };
+    if (k == roundf(k)) {
+        // A whole number of pixels per game pixel: each its block.
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                pixels[y * w + x] = texel(std::min(12, (int)(y / k)), std::min(13, (int)(x / k)));
+            }
+        }
+    } else {
+        // Every game pixel k pixels across and down: a pixel takes the game pixels it covers, each by
+        // the part of it that one covers (k > 1: two at most each way), their colours weighed by
+        // their opacity. Along an edge of the letter the part covered shows as the pixel's opacity.
+        struct Span {
+            int n, at[3];
+            float part[3];
+        };
+        auto spans = [k](int p, int texels) {
+            Span s{};
+            float a = p / k, b = (p + 1) / k;
+            for (int t = (int)a; t < texels && t < b && s.n < 3; t++) {
+                float part = (fminf(b, (float)(t + 1)) - fmaxf(a, (float)t)) * k;
+                if (part <= 0.0f) continue;
+                s.at[s.n] = t;
+                s.part[s.n++] = part;
+            }
+            return s;
+        };
+        std::vector<Span> across(w);
+        for (int x = 0; x < w; x++) across[x] = spans(x, 14);
+        for (int y = 0; y < h; y++) {
+            Span down = spans(y, 13);
+            for (int x = 0; x < w; x++) {
+                float sum[4] = {};
+                for (int i = 0; i < down.n; i++) {
+                    for (int j = 0; j < across[x].n; j++) {
+                        uint32_t c = texel(down.at[i], across[x].at[j]);
+                        float a = (float)((c >> IM_COL32_A_SHIFT) & 0xFF) * down.part[i] * across[x].part[j];
+                        sum[0] += (float)((c >> IM_COL32_R_SHIFT) & 0xFF) * a;
+                        sum[1] += (float)((c >> IM_COL32_G_SHIFT) & 0xFF) * a;
+                        sum[2] += (float)((c >> IM_COL32_B_SHIFT) & 0xFF) * a;
+                        sum[3] += a;
+                    }
+                }
+                if (sum[3] <= 0.0f) {
+                    pixels[y * w + x] = 0;
+                    continue;
+                }
+                auto channel = [](float v) { return (ImU32)std::min(255.0f, roundf(v)); };
+                pixels[y * w + x] = IM_COL32(channel(sum[0] / sum[3]), channel(sum[1] / sum[3]),
+                                             channel(sum[2] / sum[3]), channel(sum[3]));
+            }
         }
     }
     // The picture starts at the pen (its first column is the outline).
@@ -563,7 +617,7 @@ int fontScalePercent() {
     if (!described) {
         described = true;
         settingsDescribe("menu_font_scale", "menu_font_scale: the settings menu's font size in percent (75 to 150, "
-                                            "default 100)");
+                                            "default 85)");
     }
     int p = settingsInt("menu_font_scale", FONT_SCALE_DEFAULT);
     return p < FONT_SCALE_MIN ? FONT_SCALE_MIN : p > FONT_SCALE_MAX ? FONT_SCALE_MAX : p;
@@ -1083,10 +1137,34 @@ float valueWidth() {
     return avail > 0.0f && avail < want ? avail : want;
 }
 
+// A dropdown's list longer than it shows scrolls a whole row at a time, as the game's lists do: the
+// scroll its window's Begin is about to take (the cursor's row brought into view, the wheel, the
+// scroll bar) rounded to a row, so no row stands half in view against the frame (its inside clips
+// one: beginCombo). Not on the frame it opens on (its size and scroll are not its own yet).
+static void wholeRows(ImGuiWindow* list, float pitch) {
+    if (list == nullptr || !list->WasActive || pitch <= 0.0f) return;
+    float next = list->Scroll.y;
+    if (list->ScrollTarget.y < FLT_MAX) {
+        float deco = list->DecoOuterSizeY1 + list->DecoInnerSizeY1 + list->DecoOuterSizeY2;
+        next = list->ScrollTarget.y - list->ScrollTargetCenterRatio.y * (list->SizeFull.y - deco);
+    }
+    float rows = fmaxf(0.0f, roundf(next / pitch) * pitch);
+    if (rows == list->Scroll.y && list->ScrollTarget.y == FLT_MAX) return;
+    list->ScrollTarget.y = rows; // (Begin keeps it within the list)
+    list->ScrollTargetCenterRatio.y = 0.0f;
+    list->ScrollTargetEdgeSnapDist.y = 0.0f;
+}
+
 bool beginCombo(const char* id, const char* preview, ImGuiComboFlags flags, float width) {
     float w = IM_TRUNC(width > 0.0f ? width : valueWidth());
     ImGui::SetNextItemWidth(w);
     ImGuiWindow* win = ImGui::GetCurrentWindow();
+    if (ImGui::IsPopupOpen(ImHashStr("##ComboPopup", 0, win->GetID(id)), ImGuiPopupFlags_None)) {
+        // Its list open: ImGui's window for a dropdown at this depth (BeginCombo's ids and names).
+        char name[16];
+        ImFormatString(name, IM_COUNTOF(name), "##Combo_%02d", GImGui->BeginComboDepth);
+        wholeRows(ImGui::FindWindowByName(name), ImGui::GetTextLineHeightWithSpacing());
+    }
     bool skip = win->SkipItems;
     ImVec2 pos = win->DC.CursorPos;
     ImDrawList* dl = win->DrawList;
@@ -1129,6 +1207,14 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags flags, floa
     }
     if (open) {
         frameWindow();
+        // Its rows inside the frame: ImGui clips a window's contents at its edges, where the
+        // frame's line is, so a row scrolled partly in would show over it (the padding above and
+        // below the rows). Half a row gap each side: a whole row's outline stays.
+        ImGuiWindow* list = ImGui::GetCurrentWindow();
+        float gap = ImGui::GetStyle().ItemSpacing.y * 0.5f;
+        ImGui::PushClipRect(ImVec2(list->InnerClipRect.Min.x, list->InnerRect.Min.y + list->WindowPadding.y - gap),
+                            ImVec2(list->InnerClipRect.Max.x, list->InnerRect.Max.y - list->WindowPadding.y + gap),
+                            true);
         ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
         ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
         ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
@@ -1138,6 +1224,7 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags flags, floa
 
 void endCombo() {
     ImGui::PopStyleColor(3);
+    ImGui::PopClipRect();
     ImGui::EndCombo();
 }
 

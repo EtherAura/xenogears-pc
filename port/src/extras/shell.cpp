@@ -135,6 +135,8 @@ HomeGroup homeGroup(const HomeEntry& entry) {
     return HomeGroup::Reference;
 }
 
+const char* const bookmarksGroup = N_("Bookmarks"); // the home's category of bookmarks, after the groups
+
 const char* homeGroupName(HomeGroup group) {
     switch (group) {
     case HomeGroup::Battle: return N_("Battle modes");
@@ -180,6 +182,11 @@ struct State {
     bool scriptStick = false;
     menu::OptionHelp homeHelp;
     bool homeFocus = false;
+    // The home is a category page (drawHomeRows): the category a viewer was opened from, open again
+    // when it closes; the row the cursor goes back to there (an entry's id, a bookmark's key); and in
+    // Bookmarks, the bookmark whose page is open (its key; empty: their list).
+    std::string homeCategory, homeReturn, homeBookmark;
+    bool bookmarkFromPage = false; // the bookmark queued was opened from its page (dispatchBookmark)
     const Viewer* viewer; // the open one, null: home
     char status[256];
     char statusLog[256]; // the same in English, for the logs (ui/l10n.h)
@@ -345,6 +352,17 @@ void closeViewer() {
     st.homeFocus = true;
 }
 
+// Back on the home screen from a viewer: in the category it was opened from (the arena's modes use
+// the section's submenu as their own meanwhile), the cursor on its row.
+void closeToHome() {
+    closeViewer();
+    if (st.homeCategory.empty()) return;
+    menu::opt::openCategory(menu::EXTRAS, st.homeCategory.c_str());
+    // The home's own focus (drawHome) puts the cursor there: the screen's reset to its first item
+    // (resetViewerNav) would win over it.
+    st.navReset = false;
+}
+
 bool openViewer(const char* id) {
     if (strcmp(id, "online-play") == 0) id = "versus-battle"; // older script and startup entries
     ViewerTarget target = visualTarget({id, {}});
@@ -355,6 +373,10 @@ bool openViewer(const char* id) {
                 return false;
             }
             closeViewer();
+            // Not from the home's rows (a script, XG_EXTRAS_OPEN): it closes to the home's list.
+            st.homeCategory.clear();
+            st.homeReturn.clear();
+            st.homeBookmark.clear();
             navigationHost.open(target.viewer);
             st.navigation.root(target.viewer);
             for (const auto& command : target.commands) navigationHost.command(command);
@@ -400,6 +422,8 @@ void queueBookmark(size_t index) {
 void dispatchBookmark() {
     if (!st.bookmarkOpen) return;
     st.bookmarkOpen = false;
+    const bool fromPage = st.bookmarkFromPage;
+    st.bookmarkFromPage = false;
     Bookmark b = st.bookmarkTarget;
     if (!validBookmark(b) || !findViewer(visualTarget(b.target).viewer)) { error("Invalid bookmark target"); return; }
     if (!sourceAvailable(b, b.image)) return; // Keep the complete current navigation chain on failure.
@@ -407,9 +431,13 @@ void dispatchBookmark() {
     // viewer or the Models/Animations alias, outside any viewer callback.
     ViewerTarget target = visualTarget(b.target);
     openViewer(target.viewer.c_str());
+    if (fromPage) { // (Back returns to its page)
+        st.homeCategory = bookmarksGroup;
+        st.homeBookmark = st.homeReturn = b.key();
+    }
     for (const auto& c : target.commands) {
         if (!navigationHost.command(c)) {
-            closeViewer(); error("Cannot restore %s: %s %s", b.label.c_str(), c.name.c_str(), c.argument.c_str()); return;
+            closeToHome(); error("Cannot restore %s: %s %s", b.label.c_str(), c.name.c_str(), c.argument.c_str()); return;
         }
     }
     status("Opened bookmark: %s", b.label.c_str());
@@ -461,7 +489,13 @@ void bookmarkScript(const char* arg) {
 void viewerBack() {
     if (st.navigation.pending()) return;
     if (st.viewer == nullptr) {
-        if (menu::opt::popSubmenu(menu::EXTRAS)) {
+        if (!st.homeBookmark.empty()) {
+            // A bookmark's page: back to the Bookmarks category's list, on its row.
+            st.homeReturn = st.homeBookmark;
+            st.homeBookmark.clear();
+            st.homeHelp = {};
+            st.homeFocus = true;
+        } else if (menu::opt::popSubmenu(menu::EXTRAS)) {
             st.homeHelp = {};
             st.homeFocus = true;
         } else {
@@ -470,7 +504,7 @@ void viewerBack() {
         return;
     }
     if (st.viewer->back != nullptr && st.viewer->back()) return;
-    if (!st.navigation.back()) closeViewer();
+    if (!st.navigation.back()) closeToHome();
 }
 
 // ---- XG_EXTRAS_SCRIPT -------------------------------------------------------------------------
@@ -626,7 +660,7 @@ void runStep(Step& s) {
     } else if (strcmp(s.cmd, "open") == 0) {
         openViewer(s.arg);
     } else if (strcmp(s.cmd, "home") == 0) {
-        closeViewer();
+        closeToHome();
     } else if (strcmp(s.cmd, "bookmark") == 0) {
         bookmarkScript(s.arg);
     } else if (strcmp(s.cmd, "back") == 0) {
@@ -992,7 +1026,10 @@ void drawBookmark(size_t index) {
     }
 
     menu::opt::row(N_("Open bookmark"));
-    if (ImGui::Button(tr("Open"))) queueBookmark(index);
+    if (ImGui::Button(tr("Open"))) {
+        queueBookmark(index);
+        st.bookmarkFromPage = true;
+    }
     menu::hint("%s  %s disc %d", b.target.viewer.c_str(), b.region.c_str(), b.disc);
     menu::hint("%s", b.boot.c_str());
 
@@ -1045,47 +1082,102 @@ void drawBookmark(size_t index) {
     }
 }
 
+// The Bookmarks category is the one open (the home's submenu).
+bool bookmarksOpen() {
+    const char* open = menu::opt::submenuTitle(menu::EXTRAS);
+    return open != nullptr && !strcmp(open, tr(bookmarksGroup));
+}
+
+// A row's "Open  >" (as a submenu's row reads), the cursor put on it when the home comes back to it
+// (`key`: st.homeReturn).
+bool openRow(const char* key) {
+    ImGui::PushID(key);
+    if (st.homeReturn == key) {
+        ImGui::SetKeyboardFocusHere();
+        st.homeReturn.clear();
+    }
+    std::string action = std::string(tr("Open")) + "  >";
+    bool chosen = skin::selectable(action.c_str(), false, 0, ImGui::CalcTextSize(action.c_str()));
+    ImGui::PopID();
+    return chosen;
+}
+
+// The home: a category page, as the settings tabs are (options.h categories()): its groups two to a
+// row, as the game's Items window lists items, the one chosen showing its rows alone, its name the
+// pane's title. In Bookmarks a bookmark's row opens its page (a category holds no submenus).
 void drawHomeRows() {
     const char* chosen = nullptr;
+    const char* chosenGroup = nullptr;
+    std::string chosenBookmark;
+    if (!bookmarksOpen()) st.homeBookmark.clear();
     menu::opt::beginPage("extras-home", menu::EXTRAS);
-    if (menu::opt::atRoot()) {
-        const auto list = homeEntries();
-        for (size_t i = 0; i < list.size(); ++i) {
-            const HomeEntry& entry = list[i];
-            HomeGroup group = homeGroup(entry);
-            if (i == 0 || group != homeGroup(list[i - 1])) menu::opt::group(homeGroupName(group));
-            if (!menu::opt::row(entry.name)) continue;
-            ImGui::BeginDisabled(entry.viewer == nullptr);
-            ImGui::PushID(entry.id);
-            std::string action = std::string(tr("Open")) + "  >";
-            if (skin::selectable(action.c_str(), false, 0, ImGui::CalcTextSize(action.c_str()))) chosen = entry.id;
-            ImGui::PopID();
-            ImGui::EndDisabled();
-            menu::hint("%s", tr(entry.blurb));
-            if (entry.viewer == nullptr) menu::hint("Coming in a later phase.");
+    menu::opt::categories();
+    const auto list = homeEntries();
+    for (size_t i = 0; i < list.size(); ++i) {
+        const HomeEntry& entry = list[i];
+        HomeGroup group = homeGroup(entry);
+        if (i == 0 || group != homeGroup(list[i - 1])) menu::opt::group(homeGroupName(group));
+        if (!menu::opt::row(entry.name)) continue;
+        ImGui::BeginDisabled(entry.viewer == nullptr);
+        if (openRow(entry.id)) {
+            chosen = entry.id;
+            chosenGroup = homeGroupName(group);
         }
+        ImGui::EndDisabled();
+        menu::hint("%s", tr(entry.blurb));
+        if (entry.viewer == nullptr) menu::hint("Coming in a later phase.");
     }
     const auto& items = bookmarks().items();
-    if (!items.empty() && menu::opt::atRoot()) menu::opt::group(N_("Bookmarks"));
-    for (size_t i = 0; i < items.size(); ++i) {
-        const std::string key = items[i].key();
-        if (menu::opt::beginSubmenu(key.c_str(), items[i].label.c_str())) {
-            drawBookmark(i);
-            menu::opt::endSubmenu();
-            break;
+    if (!items.empty()) menu::opt::group(bookmarksGroup);
+    size_t page = items.size();
+    for (size_t i = 0; i < items.size() && !st.homeBookmark.empty(); ++i) {
+        if (items[i].key() == st.homeBookmark) page = i;
+    }
+    if (page < items.size()) {
+        drawBookmark(page);
+    } else {
+        st.homeBookmark.clear();
+        for (size_t i = 0; i < items.size(); ++i) {
+            const Bookmark& b = items[i];
+            if (!menu::opt::row(b.label.c_str())) continue;
+            if (openRow(b.key().c_str())) chosenBookmark = b.key();
+            menu::hint("%s  %s disc %d", b.target.viewer.c_str(), b.region.c_str(), b.disc);
         }
     }
     menu::opt::endPage();
     if (chosen) {
         sound(2);
-        openViewer(chosen);
+        if (openViewer(chosen)) {
+            st.homeCategory = chosenGroup;
+            st.homeReturn = chosen;
+        }
+    } else if (!chosenBookmark.empty()) {
+        sound(2);
+        st.homeBookmark = chosenBookmark;
+        st.homeHelp = {};
+        st.homeFocus = true;
     }
 }
 
 void drawHome(const Area& area) {
+    // Inside a category: L2/R2 and Ctrl+Up/Down open the one before or after it (as the settings tabs').
+    if (menu::opt::inCategory(menu::EXTRAS) && viewerShortcuts()) {
+        const bool ctrl = ImGui::GetIO().KeyCtrl;
+        int step = (int)(ImGui::IsKeyPressed(ImGuiKey_GamepadR2) || (ctrl && ImGui::IsKeyPressed(ImGuiKey_DownArrow))) -
+                   (int)(ImGui::IsKeyPressed(ImGuiKey_GamepadL2) || (ctrl && ImGui::IsKeyPressed(ImGuiKey_UpArrow)));
+        if (step != 0 && menu::opt::stepCategory(menu::EXTRAS, step)) {
+            sound(1);
+            st.homeBookmark.clear();
+        }
+    }
     const bool focus = st.homeFocus;
     st.homeFocus = false;
-    drawOptions(area, "##home", st.homeHelp, drawHomeRows, menu::opt::submenuTitle(menu::EXTRAS), focus);
+    const char* category = menu::opt::submenuTitle(menu::EXTRAS);
+    std::string title = category != nullptr ? category : "";
+    for (const Bookmark& b : bookmarks().items()) {
+        if (!st.homeBookmark.empty() && b.key() == st.homeBookmark) title = b.label; // a bookmark's page
+    }
+    drawOptions(area, "##home", st.homeHelp, drawHomeRows, title.empty() ? nullptr : title.c_str(), focus);
     if (menu::opt::takeSubmenuEnter()) {
         st.homeHelp = {};
         st.homeFocus = true;
@@ -1461,6 +1553,9 @@ bool run(bool fromMenu) {
     st.escapeFree = false;
     st.lastNav = 0;
     menu::opt::clearSubmenu(menu::EXTRAS);
+    st.homeCategory.clear();
+    st.homeReturn.clear();
+    st.homeBookmark.clear();
     st.homeHelp = {};
     st.homeFocus = true;
     resetViewerNav();

@@ -153,23 +153,33 @@ int otherDiscsBeside(const char* startingImage) {
     return mask;
 }
 
-// The disc's own text, by its name: a translation's when its discs start the game (or are chosen to, in the setup
-// wizard: `startingImage`), else the release's language (`release`).
+// A translation's language (its caption track's code) by its own name, as Interface language and Caption language
+// list it ("Deutsch"); the translation's name (`mod`) for a language the menu has no catalog in.
+std::string translationLanguage(const std::string& code, const std::string& mod) {
+    if (code == "en") return tr("English");
+    for (int i = 0; i < l10nLanguageCount(); i++)
+        if (code == l10nLanguageCode(i)) return l10nLanguageName(i);
+    return mod;
+}
+
+// The disc's own text, by its language: a translation's when its discs start the game (or are chosen to, in the
+// setup wizard: `startingImage`), else the release's (`release`).
 std::string discTextName(const char* startingImage, const char* release) {
     if (startingImage != nullptr) {
-        static std::string path, name;
+        static std::string path, code, mod;
         if (path != startingImage) {
             path = startingImage;
             CdImageInfo info;
             char why[256];
-            name = cdVerifyImage(startingImage, &info, why, sizeof why) && info.mod != nullptr && info.language != nullptr
-                       ? info.mod
-                       : "";
+            bool known = cdVerifyImage(startingImage, &info, why, sizeof why) && info.mod != nullptr &&
+                         info.language != nullptr;
+            code = known ? info.language : "";
+            mod = known ? info.mod : "";
         }
-        return name.empty() ? release : name;
+        return code.empty() ? release : translationLanguage(code, mod);
     }
     const PortDataReport* r = portDataReport();
-    return r->language[0] && r->mod[0] ? r->mod : release;
+    return r->language[0] && r->mod[0] ? translationLanguage(r->language, r->mod) : release;
 }
 
 // In the setup wizard (`startingImage`: the image the game will start from) the row has no keys, the other

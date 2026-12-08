@@ -221,6 +221,11 @@ int main() {
     skin::setFontScalePercent(250);
     EXPECT(skin::fontScalePercent() == skin::FONT_SCALE_MAX);
     skin::setFontScalePercent(skin::FONT_SCALE_DEFAULT);
+    EXPECT(skin::fontScalePercent() == 85);
+    skin::setUnit(4.0f);
+    EXPECTF(std::fabs(ImGui::GetStyle().FontSizeBase - 13.0f * 4.0f * 0.85f) < 0.01f,
+            "got %.2f", ImGui::GetStyle().FontSizeBase);
+    skin::setFontScalePercent(100);
     skin::setUnit(4.0f);
     EXPECTF(std::fabs(ImGui::GetStyle().FontSizeBase - 13.0f * 4.0f) < 0.01f,
             "got %.2f", ImGui::GetStyle().FontSizeBase);

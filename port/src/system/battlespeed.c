@@ -59,8 +59,11 @@
 #include "system.h"
 #include "pc_host.h"
 #include "env.h"
+#include "l10n.h" /* N_: the notices */
 
-void presentShowNote(const char* text) __attribute__((weak)); /* gpu/present.c */
+/* gpu/present.c: a notice (gpu.h; weak: battlespeedtest links this file without it). */
+void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 2)));
+void presentNoticeWhy(const char* why, const char* fmt, ...) __attribute__((weak, format(printf, 2, 3)));
 /* fieldspeed.c: the field's and the world map's factor, and its part of a
  * state (weak: battlespeedtest links this file without it). */
 extern int fieldSpeedChosen(void) __attribute__((weak));
@@ -138,10 +141,8 @@ static int storyBattle(void) {
 }
 
 static void storyNote(void) {
-    if (presentShowNote) {
-        char text[48];
-        snprintf(text, sizeof text, "Battle speed %dx (story battle)", story.speed > 1 ? story.speed : 1);
-        presentShowNote(text);
+    if (presentNoticeWhy) {
+        presentNoticeWhy(N_("This story battle only"), N_("Battle speed %dx"), story.speed > 1 ? story.speed : 1);
     }
 }
 
@@ -282,7 +283,7 @@ int battleSpeedStep(void) {
         return 0;
     }
     if (netplayActive()) {
-        if (presentShowNote) presentShowNote("Battle speed: 1x online");
+        if (presentNoticeWhy) presentNoticeWhy(N_("Online play stays at 1x"), N_("Battle speed %dx"), 1);
         return 1;
     }
     if (storyBattle()) {
@@ -297,10 +298,8 @@ int battleSpeedStep(void) {
     battleSpeedSetChosen(next);
     story.speed = next; /* (XG_BATTLE_SPEED's hold ends with this write: a scripted battle goes on from here) */
     story.noted = 1;
-    if (presentShowNote) {
-        char text[48];
-        snprintf(text, sizeof text, "Battle speed %dx", next);
-        presentShowNote(text);
+    if (presentNotice) {
+        presentNotice(N_("Battle speed %dx"), next);
     }
     return 1;
 }

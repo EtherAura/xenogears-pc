@@ -131,6 +131,9 @@ bool inSubmenu(int section);     // true when section currently has a submenu op
 const char* submenuTitle(int section); // translated title of active submenu, or nullptr
 bool popSubmenu(int section);    // leave active submenu back to section root; true if one was open
 void clearSubmenu(int section);  // reset section back to root (e.g. on section switch)
+// Open a category of a category page again by its id (its group's heading, N_() text), as choosing it
+// does but with the caller placing the cursor (the Extras home, back from a viewer opened in it).
+void openCategory(int section, const char* id);
 bool takeSubmenuEnter();         // true once after entering a submenu (menu.cpp scrolls & focuses)
 // Content of a page that is not a setting's row: its table closed; true when
 // it is to be drawn (never in the Search page's results, nor while indexing,

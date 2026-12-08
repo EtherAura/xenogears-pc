@@ -3544,7 +3544,8 @@ bool discAskPut(const char* path) {
         return false;
     }
     fprintf(stderr, "ui: disc question: %s went in\n", shownPath(path));
-    presentShowNote(disc == 2 ? "Disc 2 is in" : disc == 1 ? "Disc 1 is in" : "The other disc is in");
+    if (disc == 1 || disc == 2) presentNotice(N_("Disc %d is in"), disc);
+    else presentNotice(N_("The other disc is in"));
     return true;
 }
 

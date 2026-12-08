@@ -18,8 +18,10 @@ catalogs (port/src/ui/lang/*.po, embedded) and the player's own
 
 Where: every directory under port/src one of whose sources includes ui/l10n.h
 (ui/, extras/, gpu/ ...; not the tests' folders), all of its .c, .cpp and .h
-files: a status string of port C marked N_() there (gpu/hires.c) is found as
-the menu's own are.
+files: a status string of port C marked N_() there (gpu/hires.c, the notices
+of system/ and update/: gpu.h presentNotice) is found as the menu's own are.
+Outside ui/ and extras/ only tr(), l10nText() and N_() count: a function there
+named as one of the menu's helpers is something else (netplay.c's status()).
 
 What is extracted: string literals passed to tr() and N_() (l10n.h), and to
 the helpers that translate their own text (KEYWORDS: the settings menu's
@@ -120,6 +122,12 @@ KEYWORDS = {
     "layer": (1,),  # the map viewer's layer boxes (maps.cpp)
     "worldLayer": (1,),
 }
+
+# Outside the menu's and the extras' folders a function named as one of their
+# helpers is something else (system/netplay.c's status() lines for a script):
+# there only the marks themselves count.
+MARKS = ("tr", "l10nText", "N_")
+HELPER_DIRS = ("port/src/ui/", "port/src/extras/")
 
 # `TYPE name = { ... }`: the fields (from 1) that are text (viewer.h's Viewer:
 # its name and blurb).
@@ -318,6 +326,7 @@ def extract(files: list[Path] | None = None) -> dict[str, list[str]]:
         toks = fold_contexts(list(tokens(text)))
         tables = arrays(toks)
         rel = path.relative_to(ROOT).as_posix()
+        helpers = rel.startswith(HELPER_DIRS)
 
         def add(msgid: str):
             msgid = strip_id(msgid)
@@ -341,7 +350,8 @@ def extract(files: list[Path] | None = None) -> dict[str, list[str]]:
                         text = toks[j][1] if text is None else text + toks[j][1]
                     j += 1
                 continue
-            if kind != "id" or value not in KEYWORDS or k + 1 >= len(toks) or toks[k + 1] != ("p", "("):
+            if (kind != "id" or value not in KEYWORDS or (not helpers and value not in MARKS) or k + 1 >= len(toks)
+                    or toks[k + 1] != ("p", "(")):
                 continue
             want = KEYWORDS[value]
             depth, arg, j, begin = 0, 1, k + 2, k + 2

@@ -285,10 +285,8 @@ void choose(int i, bool note) {
     shaderChainEdit(0);
     bool ok = shaderChainSetPath(p.path.c_str()) != 0;
     if (note) {
-        char text[160];
-        snprintf(text, sizeof(text), ok ? "Shader %d/%d: %s" : "Shader %d/%d failed: %s", i + 1,
-                 (int)lib.presets.size(), p.name.c_str());
-        presentShowNote(text);
+        if (ok) presentNotice(N_("Shader: %s\n%d of %d"), p.name.c_str(), i + 1, (int)lib.presets.size());
+        else presentNoticeWhy(N_("It did not start"), N_("Shader: %s"), p.name.c_str());
     }
 }
 
@@ -952,13 +950,14 @@ extern "C" int shaderPresetHotkey(int scancode, int mod) {
         return 0;
     }
     if (!shaderChainAvailable()) {
-        presentShowNote("Shaders: not in this build");
+        presentNoticeWhy(N_("Not in this build"), N_("No shaders"));
         return 1;
     }
     readFolder(false);
     if (lib.presets.empty()) {
-        presentShowNote(lib.folder.empty() ? "Shaders: no shader folder (F1 > Display > Shaders)"
-                                           : "Shaders: no .slangp presets in the shader folder");
+        presentNoticeWhy(lib.folder.empty() ? N_("Choose a folder in F1 > Display > Shaders")
+                                            : N_("No .slangp presets in the shader folder"),
+                         N_("No shaders"));
         return 1;
     }
     step(dir, -1, true);

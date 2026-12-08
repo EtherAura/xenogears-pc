@@ -236,9 +236,18 @@ int gameTextPackHasMovies(void) {
 /* cd/movievideo.c (weak: the text tests link without it). */
 extern void movieVideoSetMode(int mode) __attribute__((weak));
 
+/* A translation's discs in use (gameTextFollowDisc): their text is the disc's, in their language. */
+static int followingDisc(void) {
+    const char* name = settingsGet("disc_language");
+    return name != NULL && name[0] != '\0';
+}
+
+/* The movie subtitle track a source's language brings: a translation's discs the Japanese script's captions in
+ * their language (gameTextFollowDisc), as its movies have no subtitles of their own. */
 static int languageTrack(int source) {
     if (source == GT_SOURCE_PACK && gameTextPackHasMovies()) return REGIONAL_PACK_SUBTITLES;
     if (source == GT_SOURCE_OTHER && regionalCaptionsAvailable()) return !strcmp(OTHER_REGION, "JP") ? 2 : 1;
+    if (source == GT_SOURCE_DISC && followingDisc() && regionalCaptionsAvailable()) return 2;
     return 0;
 }
 
@@ -298,8 +307,8 @@ void gameTextFollowDisc(const char* name, const char* language) {
         fprintf(stderr, "gametext: %s: the game's text from the disc, movie captions in its language (%s)\n", name,
                 language);
     } else if (was) {
+        settingsSet("disc_language", ""); /* the release's own text again (languageTrack) */
         followRestore();
-        settingsSet("disc_language", "");
         settingsSet("disc_language_saved", "");
         settingsSave();
         fprintf(stderr, "gametext: the text and subtitle choices from before %s again\n", applied);

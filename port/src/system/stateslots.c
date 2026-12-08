@@ -22,6 +22,7 @@
 #include "../gpu/gpu.h"
 #include "cores.h"
 #include "engine.h"
+#include "l10n.h" /* N_: the notices (gpu.h presentNotice) */
 #include "statecodec.h"
 #include "stateportable.h"
 
@@ -47,6 +48,7 @@ static Job* job;
 static SDL_AtomicInt jobDone;
 static SDL_AtomicInt jobGivenUp; /* the quit stopped waiting for the job (stateWriteQuit): it writes no file */
 static char jobNote[400];
+static int jobSaved, jobOutOfMemory; /* how the last write ended: its notice (finishJob) */
 
 /* How long quitting waits for a write under way (stateWriteQuit): inside quit.c's QUIT_GRACE_MS (3 s)
  * for the whole shutdown, with time to spare for the rest of it. */
@@ -153,6 +155,8 @@ static int workerMain(void* arg) {
     } else {
         snprintf(jobNote, sizeof jobNote, "State not saved (%s): %s", j->what, why);
     }
+    jobSaved = ok;
+    jobOutOfMemory = !ok && strcmp(why, "out of memory") == 0;
     if (carried) {
         statePortableFree(&portable);
     }
@@ -161,7 +165,16 @@ static int workerMain(void* arg) {
     return 0;
 }
 
-/* The last write done: its note shown, its memory freed. */
+/* A save that did not happen: its notice, reason a few words marked N_(). */
+static void notSaved(int slot, const char* reason) {
+    if (slot > 0) {
+        presentNoticeWhy(reason, N_("Cannot save to slot %d"), slot);
+    } else {
+        presentNoticeWhy(reason, N_("State not saved"));
+    }
+}
+
+/* The last write done: its notice shown, its memory freed. */
 static void finishJob(int wait) {
     if (job == NULL || (!wait && SDL_GetAtomicInt(&jobDone) == 0)) {
         return;
@@ -170,10 +183,15 @@ static void finishJob(int wait) {
         SDL_WaitThread(worker, NULL);
         worker = NULL;
     }
+    fprintf(stderr, "state: %s\n", jobNote);
     if (job != NULL && strcmp(job->what, "undo") != 0) {
-        stateNote("%s", jobNote);
-    } else {
-        fprintf(stderr, "state: %s\n", jobNote);
+        if (jobSaved && job->slot > 0) {
+            presentNotice(N_("Saved to slot %d"), job->slot);
+        } else if (jobSaved) {
+            presentNotice(N_("State saved"));
+        } else {
+            notSaved(job->slot, jobOutOfMemory ? N_("Out of memory") : N_("The file cannot be written"));
+        }
     }
     if (job != NULL) {
         free(job->thumb);
@@ -217,7 +235,7 @@ void stateWriteQuit(void) {
             SDL_RemovePath(part);
             fprintf(stderr, "state: %s still being written after %llu ms: given up\n", job->what, waited);
             if (strcmp(job->what, "undo") != 0) {
-                stateNote("State not saved (%s): the game quit before it was written", job->what);
+                stateLog("State not saved (%s): the game quit before it was written", job->what);
             }
             job = NULL; /* (the worker's until the process ends: never freed under it) */
             worker = NULL;
@@ -255,7 +273,8 @@ void stateWrite(const char* path, const char* what, uint8_t* body, size_t size, 
                 int slot) {
     if (body == NULL) {
         if (strcmp(what, "undo") != 0) {
-            stateNote("State not saved (%s): out of memory", what);
+            stateLog("State not saved (%s): out of memory", what);
+            notSaved(slot, N_("Out of memory"));
         } else {
             fprintf(stderr, "state: the undo state not saved: out of memory\n");
         }
@@ -264,7 +283,8 @@ void stateWrite(const char* path, const char* what, uint8_t* body, size_t size, 
     Job* j = newJob(path, what);
     if (j == NULL) {
         free(body);
-        stateNote("State not saved (%s): out of memory", what);
+        stateLog("State not saved (%s): out of memory", what);
+        notSaved(slot, N_("Out of memory"));
         return;
     }
     stateFillHeader(&j->header, size, body);
@@ -299,7 +319,8 @@ void stateWriteExact(const char* path, int slot, int sync, const StateHeader* sa
     Job* j = body != NULL ? newJob(path, what) : NULL;
     if (j == NULL) {
         free(body);
-        stateNote("State not saved (%s): out of memory", what);
+        stateLog("State not saved (%s): out of memory", what);
+        notSaved(slot, N_("Out of memory"));
         return;
     }
     size_t now;
@@ -307,7 +328,8 @@ void stateWriteExact(const char* path, int slot, int sync, const StateHeader* sa
     if (j->exact == NULL) {
         free(body);
         free(j); /* (never started: newJob finished the job before) */
-        stateNote("State not saved (%s): out of memory", what);
+        stateLog("State not saved (%s): out of memory", what);
+        notSaved(slot, N_("Out of memory"));
         return;
     }
     stateFillHeader(&j->exactHeader, now, j->exact);
@@ -446,12 +468,15 @@ static int trustedFile(const char* path) {
     return trusted;
 }
 
-static void describe(int slot, char* out, size_t size) {
+/* The selected slot (the slot keys, pad.c): its place and when it was saved, or why it cannot load,
+ * for its notice; the log has the whole. */
+static void describe(int slot) {
     char path[1100];
     StateHeader h;
     stateSlotsRecover();
     if (!stateSlotPath(slot, path, sizeof path) || !stateFileReadHeader(path, &h, NULL)) {
-        snprintf(out, size, "Slot %d: empty", slot);
+        fprintf(stderr, "state: slot %d: empty\n", slot);
+        presentNotice(N_("Slot %d: Empty"), slot);
         return;
     }
     time_t t = (time_t)h.savedAt;
@@ -464,18 +489,16 @@ static void describe(int slot, char* out, size_t size) {
     char when[32];
     strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tmv);
     int other = memcmp(h.buildId, stateBuildId(), 16) != 0;
-    int engine = h.engine != (uint32_t)engineThis();
     int trusted = !other && trustedFile(path);
-    char why[300];
+    char why[300] = "";
     int how = trusted ? LOADS_RAW : stateUsable(&h, NULL, path, 0, why, sizeof why);
-    const char* mark = trusted ? ((h.flags & STATE_FLAG_PORTABLE) ? ""
-                                  : stateAddressesMove()       ? " (this run only)"
-                                                               : " (this version only)")
-                       : !other ? (how == LOADS_CONVERTED ? " (saved elsewhere: it converts)"
-                                                          : " (saved elsewhere: cannot load)")
-                       : how == LOADS_CONVERTED ? " (another build's: it converts)" : " (another build: cannot load)";
-    snprintf(out, size, "Slot %d: %s, Disc %u, %s%s%s%s", slot, when, h.disc, h.label, engine ? " (" : mark,
-             engine ? engineTitle((int)h.engine) : "", engine ? " engine: cannot load)" : "");
+    fprintf(stderr, "state: slot %d: %s, Disc %u, %s%s%s\n", slot, when, h.disc, h.label,
+            how == LOADS_NOT ? ": cannot load: " : how == LOADS_CONVERTED ? ": it converts" : "", why);
+    if (how == LOADS_NOT) {
+        presentNoticeWhy(stateUsableRefusal(), NC_("save state", "Slot %d: %s"), slot, h.label); /* (a card's is another) */
+    } else {
+        presentNotice(N_("Slot %d: %s\n%s"), slot, h.label, when);
+    }
 }
 
 int stateSelectedSlot(void) {
@@ -490,9 +513,7 @@ void stateSelectSlot(int slot) {
 }
 
 void stateNoteSlot(void) {
-    char text[300];
-    describe(selected, text, sizeof text);
-    presentShowNote(text);
+    describe(selected);
 }
 
 int stateSerial(void) {
@@ -568,7 +589,8 @@ int stateUndoSave(void) {
     stateSlotsRecover();
     int slot = replacedPath(kept, sizeof kept);
     if (slot == 0 || !stateSlotPath(slot, path, sizeof path)) {
-        stateNote("No save to undo");
+        stateLog("No save to undo");
+        presentNotice(N_("No save to undo"));
         return 0;
     }
     /* The two change places, so the same again puts the newer state back. */
@@ -578,7 +600,8 @@ int stateUndoSave(void) {
              (!both || SDL_RenamePath(aside, kept));
     SDL_AddAtomicInt(&serial, 1);
     if (!ok) {
-        stateNote("Cannot undo the save to slot %d: %s", slot, SDL_GetError());
+        stateLog("Cannot undo the save to slot %d: %s", slot, SDL_GetError());
+        presentNoticeWhy(N_("The file cannot be written"), N_("Cannot undo the save to slot %d"), slot);
         return 0;
     }
     StateHeader now, other;
@@ -592,14 +615,16 @@ int stateUndoSave(void) {
     }
     undone = older && both;
     if (!older) {
-        stateNote("Slot %d has its newer state again (Shift+F7 again: the one before)", slot);
+        stateLog("Slot %d has its newer state again (Shift+F7 again: the one before)", slot);
+        presentNotice(N_("Save to slot %d redone"), slot);
         return -slot;
     }
     if (both) {
-        stateNote("Slot %d is as it was before the last save over it (Shift+F7 again: the newer state)", slot);
+        stateLog("Slot %d is as it was before the last save over it (Shift+F7 again: the newer state)", slot);
     } else {
-        stateNote("Slot %d is as it was before the last save over it", slot);
+        stateLog("Slot %d is as it was before the last save over it", slot);
     }
+    presentNotice(N_("Save to slot %d undone"), slot);
     return slot;
 }
 

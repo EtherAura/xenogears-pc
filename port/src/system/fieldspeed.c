@@ -36,8 +36,11 @@
 #include "settings.h"
 #include "pc_host.h"
 #include "pc_speedup.h"
+#include "l10n.h" /* N_: the notices */
 
-void presentShowNote(const char* text) __attribute__((weak)); /* gpu/present.c */
+/* gpu/present.c: a notice (gpu.h; weak: the tests link this file without it). */
+void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 2)));
+void presentNoticeWhy(const char* why, const char* fmt, ...) __attribute__((weak, format(printf, 2, 3)));
 
 /* ---- the setting (host) ---- */
 
@@ -77,15 +80,13 @@ int fieldSpeedStep(void) {
         return 0;
     }
     if (netplayActive()) {
-        if (presentShowNote) presentShowNote("Field speed: 1x online");
+        if (presentNoticeWhy) presentNoticeWhy(N_("Online play stays at 1x"), N_("Field speed %dx"), 1);
         return 1;
     }
     int next = chosen == 1 ? 2 : chosen == 2 ? 4 : 1;
     fieldSpeedSetChosen(next);
-    if (presentShowNote) {
-        char text[32];
-        snprintf(text, sizeof text, "Field speed %dx", next);
-        presentShowNote(text);
+    if (presentNotice) {
+        presentNotice(N_("Field speed %dx"), next);
     }
     return 1;
 }

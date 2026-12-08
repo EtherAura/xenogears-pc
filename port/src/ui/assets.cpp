@@ -544,6 +544,39 @@ const struct {
 const char usNarrow[] = " +,-./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ[]=abcdefghijklmnopqrstuvwxyz!\"#%&'():?";
 const char jpNarrow[] = " ()+,-./0123456789=ACDEFGILMNOPRSTUVXYZ[]\1abcdefgiklmnoprstuwxy";
 
+// Helsionium's German translation 1.03 (cd/verify.c): the US font's layout with 110 narrow glyphs, the
+// first 81 the US font's characters but four (where the US font has [ ] " ', ¡, a glyph of its own, another
+// of its own and ’), then its accented letters, quotation marks and signs; its wide glyphs mostly two
+// letters each, a few of the US font's signs elsewhere. 0: a glyph whose character is not known. Read
+// from the translation's font (01/06), facts only.
+const char32_t deNarrow[110] = {
+    U' ', U'+', U',', U'-', U'.', U'/', U'0', U'1', U'2', U'3', U'4', U'5', U'6', U'7', U'8', U'9',
+    U'A', U'B', U'C', U'D', U'E', U'F', U'G', U'H', U'I', U'J', U'K', U'L', U'M', U'N', U'O', U'P',
+    U'Q', U'R', U'S', U'T', U'U', U'V', U'W', U'X', U'Y', U'Z', U'¡', 0, U'=', U'a', U'b', U'c',
+    U'd', U'e', U'f', U'g', U'h', U'i', U'j', U'k', U'l', U'm', U'n', U'o', U'p', U'q', U'r', U's',
+    U't', U'u', U'v', U'w', U'x', U'y', U'z', U'!', 0, U'#', U'%', U'&', U'’', U'(', U')', U':',
+    U'?', U'à', U'á', U'‚', 0, U';', U'è', U'é', U'Ō', U'É', U'ì', U'í', U'ò', U'*', U'ō', U'ó',
+    U'ö', U'„', U'“', U'ä', U'ū', U'ú', U'ü', U'‘', U'ā', U'ñ', U'Ä', U'Ö', U'Ü', U'ß',
+};
+const struct {
+    char32_t c;
+    int glyph;
+} deWide[] = {
+    {U'→', 199}, {U'←', 200}, {U'↑', 201}, {U'↓', 202}, {U'○', 195}, {U'□', 196},
+    {U'−', 162}, {U'×', 163}, {U'＜', 164}, {U'＞', 165}, {U'％', 166}, {U'＆', 167},
+    {U'＃', 170}, {U'／', 157},
+};
+// That font: its header's layout and its narrow glyphs' FNV-1a 64.
+constexpr uint64_t DE_NARROW_HASH = 0x702b646d1bfa6601ull;
+
+// (Asked when a glyph is first drawn: the menu's font can change with the disc.)
+bool germanFont() {
+    if (font == nullptr || fontFirst != 0x10 || fontNarrow != 110 || fontGlyphs + 110 * 22 > fontSize) return false;
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (int i = 0; i < 110 * 22; i++) h = (h ^ font[fontGlyphs + i]) * 0x100000001b3ull;
+    return h == DE_NARROW_HASH;
+}
+
 constexpr int FALLBACK_FONT_BASE = 0x40000;
 
 int fallbackFontCode(uint32_t c) {
@@ -563,6 +596,21 @@ int fontCode(uint32_t c) {
         us = true;
     } else if (font != nullptr && fontFirst == 0x10 && fontNarrow == (int)sizeof(jpNarrow) - 1) {
         narrow = jpNarrow;
+    } else if (germanFont()) {
+        // Its own letters and signs; an apostrophe its ’ (it has no straight one); then what the
+        // US font's other characters come from but the US font's wide signs (not where it has them).
+        if (c == U'\'') c = U'’';
+        for (int i = 0; i < 110; i++) {
+            if (deNarrow[i] != 0 && c == deNarrow[i]) return 0x10 + i;
+        }
+        for (const auto& w : deWide) {
+            if (c == w.c) return 0x10 + w.glyph;
+        }
+        for (int i = 0; i < (int)(sizeof(extra) / sizeof(extra[0])); i++) {
+            if (c == extra[i].c) return 0x100 + i;
+        }
+        int g = japaneseFont != nullptr ? gtUnicodeGlyph("JP", c, nullptr) : -1;
+        return g >= 0 ? 0x20000 + g : fallbackFontCode(c);
     }
     if (narrow == nullptr) {
         return fallbackFontCode(c);

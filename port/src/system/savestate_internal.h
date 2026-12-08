@@ -25,8 +25,9 @@ int netplayActive(void) __attribute__((weak));
 
 /* ---- savestate.c ---- */
 
-/* A note in a corner of the screen, and in the log. */
-void stateNote(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+/* A line in the log ("state: ..."; tools/state_corpus.py and test_state_compat.py read some). What
+ * the player sees is a short notice beside it (gpu.h presentNotice). */
+void stateLog(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 /* XG_STATE_LOG: a line per park served. */
 int stateLogOn(void);
 
@@ -66,6 +67,8 @@ enum { LOADS_NOT, LOADS_RAW, LOADS_CONVERTED };
  * carries this installation's MAC (statefile.h): a raw state is the game's memory and stack as they
  * were, as trusted as a program, so the raw path takes no other (xg-89ft.5). */
 int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int trusted, char* why, size_t size);
+/* The last LOADS_NOT's reason in a few words, marked N_() (a notice's second line). */
+const char* stateUsableRefusal(void);
 
 /* A save (load 0) or load of a file for the harness, written or loaded before the game goes on;
  * safe: at the first safe point. 0 when refused (with a note). */
