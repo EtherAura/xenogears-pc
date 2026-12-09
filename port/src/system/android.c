@@ -385,6 +385,10 @@ void androidEndTask(void) {
     activityCall("endTask", "()V", NULL, NULL);
 }
 
+void androidPreparing(int on) {
+    activityCall(on ? "showPreparing" : "hidePreparing", "()V", NULL, NULL);
+}
+
 void androidRestart(void) {
     fflush(NULL);
     if (!activityCall("restartApp", "()V", NULL, NULL)) {

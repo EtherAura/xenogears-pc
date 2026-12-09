@@ -26,6 +26,8 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.animation.AlphaAnimation;
+import android.view.animation.Animation;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -57,6 +59,15 @@ final class MenuLook {
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setShadowLayer(1, 1, 2, SHADOW);
         return t;
+    }
+
+    /** The status light's pulse (res/drawable/menu_status_light.xml), as the Connecting screen's. */
+    static void pulse(View light) {
+        AlphaAnimation pulse = new AlphaAnimation(1f, 0.35f);
+        pulse.setDuration(700);
+        pulse.setRepeatMode(Animation.REVERSE);
+        pulse.setRepeatCount(Animation.INFINITE);
+        light.startAnimation(pulse);
     }
 
     /** The menu's window: a vertical box in its frame, padded as the Connecting screen's. */

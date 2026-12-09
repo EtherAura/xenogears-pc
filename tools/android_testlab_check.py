@@ -20,9 +20,10 @@ while the game runs. Each phone passes when:
   - the graphics device was not lost (vk.c's line) and the app did not crash
     (android_start_check.crashes) or show its crash report.
 The seconds from the picker's close to the setup screen are reported for each phone: a first start
-compiles every pipeline before the first picture (no pipeline cache yet), measured at
-10 to 13 s on a Pixel 10a and a Galaxy S22 Ultra and 47 s on a Galaxy A23 5G (Adreno 619); over
-SLOW seconds is named slow, not failed. No disc is used: no game data leaves this machine.
+(no pipeline cache yet) compiles what the setup screen draws with before its first picture, under
+the app's Preparing screen, and the rest beside it (port/src/gpu/vk.c, xg-kdpyg): measured at 2 to
+3 s on these three phones, where compiling everything first had taken 11, 13 and 48 s; over SLOW
+seconds is named slow, not failed. No disc is used: no game data leaves this machine.
 
 The default phones (DEFAULT_DEVICES): a Mali-G715 (Pixel 10a), a current Adreno (Galaxy S22 Ultra)
 and an older Adreno whose driver is below Vulkan 1.3 (Galaxy A23 5G: the path of vk_compat.c).

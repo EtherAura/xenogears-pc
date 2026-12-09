@@ -89,7 +89,7 @@ static void interpolationPass(VkCommandBuffer cmd, VkDescriptorSet set, VkPipeli
 }
 
 int gvkInterpolationReady(void) {
-    if (vk.hiUnavailable) return 0; /* the replay draws with the copy's pipelines (vk.c createHiPipelines) */
+    if (!gvkHiReady()) return 0; /* the replay draws with the copy's pipelines (vk.c createHiPipelines) */
     int n = vk.hiN ? vk.hiN : 1;
     if (vk.interpolationRetry && vk.interpolationFailedN == n) {
         --vk.interpolationRetry;

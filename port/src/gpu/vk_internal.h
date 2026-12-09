@@ -882,6 +882,8 @@ int gvkDriversDropped(void);
 
 /* vk_pipelinecache.c: the one VkPipelineCache every pipeline is created through, and its file (the file's
  * layout and checks: pipelinecache.h). */
+int gvkHiReady(void);       /* the hi-res copy has its pipelines, waiting for their build beside the start (vk.c) */
+void backgroundTick(void);  /* each vblank's present (the game thread): that build's results taken (vk.c) */
 void pipelineCacheOpen(int headless);   /* once the device is there, before the first pipeline (none at a safe start) */
 VkPipelineCache pipelineCacheUse(void); /* for a creation call (any thread); VK_NULL_HANDLE when there is none */
 void pipelineCacheTick(void);           /* each vblank (the game thread): writes the file once new pipelines settle */

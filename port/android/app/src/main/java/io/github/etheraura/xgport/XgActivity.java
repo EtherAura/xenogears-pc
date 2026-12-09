@@ -104,6 +104,7 @@ import android.view.WindowManager;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Toast;
 
@@ -828,6 +829,36 @@ public class XgActivity extends SDLActivity {
     // side ends the process right after.
     public void endTask() {
         runOnUiThread(this::finishAndRemoveTask);
+    }
+
+    // The Preparing screen (xg-kdpyg): a first start compiles the game's pipelines before its first
+    // picture, up to a minute on some phones, the screen black till then. The game shows this then and
+    // takes it away once a picture is up (port/src/gpu/vk.c preparingShow, through the game's thread);
+    // the Connecting screen's look. A view in this activity's own window, over the game's surface, and
+    // not a dialog: a first start's folder picker is in front while the game sets up behind it, and a
+    // dialog's window came up over the picker there and took its Back (the start check, Android 13).
+    // It takes no input: what is touched or pressed is the game's.
+    private View preparing;
+
+    public void showPreparing() {
+        runOnUiThread(() -> {
+            if (preparing != null || isFinishing() || isDestroyed()) return;
+            preparing = getLayoutInflater().inflate(R.layout.preparing_graphics, null);
+            addContentView(preparing, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                                                                 ViewGroup.LayoutParams.MATCH_PARENT));
+            MenuLook.pulse(preparing.findViewById(R.id.preparing_light));
+            Log.i(TAG, "graphics: the Preparing screen shown");
+        });
+    }
+
+    public void hidePreparing() {
+        runOnUiThread(() -> {
+            if (preparing == null) return;
+            preparing.clearAnimation();
+            if (preparing.getParent() instanceof ViewGroup) ((ViewGroup) preparing.getParent()).removeView(preparing);
+            preparing = null;
+            Log.i(TAG, "graphics: the Preparing screen gone");
+        });
     }
 
     private File netplayStatus;

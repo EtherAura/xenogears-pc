@@ -31,6 +31,9 @@
 #include "vk_internal.h"
 #include "driverfilter.h"
 #include "system/env.h"
+#ifdef __ANDROID__
+#include "system/android.h" /* androidPreparing */
+#endif
 
 static void endNativeBatch(void);
 static void hiWideGrow(int rows);
@@ -2986,6 +2989,19 @@ static void hiDirectCoarseMake(void) {
 
 /* With the ordered fallback's own pipelines (orderedMake). XG_VK_NO_DIRECT=1
  * keeps every primitive on the lists, for comparisons. */
+/* hiDirectMake's draws the driver refused when they were compiled beside the start (orderedWarm, xg-kdpyg): one bit
+ * each, in its order (the draws, then the smoothed ones; each plain, wide, depth, wide depth). A refusal is not
+ * cached, and asking again cost the Galaxy A23's game thread 2.7 s (Adreno 619 refused six); refused, it is left
+ * out as a refusal leaves it. Written on that thread, read here once it is joined. */
+static uint32_t directRefused;
+static int directWarmed;
+
+static VkPipeline directDraw(int i, const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int vertices,
+                             int depth) {
+    if (directWarmed && (directRefused & (1u << i))) return VK_NULL_HANDLE;
+    return createHiPipelineDepth(vs, vsSize, fs, fsSize, vertices, depth);
+}
+
 static void hiDirectMake(void) {
     if (vk.direct.state) return;
     vk.direct.state = -1;
@@ -3004,27 +3020,29 @@ static void hiDirectMake(void) {
     li.pushConstantRangeCount = 1; li.pPushConstantRanges = &range;
     if (!vk.direct.setLayout || vkCreatePipelineLayout(vk.device, &li, NULL, &vk.direct.copyLayout) != VK_SUCCESS)
         vk.direct.copyLayout = VK_NULL_HANDLE;
+    uint64_t t0 = SDL_GetTicksNS(), t1 = t0, t2 = t0, t3 = t0; /* its groups' times, in its line below (xg-kdpyg) */
     if (vk.direct.copyLayout && hiDirectPool()) {
-        vk.direct.draw[0][0] = createHiPipeline(hiresVertSpv, sizeof(hiresVertSpv), hiresDirectFragSpv, sizeof(hiresDirectFragSpv), 5);
-        vk.direct.draw[1][0] = createHiPipeline(hiresWideVertSpv, sizeof(hiresWideVertSpv), hiresWideDirectFragSpv,
-                                                sizeof(hiresWideDirectFragSpv), 5);
+        vk.direct.draw[0][0] = directDraw(0, hiresVertSpv, sizeof(hiresVertSpv), hiresDirectFragSpv, sizeof(hiresDirectFragSpv), 5, 0);
+        vk.direct.draw[1][0] = directDraw(1, hiresWideVertSpv, sizeof(hiresWideVertSpv), hiresWideDirectFragSpv,
+                                          sizeof(hiresWideDirectFragSpv), 5, 0);
         /* A registered scene's faces: the second attachment and HiVertex.z. Without these two
          * (or their copy back) such faces keep the lists. */
-        vk.direct.draw[0][1] = createHiPipelineDepth(hiresDepthVertSpv, sizeof(hiresDepthVertSpv), xgSpv_hires_direct_depth_frag,
-                                                     sizeof(xgSpv_hires_direct_depth_frag), 6, 1);
-        vk.direct.draw[1][1] = createHiPipelineDepth(hiresWideDepthVertSpv, sizeof(hiresWideDepthVertSpv),
-                                                     xgSpv_hires_wide_direct_depth_frag,
-                                                     sizeof(xgSpv_hires_wide_direct_depth_frag), 6, 1);
+        vk.direct.draw[0][1] = directDraw(2, hiresDepthVertSpv, sizeof(hiresDepthVertSpv), xgSpv_hires_direct_depth_frag,
+                                          sizeof(xgSpv_hires_direct_depth_frag), 6, 1);
+        vk.direct.draw[1][1] = directDraw(3, hiresWideDepthVertSpv, sizeof(hiresWideDepthVertSpv),
+                                          xgSpv_hires_wide_direct_depth_frag, sizeof(xgSpv_hires_wide_direct_depth_frag), 6, 1);
+        t1 = SDL_GetTicksNS();
         /* The scene's edges smoothed in the passes (gvkSceneEdges): the faces' builds and their copy back. */
-        vk.direct.smoothDraw[0][0] = createHiPipeline(xgSpv_hires_smooth_vert, sizeof(xgSpv_hires_smooth_vert),
-            xgSpv_hires_direct_smooth_frag, sizeof(xgSpv_hires_direct_smooth_frag), 5);
-        vk.direct.smoothDraw[1][0] = createHiPipeline(xgSpv_hires_wide_smooth_vert, sizeof(xgSpv_hires_wide_smooth_vert),
-            xgSpv_hires_wide_direct_smooth_frag, sizeof(xgSpv_hires_wide_direct_smooth_frag), 5);
-        vk.direct.smoothDraw[0][1] = createHiPipelineDepth(xgSpv_hires_depth_smooth_vert, sizeof(xgSpv_hires_depth_smooth_vert),
+        vk.direct.smoothDraw[0][0] = directDraw(4, xgSpv_hires_smooth_vert, sizeof(xgSpv_hires_smooth_vert),
+            xgSpv_hires_direct_smooth_frag, sizeof(xgSpv_hires_direct_smooth_frag), 5, 0);
+        vk.direct.smoothDraw[1][0] = directDraw(5, xgSpv_hires_wide_smooth_vert, sizeof(xgSpv_hires_wide_smooth_vert),
+            xgSpv_hires_wide_direct_smooth_frag, sizeof(xgSpv_hires_wide_direct_smooth_frag), 5, 0);
+        vk.direct.smoothDraw[0][1] = directDraw(6, xgSpv_hires_depth_smooth_vert, sizeof(xgSpv_hires_depth_smooth_vert),
             xgSpv_hires_direct_depth_smooth_frag, sizeof(xgSpv_hires_direct_depth_smooth_frag), 6, 1);
-        vk.direct.smoothDraw[1][1] = createHiPipelineDepth(xgSpv_hires_wide_depth_smooth_vert,
+        vk.direct.smoothDraw[1][1] = directDraw(7, xgSpv_hires_wide_depth_smooth_vert,
             sizeof(xgSpv_hires_wide_depth_smooth_vert), xgSpv_hires_wide_direct_depth_smooth_frag,
             sizeof(xgSpv_hires_wide_direct_depth_smooth_frag), 6, 1);
+        t2 = SDL_GetTicksNS();
         for (int build = 0; build < 4; build++) {
             int depth = build & 1, smooth = build >> 1;
             VkShaderModule module =
@@ -3041,7 +3059,14 @@ static void hiDirectMake(void) {
                 *pipeline = VK_NULL_HANDLE;
             vkDestroyShaderModule(vk.device, module, NULL);
         }
+        t3 = SDL_GetTicksNS();
     }
+    gpuLog("vulkan: direct passes' pipelines made in %.0f ms (draws %.0f, smoothed draws %.0f, copies back %.0f)%s",
+           (double)(t3 - t0) / 1e6, (double)(t1 - t0) / 1e6, (double)(t2 - t1) / 1e6, (double)(t3 - t2) / 1e6,
+           directWarmed && directRefused ? "; the draws refused beside the start not asked again" : "");
+    if (directWarmed && directRefused)
+        gpuLog("vulkan: direct passes: draws refused by the driver: 0x%02x (plain, wide, depth, wide depth; then smoothed)",
+               directRefused);
     if (!vk.direct.draw[0][0] || !vk.direct.draw[1][0] || !vk.direct.copy[0]) {
         hiDirectDestroy();
         vk.direct.state = -1;
@@ -3114,7 +3139,7 @@ static void tileRefuse(VkResult r) {
     vk.tileImage = 0;
 }
 
-static void orderedCoarseMake(int depth) {
+static VkPipeline orderedCoarseCreate(int depth, int wide) {
     typedef struct { const uint32_t* code; size_t bytes; } Stage;
 #define ORDERED_STAGE(name) {name##Spv, sizeof(name##Spv)}
     static const Stage vertex[2][2] = {
@@ -3126,15 +3151,277 @@ static void orderedCoarseMake(int depth) {
         {ORDERED_STAGE(hiresCoarseOrderedDepthFrag), ORDERED_STAGE(hiresWideCoarseOrderedDepthFrag)},
     };
 #undef ORDERED_STAGE
-    for (int wide = 0; wide < 2; ++wide) {
-        Stage vs = vertex[depth][wide], fs = fragment[depth][wide];
-        vk.orderedCoarse[depth][wide] = createHiPipelineDepth(vs.code, vs.bytes, fs.code, fs.bytes, 3 + wide, depth);
+    Stage vs = vertex[depth][wide], fs = fragment[depth][wide];
+    return createHiPipelineDepth(vs.code, vs.bytes, fs.code, fs.bytes, 3 + wide, depth);
+}
+
+static void orderedCoarseMake(int depth) {
+    for (int wide = 0; wide < 2; ++wide) vk.orderedCoarse[depth][wide] = orderedCoarseCreate(depth, wide);
+}
+
+/* ---- pipelines compiled beside the start (xg-kdpyg) ------------------------------------------------------
+ *
+ * A first start (no pipeline cache yet) compiled every pipeline before its first picture, the screen black all
+ * along: 10 to 13 s on a Pixel 10a and a Galaxy S22 Ultra, 47 s on a Galaxy A23 5G (Adreno 619), measured on
+ * Firebase Test Lab (tools/android_testlab_check.py). With a window and no fragment interlock (the phones), two
+ * groups are compiled on a thread of their own instead (backgroundBuild), and nothing drawn changes:
+ *  - the hi-res copy's pipelines (createHiPipelines), which the game waits for where it first needs them
+ *    (gvkHiReady: the copy at any scale, smooth motion, the scene effects, scene MSAA, the ordered fallback);
+ *  - the ordered fallback's, made once and thrown away (orderedWarm) so that its real build on the game thread
+ *    (orderedMake, at a vblank once they are: backgroundTick) takes them from the pipeline cache. Until then
+ *    the batches are the exact split ones, which draw the same pixels (gpu_ordered_batches).
+ * Interlock devices make both at the start, as before (their hi-res pipelines are read at once: hiSharedInit),
+ * and so do headless runs (the tests) and safe starts; XG_VK_BACKGROUND_BUILD=0 or 1 turns it off or on.
+ * A start that took nothing from the pipeline cache shows the app's Preparing screen (Android:
+ * XgActivity.showPreparing) until its first picture is up, and so does a wait for the hi-res pipelines that
+ * lasts. */
+static void createHiPipelines(void);
+
+static struct {
+    SDL_Thread* thread;
+    SDL_Mutex* lock;
+    SDL_Condition* changed;
+    int hiDone;              /* createHiPipelines has run (lock) */
+    SDL_AtomicInt hiKnown;   /* and every thread may read its result */
+    SDL_AtomicInt warmDone;  /* orderedWarm has run */
+    int orderedPending;      /* gvkInit's ordering mode, set at a vblank once warm (the game thread's) */
+    int orderedMode;
+    int preparing;           /* the Preparing screen is up, since this many pictures (the game thread's) */
+    uint32_t preparingAt;
+    uint64_t start;
+} bg;
+
+static void preparingShow(int on) {
+    if (on == bg.preparing || SDL_GetCurrentThreadID() != vk.thread) return;
+    bg.preparing = on;
+    bg.preparingAt = vk.framesShown;
+#ifdef __ANDROID__
+    androidPreparing(on);
+#endif
+}
+
+/* The ordered fallback's graphics and resolve pipelines made once and thrown away, as orderedMake makes them
+ * for this device (its tile passes where tile images are read, the copies' direct passes where not), so that its
+ * own build finds them in the pipeline cache. The direct passes' compute pipelines take a layout orderedMake makes
+ * and stay its own. On the build's thread: it writes nothing the game reads. */
+static void orderedWarm(void) {
+    VkPipeline made[32];
+    int n = 0;
+    uint64_t t0 = SDL_GetTicksNS(), t1 = t0, t2 = t0, t3 = t0, t4 = t0; /* its groups' times, in its line below */
+    int hi = !vk.hiUnavailable; /* (made just before, on this thread) */
+    Making before = makingBegin(VK_FAIL_ORDERED, 1);
+    made[n++] = createPipeline(draw_ordered_vertSpv, sizeof(draw_ordered_vertSpv), draw_ordered_fragSpv,
+                               sizeof(draw_ordered_fragSpv), 3, VK_FORMAT_UNDEFINED);
+    made[n++] = createPipeline(draw_wide_ordered_vertSpv, sizeof(draw_wide_ordered_vertSpv), draw_wide_ordered_fragSpv,
+                               sizeof(draw_wide_ordered_fragSpv), 4, VK_FORMAT_UNDEFINED);
+    if (hi) {
+        made[n++] = createHiPipelineDepth(hires_ordered_vertSpv, sizeof(hires_ordered_vertSpv), hires_ordered_fragSpv,
+                                          sizeof(hires_ordered_fragSpv), 3, 0);
+        made[n++] = createHiPipelineDepth(hires_wide_ordered_vertSpv, sizeof(hires_wide_ordered_vertSpv),
+                                          hires_wide_ordered_fragSpv, sizeof(hires_wide_ordered_fragSpv), 4, 0);
+        for (int wide = 0; wide < 2; wide++) made[n++] = orderedCoarseCreate(0, wide);
+    }
+    VkShaderModule module = shaderModuleFor(ordered_compSpv, sizeof(ordered_compSpv), 1);
+    if (module) {
+        VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                                                     .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = module, .pName = "main"};
+        ci.layout = vk.orderedResolveLayout;
+        made[n++] = computePipeline(&ci);
+        vkDestroyShaderModule(vk.device, module, NULL);
+    }
+    makingEnd(before);
+    t1 = SDL_GetTicksNS();
+    int others = vk.tileImage && hi && !envFlag("XG_VK_TILE_NATIVE_ONLY");
+    before = makingBegin(VK_FAIL_TILE, 1);
+    if (vk.tileImage)
+        made[n++] = createPipeline(drawVertSpv, sizeof(drawVertSpv), draw_tile_fragSpv, sizeof(draw_tile_fragSpv), 7,
+                                   VK_FORMAT_R16_UINT);
+    if (others) {
+        made[n++] = createPipeline(drawWideVertSpv, sizeof(drawWideVertSpv), draw_wide_tile_fragSpv,
+                                   sizeof(draw_wide_tile_fragSpv), 8, VK_FORMAT_R16_UINT);
+        made[n++] = createHiPipelineDepth(hiresVertSpv, sizeof(hiresVertSpv), hires_tile_fragSpv,
+                                          sizeof(hires_tile_fragSpv), 5, 0);
+        made[n++] = makeHiPipeline(hiresVertSpv, sizeof(hiresVertSpv), hires_tile_fragSpv, sizeof(hires_tile_fragSpv), 5,
+                                   0, VK_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
+        made[n++] = createHiPipelineDepth(hiresWideVertSpv, sizeof(hiresWideVertSpv), hires_wide_tile_fragSpv,
+                                          sizeof(hires_wide_tile_fragSpv), 5, 0);
+        made[n++] = makeHiPipeline(hiresWideVertSpv, sizeof(hiresWideVertSpv), hires_wide_tile_fragSpv,
+                                   sizeof(hires_wide_tile_fragSpv), 5, 0, VK_TRUE, VK_SAMPLE_COUNT_1_BIT, VK_FALSE);
+    }
+    makingEnd(before);
+    t2 = SDL_GetTicksNS();
+    if (hi && !others && !envFlag("XG_VK_NO_DIRECT")) { /* hiDirectMake's draws, in its order (directRefused) */
+        int first = n;
+        before = makingBegin(VK_FAIL_ORDERED, 1);
+        made[n++] = createHiPipelineDepth(hiresVertSpv, sizeof(hiresVertSpv), hiresDirectFragSpv,
+                                          sizeof(hiresDirectFragSpv), 5, 0);
+        made[n++] = createHiPipelineDepth(hiresWideVertSpv, sizeof(hiresWideVertSpv), hiresWideDirectFragSpv,
+                                          sizeof(hiresWideDirectFragSpv), 5, 0);
+        made[n++] = createHiPipelineDepth(hiresDepthVertSpv, sizeof(hiresDepthVertSpv), xgSpv_hires_direct_depth_frag,
+                                          sizeof(xgSpv_hires_direct_depth_frag), 6, 1);
+        made[n++] = createHiPipelineDepth(hiresWideDepthVertSpv, sizeof(hiresWideDepthVertSpv),
+                                          xgSpv_hires_wide_direct_depth_frag, sizeof(xgSpv_hires_wide_direct_depth_frag), 6, 1);
+        made[n++] = createHiPipelineDepth(xgSpv_hires_smooth_vert, sizeof(xgSpv_hires_smooth_vert),
+                                          xgSpv_hires_direct_smooth_frag, sizeof(xgSpv_hires_direct_smooth_frag), 5, 0);
+        made[n++] = createHiPipelineDepth(xgSpv_hires_wide_smooth_vert, sizeof(xgSpv_hires_wide_smooth_vert),
+                                          xgSpv_hires_wide_direct_smooth_frag, sizeof(xgSpv_hires_wide_direct_smooth_frag), 5, 0);
+        made[n++] = createHiPipelineDepth(xgSpv_hires_depth_smooth_vert, sizeof(xgSpv_hires_depth_smooth_vert),
+                                          xgSpv_hires_direct_depth_smooth_frag, sizeof(xgSpv_hires_direct_depth_smooth_frag), 6, 1);
+        made[n++] = createHiPipelineDepth(xgSpv_hires_wide_depth_smooth_vert, sizeof(xgSpv_hires_wide_depth_smooth_vert),
+                                          xgSpv_hires_wide_direct_depth_smooth_frag,
+                                          sizeof(xgSpv_hires_wide_direct_depth_smooth_frag), 6, 1);
+        makingEnd(before);
+        directRefused = 0;
+        for (int i = 0; i < 8; i++)
+            if (made[first + i] == VK_NULL_HANDLE) directRefused |= 1u << i;
+        directWarmed = 1;
+    }
+    /* hiDirectMake's copies back, on a layout made as its own is (a driver's cache knows a layout by what it
+     * holds): about 3 s of a Galaxy A23's game thread when it was left out (Adreno 619). */
+    t3 = SDL_GetTicksNS();
+    VkDescriptorSetLayout directSet = VK_NULL_HANDLE;
+    VkPipelineLayout directLayout = VK_NULL_HANDLE;
+    if (hi && !others && !envFlag("XG_VK_NO_DIRECT")) {
+        VkDescriptorSetLayoutBinding bindings[2] = {
+            {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+            {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}};
+        VkDescriptorSetLayoutCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                              .bindingCount = 2, .pBindings = bindings};
+        if (vkCreateDescriptorSetLayout(vk.device, &di, NULL, &directSet) != VK_SUCCESS) directSet = VK_NULL_HANDLE;
+        VkDescriptorSetLayout sets[3] = {vk.setLayout, directSet, vk.movieSetLayout};
+        VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 56};
+        VkPipelineLayoutCreateInfo li = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 3,
+                                         .pSetLayouts = sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &range};
+        if (directSet == VK_NULL_HANDLE || vkCreatePipelineLayout(vk.device, &li, NULL, &directLayout) != VK_SUCCESS)
+            directLayout = VK_NULL_HANDLE;
+    }
+    if (directLayout != VK_NULL_HANDLE) {
+        static const struct { const uint32_t* code; size_t bytes; } copies[4] = {
+            {directCompSpv, sizeof(directCompSpv)},
+            {xgSpv_direct_depth_comp, sizeof(xgSpv_direct_depth_comp)},
+            {xgSpv_direct_smooth_comp, sizeof(xgSpv_direct_smooth_comp)},
+            {xgSpv_direct_depth_smooth_comp, sizeof(xgSpv_direct_depth_smooth_comp)}};
+        for (int i = 0; i < 4; i++) {
+            VkShaderModule copy = shaderModuleFor(copies[i].code, copies[i].bytes, 1);
+            if (copy == VK_NULL_HANDLE) continue;
+            VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+            ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                                                         .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = copy, .pName = "main"};
+            ci.layout = directLayout;
+            VkPipeline p = VK_NULL_HANDLE;
+            if (vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &p) == VK_SUCCESS) made[n++] = p;
+            vkDestroyShaderModule(vk.device, copy, NULL);
+        }
+    }
+    t4 = SDL_GetTicksNS();
+    int kept = 0;
+    for (int i = 0; i < n; i++)
+        if (made[i] != VK_NULL_HANDLE) {
+            vkDestroyPipeline(vk.device, made[i], NULL);
+            kept++;
+        }
+    gpuLog("vulkan: the ordered fallback's %d of %d pipelines compiled beside the start in %.0f ms (ordered %.0f, tile %.0f, "
+           "direct draws %.0f, direct copies back %.0f)", kept, n, (double)(t4 - t0) / 1e6, (double)(t1 - t0) / 1e6,
+           (double)(t2 - t1) / 1e6, (double)(t3 - t2) / 1e6, (double)(t4 - t3) / 1e6);
+    if (directLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(vk.device, directLayout, NULL);
+    if (directSet != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(vk.device, directSet, NULL);
+}
+
+static int SDLCALL backgroundBuild(void* unused) {
+    (void)unused;
+    createHiPipelines();
+    SDL_LockMutex(bg.lock);
+    bg.hiDone = 1;
+    SDL_BroadcastCondition(bg.changed);
+    SDL_UnlockMutex(bg.lock);
+    SDL_SetAtomicInt(&bg.hiKnown, 1);
+    double hi = (double)(SDL_GetTicksNS() - bg.start) / 1e9;
+    if (bg.orderedPending) orderedWarm(); /* (set before this thread, read alone until it is joined) */
+    SDL_SetAtomicInt(&bg.warmDone, 1);
+    gpuLog("vulkan: compiled beside the start: the hi-res pipelines in %.1f s", hi);
+    if (bg.orderedPending)
+        gpuLog("vulkan: compiled beside the start: the ordered fallback's in %.1f s more",
+               (double)(SDL_GetTicksNS() - bg.start) / 1e9 - hi);
+    return 0;
+}
+
+/* Instead of createHiPipelines at the start: its build and the ordered fallback's on their thread, or (the header
+ * above) both at once. */
+static void backgroundStart(int headless) {
+    if (envFlagOr("XG_VK_BACKGROUND_BUILD", !headless) && !vk.interlock && vk.safeLevel == 0) {
+        bg.lock = SDL_CreateMutex();
+        bg.changed = bg.lock != NULL ? SDL_CreateCondition() : NULL;
+        if (bg.changed != NULL) {
+            bg.orderedMode = gpuOrderingMode();
+            bg.orderedPending = bg.orderedMode != GPU_ORDERING_SPLIT;
+            bg.start = SDL_GetTicksNS();
+            bg.thread = SDL_CreateThread(backgroundBuild, "xg-pipelines", NULL);
+            if (bg.thread != NULL) return;
+            bg.orderedPending = 0;
+            SDL_DestroyCondition(bg.changed);
+        }
+        if (bg.lock != NULL) SDL_DestroyMutex(bg.lock);
+        bg.lock = NULL;
+        bg.changed = NULL;
+    }
+    createHiPipelines();
+}
+
+static void backgroundJoin(void) {
+    if (bg.thread == NULL) return;
+    SDL_WaitThread(bg.thread, NULL);
+    bg.thread = NULL;
+}
+
+/* Whether the hi-res copy has its pipelines (createHiPipelines), waiting for their build while it runs (any
+ * thread; the game's shows the Preparing screen after a moment). */
+int gvkHiReady(void) {
+    if (bg.lock == NULL || SDL_GetAtomicInt(&bg.hiKnown)) return !vk.hiUnavailable;
+    uint64_t from = SDL_GetTicksNS();
+    int shown = 0;
+    SDL_LockMutex(bg.lock);
+    while (!bg.hiDone) {
+        if (!shown && SDL_GetTicksNS() - from > 300000000u) {
+            SDL_UnlockMutex(bg.lock);
+            preparingShow(1); /* (the app's own Java: outside the lock) */
+            shown = 1;
+            SDL_LockMutex(bg.lock);
+            continue;
+        }
+        SDL_WaitConditionTimeout(bg.changed, bg.lock, 100);
+    }
+    SDL_UnlockMutex(bg.lock);
+    SDL_SetAtomicInt(&bg.hiKnown, 1);
+    double waited = (double)(SDL_GetTicksNS() - from) / 1e9;
+    if (waited >= 0.05) gpuLog("vulkan: waited %.1f s for the hi-res pipelines", waited);
+    return !vk.hiUnavailable;
+}
+
+static void orderingSet(int mode);
+
+/* Each vblank's present (the game thread): the Preparing screen gone once a picture is up; the ordered fallback
+ * set once its pipelines are warm, as gpuSetOrderingMode sets a new mode. */
+void backgroundTick(void) {
+    if (bg.preparing && vk.framesShown != bg.preparingAt) preparingShow(0);
+    if (!bg.orderedPending || !SDL_GetAtomicInt(&bg.warmDone)) return;
+    backgroundJoin();
+    bg.orderedPending = 0;
+    int raster = hiresSceneScaleNow(), samples = hiresSceneMsaaNow();
+    uint64_t from = SDL_GetTicksNS();
+    orderingSet(bg.orderedMode);
+    gpuLog("vulkan: the ordered fallback set %.1f s after the start (%.0f ms of the game thread)",
+           (double)(SDL_GetTicksNS() - bg.start) / 1e9, (double)(SDL_GetTicksNS() - from) / 1e6);
+    if (raster != hiresSceneScaleNow() || samples != hiresSceneMsaaNow()) {
+        interpolationReset();
+        hiresGpuTimePause();
     }
 }
 
 static int orderedMake(void) {
     if(vk.orderedState)return vk.orderedState>0;
     vk.orderedState=-1;
+    uint64_t t0=SDL_GetTicksNS(),t1=t0,t2=t0,t3=t0,t4=t0,t5=t0; /* its stages' times, in its ready line (xg-kdpyg) */
     uint32_t n=0;vkGetPhysicalDeviceQueueFamilyProperties(vk.physical,&n,NULL);
     VkQueueFamilyProperties* props=calloc(n,sizeof(*props));
     if(!props)return 0;
@@ -3170,8 +3457,10 @@ static int orderedMake(void) {
     /* Ordered MSAA's shaders only need the layouts. Compile them alongside
      * these ordinary pipelines, after the ordered arena has been made. Without
      * the hi-res copy (hiUnavailable) its pipelines are left out. */
-    int hi=!vk.hiUnavailable;
+    int hi=gvkHiReady();
+    t1=SDL_GetTicksNS();
     if(hi)hiMsaaPrepare(1, 0);
+    t2=SDL_GetTicksNS();
     Making before=makingBegin(VK_FAIL_ORDERED,1);
     vk.orderedDraw=createPipeline(draw_ordered_vertSpv,sizeof(draw_ordered_vertSpv),draw_ordered_fragSpv,sizeof(draw_ordered_fragSpv),3,VK_FORMAT_UNDEFINED);
     vk.orderedWide=createPipeline(draw_wide_ordered_vertSpv,sizeof(draw_wide_ordered_vertSpv),draw_wide_ordered_fragSpv,sizeof(draw_wide_ordered_fragSpv),4,VK_FORMAT_UNDEFINED);
@@ -3192,6 +3481,7 @@ static int orderedMake(void) {
         goto fail;
     }
     if(hi)orderedCoarseMake(0);
+    t3=SDL_GetTicksNS();
     /* A single pass per batch for each target where the device reads tile
      * memory. Without it (or a target's pipeline) the lists.
      * XG_VK_TILE_NATIVE_ONLY=1 keeps the wide target and the hi-res copies on
@@ -3216,14 +3506,18 @@ static int orderedMake(void) {
     refused=makingRefused();
     makingEnd(before);
     if(refused!=VK_SUCCESS)tileRefuse(refused);
+    t4=SDL_GetTicksNS();
     /* The copies' opaque faces and fills beside the lists, where no tile pass draws them. */
     if(hi&&(!vk.tileHiDraw||!vk.tileHiWideDraw))hiDirectMake();
+    t5=SDL_GetTicksNS();
     VkCommandBuffer commands=recording();
     fullBarrier(commands);vkCmdFillBuffer(commands,vk.orderedNodes,4,4,0);fullBarrier(commands);
     vk.orderedState=1;
-    gpuLog("vulkan: exact ordered fallback ready (%u operations, %.1f MiB)%s",vk.orderedCapacity,(double)(bytes+vk.orderedCapacity*8)/(1<<20),
+    gpuLog("vulkan: exact ordered fallback ready (%u operations, %.1f MiB)%s; made in %.0f ms (arena %.0f, MSAA %.0f, "
+           "pipelines %.0f, tile %.0f, direct %.0f)",vk.orderedCapacity,(double)(bytes+vk.orderedCapacity*8)/(1<<20),
            !vk.tileDraw?"":vk.tileWideDraw&&vk.tileHiDraw&&vk.tileHiWideDraw?"; every target's draws in one tile image pass per batch":
-           "; native draws in one tile image pass per batch");
+           "; native draws in one tile image pass per batch",(double)(SDL_GetTicksNS()-t0)/1e6,(double)(t1-t0)/1e6,
+           (double)(t2-t1)/1e6,(double)(t3-t2)/1e6,(double)(t4-t3)/1e6,(double)(t5-t4)/1e6);
     return 1;
 fail:
     orderedDestroy();return 0;
@@ -3288,6 +3582,14 @@ int orderedDepthMake(void) {
 
 void gvkSetOrderingMode(int mode) {
     if (!vk.device || vk.interlock) return;
+    if (bg.orderedPending) { /* the start's own, still warming beside it: this one takes its place */
+        backgroundJoin();
+        bg.orderedPending = 0;
+    }
+    orderingSet(mode);
+}
+
+static void orderingSet(int mode) {
     int on = mode != GPU_ORDERING_SPLIT;
     if (on == vk.orderedEnabled) return;
     endBatch();
@@ -4789,7 +5091,7 @@ static int hiConfigure(int n, int color);
  * failing reaches the exact picture in a few steps. A 1x copy is the
  * precise-geometry mode, never an automatic stand-in for an upscale. */
 static int hiScaleAllowed(int n) {
-    if (vk.hiUnavailable) return 0; /* (no copy's pipelines: createHiPipelines) */
+    if (n <= 0 || !gvkHiReady()) return 0; /* (no copy's pipelines: createHiPipelines) */
     int want = n;
     while (vk.hiFailN && n > 0 && 2 * n * n > vk.hiFailN * vk.hiFailN) n--;
     return want >= 2 && n < 2 ? 0 : n;
@@ -6026,7 +6328,7 @@ static void tileHiDepthPass(FrameCtx* f, int wide, const HiVertex* v, VkDeviceSi
 #define HI_MSAA_STAMP_BYTES (8u << 20)
 
 static int hiMsaaSamplesSupported(int samples) {
-    return !vk.hiUnavailable && (samples == 2 || samples == 4) &&
+    return gvkHiReady() && (samples == 2 || samples == 4) &&
            (vk.limits.framebufferNoAttachmentsSampleCounts & (unsigned)samples) != 0 &&
            (vk.msaa.unavailable & (unsigned)samples) == 0;
 }
@@ -7868,6 +8170,9 @@ static void chainWaitIdle(void* user) {
 
 int gvkInit(void* sdlWindow) {
     memset(&vk, 0, sizeof(vk));
+    memset(&bg, 0, sizeof bg);
+    directRefused = 0;
+    directWarmed = 0;
     memset(&failure, 0, sizeof failure);
     vk.window = sdlWindow;
     vk.thread = SDL_GetCurrentThreadID(); /* the game's (deviceLost) */
@@ -7909,6 +8214,7 @@ int gvkInit(void* sdlWindow) {
         return 0;
     }
     pipelineCacheOpen(headless); /* every pipeline from here on is made through it */
+    if (!headless && pipelineCacheTaken() == 0) preparingShow(1); /* a first start compiles everything (bg) */
     safeStartCrashTest();
 
     createTargets16();
@@ -7927,6 +8233,7 @@ int gvkInit(void* sdlWindow) {
         gpuLog("vulkan: no memory for a 1x1 image");
         failSay(GPU_FAIL_REFUSED, "", 0, "vkAllocateMemory");
         safeStartEnd();
+        preparingShow(0); /* (the player's message instead) */
         return 0;
     }
     vi.image = vk.wide;
@@ -7935,7 +8242,7 @@ int gvkInit(void* sdlWindow) {
     writeEffectSet();
     createDrawPipelines(); /* (first: a refused interlock is off for the rest) */
     if (vk.interlock) hiMsaaPrepare(0, 0); /* this backend is already known (its thread, beside the copy's) */
-    createHiPipelines();
+    backgroundStart(headless); /* the copy's pipelines, beside the start or now */
     hiSharedInit();
     createFrames();
     /* The depth of field's pipelines now when the option is on, rather than
@@ -7967,7 +8274,7 @@ int gvkInit(void* sdlWindow) {
         createSwapchain();
     }
     gvkSubmit();
-    gvkSetOrderingMode(gpuOrderingMode());
+    if (!bg.orderedPending) gvkSetOrderingMode(gpuOrderingMode()); /* (else at a vblank: backgroundTick) */
     overlaysReady();
     ShaderChainDevice chain = {(void*)gvkCompatInstanceProcAddr(), vk.instance, vk.physical, vk.device, NULL,
                                chainCommands, chainSubmit, chainWaitIdle, pipelineCacheUse};
@@ -7978,6 +8285,12 @@ int gvkInit(void* sdlWindow) {
 
 void gvkShutdown(void) {
     vk.closing = 1; /* a lost device met from here on ends nothing more (deviceLost) */
+    backgroundJoin(); /* a build beside the start finished before anything it made goes */
+    bg.orderedPending = 0;
+    preparingShow(0);
+    if (bg.changed != NULL) SDL_DestroyCondition(bg.changed);
+    if (bg.lock != NULL) SDL_DestroyMutex(bg.lock);
+    memset(&bg, 0, sizeof bg);
     /* A start that ends cleanly before its setup was behind did not die in it; one whose device was lost may
      * have, and keeps the marker (vk_safestart.c). */
     if (!__atomic_load_n(&vk.lost, __ATOMIC_ACQUIRE)) safeStartEnd();

@@ -22,6 +22,10 @@ void androidActivityAction(const char* method);
 /* The game has quit: the activity finishes and leaves the recent apps (XgActivity.endTask).
  * Called while SDL is still up; the process ends right after (system/quit.c). */
 void androidEndTask(void);
+
+/* The app's Preparing screen over the game's (XgActivity.showPreparing, hidePreparing): a first start's
+ * pipelines compiling before its first picture (port/src/gpu/vk.c preparingShow, xg-kdpyg). */
+void androidPreparing(int on);
 /* The app again, in a new process (XgActivity.restartApp; engine.c, a change of engine): the
  * loader then picks the game library anew. Returns only when the activity cannot do it. */
 void androidRestart(void);

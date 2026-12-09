@@ -266,7 +266,7 @@ int sceneMakeNow(int now) {
     if (!sceneBuildCollect(0)) return 0;
     if (vk.scene.state) return vk.scene.state > 0;
     vk.scene.state = -1;
-    if (vk.hiUnavailable) { /* the scene draws into the hi-res copy (vk.c createHiPipelines) */
+    if (!gvkHiReady()) { /* the scene draws into the hi-res copy (vk.c createHiPipelines) */
         gpuLog("scene: the depth of field and the lighting are off: no hi-res copy");
         return 0;
     }

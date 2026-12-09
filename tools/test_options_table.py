@@ -88,6 +88,12 @@ Checks:
                 while render scale stays at 1x.
                 The production wizard offers and saves both modes, keeps disc validation,
                 and preserves the long route for Advanced and direct entry for returning profiles.
+                Battle voices (step 1, returning Advanced profile, synthetic Japanese-disc discovery,
+                settings-backed regional stubs that log each call): US hides the row with no discs
+                and the setting off, shows it when the setting is on (English dispatches only
+                regionalSetBattle(0)) or the discs are found (Japanese dispatches only
+                regionalSetBattle(1)), each edit keeping cutscene_subtitles and text_dialogue in the
+                INI; JP hides it even with discs found.
 
 Negative controls: the fixture over a copy of a production file with one change must build, run to
 the end, and fail the named check (a control that does not build or run is a failure):
@@ -1294,6 +1300,7 @@ static const char* activeCombo;
 static bool applyPreset, presetPopup, reportChoices;
 static const char* clickButton;
 static bool reportWizard, validDisc;
+static int fixtureJapaneseDiscs;
 static const char* fixtureRegion = "US";
 static int disabledDepth, nextSection, configureCalls, closeCalls;
 static std::string wizardDraw;
@@ -1384,6 +1391,17 @@ int kromSetBios(const char* path) {
     return 1;
 }
 const char* cdSwapPath(int disc) { return disc == 0 ? "test-disc.cue" : nullptr; }
+// Battle voices: synthetic Japanese-disc discovery and settings-backed regional setters that log each call.
+int regionalSourceFoundBeside(int, const char*) { return fixtureJapaneseDiscs; }
+int regionalBattleEnabled(void) { return settingsInt("japanese_battle_voices", 0); }
+void regionalSetBattle(int on) {
+    printf("call\tregionalSetBattle(%d)\n", on);
+    settingsSetInt("japanese_battle_voices", on ? 1 : 0);
+    settingsSave();
+}
+void regionalSetMovie(int on) { printf("call\tregionalSetMovie(%d)\n", on); }
+void regionalSetSubtitles(int track) { printf("call\tregionalSetSubtitles(%d)\n", track); }
+void regionalSetCaptionLanguage(const char* code) { printf("call\tregionalSetCaptionLanguage(%s)\n", code); }
 SDL_Window* presentWindow(void) { return fakeWindow; }
 SDL_WindowFlags SDLCALL SDL_GetWindowFlags(SDL_Window* window) {
     return window == fakeWindow ? fakeWindowFlags : 0;
@@ -1447,6 +1465,19 @@ int main(int argc, char** argv) {
         }
         reportWizard = true;
         fixtureRegion = argv[2];
+        if (!strcmp(argv[1], "battle") && argc == 5) {
+            // A returning Advanced profile's step 1, Japanese discs reported found or not, one optional pick.
+            fixtureJapaneseDiscs = !strcmp(argv[3], "1");
+            validDisc = true;
+            menu::discSetupOpened(fixtureRegion, false, false);
+            if (strcmp(argv[4], "-")) {
+                clickCombo = "##wizard_battle_voices";
+                clickItem = argv[4];
+            }
+            wizardFrame(0, nullptr);
+            clickCombo = clickItem = nullptr;
+            return 0;
+        }
         bool returning = !strcmp(argv[1], "returning");
         validDisc = returning;
         menu::discSetupOpened(fixtureRegion, !returning, false);
@@ -2297,6 +2328,52 @@ def wizard_render_scale_checks(fixtures: fx.Fixtures, work: Path, ver: str, chec
           "Setup wizard: INI persists upscale=fit and fullscreen=1", repr(stored))
     wizard_fullscreen_checks(exe, work, check)
     wizard_mode_checks(exe, work, ver, check)
+    wizard_battle_voices_checks(exe, work, ver, check)
+
+
+def wizard_battle_voices_checks(exe: Path, work: Path, ver: str, check) -> None:
+    """Setup wizard step 1 on a returning Advanced profile: the Battle voices row's visibility and dispatch,
+    with synthetic Japanese-disc discovery and a scratch INI (no disc read)."""
+    row_id = "##wizard_battle_voices"
+    others = {"cutscene_subtitles": "1", "text_dialogue": "1"}
+
+    def run(name, discs, pick, battle):
+        ini = work / f"wizard-battle-{name}.ini"
+        ini.write_text("menu_mode=advanced\ndisc=test-disc.cue\n" +
+                       "".join(f"{key}={value}\n" for key, value in others.items()) +
+                       ("japanese_battle_voices=1\n" if battle else ""), encoding="utf-8")
+        p = fx.run([exe, "battle", ver.upper(), discs, pick], 120,
+                   env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"wizard battle voices ({name}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        drawn = [set(fields[5].split("|")) for fields in lines if fields[0] == "frame" and len(fields) > 5]
+        calls = [fields[1] for fields in lines if fields[0] == "call"]
+        return drawn, calls, fx.keys(ini)
+
+    if ver == "us":
+        drawn, calls, _ = run("off", "0", "-", False)
+        check(len(drawn) == 1 and "##movie-language" in drawn[0] and row_id not in drawn[0] and calls == [],
+              "Setup wizard Battle voices: no Japanese discs and setting off hides the row", repr((drawn, calls)))
+        for name, discs, pick, battle, value in (
+            ("on-without-discs", "0", "English", True, 0),
+            ("discs-found", "1", "Japanese", False, 1),
+        ):
+            drawn, calls, stored = run(name, discs, pick, battle)
+            check(len(drawn) == 1 and row_id in drawn[0],
+                  f"Setup wizard Battle voices ({name}): the row is drawn", repr(drawn))
+            check(calls == [f"regionalSetBattle({value})"],
+                  f"Setup wizard Battle voices ({name}): choosing {pick} dispatches exactly "
+                  f"regionalSetBattle({value}), no movie, subtitle or caption setter", repr(calls))
+            check(stored.get("japanese_battle_voices") == str(value) and
+                  {key: stored.get(key) for key in others} == others,
+                  f"Setup wizard Battle voices ({name}): INI saves japanese_battle_voices={value} and keeps "
+                  "cutscene_subtitles and text_dialogue", repr(stored))
+    else:
+        drawn, calls, _ = run("jp", "1", "-", False)
+        check(len(drawn) == 1 and "##movie-language" in drawn[0] and row_id not in drawn[0] and calls == [],
+              "Setup wizard Battle voices: the JP build hides the row with Japanese discs found",
+              repr((drawn, calls)))
 
 
 def wizard_fullscreen_checks(exe: Path, work: Path, check) -> None:

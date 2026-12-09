@@ -90,6 +90,182 @@ def tarball_name(version: str) -> str:
     return f"{PACKAGE}-{check_version(version)}.tar.gz"
 
 
+# The names check_template wants assigned once, in the plain NAME=value form at the start of a line.
+ASSIGNED = ("EAPI", *REQUIRED)
+# Bash's declaration builtins: each of their operands NAME=value (quoted or not) is an assignment.
+DECLARATIONS = {"export", "declare", "typeset", "readonly", "local"}
+# Reserved words after which the next word starts a command again.
+COMMAND_STARTERS = {"{", "}", "!", "if", "then", "else", "elif", "do", "while", "until", "time"}
+ASSIGNMENT_WORD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?(\+?)=")
+
+
+def _skip_group(text: str, i: int, close: str) -> int:
+    """The index just past the `close` that ends a $( ), ${ } or array group whose body starts at i,
+    stepping over quotes, escapes and nested groups. A static scan: nothing is run."""
+    opener = {")": "(", "}": "{"}[close]
+    depth = 1
+    while i < len(text):
+        c = text[i]
+        if c == "\\":
+            i += 2
+        elif c == "'":
+            end = text.find("'", i + 1)
+            if end < 0:
+                break
+            i = end + 1
+        elif c == '"':
+            i = _skip_double(text, i + 1)
+        elif c == "$" and text[i + 1:i + 2] in ("(", "{"):
+            i = _skip_group(text, i + 2, ")" if text[i + 1] == "(" else "}")
+        elif c == "`":
+            end = text.find("`", i + 1)
+            if end < 0:
+                break
+            i = end + 1
+        else:
+            depth += (c == opener) - (c == close)
+            i += 1
+            if depth == 0:
+                return i
+    raise AssetError("template: an unterminated quote or expansion")
+
+
+def _skip_double(text: str, i: int) -> int:
+    """The index just past the " that ends a double-quoted string whose body starts at i."""
+    while i < len(text):
+        c = text[i]
+        if c == '"':
+            return i + 1
+        if c == "\\":
+            i += 2
+        elif c == "$" and text[i + 1:i + 2] in ("(", "{"):
+            i = _skip_group(text, i + 2, ")" if text[i + 1] == "(" else "}")
+        elif c == "`":
+            end = text.find("`", i + 1)
+            if end < 0:
+                break
+            i = end + 1
+        else:
+            i += 1
+    raise AssetError("template: an unterminated quote or expansion")
+
+
+def _read_word(text: str, i: int) -> tuple[str, int | None, int]:
+    """One shell word from i: its text with quotes and escapes removed (expansions kept as written),
+    where in that text the first quote or escape came (None if none) and the index after the word."""
+    out: list[str] = []
+    quoted = None
+    while i < len(text):
+        c, after = text[i], text[i + 1:i + 2]
+        if c == "(" and out and out[-1].endswith("="):
+            end = _skip_group(text, i + 1, ")")  # NAME=( ... ): an array value, one word
+            out.append(text[i:end])
+            i = end
+            continue
+        if c in " \t\n;&|()<>":
+            break
+        if c == "\\":
+            if after == "\n":
+                i += 2
+                continue
+            quoted = len("".join(out)) if quoted is None else quoted
+            out.append(after)
+            i += 2
+        elif c == "'" or (c == "$" and after == "'"):
+            quoted = len("".join(out)) if quoted is None else quoted
+            start = i + 1 if c == "'" else i + 2
+            j = start
+            while j < len(text) and text[j] != "'":
+                j += 2 if c == "$" and text[j] == "\\" else 1  # $'...' allows \' inside
+            if j >= len(text):
+                raise AssetError("template: an unterminated quote or expansion")
+            out.append(re.sub(r"\\(.)", r"\1", text[start:j]) if c == "$" else text[start:j])
+            i = j + 1
+        elif c == '"' or (c == "$" and after == '"'):
+            quoted = len("".join(out)) if quoted is None else quoted
+            start = i + 1 if c == '"' else i + 2
+            end = _skip_double(text, start)
+            out.append(re.sub(r'\\([$`"\\])', r"\1", text[start:end - 1].replace("\\\n", "")))
+            i = end
+        elif c == "$" and after in ("(", "{"):
+            end = _skip_group(text, i + 2, ")" if after == "(" else "}")
+            out.append(text[i:end])
+            i = end
+        elif c == "`":
+            end = text.find("`", i + 1)
+            if end < 0:
+                raise AssetError("template: an unterminated quote or expansion")
+            out.append(text[i:end + 1])
+            i = end + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out), quoted, i
+
+
+def _shell_words(text: str):
+    """Each word of the template, read statically (comments and operators dropped, never run), as
+    (text without quotes, index of its first quote or None, first word of its command, first on its line)."""
+    i = 0
+    command, line, redirect = True, True, False
+    while i < len(text):
+        c = text[i]
+        if c in " \t":
+            i += 1
+        elif c == "\\" and text[i + 1:i + 2] == "\n":
+            i += 2
+        elif c == "\n":
+            command, line, redirect = True, True, False
+            i += 1
+        elif c == "#":
+            end = text.find("\n", i)
+            i = len(text) if end < 0 else end
+        elif c in "<>":
+            redirect = True  # the next word is the redirection's target, not part of the command
+            line = False
+            i += 1
+        elif c in ";&|()":
+            command, line = True, False
+            i += 1
+        else:
+            word, quoted, i = _read_word(text, i)
+            if redirect:
+                redirect = False
+                continue
+            yield word, quoted, command, line
+            command = quoted is None and word in COMMAND_STARTERS
+            line = False
+
+
+def check_other_assignments(template: str) -> None:
+    """The names check_template wants are assigned in the plain NAME=value form only, as a line's first word:
+    an append (NAME+=), an indexed write (NAME[i]=), a quoted name, a later word of a line or command
+    (FOO=1 NAME=, true; NAME=) or an operand of export, declare, typeset, readonly or local would set them
+    unseen. Assignments of other names, words of other commands, quoted values and comments are left alone."""
+    state = "args"
+    for word, quoted, first, line_first in _shell_words(template):
+        if first:
+            state, position = "prefix", 0
+        match = ASSIGNMENT_WORD.match(word)
+        named = match is not None and match.group(1) in ASSIGNED
+        name_quoted = named and quoted is not None and quoted < match.end()
+        if state == "prefix":
+            if match:
+                plain = position == 0 and line_first and not name_quoted and not match.group(2) \
+                    and not match.group(3)
+                if named and not plain:
+                    raise AssetError(f"template: {match.group(1)} is assigned in another form: {word!r}")
+                position += 1
+                continue
+            state = "wrapper" if quoted is None and word in ("builtin", "command") else "args"
+            if quoted is None and word in DECLARATIONS:
+                state = "declaration"
+        elif state == "wrapper" and not word.startswith("-"):
+            state = "declaration" if quoted is None and word in DECLARATIONS else "args"
+        elif state == "declaration" and named:
+            raise AssetError(f"template: {match.group(1)} is assigned in another form: {word!r}")
+
+
 def check_template(template: str) -> None:
     """The template is an EAPI 8 cmake.eclass ebuild of the release asset, with one placeholder."""
     if not template:
@@ -119,6 +295,7 @@ def check_template(template: str) -> None:
     inherits = [line for line in lines if re.match(r"\s*inherit\b", line)]
     if len(inherits) != 1 or "cmake" not in inherits[0].split()[1:]:
         raise AssetError(f"template: {len(inherits)} inherit lines, or none that inherits cmake")
+    check_other_assignments(template)
     for name, want in REQUIRED.items():
         count = len(want.splitlines())
         found = ["\n".join(lines[i:i + count]) for i, line in enumerate(lines) if re.match(rf"\s*{name}=", line)]

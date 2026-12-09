@@ -170,6 +170,56 @@ static int io(const char* directory) {
     }
     return 0;
 }
+static double absDiff(double a, double b) { return a > b ? a - b : b - a; }
+/* With Speedup off, pin the native driver's vblank boundaries: _card_info
+ * completes PHASE_INFO after the vblank that serves slot 1 (StartCARD gives
+ * slot 2 the first turn); a missing card's TIMEOUT is scheduled PHASE_TIMEOUT
+ * after the vblank that follows the unanswered one, and that vblank keeps the
+ * turn, so the next request again waits for slot 2's turn first. */
+static int nativeTiming(void) {
+    speedupSetEnabled(0); CHECK(!speedupEnabled());
+    cards[0].present = 1; cards[0].flagNew = 0;
+    CHECK(queued == 0 && !cardBusy(0));
+    StartCARD();
+    int e0 = events;
+    CHECK(_card_info(0) == 1 && cardBusy(0) && events == e0 && queued == 0);
+    hwYield();                                          /* slot 2: idle */
+    CHECK(queued == 0 && events == e0);
+    hwYield();                                          /* slot 1 at vblank time t2 */
+    double t2 = now, at = t2 + 0.024 * hwVSyncPeriod();
+    CHECK(queued == 1 && absDiff(queue[0].at, at) < 1e-9 && events == e0);
+    hwYield();                                          /* its completion */
+    CHECK(absDiff(now, at) < 1e-9);
+    CHECK(events == e0 + 1 && lastSpec == EV_SPEC_IOE && !cardBusy(0) && queued == 0);
+    hwYield(); hwYield();                               /* no duplicate event */
+    CHECK(events == e0 + 1 && queued == 0);
+
+    /* A missing card: slot 2, then slot 1 unanswered, then the TIMEOUT. */
+    cards[0].present = 0;
+    StartCARD();
+    e0 = events;
+    CHECK(_card_info(0) == 1);
+    hwYield(); hwYield();
+    CHECK(queued == 0 && events == e0 && cardBusy(0));
+    hwYield();                                          /* the vblank after, t3 */
+    double t3 = now;
+    CHECK(queued == 1 && absDiff(queue[0].at, t3 + 0.007 * hwVSyncPeriod()) < 1e-9);
+    CHECK(events == e0);
+    hwYield();
+    CHECK(events == e0 + 1 && lastSpec == EV_SPEC_TIMEOUT && !cardBusy(0));
+
+    /* The timeout's vblank kept the turn: slot 2 is still served first. */
+    cards[0].present = 1;
+    e0 = events;
+    CHECK(_card_info(0) == 1);
+    hwYield();                                          /* slot 2 */
+    CHECK(queued == 0 && events == e0);
+    hwYield();                                          /* slot 1 */
+    CHECK(queued == 1 && events == e0);
+    hwYield();
+    CHECK(events == e0 + 1 && lastSpec == EV_SPEC_IOE && !cardBusy(0) && queued == 0);
+    return 0;
+}
 /* A slowdown replay's missed vblank (slowdown.c: the BIOS pad/card handler
  * skipped it) must neither serve a slot nor pass the turn on. StartCARD sets
  * the turn to slot 2, so a kept turn serves slot 2 (idle) and then slot 1;
@@ -236,7 +286,7 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 2; i++) {
             cards[i].present = 1; cards[i].flagNew = 0; cardFormatImage(cards[i].data);
         }
-        CHECK(!pending()); CHECK(!io(argv[1])); CHECK(!missedVblank());
+        CHECK(!pending()); CHECK(!io(argv[1])); CHECK(!nativeTiming()); CHECK(!missedVblank());
         CHECK(!sectorPhase(argv[1]));
         speedupSetEnabled(1); CHECK(speedupEnabled());
     } else if (!strcmp(argv[2], "read")) {
