@@ -42,6 +42,7 @@
 #include "rumble.h"
 #include "settings.h"
 #include "env.h"
+#include "gamestack.h"
 
 uint32_t hwVSyncCount(void);
 
@@ -170,6 +171,27 @@ static Uint16 toMotor(float x) {
     return (Uint16)(q * 65535 / STEPS);
 }
 
+/* SDL_RumbleGamepad on the thread's own stack where Java runs it (gamestack.h gameStackForJava): on Android a
+ * pad's motors are the vibrator's, a binder call on the calling thread, which CheckJNI refused on the game's stack
+ * on Android 13 (xg-ifkx4). */
+static _Thread_local struct {
+    SDL_Gamepad* pad;
+    Uint16 large, small;
+    Uint32 ms;
+} rumbleCall;
+
+static void rumbleNow(void) {
+    SDL_RumbleGamepad(rumbleCall.pad, rumbleCall.large, rumbleCall.small, rumbleCall.ms);
+}
+
+static void rumble(SDL_Gamepad* pad, Uint16 large, Uint16 small, Uint32 ms) {
+    rumbleCall.pad = pad;
+    rumbleCall.large = large;
+    rumbleCall.small = small;
+    rumbleCall.ms = ms;
+    gameStackForJava(rumbleNow);
+}
+
 static void send(int port, float large, float small) {
     SDL_Gamepad* pad = r.pads[port];
     Uint16 l = toMotor(large), s = toMotor(small);
@@ -180,7 +202,7 @@ static void send(int port, float large, float small) {
     Uint64 now = SDL_GetTicksNS();
     if (l == 0 && s == 0) {
         if (r.sentLarge[port] != 0 || r.sentSmall[port] != 0) {
-            SDL_RumbleGamepad(pad, 0, 0, 0);
+            rumble(pad, 0, 0, 0);
             rumbleLog("rumble: v%u pad %d large 0 small 0", hwVSyncCount(), port + 1);
         }
         r.sentLarge[port] = r.sentSmall[port] = 0;
@@ -190,7 +212,7 @@ static void send(int port, float large, float small) {
         if (l != r.sentLarge[port] || s != r.sentSmall[port]) {
             rumbleLog("rumble: v%u pad %d large %.2f small %.2f", hwVSyncCount(), port + 1, l / 65535.0, s / 65535.0);
         }
-        SDL_RumbleGamepad(pad, l, s, SEND_MS);
+        rumble(pad, l, s, SEND_MS);
         r.sentLarge[port] = l;
         r.sentSmall[port] = s;
         r.sentAt[port] = now;
@@ -251,7 +273,7 @@ void rumbleVBlank(SDL_Gamepad* pads[2], const unsigned char* actuators[2], int s
 void rumbleStopAll(void) {
     for (int port = 0; port < 2; port++) {
         if (r.pads[port] != NULL && (r.sentLarge[port] != 0 || r.sentSmall[port] != 0)) {
-            SDL_RumbleGamepad(r.pads[port], 0, 0, 0);
+            rumble(r.pads[port], 0, 0, 0);
             rumbleLog("rumble: v%u pad %d stopped", hwVSyncCount(), port + 1);
         }
         r.sentLarge[port] = r.sentSmall[port] = 0;
@@ -290,7 +312,7 @@ int rumbleTest(SDL_Gamepad* pad) {
     /* the game's motor alone, or the enhanced mode's hit taken at its heaviest */
     Uint16 large = mode == RUMBLE_ENHANCED ? toMotor(0.8f * k) : 0;
     Uint16 small = toMotor((mode == RUMBLE_ENHANCED ? 0.45f : 1.0f) * k);
-    SDL_RumbleGamepad(pad, large, small, 300);
+    rumble(pad, large, small, 300);
     rumbleLog("rumble: test large %.2f small %.2f", large / 65535.0, small / 65535.0);
     return 1;
 }

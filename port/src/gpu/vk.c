@@ -32,7 +32,8 @@
 #include "driverfilter.h"
 #include "system/env.h"
 #ifdef __ANDROID__
-#include "system/android.h" /* androidPreparing */
+/* The app's Preparing screen (system/android.c), weak: the GPU tests built for a phone run without the app. */
+void androidPreparing(int on) __attribute__((weak));
 #endif
 
 static void endNativeBatch(void);
@@ -2998,8 +2999,10 @@ static int directWarmed;
 
 static VkPipeline directDraw(int i, const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int vertices,
                              int depth) {
-    if (directWarmed && (directRefused & (1u << i))) return VK_NULL_HANDLE;
-    return createHiPipelineDepth(vs, vsSize, fs, fsSize, vertices, depth);
+    if (directWarmed) return directRefused & (1u << i) ? VK_NULL_HANDLE : createHiPipelineDepth(vs, vsSize, fs, fsSize, vertices, depth);
+    VkPipeline p = createHiPipelineDepth(vs, vsSize, fs, fsSize, vertices, depth);
+    if (p == VK_NULL_HANDLE) directRefused |= 1u << i; /* (for the line below; asked once here) */
+    return p;
 }
 
 static void hiDirectMake(void) {
@@ -3064,7 +3067,7 @@ static void hiDirectMake(void) {
     gpuLog("vulkan: direct passes' pipelines made in %.0f ms (draws %.0f, smoothed draws %.0f, copies back %.0f)%s",
            (double)(t3 - t0) / 1e6, (double)(t1 - t0) / 1e6, (double)(t2 - t1) / 1e6, (double)(t3 - t2) / 1e6,
            directWarmed && directRefused ? "; the draws refused beside the start not asked again" : "");
-    if (directWarmed && directRefused)
+    if (directRefused)
         gpuLog("vulkan: direct passes: draws refused by the driver: 0x%02x (plain, wide, depth, wide depth; then smoothed)",
                directRefused);
     if (!vk.direct.draw[0][0] || !vk.direct.draw[1][0] || !vk.direct.copy[0]) {
@@ -3196,7 +3199,7 @@ static void preparingShow(int on) {
     bg.preparing = on;
     bg.preparingAt = vk.framesShown;
 #ifdef __ANDROID__
-    androidPreparing(on);
+    if (androidPreparing) androidPreparing(on);
 #endif
 }
 

@@ -49,7 +49,9 @@ Each release has two APKs. Phones and tablets take the one whose name has
    `.bin`) in the same folder is used too: its font draws the chapter names
    of your saves on the memory card screens. Without one, the app asks for
    one at the start; System > Discs and BIOS chooses another file, the
-   folder's, or none.
+   folder's, or none. The first start, and the first after an update of
+   the device's graphics driver, also prepares the graphics: "Preparing the
+   graphics…" shows until the first picture, a few seconds on most devices.
 
 The app can also check for new releases and install them itself, if you
 allow it when it first asks ([Updates](building.md#updates)). Android asks

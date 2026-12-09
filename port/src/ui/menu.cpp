@@ -797,6 +797,31 @@ PFN_vkVoidFunction loadVk(const char* name, void* user) {
 // coordinates.
 void (*sdlSetImeData)(ImGuiContext*, ImGuiViewport*, ImGuiPlatformImeData*);
 
+// The clipboard through SDL (ImGui's text fields), on the thread's own stack where Java runs it
+// (system/gamestack.h gameStackForJava): Android's ClipboardManager calls are binder calls on the calling
+// thread, which CheckJNI refused on the game's stack on Android 13 (xg-ifkx4, as the menu's cursor, xg-yqfnu).
+const char* (*sdlGetClipboard)(ImGuiContext*);
+void (*sdlSetClipboard)(ImGuiContext*, const char*);
+thread_local struct {
+    ImGuiContext* ctx;
+    const char* text;
+} clipboardCall;
+
+void clipboardGetNow(void) { clipboardCall.text = sdlGetClipboard(clipboardCall.ctx); }
+void clipboardSetNow(void) { sdlSetClipboard(clipboardCall.ctx, clipboardCall.text); }
+
+const char* getClipboard(ImGuiContext* ctx) {
+    clipboardCall.ctx = ctx;
+    gameStackForJava(clipboardGetNow);
+    return clipboardCall.text;
+}
+
+void setClipboard(ImGuiContext* ctx, const char* text) {
+    clipboardCall.ctx = ctx;
+    clipboardCall.text = text;
+    gameStackForJava(clipboardSetNow);
+}
+
 void setImeData(ImGuiContext* ctx, ImGuiViewport* vp, ImGuiPlatformImeData* data) {
     ImGuiPlatformImeData d = *data;
     if (!st.setup && st.open && st.frames - st.openedAt < menuMotion::OPENING_FRAMES) {
@@ -839,6 +864,10 @@ bool begin() {
     ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
     sdlSetImeData = pio.Platform_SetImeDataFn;
     pio.Platform_SetImeDataFn = setImeData;
+    sdlGetClipboard = pio.Platform_GetClipboardTextFn;
+    pio.Platform_GetClipboardTextFn = getClipboard;
+    sdlSetClipboard = pio.Platform_SetClipboardTextFn;
+    pio.Platform_SetClipboardTextFn = setClipboard;
 
     ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_3, loadVk, &st.dev);
     ImGui_ImplVulkan_InitInfo info = {};
