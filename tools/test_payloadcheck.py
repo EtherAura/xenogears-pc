@@ -306,6 +306,48 @@ table:
         piece = next(origins.pieces(address + 2, sample, section, address, memoryview(region)))
         self.assertEqual(piece[2][0], 'other')
 
+    def test_elf_part_maps_place_a_port_objects_read_only_data(self):
+        """An executable with both engines: the image's map names only an engine's part, whose own map places its
+        inputs. A port object's read-only data goes to that object by the maps, where the window vote could not
+        choose between two objects that count 1, 2, 3 alike and a stripped package names no symbol (xg-myq2r)."""
+        if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
+            self.skipTest('ELF map fixtures require a native x86-64 Linux toolchain')
+        objects = []
+        for where, name, values in (('src/gpu/a_lanes.c', 'lanes', range(16)),
+                                    ('third_party/z_table.c', 'table', [*range(1, 9), 100, 300, 500, 900])):
+            body = ', '.join(map(str, values))
+            text = ('void entry(void) {}\n' if name == 'lanes' else '') + f'const unsigned int {name}[] = {{ {body} }};\n'
+            objects.append(('port', f'port/{where}', self.compile(f'CMakeFiles/platform.dir/{where}.o', text, 'cc'),
+                            'platform'))
+        part = self.build / 'engine-original.o'
+        subprocess.run(['cc', '-r', '-nostdlib', f'-Wl,-Map,{part}.map', *(str(o) for _, _, o, _ in objects),
+                        '-o', str(part)], check=True, capture_output=True)
+        exe = self.build / 'xenogears'
+        subprocess.run(['cc', '-nostdlib', '-no-pie', '-Wl,-e,entry', f'-Wl,-Map,{exe}.map', str(part), '-o', str(exe)],
+                       check=True, capture_output=True)
+        ELF.record(exe, 'strip')
+        offset, size, address, section, _ = next(s for s in P.sections(exe) if s[3] == '.rodata')
+        region = memoryview(exe.read_bytes()[offset:offset + size])
+        counting = b''.join(v.to_bytes(4, 'little') for v in range(1, 9))
+        lanes_at, table_at = bytes(region).find(counting), bytes(region).rfind(counting)
+        self.assertNotEqual(lanes_at, table_at, 'both objects lay down the count')
+
+        def origin(origins, at):
+            run = bytes(region[at:at + len(counting)])
+            return next(origins.pieces(address + at, run, section, address, region))[2]
+
+        image_only = ELF.Origins(self.build, ELF.verified_map(exe, exe), objects)
+        self.assertIsNone(origin(image_only, table_at))  # the image's map names the part: left to the vote
+        parts = {part.name: (Path(f'{part}.map').read_text(), self.build)}
+        mapped = ELF.Origins(self.build, ELF.verified_map(exe, exe), objects, parts)
+        self.assertEqual(origin(mapped, table_at), ('port', 'port/third_party/z_table.c', '-'))
+        self.assertEqual(origin(mapped, lanes_at), ('port', 'port/src/gpu/a_lanes.c', '-'))
+        # bytes the mapped object does not hold there are no evidence for it
+        changed = bytearray(region)
+        changed[table_at] ^= 1
+        run = bytes(changed[table_at:table_at + len(counting)])
+        self.assertIsNone(next(mapped.pieces(address + table_at, run, section, address, memoryview(changed)))[2])
+
     def test_stale_member_bytes_cannot_borrow_another_object(self):
         exe,archive,_ = self.fixture(); self.rule()
         blob = archive.read_bytes(); self.assertIn(PAYLOAD,blob)
@@ -495,34 +537,6 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(code, 0, log)
         code, log = self.audit(exe, retail, 'port/src/extras/first.c 7 # a\nport/src/extras/second.c 12 # b\n')
         self.assertEqual(code, 1, log); self.assertIn('over budget: port/src/extras/first.c: 8 bytes', log)
-
-    def test_vote_tie_goes_to_the_object_the_run_continues_in(self):
-        """A run of consecutive numbers that one object's table holds and another object's lane constant counts
-        through too: both hold every window of it, and a stripped executable names no symbol. Each copy goes to the
-        object whose bytes go on matching past it, not to the source that sorts first (xg-myq2r)."""
-        objs = []
-        for where, name, values in (('src/gpu/a_lanes.c', 'lanes', range(16)),
-                                    ('third_party/z_table.c', 'table', [*range(1, 9), 100, 300, 500, 900])):
-            source = self.build / f'{name}.c'
-            body = ', '.join(map(str, values))
-            source.write_text(('void entry(void) {}\n' if name == 'lanes' else '') +
-                              f'const unsigned int {name}[] = {{ {body} }};\n')
-            obj = self.build / f'CMakeFiles/platform.dir/{where}.o'
-            obj.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(['cc', '-c', '-O0', str(source), '-o', str(obj)], check=True, capture_output=True)
-            objs.append(str(obj))
-        exe = self.build / 'xenogears'
-        subprocess.run(['cc', '-nostdlib', '-no-pie', '-Wl,-e,entry', '-Wl,--build-id=none', *objs, '-o', str(exe)],
-                       check=True, capture_output=True)
-        subprocess.run(['strip', str(exe)], check=True, capture_output=True)
-        counting = b''.join(v.to_bytes(4, 'little') for v in range(1, 9))
-        self.assertEqual(exe.read_bytes().count(counting), 2, 'both objects lay down the count')
-        retail = bytes(8) + counting + bytes(8)
-        allow = 'port/src/gpu/a_lanes.c 32 # a\nport/third_party/z_table.c 32 # b\n'
-        code, log = self.audit(exe, retail, allow)
-        self.assertEqual(code, 0, log)
-        self.assertRegex(log, r'allowed\s+29 bytes\s+1 runs\s+port/src/gpu/a_lanes\.c')
-        self.assertRegex(log, r'allowed\s+29 bytes\s+1 runs\s+port/third_party/z_table\.c')
 
     def test_bytes_entry_keeps_precedence(self):
         exe = self.link()

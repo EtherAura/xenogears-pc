@@ -77,7 +77,6 @@ import argparse
 import bisect
 from collections.abc import Iterator
 import fnmatch
-import functools
 from itertools import groupby
 import re
 import struct
@@ -209,7 +208,6 @@ def runs(offsets: list[int], n: int) -> list[tuple[int, int]]:
 
 
 POOL_SIZES = (32, 16, 8, 4)  # the constant sizes a merged pool holds, the largest (most telling) first
-CONTEXT_REACH = 256  # bytes either side of a run that a tie of window votes compares with each object (attribute)
 
 
 def constant_pools(blob: bytes) -> list[tuple[int, bytes]]:
@@ -395,28 +393,20 @@ def audit() -> int:
         # still holds: the module link zeroes their retail bytes (tools/pc_srcdata.py), so only the
         # windows that object holds count for them.
         linked: dict[str, set[bytes] | None] = {}
-        # Each source's files whose bytes the executable took (the module's link for game C), for a tie
-        # of window votes (attribute).
-        files: dict[tuple[str, str], list[Path]] = {}
         for cat, src, o, target in objs:
             for _, size, name in symbols(o, nm):
                 defined.setdefault((name, size), []).append((cat, src))
             keep = None
-            took = o
             if target.startswith("game_"):
                 module = target[5:]
-                mo = folder / "modules" / f"{module}.o"
                 if module not in linked:
+                    mo = folder / "modules" / f"{module}.o"
                     if mo.exists():
                         blob = mo.read_bytes()
                         linked[module] = {blob[i:i + n] for i in hits(blob, wanted, n)}
                     else:
                         linked[module] = None
                 keep = linked[module]
-                if keep is not None:
-                    took = mo
-            if took not in files.setdefault((cat, src), []):
-                files[(cat, src)].append(took)
             blob = o.read_bytes()
             for i in hits(blob, wanted, n):
                 w = blob[i:i + n]
@@ -429,7 +419,7 @@ def audit() -> int:
                         holders = pooled.setdefault((size, pool[k:k + size]), [])
                         if (cat, src) not in holders:
                             holders.append((cat, src))
-        return defined, holder, pooled, files
+        return defined, holder, pooled
 
     objs = sdl3_objects(build) if a.sdl3 else objects(build)
     if a.sdl3 and not objs:
@@ -438,7 +428,7 @@ def audit() -> int:
     # its own engine's objects (scopes: the engine's name, the address ranges of its part in the image, its
     # evidence); a run in neither half is explained by none (NONE).
     both = not a.sdl3 and cache_value(build, "XG_ENGINE") == "both"
-    NONE: tuple[dict, dict, dict, dict] = ({}, {}, {}, {})
+    NONE: tuple[dict, dict, dict] = ({}, {}, {})
     scopes: list[tuple[str, list[tuple[int, int]] | None, tuple[dict, dict, dict]]] = []
     part_texts: dict[str, tuple[str, Path]] = {}
     if both:
@@ -456,7 +446,8 @@ def audit() -> int:
                 objs = objs + its
             scopes.append((engine, ranges, evidence(folder, its)))
             part_map = folder / f"engine-{engine}.o.map"
-            if pe:
+            # An ELF image's map names only the parts; their own maps place each input (xg-myq2r).
+            if pe or (mapped_elf and part_map.is_file()):
                 part_texts[f"engine-{engine}.o"] = (part_map.read_text(errors="replace"), folder)
     else:
         # SDL3 allowances require mapped bytes. Do not infer origins from symbols or windows.
@@ -469,7 +460,7 @@ def audit() -> int:
         origins = payload_pe.Origins(build, payload_pe.verified_map(exe), objs, part_texts or None)
     elif mapped_elf:
         linked = build / ("xenogears-enhanced" if cache_value(build, "XG_ENGINE") == "enhanced" else "xenogears")
-        origins = payload_elf.Origins(build, payload_elf.verified_map(linked, exe), objs)
+        origins = payload_elf.Origins(build, payload_elf.verified_map(linked, exe), objs, part_texts or None)
     else:
         origins = None
     syms = [] if a.sdl3 else symbols(exe, nm)
@@ -508,27 +499,6 @@ def audit() -> int:
                         return index
         return -1
 
-    @functools.lru_cache(maxsize=32)
-    def object_bytes(path: Path) -> bytes:
-        return path.read_bytes()
-
-    def context_reach(path: Path, start: int, end: int) -> int:
-        """How many bytes of the executable around the run [start, end), the run's own included, go on
-        matching where this file holds the whole run (at most CONTEXT_REACH on either side; 0 when it
-        does not hold it)."""
-        blob, run = object_bytes(path), data[start:end]
-        best, at = 0, blob.find(run)
-        while at >= 0:
-            left, after, right = 0, at + len(run), 0
-            while left < min(CONTEXT_REACH, at, start) and blob[at - left - 1] == data[start - left - 1]:
-                left += 1
-            while right < min(CONTEXT_REACH, len(blob) - after, len(data) - end) and \
-                    blob[after + right] == data[end + right]:
-                right += 1
-            best = max(best, len(run) + left + right)
-            at = blob.find(run, at + 1)
-        return best
-
     def attribute(start: int, end: int) -> Iterator[tuple[int, int, tuple[str, str, str]]]:
         """(start, end, attribution) spans of an executable run: the whole run to the
         object that defines the symbol covering most of it; else each byte to the best object
@@ -538,7 +508,7 @@ def audit() -> int:
             yield start, end, ("other", "no object holds these bytes", "-")
             return
         which = scope_at(start)
-        defined, holder, pooled, files = scopes[which][2] if which >= 0 else NONE
+        defined, holder, pooled = scopes[which][2] if which >= 0 else NONE
         sec = next((x for x in secs if x[0] <= start < x[0] + x[1]), None)
         if sec is None:
             # Outside every section with contents: the symbol and string tables, which objdump -h
@@ -564,22 +534,7 @@ def audit() -> int:
             held.append(hs)
             for h in hs:
                 votes[h] = votes.get(h, 0) + 1
-        # Equal votes: the object the executable's bytes go on matching past the run. A run of
-        # consecutive numbers in one object's table (zstd's ML_base) is window for window in another
-        # object's lane constants too, which stop where that count does; by name alone the tie went to
-        # whichever source sorts first (xg-myq2r).
-        reach: dict[tuple[str, str], int] = {}
-
-        def reach_of(cs: tuple[str, str]) -> int:
-            if cs not in reach:
-                reach[cs] = max((context_reach(path, start, end) for path in files.get(cs, ())), default=0)
-            return reach[cs]
-
-        top = max(votes.values(), default=0)
-        tied = {cs for cs, v in votes.items() if v == top}
-        if len(tied) < 2:
-            tied = set()
-        key = lambda cs: (-votes[cs], -reach_of(cs) if cs in tied else 0, rank[cs[0]], cs[1])
+        key = lambda cs: (-votes[cs], rank[cs[0]], cs[1])
         best: list[tuple[str, str] | None] = [None] * (end - start)
         for i, hs in enumerate(held):
             if hs:

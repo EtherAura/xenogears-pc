@@ -10,7 +10,7 @@ import struct
 import subprocess
 import tempfile
 
-from payload_pe import archive_members, digest, map_spans
+from payload_pe import archive_members, compose, digest, map_spans
 
 
 def record(exe: Path, strip: str) -> None:
@@ -124,9 +124,13 @@ ARCHIVE_INPUT = re.compile(r"(.+\.a)\(([^()]+)\)")
 
 
 class Origins:
-    def __init__(self, build: Path, mapping: str, objects):
+    def __init__(self, build: Path, mapping: str, objects, parts: dict[str, tuple[str, Path]] | None = None):
         self.build = build
         mapped = map_spans(mapping)
+        if parts:
+            # An executable with both engines: the image's map names only each engine's part; the part's own map
+            # places its inputs (payload_pe.compose, as for the Windows image).
+            mapped = compose(mapped, parts)
         self.spans = [span for span in mapped
                       if span.section == ".rodata" or span.section.startswith(".rodata.")]
         self.text_spans = {}
@@ -153,9 +157,16 @@ class Origins:
             category, source = "library", f"library/{path.name}/{member}"
         else:
             path = (self.build / span.obj).resolve()
-            if not span.section.startswith(".rodata.str") or path not in self.objects:
-                return None  # leave ordinary project objects and LTO input to the usual audit
+            if path not in self.objects:
+                return None  # link-time optimisation's partitions, and inputs of no target: the usual audit
             category, source = self.objects[path]
+            # A project object's strings, and the read-only data of a port source the link takes as compiled
+            # (libchdr's decoders, built without LTO), go to the object the map names when its section holds
+            # these bytes there. The window vote cannot tell zstd's ML_base (1, 2, 3...) from vk.c's LTO lane
+            # constants, which count the same way, and a stripped package names no symbol (xg-myq2r). Game C
+            # and generated data keep the usual audit (their module links).
+            if not span.section.startswith(".rodata.str") and category != "port":
+                return None
             key = path, ""
             if key not in self.sections:
                 self.sections[key] = [read_only_sections(path.read_bytes())]
