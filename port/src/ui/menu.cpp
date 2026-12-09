@@ -2483,6 +2483,15 @@ void finishClose() {
     }
 }
 
+// The cursor as the menu found it, its default shape (run's close: on Android on the thread's own stack, pointer.h).
+static bool closeCursorVisible;
+
+static void closeCursor(void) {
+    SDL_SetCursor(SDL_GetDefaultCursor());
+    if (closeCursorVisible) SDL_ShowCursor();
+    else SDL_HideCursor();
+}
+
 void run() {
     const bool cursorWasVisible = SDL_CursorVisible();
     if (!skin::native() && skin::init()) {
@@ -2588,9 +2597,8 @@ void run() {
     // Nothing of the menu's left on the window: text input, mouse capture, its cursor shape.
     SDL_StopTextInput(presentWindow());
     SDL_CaptureMouse(false);
-    SDL_SetCursor(SDL_GetDefaultCursor());
-    if (cursorWasVisible) SDL_ShowCursor();
-    else SDL_HideCursor();
+    closeCursorVisible = cursorWasVisible;
+    gameStackForJava(closeCursor);
     ImGui::GetIO().ConfigFlags &= ~(ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange);
     finishClose();
     settingsSave();
@@ -3261,7 +3269,7 @@ extern "C" void uiPrepare(void) {
     if (w > 0 && h > 0) {
         // A frame with nothing in it: what ImGui's first frame makes (the atlas).
         ImGui_ImplVulkan_NewFrame();
-        ImGui_ImplSDL3_NewFrame();
+        gameStackForJava(ImGui_ImplSDL3_NewFrame); // (its cursor calls: pointer.h)
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(float(w), float(h));
         io.DisplayFramebufferScale = ImVec2(1, 1);
@@ -3361,7 +3369,7 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
         }
         if (!text && !pad && !notice && !pwSubs && !gameNotice) return;
         ImGui_ImplVulkan_NewFrame();
-        ImGui_ImplSDL3_NewFrame();
+        gameStackForJava(ImGui_ImplSDL3_NewFrame); // (its cursor calls: pointer.h)
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(float(w), float(h));
         io.DisplayFramebufferScale = ImVec2(1, 1);

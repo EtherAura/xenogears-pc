@@ -46,6 +46,7 @@
 #include <sys/ioctl.h>
 
 #include "android.h"
+#include "gamestack.h"
 
 /* The exit handlers and static destructors this library registered (bionic keys
  * each atexit() to its caller's library), and only those. */
@@ -215,6 +216,15 @@ static void processEnd(void) {
 #endif
 }
 
+#ifdef __ANDROID__
+static int endTask; /* androidLeave ends the activity's task too */
+
+static void androidLeave(void) {
+    if (endTask) androidEndTask();
+    SDL_Quit();
+}
+#endif
+
 /* The shutdown, in this order: rewind's packing, the helper threads and the update check's thread
  * stopped; the GPU shut down (gpu: it was started); no pad left vibrating; then SDL quit, which
  * closes the window and the audio output. The other steps do nothing for what never started.
@@ -239,11 +249,19 @@ static void shutdownAll(int gpu, int ending) {
 #ifdef __ANDROID__
     /* While SDL can still reach the activity: it finishes and takes its task out of the
      * recent apps, so nothing of a game that has quit is left to come back to. Not for a
-     * restart: the app's new task takes this one's place (XgActivity.restartApp). */
-    if (ending && startAfter[0] == '\0') androidEndTask();
-#endif
+     * restart: the app's new task takes this one's place (XgActivity.restartApp).
+     * Both on the thread's own stack (xg-h6vcr): a quit from the game comes here on the game's
+     * stack, and SDL_Quit's cursor reset calls Java (View.setPointerIcon), which passes a string
+     * to a native method; CheckJNI (debuggable builds, emulators) refused that string's reference
+     * on Android 13 because it was not on the thread's stack, and aborted the quit, so the next
+     * start showed a crash report. */
+    endTask = ending && startAfter[0] == '\0';
+    step = "SDL_Quit";
+    gameStackOnHost(androidLeave);
+#else
     step = "SDL_Quit";
     SDL_Quit();
+#endif
 }
 
 /* main's returns (main.c mainEnd): the same shutdown, and the process goes on to main's caller. */

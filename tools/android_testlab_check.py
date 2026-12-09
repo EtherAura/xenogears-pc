@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""A player's first start on real phones in Firebase Test Lab, one per GPU family (xg-c4lww).
+
+    python tools/android_testlab_check.py --apk APP-arm64-v8a.apk [--project PROJECT]
+        [--device MODEL,VERSION ...] [--work DIR] [--timeout SECONDS]
+
+The emulators of tools/android_start_check.py draw with SwiftShader, so a GPU driver's own
+behaviour never shows there: a release once lost the GPU at the setup screen on every phone with a
+Mali-G715 (GitHub #16, xg-c4lww), and nothing had started it on one. This starts the arm64-v8a APK
+on Test Lab's phones as a player's first start (Robo starts it from the launcher: no options, no
+disc), and a Robo script (robo_script) presses Back on the system's folder picker the app opens,
+then takes raw screenshots into /data/local/tmp (pulled into the results) SHOT_WAITS seconds apart
+while the game runs. Each phone passes when:
+  - the app saw the picker close without a choice (XgActivity's "disc folder: none chosen"), so
+    the app was in front for the screenshots;
+  - the game opened its window (port/src/gpu/present.c's "present: window ") and drew its setup
+    screen (the menu's "ui: settings menu open");
+  - the last screenshot is not black (android_start_check.lit_share at least LIT_MIN), as in the
+    emulators' first start (xg-xkgl7);
+  - the graphics device was not lost (vk.c's line) and the app did not crash
+    (android_start_check.crashes) or show its crash report.
+The seconds from the picker's close to the setup screen are reported for each phone: a first start
+compiles every pipeline before the first picture (no pipeline cache yet), measured at
+10 to 13 s on a Pixel 10a and a Galaxy S22 Ultra and 47 s on a Galaxy A23 5G (Adreno 619); over
+SLOW seconds is named slow, not failed. No disc is used: no game data leaves this machine.
+
+The default phones (DEFAULT_DEVICES): a Mali-G715 (Pixel 10a), a current Adreno (Galaxy S22 Ultra)
+and an older Adreno whose driver is below Vulkan 1.3 (Galaxy A23 5G: the path of vk_compat.c).
+Each is one of the project's daily test runs (Spark: five physical a day per project). The project
+is --project, else XG_FTL_PROJECT, else gcloud's own; gcloud's configuration chooses the account
+(CLOUDSDK_ACTIVE_CONFIG_NAME). Logs, screenshots (PNG) and report.json go to --work (default
+build/android/testlab/<time>).
+
+Exit 0 when every phone passed, 1 when one failed, 2 when the check could not run (no gcloud, no
+APK, the project's quota spent: TEST_QUOTA_EXCEEDED).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android_start_check as asc  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+GCLOUD_HOME = Path.home() / ".local" / "share" / "google-cloud-sdk" / "bin"
+# (model, Android API level): a GPU family each. Test Lab's catalog: gcloud firebase test android models list.
+DEFAULT_DEVICES = (
+    ("stallion", "36"),  # Pixel 10a: Mali-G715 (Tensor G4), the GPU of GitHub #16
+    ("b0q", "36"),       # Galaxy S22 Ultra: Adreno 730, Vulkan 1.3
+    ("a23xq", "34"),     # Galaxy A23 5G: Adreno 619, a driver below Vulkan 1.3
+)
+START_WAIT = 8       # seconds from Robo's start of the app to Back on the picker
+SHOT_WAITS = (20, 40)  # seconds before each screenshot, the first counted from Back (the last is judged)
+RUN_WAIT = 15        # seconds the game then runs on, watched for a lost device or a crash
+TIMEOUT = 240        # seconds Test Lab gives each phone (Robo's steps wait for the app to idle; its own
+                     # crawl fills what the script leaves)
+SLOW = 20            # seconds from the picker's close to the setup screen above which a start is named slow
+PULL_DIR = "/data/local/tmp/xgcheck"
+SHOTS = tuple(f"shown-{i + 1}.raw" for i in range(len(SHOT_WAITS)))
+PICKER_CLOSED = "disc folder: none chosen"  # XgActivity.onActivityResult, the picker closed with no choice
+WINDOW = "present: window "
+SETUP_SHOWN = "ui: settings menu open"  # the setup screen's first frame (port/src/ui/menu.cpp)
+LOST = "the graphics device was lost"
+REPORT_PROCESS = ":report"  # CrashReportActivity's process (AndroidManifest.xml): the app showed its crash report
+
+
+def robo_script() -> list[dict]:
+    """The Robo script, after Robo's own start of the app from the launcher: Back on the picker, the
+    screenshot, the game left running. Each shell command is one event (Robo passes no shell: no ';'
+    or '>')."""
+    events = [
+        {"eventType": "WAIT", "delayTime": START_WAIT * 1000},
+        {"eventType": "PRESSED_BACK"},
+        {"eventType": "ADB_SHELL_COMMAND", "command": f"mkdir -p {PULL_DIR}"},
+    ]
+    for wait, shot in zip(SHOT_WAITS, SHOTS):
+        events.append({"eventType": "WAIT", "delayTime": wait * 1000})
+        events.append({"eventType": "ADB_SHELL_COMMAND", "command": f"screencap {PULL_DIR}/{shot}"})
+    events.append({"eventType": "WAIT", "delayTime": RUN_WAIT * 1000})
+    return events
+
+
+def parse_device(text: str) -> tuple[str, str]:
+    model, _, version = text.partition(",")
+    version = version.removeprefix("version=")
+    if not model or not version.isdigit():
+        raise asc.SetupError(f"--device {text}: MODEL,VERSION (an API level), e.g. stallion,36")
+    return model, version
+
+
+def results_url(output: str) -> str | None:
+    """The results folder (gs://...) gcloud names in its output."""
+    m = re.search(r"storage/browser/([^\s\]]+)", output)
+    return "gs://" + m.group(1).rstrip("/") + "/" if m else None
+
+
+def stamp(line: str) -> float | None:
+    """A logcat line's time of day in seconds (threadtime: MM-DD HH:MM:SS.mmm)."""
+    m = re.match(r"\S+\s+(\d+):(\d+):(\d+\.\d+)\s", line)
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else None
+
+
+def first_picture(log: str) -> float | None:
+    """Seconds from the picker's close to the setup screen's first frame, None without both."""
+    closed = shown = None
+    for line in log.splitlines():
+        if closed is None and PICKER_CLOSED in line:
+            closed = stamp(line)
+        elif closed is not None and SETUP_SHOWN in line:
+            shown = stamp(line)
+            break
+    if closed is None or shown is None:
+        return None
+    return (shown - closed) % 86400  # (across midnight)
+
+
+def judge(log: str, package: str, lit: float | None) -> list[str]:
+    """What failed on one phone, from its logcat and its last screenshot's lit share (None: no shot)."""
+    problems = []
+    pids = asc.app_pids(log, package)
+    problems += asc.crashes(log, package, pids)
+    if re.search(rf"Start proc \d+:{re.escape(package + REPORT_PROCESS)}/", log):
+        problems.append("the app showed its crash report")
+    if LOST in log:
+        problems.append("the graphics device was lost")
+    if PICKER_CLOSED not in log:
+        problems.append("the app never saw the folder picker close (Back did not reach it, or the app was gone)")
+    if WINDOW not in log:
+        problems.append("the game did not open its window")
+    elif SETUP_SHOWN not in log:
+        problems.append("the setup screen never drew")
+    if lit is None:
+        problems.append("no screenshot")
+    elif lit < asc.LIT_MIN:
+        problems.append(f"the screen is black {sum(SHOT_WAITS)} s after Back on the picker ({lit:.1%} lit)")
+    return problems
+
+
+def device_folders(listing: list[str], devices: list[tuple[str, str]]) -> dict[str, str]:
+    """Each phone's results folder (gs://.../<model>-<version>-<locale>-<orientation>/) among the
+    objects `gcloud storage ls -r` lists."""
+    found = {}
+    for model, version in devices:
+        pattern = re.compile(rf"^(gs://.*/{re.escape(model)}-{re.escape(version)}-[^/]+/)")
+        for item in listing:
+            m = pattern.match(item)
+            if m:
+                found[model] = m.group(1)
+                break
+    return found
+
+
+def gcloud() -> str:
+    found = shutil.which("gcloud") or (str(GCLOUD_HOME / "gcloud") if (GCLOUD_HOME / "gcloud").exists() else None)
+    if found is None:
+        raise asc.SetupError("no gcloud (the Google Cloud SDK)")
+    return found
+
+
+def run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
+
+
+def fetch(g: str, url: str, out: Path) -> bool:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    return run([g, "storage", "cp", url, str(out)], 300).returncode == 0 and out.exists()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--apk", required=True, type=Path, help="the arm64-v8a APK")
+    ap.add_argument("--project", default=os.environ.get("XG_FTL_PROJECT"),
+                    help="the Firebase project (default XG_FTL_PROJECT, else gcloud's)")
+    ap.add_argument("--device", action="append", default=[], metavar="MODEL,VERSION",
+                    help="a phone and its API level (repeatable; default: "
+                         + " ".join(f"{m},{v}" for m, v in DEFAULT_DEVICES) + ")")
+    ap.add_argument("--work", type=Path, default=ROOT / "build" / "android" / "testlab" / time.strftime("%Y%m%d-%H%M%S"))
+    ap.add_argument("--timeout", type=int, default=TIMEOUT, help="seconds Test Lab gives each phone")
+    a = ap.parse_args()
+    try:
+        if not a.apk.is_file():
+            raise asc.SetupError(f"no APK {a.apk}")
+        devices = [parse_device(d) for d in a.device] or list(DEFAULT_DEVICES)
+        package, _ = asc.launcher_of(a.apk)
+        g = gcloud()
+    except asc.SetupError as exc:
+        asc.say(f"cannot run: {exc}")
+        return 2
+    a.work.mkdir(parents=True, exist_ok=True)
+    script = a.work / "robo.json"
+    script.write_text(json.dumps(robo_script(), indent=1))
+    cmd = [g, "firebase", "test", "android", "run", "--type", "robo", "--app", str(a.apk), "--robo-script", str(script),
+           "--timeout", f"{a.timeout}s", "--directories-to-pull", PULL_DIR, "--format", "json",
+           "--results-dir", f"xg-testlab-{time.strftime('%Y%m%d-%H%M%S')}"]
+    if a.project:
+        cmd += ["--project", a.project]
+    for model, version in devices:
+        cmd += ["--device", f"model={model},version={version},locale=en,orientation=landscape"]
+    asc.say(f"{a.apk.name} ({package}) on {', '.join(f'{m} (API {v})' for m, v in devices)}")
+    proc = run(cmd, 3600)
+    output = proc.stdout + proc.stderr
+    (a.work / "gcloud.txt").write_text(output)
+    if "TEST_QUOTA_EXCEEDED" in output:
+        asc.say("cannot run: the project's daily Test Lab quota is spent (TEST_QUOTA_EXCEEDED)")
+        return 2
+    url = results_url(output)
+    if url is None:
+        asc.say(f"cannot run: gcloud gave no results ({output.strip()[-300:]})")
+        return 2
+    listing = run([g, "storage", "ls", "-r", url], 300).stdout.split()
+    folders = device_folders(listing, devices)
+    report, failed = {}, []
+    for model, version in devices:
+        prefix = folders.get(model)
+        if prefix is None:
+            failed.append(model)
+            asc.say(f"FAIL {model} (API {version}): no results in {url}")
+            report[model] = {"problems": ["no results"]}
+            continue
+        here = a.work / prefix.rstrip("/").rsplit("/", 1)[-1]
+        log_file = here / "logcat"
+        log = log_file.read_text(errors="replace") if fetch(g, prefix + "logcat", log_file) else ""
+        lits = []
+        for shot in SHOTS:
+            shot_url = next((p for p in listing if p.startswith(prefix) and p.endswith("/" + shot)), None)
+            raw = (here / shot).read_bytes() if shot_url is not None and fetch(g, shot_url, here / shot) else b""
+            lits.append(asc.lit_share(raw))
+            png = asc.png_of(raw)
+            if png is not None:
+                (here / shot.replace(".raw", ".png")).write_bytes(png)
+        problems = judge(log, package, lits[-1])
+        took = first_picture(log)
+        gpu = next((line.split("xenogears: ", 1)[1] for line in log.splitlines() if "vulkan: using " in line), "")
+        report[model] = {"version": version, "problems": problems, "lit": lits, "first_picture": took, "gpu": gpu}
+        speed = (f"the setup screen {took:.0f} s after the picker closed" + (" (slow)" if took > SLOW else "")
+                 if took is not None else "the setup screen not seen")
+        if problems:
+            failed.append(model)
+            asc.say(f"FAIL {model} (API {version}): {'; '.join(problems[:4])}; {speed} ({here})")
+        else:
+            asc.say(f"pass {model} (API {version}): {gpu or 'GPU not named'}; {speed}; {lits[-1]:.0%} of the "
+                    f"screen lit at the end")
+    (a.work / "report.json").write_text(json.dumps(report, indent=1))
+    if failed:
+        asc.say(f"{len(failed)} failed: {', '.join(failed)} (results {url})")
+        return 1
+    asc.say("every phone passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

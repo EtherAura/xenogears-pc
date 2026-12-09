@@ -466,9 +466,20 @@ int main(int argc, char** argv) {
      * rules and tiling scripts can tell the game apart from SDL's default
      * "SDL_App" (Krohnkite tiled it into a third of the screen, xg-kma). */
     SDL_SetAppMetadata("Xenogears", NULL, "xenogears");
-    if (!SDL_Init(SDL_INIT_VIDEO | gamepad | SDL_INIT_AUDIO)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | gamepad)) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
+    }
+    /* Sound on its own: a machine with no sound device (a VM, FreeBSD without
+     * /dev/dsp, a desktop with no output, an SDL_AUDIO_DRIVER that isn't
+     * there) plays silent instead of not starting (xg-bh74o). SDL's dummy
+     * driver takes the frames at the device's pace, as in headless runs, so
+     * the SPU's output, the menu's sounds and the extras' streams open as
+     * they would on a device. */
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        fprintf(stderr, "audio: no sound device (%s): playing without sound\n", SDL_GetError());
+        SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
+        if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) fprintf(stderr, "audio: dummy driver: %s\n", SDL_GetError());
     }
     mainPhase = MAIN_SDL;
     releaseLog(); /* which release this is and how it was installed (system/release.h) */

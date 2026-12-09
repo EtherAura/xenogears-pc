@@ -6,6 +6,7 @@
 #include "imgui_internal.h"
 #include "imgui_impl_sdl3.h"
 #include "skin.h"
+#include "system/gamestack.h"
 
 namespace uiPointer {
 
@@ -59,6 +60,19 @@ inline void discardQueuedMouse(ImVector<ImGuiInputEvent>& queue, int first) {
     }
 }
 
+// A frame's backend step and its cursor, shown or hidden (newFrame). On Android SDL's cursor calls
+// (SDLActivity.setCustomCursor, setSystemCursor: View.setPointerIcon) are binder calls, which pass a
+// string to a native method; CheckJNI refused that string's reference on the game's stack on Android 13
+// (debuggable builds, emulators) and aborted the app as the settings menu opened (xg-yqfnu): they run on
+// the thread's own stack (system/gamestack.h gameStackForJava).
+inline bool frameCursorVisible;
+
+inline void cursorFrame(void) {
+    ImGui_ImplSDL3_NewFrame(); // the cursor's shape (SDL_SetCursor)
+    if (frameCursorVisible && !SDL_CursorVisible()) SDL_ShowCursor();
+    if (!frameCursorVisible && SDL_CursorVisible()) SDL_HideCursor();
+}
+
 inline void newFrame(bool mouseEnabled, bool cursorVisible) {
     ImGuiContext& g = *ImGui::GetCurrentContext();
     if (cursorVisible) {
@@ -67,12 +81,11 @@ inline void newFrame(bool mouseEnabled, bool cursorVisible) {
         g.IO.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     }
     int first = g.InputEventsQueue.Size;
-    ImGui_ImplSDL3_NewFrame();
+    frameCursorVisible = cursorVisible;
+    gameStackForJava(cursorFrame);
     // SDL's backend can also poll the desktop pointer during NewFrame.
     // Keep the touch and script events already queued by the event pump.
     if (!mouseEnabled) discardQueuedMouse(g.InputEventsQueue, first);
-    if (cursorVisible && !SDL_CursorVisible()) SDL_ShowCursor();
-    if (!cursorVisible && SDL_CursorVisible()) SDL_HideCursor();
 }
 
 inline void newFrame(bool mouseEnabled) {

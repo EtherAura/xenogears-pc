@@ -541,7 +541,8 @@ typedef struct {
     uint32_t framesSkipped;
     uint64_t swapchainRetryNs; /* after a failed creation, when to try again */
     int windowW, windowH;      /* the window's pixel size the swapchain was made for */
-    int surfaceLost;           /* the window had a surface; it is gone, made again at the retry time */
+    int surfaceLost;           /* the window had a surface (Android: or none yet at the start, gvkInit); it is gone,
+                                * made again at the retry time */
     /* Pre-rotation (below): quarter turns clockwise from the player's view to the swapchain
      * image; XG_VK_ROTATE's (-1: none); the image the present pass draws into, and the turn. */
     int rotate, rotateForced;

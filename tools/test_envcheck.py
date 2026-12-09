@@ -97,6 +97,12 @@ class Reads(unittest.TestCase):
         self.assertEqual(self.uses(text), [("XG_FLAGGED", "envFlag"), ("XG_NUMBERED", "envInt"),
                                            ("XG_WORDS", "getenv"), ("XG_WORDS", ""), ("XG_FLAGGED", "")])
 
+    def test_directive_message(self):
+        """A compiler message's names (#error "XG_FIXTURES: ...") are the build's, not reads."""
+        text = '#ifndef XG_FIXTURES\n#error "XG_FIXTURES: the fixtures\' folder"\n#endif\n' \
+               '# warning "XG_OLD is gone"\nconst char* a = "XG_WORDS";\n'
+        self.assertEqual(self.uses(text), [("XG_WORDS", "")])
+
     def test_own_function(self):
         """An accessor's name in a file without env.h is that file's own function: a direct read."""
         self.assertEqual(self.uses('static int envFlag(const char* n);\nint a = envFlag("XG_FLAGGED");\n'),

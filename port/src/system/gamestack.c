@@ -394,6 +394,8 @@ static void* gameSp;  /* the game, while parked */
 static void (*gameEntry)(void);
 static int running;   /* entry() has not returned */
 static int onStack;   /* the game is on its stack (not parked: on it now) */
+static void (*hostCall)(void); /* gameStackOnHost's, for the host side to run */
+static _Thread_local int gameThread; /* this thread runs the game (gameStackRun) */
 static unsigned char* lowWater = gameStack + GAME_STACK_SIZE;
 
 static void gameStart(void) {
@@ -406,6 +408,7 @@ static void gameStart(void) {
 
 void gameStackRun(void (*entry)(void)) {
     hostBounds(1);
+    gameThread = 1;
     gameEntry = entry;
     gameSp = newContext(gameStart);
     running = 1;
@@ -413,6 +416,12 @@ void gameStackRun(void (*entry)(void)) {
         onStack = 1;
         portStackSwitch(&hostSp, gameSp);
         onStack = 0;
+        if (hostCall != NULL) {
+            void (*fn)(void) = hostCall;
+            hostCall = NULL;
+            fn();
+            continue;
+        }
         if (running && stateServe != NULL) {
             stateServe();
         }
@@ -434,6 +443,15 @@ void gameStackPark(void) {
     if (!onStack) {
         return;
     }
+    portStackSwitch(&gameSp, hostSp);
+}
+
+void gameStackOnHost(void (*fn)(void)) {
+    if (!onStack || !gameThread) { /* the host's stack already, or another thread's own */
+        fn();
+        return;
+    }
+    hostCall = fn;
     portStackSwitch(&gameSp, hostSp);
 }
 
@@ -506,6 +524,10 @@ void gameStackRestart(void (*entry)(void)) {
 }
 
 void gameStackPark(void) {
+}
+
+void gameStackOnHost(void (*fn)(void)) {
+    fn();
 }
 
 int gameStackActive(void) {

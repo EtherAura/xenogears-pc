@@ -11,7 +11,11 @@ signature all look at files. This installs the x86_64 APK on each Android Virtua
 headless, on KVM) once the system has finished starting, and starts it:
 
   first start   as a player's: no options and nothing chosen yet (the app opens the system's folder
-                picker). The app must still be running FIRST_WAIT seconds later, with no crash.
+                picker). The app must still be running FIRST_WAIT seconds later, with no crash; then
+                Back on the picker, and SHOWN_WAIT seconds later the screen must not be black (at
+                least LIT_MIN of its pixels lit, a screenshot beside the log): the game thread starts
+                behind the picker, and a start that made no window surface there drew nothing after
+                Back for the whole run (xg-xkgl7), which its logs did not show.
   runs          region:engine (by default every one the APK carries, for the regions given a disc:
                 us:original, us:enhanced, jp:original, jp:enhanced), no settings file, no BIOS, the
                 update check off. On a "game" AVD with the region's Disc 1 in the app's own folder and
@@ -89,6 +93,7 @@ import subprocess
 import sys
 import time
 import zipfile
+import zlib
 from pathlib import Path
 from typing import NamedTuple
 
@@ -119,6 +124,10 @@ THEME_OVERLAY = "com.android.shell:xgcheck"  # Emulator.make_theme_overlay
 # the boot only waits.
 THEME_SDK = 31
 FIRST_WAIT = 15      # seconds the first start must live
+SHOWN_WAIT = 5       # seconds after Back on the first start's picker before its screenshot
+LIT_LEVEL = 16       # a pixel is lit when a colour channel is above this (0..255)
+LIT_MIN = 0.02       # of the screen's pixels at least, lit after that Back (xg-xkgl7: the setup screen
+                     # lit about 57% of them, the black screen none)
 BOOT_TIMEOUT = 300   # seconds for an emulator to boot
 SETTLE_MIN = 30      # seconds after the boot before the app starts, at least
 SETTLE_STABLE = 20   # seconds the resource overlays must stay unchanged before it starts
@@ -190,6 +199,55 @@ def parse(log: str) -> list[tuple[int, str, str]]:
         if m:
             out.append((int(m.group(1)), m.group(4), m.group(5)))
     return out
+
+
+def screen_pixels(raw: bytes) -> tuple[int, int, bytes] | None:
+    """(width, height, RGBA rows) of `adb exec-out screencap`'s raw picture: a header of width,
+    height and format (32-bit little-endian), and from Android 9 its colour space too, then 4 bytes
+    a pixel (RGBA_8888, RGBX_8888 or BGRA_8888: the fourth is alpha or unused). None when it is not
+    one."""
+    if len(raw) < 12:
+        return None
+    width, height = int.from_bytes(raw[0:4], "little"), int.from_bytes(raw[4:8], "little")
+    header = len(raw) - width * height * 4
+    if width <= 0 or height <= 0 or header not in (12, 16):
+        return None
+    return width, height, raw[header:]
+
+
+def lit_share(raw: bytes, level: int = LIT_LEVEL) -> float | None:
+    """The share of the screenshot's pixels with a colour channel above level, None when raw is no
+    screenshot (screen_pixels)."""
+    pixels = screen_pixels(raw)
+    if pixels is None:
+        return None
+    width, height, data = pixels
+    above = bytes(1 if v > level else 0 for v in range(256))
+    lit = 0
+    for channel in range(3):  # each pixel's byte 1 when that channel is lit, OR'd across the three
+        lit |= int.from_bytes(data[channel::4].translate(above), "little")
+    return lit.bit_count() / (width * height)
+
+
+def png_of(raw: bytes) -> bytes | None:
+    """The screenshot as a PNG (RGB), to keep beside the run's log; None when raw is no screenshot."""
+    pixels = screen_pixels(raw)
+    if pixels is None:
+        return None
+    width, height, data = pixels
+    rgb = bytearray(width * 3)
+    rows = bytearray()
+    for y in range(height):
+        row = data[y * width * 4:(y + 1) * width * 4]
+        for c in range(3):
+            rgb[c::3] = row[c::4]
+        rows += b"\0" + rgb
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return len(body).to_bytes(4, "big") + kind + body + zlib.crc32(kind + body).to_bytes(4, "big")
+
+    head = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes([8, 2, 0, 0, 0])
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b"")
 
 
 def app_pids(log: str, package: str) -> set[int]:
@@ -576,6 +634,10 @@ class Emulator:
             self.wait_boot()
             sdk = self.shell("getprop ro.build.version.sdk", timeout=15).stdout.strip()
             self.sdk = int(sdk) if sdk.isdigit() else 0
+            # The system's "Viewing full screen" hint over an app's first full-screen window: a lit panel
+            # of a quarter to a third of the screen (Android 13 and 16), which would light a black game
+            # screen past LIT_MIN. Taken as seen already, for every app.
+            self.shell("settings put secure immersive_mode_confirmations confirmed", timeout=30)
             self.wait_settled()
         except BaseException:
             self.stop()
@@ -725,6 +787,15 @@ class Emulator:
 
     def back(self) -> None:
         self.shell("input keyevent KEYCODE_BACK", timeout=30)
+
+    def screen(self) -> bytes:
+        """The screen as `screencap` gives it raw (screen_pixels), empty when it did not."""
+        try:
+            proc = subprocess.run([str(self.adb), "-s", self.serial, "exec-out", "screencap"],
+                                  capture_output=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            return b""
+        return proc.stdout if proc.returncode == 0 else b""
 
 
 # ---- the check ------------------------------------------------------------------------------
@@ -916,13 +987,41 @@ class Check:
         time.sleep(FIRST_WAIT)
         alive = emu.pid(self.package)
         top = emu.top()
+        problems, note = [], f"running after {FIRST_WAIT} s ({top or '?'} in front)"
+        if alive is not None:
+            shown, note_shown = self.shown_after_back(emu, avd)
+            problems += shown
+            note += f"; {note_shown}"
         log = emu.log()
-        problems, pids = self.judge(log, {pid, alive})
-        problems = self.gone(pid, pids) + problems
+        judged, pids = self.judge(log, {pid, alive, emu.pid(self.package)})
+        problems = self.gone(pid, pids) + judged + problems
         if pid is not None and alive is None:
             problems.append(f"the app is not running {FIRST_WAIT} s after its start")
-        self.result(avd, "first start", problems, log, f"running after {FIRST_WAIT} s ({top or '?'} in front)")
+        self.result(avd, "first start", problems, log, note)
         emu.shell(f"am force-stop {self.package}")
+
+    def shown_after_back(self, emu: Emulator, avd: str) -> tuple[list[str], str]:
+        """Back on the first start's folder picker, then the screen SHOWN_WAIT seconds later: at least
+        LIT_MIN of it lit, the app still running (xg-xkgl7). The screenshot goes beside the log.
+        (problems, note)."""
+        closed, problems = close_picker(emu.top, emu.back, self.package)
+        if not closed:
+            return problems or ["no folder picker in front of the first start"], "no Back on the picker"
+        time.sleep(SHOWN_WAIT)
+        raw = emu.screen()
+        lit = lit_share(raw)
+        png = png_of(raw)
+        shot = self.work / f"{avd}-first-start-back.png"
+        if png is not None:
+            shot.write_bytes(png)
+        if lit is None:
+            return problems + [f"no screenshot after Back on the folder picker ({len(raw)} bytes)"], ""
+        if emu.pid(self.package) is None:
+            problems.append("the app ended after Back on the folder picker")
+        if lit < LIT_MIN:
+            problems.append(f"the screen is black {SHOWN_WAIT} s after Back on the folder picker ({lit:.1%} of it "
+                            f"lit, at least {LIT_MIN:.0%} wanted; {shot.name}): the game drew nothing")
+        return problems, f"{lit:.0%} of the screen lit after Back on the picker"
 
     def until_window(self, emu: Emulator, pid: int | None, seen: set, timeout: float) -> str:
         """The log once the game's window is open (present.c's line), or the app crashed or ended,

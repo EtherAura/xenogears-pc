@@ -940,6 +940,16 @@ class Runner:
             self.skip("state-anchors", "needs the disc 1 image in bin/")
 
         first = disc("Japan" if build_version(b) == "JP" else "USA", 1)
+        # No sound device (xg-bh74o): an audio driver SDL lacks, as a machine or VM without a sound card
+        # has none; the game starts and plays its first seconds silent instead of quitting at SDL_Init.
+        if first.exists() or self.listing:
+            d = self.scratch("no-audio-device")
+            env = dict(self.env, XG_CLOCK="step", XG_QUIT_AT="300", XG_CARD_DIR=str(d), TMPDIR=str(d),
+                       XG_BIOS="none", SDL_AUDIO_DRIVER="no-such-driver")
+            self.run("no-audio-device", game_executable(b), first, env=env, target="xenogears",
+                     expect=r"audio: no sound device .*: playing without sound")
+        else:
+            self.skip("no-audio-device", f"no disc image {first.relative_to(ROOT)}")
         for name, (script, expect) in EXTRAS.items():
             if not self.wanted(name):
                 continue

@@ -21,6 +21,7 @@
 
 #include "android.h"
 #include "cd/cd.h"
+#include "gamestack.h"
 #include "savestate.h"
 #include "settings.h"
 #include "statefile.h"
@@ -249,8 +250,8 @@ void androidUpdateCheck(SDL_Window* window) {
 /* ---- the activity ----------------------------------------------------------------- */
 
 /* activity.<method>(arg) with signature sig (arg: a String, when sig takes one); 0 when it
- * is not there. */
-static int activityCall(const char* method, const char* sig, const char* arg, jvalue* out) {
+ * is not there. On this thread's own stack (activityCall). */
+static int activityCallHere(const char* method, const char* sig, const char* arg, jvalue* out) {
     JNIEnv* env = (JNIEnv*)SDL_GetAndroidJNIEnv();
     jobject activity = (jobject)SDL_GetAndroidActivity();
     if (env == NULL || activity == NULL) return 0;
@@ -273,6 +274,32 @@ static int activityCall(const char* method, const char* sig, const char* arg, jv
     return ok;
 }
 
+/* Java is called on the thread's own stack (gamestack.h gameStackOnHost, xg-yqfnu): the settings
+ * menu and the game's quit call it from the game's stack, and a Java method that calls the system
+ * there (a binder call passes the interface's name, a string, to a native method) was refused by
+ * CheckJNI on Android 13, which takes a reference outside the thread's stack for an invalid one,
+ * and the app aborted (xg-h6vcr: SDL_Quit's cursor reset; discFolder's persisted permissions from
+ * the settings menu). Each thread's call its own, for the host side to run. */
+static _Thread_local struct {
+    const char *method, *sig, *arg;
+    jvalue* out;
+    int ok;
+} call;
+
+static void activityCallNow(void) {
+    call.ok = activityCallHere(call.method, call.sig, call.arg, call.out);
+}
+
+static int activityCall(const char* method, const char* sig, const char* arg, jvalue* out) {
+    call.method = method;
+    call.sig = sig;
+    call.arg = arg;
+    call.out = out;
+    call.ok = 0;
+    gameStackOnHost(activityCallNow);
+    return call.ok;
+}
+
 void androidActivityAction(const char* method) {
     activityCall(method, "()V", NULL, NULL);
 }
@@ -291,8 +318,8 @@ static jobjectArray stringArray(JNIEnv* env, const char* const* values, int coun
     return array;
 }
 
-int androidStartNetplay(const char* const* args, const char* const options[4], const char* region,
-                        char* status, size_t size) {
+static int startNetplayHere(const char* const* args, const char* const options[4], const char* region,
+                            char* status, size_t size) {
     JNIEnv* env = SDL_GetAndroidJNIEnv();
     jobject activity = SDL_GetAndroidActivity();
     if (env == NULL || activity == NULL) return 0;
@@ -325,6 +352,33 @@ int androidStartNetplay(const char* const* args, const char* const options[4], c
     }
     (*env)->DeleteLocalRef(env, activity);
     return ok;
+}
+
+/* androidStartNetplay's call, on the thread's own stack as activityCall's. */
+static _Thread_local struct {
+    const char* const* args;
+    const char* const* options;
+    const char* region;
+    char* status;
+    size_t size;
+    int ok;
+} netplayCall;
+
+static void startNetplayNow(void) {
+    netplayCall.ok = startNetplayHere(netplayCall.args, netplayCall.options, netplayCall.region, netplayCall.status,
+                                      netplayCall.size);
+}
+
+int androidStartNetplay(const char* const* args, const char* const options[4], const char* region,
+                        char* status, size_t size) {
+    netplayCall.args = args;
+    netplayCall.options = options;
+    netplayCall.region = region;
+    netplayCall.status = status;
+    netplayCall.size = size;
+    netplayCall.ok = 0;
+    gameStackOnHost(startNetplayNow);
+    return netplayCall.ok;
 }
 
 void androidEndTask(void) {

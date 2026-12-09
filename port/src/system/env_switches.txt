@@ -124,6 +124,7 @@ XG_FREECAM_LIMITS                 developer flag   the free camera's per-room pi
 XG_FREECAM_SWEEP                  developer text   first,gap,cycles: step the free camera through its grid from vblank first (tools/freecam_sweep.py)
 XG_FREECAM_TRACE                  developer flag   a line per frame on stderr with the free camera's state
 XG_FREECAM_WALLS                  developer flag   the free camera clipped at walls
+XG_FTL_PROJECT                    tool      text   android_testlab_check.py: the Firebase project its Test Lab runs use (else gcloud's own)
 XG_GALLERY_LOG                    developer flag   the cutscene gallery's disc lookups on stderr
 XG_GAMESTATE                      developer text   OFF[:SIZE]=VALUE,...: game state fields set at a development start (system/options.c)
 XG_GATES_ONLY                     tool      text   gates.sh: only these gates (as --only)
@@ -306,7 +307,7 @@ XG_VK_NO_MEMORY_BUDGET            developer flag   no memory budget extension
 XG_VK_NO_SPARSE_WIDE              developer flag   the wide hi-res copy without sparse backing (one whole allocation, as before)
 XG_VK_NO_TILE_IMAGE               developer flag   no tile image extension
 XG_VK_PIPELINE_CACHE              developer path   the Vulkan pipelines' cache file (none: no cache and no file; unset: cache/vulkan-pipelines.bin in the save folder, no file in a headless run); the safe start's marker and record lie beside it
-XG_VK_ROBUST                      developer text   robust buffer and image access: 1 both on any GPU, 0 neither, buffer or image that one alone (unset: both on ARM's Mali driver, xg-c4lww)
+XG_VK_ROBUST                      developer text   robust buffer and image access: 1 both on any GPU, 0 neither, buffer or image that one alone (unset: buffer access on ARM's Mali driver, xg-6av1o)
 XG_VK_ROTATE                      developer int    pre-rotation forced, in degrees clockwise (its test)
 XG_VK_SAFE_START                  developer int    the safe start's level for this start whatever its marker and record say (0 the normal path, 1 safe, 2 safest); the record is left as it is
 XG_VK_STATS                       developer flag   a line per vblank with batches, passes, submissions and readbacks, and the totals

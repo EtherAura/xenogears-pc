@@ -1034,6 +1034,13 @@ static void lacking(DeviceChoice* c, const char* what) {
     snprintf(c->lacks + n, sizeof c->lacks - n, "%s%s", n ? ", " : "", what);
 }
 
+/* Whether the device is made to present to the window: it has a surface, or (Android: gvkInit) awaits one.
+ * An awaited surface cannot be asked which queue families present to it, and on Android none need be: every
+ * family of every device presents to any window there (Vulkan's own rule, so Android has no query of its own). */
+static int presentsToWindow(void) {
+    return vk.surface != VK_NULL_HANDLE || vk.surfaceLost;
+}
+
 static DeviceChoice rateDevice(VkPhysicalDevice pd) {
     DeviceChoice c = {0};
     VkPhysicalDeviceProperties props;
@@ -1114,7 +1121,7 @@ static DeviceChoice rateDevice(VkPhysicalDevice pd) {
     VkFormatProperties fp;
     vkGetPhysicalDeviceFormatProperties(pd, VK_FORMAT_R16_UINT, &fp);
     if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) lacking(&c, "R16_UINT storage images");
-    if (vk.surface != VK_NULL_HANDLE && !hasDeviceExtension(pd, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
+    if (presentsToWindow() && !hasDeviceExtension(pd, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
         lacking(&c, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     }
     if (c.lacks[0]) return c;
@@ -1500,7 +1507,7 @@ static int createDevice(int headless) {
 #endif
     const char* exts[16];
     uint32_t extCount = 0;
-    if (vk.surface != VK_NULL_HANDLE) {
+    if (presentsToWindow()) {
         exts[extCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     }
     compatExtensions(&bestChoice, exts, &extCount);
@@ -1528,8 +1535,10 @@ static int createDevice(int headless) {
         !(families[i].queueFlags&(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT))) { vk.copyFamily=i;break; }
     if(vk.safeLevel>=2)vk.copyFamily=vk.queueFamily;
     VkBool32 transferPresent=VK_FALSE;
-    if(vk.copyFamily!=vk.queueFamily && vk.surface && families[vk.copyFamily].queueCount>=2)
-        vkGetPhysicalDeviceSurfaceSupportKHR(vk.physical,vk.copyFamily,vk.surface,&transferPresent);
+    if(vk.copyFamily!=vk.queueFamily && families[vk.copyFamily].queueCount>=2) {
+        if(vk.surface) vkGetPhysicalDeviceSurfaceSupportKHR(vk.physical,vk.copyFamily,vk.surface,&transferPresent);
+        else transferPresent=vk.surfaceLost?VK_TRUE:VK_FALSE; /* an awaited surface (presentsToWindow) */
+    }
     free(families);
     float transferPriorities[2]={1,1};
     VkDeviceQueueCreateInfo queues[2]={qi,{.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
@@ -1543,19 +1552,20 @@ static int createDevice(int headless) {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES_EXT,
         .shaderDemoteToHelperInvocation = VK_TRUE};
     if (bestChoice.compat) compatFeatures(&bestChoice, &f2, f13.pNext, &s2, &dr, &dm);
-    /* Robust buffer and image access on ARM's Mali driver (vendor 0x13B5), where the device has them: there
-     * a read or a write of ours outside a buffer or an image faults, and the device is lost. The Pixel 9 and
-     * 10a's Mali-G715 lost it at the setup screen's third picture at every start, on every path below (tile
-     * image or not, either safe start level, the compat ways, no pre-rotation), and kept the menu up with
-     * these on (xg-c4lww, GitHub #16; Firebase Test Lab, Android 16). Other GPUs drop such a write and read
-     * whatever is there; the access is ours to find still. XG_VK_ROBUST=1 asks for both on any GPU, 0 for
-     * neither, buffer or image for that one alone. */
+    /* Robust buffer access on ARM's Mali driver (vendor 0x13B5), where the device has it: there a read of
+     * ours outside a buffer faults, and the device is lost. The Pixel 9 and 10a's Mali-G715 lost it at the
+     * setup screen's third picture at every start, from the present shader's reads before its span buffer
+     * (present.frag spanWord, xg-6av1o, GitHub #16; Firebase Test Lab, Android 16); that is fixed, and this
+     * stays on there for the rest of the game, which Test Lab cannot play (it has no disc). Robust image
+     * access is not needed there: buffer access alone kept the menu up. Other GPUs drop such a write and
+     * read whatever is there. XG_VK_ROBUST=1 asks for buffer and image access on any GPU, 0 for neither,
+     * buffer or image for that one alone. */
     {
         const char* asked = envText("XG_VK_ROBUST");
         VkPhysicalDeviceProperties rp;
         vkGetPhysicalDeviceProperties(vk.physical, &rp);
         int buffers = asked == NULL ? rp.vendorID == 0x13B5 : envWord(asked, "buffer") || (!envWord(asked, "image") && envFlagOf(asked));
-        int images = asked == NULL ? rp.vendorID == 0x13B5 : envWord(asked, "image") || (!envWord(asked, "buffer") && envFlagOf(asked));
+        int images = asked == NULL ? 0 : envWord(asked, "image") || (!envWord(asked, "buffer") && envFlagOf(asked));
         if (buffers || images) {
             VkPhysicalDeviceVulkan13Features q13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
             VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
@@ -1567,7 +1577,7 @@ static int createDevice(int headless) {
                    f2.features.robustBufferAccess ? "on" : buffers ? "not offered" : "off",
                    f13.robustImageAccess ? "on" : !images ? "off" : bestChoice.compat ? "not asked below Vulkan 1.3"
                                                                                        : "not offered",
-                   asked != NULL ? "XG_VK_ROBUST" : "Mali: xg-c4lww");
+                   asked != NULL ? "XG_VK_ROBUST" : "Mali: xg-6av1o");
         }
     }
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
@@ -1605,7 +1615,7 @@ static int createDevice(int headless) {
         if (bestChoice.compat) compatFeatures(&bestChoice, &f2, NULL, &s2, &dr, &dm);
         f2.features.sparseBinding = f2.features.sparseResidencyImage2D = VK_FALSE;
         extCount = 0;
-        if (vk.surface != VK_NULL_HANDLE) exts[extCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+        if (presentsToWindow()) exts[extCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
         compatExtensions(&bestChoice, exts, &extCount);
         di.enabledExtensionCount = extCount;
         qi.queueCount = 1;
@@ -7881,8 +7891,18 @@ int gvkInit(void* sdlWindow) {
         headless = 1;
     }
     if (!headless && !SDL_Vulkan_CreateSurface(vk.window, vk.instance, NULL, &vk.surface)) {
-        gpuLog("vulkan: no window surface (%s); rendering offscreen", SDL_GetError());
         vk.surface = VK_NULL_HANDLE;
+#ifdef __ANDROID__
+        /* The activity's window has no surface while another activity covers it: the folder picker of a first
+         * start, opened at once, came up before this point (xg-xkgl7), and a Back on it then left the setup
+         * screen black for the whole run. The surface is awaited instead: made when the window has one again,
+         * as after a lost one (vk_present.c remakeSurface), on a device chosen and made as for a window
+         * (presentsToWindow). */
+        vk.surfaceLost = 1;
+        gpuLog("vulkan: no window surface yet (%s); made when the window has one", SDL_GetError());
+#else
+        gpuLog("vulkan: no window surface (%s); rendering offscreen", SDL_GetError());
+#endif
     }
     if (!createDevice(headless)) {
         safeStartEnd(); /* (no device: no crash either) */

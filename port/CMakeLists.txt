@@ -557,6 +557,8 @@ xg_port_test(battlepacingtest src/system/test/battlepacingtest.c src/system/slow
     PORT src/system/libetc.c src/system/speedup.c src/system/settings.c LIBS SDL3::SDL3 m)
 # hw.c's host presentation budget on the real clock (includes hw.c whole).
 xg_port_test(hostpolltest src/system/test/hostpolltest.c LIBS SDL3::SDL3 m)
+# The game's own stack: a function run on the thread's stack from the game's (gamestack.c gameStackOnHost).
+xg_port_test(gamestacktest src/system/test/gamestacktest.c PORT src/system/gamestack.c LIBS SDL3::SDL3)
 # The game's identity in a save's free tail (gameid.c).
 xg_port_test(gameidtest src/system/test/gameidtest.c PORT src/system/gameid.c LIBS SDL3::SDL3 m)
 # The save folder (system/settings.h userFolder): XG_DATA_DIR, a portable copy's portable.txt, SDL's folder

@@ -541,6 +541,10 @@ file = "test_android_start_check.py"
 run = "gate:android-start-tests"
 
 [[test]]
+file = "test_android_testlab_check.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_port_tests.py"
 run = "gate:port-runner"
 ci = true

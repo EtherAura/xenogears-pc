@@ -86,8 +86,11 @@ void shade(int x, int y, int r, uint t) {
 void main() {
     if (pc.action == 2) { imageStore(cache,ivec2(0,256),uvec4(0u)); return; }
     if (pc.action == 0) {
+        // seed is -1 for an empty cache. The read stays at word 0 or after even
+        // then, its value unused: a Mali driver faulted on a guarded read before
+        // the span buffer in present.frag (xg-6av1o), and this is the same shape.
         for (int i = 0; i < 256; i++) for (int k = 0; k < 5; k++)
-            imageStore(cache,ivec2(k,i),uvec4(pc.seed >= 0 ? words[pc.seed+i*5+k] : k == 0 ? 0xffffffffu : 0u));
+            imageStore(cache,ivec2(k,i),uvec4(pc.seed >= 0 ? words[max(pc.seed+i*5+k,0)] : k == 0 ? 0xffffffffu : 0u));
         imageStore(cache,ivec2(0,256),uvec4(0u)); return;
     }
     if (pc.action == 3) {

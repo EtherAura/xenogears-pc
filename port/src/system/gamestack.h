@@ -31,6 +31,26 @@ void gameStackRun(void (*entry)(void));
 /* On the game stack: let the host side serve a request, then go on. */
 void gameStackPark(void);
 
+/* fn() on the host's stack (the thread's own), then back to the caller; called
+ * directly when the game is not on its stack, or from any other thread. For
+ * what checks which stack it runs on: Android's CheckJNI refuses a reference
+ * that a Java call into a native method spills on a stack other than the
+ * thread's (quit.c, android.c; xg-h6vcr, xg-yqfnu). */
+void gameStackOnHost(void (*fn)(void));
+
+/* fn() where SDL or the app may call Java from it: on Android on the thread's
+ * own stack (gameStackOnHost), elsewhere directly. SDL's cursor calls
+ * (View.setPointerIcon) and SDL_OpenURL (startActivity) make binder calls on
+ * the calling thread, which CheckJNI refused from the game's stack on
+ * Android 13 (xg-yqfnu). */
+static inline void gameStackForJava(void (*fn)(void)) {
+#ifdef __ANDROID__
+    gameStackOnHost(fn);
+#else
+    fn();
+#endif
+}
+
 /* On the host side, after a state without a stack was loaded (a canonical
  * state, decoded for this build): the game's frames are gone, and the game
  * starts again from entry, on a fresh stack, when the host switches back

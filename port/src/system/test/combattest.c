@@ -370,16 +370,31 @@ typedef struct {
     u16 epAtInput;
 } TargetChoiceEP;
 static TargetChoiceEP* targetChoiceEP;
+/* A multi-frame picker script: one button per pump call, in order. When it is
+ * set it replaces targetChoiceButton; a read past its end aborts. */
+static const int* targetChoiceScript;
+static unsigned targetChoiceScriptLength;
 
 void __wrap_battleRenderDebugAndMain(void) {
-    if (targetChoiceButton < 0 || targetChoiceReads != 0) {
-        fputs("Unexpected battle target input pump call\n", stderr);
-        abort();
+    int button;
+
+    if (targetChoiceScript) {
+        if (targetChoiceReads >= targetChoiceScriptLength) {
+            fputs("Battle target input pump read past its script\n", stderr);
+            abort();
+        }
+        button = targetChoiceScript[targetChoiceReads];
+    } else {
+        if (targetChoiceButton < 0 || targetChoiceReads != 0) {
+            fputs("Unexpected battle target input pump call\n", stderr);
+            abort();
+        }
+        button = targetChoiceButton;
     }
     if (targetChoiceEP) {
         targetChoiceEP->epAtInput = *targetChoiceEP->casterEP;
     }
-    battleInputButton = targetChoiceButton;
+    battleInputButton = button;
     targetChoiceReads++;
 }
 
@@ -475,6 +490,129 @@ static int itemTargetReopen(void) {
         printf("Item target %s: %u scripted input consumed\n",
                confirm ? "reopen and confirm" : "cancel", targetChoiceReads);
     }
+    return 0;
+}
+
+/* Right then Confirm in the real Item target picker: the cursor moves off the
+ * default recipient before it is confirmed. sameGroup 0: single target (flags
+ * 0), Right skips the KO ally 1 and lands on ally 2. sameGroup 1: same
+ * position group (flags 2), Right leaves the default group {0, 1} for ally 2,
+ * whose group Confirm hands off. */
+static int itemTargetMove(int sameGroup) {
+    enum { FIRST_ALLY = 0, SECOND_ALLY = 1, THIRD_ALLY = 2, ACTOR = 2, PRIOR_TARGET = 3 };
+    enum { ITEM = 1, COUNT = 3, ROW = 1, COL = 1, SLOT = ROW * 2 + COL };
+    enum { ITEM_MENU = 2, SINGLE_TARGET = 0, SAME_POSITION_GROUP = 2 };
+    enum { REMAINING_AP = 4, DAMAGE_INDEX = 1, KO_STATUS = 0x8000 };
+    enum { RIGHT_BUTTON = 0, CONFIRM_BUTTON = 4, SENTINEL_MASK = 0x0800 };
+    static const int script[] = { RIGHT_BUTTON, CONFIRM_BUTTON };
+    const u16 moved = 1u << THIRD_ALLY;
+    /* What the picker shows on the first frame, before Right is read. */
+    const u16 firstFrame = sameGroup ? (1u << FIRST_ALLY) | (1u << SECOND_ALLY) : 1u << FIRST_ALLY;
+    const u16 eligible = sameGroup ? 0x0007 : (1u << FIRST_ALLY) | (1u << THIRD_ALLY);
+    const u16 priorBlink = 1u << PRIOR_TARGET;
+    const s32 priorCamera = priorBlink | (1u << ACTOR);
+    sBattleVar48 savedDamages[32];
+
+    memset(&nativeBattleDisplay, 0, sizeof(nativeBattleDisplay));
+    memset(&nativeBattleVars, 0, sizeof(nativeBattleVars));
+    memset(&nativeTargetCursor, 0, sizeof(nativeTargetCursor));
+    memset(&battleEntities, 0, sizeof(battleEntities));
+    memset(&isBattleSlotFilled, 0, sizeof(isBattleSlotFilled));
+    memset(battleVisualEntities, 0, sizeof(battleVisualEntities));
+    memset(apConfigArray, 0, sizeof(apConfigArray));
+    memset(&battleEffectBF, 0, sizeof(battleEffectBF));
+    memset(D_800D2204, 0, sizeof(D_800D2204));
+    memset(battleCurrentDamages, 0, sizeof(battleCurrentDamages));
+    battleCurrentDamages[0].m16_targetBitMask = priorBlink;
+    memcpy(savedDamages, battleCurrentDamages, sizeof(savedDamages));
+    memset(targetsPerPriority, 0xff, sizeof(targetsPerPriority));
+    numValidTarget = 0;
+    abilitySelectedTarget = 0xff;
+    abilityTargetBitmask = 0;
+
+    /* On-foot allies 0-2, filled and visible on one line (Z = 0). */
+    for (int slot = FIRST_ALLY; slot <= THIRD_ALLY; slot++) {
+        isBattleSlotFilled.m0_isBattleSlotFilled[slot] = 1;
+        battleEntities.m0_entities[slot].m0_base.m4C_HP = 100;
+    }
+    if (sameGroup) {
+        /* Allies 0 and 1 share position group 1; ally 1 stands left of ally 0
+         * and ally 2 alone, to its right. mA_X is u16 (retail reads lhu), so
+         * the line sits at X >= 0: at X = -10 ally 1 would read as 65526, to
+         * the right, and its squared distance would overflow s32 below ally
+         * 2's in selectNewSlotByDirection. */
+        battleVisualEntities[FIRST_ALLY].m0_positionSlot = 1;
+        battleVisualEntities[SECOND_ALLY].m0_positionSlot = 1;
+        battleVisualEntities[THIRD_ALLY].m0_positionSlot = 0;
+        battleVisualEntities[FIRST_ALLY].mA_X = 20;
+        battleVisualEntities[SECOND_ALLY].mA_X = 10;
+        battleVisualEntities[THIRD_ALLY].mA_X = 30;
+    } else {
+        /* Ally 1 is KO and nearer to the right than ally 2. */
+        battleEntities.m0_entities[SECOND_ALLY].m0_base.m4C_HP = 0;
+        battleEntities.m0_entities[SECOND_ALLY].m0_base.m7C_statusFlags[0] = KO_STATUS;
+        battleVisualEntities[FIRST_ALLY].mA_X = 0;
+        battleVisualEntities[SECOND_ALLY].mA_X = 10;
+        battleVisualEntities[THIRD_ALLY].mA_X = 20;
+    }
+
+    battleEffectBF.m42_ids[SLOT] = ITEM;
+    battleEffectBF.m12_counts[SLOT] = COUNT;
+    D_800D2204[ITEM].m0_targetFlags = sameGroup ? SAME_POSITION_GROUP : SINGLE_TARGET;
+    nativeBattleDisplay.mB7_openMenuType = ITEM_MENU;
+    nativeBattleDisplay.m9C_renderBA8 = 1;
+    nativeBattleDisplay.m9D_render1E68 = 1;
+    nativeBattleDisplay.m9E_render27C8 = 1;
+    nativeBattleDisplay.mB0_isDialogWindowInitialized[0] = 1;
+    nativeBattleDisplay.mB0_isDialogWindowInitialized[1] = 1;
+    nativeBattleVars.m2D3_currentEntityTurn = ACTOR;
+    nativeBattleVars.m0_entityMenus[ACTOR].m3C_currentTarget = PRIOR_TARGET;
+    nativeBattleVars.m2E8_currentTarget = PRIOR_TARGET;
+    nativeBattleVars.m2D4_remainingAP = REMAINING_AP;
+    nativeBattleVars.m2DA_indexInBattleVar48 = DAMAGE_INDEX;
+    cameraMask = priorCamera;
+    blinkMask = priorBlink;
+    previousCameraMask = SENTINEL_MASK;
+    previousBlinkMask = SENTINEL_MASK;
+    battleInputButton = 8;
+
+    targetChoiceButton = -1;
+    targetChoiceScript = script;
+    targetChoiceScriptLength = sizeof(script) / sizeof(script[0]);
+    targetChoiceReads = 0;
+
+    u8 result = useItemInSlot(ACTOR, COL, ROW, 0);
+    unsigned reads = targetChoiceReads;
+    targetChoiceScript = NULL;
+    targetChoiceScriptLength = 0;
+
+    /* Both scripted buttons consumed, one per frame, and no more. */
+    CHECK(reads == 2);
+    CHECK(result == 1);
+    CHECK(abilitySelectedTarget == THIRD_ALLY);
+    /* Confirm hands off the moved slot's mask, not the default's. */
+    CHECK(abilityTargetBitmask == (sameGroup ? moved : eligible));
+    CHECK(blinkMask == moved);
+    CHECK(cameraMask == moved);
+    /* The first frame followed the default before Right moved the cursor. */
+    CHECK(previousBlinkMask == firstFrame);
+    CHECK(previousCameraMask == firstFrame);
+    /* From ally 2 only Left leads anywhere (to an eligible ally). */
+    CHECK(battleG3->mE6_isDirectionEnabled[0] == 0);
+    CHECK(battleG3->mE6_isDirectionEnabled[1] == 0);
+    CHECK(battleG3->mE6_isDirectionEnabled[2] == 1);
+    CHECK(battleG3->mE6_isDirectionEnabled[3] == 0);
+    CHECK(nativeBattleDisplay.mC6_isTargetSelectionCursorVisible == 1);
+    CHECK(nativeBattleDisplay.mB7_openMenuType == 0);
+    CHECK(battleEffectBF.m42_ids[SLOT] == ITEM);
+    CHECK(battleEffectBF.m12_counts[SLOT] == COUNT);
+    CHECK(nativeBattleVars.m2D4_remainingAP == REMAINING_AP);
+    CHECK(nativeBattleVars.m2DA_indexInBattleVar48 == DAMAGE_INDEX);
+    CHECK(memcmp(battleCurrentDamages, savedDamages, sizeof(savedDamages)) == 0);
+    CHECK(nativeBattleVars.m2DE_actionDone == 0);
+    CHECK(nativeBattleVars.m2DB_turnEnded == 0);
+    printf("Item target move (%s): Right then Confirm, %u scripted inputs, target %u, mask 0x%04X\n",
+           sameGroup ? "same group" : "single", reads, abilitySelectedTarget, abilityTargetBitmask);
     return 0;
 }
 
@@ -1765,6 +1903,8 @@ int main(int argc, char** argv) {
         CHECK(escapeConfirmation(49, 0x40, 31, 9) == 0);
         CHECK(escapeConfirmation(50, 0, 72, 16) == 0);
         CHECK(itemTargetReopen() == 0);
+        CHECK(itemTargetMove(0) == 0);
+        CHECK(itemTargetMove(1) == 0);
         CHECK(itemEmptySlotReject() == 0);
         CHECK(storyEtherAdmission(ETHER_COST) == 0);
         CHECK(storyEtherAdmission(ETHER_COST - 1) == 0);

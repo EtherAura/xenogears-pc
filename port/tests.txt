@@ -84,6 +84,7 @@ gameplay_rewardtest         settings
 gameplay_uninterruptedtest  settings
 gameplay_worldmapentryinputtest plain
 gameplay_worldmapexitlookuptest plain
+gamestacktest               plain
 gametext_namestest          plain
 gametext_spritetest         plain
 gametexttest                planned

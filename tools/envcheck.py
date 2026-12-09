@@ -96,6 +96,8 @@ SETTINGS_FUNCTIONS = r"\bsettings(?:Get|Int|Bool|Set|SetInt|Unset|Describe|Overr
 SETTINGS_CALL = re.compile(SETTINGS_FUNCTIONS)
 SETTINGS_KEY_ARG = re.compile(SETTINGS_FUNCTIONS + r'\s*"([^"]+)"')
 CALL_BEFORE = re.compile(r"([A-Za-z_]\w*)\s*\(\s*$")
+# A compiler's message (#error "XG_CD_FIXTURES: ..."): its names are the build's, never a read.
+DIRECTIVE_MESSAGE = re.compile(r"^[ \t]*#[ \t]*(?:error|warning|pragma[ \t]+message)\b[^\n]*$", re.M)
 INCLUDES_ENV = re.compile(r'^\s*#\s*include\s*"(?:\.\./)*(?:system/)?env\.h"', re.M)
 
 
@@ -214,7 +216,11 @@ def scan_c(path: str, text: str, scan: Scan, program: bool) -> None:
     scan.build_names.update(m.group(0) for m in NAME.finditer(code) if m.group(0) != "XG_")
     # An accessor's name in a file without env.h is a function of the file's own.
     own = INCLUDES_ENV.search(text) is None
+    messages = [m.span() for m in DIRECTIVE_MESSAGE.finditer(text)]
     for start, lit in literals:
+        if any(a <= start < b for a, b in messages):
+            scan.build_names.update(name for _, name, _ in names_in(lit))
+            continue
         found = list(names_in(lit))
         if not found:
             continue

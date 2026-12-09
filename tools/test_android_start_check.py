@@ -353,6 +353,42 @@ def layer_lines(texts, pid=GAME, tid=LAYER_THREAD) -> str:
     return "\n".join(line(pid, "VALIDATION", text, tid=tid) for text in texts)
 
 
+def screencap(width: int, height: int, pixels: list[bytes], header: int = 16) -> bytes:
+    """A raw screencap: width, height, format 1 (RGBA_8888) and, with header 16, a colour space."""
+    head = width.to_bytes(4, "little") + height.to_bytes(4, "little") + (1).to_bytes(4, "little")
+    return head + (b"\0" * 4 if header == 16 else b"") + b"".join(pixels)
+
+
+class Screen(unittest.TestCase):
+    """The first start's screenshot after Back on the folder picker (xg-xkgl7)."""
+    BLACK, DIM, LIT = b"\0\0\0\xff", b"\x10\x10\x10\xff", b"\0\0\x40\xff"
+
+    def test_black(self):
+        self.assertEqual(check.lit_share(screencap(4, 2, [self.BLACK] * 8)), 0.0)
+
+    def test_share(self):
+        # A channel above LIT_LEVEL lights a pixel; dim grey at the level does not, nor alpha alone.
+        shot = screencap(4, 2, [self.LIT, self.DIM, b"\0\0\0\xff", b"\x11\0\0\0"] * 2)
+        self.assertEqual(check.lit_share(shot), 0.5)
+
+    def test_header_before_android_9(self):
+        self.assertEqual(check.lit_share(screencap(2, 2, [self.LIT, self.BLACK] * 2, header=12)), 0.5)
+
+    def test_not_a_screenshot(self):
+        self.assertIsNone(check.lit_share(b""))
+        self.assertIsNone(check.lit_share(screencap(4, 2, [self.LIT] * 6)))  # 8 bytes short of 4x2
+        self.assertIsNone(check.png_of(b"error: no display"))
+
+    def test_png(self):
+        import zlib
+        png = check.png_of(screencap(2, 2, [b"\x01\x02\x03\xff", b"\x04\x05\x06\xff"] * 2))
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(png[16:24], (2).to_bytes(4, "big") * 2)
+        start = png.index(b"IDAT") + 4
+        size = int.from_bytes(png[start - 8:start - 4], "big")
+        self.assertEqual(zlib.decompress(png[start:start + size]), b"\0\x01\x02\x03\x04\x05\x06" * 2)
+
+
 class Validation(unittest.TestCase):
     """What the validation layer said in a run, and what of it fails the run."""
 

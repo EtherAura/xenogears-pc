@@ -36,6 +36,18 @@ layout(set = 0, binding = 1, std430) readonly buffer Osd {
     uint words[];
 } osd;
 
+// A word of the span buffer, read. Each block in it (the note, the prepass's
+// pixels and codes, TV colour) is named by a first word that is -1 when the
+// block is not there, and every read of one is behind a test of that. A Mali
+// driver lost the device at the first picture drawn with this shader until
+// these reads were kept at word 0 or after (xg-6av1o, GitHub #16: the
+// Pixel 9 and 10a's Mali-G715, measured on Firebase Test Lab), as though a
+// word from before the buffer were read whatever the test said; the picture
+// is the same, since the word read for an absent block is never used.
+uint spanWord(int i) {
+    return osd.words[max(i, 0)];
+}
+
 layout(push_constant) uniform Display {
     ivec4 disp; // VRAM x, y, width, height
     ivec4 dest; // target x, y, width, height
@@ -68,7 +80,7 @@ layout(location = 0) out vec4 outColor;
 // coordinates once per frame. The scissor keeps fragments inside the maps.
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy) - pc.dest.xy;
-    ivec2 s = ivec2(osd.words[pc.picture + p.x], osd.words[pc.codes + p.y]);
+    ivec2 s = ivec2(spanWord(pc.picture + p.x), spanWord(pc.codes + p.y));
     uint w = pc.src == 2 ? imageLoad(hiVram, s).r : imageLoad(hiWide, s).r;
     vec3 c = vec3(uvec3(w, w >> 8, w >> 16) & 255u);
     outColor = vec4(c / 255.0, 1.0);
@@ -125,13 +137,13 @@ vec3 pixel(ivec2 s) {
 // times; row after row into the span buffer, where the present pass reads
 // them.
 uint filterWord(int i) {
-    return osd.words[i];
+    return spanWord(i);
 }
 
 vec3 filterPixel(ivec2 s) {
 #ifndef PICTURE_PREPASS
     if (pc.picture >= 0) {
-        uint w = osd.words[pc.picture + s.y * pc.disp.z + s.x];
+        uint w = spanWord(pc.picture + s.y * pc.disp.z + s.x);
         return vec3(uvec3(w, w >> 8, w >> 16) & 255u);
     }
 #endif
@@ -178,7 +190,7 @@ vec3 blurFill(ivec2 p) {
 // the set's knobs on the signal, then its phosphors, white and drives on
 // light, through the sRGB curve both ways. c and the result: 0..255.
 vec3 tvRow(int at) {
-    return vec3(uintBitsToFloat(osd.words[at]), uintBitsToFloat(osd.words[at + 1]), uintBitsToFloat(osd.words[at + 2]));
+    return vec3(uintBitsToFloat(spanWord(at)), uintBitsToFloat(spanWord(at + 1)), uintBitsToFloat(spanWord(at + 2)));
 }
 
 vec3 tvColor(vec3 c) {
@@ -215,7 +227,7 @@ void main() {
     if (pc.osdRect.z > 0 && all(greaterThanEqual(o, ivec2(0))) && all(lessThan(o, pc.osdRect.zw))) {
         ivec2 b = o / pc.osdScale;
         int i = b.y * pc.osdStride + b.x;
-        uint w = osd.words[pc.osdBase + (i >> 5)];
+        uint w = spanWord(pc.osdBase + (i >> 5));
         col = ((w >> uint(i & 31)) & 1u) != 0u ? vec3(255.0, 250.0, 225.0) : col * 0.3;
         emission = 0.0;
     }

@@ -18,6 +18,7 @@
 #include "l10n.h"
 #include "menu.h"
 #include "options.h"
+#include "system/gamestack.h"
 #include "sfx.h"
 #include "skin.h"
 
@@ -31,6 +32,14 @@ extern "C" {
 namespace menu {
 
 namespace {
+
+// The release page to open, and whether it opened (openPageNow: on Android on the thread's own stack).
+const char* openPage;
+bool openedPage;
+
+void openPageNow(void) {
+    openedPage = SDL_OpenURL(openPage);
+}
 
 // A wrapped line in a colour (the menu's warning gold, its dimmed grey).
 void colouredText(const ImVec4& colour, const char* text) {
@@ -252,9 +261,9 @@ void updatesRows() {
                            releaseVersion()[0] ? releaseVersion() : tr("a development build"));
         ImGui::PopStyleColor();
         if (ImGui::Button(tr("Open the release page"))) {
-            if (!SDL_OpenURL(s->availablePage)) {
-                fprintf(stderr, "update: cannot open %s: %s\n", s->availablePage, SDL_GetError());
-            }
+            openPage = s->availablePage;
+            gameStackForJava(openPageNow); // (SDL_OpenURL starts an activity: gamestack.h)
+            if (!openedPage) fprintf(stderr, "update: cannot open %s: %s\n", s->availablePage, SDL_GetError());
         }
         sameLineFor("Skip this version");
         if (ImGui::Button(tr("Skip this version"))) updateSkip(s->available);
