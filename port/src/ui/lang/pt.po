@@ -6401,6 +6401,90 @@ msgstr ""
 msgid "Dialogue"
 msgstr "Diálogo"
 
+#: port/src/ui/options.cpp port/src/ui/gametext.cpp
+msgid "Your spelling"
+msgstr "A sua grafia"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The game's font has no letter for part of this spelling: the disc's "
+"spelling stays."
+msgstr ""
+"O tipo de letra do jogo não tem uma das letras desta grafia: mantém-se a "
+"grafia do disco."
+
+#: port/src/ui/name_entry.cpp
+msgctxt "name entry"
+msgid "Accept"
+msgstr "Aceitar"
+
+#: port/src/ui/gametext.cpp
+msgid "Japanese names"
+msgstr "Nomes japoneses"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Japanese: each name as the Japanese release spells it, in its own letters, "
+"read from your Japanese discs (Audio > Japanese audio)."
+msgstr ""
+"Japonês: cada nome como a versão japonesa o escreve, com os próprios "
+"caracteres, lidos dos seus discos japoneses (Áudio > Áudio japonês)."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Custom: a spelling of your own, written on the game's name entry screen."
+msgstr ""
+"Personalizado: uma grafia sua, escrita no ecrã de introdução de nome do "
+"jogo."
+
+#: port/src/ui/gametext.cpp
+msgid "English (%s)"
+msgstr "Inglês (%s)"
+
+#: port/src/ui/gametext.cpp
+msgid "Japanese (%s)"
+msgstr "Japonês (%s)"
+
+#: port/src/ui/gametext.cpp
+msgid "English names"
+msgstr "Nomes em inglês"
+
+#: port/src/ui/gametext.cpp
+msgid "English: this disc's script with the original English release's names."
+msgstr "Inglês: o guião deste disco com os nomes da versão original em inglês."
+
+#: port/src/ui/gametext.cpp
+msgid "Disc (%s)"
+msgstr "Disco (%s)"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Names change in the US release's text and in a retranslated disc's: this "
+"disc keeps its own."
+msgstr ""
+"Os nomes mudam no texto da versão norte-americana e no de um disco "
+"retraduzido: este disco mantém os seus."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Each name as the disc spells it, as the original English release or the "
+"Japanese release does (read from those discs), or as you spell it yourself. "
+"Start from a preset, then change single names below."
+msgstr ""
+"Cada nome como o disco o escreve, como a versão original em inglês ou a "
+"versão japonesa (lidos desses discos), ou como o escrever. Comece por um "
+"preset e depois altere nomes individuais abaixo."
+
+#: port/src/ui/gametext.cpp
+msgid "English names: with the original US discs in the disc folder."
+msgstr ""
+"Nomes em inglês: com os discos originais norte-americanos na pasta dos "
+"discos."
+
+#: port/src/ui/gametext.cpp
+msgid "Japanese names: with your Japanese discs (Audio > Japanese audio)."
+msgstr "Nomes japoneses: com os seus discos japoneses (Áudio > Áudio japonês)."
+
 #~ msgid "Menu"
 #~ msgstr "Menu"
 
@@ -14643,32 +14727,6 @@ msgstr "Nomes"
 #: port/src/ui/gametext.cpp port/src/ui/gametext.cpp
 msgid "Names preset"
 msgstr "Preset de nomes"
-
-#: port/src/ui/gametext.cpp port/src/ui/options.cpp
-msgid "As the disc has it"
-msgstr "Como no disco"
-
-#: port/src/ui/gametext.cpp
-msgid "Original English names"
-msgstr "Nomes originais em inglês"
-
-#: port/src/ui/gametext.cpp
-msgid "Fan retranslation's names"
-msgstr "Nomes da retradução de fãs"
-
-#: port/src/ui/gametext.cpp
-msgid ""
-"Names the original English release and a fan retranslation spell "
-"differently (Krelian and Karellen, Aveh and Av), each as you want it, on "
-"any disc. Start from a preset, then change single names below: Original "
-"English names on the retranslation's discs keep its script with the "
-"release's names."
-msgstr ""
-"Nomes que a versão original em inglês e uma retradução de fãs escrevem de "
-"forma diferente (Krelian e Karellen, Aveh e Av), cada um como preferir, com "
-"qualquer disco. Comece por um preset e depois mude nomes individuais "
-"abaixo: nos discos da retradução, Nomes originais em inglês mantém o guião "
-"dela com os nomes da versão original."
 
 #: port/src/ui/gametext.cpp
 msgid ""

@@ -20,6 +20,7 @@
 #include "cd/verify.h"
 #include "extras/gallery.h" /* the field script walker (gallery_refs.c), in every build (extras.cmake) */
 #include "gametext.h"
+#include "perfectworks.h" /* the retranslated script's discs (names) */
 #include "savestate.h"
 #include "settings.h"
 #include "env.h"
@@ -73,7 +74,9 @@ static void updateOn(void) {
         image |= cfg.source[c] == GT_SOURCE_IMAGE;
     }
     discAsImageSet(discAtelier && !image);
-    pcGameTextOn = on || discAsImage || gtNamesActive(); /* names: gametext_names.c, namesText */
+    /* names (gametext_names.c, namesText): with a choice saved, the text goes through them; what the running disc
+     * is (gtNamesSetDisc) they are told there */
+    pcGameTextOn = on || discAsImage || gtNamesChosen();
 }
 
 void gameTextNamesChanged(void) { updateOn(); }
@@ -472,6 +475,7 @@ int gameTextOtherDiscs(void) {
     if (changed) {
         cfg.generation++;
         forgetSource(SRC_OTHER);
+        gtNamesForget(); /* the Japanese release's spellings: read again */
     }
     return mask;
 }
@@ -1529,7 +1533,224 @@ static int namesDecode(void* ctx, const uint8_t* s, int* length) {
 static int namesEncode(void* ctx, unsigned codePoint, uint8_t out[3]) {
     const GtFont* f = ctx;
     int wide, i = gtUnicodeGlyph(THIS_REGION, codePoint, &wide);
-    return i >= 0 && i < f->count ? gtFontEncode(f, i, out) : 0;
+    if (i >= 0 && i < f->count) return gtFontEncode(f, i, out);
+    /* A letter of the other release's font (a Japanese name in the US version's text): its glyph brought from
+     * that release's disc as its text is (the bank); none without the disc. */
+    i = gtUnicodeGlyph(OTHER_REGION, codePoint, &wide);
+    if (i < 0 || !otherFontReady() || i >= fonts.src[SRC_OTHER].font.count) return 0;
+    return gtBankEncodeGlyph(GT_BANK_OTHER, &fonts.src[SRC_OTHER].font, i, out);
+}
+
+int gameTextFontSpells(const char* spelling) {
+    /* runningFont() decides once: never before the game has its font (the setup screen's menu) */
+    const GtFont* f = getFontData() != NULL ? runningFont() : NULL;
+    if (f == NULL) return -1;
+    const unsigned char* p = (const unsigned char*)(spelling != NULL ? spelling : "");
+    while (*p != 0) {
+        unsigned c = *p;
+        int n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        if (n == 2) c = (c & 0x1F) << 6 | (p[1] & 0x3F);
+        else if (n == 3) c = (c & 0x0F) << 12 | (p[1] & 0x3F) << 6 | (p[2] & 0x3F);
+        else if (n == 4) c = (c & 0x07) << 18 | (p[1] & 0x3F) << 12 | (p[2] & 0x3F) << 6 | (p[3] & 0x3F);
+        uint8_t code[3];
+        if (namesEncode((void*)f, c, code) <= 0) return 0;
+        p += n;
+    }
+    return 1;
+}
+
+/* ---- names: their spellings off the discs (gametext_names.c's spots) -------------------------- */
+
+/* Whether an image is `region`'s release's own disc, unpatched (cd/verify.c CdImageInfo.release): checked once
+ * an image. */
+static int releaseImage(GtImage* im, const char* region) {
+    static struct {
+        GtImage* image;
+        char region[3];
+        int is;
+    } seen[8];
+    static int next;
+    if (im == NULL) return 0;
+    for (int i = 0; i < 8; i++) {
+        if (seen[i].image == im && !strcmp(seen[i].region, region)) return seen[i].is;
+    }
+    CdImageInfo info;
+    char why[256];
+    int is = cdVerifyImage(gtImagePath(im), &info, why, sizeof why) && info.release && !strcmp(info.region, region);
+    seen[next].image = im;
+    snprintf(seen[next].region, sizeof seen[next].region, "%s", region);
+    seen[next].is = is;
+    next = (next + 1) % 8;
+    return is;
+}
+
+/* The running disc's text: the US release's, a retranslated disc's (the gameplay mod's discs: its script), or -1
+ * (another: no names change; the Japanese version's, whose names have no word edges to find them by). */
+static int namesRelease(void) {
+#ifdef VERSION_JP
+    return -1;
+#else
+    if (gameplayModOnDisc()) return GT_RELEASE_RETRANSLATED;
+    return releaseImage(retailImage(currentDisc()), "US") ? GT_RELEASE_US : -1;
+#endif
+}
+
+int gameTextNamesRelease(void) {
+    int r = namesRelease();
+    gtNamesSetDisc(r);
+    return r;
+}
+
+/* The original release's disc `d` where the running one is not it: the player's own unpatched US disc beside the
+ * discs in use (looked for again when those change), or the other release's discs (the Japanese version). */
+static struct {
+    char swapPaths[2][1024];
+    int tried[2];
+    GtImage* image[2];
+} usDiscs;
+
+static GtImage* usReleaseImage(int d) {
+#ifdef VERSION_JP
+    GtImage* o = otherImage(d);
+    return releaseImage(o, "US") ? o : NULL;
+#else
+    int changed = 0;
+    for (int which = 0; which < 2; which++) {
+        const char* p = cdSwapPath(which);
+        if (strcmp(p ? p : "", usDiscs.swapPaths[which])) {
+            snprintf(usDiscs.swapPaths[which], sizeof usDiscs.swapPaths[which], "%s", p ? p : "");
+            changed = 1;
+        }
+    }
+    if (changed) {
+        for (int i = 0; i < 2; i++) {
+            gtImageClose(usDiscs.image[i]);
+            usDiscs.image[i] = NULL;
+            usDiscs.tried[i] = 0;
+        }
+    }
+    if (!usDiscs.tried[d - 1]) {
+        usDiscs.tried[d - 1] = 1;
+        char path[4096], why[256];
+        for (int which = 0; which < 2 && usDiscs.image[d - 1] == NULL; which++) {
+            const char* p = cdSwapPath(which);
+            if (p == NULL || !p[0] || !cdFindReleaseBeside(p, "US", d, path, sizeof path)) continue;
+            GtImage* im = gtImageOpen(path, why, sizeof why);
+            if (im != NULL && gtImageDisc(im) == d) usDiscs.image[d - 1] = im;
+            else gtImageClose(im);
+        }
+        fprintf(stderr, "gametext: names: the original release's Disc %d %s%s\n", d,
+                usDiscs.image[d - 1] ? "from " : "not found beside the discs in use",
+                usDiscs.image[d - 1] ? gtImagePath(usDiscs.image[d - 1]) : "");
+    }
+    return usDiscs.image[d - 1];
+#endif
+}
+
+/* The disc `d` a release's spellings are read from: the running disc where its text is that release's, else the
+ * release's own discs (the US discs beside it; the Japanese discs of F1 > Audio or beside it). */
+static GtImage* namesImage(int release, int d) {
+    if (d < 1 || d > 2) return NULL;
+    int running = namesRelease();
+    switch (release) {
+    case GT_RELEASE_US: return running == GT_RELEASE_US ? retailImage(d) : usReleaseImage(d);
+    case GT_RELEASE_RETRANSLATED: return running == GT_RELEASE_RETRANSLATED ? retailImage(d) : NULL;
+    case GT_RELEASE_JP: {
+#ifdef VERSION_JP
+        GtImage* im = retailImage(d);
+#else
+        GtImage* im = otherImage(d);
+#endif
+        return releaseImage(im, "JP") ? im : NULL;
+    }
+    default: return NULL;
+    }
+}
+
+/* The tables and fonts a reading of spellings opens (gtNamesEntriesDone lets them go). */
+typedef struct {
+    GtImage* image;
+    uint8_t* data;
+    GtFont font;
+    const uint16_t* uni;
+    int uniCount, ok;
+} NamesFont;
+static struct {
+    GtImage* image;
+    int kind, file, member, ok;
+    uint8_t* blob;
+    GtTable table;
+} namesTables[64];
+static int namesTableCount;
+static NamesFont namesFonts[6];
+static int namesFontCount;
+
+static int namesSpotDecode(void* ctx, const uint8_t* s, int* length) {
+    const NamesFont* f = ctx;
+    int i = gtFontDecode(&f->font, s, length);
+    return i < 0 ? -1 : i < f->uniCount ? f->uni[i] : 0;
+}
+
+static int namesSpotEncode(void* ctx, unsigned codePoint, uint8_t out[3]) {
+    (void)ctx, (void)codePoint, (void)out;
+    return 0;
+}
+
+static NamesFont* namesFont(GtImage* im) {
+    for (int i = 0; i < namesFontCount; i++) {
+        if (namesFonts[i].image == im) return namesFonts[i].ok ? &namesFonts[i] : NULL;
+    }
+    if (namesFontCount == (int)(sizeof namesFonts / sizeof namesFonts[0])) return NULL;
+    NamesFont* f = &namesFonts[namesFontCount++];
+    int size;
+    memset(f, 0, sizeof *f);
+    f->image = im;
+    f->data = gtImageFont(im, &size);
+    f->uni = gtFontUnicode(gtImageRegion(im), &f->uniCount);
+    f->ok = f->data != NULL && f->uni != NULL && gtFontParse(f->data, size, &f->font);
+    return f->ok ? f : NULL;
+}
+
+const uint8_t* gtNamesEntry(int release, const GtSpot* spot, GtNamesCodec* codec) {
+    GtImage* im = spot != NULL ? namesImage(release, spot->disc) : NULL;
+    NamesFont* font = im != NULL ? namesFont(im) : NULL;
+    if (font == NULL) return NULL;
+    int t = 0;
+    while (t < namesTableCount && !(namesTables[t].image == im && namesTables[t].kind == spot->kind &&
+                                    namesTables[t].file == spot->file && namesTables[t].member == spot->member))
+        t++;
+    if (t == namesTableCount) {
+        if (t == (int)(sizeof namesTables / sizeof namesTables[0])) return NULL;
+        int size = 0;
+        uint8_t* blob;
+        if (spot->kind == GT_SPOT_FIELD) {
+            blob = gtFieldSection(im, spot->file, 7, &size);
+        } else {
+            GtKey key = {spot->kind, spot->file, spot->member};
+            blob = gtImageTable(im, &key, &size);
+        }
+        namesTables[t].image = im;
+        namesTables[t].kind = spot->kind;
+        namesTables[t].file = spot->file;
+        namesTables[t].member = spot->member;
+        namesTables[t].blob = blob;
+        namesTables[t].ok = blob != NULL && gtTableParse(blob, size, &namesTables[t].table);
+        namesTableCount++;
+    }
+    if (!namesTables[t].ok || spot->entry >= namesTables[t].table.count) return NULL;
+    int length;
+    const uint8_t* s = gtTableEntry(&namesTables[t].table, spot->entry, &length);
+    if (s == NULL || length <= 0 || memchr(s, 0, (size_t)length) == NULL) return NULL; /* no end code in it */
+    codec->decode = namesSpotDecode;
+    codec->encode = namesSpotEncode;
+    codec->ctx = font;
+    return s;
+}
+
+void gtNamesEntriesDone(void) {
+    for (int i = 0; i < namesTableCount; i++) free(namesTables[i].blob);
+    for (int i = 0; i < namesFontCount; i++) free(namesFonts[i].data);
+    namesTableCount = namesFontCount = 0;
 }
 
 /* A text's bytes with its end code, as the printer reads them; 0 past `max`. */
@@ -1572,6 +1793,7 @@ static u8* namesText(u8* text, unsigned scope) {
 u8* pcGameTextString(u8* table, s32 index) {
     unsigned scope;
     u8* s = sourceString(table, index, &scope);
+    gtNamesSetDisc(namesRelease());
     if (scope == 0 || !gtNamesActive()) return s;
     u8* text = s != NULL ? s : table + rd16(table + 4 + index * 2); /* the table's own (getDialogParamPointer) */
     u8* named = namesText(text, scope);
@@ -1580,6 +1802,7 @@ u8* pcGameTextString(u8* table, s32 index) {
 
 s32 pcGameTextFitWidth(u8* table, s32 index, s32 width, s32 most) {
     /* the table's first u16 is its last entry's number (getDialogParam0) */
+    gtNamesSetDisc(namesRelease());
     if (!gtNamesActive() || table == NULL || table != rawFieldDialogBundle || index < 0 || index > rd16(table) ||
         width <= 0)
         return width;

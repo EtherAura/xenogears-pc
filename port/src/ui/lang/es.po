@@ -6406,6 +6406,92 @@ msgstr ""
 msgid "Dialogue"
 msgstr "Diálogo"
 
+#: port/src/ui/options.cpp port/src/ui/gametext.cpp
+msgid "Your spelling"
+msgstr "Tu grafía"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The game's font has no letter for part of this spelling: the disc's "
+"spelling stays."
+msgstr ""
+"A la fuente del juego le falta una letra de esta grafía: se mantiene la del "
+"disco."
+
+#: port/src/ui/name_entry.cpp
+msgctxt "name entry"
+msgid "Accept"
+msgstr "Aceptar"
+
+#: port/src/ui/gametext.cpp
+msgid "Japanese names"
+msgstr "Nombres japoneses"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Japanese: each name as the Japanese release spells it, in its own letters, "
+"read from your Japanese discs (Audio > Japanese audio)."
+msgstr ""
+"Japonés: cada nombre como lo escribe la versión japonesa, con sus propios "
+"caracteres, leídos de tus discos japoneses (Audio > Audio japonés)."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Custom: a spelling of your own, written on the game's name entry screen."
+msgstr ""
+"Personalizado: una grafía propia, escrita en la pantalla de nombres del "
+"juego."
+
+#: port/src/ui/gametext.cpp
+msgid "English (%s)"
+msgstr "Inglés (%s)"
+
+#: port/src/ui/gametext.cpp
+msgid "Japanese (%s)"
+msgstr "Japonés (%s)"
+
+#: port/src/ui/gametext.cpp
+msgid "English names"
+msgstr "Nombres en inglés"
+
+#: port/src/ui/gametext.cpp
+msgid "English: this disc's script with the original English release's names."
+msgstr ""
+"Inglés: el guion de este disco con los nombres de la versión original en "
+"inglés."
+
+#: port/src/ui/gametext.cpp
+msgid "Disc (%s)"
+msgstr "Disco (%s)"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Names change in the US release's text and in a retranslated disc's: this "
+"disc keeps its own."
+msgstr ""
+"Los nombres cambian en el texto de la versión estadounidense y en el de un "
+"disco retraducido: este disco conserva los suyos."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Each name as the disc spells it, as the original English release or the "
+"Japanese release does (read from those discs), or as you spell it yourself. "
+"Start from a preset, then change single names below."
+msgstr ""
+"Cada nombre como lo escribe el disco, como la versión original en inglés o "
+"la versión japonesa (leído de esos discos), o como lo escribas tú. Empieza "
+"por un preajuste y luego cambia nombres sueltos abajo."
+
+#: port/src/ui/gametext.cpp
+msgid "English names: with the original US discs in the disc folder."
+msgstr ""
+"Nombres en inglés: con los discos originales de EE. UU. en la carpeta de "
+"discos."
+
+#: port/src/ui/gametext.cpp
+msgid "Japanese names: with your Japanese discs (Audio > Japanese audio)."
+msgstr "Nombres japoneses: con tus discos japoneses (Audio > Audio japonés)."
+
 #~ msgid "Menu"
 #~ msgstr "Menú"
 
@@ -14696,33 +14782,6 @@ msgstr "Nombres"
 #: port/src/ui/gametext.cpp port/src/ui/gametext.cpp
 msgid "Names preset"
 msgstr "Preajuste de nombres"
-
-#: port/src/ui/gametext.cpp port/src/ui/options.cpp
-msgid "As the disc has it"
-msgstr "Como en el disco"
-
-#: port/src/ui/gametext.cpp
-msgid "Original English names"
-msgstr "Nombres originales en inglés"
-
-#: port/src/ui/gametext.cpp
-msgid "Fan retranslation's names"
-msgstr "Nombres de la retraducción de fans"
-
-#: port/src/ui/gametext.cpp
-msgid ""
-"Names the original English release and a fan retranslation spell "
-"differently (Krelian and Karellen, Aveh and Av), each as you want it, on "
-"any disc. Start from a preset, then change single names below: Original "
-"English names on the retranslation's discs keep its script with the "
-"release's names."
-msgstr ""
-"Los nombres que la versión original en inglés y una retraducción de fans "
-"escriben de forma distinta (Krelian y Karellen, Aveh y Av), cada uno como "
-"quieras, con cualquier disco. Empieza por un preajuste y cambia después "
-"nombres sueltos debajo: con los discos de la retraducción, «Nombres "
-"originales en inglés» conserva su guion con los nombres de la versión "
-"original."
 
 #: port/src/ui/gametext.cpp
 msgid ""

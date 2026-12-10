@@ -127,7 +127,7 @@ int perfectWorksParts(void) {
     return PWP_PARTS;
 }
 
-int perfectWorksOnDisc(void) {
+int gameplayModOnDisc(void) {
     return partsOnDisc != 0;
 }
 

@@ -377,7 +377,7 @@ int portDataNotice(char* out, size_t size) {
         snprintf(parts + at, sizeof parts - at, "%s%s", k == 0 ? "" : k == count - 1 ? " and " : ", ", seen[k]);
     }
     const char* who = report.mod[0] ? report.mod : "This disc";
-    if (perfectWorksOnDisc() && perfectWorksSetting()) {
+    if (gameplayModOnDisc() && perfectWorksSetting()) {
         /* xg-mrj.4: Perfect Works' features are the port's own code (include/pc_perfectworks.h). */
         snprintf(out, size,
                  "%s plays as Perfect Works: its data from the disc, and its features as the port's own code "
@@ -594,7 +594,7 @@ static int load(const char* image, int apply, char* why, size_t size) {
         PwLookup look = {d, &info, table, dirs, files, sizes, NULL, 0, -1, -1};
         perfectWorksDetect(found.changes > 0 ? pwModuleBytes : noModuleBytes, &look);
         free(look.copy);
-        if (perfectWorksOnDisc()) {
+        if (gameplayModOnDisc()) {
             if (found.mod[0] == '\0') {
                 snprintf(found.mod, sizeof found.mod, "Perfect Works Build");
             }

@@ -6029,6 +6029,77 @@ msgstr "此頁面首次顯示時，以及每次重新載入後，依資源包的
 msgid "Dialogue"
 msgstr "對話"
 
+#: port/src/ui/options.cpp port/src/ui/gametext.cpp
+msgid "Your spelling"
+msgstr "自訂拼寫"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The game's font has no letter for part of this spelling: the disc's "
+"spelling stays."
+msgstr "遊戲字型缺少此拼寫中的字元：保留光碟上的拼寫。"
+
+#: port/src/ui/name_entry.cpp
+msgctxt "name entry"
+msgid "Accept"
+msgstr "確定"
+
+#: port/src/ui/gametext.cpp
+msgid "Japanese names"
+msgstr "日版名稱"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Japanese: each name as the Japanese release spells it, in its own letters, "
+"read from your Japanese discs (Audio > Japanese audio)."
+msgstr "日文：依日版的寫法顯示每個名稱，使用其本身的文字，從你的日版光碟讀取（「音訊 > 日語音訊」）。"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Custom: a spelling of your own, written on the game's name entry screen."
+msgstr "自訂：你自己的拼寫，在遊戲的命名畫面中輸入。"
+
+#: port/src/ui/gametext.cpp
+msgid "English (%s)"
+msgstr "英文 (%s)"
+
+#: port/src/ui/gametext.cpp
+msgid "Japanese (%s)"
+msgstr "日文 (%s)"
+
+#: port/src/ui/gametext.cpp
+msgid "English names"
+msgstr "英文名稱"
+
+#: port/src/ui/gametext.cpp
+msgid "English: this disc's script with the original English release's names."
+msgstr "英文：保留此光碟的劇本，只把名稱換成英文原版的寫法。"
+
+#: port/src/ui/gametext.cpp
+msgid "Disc (%s)"
+msgstr "光碟 (%s)"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Names change in the US release's text and in a retranslated disc's: this "
+"disc keeps its own."
+msgstr "名稱只在美版文本和重譯光碟的文本中變更：此光碟保留其原有名稱。"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Each name as the disc spells it, as the original English release or the "
+"Japanese release does (read from those discs), or as you spell it yourself. "
+"Start from a preset, then change single names below."
+msgstr "每個名稱可依光碟的寫法、英文原版或日版的寫法（從這些光碟讀取），或你自己的寫法顯示。先選一個預設組，再在下面逐一修改名稱。"
+
+#: port/src/ui/gametext.cpp
+msgid "English names: with the original US discs in the disc folder."
+msgstr "英文名稱：將美版原版光碟放在光碟資料夾中即可選擇。"
+
+#: port/src/ui/gametext.cpp
+msgid "Japanese names: with your Japanese discs (Audio > Japanese audio)."
+msgstr "日版名稱：有你的日版光碟即可選擇（「音訊 > 日語音訊」）。"
+
 #~ msgid "Menu"
 #~ msgstr "選單"
 
@@ -13380,29 +13451,6 @@ msgstr "名稱"
 #: port/src/ui/gametext.cpp port/src/ui/gametext.cpp
 msgid "Names preset"
 msgstr "名稱預設組"
-
-#: port/src/ui/gametext.cpp port/src/ui/options.cpp
-msgid "As the disc has it"
-msgstr "依光碟原樣"
-
-#: port/src/ui/gametext.cpp
-msgid "Original English names"
-msgstr "英文原版名稱"
-
-#: port/src/ui/gametext.cpp
-msgid "Fan retranslation's names"
-msgstr "粉絲重譯版名稱"
-
-#: port/src/ui/gametext.cpp
-msgid ""
-"Names the original English release and a fan retranslation spell "
-"differently (Krelian and Karellen, Aveh and Av), each as you want it, on "
-"any disc. Start from a preset, then change single names below: Original "
-"English names on the retranslation's discs keep its script with the "
-"release's names."
-msgstr ""
-"英文原版與粉絲重譯版拼法不同的名稱（Krelian 與 Karellen、Aveh 與 "
-"Av），可在任何光碟上逐一依你的喜好選擇。先選一個預設組，再於下方更改個別名稱：在重譯版光碟上選擇「英文原版名稱」，會保留重譯版的劇本，只把名稱換成原版的。"
 
 #: port/src/ui/gametext.cpp
 msgid ""

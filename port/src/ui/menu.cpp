@@ -138,6 +138,7 @@ struct State {
     bool escapeFree;    // last frame nothing in the menu would take Esc or B
     bool padQuiet;      // opened with gamepad buttons held: no gamepad navigation until all are let go
     bool look;          // the picture alone (lookAtPicture): shaders.cpp's bar, no panel, no dim
+    bool naming;        // a name's own spelling (showNameEntry): name_entry.cpp's screen, no panel
     ImGuiID listWindow; // the window holding the section list (its cursor is the red arrow)
     ImGuiID lastNav;    // the item the cursor was on last frame (a move sounds)
     int arrowEntry;     // the list entry the red arrow is on (-1: none)
@@ -2278,9 +2279,9 @@ void frame(SDL_Window* window) {
     } else {
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     }
-    if (st.look) {
-        // The picture alone: its bar reads the keys and buttons itself, and the
-        // panel's cursor stays where it was (no Esc or confirm reaches it).
+    if (st.look || st.naming) {
+        // The picture alone, or the name entry: its bar (its screen) reads the keys and buttons itself, and
+        // the panel's cursor stays where it was (no Esc or confirm reaches it).
         io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad);
     }
     bool allowMouse = mouseEnabled || st.emulatedMouse;
@@ -2310,6 +2311,7 @@ void frame(SDL_Window* window) {
     }
     ImGuiWindow* pagePane = smooth.w;
     const bool pageFocus = st.opened && (!st.setup || st.preGameSettings) && !st.backlog && !st.ask && !st.look &&
+                           !st.naming &&
                            settingsPageKeys() && settingsPagingAllowed() && GImGui->NavWindow == pagePane;
     settingsPaging.reserve(pageFocus ? pagePane : nullptr);
     ImGui::NewFrame();
@@ -2327,6 +2329,13 @@ void frame(SDL_Window* window) {
             st.look = false;
             st.padQuiet = true; // the button that left it is no press in the menu
             st.restoreContent = st.inContent; // a click on its bar took the cursor: back where it was
+            io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        }
+    } else if (st.naming) {
+        if (!nameEntryFrame()) {
+            st.naming = false;
+            st.padQuiet = true; // the button that finished it is no press in the menu
+            st.restoreContent = st.inContent;
             io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         }
     } else {
@@ -2473,6 +2482,7 @@ bool initializeOpen() {
     st.resetAsk = st.quitAsk = false;
     st.resetScroll = false;
     st.look = false;
+    st.naming = false;
     int first[SECTION_COUNT];
     arcOrder(true, first);
     st.section = st.setup ? st.setupSection : first[0];
@@ -2912,6 +2922,23 @@ void closeMenu() {
 
 void lookAtPicture() {
     st.look = lookAvailable();
+}
+
+void showNameEntry() {
+    st.naming = st.open && !st.backlog && !st.ask;
+}
+
+const char* menuButtonLegend(const char* button) {
+    if (usingPad()) {
+        const char* b = !strcmp(button, "confirm") ? menuConfirmButton() : !strcmp(button, "cancel") ? menuCancelButton() : button;
+        return footerPadLabel(b);
+    }
+    const char* key = buttonKeyName(button);
+    return key != nullptr ? key : "";
+}
+
+bool menuUsesPad() {
+    return usingPad();
 }
 
 bool lookAvailable() {

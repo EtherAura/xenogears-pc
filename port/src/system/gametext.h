@@ -315,41 +315,99 @@ int gameTextExportImage(GtImage* disc1, GtImage* disc2, const GtFont* base, cons
 
 /*
  * The names a fan retranslation spells otherwise than the original English
- * release (Krelian and Karellen, Aveh and Av...), each as the player wants it,
- * on any disc (xg-1p6wc): per name the disc's spelling (nothing changes), the
- * original release's or the retranslation's (settings.ini name_<key> 0, 1, 2).
- * Whatever text the game is given (the disc's, or a source's above) has the
- * chosen spelling in place of the other: pcGameTextString, on the game's text
- * tables only.
+ * release, each as the player wants it (xg-1p6wc, xg-c8cch): per name the
+ * disc's spelling (nothing changes), the original release's (settings.ini
+ * name_<key> 1: where the text is a retranslation's), the Japanese release's
+ * (3: its letters, from its disc where the running font has none) or the
+ * player's own (4, the spelling in name_<key>_custom). 2, which earlier
+ * releases offered, is the disc's.
+ *
+ * No spelling is the port's own: each is read off a disc (gtNamesEntry), the
+ * running one's from it, the original release's from its own US discs, the
+ * Japanese release's from its discs; a choice whose discs are not there is
+ * none (the disc's spelling stays). Names change only in the US release's
+ * text and a retranslated disc's (gtNamesSetDisc). Whatever text the game is
+ * given (the disc's, or a source's above) has the chosen spelling in place of
+ * the name's: pcGameTextString, on the game's text tables only.
  */
 enum { GT_NAMES_PEOPLE, GT_NAMES_PLACES, GT_NAMES_TERMS, GT_NAMES_GEARS, GT_NAMES_GROUPS };
-enum { GT_NAME_DISC, GT_NAME_ORIGINAL, GT_NAME_RETRANSLATION, GT_NAME_CHOICES };
+enum { GT_NAME_DISC, GT_NAME_ORIGINAL, GT_NAME_RETRANSLATION, GT_NAME_JAPANESE, GT_NAME_CUSTOM, GT_NAME_CHOICES };
+#define GT_NAME_PRESETS GT_NAME_CUSTOM /* the choices a preset gives every name: all but the player's own */
+#define GT_NAME_CUSTOM_MAX 31          /* bytes of UTF-8 in a spelling of the player's own */
 /* The tables a spelling is changed in (a name the world map spells otherwise than the dialogue). */
 enum { GT_SCOPE_FIELD = 1, GT_SCOPE_WORLD = 2, GT_SCOPE_BATTLE = 4, GT_SCOPE_MENUS = 8, GT_SCOPE_NAMES = 16 };
+/* The texts spellings are read from: the original US release's discs, a retranslated disc's, the Japanese
+ * release's. */
+enum { GT_RELEASE_US, GT_RELEASE_RETRANSLATED, GT_RELEASE_JP, GT_RELEASES };
 
 int gtNamesCount(void);
 const char* gtNameKey(int name);               /* its setting is name_<key> */
 int gtNameGroup(int name);                     /* GT_NAMES_* */
-const char* gtNameSpelling(int name, int which); /* GT_NAME_ORIGINAL or GT_NAME_RETRANSLATION */
+/* Its spelling as GT_NAME_DISC, GT_NAME_ORIGINAL or GT_NAME_JAPANESE gives it (read off that release's discs):
+ * "" when they are not there (or a choice that needs none: the original's on the original's own text). */
+const char* gtNameSpelling(int name, int which);
+/* Its label (F1): the disc's spelling, the original release's before it where it differs ("original / disc"). */
+void gtNameLabel(int name, char* out, size_t size);
+/* Whether a choice can be made for the running disc: GT_NAME_ORIGINAL and GT_NAME_JAPANESE need their discs. */
+int gtNamesOffered(int choice);
+unsigned gtNamesSpellingsId(void);             /* changes when spellings are read again (other discs found) */
 int gtNameChoice(int name);                    /* GT_NAME_* */
 void gtNameSetChoice(int name, int choice);    /* and settings.ini */
-/* One choice for every name (a preset); the one every name has, or -1 (each its own). */
+/* The player's own spelling (GT_NAME_CUSTOM; kept while another choice is made): "" for none. Setting it saves
+ * it (at most GT_NAME_CUSTOM_MAX bytes, one line, spaces at its ends dropped) without changing the choice; a
+ * custom choice with no spelling is the disc's. */
+const char* gtNameCustom(int name);
+void gtNameSetCustom(int name, const char* spelling);
+/* One choice for every name (a preset, below GT_NAME_PRESETS); the one every name has, or -1 (each its own). */
 void gtNamesSetAll(int choice);
+/* The running disc's text (gametext.c sets it): GT_RELEASE_US, GT_RELEASE_RETRANSLATED, or -1 (another text,
+ * or none yet: no name changes). */
+void gtNamesSetDisc(int release);
+int gtNamesDisc(void);
+/* Discs came or went (gametext.c): every spelling is read again when next asked for. */
+void gtNamesForget(void);
 int gtNamesAll(void);
 int gtNamesActive(void);                       /* a name has a choice other than the disc's */
+/* A choice other than the disc's is saved (whatever discs are there): the game's text goes through the names. */
+int gtNamesChosen(void);
 unsigned gtNamesId(void);                      /* the choices (a text made for them is good for them again) */
 void gameTextNamesChanged(void);               /* gametext.c: a choice changed */
+
+/* Where a spelling is in a release's text: a text entry (a field's dialogue or a table, GtKey), and from the
+ * start of its word `word` (words are runs of one kind of letter: Latin, katakana, hiragana, kanji) `words` whole
+ * words, or (chars > 0) that many characters. Numbers only: the spelling is the disc's. */
+enum { GT_SPOT_FIELD = GT_KINDS };
+typedef struct {
+    uint8_t kind;   /* GT_KIND_*, GT_SPOT_FIELD */
+    uint8_t disc;   /* 1 or 2 */
+    uint16_t file;  /* the field, or the table's file in its kind's directory */
+    uint8_t member; /* the bundle member (from 1) or 0 */
+    uint16_t entry;
+    uint8_t word, words, chars;
+} GtSpot;
+typedef struct GtNamesCodec GtNamesCodec;
+/* gametext.c: the entry a spot names, on `release`'s disc (the game's codes up to its end code), and its font's
+ * codec; NULL when those discs or that entry are not there. Good until gtNamesEntriesDone. */
+const uint8_t* gtNamesEntry(int release, const GtSpot* spot, GtNamesCodec* codec);
+void gtNamesEntriesDone(void);
+/* A form's spot k (0, 1) in a release's text (NULL: none): what the tests serve their texts by. */
+const GtSpot* gtNameSpot(int name, int form, int release, int k);
+/* gametext.c: the running disc's text as gtNamesSetDisc has it, told it now (F1 before the game shows a text). */
+int gameTextNamesRelease(void);
 
 /* The game's codes as characters: the code point of the glyph at s (0: a glyph of no letter, a space or
  * sign), its length in *length, -1 when s is no glyph of the font; a character's code (its length, 0: the
  * font has none). */
-typedef struct {
+struct GtNamesCodec {
     int (*decode)(void* ctx, const uint8_t* s, int* length);
     int (*encode)(void* ctx, unsigned codePoint, uint8_t out[3]);
     void* ctx;
-} GtNamesCodec;
+};
 /* `text` (the game's codes, up to its end code) with each chosen spelling in place of the other in a table of
  * `scope` (GT_SCOPE_*), into out: its length with the end code, or 0 when nothing changed (or it did not fit). */
 int gtNamesApply(const uint8_t* text, unsigned scope, const GtNamesCodec* codec, uint8_t* out, int cap);
+/* Whether the running game's font has every letter of a spelling (UTF-8): 1, or 0 when it lacks one (each text
+ * with the name keeps the disc's spelling then); -1 with no game running (nothing to tell yet). */
+int gameTextFontSpells(const char* spelling);
 
 #endif

@@ -6428,6 +6428,92 @@ msgstr ""
 msgid "Dialogue"
 msgstr "Dialogues"
 
+#: port/src/ui/options.cpp port/src/ui/gametext.cpp
+msgid "Your spelling"
+msgstr "Votre orthographe"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The game's font has no letter for part of this spelling: the disc's "
+"spelling stays."
+msgstr ""
+"Il manque à la police du jeu une lettre de cette orthographe : celle du "
+"disque est conservée."
+
+#: port/src/ui/name_entry.cpp
+msgctxt "name entry"
+msgid "Accept"
+msgstr "Valider"
+
+#: port/src/ui/gametext.cpp
+msgid "Japanese names"
+msgstr "Noms japonais"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Japanese: each name as the Japanese release spells it, in its own letters, "
+"read from your Japanese discs (Audio > Japanese audio)."
+msgstr ""
+"Japonais : chaque nom tel que l'écrit la version japonaise, dans ses "
+"propres caractères, lus sur vos disques japonais (Audio > Audio japonais)."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Custom: a spelling of your own, written on the game's name entry screen."
+msgstr ""
+"Personnalisé : une orthographe à vous, saisie sur l'écran de saisie du nom "
+"du jeu."
+
+#: port/src/ui/gametext.cpp
+msgid "English (%s)"
+msgstr "Anglais (%s)"
+
+#: port/src/ui/gametext.cpp
+msgid "Japanese (%s)"
+msgstr "Japonais (%s)"
+
+#: port/src/ui/gametext.cpp
+msgid "English names"
+msgstr "Noms anglais"
+
+#: port/src/ui/gametext.cpp
+msgid "English: this disc's script with the original English release's names."
+msgstr ""
+"Anglais : le script de ce disque avec les noms de la version anglaise "
+"d'origine."
+
+#: port/src/ui/gametext.cpp
+msgid "Disc (%s)"
+msgstr "Disque (%s)"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Names change in the US release's text and in a retranslated disc's: this "
+"disc keeps its own."
+msgstr ""
+"Les noms changent dans le texte de la version américaine et dans celui d'un "
+"disque retraduit : ce disque garde les siens."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Each name as the disc spells it, as the original English release or the "
+"Japanese release does (read from those discs), or as you spell it yourself. "
+"Start from a preset, then change single names below."
+msgstr ""
+"Chaque nom comme l'écrit le disque, comme la version anglaise d'origine ou "
+"la version japonaise (lus sur ces disques), ou comme vous l'écrivez. Partez "
+"d'un préréglage, puis changez des noms un par un ci-dessous."
+
+#: port/src/ui/gametext.cpp
+msgid "English names: with the original US discs in the disc folder."
+msgstr ""
+"Noms anglais : avec les disques américains d'origine dans le dossier des "
+"disques."
+
+#: port/src/ui/gametext.cpp
+msgid "Japanese names: with your Japanese discs (Audio > Japanese audio)."
+msgstr "Noms japonais : avec vos disques japonais (Audio > Audio japonais)."
+
 #~ msgid "Menu"
 #~ msgstr "Menu"
 
@@ -14750,32 +14836,6 @@ msgstr "Noms"
 #: port/src/ui/gametext.cpp port/src/ui/gametext.cpp
 msgid "Names preset"
 msgstr "Préréglage des noms"
-
-#: port/src/ui/gametext.cpp port/src/ui/options.cpp
-msgid "As the disc has it"
-msgstr "Comme sur le disque"
-
-#: port/src/ui/gametext.cpp
-msgid "Original English names"
-msgstr "Noms anglais d'origine"
-
-#: port/src/ui/gametext.cpp
-msgid "Fan retranslation's names"
-msgstr "Noms de la retraduction de fans"
-
-#: port/src/ui/gametext.cpp
-msgid ""
-"Names the original English release and a fan retranslation spell "
-"differently (Krelian and Karellen, Aveh and Av), each as you want it, on "
-"any disc. Start from a preset, then change single names below: Original "
-"English names on the retranslation's discs keep its script with the "
-"release's names."
-msgstr ""
-"Les noms que la version anglaise d'origine et une retraduction de fans "
-"écrivent différemment (Krelian et Karellen, Aveh et Av), chacun comme vous "
-"le voulez, avec n'importe quel disque. Partez d'un préréglage, puis changez "
-"des noms un par un ci-dessous : sur les disques de la retraduction, « Noms "
-"anglais d'origine » garde son script avec les noms de la version d'origine."
 
 #: port/src/ui/gametext.cpp
 msgid ""

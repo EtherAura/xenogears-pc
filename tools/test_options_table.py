@@ -19,7 +19,7 @@ What is not production code: by hand, the ImGui table and drop-down calls (scrip
 ImGui::GetStyle (zeroed), menu::hint and overrideNote (dropped), l10nText (English), skin.cpp's
 menuPointerNames (its definition, read from skin.cpp, which is not linked), and a few
 module answers the pages ask before any row: presentAspectText ("4:3tv"), the portrait sets
-("original"), and touchMode, perfectWorksOnDisc and regionalCaptionsAvailable (1), so the touch
+("original"), and touchMode, gameplayModOnDisc and regionalCaptionsAvailable (1), so the touch
 pad's, Perfect Works' and the captions' rows are drawn too.
 
 Checks:
@@ -451,7 +451,7 @@ const char* portraitPackSelected(void) { return "original"; }
 const char* portraitMenuPackSelected(void) { return "original"; }
 const char* portraitBattlePackSelected(void) { return "original"; }
 int touchMode(void) { return 2; }
-int perfectWorksOnDisc(void) { return 1; }
+int gameplayModOnDisc(void) { return 1; }
 int regionalCaptionsAvailable(void) { return 1; }
 const char* regionalSourcePath(int) { return ""; }
 const char* SDLCALL SDL_GetCurrentAudioDriver(void) { return nullptr; }

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -67,6 +68,10 @@ int gvkDeviceIntegrated(void); /* port/src/gpu/vk.c: Auto's GPU budget is 8 ms b
 
 namespace menu {
 namespace opt {
+// The names' labels and values (the table keeps pointers into them; nameLabelsRefresh writes them in place once
+// the spellings are read off the discs).
+static std::vector<std::array<char, 72>>* nameLabelBuffers;
+static std::vector<std::array<std::array<char, 96>, 3>>* nameValueBuffers; // Disc, English, Japanese
 
 const char* const sceneMsaaNames[3] = {N_("Off"), "2x", "4x"};
 const char* const anisotropyNames[4] = {N_("Off"), "2x", "4x", "8x"};
@@ -915,23 +920,39 @@ std::vector<Spec>& table() {
             .rowOnly();
     }
     // Names as the player spells them (system/gametext.h "names"; gametext.cpp nameRows): per name the disc's
-    // spelling, the original English release's or a fan retranslation's, a text preference as the language is
-    // (rowOnly). Its label gives both spellings (a search finds either); its values are the spellings themselves.
-    static std::vector<std::string> nameLabels;
+    // spelling, the original English release's, the Japanese release's or the player's own (rowOnly; the row draws
+    // its own drop-down, each value previewing the spelling it gives). Value 2, the
+    // retranslation's spelling earlier releases offered, is the disc's and never shown. Labels and previews are
+    // the spellings read off the discs (nameLabelsRefresh): none until then. Custom: the player's own spelling,
+    // written on the name entry screen (name_entry.cpp); name_<key>_custom keeps it, its row (Your spelling) shown
+    // while Custom is chosen.
+    static std::vector<std::array<char, 72>> nameLabels;
+    static std::vector<std::array<std::array<char, 96>, 3>> valueTexts;
+    static std::vector<std::string> customKeys;
     static std::vector<std::vector<const char*>> nameValues;
-    nameLabels.reserve(gtNamesCount()); // c_str()s the table keeps: never moved
+    nameLabels.reserve(gtNamesCount()); // c_str()s and buffers the table keeps: never moved
+    valueTexts.reserve(gtNamesCount());
+    customKeys.reserve(gtNamesCount());
     nameValues.reserve(gtNamesCount());
     for (int i = 0; i < gtNamesCount(); i++) {
-        const char* original = gtNameSpelling(i, GT_NAME_ORIGINAL);
-        const char* retranslation = gtNameSpelling(i, GT_NAME_RETRANSLATION);
-        nameLabels.push_back(std::string(original) + " / " + retranslation);
-        nameValues.push_back({N_("As the disc has it"), original, retranslation});
-        Spec& s = add(("name_" + std::string(gtNameKey(i))).c_str(), nameLabels.back().c_str(),
+        nameLabels.emplace_back();
+        nameLabels.back()[0] = 0;
+        valueTexts.emplace_back();
+        auto& v = valueTexts.back();
+        snprintf(v[0].data(), v[0].size(), "Disc");
+        snprintf(v[1].data(), v[1].size(), "English");
+        snprintf(v[2].data(), v[2].size(), "Japanese");
+        nameValues.push_back({v[0].data(), v[1].data(), v[0].data(), v[2].data(), N_("Custom")});
+        Spec& s = add(("name_" + std::string(gtNameKey(i))).c_str(), nameLabels.back().data(),
                       [](int n) { return gtNameChoice(n); }, [](int n, int v) { gtNameSetChoice(n, v); }, GT_NAME_DISC,
                       nameValues.back().data(), GT_NAME_CHOICES);
         s.arg = i;
         s.rowOnly();
+        customKeys.push_back("name_" + std::string(gtNameKey(i)) + "_custom");
+        known(customKeys.back().c_str(), N_("Your spelling"));
     }
+    nameLabelBuffers = &nameLabels;
+    nameValueBuffers = &valueTexts;
     // The text images chosen (files).
     known("text_image1", N_("Text images"));
     known("text_image2", N_("Text images"));
@@ -2243,6 +2264,30 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
 
 bool row(const char* label, const char* keys, int flags) {
     return rowWithHint(label, keys, flags, nullptr);
+}
+
+void nameLabelsRefresh() {
+    static unsigned shown = 0;
+    if (nameLabelBuffers == nullptr || nameValueBuffers == nullptr) return;
+    gtNamesOffered(GT_NAME_ORIGINAL); // every release's spellings read first: the id after them
+    gtNamesOffered(GT_NAME_JAPANESE);
+    gtNameSpelling(0, GT_NAME_DISC);
+    const unsigned id = gtNamesSpellingsId();
+    if (id == shown) return;
+    shown = id;
+    static const char* const forms[3][2] = {{"Disc", "Disc (%s)"}, {"English", "English (%s)"},
+                                            {"Japanese", "Japanese (%s)"}};
+    static const int which[3] = {GT_NAME_DISC, GT_NAME_ORIGINAL, GT_NAME_JAPANESE};
+    for (int i = 0; i < gtNamesCount() && i < (int)nameLabelBuffers->size(); i++) {
+        std::array<char, 72>& label = (*nameLabelBuffers)[i];
+        gtNameLabel(i, label.data(), label.size());
+        for (int k = 0; k < 3; k++) {
+            std::array<char, 96>& v = (*nameValueBuffers)[i][k];
+            const char* spelling = gtNameSpelling(i, which[k]);
+            if (spelling[0]) snprintf(v.data(), v.size(), forms[k][1], spelling);
+            else snprintf(v.data(), v.size(), "%s", forms[k][0]);
+        }
+    }
 }
 
 int listChoice(const char* id, const char* const* names, int count, int value, unsigned disabled) {

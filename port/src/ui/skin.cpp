@@ -1030,7 +1030,7 @@ void selection(ImDrawList* dl, ImVec2 min, ImVec2 max) {
 #endif
 }
 
-void sprite(ImDrawList* dl, int id, ImVec2 origin, ImU32 tint, int scale) {
+void sprite(ImDrawList* dl, int id, ImVec2 origin, ImU32 tint, float scale) {
     const Sprite* s = getSprite(id);
     ImFontAtlasRect r;
     if (s == nullptr || !atlas()->GetCustomRect(s->rect, &r)) {

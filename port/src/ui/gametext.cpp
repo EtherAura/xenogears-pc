@@ -576,11 +576,18 @@ void gameTextRows() {
          "colours): draw over them in the same places, then choose Pictures with text too.");
 }
 
-// The names the original English release and a fan retranslation spell differently (system/gametext.h "names";
-// xg-1p6wc): a preset for every name, then each one (the options table's name_<key> rows: Krelian / Karellen).
-// The rows name no mod: they are the same on any disc.
+// Names as the player spells them (system/gametext.h "names"; xg-1p6wc, xg-c8cch): a preset for every name, then
+// each one (the options table's name_<key> rows), its drop-down previewing each spelling: the disc's, the original
+// English release's, the Japanese release's (in its letters), the player's own (written on the name entry screen,
+// name_entry.cpp). Every spelling is read off the discs: a choice shows only with the discs it is read from.
 void nameRows() {
+    const int disc = gameTextNamesRelease();
+    opt::nameLabelsRefresh();
     opt::group(N_("Names"));
+    if (disc < 0) {
+        hint("Names change in the US release's text and in a retranslated disc's: this disc keeps its own.");
+        return;
+    }
     static std::string keys; // every name's: the preset row's changed marker and Reset
     if (keys.empty()) {
         for (int i = 0; i < gtNamesCount(); i++) {
@@ -589,16 +596,29 @@ void nameRows() {
             keys += gtNameKey(i);
         }
     }
+    const bool english = gtNamesOffered(GT_NAME_ORIGINAL) != 0, japanese = gtNamesOffered(GT_NAME_JAPANESE) != 0;
     if (opt::row(N_("Names preset"), keys.c_str())) {
-        static const char* const presets[] = {N_("As the disc has it"), N_("Original English names"),
-                                              N_("Fan retranslation's names")};
-        int now = gtNamesAll();
-        int chosen = opt::listChoice("##names_preset", presets, GT_NAME_CHOICES, now);
-        if (chosen != now && chosen >= 0 && chosen < GT_NAME_CHOICES) gtNamesSetAll(chosen);
-        hint("Names the original English release and a fan retranslation spell differently (Krelian and Karellen, "
-             "Aveh and Av), each as you want it, on any disc. Start from a preset, then change single names below: "
-             "Original English names on the retranslation's discs keep its script with the release's names.");
+        const char* presets[3] = {N_("Disc")};
+        int presetChoice[3] = {GT_NAME_DISC}, count = 1;
+        if (english) presets[count] = N_("English names"), presetChoice[count++] = GT_NAME_ORIGINAL;
+        if (japanese) presets[count] = N_("Japanese names"), presetChoice[count++] = GT_NAME_JAPANESE;
+        const int all = gtNamesAll();
+        int now = all == -1 ? -1 : 0; // each its own: Custom; one not offered here: the disc's
+        for (int k = 1; k < count; k++) {
+            if (presetChoice[k] == all) now = k;
+        }
+        const int chosen = opt::listChoice("##names_preset", presets, count, now);
+        if (chosen != now && chosen >= 0) gtNamesSetAll(presetChoice[chosen]);
+        hint("Each name as the disc spells it, as the original English release or the Japanese release does (read "
+             "from those discs), or as you spell it yourself. Start from a preset, then change single names below.");
+        if (english) hint("English: this disc's script with the original English release's names.");
+        else if (disc == GT_RELEASE_RETRANSLATED) hint("English names: with the original US discs in the disc folder.");
         hint("Applies to text shown from now on. A dialogue window widens for a longer name.");
+        if (japanese)
+            hint("Japanese: each name as the Japanese release spells it, in its own letters, read from your Japanese "
+                 "discs (Audio > Japanese audio).");
+        else hint("Japanese names: with your Japanese discs (Audio > Japanese audio).");
+        hint("Custom: a spelling of your own, written on the game's name entry screen.");
     }
     static const char* const headings[GT_NAMES_GROUPS] = {N_("People"), N_("Places"), N_("Groups and terms"),
                                                           N_("Gears and monsters")};
@@ -606,11 +626,55 @@ void nameRows() {
         if (opt::plain()) textLines(tr(headings[g])); // a line between the rows (hint() would be help text)
         for (int i = 0; i < gtNamesCount(); i++) {
             if (gtNameGroup(i) != g) continue;
+            const char* discSpelling = gtNameSpelling(i, GT_NAME_DISC);
+            if (!discSpelling[0]) continue; // not to be read off this disc: no row
             char key[48];
             snprintf(key, sizeof key, "name_%s", gtNameKey(i));
-            if (!opt::settingRow(key)) continue; // the table's row (options.cpp): its label, its values
-            int now = gtNameChoice(i), chosen = opt::valueChoice(key, now);
-            if (chosen != now) gtNameSetChoice(i, chosen);
+            if (!opt::settingRow(key)) continue; // the table's row (options.cpp): its label
+            // Its values, each with the spelling it gives (the table's names are these in English); the original's
+            // only where it differs from the disc's, each only with its discs.
+            char disc[96], englishText[96], japaneseText[96], id[64];
+            const char* englishSpelling = gtNameSpelling(i, GT_NAME_ORIGINAL);
+            const char* japaneseSpelling = gtNameSpelling(i, GT_NAME_JAPANESE);
+            const char* values[4];
+            int choiceOf[4], count = 0;
+            snprintf(disc, sizeof disc, tr("Disc (%s)"), discSpelling);
+            values[count] = disc, choiceOf[count++] = GT_NAME_DISC;
+            if (english && englishSpelling[0] && strcmp(englishSpelling, discSpelling) != 0) {
+                snprintf(englishText, sizeof englishText, tr("English (%s)"), englishSpelling);
+                values[count] = englishText, choiceOf[count++] = GT_NAME_ORIGINAL;
+            }
+            if (japanese && japaneseSpelling[0]) {
+                snprintf(japaneseText, sizeof japaneseText, tr("Japanese (%s)"), japaneseSpelling);
+                values[count] = japaneseText, choiceOf[count++] = GT_NAME_JAPANESE;
+            }
+            values[count] = N_("Custom"), choiceOf[count++] = GT_NAME_CUSTOM;
+            const int now = gtNameChoice(i);
+            int shown = 0; // a choice not offered here: the disc's (it stays saved for when its discs are there)
+            for (int k = 1; k < count; k++) {
+                if (choiceOf[k] == now) shown = k;
+            }
+            snprintf(id, sizeof id, "##%s", key);
+            const int chosen = opt::listChoice(id, values, count, shown);
+            // Custom opens the name entry; the choice is made once a spelling is written (not when it is left).
+            if (chosen != shown && chosen >= 0) {
+                if (choiceOf[chosen] == GT_NAME_CUSTOM) nameEntryOpen(i);
+                else gtNameSetChoice(i, choiceOf[chosen]);
+            }
+            overrideNote(key);
+            if (now != GT_NAME_CUSTOM) continue;
+            // The spelling written: its row, its button the name entry again.
+            snprintf(key, sizeof key, "name_%s_custom", gtNameKey(i));
+            if (!opt::settingRow(key)) continue;
+            const char* spelling = gtNameCustom(i);
+            ImGui::PushID(i);
+            if (ImGui::Button(spelling[0] ? spelling : tr("Custom"))) nameEntryOpen(i);
+            ImGui::PopID();
+            if (spelling[0] && gameTextFontSpells(spelling) == 0) {
+                ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
+                textLines(tr("The game's font has no letter for part of this spelling: the disc's spelling stays."));
+                ImGui::PopStyleColor();
+            }
             overrideNote(key);
         }
     }

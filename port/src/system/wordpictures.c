@@ -96,7 +96,7 @@ static int findRelease(int disc) {
 }
 
 int pcWordPicturesRelease(void) {
-    return perfectWorksOnDisc() && findRelease(gtCurrentDisc());
+    return gameplayModOnDisc() && findRelease(gtCurrentDisc());
 }
 
 static uint32_t rd32(const uint8_t* p) {
@@ -173,7 +173,7 @@ static uint8_t* merged(const uint8_t* mod, int modSize, const uint8_t* rel, int 
 }
 
 u8* pcWordPicturesMember(void* src, s32 flags) {
-    if (src == NULL || !perfectWorksOnDisc() || !perfectWorksOriginalWords()) return NULL;
+    if (src == NULL || !gameplayModOnDisc() || !perfectWorksOriginalWords()) return NULL;
     int disc = gtCurrentDisc(), d = disc - 1;
     if (!findRelease(disc)) return NULL;
     for (int t = 0; t < TABLES; t++) {

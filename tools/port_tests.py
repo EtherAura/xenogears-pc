@@ -3,6 +3,7 @@
 
     python tools/port_tests.py [--build build/pc/release] [--no-build]
                                [--no-gpu] [-k SUBSTR] [--list] [--jobs N]
+                               [--test-load L]
 
 The tests are the targets port/tests.txt lists (every test executable
 port/CMakeLists.txt declares; its configuration stops when the two differ),
@@ -40,6 +41,15 @@ being the first. Passing one, the test is ok and its line says DEVICE LOST;
 losing the device every time, it fails marked DEVICE LOST; failing some other
 way, it fails as that failure, the loss told. No test that lost the device is
 kept alone. Each rerun leaves the run before it in NAME.lostN.log.
+
+--test-load L (a positive number; default: no cap) also caps the tests
+running at once by the host's load, as ctest --test-load does: while at
+least one test runs, no new one starts while the 1-minute load average
+(plus one for each test the same scheduling pass has already started, which
+the average cannot show yet) is at or above L; the scheduler
+looks again every LOAD_POLL seconds or when a test ends. With nothing
+running the next test always starts, so the run never stalls. CLOCK and
+ALONE tests still run alone. --jobs 1 is unaffected.
 
 GPU tests run holding the Intel GPU lock (/tmp/xg-intel-gpu.lock, or
 XG_GPU_LOCK; flock, as tools/gpu_lock.sh and the art chapters' run.sh take
@@ -89,6 +99,17 @@ TIMEOUT = 300
 # --jobs: the default's cap, and the most a caller may ask for.
 DEFAULT_JOBS_CAP = 8
 MAX_JOBS = 64
+# --test-load: how long the scheduler waits, holding new tests back for the
+# load, before it looks at the load average again (or at a finished test).
+LOAD_POLL = 1.0
+
+
+def load_average() -> float:
+    """The host's 1-minute load average (0 where the system reports none, as on Windows)."""
+    try:
+        return os.getloadavg()[0]
+    except (AttributeError, OSError):
+        return 0.0
 
 
 class OutputBusy(Exception):
@@ -429,12 +450,14 @@ def chains(tests: list[Test]) -> list[list[Test]]:
 
 
 class Runner:
-    def __init__(self, build: Path, gpu: bool, pattern: str | None, listing: bool, jobs: int = 1):
+    def __init__(self, build: Path, gpu: bool, pattern: str | None, listing: bool, jobs: int = 1,
+                 test_load: float | None = None):
         self.build = build
         self.gpu = gpu
         self.pattern = pattern
         self.listing = listing
         self.jobs = jobs
+        self.test_load = test_load  # --test-load: None, no cap
         self.results: list[tuple[str, str, str]] = []  # name, status, detail
         self.tests: list[Test] = []    # every report line, in the order planned
         self.printed = 0               # tests[:printed] are in results and printed
@@ -539,6 +562,11 @@ class Runner:
         (run_job) and hand back its result or exception; a test leaves running
         (its slot free) when that arrives, an exception included.
 
+        With --test-load L, a test that could start while another runs is held
+        (traced "held") while the load average plus the tests this pass has
+        started is at or above L; the wait for a result is then LOAD_POLL
+        long, so the load is read again at that pace, never in a busy loop.
+
         CLOCK and ALONE tests, and the reruns, run on this thread only when
         nothing is running, and nothing starts until they end: then no other
         test subprocess exists. While one waits, no new test starts. A test
@@ -594,14 +622,24 @@ class Runner:
                     self.trace.append(("alone", t.name, frozenset()))
                     finished(alone[0], t, self.run_alone(t))
                     continue
+                held = False
                 if error is None and not retries and not alone:
                     gpu = sum(t.job.gpu for t in running)
+                    load, started = None, 0  # read once a pass, when a start would share the host
                     for i in sorted(idle, key=lambda i: (not groups[i][heads[i]].job.gpu, -left(i), i)):
                         t = groups[i][heads[i]]
                         if len(running) >= self.jobs:
                             break
                         if t.job.gpu and gpu >= GPU_SLOTS:
                             continue
+                        if self.test_load is not None and running:
+                            if load is None:
+                                load = load_average()
+                            if load + started >= self.test_load:
+                                self.trace.append(("held", t.name, frozenset(r.name for r in running)))
+                                held = True
+                                break
+                        started += 1
                         self.trace.append(("start", t.name, frozenset(r.name for r in running)))
                         if running:
                             shared.add(t)
@@ -616,7 +654,7 @@ class Runner:
                         return
                     continue
                 try:
-                    t, result, e = done.get(timeout=1)
+                    t, result, e = done.get(timeout=LOAD_POLL if held else 1)
                 except queue.Empty:
                     continue
                 i = running.pop(t)
@@ -1039,11 +1077,24 @@ def job_count(text: str) -> int:
     return n
 
 
+def load_cap(text: str) -> float:
+    try:
+        n = float(text)
+    except ValueError:
+        n = 0.0
+    if not 0 < n < float("inf"):  # (NaN fails it too)
+        raise argparse.ArgumentTypeError(f"--test-load takes a positive number, not {text!r}")
+    return n
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--jobs", "-j", type=job_count, default=default_jobs(),
                     help=f"tests run side by side (default: the CPU count, at most {DEFAULT_JOBS_CAP}; "
                          "1 runs them one after another)")
+    ap.add_argument("--test-load", type=load_cap, default=None, metavar="L",
+                    help="while a test runs, start no other while the 1-minute load average is at or "
+                         "above L (default: no cap; nothing running, the next test always starts)")
     ap.add_argument("--build", default="build/pc/release", help="configured CMake build directory")
     ap.add_argument("--no-build", action="store_true", help="don't build the test targets first")
     ap.add_argument("--no-gpu", action="store_true", help="skip tests that need a Vulkan device")
@@ -1076,7 +1127,8 @@ def run_tests(build: Path, a: argparse.Namespace) -> int:
             print(f"port-tests: building the tests failed (see {display_path(OUT / 'build.log')})")
             return 1
 
-    r = Runner(build, gpu=not a.no_gpu, pattern=a.pattern, listing=a.list, jobs=a.jobs)
+    r = Runner(build, gpu=not a.no_gpu, pattern=a.pattern, listing=a.list, jobs=a.jobs,
+               test_load=getattr(a, "test_load", None))  # (a caller's own Namespace may lack it: no cap)
     print(f"port tests ({display_path(build)}, "
           f"{build_version(build)}; logs in {display_path(OUT)}/):")
     r.all()

@@ -153,7 +153,7 @@ static const unsigned char* noModuleBytes(const char* module, int dir, int file,
 
 static int checkPerfectWorksSettings(void) {
     perfectWorksDetect(noModuleBytes, NULL);
-    CHECK(!perfectWorksOnDisc());
+    CHECK(!gameplayModOnDisc());
 
     /* Prime both caches with the defaults before changing either preference. */
     CHECK(perfectWorksSetting());

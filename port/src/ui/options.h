@@ -109,6 +109,9 @@ int valueChoice(const char* key, int value);
 // A drop-down (every setting's the same width) of names (N_() text), the entry `value` shown (-1:
 // "Custom"); a bit of `disabled` per entry greyed: the entry chosen, else `value`.
 int listChoice(const char* id, const char* const* names, int count, int value, unsigned disabled = 0);
+// The names' rows' labels and values (gametext.cpp nameRows): the spellings read off the discs (gametext.h
+// gtNameLabel, gtNameSpelling), written again when those are read again.
+void nameLabelsRefresh();
 // Width to leave on the right of a single-line control for the inline Reset button
 // when the current row differs from its default (0 when unchanged or stacked).
 float resetReserve();

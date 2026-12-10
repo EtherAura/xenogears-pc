@@ -196,14 +196,27 @@ Both need a download newer than v2026.12.07.2.
 <a id="names"></a>
 ## Names
 
-Perfect Works' script spells some names differently from the original English
-release: Krelian is Karellen, Aveh is Av, Nortune is Noatun. **F1 → System →
-Language and text → Names** sets each of about 60 names as the disc has it, as
-the original release spells it or as the retranslation does, on any disc.
-Start from a preset, such as **Original English names**, which keeps Perfect
-Works' script with the release's names, then change single names. A dialogue
-window widens for a longer name. This needs a download newer than
-v2026.12.07.2.
+**F1 → System → Language and text → Names** sets each of about 60 names
+(people, places, groups and Gears) in the US release's text or a retranslated
+disc's, each choice showing the spelling it gives. Every spelling is read from
+your own discs, so a choice shows only when its discs are there:
+
+- **Disc**: as the disc spells it, the default (nothing changes).
+- **English**: as the original English release spells it, read from the
+  original US discs in the disc folder. Offered on a retranslated disc, where
+  it keeps the disc's script with the release's names.
+- **Japanese**: as the Japanese release spells it, in its own letters, read
+  from your Japanese discs (**Audio → Japanese audio**, or beside the game's
+  discs).
+- **Custom**: a spelling of your own, written on a name entry screen drawn as
+  the game's own. Pick the letters with a controller (confirm writes one,
+  cancel takes one back, Start finishes) or type them on a keyboard (Enter
+  finishes, Esc leaves the name as it was). A letter the game's font lacks
+  keeps the disc's spelling.
+
+Start from a preset (Disc, English names, Japanese names), then change single
+names. A dialogue window widens for a longer name. This needs a download newer
+than v2026.12.09.0.
 
 ## Translated movies
 

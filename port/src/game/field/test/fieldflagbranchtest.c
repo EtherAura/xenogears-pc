@@ -505,6 +505,28 @@ int main(void) {
             "unsigned 65535 < 0: expected PC %u, got %u",
             (unsigned)jumpPC, (unsigned)actor.mCC_scriptPC);
 
+    /* Mode 0x00 (variable vs variable): B's width follows A's slot, not B's. */
+    static const u8 varVarBytes[] = { 0x02, 0x06, 0x00, 0x08, 0x00, 0x00, jumpPC, 0x00 };
+    static const struct {
+        u32 mask;
+        const char* what;
+    } varVarCases[] = {
+        { 0x00000008, "A unsigned, B signed: 65535 == (-1 & 0xFFFF)" },
+        { 0x00000010, "A signed, B unsigned: -1 == (s16)65535" },
+    };
+    for (size_t i = 0; i < sizeof(varVarCases) / sizeof(varVarCases[0]); i++) {
+        actor.mCC_scriptPC = startPC;
+        memcpy(&script[startPC], varVarBytes, sizeof(varVarBytes));
+        fieldVars[3] = -1;
+        fieldVars[4] = -1;
+        unsignedVarMask = varVarCases[i].mask;
+        memcpy(header.m0_unsignedVarMask, &unsignedVarMask, sizeof(unsignedVarMask));
+        OP_JUMP_IF();
+        EXPECTF(actor.mCC_scriptPC == 12,
+                "var-var mode 0x00, mask 0x%08X (%s): expected PC 12, got %u",
+                (unsigned)varVarCases[i].mask, varVarCases[i].what, (unsigned)actor.mCC_scriptPC);
+    }
+
     testWaitTicks();
     testItemAwardAtCapacity(0);
     testItemAwardAtCapacity(1);
@@ -521,7 +543,7 @@ int main(void) {
     if (failures) {
         return 1;
     }
-    printf("fieldflagbranchtest: predicates, WAIT ticks, item awards, variable-backed bit write, "
+    printf("fieldflagbranchtest: predicates, variable-vs-variable sign width, WAIT ticks, item awards, variable-backed bit write, "
            "actor rotation, call/return continuation, nested call/return unwind, full-depth call "
            "refusal, and empty-stack return passed (%d checks)\n",
            checks);

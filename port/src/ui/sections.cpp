@@ -2621,7 +2621,7 @@ void gameplaySection() {
              "Off shows the last four digits.");
     }
     // Perfect Works Build on the disc (system/perfectworks.h, xg-mrj.4): its features as the port's own code.
-    if (perfectWorksOnDisc()) {
+    if (gameplayModOnDisc()) {
         if (opt::specRow("perfect_works")) {
             // The parts in system/perfectworks_internal.h's order.
             static const char* const partNames[] = {
@@ -3296,7 +3296,7 @@ void systemSection() {
             else snprintf(line, sizeof line, "%s", tr("Modified disc."));
             size_t n = strlen(line);
             snprintf(line + n, sizeof line - n, " %s",
-                     perfectWorksOnDisc() && perfectWorksSetting()
+                     gameplayModOnDisc() && perfectWorksSetting()
                          ? tr("It plays as Perfect Works: its data, and its features as the port's own code.")
                      : code ? tr("Its data plays as the mod made it; its changes to the game's program code do not "
                                  "apply here.")

@@ -170,6 +170,16 @@ void moviePackRows();
 void gameTextRows();
 // gametext.cpp: the names as the player spells them (system/gametext.h "names"): a preset, then each name.
 void nameRows();
+// name_entry.cpp: a name's own spelling written on a screen drawn as the game's name entry (the menu stepped
+// aside: menu.cpp showNameEntry), opened from its row; each of its frames, false once it is done (the spelling
+// kept and chosen, or left as it was).
+void nameEntryOpen(int name);
+bool nameEntryFrame();
+void showNameEntry();
+// The legend's label of a PS1 button ("confirm", "cancel"...) for the way of playing in use (its glyph on a
+// controller, its key on a keyboard), and whether that way is a controller.
+const char* menuButtonLegend(const char* button);
+bool menuUsesPad();
 // gametext.cpp, for the setup wizard: the Game text language row with the other
 // release looked for beside `startingImage` (nothing is in the drive yet), the
 // translations `found` in the disc folder by name (chosen: saved and used), and

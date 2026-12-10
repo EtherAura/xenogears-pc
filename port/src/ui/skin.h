@@ -142,8 +142,8 @@ bool sliderFloat(const char* label, float* value, float min, float max, const ch
 void focusWindow();
 void selection(ImDrawList* dl, ImVec2 min, ImVec2 max);
 
-// A sprite placed by its origin, at `scale` game pixels per texel.
-void sprite(ImDrawList* dl, int id, ImVec2 origin, ImU32 tint = IM_COL32_WHITE, int scale = 1);
+// A sprite placed by its origin, at `scale` game pixels per texel (0.5: the game's half-size sprites, 0x800).
+void sprite(ImDrawList* dl, int id, ImVec2 origin, ImU32 tint = IM_COL32_WHITE, float scale = 1);
 // The same with its picture's top left at `topLeft`.
 void spriteAt(ImDrawList* dl, int id, ImVec2 topLeft, ImU32 tint = IM_COL32_WHITE);
 ImVec2 spriteSize(int id); // in game pixels (0 if none)

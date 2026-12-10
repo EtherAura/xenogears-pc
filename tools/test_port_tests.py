@@ -399,6 +399,139 @@ class SchedulerTests(unittest.TestCase):
         self.assertLess(children.finished.index("battle-speed"), children.started.index("state-rewind"))
         self.assertEqual(runner.trace[0][:2], ("alone", "high-refresh"))   # a chain's head: first
 
+    # --test-load: the load average comes from load(), never the host's.
+    def loads(self, values):
+        """Patch port_tests.load_average to give values in turn (the last one from then on); its calls."""
+        calls = []
+        lock = threading.Lock()
+
+        def load():
+            with lock:
+                calls.append(time.monotonic())
+                return values[min(len(calls), len(values)) - 1]
+        patch.object(P, "load_average", load).start()
+        patch.object(P, "LOAD_POLL", 0.02).start()
+        return calls
+
+    def until(self, condition, what, timeout=10):
+        end = time.monotonic() + timeout
+        while not condition():
+            if time.monotonic() > end:
+                self.fail(f"timed out waiting for {what}")
+            time.sleep(0.005)
+
+    def test_load_cap_holds_new_tests_while_one_runs(self):
+        # Load 10 against a cap of 2: a starts (nothing running), b and c are held
+        # while it runs, polled at LOAD_POLL; each then starts with nothing running.
+        calls = self.loads([10.0])
+        runner = P.Runner(self.build, gpu=True, pattern=None, listing=False, jobs=4, test_load=2)
+        children = Children({"a": lambda _: self.until(lambda: len(calls) >= 3, "three load polls")})
+        for name in "abc":
+            runner.run(name, self.exe(f"{name}test"))
+        self.assertEqual(self.execute(runner, children), ["a", "b", "c"])
+        self.assertTrue(all(s == "ok" for _, s, _ in runner.results), runner.results)
+        for name in "abc":
+            self.assertEqual(children.overlaps[name], set(), name)
+        self.assertIn(("held", "b", frozenset({"a"})), runner.trace)
+        self.assertEqual([n for e, n, _ in runner.trace if e == "start"], ["a", "b", "c"])
+        self.assertTrue(all(r for e, _, r in runner.trace if e == "held"), runner.trace)
+        # Polled, not spun: the reads while a runs come at least about LOAD_POLL apart.
+        gaps = [y - x for x, y in zip(calls[:3], calls[1:3])]
+        self.assertTrue(gaps and min(gaps) >= P.LOAD_POLL / 2, gaps)
+
+    def test_load_cap_starts_a_test_when_nothing_runs(self):
+        # However high the load, a test starts when none is running: the load is
+        # not even read then, and the run never stalls.
+        calls = self.loads([1000.0])
+        runner = P.Runner(self.build, gpu=True, pattern=None, listing=False, jobs=4, test_load=0.5)
+        runner.run("solo", self.exe("solotest"))
+        self.assertEqual(self.execute(runner, Children()), ["solo"])
+        self.assertEqual(runner.results[0][1], "ok")
+        self.assertEqual(calls, [])
+        self.assertEqual(runner.trace, [("start", "solo", frozenset())])
+
+    def test_load_cap_lets_tests_share_once_the_load_falls(self):
+        # Held while the load is high; when it falls below the cap, b and c start
+        # beside a (a barrier only the three together can pass): at load 0 against
+        # a cap of 2.5, that pass starts b (0 + 0) and c (0 + 1).
+        calls = self.loads([10.0, 10.0, 0.0])
+        three = threading.Barrier(3, timeout=10)
+        children = Children({n: (lambda _: three.wait()) for n in "abc"})
+        runner = P.Runner(self.build, gpu=True, pattern=None, listing=False, jobs=4, test_load=2.5)
+        for name in "abc":
+            runner.run(name, self.exe(f"{name}test"))
+        self.assertEqual(self.execute(runner, children), ["a", "b", "c"])
+        self.assertTrue(all(s == "ok" for _, s, _ in runner.results), runner.results)
+        self.assertEqual(children.overlaps["a"], {"b", "c"})
+        self.assertEqual([e for e, _, _ in runner.trace], ["start", "held", "held", "start", "start"])
+        self.assertGreaterEqual(len(calls), 3)
+
+    def test_load_cap_counts_the_tests_a_pass_starts(self):
+        # The load average lags the tests just started, so each one a pass starts
+        # counts as one more: load 0.5 against a cap of 2, the first pass starts a
+        # (nothing running), then b (0.5 + 1 < 2), then holds c (0.5 + 2 >= 2).
+        self.loads([0.5])
+        gate = threading.Event()
+        children = Children({"a": lambda _: gate.wait(10)})
+        runner = P.Runner(self.build, gpu=True, pattern=None, listing=False, jobs=8, test_load=2)
+        for name in "abc":
+            runner.run(name, self.exe(f"{name}test"))
+
+        def release():
+            self.until(lambda: any(e == "held" for e, _, _ in list(runner.trace)), "a test held")
+            gate.set()
+        threading.Thread(target=release, daemon=True).start()
+        self.assertEqual(self.execute(runner, children), ["a", "b", "c"])
+        self.assertTrue(all(s == "ok" for _, s, _ in runner.results), runner.results)
+        self.assertEqual([(e, n) for e, n, _ in runner.trace[:3]],
+                         [("start", "a"), ("start", "b"), ("held", "c")])
+        self.assertEqual([n for e, n, _ in runner.trace if e == "start"], ["a", "b", "c"])
+
+    def test_no_load_cap_without_the_option(self):
+        def never():
+            raise AssertionError("the load average was read without --test-load")
+        patch.object(P, "load_average", never).start()
+        three = threading.Barrier(3, timeout=10)
+        children = Children({n: (lambda _: three.wait()) for n in "abc"})
+        runner = P.Runner(self.build, gpu=True, pattern=None, listing=False, jobs=3)
+        self.assertIsNone(runner.test_load)
+        for name in "abc":
+            runner.run(name, self.exe(f"{name}test"))
+        self.assertEqual(self.execute(runner, children), ["a", "b", "c"])
+        self.assertTrue(all(s == "ok" for _, s, _ in runner.results), runner.results)
+        self.assertNotIn("held", [e for e, _, _ in runner.trace])
+
+    def test_jobs_1_ignores_the_load_cap(self):
+        calls = self.loads([1000.0])
+        runner = P.Runner(self.build, gpu=True, pattern=None, listing=False, jobs=1, test_load=1)
+        for name in "ab":
+            runner.run(name, self.exe(f"{name}test"))
+        self.assertEqual(self.execute(runner, Children()), ["a", "b"])
+        self.assertEqual(calls, [])
+
+    def test_battle_speed_runs_alone_under_any_jobs_and_load_cap(self):
+        # The real-clock battle-speed run: a CLOCK test, so nothing else runs beside
+        # it at any --jobs, with or without --test-load (and the load low enough
+        # for every other test to share).
+        self.assertIn("battle-speed", P.CLOCK)
+        patch.object(P, "load_average", lambda: 0.0).start()
+        for jobs in (2, 4, P.MAX_JOBS):
+            for cap in (None, 100.0):
+                with self.subTest(jobs=jobs, cap=cap):
+                    children = Children()
+                    runner = P.Runner(self.build, gpu=True, pattern=None, listing=False, jobs=jobs,
+                                      test_load=cap)
+                    runner.run("gameidtest", self.exe("gameidtest"))
+                    runner.run("battle-speed", Path(sys.executable), "battle-speed.py", target="xenogears")
+                    for name in ("jpegtest", "mdectest"):
+                        runner.run(name, self.exe(name))
+                    self.assertEqual(self.execute(runner, children),
+                                     ["gameidtest", "battle-speed", "jpegtest", "mdectest"])
+                    self.assertTrue(runner.tests[1].job.alone)
+                    self.assertEqual(children.overlaps["battle-speed"], set())
+                    self.assertIs(children.threads["battle-speed"], threading.main_thread())
+                    self.assertIn(("alone", "battle-speed", frozenset()), runner.trace)
+
     def shared_failure(self, first):
         """flaky fails beside partner (a barrier makes them overlap) and passes
         alone; next shares partner's executable, so it waits for partner.
@@ -1818,6 +1951,22 @@ class JobsOption(unittest.TestCase):
                 self.assertIn("--jobs", result.stderr)
         self.assertEqual(P.job_count("1"), 1)
         self.assertEqual(P.job_count(str(P.MAX_JOBS)), P.MAX_JOBS)
+
+    def test_test_load_takes_a_positive_number(self):
+        for text in ("0", "-1", "abc", "", "nan", "inf"):
+            with self.subTest(text=text):
+                result = subprocess.run([sys.executable, str(Path(P.__file__).resolve()), "--test-load", text,
+                                         "--build", "no-such-build", "--list"],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("--test-load", result.stderr)
+        self.assertEqual(P.load_cap("2.5"), 2.5)
+        self.assertEqual(P.load_cap("8"), 8.0)
+
+    def test_load_average_is_a_number(self):
+        self.assertGreaterEqual(P.load_average(), 0.0)
+        with patch.object(P.os, "getloadavg", side_effect=OSError):
+            self.assertEqual(P.load_average(), 0.0)
 
 
 class ListTests(unittest.TestCase):
