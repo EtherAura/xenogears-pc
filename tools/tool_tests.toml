@@ -43,6 +43,10 @@ file = "test_splice.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_datacheck.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_configure.py"
 run = "tool-tests"
 

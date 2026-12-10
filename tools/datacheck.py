@@ -10,6 +10,9 @@ resolved against the --sec base given for that section; a named symbol is
 resolved with config/<ver>/symbols (plus --sym overrides, plus the
 candidate's own symbols placed at the --sec bases), else D_XXXXXXXX
 spelling.
+
+Exit status: 0 when every --sec section matches (ALL OK); 1 when one differs
+(MISMATCH) or is absent or empty in the object; 2 (usage) without --sec.
 """
 import argparse
 import re
@@ -31,7 +34,82 @@ def run(cmd):
     return subprocess.run(cmd, capture_output=True, text=True).stdout
 
 
-def main():
+def retail_image(version: str, module: str) -> tuple[bytes, int, int]:
+    """The module's retail bytes from disc/, its vram and its file header size."""
+    manifest = yaml.safe_load((ROOT / "config" / version / "disc.yaml").read_text())
+    entry = next(e for e in manifest["files"] if e["name"] == module)
+    header = 0x800 if "iso" in entry else 0
+    retail = (ROOT / "disc" / version / (module + (".exe" if "iso" in entry else ".bin"))).read_bytes()
+    return retail, entry["vram"], header
+
+
+def object_section(obj: Path, sec: str, work: Path) -> bytes:
+    """`sec`'s bytes in the object (b"" when it has no such section)."""
+    binf = work / "s.bin"
+    subprocess.run([f"{CROSS}objcopy", "-O", "binary", f"--only-section={sec}", str(obj), str(binf)])
+    mine = binf.read_bytes() if binf.exists() else b""
+    binf.unlink(missing_ok=True)
+    return mine
+
+
+class SectionError(Exception):
+    """A --sec section that cannot be compared (absent or empty in the object)."""
+
+
+def section_relocs(relout: str, sec: str) -> dict[int, tuple[str, str]]:
+    """offset -> (type, symbol) for the relocations of `sec` in readelf -rW output."""
+    rels = {}
+    block = None
+    for line in relout.splitlines():
+        if line.startswith("Relocation section"):
+            block = line.split("'")[1]
+            continue
+        if block == f".rel{sec}":
+            p = line.split()
+            if len(p) >= 5 and re.fullmatch(r"[0-9a-f]+", p[0]):
+                rels[int(p[0], 16)] = (p[2], p[4])
+    return rels
+
+
+def compare_section(sec: str, base: int, mine: bytes, rels: dict[int, tuple[str, str]],
+                    bases: dict[str, int], names: dict[str, int], retail: bytes, roff: int,
+                    verbose: bool = False) -> tuple[bool, list[str]]:
+    """Resolve `mine`'s relocations and compare it with retail[roff:].
+
+    Returns (ok, the lines to print). Raises SectionError when the section is
+    absent or empty in the object: nothing compared is not a match.
+    """
+    if not mine:
+        raise SectionError(f"{sec}: absent or empty in the object (nothing to compare)")
+    data = bytearray(mine)
+    notes = {}
+    for off, (kind, sym) in rels.items():
+        if kind != "R_MIPS_32":
+            notes[off] = f"{kind} {sym}"
+            continue
+        addend = struct.unpack_from("<I", data, off)[0]
+        if sym in bases:
+            tgt = bases[sym] + addend
+        else:
+            a = trymatch.symbol_address(sym, names)
+            if a is None:
+                notes[off] = f"unresolved {sym}"
+                continue
+            tgt = a + addend
+        struct.pack_into("<I", data, off, tgt & 0xFFFFFFFF)
+        notes[off] = f"-> {sym}+{addend:#x} = {tgt:#010x}"
+    theirs = retail[roff: roff + len(data)]
+    bad = [i for i in range(0, len(data), 4) if data[i:i + 4] != theirs[i:i + 4]]
+    lines = [f"== {sec}: {len(data):#x} bytes at {base:#010x}..{base + len(data):#010x}: "
+             f"{'OK' if not bad else f'{len(bad)} words differ'}"]
+    for i in (range(0, len(data), 4) if verbose else bad[:40]):
+        m_ = data[i:i + 4].hex()
+        t_ = theirs[i:i + 4].hex()
+        lines.append(f"  {base + i:08X} mine {m_} retail {t_} {notes.get(i, '')}")
+    return not bad, lines
+
+
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("version")
     ap.add_argument("module")
@@ -45,7 +123,9 @@ def main():
     ap.add_argument("-v", action="store_true", help="print every word")
     ap.add_argument("-I", dest="includes", action="append", type=Path, default=[],
                     help="extra include directory, searched before include/")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    if not args.sec:
+        ap.error("at least one --sec section=0xADDR is needed (nothing would be compared)")
 
     build = yaml.safe_load((ROOT / "config/build.yaml").read_text())["default"]
     src = (args.as_file or args.source).resolve()
@@ -53,10 +133,7 @@ def main():
         from configure import load_presets, preset_for
         default, presets = load_presets()
         build = preset_for(str(src.relative_to(ROOT)), default, presets, args.version)
-    manifest = yaml.safe_load((ROOT / "config" / args.version / "disc.yaml").read_text())
-    entry = next(e for e in manifest["files"] if e["name"] == args.module)
-    header = 0x800 if "iso" in entry else 0
-    retail = (ROOT / "disc" / args.version / (args.module + (".exe" if "iso" in entry else ".bin"))).read_bytes()
+    retail, vram, header = retail_image(args.version, args.module)
     names = trymatch.symbol_table(args.version, args.module)
     for s in args.sym:
         n, a = s.split("=")
@@ -89,50 +166,20 @@ def main():
         relout = run([f"{CROSS}readelf", "-rW", str(obj)])
         ok = True
         for sec, base in bases.items():
-            binf = Path(work) / "s.bin"
-            subprocess.run([f"{CROSS}objcopy", "-O", "binary", f"--only-section={sec}", str(obj), str(binf)])
-            mine = binf.read_bytes() if binf.exists() else b""
-            binf.unlink(missing_ok=True)
-            # relocations of this section
-            rels = {}
-            block = None
-            for line in relout.splitlines():
-                if line.startswith("Relocation section"):
-                    block = line.split("'")[1]
-                    continue
-                if block == f".rel{sec}":
-                    p = line.split()
-                    if len(p) >= 5 and re.fullmatch(r"[0-9a-f]+", p[0]):
-                        rels[int(p[0], 16)] = (p[2], p[4])
-            data = bytearray(mine)
-            notes = {}
-            for off, (kind, sym) in rels.items():
-                if kind != "R_MIPS_32":
-                    notes[off] = f"{kind} {sym}"
-                    continue
-                addend = struct.unpack_from("<I", data, off)[0]
-                if sym in bases:
-                    tgt = bases[sym] + addend
-                else:
-                    a = trymatch.symbol_address(sym, names)
-                    if a is None:
-                        notes[off] = f"unresolved {sym}"
-                        continue
-                    tgt = a + addend
-                struct.pack_into("<I", data, off, tgt & 0xFFFFFFFF)
-                notes[off] = f"-> {sym}+{addend:#x} = {tgt:#010x}"
-            roff = base - entry["vram"] + header
-            theirs = retail[roff: roff + len(data)]
-            bad = [i for i in range(0, len(data), 4) if data[i:i + 4] != theirs[i:i + 4]]
-            print(f"== {sec}: {len(data):#x} bytes at {base:#010x}..{base + len(data):#010x}: "
-                  f"{'OK' if not bad else f'{len(bad)} words differ'}")
-            for i in (range(0, len(data), 4) if args.v else bad[:40]):
-                m_ = data[i:i + 4].hex()
-                t_ = theirs[i:i + 4].hex()
-                print(f"  {base + i:08X} mine {m_} retail {t_} {notes.get(i, '')}")
-            ok &= not bad
+            mine = object_section(obj, sec, Path(work))
+            roff = base - vram + header
+            try:
+                sec_ok, lines = compare_section(sec, base, mine, section_relocs(relout, sec), bases,
+                                                names, retail, roff, args.v)
+            except SectionError as e:
+                print(f"datacheck: error: {e}", file=sys.stderr)
+                ok = False
+                continue
+            print("\n".join(lines))
+            ok &= sec_ok
         print("ALL OK" if ok else "MISMATCH")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
