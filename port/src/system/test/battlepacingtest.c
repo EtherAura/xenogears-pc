@@ -151,6 +151,18 @@ static int replayPacing(void) {
     CHECK(slowdownLogVBlank(&logged) && logged == 126);
     printf("Replay VSync(2): matched %u, return %d, wait delta %d, resume delta %d\n",
            (unsigned)count, r, waits - beforeWaits, resumes - beforeResumes);
+    /* The in-mode read from sector 500 holds its sector until the logged
+     * vblank 820 mapped through offset -80 ((820 + 80) / 60 = 15 s), only when
+     * that is later than the PC's time (by more than 1e-6) and less than
+     * MAX_HOLD (10 s) after it; otherwise the PC's time is kept. */
+    slowdownCdRead(6, 500);
+    CHECK(fabs(slowdownCdHold(14.5, 500) - 15.0) < 1e-9);
+    CHECK(fabs(slowdownCdHold(14.99, 500) - 15.0) < 1e-9);
+    CHECK(fabs(slowdownCdHold(15.01, 500) - 15.01) < 1e-9);
+    CHECK(fabs(slowdownCdHold(5.5, 500) - 15.0) < 1e-9);
+    CHECK(fabs(slowdownCdHold(4.5, 500) - 4.5) < 1e-9);
+    printf("Replay sector hold: 14.5 -> %.3f, 15.01 -> %.3f, 4.5 -> %.3f\n",
+           slowdownCdHold(14.5, 500), slowdownCdHold(15.01, 500), slowdownCdHold(4.5, 500));
     /* Restore the baseline the following checks expect. */
     count = 203;
     fraction = 0;
@@ -194,7 +206,10 @@ static int loadReplayFixture(void) {
                         "v 1 100.75\nv -1 101.0\nv 0 103.0\nv 0 106.0\n"
                         "k 1 106.250\ns 3 106.750\n"
                         "m 0 120\nk 1 120.125\ns 3 120.500\nv 0 122.0\n"
-                        "v 2 125.25\n", log);
+                        "v 2 125.25\n"
+                        /* A read from sector 500 with one data sector at 820.0; its
+                         * opcode differs from the last k, so it adds no record or command. */
+                        "c 6 500 125.5\nr 1 820.0\n", log);
     int closed = fclose(log);
     int replayEnv = -1, logEnv = -1;
     /* The first VSync loads the fixture. Replay stays inactive until the
