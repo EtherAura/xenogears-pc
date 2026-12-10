@@ -1137,5 +1137,126 @@ class NinjaGraphTests(unittest.TestCase):
                     self.assertIn("include/gte_macros.inc", implicit_inputs)
 
 
+class PresetForTests(unittest.TestCase):
+    DEFAULT = {"cc": "gcc-2.7.2", "opt": "-O2", "maspsx": ["--aspsx-version=2.56"]}
+
+    def test_first_matching_preset_wins(self):
+        presets = [
+            {"paths": ["main/"], "opt": "-O1"},
+            {"paths": ["main/libc"], "opt": "-O3"},
+        ]
+        settings = configure.preset_for("src/main/libc.c", self.DEFAULT, presets)
+        self.assertEqual(settings["opt"], "-O1")
+        # The order decides, not the longer prefix.
+        settings = configure.preset_for("src/main/libc.c", self.DEFAULT, list(reversed(presets)))
+        self.assertEqual(settings["opt"], "-O3")
+
+    def test_version_preset_skipped_for_other_version_and_none(self):
+        presets = [
+            {"paths": ["main/"], "version": "jp", "opt": "-O1"},
+            {"paths": ["main/"], "opt": "-O3"},
+        ]
+        self.assertEqual(configure.preset_for("src/main/a.c", self.DEFAULT, presets, "jp")["opt"], "-O1")
+        self.assertEqual(configure.preset_for("src/main/a.c", self.DEFAULT, presets, "us")["opt"], "-O3")
+        self.assertEqual(configure.preset_for("src/main/a.c", self.DEFAULT, presets)["opt"], "-O3")
+        self.assertEqual(configure.preset_for("src/main/a.c", self.DEFAULT, presets, None)["opt"], "-O3")
+        only_jp = presets[:1]
+        self.assertEqual(configure.preset_for("src/main/a.c", self.DEFAULT, only_jp, "us"), self.DEFAULT)
+        self.assertEqual(configure.preset_for("src/main/a.c", self.DEFAULT, only_jp), self.DEFAULT)
+
+    def test_versionless_preset_applies_to_every_version(self):
+        presets = [{"paths": ["main/"], "opt": "-O1"}]
+        for version in (None, "us", "jp"):
+            with self.subTest(version=version):
+                self.assertEqual(configure.preset_for("src/main/a.c", self.DEFAULT, presets, version)["opt"], "-O1")
+
+    def test_match_is_plain_string_prefix(self):
+        presets = [{"paths": ["video_player/vp_"], "opt": "-O1"}]
+        self.assertEqual(configure.preset_for("src/video_player/vp_decode.c", self.DEFAULT, presets)["opt"], "-O1")
+        self.assertEqual(configure.preset_for("src/video_player/other.c", self.DEFAULT, presets), self.DEFAULT)
+        # No path-component boundary: "main" also matches "mainx/".
+        presets = [{"paths": ["main"], "opt": "-O1"}]
+        self.assertEqual(configure.preset_for("src/mainx/a.c", self.DEFAULT, presets)["opt"], "-O1")
+        # A prefix in the middle of the path does not match.
+        presets = [{"paths": ["vp_"], "opt": "-O1"}]
+        self.assertEqual(configure.preset_for("src/video_player/vp_decode.c", self.DEFAULT, presets), self.DEFAULT)
+
+    def test_any_of_several_paths_matches(self):
+        presets = [{"paths": ["battle/", "field/"], "opt": "-O1"}]
+        self.assertEqual(configure.preset_for("src/field/a.c", self.DEFAULT, presets)["opt"], "-O1")
+        self.assertEqual(configure.preset_for("src/battle/a.c", self.DEFAULT, presets)["opt"], "-O1")
+        self.assertEqual(configure.preset_for("src/menu/a.c", self.DEFAULT, presets), self.DEFAULT)
+
+    def test_leading_src_is_stripped(self):
+        presets = [{"paths": ["main/"], "opt": "-O1"}]
+        self.assertEqual(configure.preset_for("src/main/a.c", self.DEFAULT, presets)["opt"], "-O1")
+        self.assertEqual(configure.preset_for("main/a.c", self.DEFAULT, presets)["opt"], "-O1")
+        # Only a leading "src/" is stripped, once.
+        self.assertEqual(configure.preset_for("src/src/main/a.c", self.DEFAULT, presets), self.DEFAULT)
+        self.assertEqual(configure.preset_for("x/src/main/a.c", self.DEFAULT, presets), self.DEFAULT)
+
+    def test_paths_and_version_do_not_leak(self):
+        presets = [{"paths": ["main/"], "version": "us", "opt": "-O1"}]
+        settings = configure.preset_for("src/main/a.c", self.DEFAULT, presets, "us")
+        self.assertNotIn("paths", settings)
+        self.assertNotIn("version", settings)
+        presets = [{"paths": ["main/"], "opt": "-O1"}]
+        settings = configure.preset_for("src/main/a.c", self.DEFAULT, presets, "jp")
+        self.assertNotIn("paths", settings)
+        self.assertNotIn("version", settings)
+
+    def test_preset_overrides_default_and_keeps_other_keys(self):
+        default = dict(self.DEFAULT)
+        presets = [{"paths": ["main/"], "opt": "-O1", "extra": "x"}]
+        settings = configure.preset_for("src/main/a.c", default, presets)
+        self.assertEqual(settings, {**self.DEFAULT, "opt": "-O1", "extra": "x"})
+        # The default itself is left as written.
+        self.assertEqual(default, self.DEFAULT)
+
+    def test_no_match_returns_default(self):
+        presets = [{"paths": ["battle/"], "opt": "-O1"}]
+        self.assertEqual(configure.preset_for("src/main/a.c", self.DEFAULT, presets), self.DEFAULT)
+        self.assertEqual(configure.preset_for("src/main/a.c", self.DEFAULT, []), self.DEFAULT)
+
+    def load(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory)
+            (config / "build.yaml").write_text(text)
+            with patch.object(configure, "CONFIG", config):
+                return configure.load_presets()
+
+    def test_load_presets_null_or_absent_is_empty(self):
+        for label, text in (
+            ("null", "default:\n  cc: gcc-2.7.2\npresets: null\n"),
+            ("empty", "default:\n  cc: gcc-2.7.2\npresets:\n"),
+            ("absent", "default:\n  cc: gcc-2.7.2\n"),
+        ):
+            with self.subTest(presets=label):
+                default, presets = self.load(text)
+                self.assertEqual(presets, [])
+                self.assertEqual(default, {"cc": "gcc-2.7.2"})
+
+    def test_load_presets_returns_default_and_presets_as_written(self):
+        default, presets = self.load(
+            "default:\n"
+            "  cc: gcc-2.7.2\n"
+            "  opt: -O2\n"
+            "  maspsx: [--aspsx-version=2.56]\n"
+            "presets:\n"
+            "  - paths: [video_player/vp_]\n"
+            "    version: jp\n"
+            "    opt: -O1\n"
+            "  - paths: [main/]\n"
+            "    opt: -O3\n"
+        )
+        self.assertEqual(default, {"cc": "gcc-2.7.2", "opt": "-O2", "maspsx": ["--aspsx-version=2.56"]})
+        self.assertEqual(presets, [
+            {"paths": ["video_player/vp_"], "version": "jp", "opt": "-O1"},
+            {"paths": ["main/"], "opt": "-O3"},
+        ])
+        self.assertEqual(configure.preset_for("src/video_player/vp_a.c", default, presets, "jp")["opt"], "-O1")
+        self.assertEqual(configure.preset_for("src/video_player/vp_a.c", default, presets, "us"), default)
+
+
 if __name__ == "__main__":
     unittest.main()
