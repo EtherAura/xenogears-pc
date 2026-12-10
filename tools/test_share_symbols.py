@@ -127,6 +127,49 @@ class ApplyNamesTests(unittest.TestCase):
             self.assertEqual(us_symbols.read_bytes(), us_original)
             self.assertEqual(jp_symbols.read_bytes(), jp_original)
 
+    def test_default_selects_src_c_and_include_h_only(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            symbols = root / "config" / "us" / "symbols" / "defaults.txt"
+            symbols.parent.mkdir(parents=True)
+            symbols.write_text("FixtureDefaultAction = 0x81F00ABC; // type:func\n")
+
+            original = b"void call_default(void) { func_81F00ABC(); }\n"
+            renamed = (
+                root / "src" / "a" / "b" / "fixture.c",
+                root / "include" / "sub" / "fixture.h",
+            )
+            untouched = (
+                root / "src" / "a" / "fixture.h",
+                root / "include" / "fixture.c",
+                root / "asm" / "fixture.s",
+                root / "src" / "a" / "notes.txt",
+            )
+            for path in (*renamed, *untouched):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(original)
+
+            stdout = io.StringIO()
+            argv = ["apply_names.py", "us", "defaults"]
+            with (
+                patch.object(apply_names, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(stdout),
+            ):
+                apply_names.main()
+
+            self.assertEqual(
+                sorted(stdout.getvalue().splitlines()),
+                ["include/sub/fixture.h: renamed", "src/a/b/fixture.c: renamed"],
+            )
+            for path in renamed:
+                text = path.read_text()
+                self.assertIn("FixtureDefaultAction", text)
+                self.assertNotIn("func_81F00ABC", text)
+                self.assertEqual(text, "void call_default(void) { FixtureDefaultAction(); }\n")
+            for path in untouched:
+                self.assertEqual(path.read_bytes(), original, path)
+
 
 class MapVersionsTests(unittest.TestCase):
     def test_handwritten_destination_names_win(self):
