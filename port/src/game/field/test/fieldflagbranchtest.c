@@ -527,6 +527,36 @@ int main(void) {
                 (unsigned)varVarCases[i].mask, varVarCases[i].what, (unsigned)actor.mCC_scriptPC);
     }
 
+    /* Mode 0x80 (immediate vs variable): A is an s16 immediate, B the variable
+     * at byte offset 8 (slot 4, bit 4 of mask word 0); A is widened to 16 bits
+     * when B's slot is unsigned. */
+    static const u8 immVarMinusOne[] = { 0x02, 0xFF, 0xFF, 0x08, 0x00, 0x82, jumpPC, 0x00 };
+    static const u8 immVarFive[] = { 0x02, 0x05, 0x00, 0x08, 0x00, 0x82, jumpPC, 0x00 };
+    static const struct {
+        const u8* bytes;
+        u32 mask;
+        s16 varB;
+        u16 expectedPC;
+        const char* what;
+    } immVarCases[] = {
+        { immVarMinusOne, 0x00000010, 1, 12, "B unsigned: A 65535 > 1" },
+        { immVarMinusOne, 0x00000000, 1, jumpPC, "B signed: A -1 > 1 is false" },
+        { immVarFive, 0x00000000, 3, 12, "A immediate 5 > B variable 3" },
+    };
+    for (size_t i = 0; i < sizeof(immVarCases) / sizeof(immVarCases[0]); i++) {
+        actor.mCC_scriptPC = startPC;
+        memcpy(&script[startPC], immVarCases[i].bytes, sizeof(immVarMinusOne));
+        fieldVars[2] = 0; /* Decoy if immediate 5 is read as a variable offset. */
+        fieldVars[4] = immVarCases[i].varB;
+        unsignedVarMask = immVarCases[i].mask;
+        memcpy(header.m0_unsignedVarMask, &unsignedVarMask, sizeof(unsignedVarMask));
+        OP_JUMP_IF();
+        EXPECTF(actor.mCC_scriptPC == immVarCases[i].expectedPC,
+                "imm-var mode 0x80, mask 0x%08X (%s): expected PC %u, got %u",
+                (unsigned)immVarCases[i].mask, immVarCases[i].what,
+                (unsigned)immVarCases[i].expectedPC, (unsigned)actor.mCC_scriptPC);
+    }
+
     testWaitTicks();
     testItemAwardAtCapacity(0);
     testItemAwardAtCapacity(1);
@@ -543,7 +573,7 @@ int main(void) {
     if (failures) {
         return 1;
     }
-    printf("fieldflagbranchtest: predicates, variable-vs-variable sign width, WAIT ticks, item awards, variable-backed bit write, "
+    printf("fieldflagbranchtest: predicates, variable-vs-variable and immediate-vs-variable sign width, WAIT ticks, item awards, variable-backed bit write, "
            "actor rotation, call/return continuation, nested call/return unwind, full-depth call "
            "refusal, and empty-stack return passed (%d checks)\n",
            checks);
