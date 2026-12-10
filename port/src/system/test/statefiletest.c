@@ -703,6 +703,33 @@ int main(int argc, char** argv) {
     snprintf(keyPath, sizeof keyPath, "%s.key", base);
     SDL_setenv_unsafe("XG_STATE_KEY", keyPath, 1);
 
+    /* An empty slot has no file to read or trust. */
+    {
+        char absent[1100], why[256];
+        snprintf(absent, sizeof absent, "%s-absent.xgs", base);
+        SDL_RemovePath(absent);
+
+        StateHeader header;
+        uint8_t sentinel = 0;
+        uint8_t* absentBody = &sentinel;
+        snprintf(why, sizeof why, "body not read");
+        CHECK(stateFileRead(absent, &header, &absentBody, why, sizeof why) == 0);
+        CHECK(absentBody == NULL);
+        CHECK(strcmp(why, "there is no such file") == 0);
+        if (absentBody != &sentinel) free(absentBody);
+
+        uint8_t* absentThumb = &sentinel;
+        CHECK(stateFileReadHeader(absent, &header, &absentThumb) == 0);
+        if (absentThumb != &sentinel) free(absentThumb);
+
+        StateFileImage image;
+        snprintf(why, sizeof why, "image not read");
+        CHECK(stateFileImageRead(absent, &image, why, sizeof why) == 0);
+        CHECK(strcmp(why, "there is no such file") == 0);
+        stateFileImageFree(&image);
+        CHECK(stateFileTrusted(absent) == 0);
+    }
+
     static uint8_t thumb[THUMB_W * THUMB_H * 3], body[BODY_SIZE];
     for (size_t i = 0; i < sizeof thumb; i++) thumb[i] = (uint8_t)(i * 29 + 3);
     for (size_t i = 0; i < sizeof body; i++) body[i] = (uint8_t)(i < 20000 ? i * 7 ^ (i >> 8) : (i / 97) & 3);
