@@ -264,6 +264,41 @@ static int askedAt(void* user, uint64_t addr, const uint8_t** text, size_t* len)
     return a->inner.at(a->inner.user, addr, text, len);
 }
 
+static void stringChecks(void) {
+    static const uint8_t first[] = "\0shared\0copy\0copy\0\0";
+    uint8_t second[sizeof "shared" + 4097 + 1];
+    memcpy(second, "shared", sizeof "shared");
+    memset(second + sizeof "shared", 'x', 4097);
+    second[sizeof second - 1] = 0;
+
+    /* Put the higher address first so schema order differs from address order. */
+    const StateRoSegment segments[] = {
+        {0x4000, 0x4100, first, sizeof first - 1},
+        {0x2000, 0x2000 + sizeof second, second, sizeof second},
+    };
+    StateRoStrings* ro = stateRoStringsNew(segments, 2);
+    check(ro != NULL, "allocate read-only string lookup");
+    if (!ro) return;
+
+    StateStrings s = stateRoStrings(ro);
+    const uint8_t* text;
+    size_t len;
+    uint64_t at;
+    check(s.find(s.user, (const uint8_t*)"shared", sizeof "shared" - 1, &at) &&
+              at == segments[0].lo + 1,
+          "a string shared by two segments resolves to the first segment in schema order");
+    check(s.find(s.user, (const uint8_t*)"copy", sizeof "copy" - 1, &at) &&
+              at == segments[0].lo + sizeof "\0shared",
+          "duplicate strings after NULs in one segment resolve to the first copy");
+    check(!s.at(s.user, segments[0].lo + segments[0].size, &text, &len),
+          "no string at the byte count of a short segment");
+    check(!s.at(s.user, segments[1].lo + sizeof "shared", &text, &len),
+          "no string when its NUL is beyond the 4096-byte window");
+    check(!s.find(s.user, (const uint8_t*)"", 0, &at),
+          "consecutive NULs do not index the empty string");
+    stateRoStringsFree(ro);
+}
+
 static void convertChecks(void) {
     char err[300];
     char* ta = schemaText(0, 0);
@@ -1049,6 +1084,7 @@ int main(int argc, char** argv) {
         return convertFiles(argc, argv);
     }
     convertChecks();
+    stringChecks();
     rulesChecks();
     repeatedChunkChecks();
     if (failures) {

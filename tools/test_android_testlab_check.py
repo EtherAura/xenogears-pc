@@ -85,6 +85,18 @@ class Judgement(unittest.TestCase):
         late = GOOD.replace("09:05:44.631", "23:59:55.000").replace("09:05:57.439", "00:00:05.000")
         self.assertAlmostEqual(lab.first_picture(late), 10.0, places=3)  # across midnight
 
+    def test_under_the_picker(self):
+        self.assertIsNone(lab.under_picker(GOOD))  # the setup screen after the picker closed
+        log = "\n".join([
+            START,
+            line(1748, "xenogears", "present: window 960x720 (2264x943 pixels, android)", at="06:15:50.815"),
+            line(1748, "xenogears", "ui: settings menu open (vblank 0, window 2264x943)", at="06:15:53.755"),
+            line(1748, "xenogears", lab.PICKER_CLOSED, at="06:16:44.443"),
+        ])
+        self.assertIsNone(lab.first_picture(log))
+        self.assertAlmostEqual(lab.under_picker(log), 2.94, places=2)
+        self.assertEqual(lab.judge(log, PKG, LIT), [])
+
     def test_setup_screen_never_drew(self):
         log = "\n".join(l for l in GOOD.splitlines() if lab.SETUP_SHOWN not in l)
         self.assertEqual(lab.judge(log, PKG, LIT), ["the setup screen never drew"])

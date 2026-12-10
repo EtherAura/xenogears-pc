@@ -123,6 +123,24 @@ def first_picture(log: str) -> float | None:
     return (shown - closed) % 86400  # (across midnight)
 
 
+def under_picker(log: str) -> float | None:
+    """Seconds from the game's window to the setup screen's first frame when that frame came before the
+    picker closed (Android 13 on the Pixel 7 opens the picker late, and the game draws beneath it), else
+    None."""
+    window = shown = None
+    for line in log.splitlines():
+        if PICKER_CLOSED in line:
+            break
+        if window is None and WINDOW in line:
+            window = stamp(line)
+        elif window is not None and SETUP_SHOWN in line:
+            shown = stamp(line)
+            break
+    if window is None or shown is None:
+        return None
+    return (shown - window) % 86400
+
+
 def judge(log: str, package: str, lit: float | None) -> list[str]:
     """What failed on one phone, from its logcat and its last screenshot's lit share (None: no shot)."""
     problems = []
@@ -239,10 +257,17 @@ def main() -> int:
                 (here / shot.replace(".raw", ".png")).write_bytes(png)
         problems = judge(log, package, lits[-1])
         took = first_picture(log)
+        under = under_picker(log) if took is None else None
         gpu = next((line.split("xenogears: ", 1)[1] for line in log.splitlines() if "vulkan: using " in line), "")
-        report[model] = {"version": version, "problems": problems, "lit": lits, "first_picture": took, "gpu": gpu}
-        speed = (f"the setup screen {took:.0f} s after the picker closed" + (" (slow)" if took > SLOW else "")
-                 if took is not None else "the setup screen not seen")
+        report[model] = {"version": version, "problems": problems, "lit": lits, "first_picture": took,
+                         "under_picker": under, "gpu": gpu}
+        if took is not None:
+            speed = f"the setup screen {took:.0f} s after the picker closed" + (" (slow)" if took > SLOW else "")
+        elif under is not None:
+            speed = (f"the setup screen drawn under the picker, {under:.0f} s after the window opened"
+                     + (" (slow)" if under > SLOW else ""))
+        else:
+            speed = "the setup screen not seen"
         if problems:
             failed.append(model)
             asc.say(f"FAIL {model} (API {version}): {'; '.join(problems[:4])}; {speed} ({here})")
