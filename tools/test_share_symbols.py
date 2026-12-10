@@ -171,6 +171,54 @@ class ApplyNamesTests(unittest.TestCase):
             for path in untouched:
                 self.assertEqual(path.read_bytes(), original, path)
 
+    def test_default_parses_placeholders_lowercase_hex_and_data_refs(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            symbols = root / "config" / "us" / "symbols" / "parsing.txt"
+            symbols.parent.mkdir(parents=True)
+            # Placeholder lines are skipped: one at its own address, one at
+            # another address (would rename func_81000040 if parsed), and one
+            # after the real name at 0x8100ABC0 (would undo that name if parsed).
+            symbols.write_text(
+                "func_81000020 = 0x81000020; // type:func\n"
+                "D_81000060 = 0x81000040;\n"
+                "FixtureLowerHex = 0x8100abc0; // type:func\n"
+                "func_8100ABC0 = 0x8100ABC0;\n"
+            )
+
+            fixture = root / "src" / "parsing" / "fixture.c"
+            fixture.parent.mkdir(parents=True)
+            fixture.write_bytes(
+                b"extern int D_8100ABC0;\n"
+                b"void call_parsing(void) {\n"
+                b"    func_81000020();\n"
+                b"    func_81000040();\n"
+                b"    func_8100ABC0(D_8100ABC0);\n"
+                b"    func_8100abc0();\n"
+                b"}\n"
+            )
+            expected = (
+                b"extern int FixtureLowerHex;\n"
+                b"void call_parsing(void) {\n"
+                b"    func_81000020();\n"
+                b"    func_81000040();\n"
+                b"    FixtureLowerHex(FixtureLowerHex);\n"
+                b"    func_8100abc0();\n"
+                b"}\n"
+            )
+
+            stdout = io.StringIO()
+            argv = ["apply_names.py", "us", "parsing"]
+            with (
+                patch.object(apply_names, "ROOT", root),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(stdout),
+            ):
+                apply_names.main()
+
+            self.assertEqual(fixture.read_bytes(), expected)
+            self.assertEqual(stdout.getvalue(), "src/parsing/fixture.c: renamed\n")
+
     def test_default_leaves_unchanged_files_unwritten_and_silent(self):
         with tempfile.TemporaryDirectory(dir=".") as temp:
             root = Path(temp).resolve()
