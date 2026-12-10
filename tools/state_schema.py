@@ -501,7 +501,8 @@ def state_rules(raw: list, revisions: set, table: dict, variables: list, part_fi
 def dwarfdump() -> str:
     if DWARFDUMP:
         return DWARFDUMP
-    for c in ("llvm-dwarfdump", *sorted(Path.home().glob("Android/sdk/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-dwarfdump"))):
+    sdk = Path(os.environ.get("ANDROID_HOME") or Path.home() / "Android/sdk")
+    for c in ("llvm-dwarfdump", *sorted(sdk.glob("ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-dwarfdump"))):
         p = shutil.which(str(c)) if isinstance(c, str) else (str(c) if c.exists() else None)
         if p:
             return p

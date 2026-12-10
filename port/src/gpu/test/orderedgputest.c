@@ -106,6 +106,13 @@ static int planner(void) {
     p[0][0]=NAN;b=orderedBounds(p,sizeof(p[0]),4,100,90);CHECK(b.x0==0&&b.y0==0&&b.x1==100&&b.y1==90);
     return 0;
 }
+/* A picture's hash (FNV-1a over its words): clipped() names both of its pictures, so that a device where the
+ * two differ (RADV, Adreno 650: xg-an3z) can be set beside one where they do not. */
+static uint32_t pictureHash(const uint32_t* p, size_t n) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
 static int clipped(void) {
     hiresSetUpscale(2);CHECK(gvkHiConfigure(2,HIRES_COLOR_RAW)==2);
     uint32_t a[SIDE*SIDE*4],b[SIDE*SIDE*4];uint16_t clear[SIDE*SIDE]={0};
@@ -122,6 +129,13 @@ static int clipped(void) {
         if(on)gvkHiDraw(v,9);else for(int t=0;t<3;t++){gvkHiDraw(v+t*3,3);gvkBarrier();}
         CHECK(gvkHiRead(0,on?b:a,ORIGIN*2,ORIGIN*2,SIDE*2,SIDE*2));
     }
+    size_t n = sizeof(a) / sizeof(*a), differ = 0, first = n;
+    for (size_t i = 0; i < n; i++)
+        if (a[i] != b[i] && differ++ == 0) first = i;
+    printf("clipped: split %08x, ordered %08x", pictureHash(a, n), pictureHash(b, n));
+    if (differ) printf(": %zu of %zu pixels differ, the first at (%zu,%zu): %08x split, %08x ordered", differ, n,
+                       first % (SIDE * 2), first / (SIDE * 2), a[first], b[first]);
+    printf("\n");
     CHECK(!memcmp(a,b,sizeof(a)));CHECK(!gvkOrderedOverflow());return 0;
 }
 static int hdrEmissivePixels(void) {

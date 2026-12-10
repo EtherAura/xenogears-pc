@@ -3191,6 +3191,8 @@ static struct {
     int orderedMode;
     int preparing;           /* the Preparing screen is up, since this many pictures (the game thread's) */
     uint32_t preparingAt;
+    char title[256];         /* the window's title before (a desktop's preparing says it there) */
+    uint64_t preparingSince;
     uint64_t start;
 } bg;
 
@@ -3198,8 +3200,29 @@ static void preparingShow(int on) {
     if (on == bg.preparing || SDL_GetCurrentThreadID() != vk.thread) return;
     bg.preparing = on;
     bg.preparingAt = vk.framesShown;
+    if (on) {
+        bg.preparingSince = SDL_GetTicksNS();
+        gpuLog("vulkan: preparing the graphics (shown: the app's screen or the window's title)");
+    } else {
+        gpuLog("vulkan: preparing the graphics: done after %.1f s", (double)(SDL_GetTicksNS() - bg.preparingSince) / 1e9);
+    }
 #ifdef __ANDROID__
     if (androidPreparing) androidPreparing(on);
+#else
+    /* A desktop's window says it in its title (a windowed one: fullscreen shows none), English as the app's
+     * screen: a first start with no cache of the drivers' own either compiled for 10 s and more before its first
+     * picture on an Intel UHD 770 (Mesa's cache off), the window black till then. */
+    SDL_Window* window = (SDL_Window*)vk.window;
+    if (window == NULL) return;
+    if (on) {
+        const char* title = SDL_GetWindowTitle(window);
+        snprintf(bg.title, sizeof bg.title, "%s", title != NULL ? title : "");
+        char now[sizeof bg.title + 64];
+        snprintf(now, sizeof now, "%s%sPreparing the graphics (first start only)...", bg.title, bg.title[0] ? " - " : "");
+        SDL_SetWindowTitle(window, now);
+    } else {
+        SDL_SetWindowTitle(window, bg.title);
+    }
 #endif
 }
 

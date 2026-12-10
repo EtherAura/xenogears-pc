@@ -27,7 +27,7 @@
 # alignment check (arm64-v8a) and apksigner verify, and after the APKs were started
 # (tools/android_start_check.py: the x86_64 APK on headless emulators, Android 11 (the app's
 # minimum), 13 and a current one, as a player's first start and a run per region and engine: each
-# library loaded on Android 11 and 13, the game itself played to a set vblank on the current one;
+# library loaded on Android 11, the game itself played to a set vblank on 13 (Vulkan 1.1) and the current one;
 # the arm64-v8a APK's Java and manifest must be the x86_64 one's). Every run is made under the
 # Khronos validation layer (--validation: the pinned Android build, tools/deps.json
 # vulkan-validation-android, fetched into --cache), with synchronisation validation on, and one

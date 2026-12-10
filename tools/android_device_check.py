@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shlex
 import shutil
@@ -194,7 +195,8 @@ def env_argument(env: dict) -> str:
 class Phone:
     def __init__(self, serial: str):
         self.serial = serial
-        self.adb_path = shutil.which("adb") or str(Path.home() / "Android/sdk/platform-tools/adb")
+        sdk = Path(os.environ.get("ANDROID_HOME") or Path.home() / "Android/sdk")
+        self.adb_path = shutil.which("adb") or str(sdk / "platform-tools/adb")
 
     def adb(self, *args, check=True, timeout=120, text=True, **kw):
         return subprocess.run([self.adb_path, "-s", self.serial, *args], capture_output=True, text=text,
@@ -250,10 +252,10 @@ def connected_phones(adb: str) -> list[str]:
 
 
 def apk_facts(apk: Path) -> dict:
-    sdk = Path.home() / "Android/sdk"
+    sdk = Path(os.environ.get("ANDROID_HOME") or Path.home() / "Android/sdk")
     tools = sorted((sdk / "build-tools").glob("*/aapt2"))
     if not tools:
-        sys.exit("android_device_check.py: no aapt2 in ~/Android/sdk/build-tools")
+        sys.exit(f"android_device_check.py: no aapt2 in {sdk / 'build-tools'}")
     out = subprocess.run([str(tools[-1]), "dump", "badging", str(apk)], capture_output=True, text=True,
                          check=True).stdout
     package = re.search(r"package: name='([^']+)'", out).group(1)
@@ -360,7 +362,8 @@ def main(argv=None) -> int:
         sys.exit(f"android_device_check.py: {args.apk} is not debuggable: the check copies the disc in with run-as")
     if not args.disc.is_file():
         sys.exit(f"android_device_check.py: no disc image {args.disc}")
-    adb = shutil.which("adb") or str(Path.home() / "Android/sdk/platform-tools/adb")
+    sdk = Path(os.environ.get("ANDROID_HOME") or Path.home() / "Android/sdk")
+    adb = shutil.which("adb") or str(sdk / "platform-tools/adb")
     serials = args.serial or connected_phones(adb)
     if len(serials) != 1 and not args.serial:
         sys.exit(f"android_device_check.py: {len(serials)} arm64 phones connected ({', '.join(serials)}): "

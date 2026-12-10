@@ -102,7 +102,8 @@ def sdl_flags() -> tuple[list[str], list[str]]:
 def build(cc: str, out: Path, ver: str, control: int = 0) -> tuple[bool, str, list[str]]:
     cflags, libs = sdl_flags()
     cmd = [cc, "-std=gnu11", "-O1", "-g", *SANITIZE, "-Wall", "-Wextra", "-DPLATFORM_PC", f"-DVERSION_{ver.upper()}",
-           f"-DPNGFASTFUZZ_CONTROL={control}", "-I", str(SRC), *cflags, str(HARNESS), *map(str, SOURCES),
+           # port/src and the game's include/ (pc_wide.h), as port/CMakeLists.txt gives the platform library
+           f"-DPNGFASTFUZZ_CONTROL={control}", "-I", str(SRC), "-I", str(ROOT / "include"), *cflags, str(HARNESS), *map(str, SOURCES),
            "-o", str(out), *libs]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)

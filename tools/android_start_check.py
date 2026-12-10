@@ -21,9 +21,8 @@ headless, on KVM) once the system has finished starting, and starts it:
                 update check off. On a "game" AVD with the region's Disc 1 in the app's own folder and
                 XG_QUIT_AT: the loader must load that engine's library for the region, and the game must
                 reach kernelMain and quit by itself at that vblank. On a "load" AVD, without a disc: the
-                loader must load the library and the game open its window (the Android 13 image's emulated
-                GPU has no Vulkan device the game can use; on the Android 11 one, whose has, a load run
-                keeps the check short).
+                loader must load the library and the game open its window (on the Android 11 image, whose
+                SwiftShader plays the game too, a load run keeps the check short).
   Every start is the launcher's: no intent extras, which a release build does not take (XgActivity
   readDevExtras: a debuggable build's only). A run's options, its region and its disc go in
   xenogears.env in the app's own files folder (adb push; port/android/loader/xgloader.c reads it at
@@ -43,8 +42,9 @@ the last start ended during GPU setup" line) and play to its vblank; and one mor
 out reads no test switch): on another the first start plays on, and the sequence fails.
 
 The default AVDs: xg-check-a11 (Android 11, the app's minimum: load), xg-check-a13 (Android 13, the
-first with the typed extras and RECEIVER_NOT_EXPORTED the app takes from there on: load) and
-xg-check-a16 (a current Android with 16 KB pages: game).
+first with the typed extras and RECEIVER_NOT_EXPORTED the app takes from there on, and whose emulated GPU
+offers Vulkan 1.1 only: game, the path below Vulkan 1.3, port/src/gpu/vk_compat.c) and xg-check-a16 (a
+current Android with 16 KB pages: game).
 
 --validation runs the game under the Khronos validation layer, so that a misuse of the Vulkan API is
 caught before a release. The layer is the pinned Android build (tools/deps.json
@@ -102,13 +102,15 @@ import deps
 ROOT = Path(__file__).resolve().parent.parent
 SDK = Path(os.environ.get("ANDROID_HOME") or Path.home() / "Android" / "sdk")
 BUILD_TOOLS = "36.1.0"
-# (name, system image, mode): the Android 13 image's emulated Vulkan has no device the game can use, so
-# there the libraries are loaded and the game's window opened; on the Android 11 one too, to keep the
-# check short (its SwiftShader plays the game: --avd NAME=IMAGE=game). The first is the app's minimum
-# (port/android/app/build.gradle minSdk; test_android_start_check.py checks the two agree).
+# (name, system image, mode): the Android 13 image's emulated Vulkan is 1.1, so its game runs take the
+# path below Vulkan 1.3 (vk_compat.c; measured under the validation layer, both regions and
+# engines and 4x: about 5 minutes with its boot). On the Android 11 one the libraries are loaded and the
+# game's window opened, to keep the check short (its SwiftShader plays the game: --avd NAME=IMAGE=game).
+# The first is the app's minimum (port/android/app/build.gradle minSdk; test_android_start_check.py checks
+# the two agree).
 DEFAULT_AVDS = (
     ("xg-check-a11", "system-images;android-30;google_apis;x86_64", "load"),         # the app's minimum
-    ("xg-check-a13", "system-images;android-33;google_apis;x86_64", "load"),
+    ("xg-check-a13", "system-images;android-33;google_apis;x86_64", "game"),          # Vulkan 1.1
     ("xg-check-a16", "system-images;android-36.1;google_apis_ps16k;x86_64", "game"),  # current, 16 KB pages
 )
 MODES = ("load", "game")

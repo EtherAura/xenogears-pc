@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import functools
 import json
+import os
 import re
 import shlex
 import shutil
@@ -246,7 +247,8 @@ class Android:
 
     def __init__(self, config: dict, abi: str):
         self.abi = abi
-        self.command = [str(Path(config.get("adb", "~/Android/sdk/platform-tools/adb")).expanduser()),
+        default_adb = str(Path(os.environ.get("ANDROID_HOME") or Path.home() / "Android/sdk") / "platform-tools/adb")
+        self.command = [str(Path(config.get("adb", default_adb)).expanduser()),
                         "-s", config["serial"]]
         self.timeout = int(config.get("timeout", 900))
         self.installed: Path | None = None

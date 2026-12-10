@@ -11,7 +11,7 @@ stripped or not, and refused against another image); an AArch64 object's locatio
 under link-time optimisation, a static's own type whatever another file's static of its name is, and no thread's
 variable among the symbols; clang's places in names (a lambda's) without this machine's paths; with MinGW, the same
 program as a Windows (PE/COFF) executable."""
-import gzip, json, re, shutil, subprocess, sys, tempfile
+import gzip, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -461,7 +461,8 @@ def statics_checks(base: Path, check) -> None:
 
 
 def main() -> int:
-    if not shutil.which("cc") or not (shutil.which("llvm-dwarfdump") or list(Path.home().glob("Android/sdk/ndk/*"))):
+    sdk = Path(os.environ.get("ANDROID_HOME") or Path.home() / "Android/sdk")
+    if not shutil.which("cc") or not (shutil.which("llvm-dwarfdump") or list(sdk.glob("ndk/*"))):
         print("state-schema tests: skipped (no C compiler or llvm-dwarfdump)")
         return 0
     base = ROOT / "build"

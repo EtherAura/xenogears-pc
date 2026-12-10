@@ -75,9 +75,55 @@ int diagnosticsOverlayText(char* out, int size) {
 }
 
 #ifdef __ANDROID__
+#include <dirent.h>
+#include <errno.h>
+#include <sys/stat.h>
 /* The test programs run from a shell on the device, without the app: its
  * packs folder (port/src/system/android.c) is the working directory. */
 const char* androidPacksRoot(void) {
     return ".";
+}
+
+/* SDL_GetPathInfo as the file system answers it. SDL's Android build asks Java
+ * for the app's folder (a relative path) and for the APK's assets (a path not
+ * on disk), and a shell's process has no Java: gputest died there on a Galaxy
+ * S20 at its first texture pack lookup (xg-mc3e0). The programs' own calls take
+ * this one before SDL's. */
+bool SDL_GetPathInfo(const char* path, SDL_PathInfo* info) {
+    struct stat st;
+    if (path == NULL || stat(path, &st) != 0) return SDL_SetError("no such path: %s", path ? path : "(null)");
+    if (info != NULL) {
+        SDL_zerop(info);
+        info->type = S_ISDIR(st.st_mode) ? SDL_PATHTYPE_DIRECTORY : S_ISREG(st.st_mode) ? SDL_PATHTYPE_FILE
+                                                                                          : SDL_PATHTYPE_OTHER;
+        info->size = (Uint64)st.st_size;
+        info->modify_time = (SDL_Time)st.st_mtime * SDL_NS_PER_SECOND;
+    }
+    return true;
+}
+
+/* SDL_EnumerateDirectory the same way, as SDL's own does it on a desktop (the
+ * folder's name with one '/' at its end to each entry; no "." or ".."): SDL's
+ * Android one asks Java for a relative path or a missing folder (the texture
+ * packs' warm-up, xg-mc3e0). */
+bool SDL_EnumerateDirectory(const char* path, SDL_EnumerateDirectoryCallback callback, void* userdata) {
+    if (path == NULL || callback == NULL) return SDL_SetError("no path or no callback");
+    char dirname[4096];
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/') n--;
+    if (n + 2 > sizeof dirname) return SDL_SetError("path too long: %s", path);
+    memcpy(dirname, path, n);
+    if (n > 0 && dirname[n - 1] != '/') dirname[n++] = '/';
+    dirname[n] = '\0';
+    DIR* dir = opendir(dirname[0] ? dirname : ".");
+    if (dir == NULL) return SDL_SetError("Can't open directory: %s", strerror(errno));
+    SDL_EnumerationResult result = SDL_ENUM_CONTINUE;
+    struct dirent* entry;
+    while (result == SDL_ENUM_CONTINUE && (entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        result = callback(userdata, dirname, entry->d_name);
+    }
+    closedir(dir);
+    return result != SDL_ENUM_FAILURE;
 }
 #endif

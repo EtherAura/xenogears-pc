@@ -4,6 +4,7 @@
 #include "system/engine.h"
 #include "system/gamedata.h"
 #include "system/hw.h"
+#include "system/release.h"
 #include "system/settings.h"
 #include "ui/ui.h"
 #include <stdio.h>
@@ -52,6 +53,15 @@ void gpuFailureMessage(char* out, size_t size, const char* (*translate)(const ch
     (void)translate;
     if (size != 0) out[0] = '\0';
 }
+void presentNotice(const char* fmt, ...) { (void)fmt; }
+void presentNoticeWhy(const char* why, const char* fmt, ...) { (void)why; (void)fmt; }
+/* No save folder (so no player catalogs for l10n.cpp), no portable.txt and no setup request. */
+UserFolderMode userFolderMode(char* why, size_t whySize) {
+    if (whySize != 0) why[0] = '\0';
+    return USER_FOLDER_DEFAULT;
+}
+char* userFolder(void) { return NULL; }
+const char* releaseSetupRequest(void) { return ""; }
 int hwInit(void) { return 1; }
 void engineInit(int argc, char** argv) { (void)argc; (void)argv; }
 int enginePass(void) { return 0; }
