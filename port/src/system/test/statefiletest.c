@@ -625,6 +625,54 @@ static void macChecks(const char* path, const char* base, const char* self, cons
 #endif
 }
 
+/* The base fixture cut inside its ordinary body (half its packed bytes gone, no trailer): the
+ * body is refused as cut short, by the path reader and the image alike; the header and the
+ * thumbnail before it still read. */
+static void cutBodyCheck(const char* base, const StateHeader* h, const uint8_t* thumb, const uint8_t* file,
+                         size_t size) {
+    enum { HEADER_SIZE = 256, THUMB_PACKED_OFFSET = 216, BODY_PACKED_OFFSET = 224 };
+    char path[1100], why[256];
+    snprintf(path, sizeof path, "%s-cut.xgs", base);
+    uint64_t bodyAt = HEADER_SIZE + (uint64_t)le32(file + THUMB_PACKED_OFFSET);
+    uint64_t bodyPacked = le32(file + BODY_PACKED_OFFSET) | (uint64_t)le32(file + BODY_PACKED_OFFSET + 4) << 32;
+    /* the fixture's body runs to the file's end; the cut lands past its first byte and before its last */
+    CHECK(bodyPacked >= 2 && bodyAt + bodyPacked == size);
+    if (bodyPacked < 2 || bodyAt + bodyPacked != size) return;
+    size_t cut = (size_t)(bodyAt + bodyPacked / 2);
+    CHECK(cut > bodyAt && cut < size);
+    put(path, file, cut);
+
+    StateHeader r;
+    uint8_t sentinel;
+    uint8_t* body = &sentinel;
+    why[0] = '\0';
+    CHECK(stateFileRead(path, &r, &body, why, sizeof why) == 0);
+    CHECK(body == NULL);
+    CHECK(strcmp(why, "the file is cut short") == 0);
+    if (body != &sentinel) free(body);
+
+    StateFileImage image;
+    int imageRead = stateFileImageRead(path, &image, why, sizeof why);
+    CHECK(imageRead == 1);
+    if (imageRead) {
+        body = &sentinel;
+        why[0] = '\0';
+        CHECK(stateFileImageBody(&image, 0, &r, &body, why, sizeof why) == 0);
+        CHECK(body == NULL);
+        CHECK(strcmp(why, "the file is cut short") == 0);
+        if (body != &sentinel) free(body);
+        stateFileImageFree(&image);
+    }
+
+    uint8_t* thumbBack = NULL;
+    CHECK(stateFileReadHeader(path, &r, &thumbBack) == 1);
+    CHECK(strcmp(r.label, h->label) == 0);
+    CHECK(r.thumbW == THUMB_W && r.thumbH == THUMB_H);
+    CHECK(thumbBack != NULL && memcmp(thumbBack, thumb, THUMB_W * THUMB_H * 3) == 0);
+    free(thumbBack);
+    CHECK(SDL_RemovePath(path));
+}
+
 int main(int argc, char** argv) {
     if (argc > 2 && strcmp(argv[1], "--write") == 0) { /* macChecks: a state of another installation's key */
         static uint8_t b[64];
@@ -817,6 +865,7 @@ int main(int argc, char** argv) {
     CHECK(r.bodySize == BODY_SIZE);
     CHECK(bodyBack != NULL && memcmp(bodyBack, body, BODY_SIZE) == 0);
     free(bodyBack);
+    cutBodyCheck(base, &h, thumb, file, size);
 
     /* With no thumbnail, the writer clears the fixture's nonzero dimensions. */
     {
