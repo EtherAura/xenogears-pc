@@ -12,7 +12,8 @@ candidate's own symbols placed at the --sec bases), else D_XXXXXXXX
 spelling.
 
 Exit status: 0 when every --sec section matches (ALL OK); 1 when one differs
-(MISMATCH) or is absent or empty in the object; 2 (usage) without --sec.
+(MISMATCH), is absent or empty in the object, or does not lie wholly inside
+the module image ([vram, vram + image size - header)); 2 (usage) without --sec.
 """
 import argparse
 import re
@@ -71,16 +72,39 @@ def section_relocs(relout: str, sec: str) -> dict[int, tuple[str, str]]:
     return rels
 
 
+def check_range(sec: str, base: int, size: int, vram: int, image_size: int) -> None:
+    """Raise SectionError unless [base, base+size) lies inside [vram, vram+image_size).
+
+    `image_size` is the module image's length without its file header. Without
+    this, a base below vram gives a negative retail offset, which Python slices
+    from the end of the file, and a base past the end compares a short slice.
+    """
+    end = base + size
+    if base < vram or end > vram + image_size:
+        raise SectionError(f"{sec}: [{base:#010x}, {end:#010x}) is outside the module image "
+                           f"[{vram:#010x}, {vram + image_size:#010x})")
+
+
 def compare_section(sec: str, base: int, mine: bytes, rels: dict[int, tuple[str, str]],
                     bases: dict[str, int], names: dict[str, int], retail: bytes, roff: int,
-                    verbose: bool = False) -> tuple[bool, list[str]]:
+                    verbose: bool = False,
+                    image: tuple[int, int] | None = None) -> tuple[bool, list[str]]:
     """Resolve `mine`'s relocations and compare it with retail[roff:].
 
+    `image`, when given, is the module image's (vram, size without header):
+    a section not wholly inside it is an error (check_range).
+
     Returns (ok, the lines to print). Raises SectionError when the section is
-    absent or empty in the object: nothing compared is not a match.
+    absent or empty in the object (nothing compared is not a match), when it
+    lies outside `image`, or when `roff` is negative (a slice would wrap to
+    the end of retail).
     """
     if not mine:
         raise SectionError(f"{sec}: absent or empty in the object (nothing to compare)")
+    if image is not None:
+        check_range(sec, base, len(mine), image[0], image[1])
+    if roff < 0:
+        raise SectionError(f"{sec}: retail offset {roff:#x} is negative (base below the image)")
     data = bytearray(mine)
     notes = {}
     for off, (kind, sym) in rels.items():
@@ -170,7 +194,8 @@ def main(argv=None) -> int:
             roff = base - vram + header
             try:
                 sec_ok, lines = compare_section(sec, base, mine, section_relocs(relout, sec), bases,
-                                                names, retail, roff, args.v)
+                                                names, retail, roff, args.v,
+                                                image=(vram, len(retail) - header))
             except SectionError as e:
                 print(f"datacheck: error: {e}", file=sys.stderr)
                 ok = False
