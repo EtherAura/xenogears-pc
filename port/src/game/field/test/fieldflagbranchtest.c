@@ -557,6 +557,42 @@ int main(void) {
                 (unsigned)immVarCases[i].expectedPC, (unsigned)actor.mCC_scriptPC);
     }
 
+    /* Mode 0xC0 (immediate vs immediate): both operands are s16 immediates with
+     * no slot width rule, and a false result loads the 16-bit target at +6.
+     * Decoys: slots 3 and 4 (byte offsets 6 and 8) hold values that flip each
+     * predicate if an operand is read as a variable, and every slot of mask
+     * word 0 is unsigned. The false target 0x0118 has a high byte, so the
+     * buffer spans 0x119 bytes. */
+    enum { immImmFalsePC = 0x0118 };
+    static u8 immImmScript[immImmFalsePC + 1];
+    static const u8 immImmLess[] = { 0x02, 0x06, 0x00, 0x08, 0x00, 0xC3, 0x18, 0x01 };
+    static const u8 immImmSigned[] = { 0x02, 0xFF, 0xFF, 0x00, 0x00, 0xC3, 0x18, 0x01 };
+    static const u8 immImmGreater[] = { 0x02, 0x06, 0x00, 0x08, 0x00, 0xC2, 0x18, 0x01 };
+    static const struct {
+        const u8* bytes;
+        u16 expectedPC;
+        const char* what;
+    } immImmCases[] = {
+        { immImmLess, 12, "6 < 8" },
+        { immImmSigned, 12, "-1 < 0 signed despite an all-unsigned mask" },
+        { immImmGreater, immImmFalsePC, "6 > 8 is false, two-byte target" },
+    };
+    pCurrentFieldScriptFile = immImmScript;
+    for (size_t i = 0; i < sizeof(immImmCases) / sizeof(immImmCases[0]); i++) {
+        actor.mCC_scriptPC = startPC;
+        memcpy(&immImmScript[startPC], immImmCases[i].bytes, sizeof(immImmLess));
+        fieldVars[3] = 9;
+        fieldVars[4] = 1;
+        unsignedVarMask = 0xFFFFFFFF;
+        memcpy(header.m0_unsignedVarMask, &unsignedVarMask, sizeof(unsignedVarMask));
+        OP_JUMP_IF();
+        EXPECTF(actor.mCC_scriptPC == immImmCases[i].expectedPC,
+                "imm-imm mode 0xC0 (%s): expected PC 0x%04X, got 0x%04X",
+                immImmCases[i].what, (unsigned)immImmCases[i].expectedPC,
+                (unsigned)actor.mCC_scriptPC);
+    }
+    pCurrentFieldScriptFile = script;
+
     testWaitTicks();
     testItemAwardAtCapacity(0);
     testItemAwardAtCapacity(1);
@@ -573,7 +609,7 @@ int main(void) {
     if (failures) {
         return 1;
     }
-    printf("fieldflagbranchtest: predicates, variable-vs-variable and immediate-vs-variable sign width, WAIT ticks, item awards, variable-backed bit write, "
+    printf("fieldflagbranchtest: predicates, variable-vs-variable and immediate-vs-variable sign width, immediate-vs-immediate, WAIT ticks, item awards, variable-backed bit write, "
            "actor rotation, call/return continuation, nested call/return unwind, full-depth call "
            "refusal, and empty-stack return passed (%d checks)\n",
            checks);

@@ -1012,6 +1012,7 @@ xg_port_test(ui_motiontest src/ui/test/motiontest.cpp src/ui/motion.cpp ${XG_IMG
     INCLUDES "${XG_IMGUI_DIR}")
 xg_port_test(ui_f1_pagetest src/ui/test/f1_pagetest.cpp ${XG_IMGUI_TEST_SOURCES} CXX
     INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
+xg_port_test(ui_hotkeytest src/ui/test/hotkeytest.cpp CXX LIBS SDL3::SDL3)
 xg_port_test(ui_skintest src/ui/test/skintest.cpp src/ui/skin.cpp ${XG_IMGUI_TEST_SOURCES}
     "${XG_IMGUI_DIR}/backends/imgui_impl_sdl3.cpp" CXX
     PORT src/system/settings.c INCLUDES "${XG_IMGUI_DIR}" "${XG_IMGUI_DIR}/backends" LIBS SDL3::SDL3)

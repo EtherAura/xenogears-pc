@@ -29,10 +29,17 @@ inline Hotkey parseHotkey(const char* s, const char* def) {
     for (;;) {
         char* plus = strchr(name, '+');
         if (plus == nullptr || plus[1] == '\0') break; // "Shift++"? a '+' key name stays
-        *plus = '\0';
-        if (!SDL_strcasecmp(name, "shift")) h.mods |= HOTKEY_SHIFT;
-        else if (!SDL_strcasecmp(name, "ctrl") || !SDL_strcasecmp(name, "control")) h.mods |= HOTKEY_CTRL;
-        else if (!SDL_strcasecmp(name, "alt")) h.mods |= HOTKEY_ALT;
+        // Only a known modifier name before the '+' is a modifier; anything else
+        // ("Bogus+F5", SDL's "Keypad +/-") stays whole as the key name.
+        size_t len = (size_t)(plus - name);
+        int mod = 0;
+        if (len == 5 && !SDL_strncasecmp(name, "shift", len)) mod = HOTKEY_SHIFT;
+        else if ((len == 4 && !SDL_strncasecmp(name, "ctrl", len)) ||
+                 (len == 7 && !SDL_strncasecmp(name, "control", len)))
+            mod = HOTKEY_CTRL;
+        else if (len == 3 && !SDL_strncasecmp(name, "alt", len)) mod = HOTKEY_ALT;
+        if (mod == 0) break;
+        h.mods |= mod;
         name = plus + 1;
     }
     if (SDL_strcasecmp(name, "none") != 0) h.key = SDL_GetScancodeFromName(name);

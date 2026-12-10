@@ -49,6 +49,24 @@ typedef struct CdPlaylist {
     char paths[2][PLAYLIST_PATH_SIZE];
     CdImageInfo info[2];
 } CdPlaylist;
+/* The images the most recent cdSetupFindImages left out with a reason, for
+ * the setup screen: an .iso/.img in a folder without cue sheets that
+ * cdRefusedImageKind tells apart (kind CD_REFUSED_COOKED, _FOREIGN or
+ * _UNREADABLE), and a .chd/.pbp its reader refused (kind CD_REFUSED_OTHER, its
+ * reader's reason in `why`); never a .bin (a BIOS is one). Each path once, at
+ * most CD_SETUP_SKIP_MAX; `more` gets how many more were left out. Cleared by
+ * each cdSetupFindImages call; cdSetupFindTextImages and cdSetupDiscover leave
+ * it as it is. Returns how many are in *out. */
+enum { CD_SETUP_SKIP_MAX = 8 };
+typedef struct {
+    char path[4096];
+    int kind;
+    char why[256];
+} CdSetupSkip;
+int cdSetupSkipped(const CdSetupSkip** out, int* more);
+/* The interface-language text, with one %s for the file, for a kind other
+ * than CD_REFUSED_OTHER (cdRefusedImageKind); NULL for CD_REFUSED_OTHER. */
+const char* cdRefusedImageText(int kind);
 int cdIsPlaylist(const char* path);
 /* Resolve and verify in playlist order. A NULL region accepts either release. */
 int cdResolvePlaylist(const char* path, const char* region, CdPlaylist* pair);

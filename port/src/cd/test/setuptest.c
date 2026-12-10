@@ -142,6 +142,34 @@ int main(int argc, char** argv) {
     CHECK(cdSetupFindImages(dir, found, 8) == 0);
     CHECK(cdSetupFindImages("/no/such/folder", found, 8) == 0);
 
+    /* What the search left out, for the setup screen: root/leftout/{other.iso (2048-byte sectors, no disc in them),
+     * foreign.img (raw length, not a disc), zero.bin (not a disc: a .bin is never named)}. */
+    snprintf(dir, sizeof dir, "%s/leftout", root); CHECK(SDL_CreateDirectory(dir));
+    memset(image, 0, sizeof image);
+    snprintf(path, sizeof path, "%s/leftout/other.iso", root); CHECK(save(path, 80 * 2048));
+    snprintf(path, sizeof path, "%s/leftout/foreign.img", root); CHECK(save(path, sizeof image));
+    snprintf(path, sizeof path, "%s/leftout/zero.bin", root); CHECK(save(path, sizeof image));
+    const CdSetupSkip* skip = NULL;
+    int more = -1;
+    CHECK(cdSetupFindImages(dir, found, 8) == 0);
+    int skips = cdSetupSkipped(&skip, &more);
+    CHECK(skips == 2 && more == 0 && skip != NULL);
+    int iso = 0, img = 0, bin = 0;
+    for (int i = 0; skip && i < skips; i++) {
+        if (strstr(skip[i].path, "other.iso")) iso += skip[i].kind == CD_REFUSED_FOREIGN ? 1 : 100;
+        if (strstr(skip[i].path, "foreign.img")) img += skip[i].kind == CD_REFUSED_FOREIGN ? 1 : 100;
+        if (strstr(skip[i].path, "zero.bin")) bin++;
+    }
+    CHECK(iso == 1 && img == 1 && bin == 0); /* each once, with its kind */
+    CHECK(cdRefusedImageText(CD_REFUSED_COOKED) && strstr(cdRefusedImageText(CD_REFUSED_COOKED), "2048-byte"));
+    CHECK(cdRefusedImageText(CD_REFUSED_OTHER) == NULL);
+    /* The search for text images leaves the list as it is; a search of a clean folder empties it. */
+    cdSetupFindTextImages(dir, found, 8);
+    CHECK(cdSetupSkipped(&skip, &more) == 2);
+    snprintf(dir, sizeof dir, "%s/empty", root);
+    CHECK(cdSetupFindImages(dir, found, 8) == 0);
+    CHECK(cdSetupSkipped(&skip, &more) == 0 && more == 0);
+
     /* Discovery near a path: its folder, the one above it, the folders in them. */
     snprintf(path, sizeof path, "%s/images/us1/gone.cue", root);
     const char* near[] = {path};

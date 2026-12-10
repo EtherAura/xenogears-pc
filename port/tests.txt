@@ -150,6 +150,7 @@ tvcolortest                 plain
 ui_l10ntest                 plain
 ui_motiontest               plain
 ui_f1_pagetest              plain
+ui_hotkeytest               plain
 ui_skintest                 plain
 ui_searchtest               plain
 ui_textwraptest             plain

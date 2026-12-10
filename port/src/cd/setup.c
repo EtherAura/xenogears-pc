@@ -108,26 +108,57 @@ static int isContainerName(const char* name) {
 }
 
 #ifndef __ANDROID__
-void cdExplainRefusedImage(const char* path) {
-    const char* text;
-    switch (cdRefusedImageKind(path)) {
+const char* cdRefusedImageText(int kind) {
+    switch (kind) {
     case CD_REFUSED_COOKED:
-        text = l10nText("%s was left out: it is a 2048-byte ISO image that does not hold the whole disc. Make a "
+        return l10nText("%s was left out: it is a 2048-byte ISO image that does not hold the whole disc. Make a "
                         ".cue/.bin image (raw 2352-byte sectors) from your Xenogears disc: it also keeps all the sound "
                         "of the movies and cutscenes.");
-        break;
     case CD_REFUSED_FOREIGN:
-        text = l10nText("%s was left out: it is not Xenogears (it has no Xenogears disc identity).");
-        break;
+        return l10nText("%s was left out: it is not Xenogears (it has no Xenogears disc identity).");
     case CD_REFUSED_UNREADABLE:
-        text = l10nText("%s was left out: it cannot be read. Check that the file is there and can be opened.");
-        break;
+        return l10nText("%s was left out: it cannot be read. Check that the file is there and can be opened.");
     default:
-        return;
+        return NULL;
     }
+}
+
+static void explainKind(const char* path, int kind) {
+    const char* text = cdRefusedImageText(kind);
+    if (text == NULL) return;
     fputs("disc setup: ", stderr);
     fprintf(stderr, text, path);
     fputc('\n', stderr);
+}
+
+void cdExplainRefusedImage(const char* path) {
+    explainKind(path, cdRefusedImageKind(path));
+}
+
+/* The setup screen's list of what the folder search left out (setup.h cdSetupSkipped): kept only while
+ * cdSetupFindImages runs (recording), so the launch's own look (cdSetupDiscover) and the search for text images
+ * leave the screen's list as it is. */
+static CdSetupSkip skipped[CD_SETUP_SKIP_MAX];
+static int skippedCount, skippedMore, recording;
+
+static void noteSkipped(const char* path, int kind, const char* why) {
+    if (!recording) return;
+    for (int i = 0; i < skippedCount; i++)
+        if (!strcmp(skipped[i].path, path)) return;
+    if (skippedCount == CD_SETUP_SKIP_MAX) {
+        skippedMore++; /* (each folder is opened once per search: a file comes here once) */
+        return;
+    }
+    CdSetupSkip* s = &skipped[skippedCount++];
+    snprintf(s->path, sizeof s->path, "%s", path);
+    s->kind = kind;
+    snprintf(s->why, sizeof s->why, "%s", why ? why : "");
+}
+
+int cdSetupSkipped(const CdSetupSkip** out, int* more) {
+    if (out) *out = skipped;
+    if (more) *more = skippedMore;
+    return skippedCount;
 }
 #endif
 
@@ -152,10 +183,14 @@ static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count
             snprintf(path, sizeof path, k == 1 ? "%s" : "%s#%d", file, k);
             if (!verify(path, &out[count].info, why, sizeof why)) {
 #ifndef __ANDROID__
-                if (verify == cdVerifyImage && container)
+                if (verify == cdVerifyImage && container) {
                     fprintf(stderr, "disc setup: %s was left out: %s\n", path, why);
-                else if (verify == cdVerifyImage && !cues && !hasExtension(l->names[i], "bin"))
-                    cdExplainRefusedImage(path);
+                    noteSkipped(path, CD_REFUSED_OTHER, why);
+                } else if (verify == cdVerifyImage && !cues && !hasExtension(l->names[i], "bin")) {
+                    int kind = cdRefusedImageKind(path);
+                    explainKind(path, kind);
+                    if (kind != CD_REFUSED_OTHER) noteSkipped(path, kind, NULL);
+                }
 #endif
                 continue;
             }
@@ -242,8 +277,13 @@ static int mergePlaylistPair(const char* dir, CdSetupImage* out, int count, int 
 #endif
 
 int cdSetupFindImages(const char* dir, CdSetupImage* out, int max) {
+#ifndef __ANDROID__
+    skippedCount = skippedMore = 0;
+    recording = 1;
+#endif
     int count = findImages(dir, cdVerifyImage, out, max, SEARCH_DEPTH);
 #ifndef __ANDROID__
+    recording = 0;
     if (max < 2 || count == max || dir == NULL || !isDirectory(dir)) return count;
     /* The loose scan sorts by release and disc, so a complete pair has an
      * adjacent Disc 1 / Disc 2 boundary within the same release. */
