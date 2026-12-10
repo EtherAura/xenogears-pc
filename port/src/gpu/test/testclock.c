@@ -76,6 +76,7 @@ int diagnosticsOverlayText(char* out, int size) {
 
 #ifdef __ANDROID__
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <sys/stat.h>
 /* The test programs run from a shell on the device, without the app: its
@@ -125,5 +126,40 @@ bool SDL_EnumerateDirectory(const char* path, SDL_EnumerateDirectoryCallback cal
     }
     closedir(dir);
     return result != SDL_ENUM_FAILURE;
+}
+
+/* SDL_LoadFile and SDL_IOFromFile for a file not on disk: SDL's Android build then
+ * looks for it among the APK's assets, through Java, and a process apart from the
+ * app has none (pipelinecachegputest died on its first start's missing cache, on a
+ * Pixel 7). Reading a missing file fails as on a desktop; the rest is SDL's own
+ * (SDL_LoadFile's own call inside SDL does not come here). */
+static bool missingForReading(const char* file, const char* mode) {
+    struct stat st;
+    if (file == NULL || (mode != NULL && mode[0] != 'r') || stat(file, &st) == 0) return false;
+    SDL_SetError("Couldn't open %s: %s", file, strerror(errno));
+    return true;
+}
+
+SDL_IOStream* SDL_IOFromFile(const char* file, const char* mode) {
+    static SDL_IOStream* (*sdl)(const char*, const char*);
+    if (missingForReading(file, mode)) return NULL;
+    if (sdl == NULL) sdl = (SDL_IOStream * (*)(const char*, const char*))dlsym(RTLD_NEXT, "SDL_IOFromFile");
+    return sdl(file, mode);
+}
+
+void* SDL_LoadFile(const char* file, size_t* datasize) {
+    static void* (*sdl)(const char*, size_t*);
+    if (missingForReading(file, "rb")) return NULL;
+    if (sdl == NULL) sdl = (void* (*)(const char*, size_t*))dlsym(RTLD_NEXT, "SDL_LoadFile");
+    return sdl(file, datasize);
+}
+
+/* SDL_Init, which SDL's Android build refuses without its activity ("did you include SDL_main.h"): a
+ * shell's process, or the app's GPU test runner (tools/build_android.sh --gpu-tests), has none. The
+ * tests that draw without a window (gpuInit(NULL)) need nothing of it; gputest and orderedgputest
+ * skip it there themselves. */
+bool SDL_Init(SDL_InitFlags flags) {
+    (void)flags;
+    return true;
 }
 #endif

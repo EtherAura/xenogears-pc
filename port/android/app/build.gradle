@@ -26,6 +26,16 @@ def updater = providers.gradleProperty('xg.updater').getOrElse('off')
 if (!(updater in ['on', 'off'])) {
     throw new GradleException("xg.updater is on or off, not ${updater}")
 }
+// A debug build with the GPU tests (tools/build_android.sh --gpu-tests): src/gputests' activity,
+// which Test Lab's game loop starts to run the test programs packed as libxgtest_<name>.so
+// (tools/android_testlab_check.py --gpu-tests). Off by default; never in a release.
+def gpuTests = providers.gradleProperty('xg.gpuTests').getOrElse('off')
+if (!(gpuTests in ['on', 'off'])) {
+    throw new GradleException("xg.gpuTests is on or off, not ${gpuTests}")
+}
+if (gpuTests == 'on' && updater == 'on') {
+    throw new GradleException('xg.gpuTests and xg.updater each set the debug manifest: one or the other')
+}
 if (abiAssetsDir != null && abis.size() != 1) {
     throw new GradleException("xg.abiAssets is one ABI's: build one ABI per run (xg.abis), not ${abis.join(',')}")
 }
@@ -107,6 +117,10 @@ android {
             // A build type's manifest is merged over main's: the one permission it adds.
             debug.manifest.srcFile('src/updater/AndroidManifest.xml')
             release.manifest.srcFile('src/updater/AndroidManifest.xml')
+        }
+        if (gpuTests == 'on') {
+            debug.manifest.srcFile('src/gputests/AndroidManifest.xml')
+            debug.java.srcDirs += ['src/gputests/java']
         }
     }
 

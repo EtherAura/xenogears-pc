@@ -2,7 +2,7 @@
 """A player's first start on real phones in Firebase Test Lab, one per GPU family (xg-c4lww).
 
     python tools/android_testlab_check.py --apk APP-arm64-v8a.apk [--project PROJECT]
-        [--device MODEL,VERSION ...] [--work DIR] [--timeout SECONDS]
+        [--device MODEL,VERSION ...] [--work DIR] [--timeout SECONDS] [--gpu-tests]
 
 The emulators of tools/android_start_check.py draw with SwiftShader, so a GPU driver's own
 behaviour never shows there: a release once lost the GPU at the setup screen on every phone with a
@@ -31,6 +31,15 @@ Each is one of the project's daily test runs (Spark: five physical a day per pro
 is --project, else XG_FTL_PROJECT, else gcloud's own; gcloud's configuration chooses the account
 (CLOUDSDK_ACTIVE_CONFIG_NAME). Logs, screenshots (PNG) and report.json go to --work (default
 build/android/testlab/<time>).
+
+--gpu-tests runs the port's GPU tests on the phones instead (default: the Pixel 10a alone), from an
+APK built with them (tools/build_android.sh --gpu-tests): Test Lab's game loop starts the app's
+XgGpuTestActivity once per scenario (GPU_SCENARIOS), which runs each test program as from a shell
+and logs its lines under the tag "xg-gputest". Scenario 1 turns robust buffer and image access off
+(XG_VK_ROBUST=0), so a read past a buffer's end that the driver does not forgive faults there
+(GitHub #16 on Mali); scenario 2 runs them with robust access as the game sets it. A phone passes
+when both scenarios ran to their end, every test exited 0 and the device was never lost; a test
+that fails with robust access off alone is named. No disc: the tests draw their own primitives.
 
 Exit 0 when every phone passed, 1 when one failed, 2 when the check could not run (no gcloud, no
 APK, the project's quota spent: TEST_QUOTA_EXCEEDED).
@@ -71,6 +80,12 @@ WINDOW = "present: window "
 SETUP_SHOWN = "ui: settings menu open"  # the setup screen's first frame (port/src/ui/menu.cpp)
 LOST = "the graphics device was lost"
 REPORT_PROCESS = ":report"  # CrashReportActivity's process (AndroidManifest.xml): the app showed its crash report
+# --gpu-tests (XgGpuTestActivity, port/android/app/src/gputests): the phones, the game loop's scenarios
+# (1: robust access off, 2: as the game sets it) and the time Test Lab gives each phone for both.
+GPU_TEST_DEVICES = (("stallion", "36"),)
+GPU_SCENARIOS = (1, 2)
+GPU_TEST_TIMEOUT = 1800
+GPU_TAG = "xg-gputest"
 
 
 def robo_script() -> list[dict]:
@@ -163,6 +178,67 @@ def judge(log: str, package: str, lit: float | None) -> list[str]:
     return problems
 
 
+def gpu_test_lines(log: str) -> list[str]:
+    """XgGpuTestActivity's lines in a logcat, without logcat's prefix."""
+    return [m.group(1) for m in re.finditer(rf"^.*\s[VDIWEF] {re.escape(GPU_TAG)}\s*: (.*)$", log, re.M)]
+
+
+def gpu_tests(log: str) -> dict[int, dict]:
+    """Each scenario's tests from a phone's logcat: {scenario: {"robust": text, "tests": {name: outcome},
+    "tails": {name: last lines}, "done": the summary seen, "lost": the device lost}}."""
+    scenarios: dict[int, dict] = {}
+    current = None
+    output: dict[str, list[str]] = {}
+    for text in gpu_test_lines(log):
+        m = re.match(r"scenario (\d+): (robust access .*)$", text)
+        if m:
+            current = scenarios.setdefault(int(m.group(1)), {"robust": m.group(2)[len("robust access "):],
+                                                              "tests": {}, "tails": {}, "done": False, "lost": False})
+            output = {}
+            continue
+        if current is None:
+            continue
+        if re.match(r"scenario \d+: \d+ passed, \d+ failed", text):
+            current["done"] = True
+            continue
+        name, _, rest = text.partition(": ")
+        m = re.match(r"(exit -?\d+|timed out after \d+ s|not started: .*|interrupted) \(\d+\.\d s\)$", rest)
+        if m:
+            current["tests"][name] = m.group(1)
+            if m.group(1) != "exit 0":
+                current["tails"][name] = output.get(name, [])[-5:]
+            continue
+        output.setdefault(name, []).append(rest)
+        if LOST in rest:
+            current["lost"] = True
+    return scenarios
+
+
+def judge_gpu_tests(scenarios: dict[int, dict]) -> list[str]:
+    """What failed on one phone's GPU tests."""
+    problems = []
+    for number in GPU_SCENARIOS:
+        sc = scenarios.get(number)
+        if sc is None:
+            problems.append(f"scenario {number} never started")
+            continue
+        if not sc["tests"]:
+            problems.append(f"scenario {number} ran no test (an APK without --gpu-tests?)")
+        failed = [f"{name} ({outcome})" for name, outcome in sc["tests"].items() if outcome != "exit 0"]
+        if failed:
+            problems.append(f"scenario {number} (robust access {sc['robust']}): failed {', '.join(failed)}")
+        if sc["lost"]:
+            problems.append(f"scenario {number}: the graphics device was lost")
+        if not sc["done"]:
+            problems.append(f"scenario {number} did not finish (Test Lab's timeout, or the activity ended)")
+    off, on = scenarios.get(1), scenarios.get(2)
+    if off is not None and on is not None:
+        only = [name for name, outcome in off["tests"].items() if outcome != "exit 0" and on["tests"].get(name) == "exit 0"]
+        if only:
+            problems.append(f"failed with robust access off alone: {', '.join(only)}")
+    return problems
+
+
 def device_folders(listing: list[str], devices: list[tuple[str, str]]) -> dict[str, str]:
     """Each phone's results folder (gs://.../<model>-<version>-<locale>-<orientation>/) among the
     objects `gcloud storage ls -r` lists."""
@@ -202,23 +278,31 @@ def main() -> int:
                     help="a phone and its API level (repeatable; default: "
                          + " ".join(f"{m},{v}" for m, v in DEFAULT_DEVICES) + ")")
     ap.add_argument("--work", type=Path, default=ROOT / "build" / "android" / "testlab" / time.strftime("%Y%m%d-%H%M%S"))
-    ap.add_argument("--timeout", type=int, default=TIMEOUT, help="seconds Test Lab gives each phone")
+    ap.add_argument("--timeout", type=int, help=f"seconds Test Lab gives each phone (default {TIMEOUT}; "
+                                               f"{GPU_TEST_TIMEOUT} with --gpu-tests)")
+    ap.add_argument("--gpu-tests", action="store_true",
+                    help="run the GPU tests (an APK built with tools/build_android.sh --gpu-tests) instead of a first start")
     a = ap.parse_args()
+    if a.timeout is None:
+        a.timeout = GPU_TEST_TIMEOUT if a.gpu_tests else TIMEOUT
     try:
         if not a.apk.is_file():
             raise asc.SetupError(f"no APK {a.apk}")
-        devices = [parse_device(d) for d in a.device] or list(DEFAULT_DEVICES)
+        devices = [parse_device(d) for d in a.device] or list(GPU_TEST_DEVICES if a.gpu_tests else DEFAULT_DEVICES)
         package, _ = asc.launcher_of(a.apk)
         g = gcloud()
     except asc.SetupError as exc:
         asc.say(f"cannot run: {exc}")
         return 2
     a.work.mkdir(parents=True, exist_ok=True)
-    script = a.work / "robo.json"
-    script.write_text(json.dumps(robo_script(), indent=1))
-    cmd = [g, "firebase", "test", "android", "run", "--type", "robo", "--app", str(a.apk), "--robo-script", str(script),
-           "--timeout", f"{a.timeout}s", "--directories-to-pull", PULL_DIR, "--format", "json",
+    cmd = [g, "firebase", "test", "android", "run", "--app", str(a.apk), "--timeout", f"{a.timeout}s", "--format", "json",
            "--results-dir", f"xg-testlab-{time.strftime('%Y%m%d-%H%M%S')}"]
+    if a.gpu_tests:
+        cmd += ["--type", "game-loop", "--scenario-numbers", ",".join(str(n) for n in GPU_SCENARIOS)]
+    else:
+        script = a.work / "robo.json"
+        script.write_text(json.dumps(robo_script(), indent=1))
+        cmd += ["--type", "robo", "--robo-script", str(script), "--directories-to-pull", PULL_DIR]
     if a.project:
         cmd += ["--project", a.project]
     for model, version in devices:
@@ -247,6 +331,23 @@ def main() -> int:
         here = a.work / prefix.rstrip("/").rsplit("/", 1)[-1]
         log_file = here / "logcat"
         log = log_file.read_text(errors="replace") if fetch(g, prefix + "logcat", log_file) else ""
+        if a.gpu_tests:
+            scenarios = gpu_tests(log)
+            problems = judge_gpu_tests(scenarios)
+            gpu = next((t.split("vulkan: using ", 1)[1] for t in gpu_test_lines(log) if "vulkan: using " in t), "")
+            report[model] = {"version": version, "problems": problems, "gpu": gpu,
+                             "scenarios": {str(n): sc for n, sc in scenarios.items()}}
+            counts = "; ".join(f"scenario {n}: {sum(o == 'exit 0' for o in sc['tests'].values())} of {len(sc['tests'])} passed"
+                               for n, sc in sorted(scenarios.items()))
+            if problems:
+                failed.append(model)
+                asc.say(f"FAIL {model} (API {version}): {'; '.join(problems[:4])} ({here})")
+                for n, sc in sorted(scenarios.items()):
+                    for name, tail in sc["tails"].items():
+                        asc.say(f"  scenario {n} {name}: " + " | ".join(tail))
+            else:
+                asc.say(f"pass {model} (API {version}): {gpu or 'GPU not named'}; {counts}")
+            continue
         lits = []
         for shot in SHOTS:
             shot_url = next((p for p in listing if p.startswith(prefix) and p.endswith("/" + shot)), None)

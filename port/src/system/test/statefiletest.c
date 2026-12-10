@@ -673,6 +673,22 @@ static void cutBodyCheck(const char* base, const StateHeader* h, const uint8_t* 
     CHECK(SDL_RemovePath(path));
 }
 
+static void slotPathCheck(const char* dir) {
+    const char* actualDir = stateDir();
+    SDL_PathInfo info;
+    CHECK(actualDir != NULL && strcmp(actualDir, dir) == 0);
+    CHECK(SDL_GetPathInfo(dir, &info) && info.type == SDL_PATHTYPE_DIRECTORY);
+
+    char path[1200], expected[1200];
+    snprintf(expected, sizeof expected, "%s/undo.xgs", dir);
+    CHECK(stateSlotPath(0, path, sizeof path) == 1 && strcmp(path, expected) == 0);
+    snprintf(expected, sizeof expected, "%s/slot1.xgs", dir);
+    CHECK(stateSlotPath(1, path, sizeof path) == 1 && strcmp(path, expected) == 0);
+    snprintf(expected, sizeof expected, "%s/slot10.xgs", dir);
+    CHECK(stateSlotPath(10, path, sizeof path) == 1 && strcmp(path, expected) == 0);
+    CHECK(SDL_RemovePath(dir));
+}
+
 int main(int argc, char** argv) {
     if (argc > 2 && strcmp(argv[1], "--write") == 0) { /* macChecks: a state of another installation's key */
         static uint8_t b[64];
@@ -695,6 +711,11 @@ int main(int argc, char** argv) {
     char base[1024], path[1100], badMagic[1100], badFormat[1100], tmp[1200];
     snprintf(base, sizeof base, "%s/xg-statefiletest-%u", argc > 1 ? argv[1] : SDL_GetCurrentDirectory(),
              (unsigned)SDL_GetTicksNS());
+    char slotsDir[sizeof base + sizeof "-slots"];
+    snprintf(slotsDir, sizeof slotsDir, "%s-slots", base);
+    int setSlotsDir = SDL_setenv_unsafe("XG_STATE_DIR", slotsDir, 1);
+    CHECK(setSlotsDir == 0);
+    if (setSlotsDir == 0) slotPathCheck(slotsDir);
     snprintf(path, sizeof path, "%s.xgs", base);
     snprintf(badMagic, sizeof badMagic, "%s-magic.xgs", base);
     snprintf(badFormat, sizeof badFormat, "%s-format.xgs", base);

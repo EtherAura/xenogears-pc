@@ -22,6 +22,11 @@
 #                                          # (-DXG_UPDATER_TEST=ON: the tests' FIXTURE key trusted,
 #                                          # XG_UPDATE_TEST_DIR read instead of the network; built
 #                                          # without -DXG_DIST, its payload checked without --dist)
+#   tools/build_android.sh --gpu-tests     # a debug build with the port's GPU test programs
+#                                          # (GPU_TEST_PROGRAMS, packed as libxgtest_<name>.so) and the
+#                                          # activity Test Lab's game loop starts to run them
+#                                          # (port/android/app/src/gputests;
+#                                          # tools/android_testlab_check.py --gpu-tests); never a release
 #   XG_ANDROID_OUT=DIR tools/build_android.sh ...   # build in DIR instead of build/android
 #   XG_YIELD_JOBS=N tools/build_android.sh ...   # cap concurrent native audits
 #
@@ -75,6 +80,12 @@ VARIANT=debug
 NATIVE_ONLY=0
 UPDATER=OFF
 UPDATER_TEST=OFF
+GPU_TESTS=off
+# The GPU tests a --gpu-tests build packs (XgGpuTestActivity.TESTS says how each is run): those that draw
+# without a window (interpolationgputest and presentfiltertest need one; a process apart from the app's
+# activity has none).
+GPU_TEST_PROGRAMS=(gputest orderedgputest textureedgetest
+    verticaltest distortiontest transitiontest cpueffecttest pipelinecachegputest driverfiltergputest)
 while [ $# -gt 0 ]; do
     case "$1" in
     --abi) ABIS+=("$2"); shift ;;
@@ -91,6 +102,7 @@ while [ $# -gt 0 ]; do
     --native-only) NATIVE_ONLY=1 ;;
     --updater) UPDATER=ON ;;
     --updater-test) UPDATER=ON; UPDATER_TEST=ON ;;
+    --gpu-tests) GPU_TESTS=on ;;
     -h | --help) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) echo "build_android.sh: unknown option $1" >&2; exit 2 ;;
     esac
@@ -114,6 +126,13 @@ fi
 [ ${#ABIS[@]} -gt 0 ] || ABIS=(x86_64 arm64-v8a)
 [ ${#REGIONS[@]} -gt 0 ] || REGIONS=(us jp)
 [ ${#ENGINES[@]} -gt 0 ] || ENGINES=(original enhanced)
+if [ "$GPU_TESTS" = on ]; then
+    if [ "$VARIANT" = release ] || [ "$UPDATER" = ON ]; then
+        echo "build_android.sh: --gpu-tests is a debug test build: not with --release or the updater" >&2
+        exit 2
+    fi
+    case " ${ENGINES[*]} " in *" original "*) ;; *) echo "build_android.sh: --gpu-tests builds them with the original engine (--engine original)" >&2; exit 2 ;; esac
+fi
 # A test build of the updater is never handed out: no -DXG_DIST (CMake refuses the two together).
 DIST=ON
 DIST_CHECK=--dist
@@ -220,6 +239,8 @@ for abi in "${ABIS[@]}"; do
     # The C++ runtime as its own library (ANDROID_STL=c++_shared): the game library then holds
     # only the port's code (tools/payloadcheck.py), and SDL3 keeps its own static copy.
     cp -f "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$ndk_triple/libc++_shared.so" "$jni/"
+    # The GPU tests only in a --gpu-tests build: an earlier one's leave the folder.
+    rm -f "$jni"/libxgtest_*.so
     gnu_ld="$(command -v "$triple-ld" || { [ "$abi" = x86_64 ] && command -v ld; })"
     gnu_objcopy="$(command -v "$triple-objcopy" || { [ "$abi" = x86_64 ] && command -v objcopy; })"
     # A library a game engine and region (xg-mrj.3.21): the loader loads the one the
@@ -247,6 +268,14 @@ for abi in "${ABIS[@]}"; do
                 -DXG_LD="$gnu_ld" -DXG_OBJCOPY="$gnu_objcopy" -DXG_PROBE_CC="$HOST_GCC" -DXG_SCHEMA_GCC="$HOST_GCC" \
                 -DPython3_EXECUTABLE="$PY"
             cmake --build "$b" --target xenogears_game xgloader
+            if [ "$GPU_TESTS" = on ] && [ "$engine" = original ] && [ "$region" = "${REGIONS[0]}" ]; then
+                # Programs, named as libraries: the APK packs only lib*.so, and the app may run
+                # files of its library folder (XgGpuTestActivity).
+                cmake --build "$b" --target "${GPU_TEST_PROGRAMS[@]}"
+                for t in "${GPU_TEST_PROGRAMS[@]}"; do
+                    cp -f "$b/$t" "$jni/libxgtest_$t.so"
+                done
+            fi
             native_builds+=("$b")
             native_libs+=("$lib")
             native_abis+=("$abi")
@@ -332,7 +361,7 @@ for abi in "${ABIS[@]}"; do
     "$GRADLE" -p port/android --project-cache-dir "$OUT/gradle-cache" --no-daemon \
         -Pxg.sdlSource="$SDL3_SOURCE" -Pxg.jniLibs="$OUT/jniLibs" -Pxg.abis="$abi" -Pxg.buildRoot="$OUT/gradle" \
         -Pxg.assets="$OUT/assets" -Pxg.abiAssets="$OUT/apk-assets/$abi" -Pxg.idSuffix="$ID_SUFFIX" \
-        -Pxg.updater="${UPDATER,,}" \
+        -Pxg.updater="${UPDATER,,}" -Pxg.gpuTests="$GPU_TESTS" \
         ${VERSION_NAME:+-Pxg.versionName="$VERSION_NAME"} ${VERSION_CODE:+-Pxg.versionCode="$VERSION_CODE"} \
         "$task"
     mv "$apks"/*.apk "$held/"

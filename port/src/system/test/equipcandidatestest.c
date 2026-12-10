@@ -1,4 +1,4 @@
-/* Exercise the native equipment menu's on-foot candidate builder. */
+/* Exercise the native equipment menu's on-foot candidate builder and weapon confirmation. */
 #ifdef PLATFORM_PC
 #include <string.h>
 #include "main/dialog.h"
@@ -58,6 +58,9 @@ u16 menu2Bitmask[16] = { [BILLY] = BILLY_MASK, [OTHER_CHARACTER] = OTHER_MASK };
 u32 menu2Bitmask32[32];
 
 s32 buildEquipCandidateList(u8 slot, s32 page, s32 kind, u8 isSlot, u8 isGear);
+void backupEquipment(u8 slot, u8 isGear);
+void setEquipmentSlotItem(u8 slot, s32 kind, s32 page, s32 index, u8 isSlot, u8 isGear);
+u8 swapEquippedItem(u8 slot, u8 kind, u8 isSlot, u8 isGear);
 
 /* The builder draws the page after filtering. Supply headless presentation stubs. */
 static u16 textImage[0x3F6 / sizeof(u16)];
@@ -88,6 +91,8 @@ int main(void) {
     static const u8 empty[CANDIDATE_CAPACITY];
     static const u8 accessoryIds[CANDIDATE_CAPACITY] = { 0, 9 };
     static const u8 accessoryCounts[CANDIDATE_CAPACITY] = { 0, 2 };
+    static const u8 confirmedIds[sizeof(gameState.m1D9C_inventory1Ids)] = { 0, 13 };
+    static const u8 confirmedCounts[sizeof(gameState.m1D38_inventory1Counts)] = { 0, 99 };
 
     memcpy(gameState.m1D9C_inventory1Ids, inventoryIds, sizeof(inventoryIds));
     memcpy(gameState.m1D38_inventory1Counts, inventoryCounts, sizeof(inventoryCounts));
@@ -119,6 +124,26 @@ int main(void) {
     CHECK(buildEquipCandidateList(PARTY_SLOT, 0, MIDDLE_ACCESSORY_KIND, 0, 0) == 0);
     CHECK(memcmp(equipCandidateIds, accessoryIds, sizeof(accessoryIds)) == 0);
     CHECK(memcmp(equipCandidateCounts, accessoryCounts, sizeof(accessoryCounts)) == 0);
+
+    /* Confirming the last copy clears its row and returns the displaced weapon to a full stack. */
+    memset(gameState.m1D9C_inventory1Ids, 0, sizeof(gameState.m1D9C_inventory1Ids));
+    memset(gameState.m1D38_inventory1Counts, 0, sizeof(gameState.m1D38_inventory1Counts));
+    gameState.m1D9C_inventory1Ids[0] = 12;
+    gameState.m1D9C_inventory1Ids[1] = 13;
+    gameState.m1D38_inventory1Counts[0] = 1;
+    gameState.m1D38_inventory1Counts[1] = 99;
+
+    drawFlags.m30_partyMemberId[PARTY_SLOT] = OTHER_CHARACTER;
+    GameStateCharacter* character = &gameState.m26C_party[OTHER_CHARACTER];
+    character->m6A_weaponModifier[0] = 13;
+    backupEquipment(PARTY_SLOT, 0);
+    equipCandidateIds[0] = 12;
+    setEquipmentSlotItem(PARTY_SLOT, 0, 0, 0, 0, 0);
+
+    CHECK(swapEquippedItem(PARTY_SLOT, 0, 0, 0) == 0);
+    CHECK(character->m6A_weaponModifier[0] == 12);
+    CHECK(memcmp(gameState.m1D9C_inventory1Ids, confirmedIds, sizeof(confirmedIds)) == 0);
+    CHECK(memcmp(gameState.m1D38_inventory1Counts, confirmedCounts, sizeof(confirmedCounts)) == 0);
 
     printf("equip candidates: %d checks passed\n", checks);
     return 0;

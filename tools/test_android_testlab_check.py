@@ -131,5 +131,65 @@ class Judgement(unittest.TestCase):
         self.assertEqual(lab.judge(log, PKG, LIT), [])
 
 
+def gl(msg: str, level: str = "I") -> str:
+    return line(5120, lab.GPU_TAG, msg, level)
+
+
+def scenario(number: int, robust: str, outcomes: dict[str, str], finish: bool = True, extra: list[str] = ()) -> list[str]:
+    lines = [gl(f"scenario {number}: robust access {robust}")]
+    lines += [gl(e) for e in extra]
+    for name, outcome in outcomes.items():
+        lines.append(gl(f"{name}: vulkan: using Mali-G715, no interlock, tile image reads"))
+        lines.append(gl(f"{name}: {outcome} (12.5 s)"))
+    if finish:
+        bad = [n for n, o in outcomes.items() if o != "exit 0"]
+        lines.append(gl(f"scenario {number}: {len(outcomes) - len(bad)} passed, {len(bad)} failed"))
+    return lines
+
+
+class GpuTests(unittest.TestCase):
+    OFF = "off (XG_VK_ROBUST=0)"
+    ON = "as the game sets it"
+
+    def test_all_pass(self):
+        log = "\n".join(scenario(1, self.OFF, {"gputest": "exit 0", "orderedgputest": "exit 0"})
+                        + scenario(2, self.ON, {"gputest": "exit 0", "orderedgputest": "exit 0"}))
+        scs = lab.gpu_tests(log)
+        self.assertEqual(sorted(scs), [1, 2])
+        self.assertEqual(scs[1]["robust"], self.OFF)
+        self.assertEqual(scs[2]["tests"], {"gputest": "exit 0", "orderedgputest": "exit 0"})
+        self.assertEqual(lab.judge_gpu_tests(scs), [])
+
+    def test_robust_off_alone(self):
+        log = "\n".join(scenario(1, self.OFF, {"gputest": "exit 1"}, extra=["gputest: line 352: direct()"])
+                        + scenario(2, self.ON, {"gputest": "exit 0"}))
+        scs = lab.gpu_tests(log)
+        self.assertIn("line 352: direct()", scs[1]["tails"]["gputest"])
+        problems = lab.judge_gpu_tests(scs)
+        self.assertTrue(any("failed gputest (exit 1)" in p for p in problems))
+        self.assertIn("failed with robust access off alone: gputest", problems)
+
+    def test_lost_and_unfinished(self):
+        log = "\n".join(scenario(1, self.OFF, {"gputest": "exit 0"}, finish=False,
+                                  extra=[f"gputest: vulkan: {lab.LOST} (VkResult -4)"]))
+        problems = lab.judge_gpu_tests(lab.gpu_tests(log))
+        self.assertIn("scenario 1: the graphics device was lost", problems)
+        self.assertTrue(any("scenario 1 did not finish" in p for p in problems))
+        self.assertIn("scenario 2 never started", problems)
+
+    def test_no_tests_packed(self):
+        log = "\n".join([gl(f"scenario {n}: robust access x"), gl(f"scenario {n}: 0 passed, 0 failed")][i]
+                        for n in lab.GPU_SCENARIOS for i in range(2))
+        problems = lab.judge_gpu_tests(lab.gpu_tests(log))
+        self.assertTrue(all("ran no test" in p for p in problems))
+        self.assertEqual(len(problems), len(lab.GPU_SCENARIOS))
+
+    def test_other_tags_ignored(self):
+        log = "\n".join([line(1748, "xenogears", "gputest: exit 1 (1.0 s)")]
+                        + scenario(1, self.OFF, {"gputest": "timed out after 900 s"}))
+        scs = lab.gpu_tests(log)
+        self.assertEqual(scs[1]["tests"], {"gputest": "timed out after 900 s"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A debug build with the GPU tests (Gradle property xg.gpuTests=on, which tools/build_android.sh
+     sets for its gpu-tests option): merged over the app's manifest as the debug build type's.
+     Firebase Test Lab's game loop starts XgGpuTestActivity (tools/android_testlab_check.py, its
+     gpu-tests option), which runs the test programs packed as libxgtest_<name>.so. A release
+     never has it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name="io.github.etheraura.xgport.XgGpuTestActivity"
+            android:process=":gputest"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.intent.action.TEST_LOOP" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/javascript" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
