@@ -50,6 +50,25 @@ static void checkShoulderRepress(unsigned shoulder, const int* requests, const i
     }
 }
 
+/* Re-pressing Select while the shoulder stays held fires the chord again. */
+static void checkSelectRepress(unsigned shoulder, const int* requests, const int* otherRequests) {
+    const unsigned chord = SEL | shoulder;
+    const unsigned samples[] = {0, chord, chord, shoulder, chord, chord, 0};
+    const int expected[] = {0, 1, 0, 0, 1, 0, 0};
+    const int initialLastSlot = lastSlot;
+
+    const int initialOtherRequests = *otherRequests;
+    for (int i = 0; i < (int)(sizeof(samples) / sizeof(samples[0])); i++) {
+        const int before = *requests;
+        lastSlot = -1;
+        statePad(samples[i]);
+        CHECK(*requests - before == expected[i]);
+        CHECK(*otherRequests - initialOtherRequests == 0);
+        if (expected[i]) CHECK(lastSlot == 7);
+    }
+    lastSlot = initialLastSlot;
+}
+
 static void checkShoulderHandoff(unsigned firstShoulder, unsigned secondShoulder) {
     const unsigned samples[] = {SEL | firstShoulder, SEL | secondShoulder, SEL | secondShoulder, 0};
 
@@ -232,6 +251,10 @@ int main(void) {
     stateButtonsSet(1);
     checkShoulderRepress(R1, &saves, &loads);
     checkShoulderRepress(L1, &loads, &saves);
+
+    /* Releasing only Select, shoulder held, lets the same chord fire again. */
+    checkSelectRepress(R1, &saves, &loads);
+    checkSelectRepress(L1, &loads, &saves);
 
     /* Changing shoulders with Select held fires the new chord immediately. */
     checkShoulderHandoff(R1, L1);
