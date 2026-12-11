@@ -32,6 +32,8 @@ bug of the US release only.
 
 ## Field
 
+- **Fei's running sprite.** His right arm stays connected in the run animation
+  viewed from behind.
 - **A jump pressed as a random battle comes.** For a moment before a random
   battle the original ignores the jump button, so a jump pressed then was
   lost. Now it happens and the battle starts when you land. One jump per

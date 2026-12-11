@@ -66,6 +66,16 @@ def export_ordinals(data: bytes, sections: list[tuple[int, int, int, str, bool]]
 PART_MAPS = {"engine-original.o": "engine-original.o.map", "engine-enhanced.o": "enhanced/engine-enhanced.o.map"}
 
 
+JP_PART_DIRS = ("jp", "jp-enhanced")  # (tools/engine_part.py JP_PART_DIRS: the Japanese release's parts' builds)
+
+
+def part_name(obj: str) -> str:
+    """An input object's name as compose() keys its part: the file's name (engine-original.o), with the folder of
+    a Japanese release's part before it (jp/engine-original.o), whose file name is a US part's too."""
+    p = Path(obj)
+    return f"{p.parent.name}/{p.name}" if p.parent.name in JP_PART_DIRS else p.name
+
+
 def part_maps(exe: Path) -> dict[str, Path]:
     """The part maps beside an executable with both engines (none beside an executable of one engine)."""
     return {name: exe.parent / rel for name, rel in PART_MAPS.items() if (exe.parent / rel).is_file()}
@@ -173,12 +183,12 @@ def compose(spans: list[Span], parts: dict[str, tuple[str, Path]]) -> list[Span]
     taken: dict[tuple[str, str], int] = {}
     out = []
     for span in spans:
-        name = Path(span.obj).name
+        name = part_name(span.obj)
         if name not in parts or span.obj.endswith(")"):
             out.append(span)
             continue
         base = parts[name][1]
-        section = re.sub(r"^xg[oe](data|bss)_", r"xg\1_", span.section)
+        section = re.sub(r"^xg(?:o|e|jo|je)(data|bss)_", r"xg\1_", span.section)
         nth = taken.get((name, section), 0)
         taken[name, section] = nth + 1
         candidates = inner[name].get(section, [])
@@ -329,7 +339,7 @@ class Origins:
                 return [(0, len(data), ("generated", f"modules/{path.name}", "-"))]
             elif re.search(r"\.ltrans\d+(?:\.ltrans)?\.o$", path.name):
                 return [(0, len(data), None)]  # GCC LTO: original object/symbol evidence handles these
-            elif path.name in self.parts:
+            elif part_name(str(path)) in self.parts:
                 return [(0, len(data), None)]  # a part's range its own map does not place: the same evidence
             else:
                 return [(0, len(data), ("other", f"unknown mapped input: {obj}", "-"))]

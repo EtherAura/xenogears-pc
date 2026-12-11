@@ -19,8 +19,6 @@
 
 /* The game's sound driver (src/main/sound.c, sequencer.c, sound_data.c). */
 extern s16 musicStatusFlag; /* bit 3: setSoundError has run */
-extern u8 opcodeSizes[0x80];
-extern u8 noteDeltaTimeTable[];
 void shutdownSoundSystem(void);
 s32 getPlayingSoundEffectMask(s32 id);
 void loadSequence(void* data);
@@ -452,84 +450,7 @@ void xgJbStatus(XgJbEngine* e, XgJbStatus* s) {
     leave(e);
 }
 
-/* ---- scores, read --------------------------------------------------------------------------------------- */
-
-static void addBank(int* banks, int* n, int max, int bank) {
-    for (int i = 0; i < *n && i < max; i++) {
-        if (banks[i] == bank) {
-            return;
-        }
-    }
-    if (*n < max) {
-        banks[*n] = bank;
-    }
-    (*n)++;
-}
-
-/* One track's events, from `at` to its end (op 0x90): the banks it switches
- * to. The operand sizes are the driver's own (opcodeSizes, op byte
- * included); a note is a velocity, a length-and-key byte and, for the
- * lengths the table has as 0, a byte of its own. */
-static void walkTrack(const uint8_t* d, int size, int at, int* banks, int* n, int max) {
-    int p = at;
-    for (int steps = 0; p < size && steps < 100000; steps++) {
-        int op = d[p];
-        if (op < 0x80) {
-            if (p + 1 >= size) {
-                return;
-            }
-            p += noteDeltaTimeTable[d[p + 1]] == 0 ? 3 : 2;
-            continue;
-        }
-        if (op == 0x90) {
-            return;
-        }
-        if ((op == 0xFC || op == 0xFE) && p + 1 < size) {
-            addBank(banks, n, max, d[p + 1]);
-        }
-        int len = opcodeSizes[op - 0x80];
-        p += len > 0 ? len : 1;
-    }
-}
-
-int xgJbScoreBanks(const uint8_t* d, int size, int* banks, int max) {
-    int n = 0;
-    if (size >= 0x24 && memcmp(d, "smds", 4) == 0) {
-        addBank(banks, &n, max, rd16(d + 0x16));
-        int tracks = d[0x14];
-        for (int t = 0; t < tracks && 0x22 + 2 * t + 2 <= size; t++) {
-            int at = rd16(d + 0x22 + 2 * t);
-            if (at != 0) {
-                walkTrack(d, size, at, banks, &n, max);
-            }
-        }
-    } else if (size >= 0x20 && memcmp(d, "seds", 4) == 0) {
-        addBank(banks, &n, max, rd16(d + 0x16));
-        int effects = rd16(d + 0x12);
-        for (int i = 0; i < effects * 2 && 0x20 + 2 * i + 2 <= size; i++) {
-            int at = rd16(d + 0x20 + 2 * i);
-            if (at != 0) {
-                walkTrack(d, size, at, banks, &n, max);
-            }
-        }
-    }
-    return n < max ? n : max;
-}
-
-int xgJbEffectBanks(const uint8_t* d, int size, int effect, int* banks, int max) {
-    int n = 0;
-    if (size < 0x20 || memcmp(d, "seds", 4) != 0 || effect < 0 || effect >= rd16(d + 0x12)) {
-        return 0;
-    }
-    addBank(banks, &n, max, rd16(d + 0x16));
-    for (int i = 0; i < 2 && 0x20 + 4 * effect + 2 * i + 2 <= size; i++) {
-        int at = rd16(d + 0x20 + 4 * effect + 2 * i);
-        if (at != 0) {
-            walkTrack(d, size, at, banks, &n, max);
-        }
-    }
-    return n < max ? n : max;
-}
+/* Scores read (xgJbScoreBanks, xgJbEffectBanks): jukebox_banks.c. */
 
 /* ---- CD audio ------------------------------------------------------------------------------------- */
 

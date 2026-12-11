@@ -75,10 +75,11 @@ static void harnessParse(void) {
     e = envText("XG_STATE_SLOT_LOAD");
     if (e != NULL) {
         unsigned long v, slot;
-        if (sscanf(e, "%lu:%lu", &v, &slot) == 2) {
+        int n = 0;
+        if (sscanf(e, "%lu:%lu%n", &v, &slot, &n) == 2 && e[n] == '\0') {
             harness.slotLoadAt = (uint32_t)v;
             harness.slotLoad = (int)slot;
-        } else if (sscanf(e, "%lu", &slot) == 1) {
+        } else if (sscanf(e, "%lu%n", &slot, &n) == 1 && e[n] == '\0') {
             harness.slotLoad = (int)slot;
         }
     }

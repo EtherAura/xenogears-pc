@@ -140,11 +140,12 @@ def depends_entries(depends: str) -> list[dict]:
     """Depends as written: each alternative's name and its constraint (never a resolved version)."""
     entries = []
     for group, text in enumerate(part.strip() for part in depends.split(",") if part.strip()):
-        for alternative in text.split("|"):
+        for position, alternative in enumerate(text.split("|")):
             m = re.fullmatch(r"\s*([a-z0-9][a-z0-9+.-]+)(?::\S+)?\s*(?:\((.+)\))?\s*", alternative)
             if not m:
                 raise AssetError(f"Depends entry {alternative.strip()!r} is not a Debian dependency")
-            entries.append({"name": m[1], "constraint": (m[2] or "").strip(), "group": group, "text": text})
+            entries.append({"name": m[1], "constraint": (m[2] or "").strip(),
+                            "group": group, "alternative": position, "text": text})
     return entries
 
 
@@ -239,7 +240,9 @@ def sbom(deb: Path, digest: str, control: dict[str, str], files: list[dict],
     deps = depends_entries(control.get("Depends", ""))
     for dep in deps:
         components.append({
-            "type": "library", "bom-ref": f"depends:{dep['group']}:{dep['name']}", "name": dep["name"],
+            "type": "library",
+            "bom-ref": f"depends:{dep['group']}:{dep['alternative']}:{dep['name']}",
+            "name": dep["name"],
             "scope": "required",
             "description": "a Debian Depends entry: a constraint the installing system resolves; "
                            "the version installed is not known here",

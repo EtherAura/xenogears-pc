@@ -22,6 +22,7 @@ enum {
 };
 
 void setupSkillMenuPage(u8 slot);
+void setupStatusMenuForCharacter3Sub2Sub1(s32 max, s32 x, s32 y, u8 compare, u8 hidden);
 
 GameState gameState;
 static MenuContext menu;
@@ -48,6 +49,11 @@ s32 itemListMaxPage;
 /* Blank layout and texture coordinates for the native character-name label. */
 s32 characterNameLabelX[3], characterNameLabelY[3];
 s32 infocardNameU[19], infocardNameV[19];
+/* Scratch and zero layout offsets for the native Status gauges. */
+s32 scaledStatsVar0, scaledStatsVar1, scaledStatsVar2, scaledStatsVar3, scaledStatsVar4;
+u8 scaledStatsVar5, scaledStatsVar6;
+s32 statusStatGaugePositionX, statusStatGaugePositionY;
+s32 statusStatValuePositionX, statusStatValuePositionY;
 
 static const char* scenario;
 static const u8* inputs;
@@ -188,6 +194,8 @@ s32 renderString(u8* text, u16* image, s16 width, s32 odd) {
 void LoadImage(RECT* rect, void* data) {}
 s32 DrawSync(s32 mode) { return 0; }
 void SetSemiTrans(void* poly, s32 enabled) {}
+void SetShadeTex(void* poly, s32 enabled) {}
+void SetPolyG4(void* poly) {}
 u16 GetTPage(s32 type, s32 blend, s32 x, s32 y) { return 0; }
 void initMemoryCardTransparentPoly(POLY_FT4* poly) {}
 void setupMenuPolyFT4(POLY_FT4* poly, u16 x, u16 y, u8 u, u8 v, u16 w, u16 h) {}
@@ -681,6 +689,52 @@ static int runItemQuantities(const char* name, const u8 ids[QUANTITY_CELLS],
     return 0;
 }
 
+static int runStatusGauges(const char* name, u8 compare) {
+    MenuContext_35C selected = { 0 };
+    MenuContext_360 equipment = { .m280_stats = { 20, 40, 30, 10, 10, 10, 80 } };
+    MenuContext_330 candidate = { .mB8_computedStats = { 40, 20, 30, 10, 10, 10, 100 } };
+    static const s16 baseWidths[2][3] = { { 25, 12, 19 }, { 12, 25, 19 } };
+    static const s16 compareWidths[] = { 12, 12, 0 };
+    static const s16 compareLeft[] = { 12, 13, 19 };
+    static const u8 compareLengths[] = { 3, 3, 0, 0, 0, 0 };
+    char rowDetail[80];
+
+    menu = (MenuContext){ .m308_oddOrEven = 1, .m330_itemData = &candidate,
+                          .m35C_selectedStats = &selected, .m360_equipment = &equipment };
+    selected.m32C0_EB0Length[6] = 7;
+    selected.m32CE_1770Length[6] = 8;
+    setupStatusMenuForCharacter3Sub2Sub1(0, 160, 112, compare, 1);
+    menu = (MenuContext){ 0 };
+
+    /* The hidden candidate value of 100 still sets the scale for both modes. */
+    for (size_t row = 0; row < 6; row++) {
+        snprintf(rowDetail, sizeof(rowDetail), "%s, row %zu", name, row);
+        scenario = rowDetail;
+        CHECK(selected.m32EA_rowEnabled[row] == 1);
+        CHECK(selected.m32CE_1770Length[row] == (compare ? compareLengths[row] : 0));
+        if (row < 3) {
+            const SVECTOR* base = selected.m3100_gaugeVertex[row];
+            CHECK(base[1].vx - base[0].vx == baseWidths[compare][row]);
+        }
+        const SVECTOR* delta = selected.m31E0_gaugeVertex[row];
+        if (compare && row < 3) {
+            CHECK(delta[0].vx == compareLeft[row]);
+            CHECK(delta[1].vx - delta[0].vx == compareWidths[row]);
+        }
+        if (!compare) {
+            for (size_t vertex = 0; vertex < 4; vertex++) {
+                CHECK(delta[vertex].vx == 0 && delta[vertex].vy == 0 && delta[vertex].vz == 0);
+            }
+        }
+    }
+    scenario = name;
+    CHECK(selected.m32EA_rowEnabled[6] == 0);
+    CHECK(selected.m32C0_EB0Length[6] == 7);
+    CHECK(selected.m32CE_1770Length[6] == 8);
+    CHECK(selected.m32F2_drawSecondGauge == compare);
+    return 0;
+}
+
 int main(void) {
     /* The last idle frame is cleanup. Exhaustion draws one extra loop frame. */
     static const u8 cancel[] = { DOWN, CANCEL, IDLE };
@@ -699,7 +753,8 @@ int main(void) {
                           (const u8[]){ 7, 42, 0 }, (const u8[]){ 1, 1, 0 }) ||
         runItemQuantities("Item quantities across a hole", (const u8[]){ 29, 0, 20 },
                           (const u8[]){ 7, 0, 42 }, (const u8[]){ 1, 0, 1 }) ||
-        runStatusSwitch()) {
+        runStatusSwitch() || runStatusGauges("Status compare gauges", 1) ||
+        runStatusGauges("Status base gauges", 0)) {
         return 1;
     }
     printf("menu item picker: %d checks passed\n", checks);

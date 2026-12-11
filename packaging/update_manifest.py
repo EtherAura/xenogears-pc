@@ -5,7 +5,7 @@
     python packaging/update_manifest.py make   --tag v<version> --assets DIR --out DIR [--updates off|on]
                                                [--date SECONDS] [--min VERSION]
     python packaging/update_manifest.py sign   --manifest FILE --key KEY.pem
-    python packaging/update_manifest.py verify --manifest FILE --pubkey HEX [--pubkey HEX ...]
+    python packaging/update_manifest.py verify --manifest FILE [--sig FILE] --pubkey HEX [--pubkey HEX ...]
     python packaging/update_manifest.py keygen --out KEY.pem
     python packaging/update_manifest.py public --key KEY.pem
 
@@ -55,6 +55,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -96,10 +97,20 @@ def assets_of(tag: str) -> list[tuple[str, str, str]]:
 
 def sidecar_agrees(path: Path, sha256: str) -> None:
     sidecar = path.with_name(path.name + ".sha256")
-    if not sidecar.exists():
+    try:
+        mode = sidecar.lstat().st_mode
+    except FileNotFoundError:
         return
+    except OSError as error:
+        raise ManifestError(f"cannot inspect {sidecar.name}: {error.strerror}; nothing written") from error
+    if not stat.S_ISREG(mode):
+        raise ManifestError(f"{sidecar.name} is not a regular file; nothing written")
+    try:
+        checksum = sidecar.read_text(errors="replace")
+    except OSError as error:
+        raise ManifestError(f"cannot read {sidecar.name}: {error.strerror}; nothing written") from error
     want = f"{sha256}  {path.name}\n"
-    if sidecar.read_text(errors="replace") != want:
+    if checksum != want:
         raise ManifestError(f"{sidecar.name} is not the SHA-256 of {path.name}; nothing written")
 
 
@@ -253,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tag", required=True)
     p.add_argument("--assets", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
-    p.add_argument("--updates", default="off")
+    p.add_argument("--updates", metavar="off|on", default="off", help="in-app update switch (default: %(default)s)")
     p.add_argument("--date", help="when it is made, in seconds since 1970 (default: now)")
     p.add_argument("--min", help="the lowest release that may install it (default: any)")
     for name in ("sign", "verify", "keygen", "public"):
@@ -264,7 +275,8 @@ def main(argv: list[str] | None = None) -> int:
         if name in ("sign", "public"):
             p.add_argument("--key", required=True, type=Path)
         if name == "verify":
-            p.add_argument("--sig", type=Path)
+            p.add_argument("--sig", type=Path, metavar="FILE",
+                           help="signature file (defaults to the adjacent <manifest>.sig file)")
             p.add_argument("--pubkey", action="append", required=True)
         if name == "keygen":
             p.add_argument("--out", required=True, type=Path)

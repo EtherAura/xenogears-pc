@@ -712,6 +712,22 @@ void main() {
     vec2 uvDx = dFdx(vUV), uvDy = dFdy(vUV);
     vec2 uvAt = vUV + shift * (uvDx + uvDy) + 0.5;
     vec3 colorAt = vColor + shift * (dFdx(vColor) + dFdy(vColor));
+#ifdef WIDE
+    // An immutable capture's 1x wide replay can carry exact Gouraud spans.
+    // Use the same integer colour sample as draw.frag on those pixels.
+    if ((vSample.w & 0x80000u) != 0u && vSample.z == 2u) {
+        uint first = vSample.y;
+        int row = q.y - int(pixels[first]);
+        if (row >= 0 && row < int(pixels[first + 1u])) {
+            uint r = first + 8u + uint(row) * 8u;
+            int k = q.x - int(pixels[r]);
+            if (k >= 0 && q.x <= int(pixels[r + 1u])) {
+                colorAt = vec3(ivec3(uvec3(pixels[r + 4u], pixels[r + 5u], pixels[r + 6u]) +
+                                    uint(k) * uvec3(pixels[first + 4u], pixels[first + 5u], pixels[first + 6u])) >> 16);
+            }
+        }
+    }
+#endif
     bool spanInside = true;
     if ((evolving || cachedCapture) && n == 1) {
         uint first = vSample.y;

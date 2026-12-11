@@ -13463,3 +13463,7 @@ msgstr "组织与术语"
 #: port/src/ui/gametext.cpp
 msgid "Gears and monsters"
 msgstr "机甲与怪物"
+
+#: port/src/ui/options.cpp
+msgid "Closes the gap in Fei's arm when he runs away from the camera."
+msgstr "修正飞背对镜头奔跑时右手与身体之间的缺口。"

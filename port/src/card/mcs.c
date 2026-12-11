@@ -277,6 +277,13 @@ int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size
         free(buf);
         return 0;
     }
+    /* cardFindFile reads '?' and '*' as a pattern: such a name would replace
+     * an unrelated save and leave a file every later lookup matches. */
+    if (strchr(name, '?') != NULL || strchr(name, '*') != NULL) {
+        say(err, errSize, "%s: refused, the save's name %s holds '?' or '*'", path, name);
+        free(buf);
+        return 0;
+    }
     /* A Xenogears save whose fields would index past the game's tables
      * (savecheck.h). */
     char why[300];

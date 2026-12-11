@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """datacheck.py's section compare and exit status, on synthetic bytes: no disc, no toolchain."""
 import contextlib
+import errno
 import io
 from pathlib import Path
 import struct
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -58,6 +61,15 @@ class CompareSection(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("unresolved nowhere", lines[1])
 
+    def test_unresolved_symbol_fails_with_identical_words(self):
+        data = words(0)
+        rels = {0: ("R_MIPS_32", "nowhere")}
+        ok, lines = datacheck.compare_section(".data", BASE, data, rels, {}, {}, data, 0,
+                                              verbose=False)
+        self.assertFalse(ok)
+        self.assertIn("unresolved relocations: 1", lines[0])
+        self.assertIn("unresolved nowhere", lines[1])
+
     def test_empty_section_is_an_error(self):
         # objcopy --only-section of a name the object lacks (e.g. .rdata) yields b""
         with self.assertRaises(datacheck.SectionError):
@@ -101,19 +113,73 @@ class Main(unittest.TestCase):
     VRAM = 0x80010000
     RETAIL = words(1, 2, 3, 4)
 
-    def run_main(self, argv, sections, retail=None, header=0):
-        """main(argv) with the compile, readelf, objcopy and disc steps replaced by `sections`."""
+    def assert_retail_load_error(self, version, module, error, diagnostic):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(datacheck.trymatch, "build_settings", return_value={}), \
+             mock.patch.object(datacheck.trymatch, "retail_image", side_effect=error), \
+             mock.patch.object(datacheck.trymatch, "symbol_table", return_value={}), \
+             mock.patch.object(datacheck.trymatch, "compile_c") as compile_c, \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = datacheck.main([version, module, "synthetic.c", "--sec", ".data=0x80010000"])
+        self.assertEqual(status, 2)
+        self.assertEqual(err.getvalue(), f"datacheck: error: {diagnostic}\n")
+        self.assertNotIn("Traceback", err.getvalue())
+        self.assertEqual(out.getvalue(), "")
+        compile_c.assert_not_called()
+
+    def test_unknown_version_is_a_loader_error(self):
+        path = "config/unknown/disc.yaml"
+        error = FileNotFoundError(errno.ENOENT, "No such file or directory", path)
+        self.assert_retail_load_error("unknown", "main", error,
+                                      f"[Errno 2] No such file or directory: {path!r}")
+
+    def test_unknown_module_is_a_loader_error(self):
+        diagnostic = "Unknown module 'unknown' for version 'us'"
+        self.assert_retail_load_error("us", "unknown", ValueError(diagnostic), diagnostic)
+
+    def test_missing_extracted_image_is_a_loader_error(self):
+        path = "disc/jp/main.exe"
+        error = FileNotFoundError(errno.ENOENT, "No such file or directory", path)
+        self.assert_retail_load_error("jp", "main", error,
+                                      f"[Errno 2] No such file or directory: {path!r}")
+
+    def run_main(self, argv, sections=None, retail=None, header=0):
+        """Run main with synthetic inputs and optional pre-extracted sections."""
         out, err = io.StringIO(), io.StringIO()
         image = (self.RETAIL if retail is None else retail, self.VRAM, header)
+        extraction = contextlib.nullcontext()
+        if sections is not None:
+            extraction = mock.patch.object(datacheck, "object_section",
+                                           side_effect=lambda obj, sec, work: sections.get(sec, b""))
         with mock.patch.object(datacheck.trymatch, "compile_c", return_value=Path("obj.o")), \
              mock.patch.object(datacheck.trymatch, "symbol_table", return_value={}), \
              mock.patch.object(datacheck, "run", return_value=""), \
              mock.patch.object(datacheck, "retail_image", return_value=image), \
-             mock.patch.object(datacheck, "object_section",
-                               side_effect=lambda obj, sec, work: sections.get(sec, b"")), \
+             extraction, \
              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = datacheck.main(["us", "main", "synthetic.c", *argv])
         return status, out.getvalue(), err.getvalue()
+
+    def assert_objcopy_failure(self, output):
+        def objcopy(cmd):
+            if output is not None:
+                Path(cmd[-1]).write_bytes(output)
+            return subprocess.CompletedProcess(cmd, 1)
+
+        with mock.patch.object(datacheck.subprocess, "run", side_effect=objcopy) as run, \
+             mock.patch.object(datacheck, "compare_section") as compare:
+            status, out, err = self.run_main(["--sec", ".data=0x80010000"])
+        run.assert_called_once()
+        compare.assert_not_called()
+        self.assertEqual(status, 1)
+        self.assertIn(".data: objcopy failed during extraction", err)
+        self.assertNotIn("ALL OK", out)
+
+    def test_objcopy_failure_without_output(self):
+        self.assert_objcopy_failure(None)
+
+    def test_objcopy_failure_with_matching_partial_output(self):
+        self.assert_objcopy_failure(words(1, 2))
 
     def test_matching_section_is_status_0(self):
         status, out, _ = self.run_main(["--sec", ".data=0x80010004"], {".data": words(2, 3)})
@@ -121,9 +187,27 @@ class Main(unittest.TestCase):
         self.assertIn(": OK", out)
         self.assertTrue(out.endswith("ALL OK\n"))
 
+    def test_symbol_override_resolves_relocation(self):
+        relocs = {0: ("R_MIPS_32", "some_table")}
+        with mock.patch.object(datacheck, "section_relocs", return_value=relocs):
+            status, out, err = self.run_main(
+                ["--sec", ".data=0x80010004", "--sym", "some_table=0x80020000"],
+                {".data": words(4)}, retail=words(1, 0x80020004))
+        self.assertEqual(status, 0, err)
+        self.assertTrue(out.endswith("ALL OK\n"))
+
     def test_mismatching_section_is_nonzero(self):
         status, out, _ = self.run_main(["--sec", ".data=0x80010004"], {".data": words(2, 9)})
         self.assertNotEqual(status, 0)
+        self.assertTrue(out.endswith("MISMATCH\n"))
+
+    def test_unresolved_relocation_is_nonzero(self):
+        relocs = {0: ("R_MIPS_32", "nowhere")}
+        with mock.patch.object(datacheck, "section_relocs", return_value=relocs):
+            status, out, _ = self.run_main(["--sec", ".data=0x80010000"],
+                                           {".data": words(0)}, retail=words(0))
+        self.assertEqual(status, 1)
+        self.assertIn("unresolved nowhere", out)
         self.assertTrue(out.endswith("MISMATCH\n"))
 
     def test_absent_section_is_an_error(self):
@@ -169,6 +253,15 @@ class Main(unittest.TestCase):
         self.assertNotEqual(status, 0)
         self.assertIn("outside the module image", err)
 
+    def test_retail_shorter_than_header_is_an_error(self):
+        status, out, err = self.run_main(["--sec", ".data=0x80010000"], {".data": words(1)},
+                                         retail=b"\xee" * 0x10, header=0x800)
+        self.assertEqual(status, 1)
+        self.assertIn("outside the module image", err)
+        self.assertTrue(out.endswith("MISMATCH\n"))
+        self.assertNotIn("==", out)
+        self.assertNotIn("retail", out)
+
     def test_in_range_with_header_compares_right_bytes(self):
         retail = b"\xee" * 0x800 + self.RETAIL
         status, out, err = self.run_main(["--sec", ".data=0x80010008"], {".data": words(3, 4)},
@@ -188,6 +281,44 @@ class Main(unittest.TestCase):
             datacheck.main(["us", "main", "nonexistent_source.c"])
         self.assertNotEqual(cm.exception.code, 0)
         self.assertIn("--sec", err.getvalue())
+
+    def test_malformed_address_pairs_are_usage_errors(self):
+        for option, name, args in (("--sec", ".data", []),
+                                   ("--sym", "some_table", ["--sec", ".data=0x80010000"])):
+            for value in (name, f"{name}=0x80010000=0", "=0x80010000",
+                          f"{name}=0xZZ", f"{name}="):
+                with self.subTest(option=option, value=value):
+                    err = io.StringIO()
+                    with mock.patch.object(datacheck.trymatch, "build_settings",
+                                           side_effect=AssertionError("setup ran")) as build_settings, \
+                         mock.patch.object(datacheck, "retail_image") as retail_image, \
+                         contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                        datacheck.main(["us", "main", "synthetic.c", *args, option, value])
+                    self.assertEqual(cm.exception.code, 2)
+                    self.assertIn("usage:", err.getvalue())
+                    self.assertIn(f"argument {option}:", err.getvalue())
+                    self.assertIn(repr(value), err.getvalue())
+                    self.assertNotIn("Traceback", err.getvalue())
+                    build_settings.assert_not_called()
+                    retail_image.assert_not_called()
+
+
+class ObjectSection(unittest.TestCase):
+    def test_successful_extraction(self):
+        data = words(1, 2)
+        for output in (data, b"", None):
+            with self.subTest(output=output), tempfile.TemporaryDirectory() as work:
+                work = Path(work)
+
+                def objcopy(cmd):
+                    if output is not None:
+                        Path(cmd[-1]).write_bytes(output)
+                    return subprocess.CompletedProcess(cmd, 0)
+
+                with mock.patch.object(datacheck.subprocess, "run", side_effect=objcopy):
+                    self.assertEqual(datacheck.object_section(Path("obj.o"), ".data", work),
+                                     output or b"")
+                self.assertFalse((work / "s.bin").exists())
 
 
 if __name__ == "__main__":

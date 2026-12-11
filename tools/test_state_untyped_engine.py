@@ -17,7 +17,7 @@ import state_untyped as su
 
 class EngineSelectionTest(TestCase):
     def setUp(self):
-        temp = TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 

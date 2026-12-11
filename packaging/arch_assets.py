@@ -156,7 +156,11 @@ def make_pkgbuild(tag: str, checksum: Path, out_dir: Path, tarball: Path | None 
         check_tarball(tarball, version, digest)
     if not template.is_file():
         raise AssetError(f"{template}: no template")
-    text = render(template.read_text(encoding="utf-8"), version, digest)
+    try:
+        template_text = template.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise AssetError(f"{template}: not UTF-8 ({error})") from error
+    text = render(template_text, version, digest)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / "PKGBUILD"

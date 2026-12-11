@@ -542,6 +542,22 @@ static int interpolationSealReplay(const InterpFrame* f, HiVertex* v, int count,
     return n;
 }
 
+/* At an integral 1x pose, use the same fixed-point Gouraud sampler as the
+ * live wide raster. Varying interpolation can land on either side of a
+ * colour rounding boundary across devices. Fractional poses keep their
+ * existing subpixel shading. */
+static int frozenWideColorSpans(const InterpFrame* f, const HiVertex* v) {
+    if (!f->wide || vk.interpolationN != 1 || !(v[0].mode & DRAW_GOURAUD) ||
+        (v[0].sample[3] & (INTERP_SAMPLE_CAPTURE | INTERP_SAMPLE_EVOLVING)) != INTERP_SAMPLE_CAPTURE)
+        return 0;
+    for (int i = 0; i < 3; i++) {
+        const HiVertex* p = &v[i];
+        if (p->w != 1.0f || p->x != floorf(p->x) || p->y != floorf(p->y) ||
+            p->r != floorf(p->r) || p->g != floorf(p->g) || p->b != floorf(p->b)) return 0;
+    }
+    return 1;
+}
+
 int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc, int sample) {
     if (!interpolationEnabled()) return 0;
     int before, after; double alpha;
@@ -665,13 +681,17 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                 vk.interpolationVertices[i].sample[3] |= INTERP_SAMPLE_UNCACHED|INTERP_SAMPLE_STEP_SOURCE;
         for (int i = 0; i < count; i += 3) {
             HiVertex* v = &vk.interpolationVertices[i];
-            if (!(v->sample[3] & (INTERP_SAMPLE_EVOLVING|INTERP_SAMPLE_NATIVE_CACHE))) continue;
+            int exactColor = frozenWideColorSpans(f, v);
+            if (!exactColor && !(v->sample[3] & (INTERP_SAMPLE_EVOLVING|INTERP_SAMPLE_NATIVE_CACHE))) continue;
             int32_t rows[8+8*VRAM_H]; VRect box;
             int ints = gp0InterpolationSpans(v,rows,&box);
             if ((size_t)(spanCount+ints+f->pixelCount)*4 > SPAN_BYTES) {
                 interpolationReport("native","replay-span-capacity",vblank,alpha); return 0;
             }
-            for (int k = 0; k < 3; k++) { v[k].sample[1] = spanCount; v[k].sample[2] = ints != 0; }
+            for (int k = 0; k < 3; k++) {
+                v[k].sample[1] = spanCount;
+                v[k].sample[2] = ints ? (exactColor ? INTERP_SPAN_COLOR : 1u) : 0u;
+            }
             if (ints) memcpy(vk.interpolationSpans+spanCount,rows,(size_t)ints*4);
             spanCount += ints;
         }
@@ -741,7 +761,8 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                     }
                 }
             }
-            else if (v->sample[3]&(INTERP_SAMPLE_EVOLVING|INTERP_SAMPLE_NATIVE_CACHE)) v->sample[1] += base+f->pixelCount;
+            else if ((v->sample[3] & (INTERP_SAMPLE_EVOLVING | INTERP_SAMPLE_NATIVE_CACHE)) ||
+                     v->sample[2] == INTERP_SPAN_COLOR) v->sample[1] += base + f->pixelCount;
         }
         memcpy(ctx->vertices.map+ctx->vertexUsed,vk.interpolationVertices,vb);
         VkDeviceSize offset = ctx->vertexUsed;

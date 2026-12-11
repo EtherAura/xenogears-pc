@@ -13635,3 +13635,7 @@ msgstr "ギア・モンスター"
 #: port/src/ui/gametext.cpp
 msgid "Groups and terms"
 msgstr "グループ・用語"
+
+#: port/src/ui/options.cpp
+msgid "Closes the gap in Fei's arm when he runs away from the camera."
+msgstr "フェイが画面の奥に向かって走るとき、右うでが途切れる表示を修正します。"

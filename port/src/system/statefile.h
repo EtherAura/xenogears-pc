@@ -180,7 +180,8 @@ typedef struct {
     int trusted;
     struct StateFileImageParts* parts;
 } StateFileImage;
-/* 0 with why ("there is no such file", "it is no save state of this format", ...). */
+/* 0 with why ("there is no such file" for ENOENT, "the file cannot be read" for
+ * other open failures, "it is no save state of this format", ...). */
 int stateFileImageRead(const char* path, StateFileImage* f, char* why, size_t whySize);
 /* The body of its state (exact 0) or of the moment (exact 1), as stateFileRead gives it. */
 int stateFileImageBody(const StateFileImage* f, int exact, StateHeader* h, uint8_t** body, char* why,

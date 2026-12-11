@@ -22,6 +22,7 @@
 #include <SDL3/SDL.h>
 #ifndef _WIN32
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #include "system/statecodec.h"
@@ -469,6 +470,54 @@ static void exactChecks(const char* path, const StateHeader* h, const uint8_t* t
         CHECK(memcmp(file + macAt, "XGMAC\0\0", 8) == 0 && le32(file + 256 + tp - 8) == 56);
         CHECK(memcmp(file + macAt - le32(file + macAt - 8), "XGEXACT", 8) == 0);
 
+        /* Damage the first packed block's size while keeping the exact section readable. */
+        enum { EXACT_HEAD = 24, EXACT_FOOT = 8, HEADER_SIZE = 256, THUMB_PACKED_OFFSET = 216,
+               BLOCK_HEADER_SIZE = 8 };
+        size_t exactSize = le32(file + macAt - 8);
+        CHECK(exactSize <= macAt && exactSize >= EXACT_HEAD + HEADER_SIZE + BLOCK_HEADER_SIZE + EXACT_FOOT);
+        if (exactSize <= macAt && exactSize >= EXACT_HEAD + HEADER_SIZE + BLOCK_HEADER_SIZE + EXACT_FOOT) {
+            size_t exactHeaderAt = macAt - exactSize + EXACT_HEAD;
+            size_t exactTp = le32(file + exactHeaderAt + THUMB_PACKED_OFFSET);
+            size_t afterHeader = exactSize - EXACT_HEAD - HEADER_SIZE - EXACT_FOOT;
+            CHECK(exactTp <= afterHeader - BLOCK_HEADER_SIZE);
+            if (exactTp <= afterHeader - BLOCK_HEADER_SIZE) {
+                size_t blockAt = exactHeaderAt + HEADER_SIZE + exactTp;
+                uint8_t* bad = malloc(size);
+                CHECK(bad != NULL);
+                if (bad != NULL) {
+                    memcpy(bad, file, size);
+                    memset(bad + blockAt + 4, 0xFF, 4); /* packed size larger than the raw size */
+                    put(path, bad, size);
+                    free(bad);
+
+                    uint8_t sentinel;
+                    read = stateFileImageRead(path, &image, why, sizeof why);
+                    CHECK(read);
+                    if (read) {
+                        CHECK(image.hasExact);
+                        back = &sentinel;
+                        CHECK(!stateFileImageBody(&image, 1, &e, &back, why, sizeof why) && back == NULL);
+                        if (back != &sentinel) free(back);
+                        back = NULL;
+                        CHECK(stateFileImageBody(&image, 0, &r, &back, why, sizeof why) && back != NULL &&
+                              r.bodySize == h->bodySize && memcmp(back, body, (size_t)h->bodySize) == 0);
+                        free(back);
+                        stateFileImageFree(&image);
+                    }
+
+                    CHECK(stateFileReadExactHeader(path, &e));
+                    back = &sentinel;
+                    CHECK(!stateFileReadExact(path, &e, &back, why, sizeof why) && back == NULL);
+                    if (back != &sentinel) free(back);
+                    back = NULL;
+                    CHECK(stateFileRead(path, &r, &back, why, sizeof why) && back != NULL &&
+                          r.bodySize == h->bodySize && memcmp(back, body, (size_t)h->bodySize) == 0);
+                    free(back);
+                    put(path, file, size);
+                }
+            }
+        }
+
         /* The section's size damaged: no moment and no picture, the safe point's state as before. */
         file[macAt - 8] ^= 0x40;
         put(path, file, size);
@@ -750,6 +799,24 @@ int main(int argc, char** argv) {
         stateFileImageFree(&image);
         CHECK(stateFileTrusted(absent) == 0);
     }
+
+#ifndef _WIN32
+    {
+        char loop[1100], why[256] = "image not read";
+        snprintf(loop, sizeof loop, "%s-loop.xgs", base);
+        /* Symlink targets are relative to the directory containing the link. */
+        const char* slash = strrchr(loop, '/');
+        int linked = symlink(slash != NULL ? slash + 1 : loop, loop);
+        CHECK(linked == 0);
+        if (linked == 0) {
+            StateFileImage image;
+            CHECK(stateFileImageRead(loop, &image, why, sizeof why) == 0);
+            CHECK(strcmp(why, "the file cannot be read") == 0);
+            stateFileImageFree(&image);
+            CHECK(unlink(loop) == 0);
+        }
+    }
+#endif
 
     static uint8_t thumb[THUMB_W * THUMB_H * 3], body[BODY_SIZE];
     for (size_t i = 0; i < sizeof thumb; i++) thumb[i] = (uint8_t)(i * 29 + 3);

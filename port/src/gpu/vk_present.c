@@ -15,6 +15,7 @@
 #define presentVertSpv xgSpv_present_vert
 #include "present.frag.spv.h"
 #define presentFragSpv xgSpv_present_frag
+#include "present_o0.frag.spv.h"
 #include "present_picture.frag.spv.h"
 #define presentPictureFragSpv xgSpv_present_picture_frag
 #include "present_nearest.frag.spv.h"
@@ -881,6 +882,35 @@ static void checkHdrOutput(void) {
     vk.hdrHeadroom = headroom;
 }
 
+static VkPipeline tryPresentPipeline(VkFormat format, int unoptimised, VkResult* result) {
+    Making before = makingBegin(VK_FAIL_PRESENT, 1);
+    const uint32_t* frag = unoptimised ? xgSpv_present_o0_frag : presentFragSpv;
+    size_t fragSize = unoptimised ? sizeof(xgSpv_present_o0_frag) : sizeof(presentFragSpv);
+    VkPipeline pipeline = createPipeline(presentVertSpv, sizeof(presentVertSpv), frag, fragSize, 0, format);
+    *result = makingRefused();
+    makingEnd(before);
+    return pipeline;
+}
+
+/* Some drivers refuse the optimised presentation shader. Retry the same
+ * source without SPIR-V optimisation before giving up on the display. */
+static VkPipeline createPresentPipeline(VkFormat format) {
+    int unoptimised = vk.presentUnoptimised || envFlag("XG_VK_PRESENT_O0");
+    VkResult refused;
+    VkPipeline pipeline = tryPresentPipeline(format, unoptimised, &refused);
+    if (pipeline == VK_NULL_HANDLE && !unoptimised) {
+        gpuLog("vulkan: presentation pipeline failed (%d); trying the unoptimised shader", (int)refused);
+        unoptimised = 1;
+        pipeline = tryPresentPipeline(format, unoptimised, &refused);
+    }
+    if (pipeline == VK_NULL_HANDLE) setupFatal("the presentation pipeline", refused);
+    if (unoptimised && !vk.presentUnoptimised) {
+        vk.presentUnoptimised = 1;
+        gpuLog("vulkan: using the unoptimised presentation shader");
+    }
+    return pipeline;
+}
+
 int createSwapchain(void) {
     checkHdrOutput();
     VkSurfaceCapabilitiesKHR caps;
@@ -1099,12 +1129,7 @@ int createSwapchain(void) {
         if (vk.presentPipeline != VK_NULL_HANDLE) {
             vkDestroyPipeline(vk.device, vk.presentPipeline, NULL);
         }
-        Making before = makingBegin(VK_FAIL_PRESENT, 1);
-        vk.presentPipeline = createPipeline(presentVertSpv, sizeof(presentVertSpv), presentFragSpv,
-                                            sizeof(presentFragSpv), 0, composeFormat);
-        VkResult refused = makingRefused();
-        makingEnd(before);
-        if (vk.presentPipeline == VK_NULL_HANDLE) setupFatal("the presentation pipeline", refused);
+        vk.presentPipeline = createPresentPipeline(composeFormat);
         vk.presentFormat = composeFormat;
     }
     vk.swapchainFormat = format.format;
@@ -1379,8 +1404,7 @@ static int ensureDumpTarget(int w, int h) {
         !tryHostBufferMemory(&vk.dumpBuffer, (VkDeviceSize)w * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1, 1))
         goto failed;
     if (vk.dumpPipeline == VK_NULL_HANDLE) {
-        vk.dumpPipeline =
-            createPipeline(presentVertSpv, sizeof(presentVertSpv), presentFragSpv, sizeof(presentFragSpv), 0, format);
+        vk.dumpPipeline = createPresentPipeline(format);
     }
     vk.dumpW = w;
     vk.dumpH = h;
@@ -1936,8 +1960,7 @@ static int recordChainPicture(VkCommandBuffer cmd, const PresentConstants* pc, i
         return 0;
     }
     if (vk.chainPicturePipeline == VK_NULL_HANDLE) {
-        vk.chainPicturePipeline = createPipeline(presentVertSpv, sizeof(presentVertSpv), presentFragSpv,
-                                                 sizeof(presentFragSpv), 0, VK_FORMAT_R8G8B8A8_UNORM);
+        vk.chainPicturePipeline = createPresentPipeline(VK_FORMAT_R8G8B8A8_UNORM);
     }
     PresentConstants q = *pc;
     q.dest[0] = q.dest[1] = q.clip[0] = q.clip[1] = 0;

@@ -1,6 +1,7 @@
 // Exercise the production Search page without a GPU.
 #include "../options.cpp"
 #include "imgui_impl_sdl3.h"
+#include "system/speedup.h"
 #include <optional>
 
 extern "C" void startKernel() { abort(); } // The fixture never starts the game.
@@ -357,6 +358,27 @@ void checkSearch() {
         expect(pcGameplayOriginalBugFixes() == 0, "Original-game bug fixes reset disables gameplay fixes");
     }
 
+    constexpr char speedupKey[] = "speedup";
+    frame(SEARCH, speedupKey);
+    const auto* speedupRow = opt::entryFor(GAMEPLAY, "", "Speed", "Speedup");
+    expect(speedupRow && speedupRow->keys == speedupKey && matched(GAMEPLAY, "Speed", "Speedup"),
+           "ordinary index: speedup -> Gameplay > Speed > Speedup");
+    const auto* speedup = opt::findSpec(speedupKey);
+    expect(speedup && speedup->get && speedup->set, "Speedup has spec callbacks");
+    if (speedup && speedup->get && speedup->set) {
+        expect(speedup->count == 2 && speedup->show(0) == "Off" && speedup->show(1) == "On",
+               "Speedup offers exactly Off and On");
+        expect(speedup->showNow() == "Off", "Speedup starts Off");
+        expect(speedup->showDefault() == "Off", "Speedup defaults to Off");
+        speedup->set(speedup->arg, 1);
+        expect(speedup->showNow() == "On", "Speedup spec reads On after enabling");
+        expect(speedupEnabled() != 0, "Speedup spec setter enables gameplay speedup");
+        opt::reset(speedupKey);
+        expect(speedup->showNow() == "Off", "Speedup spec reads Off after reset");
+        expect(speedupEnabled() == 0, "Speedup reset disables gameplay speedup");
+        settingsUnset(speedupKey); // Restore the fixture's unset setting after checking reset.
+    }
+
 #ifdef XG_UI_SEARCH_SHADER_PROBE
     const int unavailableEdits = visibleShaderEdits(0);
     const int availableEdits = visibleShaderEdits(1);
@@ -430,6 +452,7 @@ void checkSearch() {
 int main(int argc, char** argv) {
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_SETTINGS", "none", true);
     SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_ORIGINAL_BUG_FIXES");
+    SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_SPEEDUP");
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_PACK_DIR", "none", true);
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();

@@ -39,11 +39,47 @@
 # ---- run by tools/tool_tests.py (the gate tool-tests) ------------------------------------------------------
 
 [[test]]
+file = "test_add_c_file.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_geometrycheck.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_psyq_sigs.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_argorder.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_splice.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_split_c.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_datacheck.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_scratchpadcheck.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_declcheck.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_hostcheck.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_trymatch.py"
 run = "tool-tests"
 
 [[test]]
@@ -73,6 +109,10 @@ needs = ["cc"]
 
 [[test]]
 file = "test_gates_sh.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_tailcheck.py"
 run = "tool-tests"
 
 [[test]]
@@ -151,6 +191,10 @@ run = "tool-tests"
 ci = true
 
 [[test]]
+file = "test_modsig.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_pc_link_asmfree_metadata.py"
 run = "tool-tests"
 ci = true
@@ -185,6 +229,10 @@ run = "tool-tests"
 
 [[test]]
 file = "test_statecheck_engine.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_check_both_engines.py"
 run = "tool-tests"
 
 [[test]]
@@ -344,6 +392,7 @@ file = "test_deb_four_part.py"
 run = "tool-tests"
 # The fixture also invokes CMake with the Ninja generator.
 needs = ["cc"]
+private = true
 
 [[test]]
 file = "test_release_version.py"

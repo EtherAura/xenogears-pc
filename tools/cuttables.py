@@ -16,7 +16,7 @@ scalars of a basic type whose address the C takes (`&name`, used as a table:
 worldmap mode 18's script D_8009AC60 was one) when the data runs past the
 scalar to the next label (the PC gives a scalar only its own size). Declare the table's real extent
 (`extern T name[N];`), or its size where the label is a real end, and the
-line goes away. Exit status 1 when anything is listed.
+line goes away. Exit status 1 when anything is listed or no data sections are available.
 """
 from __future__ import annotations
 
@@ -88,7 +88,9 @@ def main() -> int:
         return 1
 
     found = []
+    section_count = 0
     for module, f, labels in sections(args.ver):
+        section_count += 1
         for i, (name, addr) in enumerate(labels):
             if i + 1 >= len(labels) or name in sized:
                 continue
@@ -104,6 +106,10 @@ def main() -> int:
                 continue
             used = next(((n, a) for n, a in labels[i + 2:] if n in words), None)
             found.append((module, name, addr, nxt, naddr - addr, used, where))
+    if section_count == 0:
+        print(f"cuttables-{args.ver}: no data section files in asm/{args.ver} (run tools/configure.py)")
+        return 1
+
     for module, name, addr, nxt, size, used, where in found:
         tail = f", next used {used[0]} at +0x{used[1] - addr:X}" if used else ""
         print(f"{module} {name} 0x{addr:08X}: cut at {nxt} (+0x{size:X}){tail}; {', '.join(where)}")

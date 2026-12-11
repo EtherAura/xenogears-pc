@@ -54,9 +54,14 @@ def module_count(tree, region):
         raise InputError(f"config/{region}/disc.yaml lists a module twice")
     folder = tree / "disc" / region
     have = {p.name for p in folder.iterdir()} if folder.is_dir() else set()
-    if have != want or any((folder / n).is_symlink() or not (folder / n).is_file()
-                           or (folder / n).stat().st_size == 0 for n in want):
-        raise InputError(f"extraction incomplete or unexpected: missing {sorted(want - have)}, extra {sorted(have - want)}")
+    invalid = []
+    for name in sorted(want & have):
+        path = folder / name
+        if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+            invalid.append(name)
+    if have != want or invalid:
+        raise InputError(f"extraction incomplete or unexpected: missing {sorted(want - have)}, "
+                         f"extra {sorted(have - want)}, invalid {invalid}")
     return len(want)
 
 

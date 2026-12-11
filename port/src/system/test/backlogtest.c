@@ -195,6 +195,33 @@ int main(void) {
     CHECK(backlogGet(0, &first) && newest(&last) && last.serial - first.serial == BACKLOG_ENTRIES - 1);
     CHECK(!backlogGet(BACKLOG_ENTRIES, &e) && !backlogGet(-1, &e));
 
+    /* Retained captions in chronological order, before and after wrap. */
+    backlogClear();
+    char caption[16];
+    for (int i = 0; i < BACKLOG_ENTRIES; i++) {
+        snprintf(caption, sizeof caption, "c%03d", i);
+        backlogCaption(caption);
+    }
+    CHECK(backlogCount() == BACKLOG_ENTRIES);
+    uint32_t firstSerial = 0;
+    for (int i = 0; i < BACKLOG_ENTRIES; i++) {
+        snprintf(caption, sizeof caption, "c%03d", i);
+        CHECK(backlogGet(i, &e) && e.kind == BACKLOG_MOVIE && e.pixels == NULL);
+        CHECK(e.text != NULL && strcmp(e.text, caption) == 0);
+        if (i == 0) firstSerial = e.serial;
+        else CHECK(e.serial == firstSerial + (uint32_t)i);
+    }
+
+    snprintf(caption, sizeof caption, "c%03d", BACKLOG_ENTRIES);
+    backlogCaption(caption);
+    CHECK(backlogCount() == BACKLOG_ENTRIES);
+    for (int i = 0; i < BACKLOG_ENTRIES; i++) {
+        snprintf(caption, sizeof caption, "c%03d", i + 1);
+        CHECK(backlogGet(i, &e) && e.kind == BACKLOG_MOVIE && e.pixels == NULL);
+        CHECK(e.text != NULL && strcmp(e.text, caption) == 0);
+        CHECK(e.serial == firstSerial + (uint32_t)i + 1);
+    }
+
     /* The controls. */
     backlogPad(0);
     backlogPad(0x0100); /* Select */

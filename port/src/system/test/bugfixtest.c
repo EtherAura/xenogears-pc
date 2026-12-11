@@ -43,7 +43,7 @@ void computeGearStatusStats(MenuContext_330*, u8);
 static MenuContext_330 context;
 static MenuGearAccessory accessories[4];
 static MenuGearFrame frame;
-static MenuGearEngine engine;
+static MenuGearEngine engines[2];
 static MenuGearArmor armor;
 static MenuGearWeapon weapon;
 static MenuSaveGame nativeSave, fixedSave, loadedSave;
@@ -53,6 +53,321 @@ static int checks;
 
 #ifndef _WIN32
 void computeShopPreviewStats(MenuContext_330*, u8);
+void refuelGearShopGear(void);
+void completeGearShopPurchase(u32 gold);
+u8 isNewerGearPart(s32 idx);
+u8 gearShopGearId;
+
+static struct {
+    int promptCalls, totalCalls;
+    struct {
+        u8 message, selector, mode;
+    } prompts[2];
+    u8 answers[2];
+    u32 total;
+    u8 totalMode;
+} refuelUi;
+
+u8 gearShopTest_askYesNoQuestion(u8 message, u8 selector, u8 mode) {
+    int prompt = refuelUi.promptCalls++;
+    if (prompt >= 2) {
+        return 0;
+    }
+    refuelUi.prompts[prompt].message = message;
+    refuelUi.prompts[prompt].selector = selector;
+    refuelUi.prompts[prompt].mode = mode;
+    return refuelUi.answers[prompt];
+}
+
+void gearShopTest_setupShopTotalNumber(u32 total, u8 mode) {
+    ++refuelUi.totalCalls;
+    refuelUi.total = total;
+    refuelUi.totalMode = mode;
+}
+
+void gearShopTest_iniMenuContext364And380(u8 index, u16 x, u16 y, u16 width, u16 height,
+                                        u8 animate, u8 transformDisabled, s32 arg7, u8 arg8) {}
+void setupGearShopGoldNumber(u32 gold) {}
+void gearShopTest_menuDraw(void) {}
+void gearShopTest_setupDraw428(u8 mode) {}
+void gearShopTest_disableDraw428(void) {}
+void gearShopTest_processLoadSaveMenuSub7Sub0(u8 index) {}
+void gearShopTest_playMenuSoundEffect(u8 sfx) {}
+
+static int testGearShopRefuel(void) {
+    const struct {
+        int initialFuel, initialHp, initialGold;
+        u8 answers[2];
+        int promptCalls;
+        u8 messages[2], promptMode;
+        int totalCalls;
+        u32 total;
+        int finalFuel, finalHp, finalGold;
+    } cases[] = {
+        /* Initial state, answers, prompts, quote, final state. */
+        {1000, 5000, 37, {0},    1, {0xB8},       0, 0,  0, 1000, 5000, 37},
+        {1000, 4500, 37, {1},    1, {0xB5},       1, 1, 10, 1000, 5000, 37},
+        {1000, 4500, 37, {0},    1, {0xB5},       1, 1, 10, 1000, 4500, 37},
+        { 650, 4500, 30, {1},    1, {0xA6},       1, 1, 30, 1000, 5000,  0},
+        { 650, 4500, 27, {1, 1}, 2, {0xA6, 0xA9}, 1, 1, 30,  850, 5000,  7},
+        { 650, 4500, 27, {1, 0}, 2, {0xA6, 0xA9}, 1, 1, 30,  650, 4500, 27},
+        { 650, 4500,  0, {1, 1}, 2, {0xA6, 0xA9}, 1, 1, 30,  650, 4500,  0},
+        { 975, 4500, 10, {1},    1, {0xA6},       1, 1, 10, 1000, 5000,  0},
+    };
+    GameState savedState = gameState;
+    MenuContext* savedMenu = gMenuContext;
+    u8 savedGearId = gearShopGearId;
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        MenuContext_33C drawFlags = {0};
+        MenuContext fixture = { .m33C_drawFlags = &drawFlags };
+        gMenuContext = &fixture;
+        gearShopGearId = 2;
+        memset(&gameState, 0, sizeof(gameState));
+        GameStateGear* gear = &gameState.m978_gears[2];
+        gear->m38_fuel = cases[i].initialFuel;
+        gear->m3A_maxFuel = 1000;
+        gear->m60_hp = cases[i].initialHp;
+        gear->m64_maxHp = 5000;
+        gameState.m1924_gold = cases[i].initialGold;
+        memset(&refuelUi, 0, sizeof(refuelUi));
+        memcpy(refuelUi.answers, cases[i].answers, sizeof(refuelUi.answers));
+
+        refuelGearShopGear();
+
+        int fuel = gear->m38_fuel;
+        int hp = gear->m60_hp;
+        s32 gold = gameState.m1924_gold;
+        gameState = savedState;
+        gMenuContext = savedMenu;
+        gearShopGearId = savedGearId;
+
+        CHECK(refuelUi.promptCalls == cases[i].promptCalls);
+        for (int prompt = 0; prompt < cases[i].promptCalls; ++prompt) {
+            CHECK(refuelUi.prompts[prompt].message == cases[i].messages[prompt]);
+            CHECK(refuelUi.prompts[prompt].selector == 0xFF);
+            CHECK(refuelUi.prompts[prompt].mode == cases[i].promptMode);
+        }
+        CHECK(refuelUi.totalCalls == cases[i].totalCalls);
+        if (cases[i].totalCalls) {
+            CHECK(refuelUi.total == cases[i].total);
+            CHECK(refuelUi.totalMode == 1);
+        }
+        CHECK(fuel == cases[i].finalFuel);
+        CHECK(hp == cases[i].finalHp);
+        CHECK(gold == cases[i].finalGold);
+    }
+    return 0;
+}
+
+static int testGearShopPurchaseGold(void) {
+    const struct {
+        u32 suppliedGold;
+        s32 expectedGold;
+    } cases[] = {
+        {0, 0},
+        {9999998, 9999998},
+        {9999999, 9999999},
+        {10000000, 9999999},
+    };
+    static const unsigned char emptyState[sizeof(GameState)] = {0};
+    GameState savedState = gameState;
+    MenuContext* savedMenu = gMenuContext;
+    u8 savedGearId = gearShopGearId;
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        MenuShop shop = {0};
+        MenuContext fixture = { .m450_shop = &shop };
+        gMenuContext = &fixture;
+        gearShopGearId = 2;
+        memset(&gameState, 0, sizeof(gameState));
+        gameState.m1924_gold = 37;
+
+        completeGearShopPurchase(cases[i].suppliedGold);
+
+        s32 gold = gameState.m1924_gold;
+        gameState.m1924_gold = 0;
+        int stateUnchanged = memcmp(&gameState, emptyState, sizeof(gameState)) == 0;
+        gameState = savedState;
+        gMenuContext = savedMenu;
+        gearShopGearId = savedGearId;
+
+        CHECK(gold == cases[i].expectedGold);
+        CHECK(stateUnchanged);
+    }
+    return 0;
+}
+
+static int testGearShopPurchaseStacks(void) {
+    MenuShop shop = { .m4654_buyQuantities = { 4, 2 } };
+    MenuContext fixture = {
+        .m450_shop = &shop,
+        .m1E30_shopItemIds = { 17, 23 },
+        .m1E60_shopItemKinds = { 4, 3 },
+    };
+    GameState savedState = gameState;
+    MenuContext* savedMenu = gMenuContext;
+    u8 savedGearId = gearShopGearId;
+
+    gMenuContext = &fixture;
+    gearShopGearId = 2;
+    memset(&gameState, 0, sizeof(gameState));
+    gameState.m2120_inventory3Ids[2] = 17;
+    gameState.m20BC_inventory3Counts[2] = 96;
+    gameState.m2120_inventory3Ids[99] = 17;
+    gameState.m20BC_inventory3Counts[99] = 4;
+    gameState.m221A_inventory4Ids[3] = 23;
+    gameState.m2184_inventory4Counts[3] = 97;
+    gameState.m221A_inventory4Ids[149] = 23;
+    gameState.m2184_inventory4Counts[149] = 1;
+    gameState.m1924_gold = 100;
+
+    completeGearShopPurchase(80);
+
+    GameState purchasedState = gameState;
+    gameState = savedState;
+    gMenuContext = savedMenu;
+    gearShopGearId = savedGearId;
+
+    CHECK(purchasedState.m20BC_inventory3Counts[2] == 99);
+    CHECK(purchasedState.m20BC_inventory3Counts[99] == 8);
+    CHECK(purchasedState.m2184_inventory4Counts[3] == 99);
+    CHECK(purchasedState.m2184_inventory4Counts[149] == 3);
+    CHECK(purchasedState.m2120_inventory3Ids[2] == 17);
+    CHECK(purchasedState.m2120_inventory3Ids[99] == 17);
+    CHECK(purchasedState.m221A_inventory4Ids[3] == 23);
+    CHECK(purchasedState.m221A_inventory4Ids[149] == 23);
+    CHECK(purchasedState.m2120_inventory3Ids[0] == 0);
+    CHECK(purchasedState.m20BC_inventory3Counts[0] == 0);
+    CHECK(purchasedState.m221A_inventory4Ids[0] == 0);
+    CHECK(purchasedState.m2184_inventory4Counts[0] == 0);
+    CHECK(purchasedState.m1924_gold == 80);
+    return 0;
+}
+
+static int testGearShopPurchaseInventory(void) {
+    GameState savedState = gameState;
+    MenuContext* savedMenu = gMenuContext;
+
+    for (int hasHoles = 1; hasHoles >= 0; --hasHoles) {
+        MenuShop shop = { .m4654_buyQuantities = { 4, 2 } };
+        MenuContext fixture = {
+            .m450_shop = &shop,
+            .m1E30_shopItemIds = { 17, 23 },
+            .m1E60_shopItemKinds = { 4, 3 },
+        };
+        gMenuContext = &fixture;
+        memset(&gameState, 0, sizeof(gameState));
+        memset(gameState.m2120_inventory3Ids, 50, sizeof(gameState.m2120_inventory3Ids));
+        memset(gameState.m20BC_inventory3Counts, 2, sizeof(gameState.m20BC_inventory3Counts));
+        memset(gameState.m221A_inventory4Ids, 60, sizeof(gameState.m221A_inventory4Ids));
+        memset(gameState.m2184_inventory4Counts, 3, sizeof(gameState.m2184_inventory4Counts));
+        gameState.m1924_gold = 100;
+        if (hasHoles) {
+            gameState.m2120_inventory3Ids[7] = 0;
+            gameState.m20BC_inventory3Counts[7] = 0;
+            gameState.m2120_inventory3Ids[99] = 0;
+            gameState.m20BC_inventory3Counts[99] = 0;
+            gameState.m221A_inventory4Ids[9] = 0;
+            gameState.m2184_inventory4Counts[9] = 0;
+            gameState.m221A_inventory4Ids[149] = 0;
+            gameState.m2184_inventory4Counts[149] = 0;
+        }
+
+        GameState expectedState = gameState;
+        if (hasHoles) {
+            expectedState.m2120_inventory3Ids[7] = 17;
+            expectedState.m20BC_inventory3Counts[7] = 4;
+            expectedState.m221A_inventory4Ids[9] = 23;
+            expectedState.m2184_inventory4Counts[9] = 2;
+        }
+
+        completeGearShopPurchase(80);
+
+        GameState purchasedState = gameState;
+        gameState = savedState;
+        gMenuContext = savedMenu;
+
+        CHECK(purchasedState.m1924_gold == 80);
+        CHECK(memcmp(purchasedState.m2120_inventory3Ids, expectedState.m2120_inventory3Ids,
+                     sizeof(expectedState.m2120_inventory3Ids)) == 0);
+        CHECK(memcmp(purchasedState.m20BC_inventory3Counts, expectedState.m20BC_inventory3Counts,
+                     sizeof(expectedState.m20BC_inventory3Counts)) == 0);
+        CHECK(memcmp(purchasedState.m221A_inventory4Ids, expectedState.m221A_inventory4Ids,
+                     sizeof(expectedState.m221A_inventory4Ids)) == 0);
+        CHECK(memcmp(purchasedState.m2184_inventory4Counts, expectedState.m2184_inventory4Counts,
+                     sizeof(expectedState.m2184_inventory4Counts)) == 0);
+    }
+    return 0;
+}
+
+static int testGearShopPurchaseParts(void) {
+    MenuShop shop = { .m4654_buyQuantities = { [0] = 1, [1] = 1, [46] = 1, [47] = 1 } };
+    MenuContext fixture = {
+        .m450_shop = &shop,
+        .m1E30_shopItemIds = { [0] = 5, [1] = 6, [45] = 8, [47] = 7 },
+        .m1E60_shopItemKinds = { [1] = 1, [46] = 1, [47] = 2 },
+    };
+    GameState savedState = gameState;
+    MenuContext* savedMenu = gMenuContext;
+    u8 savedGearId = gearShopGearId;
+
+    gMenuContext = &fixture;
+    gearShopGearId = 2;
+    memset(&gameState, 0, sizeof(gameState));
+    gameState.m978_gears[2] = (GameStateGear){ .m8_armor = 2, .m2_frame = 3, .m3_engine = 4 };
+    gameState.m978_gears[0] = (GameStateGear){ .m8_armor = 12, .m2_frame = 13, .m3_engine = 14 };
+    gameState.m1924_gold = 500;
+
+    completeGearShopPurchase(321);
+
+    GameStateGear selectedGear = gameState.m978_gears[2];
+    GameStateGear otherGear = gameState.m978_gears[0];
+    s32 gold = gameState.m1924_gold;
+    gameState = savedState;
+    gMenuContext = savedMenu;
+    gearShopGearId = savedGearId;
+
+    CHECK(selectedGear.m8_armor == 5);
+    CHECK(selectedGear.m2_frame == 6);
+    CHECK(selectedGear.m3_engine == 7);
+    CHECK(otherGear.m8_armor == 12);
+    CHECK(otherGear.m2_frame == 13);
+    CHECK(otherGear.m3_engine == 14);
+    CHECK(gold == 321);
+    return 0;
+}
+
+static int testGearShopNewerPart(void) {
+    MenuContext fixture = {
+        .m1E30_shopItemIds = { 4, 5, 6, 8, 9, 10, 12, 13, 14, 1, 1 },
+        .m1E60_shopItemKinds = { 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 4 },
+    };
+    const u8 expected[] = { 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1 };
+    u8 actual[sizeof(expected)];
+    GameState savedState = gameState;
+    MenuContext* savedMenu = gMenuContext;
+    u8 savedGearId = gearShopGearId;
+
+    gMenuContext = &fixture;
+    gearShopGearId = 2;
+    memset(&gameState, 0, sizeof(gameState));
+    gameState.m978_gears[2] = (GameStateGear){ .m8_armor = 5, .m2_frame = 9, .m3_engine = 13 };
+    gameState.m978_gears[0] = (GameStateGear){ .m8_armor = 20, .m2_frame = 20, .m3_engine = 20 };
+
+    for (s32 row = 0; row < (s32)sizeof(expected); row++) {
+        actual[row] = isNewerGearPart(row);
+    }
+
+    gameState = savedState;
+    gMenuContext = savedMenu;
+    gearShopGearId = savedGearId;
+
+    for (s32 row = 0; row < (s32)sizeof(expected); row++) {
+        CHECK(actual[row] == expected[row]);
+    }
+    return 0;
+}
 
 static int testAccessoryPreview(void) {
     enum { CURRENT = 1, OTHER = 2, CANDIDATE = 3, ACCESSORY_KIND = 2 };
@@ -1758,12 +2073,13 @@ int main(int argc, char** argv) {
 #endif
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "invalid"); CHECK(!pcGameplayOriginalBugFixes());
 #ifndef _WIN32
-        context.m8_gearFrames = &frame; context.mC_gearEngines = &engine;
+        context.m8_gearFrames = &frame; context.mC_gearEngines = engines;
         context.m10_gearArmors = &armor; context.m14_gearAccessories = accessories;
         context.m18_gearWeapons = &weapon;
         frame.m4_hp = 5000; frame.m8_weight = 800; frame.m14_agility = 10;
         frame.m15_etherAmp = 12; frame.m17_response = 20;
-        engine.m6_fuel = 1000; engine.mC_output = 70; engine.mE_attackMultiplier = 5;
+        engines[0] = (MenuGearEngine){ .m6_fuel = 1200, .mC_output = 70, .mE_attackMultiplier = 5 };
+        engines[1] = (MenuGearEngine){ .m6_fuel = 700, .mC_output = 70, .mE_attackMultiplier = 5 };
         armor.m8_defence = 100; armor.mA_etherDefence = 20; weapon.mE_power = 2;
         for (int i = 1; i < 4; ++i) {
             accessories[i].m1B_etherAmp = i == 1 ? 10 : i == 2 ? 10 : 5;
@@ -1843,10 +2159,46 @@ int main(int argc, char** argv) {
                 CHECK(gear->m54_accessoryEtherAmp == 0 && context.m9C_gearStats.m18_etherAmp == 12);
             }
         }
+        {
+            const u8 gearId = 2;
+            const struct {
+                u8 engineId;
+                u16 maxFuel;
+            } swaps[] = { { 1, 700 }, { 0, 1200 } };
+            memset(&gameState, 0, sizeof(gameState));
+            GameStateGear* gear = &gameState.m978_gears[gearId];
+            gear->m3A_maxFuel = 1200;
+            gear->m38_fuel = 900;
+            gear->m60_hp = 4500;
+            gameState.m1924_gold = 37;
+
+            for (size_t i = 0; i < sizeof(swaps) / sizeof(swaps[0]); ++i) {
+                gear->m3_engine = swaps[i].engineId;
+                memset(&context.m9C_gearStats, 0, sizeof(context.m9C_gearStats));
+                applyAllGearPartStats(&context, gearId);
+                computeGearStatusStats(&context, gearId);
+
+                CHECK(gear->m38_fuel == 700);
+                CHECK(gear->m3A_maxFuel == swaps[i].maxFuel);
+                CHECK(gear->m60_hp == 4500);
+                CHECK(gear->m64_maxHp == 5000);
+                CHECK(gameState.m1924_gold == 37);
+                CHECK(context.m9C_gearStats.m10_fuel == 700);
+                CHECK(context.m9C_gearStats.m12_maxFuel == swaps[i].maxFuel);
+                CHECK(context.m9C_gearStats.m0_hp == 4500);
+                CHECK(context.m9C_gearStats.m4_maxHp == 5000);
+            }
+        }
         CHECK(testShopAttackPreview() == 0);
         CHECK(testBilly() == 0);
         CHECK(testDeusCamera() == 0);
         CHECK(testShopCursor() == 0);
+        CHECK(testGearShopRefuel() == 0);
+        CHECK(testGearShopPurchaseGold() == 0);
+        CHECK(testGearShopPurchaseStacks() == 0);
+        CHECK(testGearShopPurchaseInventory() == 0);
+        CHECK(testGearShopPurchaseParts() == 0);
+        CHECK(testGearShopNewerPart() == 0);
 #ifdef PLATFORM_PC
         CHECK(testConsumableQuote() == 0);
         CHECK(testConsumablePurchase() == 0);

@@ -489,6 +489,7 @@ xg_port_test(card_savechecktest src/card/test/savechecktest.c PORT src/card/save
     OPTIONS -Wall -Wextra -Wno-unused-parameter LIBS SDL3::SDL3)
 xg_port_test(pad_profiletest src/system/test/padtest.c PORT src/system/pad.c src/system/mouse.c src/system/touch.c
     src/system/rumble.c src/system/settings.c LIBS SDL3::SDL3)
+xg_port_test(mousemenutest src/system/test/mousemenutest.c PORT src/system/mouse_menu.c)
 xg_port_test(shaderpresettest src/system/test/shaderpresettest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 xg_port_test(touchtest src/system/test/touchtest.c PORT src/system/touch.c src/system/settings.c
     LIBS SDL3::SDL3 m)
@@ -497,6 +498,7 @@ xg_port_test(spu_outputtest src/spu/test/outputtest.c PORT src/system/settings.c
 # The arena's match rules for custom teams (system/arena_rules.c): the disc's catalog, each side's
 # cap, the teams a review needs, confirming on one machine and the online lobby's outcome.
 xg_port_test(arenarulestest src/system/test/arenarulestest.c PORT src/system/arena_rules.c LIBS SDL3::SDL3)
+xg_port_test(arena_introtest src/system/test/arena_introtest.c GC PORT src/system/arena.c LIBS SDL3::SDL3)
 # Which runs ask for the player's priority (cores.h; the decision alone: no thread is touched).
 xg_port_test(corestest src/system/test/corestest.c LIBS SDL3::SDL3)
 # The save states' captures copied by several threads at once (parcopy.c).
@@ -508,6 +510,8 @@ xg_port_test(netplaytest src/system/test/netplaytest.c PORT src/system/netplay_c
 xg_port_test(mdectest src/mdec/test/mdectest.c PORT src/mdec/mdec.c src/mdec/vlc.c)
 # Save states (port/src/system/savestate.h): the codec on memory-like data and damaged input.
 xg_port_test(state_codectest src/system/test/statecodectest.c PORT src/system/statecodec.c)
+xg_port_test(stateharnesstest src/system/test/stateharnesstest.c)
+xg_port_test(staterequesttest src/system/test/staterequesttest.c GC PORT src/system/savestate.c LIBS SDL3::SDL3)
 xg_port_test(stateschematest src/system/test/stateschematest.c
     PORT src/system/stateschema.c src/system/json.c src/system/statecodec.c)
 # statecanon.py convert in C (system/stateconvert.c): two small layouts of one program; with a state pair,
@@ -518,6 +522,13 @@ xg_port_test(rewindpacktest src/system/test/rewindpacktest.c PORT src/system/sta
 # The state file's header (the engine id, region, disc, app version), thumbnail and body round trip.
 xg_port_test(statefiletest src/system/test/statefiletest.c PORT src/system/statefile.c src/system/statecodec.c
     src/system/settings.c src/system/release.c third_party/monocypher/monocypher.c LIBS SDL3::SDL3 m)
+xg_port_test(stateportabletest src/system/test/stateportabletest.c PORT src/system/statefile.c src/system/statecodec.c
+    src/system/stateconvert.c src/system/stateschema.c src/system/json.c src/system/settings.c src/system/release.c
+    third_party/monocypher/monocypher.c LIBS SDL3::SDL3 m)
+xg_port_test(stateslotstest src/system/test/stateslotstest.c src/system/stateslots.c
+    DEFINES XG_STATE_SLOTS_TEST PORT
+    src/system/statefile.c src/system/statecodec.c src/system/settings.c src/system/release.c
+    third_party/monocypher/monocypher.c LIBS SDL3::SDL3 m)
 # Which release a copy is (release.c, xg-4oq.14.1): versions, release files, the state header's version.
 xg_port_test(releasetest src/system/test/releasetest.c PORT src/system/release.c src/system/statefile.c
     src/system/statecodec.c src/system/settings.c third_party/monocypher/monocypher.c LIBS SDL3::SDL3 m)
@@ -555,6 +566,9 @@ xg_port_test(spansteptest src/gpu/test/spansteptest.c GC LIBS SDL3::SDL3 m)
 xg_port_test(battlepacingtest src/system/test/battlepacingtest.c src/system/slowdown.c
     DEFINES slowdownVSyncReturn=observedSlowdownVSyncReturn
     PORT src/system/libetc.c src/system/speedup.c src/system/settings.c LIBS SDL3::SDL3 m)
+xg_port_test(battlepacingtest_boot src/system/test/battlepacingtest.c src/system/slowdown.c
+    DEFINES XG_TEST_BOOT_ALIGNMENT slowdownVSyncReturn=observedSlowdownVSyncReturn
+    PORT src/system/libetc.c src/system/speedup.c src/system/settings.c LIBS SDL3::SDL3 m)
 # hw.c's host presentation budget on the real clock (includes hw.c whole).
 xg_port_test(hostpolltest src/system/test/hostpolltest.c LIBS SDL3::SDL3 m)
 # The game's own stack: a function run on the thread's stack from the game's (gamestack.c gameStackOnHost).
@@ -582,6 +596,7 @@ xg_port_test(backlogtest src/system/test/backlogtest.c PORT src/system/backlog.c
 # Save states from the gamepad (statepad.c, xg-dv76): Select+R1 and Select+L1 with the setting on,
 # and Select kept from the game as a chord's (includes statepad.c and selectchord.c whole).
 xg_port_test(statepadtest src/system/test/statepadtest.c PORT src/system/settings.c LIBS SDL3::SDL3 m)
+xg_port_test(stateanchortest src/system/test/stateanchortest.c PORT src/system/statecodec.c LIBS SDL3::SDL3)
 xg_port_test(gte_precisiontest src/gte/test/precisiontest.c PORT src/gte/gte.c src/gte/precision.c LIBS m)
 # The GTE and LIBGTE against results measured in the Beetle PSX core (gte_vectors.inc, from tools/beetle_gte.py).
 xg_port_test(gte_vectortest src/gte/test/vectortest.c PORT src/gte/gte.c src/gte/precision.c src/gte/libgte.c
@@ -697,10 +712,22 @@ xg_port_test(gameplay_fieldchoicewraptest src/system/test/fieldchoicewraptest.c
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
         -Wl,--wrap=addDialogWindowsToOTSub2 -Wl,--wrap=updateAndRenderTextForDialogWindow)
 
+# Native name-entry buffers with synthetic save data.
+xg_gameplay_code(gameplay_nameentrybuffers_code "${XG_GAME_ROOT}/src/menu_name_entry/ne_801C5040.c")
+xg_port_test(gameplay_nameentrybufferstest src/system/test/nameentrybufferstest.c
+    $<TARGET_OBJECTS:gameplay_nameentrybuffers_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Native name-entry button routing with synthetic pad frames.
+xg_port_test(gameplay_nameentryinputtest src/system/test/nameentryinputtest.c
+    $<TARGET_OBJECTS:gameplay_nameentrybuffers_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
 # Consumable recipient selection with synthetic party slots.
 xg_gameplay_code(gameplay_menuitemrecipient_code "${XG_GAME_ROOT}/src/menu/m_801D3674.c")
 xg_port_test(gameplay_menuitemrecipienttest src/system/test/menuitemrecipienttest.c
     $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
+    PORT src/gpu/prim.c
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
 # Field Item, Skills and Status menus with synthetic items and party state.
@@ -772,6 +799,9 @@ if(NOT WIN32)
         -Wl,--wrap=loadImageSync -Wl,--wrap=battleSetupStringInPolyFT4Large)
 endif()
 
+# The Select enemy-info window's rows (port/src/game/battle/enemyinfo.h) on synthetic battle entities.
+xg_port_test(gameplay_enemyinfotest src/system/test/enemyinfotest.c)
+
 # EXP and gold on the result screen.
 xg_gameplay_code(gameplay_reward_code "${XG_GAME_ROOT}/src/battle_result/br_801DE5C4.c")
 xg_gameplay_test(gameplay_rewardtest SOURCES src/system/test/rewardtest.c GAME gameplay_reward_code)
@@ -837,6 +867,11 @@ xg_gameplay_test(gameplay_gauntlettest SOURCES src/system/test/gauntlettest.c PO
 
 # The original bug fixes in the gear shop, menus and battle.
 xg_gameplay_code(gameplay_bugfix_code "${XG_GAME_ROOT}/src/menu_gear_shop/gs_801D1304.c")
+# Route the Gear Shop transaction to fixture UI without replacing the item shop's UI.
+foreach(helper askYesNoQuestion setupShopTotalNumber iniMenuContext364And380 menuDraw
+        setupDraw428 disableDraw428 processLoadSaveMenuSub7Sub0 playMenuSoundEffect)
+    target_compile_definitions(gameplay_bugfix_code PRIVATE ${helper}=gearShopTest_${helper})
+endforeach()
 xg_gameplay_code(gameplay_bugfix_save_code "${XG_GAME_ROOT}/src/menu/m_801E3088.c")
 # The two overlays normally keep identically named helpers local to each module.
 foreach(helper applyGearAccessoryBonuses applyGearArmorStats applyGearEngineStats applyGearFrameStats
@@ -1012,7 +1047,15 @@ xg_port_test(ui_motiontest src/ui/test/motiontest.cpp src/ui/motion.cpp ${XG_IMG
     INCLUDES "${XG_IMGUI_DIR}")
 xg_port_test(ui_f1_pagetest src/ui/test/f1_pagetest.cpp ${XG_IMGUI_TEST_SOURCES} CXX
     INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
+xg_port_test(ui_nameentry_edit_test src/ui/test/nameentry_edit_test.cpp src/ui/name_entry.cpp ${XG_IMGUI_TEST_SOURCES} CXX
+    INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
+xg_port_test(ui_nameentry_session_test src/ui/test/nameentry_session_test.cpp src/ui/name_entry.cpp ${XG_IMGUI_TEST_SOURCES} CXX
+    INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
+xg_port_test(ui_nameentry_grid_test src/ui/test/nameentry_grid_test.cpp CXX)
+xg_port_test(ui_nameentry_hit_test src/ui/test/nameentry_hit_test.cpp CXX)
 xg_port_test(ui_hotkeytest src/ui/test/hotkeytest.cpp CXX LIBS SDL3::SDL3)
+xg_port_test(ui_sfxtest src/ui/test/sfxtest.cpp src/ui/sfx.cpp CXX LIBS SDL3::SDL3)
+xg_port_test(ui_menu_soundstest src/ui/test/menu_soundstest.cpp CXX)
 xg_port_test(ui_skintest src/ui/test/skintest.cpp src/ui/skin.cpp ${XG_IMGUI_TEST_SOURCES}
     "${XG_IMGUI_DIR}/backends/imgui_impl_sdl3.cpp" CXX
     PORT src/system/settings.c INCLUDES "${XG_IMGUI_DIR}" "${XG_IMGUI_DIR}/backends" LIBS SDL3::SDL3)
@@ -1029,6 +1072,9 @@ endif()
 # Japanese line breaking in the menus' text (xg-em4y): no ImGui, no SDL.
 xg_port_test(ui_textwraptest src/ui/test/textwraptest.cpp src/ui/textwrap.cpp CXX)
 xg_port_test(ui_legend_inputtest src/ui/test/legend_inputtest.cpp CXX)
+xg_port_test(ui_backlog_scrolltest src/ui/test/backlog_scrolltest.cpp CXX)
+xg_port_test(ui_backlog_layouttest src/ui/test/backlog_layouttest.cpp ${XG_IMGUI_TEST_SOURCES} CXX
+    INCLUDES "${XG_IMGUI_DIR}")
 xg_port_test(ui_state_slot_actionstest src/ui/test/state_slot_actionstest.cpp CXX)
 xg_port_test(ui_shader_presettest src/ui/test/shader_presettest.cpp CXX
     PORT src/system/settings.c LIBS SDL3::SDL3)
@@ -1182,16 +1228,20 @@ endif()
 string(TOLOWER "${XG_VERSION}" XG_VERSION_LOWER)
 set(XG_GEN_DIR "${CMAKE_BINARY_DIR}/gen")
 set(XG_ALL_OBJECTS)
-set(XG_GEN_OUTPUTS "${XG_GEN_DIR}/stubs.c" "${XG_GEN_DIR}/modules.c")
+set(XG_GEN_OUTPUTS "${XG_GEN_DIR}/stubs.c" "${XG_GEN_DIR}/modules.c"
+    "${XG_GEN_DIR}/stubs.txt" "${XG_GEN_DIR}/tails.txt"
+    "${XG_GEN_DIR}/unconverted.txt" "${XG_GEN_DIR}/report.txt")
 foreach(module IN LISTS XG_MODULES)
     list(APPEND XG_ALL_OBJECTS $<TARGET_OBJECTS:game_${module}>)
     list(APPEND XG_GEN_OUTPUTS "${XG_GEN_DIR}/${module}.c" "${XG_GEN_DIR}/${module}.exports")
 endforeach()
 # pc_link also reads the PS1 split (asm/<ver>, rewritten by tools/configure.py,
-# which rewrites build.ninja too) and the symbol files: rerun when they change.
+# which rewrites build.ninja too), the symbol files, and the shared
+# handwritten symbol metadata in config/handwritten.yaml.
 file(GLOB XG_PCLINK_INPUTS CONFIGURE_DEPENDS
     "${XG_ROOT}/config/${XG_VERSION_LOWER}/symbols/*.txt"
-    "${XG_ROOT}/config/${XG_VERSION_LOWER}/*.yaml")
+    "${XG_ROOT}/config/${XG_VERSION_LOWER}/*.yaml"
+    "${XG_ROOT}/config/handwritten.yaml")
 if(EXISTS "${XG_ROOT}/build.ninja")
     list(APPEND XG_PCLINK_INPUTS "${XG_ROOT}/build.ninja")
 endif()

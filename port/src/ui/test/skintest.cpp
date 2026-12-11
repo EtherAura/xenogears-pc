@@ -160,6 +160,37 @@ static int checkMouseSlider(bool mouseEnabled, skin::MenuPointer pointerMode, bo
 int main() {
     SDL_setenv_unsafe("XG_SETTINGS", "none", 1);
 
+    // Keep the event pump's mouse motion and filter adjacent backend mouse events.
+    {
+        ImVector<ImGuiInputEvent> queue;
+        const ImVec2 pumpPosition(12.0f, 34.0f);
+        ImGuiInputEvent mouse;
+        mouse.Type = ImGuiInputEventType_MousePos;
+        mouse.Source = ImGuiInputSource_Mouse;
+        mouse.MousePos.PosX = pumpPosition.x;
+        mouse.MousePos.PosY = pumpPosition.y;
+        queue.push_back(mouse);
+
+        const int first = queue.Size;
+        mouse.MousePos.PosX = 56.0f;
+        queue.push_back(mouse);
+        mouse.MousePos.PosX = 78.0f;
+        queue.push_back(mouse);
+        ImGuiInputEvent key;
+        key.Type = ImGuiInputEventType_Key;
+        key.Source = ImGuiInputSource_Keyboard;
+        key.Key.Key = ImGuiKey_Escape;
+        key.Key.Down = true;
+        queue.push_back(key);
+
+        uiPointer::discardQueuedMouse(queue, first);
+        CHECK(queue.Size == 2);
+        EXPECT(queue[0].Source == ImGuiInputSource_Mouse && queue[0].Type == ImGuiInputEventType_MousePos &&
+               sameVec2(ImVec2(queue[0].MousePos.PosX, queue[0].MousePos.PosY), pumpPosition));
+        EXPECT(queue[1].Source == ImGuiInputSource_Keyboard && queue[1].Type == ImGuiInputEventType_Key &&
+               queue[1].Key.Key == ImGuiKey_Escape);
+    }
+
     for (float target : {1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 7.0f}) {
         ImGuiContext* freshCtx = ImGui::CreateContext();
         ImGui::SetCurrentContext(freshCtx);

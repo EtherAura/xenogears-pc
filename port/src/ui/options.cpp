@@ -1244,7 +1244,8 @@ std::vector<Spec>& table() {
                       "attack preview, missing/stray portrait pixels on the next portrait load, Def UP, a name's "
                       "final 's' (US), the shop's Buy/Sell/Exit arrow (US), MP for EP in the party menu, field sound "
                       "loops a menu cut off, and a "
-                      "jump pressed just as a random battle comes (the battle then starts when you land).")});
+                      "jump pressed just as a random battle comes (the battle then starts when you land)."),
+                   N_("Closes the gap in Fei's arm when he runs away from the camera.")});
     // A Perfect Works Build disc (system/perfectworks.h): its rows show only with one in the drive.
     add("perfect_works", N_("Perfect Works"), [](int) { return perfectWorksSetting(); },
         [](int, int v) { perfectWorksSetSetting(v); }, 1).inSimple()

@@ -600,7 +600,7 @@ void settingsUnset(const char* key) {
         return;
     }
     drop(key);
-    for (int i = 0; i < st.count; i++) {
+    for (int i = st.count - 1; i >= 0; i--) {
         Line* l = &st.lines[i];
         if (l->key != NULL && strcmp(l->key, key) == 0) {
             free(l->key);
@@ -609,7 +609,6 @@ void settingsUnset(const char* key) {
             memmove(l, l + 1, (size_t)(st.count - i - 1) * sizeof(*l));
             st.count--;
             st.dirty = 1;
-            return;
         }
     }
 }

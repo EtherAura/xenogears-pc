@@ -22,6 +22,7 @@
 #include "l10n.h"
 #include "legend_input.h"
 #include "menu.h"
+#include "menu_sounds.h"
 #include "motion.h"
 #include "options.h"
 #include "pointer.h"
@@ -2210,30 +2211,18 @@ void sounds() {
     static const ImGuiKey directions[] = {ImGuiKey_UpArrow,         ImGuiKey_DownArrow,        ImGuiKey_LeftArrow,
                                           ImGuiKey_RightArrow,      ImGuiKey_GamepadDpadUp,    ImGuiKey_GamepadDpadDown,
                                           ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight};
-    bool step = false, held = false;
-    bool other = sfx::plays() != st.playsSeen; // this frame already sounded
-    if (!io.WantTextInput && !capturing() && !st.padQuiet && !other) {
+    auto readDirections = [] {
+        SoundDirections input{};
         for (ImGuiKey k : directions) {
-            step |= stepped(k);
-            held |= ImGui::IsKeyDown(k);
+            input.step |= stepped(k);
+            input.held |= ImGui::IsKeyDown(k);
         }
-        step |= ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false);
-    }
-    // The cursor moved otherwise (Tab, Home, End, a page key, a click), not
-    // as the result of what just sounded (going back to the commands: the
-    // cancel button's sound, not the cursor's).
-    if (sfx::plays() != st.playsSeen) st.quietUntil = st.frames + 4;
-    bool moved = g.NavId != st.lastNav && g.NavId != 0 && st.lastNav != 0 && g.NavCursorVisible && !held &&
-                 st.frames >= st.quietUntil;
-    if (step || moved) {
-        sfx::play(sfx::MOVE);
-    }
-    st.lastNav = g.NavId;
-    if ((g.ActiveIdIsJustActivated || g.NavActivateId != 0) && st.frames >= st.quietUntil) {
-        sfx::play(sfx::CHOOSE);
-    }
-    if (sfx::plays() != st.playsSeen) st.quietUntil = st.frames + 4;
-    st.playsSeen = sfx::plays();
+        input.step |= ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false);
+        return input;
+    };
+    requestMenuSounds(st.frames, g.NavId, g.NavCursorVisible, g.ActiveIdIsJustActivated || g.NavActivateId != 0,
+                      !io.WantTextInput && !capturing() && !st.padQuiet, readDirections,
+                      st.lastNav, st.playsSeen, st.quietUntil);
 }
 
 void frame(SDL_Window* window) {

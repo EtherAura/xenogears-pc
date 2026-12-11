@@ -81,9 +81,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--fix", action="store_true", help="wrap every raw literal in PSX_SCRATCH(...)")
     args = ap.parse_args()
+    source_files = files()
+    if not source_files:
+        print(f"scratchpadcheck: input error: no eligible source files under {ROOT}", file=sys.stderr)
+        return 2
     found = 0
     changed = 0
-    for p in files():
+    for p in source_files:
         text = p.read_text(errors="surrogateescape")
         hits = raw_literals(text)
         if not hits:
@@ -103,7 +107,7 @@ def main() -> int:
     if args.fix:
         print(f"scratchpadcheck: wrapped {found} literals in {changed} files")
         return 0
-    print(f"scratchpadcheck: {len(files())} files, {found} raw scratchpad literals")
+    print(f"scratchpadcheck: {len(source_files)} files, {found} raw scratchpad literals")
     return 1 if found else 0
 
 

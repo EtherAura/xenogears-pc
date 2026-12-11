@@ -145,7 +145,10 @@ def control_text(deb: bytes, package_name: str) -> str:
             except EOFError as error:
                 raise RepoError(f"{package_name}: truncated {name}") from error
         elif name == "control.tar.xz":
-            raw = lzma.decompress(body)
+            try:
+                raw = lzma.decompress(body)
+            except (lzma.LZMAError, EOFError) as error:
+                raise RepoError(f"{package_name}: damaged {name}") from error
         elif name == "control.tar.zst":
             try:
                 from compression import zstd  # Python 3.14
@@ -374,8 +377,15 @@ def main(argv: list[str] | None = None) -> int:
                     raise RepoError(f"{a.out / name} already exists; nothing is overwritten")
             packages = packages_text(a.deb)
             version = re.search(rb"^Version: (.+)$", packages, re.M)[1].decode()
-            when = a.date if a.date is not None else int(os.environ.get("SOURCE_DATE_EPOCH") or time.time())
-            release = release_text(packages, version, when, a.valid_days)
+            epoch = os.environ.get("SOURCE_DATE_EPOCH")
+            when = a.date if a.date is not None else int(epoch or time.time())
+            try:
+                release = release_text(packages, version, when, a.valid_days)
+            except (OverflowError, OSError, ValueError) as exc:
+                source = "SOURCE_DATE_EPOCH" if epoch else "system clock"
+                if a.date is not None:
+                    source = "--date"
+                raise RepoError(f"{source} timestamp {when} is out of range for Date or Valid-Until") from exc
             write_new(a.out / "Packages", packages)
             write_new(a.out / "Release", release)
             print(a.out / "Packages", a.out / "Release", sep="\n")

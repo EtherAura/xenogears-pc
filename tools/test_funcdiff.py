@@ -4,7 +4,7 @@ import io
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import call, patch
 
@@ -168,6 +168,54 @@ class ByteRangeTests(unittest.TestCase):
                     self.assertEqual(lines[-1], "1/2 C functions match retail")
                     self.assertEqual(disasm.call_args_list, [call(b"abcd", base), call(b"Abcd", base)])
 
+    def check_empty_default_selection(self, readelf_out, diagnostic):
+        with tempfile.TemporaryDirectory(dir=funcdiff.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config" / "us"
+            config.mkdir(parents=True)
+            (config / "disc.yaml").write_text("files:\n  - name: sample\n    vram: 0x80010000\n")
+            for folder in ("disc", "build"):
+                image_dir = root / folder / "us"
+                image_dir.mkdir(parents=True)
+                (image_dir / "sample.bin").write_bytes(b"abcdefgh")
+
+            elf = root / "build" / "us" / "sample.elf"
+            readelf_command = [f"{funcdiff.TC}readelf", "-sW", str(elf)]
+            readelf_calls = []
+
+            def fake_run(cmd, *args, **kwargs):
+                self.assertEqual(cmd, readelf_command)
+                readelf_calls.append(cmd)
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=readelf_out)
+
+            output, error = io.StringIO(), io.StringIO()
+            with (
+                patch.object(funcdiff, "ROOT", root),
+                patch.object(funcdiff.sys, "argv", ["funcdiff.py", "us", "sample"]),
+                patch.object(funcdiff.subprocess, "run", side_effect=fake_run),
+                redirect_stdout(output),
+                redirect_stderr(error),
+            ):
+                result = funcdiff.main()
+
+        self.assertEqual(readelf_calls, [readelf_command])
+        self.assertNotIn("0/0", output.getvalue() + error.getvalue())
+        self.assertNotEqual(result, 0)
+        self.assertIn(diagnostic, error.getvalue())
+        self.assertIn(str(elf), error.getvalue())
+
+    def test_default_mode_rejects_missing_symbol_evidence(self):
+        self.check_empty_default_selection("", "no symbol evidence")
+
+    def test_default_mode_rejects_all_marked_functions(self):
+        readelf_out = (
+            "     1: 80010000     4 FUNC    GLOBAL DEFAULT    1 first_func\n"
+            "     2: 80010004     4 FUNC    GLOBAL DEFAULT    1 second_func\n"
+            "     3: 80010000     0 OBJECT  GLOBAL DEFAULT    1 first_func.NON_MATCHING\n"
+            "     4: 80010004     0 OBJECT  GLOBAL DEFAULT    1 second_func.NON_MATCHING\n"
+        )
+        self.check_empty_default_selection(readelf_out, "no C functions to compare")
+
     def test_explicit_matching_symbol(self):
         base = 0x80010000
         symbols = {"different_func": (base, 4), "equal_func": (base + 4, 4)}
@@ -261,6 +309,71 @@ class ByteRangeTests(unittest.TestCase):
 
 
 class DisasmTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="funcdiff tests ", dir=funcdiff.ROOT)
+        self.addCleanup(directory.cleanup)
+        self.scratch_root = Path(directory.name)
+        tempdir = patch.object(tempfile, "tempdir", directory.name)
+        tempdir.start()
+        self.addCleanup(tempdir.stop)
+
+    def run_explicit_comparison(self, *objdump_results):
+        base = 0x80010000
+        with tempfile.TemporaryDirectory(dir=funcdiff.ROOT) as directory:
+            root = Path(directory)
+            config = root / "config" / "us"
+            config.mkdir(parents=True)
+            (config / "disc.yaml").write_text(f"files:\n  - name: sample\n    vram: {base:#x}\n")
+            for folder in ("disc", "build"):
+                image_dir = root / folder / "us"
+                image_dir.mkdir(parents=True)
+                (image_dir / "sample.bin").write_bytes(bytes(4))
+
+            output, error = io.StringIO(), io.StringIO()
+            with (
+                patch.object(funcdiff, "ROOT", root),
+                patch.object(funcdiff.sys, "argv", ["funcdiff.py", "us", "sample", "sample_func"]),
+                patch.object(funcdiff, "symbols", return_value=({"sample_func": (base, 4)}, set())),
+                patch.object(funcdiff.subprocess, "run", side_effect=objdump_results),
+                redirect_stdout(output),
+                redirect_stderr(error),
+            ):
+                result = funcdiff.main()
+        return result, output.getvalue().splitlines(), error.getvalue()
+
+    def test_explicit_objdump_failures(self):
+        in_range = "80010000:\t00000000 \tnop\n"
+        success = subprocess.CompletedProcess([], 0, in_range)
+        cases = (
+            ("nonzero exit with rows",
+             (subprocess.CompletedProcess([], 9, in_range, "disassembly failed"),),
+             "status 9: disassembly failed"),
+            ("missing binary", (FileNotFoundError("No such file or directory"),), "No such file or directory"),
+            ("empty stdout", (subprocess.CompletedProcess([], 0, ""),), "no instruction rows"),
+            ("out-of-range rows on built side",
+             (success, subprocess.CompletedProcess([], 0, "80010004:\t00000000 \tnop\n")),
+             "no instruction rows"),
+        )
+        for case, results, cause in cases:
+            with self.subTest(case=case):
+                status, rows, error = self.run_explicit_comparison(*results)
+                self.assertNotEqual(status, 0)
+                self.assertIn("objdump", error)
+                self.assertIn("sample_func", error)
+                self.assertIn(cause, error)
+                self.assertFalse(any(row.startswith("OK") for row in rows), rows)
+
+    def test_explicit_objdump_success_displays_both_sides(self):
+        instruction = "00000000 \tnop"
+        success = subprocess.CompletedProcess([], 0, f"80010000:\t{instruction}\n")
+        status, rows, error = self.run_explicit_comparison(success, success)
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertEqual(rows, [
+            "OK   sample_func (0x4 bytes at 0x80010000)",
+            f"      {instruction:44s} | {instruction}",
+        ])
+
     def test_disasm_address_prefix_boundary(self):
         output = (
             "Disassembly of section .data:\n"
@@ -281,6 +394,56 @@ class DisasmTests(unittest.TestCase):
 
         self.assertEqual(rows, ["00000000 \tnop", "03e00008 \tjr\tra"])
         write_bytes.assert_called_once_with(data)
+
+    def test_disasm_scratch_lifecycle(self):
+        base = 0x80010000
+        instruction = "00000000 \tnop"
+        stdout = f"{base:x}:\t{instruction}\n"
+        success = subprocess.CompletedProcess([], 0, stdout)
+        paths = []
+        cases = (
+            (b"abcd", success, None),
+            (b"efgh", success, None),
+            (b"ijkl", subprocess.CompletedProcess([], 9, stdout, " disassembly failed\n"),
+             "objdump exited with status 9: disassembly failed"),
+            (b"mnop", OSError("cannot execute"), "objdump could not start: cannot execute"),
+            (b"qrst", subprocess.CompletedProcess([], 0, ""),
+             "objdump returned no instruction rows in [0x80010000, 0x80010004)"),
+        )
+        for data, outcome, error in cases:
+            with self.subTest(data=data):
+                def fake_run(argv, **kwargs):
+                    path = Path(argv[-1])
+                    self.assertEqual(argv, [
+                        f"{funcdiff.TC}objdump", "-D", "-b", "binary", "-m", "mips:3000",
+                        "-EL", "-z", f"--adjust-vma={base:#x}", str(path),
+                    ])
+                    self.assertEqual(kwargs, {"capture_output": True, "text": True})
+                    self.assertTrue(path.is_relative_to(self.scratch_root))
+                    self.assertIn(" ", str(path))
+                    self.assertEqual(path.read_bytes(), data)
+                    paths.append(path)
+                    if isinstance(outcome, OSError):
+                        raise outcome
+                    return outcome
+
+                with (
+                    patch.object(funcdiff, "ROOT", self.scratch_root),
+                    patch.object(funcdiff.subprocess, "run", side_effect=fake_run) as run,
+                ):
+                    if error is None:
+                        self.assertEqual(funcdiff.disasm(data, base), [instruction])
+                    else:
+                        with self.assertRaises(funcdiff.ObjdumpError) as raised:
+                            funcdiff.disasm(data, base)
+                        self.assertEqual(str(raised.exception), error)
+
+                run.assert_called_once()
+                self.assertFalse(paths[-1].exists())
+                self.assertEqual(list(self.scratch_root.iterdir()), [])
+
+        self.assertEqual(len(paths), len(cases))
+        self.assertEqual(len(set(paths)), len(paths))
 
 
 if __name__ == "__main__":

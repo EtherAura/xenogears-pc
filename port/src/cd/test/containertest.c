@@ -142,7 +142,17 @@ static void msf(uint8_t* out, int lba) {
     out[2] = toBcd(lba % 75);
 }
 
-typedef enum { PBP_GOOD, PBP_GARBLED_TOC, PBP_BAD_BLOCK, PBP_CUT } PbpFlaw;
+/* PBP_PSAR_PAST_END: the header's DATA.PSAR offset is the file's end. PBP_NOT_PSISOIMG: the PSAR is not a
+ * PSISOIMG0000 (a PSP game's is NPUMDIMG). PBP_NO_DISCS: a PSTITLEIMG000000 whose five disc offsets are all 0. */
+typedef enum {
+    PBP_GOOD,
+    PBP_GARBLED_TOC,
+    PBP_BAD_BLOCK,
+    PBP_CUT,
+    PBP_PSAR_PAST_END,
+    PBP_NOT_PSISOIMG,
+    PBP_NO_DISCS
+} PbpFlaw;
 
 /* A PSISOIMG0000 of the synthetic disc's first `sectors` (tracks 1 and 2: their sectors as one file, as a converter
  * takes a single-file cue sheet) of `variant`, into out (grown as needed); its size. Block 0 stored whole, the rest
@@ -152,7 +162,7 @@ static size_t psisoimg(uint8_t** out, int variant, int sectors, PbpFlaw flaw) {
     int blocks = (sectors + 15) / 16;
     size_t size = 0x100000 + (size_t)blocks * (BLOCK + 5);
     uint8_t* p = calloc(1, size);
-    memcpy(p, "PSISOIMG0000", 12);
+    memcpy(p, flaw == PBP_NOT_PSISOIMG ? "NPUMDIMG0000" : "PSISOIMG0000", 12);
     memcpy(p + 0x400, "_SLUS_99999", 11);
     uint8_t* toc = p + 0x800;
     toc[0] = 0x41, toc[2] = 0xA0, toc[7] = 0x01, toc[8] = 0x20;
@@ -212,12 +222,26 @@ static int writePbp(const char* path, int discs, PbpFlaw flaw) {
     } else {
         uint8_t title[0x8000] = {0};
         memcpy(title, "PSTITLEIMG000000", 16);
-        put32(title + 0x200, 0x8000);
-        put32(title + 0x204, (uint32_t)(0x8000 + ((sizes[0] + 0x7FFF) & ~(size_t)0x7FFF)));
+        if (flaw != PBP_NO_DISCS) {
+            put32(title + 0x200, 0x8000);
+            put32(title + 0x204, (uint32_t)(0x8000 + ((sizes[0] + 0x7FFF) & ~(size_t)0x7FFF)));
+        }
         fwrite(title, sizeof title, 1, f);
         fwrite(isos[0], sizes[0], 1, f);
         fwrite(zeros, ((sizes[0] + 0x7FFF) & ~(size_t)0x7FFF) - sizes[0], 1, f);
         fwrite(isos[1], sizes[1], 1, f);
+    }
+    if (flaw == PBP_PSAR_PAST_END) {
+        /* The PSAR offset at the file's end: no 16-byte magic fits there. */
+        uint8_t at[4];
+        long end = ftell(f);
+        put32(at, (uint32_t)end);
+        if (end <= 0 || fseek(f, 0x24, SEEK_SET) != 0 || fwrite(at, 4, 1, f) != 1) {
+            fclose(f);
+            free(isos[0]);
+            free(isos[1]);
+            return 0;
+        }
     }
     free(isos[0]);
     free(isos[1]);
@@ -271,6 +295,17 @@ static int pbpChecks(const char* dir) {
     CHECK(writePbp(bad, 1, PBP_BAD_BLOCK) && refused(bad, "does not unpack"));
     snprintf(bad, sizeof bad, "%s/cut.pbp", dir);
     CHECK(writePbp(bad, 1, PBP_CUT) && refused(bad, "cut short"));
+    /* The PSAR's offset past the file: refused before any read there, so not as a PSP game. */
+    snprintf(bad, sizeof bad, "%s/nopsar.pbp", dir);
+    CHECK(writePbp(bad, 1, PBP_PSAR_PAST_END) && refused(bad, "holds no PlayStation disc"));
+    CHECK(strstr(discLastError(), "PSP") == NULL);
+    CHECK(cdImageDiscs(bad) == 0);
+    snprintf(bad, sizeof bad, "%s/psp.pbp", dir);
+    CHECK(writePbp(bad, 1, PBP_NOT_PSISOIMG) && refused(bad, "does not read"));
+    CHECK(cdImageDiscs(bad) == 0);
+    snprintf(bad, sizeof bad, "%s/nodiscs.pbp", dir);
+    CHECK(writePbp(bad, 2, PBP_NO_DISCS) && refused(bad, "lists no discs"));
+    CHECK(cdImageDiscs(bad) == 0);
     /* A block past the first that does not unpack: the open succeeds, that read fails. */
     snprintf(bad, sizeof bad, "%s/later.pbp", dir);
     CHECK(writePbp(bad, 1, PBP_GOOD));

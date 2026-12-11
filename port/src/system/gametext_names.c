@@ -289,11 +289,19 @@ static void cleanSpelling(const char* in, char out[GT_NAME_CUSTOM_MAX + 1]) {
     size_t n = 0;
     while (in != NULL && *in == ' ') in++;
     while (in != NULL && in[n] != 0 && (unsigned char)in[n] >= 0x20 && in[n] != 0x7F) n++;
-    if (n > GT_NAME_CUSTOM_MAX) {
-        n = GT_NAME_CUSTOM_MAX;
-        while (n > 0 && ((unsigned char)in[n] & 0xC0) == 0x80) n--; /* a continuation byte: its character goes */
+    if (n > GT_NAME_CUSTOM_MAX) n = GT_NAME_CUSTOM_MAX;
+    while (n > 0) {
+        if (in[n - 1] == ' ') {
+            n--;
+            continue;
+        }
+        size_t start = n - 1;
+        while (start > 0 && ((unsigned char)in[start] & 0xC0) == 0x80) start--;
+        unsigned char lead = (unsigned char)in[start];
+        size_t width = (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 1;
+        if (n - start >= width) break;
+        n = start;
     }
-    while (n > 0 && in[n - 1] == ' ') n--;
     memcpy(out, in != NULL ? in : "", n);
     out[n] = 0;
 }
@@ -459,9 +467,12 @@ int gtNamesChosen(void) {
 
 unsigned gtNamesId(void) {
     load();
+    /* Resolving a choice can read a release and advance the spelling generation. */
+    int resolved[TERMS];
+    for (int i = 0; i < TERMS; i++) resolved[i] = effective(i);
     unsigned h = (2166136261u ^ gtNamesSpellingsId()) * 16777619u;
     for (int i = 0; i < TERMS; i++) {
-        int c = effective(i);
+        int c = resolved[i];
         h = (h ^ (unsigned)c) * 16777619u;
         for (const char* p = c == GT_NAME_CUSTOM ? custom[i] : ""; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
     }

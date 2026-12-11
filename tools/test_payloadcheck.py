@@ -553,4 +553,161 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(P.constant_pools(b'\x7fELF' + bytes(10)), [])
 
 
+JP_PAYLOAD = bytes((i * 37 + 5) % 241 + 3 for i in range(80))
+SHARED_PAYLOAD = bytes((i * 59 + 11) % 239 + 7 for i in range(80))
+LAUNCHER_PAYLOAD = bytes((i * 29 + 3) % 233 + 9 for i in range(80))
+ABSENT = bytes((i * 83 + 1) % 229 + 13 for i in range(80))  # retail bytes no fixture holds
+
+
+def c_array(name: str, data: bytes) -> str:
+    return f"const unsigned char {name}[] = {{ {', '.join(map(str, data))} }};\n"
+
+
+@unittest.skipUnless((platform.system(), platform.machine()) == ('Linux', 'x86_64'),
+                     'part fixtures require a native x86-64 Linux toolchain')
+class FourPartTests(unittest.TestCase):
+    """An executable with both engines of both releases (XG_ENGINE=both, XG_BOTH_RELEASES): four parts, the US
+    release's (the build, enhanced/) and the Japanese release's (jp/, jp-enhanced/), and the parts' shared data
+    linked once outside them. Synthetic objects only: each part holds one table of its own."""
+
+    US_PARTS = (('', 'original', 'us_o', PAYLOAD), ('enhanced', 'enhanced', 'us_e', bytes(range(1, 17))))
+    JP_PARTS = (('jp', 'original', 'jp_o', JP_PAYLOAD), ('jp-enhanced', 'enhanced', 'jp_e', bytes(range(2, 18))))
+
+    def setUp(self):
+        scratch = ROOT / 'work/payload-tests'
+        scratch.mkdir(parents=True, exist_ok=True)
+        self.tmp = tempfile.TemporaryDirectory(prefix='four-', dir=scratch)
+        self.build = Path(self.tmp.name)
+        self.allow = self.build / 'allow.txt'
+        self.allow.write_text('')
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def compile(self, obj: Path, text: str) -> Path:
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        source = obj.with_suffix('.c')
+        source.write_text(text)
+        subprocess.run(['cc', '-c', '-O0', str(source), '-o', str(obj)], check=True, capture_output=True)
+        return obj
+
+    def link(self, four=True, missing=None, cache=None):
+        """The executable of parts and its link map; `missing`: a part's folder left out of the link."""
+        inputs = []
+        for sub, engine, name, content in self.US_PARTS + (self.JP_PARTS if four else ()):
+            folder = self.build / sub if sub else self.build
+            obj = self.compile(folder / f'CMakeFiles/platform.dir/src/{name}.c.o', c_array(f'{name}_table', content))
+            part = folder / f'engine-{engine}.o'
+            subprocess.run(['cc', '-r', '-nostdlib', str(obj), '-o', str(part)], check=True, capture_output=True)
+            if sub != missing:
+                inputs.append(str(part))
+        inputs.append(str(self.compile(self.build / 'CMakeFiles/xenogears.dir/src/launcher/engines.c.o',
+                                       'void entry(void) {}\n' + c_array('launcher_table', LAUNCHER_PAYLOAD))))
+        if four:
+            inputs.append(str(self.compile(self.build / 'CMakeFiles/xg_shared_data.dir/src/shared/spv_shared.c.o',
+                                           c_array('shared_table', SHARED_PAYLOAD))))
+        exe = self.build / 'xenogears'
+        subprocess.run(['cc', '-nostdlib', '-no-pie', '-Wl,-e,entry', '-Wl,--build-id=none', f'-Wl,-Map,{exe}.map',
+                        *inputs, '-o', str(exe)], check=True, capture_output=True)
+        (self.build / 'CMakeCache.txt').write_text('XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\n' +
+                                                   ('XG_BOTH_RELEASES:BOOL=ON\n' if cache is None and four else cache or ''))
+        return exe
+
+    def audit(self, exe, us, jp, *more):
+        log = io.StringIO()
+        asked = []
+
+        def images(ver, complete=False):
+            asked.append(ver)
+            return {'main': {'us': us, 'jp': jp}[ver]}
+        with patch.object(P, 'ALLOW', self.allow), patch.object(P, 'retail_images', side_effect=images), \
+             patch('sys.argv', ['payloadcheck', '--build', str(self.build), '--exe', str(exe), *more]), \
+             redirect_stdout(log):
+            code = P.main()
+        return code, log.getvalue(), asked
+
+    def test_cmake_boolean_rules(self):
+        for value in ('ON', 'on', '1', 'TRUE', 'Yes', 'Y', '2', 'enabled'):
+            self.assertTrue(P.cmake_flag_enabled(value), value)
+        for value in ('', 'OFF', 'off', '0', 'FALSE', 'No', 'N', 'IGNORE', 'NOTFOUND', 'XG-NOTFOUND'):
+            self.assertFalse(P.cmake_flag_enabled(value), value)
+
+    def test_four_scopes_resolved_from_the_map(self):
+        import engine_part as EP
+        exe = self.link()
+        found = P.engine_parts(self.build)
+        self.assertEqual([(part, release, folder) for part, release, folder, _ in found],
+                         [('original', 'us', self.build), ('enhanced', 'us', self.build / 'enhanced'),
+                          ('original-jp', 'jp', self.build / 'jp'), ('enhanced-jp', 'jp', self.build / 'jp-enhanced')])
+        text = Path(f'{exe}.map').read_text()
+        loaded = sorted((vma, vma + size) for _, size, vma, _, is_loaded in P.sections(exe) if is_loaded and vma)
+        ranges = [EP.part_ranges(text, part, loaded) for part, _, _, _ in found]
+        shared = EP.shared_data_ranges(text, loaded)
+        for part, each in zip(found, ranges):
+            self.assertTrue(each, part)
+        self.assertTrue(shared)
+        every = sorted(r for each in ranges + [shared] for r in each)
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(every, every[1:])), every)   # no two scopes overlap
+        for cache in ('', 'XG_BOTH_RELEASES:BOOL=OFF\n', 'XG_BOTH_RELEASES:BOOL=NOTFOUND\n'):
+            (self.build / 'CMakeCache.txt').write_text('XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\n' + cache)
+            self.assertEqual([p[0] for p in P.engine_parts(self.build)], ['original', 'enhanced'])
+
+    def test_run_in_a_japanese_part_is_its_own(self):
+        exe = self.link()
+        code, log, asked = self.audit(exe, ABSENT, JP_PAYLOAD)
+        self.assertEqual(code, 1, log)
+        self.assertEqual(sorted(asked), ['jp', 'us'])
+        self.assertIn('port/src/jp_o.c [original-jp, JP release] (jp_o_table)', log)
+        self.assertIn('US and JP', log.splitlines()[0])
+        self.allow.write_text('port/src/jp_o.c 80 # synthetic Japanese table\n')
+        code, log, _ = self.audit(exe, ABSENT, JP_PAYLOAD)
+        self.assertEqual(code, 0, log)
+        # the US release's part, by the US images, named with its release
+        self.allow.write_text('')
+        code, log, _ = self.audit(exe, PAYLOAD, ABSENT)
+        self.assertEqual(code, 1, log)
+        self.assertIn('port/src/us_o.c [original, US release] (us_o_table)', log)
+
+    def test_shared_data_allowed_and_nothing_else_outside_the_parts(self):
+        exe = self.link()
+        code, log, _ = self.audit(exe, ABSENT, SHARED_PAYLOAD, '-v')
+        self.assertEqual(code, 0, log)
+        self.assertIn('allowed', log); self.assertIn('[shared data, outside the parts]', log)
+        self.assertIn('allowed 1/80', log)
+        code, log, _ = self.audit(exe, LAUNCHER_PAYLOAD, ABSENT)
+        self.assertEqual(code, 1, log)
+        self.assertIn('no object holds these bytes [outside every part]', log)
+        self.assertIn('other 1/80', log)
+
+    def test_missing_japanese_part_stops(self):
+        exe = self.link(missing='jp-enhanced')
+        code, log, _ = self.audit(exe, ABSENT, ABSENT)
+        self.assertEqual(code, 2, log)
+        self.assertIn('enhanced-jp', log); self.assertIn('xenogears.map', log)
+        exe = self.link()
+        shutil.rmtree(self.build / 'jp' / 'CMakeFiles')
+        code, log, _ = self.audit(exe, ABSENT, ABSENT)
+        self.assertEqual(code, 2, log)
+        self.assertIn('original-jp', log)
+
+    def test_two_part_build_unchanged(self):
+        for cache in ('', 'XG_BOTH_RELEASES:BOOL=OFF\n'):
+            with self.subTest(cache=cache):
+                exe = self.link(four=False, cache=cache)
+                code, log, asked = self.audit(exe, PAYLOAD, JP_PAYLOAD)
+                self.assertEqual(code, 1, log)
+                self.assertEqual(asked, ['us'])
+                lines = log.splitlines()
+                self.assertTrue(lines[0].endswith('(US, both engines): 1 module images, runs of >= 16 bytes'), log)
+                self.assertEqual(lines[1].split(), ['port', '80', 'bytes', '1', 'runs', 'port/src/us_o.c', '[original]',
+                                                    '(us_o_table)'])
+                self.assertTrue(lines[-1].startswith('payload FAIL: generated 0 runs/0 bytes, port 1/80, other 0/0;'), log)
+                code, log, _ = self.audit(exe, LAUNCHER_PAYLOAD, ABSENT)
+                self.assertEqual(code, 1, log)
+                self.assertIn('no object holds these bytes [neither engine]', log)
+                exe = self.link(four=False, missing='enhanced', cache=cache)
+                code, log, _ = self.audit(exe, ABSENT, ABSENT)
+                self.assertEqual(code, 2, log)
+                self.assertIn("the enhanced engine's part is not in xenogears.map", log)
+
+
 if __name__ == '__main__': unittest.main()

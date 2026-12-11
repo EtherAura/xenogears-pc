@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "battle/battle.h"
+#include "main/sprite.h"
 #include "pc_gameplay.h"
 #include "gameplay.h"
 #include "savestate.h"
@@ -20,6 +21,23 @@ static int clampRate(long percent) {
 
 int pcGameplayOriginalBugFixes(void) {
     return settingsBool("original_bug_fixes", 0);
+}
+
+int pcGameplayFeiRunArmOffset(const SpriteActorCore* actor) {
+    enum { frameId = 67, frameSize = 48 };
+    if (actor->m34_currentSpriteFrame != frameId || actor->m40_draw.bits.x2_subSpriteCount != 6 ||
+        !actor->m24_vramData || !pcGameplayOriginalBugFixes()) return 0;
+
+    /* Authenticate the retail pose before moving its mirrored arm. The
+     * field bundle is the same in both regions. Leave edited poses alone. */
+    const u16* offsets = (const u16*)actor->m24_vramData->m0_spriteData;
+    if (!offsets || offsets[1] < (frameId + 2) * sizeof(*offsets)) return 0;
+    u16 start = offsets[frameId], end = offsets[frameId + 1];
+    if (start < offsets[1] || end > offsets[0] || end - start != frameSize) return 0;
+    const u8* frame = (const u8*)offsets + start;
+    u32 hash = 2166136261u;
+    for (int i = 0; i < frameSize; i++) hash = (hash ^ frame[i]) * 16777619u;
+    return hash == 0x05524d7cu ? -3 : 0;
 }
 
 void pcGameplaySetOriginalBugFixes(int enabled) {

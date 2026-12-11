@@ -65,6 +65,7 @@
 #include <string.h>
 
 #include "common.h"
+#include "psyq.h"
 #include "gpu_internal.h"
 #include "../system/savestate.h"
 #include "../system/env.h"
@@ -1617,17 +1618,20 @@ int wideFrameView(VRect native, WideView* view) {
 
 /* ---- pcWidePrim's table ------------------------------------------------------------------- */
 
-static unsigned hashPtr(const void* p) {
-    uint64_t v = (uint64_t)(uintptr_t)p;
+static unsigned packetHash(OTag link) {
+    uint64_t v = link;
     v ^= v >> 29;
     v *= 0x9E3779B97F4A7C15ull;
     return (unsigned)(v >> 40) & (PACKETS - 1);
 }
 
 static WidePacket* packetSlot(void* prim) {
-    if (prim == NULL) return NULL;
-    unsigned h = hashPtr(prim);
-    while (wd.key[h] != NULL && wd.key[h] != prim) h = (h + 1) & (PACKETS - 1);
+    /* DrawOTag follows 56-bit links. Keep the original pointer in the saved
+     * table, but compare only the address bits that also reach the draw. */
+    OTag link = OT_LINK(prim);
+    if (!link) return NULL;
+    unsigned h = packetHash(link);
+    while (wd.key[h] != NULL && OT_LINK(wd.key[h]) != link) h = (h + 1) & (PACKETS - 1);
     if (wd.key[h] == NULL) {
         if (wd.count >= PACKETS / 2) {
             gpuWarnOnce("widepackets", "GPU: more than %d tagged packets before a DrawOTag", PACKETS / 2);
@@ -1706,9 +1710,10 @@ const WidePacket* widePacket(const void* packet) {
     if (wd.count == 0) {
         return NULL;
     }
-    unsigned h = hashPtr(packet);
+    OTag link = OT_LINK(packet);
+    unsigned h = packetHash(link);
     while (wd.key[h] != NULL) {
-        if (wd.key[h] == packet) {
+        if (OT_LINK(wd.key[h]) == link) {
             return &wd.val[h];
         }
         h = (h + 1) & (PACKETS - 1);
@@ -1998,13 +2003,13 @@ static void wideStateIoImpl(XgState* s, int fallback) {
     }
     xgStateIo(s, "wd.packets", live, live != NULL ? (size_t)count * sizeof(Live) : 0);
     if (xgStateLoading(s)) {
+        /* Older states recorded a bucket hashed from the full pointer.
+         * Rebuild the table with today's hash, keeping the same disk layout. */
+        wd.count = 0;
         for (int i = 0; live != NULL && i < count; i++) {
-            int h = live[i].h & (PACKETS - 1);
-            wd.used[i] = h;
-            wd.key[h] = live[i].key;
-            wd.val[h] = live[i].val;
+            WidePacket* p = packetSlot((void*)live[i].key);
+            if (p) *p = live[i].val;
         }
-        wd.count = live != NULL ? count : 0;
     }
     free(live);
     XG_STATE_VAR(s, wd.arena);

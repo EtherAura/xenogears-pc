@@ -980,6 +980,7 @@ static void matchReturn(const char* why) {
     pcArenaLog("match over (%s): back to the kept game", why);
     M.phase = MATCH_RETURNING;
     M.armed = 0;
+    holdMenuIntro = 0;
     pcArenaKeyboard(0);
     stateRequestReturn();
 }

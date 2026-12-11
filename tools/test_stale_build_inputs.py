@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the release cache guard and Android payload gate on disposable builds."""
+"""Exercise build freshness checks on disposable builds."""
 
 import os
 import re
@@ -71,6 +71,104 @@ class StaleBuildInputs(unittest.TestCase):
         fixed = self.run_tool(*configure, "-DXG_DIST=ON", *schema_on, "-DXG_PORTABLE_SLOTS=ON")
         self.assertIn(AFTER_GUARD, fixed.stdout)
         self.assertNotIn(GUARD, fixed.stdout)
+
+    def test_pc_link_regenerates_missing_reports(self):
+        port_cmake = (ROOT / "port/CMakeLists.txt").read_text()
+        outputs = re.search(r"^set\(XG_GEN_DIR .*?^endforeach\(\)", port_cmake, re.M | re.S)[0]
+        producer = re.search(
+            r"^add_custom_command\(\n    OUTPUT \$\{XG_GEN_OUTPUTS\}.*?^\)",
+            port_cmake, re.M | re.S,
+        )[0]
+        consumer = re.search(r"^add_library\(game_generated .*\)$", port_cmake, re.M)[0]
+        reports = ("stubs.txt", "tails.txt", "unconverted.txt", "report.txt")
+        self.write("tools/pc_macho.py", "")
+        self.write("tools/pc_link.py", f"""\
+import sys
+from pathlib import Path
+
+outdir = Path(sys.argv[7])
+outdir.mkdir(parents=True, exist_ok=True)
+for name in ("stubs.c", "modules.c"):
+    (outdir / name).write_text("/* fixture */\\n")
+for name in {reports!r}:
+    (outdir / name).write_text("report\\n")
+""")
+        self.write("port/platform.c", "int fixture_platform(void) { return 0; }\n")
+        self.write("port/CMakeLists.txt", f"""\
+cmake_minimum_required(VERSION 3.25)
+project(pc_link_fixture C)
+set(XG_ROOT "${{CMAKE_CURRENT_SOURCE_DIR}}/..")
+set(XG_GAME_ROOT "${{XG_ROOT}}")
+set(XG_VERSION_LOWER us)
+set(XG_PROBE_CC "${{CMAKE_C_COMPILER}}")
+add_executable(Python3::Interpreter IMPORTED)
+set_property(TARGET Python3::Interpreter PROPERTY IMPORTED_LOCATION "{sys.executable}")
+add_library(platform OBJECT platform.c)
+{outputs}
+{producer}
+{consumer}
+""")
+
+        result = self.run_tool("cmake", "-S", "port", "-B", "build", "-G", "Ninja")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        build = ("ninja", "-C", "build", "game_generated")
+        result = self.run_tool(*build)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+        for name in reports:
+            with self.subTest(report=name):
+                path = self.tree / "build/gen" / name
+                path.unlink()
+                result = self.run_tool(*build)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertTrue(path.is_file(), result.stdout)
+                repeat = self.run_tool(*build)
+                self.assertEqual(repeat.returncode, 0, repeat.stdout)
+                self.assertIn("no work to do", repeat.stdout)
+
+    def test_pc_link_regenerates_when_handwritten_metadata_changes(self):
+        port_cmake = (ROOT / "port/CMakeLists.txt").read_text()
+        inputs = re.search(r"^file\(GLOB XG_PCLINK_INPUTS CONFIGURE_DEPENDS\n.*?\)$",
+                           port_cmake, re.M | re.S)[0]
+        original = "names:\n  - fixture_first\n"
+        updated = original + "  - fixture_second\n"
+        metadata = self.write("config/handwritten.yaml", original)
+        writer = self.write("tools/write_marker.py", """\
+import sys
+from pathlib import Path
+
+Path(sys.argv[2]).write_bytes(Path(sys.argv[1]).read_bytes())
+""")
+        self.write("port/CMakeLists.txt", f"""\
+cmake_minimum_required(VERSION 3.25)
+project(pc_link_inputs_fixture NONE)
+set(XG_ROOT "${{CMAKE_CURRENT_SOURCE_DIR}}/..")
+set(XG_VERSION_LOWER us)
+{inputs}
+add_custom_command(
+    OUTPUT marker.txt
+    COMMAND "{sys.executable}" "{writer}" "{metadata}" marker.txt
+    DEPENDS ${{XG_PCLINK_INPUTS}} "{writer}"
+    VERBATIM)
+add_custom_target(generate ALL DEPENDS marker.txt)
+""")
+
+        result = self.run_tool("cmake", "-S", "port", "-B", "build", "-G", "Ninja")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        build = ("ninja", "-C", "build")
+        result = self.run_tool(*build)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        marker = self.tree / "build/marker.txt"
+        self.assertEqual(marker.read_text(), original)
+
+        repeat = self.run_tool(*build)
+        self.assertEqual(repeat.returncode, 0, repeat.stdout)
+        self.assertIn("no work to do", repeat.stdout)
+
+        metadata.write_text(updated)
+        result = self.run_tool(*build)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(marker.read_text(), updated, result.stdout)
 
     def test_android_gate_checks_only_current_libraries(self):
         # Use the port's target definitions and generators with small inputs.

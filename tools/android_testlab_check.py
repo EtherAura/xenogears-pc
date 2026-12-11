@@ -2,7 +2,7 @@
 """A player's first start on real phones in Firebase Test Lab, one per GPU family (xg-c4lww).
 
     python tools/android_testlab_check.py --apk APP-arm64-v8a.apk [--project PROJECT]
-        [--device MODEL,VERSION ...] [--work DIR] [--timeout SECONDS] [--gpu-tests]
+        [--device MODEL,VERSION ...] [--work DIR] [--timeout SECONDS] [--gpu-tests | --transition-tests]
 
 The emulators of tools/android_start_check.py draw with SwiftShader, so a GPU driver's own
 behaviour never shows there: a release once lost the GPU at the setup screen on every phone with a
@@ -40,6 +40,8 @@ and logs its lines under the tag "xg-gputest". Scenario 1 turns robust buffer an
 (GitHub #16 on Mali); scenario 2 runs them with robust access as the game sets it. A phone passes
 when both scenarios ran to their end, every test exited 0 and the device was never lost; a test
 that fails with robust access off alone is named. No disc: the tests draw their own primitives.
+--transition-tests runs just transitiontest on the Pixel 7 by default. Scenarios 3–8 compare
+the game's default robust access against robust access off with several Vulkan paths and dump ranges.
 
 Exit 0 when every phone passed, 1 when one failed, 2 when the check could not run (no gcloud, no
 APK, the project's quota spent: TEST_QUOTA_EXCEEDED).
@@ -85,6 +87,9 @@ REPORT_PROCESS = ":report"  # CrashReportActivity's process (AndroidManifest.xml
 GPU_TEST_DEVICES = (("stallion", "36"),)
 GPU_SCENARIOS = (1, 2)
 GPU_TEST_TIMEOUT = 1800
+TRANSITION_DEVICES = (("panther", "33"),)
+TRANSITION_SCENARIOS = (3, 4, 5, 6, 7, 8)
+TRANSITION_TIMEOUT = 600
 GPU_TAG = "xg-gputest"
 
 
@@ -214,10 +219,10 @@ def gpu_tests(log: str) -> dict[int, dict]:
     return scenarios
 
 
-def judge_gpu_tests(scenarios: dict[int, dict]) -> list[str]:
+def judge_gpu_tests(scenarios: dict[int, dict], expected: tuple[int, ...] = GPU_SCENARIOS) -> list[str]:
     """What failed on one phone's GPU tests."""
     problems = []
-    for number in GPU_SCENARIOS:
+    for number in expected:
         sc = scenarios.get(number)
         if sc is None:
             problems.append(f"scenario {number} never started")
@@ -279,16 +284,25 @@ def main() -> int:
                          + " ".join(f"{m},{v}" for m, v in DEFAULT_DEVICES) + ")")
     ap.add_argument("--work", type=Path, default=ROOT / "build" / "android" / "testlab" / time.strftime("%Y%m%d-%H%M%S"))
     ap.add_argument("--timeout", type=int, help=f"seconds Test Lab gives each phone (default {TIMEOUT}; "
-                                               f"{GPU_TEST_TIMEOUT} with --gpu-tests)")
-    ap.add_argument("--gpu-tests", action="store_true",
-                    help="run the GPU tests (an APK built with tools/build_android.sh --gpu-tests) instead of a first start")
+                                               f"{GPU_TEST_TIMEOUT} for the GPU suite, {TRANSITION_TIMEOUT} for transitions)")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--gpu-tests", action="store_true",
+                      help="run the GPU tests from an APK built with tools/build_android.sh --gpu-tests")
+    mode.add_argument("--transition-tests", action="store_true",
+                      help="run just the transition test with different Vulkan paths from the same GPU-test APK")
     a = ap.parse_args()
+    if a.transition_tests:
+        default_devices, expected, default_timeout = TRANSITION_DEVICES, TRANSITION_SCENARIOS, TRANSITION_TIMEOUT
+    elif a.gpu_tests:
+        default_devices, expected, default_timeout = GPU_TEST_DEVICES, GPU_SCENARIOS, GPU_TEST_TIMEOUT
+    else:
+        default_devices, expected, default_timeout = DEFAULT_DEVICES, (), TIMEOUT
     if a.timeout is None:
-        a.timeout = GPU_TEST_TIMEOUT if a.gpu_tests else TIMEOUT
+        a.timeout = default_timeout
     try:
         if not a.apk.is_file():
             raise asc.SetupError(f"no APK {a.apk}")
-        devices = [parse_device(d) for d in a.device] or list(GPU_TEST_DEVICES if a.gpu_tests else DEFAULT_DEVICES)
+        devices = [parse_device(d) for d in a.device] or list(default_devices)
         package, _ = asc.launcher_of(a.apk)
         g = gcloud()
     except asc.SetupError as exc:
@@ -297,8 +311,8 @@ def main() -> int:
     a.work.mkdir(parents=True, exist_ok=True)
     cmd = [g, "firebase", "test", "android", "run", "--app", str(a.apk), "--timeout", f"{a.timeout}s", "--format", "json",
            "--results-dir", f"xg-testlab-{time.strftime('%Y%m%d-%H%M%S')}"]
-    if a.gpu_tests:
-        cmd += ["--type", "game-loop", "--scenario-numbers", ",".join(str(n) for n in GPU_SCENARIOS)]
+    if expected:
+        cmd += ["--type", "game-loop", "--scenario-numbers", ",".join(str(n) for n in expected)]
     else:
         script = a.work / "robo.json"
         script.write_text(json.dumps(robo_script(), indent=1))
@@ -331,9 +345,9 @@ def main() -> int:
         here = a.work / prefix.rstrip("/").rsplit("/", 1)[-1]
         log_file = here / "logcat"
         log = log_file.read_text(errors="replace") if fetch(g, prefix + "logcat", log_file) else ""
-        if a.gpu_tests:
+        if expected:
             scenarios = gpu_tests(log)
-            problems = judge_gpu_tests(scenarios)
+            problems = judge_gpu_tests(scenarios, expected)
             gpu = next((t.split("vulkan: using ", 1)[1] for t in gpu_test_lines(log) if "vulkan: using " in t), "")
             report[model] = {"version": version, "problems": problems, "gpu": gpu,
                              "scenarios": {str(n): sc for n, sc in scenarios.items()}}

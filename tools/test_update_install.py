@@ -14,9 +14,13 @@ no time), so the compressed (fixed and dynamic Huffman) data is read too:
    compressible file, an empty one, one under a name longer than a ustar header
    holds, executables in the tar), each listed by "updateinstalltest --unpack"
    exactly as Python reads it: path, size, CRC-32, execute bit, the top folder;
-2. refused: a zip entry with "..", a tar holding a symbolic link, an archive
-   with two top folders, a zip whose data was changed after it was written;
-3. with --real DIR: every .zip and .tar.gz in DIR (a release's own assets),
+2. a Windows release-style zip with explicit stored directories and deflated
+   regular files, including an empty file;
+3. refused: a zip entry with "..", a tar holding a symbolic link, an archive
+   with two top folders, a zip whose data was changed after it was written,
+   a tar with a damaged file header inside valid gzip, and a zip and tar.gz
+   containing only a directory;
+4. with --real DIR: every .zip and .tar.gz in DIR (a release's own assets),
    listed as Python lists them.
 
 Exit status 1 on any failure.
@@ -116,6 +120,33 @@ def make_targz(path: Path, top: str, content: dict[str, tuple[bytes, bool]], lin
     path.write_bytes(out.getvalue())
 
 
+def check_release_zip(exe: Path, path: Path, top: str) -> None:
+    empty = "share/doc/empty.txt"
+    folders = [f"{top}/", f"{top}/share/", f"{top}/share/doc/"]
+    with zipfile.ZipFile(path, "w") as z:
+        for name in folders:
+            info = zipfile.ZipInfo(name)
+            info.create_system, info.external_attr = 3, (0o40755 << 16) | 0x10
+            z.writestr(info, b"", compress_type=zipfile.ZIP_STORED)
+        for rel, data in [("share/doc/readme.txt", b"Release notes\n"), (empty, b"")]:
+            info = zipfile.ZipInfo(f"{top}/{rel}")
+            info.create_system, info.external_attr = 3, 0o100644 << 16
+            z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+
+    with zipfile.ZipFile(path) as z:
+        entries = z.infolist()
+        stored_folders = {i.filename for i in entries if i.is_dir() and i.compress_type == zipfile.ZIP_STORED}
+        check(set(folders) <= stored_folders, "release zip: explicit stored top and nested directories")
+        check(any(i.filename == f"{top}/{empty}" and i.file_size == 0 and i.compress_type == zipfile.ZIP_DEFLATED
+                  for i in entries), "release zip: empty regular file uses method 8")
+
+    r = unpack(exe, path)
+    rows = sorted(line for line in r.stdout.splitlines() if line)
+    check(r.returncode == 0 and rows == python_listing(path) and f"{empty} 0 00000000 0" in rows,
+          "release zip: unpack lists the top and only regular files, including the empty file",
+          f"exit {r.returncode}\n{r.stdout}{r.stderr}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--exe", default=str(ROOT / "build/pc/gates/updateinstalltest"))
@@ -134,6 +165,7 @@ def main() -> int:
         same_listing(exe, z)
         same_listing(exe, t)
         check(any(len(line.split()[0]) > 100 for line in python_listing(t)), "the tar holds a name only pax can")
+        check_release_zip(exe, work / "release.zip", "xenogears-pc-windows-x64")
 
         bad = work / "dotdot.zip"
         make_zip(bad, "x", {"a.txt": (b"a", False), "b.txt": (b"b", False)}, names=["x/a.txt", "x/../b.txt"])
@@ -151,6 +183,30 @@ def main() -> int:
         (bad := work / "changed.zip").write_bytes(bytes(data))
         r = unpack(exe, bad)
         check(r.returncode == 1 and ("CRC-32" in r.stdout or "damaged" in r.stdout), "refused: a changed zip")
+
+        bad = work / "bad-header.tar.gz"
+        make_targz(bad, "x", {"a.txt": (b"a", False), "b.txt": (b"b", False)})
+        same_listing(exe, bad)
+        tar = bytearray(gzip.decompress(bad.read_bytes()))
+        # The directory header, first file header and padded data precede b.txt.
+        offset = 3 * tarfile.BLOCKSIZE
+        tar[offset + len("x/")] = ord("c")  # Rename b.txt without refreshing its header checksum.
+        bad.write_bytes(gzip.compress(tar, compresslevel=9, mtime=0))
+        r = unpack(exe, bad)
+        check(r.returncode == 1 and r.stdout == f"refused: a tar header is damaged (at byte {offset})\n"
+              and not r.stderr, "refused: a late tar header checksum error produces no listing",
+              f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
+
+        folder_zip = work / "folder-only.zip"
+        with zipfile.ZipFile(folder_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+            archive.writestr("x/", b"")
+        folder_tar = work / "folder-only.tar.gz"
+        make_targz(folder_tar, "x", {})
+        for path in (folder_zip, folder_tar):
+            r = unpack(exe, path)
+            check(r.returncode == 1 and r.stdout == "refused: the archive holds no file\n" and not r.stderr,
+                  f"{path.name}: refused: the archive holds no file",
+                  f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
 
     if args.real:
         for path in sorted(Path(args.real).iterdir()):

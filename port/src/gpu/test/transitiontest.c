@@ -25,7 +25,7 @@ Strips fieldTransitionStrips;
 SVECTOR transitionStripRotation;
 s32 transitionStripScale, transitionFadeGridRadius, g_frameOddOrEven, fieldMapNumber;
 void* transitionFadeGrid;
-DR_MODE gDialogDrModes[2][5];
+DR_MODE gDialogDrModes[2][16];
 static sFieldRenderContext context;
 sFieldRenderContext* pCurrentFieldRenderingContext = &context;
 void* allocateHeap(s32 n,s32 f) { (void)f; return calloc(1,(size_t)n); }
@@ -163,8 +163,11 @@ static void feedbackDraw(int buffer,int motion) {
         q->x0=q->x2=x;q->x1=q->x3=x+32;q->y0=q->y1=y;q->y2=q->y3=y+32;
         q->u0=q->u2=u;q->u1=q->u3=u+32;q->v0=q->v1=v;q->v2=q->v3=v+32;
         q->tpage=GetTPage(2,0,704,256);
-        pcWidePrim(q,0,PC_WIDE_HANDLED);
-        pcInterpolationTransitionPrim(&feedbackOwner,(unsigned)part,q);DrawPrim(q);
+        /* Simulate Android's heap tag in metadata only. The draw sees the
+         * original pointer, as it would after walking an ordering-table link. */
+        void* taggedPacket = (void*)(uintptr_t)(OT_LINK(q) | UINT64_C(0xab00000000000000));
+        pcWidePrim(taggedPacket,0,PC_WIDE_HANDLED);
+        pcInterpolationTransitionPrim(&feedbackOwner,(unsigned)part,taggedPacket);DrawPrim(q);
     }
     widePacketsDone();interpolationPacketsDone();DrawSync(0);pcInterpolationFrameEnd();
 }

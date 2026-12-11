@@ -107,7 +107,7 @@ def load_allow(path: Path) -> dict[str, tuple[set[str], str]]:
     return allow
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ver", default="us", choices=["us", "jp"])
     ap.add_argument("--verbose", action="store_true")
@@ -118,13 +118,19 @@ def main() -> int:
                     help="also port/src/game/<module>/*.c, linked into its module, with that include path")
     ap.add_argument("--allow", type=Path, default=ALLOW)
     ap.add_argument("--gcc", default=os.environ.get("GCC", "gcc"))
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     tree, include = ENGINES[args.engine]
     files = sorted(str(p.relative_to(ROOT)) for p in (ROOT / tree).rglob("*.c")
                    if not str(p.relative_to(ROOT)).startswith(EXCLUDE))
     if args.game:
         files += sorted(str(p.relative_to(ROOT)) for p in (ROOT / GAME).glob("*/*.c"))
+    if not files:
+        searched = str(ROOT / tree)
+        if args.game:
+            searched += f" and {ROOT / GAME}"
+        print(f"declcheck: no C files selected in {searched}", file=sys.stderr)
+        return 2
     modules: dict[str, list[str]] = {}
     for f in files:
         modules.setdefault(module_of(f), []).append(f)
@@ -151,15 +157,24 @@ def main() -> int:
         groups += [["main", m, *PARTNERS[m]] for m in PARTNERS if m != "battle"]
         groups += [["main", "battle", p] for p in PARTNERS["battle"]]
 
-        def link(group: list[str]) -> str:
+        def link(group: list[str]) -> subprocess.CompletedProcess[str] | None:
             objs = [str(obj[f]) for m in group if m in modules for f in modules[m]]
-            p = subprocess.run([args.gcc, "-flto", "-r", "-nostdlib", "-Wl,--allow-multiple-definition",
-                                "-Wlto-type-mismatch", "-o", str(tmp / ("_".join(group) + ".o")), *objs],
-                               cwd=ROOT, capture_output=True, text=True)
-            return p.stderr
+            if not objs:
+                return None
+            return subprocess.run([args.gcc, "-flto", "-r", "-nostdlib", "-Wl,--allow-multiple-definition",
+                                   "-Wlto-type-mismatch", "-o", str(tmp / ("_".join(group) + ".o")), *objs],
+                                  cwd=ROOT, capture_output=True, text=True)
 
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
-            outputs = list(pool.map(link, groups))
+            results = list(pool.map(link, groups))
+        failed_links = [(group, result.stderr) for group, result in zip(groups, results)
+                        if result is not None and result.returncode != 0]
+        if failed_links:
+            for group, stderr in failed_links:
+                print(f"declcheck: partial link failed for {' + '.join(group)}:\n{stderr.rstrip()}",
+                      file=sys.stderr)
+            return 2
+        outputs = [result.stderr for result in results if result is not None]
 
     found: dict[str, dict] = {}
 

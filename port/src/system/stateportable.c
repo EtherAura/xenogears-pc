@@ -360,14 +360,15 @@ static int fileSchema(char* why, size_t size) {
         size_t thereSize = 0;
         int trusted = 0;
         char err[200];
-        int ok = stateSchemaFileReadTrusted(path, &there, &thereSize, &trusted, err, sizeof err) && trusted;
+        int ok = stateSchemaFileReadTrusted(path, &there, &thereSize, &trusted, err, sizeof err) && trusted &&
+                 stateHash(there, thereSize, 0) == own.hash;
         free(there);
         if (ok) {
             own.filed = 1;
             return 1;
         }
-        /* filed by an older build (no MAC) or by another hand: this build's own written in its place, under
-         * this installation's MAC (a later build of it then trusts it) */
+        /* Replace a file with an invalid MAC or the wrong contents with this build's own schema,
+         * under this installation's MAC. */
     }
     size_t n = 0;
     uint8_t* json = readSchema(ownPath(), &n);

@@ -713,10 +713,13 @@ void submitSpriteActorToRendering(SpriteActorCore* actor, OTag* ot) {
                 h <<= actor->m40_draw.bits.x8;
                 x = sub[i].m0_offsetX << actor->m40_draw.bits.x8;
                 y = sub[i].m2_offsetY << actor->m40_draw.bits.x8;
+                s32 armShift = i == 0 ? pcGameplayFeiRunArmOffset(actor) * (1 << actor->m40_draw.bits.x8) : 0;
                 if (actor->m3C_x3_flipX) {
                     w = -w;
                     x = -x;
+                    armShift = -armShift;
                 }
+                x += armShift;
                 if (actor->m3C_x4) {
                     h = -h;
                     y = -y;
@@ -753,10 +756,11 @@ void submitSpriteActorToRendering(SpriteActorCore* actor, OTag* ot) {
                 currentSpriteCharacterSize[3].vx -= spriteWidth;
                 RotTransPers4(&currentSpriteCharacterSize[0], &currentSpriteCharacterSize[1], &currentSpriteCharacterSize[2], &currentSpriteCharacterSize[3],
                               (s32*)&p->x0, (s32*)&p->x1, (s32*)&p->x3, (s32*)&p->x2, &depth, &flag);
-                /* vertices 0, 1 and 2 of the packet are corners 0, 1 and 3 */
-                pcSpritePoseSpace(p, currentSpriteCharacterSize[0].vx, currentSpriteCharacterSize[0].vy,
-                                  currentSpriteCharacterSize[1].vx, currentSpriteCharacterSize[1].vy,
-                                  currentSpriteCharacterSize[3].vx, currentSpriteCharacterSize[3].vy);
+                /* Whole-pose replacements are keyed to the original layout.
+                 * Packet vertices 0, 1 and 2 are corners 0, 1 and 3. */
+                pcSpritePoseSpace(p, (s16)(currentSpriteCharacterSize[0].vx - armShift), currentSpriteCharacterSize[0].vy,
+                                  (s16)(currentSpriteCharacterSize[1].vx - armShift), currentSpriteCharacterSize[1].vy,
+                                  (s16)(currentSpriteCharacterSize[3].vx - armShift), currentSpriteCharacterSize[3].vy);
                 u = sub[i].m4_texcoordX;
                 uw = sub[i].m6_width - 1;
                 vh = sub[i].m7_height - 1;

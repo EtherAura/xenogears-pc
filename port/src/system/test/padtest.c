@@ -1,6 +1,6 @@
 /* Real SDL virtual devices exercise profile persistence and input boundaries.
  * Run write, read, script and script2 in separate processes, with the same
- * directory; script-delayed, script-replay, replay-missed, ini, camera,
+ * directory; script-delayed, script-hotkeys, script-replay, replay-missed, ini, camera,
  * follow and keyboard each use their own directory. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -8,6 +8,7 @@
 #include <string.h>
 #include "common.h"
 #include "system/pad.h"
+#include "system/savestate.h"
 #include "system/mouse.h"
 #include "system/settings.h"
 #include "system/system.h"
@@ -20,6 +21,20 @@
 static uint32_t testVSyncCount;
 void hwSafePoint(void) {}
 uint32_t hwVSyncCount(void) { return testVSyncCount; }
+
+/* The registered buffers, lengths, actuators and started flag are already
+ * the same as at the earlier tick. Only the load side effects are needed. */
+struct XgState { int loading; };
+int xgStateLoading(const XgState* s) { return s->loading; }
+void xgStateIo(XgState* s, const char* tag, void* p, size_t n) {}
+
+enum { FIXTURE_STATE_SLOT = 4 };
+static int saveRequests, loadRequests;
+static int lastSaveSlot, lastLoadSlot = -1;
+int stateSelectedSlot(void) { return FIXTURE_STATE_SLOT; }
+void stateRequestSave(int slot) { saveRequests++; lastSaveSlot = slot; }
+void stateRequestLoad(int slot) { loadRequests++; lastLoadSlot = slot; }
+
 /* slowdown.c's replay, fixture-controlled: off (no log vblank, nothing missed)
  * unless the replay-missed or script-replay mode turns it on; the log's clock
  * is this run's vblank plus fixtureReplayOffset (0 unless script-replay). */
@@ -246,6 +261,8 @@ int main(int argc, char** argv) {
     const bool script2 = strcmp(argv[2], "script2") == 0;
     const bool scriptDelayed = strcmp(argv[2], "script-delayed") == 0;
     const bool scriptReplay = strcmp(argv[2], "script-replay") == 0;
+    const bool scriptHotkeys = strcmp(argv[2], "script-hotkeys") == 0;
+    const bool scriptComment = strcmp(argv[2], "script-comment") == 0;
     if (strncmp(argv[2], "script", 6) == 0) {
         snprintf(path, sizeof(path), "%s/input.pad", argv[1]);
         FILE* f = fopen(path, "w");
@@ -254,7 +271,16 @@ int main(int argc, char** argv) {
             rows = "0 0080\n3 0040\n7 0080\n8 0040\n10 0010\n11 0020\n12 0001\n15 0004\n";
         if (scriptDelayed || scriptReplay)
             rows = "0 0080\n";
-        CHECK(f != NULL && fputs(rows, f) >= 0 && fclose(f) == 0);
+        if (scriptHotkeys)
+            rows = "3 key F7\n5 key Shift+F8\n";
+        CHECK(f != NULL);
+        if (scriptComment) {
+            /* The apparent row starts just beyond fgets' 255-byte payload. */
+            CHECK(fprintf(f, "0 0080\n2 0000\n#%254s 3 0040\n4 1020\n8 2000\n", "") > 0);
+        } else {
+            CHECK(fputs(rows, f) >= 0);
+        }
+        CHECK(fclose(f) == 0);
         testSetEnv("XG_PAD_SCRIPT", path);
     }
     if (script2 || scriptDelayed) {
@@ -299,6 +325,46 @@ int main(int argc, char** argv) {
                                       "pad_%s_stick_deadzone=-5\n", guid) > 0 && fclose(f) == 0);
     }
     padInit();
+    if (scriptHotkeys) {
+        for (testVSyncCount = 0; testVSyncCount < 3; ++testVSyncCount) {
+            padVBlank();
+            CHECK(saveRequests == 0 && loadRequests == 0);
+        }
+        for (int poll = 0; poll < 2; ++poll) {
+            padVBlank();
+            CHECK(saveRequests == 1 && lastSaveSlot == FIXTURE_STATE_SLOT);
+            CHECK(loadRequests == 0);
+        }
+        testVSyncCount = 4;
+        padVBlank();
+        CHECK(saveRequests == 1 && loadRequests == 0);
+
+        testVSyncCount = 5;
+        for (int poll = 0; poll < 2; ++poll) {
+            padVBlank();
+            CHECK(saveRequests == 1);
+            CHECK(loadRequests == 1 && lastLoadSlot == STATE_UNDO);
+        }
+
+        /* Restore the clock before pad state, as the save-state walk does. */
+        testVSyncCount = 3;
+        XgState state = {.loading = 1};
+        padStateIo(&state);
+        CHECK(saveRequests == 1 && loadRequests == 1);
+        for (; testVSyncCount < 5; ++testVSyncCount) {
+            padVBlank();
+            CHECK(saveRequests == 1);
+            CHECK(loadRequests == 1);
+        }
+        lastLoadSlot = -1;
+        for (int poll = 0; poll < 2; ++poll) {
+            padVBlank();
+            CHECK(saveRequests == 1);
+            CHECK(loadRequests == 2 && lastLoadSlot == STATE_UNDO);
+        }
+        printf("pad script hotkeys (%s): %d checks passed\n", argv[2], checks);
+        return 0;
+    }
     if (strcmp(argv[2], "ini") == 0) {
         padSelectProfile(-1);
         CHECK(padKey(4, 0) == SDL_SCANCODE_SPACE && padKey(4, 1) == SDL_SCANCODE_UNKNOWN);
@@ -647,6 +713,22 @@ int main(int argc, char** argv) {
             padVBlank();
             CHECK(first[2] == 0xff && first[3] == 0xfb);
             CHECK(second[2] == 0xff && second[3] == 0xfd);
+
+            /* Restore the clock before pad state, like the save-state walk.
+             * The load masks held live controls, but both ports are scripted. */
+            testVSyncCount = 2;
+            XgState state = {.loading = 1};
+            padStateIo(&state);
+            for (size_t i = 0; i < SDL_arraysize(samples); i++) {
+                testVSyncCount = samples[i].tick;
+                padVBlank();
+                CHECK(first[0] == 0x00 && first[1] == 0x41);
+                CHECK(second[0] == 0x00 && second[1] == 0x41);
+                buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
+                buttons2 = ((unsigned)(uint8_t)~second[2] << 8) | (uint8_t)~second[3];
+                CHECK(buttons == samples[i].port1);
+                CHECK(buttons2 == samples[i].port2);
+            }
         } else {
             CHECK(buttons == 0x0080 && second[0] == 0xff);
             testVSyncCount = 1;
@@ -657,7 +739,15 @@ int main(int argc, char** argv) {
             padVBlank();
             buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
             CHECK(buttons == 0x0000);
-            /* Both crossed rows are due on this poll, while row 8 is still in the future. */
+            if (scriptComment) {
+                testVSyncCount = 3;
+                padVBlank();
+                CHECK(first[2] == 0xff && first[3] == 0xff);
+                testVSyncCount = 4;
+                padVBlank();
+                CHECK(first[2] == 0xef && first[3] == 0xdf);
+            }
+            /* All rows through vblank 6 are due, while row 8 is still in the future. */
             testVSyncCount = 6;
             padVBlank();
             buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];

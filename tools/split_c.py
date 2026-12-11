@@ -22,14 +22,36 @@ add the subsegments to both versions' yamls (tools/jp_layout.py maps JP
 offsets), configure, and check with ninja.
 """
 import re, sys, json
+from pathlib import Path
+
 spec=json.load(open(sys.argv[1]))
-p=spec['path']
-t=open(p).read()
+p=Path(spec['path'])
+old=p.stem
+source_dir=p.parent.resolve()
+destinations={old: p}
+resolved_destinations={p.resolve()}
+for part in spec['parts']:
+    name=part['name']
+    if not name or name in ('.', '..') or '/' in name or '\\' in name or '\0' in name:
+        sys.exit(f"Invalid split destination name: {name!r}")
+    destination=p.with_name(name+'.c')
+    try:
+        resolved=destination.resolve()
+        if (not resolved.parent.is_relative_to(source_dir)
+                or not resolved.parent.is_dir() or resolved.is_dir()):
+            sys.exit(f"Invalid split destination: {destination}")
+    except (OSError, RuntimeError) as error:
+        sys.exit(f"Invalid split destination {destination}: {error}")
+    if name in destinations or resolved in resolved_destinations:
+        sys.exit(f"Duplicate split destination: {destination}")
+    destinations[name]=destination
+    resolved_destinations.add(resolved)
+
+t=p.read_text()
 for d in spec.get('drop',[]):
     assert t.count(d)==1, d
     t=t.replace(d,'')
 s=t.split('\n')
-old=p.split('/')[-1][:-2]
 def defline(i):
     return re.match(r'^([A-Za-z_][\w \*]*?\b(\w+))\((.*)\)\s*\{\s*$',s[i]) or re.match(r'^INCLUDE_ASM\("[^"]+", (\w+)\);',s[i])
 first=next(i for i in range(len(s)) if defline(i))
@@ -83,5 +105,5 @@ for k,part in enumerate(spec['parts']):
     text=text.replace(f'/nonmatchings/{old}"',f'/nonmatchings/{part["name"]}"').rstrip('\n')+'\n'
     out[part['name']]=text
 for n,tx in out.items():
-    open(p.rsplit('/',1)[0]+'/'+n+'.c','w').write(tx)
+    destinations[n].write_text(tx)
     print(n, tx.count('\n'), 'lines')

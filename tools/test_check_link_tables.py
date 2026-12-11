@@ -19,6 +19,7 @@ TOOLS = Path(__file__).resolve().parent
 TOOL = TOOLS / "check_link_tables.py"
 sys.path.insert(0, str(TOOLS))
 import check_link_tables  # noqa: E402
+import cuttables  # noqa: E402
 import payloadcheck  # noqa: E402
 
 # An invented block with low-information and zero-padded stretches, the same in each region's main.
@@ -272,6 +273,63 @@ class CheckLinkTables(unittest.TestCase):
             self.assertEqual(self.run_inproc("us", t16, long_)[0], 0)
         with mock.patch.object(check_link_tables, "scan", lambda data, wanted: []):
             self.assertEqual(self.run_inproc("us", t16, long_)[0], 0)
+
+
+class CutTables(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.asm = self.root / "asm" / "us"
+
+    def run_checker(self):
+        out = io.StringIO()
+        with mock.patch.object(cuttables, "ROOT", self.root), \
+             mock.patch.object(sys, "argv", ["cuttables.py", "--ver", "us"]), \
+             contextlib.redirect_stdout(out):
+            rc = cuttables.main()
+        return rc, out.getvalue().splitlines()
+
+    def write_section(self, declarations):
+        source = self.root / "src" / "fixture" / "tables.c"
+        source.parent.mkdir(parents=True)
+        source.write_text(declarations)
+        section = self.asm / "fixture" / "data" / "tables.s"
+        section.parent.mkdir(parents=True)
+        section.write_text(
+            "dlabel D_FixtureTable\n"
+            "/* 000000 80001230 */ .byte 1\n"
+            "dlabel D_FixtureNext\n"
+            "/* 000004 80001234 */ .byte 2\n"
+        )
+
+    def test_missing_region(self):
+        rc, lines = self.run_checker()
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(lines, ["cuttables-us: no asm/us (run tools/configure.py)"])
+
+    def test_no_data_sections(self):
+        (self.asm / "fixture" / "data").mkdir(parents=True)
+        rc, lines = self.run_checker()
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(lines, [
+            "cuttables-us: no data section files in asm/us (run tools/configure.py)",
+        ])
+
+    def test_clean_section(self):
+        self.write_section("extern u8 D_FixtureTable[];\nextern u8 D_FixtureNext;\n")
+        rc, lines = self.run_checker()
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(lines, ["cuttables-us: 0 table(s) cut at an unused label"])
+
+    def test_cut_section(self):
+        self.write_section("extern u8 D_FixtureTable[];\n")
+        rc, lines = self.run_checker()
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(lines, [
+            "fixture D_FixtureTable 0x80001230: cut at D_FixtureNext (+0x4); src/fixture/tables.c",
+            "cuttables-us: 1 table(s) cut at an unused label",
+        ])
 
 
 if __name__ == "__main__":

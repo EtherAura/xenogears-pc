@@ -221,6 +221,30 @@ void checkLegendAndHelp() {
     const int narrow = legend.fit(end(legend.variants[0][1]));
     check(narrow == 2 && !legend.variants[narrow][5].text[0], "narrow footer should fall back to Help");
 
+    for (const auto& parts : legend.variants) {
+        check(!parts[4].text[0], "an empty reset key should leave the reset part empty in every variant");
+    }
+
+    // A reset binding makes variant 2 wider than variant 3.
+    menu::SettingsLegend legendWithReset("Enter", "Esc", "Arrows", "L1/R1", "Backspace", true, actions);
+    // This visits every variant and populates its offsets before measuring it.
+    check(legendWithReset.fit(0) == 4, "zero-width footer should fall back to the choose-only variant");
+    const auto& chooseAndBack = legendWithReset.variants[3];
+    check(legendWithReset.fit(end(chooseAndBack[1])) == 3, "choose-and-back width should select variant 3");
+    check(chooseAndBack[0].text[0] && chooseAndBack[1].text[0] &&
+          !chooseAndBack[2].text[0] && !chooseAndBack[3].text[0] &&
+          !chooseAndBack[4].text[0] && !chooseAndBack[5].text[0],
+          "variant 3 should contain only choose and back");
+    check(chooseAndBack[1].offset == end(chooseAndBack[0]) + gap,
+          "variant 3 should place back one gap after choose");
+
+    const auto& chooseOnly = legendWithReset.variants[4];
+    check(legendWithReset.fit(end(chooseOnly[0])) == 4, "choose-only width should select variant 4");
+    check(chooseOnly[0].text[0] && !chooseOnly[1].text[0] && !chooseOnly[2].text[0] &&
+          !chooseOnly[3].text[0] && !chooseOnly[4].text[0] && !chooseOnly[5].text[0],
+          "variant 4 should contain only choose");
+    check(chooseOnly[0].offset == 0, "variant 4 should place choose at offset zero");
+
     std::string help = "A described, unchanged setting.";
     menu::appendSettingsPagingHelp(help, false, actions[5]);
     check(help == "A described, unchanged setting.", "unsupported view advertised paging");

@@ -14821,3 +14821,7 @@ msgstr "Gruppi e termini"
 #: port/src/ui/gametext.cpp
 msgid "Gears and monsters"
 msgstr "Gear e mostri"
+
+#: port/src/ui/options.cpp
+msgid "Closes the gap in Fei's arm when he runs away from the camera."
+msgstr "Chiude il vuoto nel braccio di Fei quando corre allontanandosi dalla telecamera."

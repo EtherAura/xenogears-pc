@@ -8,6 +8,12 @@
 //   1  robust buffer and image access off (XG_VK_ROBUST=0): an out-of-bounds read faults where
 //      the driver does not forgive it (Mali-G715 lost the device: GitHub #16, xg-6av1o)
 //   2  robust access as the game sets it for the device (Mali: buffers on)
+//   3  transitiontest only, robust access off
+//   4  transitiontest only, robust access and direct passes off
+//   5  transitiontest only, robust access as the game sets it
+//   6  transitiontest only, robust access off and exact split batches
+//   7  transitiontest only, robust access off and the unoptimised presentation shader
+//   8  transitiontest only, robust access off and the first dump deferred to the first explicit sample
 // The summary goes to the file Test Lab passes as the intent's data, and the activity ends.
 package io.github.etheraura.xgport;
 
@@ -26,6 +32,7 @@ import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -72,22 +79,33 @@ public class XgGpuTestActivity extends Activity {
     }
 
     String runScenario(int scenario) {
-        String robust;
-        if (scenario == 1) {
-            robust = "0";
-        } else if (scenario == 2) {
-            robust = null;
-        } else {
-            Log.e(TAG, "scenario " + scenario + ": no such scenario (1: robust access off, 2: as the game sets it)");
+        if (scenario < 1 || scenario > 8) {
+            Log.e(TAG, "scenario " + scenario + ": no such scenario");
             return "{\"scenario\": " + scenario + ", \"error\": \"no such scenario\"}";
         }
-        Log.i(TAG, "scenario " + scenario + ": robust access " + (robust == null ? "as the game sets it" : "off (XG_VK_ROBUST=0)"));
+        boolean robustOff = scenario != 2 && scenario != 5;
+        Map<String, String> overrides = new HashMap<>();
+        switch (scenario) {
+            case 4: overrides.put("XG_VK_NO_DIRECT", "1"); break;
+            case 6: overrides.put("XG_GPU_ORDERED_BATCHES", "0"); break;
+            case 7: overrides.put("XG_VK_PRESENT_O0", "1"); break;
+            case 8: overrides.put("XG_DUMP_RANGE", "100-1000000000"); break;
+        }
+        Log.i(TAG, "scenario " + scenario + ": robust access "
+            + (robustOff ? "off (XG_VK_ROBUST=0)" : "as the game sets it")
+            + (overrides.isEmpty() ? "" : ", " + overrides));
+        if (scenario >= 3) {
+            overrides.put("XG_INTERPOLATION_LOG", "1");
+        }
         String libDir = getApplicationInfo().nativeLibraryDir;
         File root = new File(getFilesDir(), "gputests/scenario-" + scenario);
         List<String> passed = new ArrayList<>();
         List<String> failed = new ArrayList<>();
         StringBuilder json = new StringBuilder("{\"scenario\": " + scenario + ", \"tests\": {");
         for (String[] test : TESTS) {
+            if (scenario >= 3 && !test[0].equals("transitiontest")) {
+                continue;
+            }
             File program = new File(libDir, "libxgtest_" + test[0] + ".so");
             if (!program.isFile()) {
                 continue;
@@ -101,7 +119,7 @@ public class XgGpuTestActivity extends Activity {
                 cmd.add(test[i].replace("{dir}", dir.getPath()));
             }
             long start = System.nanoTime();
-            String outcome = runTest(test[0], cmd, libDir, dir, robust);
+            String outcome = runTest(test[0], cmd, libDir, dir, robustOff, overrides);
             double seconds = (System.nanoTime() - start) / 1e9;
             Log.i(TAG, test[0] + ": " + outcome + String.format(Locale.ROOT, " (%.1f s)", seconds));
             (outcome.equals("exit 0") ? passed : failed).add(test[0]);
@@ -117,7 +135,8 @@ public class XgGpuTestActivity extends Activity {
     }
 
     // One test program in a process of its own, its output logged line by line.
-    static String runTest(String name, List<String> cmd, String libDir, File dir, String robust) {
+    static String runTest(String name, List<String> cmd, String libDir, File dir, boolean robustOff,
+                          Map<String, String> overrides) {
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir).redirectErrorStream(true);
         Map<String, String> env = pb.environment();
         env.put("LD_LIBRARY_PATH", libDir);
@@ -130,9 +149,10 @@ public class XgGpuTestActivity extends Activity {
         env.put("SDL_APP_NAME", "xgtest");
         env.put("SDL_APP_ID", "xg.test");
         env.put("XG_VK_PIPELINE_CACHE", "none");
-        if (robust != null) {
-            env.put("XG_VK_ROBUST", robust);
+        if (robustOff) {
+            env.put("XG_VK_ROBUST", "0");
         }
+        env.putAll(overrides);
         Process p;
         try {
             p = pb.start();

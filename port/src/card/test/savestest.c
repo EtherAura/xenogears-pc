@@ -690,6 +690,33 @@ static void testMcs(void) {
     int at = cardFindFile(copy, "BASLUS-00999MCS");
     CHECK(at != 0 && memcmp(copy + at * CARD_BLOCK, save, CARD_BLOCK) == 0);
     CHECK(cardImportSave(copy, path, 0, err, sizeof(err)) == -1); /* already there */
+    /* A name holding '?' or '*' is refused before the card changes: cardFindFile
+     * reads it as a pattern, so it would replace BASLUS-00999MCS (xg-cvnsx). */
+    {
+        static uint8_t mcs[CARD_FRAME + CARD_BLOCK];
+        static const char* const wild = "card_savestest-wild.mcs";
+        static const char* const names[] = {"BASLUS-00999*", "BASLUS-00999MC?"};
+        FILE* in = fopen(path, "rb");
+        CHECK(in != NULL && fread(mcs, 1, sizeof(mcs), in) == sizeof(mcs));
+        if (in != NULL) fclose(in);
+        for (int n = 0; n < 2; n++) {
+            memset(mcs + 0x0A, 0, CARD_NAME_MAX);
+            memcpy(mcs + 0x0A, names[n], strlen(names[n]));
+            uint8_t x = 0;
+            for (int i = 0; i < 0x7F; i++) x ^= mcs[i];
+            mcs[0x7F] = x; /* the frame's checksum */
+            FILE* out = fopen(wild, "wb");
+            CHECK(out != NULL && fwrite(mcs, 1, sizeof(mcs), out) == sizeof(mcs));
+            CHECK(out != NULL && fclose(out) == 0);
+            for (int replace = 0; replace < 2; replace++) {
+                memcpy(card, copy, CARD_SIZE);
+                CHECK(cardImportSave(copy, wild, replace, err, sizeof(err)) == 0 && err[0] != '\0');
+                CHECK(memcmp(card, copy, CARD_SIZE) == 0); /* the card untouched */
+                CHECK(cardFindFile(copy, "BASLUS-00999MCS") == at);
+            }
+        }
+        remove(wild);
+    }
     FILE* f = fopen(path, "ab");
     static const uint8_t more[CARD_BLOCK];
     for (int i = 0; f != NULL && i < 128; i++) fwrite(more, 1, sizeof(more), f); /* 1 MB more */
@@ -701,12 +728,297 @@ static void testMcs(void) {
     remove(path);
 }
 
+/* ---- single saves, more files (xg-4ib56): built here, another game's
+ * names, written to the current directory as card_savestest*. ---------- */
+
+#define MCS_MAX (CARD_FRAME + 4 * CARD_BLOCK)
+static uint8_t mcsFile[MCS_MAX];
+
+/* Block i of a save tagged tag: 'SC', then bytes of its own. */
+static void patternBlock(uint8_t* b, int tag, int i) {
+    for (int k = 0; k < CARD_BLOCK; k++) b[k] = (uint8_t)(tag * 37 + i * 101 + k * 7 + (k >> 8));
+    if (i == 0) {
+        b[0] = 'S';
+        b[1] = 'C';
+    }
+}
+
+static int writeBytes(const char* path, const uint8_t* data, size_t size) {
+    FILE* f = fopen(path, "wb");
+    int ok = f != NULL && fwrite(data, 1, size, f) == size;
+    if (f != NULL) ok &= fclose(f) == 0;
+    CHECK(ok);
+    return ok;
+}
+
+/* An .mcs of nblocks pattern blocks whose frame names name and says
+ * sizeBlocks blocks; the file's size in *size. */
+static void makeMcs(const char* name, int nblocks, int sizeBlocks, int tag, size_t* size) {
+    memset(mcsFile, 0, CARD_FRAME);
+    mcsFile[0] = 0x51; /* in use, first block (import reads only the name and size) */
+    uint32_t bytes = (uint32_t)sizeBlocks * CARD_BLOCK;
+    mcsFile[4] = (uint8_t)bytes;
+    mcsFile[5] = (uint8_t)(bytes >> 8);
+    mcsFile[6] = (uint8_t)(bytes >> 16);
+    strncpy((char*)mcsFile + 0x0A, name, CARD_NAME_MAX);
+    cardSetFrameChecksum(mcsFile);
+    for (int i = 0; i < nblocks; i++) patternBlock(mcsFile + CARD_FRAME + (size_t)i * CARD_BLOCK, tag, i);
+    *size = CARD_FRAME + (size_t)nblocks * CARD_BLOCK;
+}
+
+/* The save name on data holds nblocks pattern blocks tagged tag, in chain order. */
+static int holdsPattern(const uint8_t* data, const char* name, int nblocks, int tag) {
+    static uint8_t want[CARD_BLOCK];
+    int first = cardFindFile(data, name);
+    int chain[CARD_BLOCKS];
+    if (first == 0 || cardFileBlocks(data, first, chain, CARD_BLOCKS) != nblocks) return 0;
+    for (int i = 0; i < nblocks; i++) {
+        patternBlock(want, tag, i);
+        if (memcmp(data + chain[i] * CARD_BLOCK, want, CARD_BLOCK) != 0) return 0;
+    }
+    return 1;
+}
+
+/* Import refused with 0 (a message containing what), the card untouched. */
+static void refused(const uint8_t* card, const char* path, int replace, const char* what) {
+    static uint8_t copy[CARD_SIZE];
+    char err[1200] = "";
+    memcpy(copy, card, CARD_SIZE);
+    int r = cardImportSave(copy, path, replace, err, sizeof(err));
+    CHECK(r == 0);
+    CHECK(strstr(err, what) != NULL);
+    CHECK(memcmp(copy, card, CARD_SIZE) == 0);
+    if (r != 0 || strstr(err, what) == NULL) printf("  %s: %d, \"%s\"\n", path, r, err);
+}
+
+/* One-block saves named BASLUS-00999F00.. until free blocks are left. */
+static void fillCard(uint8_t* card, int free) {
+    static uint8_t block[CARD_BLOCK];
+    char name[CARD_NAME_MAX + 1];
+    for (int k = 0; cardFreeBlocks(card) > free; k++) {
+        snprintf(name, sizeof(name), "BASLUS-00999F%02d", k);
+        int at = cardCreateFile(card, name, 1, NULL);
+        CHECK(at != 0);
+        if (at == 0) return;
+        patternBlock(block, 100 + k, 0);
+        memcpy(card + at * CARD_BLOCK, block, CARD_BLOCK);
+    }
+}
+
+/* A 3-block save whose chain runs 2 -> 5 -> 4 exports in chain order and
+ * imports back byte for byte, again in chain order, into a card whose free
+ * blocks are not contiguous either (mcs.c export and import loops). */
+static void testMcsMultiBlock(void) {
+    static uint8_t card[CARD_SIZE], copy[CARD_SIZE], want[CARD_BLOCK];
+    static const char* const path = "card_savestest-multi.mcs";
+    static const char* const name = "BASLUS-00999MULTI";
+    char err[1200];
+    cardFormatImage(card);
+    CHECK(cardCreateFile(card, "BASLUS-00999PADA", 1, NULL) == 1);
+    CHECK(cardCreateFile(card, "BASLUS-00999PADB", 1, NULL) == 2);
+    CHECK(cardCreateFile(card, "BASLUS-00999PADC", 1, NULL) == 3);
+    cardDeleteFile(card, 2, NULL);
+    CHECK(cardCreateFile(card, name, 3, NULL) == 2); /* blocks 2, 4, 5 */
+    /* relink as 2 -> 5 -> 4: block 5 the middle one, block 4 the last */
+    uint8_t f4[CARD_FRAME];
+    memcpy(f4, card + 4 * CARD_FRAME, CARD_FRAME);
+    memcpy(card + 4 * CARD_FRAME, card + 5 * CARD_FRAME, CARD_FRAME);
+    memcpy(card + 5 * CARD_FRAME, f4, CARD_FRAME);
+    card[2 * CARD_FRAME + 8] = 5 - 1;
+    card[5 * CARD_FRAME + 8] = 4 - 1;
+    card[5 * CARD_FRAME + 9] = 0;
+    for (int b = 2; b <= 5; b++) cardSetFrameChecksum(card + b * CARD_FRAME);
+    int chain[CARD_BLOCKS];
+    CHECK(cardFileBlocks(card, 2, chain, CARD_BLOCKS) == 3 && chain[0] == 2 && chain[1] == 5 && chain[2] == 4);
+    for (int i = 0; i < 3; i++) patternBlock(card + chain[i] * CARD_BLOCK, 1, i);
+    CHECK(holdsPattern(card, name, 3, 1));
+
+    CHECK(cardExportSave(card, name, path, err, sizeof(err)) == 1);
+    static uint8_t file[MCS_MAX + 1];
+    FILE* f = fopen(path, "rb");
+    size_t n = f != NULL ? fread(file, 1, sizeof(file), f) : 0;
+    if (f != NULL) fclose(f);
+    CHECK(n == CARD_FRAME + 3 * CARD_BLOCK);
+    CHECK(memcmp(file, card + 2 * CARD_FRAME, CARD_FRAME) == 0); /* the first block's frame */
+    for (int i = 0; i < 3; i++) {
+        patternBlock(want, 1, i);
+        CHECK(memcmp(file + CARD_FRAME + i * CARD_BLOCK, want, CARD_BLOCK) == 0);
+    }
+
+    /* into a card whose free blocks are 1, 3, 4, ... */
+    cardFormatImage(copy);
+    CHECK(cardCreateFile(copy, "BASLUS-00999PADA", 1, NULL) == 1);
+    CHECK(cardCreateFile(copy, "BASLUS-00999PADB", 1, NULL) == 2);
+    cardDeleteFile(copy, 1, NULL);
+    int freeBefore = cardFreeBlocks(copy);
+    CHECK(cardImportSave(copy, path, 0, err, sizeof(err)) == 1);
+    CHECK(cardFindFile(copy, name) == 1);
+    CHECK(cardFileBlocks(copy, 1, chain, CARD_BLOCKS) == 3 && chain[0] == 1 && chain[1] == 3 && chain[2] == 4);
+    CHECK(holdsPattern(copy, name, 3, 1));
+    CHECK(cardFreeBlocks(copy) == freeBefore - 3);
+    CHECK(cardFindFile(copy, "BASLUS-00999PADB") == 2); /* the other save stays */
+    remove(path);
+}
+
+/* The 54-byte header format: 21 bytes of name, 33 of title, the blocks. */
+static void testMcs54(void) {
+    static uint8_t card[CARD_SIZE];
+    static const char* const path = "card_savestest-54.mcs";
+    static uint8_t file[54 + 2 * CARD_BLOCK];
+    char err[1200];
+    memset(file, 0, 54);
+    strcpy((char*)file, "BASLUS-00999HDR54");
+    strcpy((char*)file + 21, "a title");
+    for (int i = 0; i < 2; i++) patternBlock(file + 54 + i * CARD_BLOCK, 2, i);
+    cardFormatImage(card);
+    writeBytes(path, file, sizeof(file));
+    CHECK(cardImportSave(card, path, 0, err, sizeof(err)) == 1);
+    CHECK(holdsPattern(card, "BASLUS-00999HDR54", 2, 2));
+    CHECK(cardFreeBlocks(card) == CARD_BLOCKS - 1 - 2);
+    /* one block */
+    strcpy((char*)file, "BASLUS-00999HDR1");
+    writeBytes(path, file, 54 + CARD_BLOCK);
+    CHECK(cardImportSave(card, path, 0, err, sizeof(err)) == 1);
+    CHECK(holdsPattern(card, "BASLUS-00999HDR1", 1, 2));
+    /* the header alone, a cut block, an empty name, blocks not starting 'SC' */
+    cardFormatImage(card);
+    writeBytes(path, file, 54);
+    refused(card, path, 0, "not a single save");
+    writeBytes(path, file, 54 + CARD_BLOCK + 100);
+    refused(card, path, 0, "not a single save");
+    file[0] = 0;
+    writeBytes(path, file, 54 + CARD_BLOCK);
+    refused(card, path, 0, "not a single save");
+    strcpy((char*)file, "BASLUS-00999HDR1");
+    file[54] = 'X';
+    writeBytes(path, file, 54 + CARD_BLOCK);
+    refused(card, path, 0, "not a single save");
+    remove(path);
+}
+
+/* Files that are no single save: too short, cut mid-block, a frame alone,
+ * a frame size that disagrees with the file, an empty name, no 'SC'. Each
+ * leaves the card as it was. */
+static void testMcsMalformed(void) {
+    static uint8_t card[CARD_SIZE];
+    static const char* const path = "card_savestest-bad.mcs";
+    size_t size;
+    cardFormatImage(card);
+    CHECK(cardCreateFile(card, "BASLUS-00999PADA", 1, NULL) == 1); /* something on it */
+    makeMcs("BASLUS-00999BAD", 2, 2, 3, &size);
+    writeBytes(path, mcsFile, 0); /* empty */
+    refused(card, path, 0, "not a single save");
+    writeBytes(path, mcsFile, 100); /* shorter than a frame */
+    refused(card, path, 0, "not a single save");
+    writeBytes(path, mcsFile, CARD_FRAME - 1);
+    refused(card, path, 0, "not a single save");
+    writeBytes(path, mcsFile, CARD_FRAME); /* the frame alone */
+    refused(card, path, 0, "not a single save");
+    writeBytes(path, mcsFile, CARD_FRAME + CARD_BLOCK + CARD_BLOCK / 2); /* cut in the second block */
+    refused(card, path, 0, "not a single save");
+    writeBytes(path, mcsFile, CARD_FRAME + 1); /* cut in the first */
+    refused(card, path, 0, "not a single save");
+    writeBytes(path, mcsFile, size - 1); /* one byte short */
+    refused(card, path, 0, "not a single save");
+    /* the frame's size disagrees with the file's */
+    makeMcs("BASLUS-00999BAD", 2, 1, 3, &size);
+    writeBytes(path, mcsFile, size);
+    refused(card, path, 0, "not a single save");
+    makeMcs("BASLUS-00999BAD", 2, 3, 3, &size);
+    writeBytes(path, mcsFile, size);
+    refused(card, path, 0, "not a single save");
+    makeMcs("BASLUS-00999BAD", 1, 0, 3, &size);
+    writeBytes(path, mcsFile, size);
+    refused(card, path, 0, "not a single save");
+    /* an empty name */
+    makeMcs("", 1, 1, 3, &size);
+    writeBytes(path, mcsFile, size);
+    refused(card, path, 0, "not a single save");
+    /* the first block not starting 'SC' (either byte) */
+    makeMcs("BASLUS-00999BAD", 1, 1, 3, &size);
+    mcsFile[CARD_FRAME] = 'X';
+    writeBytes(path, mcsFile, size);
+    refused(card, path, 1, "not a single save");
+    makeMcs("BASLUS-00999BAD", 1, 1, 3, &size);
+    mcsFile[CARD_FRAME + 1] = 'X';
+    writeBytes(path, mcsFile, size);
+    refused(card, path, 1, "not a single save");
+    /* the same file whole imports: the refusals above were the damage */
+    makeMcs("BASLUS-00999BAD", 2, 2, 3, &size);
+    writeBytes(path, mcsFile, size);
+    char err[1200];
+    CHECK(cardImportSave(card, path, 0, err, sizeof(err)) == 1);
+    CHECK(holdsPattern(card, "BASLUS-00999BAD", 2, 3));
+    remove(path);
+}
+
+/* Room: too little leaves the card as it was; a replace counts the old
+ * save's blocks, so a 2-block save replaces itself on a full card. */
+static void testMcsRoom(void) {
+    static uint8_t card[CARD_SIZE], before[CARD_SIZE];
+    static const char* const path = "card_savestest-room.mcs";
+    static const char* const name = "BASLUS-00999TWO";
+    char err[1200];
+    size_t size;
+    /* 1 free block, a 2-block save */
+    cardFormatImage(card);
+    fillCard(card, 1);
+    CHECK(cardFreeBlocks(card) == 1);
+    makeMcs("BASLUS-00999NEW", 2, 2, 4, &size);
+    writeBytes(path, mcsFile, size);
+    refused(card, path, 0, "needs 2");
+    refused(card, path, 1, "needs 2");
+
+    /* a 2-block save and 13 others: no block free */
+    cardFormatImage(card);
+    int first = cardCreateFile(card, name, 2, NULL);
+    CHECK(first == 1);
+    for (int i = 0; i < 2; i++) patternBlock(card + (1 + i) * CARD_BLOCK, 5, i);
+    fillCard(card, 0);
+    CHECK(cardFreeBlocks(card) == 0);
+    CHECK(holdsPattern(card, name, 2, 5));
+    makeMcs(name, 2, 2, 6, &size);
+    writeBytes(path, mcsFile, size);
+    memcpy(before, card, CARD_SIZE);
+    CHECK(cardImportSave(card, path, 0, err, sizeof(err)) == -1); /* there, no replace */
+    CHECK(memcmp(before, card, CARD_SIZE) == 0);
+    CHECK(cardImportSave(card, path, 1, err, sizeof(err)) == 1);
+    CHECK(holdsPattern(card, name, 2, 6));
+    CHECK(cardFreeBlocks(card) == 0);
+    CardSave saves[CARD_BLOCKS];
+    CHECK(cardListSaves(card, saves, CARD_BLOCKS) == 14); /* the others stay */
+    for (int k = 0; k < 13; k++) {
+        char other[CARD_NAME_MAX + 1];
+        snprintf(other, sizeof(other), "BASLUS-00999F%02d", k);
+        static uint8_t want[CARD_BLOCK];
+        int at = cardFindFile(card, other);
+        patternBlock(want, 100 + k, 0);
+        CHECK(at != 0 && memcmp(card + at * CARD_BLOCK, want, CARD_BLOCK) == 0);
+    }
+    /* a 3-block save of that name: the old save's 2 are not enough, and it stays */
+    makeMcs(name, 3, 3, 7, &size);
+    writeBytes(path, mcsFile, size);
+    refused(card, path, 1, "2 free blocks, BASLUS-00999TWO needs 3");
+    CHECK(holdsPattern(card, name, 2, 6));
+    /* a 1-block save of that name fits in the old one's place */
+    makeMcs(name, 1, 1, 8, &size);
+    writeBytes(path, mcsFile, size);
+    CHECK(cardImportSave(card, path, 1, err, sizeof(err)) == 1);
+    CHECK(holdsPattern(card, name, 1, 8));
+    CHECK(cardFreeBlocks(card) == 1);
+    remove(path);
+}
+
 int main(int argc, char** argv) {
     makeCodes();
     if (argc > 1) return show(argc, argv);
     testReader();
     testPack();
     testMcs();
+    testMcsMultiBlock();
+    testMcs54();
+    testMcsMalformed();
+    testMcsRoom();
     printf(failures ? "card_savestest: %d failure(s)\n" : "card_savestest: ok\n", failures);
     return failures != 0;
 }

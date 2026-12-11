@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import shutil
 import stat
 import subprocess
@@ -25,6 +26,21 @@ import build_release as release
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_help_describes_disc_inputs_and_desktop_platforms(self):
+        with patch.object(sys, "argv", ["build-release.sh", "--help"]), \
+             contextlib.redirect_stdout(io.StringIO()) as stdout, self.assertRaises(SystemExit) as exit_status:
+            release.main()
+        self.assertEqual(exit_status.exception.code, 0)
+
+        # Argparse can wrap within a hyphenated option name in the description.
+        unwrapped = re.sub(r"(?<=-)\n[ \t]+", "", stdout.getvalue())
+        help_text = " ".join(unwrapped.split())
+        discs = help_text.split("--discs DISCS ", 1)[1].split(" --write-tables DIR ", 1)[0]
+        tables = help_text.split("--write-tables DIR ", 1)[1].split(" --write-linux DIR ", 1)[0]
+        self.assertIn("Without --discs, build Linux and Windows executables from link tables", discs)
+        self.assertIn("JP Disc 1 image with --region jp for --write-tables or --write-linux", discs)
+        self.assertIn("Linux and Windows link tables", tables)
+
     def test_fetch_bootstraps_pip_before_installing_requirements_pins(self):
         wheel_bytes = b"synthetic pip wheel"
         cases = (
@@ -381,12 +397,74 @@ class ReleaseTests(unittest.TestCase):
              patch.object(release, "fetch") as fetch, patch.object(release, "fetch_free") as builder, \
              patch.object(release, "build") as build, patch.object(release, "build_free") as free, \
              patch.object(release, "build_tables") as self.tables, \
-             patch.object(release, "build_linux_tarball") as self.linux, contextlib.redirect_stderr(io.StringIO()):
+             patch.object(release, "build_linux_tarball") as self.linux, \
+             contextlib.redirect_stderr(io.StringIO()) as self.stderr:
             try:
                 status = release.main()
             except SystemExit as stop:
                 status = stop.code
         return status, fetch, builder, build, free
+
+    def test_invalid_explicit_versions_stop_before_builder_setup(self):
+        for version in ("", "v2026.13.1"):
+            with self.subTest(version=version), patch.object(release, "cached_tools", wraps=release.cached_tools) as cached:
+                status, fetch, fetch_free, build, build_free = self.main("--version", version)
+                self.assertNotEqual(status, 0)
+                self.assertIn(f"invalid release version {version!r}", self.stderr.getvalue())
+                for call in (cached, fetch, fetch_free, build, build_free, self.tables, self.linux):
+                    call.assert_not_called()
+
+    def test_unreadable_package_reports_artifact_through_main(self):
+        tag = "v2026.11.0"
+        tarball = release.linux_release.release_names(tag)["tarball"]
+        archive = release.windows_release.release_names(tag)["zip"]
+        for artifact in (tarball, archive):
+            with self.subTest(artifact=artifact), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                python, ubuntu, mingw = (root / name for name in ("python", "ubuntu", "mingw"))
+                self.tools(python, ubuntu, mingw)
+                argv = ["build-release.sh", "--discs", str(root / "discs"), "--cache", str(root / "cache"),
+                        "--version", tag, "--out", str(root / "out")]
+
+                def windows(work, tree, cache, py, builder, mingw, discs, tag, pending, compiler, tables):
+                    (pending / archive).write_bytes(b"not a ZIP")
+                    for engine in release.ENGINES:
+                        (tables / engine).mkdir()
+                        (tables / engine / "installed.sha256").write_text("unused\n")
+
+                def linux(builder, tree, build, *args, out):
+                    self.installed(build / "us-stage")
+                    self.installed(build / "stage/usr")
+                    (out / tarball).write_bytes(b"not a tarball")
+
+                with patch.object(sys, "argv", argv), patch.object(release, "python_pins", return_value=[]), \
+                     patch.object(release, "cached_tools", return_value=(python, ubuntu, mingw)), \
+                     patch.object(release.release_inputs, "disc_image", return_value=root / "disc.bin"), \
+                     patch.object(release.release_inputs, "copy_tree"), \
+                     patch.object(release.release_inputs, "tree_digest", return_value="d1"), \
+                     patch.object(release.release_inputs, "module_count", return_value=25), \
+                     patch.object(release.shutil, "which", return_value="tool"), patch.object(release, "run"), \
+                     patch.object(release, "build_windows", side_effect=windows), \
+                     patch.object(release, "builder", side_effect=linux), \
+                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    if artifact == archive:
+                        with patch.object(release, "build_linux"):
+                            status = release.main()
+                    else:
+                        status = release.main()
+                self.assertEqual(status, 1)
+                self.assertTrue(stderr.getvalue().startswith(f"build-release: could not read {artifact}"))
+                self.assertNotIn("Traceback", stderr.getvalue())
+
+    def test_explicit_versions_dispatch_with_canonical_tag(self):
+        tag = "v2026.12.10.0"
+        for version in ("2026.12.10.0", tag):
+            with self.subTest(version=version):
+                status, _, fetch_free, _, build_free = self.main("--version", version)
+                self.assertEqual(status, 0)
+                fetch_free.assert_called_once()
+                build_free.assert_called_once()
+                self.assertEqual(build_free.call_args.args[-1], tag)
 
     def test_without_discs_builds_from_the_tables(self):
         status, fetch, builder, build, free = self.main("--cache", "cache", "--version", "2026.11.0", "--out", "out",
@@ -583,12 +661,13 @@ class ReleaseTests(unittest.TestCase):
     def made(stage: Path) -> str:
         return release.sha256(release.staged_executable(stage))
 
-    def archive_of(self, path: Path, files: dict, links: dict | None = None) -> Path:
-        """A Linux tarball: one folder holding these files (and symbolic links)."""
+    def archive_of(self, path: Path, files: dict, links: dict | None = None, *, roots: dict | None = None) -> Path:
+        """A Linux tarball with files and symbolic links under package/ by default."""
         import tarfile
         with tarfile.open(path, "w:gz") as archive:
             for rel, text in files.items():
-                info = tarfile.TarInfo(f"package/{rel}")
+                folder = (roots or {}).get(rel, "package")
+                info = tarfile.TarInfo(f"{folder}/{rel}" if folder else rel)
                 info.size = len(text.encode())
                 archive.addfile(info, io.BytesIO(text.encode()))
             for rel, target in (links or {}).items():
@@ -607,6 +686,15 @@ class ReleaseTests(unittest.TestCase):
             good = {exe: "one executable", **{rel: rel for rel in schemas}, "share/doc/xenogears-pc/COPYING": "gpl"}
             tarball = self.archive_of(root / "linux.tar.gz", good)
             self.assertEqual(release.packaged_executable(tarball), hashlib.sha256(b"one executable").hexdigest())
+            with self.subTest("executable and schemas under separate roots"), self.assertRaisesRegex(
+                    release.ReleaseError, rf"linux\.tar\.gz.*original/{schemas[0]}"):
+                split = {exe: good[exe], **{rel: good[rel] for rel in schemas}}
+                release.packaged_executable(self.archive_of(tarball, split, roots={
+                    exe: "binaries", schemas[0]: "original", schemas[1]: "enhanced"}))
+            with self.subTest("file at archive root"), self.assertRaisesRegex(
+                    release.ReleaseError, r"linux\.tar\.gz.*README"):
+                release.packaged_executable(self.archive_of(tarball, {**good, "README": "read me"},
+                                                           roots={"README": ""}))
             for label, files, links, message in (
                     ("second executable", {**good, "bin/xenogears-enhanced": "enhanced alone"}, None,
                      "linux.tar.gz holds bin/xenogears-enhanced: a release holds one executable with both engines"),
@@ -733,6 +821,117 @@ class ReleaseTests(unittest.TestCase):
                      self.assertRaisesRegex(release.ReleaseError, "payload audit of the us xenogears FAILED"):
                     release.linux_tables(work, root / "tree", root / "ubuntu", "v2026.11.0", "d1")
                 self.assertFalse(list(work.rglob(release.RECORD)))
+
+    def four_part_build(self, build: Path, platform: str) -> Path:
+        """The US build around the four parts (XG_BOTH_RELEASES) with its tables written: the US pair in it and in
+        enhanced/, the Japanese release's in jp/ and jp-enhanced/ (port/CMakeLists.txt)."""
+        self.both_build(build, "us", platform)
+        for engine in release.ENGINES:
+            self.tables_of(build / release.JP_PARTS[engine], "jp", platform, engine)
+        return build
+
+    def test_four_part_tables_record_the_one_executable_with_all_four_sets(self):
+        """record_tables(four_part=True): the US pair and the Japanese release's two (jp/, jp-enhanced/), each
+        saying its region, engine and platform, all recorded with the one executable; a JP set missing or naming
+        another region or engine is refused, naming jp, the engine and the platform, and nothing is recorded."""
+        self.assertEqual(release.engine_folders(Path("b"), four_part=True),
+                         {"original": Path("b"), "enhanced": Path("b/enhanced"),
+                          "jp-original": Path("b/jp"), "jp-enhanced": Path("b/jp-enhanced")})
+        made = hashlib.sha256(b"one executable").hexdigest()
+        for platform in release.PLATFORMS:
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temp:
+                build = self.four_part_build(Path(temp) / "both", platform)
+                release.record_tables(release.engine_folders(build, four_part=True), platform, "us", made, "d1",
+                                      four_part=True)
+                record = {"version": 1, "file": release.EXECUTABLE[platform], "sha256": made, "sources": "d1"}
+                recorded = {str(p.parent.parent.relative_to(build)): json.loads(p.read_text())
+                            for p in build.rglob(release.RECORD)}
+                self.assertEqual(recorded, {".": record, "enhanced": record, "jp": record, "jp-enhanced": record})
+        name = {"linux": "Linux", "windows": "Windows"}
+        for platform in release.PLATFORMS:
+            config = release.TABLES_CONFIG[platform]
+            for folder, spoil, message in (
+                    ("jp-enhanced", None, f"{name[platform]} build wrote no link tables of the jp enhanced engine$"),
+                    ("jp", None, f"{name[platform]} build wrote no link tables of the jp original engine$"),
+                    ("jp", f"us {config.format(engine='original')}\n",
+                     f"{name[platform]} build's link tables of the jp original engine are "
+                     f"'us {config.format(engine='original')}', not 'jp {config.format(engine='original')}'"),
+                    ("jp-enhanced", f"jp {config.format(engine='original')}\n",
+                     f"link tables of the jp enhanced engine are 'jp {config.format(engine='original')}', "
+                     f"not 'jp {config.format(engine='enhanced')}'"),
+                    ("jp", f"jp {release.TABLES_CONFIG['linux' if platform == 'windows' else 'windows'].format(engine='original')}\n",
+                     f"not 'jp {config.format(engine='original')}'")):
+                with self.subTest(platform=platform, message=message), tempfile.TemporaryDirectory() as temp:
+                    build = self.four_part_build(Path(temp) / "both", platform)
+                    if spoil:
+                        (build / folder / "link-tables/config.txt").write_text(spoil)
+                    else:
+                        shutil.rmtree(build / folder)
+                    with self.assertRaisesRegex(release.ReleaseError, message):
+                        release.record_tables(release.engine_folders(build, four_part=True), platform, "us", made, "d1",
+                                              four_part=True)
+                    self.assertFalse(list(build.rglob(release.RECORD)))
+        # the build around the four parts is the US one
+        with tempfile.TemporaryDirectory() as temp:
+            build = self.four_part_build(Path(temp) / "both", "linux")
+            with self.assertRaisesRegex(release.ReleaseError, "link tables of four parts for jp: the build around"):
+                release.record_tables(release.engine_folders(build, four_part=True), "linux", "jp", made, "d1",
+                                      four_part=True)
+            self.assertFalse(list(build.rglob(release.RECORD)))
+
+    def test_one_region_tables_ignore_the_japanese_parts(self):
+        """Without four_part nothing changes: the region's two sets are required and recorded, folders of the
+        Japanese parts are neither read nor recorded, even when absent or naming another region."""
+        made = hashlib.sha256(b"one executable").hexdigest()
+        with tempfile.TemporaryDirectory() as temp:
+            build = self.four_part_build(Path(temp) / "both", "linux")
+            (build / "jp/link-tables/config.txt").write_text("us original-linux-x86_64\n")
+            shutil.rmtree(build / "jp-enhanced")
+            release.record_tables(release.engine_folders(build), "linux", "us", made, "d1")
+            self.assertEqual(sorted(str(p.parent.parent.relative_to(build)) for p in build.rglob(release.RECORD)),
+                             [".", "enhanced"])
+
+    def test_four_part_windows_tables_name_one_executable(self):
+        """windows_tables(four_part=True): the Japanese release's two sets are required beside the US pair, all
+        four naming the one executable's installed bytes; a JP set naming another SHA-256 is refused before any
+        record is written."""
+        made = hashlib.sha256(b"one executable").hexdigest()
+        other = hashlib.sha256(b"another executable").hexdigest()
+        exe = release.EXECUTABLE["windows"]
+        record = {"version": 1, "file": exe, "sha256": made, "sources": "d1"}
+        for label, sums, without, message in (
+                ("all four", {}, None, None),
+                ("jp original names another", {"jp-original": other}, None,
+                 f"name more than one executable \\(the jp original engine's {other}, not the original engine's "
+                 f"{made}\\): all four parts, us and jp, are in the one {exe}"),
+                ("both jp name another", {"jp-original": other, "jp-enhanced": other}, None,
+                 f"the jp original engine's {other}, the jp enhanced engine's {other}, not"),
+                ("no jp enhanced", {}, "jp-enhanced", "Windows build wrote no link tables of the jp enhanced engine$")):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as temp:
+                build = self.four_part_build(Path(temp) / "both", "windows")
+                found = {key: (folder, sums.get(key, made))
+                         for key, folder in release.engine_folders(build, four_part=True).items() if key != without}
+                with contextlib.redirect_stdout(io.StringIO()):
+                    if message:
+                        with self.assertRaisesRegex(release.ReleaseError, message):
+                            release.windows_tables(found, "us", "d1", made, "x.zip", four_part=True)
+                        self.assertFalse(list(build.rglob(release.RECORD)))
+                        continue
+                    release.windows_tables(found, "us", "d1", made, "x.zip", four_part=True)
+                recorded = {str(p.parent.parent.relative_to(build)): json.loads(p.read_text())
+                            for p in build.rglob(release.RECORD)}
+                self.assertEqual(recorded, {".": record, "enhanced": record, "jp": record, "jp-enhanced": record})
+        # without four_part the region's two are enough and the message is the one-region one
+        with tempfile.TemporaryDirectory() as temp:
+            build = self.four_part_build(Path(temp) / "both", "windows")
+            found = {engine: (folder, made) for engine, folder in release.engine_folders(build).items()}
+            with contextlib.redirect_stdout(io.StringIO()):
+                release.windows_tables(found, "us", "d1", made, "x.zip")
+            self.assertEqual(sorted(str(p.parent.parent.relative_to(build)) for p in build.rglob(release.RECORD)),
+                             [".", "enhanced"])
+            found["enhanced"] = (found["enhanced"][0], other)
+            with self.assertRaisesRegex(release.ReleaseError, "name two executables .* both engines are in the one"):
+                release.windows_tables(found, "us", "d1", made, "x.zip")
 
     def test_linux_release_records_only_the_executable_shared_by_both_packages(self):
         """The Ubuntu builder supplies both packages and both link-table configurations in one build."""

@@ -62,6 +62,14 @@ Windows image's parts are placed down to their objects by the parts' own link
 maps (engine-<name>.o.map beside each part, bound to the image by the same
 sidecar).
 
+With both releases as well (-DXG_BOTH_RELEASES=ON, a CMake true value) the image has four parts: the US
+release's two as above and the Japanese release's, engine-original.o from the build's jp/ and
+engine-enhanced.o from its jp-enhanced/ (tools/engine_part.py is_part), each attributed with its own build's
+objects and named in the report with its release. Both releases' module images (disc/us and disc/jp) are
+looked for. The parts' shared data (the xg_shared_data target's objects, linked once outside every part) may
+hold retail-looking bytes: a run there is allowed, and only there; any other run outside every part still
+fails as before.
+
 A build to hand out (port/CMakeLists.txt, -DXG_DIST=ON: release packages, the
 Android APK) is also checked for the folders of the machine that made it: its
 build folder, its repository and the builder's home, as bytes and as UTF-16.
@@ -114,6 +122,34 @@ def cache_value(build: Path, name: str) -> str | None:
 def dist_build(build: Path) -> bool:
     """A build to hand out (port/CMakeLists.txt, -DXG_DIST=ON)."""
     return (cache_value(build, "XG_DIST") or "").upper() in ("ON", "1", "TRUE", "YES", "Y")
+
+
+def cmake_flag_enabled(value: str) -> bool:
+    """A cache value as a variable in a CMake if() condition (tools/check_deb_package.py's rules)."""
+    if value == "NOTFOUND" or value.endswith("-NOTFOUND"):
+        return False
+    return not (value.isascii() and value.upper() in {"", "0", "OFF", "NO", "FALSE", "N", "IGNORE"})
+
+
+# The parts of an executable with both engines: (part, release, its build's folder inside --build, engine).
+# With both releases (port/CMakeLists.txt XG_BOTH_RELEASES) the Japanese release's two follow, from their builds
+# inside this one (tools/engine_part.py JP_PART_DIRS, is_part).
+US_PARTS = (("original", "us", "", "original"), ("enhanced", "us", "enhanced", "enhanced"))
+JP_PARTS = (("original-jp", "jp", engine_part.JP_PART_DIRS[0], "original"),
+            ("enhanced-jp", "jp", engine_part.JP_PART_DIRS[1], "enhanced"))
+SHARED_SOURCE = "the parts' shared data (xg_shared_data)"
+SHARED_LABEL = "shared data, outside the parts"
+
+
+def both_releases(build: Path) -> bool:
+    """An executable of four parts: both engines (XG_ENGINE=both) of both releases (XG_BOTH_RELEASES)."""
+    return cache_value(build, "XG_ENGINE") == "both" and cmake_flag_enabled(cache_value(build, "XG_BOTH_RELEASES") or "OFF")
+
+
+def engine_parts(build: Path) -> list[tuple[str, str, Path, str]]:
+    """(part, release, build folder, engine) of each part of an executable with both engines."""
+    return [(part, release, build / sub if sub else build, engine)
+            for part, release, sub, engine in US_PARTS + (JP_PARTS if both_releases(build) else ())]
 
 
 def machine_paths(build: Path, home: Path | None = None) -> list[str]:
@@ -357,10 +393,15 @@ def audit() -> int:
     if exe is None or not exe.exists():
         print(f"payload: no executable in {build}")
         return 2
-    images = retail_images(ver, complete=a.dist)
-    if not images:
-        print(f"payload: no extracted module images under disc/{ver} (run tools/extract.py)")
-        return 2
+    # An executable of both releases holds the parts of each: both releases' module images are looked for.
+    four = not a.sdl3 and both_releases(build)
+    images = {}
+    for release in ("us", "jp") if four else (ver,):
+        found_here = retail_images(release, complete=a.dist)
+        if not found_here:
+            print(f"payload: no extracted module images under disc/{release} (run tools/extract.py)")
+            return 2
+        images.update({f"{release}/{name}": image for name, image in found_here.items()} if four else found_here)
     n = a.min
     wanted = windows(images, n)
     data = exe.read_bytes()
@@ -427,28 +468,39 @@ def audit() -> int:
     # Whose objects explain a run: the build's. An executable with both engines has two halves, each explained by
     # its own engine's objects (scopes: the engine's name, the address ranges of its part in the image, its
     # evidence); a run in neither half is explained by none (NONE).
+    # With both releases (four) four parts, each named with its release; the shared-data object, linked once
+    # outside every part, is a scope of its own (shared_scope) whose runs are allowed.
     both = not a.sdl3 and cache_value(build, "XG_ENGINE") == "both"
     NONE: tuple[dict, dict, dict] = ({}, {}, {})
     scopes: list[tuple[str, list[tuple[int, int]] | None, tuple[dict, dict, dict]]] = []
     part_texts: dict[str, tuple[str, Path]] = {}
+    shared_scope: int | None = None
     if both:
         image_map = build / ("xenogears.exe.map" if pe else "xenogears.map")
         if not image_map.is_file():
             raise ValueError(f"no link map of the executable with both engines: {image_map}")
         map_text = image_map.read_text(errors="replace")
         loaded = sorted((vma, vma + size) for _, size, vma, _, is_loaded in sections(exe, objdump) if is_loaded and vma)
-        for engine, folder in (("original", build), ("enhanced", build / "enhanced")):
-            ranges = engine_part.part_ranges(map_text, engine, loaded)
+        for part, release, folder, engine in engine_parts(build):
+            ranges = engine_part.part_ranges(map_text, part, loaded)
             its = objs if folder == build else objects(folder)
             if not ranges or not its:
+                if four:
+                    raise ValueError(f"the {part} part ({release.upper()} release) is not in {image_map.name}, "
+                                     f"or its objects are not in {folder}")
                 raise ValueError(f"the {engine} engine's part is not in {image_map.name}, or its objects are not in {folder}")
             if folder != build:
                 objs = objs + its
-            scopes.append((engine, ranges, evidence(folder, its)))
+            scopes.append((f"{part}, {release.upper()} release" if four else engine, ranges, evidence(folder, its)))
             part_map = folder / f"engine-{engine}.o.map"
             # An ELF image's map names only the parts; their own maps place each input (xg-myq2r).
             if pe or (mapped_elf and part_map.is_file()):
-                part_texts[f"engine-{engine}.o"] = (part_map.read_text(errors="replace"), folder)
+                key = f"{folder.name}/engine-{engine}.o" if release == "jp" else f"engine-{engine}.o"
+                part_texts[key] = (part_map.read_text(errors="replace"), folder)
+        shared = engine_part.shared_data_ranges(map_text, loaded) if four else []
+        if shared:
+            shared_scope = len(scopes)
+            scopes.append((SHARED_LABEL, shared, NONE))
     else:
         # SDL3 allowances require mapped bytes. Do not infer origins from symbols or windows.
         scopes.append(("", None, NONE if a.sdl3 else evidence(build, objs)))
@@ -594,6 +646,24 @@ def audit() -> int:
     # with both engines the engine's (scope_at), each with allowances of its own
     per: dict[tuple[int, str, str, str], list[tuple[int, int, int]]] = {}
     image = memoryview(data)
+
+    def split_shared(start: int, piece, sec) -> list:
+        """A run's piece (offsets from start), its bytes inside the shared-data object's ranges given to that
+        object (allowed), the rest as they were: only those bytes, not the run around them."""
+        lo, hi, key = piece
+        foff, vma = sec[0], sec[2]
+        out, at = [], lo
+        for left, right in scopes[shared_scope][1]:
+            s, e = max(left - vma + foff - start, at), min(right - vma + foff - start, hi)
+            if s < e:
+                if at < s:
+                    out.append((at, s, key))
+                out.append((s, e, ("allowed", SHARED_SOURCE, "-")))
+                at = e
+        if at < hi:
+            out.append((at, hi, key))
+        return out
+
     for start, end in found:
         sec = next((x for x in secs if x[0] <= start < x[0] + x[1]), None)
         pieces = [(0, end - start, None)]
@@ -609,6 +679,8 @@ def audit() -> int:
                     pieces.append((stop - start, end - start, None))
             else:
                 pieces = origins.pieces(address + start - offset, data[start:end])
+        if shared_scope is not None and sec and sec[4]:
+            pieces = [p for piece in pieces for p in split_shared(start, piece, sec)]
         for lo, hi, key in pieces:
             first, stop = start + lo, start + hi
             which = scope_at(first)
@@ -662,12 +734,14 @@ def audit() -> int:
 
     def shown(which: int, src: str) -> str:
         """A source as the report names it: with its engine in an executable with both."""
-        return f"{src} [{scopes[which][0] if which >= 0 else 'neither engine'}]" if both else src
+        outside = "outside every part" if four else "neither engine"
+        return f"{src} [{scopes[which][0] if which >= 0 else outside}]" if both else src
 
     for (which, cat, src, sym), rs in sorted(per.items()):
         nbytes = sum(b for _, _, b in rs)
         kind = cat
-        note = "reviewed Battling menu label" if cat == "allowed" else ""
+        note = ("the parts' one copy of what they share, outside every part" if src == SHARED_SOURCE else
+                "reviewed Battling menu label") if cat == "allowed" else ""
         if cat in ("port", "src", "library"):
             e = entry_for(src, sym)
             if e is not None:
@@ -685,7 +759,8 @@ def audit() -> int:
     over += [(shown(which, pat), budget, got) for (which, pat), (budget, got) in sorted(strict_used.items())
              if got > budget]
 
-    print(f"retail module data in {exe} ({ver.upper()}{', both engines' if both else ''}): {len(images)} module "
+    held = "US and JP, both engines of both releases" if four else f"{ver.upper()}{', both engines' if both else ''}"
+    print(f"retail module data in {exe} ({held}): {len(images)} module "
           f"images, runs of >= {n} bytes")
     bad_kinds = ("generated", "src", "port", "library", "other")
     for kind, src, sym, count, nbytes, rs, note in report:

@@ -537,6 +537,7 @@ typedef struct {
     VkSemaphore presented[MAX_SWAPCHAIN_IMAGES];
     VkPresentModeKHR presentMode;
     int swapchainStale;
+    int presentUnoptimised;   /* use the unoptimised shader for new presentation formats too */
     uint32_t framesShown;
     uint32_t framesSkipped;
     uint64_t swapchainRetryNs; /* after a failed creation, when to try again */

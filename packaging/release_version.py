@@ -83,8 +83,10 @@ def shape(text: object) -> Version | None:
 
 def parse(version: object) -> Version | None:
     """The parts of a release's version, every rule kept; None for anything else."""
+    if not isinstance(version, str) or len(version) > LENGTH_MAX:
+        return None
     v = shape(version)
-    if v is None or len(version) > LENGTH_MAX:
+    if v is None:
         return None
     if v.counter is not None:
         return v if (v.year, v.month, v.counter) <= LAST_COUNTER else None

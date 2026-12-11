@@ -20,7 +20,8 @@
  *
  * Who: every enemy on the field the game itself would name (its slot
  * filled, not hidden, monsterFlags 0x400 clear: the test around the turn's
- * name label, battleTickMain), one row each in slot order; while one enemy
+ * name label, battleTickMain) and not defeated (its knock-out bit or HP 0:
+ * pcEnemyInfoListed, enemyinfo.h), one row each in slot order; while one enemy
  * carries the player's target marker (the spinning cursor:
  * updateCharacterBlinkingTask's mask, b_800B7C28.c, in the command ring,
  * the attack menu and ability, item and Gear target selection) only that
@@ -85,6 +86,7 @@
 #include "pc_gameplay.h"
 #include "pc_host.h"
 #include "pc_game.h"
+#include "enemyinfo.h"
 
 extern u8 currentBattleConfig[0x20]; /* [0]: the enemy set */
 s32 pcPadHeldRemapped(void);   /* src/main/pad.c */
@@ -357,11 +359,11 @@ static s32 drawHp(OTag* ot, s32 odd, s32 used, const Readout* r, POLY_FT4 (*slas
 }
 
 static void entityHp(const sBattleEntity* e, Readout* hp) {
-    if (e->m15A_flags & 0x80) {
-        hpDigits(e->mA4_gear.m60_hp < 0 ? 0 : e->mA4_gear.m60_hp, e->mA4_gear.m64_maxHp, hp);
-    } else {
-        hpDigits(e->m0_base.m4C_HP, e->m0_base.m4E_MaxHP, hp);
-    }
+    u32 value;
+    u32 maxHp;
+
+    pcEnemyInfoHp(e, &value, &maxHp);
+    hpDigits(value, maxHp, hp);
 }
 
 /* Enemy rosters occupy slots 3..10. Use the party HUD without its AP row. */
@@ -976,8 +978,8 @@ void pcBattleEnemyInfo(void) {
         u8 nameId;
         s32 n;
 
-        if (!(side & (1 << slot)) || !isBattleSlotFilled.m0_isBattleSlotFilled[slot] || (battleVisualEntities[slot].m3_hidden & 0x80) ||
-            (slot >= FIRST_ENEMY && (e->m0_base.m34_monsterFlags & 0x400)) || (only >= 0 && slot != only)) {
+        if (!pcEnemyInfoListed(e, slot, side, isBattleSlotFilled.m0_isBattleSlotFilled[slot],
+                               battleVisualEntities[slot].m3_hidden, only)) {
             t->nameId = NO_NAME;
             t->statusCount = 0;
             continue;

@@ -53,15 +53,6 @@ struct SettingsLegend {
     }
 };
 
-inline void appendSettingsPagingHelp(std::string& text, bool paging, const char* action) {
-    if (paging) {
-        text += '\n';
-        text += settingsPageKeyLabel;
-        text += ": ";
-        text += action;
-    }
-}
-
 // The help line for the jump between a page's groups (keys: L2/R2's glyphs, or Ctrl and the arrows).
 inline void appendSettingsGroupHelp(std::string& text, bool paging, const char* keys, const char* action) {
     if (paging) {
@@ -70,6 +61,10 @@ inline void appendSettingsGroupHelp(std::string& text, bool paging, const char* 
         text += ": ";
         text += action;
     }
+}
+
+inline void appendSettingsPagingHelp(std::string& text, bool paging, const char* action) {
+    appendSettingsGroupHelp(text, paging, settingsPageKeyLabel, action);
 }
 
 inline constexpr char optionHelpPopup[] = "Option help";

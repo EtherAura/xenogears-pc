@@ -101,10 +101,12 @@ def main() -> int:
         print(__doc__.split("\n\n")[1].rstrip(), file=sys.stderr)
         return 2
     try:
-        return run_locked(sys.argv[1], sys.argv[2:]).returncode
+        returncode = run_locked(sys.argv[1], sys.argv[2:]).returncode
     except FileNotFoundError as e:
         print(f"build_lock: {e}", file=sys.stderr)
         return 127
+
+    return 128 - returncode if returncode < 0 else returncode
 
 
 if __name__ == "__main__":

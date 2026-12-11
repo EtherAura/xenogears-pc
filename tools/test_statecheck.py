@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """A process that crashes after writing valid captures must fail equivalence; a test key's MAC on a state."""
+from contextlib import redirect_stdout
+from io import StringIO
 import os
 import random
 import struct
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
@@ -467,6 +470,63 @@ class AddressesTest(TestCase):
             self.assertIn("randomize_va_space is 0", statecheck.randomisation_off())
         with reads("2\n", "00040000\n"):
             self.assertIn("ADDR_NO_RANDOMIZE", statecheck.randomisation_off())
+
+
+class EngineDiffExitStatusTest(TestCase):
+    def run_cli(self, captures, *options):
+        def fake_run(build, out, disc, quit_at, env):
+            for name, data in captures.items():
+                path = out / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            return 7
+
+        with TemporaryDirectory(dir=engine_diff.ROOT) as tmp:
+            root = Path(tmp)
+            argv = ["engine_diff.py", "--a", str(root / "original"), "--b", str(root / "enhanced"),
+                    "--out", str(root / "out"), "--scene", "field", "--vblanks", "10", *options]
+            output = StringIO()
+            with patch.object(sys, "argv", argv), redirect_stdout(output), \
+                    patch.object(engine_diff.sc, "run_port", side_effect=fake_run) as run_port:
+                status = engine_diff.main()
+            self.assertEqual(run_port.call_count, 2)
+            return status, output.getvalue()
+
+    def test_shared_exit_without_captures_differs(self):
+        status, output = self.run_cli({})
+        self.assertEqual(status, 1)
+        self.assertIn("field: DIFFERS\n  no comparison evidence:", output)
+
+    def test_shared_exit_with_matching_logs_is_noted(self):
+        status, output = self.run_cli({"invariants.log": b"v 1 m 1\n", "sweep.log": b"F 1 1\n"})
+        self.assertEqual(status, 0)
+        self.assertIn("field: same\n  note: both exited 7\n", output)
+
+    def test_ignored_audio_does_not_count(self):
+        status, output = self.run_cli({"audio.pcm": b"\x00\x01"}, "--ignore", "audio")
+        self.assertEqual(status, 1)
+        self.assertIn("field: DIFFERS\n  no comparison evidence:", output)
+
+    def test_matching_audio_counts(self):
+        status, output = self.run_cli({"audio.pcm": b"\x00\x01"})
+        self.assertEqual(status, 0)
+        self.assertIn("field: same\n  note: both exited 7\n", output)
+
+    def test_out_of_range_frames_and_empty_audio_do_not_count(self):
+        status, output = self.run_cli({"frames/frame_11.png": b"", "audio.pcm": b""})
+        self.assertEqual(status, 1)
+        self.assertIn("field: DIFFERS\n  no comparison evidence:", output)
+
+    def test_matching_frames_count_when_enabled(self):
+        captures = {"frames/frame_10.png": b""}
+        with patch.object(engine_diff.sc, "png_pixels_hash", return_value="same pixels"):
+            status, output = self.run_cli(captures)
+        self.assertEqual(status, 0)
+        self.assertIn("field: same\n  note: both exited 7\n", output)
+
+        status, output = self.run_cli(captures, "--ignore", "frames")
+        self.assertEqual(status, 1)
+        self.assertIn("field: DIFFERS\n  no comparison evidence:", output)
 
 
 class EngineDiffLogTest(TestCase):

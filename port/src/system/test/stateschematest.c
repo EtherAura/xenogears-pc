@@ -267,6 +267,20 @@ static void schemaChecks(void) {
     s = stateSchemaLoad(path, err, sizeof err);
     check(s && stateSchemaVarCount(s) == 4, "a packed schema loads");
     stateSchemaFree(s);
+
+    const uint64_t bias = (uint64_t)0 - 0x800;
+    s = stateSchemaLoadAt(path, bias, err, sizeof err);
+    check(s != NULL, "a rebased packed schema loads");
+    if (s) {
+        check(stateSchemaBias(s) == bias, "a packed schema's load bias");
+        check(stateSchemaFnAddress(s, "fn:80002000:tick") == 65536 + bias, "a packed schema's rebased function address");
+        uint64_t lo = 0, hi = 0, fo = 0;
+        if (stateSchemaReadOnlyCount(s) == 1)
+            stateSchemaReadOnlyAt(s, 0, &lo, &hi, &fo);
+        check(lo == 131072 + bias && fo == 4096, "a packed schema's rebased read-only range and original file offset");
+    }
+    stateSchemaFree(s);
+
     packed[20] ^= 0xFF;
     f = fopen(path, "wb");
     if (f) {
@@ -354,6 +368,42 @@ static void ruleChecks(void) {
     stateSchemaFree(s);
     s = stateSchemaParse(SCHEMA, strlen(SCHEMA), err, sizeof err);
     check(s && stateSchemaRevision(s) == 0 && stateSchemaRuleCount(s) == 0, "a schema from before rules: revision 0");
+    stateSchemaFree(s);
+}
+
+static void functionAliasChecks(void) {
+    static const char schema[] =
+        "{\"functions\": ["
+        "{\"name\": \"tick\", \"addr\": 65536, \"retail\": 2147491840},"
+        "{\"name\": \"tickAlias\", \"addr\": %d, \"retail\": 2147491840}]}";
+    const char* renamed = "fn:80002000:renamedSince";
+    char json[sizeof schema + 8], err[200];
+    uint64_t at = 0;
+
+    snprintf(json, sizeof json, schema, 65536);
+    StateSchema* s = stateSchemaParse(json, strlen(json), err, sizeof err);
+    check(s != NULL, "a schema with two function names at one host address parses");
+    if (!s) {
+        printf("  %s\n", err);
+        return;
+    }
+    check(stateSchemaFnFind(s, renamed, &at) && at == 65536,
+          "a renamed function resolves by retail address when aliases share a host address");
+    stateSchemaFree(s);
+
+    snprintf(json, sizeof json, schema, 65600);
+    s = stateSchemaParse(json, strlen(json), err, sizeof err);
+    check(s != NULL, "a schema with two host addresses at one retail address parses");
+    if (!s) {
+        printf("  %s\n", err);
+        return;
+    }
+    check(stateSchemaFnFind(s, renamed, &at) == 0,
+          "a renamed function fails to resolve when the retail address has distinct host addresses");
+    check(stateSchemaFnFind(s, "fn:80002000:tick", &at) && at == 65536, "first function resolves by exact identity");
+    check(stateSchemaFnFind(s, "fn:80002000:tickAlias", &at) && at == 65600, "second function resolves by exact identity");
+    check(stateSchemaFnFind(s, "fn:tick", &at) && at == 65536, "first function resolves by name");
+    check(stateSchemaFnFind(s, "fn:tickAlias", &at) && at == 65600, "second function resolves by name");
     stateSchemaFree(s);
 }
 
@@ -480,6 +530,7 @@ int main(int argc, char** argv) {
     jsonChecks();
     schemaChecks();
     ruleChecks();
+    functionAliasChecks();
     if (failures == 0) {
         printf("stateschematest: all checks passed\n");
     }

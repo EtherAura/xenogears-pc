@@ -33,9 +33,11 @@ typedef struct {
 } MousePlan;
 
 /* x, y: the click in the game's display area (gpu.h presentWindowToDisplay).
- * 1 and a plan when the click is on something the game is asking for; -1
- * when the game asks there but the click is beside it (it does nothing); 0
- * elsewhere (the click is the confirm button). */
+ * Returns 1 with a plan for a ready entry, or -1 to ignore a miss in a ready
+ * menu or a click on the visible, undimmed, busy main menu.
+ * Returns 0 for a plain confirm elsewhere, including when the active
+ * item-list pointer glyph is dimmed. A dimmed glyph also makes
+ * mouseMenuCheck reject a queued item confirm. */
 int mouseMenuPoint(float x, float y, MousePlan* plan);
 int mouseMenuCheck(int kind, int arg);
 int mouseBattlePoint(float x, float y, MousePlan* plan);

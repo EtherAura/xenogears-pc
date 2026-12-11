@@ -29,18 +29,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import splice  # noqa: E402
+from trymatch import DIFF_STATUS  # noqa: E402
 
 
 def not_ok(version: str, module: str, src: Path) -> tuple[list[str], list[str]]:
     p = subprocess.run([sys.executable, "tools/trymatch.py", version, module, str(src)],
                        cwd=ROOT, capture_output=True, text=True)
+    failure = f"trymatch failed on {src} (status {p.returncode}):\n{p.stdout}{p.stderr}"
+    if p.returncode not in (0, DIFF_STATUS):
+        sys.exit(failure)
     diff, missing = [], []
     for line in p.stdout.splitlines():
         m = re.match(r"^(DIFF|\?\?)\s+(\w+)", line)
         if m:
             (diff if m.group(1) == "DIFF" else missing).append(m.group(2))
-    if p.returncode != 0 and not diff and not missing:
-        sys.exit(f"trymatch failed on {src}:\n{(p.stdout + p.stderr)[-2000:]}")
+    if p.returncode == DIFF_STATUS and not diff and not missing:
+        sys.exit(failure)
     return diff, missing
 
 

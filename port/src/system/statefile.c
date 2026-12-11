@@ -1370,7 +1370,9 @@ int stateFileImageRead(const char* path, StateFileImage* f, char* why, size_t wh
     memset(f, 0, sizeof(*f));
     FILE* in = fopen(path, "rb");
     if (in == NULL) {
-        snprintf(why, whySize, "there is no such file");
+        const int openError = errno;
+        snprintf(why, whySize, "%s",
+                 openError == ENOENT ? "there is no such file" : "the file cannot be read");
         return 0;
     }
     long size = fseek(in, 0, SEEK_END) == 0 ? ftell(in) : -1;

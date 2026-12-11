@@ -275,6 +275,31 @@ static int sectorPhase(const char* directory) {
     CHECK(!memcmp(disk, c->data, CARD_SIZE));
     return 0;
 }
+
+static int savedSpeedupComment(const char* path) {
+    static const char expected[] =
+        "# 1 enables instant card access, 8x ordinary disc loads, battle/field pacing "
+        "catch-up, and Smooth motion in fields and on the world map (+1 frame of latency). "
+        "Gameplay and streaming clocks never change. "
+        "0 (default) keeps original waits, frame cadence and latency.\n";
+    FILE* file = fopen(path, "rb");
+    CHECK(file != NULL);
+    char line[512];
+    int previousMatches = 0;
+    int found = 0;
+    while (fgets(line, sizeof(line), file)) {
+        if (!strcmp(line, "speedup=1\n")) {
+            found = 1;
+            break;
+        }
+        previousMatches = !strcmp(line, expected);
+    }
+    fclose(file);
+    CHECK(found);
+    CHECK(previousMatches);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     char path[1200]; snprintf(path, sizeof(path), "%s/settings.ini", argv[1]);
@@ -289,6 +314,7 @@ int main(int argc, char** argv) {
         CHECK(!pending()); CHECK(!io(argv[1])); CHECK(!nativeTiming()); CHECK(!missedVblank());
         CHECK(!sectorPhase(argv[1]));
         speedupSetEnabled(1); CHECK(speedupEnabled());
+        CHECK(!savedSpeedupComment(path));
     } else if (!strcmp(argv[2], "read")) {
         CHECK(speedupEnabled()); speedupSetEnabled(0); CHECK(!speedupEnabled());
     } else if (!strcmp(argv[2], "off")) CHECK(!speedupEnabled());

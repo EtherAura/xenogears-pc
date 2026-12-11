@@ -22,7 +22,11 @@ void speedupRefresh(void) {
 }
 
 void speedupSetEnabled(int enabled) {
-    settingsDescribe("speedup", "speedup: 1 is the single enhancement switch: instant card access, 8x ordinary disc loads, battle/field pacing catch-up and Smooth motion (fields, world map) on by default (one frame of added latency); gameplay and streaming clocks never change. 0 (default): original waits, frame cadence and latency");
+    settingsDescribe("speedup",
+        "1 enables instant card access, 8x ordinary disc loads, battle/field pacing "
+        "catch-up, and Smooth motion in fields and on the world map (+1 frame of latency). "
+        "Gameplay and streaming clocks never change. "
+        "0 (default) keeps original waits, frame cadence and latency.");
     settingsSetInt("speedup", enabled != 0);
     if (gpuHostReset) gpuHostReset();
     settingsSave();

@@ -52,8 +52,8 @@ def resolve(text: str, ver: str) -> str:
 
     def value(cond: str):
         cond = re.sub(r"/\*.*?\*/|//.*", "", cond).strip()
-        cond = re.sub(r"\bdefined\s*\(?\s*(\w+)\s*\)?",
-                      lambda m: str(int(m.group(1) in known)) if m.group(1) in known else "?", cond)
+        cond = re.sub(r"\bdefined(?:\s*\(\s*(\w+)\s*\)|\s+(\w+))",
+                      lambda m: str(known.get(m.group(1) or m.group(2), "?")), cond)
         names = set(re.findall(r"[A-Za-z_]\w*", cond))
         if "?" in cond or names - set(known):
             return None
@@ -75,7 +75,7 @@ def resolve(text: str, ver: str) -> str:
                     v = value(rest)
                 else:
                     name = rest.split()[0] if rest.split() else ""
-                    v = (name in known) if name in known else None
+                    v = bool(known[name]) if name in known else None
                     if kind == "ifndef" and v is not None:
                         v = not v
                 stack.append([emit, True if v is None else v, bool(v), v is not None])

@@ -50,13 +50,23 @@ def compile_sig(sig: str) -> tuple[re.Pattern, int, int]:
 
 def scan(image: bytes, min_fixed: int):
     """Yield (offset, length, sdk, lib, obj, labels) for every aligned match."""
+    setup_hint = "Run tools/setup.sh to fetch the signatures."
+    if not SIGS.is_dir():
+        sys.exit(f"Missing PSY-Q signature directory {SIGS}. {setup_hint}")
+    sdk_dirs = sorted(p for p in SIGS.iterdir() if p.is_dir() and p.name.isdigit())
+    if not sdk_dirs:
+        sys.exit(f"No numeric SDK directories in {SIGS}. {setup_hint}")
+
     cache: dict[str, list[int]] = {}
-    for sdk_dir in sorted(p for p in SIGS.iterdir() if p.is_dir() and p.name.isdigit()):
-        for lib_file in sorted(sdk_dir.glob("*.json")):
+    for sdk_dir in sdk_dirs:
+        lib_files = sorted(p for p in sdk_dir.glob("*.json") if p.is_file())
+        if not lib_files:
+            sys.exit(f"No library JSON files in SDK directory {sdk_dir}. {setup_hint}")
+        for lib_file in lib_files:
             lib = lib_file.name.removesuffix(".json")
             for obj in json.loads(lib_file.read_text()):
                 sig = obj.get("sig")
-                if not sig:
+                if not sig or not sig.strip():
                     continue
                 if sig not in cache:
                     pattern, length, fixed = compile_sig(sig)
@@ -72,6 +82,9 @@ def scan(image: bytes, min_fixed: int):
                 length = len(sig.split())
                 for off in cache[sig]:
                     yield off, length, sdk_dir.name, lib, obj["name"], obj.get("labels", [])
+    # The cache includes signatures that produced no hits or fell below min_fixed.
+    if not cache:
+        sys.exit(f"No nonblank signature records in {SIGS}. {setup_hint}")
 
 
 def main() -> int:

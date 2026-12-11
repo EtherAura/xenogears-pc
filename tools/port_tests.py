@@ -777,6 +777,11 @@ class Runner:
         self.run("cpueffect-write", b / "cpueffecttest", "write", d, target="cpueffecttest")
         self.run("cpueffect-reload", b / "cpueffecttest", "read", d, target="cpueffecttest")
 
+        modes = ("write-on", "read-on", "write-off", "read-off")
+        d = self.scratch("statepad-settings", *(f"statepadtest-{mode}" for mode in modes)) / "settings.ini"
+        for mode in modes:
+            self.run(f"statepadtest-{mode}", b / "statepadtest", mode, d, target="statepadtest")
+
         d = self.scratch("autoresolution-settings", "autoresolution-write", "autoresolution-reload") / "settings.ini"
         self.run("autoresolution-write", b / "autoresolutiontest", "write", d, target="autoresolutiontest")
         self.run("autoresolution-reload", b / "autoresolutiontest", "read", d, target="autoresolutiontest")
@@ -796,6 +801,10 @@ class Runner:
             self.run(f"pad_profiletest-{mode}", b / "pad_profiletest", d, mode, target="pad_profiletest")
         d = self.scratch("pad_script_delayed", "pad_profiletest-script-delayed")
         self.run("pad_profiletest-script-delayed", b / "pad_profiletest", d, "script-delayed", target="pad_profiletest")
+        d = self.scratch("pad_script_hotkeys", "pad_profiletest-script-hotkeys")
+        self.run("pad_profiletest-script-hotkeys", b / "pad_profiletest", d, "script-hotkeys", target="pad_profiletest")
+        d = self.scratch("pad_script_comment", "pad_profiletest-script-comment")
+        self.run("pad_profiletest-script-comment", b / "pad_profiletest", d, "script-comment", target="pad_profiletest")
         d = self.scratch("pad_replay_missed", "pad_profiletest-replay-missed")
         self.run("pad_profiletest-replay-missed", b / "pad_profiletest", d, "replay-missed", target="pad_profiletest")
         d = self.scratch("pad_script_replay", "pad_profiletest-script-replay")

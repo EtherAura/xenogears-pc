@@ -68,7 +68,7 @@ def sources(files: list[str] | None, engine: str = "original", game: bool = Fals
     return found + (game_sources() if game else [])
 
 
-def compile_one(path: Path, ver: str, clang: str, include: str = "include") -> list[dict]:
+def compile_one(path: Path, ver: str, clang: str, include: str = "include") -> tuple[list[dict], str | None]:
     cmd = [clang, "-target", "x86_64-linux-gnu", "-fsyntax-only", "-std=gnu89", "-nostdinc", "-fno-builtin",
            "-ferror-limit=0", "-fno-caret-diagnostics", "-fdiagnostics-show-option", "-D_LANGUAGE_C",
            "-DPLATFORM_PC", f"-DVERSION_{ver.upper()}", f"-I{include}", "-Wno-everything"]
@@ -83,7 +83,9 @@ def compile_one(path: Path, ver: str, clang: str, include: str = "include") -> l
             flag = (d["flag"] or "").split(",")[-1].removeprefix("-W")
             d["flag"] = flag or "error"
             out.append(d)
-    return out
+    if p.returncode and not out:
+        return out, p.stderr.rstrip() or f"compiler exited with status {p.returncode}"
+    return out, None
 
 
 def module_of(f: str) -> str:
@@ -95,7 +97,7 @@ def module_of(f: str) -> str:
     return parts[0]
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ver", default="us", choices=["us", "jp"])
     ap.add_argument("--list", nargs="?", const="", metavar="FLAG")
@@ -105,13 +107,30 @@ def main() -> int:
                          "with its own include path")
     ap.add_argument("--game", action="store_true", help="also port/src/game/<module>/*.c, with that include path")
     ap.add_argument("--clang", default=os.environ.get("CLANG", "clang"))
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     files = sources(args.files, args.engine, args.game)
+    if not files:
+        trees = [ROOT / ENGINES[args.engine][0]]
+        if args.game:
+            trees.append(ROOT / GAME)
+        print(f"hostcheck: no C files found in {', '.join(map(str, trees))}", file=sys.stderr)
+        return 2
+    if args.files:
+        missing = [path for path in files if not (ROOT / path).exists()]
+        if missing:
+            for path in missing:
+                print(f"hostcheck: {path}: no such file", file=sys.stderr)
+            return 2
     include = ENGINES[args.engine][1]
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
         results = list(pool.map(lambda f: compile_one(f, args.ver, args.clang, include), files))
-    diags = [d for r in results for d in r]
+    failed = False
+    for path, (_, failure) in zip(files, results):
+        if failure is not None:
+            print(f"hostcheck: {path}: compiler failed\n{failure}", file=sys.stderr)
+            failed = True
+    diags = [d for diagnostics, _ in results for d in diagnostics]
     # A header diagnostic repeats once per including file; count it once.
     seen, unique = set(), []
     for d in diags:
@@ -124,7 +143,10 @@ def main() -> int:
         for d in unique:
             if args.list in ("", d["flag"]):
                 print(f"{d['file']}:{d['line']}:{d['col']}: [{d['flag']}] {d['msg']}")
-        return 0
+        return 2 if failed else 0
+
+    if failed:
+        return 2
 
     by_flag = collections.Counter(d["flag"] for d in unique)
     by_mod = collections.defaultdict(collections.Counter)

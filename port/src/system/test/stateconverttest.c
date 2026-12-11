@@ -333,6 +333,16 @@ static void convertChecks(void) {
         stateBody(&a, 0, 5);
         stateBody(&t, 1, 0);
         expectedBody(&want, stackless);
+        uint8_t low[16], guard[16], templateBytes[16], zero[8] = {0};
+        memset(low, 0x12, sizeof low);
+        memset(guard, 0x34, sizeof guard);
+        memset(templateBytes, 0xEE, sizeof templateBytes);
+        chunk(&a, "mem.stack.low", low, sizeof low);
+        chunk(&a, "mem.guard", guard, sizeof guard);
+        chunk(&t, "mem.guard", templateBytes, sizeof templateBytes);
+        chunk(&t, "mem.stack.low", templateBytes, sizeof templateBytes);
+        chunk(&want, "mem.guard", stackless ? zero : guard, stackless ? sizeof zero : sizeof guard);
+        chunk(&want, "mem.stack.low", stackless ? zero : low, stackless ? sizeof zero : sizeof low);
         StateConvertSide wa = {a.p, a.n, sa, stateRoStrings(stra)};
         StateConvertSide wb = {t.p, t.n, sb, stateRoStrings(strb)};
         StateConvertResult r;
@@ -360,6 +370,31 @@ static void convertChecks(void) {
               "a pointer to nothing known: warned");
         check(ok && warningCount(r.decodeWarnings, r.decodeWarningCount, "pointer to nothing known (not carried)") == 1,
               "a pointer to nothing known: not carried (a state from elsewhere names no address)");
+        stateConvertResultFree(&r);
+        free(a.p);
+        free(t.p);
+        free(want.p);
+    }
+
+    {
+        Bytes a = {0}, t = {0}, want = {0};
+        uint8_t extra[6], zero[6] = {0};
+        memset(extra, 0xEE, sizeof extra);
+        stateBody(&a, 0, 5);
+        stateBody(&t, 1, 0);
+        chunk(&t, "hw.extra", extra, sizeof extra);
+        expectedBody(&want, 1);
+        chunk(&want, "hw.extra", zero, sizeof zero);
+        StateConvertSide wa = {a.p, a.n, sa, stateRoStrings(stra)};
+        StateConvertSide wb = {t.p, t.n, sb, stateRoStrings(strb)};
+        StateConvertResult r;
+        int ok = stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+        check(ok, "a conversion with a chunk only in the reader's template");
+        if (!ok) printf("  %s\n", err);
+        check(ok && r.size == want.n && memcmp(r.body, want.p, want.n) == 0,
+              "the reader's body includes six zero bytes for hw.extra at the template's position");
+        check(ok && warningCount(r.decodeWarnings, r.decodeWarningCount, "chunk not in the state (left zero)") == 1,
+              "a chunk the writer has not: warned once");
         stateConvertResultFree(&r);
         free(a.p);
         free(t.p);
@@ -594,6 +629,15 @@ static void convertChecks(void) {
           "a stackless conversion of a state not at a safe point is refused");
     wa.size = a.n - 2; /* the last chunk runs past the body's end */
     check(!stateConvert(&wa, &wb, 0, &r, err, sizeof err) && strstr(err, "damaged"), "a damaged body is refused");
+    stateConvertResultFree(&r);
+
+    wa.size = a.n;
+    check(stateConvert(&wa, &wb, 0, &r, err, sizeof err), "conversion succeeds with both bodies intact");
+    stateConvertResultFree(&r);
+    wb.size = t.n - 2; /* the last reader chunk runs past the template's end */
+    check(stateConvert(&wa, &wb, 0, &r, err, sizeof err) == 0, "a truncated reader template is refused");
+    check(strstr(err, "damaged") != NULL, "a truncated reader template is reported as damaged");
+    check(r.body == NULL && r.size == 0, "a truncated reader template leaves no converted body");
     stateConvertResultFree(&r);
     free(a.p);
     free(t.p);

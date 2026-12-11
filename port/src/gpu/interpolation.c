@@ -7,6 +7,7 @@
 #include "system/settings.h"
 #include "system/speedup.h"
 #include "pc_host.h"
+#include "psyq.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +28,7 @@
 #define IDENTITY_SLOTS 1024
 #define IDENTITY_BYTES (256u << 20)
 typedef struct { const void* owner; const void* model; uint64_t identity; } Owner;
-typedef struct { const void* address; const void* transitionOwner; uint64_t object, face; int discrete, kind, placement, capture, frozen, sourceX, sourceY, collapse, u0, u1, dx0, dx1; float anchor[3]; unsigned gear, bone; } Packet;
+typedef struct { OTag link; const void* transitionOwner; uint64_t object, face; int discrete, kind, placement, capture, frozen, sourceX, sourceY, collapse, u0, u1, dx0, dx1; float anchor[3]; unsigned gear, bone; } Packet;
 typedef struct { uint64_t revision; TextureRequest request; uint32_t offset, format; uint64_t material; int scale; uint32_t nextContent, words; } Texture;
 #define MIP_SLOTS 2048
 typedef struct { uint64_t revision, palette; uint32_t origin, size; } MipKey;
@@ -429,19 +430,23 @@ void pcInterpolationGearObject(const void* bone, const void* model, unsigned rig
 }
 
 void pcInterpolationModel(const void* primitives) { if (ip.object) ip.base = primitives; }
-static unsigned packetHash(const void* p) {
-    uintptr_t h = (uintptr_t)p >> 3;
+static unsigned packetHash(OTag link) {
+    uint64_t h = link >> 3;
     h ^= h >> 21; h *= UINT64_C(0x9e3779b97f4a7c15);
     return (unsigned)(h >> 32) & (PACKETS - 1);
 }
 static Packet* packetSlot(void* address) {
-    unsigned h = packetHash(address);
+    /* DrawOTag sees the link's address bits. A heap primitive can still have
+     * Android's top-byte tag when its interpolation metadata is registered. */
+    OTag link = OT_LINK(address);
+    if (!link) return NULL;
+    unsigned h = packetHash(link);
     for (int i = 0; i < 64; i++, h = (h + 1) & (PACKETS - 1)) {
-        if (ip.packets[h].address == address) return &ip.packets[h];
-        if (!ip.packets[h].address) {
+        if (ip.packets[h].link == link) return &ip.packets[h];
+        if (!ip.packets[h].link) {
             if (ip.packetCount >= PACKETS / 2) break;
             ip.packetUsed[ip.packetCount++] = h;
-            ip.packets[h] = (Packet){.address = address};
+            ip.packets[h] = (Packet){.link = link};
             return &ip.packets[h];
         }
     }
@@ -532,10 +537,11 @@ void interpolationPacket(const void* address) {
     ip.address = address;
     if (ip.building < 0) return;
     if (!address) return;
-    unsigned h = packetHash(address);
+    OTag link = OT_LINK(address);
+    unsigned h = packetHash(link);
     for (int i = 0; i < 64; i++, h = (h + 1) & (PACKETS - 1)) {
-        if (!ip.packets[h].address) break;
-        if (ip.packets[h].address == address) { ip.packet = &ip.packets[h]; break; }
+        if (!ip.packets[h].link) break;
+        if (ip.packets[h].link == link) { ip.packet = &ip.packets[h]; break; }
     }
     if (ip.packet && ip.packet->transitionOwner) {
         uint64_t saved = ip.object;
@@ -561,7 +567,7 @@ int interpolationGearPacket(void) { return ip.packet && ip.packet->gear && ip.pa
 int interpolationGeometryPacket(void) { return ip.packet && ip.packet->object != 0; }
 void interpolationPacketsDone(void) {
     if (ip.capture && ip.packet && (ip.packet->capture & PC_INTERP_CAPTURE_END)) --ip.capture;
-    for (int i = 0; i < ip.packetCount; i++) ip.packets[ip.packetUsed[i]].address = NULL;
+    for (int i = 0; i < ip.packetCount; i++) ip.packets[ip.packetUsed[i]].link = 0;
     ip.packetCount = 0; ip.packet = NULL; ip.waveFrame = 0;
 }
 void interpolationReject(const char* reason) {

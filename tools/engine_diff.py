@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import re
 import sys
 from pathlib import Path
 
@@ -240,17 +241,30 @@ def run_scene(a: Path, b: Path, out: Path, name: str, jp: bool, extra: dict, vbl
     # not a difference between them: it is noted, and the logs up to it are compared.
     problems = [f"exit codes {ca} / {cb}"] if ca != cb else []
     notes = [f"both exited {ca}"] if ca == cb != 0 else []
+    evidence = False
     for what, fn in (("invariants", "invariants.log"), ("sweep", "sweep.log")):
         d = log_diff(out / "a" / fn, out / "b" / fn, what, tolerate)
+        evidence |= d != f"{what}: neither build wrote one"
         if d and not d.endswith("neither build wrote one"):
             problems.append(d)
     if "frames" not in ignore:
-        problems += sc.compare_frames(out / "a" / "frames", out / "b" / "frames", 0, m)
+        frames = [out / r / "frames" for r in "ab"]
+        for folder in frames:
+            folder.mkdir(parents=True, exist_ok=True)
+        problems += sc.compare_frames(*frames, 0, m)
+        evidence = evidence or any(
+            int(match.group(1)) <= m
+            for folder in frames for path in folder.iterdir()
+            if (match := re.fullmatch(r"frame_(\d+)\.png", path.name))
+        )
     if "audio" not in ignore:
         audio = [(out / r / "audio.pcm").read_bytes() if (out / r / "audio.pcm").exists() else b"" for r in "ab"]
+        evidence |= any(audio)
         at = first_diff(*audio)
         if at is not None:
             problems.append(f"audio differs from byte {at} ({len(audio[0])} vs {len(audio[1])} bytes)")
+    if not evidence:
+        problems.append("no comparison evidence: neither run produced an enabled capture")
     if not keep and not problems:
         prune(out)
     return problems + [f"note: {n}" for n in notes] if problems else (["note: " + n for n in notes] if notes else [])

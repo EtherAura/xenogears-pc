@@ -9,6 +9,7 @@
 #include "common.h"
 #include "pc_retail_heap.h"
 #ifdef PLATFORM_PC
+#include "pc_gameplay.h"
 #include "pc_wide.h"
 #endif
 #include "psyq.h"
@@ -744,10 +745,19 @@ void submitSpriteActorToRendering(SpriteActorCore* actor, OTag* ot) {
                 h <<= actor->m40_draw.bits.x8;
                 x = sub[i].m0_offsetX << actor->m40_draw.bits.x8;
                 y = sub[i].m2_offsetY << actor->m40_draw.bits.x8;
+#ifdef PLATFORM_PC
+                s32 armShift = i == 0 ? pcGameplayFeiRunArmOffset(actor) * (1 << actor->m40_draw.bits.x8) : 0;
+#endif
                 if (actor->m3C_x3_flipX) {
                     w = -w;
                     x = -x;
+#ifdef PLATFORM_PC
+                    armShift = -armShift;
+#endif
                 }
+#ifdef PLATFORM_PC
+                x += armShift;
+#endif
                 if (actor->m3C_x4) {
                     h = -h;
                     y = -y;

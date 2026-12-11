@@ -60,6 +60,28 @@ static void roundTrip(const char* name, const uint8_t* data, size_t n, int timin
     free(back);
 }
 
+static void backReferences(void) {
+    uint8_t packed[] = {
+        5, 0, 0, 0,       /* raw size */
+        4, 0, 0, 0,       /* packed size */
+        0x10, 'A', 1, 0,  /* one literal, four match bytes, distance one */
+    };
+    /* Leave one byte before the output so a regressed distance-two copy
+     * stays within this array and can be reported by check(). */
+    uint8_t back[6] = {0};
+    uint8_t* out = back + 1;
+    size_t rawSize = sizeof back - 1;
+
+    check(stateUnpack(packed, sizeof packed, out, rawSize) == 1 && memcmp(out, "AAAAA", rawSize) == 0,
+          "back-reference: distance one repeats the literal");
+
+    packed[10] = 0;
+    check(stateUnpack(packed, sizeof packed, out, rawSize) == 0, "back-reference: distance zero is refused");
+    packed[10] = 2;
+    check(stateUnpack(packed, sizeof packed, out, rawSize) == 0,
+          "back-reference: distance beyond the decoded prefix is refused");
+}
+
 /* A chunk appended to a body at *n (its head by stateChunkHead). */
 static void put(uint8_t* body, size_t* n, const char* tag, const void* data, size_t size) {
     *n += stateChunkHead(body + *n, (const uint8_t*)tag, (int)strlen(tag), size);
@@ -120,10 +142,22 @@ static void chunks(void) {
     put(want, &m, "prim.p", "z", 1);
     size_t got = stateUnwrapWideBody(wide, w);
     check(got == m && memcmp(wide, want, m) == 0, "chunks: wide.full replaces the wide part's older chunks");
+
+    w = 0;
+    put(wide, &w, "mem.heap", "h", 1);
+    put(wide, &w, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_HEAD), "old", 3);
+    put(wide, &w, "prim.q", "q", 1);
+    put(wide, &w, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_FULL_CHUNK), inner, k);
+    put(wide, &w, "prim.p", "z", 1);
+    memcpy(want, wide, w);
+    got = stateUnwrapWideBody(wide, w);
+    check(got == 0, "chunks: wide.full separated from the wide header is refused");
+    check(memcmp(wide, want, w) == 0, "chunks: refusing a separated wide.full leaves the body unchanged");
 }
 
 int main(void) {
     chunks();
+    backReferences();
     roundTrip("empty", (const uint8_t*)"", 0, 0);
     roundTrip("one", (const uint8_t*)"x", 1, 0);
     roundTrip("short", (const uint8_t*)"abcabcabcabcabcabcabc", 21, 0);
@@ -162,6 +196,15 @@ int main(void) {
     check(h != stateHash(mem, 1000, 1), "hash sees the last byte");
     check(stateHash(mem, 1000, 1) != stateHash(mem, 999, 1), "hash sees the length");
     check(stateHash(mem, 1000, 1) != stateHash(mem, 1000, 2), "hash sees the seed");
+    static const uint8_t bytes[41] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+        32, 33, 34, 35, 36, 37, 38, 39, 40,
+    };
+    const uint64_t seed = 1;
+    /* This value pins the on-disk checksum format. Changing it breaks existing save bodies. */
+    check(stateHash(bytes, 41, seed) == 0x245ab6bd1de25dd5ull,
+          "hash: fixed 41-byte vector gives the pinned value");
     free(mem);
     if (failures == 0) {
         printf("statecodectest: all checks passed\n");

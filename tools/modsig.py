@@ -80,9 +80,12 @@ def code_ranges(ver: str, name: str, size: int) -> list[tuple[int, int]]:
 
 
 def region(ver: str) -> list[str]:
+    selected = modules(ver)
+    if not selected:
+        raise SystemExit(f"modsig: config/{ver}/disc.yaml lists no modules")
     lines = []
     table = []
-    for m in modules(ver):
+    for m in selected:
         data = m["path"].read_bytes()
         if hashlib.sha1(data).hexdigest() != m["sha1"]:
             raise SystemExit(f"modsig: {m['path']} is not the release's {m['name']} (sha1); run tools/extract.py")

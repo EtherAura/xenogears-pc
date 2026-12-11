@@ -109,6 +109,9 @@ TABLES_CONFIG = {"linux": "{engine}-linux-x86_64", "windows": "{engine}-windows-
 LINUX_BUILD = "{region}-both"  # packaging/build-linux-executables.sh: the build of both engines, in /work/build
 WINDOWS_BUILD = "win-{region}-dist"  # tools/build_windows.sh --dist --engine both: the same, in build/pc
 ENHANCED = "enhanced"  # in a build of both engines, the build of the Enhanced engine inside it: <build>/enhanced
+# In the US build around the four parts (XG_BOTH_RELEASES), the builds of the Japanese release's engines inside it
+# (port/CMakeLists.txt; tools/link_tables.py JP_PARTS)
+JP_PARTS = {"original": "jp", "enhanced": "jp-enhanced"}
 RECORD = "executable.json"  # beside a configuration's tables: the executable a disc-backed build made of them
 TABLES_ASSET = "{package}-{version}-link-tables.tar.gz"  # the release's link tables: one folder, link-tables/
 TABLES_FOLDER = "link-tables"
@@ -387,27 +390,52 @@ def record(folder: Path, file: str, digest_: str, sources: str) -> None:
         json.dumps({"version": 1, "file": file, "sha256": digest_, "sources": sources}, sort_keys=True) + "\n")
 
 
-def engine_folders(build: Path) -> dict[str, Path]:
+def jp_part(engine: str) -> str:
+    """The key of the Japanese release's engine among a four-part build's folders (engine_folders)."""
+    return f"jp-{engine}"
+
+
+def engine_folders(build: Path, four_part: bool = False) -> dict[str, Path]:
     """Where a build of both engines keeps each engine's link tables (in link-tables/ there): the Original's in
-    the build itself, the Enhanced's in the build of that engine inside it."""
-    return {"original": build, "enhanced": build / ENHANCED}
+    the build itself, the Enhanced's in the build of that engine inside it. With four_part (the US build around
+    the four parts, XG_BOTH_RELEASES) the Japanese release's two besides, in the builds inside it
+    (port/CMakeLists.txt: <build>/jp, <build>/jp-enhanced), keyed jp_part(engine)."""
+    folders = {"original": build, "enhanced": build / ENHANCED}
+    if four_part:
+        folders.update({jp_part(engine): build / JP_PARTS[engine] for engine in ENGINES})
+    return folders
 
 
-def record_tables(folders: dict[str, Path], platform: str, region: str, made: str, digest: str) -> None:
+def table_parts(region: str, four_part: bool) -> list[tuple[str, str, str, str]]:
+    """(key among the folders, region, engine, how a message names it) of each set of tables an executable links
+    from: the region's two engines, and with four_part the Japanese release's two besides."""
+    if four_part and region != "us":
+        raise ReleaseError(f"link tables of four parts for {region}: the build around the four parts is the US build")
+    parts = [(engine, region, engine, engine) for engine in ENGINES]
+    if four_part:
+        parts += [(jp_part(engine), "jp", engine, f"jp {engine}") for engine in ENGINES]
+    return parts
+
+
+def record_tables(folders: dict[str, Path], platform: str, region: str, made: str, digest: str,
+                  four_part: bool = False) -> None:
     """The one executable (its SHA-256) recorded with each engine's link tables (engine: the folder holding its
     link-tables/). Both engines' tables are required, each saying it is that engine's for this region and
-    platform (config.txt, as port/CMakeLists.txt writes it): the executable links from both."""
-    for engine in ENGINES:
-        want = f"{region} {TABLES_CONFIG[platform].format(engine=engine)}"
+    platform (config.txt, as port/CMakeLists.txt writes it): the executable links from both. With four_part
+    (engine_folders(build, four_part=True)) the Japanese release's two are required and recorded as well, each
+    saying jp and its engine and platform: the one executable links from all four."""
+    parts = table_parts(region, four_part)
+    for key, part_region, engine, what in parts:
+        want = f"{part_region} {TABLES_CONFIG[platform].format(engine=engine)}"
         try:
-            got = " ".join((folders[engine] / "link-tables" / "config.txt").read_text().split())
+            got = " ".join((folders[key] / "link-tables" / "config.txt").read_text().split())
         except (OSError, KeyError):
-            raise ReleaseError(f"the {platform.title()} build wrote no link tables of the {engine} engine") from None
+            raise ReleaseError(f"the {platform.title()} build wrote no link tables of the {what} engine") from None
         if got != want:
-            raise ReleaseError(f"the {platform.title()} build's link tables of the {engine} engine are {got!r}, "
+            raise ReleaseError(f"the {platform.title()} build's link tables of the {what} engine are {got!r}, "
                                f"not {want!r}")
-    for engine in ENGINES:
-        record(folders[engine], EXECUTABLE[platform], made, digest)
+    for key, *_ in parts:
+        record(folders[key], EXECUTABLE[platform], made, digest)
 
 
 def linux_tables(work: Path, tree: Path, ubuntu: Path, tag: str, digest: str, region: str = "us") -> list[Path]:
@@ -428,22 +456,28 @@ def linux_tables(work: Path, tree: Path, ubuntu: Path, tag: str, digest: str, re
 
 
 def windows_tables(found: dict[str, tuple[Path, str]], region: str, digest: str,
-                   packaged: str | None = None, archive: str = "") -> None:
+                   packaged: str | None = None, archive: str = "", four_part: bool = False) -> None:
     """The Windows executable's link tables, a set per engine (engine: (folder holding its link-tables/, the
     SHA-256 of the executable's installed bytes as given with that set)), recorded. Both sets are required and
     both must name the same bytes, the one executable; with archive, the release's .zip, the bytes packaged in
-    it (packaged: their SHA-256)."""
+    it (packaged: their SHA-256). With four_part the Japanese release's two sets as well (keyed jp_part(engine)),
+    all four naming the same bytes."""
     name = EXECUTABLE["windows"]
-    if missing := [engine for engine in ENGINES if engine not in found]:
+    parts = table_parts(region, four_part)
+    if missing := [what for key, _, _, what in parts if key not in found]:
         raise ReleaseError(f"the Windows build wrote no link tables of the {missing[0]} engine")
-    sums = {engine: found[engine][1] for engine in ENGINES}
+    sums = {key: found[key][1] for key, *_ in parts}
     made = sums["original"]
     if len(set(sums.values())) != 1:
+        if four_part:
+            other = ", ".join(f"the {what} engine's {sums[key]}" for key, _, _, what in parts if sums[key] != made)
+            raise ReleaseError(f"the Windows build's link tables name more than one executable ({other}, not the "
+                               f"original engine's {made}): all four parts, us and jp, are in the one {name}")
         raise ReleaseError(f"the Windows build's link tables name two executables ({', '.join(sums.values())}): "
                            f"both engines are in the one {name}")
     if archive and packaged != made:
         raise ReleaseError(f"the Windows build's {name} is not the bytes packaged in {archive}")
-    record_tables({engine: found[engine][0] for engine in ENGINES}, "windows", region, made, digest)
+    record_tables({key: found[key][0] for key, *_ in parts}, "windows", region, made, digest, four_part)
     print(f"Link tables: {region} windows {made}", flush=True)
 
 
@@ -490,11 +524,14 @@ def packaged_windows(archive: Path, tag: str) -> str:
     engine's state schema with it and no second executable (check_package)."""
     import zipfile
     top = windows_release.release_names(tag)["folder"]
-    with zipfile.ZipFile(archive) as packed:
-        listed = {name.removeprefix(f"{top}/") for name in packed.namelist() if name.startswith(f"{top}/")}
-        check_package(archive.name, "windows", {name.rstrip("/") for name in listed},
-                      {name for name in listed if not name.endswith("/")})
-        return hashlib.sha256(packed.read(f"{top}/{EXECUTABLE['windows']}")).hexdigest()
+    try:
+        with zipfile.ZipFile(archive) as packed:
+            listed = {name.removeprefix(f"{top}/") for name in packed.namelist() if name.startswith(f"{top}/")}
+            check_package(archive.name, "windows", {name.rstrip("/") for name in listed},
+                          {name for name in listed if not name.endswith("/")})
+            return hashlib.sha256(packed.read(f"{top}/{EXECUTABLE['windows']}")).hexdigest()
+    except (zipfile.BadZipFile, KeyError) as error:
+        raise ReleaseError(f"could not read {archive.name}: {error}") from error
 
 
 def pack_tables(staged: Path, pending: Path, tag: str) -> None:
@@ -550,14 +587,22 @@ def packaged_executable(tarball: Path) -> str:
     """SHA-256 of the executable in the Linux tarball, by its name under the one folder; the tarball must hold
     each engine's state schema with it and no executable or desktop entry of one engine (check_package)."""
     entries, files, found = set(), set(), None
-    with tarfile.open(tarball) as archive:
-        for member in archive:
-            rel = member.name.partition("/")[2].rstrip("/")
-            entries.add(rel)
-            if member.isfile():
-                files.add(rel)
-                if rel == EXECUTABLE["linux"]:
-                    found = hashlib.file_digest(archive.extractfile(member), "sha256").hexdigest()
+    top = None
+    try:
+        with tarfile.open(tarball) as archive:
+            for member in archive:
+                folder, slash, rel = member.name.rstrip("/").partition("/")
+                if (folder in ("", ".", "..") or (top is not None and folder != top)
+                        or (not slash and not member.isdir())):
+                    raise ReleaseError(f"{tarball.name}: stray archive member {member.name!r}; expected one top-level folder")
+                top = folder
+                entries.add(rel)
+                if member.isfile():
+                    files.add(rel)
+                    if rel == EXECUTABLE["linux"]:
+                        found = hashlib.file_digest(archive.extractfile(member), "sha256").hexdigest()
+    except (tarfile.TarError, EOFError) as error:
+        raise ReleaseError(f"could not read {tarball.name}: {error}") from error
     check_package(tarball.name, "linux", entries, files)
     return found
 
@@ -853,10 +898,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="build-release.sh", description=__doc__)
     parser.add_argument("--fetch-only", action="store_true", help="prepare the cache without disc input")
     parser.add_argument("--cache", type=Path, help=f"dependency cache (default {DEFAULT_CACHE})")
-    parser.add_argument("--discs", type=Path, help="folder holding the US Disc 1 image; without it, the Linux "
-                        "executables are built from the checkout's link tables and nothing is packaged")
+    parser.add_argument("--discs", type=Path, help="folder holding the US Disc 1 image, or the "
+                        "JP Disc 1 image with --region jp for --write-tables or --write-linux. "
+                        "Without --discs, build Linux and Windows executables from link tables "
+                        "(use --only to select one platform). Nothing is packaged in this mode.")
     parser.add_argument("--write-tables", type=Path, metavar="DIR",
-                        help="with --discs: write the Linux executables' link tables as files into DIR (a checkout's "
+                        help="with --discs: write Linux and Windows link tables as files into DIR (a checkout's "
                         "port/link-tables) and build no asset")
     parser.add_argument("--write-linux", type=Path, metavar="DIR",
                         help="with --discs: build one region's Linux tarball and its .sha256 into DIR, packaged as the "
@@ -877,6 +924,12 @@ def main() -> int:
     parser.add_argument("--scratch", type=Path, help="existing scratch parent (default output's parent)")
     parser.add_argument("--makensis", help="use this compiler instead of the cached one")
     args = parser.parse_args()
+    version = None
+    if args.version is not None:
+        version = args.version.removeprefix("v")
+        if not release_version.valid(version):
+            parser.error(f"invalid release version {args.version!r}; expected {release_version.RULE} "
+                         "with an optional leading v")
     if args.fetch_only and any((args.discs, args.version, args.out, args.scratch, args.makensis)):
         parser.error("--fetch-only accepts only --cache")
     if args.fetch_only and any((args.write_tables, args.write_linux, args.tables, args.region, args.reproduce,
@@ -902,14 +955,13 @@ def main() -> int:
         else:
             implicit = args.cache is None and args.version is None and args.out is None
             args.out = args.out or Path("release")
-            now = datetime.datetime.now(datetime.timezone.utc)
-            if args.version:
-                version = args.version
-            elif (now.year, now.month, now.day) >= release_version.FIRST_DAY:
-                version = now.strftime("%Y.%m.%d.0")
-            else:
-                version = now.strftime("%Y.%m.0")
-            tag = f"v{version.removeprefix('v')}"
+            if version is None:
+                now = datetime.datetime.now(datetime.timezone.utc)
+                if (now.year, now.month, now.day) >= release_version.FIRST_DAY:
+                    version = now.strftime("%Y.%m.%d.0")
+                else:
+                    version = now.strftime("%Y.%m.0")
+            tag = f"v{version}"
             if args.discs:
                 if implicit:
                     fetch(cache, pins, python, ubuntu, mingw)

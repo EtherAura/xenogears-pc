@@ -5,7 +5,9 @@
  * reset (Start+Select+L1+R1), not with both shoulders; and Select is then
  * kept from the game as a chord's (selectchord.c): alone it arrives as the
  * player lets go, in a chord neither it nor the shoulder does. */
+#include <errno.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <SDL3/SDL.h>
 
@@ -152,6 +154,56 @@ static void checkHeldChordOnEnable(void) {
     lastSlot = initialLastSlot;
 }
 
+static void checkSelectFilterToggle(void) {
+    const int initialOption = stateButtonsOn();
+
+    /* Enabling during a hold leaves the Select press with the game. */
+    stateButtonsSet(0);
+    CHECK(selectChordFilter(0) == 0);
+    CHECK(selectChordFilter(SEL) == SEL);
+    stateButtonsSet(1);
+    CHECK(selectChordFilter(SEL) == SEL);
+    CHECK(selectChordFilter(0) == 0);
+    CHECK(selectChordFilter(0) == 0);
+
+    /* Disabling during a hold gives Select to the game immediately. */
+    CHECK(selectChordFilter(0) == 0);
+    CHECK(selectChordFilter(SEL) == 0);
+    stateButtonsSet(0);
+    CHECK(selectChordFilter(SEL) == SEL);
+    CHECK(selectChordFilter(0) == 0);
+    CHECK(selectChordFilter(0) == 0);
+
+    stateButtonsSet(initialOption);
+}
+
+static void checkDirectSettingsChanges(void) {
+    const unsigned chord = SEL | R1;
+    const int initialSaves = saves;
+    const int initialLoads = loads;
+
+    /* Warm the cache before each write through the settings API. */
+    CHECK(!stateButtonsOn());
+    settingsSetInt("state_buttons", 1);
+    statePad(0);
+    CHECK(selectChordFilter(0) == 0);
+    CHECK(selectChordFilter(chord) == 0);
+    statePad(chord);
+    CHECK(saves == initialSaves + 1 && loads == initialLoads);
+    feed(chord, 3);
+    CHECK(saves == initialSaves + 1 && loads == initialLoads);
+    statePad(0);
+    CHECK(selectChordFilter(0) == 0);
+
+    CHECK(stateButtonsOn());
+    settingsSetInt("state_buttons", 0);
+    CHECK(selectChordFilter(chord) == chord);
+    feed(chord, 3);
+    CHECK(saves == initialSaves + 1 && loads == initialLoads);
+    statePad(0);
+    CHECK(selectChordFilter(0) == 0);
+}
+
 static void checkCurrentSlot(void) {
     const struct {
         unsigned buttons;
@@ -187,7 +239,60 @@ static void checkCurrentSlot(void) {
     lastSlot = initialLastSlot;
 }
 
-int main(void) {
+static void checkSavedSetting(const char* path, const char* expected) {
+    FILE* file = fopen(path, "r");
+    char line[128];
+    int found = 0;
+
+    if (file != NULL) {
+        while (fgets(line, sizeof(line), file) != NULL) {
+            if (strcmp(line, expected) == 0) found = 1;
+        }
+        CHECK(!ferror(file));
+        fclose(file);
+    }
+    if (!found) {
+        printf("FAIL %s: expected line %s", path, expected);
+        failures++;
+    }
+}
+
+static int checkPersistence(const char* mode, const char* path) {
+    CHECK(SDL_setenv_unsafe("XG_SETTINGS", path, 1) == 0);
+    CHECK(SDL_unsetenv_unsafe("XG_STATE_BUTTONS") == 0);
+    if (failures) return 1;
+
+    if (strcmp(mode, "write-on") == 0) {
+        FILE* file = fopen(path, "r");
+        CHECK(file == NULL && errno == ENOENT);
+        if (file != NULL) fclose(file);
+        CHECK(stateButtonsOn() == 0);
+        if (failures) return 1;
+        stateButtonsSet(1);
+        checkSavedSetting(path, "state_buttons=1\n");
+    } else if (strcmp(mode, "read-on") == 0) {
+        CHECK(stateButtonsOn() == 1);
+    } else if (strcmp(mode, "write-off") == 0) {
+        stateButtonsSet(0);
+        checkSavedSetting(path, "state_buttons=0\n");
+    } else if (strcmp(mode, "read-off") == 0) {
+        CHECK(stateButtonsOn() == 0);
+    } else {
+        printf("FAIL unknown statepadtest mode: %s\n", mode);
+        return 1;
+    }
+
+    printf(failures ? "statepadtest: %d FAILED\n" : "statepadtest: ok\n", failures);
+    return failures != 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 3) return checkPersistence(argv[1], argv[2]);
+    if (argc != 1) {
+        printf("FAIL usage: statepadtest [mode settings-path]\n");
+        return 1;
+    }
+
     SDL_setenv_unsafe("XG_SETTINGS", "none", 1);
     SDL_unsetenv_unsafe("XG_STATE_BUTTONS");
 
@@ -246,6 +351,8 @@ int main(void) {
 
     /* A chord held while shortcuts were off needs a new press after enabling. */
     checkHeldChordOnEnable();
+    checkSelectFilterToggle();
+    checkDirectSettingsChanges();
 
     /* Releasing only the shoulder lets the same chord fire again. */
     stateButtonsSet(1);

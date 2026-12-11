@@ -12,8 +12,9 @@ candidate's own symbols placed at the --sec bases), else D_XXXXXXXX
 spelling.
 
 Exit status: 0 when every --sec section matches (ALL OK); 1 when one differs
-(MISMATCH), is absent or empty in the object, or does not lie wholly inside
-the module image ([vram, vram + image size - header)); 2 (usage) without --sec.
+(MISMATCH), fails extraction, is absent or empty in the object, or does not lie
+wholly inside the module image ([vram, vram + image size - header));
+2 for invalid usage or a retail input that cannot be loaded.
 """
 import argparse
 import re
@@ -26,7 +27,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import trymatch  # noqa: E402
-import yaml  # noqa: E402
 
 CROSS = trymatch.CROSS
 
@@ -37,24 +37,24 @@ def run(cmd):
 
 def retail_image(version: str, module: str) -> tuple[bytes, int, int]:
     """The module's retail bytes from disc/, its vram and its file header size."""
-    manifest = yaml.safe_load((ROOT / "config" / version / "disc.yaml").read_text())
-    entry = next(e for e in manifest["files"] if e["name"] == module)
-    header = 0x800 if "iso" in entry else 0
-    retail = (ROOT / "disc" / version / (module + (".exe" if "iso" in entry else ".bin"))).read_bytes()
-    return retail, entry["vram"], header
+    return trymatch.retail_image(version, module)
 
 
 def object_section(obj: Path, sec: str, work: Path) -> bytes:
     """`sec`'s bytes in the object (b"" when it has no such section)."""
     binf = work / "s.bin"
-    subprocess.run([f"{CROSS}objcopy", "-O", "binary", f"--only-section={sec}", str(obj), str(binf)])
+    result = subprocess.run([f"{CROSS}objcopy", "-O", "binary", f"--only-section={sec}",
+                             str(obj), str(binf)])
+    if result.returncode:
+        binf.unlink(missing_ok=True)
+        raise SectionError(f"{sec}: objcopy failed during extraction (exit status {result.returncode})")
     mine = binf.read_bytes() if binf.exists() else b""
     binf.unlink(missing_ok=True)
     return mine
 
 
 class SectionError(Exception):
-    """A --sec section that cannot be compared (absent or empty in the object)."""
+    """A --sec section that cannot be extracted or compared."""
 
 
 def section_relocs(relout: str, sec: str) -> dict[int, tuple[str, str]]:
@@ -107,6 +107,7 @@ def compare_section(sec: str, base: int, mine: bytes, rels: dict[int, tuple[str,
         raise SectionError(f"{sec}: retail offset {roff:#x} is negative (base below the image)")
     data = bytearray(mine)
     notes = {}
+    unresolved = set()
     for off, (kind, sym) in rels.items():
         if kind != "R_MIPS_32":
             notes[off] = f"{kind} {sym}"
@@ -117,20 +118,37 @@ def compare_section(sec: str, base: int, mine: bytes, rels: dict[int, tuple[str,
         else:
             a = trymatch.symbol_address(sym, names)
             if a is None:
+                unresolved.add(off)
                 notes[off] = f"unresolved {sym}"
                 continue
             tgt = a + addend
         struct.pack_into("<I", data, off, tgt & 0xFFFFFFFF)
         notes[off] = f"-> {sym}+{addend:#x} = {tgt:#010x}"
     theirs = retail[roff: roff + len(data)]
-    bad = [i for i in range(0, len(data), 4) if data[i:i + 4] != theirs[i:i + 4]]
-    lines = [f"== {sec}: {len(data):#x} bytes at {base:#010x}..{base + len(data):#010x}: "
-             f"{'OK' if not bad else f'{len(bad)} words differ'}"]
-    for i in (range(0, len(data), 4) if verbose else bad[:40]):
+    offsets = range(0, len(data), 4)
+    bad = [i for i in offsets if data[i:i + 4] != theirs[i:i + 4]]
+    failures = []
+    if bad:
+        failures.append(f"{len(bad)} words differ")
+    if unresolved:
+        failures.append(f"unresolved relocations: {len(unresolved)}")
+    summary = ", ".join(failures) or "OK"
+    lines = [f"== {sec}: {len(data):#x} bytes at {base:#010x}..{base + len(data):#010x}: {summary}"]
+    for i in sorted(unresolved.union(offsets if verbose else bad[:40])):
         m_ = data[i:i + 4].hex()
         t_ = theirs[i:i + 4].hex()
         lines.append(f"  {base + i:08X} mine {m_} retail {t_} {notes.get(i, '')}")
-    return not bad, lines
+    return not failures, lines
+
+
+def address_pair(value: str) -> tuple[str, int]:
+    name, separator, address = value.partition("=")
+    if not name or not separator or "=" in address:
+        raise argparse.ArgumentTypeError(f"expected NAME=ADDRESS, got {value!r}")
+    try:
+        return name, int(address, 0)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid address in {value!r}") from None
 
 
 def main(argv=None) -> int:
@@ -142,8 +160,8 @@ def main(argv=None) -> int:
     ap.add_argument("--cc")
     ap.add_argument("--cflags")
     ap.add_argument("--maspsx")
-    ap.add_argument("--sec", action="append", default=[], help="section=0xADDR")
-    ap.add_argument("--sym", action="append", default=[], help="name=0xADDR")
+    ap.add_argument("--sec", action="append", type=address_pair, default=[], help="section=0xADDR")
+    ap.add_argument("--sym", action="append", type=address_pair, default=[], help="name=0xADDR")
     ap.add_argument("-v", action="store_true", help="print every word")
     ap.add_argument("-I", dest="includes", action="append", type=Path, default=[],
                     help="extra include directory, searched before include/")
@@ -151,21 +169,15 @@ def main(argv=None) -> int:
     if not args.sec:
         ap.error("at least one --sec section=0xADDR is needed (nothing would be compared)")
 
-    build = yaml.safe_load((ROOT / "config/build.yaml").read_text())["default"]
-    src = (args.as_file or args.source).resolve()
-    if src.is_relative_to(ROOT / "src"):
-        from configure import load_presets, preset_for
-        default, presets = load_presets()
-        build = preset_for(str(src.relative_to(ROOT)), default, presets, args.version)
-    retail, vram, header = retail_image(args.version, args.module)
+    build = trymatch.build_settings(args.version, args.as_file or args.source)
+    try:
+        retail, vram, header = retail_image(args.version, args.module)
+    except (FileNotFoundError, ValueError) as e:
+        print(f"datacheck: error: {e}", file=sys.stderr)
+        return 2
     names = trymatch.symbol_table(args.version, args.module)
-    for s in args.sym:
-        n, a = s.split("=")
-        names[n] = int(a, 0)
-    bases = {}
-    for s in args.sec:
-        n, a = s.split("=")
-        bases[n] = int(a, 0)
+    names.update(args.sym)
+    bases = dict(args.sec)
 
     with tempfile.TemporaryDirectory() as work:
         obj = trymatch.compile_c(args.source.resolve(), args.version, args.cc or build["cc"],
@@ -190,9 +202,9 @@ def main(argv=None) -> int:
         relout = run([f"{CROSS}readelf", "-rW", str(obj)])
         ok = True
         for sec, base in bases.items():
-            mine = object_section(obj, sec, Path(work))
             roff = base - vram + header
             try:
+                mine = object_section(obj, sec, Path(work))
                 sec_ok, lines = compare_section(sec, base, mine, section_relocs(relout, sec), bases,
                                                 names, retail, roff, args.v,
                                                 image=(vram, len(retail) - header))

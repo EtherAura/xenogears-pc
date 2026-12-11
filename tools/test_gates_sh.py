@@ -14,6 +14,7 @@ passes the command's exit status on, and lets a command it runs take the same fo
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -116,6 +117,93 @@ class GatesVerdicts(unittest.TestCase):
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(p.stderr, "")
         return p.returncode, p.stdout.splitlines()
+
+    def run_stubcheck(self, us_report: str | None, require: str = ""):
+        jp = self.dir / "build-jp"
+        us = self.dir / "build-us"
+        jp.mkdir(exist_ok=True)
+        us.mkdir(exist_ok=True)
+        if us_report is not None:
+            (us / "gen").mkdir()
+            (us / "gen" / "stubs.txt").write_text(us_report)
+        allow = self.dir / "allow.txt"
+        allow.write_text("# No reviewed stubs in this fixture\n")
+        body = shlex.join(["gate", "stubcheck", sys.executable, "-B", str(ROOT / "tools" / "stubcheck.py"),
+                           "--build", str(jp), "--build", str(us), "--allow", str(allow)])
+        status, out = self.run_gates(body, require=require, real_footer=True)
+        rows = [line.split(None, 2) for line in out if line.startswith("  ")]
+        log = (self.dir / "stubcheck.txt").read_text().splitlines()
+        return status, rows, log
+
+    def test_stubcheck_all_reports_missing(self):
+        verdict = "stubcheck: skipped: no build has gen/stubs.txt"
+        status, rows, log = self.run_stubcheck(None)
+        self.assertEqual((status, rows), (0, [["skip", "stubcheck", verdict]]))
+        for build in ("build-jp", "build-us"):
+            self.assertTrue(any(f"skipped {self.dir / build}: no gen/stubs.txt" in line for line in log), log)
+
+        status, rows, _ = self.run_stubcheck(None, require="stubcheck")
+        self.assertEqual((status, rows), (1, [["FAIL", "stubcheck", f"required, but skipped: {verdict}"]]))
+
+    def test_stubcheck_missing_jp_then_valid_us(self):
+        status, rows, log = self.run_stubcheck("# xenogears-pc-link-stubs region=us engine=fixture\n")
+        self.assertEqual((status, rows), (0, [
+            ["ok", "stubcheck", "stubcheck: 0 stub(s) not reviewed in tools/allow.txt; checked us fixture 0"],
+        ]))
+        self.assertTrue(any(f"skipped {self.dir / 'build-jp'}: no gen/stubs.txt" in line for line in log), log)
+
+    def test_stubcheck_missing_jp_then_invalid_us(self):
+        status, rows, log = self.run_stubcheck("")
+        report = self.dir / "build-us" / "gen" / "stubs.txt"
+        self.assertEqual((status, rows), (1, [["FAIL", "stubcheck",
+                                             f"stubcheck: {report}: not a tools/pc_link.py stubs.txt"]]))
+        self.assertTrue(any(f"skipped {self.dir / 'build-jp'}: no gen/stubs.txt" in line for line in log), log)
+
+    def run_tailcheck(self, us_report: str | None, require: str = ""):
+        jp = self.dir / "build-jp"
+        us = self.dir / "build-us"
+        jp.mkdir(exist_ok=True)
+        us.mkdir(exist_ok=True)
+        if us_report is not None:
+            (us / "gen").mkdir()
+            (us / "gen" / "tails.txt").write_text(us_report)
+        allow = self.dir / "allow.txt"
+        allow.write_text("# No reviewed tails in this fixture\n")
+        body = shlex.join(["gate", "tailcheck", sys.executable, "-B", str(ROOT / "tools" / "tailcheck.py"),
+                           "--build", str(jp), "--build", str(us), "--allow", str(allow)])
+        status, out = self.run_gates(body, require=require, real_footer=True)
+        rows = [line.split(None, 2) for line in out if line.startswith("  ")]
+        log = (self.dir / "tailcheck.txt").read_text().splitlines()
+        missing = [jp, us] if us_report is None else [jp]
+        notices = [f"note: skipped {build}: no gen/tails.txt (not built since tools/pc_link.py writes it)"
+                   for build in missing]
+        return status, rows, log, notices
+
+    def test_tailcheck_all_reports_missing(self):
+        verdict = "tailcheck: skipped: no build has gen/tails.txt"
+        status, rows, log, notices = self.run_tailcheck(None)
+        self.assertEqual((status, rows), (0, [["skip", "tailcheck", verdict]]))
+        self.assertEqual(log, [*notices, verdict])
+
+    def test_tailcheck_all_reports_missing_when_required(self):
+        verdict = "tailcheck: skipped: no build has gen/tails.txt"
+        status, rows, log, notices = self.run_tailcheck(None, require="tailcheck")
+        self.assertEqual((status, rows), (1, [["FAIL", "tailcheck", f"required, but skipped: {verdict}"]]))
+        self.assertEqual(log, [*notices, verdict])
+
+    def test_tailcheck_missing_jp_then_valid_us(self):
+        status, rows, log, notices = self.run_tailcheck("# xenogears-pc-link-tails region=us engine=fixture\n")
+        verdict = ("tailcheck: 0 tail(s) not reviewed in tools/tailcheck_allow.txt; "
+                   "checked us fixture 0 (0 reviewed, 0 padding)")
+        self.assertEqual((status, rows), (0, [["ok", "tailcheck", verdict]]))
+        self.assertEqual(log, [*notices, verdict])
+
+    def test_tailcheck_missing_jp_then_invalid_us(self):
+        status, rows, log, notices = self.run_tailcheck("")
+        report = self.dir / "build-us" / "gen" / "tails.txt"
+        verdict = f"tailcheck: {report}: not a tools/pc_link.py tails.txt"
+        self.assertEqual((status, rows), (1, [["FAIL", "tailcheck", verdict]]))
+        self.assertEqual(log, [*notices, verdict])
 
     def test_mixed_gate_outcomes_keep_failure(self):
         body = "\n".join([
@@ -603,6 +691,11 @@ class BuildLockCli(unittest.TestCase):
         self.assertTrue((self.folder / ".build.lock").is_file())
         self.assertEqual(self.cli("no-such-program-anywhere").returncode, 127)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux signal fixture")
+    def test_signal_exit_status(self):
+        child = "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"
+        self.assertEqual(self.cli(sys.executable, "-c", child).returncode, 143)
+
     @unittest.skipIf(sys.platform == "win32", "flock")
     def test_a_second_holder_waits(self):
         sys.path.insert(0, str(LOCK.parent))
@@ -619,10 +712,49 @@ class BuildLockCli(unittest.TestCase):
         self.assertEqual((p.returncode, out), (0, "ran\n"))
         self.assertIn("waiting for", err)
 
+    @unittest.skipIf(sys.platform == "win32", "flock")
+    def test_folder_lock_releases_after_exception(self):
+        sys.path.insert(0, str(LOCK.parent))
+        try:
+            import build_lock
+        finally:
+            sys.path.pop(0)
+
+        class SentinelError(Exception):
+            pass
+
+        with self.assertRaises(SentinelError):
+            with build_lock.folder_lock(self.folder):
+                raise SentinelError
+
+        self.assertTrue((self.folder / ".build.lock").is_file())
+        result = self.cli(sys.executable, "-c", "print('ran')")
+        self.assertEqual((result.returncode, result.stdout), (0, "ran\n"))
+        self.assertNotIn("waiting for", result.stderr)
+
     def test_a_command_may_lock_its_own_folder_again(self):
         inner = (f"import subprocess, sys; sys.exit(subprocess.run([sys.executable, {str(LOCK)!r}, "
                  f"{str(self.folder)!r}, sys.executable, '-c', 'pass']).returncode)")
         self.assertEqual(self.cli(sys.executable, "-c", inner).returncode, 0)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux symlink and flock fixture")
+    def test_a_command_may_lock_its_own_folder_through_a_symlink(self):
+        self.folder.mkdir()
+        alias = Path(self.tmp.name) / "build alias"
+        alias.symlink_to(self.folder, target_is_directory=True)
+
+        inner = (
+            "import subprocess, sys\n"
+            f"result = subprocess.run([sys.executable, {str(LOCK)!r}, {str(alias)!r}, "
+            "sys.executable, '-c', \"print('ran through alias')\"], "
+            "stderr=subprocess.PIPE, text=True, timeout=5)\n"
+            "sys.stderr.write(result.stderr)\n"
+            "sys.exit(result.returncode)\n"
+        )
+        result = self.cli(sys.executable, "-c", inner)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "ran through alias\n")
+        self.assertNotIn("waiting for", result.stderr)
 
 
 if __name__ == "__main__":

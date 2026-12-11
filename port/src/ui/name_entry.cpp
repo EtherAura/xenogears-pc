@@ -23,6 +23,8 @@
 #include "imgui_internal.h"
 #include "l10n.h"
 #include "menu.h"
+#include "name_entry_geometry.h"
+#include "name_entry_grid.h"
 #include "sfx.h"
 #include "skin.h"
 
@@ -114,18 +116,7 @@ bool blank(int row, int col) {
 // The cursor a step over (the game's: round at the edges, past the blanks).
 void step(int dRow, int dCol) {
     const int rows = (int)ne.grid.size();
-    for (int i = 0; i < rows * COLUMNS; i++) {
-        if (dCol != 0) {
-            ne.col += dCol;
-            if (ne.col < 0) ne.col = COLUMNS - 1;
-            if (ne.col >= COLUMNS) ne.col = 0;
-        } else {
-            ne.row += dRow;
-            if (ne.row < 0) ne.row = rows - 1;
-            if (ne.row >= rows) ne.row = 0;
-        }
-        if (!blank(ne.row, ne.col)) return;
-    }
+    stepNameEntryGrid(rows, COLUMNS, ne.row, ne.col, dRow, dCol, blank);
 }
 
 int letters(const char* s) {
@@ -139,7 +130,14 @@ int fieldCallback(ImGuiInputTextCallbackData* d) {
     if (d->EventFlag == ImGuiInputTextFlags_CallbackCharFilter) {
         char letter[5] = {0};
         ImTextCharToUtf8(letter, d->EventChar);
-        bool ok = d->EventChar >= 0x20 && d->EventChar != 0x7F && fontHas(letter) && letters(ne.text) < MAX_LETTERS;
+        // ImGui inserts queued keystrokes between callbacks and copies back to ne.text after editing.
+        // Paste filtering happens after the queue is drained and before any pasted letters are inserted.
+        const ImGuiInputTextState* field = ImGui::GetInputTextState(d->ID);
+        const bool queued = ImGui::GetIO().InputQueueCharacters.Size > 0;
+        int& pending = *static_cast<int*>(d->UserData);
+        const int count = letters(field->TextA.Data) + (queued ? 0 : pending);
+        const bool ok = d->EventChar >= 0x20 && d->EventChar != 0x7F && fontHas(letter) && count < MAX_LETTERS;
+        if (ok && !queued) ++pending;
         if (!ok) sfx::play(sfx::BUZZ);
         return ok ? 0 : 1;
     }
@@ -211,10 +209,12 @@ bool nameEntryFrame() {
     if (ne.name < 0) return false;
     ImGuiIO& io = ImGui::GetIO();
     ne.frames++;
-    const float W = io.DisplaySize.x, H = io.DisplaySize.y;
-    const float u = std::max(1.0f, floorf(std::min(W / 320, H / 240))); // whole window pixels a game pixel
-    const ImVec2 o(floorf((W - 320 * u) / 2), floorf((H - 240 * u) / 2));
-    auto at = [&](float x, float y) { return ImVec2(o.x + x * u, o.y + y * u); };
+    const NameEntryGeometry geometry(io.DisplaySize.x, io.DisplaySize.y);
+    const float u = geometry.unit;
+    auto at = [&](float x, float y) {
+        const auto p = geometry.at(x, y);
+        return ImVec2(p.x, p.y);
+    };
 
     // skin::box and the interface's font at this screen's unit (as menu.cpp drawNotice): both as they were after.
     const float oldUnit = skin::unit();
@@ -249,7 +249,7 @@ bool nameEntryFrame() {
     if (pio.DrawCallback_SetSamplerNearest != nullptr) dl->AddCallback(pio.DrawCallback_SetSamplerNearest, nullptr);
     const int rows = (int)ne.grid.size();
     // (the game's windows: letters 56, 38, 208 x 96 for five rows, the letters 8 inside; name 16, 154, 192 x 60)
-    const float gridTop = 46, gridLeft = 68, bottom = gridTop + rows * 16 + 8;
+    const float bottom = geometry.gridTop + rows * geometry.cellHeight + 8;
     skin::box(dl, at(56, 38), at(264, bottom));
     const float nameTop = std::max(154.0f, bottom + 20);
     skin::box(dl, at(16, nameTop), at(208, nameTop + 60));
@@ -259,7 +259,10 @@ bool nameEntryFrame() {
         ImVec2 sz = font->CalcTextSizeA(size, FLT_MAX, 0, s);
         dl->AddText(font, size, ImVec2(floorf(cell.x + (8 * u - sz.x) / 2), cell.y), colour, s);
     };
-    auto cellPos = [&](int r, int c) { return at(gridLeft + (c / 5) * 48 + (c % 5) * 8, gridTop + r * 16); };
+    auto cellPos = [&](int r, int c) {
+        const auto p = geometry.cellPosition(r, c);
+        return ImVec2(p.x, p.y);
+    };
     const ImU32 white = IM_COL32_WHITE;
     for (int r = 0; r < rows; r++) {
         for (int c = 0; c < COLUMNS; c++) {
@@ -272,14 +275,17 @@ bool nameEntryFrame() {
             } else if (!cell.letter.empty()) {
                 letterAt(cell.letter.c_str(), cellPos(r, c), white);
             }
-            // A click or a touch on a letter (or on END) writes it.
-            ImVec2 p = cellPos(r, c);
-            ImRect hit(p, ImVec2(p.x + 8 * u, p.y + 16 * u));
-            if (cell.end) hit.Min.x -= 16 * u;
-            if (!blank(r, c) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && hit.Contains(io.MousePos)) {
-                ne.row = r, ne.col = c;
-                choose();
-            }
+        }
+    }
+    // A click or a touch on a letter (or on END) writes it.
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        const auto end = [](int r, int c) { return ne.grid[r][c].end; };
+        const NameEntryPoint mouse{io.MousePos.x, io.MousePos.y};
+        for (int hit = geometry.hitCell(mouse, rows, COLUMNS, blank, end);
+             hit >= 0; hit = geometry.hitCell(mouse, rows, COLUMNS, blank, end, hit + 1)) {
+            ne.row = hit / COLUMNS;
+            ne.col = hit % COLUMNS;
+            choose();
         }
     }
     // The cursor: the game's green lines round the letter, and its hand (the menu's sprite 0x108, placed where
@@ -305,10 +311,11 @@ bool nameEntryFrame() {
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
     ImGui::SetNextItemWidth(160 * u);
     if (!ImGui::IsAnyItemActive() && !ne.finish && !ne.leave) ImGui::SetKeyboardFocusHere();
+    int pending = 0;
     bool enter = ImGui::InputText("##name-entry-text", ne.text, sizeof ne.text,
                                   ImGuiInputTextFlags_CallbackAlways | ImGuiInputTextFlags_CallbackCharFilter |
                                       ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_NoUndoRedo,
-                                  fieldCallback);
+                                  fieldCallback, &pending);
     ImGui::PopStyleVar();
     if (enter) ne.finish = true;
 

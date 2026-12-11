@@ -1322,7 +1322,7 @@ static int restoreImage(void) {
     return 1;
 }
 
-/* One capture back: the newest delta applied to the image. */
+/* One capture back: 1 for a step, 0 for exhausted history, -1 if the image was reset. */
 static int stepBack(void) {
     Step step;
     if (!popNewest(&step)) {
@@ -1333,7 +1333,7 @@ static int stepBack(void) {
         if (raw == NULL) {
             free(step.packed);
             rewindReset();
-            return 0;
+            return -1;
         }
         buf.raw = raw;
         buf.cap = step.rawSize;
@@ -1343,7 +1343,7 @@ static int stepBack(void) {
     if (!ok) {
         fprintf(stderr, "rewind: a step back is damaged; the history is dropped\n");
         rewindReset();
-        return 0;
+        return -1;
     }
     img.meta = step.meta;
     return 1;
@@ -1480,7 +1480,7 @@ void rewindServe(int what) {
         /* The harness: that many captures back, then on. */
         int steps = harness.steps[harness.next++];
         uint32_t from = hwVSyncCount();
-        for (int i = 0; i < steps && stepBack(); i++) {
+        for (int i = 0; i < steps && stepBack() > 0; i++) {
         }
         if (img.valid && restoreImage()) {
             fprintf(stderr, "rewind: from vblank %u back to %u (audio dump frame %llu)\n", from, img.meta.vblank,
@@ -1498,8 +1498,13 @@ void rewindServe(int what) {
     spuOutputPause(1);
     uint64_t next = SDL_GetTicksNS();
     int first = 1;
+    int step = 0;
     while (held()) {
-        if (first || stepBack()) {
+        step = first ? 1 : stepBack();
+        if (step < 0) {
+            break;
+        }
+        if (step > 0) {
             first = 0;
             if (!restoreImage()) {
                 break;
@@ -1528,7 +1533,7 @@ void rewindServe(int what) {
     spuOutputPause(0);
     run.active = 0;
     run.lastCapture = hwVSyncCount();
-    if (ring.count == 0) {
+    if (step >= 0 && ring.count == 0) {
         note(N_("Rewind reached its oldest moment"));
     }
 }

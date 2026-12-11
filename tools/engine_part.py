@@ -114,21 +114,41 @@ def is_part(obj: str, part: str) -> bool:
     return p.name == f"engine-{engine}.o" and (p.parent.name in JP_PART_DIRS) == japanese
 
 
+SHARED_DATA_DIR = "xg_shared_data.dir"  # the parts' one copy of what they share (port/CMakeLists.txt xg_shared_data)
+
+
+def is_shared_data(obj: str) -> bool:
+    """Whether a link map's input object is one of the shared-data object's (XG_BOTH_RELEASES: linked into the
+    executable once, outside every part): an object of CMake's xg_shared_data target."""
+    return SHARED_DATA_DIR in Path(obj).parts
+
+
 def part_ranges(map_text: str, part: str, loaded: list[tuple[int, int]] | None = None) -> list[tuple[int, int]]:
     """Where the last link put one engine's part of an executable with both: the [start, end) address ranges
     of the input sections of engine-<part>.o in the executable's link map, merged and in order. What tells the
     two engines' halves of the image apart (tools/state_schema.py --part, tools/payloadcheck.py). Only what is
     loaded: no section of debugging information (NOT_LOADED), and with `loaded`, the image's own loaded sections'
     ranges, nothing outside those."""
+    return input_ranges(map_text, lambda obj: is_part(obj, part), loaded)
+
+
+def shared_data_ranges(map_text: str, loaded: list[tuple[int, int]] | None = None) -> list[tuple[int, int]]:
+    """Where the last link put the shared-data object (is_shared_data), as part_ranges puts a part."""
+    return input_ranges(map_text, is_shared_data, loaded)
+
+
+def input_ranges(map_text: str, wanted, loaded: list[tuple[int, int]] | None = None) -> list[tuple[int, int]]:
+    """The merged [start, end) address ranges of the loaded input sections of the objects `wanted` (a test of a
+    map's input object name) takes, in a GNU ld or LLVM lld link map (part_ranges)."""
     from payload_pe import map_spans  # (GNU ld's map lines, ELF and PE alike)
     if re.match(r"\s*VMA\s+LMA\s+Size\s+Align\s+Out\s+In\s+Symbol", map_text):
         # LLVM's lld (FreeBSD's linker): a table, an input section's line "VMA LMA Size Align file:(section)"
         found = sorted((int(m[1], 16), int(m[1], 16) + int(m[2], 16)) for m in re.finditer(
             r"^\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+\s+(\S.*):\((\S+)\)\s*$", map_text, re.M)
-            if int(m[1], 16) and int(m[2], 16) and is_part(m[3], part) and not NOT_LOADED.match(m[4]))
+            if int(m[1], 16) and int(m[2], 16) and wanted(m[3]) and not NOT_LOADED.match(m[4]))
     else:
         found = sorted((s.address, s.address + s.size) for s in map_spans(map_text)
-                       if is_part(s.obj, part) and not NOT_LOADED.match(s.section))
+                       if wanted(s.obj) and not NOT_LOADED.match(s.section))
     if loaded is not None:
         inside = []
         for lo, hi in found:

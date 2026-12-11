@@ -112,7 +112,7 @@ def main() -> int:
     if not image.is_file():
         print(f"both-engines: skipped: no disc image {image.relative_to(ROOT)}")
         return 0
-    work = args.work or build / "both-engines"
+    work = args.work.resolve() if args.work is not None else build / "both-engines"
 
     failed = 0
     for name, engine, expect in CASES:

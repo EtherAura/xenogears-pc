@@ -15,12 +15,17 @@ import argparse
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 TC = ROOT / "tools/toolchain/bin/mips-linux-gnu-"
+
+
+class ObjdumpError(Exception):
+    pass
 
 
 def symbols(elf: Path) -> tuple[dict[str, tuple[int, int]], set[str]]:
@@ -38,16 +43,28 @@ def symbols(elf: Path) -> tuple[dict[str, tuple[int, int]], set[str]]:
 
 
 def disasm(data: bytes, vram: int) -> list[str]:
-    tmp = ROOT / "build" / ".funcdiff.bin"
-    tmp.write_bytes(data)
-    out = subprocess.run([f"{TC}objdump", "-D", "-b", "binary", "-m", "mips:3000", "-EL", "-z",
-                          f"--adjust-vma={vram:#x}", str(tmp)], capture_output=True, text=True).stdout
+    with tempfile.TemporaryDirectory(prefix="funcdiff-") as directory:
+        tmp = Path(directory) / "input.bin"
+        tmp.write_bytes(data)
+        try:
+            result = subprocess.run([f"{TC}objdump", "-D", "-b", "binary", "-m", "mips:3000", "-EL", "-z",
+                                     f"--adjust-vma={vram:#x}", str(tmp)], capture_output=True, text=True)
+        except OSError as exc:
+            raise ObjdumpError(f"objdump could not start: {exc}") from exc
+    if result.returncode:
+        message = f"objdump exited with status {result.returncode}"
+        stderr = (result.stderr or "").strip()
+        if stderr:
+            message += f": {stderr}"
+        raise ObjdumpError(message)
     rows = []
     end = vram + len(data)
-    for line in out.splitlines():
+    for line in result.stdout.splitlines():
         row = re.match(r"\s*([0-9a-fA-F]+):\s*(\S.*)", line)
         if row and vram <= int(row[1], 16) < end:
             rows.append(row[2].strip())
+    if not rows:
+        raise ObjdumpError(f"objdump returned no instruction rows in [{vram:#x}, {end:#x})")
     return rows
 
 
@@ -64,9 +81,17 @@ def main() -> int:
     header = 0x800 if "iso" in entry else 0
     retail = (ROOT / "disc" / args.version / fname).read_bytes()
     built = (ROOT / "build" / args.version / fname).read_bytes()
-    funcs, asm = symbols(ROOT / "build" / args.version / f"{args.module}.elf")
+    elf = ROOT / "build" / args.version / f"{args.module}.elf"
+    funcs, asm = symbols(elf)
 
     names = args.functions or sorted((n for n in funcs if n not in asm), key=lambda n: funcs[n][0])
+    if not names:
+        if not funcs and not asm:
+            print(f"ERROR {elf}: no symbol evidence (ELF may be stripped or the wrong file)", file=sys.stderr)
+        else:
+            print(f"ERROR {elf}: module has no C functions to compare", file=sys.stderr)
+        return 1
+
     bad = 0
     for name in names:
         addr, size = funcs[name]
@@ -78,10 +103,18 @@ def main() -> int:
             continue
         want, got = retail[off:end], built[off:end]
         same = want == got
+        disassembly = None
+        if not same or args.functions:
+            try:
+                disassembly = disasm(want, addr), disasm(got, addr)
+            except ObjdumpError as exc:
+                bad += 1
+                print(f"ERROR {name}: {exc}", file=sys.stderr)
+                continue
         bad += not same
         print(f"{'OK  ' if same else 'DIFF'} {name} ({size:#x} bytes at {addr:#010x})")
-        if not same or args.functions:
-            left, right = disasm(want, addr), disasm(got, addr)
+        if disassembly is not None:
+            left, right = disassembly
             for i in range(max(len(left), len(right))):
                 l = left[i] if i < len(left) else ""
                 r = right[i] if i < len(right) else ""

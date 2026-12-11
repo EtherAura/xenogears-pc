@@ -210,6 +210,15 @@ int main(int argc, char** argv) {
     snprintf(path, sizeof(path), "%s/settings.ini", argv[1]);
     testSetEnv("XG_SETTINGS", path);
     if (!strcmp(argv[2], "write")) {
+        FILE* f = fopen(path, "w");
+        CHECK(f != NULL);
+        int seeded = fputs("duplicate_fixture=first\nduplicate_fixture=last\n", f);
+        CHECK(fclose(f) == 0);
+        CHECK(seeded != EOF);
+        const char* value = settingsGet("duplicate_fixture");
+        CHECK(value != NULL && strcmp(value, "last") == 0);
+        settingsUnset("duplicate_fixture");
+        CHECK(settingsGet("duplicate_fixture") == NULL);
         rate(400);
         pcGameplaySetEncounterRate(75);
         CHECK(pcGameplayEncounterRate() == 75);
@@ -217,6 +226,7 @@ int main(int argc, char** argv) {
         CHECK(capacityWrite() == 0);
         CHECK(settingsSave());
     } else if (!strcmp(argv[2], "read")) {
+        CHECK(settingsGet("duplicate_fixture") == NULL);
         CHECK(pcGameplayEncounterRate() == 75);
         rate(200);
         CHECK(pcGameplayEncounterRate() == 200);

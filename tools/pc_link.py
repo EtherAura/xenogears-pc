@@ -2399,7 +2399,8 @@ def link() -> int:
 
     args.outdir.mkdir(parents=True, exist_ok=True)
     for old in args.outdir.glob("*.c"):
-        if old.stem not in modules and old.name not in ("stubs.c", "modules.c"):
+        if (old.stem not in modules and old.stem.removesuffix(".src") not in modules
+                and old.name not in ("stubs.c", "modules.c")):
             old.unlink()
     for mod in modules:
         (args.outdir / f"{mod}.c").write_text("\n".join(out_by_module.get(mod, ["/* nothing */"])) + "\n")

@@ -462,6 +462,20 @@ int main(int argc, char** argv) {
         CHECK(checkExistingSettings() == 0);
 
         if (!modified) {
+            settingsShaderPresetSelect(names[1]);
+            CHECK(settingsShaderPresetSelected(names[1]));
+            CHECK(!settingsShaderPresetSelected(names[0]));
+            CHECK(!settingsShaderPresetSelected("living Room (CRT)"));
+            CHECK(!settingsShaderPresetSelected(NULL));
+            settingsShaderPresetSelect(NULL);
+            CHECK(!settingsShaderPresetSelected(names[1]));
+
+            settingsShaderPresetSelect("Stale pick");
+            CHECK(settingsShaderPresetSelected("Stale pick"));
+            CHECK(settingsShaderPresetAdd("Stale pick", present, "", 0));
+            CHECK(checkPreset(2, "Stale pick", present, "", 0) == 0);
+            CHECK(!settingsShaderPresetSelected("Stale pick"));
+
             settingsSet("present_shader_user_preset_2", "2\tUnknown version\tfile\tMASK=1\t0");
             CHECK(settingsShaderPresetGet(2, &preset) == -1 && preset.name == NULL);
             unsigned revision = settingsRevision();

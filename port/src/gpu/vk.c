@@ -295,8 +295,8 @@ void vkFailed(VkResult r, const char* call, const char* file, int line) {
  * no tile image passes (the ordered fallback's lists, as on a GPU without them); no ordered fallback (the exact
  * split batches); no hi-res copy (the exact native picture); no scene effects. The plain path and the tile
  * image's both draw the PS1's exact pixels; losing the hi-res copy changes the picture, and is taken only after
- * such a refusal. Only the plain native draw and the presentation have nothing lower: their refusal ends the
- * game with a line that names it (setupFatal).
+ * such a refusal. Presentation can retry the same shader without SPIR-V optimisation (vk_present.c).
+ * Refusing both presentation shaders or the plain native draw ends the game with a line that names it (setupFatal).
  *
  * XG_VK_FAIL=device,interlock,attachment,tile,ordered,hires,scene,draw,present (a test switch) acts each
  * named step out as a refusal (VK_ERROR_INITIALIZATION_FAILED for the device, VK_ERROR_OUT_OF_DEVICE_MEMORY

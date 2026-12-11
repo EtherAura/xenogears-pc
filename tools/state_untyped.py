@@ -49,8 +49,11 @@ Configurations (each skipped, saying so, when either layout is missing): us-orig
 build/pc/schema2 (RelWithDebInfo, the state schema; schema2 linked with -Wl,-Ttext-segment=0x1400000); the
 others, us-enhanced, jp-original and jp-enhanced, are $XG_UNTYPED_LAYOUTS/<config>-a and -b (default
 /mnt/Games/scratch/xg-untyped/build), configured the same way with -DXG_ENGINE / -DXG_VERSION
-(work/canon/untyped_layouts.sh). A layout whose schema is older than its executable is an error (rebuild it:
-the link writes the schema); --build runs cmake --build on every layout first (nice 19, as tools/yield.sh).
+(work/canon/untyped_layouts.sh). A layout may also be a combined build (-DXG_ENGINE=both: the Original
+engine's schema in the build folder, the Enhanced engine's build and schema in its enhanced/ folder); there the
+configuration's name picks the engine (--engine is refused without --aslr), while an --aslr or `sites` run on a
+combined build needs --engine original or --engine enhanced. A layout whose schema is older than its
+executable is an error (rebuild it: the link writes the schema); --build runs cmake --build on every layout first (nice 19, as tools/yield.sh).
 
 --aslr BUILD (xg-89ft.12) scans a position-independent build (XG_PIE: every Linux release) against itself: both
 layouts are that build, each run where the system's address randomisation puts it, as players run it, so the

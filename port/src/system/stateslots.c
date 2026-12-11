@@ -376,6 +376,13 @@ static int recoverSlot(int slot) {
     if (!SDL_GetPathInfo(fresh, NULL) || !stateFileReadHeader(fresh, &h, NULL)) {
         return 0;
     }
+    uint8_t* body;
+    char why[300];
+    if (!stateFileReadStored(fresh, &h, &body, why, sizeof why)) {
+        fprintf(stderr, "state: %s: cannot finish the save a crash cut short: %s\n", fresh, why);
+        return 0;
+    }
+    free(body);
     int had = SDL_GetPathInfo(path, NULL);
     if (had && !SDL_RenamePath(path, kept)) {
         fprintf(stderr, "state: %s: the save a crash cut short stays beside it: %s\n", path, SDL_GetError());
@@ -582,6 +589,13 @@ int stateReplacedSlot(void) {
     return replacedPath(path, sizeof path);
 }
 
+#ifdef XG_STATE_SLOTS_TEST
+bool stateSlotsTestRename(const char* from, const char* to);
+#define undoRename stateSlotsTestRename
+#else
+#define undoRename SDL_RenamePath
+#endif
+
 int stateUndoSave(void) {
     static int undone; /* this run's presses: which of the two is in the slot, when their times do not say */
     char kept[1100], path[1100], aside[1108];
@@ -596,11 +610,17 @@ int stateUndoSave(void) {
     /* The two change places, so the same again puts the newer state back. */
     snprintf(aside, sizeof aside, "%s.aside", kept);
     int both = SDL_GetPathInfo(path, NULL);
-    int ok = (!both || SDL_RenamePath(path, aside)) && SDL_RenamePath(kept, path) &&
-             (!both || SDL_RenamePath(aside, kept));
+    int movedAside = both && undoRename(path, aside);
+    int installed = (!both || movedAside) && undoRename(kept, path);
+    int ok = installed && (!both || undoRename(aside, kept));
     SDL_AddAtomicInt(&serial, 1);
     if (!ok) {
-        stateLog("Cannot undo the save to slot %d: %s", slot, SDL_GetError());
+        char why[256];
+        SDL_strlcpy(why, SDL_GetError(), sizeof why);
+        if (movedAside && !installed) {
+            undoRename(aside, path);
+        }
+        stateLog("Cannot undo the save to slot %d: %s", slot, why);
         presentNoticeWhy(N_("The file cannot be written"), N_("Cannot undo the save to slot %d"), slot);
         return 0;
     }

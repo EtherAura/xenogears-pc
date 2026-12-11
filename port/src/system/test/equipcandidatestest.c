@@ -61,6 +61,7 @@ s32 buildEquipCandidateList(u8 slot, s32 page, s32 kind, u8 isSlot, u8 isGear);
 void backupEquipment(u8 slot, u8 isGear);
 void setEquipmentSlotItem(u8 slot, s32 kind, s32 page, s32 index, u8 isSlot, u8 isGear);
 u8 swapEquippedItem(u8 slot, u8 kind, u8 isSlot, u8 isGear);
+void unequipWeaponToInventory(u8 slot, u8 isGear);
 
 /* The builder draws the page after filtering. Supply headless presentation stubs. */
 static u16 textImage[0x3F6 / sizeof(u16)];
@@ -81,6 +82,20 @@ void setupCharacterNameLabel(MenuContext_4E0* label, u8 slot, u8 isGear, u8 pos)
 static int checks;
 #include "test/check.h"
 
+static void previewBillySubslotItem(u8 ammo) {
+    static const u8 ids[sizeof(gameState.m1D9C_inventory1Ids)] = { 51, 50 };
+    static const u8 counts[sizeof(gameState.m1D38_inventory1Counts)] = { 1, 2 };
+
+    memcpy(gameState.m1D9C_inventory1Ids, ids, sizeof(ids));
+    memcpy(gameState.m1D38_inventory1Counts, counts, sizeof(counts));
+    drawFlags.m30_partyMemberId[PARTY_SLOT] = BILLY;
+    gameState.m26C_party[BILLY].m6F_equipment[SUBSLOT] = 50;
+    backupEquipment(PARTY_SLOT, 0);
+    equipCandidateIds[0] = 51;
+    setEquipmentSlotItem(PARTY_SLOT, SUBSLOT, 0, 0, 1, 0);
+    gameStateAmmoByWeaponItem[51] = ammo;
+}
+
 int main(void) {
     static const u8 inventoryIds[] = { 60, 13, 49, 58, 50, 14, 59, 12, 57, 51, 56, 52, 55, 53, 54 };
     static const u8 inventoryCounts[] = { 9, 8, 17, 6, 15, 4, 3, 2, 19, 10, 11, 12, 13, 14, 16 };
@@ -88,9 +103,12 @@ int main(void) {
     static const u8 weaponCounts[CANDIDATE_CAPACITY] = { 17, 2 };
     static const u8 subslotIds[CANDIDATE_CAPACITY] = { 60, 50, 57, 51, 56, 52, 55, 53, 54 };
     static const u8 subslotCounts[CANDIDATE_CAPACITY] = { 9, 15, 19, 10, 11, 12, 13, 14, 16 };
+    static const u8 subslotPage0Enabled[] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+    static const u8 subslotPage2Enabled[] = { 1, 1, 1, 1, 1, 1, 1, 0 };
     static const u8 empty[CANDIDATE_CAPACITY];
     static const u8 accessoryIds[CANDIDATE_CAPACITY] = { 0, 9 };
     static const u8 accessoryCounts[CANDIDATE_CAPACITY] = { 0, 2 };
+    static const u8 accessoryPage0Enabled[] = { 0, 1, 0, 0, 0, 0, 0, 0 };
     static const u8 confirmedIds[sizeof(gameState.m1D9C_inventory1Ids)] = { 0, 13 };
     static const u8 confirmedCounts[sizeof(gameState.m1D38_inventory1Counts)] = { 0, 99 };
 
@@ -104,6 +122,11 @@ int main(void) {
     CHECK(buildEquipCandidateList(PARTY_SLOT, 0, SUBSLOT, 1, 0) == 1);
     CHECK(memcmp(equipCandidateIds, subslotIds, sizeof(subslotIds)) == 0);
     CHECK(memcmp(equipCandidateCounts, subslotCounts, sizeof(subslotCounts)) == 0);
+    CHECK(memcmp(equipMenu.mA10_enabled, subslotPage0Enabled, sizeof(subslotPage0Enabled)) == 0);
+
+    /* Reuse the enabled rows from page 0 so page 2 has to clear the last row. */
+    CHECK(buildEquipCandidateList(PARTY_SLOT, 2, SUBSLOT, 1, 0) == 1);
+    CHECK(memcmp(equipMenu.mA10_enabled, subslotPage2Enabled, sizeof(subslotPage2Enabled)) == 0);
 
     memset(gameState.m1D9C_inventory1Ids, 0, sizeof(gameState.m1D9C_inventory1Ids));
     memset(gameState.m1D38_inventory1Counts, 0, sizeof(gameState.m1D38_inventory1Counts));
@@ -124,6 +147,7 @@ int main(void) {
     CHECK(buildEquipCandidateList(PARTY_SLOT, 0, MIDDLE_ACCESSORY_KIND, 0, 0) == 0);
     CHECK(memcmp(equipCandidateIds, accessoryIds, sizeof(accessoryIds)) == 0);
     CHECK(memcmp(equipCandidateCounts, accessoryCounts, sizeof(accessoryCounts)) == 0);
+    CHECK(memcmp(equipMenu.mA10_enabled, accessoryPage0Enabled, sizeof(accessoryPage0Enabled)) == 0);
 
     /* Confirming the last copy clears its row and returns the displaced weapon to a full stack. */
     memset(gameState.m1D9C_inventory1Ids, 0, sizeof(gameState.m1D9C_inventory1Ids));
@@ -144,6 +168,51 @@ int main(void) {
     CHECK(character->m6A_weaponModifier[0] == 12);
     CHECK(memcmp(gameState.m1D9C_inventory1Ids, confirmedIds, sizeof(confirmedIds)) == 0);
     CHECK(memcmp(gameState.m1D38_inventory1Counts, confirmedCounts, sizeof(confirmedCounts)) == 0);
+
+    /* Billy's displaced weapon takes row 2 before cleanup frees row 0. */
+    static const u8 billyIds[sizeof(gameState.m1D9C_inventory1Ids)] = { 0, 55, 49 };
+    static const u8 billyCounts[sizeof(gameState.m1D38_inventory1Counts)] = { 0, 4, 1 };
+    memset(gameState.m1D9C_inventory1Ids, 0, sizeof(gameState.m1D9C_inventory1Ids));
+    memset(gameState.m1D38_inventory1Counts, 0, sizeof(gameState.m1D38_inventory1Counts));
+    gameState.m1D9C_inventory1Ids[0] = 12;
+    gameState.m1D9C_inventory1Ids[1] = 55;
+    gameState.m1D38_inventory1Counts[0] = 1;
+    gameState.m1D38_inventory1Counts[1] = 3;
+
+    drawFlags.m30_partyMemberId[PARTY_SLOT] = BILLY;
+    GameStateCharacter* billy = &gameState.m26C_party[BILLY];
+    billy->m6A_weaponModifier[0] = 49;
+    billy->m6F_equipment[0] = 55;
+    backupEquipment(PARTY_SLOT, 0);
+    equipCandidateIds[0] = 12;
+    setEquipmentSlotItem(PARTY_SLOT, 0, 0, 0, 0, 0);
+
+    CHECK(swapEquippedItem(PARTY_SLOT, 0, 0, 0) == 1);
+    unequipWeaponToInventory(PARTY_SLOT, 0);
+    CHECK(billy->m6A_weaponModifier[0] == 12);
+    CHECK(billy->m6F_equipment[0] == 0);
+    CHECK(memcmp(gameState.m1D9C_inventory1Ids, billyIds, sizeof(billyIds)) == 0);
+    CHECK(memcmp(gameState.m1D38_inventory1Counts, billyCounts, sizeof(billyCounts)) == 0);
+
+    static const u8 confirmedSubslotIds[sizeof(gameState.m1D9C_inventory1Ids)] = { 0, 50 };
+    static const u8 fullAmmoCounts[sizeof(gameState.m1D38_inventory1Counts)] = { 0, 3 };
+    static const u8 partialAmmoCounts[sizeof(gameState.m1D38_inventory1Counts)] = { 0, 2 };
+
+    /* At 100 ammo, confirmation returns the displaced item to its stack. */
+    previewBillySubslotItem(100);
+    CHECK(swapEquippedItem(PARTY_SLOT, SUBSLOT, 1, 0) == 0);
+    CHECK(billy->m6F_equipment[SUBSLOT] == 51);
+    CHECK(memcmp(gameState.m1D9C_inventory1Ids, confirmedSubslotIds, sizeof(confirmedSubslotIds)) == 0);
+    CHECK(memcmp(gameState.m1D38_inventory1Counts, fullAmmoCounts, sizeof(fullAmmoCounts)) == 0);
+    CHECK(gameStateAmmoByWeaponItem[51] == 100);
+
+    /* Below 100 ammo, confirmation consumes the displaced item and refills. */
+    previewBillySubslotItem(40);
+    CHECK(swapEquippedItem(PARTY_SLOT, SUBSLOT, 1, 0) == 0);
+    CHECK(billy->m6F_equipment[SUBSLOT] == 51);
+    CHECK(memcmp(gameState.m1D9C_inventory1Ids, confirmedSubslotIds, sizeof(confirmedSubslotIds)) == 0);
+    CHECK(memcmp(gameState.m1D38_inventory1Counts, partialAmmoCounts, sizeof(partialAmmoCounts)) == 0);
+    CHECK(gameStateAmmoByWeaponItem[51] == 100);
 
     printf("equip candidates: %d checks passed\n", checks);
     return 0;

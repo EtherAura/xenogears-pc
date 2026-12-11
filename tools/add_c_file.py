@@ -21,9 +21,11 @@ import argparse
 import re
 import subprocess
 import sys
+from io import StringIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+CONFIG_ROOT = ROOT / "config"
 VRAM = 0x80010000
 HDR = 0x800
 ENTRY = re.compile(r"^      - \[0x([0-9A-Fa-f]+), ([.\w]+)(?:, ([\w/]+))?\](.*)$")
@@ -38,10 +40,13 @@ def off(addr: int) -> int:
 def sdk_table(version: str) -> dict[tuple[str, str, int], tuple[int, int]]:
     """(lib, obj, occurrence) -> (start, end) from tools/psyq_sigs.py."""
     rng = {"us": ("0x8003F8E8", "0x8004EAA0"), "jp": ("0x8003F790", "0x8004E948")}[version]
-    out = subprocess.run([sys.executable, "tools/psyq_sigs.py", version, "main", "--range", *rng],
-                         cwd=ROOT, capture_output=True, text=True).stdout
+    scan = subprocess.run([sys.executable, "tools/psyq_sigs.py", version, "main", "--range", *rng],
+                          cwd=ROOT, capture_output=True, text=True)
+    if scan.returncode:
+        sys.exit(f"{version}: PSY-Q scan {rng[0]}-{rng[1]} failed with exit status "
+                 f"{scan.returncode}: {scan.stderr.strip()}")
     table, seen = {}, {}
-    for line in out.splitlines():
+    for line in scan.stdout.splitlines():
         m = re.match(r"^0x([0-9a-f]+) 0x([0-9a-f]+)\s+(\S+)\s+(\S+)", line)
         if m:
             key = (m.group(3), m.group(4))
@@ -51,14 +56,17 @@ def sdk_table(version: str) -> dict[tuple[str, str, int], tuple[int, int]]:
     return table
 
 
-def insert(path: Path, entries: list[tuple[int, str, str | None, str]]) -> None:
+def render(old_text: str, entries: list[tuple[int, str, str | None, str]]) -> str:
     """Insert (offset, type, name, comment) entries into a main.yaml, keeping
     each group (rodata, text) in address order. An entry replaces an existing
     one at the same offset in the same group."""
-    lines = path.read_text().splitlines(keepends=True)
+    lines = old_text.splitlines(keepends=True)
     for o, kind, name, comment in entries:
         group = RODATA_TYPES if kind in RODATA_TYPES else TEXT_TYPES
         idx = [i for i, l in enumerate(lines) if (m := ENTRY.match(l)) and m.group(2) in group]
+        if not idx:
+            group_name = "rodata" if group is RODATA_TYPES else "text"
+            raise ValueError(f"no {group_name}-group entry for {kind} at 0x{o:X}")
         text = f"      - [0x{o:X}, {kind}" + (f", {name}" if name else "") + "]"
         text = f"{text:40} # 0x{o - HDR + VRAM:08X}{(' ' + comment) if comment else ''}\n"
         replaced = False
@@ -72,14 +80,14 @@ def insert(path: Path, entries: list[tuple[int, str, str | None, str]]) -> None:
         after = [i for i in idx if int(ENTRY.match(lines[i]).group(1), 16) < o]
         pos = (after[-1] + 1) if after else idx[0]
         lines.insert(pos, text)
-    path.write_text("".join(lines))
+    return "".join(lines)
 
 
-def starts(path: Path) -> set[int]:
-    return {int(m.group(1), 16) for l in path.read_text().splitlines() if (m := ENTRY.match(l))}
+def starts(text: str) -> set[int]:
+    return {int(m.group(1), 16) for l in text.splitlines() if (m := ENTRY.match(l))}
 
 
-def main() -> None:
+def run() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("name", help="file under src/main without .c, e.g. psyq/libgpu/sys")
     ap.add_argument("start", type=lambda s: int(s, 16))
@@ -120,11 +128,14 @@ def main() -> None:
                 sys.exit("JP rodata not found uniquely (it may differ); add JP by hand")
             rodata["jp"] = (i - HDR + VRAM, i - HDR + VRAM + len(chunk))
 
+    edits = []
     for ver, (s, e) in bounds.items():
         if args.only and ver != args.only:
             continue
-        path = ROOT / "config" / ver / "main.yaml"
-        have = starts(path)
+        path = CONFIG_ROOT / ver / "main.yaml"
+        original = path.read_bytes()
+        old_text = StringIO(original.decode("utf-8"), newline=None).read()
+        have = starts(old_text)
         entries = [(off(s), "c", args.name, args.comment)]
         if off(e) not in have:
             entries.append((off(e), "asm", None, ""))
@@ -133,9 +144,40 @@ def main() -> None:
             entries.append((off(rs), ".rodata", args.name, ""))
             if off(re_) not in have:
                 entries.append((off(re_), "rodata", None, ""))
-        insert(path, entries)
-        print(f"{ver}: {args.name} at 0x{s:08X}-0x{e:08X}"
-              + (f", .rodata 0x{rodata[ver][0]:08X}-0x{rodata[ver][1]:08X}" if ver in rodata else ""))
+        try:
+            new_bytes = render(old_text, entries).encode("utf-8")
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+        message = (f"{ver}: {args.name} at 0x{s:08X}-0x{e:08X}"
+                   + (f", .rodata 0x{rodata[ver][0]:08X}-0x{rodata[ver][1]:08X}" if ver in rodata else ""))
+        edits.append((path, original, new_bytes, message))
+
+    written = []
+    try:
+        for path, original, new_bytes, _ in edits:
+            with path.open("wb") as config:
+                written.append((path, original))
+                config.write(new_bytes)
+    except OSError as exc:
+        rollback_errors = []
+        for path, original in reversed(written):
+            try:
+                path.write_bytes(original)
+            except OSError as rollback_error:
+                rollback_errors.append(str(rollback_error))
+        if rollback_errors:
+            raise OSError(f"{exc}. Could not restore configs: {', '.join(rollback_errors)}") from exc
+        raise
+
+    for _, _, _, message in edits:
+        print(message)
+
+
+def main() -> None:
+    try:
+        run()
+    except (OSError, ValueError) as exc:
+        sys.exit(" ".join(str(exc).splitlines()))
 
 
 if __name__ == "__main__":

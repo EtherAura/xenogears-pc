@@ -169,6 +169,22 @@ class GpuTests(unittest.TestCase):
         self.assertTrue(any("failed gputest (exit 1)" in p for p in problems))
         self.assertIn("failed with robust access off alone: gputest", problems)
 
+    def test_transition_scenarios(self):
+        no_direct = self.OFF + ", {XG_VK_NO_DIRECT=1}"
+        log = "\n".join(scenario(3, self.OFF, {"transitiontest": "exit 1"},
+                                extra=[f"transitiontest: vulkan: {lab.LOST}"])
+                        + scenario(4, no_direct, {"transitiontest": "exit 0"})
+                        + scenario(5, self.ON, {"transitiontest": "exit 0"})
+                        + scenario(6, self.OFF + ", {XG_GPU_ORDERED_BATCHES=0}", {"transitiontest": "exit 0"})
+                        + scenario(7, self.OFF + ", {XG_VK_PRESENT_O0=1}", {"transitiontest": "exit 0"})
+                        + scenario(8, self.OFF + ", {XG_DUMP_RANGE=100-1000000000}", {"transitiontest": "exit 0"}))
+        scs = lab.gpu_tests(log)
+        self.assertEqual(scs[4]["robust"], no_direct)
+        self.assertEqual(lab.judge_gpu_tests(scs, lab.TRANSITION_SCENARIOS), [
+            f"scenario 3 (robust access {self.OFF}): failed transitiontest (exit 1)",
+            "scenario 3: the graphics device was lost",
+        ])
+
     def test_lost_and_unfinished(self):
         log = "\n".join(scenario(1, self.OFF, {"gputest": "exit 0"}, finish=False,
                                   extra=[f"gputest: vulkan: {lab.LOST} (VkResult -4)"]))

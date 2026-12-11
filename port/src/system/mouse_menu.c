@@ -21,8 +21,11 @@
  *     to use an item on). The game's confirm there marks the entry; a
  *     second on it uses the item, on another entry swaps the two (openItemMenu):
  *     a click on an item, then a click on it again, uses it, as with the pad.
- * A click beside the entries there, or while the main menu opens or closes,
- * does nothing; in the menu's other screens a click is the confirm button.
+ * mouseMenuPoint returns 1 with a plan for a ready entry and -1 to ignore a
+ * miss in a ready menu or a click on the visible, undimmed, busy main menu.
+ * It returns 0 for a plain confirm elsewhere, including when the active
+ * item-list pointer glyph is dimmed. That glyph also makes mouseMenuCheck
+ * reject a queued item confirm.
  */
 
 #include "common.h"

@@ -4,6 +4,7 @@ copy lists that fill the generated data from the player's disc, the layout
 probes, and the one-object-per-PS1-address check."""
 import contextlib
 import io
+import re
 import shutil
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ from unittest.mock import DEFAULT, patch
 import subprocess
 
 import pc_link
+import stubcheck
 from pc_link import (SEPARATE, Image, ProbeError, alias_declarations, coresident, copy_runs, data_residues,
                      export_platform_symbols, fnv1a64, overlapping_storage, pointers_outside, probe_flags,
                      probe_sizes, relayout, shadowing_stubs, short_tails)
@@ -100,6 +102,42 @@ class GameHostImports(unittest.TestCase):
                                                  "fdopen", "freopen", "fopen64", "freopen64")), 0)
         stub_entries = (self.root / "gen/stubs.txt").read_text().splitlines()
         self.assertEqual([line for line in stub_entries if not line.startswith("#")], [])
+
+    def test_generated_stub_report_preserves_modules_and_address_aliases(self):
+        game = self.game_object("src/main/caller.c", ".o")
+        with_alias, without_alias = "func_81234560", "func_81234564"
+        symbols = self.root / "config/us/symbols"
+        symbols.mkdir(parents=True)
+        (symbols / "field.txt").write_text("syntheticFieldFunction = 0x81234560; // type:func\n")
+
+        self.assertEqual(self.link(game, imports=(with_alias, without_alias)), 0)
+
+        out = self.root / "gen"
+        region, engine, rows = stubcheck.read_stubs(out / "stubs.txt")
+        self.assertEqual((region, engine), ("us", "original"))
+        self.assertCountEqual(
+            rows,
+            [(with_alias, "main", "field:syntheticFieldFunction"), (without_alias, "main", "-")],
+        )
+        definitions = re.findall(r"^long (\w+)\(\)\s*\{", (out / "stubs.c").read_text(), re.MULTILINE)
+        self.assertCountEqual(definitions, [name for name, _, _ in rows])
+
+    def test_stale_c_sweep_preserves_active_source_data(self):
+        game = self.game_object("src/main/caller.c", ".o")
+        out = self.root / "gen"
+        out.mkdir()
+        source_data = b"/* existing source data */\n"
+        (out / "main.src.c").write_bytes(source_data)
+        (out / "retired.c").touch()
+        (out / "retired.src.c").touch()
+
+        self.assertEqual(self.link(game), 0)
+
+        self.assertTrue((out / "main.src.c").is_file())
+        self.assertEqual((out / "main.src.c").read_bytes(), source_data)
+        self.assertFalse((out / "retired.c").exists())
+        self.assertFalse((out / "retired.src.c").exists())
+        self.assertTrue((out / "main.c").is_file())
 
     def test_game_definition_can_supply_the_import(self):
         game = self.game_object("src/main/caller.c", ".o")
@@ -362,6 +400,37 @@ class Tails(unittest.TestCase):
             "battle cut 0x80080020 declared 0x4 extent 0x10 data",  # field is never loaded with battle
             "battle flag 0x80090000 declared 0x1 extent 0x8 bss",
             "battle perAp 0x80080003 declared 0x18 extent 0x19 data"])
+
+    def test_zero_size_start_keeps_full_extent(self):
+        img = Image("battle", mem={a: 1 for a in range(0x80080000, 0x80080020)})
+        shorter = [("battle", "table", 0x80080000, 0x4, 0x20)]
+        placed = [("battle", "empty", 0x80080010, 0, "")]
+        self.assertEqual(short_tails(shorter, placed, {"battle": img}, EXTENTS), [
+            "battle table 0x80080000 declared 0x4 extent 0x20 data"])
+
+    def test_module_missing_from_extents_keeps_full_extent(self):
+        shorter = [("battle", "table", 0x80080000, 0x4, 0x20)]
+        placed = [("unknown", "start", 0x80080010, 4, "")]
+        self.assertEqual(short_tails(shorter, placed, {}, EXTENTS), [
+            "battle table 0x80080000 declared 0x4 extent 0x20 bss"])
+
+    def test_eligible_start_cuts_tail_despite_tie(self):
+        img = Image("battle", mem={a: 1 for a in range(0x80080000, 0x80080020)})
+        shorter = [("battle", "table", 0x80080000, 0x4, 0x20)]
+        placed = [("main", "start", 0x80080014, 4, ""),
+                  ("field", "tied", 0x80080014, 4, ""),
+                  ("field", "earlier", 0x80080008, 4, "")]
+        self.assertEqual(short_tails(shorter, placed, {"battle": img}, EXTENTS), [
+            "battle table 0x80080000 declared 0x4 extent 0x14 data"])
+
+    def test_declared_size_equal_to_extent_omits_tail(self):
+        shorter = [("battle", "whole", 0x80080000, 0x4, 0x4)]
+        self.assertEqual(short_tails(shorter, [], {}, EXTENTS), [])
+
+    def test_cut_at_declared_end_omits_tail(self):
+        shorter = [("battle", "table", 0x80080000, 0x4, 0x20)]
+        placed = [("battle", "start", 0x80080004, 4, "")]
+        self.assertEqual(short_tails(shorter, placed, {}, EXTENTS), [])
 
 
 if __name__ == "__main__":

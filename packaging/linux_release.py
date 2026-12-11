@@ -50,8 +50,9 @@ from the tag, what the in-app updater reads (port/src/system/release.h):
 "version=<version>" and "kind=tarball"; for a vYYYY.MM.DD.R release,
 "version=" names its legacy form, which the updaters of the earlier releases
 read when they install it, and "release=<version>" follows
-(release_version.py release_lines). The stage's, if it has one (the .deb's,
-kind=deb), must be a release file of the same version and is left out.
+(release_version.py release_lines). A stage release file, if present, must
+name the tag's version using either a single version= field or the canonical
+version= and release= pair for a day release. The tarball replaces that file.
 
 The executable must be an x86-64 ELF executable (not a shared library or an
 object) with its owner's execute bit set; each licence, the desktop entry and
@@ -298,8 +299,10 @@ def release_text(version: str) -> bytes:
 
 
 def check_release_file(data: bytes, rel: str) -> None:
-    """A stage's release.txt: short UTF-8 text of version=, release= (a tarball's, for a vYYYY.MM.DD.R release) and
-    kind= lines (port/cmake/deb.cmake writes it; a FreeBSD build's stage names freebsd, packaging/freebsd_release.py)."""
+    """Check the shape of a stage's release.txt: short UTF-8 text with version=, an optional release=, and kind=.
+
+    tarball_files checks the complete version fields against the tag.
+    """
     if len(data) > RELEASE_MAX or b"\x00" in data:
         raise ReleaseError(f"stage: {rel} is not a release file (longer than {RELEASE_MAX} bytes, or binary)")
     try:
@@ -315,7 +318,7 @@ def tarball_files(files: list[dict], version: str) -> list[dict]:
     """The files the tarball holds: the stage's, its release.txt (of the same version) replaced by the tarball's."""
     staged = next((f for f in files if f["rel"] == RELEASE), None)
     names = (f"version={version}\n", "\n".join(release_version.release_lines(version)) + "\n")
-    if staged is not None and not staged["data"].decode().startswith(names):
+    if staged is not None and staged["data"].decode().partition("kind=")[0] not in names:
         raise ReleaseError(f"stage: {RELEASE} names another version than the tag's {version}: "
                            f"{staged['data'][:80]!r}; nothing written")
     data = release_text(version)
@@ -642,7 +645,11 @@ def publish(tmp: Path, dest: Path, written: list[Path]) -> None:
 def new_temp(out_dir: Path, name: str, temps: list[Path]) -> tuple[int, Path]:
     fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=f".{name}.", suffix=".part")
     temps.append(Path(tmp))
-    os.chmod(tmp, FILE_MODE)
+    try:
+        os.chmod(tmp, FILE_MODE)
+    except BaseException:
+        os.close(fd)
+        raise
     return fd, Path(tmp)
 
 

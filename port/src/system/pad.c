@@ -1152,6 +1152,16 @@ static void loadScript(Script* sc, const char* path, int keys) {
     while (fgets(line, sizeof(line), f) != NULL) {
         unsigned long vsync;
         unsigned int buttons;
+        if (strchr(line, '\n') == NULL) {
+            int next = fgetc(f);
+            if (next != EOF) {
+                /* Discard the whole overlong line before parsing another row. */
+                while (next != '\n' && next != EOF) {
+                    next = fgetc(f);
+                }
+                continue;
+            }
+        }
         if (line[0] == '#' || (keys && scriptKey(line)) || sscanf(line, "%lu %x", &vsync, &buttons) != 2) {
             continue;
         }

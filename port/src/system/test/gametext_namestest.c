@@ -391,6 +391,22 @@ static int custom(void) {
     CHECK(gtNamesId() != bob); /* another spelling, other texts */
     CHECK(same("Kariel!", ALL, "Bobby!"));
 
+    /* Room for the three capital glyphs and the line's end. */
+    gtNameSetCustom(krelian, "\xC3\xA9lo");
+    static const uint8_t capitals[] = "KARIEL";
+    const char* expected = coded("\xC3\x89LO");
+    uint8_t out[5];
+    memset(out, 0x5A, sizeof out);
+    int n = gtNamesApply(capitals, ALL, &codec, out, 4);
+    snprintf(why, sizeof why, "capital custom name with room for its end: %d bytes", n);
+    CHECK(n == 4 && !memcmp(out, expected, 4) && out[4] == 0x5A);
+
+    memset(out, 0x5A, sizeof out);
+    n = gtNamesApply(capitals, ALL, &codec, out, 3);
+    snprintf(why, sizeof why, "capital custom name without room for its end: %d bytes", n);
+    CHECK(n == 0 && out[3] == 0x5A);
+    gtNameSetCustom(krelian, "Bobby");
+
     gtNameSetChoice(kahr, GT_NAME_CUSTOM);
     gtNameSetCustom(kahr, "Ka");
     CHECK(same("Kohr, Corl, Kohran and Corlin", ALL, "Ka, Ka, Kohran and Corlin"));
@@ -493,6 +509,39 @@ static int usText(void) {
     return 0;
 }
 
+static int savedChoiceAcrossReleases(void) {
+    int krelian = named("krelian");
+    gtNamesSetDisc(GT_RELEASE_RETRANSLATED);
+    gtNameSetChoice(krelian, GT_NAME_ORIGINAL);
+    CHECK(same("Kariel", ALL, "Kriel"));
+
+    gtNamesSetDisc(GT_RELEASE_US);
+    CHECK(!gtNamesOffered(GT_NAME_ORIGINAL));
+    CHECK(gtNameChoice(krelian) == GT_NAME_ORIGINAL);
+    CHECK(gtNamesChosen());
+    CHECK(!gtNamesActive());
+    CHECK(same("Kriel", ALL, "Kriel"));
+
+    gtNamesSetDisc(GT_RELEASE_RETRANSLATED);
+    CHECK(gtNamesOffered(GT_NAME_ORIGINAL));
+    CHECK(same("Kariel", ALL, "Kriel"));
+    gtNameSetChoice(krelian, GT_NAME_DISC);
+    return 0;
+}
+
+static int lazyId(void) {
+    gtNameSetCustom(0, "Bob");
+    gtNameSetChoice(0, GT_NAME_CUSTOM);
+    gtNameSetChoice(named("kahr"), GT_NAME_ORIGINAL);
+    gtNamesForget();
+    snprintf(why, sizeof why, "first names ID after forgetting the release spellings");
+    unsigned first = gtNamesId();
+    CHECK(gtNamesId() == first);
+    gtNamesSetAll(GT_NAME_DISC);
+    gtNameSetCustom(0, "");
+    return 0;
+}
+
 /* A release's discs not there: its choices none (the saved choice stays, the disc's spelling shows); back once
  * they are; a spelling its two spots disagree on: none. */
 static int missingDiscs(void) {
@@ -532,14 +581,18 @@ static int missingDiscs(void) {
 }
 
 int main(void) {
-    /* the settings: none written; one name chosen through the environment as through settings.ini */
-    if (SDL_setenv_unsafe("XG_SETTINGS", "none", 1) != 0 || SDL_setenv_unsafe("XG_NAME_MIANG", "3", 1) != 0) return 2;
+    /* The environment supplies the stored choices and raw spelling before the first load. */
+    const char trimmed[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    if (SDL_setenv_unsafe("XG_SETTINGS", "none", 1) != 0 ||
+        SDL_setenv_unsafe("XG_NAME_MIANG", "3", 1) != 0 ||
+        SDL_setenv_unsafe("XG_NAME_KRELIAN", "4", 1) != 0 ||
+        SDL_setenv_unsafe("XG_NAME_KRELIAN_CUSTOM", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\xC3", 1) != 0) return 2;
     int bad = table();
     if (!bad) {
         snprintf(why, sizeof why, "XG_NAME_MIANG=3");
-        int miang = named("miang"), rest = 1; /* every name but the environment's: Disc by default, no own spelling */
+        int miang = named("miang"), krelian = named("krelian"), rest = 1;
         for (int i = 0; i < gtNamesCount(); i++) {
-            if (i != miang) rest &= gtNameChoice(i) == GT_NAME_DISC && gtNameCustom(i)[0] == 0;
+            if (i != miang && i != krelian) rest &= gtNameChoice(i) == GT_NAME_DISC && gtNameCustom(i)[0] == 0;
         }
         /* no disc's text yet: nothing changes, but the choice is there (the text goes through the names, which are
          * told the disc there) */
@@ -550,6 +603,15 @@ int main(void) {
             bad = 1;
         }
         checks++;
+        snprintf(why, sizeof why, "stored Krelian spelling with an incomplete UTF-8 tail");
+        CHECK(gtNameChoice(krelian) == GT_NAME_CUSTOM);
+        CHECK(!strcmp(gtNameCustom(krelian), trimmed));
+        CHECK(same("Kariel", ALL, trimmed));
+        const char complete[] = "Kariel\xC3\xA9";
+        gtNameSetCustom(krelian, complete);
+        CHECK(!strcmp(gtNameCustom(krelian), complete));
+        gtNameSetCustom(krelian, "");
+        gtNameSetChoice(krelian, GT_NAME_DISC);
     }
     if (!bad) bad = spellings();
     if (!bad) bad = edges();
@@ -560,6 +622,8 @@ int main(void) {
     if (!bad) bad = custom();
     if (!bad) bad = japaneseNames();
     if (!bad) bad = usText();
+    if (!bad) bad = savedChoiceAcrossReleases();
+    if (!bad) bad = lazyId();
     if (!bad) bad = missingDiscs();
     printf("gametext_namestest: %d checks, %s\n", checks, bad || failures ? "FAILED" : "ok");
     return bad || failures ? 1 : 0;

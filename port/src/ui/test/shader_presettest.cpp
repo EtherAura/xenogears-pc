@@ -73,6 +73,32 @@ void shaderChainSetNative(int on) {
     native = on;
 }
 
+static int checkPresetHelpers() {
+    params[0].value = params[0].max;
+    params[1].value = params[1].def;
+    calls.clear();
+    const char* overrides = "MASK;GAMMA=x;GAMMA=inf;GAMMA=nan;NOPE=2;;MASK=4;GAMMA=0";
+
+    CHECK(menu::paramsDiffer(overrides, false) == 1);
+    CHECK(calls.empty());
+    CHECK(params[0].value == params[0].max && params[1].value == params[1].def);
+
+    CHECK(menu::paramsDiffer(overrides, true) == 1);
+    CHECK(calls == "P");
+    CHECK(params[0].value == params[0].max && params[1].value == params[1].min);
+
+    CHECK(menu::samePath("a/b\\c", "a\\b/c"));
+    CHECK(!menu::samePath("a/b", "a/b/"));
+    CHECK(!menu::samePath("a/b", "a/bc"));
+#ifndef _WIN32
+    CHECK(!menu::samePath("a/B", "a/b"));
+#endif
+
+    for (auto& param : params) param.value = param.def;
+    calls.clear();
+    return 0;
+}
+
 static int checkSelection(const std::string& folder, const std::string& file, const std::string& missing) {
     SettingsShaderPreset preset{};
     CHECK(settingsShaderPresetGet(0, &preset) == 1);
@@ -384,7 +410,8 @@ int main(int argc, char** argv) {
     CHECK(SDL_SaveFile(shader.c_str(), "fixture", 7));
     CHECK(SDL_SaveFile(ini.c_str(), seed.data(), seed.size()));
     CHECK(SDL_setenv_unsafe("XG_SETTINGS", ini.c_str(), 1) == 0);
-    int result = checkSelection(folder, file, missing);
+    int result = checkPresetHelpers();
+    if (result == 0) result = checkSelection(folder, file, missing);
     if (result == 0) result = checkSave(folder, file);
     if (result == 0) result = checkModify(ini, file);
     if (result == 0) result = checkDelete(argv[0], ini, folder, file, missing);

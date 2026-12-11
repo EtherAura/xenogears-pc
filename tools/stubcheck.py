@@ -18,8 +18,9 @@ Every stub must be reviewed in tools/stubcheck_allow.txt, one per line:
 The reason says why a call that returns 0 and does nothing is right there (the
 caller never runs on the PC, the result is unused and nothing is missed), or
 what fixes it. A new stub fails the check; a reviewed name no build checked has
-is reported as stale. A build without gen/stubs.txt (built before pc_link wrote
-it) is skipped. Exit status 1 when a stub is not reviewed.
+is reported as stale. Each build without gen/stubs.txt gets a `note: skipped`
+line. If no report was checked, the verdict starts with `stubcheck: skipped:`
+and the exit status is 0. Exit status 1 when a stub is not reviewed.
 """
 from __future__ import annotations
 
@@ -78,7 +79,7 @@ def main() -> int:
     for b in args.build:
         path = b if b.is_file() else b / "gen" / "stubs.txt"
         if not path.is_file():
-            print(f"stubcheck: skipped {b}: no gen/stubs.txt (not built since tools/pc_link.py writes it)")
+            print(f"note: skipped {b}: no gen/stubs.txt (not built since tools/pc_link.py writes it)")
             continue
         ver, engine, rows = read_stubs(path)
         for name, users, known in rows:

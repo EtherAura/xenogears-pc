@@ -106,10 +106,17 @@ static void addFormation(XgVersusScan* s, int table, int config, const uint8_t* 
         const char* name = typeName(s, c[0], types[i] & 0x7F);
         int w = snprintf(f->label + at, sizeof(f->label) - at, "%s%s%s", at ? ", " : "", name,
                          types[i] & 0x80 ? " (Gear)" : "");
-        if (w > 0 && at + (size_t)w < sizeof(f->label)) at += (size_t)w;
+        /* Truncated: the cut name ends the label (a count or name after it
+         * would land right after the previous enemy). */
+        if (w < 0 || at + (size_t)w >= sizeof(f->label)) break;
+        at += (size_t)w;
         if (n > 1) {
             w = snprintf(f->label + at, sizeof(f->label) - at, " x%d", n);
-            if (w > 0 && at + (size_t)w < sizeof(f->label)) at += (size_t)w;
+            if (w < 0 || at + (size_t)w >= sizeof(f->label)) {
+                f->label[at] = '\0'; /* no partial count */
+                break;
+            }
+            at += (size_t)w;
         }
     }
     s->keys[s->count] = key;

@@ -35,6 +35,7 @@
 #define INTERP_SAMPLE_NATIVE_WORD (1u << 23)
 #define INTERP_SAMPLE_OPAQUE_BLACK (1u << 24) /* native words followed by a coverage bit plane */
 #define INTERP_SAMPLE_NATIVE_STEP (1u << 16)
+#define INTERP_SPAN_COLOR 2u /* sample[2] for an immutable capture's exact 1x wide colours */
 enum { INTERP_OP_CACHE, INTERP_OP_COPY, INTERP_OP_FROZEN };
 typedef struct {
     uint32_t vertex, kind, data;

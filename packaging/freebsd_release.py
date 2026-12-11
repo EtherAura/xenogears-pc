@@ -94,7 +94,10 @@ def check_freebsd_elf(data: bytes, rel: str) -> None:
 def desktop_entry(data: bytes) -> bytes:
     """The port's desktop entry, starting the launcher instead of an executable in bin/: the game's Exec line
     and each action's (the setup screen's, xenogears --setup), with their options."""
-    text = data.decode("utf-8")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ReleaseError(f"{linux_release.DESKTOP}: not valid UTF-8") from error
     lines = text.splitlines(keepends=True)
     execs = [i for i, line in enumerate(lines) if line.startswith("Exec=")]
     commands = [lines[i].rstrip("\n") for i in execs]

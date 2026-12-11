@@ -216,9 +216,9 @@ def read_stage(stage: Path) -> list[dict]:
         if not any(f["path"].is_relative_to(d) for f in files):
             raise ReleaseError(f"stage: folder {d.relative_to(stage).as_posix()} holds no files")
     present = {f["rel"].as_posix() for f in files}
-    if "uninstall.exe" in {p.casefold() for p in present}:
+    if "uninstall.exe" in seen:
         raise ReleaseError("stage: uninstall.exe is the setup's own uninstaller's name")
-    if RELEASE_FILE in {p.casefold() for p in present}:
+    if RELEASE_FILE in seen:
         raise ReleaseError(f"stage: {RELEASE_FILE} is each asset's own (the .zip's and setup.exe's), never the stage's")
     former = [f["rel"].as_posix() for f in files if f["rel"].name.casefold() == FORMER_EXECUTABLE]
     if former:
@@ -455,9 +455,10 @@ def copy_new(src: Path, dest: Path, written: list[Path]) -> None:
         raise ReleaseError(f"{dest}: its bytes differ from the ones packaged")
 
 
-def undo(written: list[Path], made: list[Path], out_dir: Path, work: Path) -> str:
+def undo(written: list[Path], made: list[Path], out_dir: Path, work: Path | None) -> str:
     """Remove what this package run wrote and the folders it made; say what it did and what is left."""
-    shutil.rmtree(work, ignore_errors=True)
+    if work is not None:
+        shutil.rmtree(work, ignore_errors=True)
     removed, gone, left = [], [], []
     for path in reversed(written):
         try:
@@ -465,9 +466,11 @@ def undo(written: list[Path], made: list[Path], out_dir: Path, work: Path) -> st
             removed.append(path.name)
         except OSError as error:
             left.append(f"{path} ({error})")
-    if os.path.lexists(work):
+    if work is not None and os.path.lexists(work):
         left.append(f"the temporary folder {work}")
     for folder in made:  # deepest first
+        if work is None and not os.path.lexists(folder):
+            continue
         try:
             folder.rmdir()
             gone.append(str(folder))
@@ -497,10 +500,11 @@ def package(tag: str, stage: Path, out_dir: Path, makensis: str | None = None) -
     while not os.path.lexists(here):
         made.append(here)
         here = here.parent
-    out_dir.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(dir=out_dir, prefix=".package-"))
     written: list[Path] = []
+    work = None
     try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(dir=out_dir, prefix=".package-"))
         script = render(tag, stage, work / "xenogears-pc.nsi")
         setup, record, version = build_setup(tag, script, exe)
         archive = zip_stage(tag, stage, work)
@@ -514,7 +518,8 @@ def package(tag: str, stage: Path, out_dir: Path, makensis: str | None = None) -
     except (ReleaseError, OSError) as error:
         raise ReleaseError(f"{error}; {undo(written, made, out_dir, work)}") from error
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
     keys = ("setup", "build_info", "zip", "setup_sha256", "zip_sha256")
     return {**{key: str(path) for key, path in zip(keys, written)}, "makensis_version": version}
 

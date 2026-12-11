@@ -12,11 +12,13 @@
 #     elsewhere  another tool runs it (the comment says which); tools/port_tests.py only builds it
 #     extras     declared only in a build with the extras (XG_EXTRAS)
 
+arena_introtest              plain
 arenarulestest              plain
 autoresolutiontest          plain
 backlogtest                 plain
 backuptest                  plain
 battlepacingtest            plain
+battlepacingtest_boot       plain
 battlespeedtest             plain
 beetlepacktest              planned
 card_biostest               planned
@@ -42,11 +44,13 @@ extras_enemyspritestest     plain extras
 extras_field_assetstest     plain extras
 extras_field_scriptstest    plain extras
 extras_fieldlocationstest   plain extras
+extras_jukeboxbankstest     plain extras
 extras_manifesttest         plain extras
 extras_navigationtest       plain extras
 extras_observetest          plain extras
 extras_ratestest            plain extras
 extras_spritecataloguetest  plain extras
+extras_versuslisttest       plain extras
 extras_writertest           plain extras
 fieldactiontest             plain
 fieldcompasstest            plain
@@ -68,6 +72,7 @@ gameplay_comtest            plain
 gameplay_deathblowtest      settings
 gameplay_dialoguetest       settings
 gameplay_encountertest      settings
+gameplay_enemyinfotest      plain
 gameplay_equipcandidatestest plain
 gameplay_field60slowtest    settings
 gameplay_fieldchoiceconfirmtest plain
@@ -77,6 +82,8 @@ gameplay_gauntlettest       settings
 gameplay_menuitempickertest plain
 gameplay_menuitemrecipienttest plain
 gameplay_menupartyswaptest  plain
+gameplay_nameentrybufferstest plain
+gameplay_nameentryinputtest plain
 gameplay_portraittest       planned
 gameplay_pwbattletest       plain
 gameplay_retrytest          settings
@@ -103,6 +110,7 @@ interpolationtest           plain
 jpegtest                    plain
 mdectest                    plain
 model_geometrytest          plain
+mousemenutest               plain
 moviepacktest               planned
 movievideotest              planned
 netplaytest                 plain
@@ -133,9 +141,14 @@ spirvcompattest             plain
 spu_outputtest              plain
 stallwatchtest              plain
 state_codectest             plain
+stateharnesstest            plain
+staterequesttest            plain
 stateconverttest            plain
 statefiletest               plain
+stateportabletest           plain
+stateslotstest              plain
 statepadtest                plain
+stateanchortest             plain
 stateschematest             plain
 texturecachetest            plain
 textureedgetest             plain
@@ -150,11 +163,19 @@ tvcolortest                 plain
 ui_l10ntest                 plain
 ui_motiontest               plain
 ui_f1_pagetest              plain
+ui_nameentry_edit_test      plain
+ui_nameentry_grid_test      plain
+ui_nameentry_hit_test       plain
+ui_nameentry_session_test plain
 ui_hotkeytest               plain
+ui_sfxtest                  plain
+ui_menu_soundstest          plain
 ui_skintest                 plain
 ui_searchtest               plain
 ui_textwraptest             plain
 ui_legend_inputtest         plain
+ui_backlog_scrolltest       plain
+ui_backlog_layouttest       plain
 ui_state_slot_actionstest   plain
 ui_shader_presettest        plain
 updatechecktest             plain

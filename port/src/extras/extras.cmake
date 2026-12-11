@@ -108,6 +108,16 @@ xg_port_test(extras_manifesttest src/extras/test/manifesttest.cpp src/extras/exp
 
 xg_port_test(extras_observetest src/extras/test/observetest.c PORT src/extras/observe.c INCLUDES "${XG_EXTRAS_DIR}")
 
+# The Battle arena's versus formations on made-up battle tables, with the disc
+# and the bestiary's names stubbed (versus_list.c).
+xg_port_test(extras_versuslisttest src/extras/test/versuslisttest.c PORT src/extras/versus_list.c
+    INCLUDES "${XG_EXTRAS_DIR}")
+
+# The jukebox's sample bank lists on made-up scores and effect banks, with
+# made-up driver tables of the test's own (jukebox_banks.c).
+xg_port_test(extras_jukeboxbankstest src/extras/test/jukeboxbankstest.c PORT src/extras/jukebox_banks.c
+    INCLUDES "${XG_EXTRAS_DIR}")
+
 xg_port_test(extras_field_scriptstest src/extras/test/field_scriptstest.c PORT src/extras/gallery_refs.c
     INCLUDES "${XG_EXTRAS_DIR}")
 

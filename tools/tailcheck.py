@@ -12,7 +12,10 @@ bytes on the PS1 and other memory on the PC: battle's perApTable was declared
 (926020d1). pc_link lists every such object in <build>/gen/tails.txt: its
 module, name, address, declared size, and extent to the next object the PC has.
 
-This checks each build's list. Left out are tails that are only alignment (the
+This checks each build's list.
+For build directories, the report header must agree with any US or JP region
+in CMakeCache.txt.
+Left out are tails that are only alignment (the
 object's end rounded up to 4 bytes) and hold nothing: BSS, or data whose bytes
 are all zero (read from the data assembly, asm/<ver>, as pc_link reads it).
 Every other line must be reviewed in tools/tailcheck_allow.txt, one per line:
@@ -23,8 +26,10 @@ Every other line must be reviewed in tools/tailcheck_allow.txt, one per line:
 tail: an index's bound, plain loads and stores of the whole object, what the
 bytes are. A read that does reach it is fixed instead, as perApTable was: under
 PLATFORM_PC the table is declared of unknown size (or of its true size), so the
-PC copies the retail bytes the PS1 reads. A build without gen/tails.txt (built
-before pc_link wrote it) is skipped. Exit status 1 when a line is not reviewed.
+PC copies the retail bytes the PS1 reads. Each build without gen/tails.txt gets
+a `note: skipped` line. If no build has a report, the summary is
+`tailcheck: skipped: no build has gen/tails.txt`. Exit status 1 when a line is
+not reviewed.
 """
 from __future__ import annotations
 
@@ -37,7 +42,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 ALLOW = ROOT / "tools" / "tailcheck_allow.txt"
 HEADER = re.compile(r"^# xenogears-pc-link-tails region=(us|jp) engine=(\S+)$")
-LINE = re.compile(r"^(\w+) (\w+) 0x([0-9A-F]{8}) declared 0x([0-9A-F]+) extent 0x([0-9A-F]+) (data|bss)$")
+IDENTIFIER = r"\w+"
+LINE = re.compile(
+    rf"^({IDENTIFIER}) ({IDENTIFIER}) 0x([0-9A-F]{{8}}) declared 0x([0-9A-F]+) extent 0x([0-9A-F]+) (data|bss)$"
+)
 
 
 def load_allow(path: Path) -> dict[tuple[str, str, str], str]:
@@ -46,7 +54,13 @@ def load_allow(path: Path) -> dict[tuple[str, str, str], str]:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         parts = [p.strip() for p in line.split("|")]
-        if len(parts) != 4 or not re.fullmatch(r"0x[0-9A-F]+/0x[0-9A-F]+", parts[2]) or not parts[3]:
+        if (
+            len(parts) != 4
+            or not re.fullmatch(IDENTIFIER, parts[0])
+            or not re.fullmatch(IDENTIFIER, parts[1])
+            or not re.fullmatch(r"0x[0-9A-F]+/0x[0-9A-F]+", parts[2])
+            or not parts[3]
+        ):
             raise SystemExit(f"tailcheck: {path.name}:{n}: not '<module> | <name> | <declared>/<extent> | <reason>'")
         key = (parts[0], parts[1], parts[2])
         if key in allow:
@@ -86,9 +100,15 @@ def main() -> int:
     for b in args.build:
         path = b if b.is_file() else b / "gen" / "tails.txt"
         if not path.is_file():
-            print(f"tailcheck: skipped {b}: no gen/tails.txt (not built since tools/pc_link.py writes it)")
+            print(f"note: skipped {b}: no gen/tails.txt (not built since tools/pc_link.py writes it)")
             continue
         ver, engine, rows = read_tails(path)
+        cache = b / "CMakeCache.txt"
+        if b.is_dir() and cache.is_file():
+            cached = re.search(r"^XG_VERSION:STRING=((?i:us|jp))$", cache.read_text(), re.MULTILINE)
+            if cached and cached[1].lower() != ver:
+                raise SystemExit(f"tailcheck: {path}: report region {ver} disagrees with "
+                                 f"CMakeCache.txt XG_VERSION={cached[1]}")
         reviewed = padding = 0
         for m, n, a, q, e, kind in rows:
             end = a + e

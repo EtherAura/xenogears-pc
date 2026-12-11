@@ -8,8 +8,9 @@
 The manifest (tools/tool_tests.toml, whose header explains its fields) lists every tools/test_*.py,
 tools/test_*.sh and tools/check_*.py with what runs it: one of tools/gates.sh's gates, one of
 tools/port_tests.py's jobs, this runner, or nothing (waived, with the reason). This runner runs the
-entries whose `run` is "tool-tests" and whose needs are met here; the others are
-listed as skipped with the need that is missing. A test that exits 0 saying "<name>: skipped: <why>"
+entries whose `run` is "tool-tests" and whose needs are met here. Selected entries with unmet needs
+are skipped. Once those needs are met, a missing public script fails and a missing private script is
+skipped. A test that exits 0 saying "<name>: skipped: <why>"
 (it found nothing to test) is skipped too. A failure of an entry marked `known` reads "known" and does
 not fail the run.
 
@@ -154,7 +155,7 @@ def check(entries: list[dict], tools: Path | None = None) -> list[str]:
         if loop is None:
             problems.append(f"{display(ci.resolve())}: no tool-test loop found (for t in ...; tools/test_$t.py)")
         else:
-            marked = {Path(e["file"]).stem.removeprefix("test_") for e in entries if e.get("ci")}
+            marked = {Path(e["file"]).stem.removeprefix("test_") for e in entries if e.get("ci") and e.get("file")}
             for t in sorted(loop - marked):
                 problems.append(f"test_{t}.py: the public CI runs it, but its entry is not marked ci")
             for t in sorted(marked - loop):
@@ -277,7 +278,9 @@ def verdict(e: dict, a: argparse.Namespace, jobs: int | None = None) -> tuple[st
     if missing:
         return "skip", "needs: " + "; ".join(missing)
     if not (TOOLS / e["file"]).is_file():
-        return "skip", f"no tools/{e['file']} in this tree"
+        if e.get("private"):
+            return "skip", f"no tools/{e['file']} in this tree"
+        return "FAIL", f"missing tools/{e['file']}"
     return run_entry(e, a, jobs)
 
 
@@ -328,7 +331,7 @@ def main() -> int:
             counts[kind] = counts.get(kind, 0) + 1
         print(f"tool-manifest: {len(entries)} entries ({', '.join(f'{v} {k}' for k, v in sorted(counts.items()))}); "
               + (f"{len(problems)} problem(s)" if problems else "every test and check file is listed and true"))
-        return len(problems)
+        return min(len(problems), 255)
 
     mine = [e for e in entries if e.get("run") == "tool-tests" and (a.pattern is None or a.pattern in e["name"])]
     if a.list:
@@ -349,7 +352,7 @@ def main() -> int:
     print(f"tool-tests: {n['ok'] + n['FAIL'] + n['known']} run, {n['ok']} ok, {n['FAIL']} failed, {n['known']} known, "
           f"{n['skip']} skipped; {others - waived} run by a gate or the port tests, {waived} waived"
           + (f"; -k {a.pattern!r} ran nothing" if empty else ""))
-    return n["FAIL"] or (1 if empty else 0)
+    return min(n["FAIL"], 255) or (1 if empty else 0)
 
 
 if __name__ == "__main__":

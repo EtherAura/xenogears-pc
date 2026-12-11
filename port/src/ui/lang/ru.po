@@ -14616,3 +14616,7 @@ msgstr "Группы и термины"
 #: port/src/ui/gametext.cpp
 msgid "Gears and monsters"
 msgstr "Гиры и монстры"
+
+#: port/src/ui/options.cpp
+msgid "Closes the gap in Fei's arm when he runs away from the camera."
+msgstr "Убирает разрыв на руке Фэя, когда он бежит от камеры."

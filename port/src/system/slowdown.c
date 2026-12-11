@@ -301,12 +301,14 @@ static int compareDoubles(const void* a, const void* b) {
 
 /* Each logged sector's place in its read. The sectors pass the head at a
  * steady rate, so the gap between two lines, in sector periods (the read's
- * typical gap), counts the places between them: about 1, 2 or more where
- * sectors went to the ADPCM decoder or were lost. Gaps stay within 0.3 of a
- * whole number; a gap under half a period (the PS1 ran the ready callback
- * twice, Beetle PSX in movie streams) keeps the place. Each gap is rounded on
- * its own, so the sector clock's drift never adds up. */
+ * median positive gap), counts the places between them: about 1, 2 or more
+ * where sectors went to the ADPCM decoder or were lost. Gaps stay within 0.3
+ * of a whole number; a gap under half a period (the PS1 ran the ready callback
+ * twice in some movie streams) keeps the place. Each gap is rounded on its
+ * own, so the sector clock's drift never adds up. Without a period, callbacks
+ * within one tick of the log's three-decimal precision keep the place. */
 static void placeSectors(void) {
+    const double duplicateGap = 0.0015; /* one 0.001 tick, with room for roundoff */
     sectorPos = realloc(sectorPos, (size_t)(sectorCount > 0 ? sectorCount : 1) * sizeof(*sectorPos));
     for (int i = 0; i < readCount; i++) {
         const Read* r = &reads[i];
@@ -318,16 +320,26 @@ static void placeSectors(void) {
         double period = 0;
         if (r->count >= 3) {
             double* gaps = malloc((size_t)(r->count - 1) * sizeof(*gaps));
+            int gapCount = 0;
             for (int k = 1; k < r->count; k++) {
-                gaps[k - 1] = t[k] - t[k - 1];
+                double gap = t[k] - t[k - 1];
+                if (gap > 0) {
+                    gaps[gapCount++] = gap;
+                }
             }
-            qsort(gaps, (size_t)(r->count - 1), sizeof(*gaps), compareDoubles);
-            period = gaps[(r->count - 1) / 2]; /* the typical gap: one sector */
+            if (gapCount > 0) {
+                qsort(gaps, (size_t)gapCount, sizeof(*gaps), compareDoubles);
+                period = gaps[gapCount / 2];
+            }
             free(gaps);
         }
         pos[0] = 0;
         for (int k = 1; k < r->count; k++) {
-            int step = period > 0 ? (int)floor((t[k] - t[k - 1]) / period + 0.5) : 1;
+            double gap = t[k] - t[k - 1];
+            int step = fabs(gap) > duplicateGap;
+            if (period > 0) {
+                step = (int)floor(gap / period + 0.5);
+            }
             pos[k] = pos[k - 1] + (step < 0 ? 0 : step);
         }
     }
@@ -345,17 +357,28 @@ static void loadLog(const char* path) {
         return;
     }
     while (fgets(line, sizeof line, f) != NULL) {
+        if (strchr(line, '\n') == NULL && !feof(f)) {
+            /* Discard the whole overlong row, including its unread tail. */
+            int ch;
+            do {
+                ch = fgetc(f);
+            } while (ch != '\n' && ch != EOF);
+            continue;
+        }
         char kind;
         long arg;
         double at;
         long lba;
         if (sscanf(line, " p %lf", &at) == 1) {
+            if (!isfinite(at)) {
+                continue;
+            }
             biosMissed = grow(biosMissed, &pcap, biosMissedCount, sizeof(*biosMissed));
             biosMissed[biosMissedCount++] = (int64_t)at;
             continue;
         }
         if (sscanf(line, " b %lf", &at) == 1) {
-            if (logBoot < 0) {
+            if (isfinite(at) && logBoot < 0) {
                 logBoot = at;
             }
             continue;
@@ -364,7 +387,7 @@ static void loadLog(const char* path) {
             continue;
         }
         if (kind == 'c') {
-            if (sscanf(line, " %c %ld %ld %lf", &kind, &arg, &lba, &at) != 4) {
+            if (sscanf(line, " %c %ld %ld %lf", &kind, &arg, &lba, &at) != 4 || !isfinite(at)) {
                 continue;
             }
             reads = grow(reads, &rcap, readCount, sizeof(*reads));
@@ -374,6 +397,8 @@ static void loadLog(const char* path) {
             /* Its k record comes just before it (logs without them: none). */
             int k = commandCount > 0 && commands[commandCount - 1].com == arg ? commandCount - 1 : -1;
             reads[readCount++] = (Read){(int32_t)lba, recCount, sectorCount, 0, k, arg == 27};
+        } else if (!isfinite(at)) {
+            continue;
         } else if (kind == 'k') {
             commands = grow(commands, &kcap, commandCount, sizeof(*commands));
             commands[commandCount++] = (Command){(int32_t)arg, recCount, at, -1, -1};
@@ -391,8 +416,14 @@ static void loadLog(const char* path) {
         } else if (kind == 'm' || kind == 'v') {
             double last;
             long calls = 1;
-            if (kind != 'v' || sscanf(line, " %c %ld %lf %lf %ld", &kind, &arg, &at, &last, &calls) != 5) {
-                calls = 1;
+            if (kind == 'v') {
+                int fields = sscanf(line, " %c %ld %lf %lf %ld", &kind, &arg, &at, &last, &calls);
+                if (fields >= 4 && !isfinite(last)) {
+                    continue;
+                }
+                if (fields != 5) {
+                    calls = 1;
+                }
             }
             /* A run's last call: its vblank only; one in the run's first vblank is no
              * sooner than the first (US battle: VSync(1) twice around DrawSync at x.312). */

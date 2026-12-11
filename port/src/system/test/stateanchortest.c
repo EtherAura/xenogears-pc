@@ -1,0 +1,195 @@
+/* Exact saves use the newest usable anchor after a rewind or a raw load. */
+#include "../env.h"
+
+/* Keep the anchor settings independent of the process environment. */
+#define envFlagOr(name, def) (def)
+#define envText(name) NULL
+#undef envTestFlag
+#define envTestFlag(name) 0
+#include "../stateanchor.c"
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+static const uint8_t readyBody[] = {0xa1, 0xa2, 0xa3};
+static const uint8_t pendingBody[] = {0xb1, 0, 0};
+static const uint8_t completedBody[] = {0xb1, 0xb2, 0xb3};
+static uint8_t storedBody[] = {0xc1, 0xc2};
+static uint32_t vblank;
+static int storedReads;
+static uint8_t* owedBody;
+static struct {
+    int calls;
+    StateHeader header;
+    size_t size;
+    uint8_t bytes[sizeof readyBody];
+} written;
+
+int stateCaptureLate(uint8_t** body, size_t* cap, size_t* size, int wideFull, char* why, size_t whySize) {
+    if (*cap < sizeof readyBody) {
+        uint8_t* buffer = realloc(*body, sizeof readyBody);
+        if (buffer == NULL) {
+            snprintf(why, whySize, "out of memory");
+            return 0;
+        }
+        *body = buffer;
+        *cap = sizeof readyBody;
+    }
+    *size = sizeof readyBody;
+    memcpy(*body, vblank == 200 ? pendingBody : readyBody, *size);
+    owedBody = vblank == 200 ? *body : NULL;
+    return 1;
+}
+
+int stateLateBodyOwed(void) { return owedBody != NULL; }
+
+void stateLateBodyFinish(void) {
+    if (owedBody != NULL) {
+        memcpy(owedBody, completedBody, sizeof completedBody);
+        owedBody = NULL;
+    }
+}
+
+void stateLateFinish(void) { stateLateBodyFinish(); }
+
+void stateFillHeader(StateHeader* h, size_t bodySize, const uint8_t* body) {
+    *h = (StateHeader){.vblank = vblank, .bodySize = bodySize};
+}
+
+void stateWriteExact(const char* path, int slot, int sync, const StateHeader* safe, uint8_t* body, size_t size,
+                     uint64_t t0) {
+    written.calls++;
+    written.header = *safe;
+    written.size = size;
+    CHECK(body != NULL);
+    if (body != NULL && size <= sizeof written.bytes) memcpy(written.bytes, body, size);
+    free(body);
+}
+
+unsigned int hwVSyncCount(void) { return vblank; }
+double hwIdleSeconds(void) { return 1.0; }
+int hwSteppedClock(void) { return 1; }
+int stateAvailable(const char** why) { return 1; }
+int wideStateNeedsFallback(void) { return 0; }
+int statePortableOn(void) { return 1; }
+int stateLogOn(void) { return 0; }
+
+const uint8_t* stateBuildId(void) {
+    static const uint8_t id[16] = {0};
+    return id;
+}
+
+int stateFileImageStored(const StateFileImage* f, StateHeader* h, uint8_t** body, char* why, size_t whySize) {
+    storedReads++;
+    if (f->bytes == NULL || (*body = malloc(f->size)) == NULL) {
+        snprintf(why, whySize, "stored body unavailable");
+        return 0;
+    }
+    memcpy(*body, f->bytes, f->size);
+    *h = f->header;
+    h->bodySize = f->size;
+    return 1;
+}
+
+#if XG_TEST_HOOKS
+uint8_t* stateCaptureBeside(size_t* size, uint32_t flags) {
+    *size = 0;
+    return NULL;
+}
+#endif
+
+static void rewindTo(uint32_t destination) {
+    stateAnchorDrop();
+    owedBody = NULL;
+    memset(&written, 0, sizeof written);
+
+    vblank = 100;
+    stateAnchorTake();
+    CHECK(!stateLateBodyOwed());
+    vblank = 200;
+    /* Taking B promotes A to ready and leaves B's body owed. */
+    stateAnchorTake();
+    CHECK(stateLateBodyOwed());
+
+    vblank = destination;
+    stateAnchorRewound(vblank);
+}
+
+static void checkRawLoads(void) {
+    StateFileImage file = {
+        .bytes = storedBody,
+        .size = sizeof storedBody,
+        .header = {.flags = STATE_FLAG_PORTABLE | STATE_FLAG_WIDE_FULL, .vblank = 250},
+        .trusted = 1,
+    };
+    memcpy(file.header.buildId, stateBuildId(), sizeof file.header.buildId);
+
+    rewindTo(200);
+    vblank = file.header.vblank + 1;
+    stateAnchorSafePoint();
+    CHECK(!stateAnchorBetween());
+    stateAnchorFromFile(&file, 1);
+    CHECK(stateAnchorBetween());
+    CHECK(stateAnchorSaveExact("unused", 0, 1) == 1);
+    CHECK(written.calls == 1);
+    CHECK(written.header.vblank == file.header.vblank);
+    CHECK(written.header.flags == (STATE_FLAG_PORTABLE | STATE_FLAG_WIDE_FULL));
+    CHECK(written.size == sizeof storedBody);
+    CHECK(memcmp(written.bytes, storedBody, sizeof storedBody) == 0);
+
+    vblank = file.header.vblank;
+    stateAnchorFromFile(&file, 0);
+    for (uint32_t elapsed = 0; elapsed <= SAFE_NEAR; elapsed++, vblank++) {
+        CHECK(!stateAnchorBetween());
+    }
+    CHECK(stateAnchorBetween());
+
+    StateFileImage untrusted = file, foreign = file, nonportable = file, unreadable = file;
+    untrusted.trusted = 0;
+    foreign.header.buildId[0] ^= 1;
+    nonportable.header.flags &= ~STATE_FLAG_PORTABLE;
+    unreadable.bytes = NULL;
+    const StateFileImage* rejected[] = {&untrusted, &foreign, &nonportable, &unreadable};
+    for (size_t i = 0; i < sizeof rejected / sizeof rejected[0]; i++) {
+        stateAnchorFromFile(&file, 1);
+        CHECK(stateAnchorBetween());
+        CHECK(stateAnchorSaveExact("unused", 0, 1) == 1);
+        int previousWrites = written.calls;
+        int previousReads = storedReads;
+        stateAnchorFromFile(rejected[i], 1);
+        CHECK(storedReads - previousReads == (rejected[i] == &unreadable));
+        CHECK(!stateAnchorBetween());
+        CHECK(stateAnchorSaveExact("unused", 0, 1) == 0);
+        CHECK(written.calls == previousWrites);
+    }
+}
+
+int main(void) {
+    rewindTo(150);
+    CHECK(stateAnchorSaveExact("unused", 0, 1) == 1);
+    CHECK(written.calls == 1);
+    CHECK(written.header.vblank == 100);
+    CHECK(written.header.flags & STATE_FLAG_PORTABLE);
+    CHECK(written.size == sizeof readyBody);
+    CHECK(memcmp(written.bytes, readyBody, sizeof readyBody) == 0);
+
+    rewindTo(200);
+    CHECK(stateAnchorSaveExact("unused", 0, 1) == 1);
+    CHECK(written.calls == 1);
+    CHECK(written.header.vblank == 200);
+    CHECK(written.header.flags & STATE_FLAG_PORTABLE);
+    CHECK(written.size == sizeof completedBody);
+    CHECK(memcmp(written.bytes, completedBody, sizeof completedBody) == 0);
+
+    rewindTo(50);
+    CHECK(stateAnchorSaveExact("unused", 0, 1) == 0);
+    CHECK(written.calls == 0);
+
+    checkRawLoads();
+
+    stateAnchorDrop();
+    free(anchor.ready.body);
+    free(anchor.next.body);
+    printf(failures ? "stateanchortest: %d FAILED\n" : "stateanchortest: ok\n", failures);
+    return failures != 0;
+}

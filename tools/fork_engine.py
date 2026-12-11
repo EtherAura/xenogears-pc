@@ -408,14 +408,13 @@ def preprocess(cc: str, src: Path, include: Path, ver: str) -> str:
     return p.stdout
 
 
-def replay() -> list[str]:
+def replay(rev: str, files: dict[str, str]) -> list[str]:
     """Files of the manifest that resolving their source at the generating commit does not remake."""
-    m = json.loads(MANIFEST.read_text())
-    rev = m["generated_from"]
-    cat = subprocess.Popen(["git", "-C", str(ROOT), "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    command = ["git", "-C", str(ROOT), "cat-file", "--batch"]
     bad = []
-    try:
-        for rel, h in sorted(m["files"].items()):
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as cat:
+        for rel, h in sorted(files.items()):
             cat.stdin.write(f"{rev}:{rel}\n".encode())
             cat.stdin.flush()
             header = cat.stdout.readline().split()
@@ -429,25 +428,48 @@ def replay() -> list[str]:
                 data = resolve(data.decode("utf-8")).encode("utf-8")
             if sha1(data) != h:
                 bad.append(f"{rel}: resolves differently from {rev[:12]}")
-    finally:
         cat.stdin.close()
-        cat.stdout.close()
-        cat.wait()
+        if cat.wait():
+            raise subprocess.CalledProcessError(cat.returncode, command)
     return bad
 
 
 def verify(cc: str) -> int:
     """The resolver remakes the fork, and a fresh resolution of today's src/ is the same PC program."""
-    bad = replay()
-    n_files = len(json.loads(MANIFEST.read_text())["files"])
-    print(f"verify: {n_files} fork files remade from the generating commit, {len(bad)} differ")
+    manifest = json.loads(MANIFEST.read_text())
+    files = manifest["files"]
+    if not files:
+        print("verify: the manifest lists no fork files", file=sys.stderr)
+        return 1
+    rev = manifest["generated_from"]
+    try:
+        commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--end-of-options",
+                                 f"{rev}^{{commit}}"], capture_output=True, text=True)
+    except OSError as exc:
+        print(f"verify: git rev-parse failed: {exc}", file=sys.stderr)
+        return 1
+    if commit.returncode:
+        print(f"verify: generating revision {rev} does not resolve", file=sys.stderr)
+        return 1
+    try:
+        bad = replay(commit.stdout.strip(), files)
+    except subprocess.CalledProcessError as exc:
+        print(f"verify: git cat-file failed (status {exc.returncode})", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"verify: git cat-file failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"verify: {len(files)} fork files remade from the generating commit, {len(bad)} differ")
     for b in bad:
         print("  " + b)
 
     jobs = []
     for ver in pc_sources.VERSIONS:
-        for files in pc_sources.modules(ver).values():
-            jobs += [(ver, f) for f in files]
+        regional_jobs = [(ver, f) for files in pc_sources.modules(ver).values() for f in files]
+        if not regional_jobs:
+            print(f"verify: no port-compiled files for {ver}", file=sys.stderr)
+            return 1
+        jobs.extend(regional_jobs)
     with tempfile.TemporaryDirectory(prefix="fork_verify.") as tmp:
         fresh = Path(tmp)
         for src in sources():

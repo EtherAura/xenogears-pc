@@ -10,7 +10,10 @@ passed or failed):
 
   row       #includes options.cpp and sections.cpp whole and calls
             menu::gameplaySection() once per scripted frame (opt::row and
-            opt::specRow as they are: the page's every row is laid out);
+            opt::specRow as they are: the page's every row is laid out),
+            after an opening frame that lists the page's groups and chooses
+            Speed, as the player does (it must draw no row, call no setter
+            and leave Speed open, or the fixture fails);
   registry  #includes options.cpp whole and drives opt::changed, the row
             reset (opt::finishPage over the row's keys) and opt::presetRows
             (same-frame Apply, multi-frame Cancel and Apply, "Save my current setup"), and
@@ -85,6 +88,7 @@ LINK_FLAGS = ["-no-pie", "-Wl,--gc-sections", "-Wl,--no-demangle", "-Wl,--wrap=f
               "-Wl,--wrap=battleSpeedSetChosen"]
 HAND_STUBS = {
     "row": "skin::beginCombo, skin::comboItem, skin::endCombo (the scripted dropdown, Field speed's only), "
+           "ImGui::Selectable (the page's groups: Speed chosen on the opening frame), "
            "ImGui::BeginTable (true), ImGui::TextUnformatted (the labels), ImGui::GetStyle (zeroed), menu::hint and "
            "menu::overrideNote (Field speed's kept), menu::scale, l10nText (English)",
     "registry": "ImGui::BeginCombo, Selectable, Text, TextUnformatted, Button, GetIO (presets), "
@@ -125,7 +129,11 @@ namespace menu { float scale() { return 1.0f; } }
 """
 
 ROW_FX = COMMON + r"""
-static struct { int click, selects, rows; std::string id, preview, labels, keys, notes, before, last, hints; } fx;
+static struct {
+    int click, selects, rows;
+    bool opening; // the first frame: the page lists its groups, Speed is chosen
+    std::string id, preview, labels, keys, notes, before, last, hints, groups;
+} fx;
 // The row the page is in (options.cpp's own record of it): Field speed's dropdown, lines and note are kept.
 static bool fieldRow() { return menu::opt::pg.rowLabel == "Field speed"; }
 namespace skin {
@@ -146,6 +154,15 @@ void endCombo() {}
 namespace ImGui {
 bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) { return true; }
 ImGuiStyle& GetStyle() { static ImGuiStyle* s = (ImGuiStyle*)calloc(1, sizeof(ImGuiStyle)); return *s; }
+// The page's root lists its groups (opt::categories, one Selectable each, "<group>###category"); the opening frame
+// chooses Speed there, as the player does. No other Selectable is ever chosen.
+bool Selectable(const char* label, bool, ImGuiSelectableFlags, const ImVec2&) {
+    const char* end = strstr(label, "###category");
+    if (end == nullptr) return false;
+    std::string group(label, end - label);
+    fx.groups += (fx.groups.empty() ? "" : ",") + group;
+    return fx.opening && group == "Speed";
+}
 // A row's label (opt::row draws it): the rows in their order.
 void TextUnformatted(const char* text, const char*) {
     if (strcmp(text, "Field speed") == 0) {
@@ -172,6 +189,21 @@ void overrideNote(const char* key) {
 }
 }
 int main(int argc, char** argv) {
+    // Each F1 page opens on its groups: the first frame lists them and Speed is chosen; it draws no row and calls
+    // no setter, and the page then has Speed open (the menu's submenu of the section), as in the real menu.
+    fx = {};
+    fx.opening = true;
+    menu::opt::rowsNow.clear();
+    menu::gameplaySection();
+    const int section = menu::opt::pg.section;
+    const bool listed = ("," + fx.groups + ",").find(",Speed,") != std::string::npos;
+    if (!listed || fx.rows != 0 || !fx.id.empty() || fieldSets != 0 || battleSets != 0 ||
+        menu::opt::sectionSubmenu[section] != "Speed") {
+        fprintf(stderr, "opening the Speed group failed: groups=%s rows=%d combo=%s fieldSets=%d battleSets=%d open=%s\n",
+                fx.groups.c_str(), fx.rows, fx.id.c_str(), fieldSets, battleSets,
+                menu::opt::sectionSubmenu[section].c_str());
+        return 2;
+    }
     for (int a = 1; a < argc; a++) {
         fx = {};
         menu::opt::rowsNow.clear();
