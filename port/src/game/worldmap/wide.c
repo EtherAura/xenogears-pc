@@ -34,6 +34,7 @@
  * The GTE macros and the helpers below do the same work without that.
  */
 #include "common.h"
+#include "pc_camera.h"
 #include "pc_interpolation.h"
 #include "psyq.h"
 #include "gte.h"
@@ -89,6 +90,8 @@ extern MATRIX streamingMatrixIdentity;
 extern s32 gDepthDivider;
 s32 getAngleCos(s32 angle);
 s32 getAngleSin(s32 angle);
+
+extern s32 worldmapCameraVar0;
 
 /* ---- libgte without its safe points ------------------------------------------------ */
 
@@ -774,7 +777,31 @@ static s32 wideCloudQuad(SVECTOR* v, u32 uv, u32 hi, s32* used, s32 lod, u32 err
     return lod == 0 && depth > 0xB00 ? 1 : 0;
 }
 
-void pcWideWorldmapClouds(void) {
+void pcWorldmapCloudPrecision(const MATRIX* local, const MATRIX* projected, int cloud) {
+    const double unit = 1.0 / 4096.0;
+    const VECTOR* position = &worldmapCloudPositions[cloud];
+    double x, y, z, distance;
+    double offset[3];
+    int row;
+
+    /* The walking map's camera orbits its target. In view space its eye
+     * offset is the camera distance along Z. Independently rounding its Y
+     * and Z in world space moves nearby cloud layers up and down as the
+     * 60 Hz camera takes its half steps. Keep the orbit and the clouds'
+     * fractional drift in the draw's high-resolution projection. */
+    distance = (pcWorldCameraActive() ? pcWorldCameraDistance(worldmapCameraVar0) : worldmapCameraVar0) * unit;
+    x = local->t[0] + ((position->vx - worldmapRadarPosition3.vx) & 4095) * unit;
+    y = local->t[1] + (position->vy & 4095) * unit - worldmapRadarPosition3.vy * unit;
+    z = local->t[2] - ((position->vz - worldmapRadarPosition3.vz) & 4095) * unit;
+    for (row = 0; row < 3; row++) {
+        const s16* r = worldmapMainMatrix2.m[row];
+        offset[row] = (r[0] * x + r[1] * y + r[2] * z) * unit - projected->t[row];
+    }
+    offset[2] += distance;
+    gtePrecisionViewOffset(offset);
+}
+
+void pcWideWorldmapClouds(int precise) {
     GteState gte;
     MATRIX local;
     MATRIX yawNeg;
@@ -838,6 +865,7 @@ void pcWideWorldmapClouds(void) {
         local.t[1] = worldmapCloudPositions[i].vy >> 12;
         local.t[2] = z;
         gte_CompMatrix(&worldmapMainMatrix2, &local, &m);
+        if (precise) pcWorldmapCloudPrecision(&local, &m, i);
         gte_SetRotMatrix(&m);
         gte_SetTransMatrix(&m);
         q[0].vx = q[0].vy = q[0].vz = 0;
@@ -904,6 +932,7 @@ void pcWideWorldmapClouds(void) {
             }
         }
     }
+    if (precise) gtePrecisionViewOffset(NULL);
     gteLoad(&gte);
 }
 

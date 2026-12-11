@@ -9,6 +9,9 @@ int settingsInt(const char* key, int def) { (void)key; return def; }
 int settingsBool(const char* key, int def) { (void)key; return def; }
 void settingsSetInt(const char* key, int value) { (void)key; (void)value; }
 int settingsSave(void) { return 1; }
+static int lateReady = 1;
+int stateLateReady(void) { return lateReady; }
+int hwSteppedClock(void) { return 0; }
 void stateLateFinish(void) {}
 uint8_t* stateCaptureBeside(size_t* size, uint32_t flags) { (void)size; (void)flags; abort(); } /* (XG_TEST_REWIND_CHECK: not here) */
 /* Capture fixtures supply live chunks and synthetic metadata. */
@@ -784,7 +787,7 @@ static int checkCaptureAtDueVblank(void) {
     uint8_t payload = 0;
     const StateChunkRef chunk = {
         .tag = "test.live", .tagLen = sizeof("test.live") - 1,
-        .data = &payload, .size = sizeof(payload),
+        .data = &payload, .size = sizeof(payload), .late = 1,
     };
     rewindReset();
     CHECK(!packing.thread);
@@ -802,8 +805,7 @@ static int checkCaptureAtDueVblank(void) {
     int request = rewindWanted(hwVSyncCount());
     CHECK(request == REWIND_CAPTURE);
     rewindServe(request);
-    rewindSettle();
-    CHECK(run.lastCapture == 101);
+    CHECK(pend.active && run.lastCapture == 101);
 
     captureVblank = 105;
     request = rewindWanted(hwVSyncCount());
@@ -811,12 +813,22 @@ static int checkCaptureAtDueVblank(void) {
     CHECK(run.lastCapture == 101);
 
     captureVblank = 106;
+    lateReady = 0;
+    uint64_t captures = run.captures;
+    request = rewindWanted(hwVSyncCount());
+    CHECK(request == REWIND_CAPTURE);
+    rewindServe(request);
+    CHECK(pend.active && run.captures == captures && run.lastCapture == 101);
+
+    lateReady = 1;
+    rewindSettle();
+    captureVblank = 107;
     payload = 1;
     request = rewindWanted(hwVSyncCount());
     CHECK(request == REWIND_CAPTURE);
     rewindServe(request);
     rewindSettle();
-    CHECK(run.lastCapture == 106);
+    CHECK(run.lastCapture == 107);
 
     hold.read = 0;
     harness.parsed = 0;

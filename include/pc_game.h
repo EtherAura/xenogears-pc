@@ -195,7 +195,8 @@ void pcFieldWideStripsRestore(void);
 void pcWideWorldmapSkyBand(s32 band, SVECTOR* v, POLY_G4* p);
 void pcWideWorldmapCloudBand(SVECTOR* v, POLY_FT4* left, POLY_FT4* right, OTag* ot);
 void pcWideWorldmapBillboards(void);
-void pcWideWorldmapClouds(void);
+void pcWideWorldmapClouds(int precise);
+void pcWorldmapCloudPrecision(const MATRIX* local, const MATRIX* projected, int cloud);
 void pcWideWorldmapGround(OTag* ot, VECTOR* pos);
 /* The ground's chunks (ground.c): one loaded; the first-person view's cells. */
 void pcWorldmapGroundChunk(s32 id, u32* base);

@@ -273,6 +273,7 @@ enum { GVK_LATE_LIST, GVK_LATE_BODY, GVK_LATE_SETS };
 ptrdiff_t gvkLateRead(int set, int wide, VRect r);
 /* The set's copies queued so far handed to the device now, without waiting. */
 void gvkLateSubmit(int set);
+int gvkLateReady(int set);
 const uint16_t* gvkLateWait(int set);
 /* Hand recorded work to the device without waiting. */
 void gvkSubmit(void);

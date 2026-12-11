@@ -91,6 +91,7 @@ extern VECTOR worldmapRadarPosition3;
 extern VECTOR worldmapRadarPosition;
 extern SVECTOR worldmapRotation; /* Noah: worldmapRotation? */
 extern s32 worldmapMatrixMode;
+extern s32 currentWorldmapMode;
 extern s32 worldmapCameraVar0;
 extern s32 worldmapGeometryOffsetY;
 extern s16 worldmapNumModels;
@@ -1462,6 +1463,8 @@ void RotMatrixX(s32 r, MATRIX* m);
  * t6-t9 throughout, hence the register variables (user decision). */
 void drawWorldmapClouds(void) {
     WorldmapCloudScratch* sp = (WorldmapCloudScratch*)PSX_SCRATCH(0x1F800000);
+    int precise = gtePrecisionEnabled() && pcWm60On() && currentWorldmapMode < 8 &&
+                  worldmapMatrixMode == 0 && !pcFirstPersonWanted();
     s32 i, j, k, l;
     WorldmapCloudPrim* prim;
     s32 uv;
@@ -1532,6 +1535,7 @@ void drawWorldmapClouds(void) {
         sp->m250_localMatrix.t[1] = worldmapCloudPositions[i].vy >> 12;
         sp->m250_localMatrix.t[2] = l;
         gte_CompMatrix(&worldmapMainMatrix2, &sp->m250_localMatrix, &sp->m270);
+        if (precise) pcWorldmapCloudPrecision(&sp->m250_localMatrix, &sp->m270, i);
         gte_SetRotMatrix(&sp->m270);
         gte_SetTransMatrix(&sp->m270);
         sp->m1F0_quad[0].vx = sp->m1F0_quad[0].vy = sp->m1F0_quad[0].vz = 0;
@@ -1738,8 +1742,9 @@ void drawWorldmapClouds(void) {
             }
         }
     }
+    if (precise) gtePrecisionViewOffset(NULL);
     /* The wide picture's margins (port/src/game/worldmap/wide.c). */
-    pcWideWorldmapClouds();
+    pcWideWorldmapClouds(precise);
 }
 
 

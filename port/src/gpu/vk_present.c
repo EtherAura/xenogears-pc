@@ -437,6 +437,7 @@ typedef struct {
     int32_t quarter;
     float whiteLevel;
     float highlightRange;
+    int32_t pq;
 } OutputConstants;
 
 static void recordOutputPass(VkCommandBuffer cmd, VkImageView target, VkDescriptorSet source,
@@ -495,13 +496,17 @@ static int presentCopyReady(const PresentCopy* p) {
 
 static int compactHdrPresentation(void);
 
+static int hdr10Format(VkFormat format) {
+    return format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || format == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
+}
+
 /* Let the scene take the spare pictures' memory while the budget is
  * tight, without touching queued work. A compact picture uses 4 bytes per pixel. */
 static int presentCopyBudget(int limit) {
     if (limit <= 2 || !vk.hdrActive || !vk.memoryBudget) return limit;
     uint64_t now = SDL_GetTicksNS();
     if (now >= copyPresent.budgetCheckNs) {
-        unsigned pixelBytes = compactHdrPresentation() ? 4 : 8;
+        unsigned pixelBytes = compactHdrPresentation() || hdr10Format(vk.swapchainFormat) ? 4 : 8;
         VkDeviceSize onePicture = (VkDeviceSize)vk.swapchainExtent.width * vk.swapchainExtent.height * pixelBytes;
         copyPresent.budgetCheckNs = now + UINT64_C(1000000000);
         int fill = deviceHeapPercent(onePicture);
@@ -935,11 +940,16 @@ int createSwapchain(void) {
         return 0;
     }
     VkSurfaceFormatKHR sdr = formats[0];
-    vk.hdrFormatAvailable = 0;
+    VkSurfaceFormatKHR scRgb = {0};
+    VkSurfaceFormatKHR hdr10 = {0};
     for (uint32_t i = 0; i < n; i++) {
         if (formats[i].format == VK_FORMAT_R16G16B16A16_SFLOAT &&
             formats[i].colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT) {
-            vk.hdrFormatAvailable = 1;
+            scRgb = formats[i];
+        }
+        if (hdr10.format == VK_FORMAT_UNDEFINED && formats[i].colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT &&
+            hdr10Format(formats[i].format)) {
+            hdr10 = formats[i];
         }
     }
     for (uint32_t i = 0; i < n; i++) {
@@ -952,9 +962,16 @@ int createSwapchain(void) {
     }
     if (sdr.format == VK_FORMAT_UNDEFINED) sdr.format = VK_FORMAT_B8G8R8A8_UNORM;
     free(formats);
+    vk.hdrFormatAvailable = scRgb.format != VK_FORMAT_UNDEFINED || hdr10.format != VK_FORMAT_UNDEFINED;
     int hdr = vk.hdrFormatAvailable && vk.hdrRequested && vk.hdrDisplayReady && !vk.hdrRejected;
-    VkSurfaceFormatKHR format = hdr ? (VkSurfaceFormatKHR){VK_FORMAT_R16G16B16A16_SFLOAT,
-                                                          VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT} : sdr;
+    /* At 4K an scRGB swapchain image occupies about 63 MiB. Prefer
+     * the advertised packed HDR10 format for large outputs so the
+     * active render targets can stay resident in device memory. */
+    VkDeviceSize scRgbPictureBytes = (VkDeviceSize)extent.width * extent.height * 8;
+    int preferHdr10 = hdr10.format != VK_FORMAT_UNDEFINED &&
+                      (scRgb.format == VK_FORMAT_UNDEFINED || scRgbPictureBytes >= (32u << 20));
+    VkSurfaceFormatKHR format = hdr ? (preferHdr10 ? hdr10 : scRgb) : sdr;
+    VkSurfaceFormatKHR otherHdr = preferHdr10 ? scRgb : hdr10;
 
     uint32_t images = caps.minImageCount + 1;
     if (images < 3) {
@@ -966,7 +983,7 @@ int createSwapchain(void) {
     /* A buffered 60 Hz HDR picture already waits in the worker's smaller
      * composition target. Under pressure keep only the surface's minimum
      * number of float swapchain images so the renderer can stay resident. */
-    VkDeviceSize hdrPictureBytes = (VkDeviceSize)extent.width * extent.height * 8;
+    VkDeviceSize hdrPictureBytes = preferHdr10 ? scRgbPictureBytes / 2 : scRgbPictureBytes;
     VkDeviceSize sceneReserve = (512u << 20) + hdrPictureBytes * images;
     if (hdr && vk.graphicsPresentQueue && !vk.rotate && (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
         interpolationSetting() && presentationRate() == 60 && hdrPictureBytes >= (32u << 20) &&
@@ -1018,6 +1035,15 @@ int createSwapchain(void) {
     VkSwapchainKHR swapchain;
     VkResult r = vkCreateSwapchainKHR(vk.device, &si, NULL, &swapchain);
     destroySwapchain();
+    if (hdr && otherHdr.format != VK_FORMAT_UNDEFINED && r != VK_SUCCESS &&
+        r != VK_ERROR_SURFACE_LOST_KHR && r != VK_ERROR_DEVICE_LOST) {
+        gpuWarnOnce("alternate hdr swapchain", "vulkan: HDR swapchain rejected (%d); trying the other HDR format", (int)r);
+        format = otherHdr;
+        si.imageFormat = format.format;
+        si.imageColorSpace = format.colorSpace;
+        si.oldSwapchain = VK_NULL_HANDLE;
+        r = vkCreateSwapchainKHR(vk.device, &si, NULL, &swapchain);
+    }
     if (hdr && r != VK_SUCCESS && r != VK_ERROR_SURFACE_LOST_KHR && r != VK_ERROR_DEVICE_LOST) {
         gpuWarnOnce("hdr swapchain", "vulkan: HDR swapchain rejected (%d); falling back to SDR", (int)r);
         hdr = 0;
@@ -1082,7 +1108,8 @@ int createSwapchain(void) {
         vk.presentFormat = composeFormat;
     }
     vk.swapchainFormat = format.format;
-    if (hdr) gpuLog("vulkan: HDR output (linear scRGB), paper white %.1f nits, display peak %.1f nits, highlights %d%%",
+    if (hdr) gpuLog("vulkan: HDR output (%s), paper white %.1f nits, display peak %.1f nits, highlights %d%%",
+                    format.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10 PQ" : "linear scRGB",
                     hdrGameWhite() * 80.0f, vk.hdrWhiteLevel * vk.hdrHeadroom * 80.0f, gpuHdrHighlightStrength());
     else if (gpuHdrRequested()) gpuLog("vulkan: HDR requested; using SDR output");
     else if (vk.hdrActive) gpuLog("vulkan: SDR output");
@@ -1622,11 +1649,15 @@ static void ensureRotation(int w, int h, VkFormat format) {
 }
 
 static void ensureHdrPipeline(void) {
-    if (vk.hdrPipeline != VK_NULL_HANDLE) return;
+    if (vk.hdrPipeline != VK_NULL_HANDLE) {
+        if (vk.hdrPipelineFormat == vk.swapchainFormat) return;
+        vkDestroyPipeline(vk.device, vk.hdrPipeline, NULL);
+    }
     VkPipelineLayout keep = vk.pipelineLayout;
     vk.pipelineLayout = vk.rotLayout;
     vk.hdrPipeline = createPipeline(presentVertSpv, sizeof(presentVertSpv), rotateFragSpv, sizeof(rotateFragSpv), 0,
-                                    VK_FORMAT_R16G16B16A16_SFLOAT);
+                                    vk.swapchainFormat);
+    vk.hdrPipelineFormat = vk.swapchainFormat;
     vk.pipelineLayout = keep;
 }
 
@@ -1638,7 +1669,8 @@ static void rotationTargetBarrier(VkCommandBuffer cmd) {
 }
 
 static OutputConstants outputConstants(int hdr, int highlights) {
-    OutputConstants output = {vk.rotate, hdr ? hdrGameWhite() : 0.0f, 0.0f};
+    OutputConstants output = {vk.rotate, hdr ? hdrGameWhite() : 0.0f, 0.0f,
+                              hdr && hdr10Format(vk.swapchainFormat)};
     if (highlights) {
         float ratio = vk.hdrWhiteLevel * vk.hdrHeadroom / output.whiteLevel;
         output.highlightRange = (fminf(ratio, 4.0f) - 1.0f) * (gpuHdrHighlightStrength() / 100.0f);
@@ -2042,8 +2074,8 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
         vk.testLeakAt = vk.testLeakEvery != 0 ? vblank + vk.testLeakEvery : 0;
         testLeakImages(vblank);
     }
-    /* HDR uses twice the bytes per picture. Three slots still let one
-     * picture render and one copy while a third waits for the compositor. */
+    /* Three HDR slots let one picture render and one copy while a third
+     * waits for the compositor. */
     int copySlots = vk.hdrActive ? 3 : PRESENT_COPY_SLOTS;
     PresentCopy* copy = copyWanted ? presentCopySlot(fifoFallback ? 2 : copySlots) : NULL;
     if (copyWanted && !copy && !kind && !menu && !dump && compactHdrPresentation() &&

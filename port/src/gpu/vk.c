@@ -7891,6 +7891,16 @@ void gvkLateSubmit(int set) {
     submitFrame(NULL, NULL);
 }
 
+int gvkLateReady(int set) {
+    const LateSet* late = &lateSets[set];
+    if (!late->queued) return 1;
+    const FrameCtx* f = &vk.frames[late->frame];
+    if (f->uses != late->use) return 1; /* the fence was waited for before reuse */
+    if (f->recording) return 0;
+    /* A device error goes through gvkLateWait's normal error handling. */
+    return !f->submitted || vkGetFenceStatus(vk.device, f->fence) != VK_NOT_READY;
+}
+
 const uint16_t* gvkLateWait(int set) {
     LateSet* late = &lateSets[set];
     if (late->queued) {

@@ -550,7 +550,7 @@ typedef struct {
     VkDeviceMemory rotMemory;
     VkImageView rotView;
     int rotW, rotH;
-    VkFormat rotFormat, rotPipelineFormat;
+    VkFormat rotFormat, rotPipelineFormat, hdrPipelineFormat;
     VkSampler rotSampler;
     VkDescriptorSetLayout rotSetLayout;
     VkPipelineLayout rotLayout;

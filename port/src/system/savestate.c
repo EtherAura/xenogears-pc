@@ -455,6 +455,10 @@ void stateLateBodyFinish(void) {
     lateBodyOwed = 0;
 }
 
+int stateLateReady(void) {
+    return gvkLateReady(GVK_LATE_LIST) && gvkLateReady(GVK_LATE_BODY);
+}
+
 void stateLateFinish(void) {
     lateFinishList();
     stateLateBodyFinish();
@@ -1127,7 +1131,10 @@ int stateListChunks(const StateChunkRef** chunks, int* count, int late) {
     listing.late = late;
     gp0StateFlush();
     walk(&listing);
-    if (late) gvkLateSubmit(GVK_LATE_LIST); /* the device's copies start now, not with the frame's drawing */
+    /* Scripted capture may need the pixels at its very next park. During
+     * play, carry the copies in the frame's submission and defer a capture
+     * if the previous one is still in flight. */
+    if (late && hwSteppedClock()) gvkLateSubmit(GVK_LATE_LIST);
     if (listing.failed) {
         fprintf(stderr, "state: a capture's chunk list failed: %s\n", listing.why);
         lateDrop(GVK_LATE_LIST);

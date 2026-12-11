@@ -52,6 +52,7 @@ uint8_t* stateCapture(size_t* size, uint32_t flags);
 int stateCaptureLate(uint8_t** body, size_t* cap, size_t* size, int wideFull, char* why, size_t whySize);
 int stateLateBodyOwed(void);
 void stateLateBodyFinish(void);
+int stateLateReady(void);
 /* stateCapture, leaving the captures still owed their device pixels (the anchor, a rewind capture)
  * as they are: the checks' second capture at the same park (XG_TEST_STATE_ANCHOR_CHECK,
  * XG_TEST_REWIND_CHECK), beside what a run without the check has in flight there. Only in a build

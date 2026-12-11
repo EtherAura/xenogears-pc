@@ -1228,6 +1228,10 @@ static void capture(void) {
         }
         return;
     }
+    /* A busy GPU can still owe the previous capture its pixels. Leave that
+     * capture intact and retry at the next park, just as with a busy pack
+     * worker. Scripted runs keep their deterministic capture cadence. */
+    if (!hwSteppedClock() && !stateLateReady()) return;
     settlePixels(1);
 #if XG_TEST_HOOKS
     if (checkOn()) truthTake(&check.pend);

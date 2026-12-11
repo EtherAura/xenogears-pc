@@ -1649,7 +1649,7 @@ void drawWorldmapClouds(void) {
     }
 #ifdef PLATFORM_PC
     /* The wide picture's margins (port/src/game/worldmap/wide.c). */
-    pcWideWorldmapClouds();
+    pcWideWorldmapClouds(0);
 #endif
 }
 
