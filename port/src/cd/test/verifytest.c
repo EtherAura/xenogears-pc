@@ -219,6 +219,41 @@ int main(int argc, char** argv) {
     fprintf(f, "FILE \"us1.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:99:00\n");
     CHECK(fclose(f) == 0);
     CHECK(!cdVerifyImage(cue, &info[0], why, sizeof why) && strstr(why, "bad INDEX"));
+    /* A bad PREGAP or POSTGAP, or one before any TRACK, names the sheet's line. */
+    f = fopen(cue, "wb"); CHECK(f != NULL);
+    fprintf(f, "FILE \"us1.bin\" BINARY\nTRACK 01 MODE2/2352\nPREGAP 00:99:00\nINDEX 01 00:00:00\n");
+    CHECK(fclose(f) == 0);
+    CHECK(!cdVerifyImage(cue, &info[0], why, sizeof why) && strstr(why, "bad PREGAP") && strstr(why, "bad.cue:3:"));
+    f = fopen(cue, "wb"); CHECK(f != NULL);
+    fprintf(f, "FILE \"us1.bin\" BINARY\nTRACK 01 MODE2/2352\nPOSTGAP xx\nINDEX 01 00:00:00\n");
+    CHECK(fclose(f) == 0);
+    CHECK(!cdVerifyImage(cue, &info[0], why, sizeof why) && strstr(why, "bad POSTGAP") && strstr(why, "bad.cue:3:"));
+    f = fopen(cue, "wb"); CHECK(f != NULL);
+    fprintf(f, "FILE \"us1.bin\" BINARY\nREM before any track\nPREGAP 00:00:02\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n");
+    CHECK(fclose(f) == 0);
+    CHECK(discOpen(cue) == NULL && strstr(discLastError(), "bad PREGAP") && strstr(discLastError(), "bad.cue:3:"));
+    /* Sheets the parser refuses, over one 301056-byte file: 128 raw sectors or 147 cooked ones. */
+    char mixed[1024];
+    snprintf(mixed, sizeof mixed, "%s/mixed.bin", dir);
+    f = fopen(mixed, "wb");
+    static const uint8_t zeros[2352];
+    int wrote = f != NULL;
+    for (int i = 0; wrote && i < 128; i++) wrote = fwrite(zeros, 1, sizeof zeros, f) == sizeof zeros;
+    CHECK(f && fclose(f) == 0 && wrote);
+    static const char* const refused[][2] = {
+        {"FILE \"mixed.bin\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n", "only BINARY files"},
+        {"TRACK 01 MODE2/2352\nFILE \"mixed.bin\" BINARY\nINDEX 01 00:00:00\n", "bad TRACK"},
+        {"FILE \"mixed.bin\" BINARY\nTRACK 01 MODE1/2340\nINDEX 01 00:00:00\n", "track type MODE1/2340 not supported"},
+        {"FILE \"mixed.bin\" BINARY\nTRACK 01 CDG\nINDEX 01 00:00:00\n", "track type CDG not supported"},
+        {"FILE \"mixed.bin\" BINARY\n", "has no tracks"},
+        {"FILE \"mixed.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 00 00:00:00\n", "track 1 has no INDEX 01"},
+        {"FILE \"mixed.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\nTRACK 02 MODE1/2048\nINDEX 01 00:01:00\n",
+         "holds tracks of 2352- and 2048-byte sectors"}};
+    for (size_t k = 0; k < sizeof refused / sizeof refused[0]; k++) {
+        f = fopen(cue, "wb"); CHECK(f != NULL);
+        CHECK(f && fprintf(f, "%s", refused[k][0]) > 0 && fclose(f) == 0);
+        CHECK(discOpen(cue) == NULL && strstr(discLastError(), refused[k][1]));
+    }
     fixture(1, 0);
     image[23 * 2352 + 15] = 1;
     CHECK(save(bad));

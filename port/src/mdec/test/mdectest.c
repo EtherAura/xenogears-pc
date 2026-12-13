@@ -1,5 +1,6 @@
 /*
- * The MDEC decoder (port/src/mdec/mdec.c) against measured outputs.
+ * The MDEC decoder (port/src/mdec/mdec.c) against measured outputs, and the
+ * bitstream decoder (vlc.c) on BS frames the test writes from psx-spx.
  *
  *   mdectest                                   synthetic cases
  *   mdectest US1.cue US2.cue JP1.cue JP2.cue   and eight retail movie frames
@@ -381,6 +382,191 @@ static void testRandom(void) {
     }
 }
 
+/* ---- the bitstream decoder (vlc.c) on frames written here ---- */
+
+/* A BS frame (psx-spx "CDROM File Video Streaming Frame (Sony)" and "BS
+ * Compression"): four header halfwords (the MDEC(1) command's two halves,
+ * q_scale, version), then the bits, first bit in bit 15 of each halfword. The
+ * codes below are written from psx-spx's code lists, one at a time; the
+ * expected run-length halfwords are worked out by hand from the same pages. */
+static uint32_t bsWords[256];
+static uint16_t* const bs = (uint16_t*)bsWords;
+static int bsBits; /* bits written after the header */
+
+static void bsStart(uint16_t cmd0, uint16_t cmd1, uint16_t q, uint16_t version) {
+    memset(bsWords, 0, sizeof(bsWords)); /* zeros pad the end: the decoder reads ahead */
+    bs[0] = cmd0;
+    bs[1] = cmd1;
+    bs[2] = q;
+    bs[3] = version;
+    bsBits = 0;
+}
+
+/* `n` bits of `v`, most significant first. */
+static void bsPut(int n, uint32_t v) {
+    for (int i = n - 1; i >= 0; i--) {
+        if ((v >> i) & 1) {
+            bs[4 + bsBits / 16] |= (uint16_t)(0x8000 >> (bsBits % 16));
+        }
+        bsBits++;
+    }
+}
+
+/* A code given as a string of 0s and 1s (spaces ignored), as psx-spx lists it. */
+static void bsCode(const char* s) {
+    for (; *s; s++) {
+        if (*s != ' ') {
+            bsPut(1, *s == '1');
+        }
+    }
+}
+
+static uint32_t rlWords[512];
+
+/* Decodes the frame written and compares every halfword up to the frame's
+ * end with `expect` (the 65 FE00h end halfwords not included: checked here). */
+static void bsCheck(const char* name, const uint16_t* expect, int n) {
+    VlcState vs;
+    const uint16_t* rl = (const uint16_t*)rlWords;
+    memset(rlWords, 0x55, sizeof(rlWords));
+    EXPECT(vlcDecode(&vs, 0xFFFFFF, bsWords, rlWords, vlcBuiltinTable()) == 0);
+    int got = (int)(vs.dst - (u16*)rlWords);
+    EXPECTF(got == n + 65, "%s: %d halfwords, expected %d", name, got, n + 65);
+    EXPECTF(rl[0] == expect[0] && rl[1] == expect[1], "%s: command %04X %04X", name, rl[0], rl[1]);
+    int bad = -1;
+    for (int i = 2; i < n && bad < 0; i++) {
+        if (rl[i] != expect[i]) {
+            bad = i;
+        }
+    }
+    EXPECTF(bad < 0, "%s: halfword %d is %04X, expected %04X", name, bad, bad < 0 ? 0 : rl[bad],
+            bad < 0 ? 0 : expect[bad]);
+    int tail = 1;
+    for (int i = n; i < n + 65; i++) {
+        tail &= rl[i] == 0xFE00;
+    }
+    EXPECTF(tail, "%s: not 65 FE00h at the end", name);
+}
+
+/* Every DC halfword (the first of the frame's blocks, each after an FE00h)
+ * carries q_scale in its top six bits. */
+static void dcQuant(const uint16_t* expect, int n, int q) {
+    int ok = 1, blocks = 0;
+    for (int i = 2; i < n; i++) {
+        if (i == 2 || expect[i - 1] == 0xFE00) {
+            ok &= expect[i] >> 10 == q && ((const uint16_t*)rlWords)[i] >> 10 == q;
+            blocks++;
+        }
+    }
+    EXPECT(ok && blocks > 0);
+}
+
+static void testVlcV2(void) {
+    /* Version 2, q_scale 5: raw 10-bit DCs, then the AC codes (psx-spx "BS
+     * Compression AC Values", as run/level; s is the sign, 1 negative). */
+    bsStart(0x0123, 0x3800, 5, 2);
+    /* Three short codes in one 13-bit lookup (3 + 4 + 5 bits): 11s 0/1,
+     * 011s 1/1 negative, 0100s 0/2; then 10, the end of block. */
+    bsPut(10, 0x055);
+    bsCode("11 0");
+    bsCode("011 1");
+    bsCode("0100 0");
+    bsCode("10");
+    /* Two codes and the end of block in one lookup. */
+    bsPut(10, 0x100);
+    bsCode("11 0");
+    bsCode("011 0");
+    bsCode("10");
+    /* One code, then the end of block as the second of the lookup. */
+    bsPut(10, 0x2AA);
+    bsCode("11 1");
+    bsCode("10");
+    /* Codes after eight zeros (the second lookup): 0000 0000 1011 1s 0/15,
+     * 0000 0000 0111 11s 0/16 negative, 0000 0000 0001 0000s 1/18; and
+     * 0000 0001 0000s 0/11, seven zeros, still one lookup. */
+    bsPut(10, 0x3FE);
+    bsCode("0000 0000 1011 1 0");
+    bsCode("0000 0000 0111 11 1");
+    bsCode("0000 0000 0001 0000 0");
+    bsCode("0000 0001 0000 0");
+    bsCode("10");
+    /* Escapes, 000001 and 16 raw bits (run << 10 | level): the second code of
+     * a lookup, then the first; then 0101s 2/1. */
+    bsPut(10, 0x000);
+    bsCode("11 0");
+    bsCode("000001");
+    bsPut(16, 0x0EA5);
+    bsCode("000001");
+    bsPut(16, 0x2C07);
+    bsCode("0101 0");
+    bsCode("10");
+    /* A DC of 1FFh ends the frame. */
+    bsPut(10, 0x1FF);
+    static const uint16_t expect[] = {
+        0x0123, 0x3800,
+        0x1455, 0x0001, 0x07FF, 0x0002, 0xFE00,
+        0x1500, 0x0001, 0x0401, 0xFE00,
+        0x16AA, 0x03FF, 0xFE00,
+        0x17FE, 0x000F, 0x03F0, 0x0412, 0x000B, 0xFE00,
+        0x1400, 0x0001, 0x0EA5, 0x2C07, 0x0801, 0xFE00,
+    };
+    int n = (int)(sizeof(expect) / sizeof(expect[0]));
+    bsCheck("v2", expect, n);
+    dcQuant(expect, n, 5);
+}
+
+static void testVlcV3(void) {
+    /* Version 3, q_scale 3: Huffman DCs (psx-spx "BS Compression DC Values"),
+     * a size code and that many bits of a difference to the previous DC of
+     * the same kind (Cr, Cb, or any Y); a leading 0 bit means negative, the
+     * bits minus 2^size - 1. The run-length DC is the sum times 4, 10 bits.
+     *   luma:   100 0, 00 1, 01 2, 101 3, 110 4, 1110 5, 11110 6, 111110 7,
+     *           1111110 8
+     *   chroma: 00 0, 01 1, 10 2, 110 3, 1110 4, 11110 5, 111110 6,
+     *           1111110 7, 11111110 8 */
+    bsStart(0x0456, 0x3800, 3, 3);
+    /* Macroblock 1: Cr +5, Cb -3, Y +100 (with 11s 0/1), +0, -1, +2. */
+    bsCode("110 101");
+    bsCode("10");
+    bsCode("10 00");
+    bsCode("10");
+    bsCode("111110 1100100");
+    bsCode("11 0");
+    bsCode("10");
+    bsCode("100");
+    bsCode("10");
+    bsCode("00 0");
+    bsCode("10");
+    bsCode("01 10");
+    bsCode("10");
+    /* Macroblock 2, the predictors carried over: Cr -6, Cb +1, Y -100,
+     * +200, -255, +17. */
+    bsCode("110 001");
+    bsCode("10");
+    bsCode("01 1");
+    bsCode("10");
+    bsCode("111110 0011011");
+    bsCode("10");
+    bsCode("1111110 11001000");
+    bsCode("10");
+    bsCode("1111110 00000000");
+    bsCode("10");
+    bsCode("1110 10001");
+    bsCode("10");
+    /* Ten ones end the frame. */
+    bsCode("1111111111");
+    static const uint16_t expect[] = {
+        0x0456, 0x3800,
+        /* Cr 5, Cb -3, Y 100, 100, 99, 101 (times 4) */
+        0x0C14, 0xFE00, 0x0FF4, 0xFE00, 0x0D90, 0x0001, 0xFE00, 0x0D90, 0xFE00, 0x0D8C, 0xFE00, 0x0D94, 0xFE00,
+        /* Cr -1, Cb -2, Y 1, 201, -54, -37 */
+        0x0FFC, 0xFE00, 0x0FF8, 0xFE00, 0x0C04, 0xFE00, 0x0F24, 0xFE00, 0x0F28, 0xFE00, 0x0F6C, 0xFE00,
+    };
+    int n = (int)(sizeof(expect) / sizeof(expect[0]));
+    bsCheck("v3", expect, n);
+    dcQuant(expect, n, 3);
+}
+
 /* ---- retail frames ---- */
 
 /* The .bin a .cue names (a Redump single-track image). */
@@ -508,6 +694,8 @@ int main(int argc, char** argv) {
     testFormats();
     testFraming();
     testRandom();
+    testVlcV2();
+    testVlcV3();
     int retail = argc == 5 && testRetail(argv + 1);
     printf("mdectest: %d checks, %d failed%s\n", checks, failures, retail ? " (with retail frames)" : "");
     return failures != 0;

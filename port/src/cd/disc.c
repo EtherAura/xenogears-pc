@@ -379,6 +379,7 @@ static int parseCue(CdDisc* disc, const char* cuePath) {
         } else if (strcmp(cmd, "PREGAP") == 0) {
             int len = parseMsf(nextToken(&cursor));
             if (track == NULL || len < 0) {
+                imageError("cd: %s:%d: bad PREGAP\n", cuePath, lineNo);
                 ok = 0;
                 break;
             }
@@ -386,6 +387,7 @@ static int parseCue(CdDisc* disc, const char* cuePath) {
         } else if (strcmp(cmd, "POSTGAP") == 0) {
             int len = parseMsf(nextToken(&cursor));
             if (track == NULL || len < 0) {
+                imageError("cd: %s:%d: bad POSTGAP\n", cuePath, lineNo);
                 ok = 0;
                 break;
             }
