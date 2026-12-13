@@ -11,6 +11,7 @@
 #include "main/game_state.h"
 #include "main/dialog.h"
 #ifdef PLATFORM_PC
+#include "pc_gametext.h"
 #include "pc_gameplay.h"
 #endif
 
@@ -969,7 +970,11 @@ s32 showShopBuyItemInfo(s32 row, s32 top, u8* rowFlags) {
         break;
     case 2:
         gMenuContext->m450_shop->m4430_label.m7E_stringWidth =
+#ifdef PLATFORM_PC
+            renderString(pcGameTextItemDescription(gMenuContext->m450_shop->m4630_textBundles[0], id, 42), image, 0x39, 0);
+#else
             renderString(getDialogParamPointer(gMenuContext->m450_shop->m4630_textBundles[0], id), image, 0x39, 0);
+#endif
         price = gMenuContext->m330_itemData->m1C_usableItems[id].m2_price;
         break;
     }

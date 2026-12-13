@@ -10,6 +10,7 @@
 #include "pollhost.h"
 #include "main/game_state.h"
 #include "main/dialog.h"
+#include "pc_gametext.h"
 #ifdef PLATFORM_PC
 #include "pc_gameplay.h"
 #endif
@@ -955,7 +956,7 @@ s32 showShopBuyItemInfo(s32 row, s32 top, u8* rowFlags) {
         break;
     case 2:
         gMenuContext->m450_shop->m4430_label.m7E_stringWidth =
-            renderString(getDialogParamPointer(gMenuContext->m450_shop->m4630_textBundles[0], id), image, 0x39, 0);
+            renderString(pcGameTextItemDescription(gMenuContext->m450_shop->m4630_textBundles[0], id, 42), image, 0x39, 0);
         price = gMenuContext->m330_itemData->m1C_usableItems[id].m2_price;
         break;
     }

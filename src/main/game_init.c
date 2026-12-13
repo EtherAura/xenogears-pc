@@ -15,6 +15,8 @@
 #include "main/debug_font.h"
 #ifdef PLATFORM_PC
 #include "pc_arena.h"
+
+extern u8 menuReturnState0;
 #endif
 
 /* debugMenuNames[7] ("Normal Menu", "Member Change", ...), in .data */
@@ -518,6 +520,15 @@ dispatch:
     case 2:
     case 6:
         menu2_loadGame_entryPoint();
+#ifdef PLATFORM_PC
+        /* A world-map save loaded from the debug picker must boot the map
+         * directly. The normal title flow returns to the field to continue. */
+        if (useDebugMenuList != 0 && menuToEnter == 2 && menuReturnState0 == 2 &&
+            (gameState.m231A_fieldID & 0x3FFF) >= 0x400) {
+            setGameMode(3);
+            break;
+        }
+#endif
         setGameMode(1);
         break;
     case 5:

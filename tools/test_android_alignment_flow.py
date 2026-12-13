@@ -126,10 +126,18 @@ def run_bash(script: str, *args: str, cwd: Path = ROOT, **env: str) -> subproces
                           capture_output=True, text=True, timeout=TIMEOUT)
 
 
-class Wiring(unittest.TestCase):
-    """The script as it stands, and narrow mutations of it that a check must catch."""
+class BuilderSource(unittest.TestCase):
+    """Discovery uses the checked-in builder. The standalone runner can select a fixture."""
 
-    text = ""
+    script = SCRIPT
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = cls.script.read_text()
+
+
+class Wiring(BuilderSource):
+    """The script as it stands, and narrow mutations of it that a check must catch."""
 
     def test_wiring(self):
         self.assertEqual(verify_wiring(self.text), [])
@@ -208,8 +216,8 @@ class ArgumentParsing(unittest.TestCase):
 
 class NativeAudits(unittest.TestCase):
     def test_parallel_distribution_audits_gate_all_game_staging(self):
-        for failure in ("", "payload", "schema"):
-            with self.subTest(failure=failure), tempfile.TemporaryDirectory(prefix="xg-android-audits-") as tmp:
+        for mode, failure in (("--release", ""), ("--release", "payload"), ("--release", "schema"), ("--gpu-tests", "")):
+            with self.subTest(mode=mode, failure=failure), tempfile.TemporaryDirectory(prefix="xg-android-audits-") as tmp:
                 root = Path(tmp)
 
                 def put(name, text="", executable=False):
@@ -234,10 +242,24 @@ class NativeAudits(unittest.TestCase):
                 put("bin/cmake", """\
 #!/bin/sh
 set -eu
-[ "$1" = --build ] || exit 0
-region=${2##*-}
-mkdir -p "$2"
-touch "$2/libxenogears-$region.so" "$2/libxenogears-$region.xgschema" "$2/libxgloader.so"
+if [ "$1" != --build ]; then
+    while [ "$1" != -B ]; do shift; done
+    mkdir -p "$2"
+    echo "$@" > "$2/options"
+    exit 0
+fi
+build=$2
+shift 3
+if [ "$1" = xenogears_game ]; then
+    grep -q -- '-DXG_DIST=ON' "$build/options"
+    region=${build##*-}
+    touch "$build/libxenogears-$region.so" "$build/libxenogears-$region.xgschema" "$build/libxgloader.so"
+else
+    test ! -f "$build/libxgloader.so"
+    grep -q -- '-DXG_DIST=OFF' "$build/options"
+    grep -q -- '-DXG_TEST_HOOKS=ON' "$build/options"
+    for test in "$@"; do touch "$build/$test"; done
+fi
 """, executable=True)
                 put("tools/payloadcheck.py", """\
 import os
@@ -274,10 +296,12 @@ if region == "jp" and os.environ["FIXTURE_FAILURE"] == "schema":
                        "XG_ANDROID_OUT": str(root / "build/android"), "XG_YIELD_JOBS": "2",
                        "FIXTURE_FAILURE": failure}
                 result = subprocess.run(
-                    ["bash", str(builder), "--release", "--native-only", "--abi", "x86_64", "--engine", "original"],
+                    ["bash", str(builder), mode, "--native-only", "--abi", "x86_64", "--engine", "original"],
                     cwd=root, env=env, capture_output=True, text=True, timeout=30,
                 )
                 self.assertEqual(result.returncode, bool(failure), result.stdout + result.stderr)
+                gpu_test = root / "build/android/jniLibs/x86_64/libxgtest_gputest.so"
+                self.assertEqual(gpu_test.exists(), mode == "--gpu-tests")
                 self.assertTrue((root / "schema-us").exists())
                 self.assertEqual((root / "schema-jp").exists(), failure != "payload")
                 if failure:
@@ -289,13 +313,12 @@ if region == "jp" and os.environ["FIXTURE_FAILURE"] == "schema":
                     self.assertEqual(schema.exists(), not failure)
 
 
-class Snippets(unittest.TestCase):
+class Snippets(BuilderSource):
     """The wiring's own lines, run by bash on fixture APKs (labelled so in their names)."""
-
-    text = ""
 
     @classmethod
     def setUpClass(cls):
+        super().setUpClass()
         missing = [n for n, v in (("clang", base.CLANG), ("ld.lld", base.LLD), ("llvm-readelf", base.READELF)) if not v]
         if missing:
             raise RuntimeError(f"{', '.join(missing)} not found: no linked fixture, so no result (not a pass)")
@@ -424,9 +447,8 @@ def main() -> int:
     ap.add_argument("--script", type=Path, default=SCRIPT,
                     help="source for alignment wiring checks and snippet runs (parser uses the checked-in builder)")
     args, rest = ap.parse_known_args()
-    text = args.script.read_text()
     print(f"[{args.ver}] {args.script}: alignment wiring, fixture APKs only (no Android build)")
-    Wiring.text = Snippets.text = text
+    BuilderSource.script = args.script
     prog = unittest.main(argv=[sys.argv[0], *rest], exit=False)
     return 0 if prog.result.wasSuccessful() else 1
 

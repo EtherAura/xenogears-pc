@@ -22,6 +22,7 @@
 #include "pc_speedup.h"
 #include "pc_host.h"
 #include "pc_game.h"
+#include "pc_interpolation.h"
 
 extern s32 g_frameOddOrEven;
 extern u8* currentModelInstanceDrawPrims;
@@ -175,11 +176,20 @@ typedef struct {
     s16 at2;
     s16 scale2;
     s16 under;
+    u16 texFlags;
 } WideMirror;
 
 static const WideMirror wideMirrors[] = {
-    { 83, 0, 2, 72, -1, 0, 4096, 0 },
-    { 83, 0, 2, 72, 1, 0, 85 * 4096 / 1296, 1 },
+    { 83, 0, 2, 72, -1, 0, 4096, 0, 0 },
+    { 83, 0, 2, 72, 1, 0, 85 * 4096 / 1296, 1, 0 },
+    /* Field 4 (Lahan Village night overview painting, 640x480 at x in [-720, 720]):
+     * mirrored left and right wings extend the painting to x in [-1080, 1080]
+     * (160 native pixels per side -> 960x480), covering 16:9 without the initial
+     * coverPainting zoom crop. Tagged PC_WIDE_TEX_L / PC_WIDE_TEX_R so texture
+     * packs can supply true outpainted .wideL.png / .wideR.png side wings,
+     * falling back seamlessly to mirrored edge art when absent. */
+    { 4, 0, 0, -720, -1, 0, 4096, 0, PC_WIDE_TEX_L },
+    { 4, 0, 0, 720, -1, 0, 4096, 0, PC_WIDE_TEX_R },
 };
 #define WIDE_MIRRORS ((s32)(sizeof(wideMirrors) / sizeof(wideMirrors[0])))
 
@@ -245,9 +255,11 @@ void pcFieldWideMirror(sFieldEntitySub0* sub, MATRIX* proj, OTag* ot, OTag* unde
         __builtin_memcpy(prims, sub->m8_primBuffers[g_frameOddOrEven], size);
         gte_SetRotMatrix(&m);
         gte_SetTransMatrix(&m);
-        pcWideOnlyScope = 1;
+        pcWideOnlyScope = PC_WIDE_ONLY | w->texFlags;
         pcMirrorScope = w->axis2 < 0; /* mirrored once the faces wind the other way round; twice, as they did */
+        pcInterpolationObject(w, sub->m4_pModelBlock);
         submitModelForRendering(sub->m4_pModelBlock, prims, w->under ? under : ot, sub->m12_renderMode);
+        pcInterpolationObject(0, 0);
         pcMirrorScope = 0;
         pcWideOnlyScope = 0;
         currentModelInstanceDrawPrims = drawPrims;

@@ -45,7 +45,11 @@ static int listing(Listing* l) {
     memset(l, 0, sizeof *l);
     l->chosen = MOST;
     VkPhysicalDevice pds[MOST];
-    l->count = MOST;
+    /* As in createDevice, ask for the device count first. Some Android
+     * loaders crashed when given the whole array for a single device. */
+    CHECK(vkEnumeratePhysicalDevices(vk.instance, &l->count, NULL) == VK_SUCCESS);
+    CHECK(l->count != 0);
+    if (l->count > MOST) l->count = MOST;
     VkResult r = vkEnumeratePhysicalDevices(vk.instance, &l->count, pds);
     CHECK(r == VK_SUCCESS || r == VK_INCOMPLETE);
     for (uint32_t i = 0; i < l->count; i++) {

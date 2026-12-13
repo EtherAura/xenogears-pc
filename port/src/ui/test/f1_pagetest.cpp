@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -244,6 +245,18 @@ void checkLegendAndHelp() {
           !chooseOnly[3].text[0] && !chooseOnly[4].text[0] && !chooseOnly[5].text[0],
           "variant 4 should contain only choose");
     check(chooseOnly[0].offset == 0, "variant 4 should place choose at offset zero");
+
+    menu::SettingsLegend legendWithoutPaging("Enter", "Esc", "Arrows", "L1/R1", "Backspace", false, actions);
+    check(legendWithoutPaging.fit(640) == 0, "wide footer without paging should use the full variant");
+    const auto& full = legendWithoutPaging.variants[0];
+    check(std::strcmp(full[0].text, "Enter: choose") == 0, "footer without paging lacks the choose shortcut");
+    check(std::strcmp(full[1].text, "Esc: back") == 0, "footer without paging lacks the back shortcut");
+    check(std::strcmp(full[2].text, "Arrows: move") == 0, "footer without paging lacks the move shortcut");
+    check(std::strcmp(full[3].text, "L1/R1: section") == 0, "footer without paging lacks the section shortcut");
+    check(std::strcmp(full[4].text, "Backspace: reset") == 0, "footer without paging lacks the reset shortcut");
+    for (const auto& parts : legendWithoutPaging.variants) {
+        check(!parts[5].text[0], "disabled paging should leave the paging part empty in every variant");
+    }
 
     std::string help = "A described, unchanged setting.";
     menu::appendSettingsPagingHelp(help, false, actions[5]);

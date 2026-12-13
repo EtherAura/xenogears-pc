@@ -164,7 +164,12 @@
 #               a build that does not link fails both
 #   payload-android  the payload gate on each Android game library built in
 #               build/android (tools/build_android.sh), up to XG_YIELD_JOBS
-#               independent libraries at once; skipped when none is
+#               independent libraries at once; skipped when none is built
+#   android-compile  opt-in native Android build for x86_64 (US, both engines
+#               and the loader, with the release updater). Select with --only
+#               or require the gate by name. Uses tools/build_android.sh
+#               --native-only and writes to build/gates-android. A missing
+#               NDK skips the gate unless it is required.
 #   beetle-capture frame-boundary capture regressions, without a core or discs
 #   retail-heap retail heap address-model and read-only inspection regressions
 #   interpolation-coverage sampled motion evidence and honest coverage reports
@@ -821,6 +826,25 @@ if [ "$TESTS" = 1 ] && want state-untyped; then
         gate state-untyped "$PY" tools/state_untyped.py "${untyped_builds[@]}" "${untyped_sample[@]}" \
             --work "$untyped_work" --report "$OUT/state-untyped.json"
     fi
+fi
+
+# Keep the native compile opt-in so desktop checks need no Android SDK.
+android_compile() {
+    local build="$ROOT/build/gates-android"
+    local sdk="${ANDROID_HOME:-$HOME/Android/sdk}"
+    local ndk_version="${XG_NDK_VERSION:-29.0.14206865}"
+    if [ ! -f "$sdk/ndk/$ndk_version/build/cmake/android.toolchain.cmake" ]; then
+        echo "android-compile: skipped: NDK $ndk_version toolchain missing under ANDROID_HOME (default: ~/Android/sdk)"
+        return 0
+    fi
+    "$PY" tools/pc_sources.py || return
+    XG_ANDROID_OUT="$build" locked "$build" tools/yield.sh bash tools/build_android.sh \
+        --native-only --abi x86_64 --region us --updater || return
+    echo "android-compile: x86_64 US game libraries and loader built"
+}
+
+if want android-compile && { [ -n "$ONLY" ] || [[ " $REQUIRE " == *" android-compile "* ]]; }; then
+    gate android-compile android_compile
 fi
 
 # The Android game libraries (tools/build_android.sh), when built in this tree: what an APK

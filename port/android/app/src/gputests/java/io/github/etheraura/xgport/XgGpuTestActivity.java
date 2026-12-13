@@ -149,6 +149,11 @@ public class XgGpuTestActivity extends Activity {
         env.put("SDL_APP_NAME", "xgtest");
         env.put("SDL_APP_ID", "xg.test");
         env.put("XG_VK_PIPELINE_CACHE", "none");
+        // gputest checks that a CPU-owned tile needs no download after a redraw.
+        // The game leaves this path off on the Pixel 10 Pro XL.
+        if ("gputest".equals(name)) {
+            env.put("XG_CPU_OWNED", "1");
+        }
         if (robustOff) {
             env.put("XG_VK_ROBUST", "0");
         }

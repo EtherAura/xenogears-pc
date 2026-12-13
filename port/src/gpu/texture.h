@@ -153,6 +153,9 @@ void texturePackSetGpu(int on);
 int texturePackEnabled(void);
 int texturePackChosen(void); /* enabled, and the user's own pack (texture_pack), not the default library */
 int texturePackSample(const DecodedTexture* texture, TextureRequest patch, int filter, TextureSample* out);
+/* Optional per-draw side-wing variant (0 normal, 1 wideL, 2 wideR): set by gp0SetPacket
+ * so texturePackSample prefers <texel>-<pal>.wideL.png / .wideR.png when present. */
+void texturePackSetVariant(int variant);
 int textureSpriteCelEnabled(void);
 /* A library's image by content key, for pictures drawn from VRAM other than the game's (the
  * extras' viewers, port/src/extras/replace.c): TEXTURE_FIND_PACK, the texture pack (an RGBA

@@ -2618,7 +2618,8 @@ void gameplaySection() {
     opt::group(N_("Fixes"));
     if (opt::specRow("original_bug_fixes")) {
         hint("Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
-             "Off shows the last four digits.");
+             "Off shows the last four digits. With fixes on, Hob-Jerky, Hob-Meat and Hob-Steak "
+             "restore 50, 150 and 500 HP, and the item menu and shop show these amounts in Japanese too.");
     }
     // Perfect Works Build on the disc (system/perfectworks.h, xg-mrj.4): its features as the port's own code.
     if (gameplayModOnDisc()) {

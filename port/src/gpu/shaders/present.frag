@@ -36,14 +36,11 @@ layout(set = 0, binding = 1, std430) readonly buffer Osd {
     uint words[];
 } osd;
 
-// A word of the span buffer, read. Each block in it (the note, the prepass's
-// pixels and codes, TV colour) is named by a first word that is -1 when the
-// block is not there, and every read of one is behind a test of that. A Mali
-// driver lost the device at the first picture drawn with this shader until
-// these reads were kept at word 0 or after (xg-6av1o, GitHub #16: the
-// Pixel 9 and 10a's Mali-G715, measured on Firebase Test Lab), as though a
-// word from before the buffer were read whatever the test said; the picture
-// is the same, since the word read for an absent block is never used.
+// The picture prepass uses -1 for absent pixels and codes. Keep even
+// unused reads at or after word 0 for Mali-G715 (GitHub #16). For the TV
+// matrices this clamp alone still lost the device on Mali-G710 with TV
+// colour off. The host supplies 0 for the unused block itself, so every
+// row starts inside the buffer even before the clamp.
 uint spanWord(int i) {
     return osd.words[max(i, 0)];
 }
@@ -64,7 +61,7 @@ layout(push_constant) uniform Display {
     int picture; // the picture prepass's pixels: their first word in the span buffer (-1: none)
     int codes;   // its xbr codes (-1: none)
     int hdrHighlights;
-    int tv;      // TV colour's block (port/src/gpu/tvcolor.h): its first word in the span buffer (-1: none)
+    int tv;      // TV colour's block (port/src/gpu/tvcolor.h): its first word in the span buffer (0: none)
     ivec2 wideSize; // logical bounds of the enhanced wide source
 } pc;
 
@@ -194,7 +191,7 @@ vec3 tvRow(int at) {
 }
 
 vec3 tvColor(vec3 c) {
-    if (pc.tv < 0) {
+    if (pc.tv == 0) {
         return c;
     }
     vec3 s = c / 255.0;

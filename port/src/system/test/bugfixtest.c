@@ -534,19 +534,19 @@ static int testAccessorySingletonConfirm(void) {
 #endif
 #endif
 
-static int testFieldItemHealingOff(void) {
-    enum { FIRST_ITEM = 57, LAST_ITEM = 59, MAX_HP = 600, LOW_HP = 200 };
+static int testFieldItemHealing(int enabled) {
+    enum { FIRST_ITEM = 57, LAST_ITEM = 59, MAX_HP = 800, LOW_HP = 200 };
     MenuUsableItem items[LAST_ITEM + 1] = {
         [57] = { .m8_amount = 1, .mA_flags = 0x8000 },
         [58] = { .m8_amount = 2, .mA_flags = 0x8000 },
         [59] = { .m8_amount = 3, .mA_flags = 0x8000 },
     };
-    const int expectedHealing[] = {50, 100, 150};
+    const int expectedHealing[] = {50, enabled ? 150 : 100, enabled ? 500 : 150};
     MenuContext_330 itemData = { .m1C_usableItems = items };
     GameStateCharacter* character = &gameState.m26C_party[0];
     GameStateCharacter savedCharacter = *character;
 
-    CHECK(!pcGameplayOriginalBugFixes());
+    CHECK(pcGameplayOriginalBugFixes() == enabled);
     for (u8 itemId = FIRST_ITEM; itemId <= LAST_ITEM; ++itemId) {
         *character = (GameStateCharacter){ .m4C_HP = LOW_HP, .m4E_MaxHP = MAX_HP };
         applyItemToCharacter(&itemData, 0, itemId);
@@ -556,12 +556,19 @@ static int testFieldItemHealingOff(void) {
         applyItemToCharacter(&itemData, 0, itemId);
         int cappedHp = character->m4C_HP;
         int maxHp = character->m4E_MaxHP;
+
+        character->m4E_MaxHP = 65535;
+        character->m4C_HP = 65510;
+        applyItemToCharacter(&itemData, 0, itemId);
+        int cappedWideHp = character->m4C_HP;
         *character = savedCharacter;
 
         CHECK(healed == expectedHealing[itemId - FIRST_ITEM]);
         CHECK(cappedHp == MAX_HP && maxHp == MAX_HP);
+        CHECK(cappedWideHp == 65535);
     }
-    puts("Field items 57/58/59 with original bug fixes off: healed 50/100/150 HP and capped each at max HP");
+    printf("Hob items with original bug fixes %s: healed %d/%d/%d HP and capped each at max HP\n",
+           enabled ? "on" : "off", expectedHealing[0], expectedHealing[1], expectedHealing[2]);
     return 0;
 }
 
@@ -2036,6 +2043,10 @@ static int testEllyTheme(void) {
 }
 #endif
 
+#ifndef _WIN32
+int testHobDescriptions(const char* scratch);
+#endif
+
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     char path[1200]; snprintf(path, sizeof(path), "%s/bugfixes.ini", argv[1]);
@@ -2061,7 +2072,11 @@ int main(int argc, char** argv) {
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "yes"); CHECK(pcGameplayOriginalBugFixes());
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "off"); CHECK(!pcGameplayOriginalBugFixes());
 #ifndef _WIN32
-        CHECK(testFieldItemHealingOff() == 0);
+        CHECK(testFieldItemHealing(0) == 0);
+        CHECK(testSetEnv("XG_ORIGINAL_BUG_FIXES", "on") == 0);
+        CHECK(testFieldItemHealing(1) == 0);
+        CHECK(testSetEnv("XG_ORIGINAL_BUG_FIXES", "off") == 0);
+        CHECK(testHobDescriptions(argv[1]) == 0);
         CHECK(testAccessoryPreview() == 0);
 #if !VERSION_JP
         CHECK(testAccessoryBlankConfirm() == 0);

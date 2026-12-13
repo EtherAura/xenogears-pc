@@ -32,6 +32,14 @@ int main() {
     motion.note(LegendInputEvent::MouseMotion, f1MouseEnabled, touchMouse, afterPause + 1, 6, 0);
     expect(motion, LegendFamily::KeyboardMouse, "third sample immediately after the second");
 
+    LegendInput boundaryMotion;
+    boundaryMotion.note(LegendInputEvent::Controller);
+    expect(boundaryMotion, LegendFamily::Controller, "gamepad button before timeout boundary samples");
+    boundaryMotion.note(LegendInputEvent::MouseMotion, f1MouseEnabled, touchMouse, start, 6, 0);
+    expect(boundaryMotion, LegendFamily::Controller, "first 6-coordinate sample at the timeout boundary setup");
+    boundaryMotion.note(LegendInputEvent::MouseMotion, f1MouseEnabled, touchMouse, start + 250000000, 6, 0);
+    expect(boundaryMotion, LegendFamily::KeyboardMouse, "second sample after exactly 250000000 ns");
+
     LegendInput mixedMotion;
     mixedMotion.note(LegendInputEvent::Controller, f1MouseEnabled);
     expect(mixedMotion, LegendFamily::Controller, "gamepad button before touch motion");

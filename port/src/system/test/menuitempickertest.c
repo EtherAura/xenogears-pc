@@ -173,6 +173,10 @@ u8* getDialogParamPointer(u8* data, s32 id) {
     descriptionId = id;
     return emptyText;
 }
+u8* pcGameTextItemDescription(u8* data, s32 id, s32 member) {
+    if (member != 15) abort();
+    return getDialogParamPointer(data, id);
+}
 void decodeCharacterCodes(u16* codes, u8* out, u32 count) {
     out[0] = 0;
     if (inputs == quantityScript && count == 2) {

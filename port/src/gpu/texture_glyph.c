@@ -26,6 +26,11 @@
  * pieces, and three lookups a letter scanned them all every frame (xg-e3tz). */
 #define MEMO_SLOTS 1024
 #define MEMO_PIECES 30
+#define PROBE_SLOTS 256
+typedef struct {
+    uint64_t signature, pack;
+    int x, y, w, h, depth;
+} ProbeMiss;
 typedef struct {
     uintptr_t addr;
     uint64_t age;
@@ -60,6 +65,7 @@ static Piece pieces[PIECE_SLOTS];
 static Sample samples[CACHE_SLOTS];
 static int buckets[CACHE_BUCKETS]; /* slot+1, 0 empty */
 static Memo memos[MEMO_SLOTS];
+static ProbeMiss probeMisses[PROBE_SLOTS];
 static uint64_t cellPieces[CELLS][PIECE_SLOTS/64];
 static int (*textPolicy)(void);
 static TextureGlyphStats stats;
@@ -138,6 +144,7 @@ void textureGlyphReset(void) {
     for (int i=0;i<CACHE_SLOTS;++i) dropSample(&samples[i]);
     memset(ram,0,sizeof(ram)); memset(&stats,0,sizeof(stats));
     memset(cellPieces,0,sizeof(cellPieces)); memset(buckets,0,sizeof(buckets)); memset(memos,0,sizeof(memos));
+    memset(probeMisses,0,sizeof(probeMisses));
     /* Revisions never repeat while a queued immutable GPU copy can exist. */
 }
 static uint64_t byte(uint64_t h,unsigned b) { return (h^(uint8_t)b)*UINT64_C(1099511628211); }
@@ -325,13 +332,16 @@ static int proportionalMatches(const Piece* p) {
     }
     return 1;
 }
-static int matches(Piece* p) {
-    int ppw=16/p->depth;
-    VRect r={p->x/ppw,p->y,(p->x+p->w-1)/ppw,p->y+p->h-1};
+static uint64_t vramRectSignature(VRect r) {
     uint64_t signature=UINT64_C(14695981039346656037);
     for (int y=r.y0/16;y<=r.y1/16;++y) for (int x=r.x0/16;x<=r.x1/16;++x)
         signature=(signature^vramTileGeneration(x,y))*UINT64_C(1099511628211);
-    signature^=layout;
+    return signature;
+}
+static int matches(Piece* p) {
+    int ppw=16/p->depth;
+    VRect r={p->x/ppw,p->y,(p->x+p->w-1)/ppw,p->y+p->h-1};
+    uint64_t signature=vramRectSignature(r)^layout;
     if (p->valid && p->checked==signature) return 1;
     vramSyncRect(r);
     if (p->proportional) {
@@ -406,17 +416,54 @@ void textureGlyphDiscover(TextureRequest r) {
         textureDumpGlyph(p->key,p->indices,p->w,p->h,p->limit);
     }
 }
+/* After a save-state load clears pieces[], cached game packets (such as battle
+ * HP/AP digits) draw directly from restored VRAM atlases without calling
+ * pcGlyphTile() again until the value changes. Probe VRAM once for an authored
+ * atlas glyph at this exact rectangle and register it so subsequent frames use
+ * the normal memoized path. */
+static int recoverAtlasPiece(TextureRequest r) {
+    int depth,x,y;
+    if (r.window || !geometry(r.tpage,r.u,r.v,r.w,r.h,&depth,&x,&y)) return 0;
+    int ppw=16/depth;
+    VRect rect={x/ppw,y,(x+r.w-1)/ppw,y+r.h-1};
+    uint64_t sig=vramRectSignature(rect);
+    uint64_t pack=texturePackGeneration()*2+!textureReplacementsShown();
+    uint64_t hk=(uint64_t)(unsigned)x|(uint64_t)(unsigned)y<<13|(uint64_t)(unsigned)r.w<<22|
+                (uint64_t)(unsigned)r.h<<31|(uint64_t)(unsigned)depth<<40;
+    hk*=UINT64_C(0x9E3779B97F4A7C15);
+    ProbeMiss* pm=&probeMisses[(hk>>56)&(PROBE_SLOTS-1)];
+    if (pm->w==r.w && pm->h==r.h && pm->x==x && pm->y==y && pm->depth==depth &&
+        pm->signature==sig && pm->pack==pack) return 0;
+    if (vramIsDrawn(rect)) {
+        int used=textPolicy?textPolicy():textureGlyphsEnabled();
+        if (!used) return 0;
+        vramSyncRect(rect);
+    }
+    uint8_t indices[256*64]; int mask=(1<<depth)-1, limit=1<<depth;
+    for (int yy=0;yy<r.h;++yy) for (int xx=0;xx<r.w;++xx)
+        indices[yy*r.w+xx]=(uint8_t)((vramShadow[y+yy][(x+xx)/ppw]>>(((x+xx)%ppw)*depth))&mask);
+    uint64_t key=textureGlyphKey(indices,r.w,r.h,depth);
+    const uint8_t* authored=NULL; int scale=0;
+    if ((texturePackGlyph(key,r.w,r.h,limit,&authored,&scale) ||
+         textureHDGlyph(key,r.w,r.h,limit,&authored,&scale)) && scale>1) {
+        addPiece(x,y,r.w,r.h,depth,0,mask,limit,0,indices);
+        return 1;
+    }
+    *pm=(ProbeMiss){sig,pack,x,y,r.w,r.h,depth};
+    return 0;
+}
 int textureGlyphCanvas(TextureRequest r) {
-    int bits=(r.tpage>>7)&3, x,y,selected[PIECE_SLOTS];
+    int bits=(r.tpage>>7)&3, x,y,selected[PIECE_SLOTS],hasProportional=0;
     int count=selectPieces(r,bits==0?4:bits==1?8:15,&x,&y,selected);
     for (int i=0;i<count;++i) {
         const Piece* p=&pieces[selected[i]];
-        if (p->proportional || p->x!=x || p->y!=y || p->w!=r.w || p->h!=r.h) continue;
+        if (p->proportional) { hasProportional=1; continue; }
+        if (p->x!=x || p->y!=y || p->w!=r.w || p->h!=r.h) continue;
         const uint8_t* indices=NULL; int scale=0;
         if (texturePackGlyph(p->key,p->w,p->h,p->limit,&indices,&scale) ||
             textureHDGlyph(p->key,p->w,p->h,p->limit,&indices,&scale)) return scale>1;
     }
-    return 0;
+    return !hasProportional && recoverAtlasPiece(r);
 }
 int textureGlyphSample(const DecodedTexture* d,TextureSample* out) {
     return textureGlyphsEnabled()?textureGlyphCompose(d,out):0;
@@ -426,6 +473,7 @@ int textureGlyphCompose(const DecodedTexture* d,TextureSample* out) {
     TextureRequest r=d->request;
     int x,y,selected[PIECE_SLOTS];
     int count=selectPieces(r,d->depth,&x,&y,selected);
+    if (!count && recoverAtlasPiece(r)) count=selectPieces(r,d->depth,&x,&y,selected);
     if (!count) return 0;
     /* The overlay is a function of the decoded indices, the pieces composed
      * in (their serials: a piece added or dropped elsewhere leaves it be) and

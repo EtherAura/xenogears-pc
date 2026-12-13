@@ -63,7 +63,12 @@ gallery_scenetest           plain
 gamedatatest                planned
 gameidtest                  plain
 gameplay_autoruntest        settings
+gameplay_battlecuetest      plain
+gameplay_battledigitstest   plain
+gameplay_battleeventwaittest plain
+gameplay_battleexpticktest plain
 gameplay_battleflashestest  settings
+gameplay_battlehudticktest  plain
 gameplay_battlejumptest     settings
 gameplay_bugfixtest         settings
 gameplay_cheatstest         settings
@@ -176,6 +181,7 @@ ui_textwraptest             plain
 ui_legend_inputtest         plain
 ui_backlog_scrolltest       plain
 ui_backlog_layouttest       plain
+ui_backlog_closetest        plain
 ui_state_slot_actionstest   plain
 ui_shader_presettest        plain
 updatechecktest             plain

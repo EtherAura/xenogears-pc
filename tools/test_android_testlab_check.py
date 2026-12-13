@@ -4,9 +4,15 @@ script's steps, the device and results parsing, and what in a phone's logcat and
 it."""
 from __future__ import annotations
 
+import argparse
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -64,6 +70,28 @@ class Parsing(unittest.TestCase):
                "[https://console.developers.google.com/storage/browser/test-lab-abc-def/xg-testlab-20261209-120000/]\n")
         self.assertEqual(lab.results_url(out), "gs://test-lab-abc-def/xg-testlab-20261209-120000/")
         self.assertIsNone(lab.results_url("ERROR: no matrix"))
+
+    def test_results_folder(self):
+        for path in ("gs://bucket/test-run", "gs://bucket/test-run/"):
+            self.assertEqual(lab.results_folder(path), "gs://bucket/test-run/")
+        for path in ("gs://bucket/", "gs://bucket/*", "test-run", ""):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                lab.results_folder(path)
+
+    def test_interrupted_client_keeps_the_folder(self):
+        def stop(cmd, stdout, stderr, timeout):
+            self.assertEqual(cmd[1:5], ["firebase", "test", "android", "run"])
+            self.assertEqual(cmd[cmd.index("--scenario-numbers") + 1], "1,2")
+            self.assertEqual(cmd[cmd.index("--results-dir") + 1], "xg-testlab-unique")
+            self.assertEqual(stderr, subprocess.STDOUT)
+            stdout.write("Raw results [https://console.developers.google.com/storage/browser/bucket/xg-testlab-unique/]")
+            raise subprocess.TimeoutExpired(cmd, timeout)
+
+        with tempfile.TemporaryDirectory() as root:
+            a = argparse.Namespace(apk="test.apk", timeout=1800, project=None, work=Path(root))
+            with mock.patch.object(subprocess, "run", stop), mock.patch.object(asc, "say"):
+                self.assertIsNone(lab.submit("gcloud", a, [("stallion", "36")], (1, 2), "unique"))
+            self.assertEqual(lab.results_url((a.work / "gcloud.txt").read_text()), "gs://bucket/xg-testlab-unique/")
 
     def test_device_folders(self):
         base = "gs://test-lab-abc/xg-testlab-1/"
@@ -159,6 +187,69 @@ class GpuTests(unittest.TestCase):
         self.assertEqual(scs[1]["robust"], self.OFF)
         self.assertEqual(scs[2]["tests"], {"gputest": "exit 0", "orderedgputest": "exit 0"})
         self.assertEqual(lab.judge_gpu_tests(scs), [])
+
+    def test_missing_log_and_missing_program(self):
+        programs = {"gputest", "orderedgputest"}
+        lines = scenario(1, self.OFF, {name: "exit 0" for name in programs})
+        self.assertEqual(lab.judge_gpu_tests(lab.gpu_tests("\n".join(lines)), (1,), programs), [])
+        lost_line = "\n".join(line for line in lines if "orderedgputest: exit" not in line)
+        self.assertEqual(lab.judge_gpu_tests(lab.gpu_tests(lost_line), (1,), programs), [
+            "scenario 1 missing results for orderedgputest",
+            "scenario 1 summary disagrees with the logged test results",
+        ])
+        skipped = "\n".join(scenario(1, self.OFF, {"gputest": "exit 0"}))
+        self.assertEqual(lab.judge_gpu_tests(lab.gpu_tests(skipped), (1,), programs),
+                         ["scenario 1 missing results for orderedgputest"])
+
+    def test_summary_must_match_the_scenario_and_outcomes(self):
+        lines = scenario(1, self.OFF, {"gputest": "exit 0"}, finish=False)
+        log = "\n".join(lines + [gl("scenario 2: 1 passed, 0 failed")])
+        self.assertFalse(lab.gpu_tests(log)[1]["done"])
+        log = "\n".join(lines + [gl("scenario 1: 0 passed, 1 failed: gputest")])
+        self.assertEqual(lab.judge_gpu_tests(lab.gpu_tests(log), (1,)),
+                         ["scenario 1 summary disagrees with the logged test results"])
+
+    def test_arm64_programs(self):
+        with tempfile.TemporaryDirectory() as root:
+            apk = Path(root) / "test.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("lib/x86_64/libxgtest_transitiontest.so", b"")
+                z.writestr("lib/arm64-v8a/libxenogears-us.so", b"")
+            with self.assertRaises(asc.SetupError):
+                lab.gpu_programs(apk, False)
+            with zipfile.ZipFile(apk, "a") as z:
+                z.writestr("lib/arm64-v8a/libxgtest_gputest.so", b"")
+            with self.assertRaises(asc.SetupError):
+                lab.gpu_programs(apk, True)
+            with zipfile.ZipFile(apk, "a") as z:
+                z.writestr("lib/arm64-v8a/libxgtest_transitiontest.so", b"")
+            self.assertEqual(lab.gpu_programs(apk, False), {"gputest", "transitiontest"})
+            self.assertEqual(lab.gpu_programs(apk, True), {"transitiontest"})
+
+    def test_read_existing_results_without_submitting(self):
+        url = "gs://bucket/run/"
+        log = "\n".join(scenario(1, self.OFF, {"gputest": "exit 0"}) + scenario(2, self.ON, {"gputest": "exit 0"}))
+
+        def storage(cmd, timeout):
+            if cmd[1:3] == ["storage", "ls"]:
+                return subprocess.CompletedProcess(cmd, 0, url + "stallion-36-en-landscape/logcat\n", "")
+            self.assertEqual(cmd[1:3], ["storage", "cp"])
+            Path(cmd[-1]).write_text(log)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as root:
+            apk = Path(root) / "test.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("lib/arm64-v8a/libxgtest_gputest.so", b"")
+                z.writestr("lib/arm64-v8a/libxgtest_transitiontest.so", b"")
+            args = ["check", "--apk", str(apk), "--gpu-tests", "--work", root, "--results", url]
+            with mock.patch.object(sys, "argv", args), mock.patch.object(asc, "launcher_of", return_value=(PKG, "")), \
+                    mock.patch.object(lab, "gcloud", return_value="gcloud"), mock.patch.object(lab, "run", storage), \
+                    mock.patch.object(asc, "say"):
+                self.assertEqual(lab.main(), 1)
+            report = json.loads((Path(root) / "report.json").read_text())
+            self.assertEqual(report["stallion"]["problems"], [f"scenario {n} missing results for transitiontest"
+                                                             for n in (1, 2)])
 
     def test_robust_off_alone(self):
         log = "\n".join(scenario(1, self.OFF, {"gputest": "exit 1"}, extra=["gputest: line 352: direct()"])

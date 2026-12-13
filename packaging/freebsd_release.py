@@ -53,6 +53,10 @@ ABI = "FreeBSD:15:amd64"
 ELFOSABI_FREEBSD = 9
 # SDL opens the Vulkan loader with dlopen, so no NEEDED entry names it.
 RUN_TIME = ("vulkan-loader",)
+INSTALL_MESSAGE = (
+    "Vulkan requires a graphics driver. For AMD and Intel GPUs, install drm-kmod and mesa-dri. "
+    "For NVIDIA GPUs, install nvidia-driver."
+)
 LAUNCHER_TEXT = f"""#!/bin/sh
 # Xenogears PC: the US build, or with --jp the Japanese one. The other arguments go to the game.
 region=us
@@ -232,6 +236,10 @@ def package(tag: str, stages: dict[str, tuple[Path, Path]], out_dir: Path) -> di
         metadata.mkdir()
         (metadata / "+MANIFEST").write_text(json.dumps(manifest(version, runtime_packages(executables)), indent=2)
                                             + "\n")
+        (metadata / "+DISPLAY").write_text(
+            json.dumps([{"type": "install", "message": INSTALL_MESSAGE}], indent=2) + "\n",
+            encoding="utf-8",
+        )
         plist = metadata / "plist"
         plist.write_text("".join(f"{path}\n" for path in files))
         made = scratch / "made"

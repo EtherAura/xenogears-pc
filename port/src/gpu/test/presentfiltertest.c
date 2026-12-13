@@ -29,6 +29,8 @@
 #include "psyq.h"
 #include "gpu/gpu.h"
 #include "gpu/gpu_internal.h"
+#include "gpu/tvcolor.h"
+#include "test/env.h"
 
 
 static int checks, failures;
@@ -278,6 +280,30 @@ static int run(void) {
     }
     gvkHiConfigure(0, HIRES_COLOR_TRUE);
     hiresSetUpscale(1);
+
+    /* A nearest picture without a note or prepass can put the TV matrices
+     * first in an empty span buffer. Word zero must still mean off. */
+    load(SOLID);
+    uint8_t* original = shot(PRESENT_FILTER_NEAREST, SIZE);
+    CHECK(original != NULL);
+    presentSetTvColorOn(1);
+    float block[TV_COLOR_WORDS], expected[3];
+    CHECK(presentTvColor(block));
+    float input[3] = {original[0] / 255.0f, original[1] / 255.0f, original[2] / 255.0f};
+    tvColorApply(block, input, expected);
+    uint8_t* tv = shot(PRESENT_FILTER_NEAREST, SIZE);
+    CHECK(tv != NULL);
+    for (int c = 0; c < 3; c++) {
+        EXPECTF(abs(tv[c] - (int)lroundf(expected[c] * 255)) <= 1,
+                "TV channel %d: got %d, expected %.1f", c, tv[c], expected[c] * 255);
+    }
+    presentSetTvColorOn(0);
+    uint8_t* restored = shot(PRESENT_FILTER_NEAREST, SIZE);
+    CHECK(restored != NULL);
+    EXPECT(maxDiff(original, restored, SIZE) == 0);
+    free(original);
+    free(tv);
+    free(restored);
     return 0;
 }
 
@@ -295,6 +321,7 @@ int main(int argc, char** argv) {
     putenv(range);
     putenv(aspect);
     putenv(scale);
+    CHECK(testSetEnv("XG_SETTINGS", "none") == 0);
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;

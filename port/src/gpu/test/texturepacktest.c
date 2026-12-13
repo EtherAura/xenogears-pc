@@ -478,6 +478,50 @@ int main(int argc, char** argv) {
         CHECK(SDL_RemovePath(list)); packPath(path,sizeof(path),argv[1],&named,1); CHECK(SDL_RemovePath(path));
         texturePackReload(); CHECK(!texturePackSample(&an,above,0,&s));
     }
+    /* Wide-wing variants (.wideL.png / .wideR.png): preferred when texturePackSetVariant
+     * is 1/2, distinct cache entries from normal, and fall back seamlessly when absent. */
+    {
+        DecodedTexture w = {0};
+        w.request = (TextureRequest){0, 0, 0, 0, 0, 4, 2, 0, 0};
+        w.texelKey = 0xfeedface00000001ull; w.paletteKey = 0x123456789abcdef0ull;
+        uint8_t basePx[8*4*4], leftPx[8*4*4], rightPx[8*4*4];
+        for (int i = 0; i < 8*4; ++i) {
+            basePx[i*4+0]=200; basePx[i*4+1]=20; basePx[i*4+2]=20; basePx[i*4+3]=255;
+            leftPx[i*4+0]=20; leftPx[i*4+1]=220; leftPx[i*4+2]=20; leftPx[i*4+3]=255;
+            rightPx[i*4+0]=20; rightPx[i*4+1]=20; rightPx[i*4+2]=240; rightPx[i*4+3]=255;
+        }
+        CHECK(packPng(argv[1], &w, 0, 8, 4, basePx));
+        texturePackReload();
+        /* Without .wideL/.wideR files, variants 1 and 2 fall back to the normal page. */
+        texturePackSetVariant(0);
+        CHECK(texturePackSample(&w, w.request, 0, &s) && s.scale == 2 && s.rgba[0] == 200);
+        uint64_t revBase = s.revision;
+        texturePackSetVariant(1);
+        CHECK(texturePackSample(&w, w.request, 0, &s) && s.revision == revBase && s.rgba[0] == 200);
+        texturePackSetVariant(2);
+        CHECK(texturePackSample(&w, w.request, 0, &s) && s.revision == revBase && s.rgba[0] == 200);
+        /* Install .wideL.png and .wideR.png: each variant returns its own art & revision. */
+        char wp[3400];
+        snprintf(wp, sizeof(wp), "%s/%s/%016" PRIx64 "-%016" PRIx64 ".wideL.png",
+                 argv[1], texturePackVersion(), w.texelKey, w.paletteKey);
+        SDL_Surface* sf = SDL_CreateSurfaceFrom(8, 4, SDL_PIXELFORMAT_RGBA32, leftPx, 8*4);
+        CHECK(sf && SDL_SavePNG(sf, wp)); SDL_DestroySurface(sf);
+        snprintf(wp, sizeof(wp), "%s/%s/%016" PRIx64 "-%016" PRIx64 ".wideR.png",
+                 argv[1], texturePackVersion(), w.texelKey, w.paletteKey);
+        sf = SDL_CreateSurfaceFrom(8, 4, SDL_PIXELFORMAT_RGBA32, rightPx, 8*4);
+        CHECK(sf && SDL_SavePNG(sf, wp)); SDL_DestroySurface(sf);
+        texturePackReload();
+        texturePackSetVariant(0);
+        CHECK(texturePackSample(&w, w.request, 0, &s) && s.scale == 2 && s.rgba[0] == 200);
+        revBase = s.revision;
+        texturePackSetVariant(1);
+        CHECK(texturePackSample(&w, w.request, 0, &s) && s.scale == 2 && s.revision != revBase && s.rgba[1] == 220);
+        uint64_t revLeft = s.revision;
+        texturePackSetVariant(2);
+        CHECK(texturePackSample(&w, w.request, 0, &s) && s.scale == 2 && s.revision != revBase && s.revision != revLeft && s.rgba[2] == 240);
+        texturePackSetVariant(0);
+        CHECK(texturePackSample(&w, w.request, 0, &s) && s.revision == revBase && s.rgba[0] == 200);
+    }
     /* Eight 4 MiB PNGs fill the budget; more evict actual pixel storage. */
     uint8_t* large=malloc(1024*1024*4); CHECK(large); memset(large,255,1024*1024*4);
     d.request=(TextureRequest){0,0,0,0,0,256,256,0,0}; d.paletteSize=0; d.paletteKey=0;

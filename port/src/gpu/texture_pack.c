@@ -153,6 +153,11 @@ static int rootChosen; /* root from texture_pack (the user's own pack), not the 
  * miss costs no file system call. Its images are entries of kind 5 (RGBA, alpha 0 clear, 255 opaque,
  * anything between STP). */
 #define BEETLE_KIND 5
+#define WIDE_L_KIND 6 /* <texel>-<pal>.wideL.png (RGBA wide-wing variant) */
+#define WIDE_R_KIND 7 /* <texel>-<pal>.wideR.png (RGBA wide-wing variant) */
+static int isIndexMap(int kind) { return kind >= 1 && kind <= 4; }
+static int packVariant; /* 0 normal, 1 wideL, 2 wideR (set per packet by gp0SetPacket) */
+void texturePackSetVariant(int variant) { packVariant = (variant == 1 || variant == 2) ? variant : 0; }
 #define BEETLE_CACHE_MB 512 /* the pack cache's budget at least, with a Beetle pack (beetle_pack_cache_mb) */
 static char beetleDir[PATH_BYTES];
 static struct { uint32_t upload, palette; char* name; }* beetleNames;
@@ -746,7 +751,8 @@ static int decodeBeetle(const char* path, int w, int h, Decoded* out, int* found
 static int decodeImage(const char* path, int w, int h, int indexed, int limit, Decoded* out, int* found) {
     memset(out,0,sizeof(*out)); *found=0;
     if (indexed==BEETLE_KIND) return decodeBeetle(path,w,h,out,found);
-    if (indexed) {
+    int idx=isIndexMap(indexed);
+    if (idx) {
         size_t n=0; uint8_t* file=NULL; SDL_PathInfo info;
         if (SDL_GetPathInfo(path,&info) && info.type==SDL_PATHTYPE_FILE && info.size<=PNG_BYTES) file=SDL_LoadFile(path,&n);
         if (file) {
@@ -765,12 +771,12 @@ static int decodeImage(const char* path, int w, int h, int indexed, int limit, D
     SDL_Surface* image=texturePackReadPng(path,w,h,&out->scale,found);
     if (!image) return 0;
     size_t count=(size_t)image->w*image->h;
-    if (indexed) out->indices=malloc(count); else out->rgba=malloc(count*4);
-    int ok=indexed?out->indices!=NULL:out->rgba!=NULL;
+    if (idx) out->indices=malloc(count); else out->rgba=malloc(count*4);
+    int ok=idx?out->indices!=NULL:out->rgba!=NULL;
     for (int y=0;ok && y<image->h;++y) for (int x=0;x<image->w;++x) {
         uint8_t* p=(uint8_t*)image->pixels+(size_t)y*image->pitch+x*4;
         size_t at=(size_t)y*image->w+x;
-        if (indexed) {
+        if (idx) {
             if (p[0]!=p[1] || p[0]!=p[2] || p[3]!=255 || p[0]>=limit) { ok=0; break; }
             out->indices[at]=p[0];
         } else {
@@ -851,7 +857,7 @@ static void cacheRoom(Entry* keep, size_t bytes) {
     }
 }
 static void install(Entry* e, Decoded* dec) {
-    size_t count=(size_t)e->w*e->h*dec->scale*dec->scale, bytes=count*(e->indexed && e->indexed!=BEETLE_KIND?1:4);
+    size_t count=(size_t)e->w*e->h*dec->scale*dec->scale, bytes=count*(isIndexMap(e->indexed)?1:4);
     if (e->indexed==BEETLE_KIND) { ++bstats.loads; ++beetleGeneration; }
     cacheRoom(e,bytes);
     e->rgba=dec->rgba; e->indices=dec->indices; e->scale=dec->scale;
@@ -1019,7 +1025,7 @@ static Entry* entryFind(uint64_t texel, uint64_t palette, int indexed, int w, in
     for (int32_t i=bucket[hash];i;i=chain[i-1]) {
         Entry* e=&entries[i-1];
         if (e->touched && e->texel==texel && e->palette==palette && e->indexed==indexed &&
-            e->w==w && e->h==h && (!indexed || e->limit==limit)) return e;
+            e->w==w && e->h==h && (!isIndexMap(indexed) || e->limit==limit)) return e;
     }
     return NULL;
 }
@@ -1045,6 +1051,11 @@ static int packFile(char* path, size_t size, uint64_t texel, uint64_t palette, i
         snprintf(path,size,"%s/%s",beetleDir,name);
         return SDL_GetPathInfo(path,info) && info->type==SDL_PATHTYPE_FILE;
     }
+    if (indexed==WIDE_L_KIND || indexed==WIDE_R_KIND) {
+        snprintf(path,size,"%s/%016" PRIx64 "-%016" PRIx64 ".%s.png",dir,texel,palette,
+                 indexed==WIDE_L_KIND?"wideL":"wideR");
+        return SDL_GetPathInfo(path,info) && info->type==SDL_PATHTYPE_FILE;
+    }
     const char* base=indexed==4?spriteDir:indexed==3?glyphDir:dir; const char* sub=indexed==2||indexed==3?"glyphs/":"";
     if (indexed) snprintf(path,size,"%s/%s%016" PRIx64 ".indices.png",base,sub,texel);
     else snprintf(path,size,"%s/%016" PRIx64 "-%016" PRIx64 ".png",dir,texel,palette);
@@ -1057,10 +1068,11 @@ static int packFile(char* path, size_t size, uint64_t texel, uint64_t palette, i
 }
 static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, int h, int limit) {
     poll();
+    int isPage=indexed<=1 || indexed==BEETLE_KIND || indexed==WIDE_L_KIND || indexed==WIDE_R_KIND;
     Entry* e=entryFind(texel,palette,indexed,w,h,limit);
     if (e) {
         e->touched=++useClock;
-        if (e->pending && (indexed<=1 || indexed==BEETLE_KIND) && lookupDraw) pageDrawnLoading(e);
+        if (e->pending && isPage && lookupDraw) pageDrawnLoading(e);
         if (!(e->pending && indexed==4)) return e;
         /* a preloaded cel drawn before its decode finished: decoded here, now, as before the
          * preload (the picture never shows the native pose first); the loader's result is dropped */
@@ -1070,13 +1082,13 @@ static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, in
     if (!packFile(path,sizeof(path),texel,palette,indexed,&info)) { /* Negative cache; explicit reload retries. */
         ++stats.misses; if (indexed==BEETLE_KIND) ++bstats.misses;
         if (texturePackAuditing()) {
-            static const char* const kinds[]={"texture","texture-index","texture-glyph","glyph","sprite-cel","beetle"};
-            texturePackAudit("%s %016" PRIx64 " %016" PRIx64 " %dx%d field %d",indexed>=0 && indexed<=BEETLE_KIND?kinds[indexed]:"other",
+            static const char* const kinds[]={"texture","texture-index","texture-glyph","glyph","sprite-cel","beetle","wide-left","wide-right"};
+            texturePackAudit("%s %016" PRIx64 " %016" PRIx64 " %dx%d field %d",indexed>=0 && indexed<=WIDE_R_KIND?kinds[indexed]:"other",
                              texel,palette,w,h,gpuTextureField());
         }
         return e;
     }
-    int page=(indexed<=1 || indexed==BEETLE_KIND) && info.size>ASYNC_FROM;
+    int page=isPage && info.size>ASYNC_FROM;
     /* a page drawn first in a room's first frames is decoded here (its draw would show the original) */
     int here=page && (pageSyncAlways || (lookupDraw && roomFirstFrames()));
     if (page && !here && enqueue(e,path,0,1)) { if (lookupDraw) pageDrawnLoading(e); return e; }
@@ -1098,7 +1110,7 @@ static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, in
     return e;
 }
 static Entry* lookup(const DecodedTexture* d, int indexed) {
-    return lookupKey(d->texelKey,indexed?0:d->paletteKey,indexed,d->request.w,d->request.h,d->paletteSize);
+    return lookupKey(d->texelKey,isIndexMap(indexed)?0:d->paletteKey,indexed,d->request.w,d->request.h,d->paletteSize);
 }
 
 /* The sprite pack's room preload index (above): parts.tsv and npcs.tsv beside pack.ini. */
@@ -1458,7 +1470,7 @@ static int animatedPage(const DecodedTexture* d, uint64_t* still) {
  * decoded from VRAM as it is) inside, at the image's scale; an index map when the GPU colours them
  * (as the page's own image), else RGBA. Kept by image, native content, palette and patch. */
 static int animatedComposite(const DecodedTexture* d, Entry* e, const AnimShape* s, const DecodedTexture* nat, TextureRequest patch, TextureSample* out) {
-    int indexed=e->indexed && gpuKeeps, sc=e->scale, cw=patch.w*sc, ch=patch.h*sc;
+    int indexed=isIndexMap(e->indexed) && gpuKeeps, sc=e->scale, cw=patch.w*sc, ch=patch.h*sc;
     size_t bytes=(size_t)cw*ch*(indexed?1:4);
     if (bytes>(4u<<20)) return 0;   /* the renderer copies it into each frame: drawn as the original instead */
     uint64_t palette=indexed?0:d->paletteKey;
@@ -1498,7 +1510,7 @@ static int animatedComposite(const DecodedTexture* d, Entry* e, const AnimShape*
                     if (indexed) { dst[x]=inside[tx]?nat->texels[(size_t)ty*patch.w+tx]:e->indices[at+x]; continue; }
                     uint8_t* p=dst+x*4;
                     if (inside[tx]) { memcpy(p,nat->rgba+((size_t)ty*patch.w+tx)*4,4); continue; }
-                    if (!e->indexed) { memcpy(p,e->rgba+(at+x)*4,4); continue; }
+                    if (!isIndexMap(e->indexed)) { memcpy(p,e->rgba+(at+x)*4,4); continue; }
                     uint16_t word=d->palette[e->indices[at+x]];
                     for (int k=0;k<3;++k) { int v=(word>>(k*5))&31; p[k]=(uint8_t)((v<<3)|(v>>2)); }
                     p[3]=word==0?0:word&0x8000?128:255;
@@ -1713,7 +1725,9 @@ static int packSample(const DecodedTexture* d, TextureRequest patch, int filter,
     if (!stats.enabled) return !beetleFirstSetting && beetleSample(d,patch,out) && !replacementsHidden;
     int animated=animatedSample(d,patch,filter,out);   /* a page with an animated region (animated.txt) */
     if (animated>=0) return animated;
-    Entry* e=lookup(d,0); /* Exact RGBA pair wins; indexed file ignores CLUT key. */
+    Entry* e=NULL;
+    if (packVariant==1 || packVariant==2) e=lookup(d,packVariant==1?WIDE_L_KIND:WIDE_R_KIND);
+    if (!e || !entryLoaded(e)) e=lookup(d,0); /* Exact RGBA pair wins; indexed file ignores CLUT key. */
     if (!entryLoaded(e) && d->paletteSize) e=lookup(d,1);
     if (!entryLoaded(e) && d->request.stableTo && rectKeys) {
         /* Before stable regions this patch was a texture of its own: packs
@@ -1750,7 +1764,7 @@ int texturePackFind(int library, uint64_t texel, uint64_t palette, int w, int h,
     } else return 0;
     if (e->pending) return -1;
     if (!entryLoaded(e)) return 0;
-    out->rgba=e->indexed?NULL:e->rgba; out->indices=e->indexed?e->indices:NULL;
+    out->rgba=isIndexMap(e->indexed)?NULL:e->rgba; out->indices=isIndexMap(e->indexed)?e->indices:NULL;
     out->w=e->w; out->h=e->h; out->scale=e->scale; out->revision=e->loaded;
     return 1;
 }
@@ -1919,11 +1933,12 @@ int textureSpriteCelSample(const DecodedTexture* d, TextureRequest patch, int fi
     return sampleEntry(d,e,patch,filter,out);
 }
 static int sampleEntry(const DecodedTexture* d, Entry* e, TextureRequest patch, int filter, TextureSample* out) {
+    int idx=isIndexMap(e->indexed);
     if (gpuKeeps && !(filter==TEXTURE_FILTER_EDGE && e->scale==1)) {
         /* the whole image, kept on the GPU once uploaded; an index map is
          * coloured there with the live CLUT (no crops, no recolouring) */
         ++stats.draws;
-        if (e->indexed)
+        if (idx)
             *out=(TextureSample){NULL,e->loaded,d->request.u,d->request.v,e->w,e->h,e->scale,e->indices,1};
         else
             *out=(TextureSample){e->rgba,e->loaded,d->request.u,d->request.v,e->w,e->h,e->scale,NULL,1};
@@ -1932,7 +1947,7 @@ static int sampleEntry(const DecodedTexture* d, Entry* e, TextureRequest patch, 
     size_t full=(size_t)e->w*e->h*e->scale*e->scale;
     if (full>CROP_FROM && (size_t)patch.w*patch.h*2<=(size_t)e->w*e->h &&
         !(filter==TEXTURE_FILTER_EDGE && e->scale==1)) {
-        uint64_t palette=e->indexed?d->paletteKey:0;
+        uint64_t palette=idx?d->paletteKey:0;
         Crop* c=NULL; Crop* victim=&crops[0];
         for (int i=0;i<CROP_SLOTS;++i) {
             Crop* k=&crops[i];
@@ -1957,7 +1972,7 @@ static int sampleEntry(const DecodedTexture* d, Entry* e, TextureRequest patch, 
             for (int y=0;y<ch;++y) {
                 size_t at=(size_t)(y0+y)*stride+x0;
                 uint8_t* dst=c->rgba+(size_t)y*cw*4;
-                if (!e->indexed) { memcpy(dst,e->rgba+at*4,(size_t)cw*4); continue; }
+                if (!idx) { memcpy(dst,e->rgba+at*4,(size_t)cw*4); continue; }
                 for (int x=0;x<cw;++x,dst+=4) {
                     uint16_t word=d->palette[e->indices[at+x]];
                     for (int k=0;k<3;++k) { int v=(word>>(k*5))&31; dst[k]=(uint8_t)((v<<3)|(v>>2)); }
@@ -1972,8 +1987,8 @@ static int sampleEntry(const DecodedTexture* d, Entry* e, TextureRequest patch, 
         *out=(TextureSample){c->rgba,c->revision,c->u,c->v,c->w,c->h,e->scale,NULL,0};
         return 1;
     }
-    if (e->indexed && !entryRgba(e)) return 0;
-    if (e->indexed && (e->livePalette!=d->paletteKey || e->revision==0 || !e->livePalette)) {
+    if (idx && !entryRgba(e)) return 0;
+    if (idx && (e->livePalette!=d->paletteKey || e->revision==0 || !e->livePalette)) {
         size_t count=(size_t)e->w*e->h*e->scale*e->scale;
         for (size_t i=0;i<count;++i) {
             uint16_t word=d->palette[e->indices[i]];

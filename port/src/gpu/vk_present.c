@@ -1428,7 +1428,7 @@ static VkPipeline prepareNearestPresent(FrameCtx* f, VkFormat format, int w, int
                                         const PresentConstants* pc, PresentConstants* mapped, VkRect2D* rect) {
     static int enabled = -1;
     if (enabled < 0) enabled = envFlag("XG_EXPERIMENT_PRESENT_NEAREST");
-    if (!enabled || !vk.hiN || !pc->enabled || pc->rgb24 || pc->fill || pc->osd[2] || pc->hdrHighlights || pc->tv >= 0 ||
+    if (!enabled || !vk.hiN || !pc->enabled || pc->rgb24 || pc->fill || pc->osd[2] || pc->hdrHighlights || pc->tv != 0 ||
         pc->picture >= 0 || pc->filterMode != PRESENT_FILTER_NEAREST || (pc->src != 2 && pc->src != 3) ||
         (format != VK_FORMAT_R8G8B8A8_UNORM && format != VK_FORMAT_B8G8R8A8_UNORM)) return VK_NULL_HANDLE;
 
@@ -2211,12 +2211,15 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
         pc.osd[2] = 0;
     }
     /* TV colour's matrices (tvcolor.h) ride there too: present.frag applies
-     * them where it draws the picture, a shader preset's input included. */
+     * them where it draws the picture, a shader preset's input included.
+     * Zero means off. Leave the first 16 bytes free if TV colour comes
+     * first, so even an unused matrix address stays inside the buffer. */
     float tvBlock[TV_COLOR_WORDS];
-    if (presentTvColor(tvBlock) && f->spanUsed + sizeof(tvBlock) <= SPAN_BYTES) {
-        memcpy(f->spans.map + f->spanUsed, tvBlock, sizeof(tvBlock));
-        pc.tv = (int32_t)(f->spanUsed / 4);
-        f->spanUsed += (sizeof(tvBlock) + 15) & ~(size_t)15;
+    size_t tvAt = f->spanUsed ? f->spanUsed : 16;
+    if (presentTvColor(tvBlock) && tvAt + sizeof(tvBlock) <= SPAN_BYTES) {
+        memcpy(f->spans.map + tvAt, tvBlock, sizeof(tvBlock));
+        pc.tv = (int32_t)(tvAt / 4);
+        f->spanUsed = tvAt + ((sizeof(tvBlock) + 15) & ~(size_t)15);
     }
 
     barrierIfNeeded(cmd);

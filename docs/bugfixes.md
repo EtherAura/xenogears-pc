@@ -58,6 +58,11 @@ bug of the US release only.
 
 ## Menus
 
+- **Hob-Jerky, Hob-Meat and Hob-Steak.** Outside battle they restore 50, 150 and
+  500 HP respectively, up to max HP. The item menu and shop show those amounts
+  in both languages. With the fix off, they restore 50, 100 and 150 HP and show
+  the original disc descriptions. A compatible text pack can supply its own
+  descriptions with either setting.
 - **Names ending in "s"** (US). A character's or Gear's name ending in "s"
   keeps it; the original dropped it ("Feis" became "Fei").
 - **The item shop's arrow** (US). It no longer covers Buy, Sell and Exit.

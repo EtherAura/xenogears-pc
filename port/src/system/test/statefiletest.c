@@ -179,6 +179,61 @@ static void heldImageCheck(const char* base, const StateHeader* h, const uint8_t
     CHECK(SDL_RemovePath(path));
 }
 
+#ifndef _WIN32
+/* A save that cannot be written leaves the slot's previous save as it was: stateFileWriteExact
+ * writes <path>.tmp and renames it over the slot only after a full write. With the .tmp a
+ * directory, slot B's write fails and slot A still reads back whole, and trusted. */
+static void keptSlotCheck(const char* base, const StateHeader* h, const uint8_t* thumb) {
+    char path[1100], tmp[1200], why[256];
+    snprintf(path, sizeof path, "%s-kept.xgs", base);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    SDL_RemovePath(path); /* an earlier run's, if any */
+    SDL_RemovePath(tmp);
+
+    uint8_t slotA[64], slotB[64];
+    size_t sizeA = appendChunk(slotA, "test.slot", "kept slot A body", sizeof "kept slot A body" - 1);
+    size_t sizeB = appendChunk(slotB, "test.slot", "slot B, never kept: a longer body",
+                               sizeof "slot B, never kept: a longer body" - 1);
+    CHECK(sizeB != sizeA);
+
+    StateHeader a = *h;
+    snprintf(a.label, sizeof a.label, "Kept slot A");
+    a.bodySize = sizeA;
+    a.bodyHash = stateHash(slotA, sizeA, 0);
+    int written = stateFileWrite(path, &a, thumb, slotA, why, sizeof why);
+    CHECK(written);
+    if (!written) return;
+
+    CHECK(SDL_CreateDirectory(tmp));
+    StateHeader b = *h;
+    snprintf(b.label, sizeof b.label, "Lost slot B");
+    b.bodySize = sizeB;
+    b.bodyHash = stateHash(slotB, sizeB, 0);
+    why[0] = '\0';
+    CHECK(stateFileWrite(path, &b, thumb, slotB, why, sizeof why) == 0);
+    CHECK(strncmp(why, "cannot write ", 13) == 0);
+
+    /* Slot A, as it was written. */
+    StateHeader r = { 0 };
+    uint8_t* loaded = NULL;
+    CHECK(stateFileRead(path, &r, &loaded, why, sizeof why) == 1);
+    CHECK(strcmp(r.label, a.label) == 0);
+    CHECK(r.bodySize == sizeA && r.bodyHash == a.bodyHash);
+    CHECK(loaded != NULL && r.bodySize == sizeA && memcmp(loaded, slotA, sizeA) == 0);
+    free(loaded);
+    StateFileImage image;
+    int read = stateFileImageRead(path, &image, why, sizeof why);
+    CHECK(read);
+    if (read) {
+        CHECK(image.trusted == 1);
+        stateFileImageFree(&image);
+    }
+
+    CHECK(SDL_RemovePath(path));
+    SDL_RemovePath(tmp); /* the failed write may have removed it already */
+}
+#endif
+
 static void wideSnapshotChecks(const char* path, const StateHeader* h, const StatePortable* portable) {
     uint8_t exact[128], body[256], expected[256];
     size_t payload = appendChunk(exact, "wide.wd.head", "full", 4);
@@ -1207,6 +1262,9 @@ int main(int argc, char** argv) {
     multiblockBodyCheck(path, &h, thumb);
     previewOverwriteCheck(base, &h, thumb);
     heldImageCheck(base, &h, thumb);
+#ifndef _WIN32
+    keptSlotCheck(base, &h, thumb);
+#endif
     CHECK(SDL_RemovePath(path));
     CHECK(!SDL_GetPathInfo(path, NULL) && !SDL_GetPathInfo(badMagic, NULL) && !SDL_GetPathInfo(badFormat, NULL));
     SDL_RemovePath(keyPath);

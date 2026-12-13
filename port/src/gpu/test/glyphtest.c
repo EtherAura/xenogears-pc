@@ -265,6 +265,22 @@ int main(int argc,char** argv) {
     for (int i=0;i<20;++i) { full.revision=100000+i; CHECK(textureGlyphSample(&full,&s) && s.scale==4 && s.indices && !s.rgba); }
     free(native); textureGlyphStats(&stats); CHECK(stats.cacheBytes<=16*1024*1024 && stats.cached<=16);
     textureDumpShutdown(); CHECK(!textureDumpEnabled());
+    /* After textureGlyphReset() (save-state load), static cached atlas quads
+     * recover their authored HD glyph directly from restored VRAM. */
+    textureGlyphReset();
+    upload(256,256,4,13,atlas);
+    uint8_t savedAtlas[8*13]={0}; savedAtlas[6*8+7]=0xc8;
+    uint64_t savedKey=textureGlyphKey(savedAtlas,8,13,8);
+    uint8_t savedAuthored[8*3*13*3]; memset(savedAuthored,200,sizeof(savedAuthored));
+    CHECK(glyphPng(argv[1],savedKey,8,13,savedAuthored,3));
+    texturePackSetRoot(argv[1]);
+    CHECK(textureGlyphCanvas(eight));
+    textureGlyphStats(&stats); CHECK(stats.pieces==1);
+    CHECK(textureGlyphSample(textureCacheGet(eight),&s) && s.scale==8 && pixel(s,7,6,0,0)[0]==255);
+    /* And textureGlyphCompose() recovers directly too when canvas was not probed. */
+    textureGlyphReset();
+    CHECK(textureGlyphSample(textureCacheGet(eight),&s) && s.scale==8 && pixel(s,7,6,0,0)[0]==255);
+    texturePackSetRoot("");
     /* A GPU-drawn atlas is read back when the text category uses glyphs,
      * even with the legacy switch off (texture_style_text=glyphs). */
     textureGlyphReset(); textureSetGlyphs(0); upload(256,256,4,13,atlas); vramMarkDrawn((VRect){256,256,259,268});

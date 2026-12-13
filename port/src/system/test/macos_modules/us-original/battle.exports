@@ -223,6 +223,7 @@ previousEntityTurn
 printIntegerToStringBattle
 printIntegerToStringBattleBuffer
 processBattleAnimationSub0_var1
+pwbBattleSprites
 renderBattleScenePolys
 renderCustomPolyBuffer
 repositionTextRenderingPlanePrim

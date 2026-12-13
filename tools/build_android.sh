@@ -259,21 +259,26 @@ for abi in "${ABIS[@]}"; do
                 b="$OUT/$abi-$region"
                 lib="libxenogears-$region.so"
             fi
-            cmake -S port -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-                -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$API" \
-                -DANDROID_STL=c++_shared -DXG_VERSION="${region^^}" -DXG_ENGINE="$engine" -DXG_EXTRAS=ON \
-                -DXG_SHARED=ON -DXG_LTO=OFF -DXG_DIST="$DIST" -DXG_UPDATER="$UPDATER" \
-                -DXG_UPDATER_TEST="$UPDATER_TEST" \
-                -DSDL3_DIR="$sdl/lib/cmake/SDL3" -DVulkan_GLSLC_EXECUTABLE="$GLSLC" \
-                -DXG_LD="$gnu_ld" -DXG_OBJCOPY="$gnu_objcopy" -DXG_PROBE_CC="$HOST_GCC" -DXG_SCHEMA_GCC="$HOST_GCC" \
-                -DPython3_EXECUTABLE="$PY"
+            native_options=(-G Ninja -DCMAKE_BUILD_TYPE=Release
+                -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$API"
+                -DANDROID_STL=c++_shared -DXG_VERSION="${region^^}" -DXG_ENGINE="$engine" -DXG_EXTRAS=ON
+                -DXG_SHARED=ON -DXG_LTO=OFF -DXG_UPDATER="$UPDATER"
+                -DXG_UPDATER_TEST="$UPDATER_TEST"
+                -DSDL3_DIR="$sdl/lib/cmake/SDL3" -DVulkan_GLSLC_EXECUTABLE="$GLSLC"
+                -DXG_LD="$gnu_ld" -DXG_OBJCOPY="$gnu_objcopy" -DXG_PROBE_CC="$HOST_GCC" -DXG_SCHEMA_GCC="$HOST_GCC"
+                -DPython3_EXECUTABLE="$PY")
+            cmake -S port -B "$b" "${native_options[@]}" -DXG_DIST="$DIST"
             cmake --build "$b" --target xenogears_game xgloader
             if [ "$GPU_TESTS" = on ] && [ "$engine" = original ] && [ "$region" = "${REGIONS[0]}" ]; then
+                # The tests simulate low memory and other GPU conditions with
+                # test hooks. XG_DIST removes those hooks from the game.
+                tests="$b-gpu-tests"
+                cmake -S port -B "$tests" "${native_options[@]}" -DXG_DIST=OFF -DXG_TEST_HOOKS=ON
                 # Programs, named as libraries: the APK packs only lib*.so, and the app may run
                 # files of its library folder (XgGpuTestActivity).
-                cmake --build "$b" --target "${GPU_TEST_PROGRAMS[@]}"
+                cmake --build "$tests" --target "${GPU_TEST_PROGRAMS[@]}"
                 for t in "${GPU_TEST_PROGRAMS[@]}"; do
-                    cp -f "$b/$t" "$jni/libxgtest_$t.so"
+                    cp -f "$tests/$t" "$jni/libxgtest_$t.so"
                 done
             fi
             native_builds+=("$b")

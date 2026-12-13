@@ -307,7 +307,7 @@ static void linkPrim(const Loop* l, u32 z, u8* prim, u32 len) {
     *entry = OT_LINK(prim);
     *(OTag*)prim = next | OT_LEN(len);
     if (l->wideOnly || pcWideOnlyScope) {
-        pcWideOnly(prim);
+        pcWidePrim(prim, 0, PC_WIDE_ONLY | ((unsigned)pcWideOnlyScope & (PC_WIDE_TEX_L | PC_WIDE_TEX_R)));
     }
     if (l->geometry) pcGeometryPrim(prim, l->geometry);
     pcInterpolationPrim(prim);

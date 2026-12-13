@@ -19,6 +19,9 @@ void pcGameTextInit(void);
  * running font's codes; NULL: the table's own. */
 u8* pcGameTextString(u8* table, s32 index);
 
+/* Item descriptions in menu file 2, member 15 (items) or 42 (shop). */
+u8* pcGameTextItemDescription(u8* table, s32 index, s32 member);
+
 /* A field dialogue's window size from the chosen source (which 0: width,
  * 1: height); -1: the table's own. */
 s32 pcGameTextWindow(u8* table, s32 index, s32 which);

@@ -135,6 +135,11 @@ run = "tool-tests"
 needs = ["git"]
 
 [[test]]
+file = "test_http_cookies_policy.py"
+run = "tool-tests"
+needs = ["git"]
+
+[[test]]
 file = "test_variant_diff.py"
 run = "tool-tests"
 
@@ -243,6 +248,12 @@ run = "tool-tests"
 file = "test_ship_install.sh"
 run = "tool-tests"
 private = true
+
+[[test]]
+file = "test_fp_contract.py"
+run = "tool-tests"
+needs = ["cc", "clang"]
+timeout = 1200
 
 [[test]]
 file = "test_android_alignment.py"
@@ -724,3 +735,9 @@ file = "check_android_alignment.py"
 run = "waived"
 why = """a release step's check, not a test: tools/build_android.sh runs it on every APK it builds; \
 test_android_alignment.py and test_android_alignment_flow.py test it"""
+
+[[test]]
+file = "test_fieldwalkmesh_asan.py"
+run = "waived"
+why = """opt-in Linux US GCC AddressSanitizer check for fieldwalkmeshtest; \
+run directly when verifying field walkmesh probe bounds"""

@@ -1033,7 +1033,6 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
     loadOptions();
     tvRead();
     memset(pc, 0, sizeof(*pc));
-    pc->tv = -1; /* vk.c: TV colour's block, when on */
     pc->disp[0] = d->x;
     pc->disp[1] = d->y;
     pc->disp[2] = d->w > 0 ? d->w : 1;

@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import configure
@@ -414,6 +415,34 @@ class SplitCacheTests(unittest.TestCase):
                     self.assertEqual(configure.split(us, force=False), (us, True, "unchanged"))
                     self.assertEqual(configure.split(jp, force=False), (jp, True, "unchanged"))
                     self.assertEqual(run.call_count, 3)
+
+
+class LinkfillTests(unittest.TestCase):
+    def test_emit_entry_preserves_explicit_zero(self):
+        from splat.segtypes.linker_entry import LinkerWriter
+        from splat.util import options
+        from splat_ext.linkfill import LinkerEntryFill
+
+        # Use the real writer without parsing a disc's splat configuration.
+        opts = SimpleNamespace(
+            ld_discard_section=False,
+            ld_sections_allowlist=[],
+            ld_sections_denylist=[],
+            use_o_as_suffix=False,
+            base_path=Path.cwd(),
+            build_path=Path("build"),
+        )
+        segment = SimpleNamespace(bss_contains_common=False)
+        with patch.object(options, "opts", opts, create=True):
+            for data, expected in (
+                (b"\x00\x5a", ["BYTE(0x00);", "BYTE(0x5A);"]),
+                (b"\x5a", ["BYTE(0x5A);"]),
+            ):
+                with self.subTest(data=data):
+                    writer = LinkerWriter(is_partial=True)
+                    start = len(writer.buffer)
+                    LinkerEntryFill(segment, data).emit_entry(writer)
+                    self.assertEqual(" ".join(writer.buffer[start:]).split(), expected)
 
 
 class BssAddressTests(unittest.TestCase):

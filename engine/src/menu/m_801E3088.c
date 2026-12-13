@@ -130,6 +130,12 @@ s32 applyItemToCharacter(MenuContext_330* ctx, u8 charId, u8 itemId) {
             hpFull = 1;
         } else {
             hpRate = 50;
+            if (itemId >= 57 && itemId <= 59) {
+                static const u8 fixedAmounts[] = {1, 3, 10};
+                s32 amount = pcGameplayOriginalBugFixes() ? fixedAmounts[itemId - 57] : item->m8_amount;
+                s32 hp = c->m4C_HP + amount * hpRate;
+                c->m4C_HP = hp > c->m4E_MaxHP ? c->m4E_MaxHP : hp;
+            } else
             c->m4C_HP += item->m8_amount * hpRate;
         }
     }

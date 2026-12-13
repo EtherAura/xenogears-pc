@@ -830,6 +830,28 @@ xg_gameplay_test(gameplay_comtest SOURCES src/game/battle/test/comtest.c GAME ga
 xg_gameplay_code(gameplay_uninterrupted_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/combo.c")
 xg_gameplay_test(gameplay_uninterruptedtest SOURCES src/system/test/uninterruptedtest.c GAME gameplay_uninterrupted_code)
 
+# Battle cue privacy and jump gating with a synthetic sound-effect sequence.
+xg_gameplay_code(gameplay_battlecue_code "${XG_GAME_ROOT}/src/battle/b_8008A274.c")
+xg_port_test(gameplay_battlecuetest src/system/test/battlecuetest.c
+    $<TARGET_OBJECTS:gameplay_battlecue_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+xg_port_test(gameplay_battledigitstest src/game/battle/test/battledigitstest.c
+    $<TARGET_OBJECTS:gameplay_battlecue_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+xg_port_test(gameplay_battleeventwaittest src/game/battle/test/battleeventwaittest.c
+    $<TARGET_OBJECTS:gameplay_battlecue_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+xg_port_test(gameplay_battleexpticktest src/game/battle/test/battleexpticktest.c
+    $<TARGET_OBJECTS:gameplay_battlecue_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+xg_port_test(gameplay_battlehudticktest src/system/test/battlehudticktest.c
+    $<TARGET_OBJECTS:gameplay_battlecue_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
 # Disable battle flashes: additive battle fader suppression and glass-shatter brightness.
 xg_gameplay_code(gameplay_battleflashes_code "${XG_GAME_ROOT}/src/battle/b_800B15D8.c" "${XG_GAME_ROOT}/src/battle/b_800B6F0C.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/wide_shatter.c")
@@ -902,10 +924,18 @@ foreach(helper computeMenuBorders disableDraw428 draw380 drawMenu2_sub drawMenu2
 endforeach()
 # The field-script corrections (the test stubs the variables and music calls).
 xg_gameplay_code(gameplay_bugfix_field_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/field/scriptfix.c")
-xg_gameplay_test(gameplay_bugfixtest SOURCES src/system/test/bugfixtest.c PORT ${XG_PW_TEST_PORT} src/system/pwmenu.c
+set(bugfix_hob_test)
+set(bugfix_hob_host)
+if(NOT WIN32)
+    set(bugfix_hob_test src/system/test/gametext_hobtest.c)
+    set(bugfix_hob_host src/system/gametext_font.c src/system/gametext_disc.c src/system/gametext_pack.c
+        src/system/gametext_names.c src/extras/gallery_refs.c src/cd/verify.c ${XG_DISC_PORT})
+endif()
+xg_gameplay_test(gameplay_bugfixtest SOURCES src/system/test/bugfixtest.c ${bugfix_hob_test}
+    PORT ${XG_PW_TEST_PORT} src/system/pwmenu.c
     GAME gameplay_bugfix_code gameplay_bugfix_save_code gameplay_bugfix_battle_code gameplay_bugfix_equip_code
     gameplay_bugfix_shop_code gameplay_bugfix_party_code gameplay_bugfix_field_code gameplay_pwb_code
-    HOST src/gpu/prim.c)
+    HOST src/gpu/prim.c ${bugfix_hob_host})
 
 # Dialogue portraits.
 xg_gameplay_code(gameplay_portrait_code "${XG_GAME_ROOT}/src/field/f_8009BB0C.c" "${XG_GAME_ROOT}/src/field/f_8006FDEC.c"
@@ -1074,6 +1104,8 @@ xg_port_test(ui_textwraptest src/ui/test/textwraptest.cpp src/ui/textwrap.cpp CX
 xg_port_test(ui_legend_inputtest src/ui/test/legend_inputtest.cpp CXX)
 xg_port_test(ui_backlog_scrolltest src/ui/test/backlog_scrolltest.cpp CXX)
 xg_port_test(ui_backlog_layouttest src/ui/test/backlog_layouttest.cpp ${XG_IMGUI_TEST_SOURCES} CXX
+    INCLUDES "${XG_IMGUI_DIR}")
+xg_port_test(ui_backlog_closetest src/ui/test/backlog_closetest.cpp ${XG_IMGUI_TEST_SOURCES} CXX
     INCLUDES "${XG_IMGUI_DIR}")
 xg_port_test(ui_state_slot_actionstest src/ui/test/state_slot_actionstest.cpp CXX)
 xg_port_test(ui_shader_presettest src/ui/test/shader_presettest.cpp CXX

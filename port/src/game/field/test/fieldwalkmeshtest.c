@@ -45,6 +45,31 @@ static int checkStep(int targetX, int targetZ, s32 expectedStatus, s16 expectedT
     return 0;
 }
 
+static int checkSlopeStep(int activeMeshId, s32 expectedAltitude, s32 expectedAltitude2) {
+    sFieldScriptEntity actor = {
+        .m8_currentWalkMeshTriangle = { 0 },
+        .m10_walkmeshId = activeMeshId,
+        .m20_position = { 2 << 16, 9 << 16, 2 << 16 },
+        .m30_stepVector = { 2 << 16, 0, 0 },
+        .m72_elevation = 9,
+    };
+    s16 triangleId = triangleSentinel;
+    s32 altitude = -101;
+    s32 altitude2 = -102;
+    VECTOR normal = { -103, -104, -105, -106 };
+
+    s32 status = EntityMoveCheck1Sub1(&actor, 0, &altitude, &normal, &triangleId, &altitude2);
+
+    CHECK(status == 0);
+    CHECK(triangleId == 0);
+    CHECK(normal.vx < 0);
+    CHECK(normal.vy > 0 && normal.vx == -normal.vy);
+    CHECK(normal.vz == 0);
+    CHECK(altitude == expectedAltitude);
+    CHECK(altitude2 == expectedAltitude2);
+    return 0;
+}
+
 static int checkCandidateStep(s32 expectedAltitude, s32 expectedAltitude2) {
     sFieldScriptEntity actor = {
         .m8_currentWalkMeshTriangle = { 0 },
@@ -253,6 +278,15 @@ int main(void) {
     fieldSceneState.m2B4_walkMeshVertices[0] = (s32*)vertices;
     fieldSceneState.m2C4_walkMeshNumTrianglePerBlock[0] = 2;
     fieldSceneState.m2D4_numWalkMesh = 1;
+
+    /* Step from (2,2) to (4,2) inside triangle 0. The active mesh keeps the
+     * actor's elevation, while another mesh samples the slope at the target. */
+    vertices[2].vy = 15;
+    triangles[0].mD_thicknessDiv4 = 2;
+    CHECK(checkSlopeStep(0, 9, 17) == 0);
+    CHECK(checkSlopeStep(1, 11, 19) == 0);
+    triangles[0].mD_thicknessDiv4 = 0;
+    vertices[2].vy = 7;
 
     CHECK(checkStep(2, 6, 0, 0) == 0); /* On the shared edge. */
     CHECK(checkStep(6, 5, 0, 1) == 0); /* Across the shared edge. */

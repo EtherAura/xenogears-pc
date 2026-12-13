@@ -335,6 +335,9 @@ class GatesVerdicts(unittest.TestCase):
 
 
 class DarwinLinkVerdicts(unittest.TestCase):
+    # Match standalone flags and compiler forwarding forms such as -Wl,<flag>
+    # and -Xlinker=<flag>, without matching a longer option name.
+    LEGACY_LINKER_FLAG = re.compile(r"(?<![\w-])-(?:ld_classic|ld64)(?![\w-])")
     FIELD_SUCCESS = "pc_srcdata: field fixture linked"
     BATTLE_ERROR = "fixture linker: unresolved battle symbol"
     IMPORTS_ERROR = "fixture game_check: import stand-in missing from the export list"
@@ -344,6 +347,16 @@ class DarwinLinkVerdicts(unittest.TestCase):
     VERIFY_ERROR = "fixture verifier: rejected linked executable"
     SUMMARY = ("darwin-link: field and battle link with fixture-ld and pass the runner's checks up to running "
                "darwin_module_check, which only macOS can")
+
+    def assert_no_legacy_linker_flag(self, source, text):
+        match = self.LEGACY_LINKER_FLAG.search(text)
+        if match:
+            self.fail(f"{source}: forbidden Darwin linker flag {match.group()}")
+
+    def test_cmake_link_sources_omit_legacy_linker_flags(self):
+        for path in ("port/cmake/darwin-module-check.cmake", "port/CMakeLists.txt"):
+            with self.subTest(path=path):
+                self.assert_no_legacy_linker_flag(path, (ROOT / path).read_text())
 
     def test_missing_llvm_nm_fails_before_building_objects(self):
         import darwin_link
@@ -389,6 +402,8 @@ class DarwinLinkVerdicts(unittest.TestCase):
             stages = []
 
             def run(cmd, **kwargs):
+                command = shlex.join(cmd)
+                self.assert_no_legacy_linker_flag(command, command)
                 if cmd[0] == str(clang) and "-c" in cmd:
                     source = Path(cmd[cmd.index("-c") + 1])
                     stage = f"compile {source.name}"

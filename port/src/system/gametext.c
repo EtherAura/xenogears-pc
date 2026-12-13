@@ -12,6 +12,7 @@
 #include "common.h"
 #include "main/dialog.h"
 #include "main/game_state.h"
+#include "pc_gameplay.h"
 #include "pc_gametext.h"
 #include "pc_glyph.h"
 
@@ -1456,6 +1457,19 @@ static u8* counted(int c, u8* text) {
     return text;
 }
 
+static u8* tablePackString(const GtKey* tableKey, int disc, int category, s32 index) {
+    char name[64], key[80];
+    gtKeyName(tableKey, disc, name, sizeof(name));
+    snprintf(key, sizeof(key), "%s/%d", name, (int)index);
+    const char* text = packFind(category, key, NULL, NULL);
+    if (text == NULL && disc != 1) {
+        gtKeyName(tableKey, 1, name, sizeof(name));
+        snprintf(key, sizeof(key), "%s/%d", name, (int)index);
+        text = packFind(category, key, NULL, NULL);
+    }
+    return counted(category, text ? packEncoded(category, text, 0) : NULL);
+}
+
 /* Entry `index` of a table from the chosen source (NULL: the table's own); *scope the names' (GT_SCOPE_*) for one
  * of the game's text tables, 0 for any other table. */
 static u8* sourceString(u8* table, s32 index, unsigned* scope) {
@@ -1499,18 +1513,8 @@ static u8* sourceString(u8* table, s32 index, unsigned* scope) {
         SourceTable* s = knownSource(k, source == GT_SOURCE_OTHER ? SRC_OTHER : SRC_IMAGE);
         return s != NULL ? sourceText(s, index, k->category) : counted(k->category, NULL);
     }
-    case GT_SOURCE_PACK: {
-        char name[64], key[80];
-        gtKeyName(&k->key, k->disc, name, sizeof(name));
-        snprintf(key, sizeof(key), "%s/%d", name, (int)index);
-        const char* text = packFind(k->category, key, NULL, NULL);
-        if (text == NULL && k->disc != 1) {
-            gtKeyName(&k->key, 1, name, sizeof(name));
-            snprintf(key, sizeof(key), "%s/%d", name, (int)index);
-            text = packFind(k->category, key, NULL, NULL);
-        }
-        return counted(k->category, text ? packEncoded(k->category, text, 0) : NULL);
-    }
+    case GT_SOURCE_PACK:
+        return tablePackString(&k->key, k->disc, k->category, index);
     default:
         return NULL;
     }
@@ -1790,14 +1794,62 @@ static u8* namesText(u8* text, unsigned scope) {
     return made == KEPT_TEXT ? text : made;
 }
 
-u8* pcGameTextString(u8* table, s32 index) {
-    unsigned scope;
-    u8* s = sourceString(table, index, &scope);
+/* Apply the player's spelling after the source and, for identical menu
+ * tables, the caller's bundle have selected the text. A null result still
+ * asks getDialogParamPointer for the table's own entry. */
+static u8* namedTableString(u8* table, s32 index, unsigned scope, u8* s) {
     gtNamesSetDisc(namesRelease());
     if (scope == 0 || !gtNamesActive()) return s;
     u8* text = s != NULL ? s : table + rd16(table + 4 + index * 2); /* the table's own (getDialogParamPointer) */
     u8* named = namesText(text, scope);
     return named != text ? named : s;
+}
+
+u8* pcGameTextString(u8* table, s32 index) {
+    unsigned scope;
+    u8* s = sourceString(table, index, &scope);
+    return namedTableString(table, index, scope, s);
+}
+
+u8* pcGameTextItemDescription(u8* table, s32 index, s32 member) {
+    if (index < 57 || index > 59) return getDialogParamPointer(table, index);
+
+    u8* disc = table + rd16(table + 4 + index * 2);
+    int source = sourceUsed(GT_MENUS);
+    if (source == GT_SOURCE_PACK) {
+        /* Both tables contain the Hob descriptions, so use the caller's member
+         * to select the pack entry even if their fingerprints are identical. */
+        const GtKey key = {GT_KIND_MENU, 2, member};
+        u8* replacement = tablePackString(&key, currentDisc(), GT_MENUS, index);
+        if (replacement != NULL && *replacement != 0)
+            return namedTableString(table, index, GT_SCOPE_MENUS, replacement);
+    } else if (pcGameTextOn) {
+        u8* replacement = pcGameTextString(table, index);
+        if (replacement != NULL && *replacement != 0) return replacement;
+    }
+#if VERSION_JP
+    if (pcGameplayOriginalBugFixes()) {
+        static const char* const descriptions[] = {
+            "ＨＰ回復(50)（非戦闘中)",
+            "ＨＰ回復(150)（非戦闘中)",
+            "ＨＰ回復(500)（非戦闘中)",
+        };
+        const char* description = descriptions[index - 57];
+        uint64_t key = fnv(FNV_START, "hob", 3);
+        key = fnv(key, description, strlen(description));
+        u8* fixed = arenaFind(key);
+        if (fixed == NULL) {
+            GtEncode enc = { .to = runningFont() };
+            if (enc.to == NULL) return disc;
+            enc.toUni = gtFontUnicode("JP", &enc.toUniCount);
+            uint8_t codes[64];
+            int length = gtPackEncode(description, &enc, codes, sizeof(codes));
+            fixed = arenaAdd(key, codes, length, NULL);
+        }
+        if (fixed != KEPT_TEXT) return fixed;
+    }
+#endif
+    return disc;
 }
 
 s32 pcGameTextFitWidth(u8* table, s32 index, s32 width, s32 most) {

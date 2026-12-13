@@ -998,8 +998,11 @@ void main() {
     // As draw.frag's: a fragment that writes nothing leaves the attachment
     // alone, and tile memory is read only by the fragments that are kept.
     if (write) {
+        // Even an opaque HUD pixel or fade keeps the surface coverage
+        // underneath it. A later fringe must still skip that pixel.
+        bool keepCoverage = !resolved && (mode & (DRAW_SURFACE | DRAW_FILL)) == 0u;
         uint dst = checkDestination ? checkedPixel :
-                   (semi || textCover < 1.0 ? colorAttachmentReadEXT(tilePixel).r : 0u);
+                   (semi || textCover < 1.0 || keepCoverage ? colorAttachmentReadEXT(tilePixel).r : 0u);
         outPixel = hiPixel(dst, p, q, mode, resolved, fill, raw, semi, semiMode, dithered, front8, front5, maskOut, emission);
 #ifdef DEPTH
         outDepth = vInvZ != 0.0 && !semi && textCover >= 1.0 ? depthWord() : depthUnder(colorAttachmentReadEXT(tileDepth).r, semi, semiMode);

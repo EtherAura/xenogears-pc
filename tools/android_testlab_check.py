@@ -3,6 +3,7 @@
 
     python tools/android_testlab_check.py --apk APP-arm64-v8a.apk [--project PROJECT]
         [--device MODEL,VERSION ...] [--work DIR] [--timeout SECONDS] [--gpu-tests | --transition-tests]
+        [--results gs://BUCKET/FOLDER/]
 
 The emulators of tools/android_start_check.py draw with SwiftShader, so a GPU driver's own
 behaviour never shows there: a release once lost the GPU at the setup screen on every phone with a
@@ -31,6 +32,9 @@ Each is one of the project's daily test runs (Spark: five physical a day per pro
 is --project, else XG_FTL_PROJECT, else gcloud's own; gcloud's configuration chooses the account
 (CLOUDSDK_ACTIVE_CONFIG_NAME). Logs, screenshots (PNG) and report.json go to --work (default
 build/android/testlab/<time>).
+To collect a completed run again, use --results with its Cloud Storage folder, the same APK,
+phones and test mode. This reads the stored results without submitting another test. If the
+watcher stopped, the "Raw results" link in gcloud.txt names the bucket and folder after /storage/browser/.
 
 --gpu-tests runs the port's GPU tests on the phones instead (default: the Pixel 10a alone), from an
 APK built with them (tools/build_android.sh --gpu-tests): Test Lab's game loop starts the app's
@@ -38,8 +42,8 @@ XgGpuTestActivity once per scenario (GPU_SCENARIOS), which runs each test progra
 and logs its lines under the tag "xg-gputest". Scenario 1 turns robust buffer and image access off
 (XG_VK_ROBUST=0), so a read past a buffer's end that the driver does not forgive faults there
 (GitHub #16 on Mali); scenario 2 runs them with robust access as the game sets it. A phone passes
-when both scenarios ran to their end, every test exited 0 and the device was never lost; a test
-that fails with robust access off alone is named. No disc: the tests draw their own primitives.
+when both scenarios ran to their end, every test packed in the APK exited 0 and the device was
+never lost. A test that fails with robust access off alone is named. No disc: the tests draw their own primitives.
 --transition-tests runs just transitiontest on the Pixel 7 by default. Scenarios 3–8 compare
 the game's default robust access against robust access off with several Vulkan paths and dump ranges.
 
@@ -56,7 +60,9 @@ import shutil
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import android_start_check as asc  # noqa: E402
@@ -183,6 +189,17 @@ def judge(log: str, package: str, lit: float | None) -> list[str]:
     return problems
 
 
+def gpu_programs(apk: Path, transitions: bool) -> set[str]:
+    """Check the arm64 programs the activity can run before spending a phone run."""
+    with zipfile.ZipFile(apk) as z:
+        programs = {m[1] for path in z.namelist() if (m := re.fullmatch(r"lib/arm64-v8a/libxgtest_([^/]+)\.so", path))}
+    if transitions:
+        programs &= {"transitiontest"}
+    if not programs:
+        raise asc.SetupError(f"{apk.name} lacks the requested arm64 GPU tests (build with --gpu-tests)")
+    return programs
+
+
 def gpu_test_lines(log: str) -> list[str]:
     """XgGpuTestActivity's lines in a logcat, without logcat's prefix."""
     return [m.group(1) for m in re.finditer(rf"^.*\s[VDIWEF] {re.escape(GPU_TAG)}\s*: (.*)$", log, re.M)]
@@ -203,8 +220,11 @@ def gpu_tests(log: str) -> dict[int, dict]:
             continue
         if current is None:
             continue
-        if re.match(r"scenario \d+: \d+ passed, \d+ failed", text):
-            current["done"] = True
+        m = re.match(r"scenario (\d+): (\d+) passed, (\d+) failed", text)
+        if m:
+            if scenarios.get(int(m[1])) is current:
+                current["done"] = True
+                current["summary"] = {"passed": int(m[2]), "failed": int(m[3])}
             continue
         name, _, rest = text.partition(": ")
         m = re.match(r"(exit -?\d+|timed out after \d+ s|not started: .*|interrupted) \(\d+\.\d s\)$", rest)
@@ -219,7 +239,8 @@ def gpu_tests(log: str) -> dict[int, dict]:
     return scenarios
 
 
-def judge_gpu_tests(scenarios: dict[int, dict], expected: tuple[int, ...] = GPU_SCENARIOS) -> list[str]:
+def judge_gpu_tests(scenarios: dict[int, dict], expected: tuple[int, ...] = GPU_SCENARIOS,
+                    programs: set[str] | None = None) -> list[str]:
     """What failed on one phone's GPU tests."""
     problems = []
     for number in expected:
@@ -229,6 +250,10 @@ def judge_gpu_tests(scenarios: dict[int, dict], expected: tuple[int, ...] = GPU_
             continue
         if not sc["tests"]:
             problems.append(f"scenario {number} ran no test (an APK without --gpu-tests?)")
+        elif programs is not None:
+            missing = programs - sc["tests"].keys()
+            if missing:
+                problems.append(f"scenario {number} missing results for {', '.join(sorted(missing))}")
         failed = [f"{name} ({outcome})" for name, outcome in sc["tests"].items() if outcome != "exit 0"]
         if failed:
             problems.append(f"scenario {number} (robust access {sc['robust']}): failed {', '.join(failed)}")
@@ -236,6 +261,8 @@ def judge_gpu_tests(scenarios: dict[int, dict], expected: tuple[int, ...] = GPU_
             problems.append(f"scenario {number}: the graphics device was lost")
         if not sc["done"]:
             problems.append(f"scenario {number} did not finish (Test Lab's timeout, or the activity ended)")
+        elif sc["summary"] != {"passed": len(sc["tests"]) - len(failed), "failed": len(failed)}:
+            problems.append(f"scenario {number} summary disagrees with the logged test results")
     off, on = scenarios.get(1), scenarios.get(2)
     if off is not None and on is not None:
         only = [name for name, outcome in off["tests"].items() if outcome != "exit 0" and on["tests"].get(name) == "exit 0"]
@@ -274,7 +301,48 @@ def fetch(g: str, url: str, out: Path) -> bool:
     return run([g, "storage", "cp", url, str(out)], 300).returncode == 0 and out.exists()
 
 
+def results_folder(value: str) -> str:
+    if not re.fullmatch(r"gs://[a-z0-9._-]+/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/?", value):
+        raise argparse.ArgumentTypeError("expected a results folder such as gs://bucket/xg-testlab-123/")
+    return value.rstrip("/") + "/"
+
+
+def submit(g: str, a: argparse.Namespace, devices: list[tuple[str, str]], expected: tuple[int, ...],
+           run_id: str) -> str | None:
+    cmd = [g, "firebase", "test", "android", "run", "--app", str(a.apk), "--timeout", f"{a.timeout}s", "--format", "json",
+           "--results-dir", f"xg-testlab-{run_id}"]
+    if expected:
+        cmd += ["--type", "game-loop", "--scenario-numbers", ",".join(str(n) for n in expected)]
+    else:
+        script = a.work / "robo.json"
+        script.write_text(json.dumps(robo_script(), indent=1))
+        cmd += ["--type", "robo", "--robo-script", str(script), "--directories-to-pull", PULL_DIR]
+    if a.project:
+        cmd += ["--project", a.project]
+    for model, version in devices:
+        cmd += ["--device", f"model={model},version={version},locale=en,orientation=landscape"]
+    # Keep the results link even if the client stops while the phones are still running.
+    receipt = a.work / "gcloud.txt"
+    asc.say(f"following the test in {receipt}")
+    try:
+        with receipt.open("w") as out:
+            subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, timeout=3600)
+    except subprocess.TimeoutExpired:
+        asc.say(f"stopped waiting for Test Lab. Check {receipt} and use --results when the run finishes")
+        return None
+    output = receipt.read_text(errors="replace")
+    if "TEST_QUOTA_EXCEEDED" in output:
+        asc.say("cannot run: the project's daily Test Lab quota is spent (TEST_QUOTA_EXCEEDED)")
+        return None
+    url = results_url(output)
+    if url is None:
+        asc.say(f"cannot run: gcloud gave no results ({output.strip()[-300:]})")
+        return None
+    return url
+
+
 def main() -> int:
+    run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8]
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--apk", required=True, type=Path, help="the arm64-v8a APK")
     ap.add_argument("--project", default=os.environ.get("XG_FTL_PROJECT"),
@@ -282,7 +350,9 @@ def main() -> int:
     ap.add_argument("--device", action="append", default=[], metavar="MODEL,VERSION",
                     help="a phone and its API level (repeatable; default: "
                          + " ".join(f"{m},{v}" for m, v in DEFAULT_DEVICES) + ")")
-    ap.add_argument("--work", type=Path, default=ROOT / "build" / "android" / "testlab" / time.strftime("%Y%m%d-%H%M%S"))
+    ap.add_argument("--work", type=Path, default=ROOT / "build" / "android" / "testlab" / run_id)
+    ap.add_argument("--results", type=results_folder, metavar="gs://BUCKET/FOLDER/",
+                    help="read an existing Test Lab run without submitting a new one")
     ap.add_argument("--timeout", type=int, help=f"seconds Test Lab gives each phone (default {TIMEOUT}; "
                                                f"{GPU_TEST_TIMEOUT} for the GPU suite, {TRANSITION_TIMEOUT} for transitions)")
     mode = ap.add_mutually_exclusive_group()
@@ -304,34 +374,20 @@ def main() -> int:
             raise asc.SetupError(f"no APK {a.apk}")
         devices = [parse_device(d) for d in a.device] or list(default_devices)
         package, _ = asc.launcher_of(a.apk)
+        programs = gpu_programs(a.apk, a.transition_tests) if expected else None
         g = gcloud()
     except asc.SetupError as exc:
         asc.say(f"cannot run: {exc}")
         return 2
     a.work.mkdir(parents=True, exist_ok=True)
-    cmd = [g, "firebase", "test", "android", "run", "--app", str(a.apk), "--timeout", f"{a.timeout}s", "--format", "json",
-           "--results-dir", f"xg-testlab-{time.strftime('%Y%m%d-%H%M%S')}"]
-    if expected:
-        cmd += ["--type", "game-loop", "--scenario-numbers", ",".join(str(n) for n in expected)]
-    else:
-        script = a.work / "robo.json"
-        script.write_text(json.dumps(robo_script(), indent=1))
-        cmd += ["--type", "robo", "--robo-script", str(script), "--directories-to-pull", PULL_DIR]
-    if a.project:
-        cmd += ["--project", a.project]
-    for model, version in devices:
-        cmd += ["--device", f"model={model},version={version},locale=en,orientation=landscape"]
     asc.say(f"{a.apk.name} ({package}) on {', '.join(f'{m} (API {v})' for m, v in devices)}")
-    proc = run(cmd, 3600)
-    output = proc.stdout + proc.stderr
-    (a.work / "gcloud.txt").write_text(output)
-    if "TEST_QUOTA_EXCEEDED" in output:
-        asc.say("cannot run: the project's daily Test Lab quota is spent (TEST_QUOTA_EXCEEDED)")
-        return 2
-    url = results_url(output)
-    if url is None:
-        asc.say(f"cannot run: gcloud gave no results ({output.strip()[-300:]})")
-        return 2
+    if a.results:
+        url = a.results
+        asc.say(f"reading existing results from {url}")
+    else:
+        url = submit(g, a, devices, expected, run_id)
+        if url is None:
+            return 2
     listing = run([g, "storage", "ls", "-r", url], 300).stdout.split()
     folders = device_folders(listing, devices)
     report, failed = {}, []
@@ -347,7 +403,7 @@ def main() -> int:
         log = log_file.read_text(errors="replace") if fetch(g, prefix + "logcat", log_file) else ""
         if expected:
             scenarios = gpu_tests(log)
-            problems = judge_gpu_tests(scenarios, expected)
+            problems = judge_gpu_tests(scenarios, expected, programs)
             gpu = next((t.split("vulkan: using ", 1)[1] for t in gpu_test_lines(log) if "vulkan: using " in t), "")
             report[model] = {"version": version, "problems": problems, "gpu": gpu,
                              "scenarios": {str(n): sc for n, sc in scenarios.items()}}

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "assets.h"
+#include "backlog_close.h"
 #include "backlog_layout.h"
 #include "backlog_scroll.h"
 #include "imgui.h"
@@ -40,7 +41,7 @@ struct {
     bool registered = false;
     std::vector<Item> items;
     backlog_scroll::State scroll;
-    bool chordWas = true;
+    backlog_close::State close;
     int drawnScroll = -1, drawnCount = -1, drawnW = 0, drawnH = 0;
     uint32_t drawnNewest = 0;
 } B;
@@ -95,7 +96,7 @@ bool pressed(ImGuiKey k) {
 void backlogOpened() {
     B.scroll = backlog_scroll::opened(B.scroll);
     B.drawnScroll = -1;
-    B.chordWas = true; // the chord that opened it is let go before it can close it
+    B.close = {};
 }
 
 bool drawBacklog() {
@@ -122,11 +123,7 @@ bool drawBacklog() {
     input.end = pressed(ImGuiKey_End);
     B.scroll = backlog_scroll::advance(B.scroll, content, h, input);
     const int scroll = B.scroll.offset;
-    bool chord = padHeld("select") && padHeld("square");
-    bool close = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-                 (ImGui::IsKeyPressed(ImGuiKey_H, false) && !io.KeyCtrl && !io.KeyAlt && !io.KeyShift) ||
-                 (chord && !B.chordWas);
-    B.chordWas = chord;
+    const bool close = backlog_close::requested(B.close, padHeld("select") && padHeld("square"));
 
     uint32_t newest = B.items.empty() ? 0 : B.items.back().e.serial;
     if (scroll != B.drawnScroll || (int)B.items.size() != B.drawnCount || newest != B.drawnNewest || w != B.drawnW ||

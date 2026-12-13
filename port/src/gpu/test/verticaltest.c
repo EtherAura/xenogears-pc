@@ -56,7 +56,7 @@ static int backdrop(void) {
     BackgroundPoly p={0};p.m328_textureWidth=320;p.m32C_textureHeight=224;
     p.m334_vramX=512;p.m338_colorMode=2;
     for(int i=0;i<16;i++){SetPolyFT4(&p.m0_ft4[i]);SetShadeTex(&p.m0_ft4[i],1);}
-    OTag ot;TermPrim(&ot);computeBackgroundPoly(&p,0,224,0,&ot,0);DrawOTag(&ot);DrawSync(0);gpuVBlank();
+    OTag ot;ClearOTagR(&ot,1);computeBackgroundPoly(&p,0,224,0,&ot,0);DrawOTag(&ot);DrawSync(0);gpuVBlank();
     const WideView* v=wideCurrentView();CHECK(v->wide && v->clean && v->h==240);
     int width=v->w;gvkReadWide(picture,v->x,v->y,width,240);
     /* Captured scene margins and extra rows keep the coloured original
@@ -66,7 +66,7 @@ static int backdrop(void) {
     gpuReadVram(native);
     /* Original 4:3 draws the very same native packets and pixels. */
     presentSetExpandedVertical(0);presentSetAspectText("4:3tv");display(256,216);
-    PutDrawEnv(&env);ClearImage(&clear,0,0,0);TermPrim(&ot);
+    PutDrawEnv(&env);ClearImage(&clear,0,0,0);ClearOTagR(&ot,1);
     computeBackgroundPoly(&p,0,224,0,&ot,0);DrawOTag(&ot);DrawSync(0);gpuReadVram(expanded);
     for(int y=256;y<480;y++)CHECK(!memcmp(native+y*1024,expanded+y*1024,320*2));
     /* Uploading artwork invalidates the captured-scene identity. */

@@ -8,6 +8,9 @@
 #include "main/memory.h"
 #include "main/game_state.h"
 #include "main/dialog.h"
+#ifdef PLATFORM_PC
+#include "pc_gametext.h"
+#endif
 #include "pc_gameplay.h"
 
 /* Noah processLoadSaveMenu (the switch needs a dead `case 3`) */
@@ -248,7 +251,11 @@ void setupItemMenuSelection(s32 sel, s32 page) {
         image = allocateHeap(PC_HEAP_BYTES(0x618), 0);
         bzero(image, 0x618);
         gMenuContext->m42C_itemMenu->m1100_description.m7E_stringWidth =
+#ifdef PLATFORM_PC
+            renderString(pcGameTextItemDescription(gMenuContext->m42C_itemMenu->m1180_descriptions, *id, 15), image, 0x39, 0);
+#else
             renderString(getDialogParamPointer(gMenuContext->m42C_itemMenu->m1180_descriptions, *id), image, 0x39, 0);
+#endif
         rect.x = 0x140;
         rect.y = 0x4E;
         rect.w = 0x3C;

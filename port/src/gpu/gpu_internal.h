@@ -643,7 +643,7 @@ typedef struct {
     int32_t picture;   /* the picture prepass (vk.c): its pixels' first word in the span buffer, -1 none */
     int32_t codes;     /* its xbr codes, -1 none */
     int32_t hdrHighlights; /* encode highlight strength in the HDR composition pass */
-    int32_t tv;        /* TV colour (tvcolor.h): its block's first word in the span buffer, -1 none */
+    int32_t tv;        /* TV colour (tvcolor.h): its block's first word in the span buffer, 0 none */
     int32_t wideSize[2]; /* logical extent when presenting enhanced wide VRAM */
 } PresentConstants;
 

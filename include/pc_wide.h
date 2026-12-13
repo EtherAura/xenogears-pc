@@ -196,6 +196,11 @@ const char* pcWideOptOut(int kind, int id);
  * (the same lifetime as pcWidePrim's). */
 #define PC_WIDE_SCENE_EFFECT 0x40
 #define PC_WIDE_NOT_SCENE 0x80
+/* Optional wide-wing texture pack variants (.wideL.png / .wideR.png), falling
+ * back to the normal page when absent (used by pcFieldWideMirror so widescreen
+ * paintings can supply true outpainted side wings while 4:3 stays untouched). */
+#define PC_WIDE_TEX_L 0x100
+#define PC_WIDE_TEX_R 0x200
 void pcWideFlags(void* prim, unsigned int flags);
 void pcWidePrim(void* prim, int dx, unsigned int flags);
 void pcWidePrimTex(void* prim, int dx, unsigned int flags, int texDx);

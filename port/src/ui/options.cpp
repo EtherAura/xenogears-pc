@@ -1678,9 +1678,8 @@ void emitTail() {
         hint("Only the Enhanced engine has this (System > Engine).");
 }
 
-bool lower(std::string& s) {
+void lower(std::string& s) {
     for (char& c : s) c = (char)tolower((unsigned char)c);
-    return true;
 }
 
 // Every word of the query in the row's words (ASCII case ignored).

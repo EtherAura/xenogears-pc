@@ -188,6 +188,15 @@ static int checkSave(const std::string& folder, const std::string& file) {
     CHECK(std::string(preset.name) == "My upscaled preset" && preset.file == file);
     CHECK(std::string(preset.params) == "MASK=0.75;GAMMA=2.25" && preset.native == 0);
     settingsShaderPresetFree(&preset);
+    // The last row chosen stays the one in use; the Modify and Delete checks act on other rows.
+    CHECK(settingsShaderPresetSelected("PS1 defaults") && !settingsShaderPresetSelected("My upscaled preset"));
+    return 0;
+}
+
+// Modifying or deleting an unselected row leaves the selected one alone.
+static int checkOtherSelected() {
+    CHECK(settingsShaderPresetSelected("PS1 defaults"));
+    CHECK(!settingsShaderPresetSelected("My upscaled preset") && !settingsShaderPresetSelected("My revised picture"));
     return 0;
 }
 
@@ -215,6 +224,7 @@ static int checkModify(const std::string& ini, const std::string& file) {
     settingsSet("present_shader_params", overrides);
     calls.clear();
     CHECK(modifyPictureShader(original, originalName) == SaveShaderResult::Saved);
+    CHECK(checkOtherSelected() == 0);
     CHECK(calls == "E" && active == file && native == 1);
     CHECK(params[0].value == 0.5f && params[1].value == 2.5f);
     CHECK(checkModifiedEntry(3, originalName, file, overrides, 1) == 0);
@@ -227,8 +237,11 @@ static int checkModify(const std::string& ini, const std::string& file) {
     native = 0;
     const unsigned revision = settingsRevision();
     CHECK(modifyPictureShader(original, "PS1 defaults") == SaveShaderResult::Rejected);
+    CHECK(checkOtherSelected() == 0);
     CHECK(modifyPictureShader(original, "   ") == SaveShaderResult::Rejected);
+    CHECK(checkOtherSelected() == 0);
     CHECK(modifyPictureShader(original, "Bad\tname") == SaveShaderResult::Rejected);
+    CHECK(checkOtherSelected() == 0);
     CHECK(settingsRevision() == revision);
     CHECK(checkModifiedEntry(3, originalName, file, overrides, 1) == 0);
     CHECK(checkModifiedEntry(4, "PS1 defaults", file, "", 1) == 0);
@@ -236,17 +249,20 @@ static int checkModify(const std::string& ini, const std::string& file) {
     const std::string temp = ini + ".tmp";
     CHECK(SDL_CreateDirectory(temp.c_str()));
     CHECK(modifyPictureShader(original, renamed) == SaveShaderResult::WriteFailed);
+    CHECK(checkOtherSelected() == 0);
     CHECK(checkModifiedEntry(3, originalName, file, overrides, 1) == 0);
     CHECK(SDL_RemovePath(temp.c_str()));
 
     chain = 1;
     calls.clear();
     CHECK(modifyPictureShader(original, renamed) == SaveShaderResult::Saved);
+    CHECK(checkOtherSelected() == 0);
     CHECK(calls == "E" && active == file && native == 0);
     CHECK(params[0].value == params[0].def && params[1].value == params[1].def);
     CHECK(checkModifiedEntry(3, renamed, file, "", 0) == 0);
     CHECK(checkModifiedEntry(4, "PS1 defaults", file, "", 1) == 0);
     CHECK(modifyPictureShader(original, "Stale identity") == SaveShaderResult::Rejected);
+    CHECK(checkOtherSelected() == 0);
     SettingsShaderPreset extra{};
     CHECK(settingsShaderPresetGet(5, &extra) == 0);
     settingsShaderPresetFree(&original);
@@ -359,14 +375,21 @@ static int checkDelete(const char* executable, const std::string& ini, const std
     const std::string temp = ini + ".tmp";
     CHECK(SDL_CreateDirectory(temp.c_str()));
     CHECK(deleteSavedShader(target.name) == DeleteShaderResult::WriteFailed);
+    CHECK(settingsShaderPresetSelected("PS1 defaults"));
     CHECK(settingsRevision() == revision);
     CHECK(checkModifiedEntry(2, "Moved", missing, "MASK=0", 0) == 0);
     CHECK(checkDeleteSurvivors(file, false) == 0);
     CHECK(SDL_RemovePath(temp.c_str()));
     CHECK(deleteSavedShader(target.name) == DeleteShaderResult::Deleted);
+    CHECK(settingsShaderPresetSelected("PS1 defaults"));
     settingsShaderPresetFree(&target);
     CHECK(checkDeleteSurvivors(file, true) == 0);
     CHECK(calls.empty() && chain == 1 && active == file && native == 0);
+    // Recommended still shows the moved row in use (this reads the picture chain, so it comes after).
+    SettingsShaderPreset kept{};
+    CHECK(settingsShaderPresetGet(3, &kept) == 1);
+    CHECK(std::string(kept.name) == "PS1 defaults" && menu::savedShaderInUse(folder, kept));
+    settingsShaderPresetFree(&kept);
     CHECK(params[0].value == params[0].def && params[1].value == params[1].def);
     CHECK(std::string(settingsGet("present_shader_params")) == "");
     CHECK(std::string(settingsGet("present_movie_shader_params")) == "MASK=0");

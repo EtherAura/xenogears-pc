@@ -429,6 +429,7 @@ void gp0ProbeVBlank(uint32_t vblank) {
 
 void gp0SetPacket(const WidePacket* p) {
     gp.pkt = p;
+    texturePackSetVariant(p && (p->flags & PC_WIDE_TEX_L) ? 1 : p && (p->flags & PC_WIDE_TEX_R) ? 2 : 0);
 }
 
 void gp0SceneRaster(int enabled) {
@@ -452,6 +453,7 @@ void gp0Reset(void) {
     gp.texKey = cacheKey(0);
     gp.wide = 0;
     gp.pkt = NULL;
+    texturePackSetVariant(0);
     gp.sceneRaster = 0;
     gp.anisotropy = 0;
     gp.texWindow = 0;
