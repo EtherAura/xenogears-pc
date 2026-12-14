@@ -137,6 +137,7 @@ struct State {
     bool squarePressed; // the PS1 Square button pressed this frame (its key or gamepad input): reset the row
     ImGuiID contentId;  // the section pane, as an item of the menu window
     bool escapeFree;    // last frame nothing in the menu would take Esc or B
+    PadMenuInput padInput;
     bool padQuiet;      // opened with gamepad buttons held: no gamepad navigation until all are let go
     bool look;          // the picture alone (lookAtPicture): shaders.cpp's bar, no panel, no dim
     bool naming;        // a name's own spelling (showNameEntry): name_entry.cpp's screen, no panel
@@ -149,7 +150,7 @@ struct State {
     bool groupAtTop;       // the cursor went to a group (L2/R2): its block goes to the pane's top
     unsigned long openedAt; // st.frames when the menu last opened
     ImGuiID lastContentNav;  // the pane's cursor item last frame (scrollToBlock)
-    unsigned long closedAt;
+    unsigned motionFrame = menuMotion::OPENING_FRAMES; // same pose for drawing, pointer and text input
     bool leaving;
     bool resetWanted, quitWanted; // a Reset or Quit chosen on the arc and confirmed: act on it once the menu closes
     bool resetAsk, quitAsk;       // their confirmation is open (##reset-ask, ##quit-ask)
@@ -524,23 +525,6 @@ void runScript(bool onVBlank, unsigned long now, bool all = false) {
     }
 }
 
-// Any gamepad button held, or a trigger pulled, on any gamepad.
-bool gamepadHeld() {
-    int count = 0;
-    SDL_JoystickID* ids = padMenuGamepads(&count);
-    bool held = false;
-    for (int i = 0; i < count && !held; i++) {
-        SDL_Gamepad* pad = SDL_GetGamepadFromID(ids[i]);
-        for (int b = 0; pad != NULL && b < SDL_GAMEPAD_BUTTON_COUNT && !held; b++) {
-            held = SDL_GetGamepadButton(pad, (SDL_GamepadButton)b);
-        }
-        held |= pad != NULL && (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 8000 ||
-                                SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 8000);
-    }
-    SDL_free(ids);
-    return held;
-}
-
 // ---- the game's buttons ------------------------------------------------------------------
 
 // The menu follows the PS1 buttons as the game does, through their keys and
@@ -679,14 +663,7 @@ bool buttonHeld(int b, bool typing) {
             return true;
         }
     }
-    int count = 0;
-    SDL_JoystickID* ids = padMenuGamepads(&count);
-    bool held = false;
-    for (int i = 0; i < count && !held; i++) {
-        held = padGamepadHeld(ids[i], b);
-    }
-    SDL_free(ids);
-    return held;
+    return st.padInput.down[b];
 }
 
 // Each frame: the buttons' changes to ImGui, and the right stick (it scrolls).
@@ -696,6 +673,7 @@ void feedButtons(bool quiet) {
     ImGuiIO& io = ImGui::GetIO();
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     bool typing = io.WantTextInput;
+    st.padInput = padMenuInput(st.padQuiet);
     // Confirm and cancel swapped since the last frame (the Control scheme row, F1 > Controls): the button that
     // chose the swap is still held and now means the other one, which is no press (Cross held after choosing
     // the Japanese layout would go Back). A release still reaches ImGui.
@@ -713,15 +691,7 @@ void feedButtons(bool quiet) {
     bool square = buttonHeld(padButton("square"), typing);
     st.squarePressed = square && !squareDown && !quiet;
     squareDown = square;
-    float stick = 0.0f;
-    int count = 0;
-    SDL_JoystickID* ids = padMenuGamepads(&count);
-    for (int i = 0; i < count; i++) {
-        SDL_Gamepad* pad = SDL_GetGamepadFromID(ids[i]);
-        float v = pad != NULL ? SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY) / 32767.0f : 0.0f;
-        stick = fabsf(v) > fabsf(stick) ? v : stick;
-    }
-    SDL_free(ids);
+    float stick = st.padInput.rightY;
     stick = fabsf(stick) < 0.25f ? 0.0f : stick;
     io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickUp, stick < 0, stick < 0 ? -stick : 0.0f);
     io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickDown, stick > 0, stick > 0 ? stick : 0.0f);
@@ -826,8 +796,8 @@ void setClipboard(ImGuiContext* ctx, const char* text) {
 
 void setImeData(ImGuiContext* ctx, ImGuiViewport* vp, ImGuiPlatformImeData* data) {
     ImGuiPlatformImeData d = *data;
-    if (!st.setup && st.open && st.frames - st.openedAt < menuMotion::OPENING_FRAMES) {
-        auto view = menuMotion::opening(st.centre, skin::unit(), unsigned(st.frames-st.openedAt));
+    if (st.open && !st.leaving && st.motionFrame < menuMotion::OPENING_FRAMES) {
+        auto view = menuMotion::opening(st.centre, skin::unit(), st.motionFrame);
         ImVec2 bottom = view.project(ImVec2(d.InputPos.x, d.InputPos.y+d.InputLineHeight));
         d.InputPos = view.project(d.InputPos);
         d.InputLineHeight = fabsf(bottom.y-d.InputPos.y);
@@ -2257,7 +2227,7 @@ void frame(SDL_Window* window) {
     }
     feedButtons(st.frames == st.openedAt);
     if (st.padQuiet) {
-        st.padQuiet = gamepadHeld();
+        st.padQuiet = st.padInput.held;
     }
     // A binding takes the gamepad; the buttons that opened the menu (Guide,
     // L3+R3, anything else held) are not a press in it. Navigation is off
@@ -2284,10 +2254,9 @@ void frame(SDL_Window* window) {
     // The menu comes in and goes as the game's sub-menus do (motion.h),
     // turned about the window's centre.
     st.centre = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
-    unsigned age = unsigned(st.frames - st.openedAt);
-    bool moving = !st.setup && !st.backlog && !st.ask && (age < menuMotion::OPENING_FRAMES || st.leaving);
-    menuMotion::View view = st.leaving ? menuMotion::leaving(st.centre, skin::unit(), unsigned(st.frames - st.closedAt))
-                                       : menuMotion::opening(st.centre, skin::unit(), age);
+    bool moving = st.leaving || st.motionFrame < menuMotion::OPENING_FRAMES;
+    menuMotion::View view = st.leaving ? menuMotion::leaving(st.centre, skin::unit(), st.motionFrame)
+                                       : menuMotion::opening(st.centre, skin::unit(), st.motionFrame);
     if ((!mouseEnabled && st.emulatedMouse) ||
         (!st.setup && !st.backlog && !st.ask && ImGui::IsMousePosValid(&st.mouse))) {
         // Touch and scripted positions still follow the menu's animation.
@@ -2465,6 +2434,7 @@ bool initializeOpen() {
     st.open = true;
     st.closing = false;
     st.leaving = false;
+    st.motionFrame = menuMotion::OPENING_FRAMES;
     st.preGameSettings = false;
     st.extrasFailed = false;
     st.resetWanted = st.quitWanted = false;
@@ -2521,6 +2491,8 @@ static void closeCursor(void) {
 }
 
 void run() {
+    uint64_t motionStart = SDL_GetTicksNS();
+    const bool turns = !st.setup && !st.backlog && !st.ask;
     const bool cursorWasVisible = SDL_CursorVisible();
     if (!skin::native() && skin::init()) {
         st.unit = 0; // the game's look now (a disc came after a first opening without one): its style
@@ -2536,6 +2508,7 @@ void run() {
                 hwVSyncCount(), lw, lh, pw, ph);
     }
     const bool resume = initializeOpen();
+    if (turns) st.motionFrame = 0; // a second press can arrive before the first redraw
     sfx::opened();
     if (st.backlog) {
         backlogOpened();
@@ -2570,16 +2543,20 @@ void run() {
                 // Keep the approval screen visible while the versus battle boots.
                 break;
             }
-            st.leaving = true;
-            st.closedAt = st.frames;
             // As a sub-menu starts turning away (processLoadSaveMenuSub1Alt2).
             if (!st.ask) sfx::play(st.setup || st.backlog ? sfx::BACK : sfx::CLOSE); // the question: its choice sounded
+            // A second tap during entry cancels it without snapping to a
+            // fully open panel. Screens without a turn have no exit to draw.
+            if (!turns || st.motionFrame < menuMotion::OPENING_FRAMES) break;
+            st.leaving = true;
+            motionStart = SDL_GetTicksNS();
         }
-        if (st.leaving && (st.backlog || st.ask || st.frames - st.closedAt >= menuMotion::LEAVING_FRAMES)) break;
         if (st.suspendWanted) {
             suspend(true); // nothing drawn meanwhile; the menu as it was after
             next = SDL_GetTicksNS();
         }
+        if (turns) st.motionFrame = menuMotion::frameAt(SDL_GetTicksNS() - motionStart, st.leaving);
+        if (st.leaving && st.motionFrame == menuMotion::LEAVING_FRAMES) break;
         frame(presentWindow());
         if (!st.closing && !st.backlog && !st.ask && st.opened && st.section == EXTRAS && canOpenExtras()) {
             // Switch contexts after Render, before presenting the settings pane.
@@ -2614,6 +2591,7 @@ void run() {
         st.frames++;
         uint64_t now = SDL_GetTicksNS();
         next += (uint64_t)(hwVSyncPeriod() * 1e9); // the menu redraws at the vblank rate
+        if (st.leaving) next = std::min(next, motionStart + menuMotion::LEAVING_NS);
         if (next > now) {
             SDL_DelayNS(next - now);
         } else {

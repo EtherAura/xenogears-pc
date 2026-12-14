@@ -105,7 +105,7 @@ pe library/libmingwex.a/lib64_libmingwex_a-g__fmt.o:string_9f9f5111f7b27a78 16 #
 pe library/libstdc++.a/locale_facets.o:string_9f9f5111f7b27a78 16 # MinGW/C++ standard-library hexadecimal digit string
 pe library/libstdc++.a/locale_facets.o:string_f02ae380606c48d6 32 # MinGW/C++ standard-library hexadecimal digit string
 
-# SDL3 3.4.20 shared MinGW build. These limits cover the linked and stripped
+# SDL3 3.4.22 shared MinGW build. These limits cover the linked and stripped
 # DLL against both regions. The SDL3 auditor requires the exact object/symbol
 # attributions below and validates the generated export ordinals structurally.
 pe library/SDL3/PE-exports:ordinals 114 # GNU ld's consecutive export name ordinals

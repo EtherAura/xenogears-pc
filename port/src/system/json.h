@@ -40,7 +40,9 @@ JsonRef jsonGet(const JsonDoc* d, JsonRef obj, const char* key);
 int32_t jsonCount(const JsonDoc* d, JsonRef r);
 /* A string node's text ("" for another kind). */
 const char* jsonString(const JsonDoc* d, JsonRef r);
-/* A number's value (0 for another kind); JSON_TRUE is 1. */
+/* A number's value (0 for another kind); JSON_TRUE is 1. A real is truncated
+ * toward zero and clamped to the int64 range (1e300 gives INT64_MAX); NaN
+ * gives 0. */
 int64_t jsonInt(const JsonDoc* d, JsonRef r);
 double jsonReal(const JsonDoc* d, JsonRef r);
 

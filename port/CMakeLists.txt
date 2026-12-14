@@ -469,9 +469,16 @@ xg_port_test(movievideotest src/cd/test/movievideotest.c VERSION US
 xg_port_test(disc_containertest src/cd/test/containertest.c PORT ${XG_DISC_PORT} LIBS SDL3::SDL3
     DEFINES "XG_CD_FIXTURES=\"${CMAKE_CURRENT_SOURCE_DIR}/src/cd/test/fixtures\"")
 
+# Booting from another disc (cd/boot.c): the disc number and the file tables, on synthetic sectors.
+xg_port_test(cd_boottest src/cd/test/boottest.c PORT src/cd/boot.c)
+
 # The CD drive's timing model on a synthetic disc and a stepped clock.
 xg_port_test(cd_drivetest src/cd/test/drivetest.c
     PORT src/cd/drive.c ${XG_DISC_PORT} src/system/settings.c src/system/speedup.c LIBS m SDL3::SDL3)
+
+# The XA decoder's fill of the sound groups a cooked image lacks, and a world's own decoder history, on
+# synthetic sectors.
+xg_port_test(cd_xatest src/cd/test/xatest.c PORT src/cd/xa.c LIBS m)
 
 # Disposable files and SDL virtual devices; no game data or GPU needed.
 xg_port_test(card_historytest src/card/test/historytest.c PORT src/card/image.c src/system/settings.c
@@ -491,9 +498,14 @@ xg_port_test(pad_profiletest src/system/test/padtest.c PORT src/system/pad.c src
     src/system/rumble.c src/system/settings.c LIBS SDL3::SDL3)
 xg_port_test(mousemenutest src/system/test/mousemenutest.c PORT src/system/mouse_menu.c)
 xg_port_test(shaderpresettest src/system/test/shaderpresettest.c PORT src/system/settings.c LIBS SDL3::SDL3)
+# A described key's comment across unset and set: one copy in the file, a user's own comment kept (xg-qxfak).
+xg_port_test(settingstest src/system/test/settingstest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 xg_port_test(touchtest src/system/test/touchtest.c PORT src/system/touch.c src/system/settings.c
     LIBS SDL3::SDL3 m)
 xg_port_test(rumbletest src/system/test/rumbletest.c PORT src/system/rumble.c src/system/settings.c LIBS SDL3::SDL3)
+# Quitting (system/quit.c): the shutdown's order, quitShutdown without the GPU, the start-after handoff and a
+# quitNow made during the shutdown; its hooks recorded, no thread (quitInit is never called).
+xg_port_test(quittest src/system/test/quittest.c PORT src/system/quit.c LIBS SDL3::SDL3)
 xg_port_test(spu_outputtest src/spu/test/outputtest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 # The arena's match rules for custom teams (system/arena_rules.c): the disc's catalog, each side's
 # cap, the teams a review needs, confirming on one machine and the online lobby's outcome.
@@ -503,6 +515,8 @@ xg_port_test(arena_introtest src/system/test/arena_introtest.c GC PORT src/syste
 xg_port_test(corestest src/system/test/corestest.c LIBS SDL3::SDL3)
 # The save states' captures copied by several threads at once (parcopy.c).
 xg_port_test(parcopytest src/system/test/parcopytest.c PORT src/system/parcopy.c LIBS SDL3::SDL3)
+# The worker pool's size from XG_WORKERS (workers.c), one child run per value.
+xg_port_test(workerstest src/system/test/workerstest.c PORT src/system/workers.c LIBS SDL3::SDL3)
 # Netplay's protocol and lockstep over a loopback pair (system/netplay_core.c).
 xg_port_test(netplaytest src/system/test/netplaytest.c PORT src/system/netplay_core.c src/system/net.c
     src/system/settings.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
@@ -557,10 +571,11 @@ xg_port_test(updateinstalltest src/update/test/updateinstalltest.c PORT src/upda
 if(WIN32)
     target_link_libraries(updateinstalltest PRIVATE winhttp ole32)
 endif()
-# These two include gp0.c whole and link only what their checks reach: GC drops the functions whose callees
+# These include gp0.c whole and link only what their checks reach: GC drops the functions whose callees
 # (Vulkan, texture, VRAM layers) are undefined. Load-bearing: GNU ld for ELF and lld only resolve the
 # sections they keep, GNU ld for PE (MinGW) resolves every input section, so these link on ELF hosts only.
 # rewindpacktest and battlepacingtest define their unreached callees instead and link everywhere without it.
+xg_port_test(batchrastertest src/gpu/test/batchrastertest.c GC PORT src/gpu/vram.c LIBS SDL3::SDL3 m)
 xg_port_test(seamreusetest src/gpu/test/seamreusetest.c GC LIBS SDL3::SDL3 m)
 xg_port_test(spansteptest src/gpu/test/spansteptest.c GC LIBS SDL3::SDL3 m)
 xg_port_test(battlepacingtest src/system/test/battlepacingtest.c src/system/slowdown.c
@@ -571,6 +586,8 @@ xg_port_test(battlepacingtest_boot src/system/test/battlepacingtest.c src/system
     PORT src/system/libetc.c src/system/speedup.c src/system/settings.c LIBS SDL3::SDL3 m)
 # hw.c's host presentation budget on the real clock (includes hw.c whole).
 xg_port_test(hostpolltest src/system/test/hostpolltest.c LIBS SDL3::SDL3 m)
+xg_port_test(cputimetest src/system/test/cputimetest.c LIBS SDL3::SDL3 m)
+xg_port_test(imagejobtest src/gpu/test/imagejobtest.c LIBS SDL3::SDL3 Vulkan::Headers)
 # The game's own stack: a function run on the thread's stack from the game's (gamestack.c gameStackOnHost).
 xg_port_test(gamestacktest src/system/test/gamestacktest.c PORT src/system/gamestack.c LIBS SDL3::SDL3)
 # The game's identity in a save's free tail (gameid.c).
@@ -589,6 +606,9 @@ xg_port_test(battlespeedtest src/system/test/battlespeedtest.c src/system/settin
 # The stall watchdog in the app's background (stall.c, xg-mrj.3.19): SDL's
 # lifecycle events, polls without a thread or a clock.
 xg_port_test(stallwatchtest src/system/test/stallwatchtest.c PORT src/system/stall.c LIBS SDL3::SDL3 m)
+# The safe-point audit's count (safeaudit.c, xg-4htah): a stretch past SAFE_WAIT counted when parks come every
+# 2nd or 3rd vblank, and measured in vblanks before the first safe point; its own report, no clock.
+xg_port_test(safeaudittest src/system/test/safeaudittest.c PORT src/system/safeaudit.c)
 # The dialogue backlog's capture (backlog.c, xg-htn.57): the printer's calls
 # as dialog.c makes them, the screens, captions, its controls.
 xg_port_test(backlogtest src/system/test/backlogtest.c PORT src/system/backlog.c src/system/settings.c
@@ -614,6 +634,16 @@ endif()
 xg_port_test(slidestacktest src/game/field/test/slidestacktest.c
     src/game/field/slidestack.c src/game/main/retailheap.c)
 xg_port_test(retailheaptest src/game/main/test/retailheaptest.c)
+xg_port_test(lzsstest src/game/main/test/lzsstest.c)
+# The disc model conversions (convert.c) on a synthetic model and lone block: fields, pointers, typed ranges.
+xg_port_test(modelconverttest src/game/main/test/modelconverttest.c)
+# The table readers (trig.c) on a synthetic table, and misc.c's clearMemoryRange.
+xg_port_test(trigtest src/game/main/test/trigtest.c src/game/main/trig.c src/game/main/misc.c)
+# The canonical save states' typed ranges (statetypes.c): type hashing, update, overflow, compaction.
+xg_port_test(statetypestest src/game/main/test/statetypestest.c)
+# The palette fades (palette.c) on the software GTE: clamps, zero count, transparency, carry.
+xg_port_test(palettetest src/game/main/test/palettetest.c src/game/main/palette.c
+    PORT src/gte/gte.c src/gte/precision.c LIBS m)
 xg_port_test(gallery_mediatest src/extras/test/mediatest.c PORT src/extras/gallery_refs.c)
 xg_port_test(gallery_battletest src/extras/test/battletest.c PORT src/extras/gallery_battle.c)
 xg_port_test(gallery_scenetest src/extras/test/scenetest.c PORT src/extras/gallery_scene.c src/system/options.c
@@ -1749,12 +1779,24 @@ endif()
 # localises its symbols, which needs ordinary objects. -DXG_LTO=OFF builds
 # without it.
 option(XG_LTO "link-time optimisation of the platform layer" ON)
+set(xg_lto_launcher)
 if(XG_LTO)
     include(CheckIPOSupported)
     check_ipo_supported(RESULT XG_IPO OUTPUT XG_IPO_WHY LANGUAGES C CXX)
     if(XG_IPO)
         set_property(TARGET platform ${XG_GAME_TARGET} PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
         target_compile_options(platform PRIVATE -ffat-lto-objects)
+        # Read the job budget at link time. The same tree can serve both
+        # a background build and an ordinary build. For XG_ENGINE=both
+        # the expensive links are the custom engine_part commands below.
+        if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            find_program(XG_BASH bash NO_CMAKE_FIND_ROOT_PATH)
+            if(XG_BASH)
+                set(xg_lto_launcher "${XG_BASH}" "${XG_ROOT}/tools/yield.sh" --gcc-link)
+                set_property(TARGET ${XG_GAME_TARGET} PROPERTY CXX_LINKER_LAUNCHER
+                    ${xg_lto_launcher} ${CMAKE_CXX_LINKER_LAUNCHER})
+            endif()
+        endif()
     else()
         message(STATUS "XG_LTO: no link-time optimisation here (${XG_IPO_WHY})")
     endif()
@@ -1880,7 +1922,7 @@ if(XG_ENGINE_PART)
     # executable's own map, which only knows the part, the payload audit places every input in the
     # image, tools/payloadcheck.py.)
     add_custom_command(OUTPUT "${XG_PART_OBJECT}"
-        COMMAND "${CMAKE_CXX_COMPILER}" ${xg_part_flags} ${xg_part_link_options} ${xg_part_lto} ${XG_PIC_OPTIONS}
+        COMMAND ${xg_lto_launcher} "${CMAKE_CXX_COMPILER}" ${xg_part_flags} ${xg_part_link_options} ${xg_part_lto} ${XG_PIC_OPTIONS}
                 -r -nostdlib -Wl,-d ${xg_part_format} "-Wl,-Map,${XG_PART_OBJECT}.map" -o "${XG_PART_OBJECT}.raw"
                 $<TARGET_OBJECTS:platform> $<TARGET_OBJECTS:ui> ${XG_MODULE_OBJECTS} $<TARGET_OBJECTS:game_generated>
         COMMAND Python3::Interpreter "${XG_ROOT}/tools/engine_part.py" part --objcopy "${XG_OBJCOPY}" --nm "${CMAKE_NM}"

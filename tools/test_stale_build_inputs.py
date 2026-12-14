@@ -347,6 +347,22 @@ print("payload ok")
         result = self.run_tool(sys.executable, "-c", "raise SystemExit(7)")
         self.assertEqual(result.returncode, 7, result.stdout)
 
+    def test_gcc_link_uses_the_current_yield_budget_only_for_auto_lto(self):
+        env = os.environ.copy()
+        env.pop("XG_YIELD_JOBS", None)
+        # The launcher also runs in an ordinary build of the same tree.
+        # Keep the command vector intact, even for paths containing spaces.
+        for limit, flag in [(None, "-flto=auto"), ("2", "-flto=2"), ("6", "-flto=6"),
+                            ("0", "-flto=auto"), ("invalid", "-flto=auto")]:
+            with self.subTest(limit=limit):
+                if limit is not None:
+                    env["XG_YIELD_JOBS"] = limit
+                result = self.run_tool("--gcc-link", sys.executable, "-c",
+                                       "import sys; print(*sys.argv[1:], sep='|'); sys.exit(7)",
+                                       "-flto=auto", "one two.o", "-flto=3", "-fno-lto", "-Wl,-flto=auto", env=env)
+                self.assertEqual(result.returncode, 7, result.stdout)
+                self.assertEqual(result.stdout.strip(), f"{flag}|one two.o|-flto=3|-fno-lto|-Wl,-flto=auto")
+
 
 if __name__ == "__main__":
     missing = [tool for tool in ("cmake", "ninja", "c++") if not shutil.which(tool)]

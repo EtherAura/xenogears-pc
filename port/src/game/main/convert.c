@@ -56,6 +56,49 @@ static s32 dynVertsSize(u8* raw, u32 offset) {
                                    (*(s32*)(raw + offset) + 1) * sizeof(ModelDynVertEntry));
 }
 
+/* One block, a model's or a lone one: its pointers from offsets past `base`;
+ * with `header`, its flags, counts, bounding box and sizes (the prim-buffer
+ * size checked against the retail one); and its dynamic-vertex table, built
+ * at `table`. Returns the table's size (0: none). */
+static s32 convertBlock(ModelBlock* b, DiscModelBlock* d, u8* base, s32 header, u8* table) {
+    s32 j;
+
+    b->m8_vertices = (SVECTOR*)(base + d->m8_vertices);
+    b->mC_normals = (SVECTOR*)(base + d->mC_normals);
+    b->m10_meshBlocks = base + d->m10_meshBlocks;
+    b->m14_displayList = base + d->m14_displayList;
+    if (header) {
+        b->m0_flags = d->m0_flags;
+        b->m2_numVertices = d->m2_numVertices;
+        b->m4_numPrims = d->m4_numPrims;
+        b->m6_numMeshBlocks = d->m6_numMeshBlocks;
+        b->m18_instanceData = NULL; /* allocated by initModel2; 0 on disc */
+        for (j = 0; j < 8; j++) {
+            b->m20_boundingBox[j] = d->m20_boundingBox[j];
+        }
+        b->m30_instanceDataSize = d->m30_instanceDataSize;
+        b->m34_primBufferSize = pcModelPrimBufferSize(b->m10_meshBlocks, b->m6_numMeshBlocks);
+        if (pcModelRetailPrimBufferSize(b->m10_meshBlocks, b->m6_numMeshBlocks) != d->m34_primBufferSize)
+            pcHeapUnsupported(); /* never infer a different original packet extent */
+    }
+    b->m1C_dynamicVertices = NULL;
+    if (d->m1C_dynamicVertices != 0) {
+        s32* src = (s32*)(base + d->m1C_dynamicVertices);
+        DiscDynVertEntry* e = (DiscDynVertEntry*)(src + 1);
+        ModelDynVerts* dv = (ModelDynVerts*)table;
+
+        dv->m0_count = src[0];
+        for (j = 0; j <= src[0]; j++) {
+            dv->m4_entries[j].m0_count = e[j].m0_count;
+            dv->m4_entries[j].m4_positions = base + e[j].m4_positions;
+            dv->m4_entries[j].m8_normals = base + e[j].m8_normals;
+        }
+        b->m1C_dynamicVertices = dv;
+        PC_STATE_AT(dv, ModelDynVerts, 1);
+    }
+    return dynVertsSize(base, d->m1C_dynamicVertices);
+}
+
 void pcConvertModel(void* model) {
     u8* raw = model;
     s32 n = *(s32*)raw;
@@ -65,7 +108,6 @@ void pcConvertModel(void* model) {
     s32 size;
     s32 fresh;
     s32 i;
-    s32 j;
 
     /* A model whose relocation was undone and that was copied elsewhere (the
      * gear loader) keeps its native copy, as the PS1 block keeps its flags
@@ -85,42 +127,7 @@ void pcConvertModel(void* model) {
     }
     extra = (u8*)&m->m10_blocks[n];
     for (i = 0; i < n; i++, d++) {
-        ModelBlock* b = &m->m10_blocks[i];
-
-        b->m8_vertices = (SVECTOR*)(raw + d->m8_vertices);
-        b->mC_normals = (SVECTOR*)(raw + d->mC_normals);
-        b->m10_meshBlocks = raw + d->m10_meshBlocks;
-        b->m14_displayList = raw + d->m14_displayList;
-        if (fresh) {
-            b->m0_flags = d->m0_flags;
-            b->m2_numVertices = d->m2_numVertices;
-            b->m4_numPrims = d->m4_numPrims;
-            b->m6_numMeshBlocks = d->m6_numMeshBlocks;
-            b->m18_instanceData = NULL; /* allocated by initModel2; 0 on disc */
-            for (j = 0; j < 8; j++) {
-                b->m20_boundingBox[j] = d->m20_boundingBox[j];
-            }
-            b->m30_instanceDataSize = d->m30_instanceDataSize;
-            b->m34_primBufferSize = pcModelPrimBufferSize(b->m10_meshBlocks, b->m6_numMeshBlocks);
-            if (pcModelRetailPrimBufferSize(b->m10_meshBlocks, b->m6_numMeshBlocks) != d->m34_primBufferSize)
-                pcHeapUnsupported(); /* never infer a different original packet extent */
-        }
-        b->m1C_dynamicVertices = NULL;
-        if (d->m1C_dynamicVertices != 0) {
-            s32* src = (s32*)(raw + d->m1C_dynamicVertices);
-            DiscDynVertEntry* e = (DiscDynVertEntry*)(src + 1);
-            ModelDynVerts* dv = (ModelDynVerts*)extra;
-
-            dv->m0_count = src[0];
-            for (j = 0; j <= src[0]; j++) {
-                dv->m4_entries[j].m0_count = e[j].m0_count;
-                dv->m4_entries[j].m4_positions = raw + e[j].m4_positions;
-                dv->m4_entries[j].m8_normals = raw + e[j].m8_normals;
-            }
-            b->m1C_dynamicVertices = dv;
-            PC_STATE_AT(dv, ModelDynVerts, 1);
-            extra += dynVertsSize(raw, d->m1C_dynamicVertices);
-        }
+        extra += convertBlock(&m->m10_blocks[i], d, raw, fresh, extra);
     }
     memcpy(raw + 8, &m, sizeof(m));
     PC_STATE_AT(raw + 8, Model*, 1); /* the file's bytes keep the native model */
@@ -186,40 +193,9 @@ void pcConvertModelBlock(void* raw) {
     u8* base = raw;
     DiscModelBlock* d = raw;
     ModelBlock* b;
-    s32 j;
 
     b = allocateHeap(PC_HEAP_OF(ModelBlock, PC_HEAP_NATIVE((s32)sizeof(ModelBlock) + dynVertsSize(base, d->m1C_dynamicVertices))), 1);
-    b->m0_flags = d->m0_flags;
-    b->m2_numVertices = d->m2_numVertices;
-    b->m4_numPrims = d->m4_numPrims;
-    b->m6_numMeshBlocks = d->m6_numMeshBlocks;
-    b->m8_vertices = (SVECTOR*)(base + d->m8_vertices);
-    b->mC_normals = (SVECTOR*)(base + d->mC_normals);
-    b->m10_meshBlocks = base + d->m10_meshBlocks;
-    b->m14_displayList = base + d->m14_displayList;
-    b->m18_instanceData = NULL; /* allocated by initModel2; 0 on disc */
-    for (j = 0; j < 8; j++) {
-        b->m20_boundingBox[j] = d->m20_boundingBox[j];
-    }
-    b->m30_instanceDataSize = d->m30_instanceDataSize;
-    b->m34_primBufferSize = pcModelPrimBufferSize(b->m10_meshBlocks, b->m6_numMeshBlocks);
-    if (pcModelRetailPrimBufferSize(b->m10_meshBlocks, b->m6_numMeshBlocks) != d->m34_primBufferSize)
-        pcHeapUnsupported();
-    b->m1C_dynamicVertices = NULL;
-    if (d->m1C_dynamicVertices != 0) {
-        s32* src = (s32*)(base + d->m1C_dynamicVertices);
-        DiscDynVertEntry* e = (DiscDynVertEntry*)(src + 1);
-        ModelDynVerts* dv = (ModelDynVerts*)(b + 1);
-
-        dv->m0_count = src[0];
-        for (j = 0; j <= src[0]; j++) {
-            dv->m4_entries[j].m0_count = e[j].m0_count;
-            dv->m4_entries[j].m4_positions = base + e[j].m4_positions;
-            dv->m4_entries[j].m8_normals = base + e[j].m8_normals;
-        }
-        b->m1C_dynamicVertices = dv;
-        PC_STATE_AT(dv, ModelDynVerts, 1);
-    }
+    convertBlock(b, d, base, 1, (u8*)(b + 1));
     {
         PcStaticModelBlock* e = staticModelBlock(raw, 1);
         if (e != NULL) {

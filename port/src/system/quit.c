@@ -1,6 +1,6 @@
 /*
  * Quitting: the window's close button, SIGINT and SIGTERM (Ctrl+C or the
- * console closing on Windows).
+ * console closing on Windows), and SIGHUP elsewhere (the terminal closing).
  *
  * The game never polls for a quit (the PS1 had nothing to poll), so a request
  * only sets a flag, and the game thread acts on it at its next safe point,
@@ -225,7 +225,8 @@ static void androidLeave(void) {
 }
 #endif
 
-/* The shutdown, in this order: rewind's packing, the helper threads and the update check's thread
+/* The shutdown, in this order: a save state's file still being written finished; rewind's packing,
+ * the save states' copy helpers (parcopy), the helper threads and the update check's thread
  * stopped; the GPU shut down (gpu: it was started); no pad left vibrating; then SDL quit, which
  * closes the window and the audio output. The other steps do nothing for what never started.
  * ending: the process ends next (quitNow), so the watchdog times the shutdown from here. */

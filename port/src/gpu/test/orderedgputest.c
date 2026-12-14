@@ -6,13 +6,31 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include "gpu/gpu_internal.h"
+#include "gpu/vk_internal.h"
 #include "gpu/ordered.h"
 #include "test/env.h"
-static int checks,compact;
+static int checks,compact,background;
 #include "test/check.h"
 #define SIDE 40
 #define ORIGIN 16
+
+/* Pixel equality alone misses an invalid viewport when the driver clips
+ * the draw anyway. Observe both commands even without validation layers. */
+static PFN_vkCmdSetViewport setViewport;
+static PFN_vkCmdBeginRendering beginRendering;
+static float tallestViewport;
+static uint32_t tallestArea;
+static VKAPI_ATTR void VKAPI_CALL checkViewport(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkViewport* vp) {
+    for (uint32_t i = 0; i < count; i++)
+        if (fabsf(vp[i].height) > tallestViewport) tallestViewport = fabsf(vp[i].height);
+    setViewport(cmd, first, count, vp);
+}
+static VKAPI_ATTR void VKAPI_CALL checkArea(VkCommandBuffer cmd, const VkRenderingInfo* info) {
+    uint32_t bottom = (uint32_t)info->renderArea.offset.y + info->renderArea.extent.height;
+    if (bottom > tallestArea) tallestArea = bottom;
+    beginRendering(cmd, info);
+}
+
 static const int corner[6][2]={{0,0},{1,0},{0,1},{1,0},{1,1},{0,1}};
 static void rectangle(int index,int wide,int enhanced,int scene,int serialized) {
     GpuVertex v[6]={0};HiVertex hv[6]={0};
@@ -104,6 +122,81 @@ static int planner(void) {
     float p[3][2]={{-1e30f,-1e30f},{1e30f,1e30f},{0,0}};
     OrderedBox b=orderedBounds(p,sizeof(p[0]),12,24576,6144);CHECK(b.x0==0&&b.y0==0&&b.x1==24576&&b.y1==6144);
     p[0][0]=NAN;b=orderedBounds(p,sizeof(p[0]),4,100,90);CHECK(b.x0==0&&b.y0==0&&b.x1==100&&b.y1==90);
+    return 0;
+}
+static int rectPixels(const HiVertex* v, int count, VRect r) {
+    uint16_t clear[SIDE*SIDE] = {0};
+    uint32_t image[2][SIDE*SIDE*16];
+    for (int wide = 0; wide < 2; ++wide) {
+        if (wide) gvkWideTouch(ORIGIN+SIDE);
+        for (int serial = 0; serial < 2; ++serial) {
+            gpuSetOrderingMode(serial ? GPU_ORDERING_SPLIT : GPU_ORDERING_FALLBACK);
+            if (wide) gvkUploadWide(r,clear,SIDE);
+            else gvkHiLoad(r,clear,SIDE,HI_LOAD_REPLICATE,0,NULL,0);
+            int step = serial ? 3 : count;
+            for (int i = 0; i < count; i += step) {
+                if (wide) gvkHiDrawWide(v+i,step);
+                else gvkHiDraw(v+i,step);
+                gvkBarrier();
+            }
+            CHECK(gvkHiRead(wide,image[serial],ORIGIN*4,ORIGIN*4,SIDE*4,SIDE*4));
+        }
+        CHECK(image[0][0] && image[0][0] != image[0][SIDE*4-1]);
+        CHECK(!memcmp(image[0],image[1],sizeof(image[0])));
+    }
+    return 0;
+}
+/* Overlapping passes across three touching panels. Later passes read the
+ * first's colour and mask. Compare the shared edges to serialized draws. */
+static int rectLayers(void) {
+    static const int edges[][2] = {{0,8}, {32,SIDE}, {8,32}};
+    HiVertex v[90];
+    uint32_t ends[HI_RECT_LAYERS];
+    VRect r = {ORIGIN, ORIGIN, ORIGIN+SIDE-1, ORIGIN+SIDE-1};
+    for (int i = 0; i < 15; ++i) for (int k = 0; k < 6; ++k) {
+        v[6*i+k] = (HiVertex) {
+            .x = ORIGIN + edges[i%3][corner[k][0]], .y = ORIGIN + SIDE*corner[k][1], .w = 1,
+            .r = i < 3 ? 208 : 48, .g = 32 + 12*i, .b = i < 3 ? 104 : 8,
+            .mode = i < 3 ? DRAW_SURFACE | (i == 1 ? DRAW_SET_MASK : 0) :
+                    DRAW_SEMI | ((i/3 % 2 ? 2u : 0u) << DRAW_SEMI_SHIFT) | DRAW_CHECK_MASK,
+            .clipMin = ORIGIN | ORIGIN << 16, .clipMax = r.x1 | r.y1 << 16
+        };
+    }
+    CHECK(hiRectLayers(v,18,ends) == 1 && ends[0] == 18);
+    CHECK(hiRectLayers(v,36,ends) == 2 && ends[0] == 18 && ends[1] == 36);
+    CHECK(hiRectLayers(v,42,ends) == 3 && ends[2] == 42);
+    CHECK(hiRectLayers(v,90,ends) == 5);
+    for (int i = 0; i < 5; ++i) CHECK(ends[i] == 18u * (i+1));
+    HiVertex stack[6*(HI_RECT_LAYERS+1)];
+    for (int i = 0; i <= HI_RECT_LAYERS; ++i) memcpy(stack+6*i,v,6*sizeof(*v));
+    CHECK(hiRectLayers(stack,6*HI_RECT_LAYERS,ends) == HI_RECT_LAYERS);
+    CHECK(!hiRectLayers(stack,6*(HI_RECT_LAYERS+1),ends));
+    CHECK(!hiRectLayers(v,15,ends));
+    CHECK(!hiRectLayers(v,3*ORDERED_TRIANGLES+6,ends));
+    HiVertex save = v[7];
+    v[7].w = 2; CHECK(!hiRectLayers(v,18,ends)); v[7] = save;
+    v[7].x = NAN; CHECK(!hiRectLayers(v,18,ends)); v[7] = save;
+    v[7] = v[6]; CHECK(!hiRectLayers(v,18,ends)); v[7] = save;
+    v[7].rasterShift = 1; CHECK(!hiRectLayers(v,18,ends)); v[7] = save;
+    for (int k = 0; k < 6; ++k) v[k].x += .5f;
+    CHECK(!hiRectLayers(v,18,ends));
+    for (int k = 0; k < 6; ++k) v[k].x -= .5f;
+
+    hiresSetUpscale(4);
+    CHECK(gvkHiConfigure(4, HIRES_COLOR_RAW) == 4);
+    CHECK(rectPixels(v,36,r) == 0);
+
+    /* Extend the left and top panels through the viewport edges. The
+     * visible portion must still agree with clipping each triangle. */
+    for (int i = 0; i < 90; ++i) {
+        if (v[i].x == ORIGIN) v[i].x = -8;
+        if (v[i].y == ORIGIN) v[i].y = -4;
+    }
+    CHECK(hiRectLayers(v,90,ends) == 5 && ends[4] == 90);
+    CHECK(rectPixels(v,90,r) == 0);
+    /* An invalid last rectangle rejects the entire plan. */
+    for (int k = 84; k < 90; ++k) if (v[k].y < 0) v[k].y = -WIDE_H - 1;
+    CHECK(!hiRectLayers(v,90,ends));
     return 0;
 }
 /* A picture's hash (FNV-1a over its words): clipped() names both of its pictures, so that a device where the
@@ -367,8 +460,17 @@ static int direct(int (*triangles)(HiVertex* out, int index), int primitives, in
         free(copy[0]); free(copy[1]);
     }
     CHECK(!gvkOrderedOverflow());
-    /* On the lists' own devices the runs above left them (a tile image device draws them in its own passes). */
-    if (gpuOrderingStatus() == GPU_ORDERING_COMPUTE) CHECK(gvkDirectPasses() >= before + (uint64_t)passes);
+    /* A lists device can refuse the optional direct pipelines. In that case
+     * the same pixels must come from the lists alone. A tile device has its
+     * own passes. */
+    if (gpuOrderingStatus() == GPU_ORDERING_COMPUTE) {
+        if (vk.direct.state < 0) {
+            CHECK(gvkDirectPasses() == before);
+            printf("direct passes unavailable: checked ordered lists against serialized draws\n");
+        } else {
+            CHECK(gvkDirectPasses() >= before + (uint64_t)passes);
+        }
+    }
     return 0;
 }
 
@@ -379,8 +481,17 @@ static int direct(int (*triangles)(HiVertex* out, int index), int primitives, in
  * what serialized draws do; without the fallback at all (XG_ORDERED_TEST_FAIL:
  * no compute queue, or no room for the lists) it is unavailable, said so, and
  * the split batches draw the same again. */
+static int start(void) {
+    CHECK(gpuInit(NULL));
+    /* A headless start normally compiles synchronously. In the worker test,
+     * request the pending mode immediately to exercise the join and handoff
+     * before running the same pixel and fallback checks. */
+    if (background) gvkSetOrderingMode(gpuOrderingMode());
+    gpuVBlank();
+    return 0;
+}
 static int restart(const char* name,const char* value) {
-    gpuShutdown();CHECK(testSetEnv(name,value)==0);CHECK(gpuInit(NULL));gpuVBlank();return 0;
+    gpuShutdown();CHECK(testSetEnv(name,value)==0);CHECK(start()==0);return 0;
 }
 static int pressure(void) {
     enum { N = 2 };
@@ -388,14 +499,43 @@ static int pressure(void) {
     uint16_t native[2][SIDE*SIDE],other[SIDE*SIDE];
     uint32_t* copy[2]={malloc(size),malloc(size)};uint32_t* check=malloc(size);
     CHECK(copy[0]&&copy[1]&&check);
+    /* Exercise both recording policies on the same pixels, independently
+     * of the device default. The small arena forces repeated submissions. */
+    CHECK(testSetEnv("XG_VK_RETAIN_COMMANDS","1")==0);
     CHECK(restart("XG_ORDERED_TEST_CAPACITY","103")==0);
     for(int wide=0;wide<2;wide++) {
         CHECK(run(0,wide,N,0,0,0,native[wide],copy[wide])==0);
         CHECK(run(1,wide,N,0,0,0,other,check)==0);
         CHECK(!memcmp(native[wide],other,sizeof(other)));CHECK(!memcmp(copy[wide],check,size));
     }
+    if (!vk.tileImage && !vk.safeLevel) {
+        CHECK(vk.retained && vk.peakPasses > 0);
+        for (int i=0; i<FRAMES; i++) {
+            CHECK(vk.frames[i].cmd && vk.frames[i].cmd != vk.retained);
+            for (int j=0; j<i; j++) CHECK(vk.frames[i].cmd != vk.frames[j].cmd);
+        }
+    } else {
+        CHECK(!vk.retained);
+    }
+    CHECK(testSetEnv("XG_VK_RETAIN_COMMANDS","0")==0);
     CHECK(testSetEnv("XG_ORDERED_TEST_CAPACITY","0")==0);
+    if (vk.frameBlock) {
+        /* Refuse the mapping after all buffers were bound. The retry needs
+         * complete, individually owned buffers and the same output. */
+        CHECK(restart("XG_VK_FAIL","frameblock")==0);
+        CHECK(!vk.frameBlock);
+        for (int i=0; i<FRAMES; i++) {
+            FrameCtx* f=&vk.frames[i];
+            CHECK(f->vertices.memory && f->staging.memory && f->spans.memory);
+        }
+        for(int wide=0;wide<2;wide++) {
+            CHECK(run(1,wide,N,0,0,0,other,check)==0);
+            CHECK(!memcmp(native[wide],other,sizeof(other)));CHECK(!memcmp(copy[wide],check,size));
+        }
+        CHECK(testSetEnv("XG_VK_FAIL","")==0);
+    }
     CHECK(restart("XG_TEST_NATIVE_IMAGE_SYSTEM","1")==0);
+    CHECK(!vk.retained && !vk.peakPasses);
     for(int wide=0;wide<2;wide++) {
         CHECK(run(1,wide,N,0,0,0,other,check)==0);
         CHECK(!memcmp(native[wide],other,sizeof(other)));CHECK(!memcmp(copy[wide],check,size));
@@ -414,18 +554,26 @@ static int pressure(void) {
 }
 
 int main(int argc,char** argv) {
-    compact=argc>1&&strcmp(argv[1],"--compact")==0;
+    for (int i=1; i<argc; ++i) {
+        if (!strcmp(argv[i],"--compact")) compact=1;
+        if (!strcmp(argv[i],"--background")) background=1;
+    }
     CHECK(planner()==0);
     testSetEnv("XG_SETTINGS","none");testSetEnv("XG_VK_NO_INTERLOCK","1");
+    if (background) CHECK(testSetEnv("XG_VK_BACKGROUND_BUILD","1")==0);
 #ifndef __ANDROID__ /* from a shell on the device there is no activity for SDL to start with */
     CHECK(SDL_Init(SDL_INIT_VIDEO));
 #endif
-    CHECK(gpuInit(NULL));gpuVBlank();CHECK(!gvkHasInterlock());
+    CHECK(start()==0);CHECK(!gvkHasInterlock());
     CHECK(gpuOrderingMode() == GPU_ORDERING_AUTO);
     GpuOrderingStatus automatic = gpuOrderingStatus();
     CHECK(automatic == GPU_ORDERING_TILE || automatic == GPU_ORDERING_TILE_AND_COMPUTE || automatic == GPU_ORDERING_COMPUTE);
     uint16_t a[SIDE*SIDE],b[SIDE*SIDE];
     const int scales[]={1,2,4,12};
+    setViewport = vkCmdSetViewport;
+    beginRendering = vkCmdBeginRendering;
+    vkCmdSetViewport = checkViewport;
+    vkCmdBeginRendering = checkArea;
     /* The backend grows the wide canvas to the touched area. A 40x40
      * comparison does not require a full WIDE_H*n image, even at 12x. */
     for(int wide=0;wide<2;wide++)for(int si=0;si<(compact?3:4);si++)for(int color=0;color<4;color++) {
@@ -440,6 +588,10 @@ int main(int argc,char** argv) {
         }
         free(ha);free(hb);
     }
+    vkCmdSetViewport = setViewport;
+    vkCmdBeginRendering = beginRendering;
+    CHECK(tallestViewport > 0 && tallestViewport <= vk.limits.maxViewportDimensions[1]);
+    CHECK(tallestArea > 0 && tallestArea <= vk.limits.maxFramebufferHeight);
     /* Compare bounded coarse lists against a triangle at a time at a 3:4
      * ratio. Alternate in full-resolution draws with masks and dither. */
     for (int wide = 0; wide < 2; ++wide) for (int color = 0; color < 4; ++color) {
@@ -454,6 +606,7 @@ int main(int argc,char** argv) {
         free(resolved);
     }
     hiresSetSceneScale(0);
+    CHECK(rectLayers()==0);
     CHECK(clipped()==0);
     CHECK(direct(directTriangles, 232, 64) == 0);
     CHECK(direct(directOrderTriangles, 8, 8) == 0);
@@ -467,5 +620,10 @@ int main(int argc,char** argv) {
     CHECK(gpuOrderingStatus() == automatic);
     CHECK(!gvkOrderedOverflow());
     CHECK(pressure()==0);
+    if (background) {
+        /* Close while compiling, without ever enabling the ordered passes. */
+        gpuShutdown();
+        CHECK(gpuInit(NULL));
+    }
     gpuShutdown();SDL_Quit();printf("orderedgputest: %d checks passed\n",checks);return 0;
 }

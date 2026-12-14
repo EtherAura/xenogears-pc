@@ -91,8 +91,9 @@ s32 battlePreviewStart(s32 character, s32 arena, s32 enemySet, s32 gear) {
     gameState.m1D30_partyMemberBitField = gameState.m1D32_partyFrameMask = 0x7FF;
     gameState.m1D34_currentParty[0] = character;
     gameState.m1D34_currentParty[1] = gameState.m1D34_currentParty[2] = 0xFF;
+    /* Gear flags belong to the three party slots, stats to the full roster. */
+    __builtin_memset(gameState.m22B1_isOnGear, 0, sizeof(gameState.m22B1_isOnGear));
     for (i = 0; i < 11; i++) {
-        gameState.m22B1_isOnGear[i] = 0;
         gameState.m26C_party[i].m4C_HP = gameState.m26C_party[i].m4E_MaxHP = 999;
         gameState.m26C_party[i].m50_MP = gameState.m26C_party[i].m52_MaxMP = 99;
     }

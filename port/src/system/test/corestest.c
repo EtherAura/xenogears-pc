@@ -20,6 +20,22 @@ int main(void) {
     for (int nice = -20; nice <= 19; nice++) {         /* started at another nice: its starter chose */
         CHECK(coresAsksPriority(0, 0, 0, nice, 40) == (nice == 0));
     }
+#if defined(__linux__) && !defined(__ANDROID__)
+    CoreHint hint = {0};
+    const uint64_t tick = 1000000000 / 60;
+    /* One long tick, even a very long one, cannot arm the hint alone. */
+    CHECK(!coreHintTick(&hint, 10 * tick));
+    for (int i = 0; i < 30; ++i) CHECK(!coreHintTick(&hint, tick - 1));
+    CHECK(!coreHintTick(&hint, tick));
+    for (int i = 0; i < 29; ++i) CHECK(!coreHintTick(&hint, 0));
+    CHECK(coreHintTick(&hint, tick));
+    /* Faster work can sustain the request. Light work must let it go. */
+    for (int i = 0; i < 60; ++i) CHECK(coreHintTick(&hint, tick * 3 / 4));
+    for (int i = 0; i < 29; ++i) CHECK(coreHintTick(&hint, tick * 3 / 4 - 1));
+    CHECK(!coreHintTick(&hint, 0));
+    CHECK(!coreHintTick(&hint, tick));
+    CHECK(coreHintTick(&hint, tick));
+#endif
     printf("corestest: %d checks passed\n", checks);
     return 0;
 }

@@ -13,9 +13,27 @@
 # weight, and a game thread waiting for a CPU loses its vblank and drains
 # the sound's queue. cmake --build and make read the cap from the environment
 # (CMAKE_BUILD_PARALLEL_LEVEL, MAKEFLAGS); ninja gets -j here unless the
-# command names one; tools/gates.sh and tools/port_tests.py read XG_YIELD_JOBS.
+# command names one. The port's GCC link and the test runners also read
+# XG_YIELD_JOBS.
 set -euo pipefail
 [ $# -gt 0 ] || { sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2; }
+
+# CMake's linker launcher. GCC can start one LTO worker per host CPU for
+# a single Ninja job, ignoring MAKEFLAGS=-jN. Only bound automatic LTO in
+# a yielded build. Pass ordinary links through with unchanged priority.
+if [[ $1 == --gcc-link ]]; then
+    shift
+    if [[ ${XG_YIELD_JOBS:-} =~ ^[1-9][0-9]*$ ]]; then
+        link=()
+        for arg in "$@"; do
+            if [[ $arg == -flto=auto ]]; then arg="-flto=$XG_YIELD_JOBS"; fi
+            link+=("$arg")
+        done
+        set -- "${link[@]}"
+    fi
+    exec "$@"
+fi
+
 cpus=$(nproc 2>/dev/null || echo 4)
 jobs=${XG_YIELD_JOBS:-$(( cpus / 4 > 2 ? cpus / 4 : 2 ))}
 export XG_YIELD_JOBS=$jobs CMAKE_BUILD_PARALLEL_LEVEL=$jobs MAKEFLAGS="-j$jobs"

@@ -1571,15 +1571,39 @@ static u16 readGamepad(SDL_Gamepad* pad, const GamepadBindings* profile) {
 }
 
 int padGamepadHeld(SDL_JoystickID device, int button) {
-    if (button < 0 || button >= PAD_BUTTONS) {
-        return 0;
-    }
-    for (int i = 0; i < 2; i++) {
-        if (gamepads[i] != NULL && SDL_GetGamepadID(gamepads[i]) == device) {
-            return (readGamepad(gamepads[i], &profiles[i]) & buttonInfo[button].bit) != 0;
+    if (button < 0 || button >= PAD_BUTTONS) return 0;
+    int port = gamepadPort(device);
+    return port >= 0 && (readGamepad(gamepads[port], &profiles[port]) & buttonInfo[button].bit) != 0;
+}
+
+PadMenuInput padMenuInput(bool checkRelease) {
+    PadMenuInput input = {0};
+    int count = 0;
+    SDL_JoystickID* ids = padMenuGamepads(&count);
+    u16 buttons = 0;
+    int rightX = 0, rightY = 0;
+    for (int index = 0; index < count; ++index) {
+        SDL_Gamepad* pad = SDL_GetGamepadFromID(ids[index]);
+        if (!pad) continue;
+        int port = gamepadPort(ids[index]);
+        if (port >= 0) buttons |= readGamepad(pad, &profiles[port]);
+        int axisX = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX);
+        int axisY = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
+        if (SDL_abs(axisX) > SDL_abs(rightX)) rightX = axisX;
+        if (SDL_abs(axisY) > SDL_abs(rightY)) rightY = axisY;
+        if (checkRelease && !input.held) {
+            for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT && !input.held; ++button)
+                input.held = SDL_GetGamepadButton(pad, (SDL_GamepadButton)button);
+            input.held |= SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 8000 ||
+                          SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 8000;
         }
     }
-    return 0;
+    SDL_free(ids);
+    for (int button = 0; button < PAD_BUTTONS; ++button)
+        input.down[button] = (buttons & buttonInfo[button].bit) != 0;
+    input.rightX = rightX / 32767.0f;
+    input.rightY = rightY / 32767.0f;
+    return input;
 }
 
 static void fillBuffer(int port, int connected, u16 buttons) {

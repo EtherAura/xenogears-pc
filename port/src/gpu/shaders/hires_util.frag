@@ -14,12 +14,17 @@
 //   MASK       the mask bit set on every pixel (a capture made semi-opaque)
 //   BLIT       MoveImage with the mask bits: from another part of the copy
 //              (or its scratch), checking and setting the mask per pixel
+//   MOVE_UP    an overlapping vertical scroll, one invocation per row chain
+//   FILL, SUBTRACT  large flat true-colour rectangles (vk.c hiFlatPrefix)
 
 const int OP_REPLICATE = 0;
 const int OP_LOAD = 1;
 const int OP_MASK = 2;
 const int OP_BLIT = 3;
 const int OP_BLUR = 4;
+const int OP_FILL = 5;
+const int OP_SUBTRACT = 6;
+const int OP_MOVE_UP = 7;
 
 const uint MASK = 0x1000000u;
 
@@ -29,8 +34,7 @@ layout(set = 0, binding = 3, r32ui) uniform uimage2D hiVram;
 layout(set = 0, binding = 4, r32ui) uniform uimage2D hiWide;
 layout(set = 0, binding = 5, r16ui) uniform readonly uimage2D scratch;
 layout(set = 0, binding = 6, r32ui) uniform readonly uimage2D hiScratch;
-layout(set = 0, binding = 7, r32ui) uniform readonly uimage2D hiStash;
-
+// The stash for a LOAD, the blur source, or the compact display strip.
 layout(set = 1, binding = 0, r32ui) uniform uimage2D privatePicture;
 
 layout(push_constant) uniform Util {
@@ -44,7 +48,7 @@ layout(push_constant) uniform Util {
     int refKind; // LOAD: 0 VRAM's pixel at the destination, 1 the scratch image
     int hiKind;  // LOAD: 0 the copy's own pixel, 1 the stash
     ivec2 hi0;   // LOAD from the stash: its hi-res origin
-    int flags;   // BLIT: 1 set the mask bit, 2 check it
+    int flags;   // BLIT: 1 set the mask bit, 2 check it. FILL/SUBTRACT: packed RGB8
 } pc;
 
 uint word15(uint c) {
@@ -90,6 +94,26 @@ uvec3 rgb5(uint p) { return uvec3(p,p>>8,p>>16) / 8u & 31u; }
 
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
+    if (pc.op == OP_MOVE_UP) {
+        // The first band covers one row of each independent chain. Read
+        // the next row before replacing it on the following iteration.
+        int step = pc.src0.x; // displacement and exclusive bottom in hi-res pixels
+        for (; p.y < pc.src0.y; p.y += step) store(p, loadTarget(p + ivec2(0, step)));
+        return;
+    }
+    if (pc.op == OP_FILL) {
+        store(p, uint(pc.flags));
+        return;
+    }
+    if (pc.op == OP_SUBTRACT) {
+        // Keep coverage and replace the mask and emission just as hiPixel does.
+        uint dst = loadTarget(p);
+        ivec3 back = ivec3(dst, dst >> 8, dst >> 16) & 255;
+        ivec3 front = ivec3(pc.flags, pc.flags >> 8, pc.flags >> 16) & 255;
+        ivec3 c = max(back - front, ivec3(0));
+        store(p, (dst & 0x02000000u) | uint(c.r | (c.g << 8) | (c.b << 16)));
+        return;
+    }
     ivec2 q = p / pc.n;
     if (pc.op == OP_REPLICATE) {
         store(p, word15(load1x(pc.srcKind, q - pc.dst0 + pc.src0)));
@@ -98,7 +122,7 @@ void main() {
         uint ref = pc.refKind == 0 ? load1x(0, q) : load1x(2, q - pc.dst0 + pc.ref0);
         uint v;
         if ((now & 0x7FFFu) == (ref & 0x7FFFu)) {
-            uint hi = pc.hiKind == 0 ? loadTarget(p) : imageLoad(hiStash, p - pc.dst0 * pc.n + pc.hi0).r;
+            uint hi = pc.hiKind == 0 ? loadTarget(p) : imageLoad(privatePicture, p - pc.dst0 * pc.n + pc.hi0).r;
             v = (hi & ~MASK) | ((now & 0x8000u) != 0u ? MASK : 0u);
         } else {
             v = word15(now);

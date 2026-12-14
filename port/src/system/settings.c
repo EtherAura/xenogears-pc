@@ -600,14 +600,30 @@ void settingsUnset(const char* key) {
         return;
     }
     drop(key);
+    /* The comment settingsSet wrote above a described key goes with it, or
+     * each later settingsSet would add another copy (xg-qxfak). */
+    char comment[300] = "";
+    for (int i = 0; i < st.docCount; i++) {
+        if (strcmp(st.docs[i].key, key) == 0) {
+            snprintf(comment, sizeof(comment), "# %s", st.docs[i].comment);
+        }
+    }
     for (int i = st.count - 1; i >= 0; i--) {
         Line* l = &st.lines[i];
         if (l->key != NULL && strcmp(l->key, key) == 0) {
-            free(l->key);
-            free(l->value);
-            free(l->text);
-            memmove(l, l + 1, (size_t)(st.count - i - 1) * sizeof(*l));
-            st.count--;
+            int first = i;
+            if (comment[0] != '\0' && i > 0 && st.lines[i - 1].key == NULL && st.lines[i - 1].text != NULL &&
+                strcmp(st.lines[i - 1].text, comment) == 0) {
+                first = i - 1;
+            }
+            for (int j = first; j <= i; j++) {
+                free(st.lines[j].key);
+                free(st.lines[j].value);
+                free(st.lines[j].text);
+            }
+            memmove(&st.lines[first], &st.lines[i + 1], (size_t)(st.count - i - 1) * sizeof(*l));
+            st.count -= i - first + 1;
+            i = first;
             st.dirty = 1;
         }
     }

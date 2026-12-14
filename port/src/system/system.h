@@ -35,7 +35,7 @@ void portSoftReset(void);
 void win32AttachConsole(void);
 #endif
 
-/* quit.c: window close, SIGINT and SIGTERM end the game at its next safe point. */
+/* quit.c: window close, SIGINT, SIGTERM and (not on Windows) SIGHUP end the game at its next safe point. */
 void quitInit(void);          /* signal handlers and the watchdog */
 void quitRequest(void);       /* ask for a quit (any thread) */
 int quitRequested(void);

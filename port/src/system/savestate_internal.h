@@ -97,6 +97,8 @@ void stateSlotsRecover(void);
 
 /* ---- stateanchor.c ---- */
 
+/* Whether portable saves use anchors. Also used to prepare the readback buffer at boot. */
+int stateAnchorEnabled(void);
 /* On the host side of a park at a safe point: the anchor taken (stateServe REQ_ANCHOR). */
 void stateAnchorTake(void);
 /* A safe point passed (stateSafePark): 1 when the anchor is to be taken at it. */

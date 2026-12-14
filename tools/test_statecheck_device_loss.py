@@ -52,6 +52,15 @@ call = %r
 def say(s):
     sys.stderr.write(s + "\n")
     sys.stderr.flush()
+def abort():
+    # SIGABRT with no core dump: RLIMIT_CORE 0 alone doesn't stop one when core_pattern
+    # is a pipe (systemd-coredump); an undumpable process gets none (xg-1pm8).
+    import resource
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if sys.platform.startswith("linux"):
+        import ctypes
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
+    os.abort()
 print("fake game: booting " + run, flush=True)
 if mode == "ok":
     for save in os.environ.get("XG_STATE_SAVE", "").split(","):
@@ -64,22 +73,22 @@ if mode == "ok-said-lost":   # the line, yet a run that ends well
     sys.exit(0)
 if mode == "lost":
     say("vulkan: %%s failed (-4) at src/gpu/vk.c:%%d" %% (call, lines[run]))
-    os.abort()
+    abort()
 if mode == "lost-exit":      # reported, then a plain failing exit, no abort
     say("vulkan: %%s failed (-4) at src/gpu/vk.c:%%d" %% (call, lines[run]))
     sys.exit(3)
 if mode == "other-code":     # another Vulkan error: not a lost device
     say("vulkan: %%s failed (-3) at src/gpu/vk.c:%%d" %% (call, lines[run]))
-    os.abort()
+    abort()
 if mode == "bare":           # -4 without the port's line
     say("gpu: error -4 failed (-4)")
     say("  vulkan: %%s failed (-4) at src/gpu/vk.c:%%d (quoted, not at a line's start)" %% (call, lines[run]))
-    os.abort()
+    abort()
 if mode == "abort":          # a crash with no Vulkan report
     say("xenogears: src/system/main.c:99: main: Assertion `0' failed.")
-    os.abort()
+    abort()
 if mode == "silent-abort":
-    os.abort()
+    abort()
 if mode == "fail":
     say("state: Cannot load x.xgs: no such file")
     sys.exit(7)

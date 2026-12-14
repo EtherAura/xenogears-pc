@@ -175,14 +175,7 @@ int portRequestStart(const PortStartRequest* request) {
         request->variableCount > PORT_START_VARIABLES || request->music < 0 || request->music > 0xFF) return 0;
     /* OP_INIT_ENTITY_PC assigns the player/camera actor only to party slot
      * zero. An empty leader leaves that setup missing, even with followers. */
-    if (request->party[0] < 0 || request->party[0] > START_PARTY_MAX) return 0;
-    int members = 0;
-    for (int i = 0; i < 3; i++) {
-        int id = request->party[i];
-        if (id == 255) continue;
-        if (id < 0 || id > START_PARTY_MAX || (members & (1 << id))) return 0;
-        members |= 1 << id;
-    }
+    if (!partyValid(request->party)) return 0;
     for (int i = 0; i < request->variableCount; i++) {
         const PortStartVariable* v = &request->variables[i];
         if (v->index < 2 || v->index >= 512 || v->index == 82 || v->value < -32768 || v->value > 65535) return 0;

@@ -19,8 +19,7 @@
 
 #include "spu/spu_internal.h"
 #include "spu/binaural.h"
-
-int xaDecodeSector(const uint8_t* raw, int16_t* lr, int* rate);
+#include "cd/cd_internal.h"
 
 static SpuRegs regs;
 static int failures;
@@ -769,6 +768,193 @@ static void testXa(void) {
     EXPECTF(lr[2 * 29] == 3 << 4 && lr[2 * 29 + 1] == 4 << 4, "stereo L/R %d %d", lr[2 * 29], lr[2 * 29 + 1]);
 }
 
+/* XA sectors built from psx-spx's layout ("CDROM XA Audio ADPCM Compression"):
+ * coding byte raw[16 + 3] (bits 0-1 == 1 stereo, bit 2 18.9 kHz, bits 4-5 == 1
+ * 8-bit), 18 groups of 128 bytes from raw + 24, unit u's shift | filter << 4
+ * at group[4 + u], data word j at group + 16 + 4 * j: 4-bit unit u in byte
+ * u >> 1 (low nibble for even u), 8-bit unit u in byte u. */
+static uint8_t xaRaw[2352];
+static int16_t xaLr[18 * 8 * 28 * 2];
+
+static void xaBlank(uint8_t coding) {
+    memset(xaRaw, 0, sizeof(xaRaw));
+    xaRaw[16 + 2] = 0x64;
+    xaRaw[16 + 3] = coding;
+}
+
+static void xaHeader(int g, int u, int shift, int filter) {
+    xaRaw[24 + g * 128 + 4 + u] = (uint8_t)(shift | filter << 4);
+}
+
+static void xaNibble(int g, int u, int j, int nibble) {
+    uint8_t* b = xaRaw + 24 + g * 128 + 16 + j * 4 + (u >> 1);
+    int at = 4 * (u & 1);
+    *b = (uint8_t)((*b & ~(0xF << at)) | (nibble & 0xF) << at);
+}
+
+static int xaRun(int* rate) {
+    return xaDecodeSector(xaRaw, xaLr, rate);
+}
+
+/* A 4-bit filter-0 sector (its samples don't depend on the history) whose
+ * last two samples per channel are given: the decoder's history becomes
+ * {last, before} per channel. Mono uses left's. Shift 0: nibble n -> n * 4096;
+ * shift 1: n * 2048. */
+static void xaPrime(int stereo, int shiftL, int beforeL, int lastL, int shiftR, int beforeR, int lastR) {
+    int rate;
+    xaBlank(stereo ? 0x01 : 0x00);
+    int uL = stereo ? 6 : 7; /* the last unit of each channel in group 17 */
+    xaHeader(17, uL, shiftL, 0);
+    xaNibble(17, uL, 26, beforeL);
+    xaNibble(17, uL, 27, lastL);
+    if (stereo) {
+        xaHeader(17, 7, shiftR, 0);
+        xaNibble(17, 7, 26, beforeR);
+        xaNibble(17, 7, 27, lastR);
+    }
+    xaRun(&rate);
+}
+
+static void testXaFormat(void) {
+    int rate, frames, bad;
+
+    /* 8-bit mono (0x10): 4 units per group, unit u at shift u, byte b ->
+     * (int8_t)b * 256 >> u. Frame g * 112 + u * 28 + j, the same on both sides. */
+    xaBlank(0x10);
+    for (int g = 0; g < 18; g++) {
+        for (int u = 0; u < 4; u++) {
+            xaHeader(g, u, u, 0);
+            for (int j = 0; j < 28; j++) xaRaw[24 + g * 128 + 16 + j * 4 + u] = (uint8_t)(g * 7 + u * 29 + j * 3 + 0x70);
+        }
+    }
+    frames = xaRun(&rate);
+    EXPECTF(frames == 18 * 4 * 28 && rate == 37800, "8-bit mono frames %d rate %d", frames, rate);
+    bad = -1;
+    for (int g = 0; g < 18 && bad < 0; g++) {
+        for (int u = 0; u < 4 && bad < 0; u++) {
+            for (int j = 0; j < 28; j++) {
+                int f = g * 112 + u * 28 + j;
+                int want = (int8_t)(uint8_t)(g * 7 + u * 29 + j * 3 + 0x70) * (256 >> u);
+                if (xaLr[2 * f] != want || xaLr[2 * f + 1] != want) {
+                    bad = f;
+                    break;
+                }
+            }
+        }
+    }
+    EXPECTF(bad < 0, "8-bit mono layout: frame %d is %d/%d", bad, bad < 0 ? 0 : xaLr[2 * bad],
+            bad < 0 ? 0 : xaLr[2 * bad + 1]);
+
+    /* 8-bit stereo (0x15, 18.9 kHz): units 0 and 2 left, 1 and 3 right; frame
+     * g * 56 + (u >> 1) * 28 + j. */
+    xaRaw[16 + 3] = 0x15;
+    frames = xaRun(&rate);
+    EXPECTF(frames == 18 * 2 * 28 && rate == 18900, "8-bit stereo frames %d rate %d", frames, rate);
+    bad = -1;
+    for (int g = 0; g < 18 && bad < 0; g++) {
+        for (int u = 0; u < 4 && bad < 0; u++) {
+            for (int j = 0; j < 28; j++) {
+                int f = g * 56 + (u >> 1) * 28 + j;
+                int want = (int8_t)(uint8_t)(g * 7 + u * 29 + j * 3 + 0x70) * (256 >> u);
+                if (xaLr[2 * f + (u & 1)] != want) {
+                    bad = 2 * f + (u & 1);
+                    break;
+                }
+            }
+        }
+    }
+    EXPECTF(bad < 0, "8-bit stereo layout: sample %d is %d", bad, bad < 0 ? 0 : xaLr[bad]);
+
+    /* Reserved shifts 13-15 act as 9 (psx-spx): units 0-3 at shift 9, 13, 14,
+     * 15, filter 0, nibble j & 15 -> signed nibble * 8. */
+    xaBlank(0x00);
+    for (int u = 0; u < 4; u++) {
+        xaHeader(0, u, u == 0 ? 9 : 12 + u, 0);
+        for (int j = 0; j < 28; j++) xaNibble(0, u, j, j & 15);
+    }
+    xaRun(&rate);
+    for (int u = 1; u < 4; u++) {
+        bad = -1;
+        for (int j = 0; j < 28; j++) {
+            int n = j & 15;
+            if (xaLr[2 * (u * 28 + j)] != (n >= 8 ? n - 16 : n) * 8) {
+                bad = j;
+                break;
+            }
+        }
+        EXPECTF(bad < 0, "shift %d as 9: sample %d is %d", 12 + u, bad, bad < 0 ? 0 : xaLr[2 * (u * 28 + bad)]);
+    }
+}
+
+/* Prediction: s = sample + h0 * pos / 64 + h1 * neg / 64, filters (pos, neg)
+ * 0 (0, 0), 1 (60, 0), 2 (115, -52), 3 (98, -55) (psx-spx). Histories here are
+ * multiples of 64, so every product divides exactly and the result is the same
+ * under both SPU_MEASURED_ARITHMETIC settings. */
+static void testXaPrediction(void) {
+    int rate;
+
+    /* Filters 0-3 on the first sample after a mono sector ending on 2048,
+     * 4096 (h0 = 4096, h1 = 2048), sample 0:
+     * 0; 4096 * 60 / 64 = 3840; 7360 - 1664 = 5696; 6272 - 1760 = 4512. */
+    static const int16_t want[4] = {0, 3840, 5696, 4512};
+    for (int f = 0; f < 4; f++) {
+        xaPrime(0, 1, 1, 2, 0, 0, 0);
+        xaBlank(0x00);
+        xaHeader(0, 0, 0, f);
+        xaRun(&rate);
+        EXPECTF(xaLr[0] == want[f] && xaLr[1] == want[f], "filter %d after a sector: %d (want %d)", f, xaLr[0],
+                want[f]);
+    }
+
+    /* Stereo keeps a history per channel: left ends on 2048, 4096 (shift 1,
+     * nibbles 1, 2), right on 8192, -4096 (shift 0, nibbles 2, 15). Next
+     * sector, left filter 2: 4096 * 115 / 64 - 2048 * 52 / 64 = 5696; right
+     * filter 3: -4096 * 98 / 64 - 8192 * 55 / 64 = -6272 - 7040 = -13312. */
+    xaPrime(1, 1, 1, 2, 0, 2, 15);
+    xaBlank(0x01);
+    xaHeader(0, 0, 0, 2);
+    xaHeader(0, 1, 0, 3);
+    xaRun(&rate);
+    EXPECTF(xaLr[0] == 5696 && xaLr[1] == -13312, "stereo history L/R %d %d", xaLr[0], xaLr[1]);
+    /* The same the other way round: left filter 3: 6272 - 1760 = 4512; right
+     * filter 2: -4096 * 115 / 64 - 8192 * 52 / 64 = -7360 - 6656 = -14016. */
+    xaPrime(1, 1, 1, 2, 0, 2, 15);
+    xaBlank(0x01);
+    xaHeader(0, 0, 0, 3);
+    xaHeader(0, 1, 0, 2);
+    xaRun(&rate);
+    EXPECTF(xaLr[0] == 4512 && xaLr[1] == -14016, "stereo history swapped L/R %d %d", xaLr[0], xaLr[1]);
+    /* 8-bit stereo carries the same per-channel history: left filter 1:
+     * 3840; right filter 1: -4096 * 60 / 64 = -3840. */
+    xaPrime(1, 1, 1, 2, 0, 2, 15);
+    xaBlank(0x11);
+    xaHeader(0, 0, 0, 1);
+    xaHeader(0, 1, 0, 1);
+    xaRun(&rate);
+    EXPECTF(xaLr[0] == 3840 && xaLr[1] == -3840, "8-bit stereo history L/R %d %d", xaLr[0], xaLr[1]);
+
+    /* Clamping, from a zero history: unit 0 filter 1 shift 0, nibble 7 ->
+     * 28672, then 28672 + 28672 * 60 / 64 = 55552 -> 32767 (and so on); unit 1
+     * all zero (filter 0) clears the history; unit 2 filter 1 nibble 9 (-7) ->
+     * -28672, then -55552 -> -32768. */
+    xaPrime(0, 0, 0, 0, 0, 0, 0);
+    xaBlank(0x00);
+    xaHeader(0, 0, 0, 1);
+    xaHeader(0, 2, 0, 1);
+    for (int j = 0; j < 28; j++) {
+        xaNibble(0, 0, j, 7);
+        xaNibble(0, 2, j, 9);
+    }
+    xaRun(&rate);
+    EXPECTF(xaLr[0] == 28672 && xaLr[2] == 32767 && xaLr[4] == 32767, "clamp high %d %d %d", xaLr[0], xaLr[2],
+            xaLr[4]);
+    EXPECTF(xaLr[2 * 56] == -28672 && xaLr[2 * 57] == -32768 && xaLr[2 * 58] == -32768, "clamp low %d %d %d",
+            xaLr[2 * 56], xaLr[2 * 57], xaLr[2 * 58]);
+
+    /* Leave the decoder's history at zero for whatever runs next. */
+    xaPrime(1, 0, 0, 0, 0, 0, 0);
+}
+
 /* CD input impulse responses at 37.8 and 18.9 kHz, from the start of the
  * stream. Expected values: black-box outputs of a reference emulator (Beetle
  * PSX 4815633) for the same input, read back through the SPU's CD capture
@@ -1228,6 +1414,8 @@ int main(void) {
     testReverb();
     testReverbStep();
     testXa();
+    testXaFormat();
+    testXaPrediction();
     testZigzag();
     testCdImpulse();
     testHeadphoneDirections();

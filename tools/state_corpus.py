@@ -632,7 +632,9 @@ def run_game(exe: Path, out: Path, image: Path, quit_at: int, env: dict, timeout
     if "XG_ENGINE" not in e and holds_both(exe):
         raise CorpusError(f"{exe}: an executable with both engines, run with none named (XG_ENGINE): Build.play "
                           "names its configuration's")
-    with open(out / "port.log", "w") as log:
+    # Share the device among this batch's workers. Keep other GPU runs
+    # outside the batch and start the game's timeout only after admission.
+    with xgrun.gpu_locked(), open(out / "port.log", "w") as log:
         try:
             p = subprocess.run(["nice", "-n", "19", "ionice", "-c3", "timeout", "-s", "INT", "-k", "30", str(timeout),
                                 *launcher, str(exe), str(image)], env=e, stdout=log, stderr=subprocess.STDOUT, cwd=out,

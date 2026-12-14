@@ -179,8 +179,8 @@ int gtePrecisionViewOffsetGet(double offset[3]) {
     return 1;
 }
 
-/* Save states (system/savestate.h): the projections recorded before a load
- * belong to another timeline. */
+/* Save states (system/savestate.h): discard projections and preserve lit
+ * colour marks from the loading run for the first scene after load. */
 void precisionStateLoaded(void) {
     memset(entries, 0, sizeof(entries));
     epoch = 1;

@@ -171,7 +171,7 @@ void cdLog(const char* fmt, ...) {
 
 /* ---- timeline ---- */
 
-static void deliverUpTo(double limit);
+static int deliverUpTo(double limit);
 
 static void hwEvent(void* arg) {
     uint32_t seq = (uint32_t)(uintptr_t)arg;
@@ -642,19 +642,11 @@ static void dispatch(const Event* e) {
     }
 }
 
-static void deliverUpTo(double limit) {
-    while (eventCount > 0 && events[0].at <= limit) {
-        Event e = events[0];
-        eventCount--;
-        memmove(&events[0], &events[1], sizeof events[0] * (size_t)eventCount);
-        dispatch(&e);
-    }
-}
-
-int drivePoll(void) {
-    double now = hwNow();
+/* Dispatches every queued event due by limit, earliest first; returns how
+ * many it dispatched. */
+static int deliverUpTo(double limit) {
     int delivered = 0;
-    while (eventCount > 0 && events[0].at <= now) {
+    while (eventCount > 0 && events[0].at <= limit) {
         Event e = events[0];
         eventCount--;
         memmove(&events[0], &events[1], sizeof events[0] * (size_t)eventCount);
@@ -662,6 +654,10 @@ int drivePoll(void) {
         delivered++;
     }
     return delivered;
+}
+
+int drivePoll(void) {
+    return deliverUpTo(hwNow());
 }
 
 int driveOverdue(double slack) {

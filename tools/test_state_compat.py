@@ -22,7 +22,7 @@ import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest import TestCase, main, skipUnless
+from unittest import TestCase, enterModuleContext, main, skipUnless
 from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,6 +32,12 @@ import state_platform_gate as sp  # noqa: E402
 import state_runtime as sr  # noqa: E402
 
 BOTH = ["original", "enhanced"]  # an executable record's "engines" when its executable holds both
+
+
+def setUpModule():
+    # These tests launch stand-ins and must never wait for the real GPU.
+    folder = enterModuleContext(TemporaryDirectory())
+    enterModuleContext(patch.dict(os.environ, XG_GPU_LOCK=str(Path(folder) / "gpu.lock")))
 
 
 def put(path: Path, data: bytes | str = b"") -> Path:
@@ -506,6 +512,19 @@ class BothEnginesTest(TestCase):
         self.assertEqual(seen, [("xenogears", "original", "pad"), ("xenogears", "enhanced", "pad"),
                                 ("xenogears", None, "pad"), ("xenogears-enhanced", None, "pad")])
         self.assertEqual(handed, [{"XG_PAD_SCRIPT": "pad", "XG_ENGINE": "enhanced"}])
+
+    @skipUnless(cs.xgrun.fcntl, "the GPU lock needs flock")
+    def test_corpus_runs_share_the_batch_lock_and_release_it_on_launch_failure(self):
+        def fail(*args, **kwargs):
+            self.assertEqual(cs.xgrun.gpu_lock.users, 2)
+            raise OSError("test launch failure")
+
+        with TemporaryDirectory() as t, patch.object(cs.subprocess, "run", side_effect=fail):
+            root = Path(t)
+            with cs.xgrun.gpu_locked():
+                self.assertEqual(cs.run_game(root / "game", root, root / "disc.cue", 10, {"XG_ENGINE": "enhanced"}), 127)
+                self.assertEqual(cs.xgrun.gpu_lock.users, 1)
+            self.assertEqual(cs.xgrun.gpu_lock.users, 0)
 
     def test_a_run_of_the_one_executable_that_names_no_engine_is_refused(self):
         """run_game called for the executable itself, past Build.play: it would be the Original's run, whichever

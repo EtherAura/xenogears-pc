@@ -565,6 +565,101 @@ static void testXaRouting(void) {
     advanceTo(clockNow + 0.2);
 }
 
+/* One read across the XA sectors (196 on, a second at double speed) with
+ * Setmode `m` and the filter on file 1, channel 0: the INT1 count for audio
+ * sectors (their LBAs in `xaLbas`, up to 64) and for data sectors; the
+ * decoder's sectors are in xaCount/xaLast. */
+static void readAcrossXa(uint8_t m, int* xaInts, int* data, int xaLbas[64]) {
+    setmode(m);
+    uint8_t filt[2] = {1, 0};
+    cmd(CDC_SETFILTER, filt, 2);
+    advanceTo(clockNow + 0.01);
+    intCount = 0;
+    xaCount = 0;
+    double t = setloc(196);
+    advanceTo(t + 0.01);
+    t = cmd(CDC_READS, NULL, 0);
+    advanceTo(t + 1.0);
+    *xaInts = *data = 0;
+    for (int k = 0; k < intCount; k++) {
+        if (ints[k].type == CDI_DATAREADY) {
+            if (ints[k].lba >= 200 && ints[k].lba < 264) {
+                if (*xaInts < 64) xaLbas[*xaInts] = ints[k].lba;
+                (*xaInts)++;
+            } else {
+                (*data)++;
+            }
+        }
+    }
+    cmd(CDC_PAUSE, NULL, 0);
+    advanceTo(clockNow + 0.2);
+}
+
+/* The channel's sectors reached the decoder as in testXaRouting. */
+static int routedToDecoder(void) {
+    return xaCount == 32 && xaLast[0] == 200 && xaLast[1] == 202 && xaLast[31] == 262;
+}
+
+/* psx-spx "CDROM - Audio Control Commands": Mute silences CD audio, XA-ADPCM
+ * included; the port drops the decoder's sectors while muted (drive.c CDC_MUTE)
+ * and still raises no INT1 for them. Demute restores them; Init and Reset
+ * clear the mute (and the mode, so Setmode is written again after them). */
+static void testXaMute(void) {
+    int xaInts, data, lbas[64];
+    cmd(CDC_MUTE, NULL, 0);
+    advanceTo(clockNow + 0.01);
+    readAcrossXa(0xC8, &xaInts, &data, lbas);
+    EXPECTF(xaCount == 0, "mute: no XA sector to the decoder (%d)", xaCount);
+    EXPECTF(xaInts == 0 && data >= 4, "mute: no INT1 for XA audio (%d), data sectors do (%d)", xaInts, data);
+
+    cmd(CDC_DEMUTE, NULL, 0);
+    advanceTo(clockNow + 0.01);
+    readAcrossXa(0xC8, &xaInts, &data, lbas);
+    EXPECTF(routedToDecoder(), "demute: channel 0 sectors to the decoder again: %d (%d %d)", xaCount, xaLast[0],
+            xaLast[1]);
+    EXPECTF(xaInts == 0 && data >= 4, "demute: no INT1 for XA audio (%d), data sectors do (%d)", xaInts, data);
+
+    cmd(CDC_MUTE, NULL, 0);
+    advanceTo(clockNow + 0.01);
+    double t = cmd(CDC_INIT, NULL, 0);
+    advanceTo(t + 0.5);
+    readAcrossXa(0xC8, &xaInts, &data, lbas);
+    EXPECTF(routedToDecoder(), "Init clears the mute: %d sectors to the decoder", xaCount);
+    EXPECTF(xaInts == 0, "Init clears the mute: no INT1 for XA audio (%d)", xaInts);
+
+    cmd(CDC_MUTE, NULL, 0);
+    advanceTo(clockNow + 0.01);
+    cmd(CDC_RESET, NULL, 0);
+    advanceTo(clockNow + 0.5);
+    readAcrossXa(0xC8, &xaInts, &data, lbas);
+    EXPECTF(routedToDecoder(), "Reset clears the mute: %d sectors to the decoder", xaCount);
+    EXPECTF(xaInts == 0, "Reset clears the mute: no INT1 for XA audio (%d)", xaInts);
+}
+
+/* psx-spx "Data/ADPCM Sector Filtering/Delivery" with Setmode bit 6 clear:
+ * with bit 3 (filter) set, realtime audio sectors are skipped (neither the
+ * decoder nor INT1); with bit 3 clear too, they are delivered to the CPU as
+ * data (INT1), every file and channel, and never reach the decoder. */
+static void testXaBit6Off(void) {
+    int xaInts, data, lbas[64];
+    static const uint8_t filtered[2] = {0x88, 0x08};
+    for (int i = 0; i < 2; i++) {
+        readAcrossXa(filtered[i], &xaInts, &data, lbas);
+        EXPECTF(xaCount == 0, "bit 6 off, bit 3 on (mode %02X): audio skipped, none to the decoder (%d)", filtered[i],
+                xaCount);
+        EXPECTF(xaInts == 0 && data >= 4, "bit 6 off, bit 3 on (mode %02X): audio skipped, no INT1 (%d), data (%d)",
+                filtered[i], xaInts, data);
+    }
+
+    readAcrossXa(0x80, &xaInts, &data, lbas);
+    EXPECTF(xaCount == 0, "bit 6 and 3 off: audio never to the decoder (%d)", xaCount);
+    EXPECTF(xaInts == 64 && data >= 4, "bit 6 and 3 off: audio delivered as data INT1 (%d of 64), data (%d)", xaInts,
+            data);
+    int inOrder = xaInts == 64;
+    for (int i = 0; inOrder && i < 64; i++) inOrder = lbas[i] == 200 + i;
+    EXPECTF(inOrder, "bit 6 and 3 off: the delivered sectors are LBAs 200..263, both channels, in order");
+}
+
 /* The slowdown replay holds a sector back to the PS1's time. Held by less
  * than half a period (the PS1 delivered it late), the next one keeps its
  * place on the drive's clock; held longer (the PC wrote the read sooner than
@@ -957,6 +1052,8 @@ int main(void) {
     testSeeks();
     testGetlocPSeeking();
     testXaRouting();
+    testXaMute();
+    testXaBit6Off();
     testReplayHold();
     testReplaceReplayHold();
     testReplaceReadFromReplayCallback();

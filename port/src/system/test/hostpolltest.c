@@ -25,6 +25,12 @@ void spuSync(double now) { (void)now; }
  * and the next queued event are. */
 static int armed, polls, parks, fired;
 static int audioGaps;
+static int stallPresent;
+void gpuVBlank(void) {
+    if (!stallPresent) return;
+    stallPresent = 0;
+    SDL_Delay((Uint32)(MAX_BACKLOG * 1000) + 10);
+}
 static double given, toVBlank, toEvent;
 uint64_t gpuHostDeadline(void) { return armed ? 0 : UINT64_MAX; }
 void gpuHostPoll(uint64_t now, double vblank, uint64_t available) {
@@ -39,6 +45,21 @@ void gpuHostPoll(uint64_t now, double vblank, uint64_t available) {
 void stateVBlankPoint(void) { parks++; }
 void spuOutputClockGap(void) { audioGaps++; }
 static void timer(void* arg) { (void)arg; fired++; }
+
+/* A timer callback that asks for a presentation from inside the interrupt's
+ * delivery: it records what it saw for the main body to check. */
+static int inFired, inPolls = -1, inPollsAfter = -1, inInterrupt = -1;
+static void presentingTimer(void* arg) {
+    (void)arg;
+    inFired++;
+    inPolls = polls;
+    inInterrupt = hwInInterrupt();
+    armed = 1;
+    hwPresentPoll();
+    armed = 0;
+    inPollsAfter = polls;
+    fired++;
+}
 
 /* Right after a vblank: a timer 4 ms ahead, the next vblank ~16 ms. */
 static void freshFrame(void) {
@@ -104,6 +125,18 @@ int main(void) {
     armed = 0;
     hwUnmaskInterrupts();
 
+    /* Nor from inside an interrupt's delivery (a timer callback). (fired
+     * also counts the plain timers above, one of which may still be queued:
+     * the callback has its own count.) */
+    hwScheduleAt(hwNow() + 0.004, presentingTimer, NULL);
+    for (int vblanks = 0; vblanks < 20 && inFired == 0; vblanks++) {
+        hwWaitVSync();
+    }
+    CHECK(inFired == 1);
+    CHECK(inInterrupt == 1);
+    CHECK(inPolls >= 0 && inPollsAfter == inPolls);
+    CHECK(hwInInterrupt() == 0);
+
     /* Catch-up: a vblank that passed while the game drew ends the wait at
      * once with one park; the next call waits for a new vblank. */
     uint32_t previous = hwWaitVSync();
@@ -113,6 +146,16 @@ int main(void) {
     uint32_t now = hwVSyncCount();
     CHECK(hwWaitVSyncSince(previous) == now && parks == park + 1);
     CHECK(hwWaitVSyncSince(now) == now + 1 && parks == park + 2);
+
+    /* A slow present must leave the clock before VSync reads it and
+     * schedules its short resume delay. Otherwise that delay waits the
+     * entire stall again, delivering a burst of empty vblanks. */
+    int beforeStall = audioGaps;
+    stallPresent = 1;
+    uint32_t returned = hwWaitVSync();
+    hwVSyncResume();
+    CHECK(!stallPresent && audioGaps == beforeStall + 1);
+    CHECK(hwVSyncCount() - returned < 3);
 
     /* Host preparation at a restart leaves the real clock like a stall.
      * Audio must forget device requests made during that time. */
@@ -133,6 +176,16 @@ int main(void) {
     hwSetSteppedClock(1, hwNow());
     hwGameStart();
     CHECK(audioGaps == gaps + 2);
+
+    /* On the stepped clock (replays, XG_CLOCK) the host never presents, and
+     * the vblank idle declines (returns 0). */
+    before = polls;
+    armed = 1;
+    hwPresentPoll();
+    CHECK(polls == before);
+    CHECK(hwVBlankIdle() == 0);
+    CHECK(polls == before);
+    armed = 0;
 
     SDL_Quit();
     printf("Host presentation budget: %d checks passed (%d timers)\n", checks, fired);

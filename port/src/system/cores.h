@@ -40,6 +40,48 @@ static inline int coresAsksPriority(int off, int headless, int stepped, int nice
 }
 
 #if defined(__linux__) && !defined(__ANDROID__)
+/* CPU time on the game thread excludes sleeps, GPU waits and time spent
+ * waiting for a core. Two full ticks of work within half a second start
+ * the hint. Keep it while a tick still costs at least 3/4 of its budget
+ * at the higher clock, then let it expire after 30 light ticks. */
+typedef struct {
+    int recent, active;
+} CoreHint;
+
+static inline int coreHintTick(CoreHint* hint, uint64_t work) {
+    const uint64_t tick = 1000000000 / 60;
+    if (hint->active) {
+        hint->active = work >= tick * 3 / 4 ? 30 : hint->active - 1;
+    } else if (work >= tick) {
+        if (hint->recent) {
+            hint->active = 30;
+            hint->recent = 0;
+        } else {
+            hint->recent = 30;
+        }
+    } else if (hint->recent) {
+        hint->recent--;
+    }
+    return hint->active != 0;
+}
+
+/* A new worker would inherit the game thread's temporary utilization
+ * minimum. Let the next burst ask for it again after creating the worker.
+ * Like coresPlace, the hook is optional for standalone tests. */
+#ifdef CORES_DEFINE
+void coresHintVBlank(int realtime);
+#else
+void coresHintVBlank(int realtime) __attribute__((weak));
+#endif
+
+static inline void coresBeforeThread(void) {
+#ifdef CORES_DEFINE
+    coresHintVBlank(0);
+#else
+    if (coresHintVBlank != NULL) coresHintVBlank(0);
+#endif
+}
+
 /* The calling thread on the game thread's cores (fast) or on every core the
  * process had before the pin; nothing before it (weak: the programs that link
  * a worker's file without cores.c start it as is; not in cores.c itself,
@@ -66,6 +108,7 @@ static inline int coresThreadStart(void* p) {
 static inline SDL_Thread* coresThreadCreate(SDL_ThreadFunction fn, const char* name, void* data, int fast) {
     CoresThreadStart* s;
     SDL_Thread* t;
+    coresBeforeThread();
     if (coresPlace == NULL || (s = (CoresThreadStart*)SDL_malloc(sizeof(*s))) == NULL) {
         return SDL_CreateThread(fn, name, data);
     }
@@ -93,6 +136,7 @@ static inline SDL_Thread* hostThreadCreateFast(SDL_ThreadFunction fn, const char
  * cores. A sound thread kept to busy fast cores ran the device dry (the 4x battle's real-clock
  * test, xg-hyd0). */
 static inline void hostLibraryThreadsAnywhere(int begin) {
+    if (begin) coresBeforeThread();
     if (coresPlace != NULL) coresPlace(begin ? 0 : 1);
 }
 #else

@@ -177,8 +177,54 @@ static int gearProjection(void) {
     return 0;
 }
 
+/* The mip arena (mipWords) is separate from the frame's base pixels: mips
+ * neither grow pixelCount nor reject the frame when the arena is full. */
+static int mipArena(void) {
+    static uint8_t rgba[1003*4], wide[257*4];
+    for (int i = 0; i < 1003; i++) {
+        int k = i % 16;
+        rgba[i*4] = (uint8_t)(k * 16 + 1); rgba[i*4+1] = 7; rgba[i*4+2] = 31; rgba[i*4+3] = 255;
+    }
+    interpFrameClear(&a);
+    uint32_t baseOffset, baseFormat, offset, format, offset2, format2;
+    CHECK(interpFrameSample(&a, rgba, 1003, &baseOffset, &baseFormat) && a.pixelCount == 267);
+    uint32_t pixelCount = a.pixelCount;
+    CHECK(interpFrameMipSample(&a, rgba, 1003, &offset, &format) && offset == 0);
+    CHECK(a.mipCount == 16 + 251 && a.pixelCount == pixelCount && a.valid == 1);
+    CHECK(format == (INTERP_SAMPLE_PALETTE | (15u << 24) | (1u << 17)));
+    InterpFrame view = {.pixels = a.mipWords};
+    CHECK(interpSampleEqual(&view, offset, format, rgba, 1003));
+    CHECK(interpFrameMipSample(&a, rgba, 1003, &offset2, &format2) && offset2 == 267);
+    CHECK(format2 == format && a.mipCount == 2 * 267 && a.pixelCount == pixelCount);
+    /* A full arena refuses the words and leaves the frame as it was. */
+    uint32_t mipCount = a.mipCount, words[1] = {0}, wordsOffset = 12345;
+    CHECK(!interpFrameMipWords(&a, words, INTERP_MAX_MIP_WORDS - mipCount + 1, &wordsOffset));
+    CHECK(a.mipCount == mipCount && a.valid == 1 && a.pixelCount == pixelCount && wordsOffset == 12345);
+    CHECK(interpFrameMipWords(&a, words, 1, &wordsOffset) && wordsOffset == mipCount && a.mipCount == mipCount + 1);
+    /* 257 opaque native colours: the base path packs them as native words,
+     * the mip path keeps raw RGBA words (format 0). */
+    for (int i = 0; i < 257; i++) {
+        unsigned c = (unsigned)i + 1;
+        for (int k = 0; k < 3; k++) { unsigned v = c >> (5*k) & 31; wide[i*4+k] = (uint8_t)(v << 3 | v >> 2); }
+        wide[i*4+3] = 255;
+    }
+    interpFrameClear(&b);
+    CHECK(interpFrameSample(&b, wide, 257, &offset, &format) && (format & INTERP_SAMPLE_NATIVE_WORD) && b.pixelCount == 129);
+    mipCount = a.mipCount;
+    CHECK(interpFrameMipSample(&a, wide, 257, &offset, &format) && offset == mipCount);
+    CHECK(format == 0 && !(format & (INTERP_SAMPLE_NATIVE_WORD | INTERP_SAMPLE_PALETTE)));
+    CHECK(a.mipCount == mipCount + 257 && a.pixelCount == pixelCount && a.valid == 1);
+    CHECK(a.mipWords[offset] == ((uint32_t)wide[0] | (uint32_t)wide[1] << 8 | (uint32_t)wide[2] << 16 | 255u << 24));
+    view.pixels = a.mipWords;
+    CHECK(interpSampleEqual(&view, offset, format, wide, 257));
+    interpFrameFree(&a);
+    interpFrameFree(&b);
+    return 0;
+}
+
 int main(void) {
     CHECK(!diagnostics());
+    CHECK(!mipArena());
     CHECK(!feedback());
     CHECK(!gearProjection());
     /* Odd-length packed samples, all palette sizes and the 257-colour

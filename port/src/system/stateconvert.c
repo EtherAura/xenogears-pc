@@ -1232,7 +1232,7 @@ static void fieldVal(Ctx* c, const AVal* s, int32_t i, int warnOn, AVal* out) {
         return;
     }
     const Rules* r = rulesOf(&c->a, s->tid);
-    if (r->ur && strcmp(f->name, r->ur->member) == 0) {
+    if (r->ur && r->ur->member && strcmp(f->name, r->ur->member) == 0) { /* no member: no union member */
         int32_t view = selectedView(c, s->tid, s->m, s->off);
         if (view >= 0) { /* the live view on the bytes (the others' bytes are leftovers) */
             const StField* vf = &ty(&c->a, t->fields[r->mem].type)->fields[view];

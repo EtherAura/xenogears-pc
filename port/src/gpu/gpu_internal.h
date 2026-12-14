@@ -270,6 +270,7 @@ void gvkReadWide(uint16_t* dst, int x, int y, int w, int h);
  * body's (the anchor) are queued, handed over, waited for and kept each
  * without the other (vk.c). */
 enum { GVK_LATE_LIST, GVK_LATE_BODY, GVK_LATE_SETS };
+void gvkPrepareAnchorReadback(void);
 ptrdiff_t gvkLateRead(int set, int wide, VRect r);
 /* The set's copies queued so far handed to the device now, without waiting. */
 void gvkLateSubmit(int set);
@@ -427,6 +428,9 @@ void gvkHiTrimWide(int rows);
 /* Column x1 of the wide target is about to be drawn (gp0.c, before the
  * draw): the copy grows to it. Copies and uploads say so themselves. */
 void gvkWideTouch(int x1);
+/* Reserve all transfers including padding. A whole picture also gives
+ * the likely dimensions of the next scene, before the margins. */
+void gvkPrepareWideCapture(int columns, int rows, int pictureW, int pictureH);
 
 /* hires.c */
 /* At each vblank, after the present pass (target: the window's size). */
@@ -663,6 +667,7 @@ void presentVBlank(void);
 void gp0Reset(void);
 /* Feed words to GP0 as the DMA or the CPU would. */
 void gp0Write(const uint32_t* words, int n);
+int gp0StripRow(const uint32_t* words);
 /* The current drawing state, for libgpu.c. */
 void gp0SetMaskBits(uint32_t e6);
 int gp0SetMask(void);
@@ -702,6 +707,9 @@ void gp0WideFill(VRect r, uint32_t rgb);
 #define WIDE_SLOT_Y 512
 #define WIDE_SLOT_H 256
 #define WIDE_SLOTS 4
+/* The field distortion's column of saved tiles at the right edge of VRAM. */
+#define WIDE_STRIP_W 64
+#define WIDE_STRIP_H 16
 /* A display that shows nothing drawn wide: its picture with black margins. */
 #define WIDE_VIEW_Y (WIDE_SLOT_Y + WIDE_SLOTS * WIDE_SLOT_H)
 /* GpuVertex.wideTex: 15-bit texels at (x + dx, y + dy) of the target. */
@@ -781,6 +789,7 @@ int wideFrameView(VRect native, WideView* view);
  * native UV clamp can reach below the captured screen. */
 int wideTransitionCaptureRect(VRect* rect);
 int wideMargin(void);
+int wideStartupWidth(void);
 int wideActive(void);
 /* The reasons the picture is kept 4:3 now (PC_WIDE_BLOCK_*, pcWideBlock). */
 int wideBlockReasons(void);
@@ -811,6 +820,7 @@ extern int wideSlotsLive;
 void wideFill(VRect r, uint32_t rgb);
 void wideLoad(VRect r);
 void wideMove(VRect src, VRect dst);
+void wideStripPadding(int defer);
 /* pcWidePrim's table: the treatment of a packet, and the end of a DrawOTag. */
 const WidePacket* widePacket(const void* packet);
 void widePacketsDone(void);

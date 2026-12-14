@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+void precisionStateLoaded(void);
+
 static int checks;
 #include "../../test/check.h" /* no port/src on this test's include path */
 static void setup(void) {
@@ -103,6 +105,20 @@ int main(void) {
         CHECK(memcmp(off.data, on.data, sizeof(on.data)) == 0 && memcmp(off.ctrl, on.ctrl, sizeof(on.ctrl)) == 0);
         gtePrecisionEnable(0);
     }
+    u32 colour = 0;
+    gteLitRecord(&colour);
+    CHECK(gteLitLookup(&colour) == 1);
+    gteLitNewScene();
+    CHECK(gteLitLookup(&colour) == 1);
+    gteLitRecord(&colour);
+    precisionStateLoaded();
+    CHECK(gteLitLookup(&colour) == 1);
+    gteLitNewScene();
+    CHECK(gteLitLookup(&colour) == 1);
+    gteLitNewScene();
+    CHECK(gteLitLookup(&colour) == 0);
+    gteLitRecord(&colour);
+    CHECK(gteLitLookup(&colour) == 1);
     printf("GTE precision: %d checks passed\n", checks);
     return 0;
 }

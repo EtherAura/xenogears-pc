@@ -75,6 +75,9 @@ int cardSaveSummaryCheck(const uint8_t* block, const CardSaveTables* tables, Car
  * (BASLUS-00664..., BISLPS-01160...), else 0. */
 int cardSaveRegionOfName(const char* name);
 
+/* Whether an 8 KB save block has a valid checksum. */
+int cardSaveBlockChecksumOk(const uint8_t* block);
+
 /* An import's check (mcs.c). name is the save's directory name; blocks is
  * its nblocks blocks of 8 KB. Saves of other games pass. A Xenogears save
  * is refused when its title frame's block count is not its size. Its first

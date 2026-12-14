@@ -105,6 +105,26 @@ static void wave(void) {
     fieldScreenEffects.m3A_phaseY = replayPhase;
 }
 
+/* After the fifteen strip moves, each surviving slot must still contain
+ * every native and enhanced row below its strip, even outside the wave. */
+static int checkStripPadding(void) {
+    enum { W = WIDE_STRIP_W, H = WIDE_STRIP_H, PAD = WIDE_SLOT_H - H, X = VRAM_W - W };
+    static uint16_t words[W * PAD];
+    static uint32_t src[4 * W * PAD], dst[4 * W * PAD];
+    for (int k = 0; k < WIDE_SLOTS; k++) {
+        int y = k * H, shifted;
+        VRect slot;
+        CHECK(wideEffectRect((VRect){X, y, VRAM_W-1, y+H-1}, &slot, &shifted));
+        gvkReadWide(words, slot.x0, slot.y0 + H, W, PAD);
+        for (int row = 0; row < PAD; row++)
+            CHECK(!memcmp(words + row * W, nativeAfter + (y + H + row) * VRAM_W + X, W * 2));
+        CHECK(gvkHiRead(0, src, 2 * X, 2 * (y + H), 2 * W, 2 * PAD));
+        CHECK(gvkHiRead(1, dst, 2 * slot.x0, 2 * (slot.y0 + H), 2 * W, 2 * PAD));
+        CHECK(!memcmp(src, dst, sizeof(src)));
+    }
+    return 0;
+}
+
 static void readWide(uint16_t* dst, int y, int top, int rows) {
     WideDraw target;
     if (wideDrawTarget(0,y,319,y+223,&target)) {
@@ -302,6 +322,7 @@ int main(int argc, char** argv) {
                 readWide(after,y,top,rows);
                 readWide(otherAfter,256-y,top,rows);
                 gpuReadVram(nativeAfter);
+                if (scale == 2 && aspect == 1 && stripes && checkStripPadding()) return 1;
                 if (wide) {
                     /* isolation: the other buffer's copy (bands and margins too) */
                     CHECK(memcmp(other,otherAfter,(size_t)width*rows*2)==0);

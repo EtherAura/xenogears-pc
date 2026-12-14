@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "card/card.h"
+#include "system/settings.h"
 #include "test/env.h"
 
 static int busy;
@@ -91,6 +92,80 @@ static int slotChecks(const char* dir) {
     return 0;
 }
 
+/* cardImagesReload (an online session ended): a busy slot is left as it is, a
+ * dirty card is written back before it is replaced, a configured file that is
+ * not a 128 KB card empties the slot and is never touched, and a reloaded card
+ * reads as newly inserted. Card 2 is pointed at files through the settings;
+ * card 1 stays "none" (XG_CARD1). Files live in a directory made and removed
+ * here. */
+static int reloadChecks(const char* parent) {
+    static uint8_t buf[CARD_SIZE];
+    static Card before[2];
+    char sub[1024], a[1100], b[1100], gme[1100], lng[1100], err[1200];
+    snprintf(sub, sizeof(sub), "%s/reload", parent);
+    snprintf(a, sizeof(a), "%s/a.mcd", sub);
+    snprintf(b, sizeof(b), "%s/b.mcd", sub);
+    snprintf(gme, sizeof(gme), "%s/g.gme", sub);
+    snprintf(lng, sizeof(lng), "%s/long.mcd", sub);
+    SDL_RemovePath(a); /* left by an earlier run */
+    SDL_RemovePath(b);
+    SDL_RemovePath(gme);
+    SDL_RemovePath(lng);
+    SDL_RemovePath(sub);
+    CHECK(SDL_CreateDirectory(sub));
+    memset(&cards[0], 0, sizeof(cards[0])); /* slot 1: no card, as XG_CARD1 says */
+    /* Slot 2: a new card at a missing a.mcd, then changed in memory only. */
+    CHECK(cardSetSlot(1, a, err, sizeof(err)));
+    CHECK(cards[1].present && !fileExists(a));
+    cards[1].data[CARD_BLOCK] = 5;
+    cards[1].dirty = 1;
+    cards[1].flagNew = 0;
+    cardFormatImage(buf);
+    buf[CARD_BLOCK] = 9;
+    CHECK(cardSaveFile(b, buf, CARD_SIZE));
+    settingsSet("card2", b);
+    /* 1. Busy: nothing changes, nothing is written. */
+    memcpy(before, cards, sizeof(before));
+    busy = 1;
+    cardImagesReload();
+    busy = 0;
+    CHECK(memcmp(before, cards, sizeof(before)) == 0);
+    CHECK(!fileExists(a));
+    CHECK(cardLoadFile(b, buf, CARD_SIZE) && buf[CARD_BLOCK] == 9);
+    /* 2 and 4. Not busy: a.mcd is written, then b.mcd replaces it, new. */
+    cardImagesReload();
+    CHECK(cardLoadFile(a, buf, CARD_SIZE) && buf[CARD_BLOCK] == 5);
+    CHECK(memcmp(buf, before[1].data, CARD_SIZE) == 0);
+    CHECK(cards[1].present && !cards[1].dirty && cards[1].flagNew);
+    CHECK(strcmp(cards[1].path, b) == 0 && cards[1].data[CARD_BLOCK] == 9);
+    CHECK(cardLoadFile(b, buf, CARD_SIZE) && memcmp(buf, cards[1].data, CARD_SIZE) == 0);
+    CHECK(!cards[0].present);
+    /* 4 again: the same clean card reloaded is new again; its file unchanged. */
+    cards[1].flagNew = 0;
+    cardImagesReload();
+    CHECK(cards[1].present && cards[1].flagNew && cards[1].data[CARD_BLOCK] == 9);
+    CHECK(cardLoadFile(b, buf, CARD_SIZE) && memcmp(buf, cards[1].data, CARD_SIZE) == 0);
+    /* 3. A .gme-sized file, then one byte over a card: slot empty, file intact. */
+    CHECK(writePattern(gme, 3904, 3));
+    settingsSet("card2", gme);
+    cardImagesReload();
+    CHECK(!cards[1].present);
+    CHECK(samePattern(gme, 3904, 3));
+    CHECK(writePattern(lng, CARD_SIZE + 1, 13));
+    CHECK(cardSetSlot(1, b, err, sizeof(err))); /* a card in the slot again */
+    CHECK(cards[1].present && !cards[1].dirty);
+    settingsSet("card2", lng);
+    cardImagesReload();
+    CHECK(!cards[1].present);
+    CHECK(samePattern(lng, CARD_SIZE + 1, 13));
+    CHECK(samePattern(gme, 3904, 3));
+    CHECK(cardLoadFile(b, buf, CARD_SIZE) && buf[CARD_BLOCK] == 9);
+    settingsSet("card2", "none");
+    CHECK(SDL_RemovePath(a) && SDL_RemovePath(b) && SDL_RemovePath(gme) && SDL_RemovePath(lng));
+    CHECK(SDL_RemovePath(sub));
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2 || argc > 3) return 2;
     testSetEnv("XG_SETTINGS", "none");
@@ -107,6 +182,7 @@ int main(int argc, char** argv) {
         CHECK(c->data[CARD_BLOCK] == 99);
         CHECK(cardListBackups(0, history, CARD_BACKUPS) == CARD_BACKUPS);
         if (slotChecks(argv[1])) return 1;
+        if (reloadChecks(argv[1])) return 1;
         printf("card history restart: %d checks passed\n", checks);
         return 0;
     }
@@ -186,6 +262,7 @@ int main(int argc, char** argv) {
     CHECK(!cardSaveImage(other, disk));
     CHECK(cardLoadFile(other, disk, CARD_SIZE) && disk[CARD_BLOCK] == 99);
     if (slotChecks(argv[1])) return 1;
-    printf("card history: %d checks passed\n", checks);
+    if (reloadChecks(argv[1])) return 1;
+    printf("card history:%d checks passed\n", checks);
     return 0;
 }

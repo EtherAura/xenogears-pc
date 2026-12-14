@@ -176,9 +176,19 @@ static int battleStory(const XgFieldScript* fs, const uint8_t* marks, int config
     return best;
 }
 
-#define GROW(arr, count, cap)                                                                                    \
-    ((count) < (cap) || ((cap) = (cap) ? (cap) * 2 : 64,                                                         \
-                         (arr) = realloc((arr), sizeof(*(arr)) * (size_t)(cap))) != NULL)
+/* Room for one more of count elements in *arr (capacity *cap, doubled from
+ * 64): 1, or 0 with *arr and *cap as they were when realloc fails. */
+static int grow(void** arr, int* cap, size_t elem, int count) {
+    if (count < *cap) return 1;
+    int want = *cap ? *cap * 2 : 64;
+    void* p = realloc(*arr, elem * (size_t)want);
+    if (p == NULL) return 0;
+    *arr = p;
+    *cap = want;
+    return 1;
+}
+
+#define GROW(arr, count, cap) grow((void**)&(arr), &(cap), sizeof(*(arr)), (count))
 
 static void addRandom(XgGauntletScan* s, const XgBeastPlace* p) {
     for (int i = 0; i < 8; i++) {

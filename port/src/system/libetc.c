@@ -48,10 +48,20 @@ void etcVBlank(void) {
     }
 }
 
+static void (*betweenDraw)(void);
+
 /* The soft reset clears main's BSS, LIBETC's state with it: the next
- * ResetCallback sets everything up again. */
+ * ResetCallback sets everything up again. The host's own state goes too: the
+ * reset may longjmp out of a VSync(2) loop that registered a picture between
+ * (xg-j3toh), and a poll run or flip mark belongs to the game before it.
+ * XG_VSYNC_BETWEEN's reading (betweenChecked, betweenOff) and vsync_idle's are
+ * the run's, kept as a fresh start would read them again. */
 void etcSoftReset(void) {
     started = 0;
+    betweenDraw = NULL;
+    pollRun = 0;
+    pollCount = 0;
+    flipMark = 0;
 }
 
 void ResetCallback(void) {
@@ -151,7 +161,6 @@ static uint32_t flipSince(void) {
  * The registration is the caller's, cleared by passing NULL.
  * XG_VSYNC_BETWEEN=0 leaves them out for one run (work/menu60's comparisons). */
 const char* portOption(const char* name); /* options.c */
-static void (*betweenDraw)(void);
 static int betweenChecked, betweenOff; /* XG_VSYNC_BETWEEN=0: none (the oracle's comparison run) */
 
 void pcVSyncBetween(void (*draw)(void)) {

@@ -38,6 +38,7 @@
 #include "dof.comp.spv.h"
 #define dofCompSpv xgSpv_dof_comp
 #include "dof_composite.comp.spv.h"
+#include "dof_pair.comp.spv.h"
 #include "light.comp.spv.h"
 #define lightCompSpv xgSpv_light_comp
 #include "light_pair.comp.spv.h"
@@ -66,7 +67,9 @@ typedef struct {
     int32_t color, tilt, ditherX, ditherY;
     int32_t scale;
     float bokeh; /* bokeh's strength (0: none; xg-rgcf.5.27) */
+    int32_t otherX, otherY, otherW, otherH; /* inset view in the paired composite */
 } DofConstants;
+_Static_assert(offsetof(DofConstants, otherX) == 88 && sizeof(DofConstants) == 104, "dof.comp push constants");
 
 /* light.comp's push constants. */
 typedef struct {
@@ -81,9 +84,10 @@ typedef struct {
     float fogMost, fogDensity, grade, fogCap; /* 128 bytes: Vulkan's least push constant room */
 } LightConstants;
 
-/* light.comp's HDR_HIGHLIGHTS flag. A mark belongs only to the display copy. */
+/* light.comp flags. A highlight mark belongs only to the display copy. */
+enum { LIGHT_DEBUG = 1, LIGHT_ALL = 2, LIGHT_CHARACTERS = 4, LIGHT_HDR = 8, LIGHT_SAME_DITHER = 16 };
 static int sceneHdrFlag(void) {
-    return gpuHdrActive() && vk.hdrHeadroom > 1.0f ? 8 : 0;
+    return gpuHdrActive() && vk.hdrHeadroom > 1.0f ? LIGHT_HDR : 0;
 }
 
 void sceneDestroy(void) {
@@ -94,9 +98,17 @@ void sceneDestroy(void) {
     }
     if (vk.scene.dof) vkDestroyPipeline(vk.device, vk.scene.dof, NULL);
     if (vk.scene.dofComposite) vkDestroyPipeline(vk.device, vk.scene.dofComposite, NULL);
+    if (vk.scene.dofPair) vkDestroyPipeline(vk.device, vk.scene.dofPair, NULL);
+    for (int k = 0; k < DOF_PASS_COUNT; k++) {
+        if (vk.scene.dofOnly[k]) vkDestroyPipeline(vk.device, vk.scene.dofOnly[k], NULL);
+        vk.scene.dofOnly[k] = VK_NULL_HANDLE;
+    }
     if (vk.scene.dofLayout) vkDestroyPipelineLayout(vk.device, vk.scene.dofLayout, NULL);
     if (vk.scene.light) vkDestroyPipeline(vk.device, vk.scene.light, NULL);
     if (vk.scene.lightPair) vkDestroyPipeline(vk.device, vk.scene.lightPair, NULL);
+    if (vk.scene.lightDustPair) vkDestroyPipeline(vk.device, vk.scene.lightDustPair, NULL);
+    if (vk.scene.lightClearPair) vkDestroyPipeline(vk.device, vk.scene.lightClearPair, NULL);
+    if (vk.scene.particlePair) vkDestroyPipeline(vk.device, vk.scene.particlePair, NULL);
     for (int k = 0; k < LIGHT_PASS_COUNT; k++) {
         if (vk.scene.lightOnly[k]) vkDestroyPipeline(vk.device, vk.scene.lightOnly[k], NULL);
         vk.scene.lightOnly[k] = VK_NULL_HANDLE;
@@ -106,12 +118,14 @@ void sceneDestroy(void) {
     if (vk.scene.dofSetLayout) vkDestroyDescriptorSetLayout(vk.device, vk.scene.dofSetLayout, NULL);
     if (vk.scene.lightSetLayout) vkDestroyDescriptorSetLayout(vk.device, vk.scene.lightSetLayout, NULL);
     vk.scene.light = VK_NULL_HANDLE; vk.scene.lightPair = VK_NULL_HANDLE;
+    vk.scene.lightDustPair = vk.scene.lightClearPair = vk.scene.particlePair = VK_NULL_HANDLE;
     vk.scene.lightLayout = VK_NULL_HANDLE; vk.scene.lightSetLayout = VK_NULL_HANDLE;
     for (int i = 0; i < SCENE_LIGHT_IMAGES; i++) destroyImage(&vk.scene.lightWork[i], &vk.scene.lightMemory[i], &vk.scene.lightView[i]);
     vk.scene.lightW = vk.scene.lightH = 0;
     if (vk.scene.sampler) vkDestroySampler(vk.device, vk.scene.sampler, NULL);
     vk.scene.sampler = VK_NULL_HANDLE;
-    vk.scene.dof = VK_NULL_HANDLE; vk.scene.dofComposite = VK_NULL_HANDLE; vk.scene.dofLayout = VK_NULL_HANDLE;
+    vk.scene.dof = VK_NULL_HANDLE; vk.scene.dofComposite = VK_NULL_HANDLE;
+    vk.scene.dofPair = VK_NULL_HANDLE; vk.scene.dofLayout = VK_NULL_HANDLE;
     vk.scene.pool = VK_NULL_HANDLE; vk.scene.dofSetLayout = VK_NULL_HANDLE;
     for (int t = 0; t < SCENE_TARGETS; t++) {
         destroyImage(&vk.scene.depth[t], &vk.scene.depthMemory[t], &vk.scene.depthView[t]);
@@ -148,7 +162,8 @@ void sceneDestroy(void) {
  * vk.hiLayout; Vulkan's creation calls need no external synchronisation
  * with the game thread's. */
 typedef struct {
-    VkPipeline dof, dofComposite, light, lightPair, lightOnly[LIGHT_PASS_COUNT], draw[2][2][2];
+    VkPipeline dof, dofComposite, dofPair, light, lightPair, lightDustPair, lightClearPair, particlePair;
+    VkPipeline lightOnly[LIGHT_PASS_COUNT], dofOnly[DOF_PASS_COUNT], draw[2][2][2];
     VkResult refused; /* the first pipeline the driver refused (VK_SUCCESS: none) */
 } ScenePipelines;
 static struct {
@@ -156,6 +171,17 @@ static struct {
     SDL_AtomicInt done;
     ScenePipelines made;
 } sceneBuild;
+
+static VkPipeline sceneSpecialize(VkComputePipelineCreateInfo ci, uint32_t id, int32_t value) {
+    VkSpecializationMapEntry entry = {id, 0, sizeof(value)};
+    VkSpecializationInfo spec = {1, &entry, sizeof(value), &value};
+    ci.stage.pSpecializationInfo = &spec;
+    return computePipeline(&ci);
+}
+
+static VkPipeline scenePassPipeline(VkComputePipelineCreateInfo ci, int32_t pass) {
+    return sceneSpecialize(ci, 0, pass); /* ONLY_PASS */
+}
 
 static void sceneCompile(ScenePipelines* p) {
     /* (on the game thread or a thread of its own: the refusals noted are this thread's) */
@@ -166,9 +192,18 @@ static void sceneCompile(ScenePipelines* p) {
     ci.stage.module = shaderModule(dofCompSpv, sizeof(dofCompSpv));
     ci.layout = vk.scene.dofLayout;
     p->dof = computePipeline(&ci);
+    /* RX 550: the layer passes need fewer registers when the driver
+     * knows which one it is compiling. Pass 5 has its own shaders. */
+    if (vk.env.dofSpecialize) {
+        for (int pass = 0; pass < DOF_PASS_COUNT; ++pass)
+            if (pass != 5) p->dofOnly[pass] = scenePassPipeline(ci, pass);
+    }
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     ci.stage.module = shaderModule(xgSpv_dof_composite_comp, sizeof(xgSpv_dof_composite_comp));
     p->dofComposite = computePipeline(&ci);
+    vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
+    ci.stage.module = shaderModule(xgSpv_dof_pair_comp, sizeof(xgSpv_dof_pair_comp));
+    p->dofPair = computePipeline(&ci);
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     /* The lighting (light.comp), and the passes that gained most from a
      * pipeline of their own (ONLY_PASS, constant 0; measured at 9x on an RTX
@@ -179,22 +214,25 @@ static void sceneCompile(ScenePipelines* p) {
     ci.stage.module = shaderModule(lightCompSpv, sizeof(lightCompSpv));
     ci.layout = vk.scene.lightLayout;
     p->light = computePipeline(&ci);
-    /* Compare specialised stages with the shared pipeline on the PowerVR.
-     * The specialisation changes only which branch the driver compiles. */
-    int separateLighting = envFlag("XG_EXPERIMENT_LIGHT_SPECIALIZE");
+    /* On Intel the normal, glow, shadow filter and character passes also
+     * benefited from constant pass selection. Skip the other variants to
+     * bound the extra compilation work. An explicit override tests all. */
     for (int32_t pass = 0; pass < LIGHT_PASS_COUNT; pass++) {
-        if (!separateLighting && pass != LIGHT_FOG && pass != LIGHT_FOG_PARTIAL && pass != LIGHT_COMPOSITE && pass != 21 &&
+        int specialize = vk.env.lightSpecialize;
+        if (specialize < 0)
+            specialize = (pass >= 4 && pass <= 6) || pass == 12 || pass == 13 ||
+                         (pass > LIGHT_SHADOWS && pass < LIGHT_FOG) || pass == 24;
+        if (!specialize && pass != LIGHT_FOG && pass != LIGHT_FOG_PARTIAL && pass != LIGHT_COMPOSITE && pass != 21 &&
             pass != LIGHT_RANGE && pass != LIGHT_FILM)
             continue;
-        VkSpecializationMapEntry entry = {0, 0, sizeof(pass)};
-        VkSpecializationInfo spec = {1, &entry, sizeof(pass), &pass};
-        VkComputePipelineCreateInfo one = ci;
-        one.stage.pSpecializationInfo = &spec;
-        p->lightOnly[pass] = computePipeline(&one);
+        p->lightOnly[pass] = scenePassPipeline(ci, pass);
     }
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     ci.stage.module = shaderModule(xgSpv_light_pair_comp, sizeof(xgSpv_light_pair_comp));
     p->lightPair = computePipeline(&ci);
+    p->lightDustPair = scenePassPipeline(ci, LIGHT_COMPOSITE);
+    p->lightClearPair = sceneSpecialize(ci, 1, VK_TRUE); /* CLEAR_PAIR */
+    p->particlePair = scenePassPipeline(ci, 21);
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     /* [wide][coarse][unordered]: as the copy's own eight pipelines (gvkInit). */
 #define SCENE_PIPELINE(w, c, u, vs, fsLocked, fsPlain) \
@@ -225,8 +263,13 @@ static int SDLCALL sceneBuildRun(void* arg) {
 static int sceneFinish(const ScenePipelines* p) {
     vk.scene.dof = p->dof;
     vk.scene.dofComposite = p->dofComposite;
+    vk.scene.dofPair = p->dofPair;
+    memcpy(vk.scene.dofOnly, p->dofOnly, sizeof(vk.scene.dofOnly));
     vk.scene.light = p->light;
     vk.scene.lightPair = p->lightPair;
+    vk.scene.lightDustPair = p->lightDustPair;
+    vk.scene.lightClearPair = p->lightClearPair;
+    vk.scene.particlePair = p->particlePair;
     memcpy(vk.scene.lightOnly, p->lightOnly, sizeof(vk.scene.lightOnly));
     memcpy(vk.scene.draw, p->draw, sizeof(vk.scene.draw));
     int ok = vk.scene.dof != VK_NULL_HANDLE && vk.scene.light != VK_NULL_HANDLE;
@@ -299,11 +342,14 @@ int sceneMakeNow(int now) {
     if (vkCreateDescriptorSetLayout(vk.device, &li, NULL, &vk.scene.dofSetLayout) != VK_SUCCESS) goto fail;
     VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(DofConstants)};
     VkPipelineLayoutCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    pi.setLayoutCount = 1; pi.pSetLayouts = &vk.scene.dofSetLayout;
+    /* The paired composite reads the inset's colour and depth from set 1.
+     * Together the sets use 16 storage images, as many as the light layout. */
+    VkDescriptorSetLayout blurSets[] = {vk.scene.dofSetLayout, vk.scene.dofSetLayout};
+    pi.setLayoutCount = 2; pi.pSetLayouts = blurSets;
     pi.pushConstantRangeCount = 1; pi.pPushConstantRanges = &range;
     if (vkCreatePipelineLayout(vk.device, &pi, NULL, &vk.scene.dofLayout) != VK_SUCCESS) goto fail;
     /* The lighting (light.comp): the colour, the depth, its working images,
-     * six of those again, filtered, and the frame's span buffer. */
+     * five of those again, filtered, and the frame's span buffer. */
     VkDescriptorSetLayoutBinding lb[SCENE_LIGHT_BINDINGS];
     for (uint32_t i = 0; i < SCENE_LIGHT_BINDINGS; i++)
         lb[i] = (VkDescriptorSetLayoutBinding){i, i < 2 + SCENE_LIGHT_IMAGES ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
@@ -313,7 +359,7 @@ int sceneMakeNow(int now) {
     li.bindingCount = SCENE_LIGHT_BINDINGS; li.pBindings = lb;
     if (vkCreateDescriptorSetLayout(vk.device, &li, NULL, &vk.scene.lightSetLayout) != VK_SUCCESS) goto fail;
     range.size = sizeof(LightConstants);
-    pi.pSetLayouts = &vk.scene.lightSetLayout;
+    pi.setLayoutCount = 1; pi.pSetLayouts = &vk.scene.lightSetLayout;
     if (vkCreatePipelineLayout(vk.device, &pi, NULL, &vk.scene.lightLayout) != VK_SUCCESS) goto fail;
     const unsigned lightSets = FRAMES * (SCENE_TARGETS + 1);
     VkDescriptorPoolSize size[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, FRAMES * SCENE_TARGETS * 9 + lightSets * (2 + SCENE_LIGHT_IMAGES)},
@@ -359,6 +405,18 @@ fail:
 }
 int sceneMake(void) { return sceneMakeNow(0); }
 
+/* First use only replaces dummy bindings. Hand off any recording that
+ * used them and let each context update its own sets when it returns.
+ * Resizing still waits for the previous images before freeing them. */
+static void scenePrepareImages(VkImage old) {
+    if (old) {
+        deviceIdle(DEVICE_IDLE_FLUSH);
+    } else {
+        endBatch();
+        submitFrame(NULL, NULL);
+    }
+}
+
 /* Target t's depth image, at least w x h hi-res pixels. */
 int sceneDepthImage(int t, int w, int h) {
     int reuse = vk.scene.depth[t] && vk.scene.depthW[t] >= w && vk.scene.depthH[t] >= h;
@@ -371,14 +429,14 @@ int sceneDepthImage(int t, int w, int h) {
         vk.scene.depthRetryNs[t] = now + UINT64_C(2000000000);
         if (deviceHeapPercent((VkDeviceSize)w * h * 4) >= 92) return 1;
     } else {
-        deviceIdle(DEVICE_IDLE_FLUSH);
+        scenePrepareImages(vk.scene.depth[t]);
         destroyImage(&vk.scene.depth[t], &vk.scene.depthMemory[t], &vk.scene.depthView[t]);
         vk.scene.depthW[t] = vk.scene.depthH[t] = 0;
     }
     VkImage image;
     VkDeviceMemory memory;
     VkImageView view;
-    int local = createImage32(&image, &memory, &view, w, h);
+    int local = acquireImage32(&image, &memory, &view, w, h);
     if (!local && reuse) return 1;
     if (!local && gvkCompactPackCache()) local = createImage32(&image, &memory, &view, w, h);
     if (!local && !createImage32Memory(&image, &memory, &view, w, h, 1)) {
@@ -480,16 +538,19 @@ void scenePlanesFlush(VkCommandBuffer cmd) {
     rasterBarrier(cmd);
 }
 
-/* Blur layers are scratch images. A system-backed one can be replaced
- * between passes for different pictures without copying its old pixels. */
-static int makeBlurImage(int w, int h, int allowSystem, int releasePresent, VkImage* image, VkDeviceMemory* memory, VkImageView* view) {
+/* Blur and lighting use the same scratch format. The preparation worker
+ * leaves both fallbacks off so it never touches live render resources. */
+int makeSceneLayer(int w, int h, int allowSystem, int releasePresent, VkImage* image, VkDeviceMemory* memory, VkImageView* view) {
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R16G16B16A16_SFLOAT,
         .extent = {(uint32_t)w, (uint32_t)h, 1}, .mipLevels = 1, .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
         .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
     if (ii.extent.width > vk.limits.maxImageDimension2D || ii.extent.height > vk.limits.maxImageDimension2D ||
-        vkCreateImage(vk.device, &ii, NULL, image) != VK_SUCCESS) return 0;
+        vkCreateImage(vk.device, &ii, NULL, image) != VK_SUCCESS) {
+        *image = VK_NULL_HANDLE;
+        return 0;
+    }
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(vk.device, *image, &req);
     VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
@@ -510,6 +571,8 @@ static int makeBlurImage(int w, int h, int allowSystem, int releasePresent, VkIm
         .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ii.format, .subresourceRange = colorRange};
     if (result == VK_SUCCESS && vkBindImageMemory(vk.device, *image, *memory, 0) == VK_SUCCESS &&
         vkCreateImageView(vk.device, &vi, NULL, view) == VK_SUCCESS) return system ? 2 : 1;
+    if (result != VK_SUCCESS) *memory = VK_NULL_HANDLE;
+    *view = VK_NULL_HANDLE;
     destroyImage(image, memory, view);
     return 0;
 }
@@ -528,7 +591,7 @@ static void recoverBlurImages(int releasePresent) {
         VkImage image = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
-        if (!makeBlurImage(w, h, 0, releasePresent, &image, &memory, &view)) break;
+        if (!makeSceneLayer(w, h, 0, releasePresent, &image, &memory, &view)) break;
         if (!drained) deviceIdle(DEVICE_IDLE_FLUSH);
         drained = 1;
         destroyImage(&vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i]);
@@ -549,12 +612,13 @@ int sceneWorkImages(int w, int h, int releasePresent) {
     }
     w = w > vk.scene.workW ? w : vk.scene.workW;
     h = h > vk.scene.workH ? h : vk.scene.workH;
-    deviceIdle(DEVICE_IDLE_FLUSH);
+    scenePrepareImages(vk.scene.work[0]);
     for (int i = 0; i < 6; i++) destroyImage(&vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i]);
     vk.scene.workW = vk.scene.workH = 0;
     vk.scene.workSystem = 0;
     for (int i = 0; i < 6; i++) {
-        int made = makeBlurImage(w, h, 1, releasePresent, &vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i]);
+        if (takeSceneLayer(w, h, &vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i])) continue;
+        int made = makeSceneLayer(w, h, 1, releasePresent, &vk.scene.work[i], &vk.scene.workMemory[i], &vk.scene.workView[i]);
         if (!made) {
             for (int k = 0; k <= i; k++) destroyImage(&vk.scene.work[k], &vk.scene.workMemory[k], &vk.scene.workView[k]);
             gpuWarnOnce("scenework", "scene: no room for the %dx%d blur images: no depth of field", w, h);
@@ -614,11 +678,13 @@ int sceneLightImages(int w, int h) {
     if (vk.scene.lightWork[0] != VK_NULL_HANDLE && vk.scene.lightW >= w && vk.scene.lightH >= h) return 1;
     w = w > vk.scene.lightW ? w : vk.scene.lightW;
     h = h > vk.scene.lightH ? h : vk.scene.lightH;
-    deviceIdle(DEVICE_IDLE_FLUSH);
+    scenePrepareImages(vk.scene.lightWork[0]);
     for (int i = 0; i < SCENE_LIGHT_IMAGES; i++) destroyImage(&vk.scene.lightWork[i], &vk.scene.lightMemory[i], &vk.scene.lightView[i]);
     vk.scene.lightW = vk.scene.lightH = 0;
+    int failLight = envTestFlag("XG_SCENE_TEST_FAIL_LIGHT");
     for (int i = 0; i < SCENE_LIGHT_IMAGES; i++) {
-        int iw = i < SCENE_LIGHT_GRID ? w : (w + 3) / 4, ih = i < SCENE_LIGHT_GRID ? h : (h + 3) / 4;
+        int iw = sceneLightExtent(i, w), ih = sceneLightExtent(i, h);
+        if (!failLight && takeSceneLayer(iw, ih, &vk.scene.lightWork[i], &vk.scene.lightMemory[i], &vk.scene.lightView[i])) continue;
         VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ii.imageType = VK_IMAGE_TYPE_2D; ii.format = VK_FORMAT_R16G16B16A16_SFLOAT;
         ii.extent = (VkExtent3D){(uint32_t)iw, (uint32_t)ih, 1};
@@ -626,7 +692,7 @@ int sceneLightImages(int w, int h) {
         ii.tiling = VK_IMAGE_TILING_OPTIMAL; ii.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE; ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         int ok = (uint32_t)iw <= vk.limits.maxImageDimension2D && (uint32_t)ih <= vk.limits.maxImageDimension2D &&
-                 !envTestFlag("XG_SCENE_TEST_FAIL_LIGHT") &&
+                 !failLight &&
                  vkCreateImage(vk.device, &ii, NULL, &vk.scene.lightWork[i]) == VK_SUCCESS;
         if (ok) {
             VkMemoryRequirements req;
@@ -683,9 +749,9 @@ static int sceneLightSet(FrameCtx* f, int t, int pair) {
     VkDescriptorImageInfo ii[2 + SCENE_LIGHT_IMAGES + SCENE_LIGHT_FILTERED];
     VkWriteDescriptorSet w[SCENE_LIGHT_BINDINGS];
     /* light.comp's filtered reads, by its bindings: the surroundings'
-     * brightness (10), the bounce (13), the glow (3), the top light and shade
-     * (8), the glow's wide spreads (15) and the cast shadows (9). */
-    const int filtered[SCENE_LIGHT_FILTERED] = {10, 13, 3, 8, 15, 9};
+     * brightness (10), the bounce (13), the glow (3), the top light, shade
+     * and cast shadows (8), and the glow's wide spreads (15). */
+    const int filtered[SCENE_LIGHT_FILTERED] = {10, 13, 3, 8, 15};
     for (int i = 0; i < 2 + SCENE_LIGHT_IMAGES + SCENE_LIGHT_FILTERED; i++) {
         int sampled = i >= 2 + SCENE_LIGHT_IMAGES;
         ii[i] = (VkDescriptorImageInfo){sampled ? vk.scene.sampler : VK_NULL_HANDLE,
@@ -705,7 +771,7 @@ static int sceneLightSet(FrameCtx* f, int t, int pair) {
     return 1;
 }
 
-/* As sceneSets, a view changes only after the device went idle. */
+/* The same lifetime rules as sceneSets. */
 void sceneLightSets(FrameCtx* f, int t) { sceneLightSet(f, t, 0); }
 
 int gvkSceneBegin(VRect narrow, const VRect* wide, int insetX, int insetY) {
@@ -770,6 +836,20 @@ void sceneBlur(int primary, int x, int y, int w, int h, int second, int sx, int 
     sceneBlurRecord(cmd, ctx, primary, x, y, w, h, second, sx, sy, sw, sh, layerX, layerY, n, p);
 }
 
+/* The original frame is an inset of the wide one. Only a fully contained
+ * view can be written by a single dispatch over the wide image. */
+static int sceneInset(int primary, int second, int w, int h, int sw, int sh, int layerX, int layerY) {
+    return primary == SCENE_WIDE && second == SCENE_NARROW && sw > 0 && sh > 0 &&
+           layerX >= 0 && layerY >= 0 && sw <= w - layerX && sh <= h - layerY;
+}
+
+/* Both targets use the same 4x4 dither matrix and origin. Compare the
+ * high-resolution pixel offsets in the grid selected by the colour mode. */
+static int sceneDitherAligned(int color, int n, int dx, int dy) {
+    int period = color == HIRES_COLOR_DITHER_1X ? 4 * n : color == HIRES_COLOR_DITHER_HI ? 4 : 1;
+    return dx % period == 0 && dy % period == 0;
+}
+
 /* The passes alone, into a command buffer being recorded: the images exist
  * (sceneWorkImages for w x h) and ctx's sets name them (sceneSets). */
 void sceneBlurRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int y, int w, int h, int second,
@@ -777,7 +857,7 @@ void sceneBlurRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int
     rasterBarrier(cmd);
     vk.needBarrier = 0;
     int q = gtStart(cmd, GT_DOF);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.dof);
+    VkPipeline bound = VK_NULL_HANDLE;
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.dofLayout, 0, 1, &ctx->sceneDofSet[primary], 0, NULL);
     /* The layers' pixels per PS1 pixel, and the prefilter's samples per layer
      * pixel each way: all of the copy's under it, at most three. */
@@ -792,20 +872,41 @@ void sceneBlurRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int
         c.tilt = (int32_t)(p->tilt * 16.0f + 0.5f) | (shown < 1 ? h : shown) << 16;
     }
     c.bokeh = p->bokeh;
-    /* The layers (0-4), bokeh's discs from them when it is on (6, 7), then the composite (5). */
-    static const int order[] = {0, 1, 2, 3, 4, 6, 7, 5};
-    for (int k = 0; k < 8; k++) {
+    int paired = vk.scene.dofPair && sceneInset(primary, second, w, h, sw, sh, layerX, layerY) &&
+                 sceneDitherAligned(c.color, n, (x + layerX - sx) * n, (y + layerY - sy) * n);
+    /* Prefilter, map the tiles each layer can reach, blur the layers,
+     * spread bokeh when enabled, then composite (dof.comp). */
+    enum { TILE_SOURCES = 8, TILE_SPREAD = 9, TILE_SIDE = 8 };
+    static const int order[] = {0, TILE_SOURCES, TILE_SPREAD, 1, 2, 3, 4, 6, 7, 5};
+    for (size_t k = 0; k < sizeof(order) / sizeof(order[0]); k++) {
         int pass = order[k];
         if ((pass == 6 || pass == 7) && !(p->bokeh > 0)) continue;
-        if (pass == 5 && vk.scene.dofComposite)
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.dofComposite);
+        VkPipeline pipeline = vk.scene.dofOnly[pass];
+        if (pass == 5 && paired) {
+            c.otherX = sx * n; c.otherY = sy * n;
+            c.otherW = sw * n; c.otherH = sh * n;
+            c.layerX = layerX; c.layerY = layerY;
+            pipeline = vk.scene.dofPair;
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.dofLayout, 1, 1, &ctx->sceneDofSet[second], 0, NULL);
+        } else if (pass == 5 && vk.scene.dofComposite) {
+            pipeline = vk.scene.dofComposite;
+        }
+        if (!pipeline) pipeline = vk.scene.dof;
+        if (pipeline != bound) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+            bound = pipeline;
+        }
         c.pass = pass;
         vkCmdPushConstants(cmd, vk.scene.dofLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
         int gw = pass == 5 ? w * n : w * s, gh = pass == 5 ? h * n : h * s;
+        if (pass == TILE_SOURCES || pass == TILE_SPREAD) {
+            gw = (gw + TILE_SIDE - 1) / TILE_SIDE;
+            gh = (gh + TILE_SIDE - 1) / TILE_SIDE;
+        }
         vkCmdDispatch(cmd, (uint32_t)(gw + 7) / 8, (uint32_t)(gh + 7) / 8, 1);
         if (pass != 5) computeBarrier(cmd);
     }
-    if (second >= 0 && sw > 0 && sh > 0) {
+    if (!paired && second >= 0 && sw > 0 && sh > 0) {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.dofLayout, 0, 1, &ctx->sceneDofSet[second], 0, NULL);
         c.pass = 5;
         c.originX = sx * n; c.originY = sy * n; c.sizeW = sw * n; c.sizeH = sh * n;
@@ -885,12 +986,32 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p) {
         /* light.comp: the tilt-shift's radius in 16ths << 10 | its rows not shown (both whole: a float holds them exactly) */
         int hidden = p->blurTiltHidden < 0 ? 0 : p->blurTiltHidden > 1023 ? 1023 : p->blurTiltHidden;
         q[19] = p->blurTilt > 0 ? (float)((int)(p->blurTilt * 16.0f + 0.5f) << 10 | hidden) : 0.0f;
-        /* The tiles' masks start empty (pass 20 writes every record and sets the bits). */
-        memset(ctx->spans.map + at + LIGHT_BLOCK_BYTES + (5 + 3 * PARTICLES_MAX) * 16, 0,
-               PARTICLE_TILES * (PARTICLES_MAX / 8));
+        /* Start both levels of the tile masks empty. Pass 20 sets the bits. */
+        memset(ctx->spans.map + at + LIGHT_BLOCK_BYTES + (5 + 3 * PARTICLES_MAX) * 16, 0, PARTICLE_MASK_BYTES);
     }
     ctx->spanUsed = at + bytes;
     return (int32_t)(at / 16);
+}
+
+/* Packed inset origin and size replace the pass number and tap count in
+ * the paired shaders. They are not used by the final blends. */
+static int sceneLightPair(FrameCtx* ctx, int primary, int w, int h, int second, int sx, int sy, int sw, int sh,
+                          int layerX, int layerY, int n) {
+    return sceneInset(primary, second, w, h, sw, sh, layerX, layerY) &&
+           sx >= 0 && sy >= 0 && sx * n < 65536 && sy * n < 65536 && sw * n < 65536 && sh * n < 65536 &&
+           sceneLightSet(ctx, primary, 1);
+}
+
+static void bindScenePair(VkCommandBuffer cmd, FrameCtx* ctx, VkPipeline pipeline, LightConstants c,
+                          int sx, int sy, int sw, int sh, int layerX, int layerY) {
+    c.pass = (int32_t)((uint32_t)(sy * c.n) << 16 | (uint32_t)(sx * c.n));
+    c.taps = (int32_t)((uint32_t)(sh * c.n) << 16 | (uint32_t)(sw * c.n));
+    c.layerX = layerX; c.layerY = layerY;
+    if (sceneDitherAligned(c.color, c.n, c.originX + (layerX - sx) * c.n, c.originY + (layerY - sy) * c.n))
+        c.flags |= LIGHT_SAME_DITHER;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightPairSet, 0, NULL);
+    vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
 }
 
 /* light.comp's pipeline for a pass: its own when it has one (sceneCompile),
@@ -948,10 +1069,10 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
     int32_t block = shadows || fog || particles || shafts || clouds || figures || flicker || area || dust || glare || range || surfaces || top
                         ? lightBlock(ctx, p) : -1;
     if (block < 0) shadows = fog = particles = shafts = clouds = figures = dust = glare = range = surfaces = top = 0; /* no room for the block: none of these here */
-    LightConstants c = {0, n, n < 3 ? n : 3, (p->debug ? 1 : 0) | (p->all ? 2 : 0) | (figures ? 4 : 0), x * n, y * n, w * n,
+    int flags = (p->debug ? LIGHT_DEBUG : 0) | (p->all ? LIGHT_ALL : 0) | (figures ? LIGHT_CHARACTERS : 0) | sceneHdrFlag();
+    LightConstants c = {0, n, n < 3 ? n : 3, flags, x * n, y * n, w * n,
                         h * n, w, h, 0, 0, {p->up[0], p->up[1], p->up[2]}, p->screenZ, centerX, centerY, p->focus,
                         (float)block, p->top, p->shade, p->bounce, p->glow};
-    c.flags |= sceneHdrFlag();
     c.color = vk.hiColor;
     c.ditherX = vk.scene.ditherX; c.ditherY = vk.scene.ditherY;
     c.fogMost = fog ? p->fogMost : 0; c.fogDensity = p->fogDensity; c.grade = p->grade; c.fogCap = p->fogCap;
@@ -964,13 +1085,22 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
     /* With particles alone the composite would change nothing: not run. */
     int composite = p->all || surface || glow || bounce || shadows || fog || p->grade > 0 || p->vignette > 0 || shafts ||
                     clouds || dust || glare || (range && p->rangeOn) || surfaces;
-    /* A contained narrow view can take the wide pass's lighting. With dust,
-     * the workgroup bounds also have to match exactly, as they do at 8x.
-     * The shader checks the inputs and uses each copy's dither phase. */
-    int paired = composite && vk.scene.lightPair && primary == SCENE_WIDE && second == SCENE_NARROW && (n == 8 || !dust) &&
-        sw > 0 && sh > 0 && layerX >= 0 && layerY >= 0 && sw <= w - layerX && sh <= h - layerY &&
-        sx >= 0 && sy >= 0 && sx * n < 65536 && sy * n < 65536 && sw * n < 65536 && sh * n < 65536 &&
-        sceneLightSet(ctx, primary, 1);
+    /* Dust is culled per 8x8 group. Translating by a whole number of
+     * groups gives the same puff candidates in both views. At 8x keep
+     * the original rounding except on the verified RADV devices. */
+    VkPipeline pair = vk.scene.lightPair;
+    if (dust && n != 8) {
+        int aligned = (layerX * n) % 8 == 0 && (layerY * n) % 8 == 0;
+        pair = aligned ? vk.scene.lightDustPair : VK_NULL_HANDLE;
+        /* Removing unused cloud noise and glare rings saves registers.
+         * This variant shares the dust shader's single calculation. The
+         * ordinary paired shader rounds a few colours differently. */
+        if (pair && !clouds && !glare && vk.scene.lightClearPair) pair = vk.scene.lightClearPair;
+    } else if (n == 8 && vk.env.polaris && pair && !clouds && !glare && vk.scene.lightClearPair) {
+        pair = vk.scene.lightClearPair;
+    }
+    int paired = composite && pair &&
+        sceneLightPair(ctx, primary, w, h, second, sx, sy, sw, sh, layerX, layerY, n);
     for (int pass = 0; pass <= LIGHT_COMPOSITE; pass++) {
         int needed = pass == 0 || (pass == LIGHT_COMPOSITE && composite) ||
                      (pass >= 1 && pass <= 3 && (glow || bounce || particles)) || /* the surroundings (the particles' light too), the glow's wide spreads */
@@ -1018,13 +1148,7 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
             continue;
         }
         if (paired && pass == LIGHT_COMPOSITE) {
-            LightConstants pair = c;
-            pair.pass = (int32_t)((uint32_t)(sy * n) << 16 | (uint32_t)(sx * n));
-            pair.taps = (int32_t)((uint32_t)(sh * n) << 16 | (uint32_t)(sw * n));
-            pair.layerX = layerX; pair.layerY = layerY;
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightPair);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightPairSet, 0, NULL);
-            vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pair), &pair);
+            bindScenePair(cmd, ctx, pair, c, sx, sy, sw, sh, layerX, layerY);
         } else {
             lightPipeline(cmd, c.pass, &bound);
             vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
@@ -1039,7 +1163,7 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
         vkCmdDispatch(cmd, (uint32_t)(gw + 7) / 8, (uint32_t)(gh + 7) / 8, 1);
         lightingPassBarrier(cmd);
         if (paired && pass == LIGHT_COMPOSITE) {
-            bound = vk.scene.lightPair;
+            bound = pair;
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[primary], 0, NULL);
         }
     }
@@ -1128,12 +1252,19 @@ void sceneParticlesRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x
     rasterBarrier(cmd);
     gtStop(cmd, q);
     q = gtStart(cmd, GT_PARTICLES);
-    c.pass = 21;
-    lightPipeline(cmd, 21, &bound);
-    vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+    /* The paired shader checks both depth and the rounded sample position. */
+    int paired = vk.scene.particlePair &&
+        sceneLightPair(ctx, primary, w, h, second, sx, sy, sw, sh, layerX, layerY, n);
+    if (paired) {
+        bindScenePair(cmd, ctx, vk.scene.particlePair, c, sx, sy, sw, sh, layerX, layerY);
+    } else {
+        c.pass = 21;
+        lightPipeline(cmd, 21, &bound);
+        vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+    }
     vkCmdDispatch(cmd, (uint32_t)(w * n + 7) / 8, (uint32_t)(h * n + 7) / 8, 1);
     rasterBarrier(cmd);
-    if (second >= 0 && sw > 0 && sh > 0) {
+    if (!paired && second >= 0 && sw > 0 && sh > 0) {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[second], 0, NULL);
         c.originX = sx * n; c.originY = sy * n; c.sizeW = sw * n; c.sizeH = sh * n;
         c.layerX = layerX; c.layerY = layerY;

@@ -272,7 +272,31 @@ static int32_t typeRef(const StateSchema* s, const JsonDoc* d, JsonRef obj, cons
     return jsonType(d, r) == JSON_STRING ? getName(&s->typeByTid, jsonString(d, r)) : ST_NONE;
 }
 
-static int loadTypes(StateSchema* s, const JsonDoc* d, JsonRef types) {
+/* The largest type size, array count, field offset or bitfield start (in bits) a schema may give: 1 GiB, 64 times
+ * the largest the generator writes today (tools/state_schema.py: 16 MiB sizes and counts), small enough that a size
+ * times a count fits int64_t and a bit position fits int32_t. */
+#define ST_MAX_EXTENT ((int64_t)1 << 30)
+
+/* A type's or field's number read as intOr reads it, or refused (*bad set, err naming the type and the field,
+ * if any) when it is below 0 or above hi: checked on the int64_t value (a real past int64's range clamped to it),
+ * before any narrower cast. */
+static int64_t rangedOr(const JsonDoc* d, JsonRef obj, const char* key, int64_t hi, const StType* t, const char* field,
+                        int* bad, char* err, size_t errSize) {
+    int64_t v = intOr(d, obj, key, 0);
+    if (!*bad && (v < 0 || v > hi)) {
+        *bad = 1;
+        if (err && errSize) {
+            int named = t->name && t->name[0];
+            snprintf(err, errSize, "type %s%s%s%s%s%s: %s %lld outside 0..%lld", t->tid, named ? " (" : "",
+                     named ? t->name : "", named ? ")" : "", field ? " field " : "", field ? field : "", key,
+                     (long long)v, (long long)hi);
+        }
+    }
+    return v;
+}
+
+/* 1 loaded; 0 refused (*bad set, err says why) or out of memory. */
+static int loadTypes(StateSchema* s, const JsonDoc* d, JsonRef types, int* bad, char* err, size_t errSize) {
     s->typeCount = jsonCount(d, types);
     s->types = arenaAlloc(&s->arena, (size_t)s->typeCount * sizeof *s->types + 1);
     if (!s->types) return 0;
@@ -286,15 +310,15 @@ static int loadTypes(StateSchema* s, const JsonDoc* d, JsonRef types) {
         StType* t = &s->types[i];
         JsonRef k = jsonGet(d, r, "k");
         t->kind = (uint8_t)kindOf(jsonString(d, k));
-        t->size = intOr(d, r, "size", 0);
+        const char* name = stringOr(&s->arena, d, r, "name");
+        t->name = name ? name : "";
+        t->size = rangedOr(d, r, "size", ST_MAX_EXTENT, t, NULL, bad, err, errSize);
         t->isSigned = jsonType(d, jsonGet(d, r, "signed")) == JSON_TRUE;
         t->fn = jsonType(d, jsonGet(d, r, "fn")) == JSON_TRUE;
         t->sig = stringOr(&s->arena, d, r, "sig");
         t->to = typeRef(s, d, r, "to");
         t->of = typeRef(s, d, r, "of");
-        t->n = intOr(d, r, "n", 0);
-        const char* name = stringOr(&s->arena, d, r, "name");
-        t->name = name ? name : "";
+        t->n = rangedOr(d, r, "n", ST_MAX_EXTENT, t, NULL, bad, err, errSize);
         /* MinGW can also describe the same aliases as base integer types in
          * individual compilation units, including inside saved structs. */
         if (t->kind == ST_INT && t->size == 8) {
@@ -314,15 +338,65 @@ static int loadTypes(StateSchema* s, const JsonDoc* d, JsonRef types) {
                 StField* sf = &t->fields[j];
                 const char* fname = stringOr(&s->arena, d, f, "name");
                 sf->name = fname ? fname : "";
-                sf->off = intOr(d, f, "off", 0);
+                sf->off = rangedOr(d, f, "off", ST_MAX_EXTENT, t, sf->name, bad, err, errSize);
                 sf->type = typeRef(s, d, f, "type");
                 sf->retail = intOr(d, f, "retail", ST_NO_RETAIL);
-                sf->bits = (int32_t)intOr(d, f, "bits", 0);
-                sf->bit = (int32_t)intOr(d, f, "bit", 0);
+                sf->bits = (int32_t)rangedOr(d, f, "bits", 64, t, sf->name, bad, err, errSize);
+                sf->bit = (int32_t)rangedOr(d, f, "bit", ST_MAX_EXTENT, t, sf->name, bad, err, errSize);
+            }
+        }
+        if (*bad) return 0;
+    }
+    return 1;
+}
+
+/* The by-value edge k of type t (a struct's or union's field, an array's element; a pointer's target is not one),
+ * ST_NONE where there is none or it names no type; *more set while there could be another after it. */
+static int32_t byValueEdge(const StType* t, int32_t k, int* more) {
+    *more = 0;
+    if (t->kind == ST_ARR) return k == 0 ? t->of : ST_NONE;
+    if ((t->kind == ST_STRUCT || t->kind == ST_UNION) && k < t->fieldCount) {
+        *more = 1;
+        return t->fields[k].type;
+    }
+    return ST_NONE;
+}
+
+/* A type that contains itself by value, by an explicit depth-first walk (a long legitimate chain does not reach
+ * the C stack): its index, ST_NONE where there is none; -2 out of memory. A real C type cannot, but a damaged
+ * schema could, and the converter's walks recurse through such a type without end. */
+static int32_t typeCycle(const StateSchema* s) {
+    if (s->typeCount <= 0) return ST_NONE;
+    uint8_t* mark = calloc((size_t)s->typeCount, 1); /* 0 unvisited, 1 on the walk, 2 done */
+    int32_t(*stack)[2] = malloc((size_t)s->typeCount * sizeof *stack); /* a type, its next edge */
+    int32_t found = ST_NONE;
+    if (!mark || !stack) found = -2;
+    for (int32_t root = 0; found == ST_NONE && root < s->typeCount; root++) {
+        if (mark[root]) continue;
+        int32_t depth = 0;
+        stack[depth][0] = root;
+        stack[depth++][1] = 0;
+        mark[root] = 1;
+        while (depth && found == ST_NONE) {
+            int32_t t = stack[depth - 1][0], k = stack[depth - 1][1]++, more;
+            int32_t to = byValueEdge(&s->types[t], k, &more);
+            if (to == ST_NONE || to < 0 || to >= s->typeCount) {
+                if (!more) {
+                    mark[t] = 2;
+                    depth--;
+                }
+            } else if (mark[to] == 1) {
+                found = to;
+            } else if (mark[to] == 0) {
+                mark[to] = 1; /* each type is on the walk once at most: typeCount entries suffice */
+                stack[depth][0] = to;
+                stack[depth++][1] = 0;
             }
         }
     }
-    return 1;
+    free(mark);
+    free(stack);
+    return found;
 }
 
 typedef struct {
@@ -900,6 +974,7 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
     StateSchema* s = calloc(1, sizeof *s);
     JsonRef root = jsonRoot(d);
     int ok = s && jsonType(d, root) == JSON_OBJECT;
+    int refused = 0; /* err already says why */
     if (ok) {
         s->bias = bias; /* before anything is indexed by address: the indexes are those of the rebased addresses */
         const char* v = stringOr(&s->arena, d, root, "version");
@@ -914,7 +989,7 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
         s->imageId = image ? image : "";
         JsonRef sigs = jsonGet(d, root, "signatures");
         s->signatures = isType(d, sigs, JSON_INT) ? jsonInt(d, sigs) : 0;
-        ok = loadTypes(s, d, jsonGet(d, root, "types")) && loadTypeNames(s, d, jsonGet(d, root, "type_names")) &&
+        ok = loadTypes(s, d, jsonGet(d, root, "types"), &refused, err, errSize) && loadTypeNames(s, d, jsonGet(d, root, "type_names")) &&
              loadVars(s, d, jsonGet(d, root, "variables")) && loadFuncs(s, d, jsonGet(d, root, "functions")) &&
              loadSymbols(s, d, jsonGet(d, root, "symbols")) &&
              loadRanges(s, d, jsonGet(d, root, "sections"), &s->sections, &s->sectionCount) &&
@@ -922,6 +997,20 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
              loadHeapTypes(s, d, jsonGet(d, root, "heap_types")) && loadCounted(s, d, jsonGet(d, root, "counted")) &&
              loadUnions(s, d, jsonGet(d, root, "unions")) && loadRules(s, d, jsonGet(d, root, "rules")) &&
              loadSymbolSigs(s, d, jsonGet(d, root, "symbol_sigs"));
+    }
+    if (ok) {
+        int32_t cycle = typeCycle(s);
+        if (cycle != ST_NONE) {
+            ok = 0;
+            refused = 1;
+            if (err && errSize) {
+                if (cycle >= 0) {
+                    snprintf(err, errSize, "type %s contains itself by value", s->types[cycle].tid);
+                } else {
+                    snprintf(err, errSize, "out of memory");
+                }
+            }
+        }
     }
     if (ok) {
         JsonRef ro = jsonGet(d, root, "ro");
@@ -960,7 +1049,7 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
             if (ok) s->partMore[i][k] = NULL;
         }
         if (!ok && err && errSize) snprintf(err, errSize, "out of memory");
-    } else if (s && err && errSize) {
+    } else if (s && !refused && err && errSize) {
         snprintf(err, errSize, "not a state schema, or out of memory");
     }
     jsonFree(d);

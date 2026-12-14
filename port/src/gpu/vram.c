@@ -649,14 +649,14 @@ void vramResolveCpuWrite(VRect r) {
  * wave pieces (cacheShade, the same pixels as the GPU's: the frames compared
  * equal at 1x and 12x), the result uploaded, so the CPU copy stays exact
  * there and nothing is read back. Such a tile stays the CPU's for
- * OWNED_VBLANKS after its last read. XG_CPU_OWNED=0: the GPU draws them,
+ * OWNED_FRAMES drawn frames after its last read. XG_CPU_OWNED=0: the GPU draws them,
  * =1: the CPU does; unset, the device decides (vramOwnedDeviceDefault).
  */
-#define OWNED_VBLANKS 8 /* the flashback's mesh comes back every 6 (each buffer every other frame), a battle's ClearImage every 4 */
+#define OWNED_FRAMES 8
 static struct {
     int on;          /* -1 not read yet */
     int deviceOff;   /* vramOwnedDeviceDefault: off unless XG_CPU_OWNED says */
-    uint32_t now;    /* vertical blanks */
+    uint32_t now;    /* vertical blanks with native drawing */
     TileSet written; /* drawn since the last vertical blank */
     uint32_t read[TILES_Y][TILES_X]; /* when the CPU last read the tile after drawing it, now + 1 (0: never) */
 } owned = {.on = -1};
@@ -679,7 +679,7 @@ int vramCpuOwned(VRect r) {
     if (!owned.on) return 0;
     for (int y = r.y0 >> TILE_SHIFT; y <= r.y1 >> TILE_SHIFT; y++)
         for (int x = r.x0 >> TILE_SHIFT; x <= r.x1 >> TILE_SHIFT; x++)
-            if (owned.read[y][x] && owned.now + 1 - owned.read[y][x] <= OWNED_VBLANKS) return 1;
+            if (owned.read[y][x] && owned.now + 1 - owned.read[y][x] <= OWNED_FRAMES) return 1;
     return 0;
 }
 
@@ -689,6 +689,10 @@ void vramOwnedReset(void) {
 }
 
 void vramOwnedVBlank(void) {
+    /* After a stall, catch-up vblanks can pass without any drawing.
+     * Aging the hints then makes the next distortion mesh download its
+     * framebuffer again, just when the device is already behind. */
+    if (!tilesHit(&owned.written, (VRect){0, 0, VRAM_W - 1, VRAM_H - 1})) return;
     tilesClear(&owned.written);
     owned.now++;
 }
@@ -754,6 +758,13 @@ void vramSyncRect(VRect r) {
                     page.y1 = y * 16 + 15;
                 }
                 if (count < 4 || (page.x1-page.x0+1)*(page.y1-page.y0+1) > count*256*2) continue;
+                /* A 320-wide frame straddles the 256-column page boundary.
+                 * Include contiguous columns that are dirty on every row of
+                 * this box. Never bridge a gap to a distant scratch strip. */
+                uint64_t full = UINT64_MAX;
+                for (int y = page.y0 / 16; y <= page.y1 / 16; y++) full &= drawnTiles.rows[y];
+                while (page.x0 > 0 && (full & (UINT64_C(1) << (page.x0 / 16 - 1)))) page.x0 -= 16;
+                while (page.x1 + 1 < VRAM_W && (full & (UINT64_C(1) << ((page.x1 + 1) / 16)))) page.x1 += 16;
                 if (page.x0 < dirty.x0) dirty.x0 = page.x0;
                 if (page.x1 > dirty.x1) dirty.x1 = page.x1;
                 if (page.y0 < dirty.y0) dirty.y0 = page.y0;

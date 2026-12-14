@@ -240,6 +240,18 @@ void cdSwapSetAutomatic(int on) {
     settingsSave();
 }
 
+/* The swap state after `next` (a copy of paths[1], taken before this
+ * overwrites it) went in: the two discs exchanged, the wait over. */
+static void swapExchange(const char* next) {
+    snprintf(paths[1], sizeof paths[1], "%s", paths[0]);
+    snprintf(paths[0], sizeof paths[0], "%s", next);
+    int n = numbers[0];
+    numbers[0] = numbers[1];
+    numbers[1] = n;
+    afterStop = 0;
+    settled = missing = 0;
+}
+
 int cdSwapDisc(void) {
     char next[MAX_PATH_LEN];
 
@@ -252,13 +264,7 @@ int cdSwapDisc(void) {
         fprintf(stderr, "cd: cannot use the disc image %s\n", next);
         return 0;
     }
-    snprintf(paths[1], sizeof paths[1], "%s", paths[0]);
-    snprintf(paths[0], sizeof paths[0], "%s", next);
-    int n = numbers[0];
-    numbers[0] = numbers[1];
-    numbers[1] = n;
-    afterStop = 0;
-    settled = missing = 0;
+    swapExchange(next);
     return 1;
 }
 
@@ -272,14 +278,8 @@ int cdSwapForReset(void) {
     if (!cdInsertDisc(next)) {
         return 0;
     }
-    snprintf(paths[1], sizeof paths[1], "%s", paths[0]);
-    snprintf(paths[0], sizeof paths[0], "%s", next);
-    int n = numbers[0];
-    numbers[0] = numbers[1];
-    numbers[1] = n;
-    afterStop = 0;
+    swapExchange(next);
     polls = 0;
-    settled = missing = 0;
     return 1;
 }
 

@@ -46,17 +46,9 @@
 
 #include "common.h"
 #include "main/model.h"
+#include "model_packet.h"
 #include "models.h"
-#include "psyq.h"
 #include "writers.h"
-
-/* main's model code (model.c polyRenderDefs): sizes per mesh block family. */
-typedef struct {
-    void* render[6];
-    void* init;
-    s32 indexSize, displayListSize, primSize;
-} PolyDef;
-extern PolyDef polyRenderDefs[17];
 
 #define MAX_PARTS 8192
 #define MAX_BONES 256
@@ -66,49 +58,6 @@ extern PolyDef polyRenderDefs[17];
 typedef struct {
     int count, ids[MAX_MORPHS], node;
 } MorphPart;
-
-/* ---- primitives ------------------------------------------------------------------------------ */
-
-typedef struct {
-    int textured, semi, raw, quad, gouraud, n;
-    uint16_t tpage, clut;
-    uint8_t u[4], v[4];
-    uint8_t r[4], g[4], b[4];
-} Packet;
-
-static int readPacket(const u8* prim, Packet* p) {
-    const u32* w = (const u32*)(prim + PRIM_OFS(4));
-    uint8_t code = (uint8_t)(w[0] >> 24);
-    memset(p, 0, sizeof(*p));
-    if ((code & 0xE0) != 0x20) {
-        return 0;
-    }
-    p->gouraud = (code & 0x10) != 0;
-    p->quad = (code & 0x08) != 0;
-    p->textured = (code & 0x04) != 0;
-    p->semi = (code & 0x02) != 0;
-    p->raw = (code & 0x01) != 0;
-    p->n = p->quad ? 4 : 3;
-    int at = 0;
-    for (int k = 0; k < p->n; k++) {
-        u32 c = k == 0 || p->gouraud ? w[at++] : w[0];
-        p->r[k] = (uint8_t)c;
-        p->g[k] = (uint8_t)(c >> 8);
-        p->b[k] = (uint8_t)(c >> 16);
-        at++;
-        if (p->textured) {
-            u32 t = w[at++];
-            p->u[k] = (uint8_t)t;
-            p->v[k] = (uint8_t)(t >> 8);
-            if (k == 0) {
-                p->clut = (uint16_t)(t >> 16);
-            } else if (k == 1) {
-                p->tpage = (uint16_t)(t >> 16);
-            }
-        }
-    }
-    return 1;
-}
 
 /* Families whose set-up reads the attribute stream's page and CLUT words
  * (model.c: the textured ones go through primD_isValid). */
@@ -149,7 +98,7 @@ static float semiAlpha(uint16_t tpage) {
     return (tpage >> 5 & 3) == 3 ? 0.25f : 0.5f;
 }
 
-static int material(Ctx* c, const Packet* p) {
+static int material(Ctx* c, const ModelPacket* p) {
     Material key;
     memset(&key, 0, sizeof(key));
     key.textured = p->textured;
@@ -274,8 +223,8 @@ static int blockMesh(Ctx* c, const XgScenePart* part, const char* name, const Mo
             if (dl != NULL) {
                 dl += polyRenderDefs[type].displayListSize;
             }
-            Packet p;
-            if (!readPacket(prim, &p)) {
+            ModelPacket p;
+            if (!modelReadPacket(prim, &p)) {
                 continue;
             }
             int mat = material(c, &p);

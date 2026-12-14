@@ -788,7 +788,7 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
         int canvasW = c.targetW, canvasH = c.targetH;
         if (f->capture || f->frozen) {
             c.targetW = (f->wide?(vk.hiN?vk.hiWideW:WIDE_W):VRAM_W)*vk.interpolationN;
-            c.targetH = (f->wide?WIDE_H:VRAM_H)*vk.interpolationN;
+            c.targetH = f->wide ? hiWideRasterHeight(c.n, vk.interpolationCanvasH) : VRAM_H * c.n;
             c.ditherX = c.ditherY = 0;
         }
         /* Keep the replay canvas, effects and copies on the display grid.

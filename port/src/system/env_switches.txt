@@ -103,8 +103,8 @@ XG_ENGINE_LAUNCHED                handoff   flag   set by an engine that started
 XG_ENGINE_PICK                    handoff   text   the engine picked for this process (original, enhanced): the launcher, a restart into the other engine
 XG_ENHANCED_BUILD                 tool      path   gates.sh: the Enhanced engine's US build
 XG_ENHANCED_BUILD_JP              tool      path   gates.sh: the Enhanced engine's JP build
-XG_EXPERIMENT_LIGHT_BARRIERS      developer flag   the lighting pass's experimental barriers (netplay sets it on Android)
-XG_EXPERIMENT_LIGHT_SPECIALIZE    developer flag   the lighting pass's experimental separate pipeline (netplay sets it on Android)
+XG_EXPERIMENT_LIGHT_BARRIERS      developer flag   compute barriers between lighting passes (on by default on Intel, netplay sets it on Android)
+XG_EXPERIMENT_LIGHT_SPECIALIZE    developer flag   specialize all lighting passes, 0 for the basic set (additional passes on Intel, netplay sets it on Android)
 XG_EXPERIMENT_PRESENT_NEAREST     developer flag   the present pass's experimental nearest sampling (netplay sets it on Android)
 XG_EXTRAS_AUDIO_DUMP              developer path   the extras' audio written to this file
 XG_EXTRAS_OPEN                    developer text   open this extras viewer when the extras first open (browser...)
@@ -145,7 +145,7 @@ XG_GPU_TRACE                      developer path   the ordering tables, primitiv
 XG_GPU_TRACE_VBLANKS              developer flag   XG_GPU_TRACE also marks each vblank
 XG_GRADLE                         tool      path   build_android.sh: the Gradle to run
 XG_HEADLESS                       developer flag   no window, no dialogs and no gamepads (tests and tools)
-XG_HIRES_STATS                    developer flag   a line per hi-res pass
+XG_HIRES_STATS                    developer flag   with XG_GPU_TIMING, report submitted triangles, shared pairs and native sampling for each hi-res pass
 XG_HOST_STEP                      developer flag   records the host's display grid on the stepped clock (presentation dumps)
 XG_INVARIANT_LOG                  developer path   the game state's invariants written to this file (tools/engine_diff.py)
 XG_L10N_MISSING                   developer path   the menu's strings with no translation appended to this file
@@ -258,6 +258,7 @@ XG_TEST_INTERPOLATION_ALLOC_FAIL  test      int    interpolation's allocations f
 XG_TEST_INTERPOLATION_SPILL       test      flag   interpolation's cache spills
 XG_TEST_NATIVE_IMAGE_SYSTEM       test      flag   native images in system memory
 XG_TEST_REWIND_CHECK              test      flag   each rewind capture's image compared, chunk by chunk as it is taken in, with a plain capture at the same park (a line when they differ, the count at the end)
+XG_TEST_SCENE_12X                 test      flag   include the 12x scene comparison on GPUs with enough memory and image extent
 XG_TEST_SHADER_FAIL               test      int    the shader chain's n-th compilation fails
 XG_TEST_STATE_ANCHOR_CHECK        test      flag   each anchor compared with a plain capture at the same park (a line when they differ, the count at the end)
 XG_TEST_VK_DRIVER_GLOBS           test      text   the loader's driver filter tried in place of the chosen device's own (one that matches no driver: the start goes back to every driver)
@@ -295,10 +296,14 @@ XG_VK_CRASH_IN_SETUP              test      flag   a crash (SIGSEGV) inside GPU 
 XG_VK_DEVICE                      player    text   the Vulkan device: its number, or part of its name (intel)
 XG_VK_DIRECT_COARSE               developer flag   overrides direct coarse scene draws (on by default on Radeon)
 XG_VK_DIRECT_PRIORITY             developer flag   overrides primitive-depth rejection in direct passes (on by default on Radeon)
-XG_VK_FAIL                        test      text   setup steps that act as though the driver refused them, comma separated: device, interlock, attachment, tile, ordered, hires, scene, draw, present (each fallback, or the end where none is lower); unsuited: every device as one of Vulkan 1.1 without R16_UINT storage images (the player's message)
+XG_VK_EARLY_CAPTURE               developer flag   prepare the wide capture at startup when it fits (on for proprietary NVIDIA on Linux, Mesa UHD 770 device 0x4680 on Linux and Mesa Intel integrated graphics under Wine. Both Intel paths also prepare the first field's depth and effect images from 2x)
+XG_VK_EARLY_STASH                 developer flag   prepare both StoreImage slots during setup for fixed 10x to 12x (on for proprietary NVIDIA on Linux at normal start)
+XG_VK_FAIL                        test      text   setup steps that act as though the driver refused them, comma separated: device, interlock, attachment, tile, ordered, hires, scene, draw, present, frameblock (shared mapping), unsuited (no suitable device), lost (device lost after the second picture)
 XG_VK_FIFO                        developer flag   FIFO presentation (netplay sets it on Android)
+XG_VK_FRAME_BLOCK                 developer flag   share one allocation for frame buffers (default on for Mesa UHD 770 device 0x4680 on Linux, off at safe starts and on the tile image path)
 XG_VK_HIRES_O0                    developer flag   the hi-res copy's four plain fragment shaders unoptimised from the start (taken by themselves where a driver refuses the optimised ones, xg-10frl)
-XG_VK_HI_SHARED                   developer flag   shares rasterization between eligible native and wide high-resolution draws (on by default on Intel with fragment interlock)
+XG_VK_HI_SHARED                   developer flag   share eligible hi-res draws and specialize native true-colour draws (with fragment interlock, Intel defaults to both and NVIDIA to specialization only)
+XG_VK_MAILBOX_SPARE               developer flag   request a fourth SDR Wayland mailbox image when supported (on for proprietary NVIDIA on Linux at normal start)
 XG_VK_NATIVE_DIRECT               developer flag   overrides direct native VRAM and wide draws (on by default on Radeon)
 XG_VK_NO_COMPACT_HDR              developer flag   HDR presentation without the compact display strips (the full-size buffers, as before)
 XG_VK_NO_DEMOTE                   developer flag   the device taken as one without the demotion to a helper invocation: each shader's discard ends the invocation (vk_compat.c), as on a Vulkan 1.1 driver without VK_EXT_shader_demote_to_helper_invocation; with XG_VK_COMPAT=legacy, such a phone's whole way
@@ -308,9 +313,14 @@ XG_VK_NO_MEMORY_BUDGET            developer flag   no memory budget extension
 XG_VK_NO_SPARSE_WIDE              developer flag   the wide hi-res copy without sparse backing (one whole allocation, as before)
 XG_VK_NO_TILE_IMAGE               developer flag   no tile image extension
 XG_VK_PIPELINE_CACHE              developer path   the Vulkan pipelines' cache file (none: no cache and no file; unset: cache/vulkan-pipelines.bin in the save folder, no file in a headless run); the safe start's marker and record lie beside it
+XG_VK_PRESENT_O0                  developer flag   start with the unoptimised presentation shader to test the driver fallback
+XG_VK_RECYCLE_WIDE                developer flag   reuse the retired widescreen canvas allocation for scene images (on for proprietary NVIDIA on Linux at normal start)
+XG_VK_RETAIN_COMMANDS             developer flag   retain one completed command buffer to keep driver storage available (on for Linux Mesa UHD 770 device 0x4680, off on safe starts and the tile image path)
 XG_VK_ROBUST                      developer text   robust buffer and image access: 1 both on any GPU, 0 neither, buffer or image that one alone (unset: buffer access on ARM's Mali driver, xg-6av1o)
 XG_VK_ROTATE                      developer int    pre-rotation forced, in degrees clockwise (its test)
 XG_VK_SAFE_START                  developer int    the safe start's level for this start whatever its marker and record say (0 the normal path, 1 safe, 2 safest); the record is left as it is
+XG_VK_SIMULTANEOUS_USE            developer flag   record frame command buffers with SIMULTANEOUS_USE once the scene depth image exists (default on the proprietary NVIDIA driver on Linux at normal start, 0 restores ONE_TIME_SUBMIT)
+XG_VK_SPLIT_CAPTURE               developer flag   grow the last two widescreen capture slots separately under memory pressure at 10x and above (on for proprietary NVIDIA on Linux at normal start)
 XG_VK_STATS                       developer flag   a line per vblank with batches, passes, submissions and readbacks, and the totals
 XG_VK_TILE_IMAGE                  developer flag   the tile image extension even where it is not accelerated
 XG_VK_TILE_NATIVE_ONLY            developer flag   the tile image only on native targets

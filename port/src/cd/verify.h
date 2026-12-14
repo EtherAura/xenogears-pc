@@ -32,11 +32,14 @@ int cdImageSibling(const char* path, char* out, size_t size);
 int cdFindImageBeside(const char* image, const char* region, int disc, char* out, size_t size);
 /* The same, the release's own disc only (CdImageInfo.release): no mod's, known or not. */
 int cdFindReleaseBeside(const char* image, const char* region, int disc, char* out, size_t size);
-/* Why a single image file (not a cue sheet) that cdVerifyImage refused is of no
- * use, told from its contents, for a message that names it (main.c). Quiet:
- * it prints nothing. */
+/* Why an image file or a cue sheet that cdVerifyImage refused is of no use,
+ * told from its contents, for a message that names it (main.c, setup.c). A
+ * .cue sheet is told by the files it names (found beside it, also in another
+ * case): CD_REFUSED_COOKED when one is a cooked Xenogears image, else
+ * CD_REFUSED_OTHER. Quiet: it prints nothing. */
 enum {
-    CD_REFUSED_OTHER,      /* a Xenogears raw image (or a cue sheet): cdVerifyImage's own reason stands */
+    CD_REFUSED_OTHER,      /* a Xenogears raw image, a .chd or .pbp, or a cue sheet naming no cooked image:
+                            * cdVerifyImage's own reason stands */
     CD_REFUSED_UNREADABLE, /* missing, not a file, or a read failed */
     CD_REFUSED_COOKED,     /* a Xenogears ISO of 2048-byte sectors the port cannot read (one that left its
                             * CD-XA audio sectors out does not line up with the disc) */

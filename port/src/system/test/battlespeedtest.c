@@ -18,6 +18,23 @@
  *     (a crafted or converted state's) is dropped, the rest a heap still.
  */
 #include <math.h>
+#include <SDL3/SDL.h>
+
+/* A controllable host clock for the catch-up test. Advance one microsecond
+ * per read so the real wait's final spin also terminates. */
+static Uint64 fakeNs, pauseUntil;
+static int fakePads, fakeShown;
+static Uint64 testTicks(void) {
+    if (!fakeNs) return SDL_GetTicksNS();
+    fakeNs += 1000;
+    return fakeNs;
+}
+static void testDelay(Uint64 duration) {
+    if (fakeNs) fakeNs += duration;
+    else SDL_DelayNS(duration);
+}
+#define SDL_GetTicksNS testTicks
+#define SDL_DelayNS testDelay
 
 #include "../hw.c"
 #include "../libapi.c"
@@ -30,12 +47,22 @@ static int checks;
 int cpuTimingOn; /* (hw.c's weak data reference: PE links need a definition) */
 void etcVBlank(void) {}
 void padInit(void) {}
-void padVBlank(void) {}
+void padVBlank(void) {
+    if (fakeNs) {
+        fakePads++;
+        fakeShown += !battleSpeedHidden();
+    }
+}
 void quitInit(void) {}
 void quitPoll(int pump) { (void)pump; }
 void stallInit(void) {}
 void invariantVBlank(void) {}
-void slowdownSafePoint(void) {}
+void slowdownSafePoint(void) {
+    if (pauseUntil) {
+        fakeNs = pauseUntil;
+        pauseUntil = 0;
+    }
+}
 int slowdownLogVBlank(int64_t* vblank) { (void)vblank; return 0; }
 int netplayActive(void) { return 0; }
 static uint32_t cdQueued;
@@ -217,6 +244,48 @@ static int frames(int n, int wait, unsigned text, int* fourx, int* shown) {
         *shown += !battleSpeedHidden();
     }
     return n;
+}
+
+/* Preempt the game thread just after the first safe point samples its
+ * clock. A refresh may cross several hidden ticks. The main flip must
+ * account for them once, without waiting for another deadline. */
+static int catchUp(void) {
+    double period = hwVSyncPeriod();
+    fakeNs = 1000000000;
+    hwSetSteppedClock(0, stepNow);
+    battleSpeedSetChosen(4);
+    battleSpeedBattleFrame(0, 0);
+    hwWaitVSync();
+    CHECK(hwGameSpeed() == 4 && battleSpeedHidden());
+    uint64_t begin = fakeNs;
+    double audio = hwAudioTime(hwNow());
+    fakePads = fakeShown = 0;
+    for (int i = 0; i < 12; ++i) {
+        uint32_t previous = hwVSyncCount();
+        int due = i % 3 == 0 ? 4 : i % 3 == 1 ? 1 : 3;
+        battleSpeedBattleFrame(0, 0);
+        uint64_t resume = begin + (uint64_t)((fakePads + due) * period * 0.25e9) + 50000;
+        pauseUntil = resume;
+        CHECK(hwWaitVSyncSince(previous) - previous == (uint32_t)due);
+        CHECK(fakeNs - resume < 100000); /* no extra accelerated tick */
+        CHECK(battleSpeedHidden() == ((fakePads + 1) % 4 != 0));
+    }
+    CHECK(fakePads == 32 && fakeShown == 8);
+    CHECK(fabs((fakeNs - begin) * 1e-9 - 8 * period) < 0.0002);
+    CHECK(fabs(hwAudioTime(hwNow()) - audio - 8 * period) < 0.0002);
+    int fast, shown;
+    frames(2, 1, 0, &fast, &shown);
+    CHECK(fast == 0 && shown == 2);
+    frames(TEXT_HOLD, 0, 1, &fast, &shown);
+    CHECK(fast == 0 && shown == TEXT_HOLD);
+    frames(4, 0, 1, &fast, &shown);
+    CHECK(fast == 4 && shown == 1);
+    battleSpeedSetChosen(0);
+    frames(1, 0, 0, &fast, &shown);
+    CHECK(!fast && shown == 1);
+    hwSetSteppedClock(1, hwNow());
+    fakeNs = 0;
+    return 0;
 }
 
 /* The C runtime's environment too: on Windows getenv does not see SDL's. */
@@ -428,6 +497,8 @@ int main(void) {
     battleSpeedSetChosen(0);
     frames(4, 0, 0, &fourx, &shown);
     CHECK(fourx == 0 && hwGameSpeed() == 1);
+
+    CHECK(catchUp() == 0);
 
     /* The real clock: at 4x the game's time runs four times real time. */
     double was = hwNow();

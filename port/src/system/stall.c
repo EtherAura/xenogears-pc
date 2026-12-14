@@ -13,7 +13,8 @@
  * says so once per stall, with the GPU layer's view (gpuDescribe) and, on
  * Linux, the game thread's backtrace, and says again when the game moves on.
  * While a stall lasts it serves SIGUSR1's VRAM dump itself
- * (gpuServeStalledDump), since no vblank comes to do it. XG_STALL_MS=0: off.
+ * (gpuServeStalledDump), since no vblank comes to do it. XG_STALL_MS under
+ * 10 (0, negative or not a number too): off.
  * In the background (SDL's app lifecycle events) it says nothing: SDL holds
  * the game thread there on purpose (xg-mrj.3.19).
  *

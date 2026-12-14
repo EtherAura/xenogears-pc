@@ -118,8 +118,43 @@ static void tarPad(Buf* o, size_t size) {
     if (size % 512) put(o, zero, 512 - size % 512);
 }
 
+/* A pax record "<length> key=value\n", its length counting its own digits. */
+static void paxRecord(Buf* o, const char* key, const char* value) {
+    char rec[600];
+    int body = (int)(strlen(key) + strlen(value)) + 3, len = body + 1; /* " ", "=" and "\n" */
+    while (snprintf(NULL, 0, "%d", len) + body != len) len = snprintf(NULL, 0, "%d", len) + body;
+    snprintf(rec, sizeof rec, "%d %s=%s\n", len, key, value);
+    put(o, rec, strlen(rec));
+}
+
+/* A tar in a gzip member (RFC 1952) whose header has gzFlags' optional fields: FHCRC (2), FEXTRA (4), FNAME
+ * (8), FCOMMENT (16). The tar is freed. */
+static Buf gzipOf(Buf t, uint8_t gzFlags) {
+    Buf g = {0};
+    uint8_t head[10] = {0x1f, 0x8b, 8, gzFlags, 0, 0, 0, 0, 0, 255};
+    put(&g, head, 10);
+    if (gzFlags & 4) {
+        put16(&g, 8);
+        put(&g, "XG\4\0data", 8); /* one subfield: SI1 SI2, LEN 4, its bytes */
+    }
+    if (gzFlags & 8) put(&g, "xg-1.tar", 9);
+    if (gzFlags & 16) put(&g, "a comment\nof two lines", 23);
+    if (gzFlags & 2) put16(&g, updateCrc32(0, g.b, g.n) & 0xffff);
+    deflateStored(&g, t.b, t.n);
+    put32(&g, updateCrc32(0, t.b, t.n));
+    put32(&g, (uint32_t)t.n);
+    free(t.b);
+    return g;
+}
+
+static Buf targzFlags(const Item* items, int count, const char* paxLong, uint8_t gzFlags);
+
 /* A tar of items (paxLong: one more file whose name only a pax header holds), in a gzip member. */
 static Buf targz(const Item* items, int count, const char* paxLong) {
+    return targzFlags(items, count, paxLong, 0);
+}
+
+static Buf targzFlags(const Item* items, int count, const char* paxLong, uint8_t gzFlags) {
     Buf t = {0};
     for (int i = 0; i < count; i++) {
         size_t size = items[i].text ? strlen(items[i].text) : 0;
@@ -144,46 +179,82 @@ static Buf targz(const Item* items, int count, const char* paxLong) {
     }
     static const uint8_t zero[1024];
     put(&t, zero, 1024);
-    Buf g = {0};
-    static const uint8_t head[10] = {0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255};
-    put(&g, head, 10);
-    deflateStored(&g, t.b, t.n);
-    put32(&g, updateCrc32(0, t.b, t.n));
-    put32(&g, (uint32_t)t.n);
-    free(t.b);
-    return g;
+    return gzipOf(t, gzFlags);
 }
 
-/* A zip of items (method 8, stored blocks), flags on every entry (1: encrypted). */
-static Buf zip(const Item* items, int count, uint32_t flags) {
+/* A tar.gz of xg-1/sized.txt ("pax-sized", 9 bytes) whose ustar size field says 0 and whose pax header says
+ * size=sizeValue, then xg-1/after.txt ("after", sized by its ustar header alone). */
+static Buf targzPaxSize(const char* sizeValue) {
+    Buf t = {0}, rec = {0};
+    paxRecord(&rec, "size", sizeValue);
+    tarHeader(&t, "././@PaxHeader", rec.n, 0644, 'x');
+    put(&t, rec.b, rec.n);
+    tarPad(&t, rec.n);
+    free(rec.b);
+    tarHeader(&t, "xg-1/sized.txt", 0, 0644, '0');
+    put(&t, "pax-sized", 9);
+    tarPad(&t, 9);
+    tarHeader(&t, "xg-1/after.txt", 5, 0644, '0');
+    put(&t, "after", 5);
+    tarPad(&t, 5);
+    static const uint8_t zero[1024];
+    put(&t, zero, 1024);
+    return gzipOf(t, 0);
+}
+
+/* How zipWith packs: every file's method (8: deflate in stored blocks; anything else: the bytes as they are,
+ * the method number written), packedExtra added to each file's compressed size, an archive comment. */
+typedef struct {
+    uint32_t method;
+    uint32_t packedExtra;
+    const char* comment;
+} ZipOpts;
+
+/* A zip of items, flags on every entry (1: encrypted). An item of type '5' is a folder entry: stored, empty. */
+static Buf zipWith(const Item* items, int count, uint32_t flags, ZipOpts o) {
     Buf z = {0}, cd = {0};
     for (int i = 0; i < count; i++) {
         const uint8_t* data = (const uint8_t*)(items[i].text ? items[i].text : "");
         size_t size = strlen((const char*)data), nameLen = strlen(items[i].name);
+        int folder = items[i].type == '5';
+        uint32_t method = folder ? 0 : o.method;
         Buf d = {0};
-        deflateStored(&d, data, size);
+        if (method == 8) {
+            deflateStored(&d, data, size);
+        } else {
+            put(&d, data, size);
+        }
         uint32_t crc = updateCrc32(0, data, size), local = (uint32_t)z.n;
+        uint32_t packed = (uint32_t)d.n + (folder ? 0 : o.packedExtra);
         put32(&z, 0x04034b50);
-        put16(&z, 20), put16(&z, flags), put16(&z, 8), put16(&z, 0), put16(&z, 0);
-        put32(&z, crc), put32(&z, (uint32_t)d.n), put32(&z, (uint32_t)size);
+        put16(&z, 20), put16(&z, flags), put16(&z, method), put16(&z, 0), put16(&z, 0);
+        put32(&z, crc), put32(&z, packed), put32(&z, (uint32_t)size);
         put16(&z, (uint32_t)nameLen), put16(&z, 0);
         put(&z, items[i].name, nameLen);
-        put(&z, d.b, d.n);
+        if (d.n) put(&z, d.b, d.n);
         put32(&cd, 0x02014b50);
-        put16(&cd, 20), put16(&cd, 20), put16(&cd, flags), put16(&cd, 8), put16(&cd, 0), put16(&cd, 0);
-        put32(&cd, crc), put32(&cd, (uint32_t)d.n), put32(&cd, (uint32_t)size);
+        put16(&cd, 20), put16(&cd, 20), put16(&cd, flags), put16(&cd, method), put16(&cd, 0), put16(&cd, 0);
+        put32(&cd, crc), put32(&cd, packed), put32(&cd, (uint32_t)size);
         put16(&cd, (uint32_t)nameLen), put16(&cd, 0), put16(&cd, 0), put16(&cd, 0), put16(&cd, 0);
-        put32(&cd, 0), put32(&cd, local);
+        put32(&cd, folder ? 0x10 : 0), put32(&cd, local); /* external attributes: MS-DOS directory bit */
         put(&cd, items[i].name, nameLen);
         free(d.b);
     }
     uint32_t at = (uint32_t)z.n;
+    size_t commentLen = o.comment != NULL ? strlen(o.comment) : 0;
     put(&z, cd.b, cd.n);
     put32(&z, 0x06054b50);
     put16(&z, 0), put16(&z, 0), put16(&z, (uint32_t)count), put16(&z, (uint32_t)count);
-    put32(&z, (uint32_t)cd.n), put32(&z, at), put16(&z, 0);
+    put32(&z, (uint32_t)cd.n), put32(&z, at), put16(&z, (uint32_t)commentLen);
+    if (commentLen) put(&z, o.comment, commentLen);
     free(cd.b);
     return z;
+}
+
+/* A zip of items (method 8, stored blocks), flags on every entry (1: encrypted). */
+static Buf zip(const Item* items, int count, uint32_t flags) {
+    ZipOpts o = {8, 0, NULL};
+    return zipWith(items, count, flags, o);
 }
 
 /* ---- reading them back ----------------------------------------------------------------------------- */
@@ -267,6 +338,10 @@ static void archiveTests(void) {
         CHECK(refused(zip(bad, 2, 0), BAD_NAMES[i][1]));
         CHECK(refused(targz(bad, 2, NULL), BAD_NAMES[i][1]));
     }
+    /* The refusal names the entry exactly: a zip's name has no terminator, so nothing past it may show. */
+    bad[1].name = "xg-1/../escape.txt";
+    CHECK(refused(zip(bad, 2, 0), "(xg-1/../escape.txt)"));
+    CHECK(refused(targz(bad, 2, NULL), "(xg-1/../escape.txt)"));
     Item link[2] = {{"xg-1/ok.txt", "x", 0, 0}, {"xg-1/link", NULL, 0, '2'}};
     CHECK(refused(targz(link, 2, NULL), "not a plain file"));
     CHECK(refused(zip(files + 1, 3, 1), "encrypted"));
@@ -286,6 +361,111 @@ static void archiveTests(void) {
         Buf other = {0};
         put(&other, "not an archive at all", 21);
         CHECK(refused(other, "neither"));
+    }
+
+    /* A gzip header's optional fields (FHCRC 2, FEXTRA 4, FNAME 8, FCOMMENT 16), alone and together, skipped:
+     * the same files as the plain member. */
+    {
+        Seen plain;
+        CHECK(reads(targz(files, 4, NULL), &plain, top, why) && plain.count == 3);
+        static const uint8_t GZ_FLAGS[] = {2, 4, 8, 16, 4 | 8, 8 | 16, 2 | 4 | 8 | 16};
+        for (size_t i = 0; i < sizeof GZ_FLAGS; i++) {
+            int same = reads(targzFlags(files, 4, NULL, GZ_FLAGS[i]), &s, top, why) && s.count == plain.count &&
+                       strcmp(top, "xg-1") == 0;
+            for (int k = 0; same && k < plain.count; k++) {
+                same = strcmp(s.paths[k], plain.paths[k]) == 0 && strcmp(s.data[k], plain.data[k]) == 0 &&
+                       s.executable[k] == plain.executable[k];
+            }
+            if (!same) printf("  gzip flags %u: %s\n", GZ_FLAGS[i], why);
+            CHECK(same);
+        }
+        /* An FNAME with no terminator before the trailer, an FEXTRA longer than the file: the header refused. */
+        Buf name = {0};
+        static const uint8_t NAMED[10] = {0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 255};
+        put(&name, NAMED, 10);
+        put(&name, "a-name-with-no-end-xx", 21);
+        put(&name, "\0\0\0\0\0\0\0\0", 8);
+        CHECK(refused(name, "the gzip header is damaged"));
+        Buf extra = {0};
+        static const uint8_t EXTRA[10] = {0x1f, 0x8b, 8, 4, 0, 0, 0, 0, 0, 255};
+        put(&extra, EXTRA, 10);
+        put16(&extra, 4000);
+        put(&extra, "short extra field\0\0\0\0\0\0\0\0", 25);
+        CHECK(refused(extra, "the gzip header is damaged"));
+        /* A reserved flag bit, a method other than deflate: not a gzip member. */
+        Buf reserved = targz(files, 4, NULL);
+        reserved.b[3] = 0x20;
+        CHECK(refused(reserved, "not a gzip file"));
+        Buf method = targz(files, 4, NULL);
+        method.b[2] = 7;
+        CHECK(refused(method, "not a gzip file"));
+    }
+
+    /* A zip's stored (method 0) entries read back; one whose compressed size is not its size is refused. */
+    {
+        ZipOpts stored = {0, 0, NULL};
+        CHECK(reads(zipWith(files + 1, 3, 0, stored), &s, top, why));
+        CHECK(strcmp(top, "xg-1") == 0 && s.count == 3 && strcmp(s.paths[0], "bin/xenogears") == 0 &&
+              strcmp(s.data[0], "new game") == 0 && strcmp(s.data[1], "version=2026.12.03.0\nkind=tarball\n") == 0 &&
+              s.data[2][0] == '\0');
+        ZipOpts mismatched = {0, 1, NULL};
+        CHECK(refused(zipWith(files + 1, 3, 0, mismatched), "bin/xenogears is zip64 or packed in a way no release "
+                                                             "is (method 0)"));
+        /* An unsupported method (12, bzip2): refused, the method named. */
+        ZipOpts bzip2 = {12, 0, NULL};
+        CHECK(refused(zipWith(files + 1, 3, 0, bzip2), "bin/xenogears is zip64 or packed in a way no release is "
+                                                       "(method 12)"));
+    }
+
+    /* A zip's folder entries (names ending in '/', the top folder's too): passed over, never visited as files;
+     * a zip of folders only holds no file. */
+    {
+        static const Item withFolders[] = {
+            {"xg-1/", NULL, 0, '5'},
+            {"xg-1/bin/", NULL, 0, '5'},
+            {"xg-1/bin/xenogears", "new game", 0, 0},
+            {"xg-1/share/empty-folder/", NULL, 0, '5'},
+            {"xg-1/share/readme.txt", "read me", 0, 0},
+        };
+        CHECK(reads(zip(withFolders, 5, 0), &s, top, why));
+        CHECK(strcmp(top, "xg-1") == 0 && s.count == 2 && strcmp(s.paths[0], "bin/xenogears") == 0 &&
+              strcmp(s.data[0], "new game") == 0 && strcmp(s.paths[1], "share/readme.txt") == 0 &&
+              strcmp(s.data[1], "read me") == 0);
+        CHECK(refused(zip(withFolders, 2, 0), "the archive holds no file"));
+        /* A folder entry still has its name checked. */
+        static const Item badFolder[] = {{"xg-1/ok.txt", "x", 0, 0}, {"xg-1/../up/", NULL, 0, '5'}};
+        CHECK(refused(zip(badFolder, 2, 0), ". or .."));
+    }
+
+    /* A zip comment after the end record: the end record found before it (a false signature inside the
+     * comment, whose length field does not reach the end, passed over), the files read. */
+    {
+        char comment[400];
+        snprintf(comment, sizeof comment, "%s", "a release's comment PK\x05\x06 with a false end signature, ");
+        size_t len = strlen(comment);
+        while (len < sizeof comment - 1) comment[len++] = 'c';
+        comment[len] = '\0';
+        ZipOpts commented = {8, 0, comment};
+        CHECK(reads(zipWith(files + 1, 3, 0, commented), &s, top, why));
+        CHECK(strcmp(top, "xg-1") == 0 && s.count == 3 && strcmp(s.data[0], "new game") == 0);
+        ZipOpts storedCommented = {0, 0, "short"};
+        CHECK(reads(zipWith(files + 1, 3, 0, storedCommented), &s, top, why) && s.count == 3);
+        /* The comment cut: its length field runs past the end, so no end record is found. */
+        Buf cut = zipWith(files + 1, 3, 0, commented);
+        cut.n -= 1;
+        CHECK(refused(cut, "the zip has no end record"));
+    }
+
+    /* A pax size= record overrides the ustar size (here 0) for the next file only; one that is not a number
+     * (or is empty) is refused. */
+    {
+        CHECK(reads(targzPaxSize("9"), &s, top, why));
+        CHECK(strcmp(top, "xg-1") == 0 && s.count == 2 && strcmp(s.paths[0], "sized.txt") == 0 &&
+              strcmp(s.data[0], "pax-sized") == 0 && strcmp(s.paths[1], "after.txt") == 0 &&
+              strcmp(s.data[1], "after") == 0);
+        CHECK(refused(targzPaxSize("9x"), "a pax size is not a size"));
+        CHECK(refused(targzPaxSize("-9"), "a pax size is not a size"));
+        CHECK(refused(targzPaxSize(""), "a pax size is not a size"));
     }
 }
 
@@ -550,6 +730,36 @@ static void installTests(void) {
 
     CHECK(st.date == MADE); /* the manifest's date, kept once READY (updateInstallVBlank) */
 
+    /* A stale .old from an earlier install: removed by the swap, so .old holds the version just replaced. */
+    tarballCopy(&p);
+    writeText("copy/bin/xenogears.old", "older game");
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY);
+    CHECK(updateInstallSwap(&p, why, sizeof why));
+    CHECK(textIs("copy/bin/xenogears", "new game") && textIs("copy/bin/xenogears.old", "old game"));
+#ifndef _WIN32
+    /* An .old that cannot be removed yet (copy/bin read-only): the list and the archive kept with it; a later
+     * tidy removes all three. */
+    if (geteuid() != 0) { /* root removes from a read-only folder anyway */
+        char bin[1024];
+        snprintf(bin, sizeof bin, "%scopy/bin", work);
+        chmod(bin, 0555);
+        updateInstallTidy(&p);
+        chmod(bin, 0755);
+        CHECK(textIs("copy/bin/xenogears.old", "old game"));
+        CHECK(there("pref/update/files.txt") && there("pref/update/" TARBALL_NAME));
+    }
+#endif
+    updateInstallTidy(&p);
+    CHECK(!there("copy/bin/xenogears.old") && !there("pref/update/files.txt") && !there("pref/update/" TARBALL_NAME));
+    CHECK(textIs("copy/bin/xenogears", "new game"));
+
+    /* A download that went no further (a .part, no list): removed by the tidy, the copy as it was. */
+    tarballCopy(&p);
+    writeText("pref/update/x.part", "partial download");
+    updateInstallTidy(&p);
+    CHECK(!there("pref/update/x.part") && unchanged());
+
     /* The archive replaced on disk after its hash: what is unpacked is what was hashed (read once). */
     {
         static const Item EVIL[] = {
@@ -700,6 +910,18 @@ static void installTests(void) {
         SDL_RenamePath(from, to);
         snprintf(to, sizeof to, "%scopy/bin/xenogears.new", work);
         SDL_RenamePath(to, from);
+#ifndef _WIN32
+        if (geteuid() != 0) { /* a rename that fails (share/doc read-only): kept as it is, finished next time */
+            chmod(doc, 0555);
+            updateInstallTidy(&p);
+            chmod(doc, 0755);
+            t = (char*)SDL_LoadFile(list, &n);
+            CHECK(t != NULL && strstr(t, "state=swapping\n") != NULL);
+            SDL_free(t);
+            CHECK(textIs("copy/share/doc/xenogears-pc/COPYING", "old licence"));
+            CHECK(there("copy/share/doc/xenogears-pc/COPYING.new"));
+        }
+#endif
         updateInstallTidy(&p);
         CHECK(textIs("copy/bin/xenogears", "new game") && textIs("copy/bin/xenogears-enhanced", "new enhanced"));
         CHECK(textIs("copy/share/doc/xenogears-pc/COPYING", "new licence") && !there("copy/bin/xenogears.old"));

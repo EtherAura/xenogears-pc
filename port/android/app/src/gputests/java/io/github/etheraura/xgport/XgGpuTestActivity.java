@@ -91,6 +91,7 @@ public class XgGpuTestActivity extends Activity {
             case 7: overrides.put("XG_VK_PRESENT_O0", "1"); break;
             case 8: overrides.put("XG_DUMP_RANGE", "100-1000000000"); break;
         }
+        Log.i(TAG, "Android build " + android.os.Build.ID);
         Log.i(TAG, "scenario " + scenario + ": robust access "
             + (robustOff ? "off (XG_VK_ROBUST=0)" : "as the game sets it")
             + (overrides.isEmpty() ? "" : ", " + overrides));

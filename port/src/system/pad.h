@@ -70,6 +70,13 @@ void padSetButtonSymbols(int symbols);
 /* A launched netplay window owns the pad until the user focuses the lobby again. */
 void padSessionWindow(int open);
 SDL_JoystickID* padMenuGamepads(int* count);
+typedef struct {
+    bool down[PAD_BUTTONS];
+    float rightX, rightY;
+    bool held; /* any physical button or trigger, only sampled when checking for release */
+} PadMenuInput;
+/* One navigation pass across the controllers allowed by the focus and session rules. */
+PadMenuInput padMenuInput(bool checkRelease);
 int padDeviceEvent(const SDL_Event* event); /* nonzero: this input belongs to the session window */
 const char* padInputName(int input);       /* SDL's name ("a", "leftshoulder", "lefttrigger") or "none" */
 int padInputFromName(const char* name);

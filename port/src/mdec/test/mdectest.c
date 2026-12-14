@@ -136,9 +136,9 @@ static void flatTables(int dcEntry, const uint16_t* scale) {
     tables(iq, iq, scale);
 }
 
-/* Decodes the built halfwords with MDEC(1) as LIBPRESS sends them (padded with
- * FE00h to whole 32-word DMA blocks) and returns the bytes written. */
-static uint32_t decode(int depth, int sign, int bit15, uint32_t bytes) {
+/* Pads the built halfwords with FE00h to whole 32-word DMA blocks, as LIBPRESS
+ * sends them, and packs them into words[]. Returns the number of words. */
+static uint32_t pack(void) {
     while (nHalves % 64) {
         put(0xFE00);
     }
@@ -146,7 +146,19 @@ static uint32_t decode(int depth, int sign, int bit15, uint32_t bytes) {
     for (uint32_t i = 0; i < n; i++) {
         words[i] = halves[2 * i] | (uint32_t)halves[2 * i + 1] << 16;
     }
-    mdecCommand(0x20000000u | (uint32_t)depth << 27 | (uint32_t)sign << 26 | (uint32_t)bit15 << 25 | n);
+    return n;
+}
+
+/* The MDEC(1) command word for `n` words. */
+static uint32_t decodeCommand(int depth, int sign, int bit15, uint32_t n) {
+    return 0x20000000u | (uint32_t)depth << 27 | (uint32_t)sign << 26 | (uint32_t)bit15 << 25 | n;
+}
+
+/* Decodes the built halfwords with MDEC(1) as LIBPRESS sends them (padded with
+ * FE00h to whole 32-word DMA blocks) and returns the bytes written. */
+static uint32_t decode(int depth, int sign, int bit15, uint32_t bytes) {
+    uint32_t n = pack();
+    mdecCommand(decodeCommand(depth, sign, bit15, n));
     mdecFeed(words, n);
     uint32_t got = 0;
     while (got < bytes) {
@@ -347,39 +359,253 @@ static void randomBlock(void) {
     put(0xFE00);
 }
 
-static void testRandom(void) {
-    static const struct {
-        const char* name;
-        uint32_t seed;
-        int depth, sign, bit15, mbs, flat;
-        uint32_t crc;
-    } jobs[] = {
-        { "mono8s", 1, 1, 1, 0, 256, 0, 0x470B8479u }, { "mono8u", 2, 1, 0, 0, 256, 0, 0x17C689E6u },
-        { "mono4s", 3, 0, 1, 0, 256, 0, 0xF78043CBu }, { "mono4u", 4, 0, 0, 0, 256, 0, 0x52AD2720u },
-        { "rgb24u", 5, 2, 0, 0, 64, 0, 0x57CC1889u },  { "rgb24s", 6, 2, 1, 0, 64, 0, 0xEB64BBCAu },
-        { "rgb15u", 7, 3, 0, 0, 64, 0, 0x4AF6761Cu },  { "rgb15s", 8, 3, 1, 1, 64, 0, 0xEDD761E5u },
-        { "flat8s", 9, 1, 1, 0, 256, 1, 0x862A2692u }, { "flat24u", 10, 2, 0, 1, 64, 1, 0xF04DC21Au },
-    };
-    for (size_t j = 0; j < sizeof(jobs) / sizeof(jobs[0]); j++) {
-        if (jobs[j].flat) {
-            flatTables(1, stdScale);
-        } else {
-            tables(libpressIq, libpressIq, stdScale);
-        }
-        lcg = jobs[j].seed;
-        int blocks = jobs[j].mbs * (jobs[j].depth >= 2 ? 6 : 1);
-        for (int b = 0; b < blocks; b++) {
-            randomBlock();
-        }
-        static const uint32_t mbBytes[4] = { 32, 64, 768, 512 };
-        uint32_t bytes = mbBytes[jobs[j].depth] * (uint32_t)jobs[j].mbs;
-        uint32_t got = decode(jobs[j].depth, jobs[j].sign, jobs[j].bit15, bytes);
-        uint32_t crc = crc32(out, bytes);
-        if (got != bytes || crc != jobs[j].crc) {
-            fprintf(stderr, "%s: %u bytes, CRC %08X, expected %08X\n", jobs[j].name, got, crc, jobs[j].crc);
-        }
-        EXPECT(got == bytes && crc == jobs[j].crc);
+typedef struct {
+    const char* name;
+    uint32_t seed;
+    int depth, sign, bit15, mbs, flat;
+    uint32_t crc;
+} RandomJob;
+
+static const RandomJob randomJobs[] = {
+    { "mono8s", 1, 1, 1, 0, 256, 0, 0x470B8479u }, { "mono8u", 2, 1, 0, 0, 256, 0, 0x17C689E6u },
+    { "mono4s", 3, 0, 1, 0, 256, 0, 0xF78043CBu }, { "mono4u", 4, 0, 0, 0, 256, 0, 0x52AD2720u },
+    { "rgb24u", 5, 2, 0, 0, 64, 0, 0x57CC1889u },  { "rgb24s", 6, 2, 1, 0, 64, 0, 0xEB64BBCAu },
+    { "rgb15u", 7, 3, 0, 0, 64, 0, 0x4AF6761Cu },  { "rgb15s", 8, 3, 1, 1, 64, 0, 0xEDD761E5u },
+    { "flat8s", 9, 1, 1, 0, 256, 1, 0x862A2692u }, { "flat24u", 10, 2, 0, 1, 64, 1, 0xF04DC21Au },
+};
+
+/* Uploads a job's tables and builds its blocks; returns its output bytes. */
+static uint32_t randomBuild(const RandomJob* job) {
+    if (job->flat) {
+        flatTables(1, stdScale);
+    } else {
+        tables(libpressIq, libpressIq, stdScale);
     }
+    lcg = job->seed;
+    int blocks = job->mbs * (job->depth >= 2 ? 6 : 1);
+    for (int b = 0; b < blocks; b++) {
+        randomBlock();
+    }
+    static const uint32_t mbBytes[4] = { 32, 64, 768, 512 };
+    return mbBytes[job->depth] * (uint32_t)job->mbs;
+}
+
+static void testRandom(void) {
+    for (size_t j = 0; j < sizeof(randomJobs) / sizeof(randomJobs[0]); j++) {
+        const RandomJob* job = &randomJobs[j];
+        uint32_t bytes = randomBuild(job);
+        uint32_t got = decode(job->depth, job->sign, job->bit15, bytes);
+        uint32_t crc = crc32(out, bytes);
+        if (got != bytes || crc != job->crc) {
+            fprintf(stderr, "%s: %u bytes, CRC %08X, expected %08X\n", job->name, got, crc, job->crc);
+        }
+        EXPECT(got == bytes && crc == job->crc);
+    }
+}
+
+/* ---- split feeds, status, reset, the luma-only upload (mdec.h, mdec.c) ---- */
+
+/* Runs MDEC(1) `cmd` over words[0..n) fed `chunk` words at a time, decoding
+ * after each feed until mdecDecode returns 0 (mdec.h: the fed input ended; a
+ * partly read block, a pending high halfword included, waits for the next
+ * mdecFeed). Each feed must be read to its end, and the command still busy
+ * before the last. With `lazy`, a macroblock that ends with the feed read to
+ * its end is followed by the next feed at once, not by an mdecDecode that
+ * returns 0: a macroblock ending on a word's low halfword leaves the high one
+ * pending across the feed. Returns the bytes written to out. */
+static uint32_t decodeChunks(const char* name, uint32_t cmd, uint32_t n, uint32_t chunk, int lazy) {
+    uint32_t got = 0;
+    int bad = 0;
+    mdecCommand(cmd);
+    for (uint32_t i = 0; i < n; i += chunk) {
+        uint32_t c = n - i < chunk ? n - i : chunk;
+        mdecFeed(words + i, c);
+        for (;;) {
+            uint32_t m = mdecDecode(out + got);
+            if (m == 0) {
+                break;
+            }
+            got += m;
+            mdecSkipPadding();
+            if (lazy && mdecFedLeft() == 0 && i + c < n) {
+                break;
+            }
+        }
+        if (!bad && (mdecFedLeft() != 0 || (i + c < n && !mdecBusy()))) {
+            EXPECTF(0, "%s, chunks of %u: after words %u-%u, %u left unread, busy %d", name, chunk, i,
+                    i + c - 1, mdecFedLeft(), mdecBusy());
+            bad = 1;
+        }
+    }
+    EXPECTF(!mdecBusy(), "%s, chunks of %u: still busy after the last word", name, chunk);
+    return got;
+}
+
+static void testSplitFeed(void) {
+    /* (a) Random jobs fed in chunks of 1, 3 and 31 words: the same bytes as one
+     * feed, and the CRCs of testRandom. */
+    static const int pick[] = { 0, 2, 5, 7 }; /* mono8s, mono4s, rgb24s, rgb15s */
+    static const uint32_t chunks[] = { 1, 3, 31 };
+    static uint8_t ref[768 * 64];
+    for (size_t p = 0; p < sizeof(pick) / sizeof(pick[0]); p++) {
+        const RandomJob* job = &randomJobs[pick[p]];
+        uint32_t bytes = randomBuild(job);
+        EXPECT(bytes <= sizeof(ref));
+        uint32_t n = pack();
+        nHalves = 0;
+        uint32_t cmd = decodeCommand(job->depth, job->sign, job->bit15, n);
+        uint32_t got = decodeChunks(job->name, cmd, n, n, 0);
+        uint32_t crc = crc32(out, bytes);
+        EXPECTF(got == bytes && crc == job->crc, "%s, one feed: %u bytes, CRC %08X, expected %08X", job->name, got,
+                crc, job->crc);
+        memcpy(ref, out, bytes);
+        for (int lazy = 0; lazy < 2; lazy++) {
+            for (size_t c = 0; c < sizeof(chunks) / sizeof(chunks[0]); c++) {
+                memset(out, 0x5A, bytes);
+                got = decodeChunks(job->name, cmd, n, chunks[c], lazy);
+                crc = crc32(out, bytes);
+                EXPECTF(got == bytes && crc == job->crc && memcmp(out, ref, bytes) == 0,
+                        "%s, chunks of %u%s: %u bytes, CRC %08X, expected %08X", job->name, chunks[c],
+                        lazy ? " (lazy)" : "", got, crc, job->crc);
+            }
+        }
+    }
+}
+
+static void testStatus(void) {
+    /* (b) mdecStatus during a colour decode fed a word at a time: two
+     * macroblocks of blocks of three halfwords (DC, one term, FE00h), so
+     * every block is still being read after some word. */
+    flatTables(1, stdScale);
+    for (int mb = 0; mb < 2; mb++) {
+        for (int b = 0; b < 6; b++) {
+            int t[2] = { 1, 5 + b };
+            block(1, 10 * b + mb, t, 1);
+        }
+    }
+    uint32_t n = pack(); /* 36 halfwords padded to 64 */
+    nHalves = 0;
+    EXPECT(n == 32);
+    mdecControl(MDEC_CTL_DMA0 | MDEC_CTL_DMA1);
+    uint32_t cmd = decodeCommand(2, 1, 1, n); /* bits 28-25: 1011b */
+    EXPECT(((cmd >> 25) & 0xF) == 0xB);
+    mdecCommand(cmd);
+    uint32_t got = 0;
+    int bad = 0;
+    for (uint32_t k = 0; k <= n; k++) {
+        if (k > 0) {
+            mdecFeed(words + k - 1, 1);
+            for (;;) {
+                uint32_t m = mdecDecode(out + got);
+                if (m == 0) {
+                    break;
+                }
+                got += m;
+                mdecSkipPadding();
+            }
+        }
+        /* After k words, 2k halfwords read: floor(2k/3) blocks done. The
+         * field shows the block being read, Cr 4, Cb 5, Y1-Y4 0-3. Busy and
+         * DREQ0 while words are expected; the counter is the words left
+         * minus one, FFFFh after the last (mdec.c mdecCommand, nextWord). */
+        uint32_t done = 2 * k / 3 > 12 ? 12 : 2 * k / 3;
+        uint32_t field = (done % 6 + 4) % 6;
+        uint32_t expect = MDEC_ST_OUT_EMPTY | (k < n ? MDEC_ST_BUSY | MDEC_ST_DREQ0 : 0) | 0xBu << 23 |
+                          field << 16 | (uint16_t)(n - 1 - k);
+        uint32_t st = mdecStatus();
+        if (!bad && st != expect) {
+            EXPECTF(0, "after %u words: status %08X, expected %08X", k, st, expect);
+            bad = 1;
+        }
+    }
+    EXPECTF(!bad, "status during the decode");
+    EXPECT(got == 2 * 768);
+    EXPECT(!mdecBusy());
+}
+
+static void testNoFunction(void) {
+    /* (c) A command of no function (bits 31-29 0, or 4 to 7) shows its bits
+     * 15-0 in the status, expects nothing and is not busy (mdec.c 370-375);
+     * bits 26-23 still show its bits 28-25, the block field 4. */
+    static const uint32_t cmds[] = { 0x00001234u, 0x9E00ABCDu, 0xE5F0FFFEu };
+    static const uint32_t status[] = { 0x80041234u, 0x8784ABCDu, 0x8104FFFEu };
+    mdecControl(MDEC_CTL_DMA0 | MDEC_CTL_DMA1);
+    for (int i = 0; i < 3; i++) {
+        mdecCommand(cmds[i]);
+        uint32_t st = mdecStatus();
+        EXPECTF(st == status[i], "command %08X: status %08X, expected %08X", cmds[i], st, status[i]);
+        EXPECT(!mdecBusy() && !mdecDecoding());
+        words[0] = 0xFE00FE00u;
+        mdecFeed(words, 1);
+        EXPECT(mdecFedLeft() == 0 && mdecStatus() == status[i]);
+        EXPECT(mdecDecode(out) == 0);
+    }
+}
+
+static uint8_t lumaA[64], chromaB[64], lumaC[64];
+
+static void testReset(void) {
+    /* (d) MDEC_CTL_RESET aborts a decode with a partly read block but keeps
+     * the tables (mdec.c mdecControl: "the tables stay"). */
+    uint8_t gotIq[2][64], keptIq[2][64];
+    int16_t gotScale[64], keptScale[64];
+    for (int i = 0; i < 64; i++) {
+        lumaA[i] = (uint8_t)(i + 1);
+        chromaB[i] = (uint8_t)(200 - i);
+        lumaC[i] = (uint8_t)(3 * i + 7);
+    }
+    tables(lumaA, chromaB, stdScale);
+    mdecGetTables(keptIq, keptScale);
+    EXPECT(memcmp(keptIq[0], lumaA, 64) == 0 && memcmp(keptIq[1], chromaB, 64) == 0);
+    EXPECT(memcmp(keptScale, stdScale, sizeof(keptScale)) == 0);
+
+    mdecControl(MDEC_CTL_DMA0 | MDEC_CTL_DMA1);
+    int t[2] = { 1, 9 };
+    for (int b = 0; b < 6; b++) {
+        block(1, 20, t, 1);
+    }
+    uint32_t n = pack();
+    nHalves = 0;
+    mdecCommand(decodeCommand(2, 0, 0, n));
+    mdecFeed(words, 1); /* DC and the term of the Cr block */
+    EXPECT(mdecDecode(out) == 0);
+    EXPECT(mdecBusy() && mdecDecoding());
+
+    mdecControl(MDEC_CTL_RESET);
+    EXPECT(!mdecBusy() && !mdecDecoding());
+    EXPECT(mdecControlBits() == 0);
+    EXPECT(mdecStatus() == (MDEC_ST_OUT_EMPTY | 4u << 16));
+    EXPECT(mdecDecode(out) == 0);
+    mdecGetTables(gotIq, gotScale);
+    EXPECT(memcmp(gotIq, keptIq, sizeof(gotIq)) == 0);
+    EXPECT(memcmp(gotScale, keptScale, sizeof(gotScale)) == 0);
+    mdecControl(MDEC_CTL_DMA0 | MDEC_CTL_DMA1);
+    EXPECT(mdecControlBits() == (MDEC_CTL_DMA0 | MDEC_CTL_DMA1));
+}
+
+static void testLumaQuant(void) {
+    /* (e) MDEC(2) with bit 0 clear (40000000h) takes 16 words, the luma table
+     * only (mdec.c 360-364): fed 10 words and then 8, it reads 6 of the 8;
+     * the chroma and scale tables stay. */
+    uint8_t gotIq[2][64];
+    int16_t gotScale[64];
+    tables(lumaA, chromaB, stdScale);
+    mdecControl(MDEC_CTL_DMA0 | MDEC_CTL_DMA1);
+    memcpy(words, lumaC, 64);
+    words[16] = 0x11111111u;
+    words[17] = 0x22222222u;
+    mdecCommand(0x40000000u);
+    EXPECT(mdecStatus() == 0xB004000Fu); /* busy, DREQ0, block 4, 15 */
+    mdecFeed(words, 10);
+    EXPECT(mdecStatus() == 0xB0040005u);
+    EXPECT(mdecBusy());
+    mdecFeed(words + 10, 8);
+    EXPECT(mdecStatus() == 0x8004FFFFu);
+    EXPECT(!mdecBusy());
+    mdecGetTables(gotIq, gotScale);
+    EXPECT(memcmp(gotIq[0], lumaC, 64) == 0);
+    EXPECT(memcmp(gotIq[1], chromaB, 64) == 0);
+    EXPECT(memcmp(gotScale, stdScale, sizeof(gotScale)) == 0);
 }
 
 /* ---- the bitstream decoder (vlc.c) on frames written here ---- */
@@ -567,6 +793,153 @@ static void testVlcV3(void) {
     dcQuant(expect, n, 3);
 }
 
+/* ---- size limit: stop after a DC, resume with bs NULL ---- */
+
+/* video_player.h declares it for the game; vlc.c defines it. */
+s32 DecDCTvlcSize(s32 size);
+
+#define LIM_BLOCKS 48
+static int limDc[LIM_BLOCKS]; /* each block's DC halfword, from the frame's start */
+static int limN;              /* halfwords up to the frame's end (65 FE00h not included) */
+static uint32_t limWords[512];
+
+/* A frame of LIM_BLOCKS blocks, each a DC and 0 to 10 AC codes (11s 0/1,
+ * 011s 1/1, an escape now and then), the halfword positions noted as built.
+ * Version 2: raw DCs; version 3: Huffman DCs of size 1 (chroma 01, luma 00
+ * then one bit, +1 or -1), the predictors and the Cr/Cb/Y order carried
+ * across every stop. */
+static void limFrame(int version) {
+    bsStart(0x0321, 0x3800, 7, (uint16_t)version);
+    int pos = 2;
+    for (int i = 0; i < LIM_BLOCKS; i++) {
+        limDc[i] = pos++;
+        if (version == 2) {
+            bsPut(10, (uint32_t)(i * 37 + 3) & 0x3FF); /* never 1FFh */
+        } else {
+            bsCode(i % 6 < 2 ? "01" : "00");
+            bsPut(1, (uint32_t)(i / 3) & 1);
+        }
+        int codes = (i * 5) % 11;
+        for (int k = 0; k < codes; k++) {
+            bsCode(k & 1 ? "011 1" : "11 0");
+            pos++;
+        }
+        if (i % 4 == 3) {
+            bsCode("000001");
+            bsPut(16, 0x0C00 | (uint32_t)i);
+            pos++;
+        }
+        bsCode("10");
+        pos++;
+    }
+    if (version == 2) {
+        bsPut(10, 0x1FF);
+    } else {
+        bsCode("1111111111");
+    }
+    limN = pos;
+}
+
+/* The first DC at or past `at`, or -1 if there is none. */
+static int limNextDc(int at) {
+    for (int i = 0; i < LIM_BLOCKS; i++) {
+        if (limDc[i] >= at) {
+            return limDc[i];
+        }
+    }
+    return -1;
+}
+
+/* Decodes limFrame's frame in one call into rlWords, then with `limit`
+ * from the start and after each stop into limWords: the same halfwords, and
+ * each stop one past the first DC at least `limit` past where the call
+ * started. Returns the number of stops. */
+static int limDecode(const char* name, u32 limit) {
+    VlcState one, part;
+    const uint16_t* a = (const uint16_t*)rlWords;
+    const uint16_t* b = (const uint16_t*)limWords;
+    memset(rlWords, 0x55, sizeof(rlWords));
+    memset(limWords, 0xAA, sizeof(limWords));
+    EXPECT(vlcDecode(&one, 0xFFFFFF, bsWords, rlWords, vlcBuiltinTable()) == 0);
+    int total = (int)(one.dst - (u16*)rlWords);
+    EXPECTF(total == limN + 65, "%s: one call wrote %d halfwords, expected %d", name, total, limN + 65);
+    /* The DCs land where the frame was built to put them. */
+    int dcOk = 1;
+    for (int i = 0; i < LIM_BLOCKS; i++) {
+        dcOk &= a[limDc[i]] >> 10 == 7 && (i == 0 || a[limDc[i] - 1] == 0xFE00);
+    }
+    EXPECTF(dcOk, "%s: DCs not where built", name);
+
+    int stops = 0, start = 0, wrong = 0, calls = 0;
+    s32 r = vlcDecode(&part, limit, bsWords, limWords, vlcBuiltinTable());
+    for (;;) {
+        int end = (int)(part.dst - (u16*)limWords);
+        if (r == 0) {
+            break;
+        }
+        int dc = limNextDc(start + (int)limit);
+        if (dc < 0 || end != dc + 1) {
+            if (!wrong) {
+                EXPECTF(0, "%s: call from %d stopped at %d, expected %d", name, start, end, dc + 1);
+            }
+            wrong = 1;
+        }
+        stops++;
+        start = end;
+        if (++calls > 4 * LIM_BLOCKS) {
+            EXPECTF(0, "%s: no end after %d calls", name, calls);
+            return stops;
+        }
+        r = vlcDecode(&part, limit, NULL, NULL, vlcBuiltinTable());
+    }
+    /* The last call ran to the end: no DC left at or past its limit. */
+    int last = limNextDc(start + (int)limit);
+    EXPECTF(last < 0, "%s: last call from %d passed the DC at %d", name, start, last);
+    int end = (int)(part.dst - (u16*)limWords);
+    EXPECTF(end == limN + 65, "%s: pieces wrote %d halfwords, expected %d", name, end, limN + 65);
+    int bad = -1;
+    for (int i = 0; i < limN + 65 && bad < 0; i++) {
+        if (a[i] != b[i]) {
+            bad = i;
+        }
+    }
+    EXPECTF(bad < 0, "%s: halfword %d is %04X in pieces, %04X in one call", name, bad, bad < 0 ? 0 : b[bad],
+            bad < 0 ? 0 : a[bad]);
+    EXPECTF(b[limN + 65] == 0xAAAA, "%s: wrote past the end", name);
+    return stops;
+}
+
+static void testVlcLimit(void) {
+    static const u32 limits[] = {1, 2, 7, 64};
+    char name[32];
+    for (int v = 2; v <= 3; v++) {
+        limFrame(v);
+        EXPECT(limN + 65 <= (int)(sizeof(limWords) / 2) - 1);
+        for (int i = 0; i < 4; i++) {
+            snprintf(name, sizeof(name), "v%d limit %u", v, (unsigned)limits[i]);
+            int stops = limDecode(name, limits[i]);
+            EXPECTF(stops >= 2, "%s: %d stops", name, stops);
+        }
+        /* Limit 1 stops after every DC, the last block's included. */
+        EXPECTF(limDecode("every DC", 1) == LIM_BLOCKS, "v%d: limit 1 did not stop at every DC", v);
+    }
+
+    /* DecDCTvlcSize: words in, halfwords stored (0 and 1 mean no limit,
+     * 0xFFFFFF), the previous stored value returned. */
+    EXPECT(DecDCTvlcSize(0) == 0xFFFFFF); /* the start-up value */
+    EXPECT(DecDCTvlcSize(5) == 0xFFFFFF);
+    EXPECT(DecDCTvlcSize(0) == 10);
+    EXPECT(DecDCTvlcSize(1) == 0xFFFFFF);
+    EXPECT(DecDCTvlcSize(2) == 0xFFFFFF);
+    EXPECT(DecDCTvlcSize(1) == 4);
+    EXPECT(DecDCTvlcSize(32) == 0xFFFFFF);
+    EXPECT(DecDCTvlcSize(-3) == 64);
+    EXPECT(DecDCTvlcSize(0) == 0xFFFFFF);
+    EXPECT(DecDCTvlcSize2(5) == 0xFFFFFF);
+    EXPECT(DecDCTvlcSize2(1) == 10);
+    EXPECT(DecDCTvlcSize2(0) == 0xFFFFFF);
+}
+
 /* ---- retail frames ---- */
 
 /* The .bin a .cue names (a Redump single-track image). */
@@ -645,8 +1018,12 @@ static int testRetail(char** cues) {
     FILE* img[4];
     for (int d = 0; d < 4; d++) {
         img[d] = openImage(cues[d]);
+        /* Cues given but an image missing: a failure, not a synthetic-only pass. */
+        EXPECTF(img[d] != NULL, "cannot open the image of %s", cues[d]);
         if (img[d] == NULL) {
-            fprintf(stderr, "cannot open the image of %s\n", cues[d]);
+            while (d-- > 0) {
+                fclose(img[d]);
+            }
             return 0;
         }
     }
@@ -687,6 +1064,10 @@ static int testRetail(char** cues) {
 }
 
 int main(int argc, char** argv) {
+    if (argc != 1 && argc != 5) {
+        fprintf(stderr, "usage: %s [us-disc1.cue us-disc2.cue jp-disc1.cue jp-disc2.cue]\n", argv[0]);
+        return 2;
+    }
     mdecControl(MDEC_CTL_RESET);
     mdecControl(MDEC_CTL_DMA0 | MDEC_CTL_DMA1);
     testConsoleFigures();
@@ -694,8 +1075,14 @@ int main(int argc, char** argv) {
     testFormats();
     testFraming();
     testRandom();
+    testSplitFeed();
+    testStatus();
+    testNoFunction();
+    testReset();
+    testLumaQuant();
     testVlcV2();
     testVlcV3();
+    testVlcLimit();
     int retail = argc == 5 && testRetail(argv + 1);
     printf("mdectest: %d checks, %d failed%s\n", checks, failures, retail ? " (with retail frames)" : "");
     return failures != 0;

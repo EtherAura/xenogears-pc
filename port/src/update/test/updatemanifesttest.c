@@ -108,6 +108,28 @@ static int parses(const char* text, const char* needle) {
     return !ok && strstr(why, needle) != NULL;
 }
 
+/* parses(), for text of n bytes that may hold a NUL. */
+static int parsesBytes(const char* text, size_t n, const char* needle) {
+    UpdateManifest m;
+    char why[160] = "";
+    int ok = updateManifestParse(text, n, &m, why, sizeof why);
+    if (needle == NULL) return ok;
+    if (ok || strstr(why, needle) == NULL) printf("  refusal was: %s\n", why);
+    return !ok && strstr(why, needle) != NULL;
+}
+
+/* A sig file of one ed25519 line, with the fixture key's id and this base64, checked against MANIFEST: 1 when
+ * it is refused as signed by no trusted key (the line passed over as not a signature). */
+static int sigPassedOver(const char* manifest, const char* b64, const uint8_t (*keys)[32], int keyCount) {
+    char sig[256], why[160] = "";
+    snprintf(sig, sizeof sig, "ed25519 d3e48762aa9fecf4 %s\n", b64);
+    int ok = updateSignatureCheck((const uint8_t*)manifest, strlen(manifest), sig, strlen(sig), keys, keyCount, why,
+                                  sizeof why);
+    if (ok || strstr(why, "signed by no key this build trusts") == NULL)
+        printf("  %s: %s\n", b64, ok ? "accepted" : why);
+    return !ok && strstr(why, "signed by no key this build trusts") != NULL;
+}
+
 /* A whole file, up to max bytes and a terminating NUL; 0 when it is missing or longer. */
 static size_t slurp(const char* path, char* out, size_t max) {
     FILE* f = fopen(path, "rb");
@@ -194,6 +216,30 @@ int main(int argc, char** argv) {
         CHECK(updateSignatureCheck((const uint8_t*)MANIFEST, n, "\n\n", 2, keys, 2, why, sizeof why) == 0);
         CHECK(strstr(why, "no signature") != NULL);
         CHECK(updateSignatureCheck((const uint8_t*)MANIFEST, n, "", 0, keys, 2, why, sizeof why) == 0);
+    }
+    {
+        /* Signature lines that are not a 64-byte signature's 88 base64 digits, "==" last: passed over, so a sig
+         * file of only such a line is signed by no key, though its id is the fixture key's. */
+        const char* good = SIGNATURE + strlen("ed25519 d3e48762aa9fecf4 ");
+        char b64[128];
+        snprintf(b64, sizeof b64, "%.88s", good);
+        CHECK(strlen(b64) == 88 && b64[85] == 'w'); /* the 86th digit: its low four bits are zero */
+        snprintf(b64, sizeof b64, "%.86s", good); /* no "==" padding */
+        CHECK(sigPassedOver(MANIFEST, b64, (const uint8_t(*)[32])keys, 2));
+        snprintf(b64, sizeof b64, "%.86sAA", good); /* 88 digits, but no "==" */
+        CHECK(sigPassedOver(MANIFEST, b64, (const uint8_t(*)[32])keys, 2));
+        snprintf(b64, sizeof b64, "%.84s==", good); /* too short */
+        CHECK(sigPassedOver(MANIFEST, b64, (const uint8_t(*)[32])keys, 2));
+        snprintf(b64, sizeof b64, "%.86sAAAA==", good); /* too long */
+        CHECK(sigPassedOver(MANIFEST, b64, (const uint8_t(*)[32])keys, 2));
+        snprintf(b64, sizeof b64, "%.85sx==", good); /* the same 64 bytes, a trailing bit set */
+        CHECK(sigPassedOver(MANIFEST, b64, (const uint8_t(*)[32])keys, 2));
+        snprintf(b64, sizeof b64, "%.85s8==", good); /* 'w' and '8' differ only in the four trailing bits */
+        CHECK(sigPassedOver(MANIFEST, b64, (const uint8_t(*)[32])keys, 2));
+        snprintf(b64, sizeof b64, "%.88s", good); /* the line itself still verifies */
+        char line[256];
+        snprintf(line, sizeof line, "ed25519 d3e48762aa9fecf4 %s\n", b64);
+        CHECK(updateSignatureCheck((const uint8_t*)MANIFEST, n, line, strlen(line), keys, 2, why, sizeof why) == 1);
     }
 
     /* The fixture's fields. */
@@ -298,6 +344,55 @@ int main(int argc, char** argv) {
         snprintf(text, sizeof text, "%sdownload=https://example.org/d/\nasset=zip windows-x64 10 %s a.zip\n"
                  "asset=zip windows-x64 11 %s b.zip\n", base, sha, sha);
         CHECK(parses(text, "two assets"));
+        /* A platform that is not a name: a slash, a leading dot, an empty field can't be one (a space splits),
+         * and 32 characters are more than its field holds. */
+        static const char* const BAD_PLATFORMS[] = {"windows/x64", ".linux", "linux:x86_64", "linux\tx86_64",
+                                                    "abcdefghijklmnopqrstuvwxyz012345"};
+        for (size_t i = 0; i < sizeof BAD_PLATFORMS / sizeof BAD_PLATFORMS[0]; i++) {
+            snprintf(text, sizeof text, "%sdownload=https://example.org/d/\nasset=zip %s 10 %s x.zip\n", base,
+                     BAD_PLATFORMS[i], sha);
+            CHECK(parses(text, "an asset's platform is not a name"));
+        }
+        snprintf(text, sizeof text, "%sdownload=https://example.org/d/\nasset=zip abcdefghijklmnopqrstuvwxyz01234 10 "
+                 "%s x.zip\n", base, sha); /* 31: the most it holds */
+        CHECK(parses(text, NULL));
+    }
+    {
+        /* As many assets as a manifest holds, then one more. */
+        static char text[UPDATE_ASSETS_MAX * 256 + 512];
+        const char* sha = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+                          "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        size_t len = (size_t)snprintf(text, sizeof text, "%sdownload=https://example.org/d/\n", base);
+        for (int i = 0; i < UPDATE_ASSETS_MAX; i++)
+            len += (size_t)snprintf(text + len, sizeof text - len, "asset=zip p%d 10 %s a%d.zip\n", i, sha, i);
+        CHECK(parses(text, NULL));
+        snprintf(text + len, sizeof text - len, "asset=zip p%d 10 %s a%d.zip\n", UPDATE_ASSETS_MAX, sha,
+                 UPDATE_ASSETS_MAX);
+        CHECK(parses(text, "more assets than a manifest holds"));
+    }
+    {
+        /* Text: at most UPDATE_MANIFEST_MAX bytes, no NUL, nothing at or over 0x80. */
+        static char text[UPDATE_MANIFEST_MAX + 2];
+        size_t len = strlen(base);
+        memcpy(text, base, len);
+        text[len] = '#';
+        memset(text + len + 1, 'x', UPDATE_MANIFEST_MAX - len - 2);
+        text[UPDATE_MANIFEST_MAX - 1] = '\n';
+        CHECK(parsesBytes(text, UPDATE_MANIFEST_MAX, NULL)); /* a comment fills it: the most it takes */
+        text[UPDATE_MANIFEST_MAX - 1] = 'x';
+        text[UPDATE_MANIFEST_MAX] = '\n';
+        CHECK(parsesBytes(text, UPDATE_MANIFEST_MAX + 1, "longer than a manifest"));
+        char small[256];
+        snprintf(small, sizeof small, "%s# a comment\n", base);
+        size_t sl = strlen(small);
+        small[sl - 5] = '\0'; /* a NUL in the comment */
+        CHECK(parsesBytes(small, sl, "not a text file (byte 0)"));
+        small[sl - 5] = (char)0x80;
+        CHECK(parsesBytes(small, sl, "not a text file (byte out of range)"));
+        small[sl - 5] = (char)0xff;
+        CHECK(parsesBytes(small, sl, "not a text file (byte out of range)"));
+        small[sl - 5] = 'e';
+        CHECK(parsesBytes(small, sl, NULL));
     }
 
     /* A day release's manifest, as the updaters before the day form read it and as this build does. */
@@ -349,6 +444,18 @@ int main(int argc, char** argv) {
                 int old = shippedVersionCompare(legacy[i], legacy[j]);
                 CHECK((got > 0) - (got < 0) == want && (old > 0) - (old < 0) == want);
             }
+    }
+
+    /* Parsing keeps no strtok state: a caller's own strtok loop (the game thread's, while the update check
+     * parses on its own) keeps its place across a manifest with asset lines. */
+    {
+        char local[] = "a,b";
+        char* first = strtok(local, ",");
+        CHECK(first != NULL && strcmp(first, "a") == 0);
+        CHECK(parses(MANIFEST, NULL) == 1);
+        char* second = strtok(NULL, ",");
+        CHECK(second != NULL && strcmp(second, "b") == 0);
+        CHECK(strtok(NULL, ",") == NULL);
     }
 
     /* Release versions in order; this build's platform. */

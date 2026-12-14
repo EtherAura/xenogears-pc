@@ -71,6 +71,7 @@ endif()
 # (PORT), their C++ files compiled by each test.
 
 # The writers on known data: test/writertest.c.
+xg_port_test(extras_modelpackettest src/extras/test/modelpackettest.c)
 xg_port_test(extras_writertest src/extras/test/writertest.c PORT src/extras/writers.c LIBS SDL3::SDL3 m)
 
 # Compare the viewers' rates and export default with the actual runtime clock.
@@ -125,3 +126,7 @@ xg_port_test(extras_field_scriptstest src/extras/test/field_scriptstest.c PORT s
 # script data (battle_moves.c).
 xg_port_test(extras_battlemovestest src/extras/test/battlemovestest.c PORT src/extras/battle_moves.c
     INCLUDES "${XG_EXTRAS_DIR}")
+
+# The gauntlets' boss list with realloc failing on a chosen call and the disc
+# readers stubbed; the test includes gauntlet_bosses.c itself (xg-ijoea).
+xg_port_test(extras_gauntletbossestest src/extras/test/gauntletbossestest.c INCLUDES "${XG_EXTRAS_DIR}")

@@ -65,9 +65,9 @@ static void decodeUnit(const uint8_t* group, int unit, int eightBit, int16_t* hi
 }
 
 /* The time of sound groups a sector rebuilt from a cooked image lacks (disc.c CD_XA_LOST_MARK): `missing` frames
- * after the `have` decoded, per channel the waveform continued from its last stretch, the one whose lag (1 to 20 ms
- * back) best matches its last 32 samples, so the sound runs on where the image kept none. The history becomes the
- * filled samples'. */
+ * after the `have` decoded, per channel the waveform continued from its last stretch, the one whose lag (38 to 756
+ * samples back: 1 to 20 ms at 37.8 kHz, 2 to 40 ms at 18.9 kHz) best matches its last 32 samples, so the sound runs
+ * on where the image kept none. The history becomes the filled samples'. */
 static void fillLost(int16_t* lr, int have, int missing, int channels, int16_t hist[2][2]) {
     enum { MATCH = 32, LAG_LOW = 38, LAG_HIGH = 756 };
     int high = have - MATCH < LAG_HIGH ? have - MATCH : LAG_HIGH;

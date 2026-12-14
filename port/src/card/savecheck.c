@@ -611,7 +611,7 @@ int cardSaveRegionOfName(const char* name) {
     return 0;
 }
 
-static int sumOk(const uint8_t* b) {
+int cardSaveBlockChecksumOk(const uint8_t* b) {
     unsigned sum = 0;
     for (int k = 0x100; k < 0x1FFF; k++) sum += b[k];
     return (sum & 0xFF) == b[0x1FFF];
@@ -633,7 +633,8 @@ int cardSaveImportOk(const char* name, const uint8_t* blocks, int nblocks, char*
     CardSaveWhy why;
     /* The scan reads the summary of every save; the load restores the block
      * only when its sum holds (m_801C8D78.c:1091-1100). */
-    int ok = sumOk(blocks) ? cardSaveCheck(blocks, &tables, &why) : cardSaveSummaryCheck(blocks, &tables, &why);
+    int ok = cardSaveBlockChecksumOk(blocks) ? cardSaveCheck(blocks, &tables, &why)
+                                            : cardSaveSummaryCheck(blocks, &tables, &why);
     if (!ok) snprintf(err, errSize, "%s", why.text);
     return ok;
 }

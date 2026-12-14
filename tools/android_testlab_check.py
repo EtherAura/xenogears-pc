@@ -47,6 +47,9 @@ never lost. A test that fails with robust access off alone is named. No disc: th
 --transition-tests runs just transitiontest on the Pixel 7 by default. Scenarios 3–8 compare
 the game's default robust access against robust access off with several Vulkan paths and dump ranges.
 
+The same phone model and Android API level can have different Vulkan versions. The summary and
+report.json include the selected GPU's Vulkan API version and the Android build ID when logged.
+
 Exit 0 when every phone passed, 1 when one failed, 2 when the check could not run (no gcloud, no
 APK, the project's quota spent: TEST_QUOTA_EXCEEDED).
 """
@@ -203,6 +206,30 @@ def gpu_programs(apk: Path, transitions: bool) -> set[str]:
 def gpu_test_lines(log: str) -> list[str]:
     """XgGpuTestActivity's lines in a logcat, without logcat's prefix."""
     return [m.group(1) for m in re.finditer(rf"^.*\s[VDIWEF] {re.escape(GPU_TAG)}\s*: (.*)$", log, re.M)]
+
+
+def graphics_info(log: str, tests: bool) -> dict[str, str]:
+    """Match the selected GPU to its enumeration line. Device zero need not be the one in use."""
+    if tests:
+        lines = gpu_test_lines(log)
+        build = next((t.removeprefix("Android build ") for t in lines if t.startswith("Android build ")), "")
+        messages = [t.partition(": ")[2] for t in lines]  # remove the test program's name
+    else:
+        messages = [msg for _, tag, msg in asc.parse(log) if tag == "xenogears"]
+        build = ""
+    if not build:
+        # Stock APKs and older test builds can still identify the OS build in a crash dump.
+        match = re.search(r"\bF DEBUG\s*: Build fingerprint: '[^'\n]+?:[^/\n]+/([^/'\s]+)/", log)
+        build = match[1] if match else ""
+    prefix = "vulkan: using "
+    using = next((t for t in messages if t.startswith(prefix)), "")
+    selected = using.removeprefix(prefix)
+    versions = {m[2] for t in messages
+                if (m := re.match(r"vulkan: device \d+: (.+), Vulkan (\d+\.\d+)\b", t))
+                and (selected == m[1] or selected.startswith(m[1] + ", "))}
+    # Keep the existing GPU field's format for readers of older reports.
+    return {"gpu": selected if tests else using, "vulkan_version": next(iter(versions)) if len(versions) == 1 else "",
+            "android_build": build}
 
 
 def gpu_tests(log: str) -> dict[int, dict]:
@@ -401,22 +428,29 @@ def main() -> int:
         here = a.work / prefix.rstrip("/").rsplit("/", 1)[-1]
         log_file = here / "logcat"
         log = log_file.read_text(errors="replace") if fetch(g, prefix + "logcat", log_file) else ""
+        info = graphics_info(log, bool(expected))
+        details = [f"API {version}"]
+        if info["android_build"]:
+            details.append(f"build {info['android_build']}")
+        if info["vulkan_version"]:
+            details.append(f"Vulkan {info['vulkan_version']}")
+        phone = f"{model} ({', '.join(details)})"
+        gpu = info["gpu"] or "GPU not named"
         if expected:
             scenarios = gpu_tests(log)
             problems = judge_gpu_tests(scenarios, expected, programs)
-            gpu = next((t.split("vulkan: using ", 1)[1] for t in gpu_test_lines(log) if "vulkan: using " in t), "")
-            report[model] = {"version": version, "problems": problems, "gpu": gpu,
+            report[model] = {"version": version, "problems": problems, **info,
                              "scenarios": {str(n): sc for n, sc in scenarios.items()}}
             counts = "; ".join(f"scenario {n}: {sum(o == 'exit 0' for o in sc['tests'].values())} of {len(sc['tests'])} passed"
                                for n, sc in sorted(scenarios.items()))
             if problems:
                 failed.append(model)
-                asc.say(f"FAIL {model} (API {version}): {'; '.join(problems[:4])} ({here})")
+                asc.say(f"FAIL {phone}: {'; '.join(problems[:4])} ({here})")
                 for n, sc in sorted(scenarios.items()):
                     for name, tail in sc["tails"].items():
                         asc.say(f"  scenario {n} {name}: " + " | ".join(tail))
             else:
-                asc.say(f"pass {model} (API {version}): {gpu or 'GPU not named'}; {counts}")
+                asc.say(f"pass {phone}: {gpu}; {counts}")
             continue
         lits = []
         for shot in SHOTS:
@@ -429,9 +463,8 @@ def main() -> int:
         problems = judge(log, package, lits[-1])
         took = first_picture(log)
         under = under_picker(log) if took is None else None
-        gpu = next((line.split("xenogears: ", 1)[1] for line in log.splitlines() if "vulkan: using " in line), "")
         report[model] = {"version": version, "problems": problems, "lit": lits, "first_picture": took,
-                         "under_picker": under, "gpu": gpu}
+                         "under_picker": under, **info}
         if took is not None:
             speed = f"the setup screen {took:.0f} s after the picker closed" + (" (slow)" if took > SLOW else "")
         elif under is not None:
@@ -441,9 +474,9 @@ def main() -> int:
             speed = "the setup screen not seen"
         if problems:
             failed.append(model)
-            asc.say(f"FAIL {model} (API {version}): {'; '.join(problems[:4])}; {speed} ({here})")
+            asc.say(f"FAIL {phone}: {'; '.join(problems[:4])}; {speed} ({here})")
         else:
-            asc.say(f"pass {model} (API {version}): {gpu or 'GPU not named'}; {speed}; {lits[-1]:.0%} of the "
+            asc.say(f"pass {phone}: {gpu}; {speed}; {lits[-1]:.0%} of the "
                     f"screen lit at the end")
     (a.work / "report.json").write_text(json.dumps(report, indent=1))
     if failed:

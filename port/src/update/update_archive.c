@@ -100,7 +100,7 @@ static int checkName(const char* name, size_t n, List* l, char* rel, int* folder
         end = strchr(part, '/');
         size_t len = end != NULL ? (size_t)(end - part) : strlen(part);
         if (len == 0 || (len == 1 && part[0] == '.') || (len == 2 && part[0] == '.' && part[1] == '.')) {
-            say(why, whySize, "an entry's name has an empty, . or .. part (%.60s)", name);
+            say(why, whySize, "an entry's name has an empty, . or .. part (%.60s)", s);
             return 0;
         }
     }

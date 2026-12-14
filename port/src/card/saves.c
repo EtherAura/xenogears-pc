@@ -10,6 +10,7 @@
 #include "common.h"
 #include "main/game_state.h"
 #include "menu/menu.h"
+#include "savecheck.h"
 
 /* The offsets saves.h names, from the game's own layouts. */
 _Static_assert(offsetof(MenuSaveHeader, m100_summary) == CARD_SAVE_DATA, "the save data's start");
@@ -33,18 +34,6 @@ int cardGameRegion(void) {
 #endif
 }
 
-static int regionOfName(const char* name) {
-    if (!strncmp(name, "BASLUS-00664", 12)) return 'U';
-    if (!strncmp(name, "BISLPS-01160", 12)) return 'J';
-    return 0;
-}
-
-static int checksumOk(const uint8_t* b) {
-    unsigned sum = 0;
-    for (int k = 0x100; k < 0x1FFF; k++) sum += b[k];
-    return (sum & 0xFF) == b[0x1FFF];
-}
-
 /* "XENOGEARS/No.12 Into Solaris": the number and what follows it. */
 static void splitTitle(CardGameSave* s) {
     const char* t = s->title;
@@ -64,7 +53,7 @@ static void splitTitle(CardGameSave* s) {
 }
 
 int cardGameSaveRead(const uint8_t* b, CardGameSave* s) {
-    if (!checksumOk(b)) return 0;
+    if (!cardSaveBlockChecksumOk(b)) return 0;
     s->progress = (int)rd16(b + CARD_SAVE_AT(offsetof(GameState, m1930_fieldVarsBackup)));
     s->disc = rd16(b + CARD_SAVE_AT(offsetof(GameState, m1930_fieldVarsBackup) + 2 * 82)) ? 2 : 1;
     s->playTime = rd32(b + CARD_SAVE_DATA + offsetof(MenuSaveSummary, m0_playTime));
@@ -90,7 +79,7 @@ int cardGameSaves(CardGameSave* out, int max, int region) {
         CardSave saves[CARD_BLOCKS];
         int count = cardListSaves(cards[slot].data, saves, CARD_BLOCKS);
         for (int i = 0; i < count && n < max; i++) {
-            int r = regionOfName(saves[i].name);
+            int r = cardSaveRegionOfName(saves[i].name);
             if (!r || (region && r != region) || saves[i].block < 1 || saves[i].block >= CARD_BLOCKS) continue;
             CardGameSave* s = &out[n];
             memset(s, 0, sizeof(*s));
@@ -114,7 +103,7 @@ const uint8_t* cardGameSaveBlock(const CardGameSave* s) {
     char name[CARD_NAME_MAX + 1];
     memcpy(name, f + 0x0A, CARD_NAME_MAX);
     name[CARD_NAME_MAX] = '\0';
-    if (f[0] != DIR_FIRST || regionOfName(name) != s->region) return NULL;
+    if (f[0] != DIR_FIRST || cardSaveRegionOfName(name) != s->region) return NULL;
     const uint8_t* b = c->data + s->block * CARD_BLOCK;
-    return checksumOk(b) ? b : NULL;
+    return cardSaveBlockChecksumOk(b) ? b : NULL;
 }

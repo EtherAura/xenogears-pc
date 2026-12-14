@@ -781,6 +781,10 @@ def pad_battle(path: Path, end: int = 20000) -> None:
 # None), and the disc run B starts from (default: the same).
 SCENES = {
     "field": dict(disc="1", n=700, m=1700, env={"XG_FIELD": "8", "XG_PARTY": "0"}, pad=7),
+    # Lahan attack, story progress 18. Keep the camera and effects scripted for repeatable timing.
+    "lahan18": dict(disc="1", n=812, m=2240, pad=None, opt_in=True,
+                    env={"XG_FIELD": "2", "XG_PARTY": "0,2,255", "XG_GAMESTATE": "0x1930=18,0x2320=0",
+                         "XG_TEXT_AUTO_ADVANCE": "1"}),
     "menu": dict(disc="1", n=700, m=1500, env={"XG_BOOT_MODE": "5"}, pad=11,
                  buttons=["1000", "4000", "8000", "2000", "0040", "0040", "0020"]),
     "battle": dict(disc="1", n=1600, m=2800, env={"XG_BOOT_MODE": "2"}, pad="battle"),
@@ -972,7 +976,8 @@ def scene_test(build: Path, out: Path, name: str, jp: bool, extra: dict | None =
 def cmd_run(args) -> int:
     build = Path(args.build).resolve()
     out = Path(args.out).resolve()
-    names = args.scene or list(SCENES)
+    # Leave expensive benchmark replays available by name without extending the default gate.
+    names = args.scene or [name for name, spec in SCENES.items() if not spec.get("opt_in")]
     failed = 0
     for name in names:
         extra = dict(e.split("=", 1) for e in (args.env or []))

@@ -70,11 +70,30 @@ static int urlOk(const char* s) {
     return 1;
 }
 
+/* The next space-separated field of *rest, ended in place, or NULL when none is left: what strtok(" ")
+ * gives (runs of spaces, leading and trailing ones, skipped), with its place kept in *rest, the caller's,
+ * not in strtok's one saved pointer, which another thread's strtok loop shares (the update check parses
+ * on its own thread while the game's threads split strings with strtok). */
+static char* nextField(char** rest) {
+    char* p = *rest;
+    while (*p == ' ') p++;
+    if (*p == '\0') {
+        *rest = p;
+        return NULL;
+    }
+    char* end = p;
+    while (*end != '\0' && *end != ' ') end++;
+    if (*end != '\0') *end++ = '\0';
+    *rest = end;
+    return p;
+}
+
 /* "kind platform size sha512 name" */
 static int parseAsset(char* value, UpdateAsset* a, char* why, size_t whySize) {
     char* field[5];
     int n = 0;
-    for (char* p = strtok(value, " "); p != NULL && n < 6; p = strtok(NULL, " ")) {
+    char* rest = value;
+    for (char* p = nextField(&rest); p != NULL && n < 6; p = nextField(&rest)) {
         if (n == 5) {
             say(why, whySize, "an asset line has more than five fields");
             return 0;

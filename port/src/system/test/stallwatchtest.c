@@ -115,6 +115,30 @@ static int run(void) {
     polls(1, &reports, &recoveries);
     CHECK(recoveries == 1);
 
+    /* The off values: no limit, so no watch. These leave the poll interval
+     * alone (they are not under 300 ms and above 0). */
+    CHECK(stallSetup("0") == 0);
+    CHECK(stallSetup("-1") == 0);
+    CHECK(stallSetup("abc") == 0);
+
+    /* A short limit (the hitch finder): 100 ms polls every 33 ms, so the
+     * report comes on the 3rd poll without a safe point (the sub-second
+     * message), the recovery on the next safe point (the short line). A second
+     * setup adds stall.c's event watch again; no lifecycle event follows. */
+    CHECK(stallSetup("100") == 3);
+    CHECK(stallPoll() == STALL_QUIET);
+    CHECK(stallPoll() == STALL_QUIET);
+    CHECK(stallPoll() == STALL_REPORTED);
+    CHECK(stallPoll() == STALL_QUIET); /* once per stall */
+    heartbeat++;
+    CHECK(stallPoll() == STALL_RECOVERED);
+    heartbeat++;
+    CHECK(stallPoll() == STALL_QUIET);
+
+    /* Under 10 ms: the interval would be 10 ms, longer than the limit, so off.
+     * Last, since it leaves the interval at 10 ms. */
+    CHECK(stallSetup("5") == 0);
+
     SDL_Quit();
     return 0;
 }

@@ -3,6 +3,7 @@
 #define PORT_UI_MOTION_H
 
 #include "imgui.h"
+#include <stdint.h>
 
 namespace menuMotion {
 // updateMenuTransforms (menu overlay): a sub-menu comes in (state 3, then 1)
@@ -14,6 +15,17 @@ constexpr unsigned OPENING_FRAMES = 33;
 // Items box after a Circle press: turned from picture 2503 to 2523, gone on
 // 2524 when the main menu is back), not the whole turn to z 0xE00 (48).
 constexpr unsigned LEAVING_FRAMES = 22;
+
+// F1 uses the game's poses on a shorter clock. Sample once per redraw so
+// a missed refresh skips a pose instead of keeping the game paused longer.
+constexpr uint64_t OPENING_NS = 160000000;
+constexpr uint64_t LEAVING_NS = 100000000;
+constexpr unsigned frameAt(uint64_t elapsedNs, bool leaving) {
+    const unsigned count = leaving ? LEAVING_FRAMES : OPENING_FRAMES;
+    const uint64_t duration = leaving ? LEAVING_NS : OPENING_NS;
+    return elapsedNs >= duration ? count : unsigned(elapsedNs * count / duration);
+}
+
 struct View {
     ImVec2 center;
     float focal, depth, sine, cosine, sx = 1, sy = 1;

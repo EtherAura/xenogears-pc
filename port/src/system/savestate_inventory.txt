@@ -130,6 +130,10 @@ cd/stream.c ringSize state
 cd/stream.c startFrame state
 cd/stream.c typeBits state
 cd/stream.c writeSlot state
+cd/setup.c recording host collect skipped images only during a setup folder scan
+cd/setup.c skipped host setup screen's list of images left out of the last search
+cd/setup.c skippedCount host number of entries in skipped
+cd/setup.c skippedMore host skipped images beyond the list's capacity
 cd/swap.c afterStop state
 cd/swap.c manualOnly host image paths, settings
 cd/swap.c missing host the menu's question for a missing disc (a load during a wait looks and asks again)
@@ -268,6 +272,8 @@ gpu/wide.c pcWideCull state
 gpu/wide.c pcWideOnlyScope state
 gpu/wide.c pcWideView state
 gpu/wide.c sceneBox derived the scene's box in the frame being drawn (xg-3hyf), restarted as each frame begins
+gpu/wide.c deferPadding derived enabled only inside the ordering table walk for a descending run of strip moves
+gpu/wide.c paddingY derived pending strip padding rows, applied and cleared before the walk returns
 gpu/wide.c wd state the game's choices, bookkeeping, the packet table's live entries, the arenas' used parts
 gpu/wide.c wideKept derived a frame buffer's wide picture kept across one VSync wait (the ripple's picture between), put back before the native frame draws
 gpu/vram.c kept derived VRAM's bookkeeping kept across one Battling picture between and put back with its pixels (vramBookkeepingKeep/PutBack)
@@ -303,8 +309,8 @@ gte/libgte.c sqrtTables derived a table built on first use
 gte/libgte.c tablesReady derived with the tables
 gte/precision.c enabled host enhanced geometry or field interpolation setting
 gte/precision.c entries derived projection metadata: cleared on load (precisionStateLoaded)
-gte/precision.c litAddr derived the colour words the game lit in this scene and the one before (gteLitRecord): the metal sheen's marks (xg-rgcf.5.30), the picture's alone, recorded again as each scene is built; a load leaves the loading run's own for its first scene
-gte/precision.c litEpoch derived counts drawn scenes for litAddr's marks
+gte/precision.c litAddr derived the colour words the game lit in this scene and the one before (gteLitRecord): the metal sheen's marks (xg-rgcf.5.30), the picture's alone, recorded again as each scene is built
+gte/precision.c litEpoch derived counts drawn scenes for litAddr's marks, keeps the loading run's epoch on load so its marks follow the usual scene expiry
 gte/precision.c litWhen derived the scene of each of litAddr's marks
 gte/precision.c epoch derived reset on load
 gte/precision.c pendingDraws derived reset on load

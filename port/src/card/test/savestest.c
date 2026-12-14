@@ -1009,6 +1009,72 @@ static void testMcsRoom(void) {
     remove(path);
 }
 
+/* No file at path. */
+static int absent(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (f != NULL) fclose(f);
+    return f == NULL;
+}
+
+/* Export refused with 0, a message in err, and nothing written to out. */
+static void exportRefused(const uint8_t* card, const char* name, const char* out) {
+    char err[1200];
+    remove(out);
+    err[0] = '\0';
+    int r = cardExportSave(card, name, out, err, sizeof(err));
+    CHECK(r == 0);
+    CHECK(err[0] != '\0');
+    CHECK(absent(out));
+    if (r != 0 || err[0] == '\0' || !absent(out)) printf("  export %s to %s: %d, \"%s\"\n", name, out, r, err);
+    remove(out);
+}
+
+/* cardExportSave's refusals (xg-beral): a name holding '?' or '*' that would
+ * match a save, an output path not ending in .mcs or .MCS, and a save whose
+ * block chain is broken each return 0, set err and write no file; a .MCS path
+ * is accepted. */
+static void testMcsExportRefused(void) {
+    static uint8_t card[CARD_SIZE];
+    static const char* const valid = "card_savestest-x.mcs";
+    static const char* const upper = "card_savestest-up.MCS";
+    char err[1200];
+    cardFormatImage(card);
+    int block = cardCreateFile(card, "BASLUS-00999MCS", 1, NULL);
+    CHECK(block != 0);
+    if (block != 0) patternBlock(card + block * CARD_BLOCK, 9, 0);
+    CHECK(cardFindFile(card, "BASLUS-00999*") == block); /* the patterns do match the save */
+    CHECK(cardFindFile(card, "BASLUS-00999MC?") == block);
+    exportRefused(card, "BASLUS-00999*", valid);
+    exportRefused(card, "BASLUS-00999MC?", valid);
+    exportRefused(card, "BASLUS-00999MCS", "card_savestest-x.mcd");
+    exportRefused(card, "BASLUS-00999MCS", "card_savestest-x");
+    exportRefused(card, "BASLUS-00999MCS", "card_savestest-x.Mcs");
+    exportRefused(card, "BASLUS-00999NONE", valid); /* no such save */
+
+    /* a 2-block save whose first frame links past the directory's frames */
+    int broken = cardCreateFile(card, "BASLUS-00999BROKEN", 2, NULL);
+    CHECK(broken != 0);
+    if (broken != 0) {
+        int chain[CARD_BLOCKS];
+        CHECK(cardFileBlocks(card, broken, chain, CARD_BLOCKS) == 2);
+        card[broken * CARD_FRAME + 8] = CARD_BLOCKS + 4; /* next block: out of range */
+        card[broken * CARD_FRAME + 9] = 0;
+        cardSetFrameChecksum(card + broken * CARD_FRAME);
+        CHECK(cardFindFile(card, "BASLUS-00999BROKEN") == broken);
+        CHECK(cardFileBlocks(card, broken, chain, CARD_BLOCKS) < 0);
+        exportRefused(card, "BASLUS-00999BROKEN", valid);
+    }
+
+    /* the good save still exports, to an upper-case .MCS */
+    remove(upper);
+    err[0] = '\0';
+    CHECK(cardExportSave(card, "BASLUS-00999MCS", upper, err, sizeof(err)) == 1);
+    CHECK(err[0] != '\0');
+    CHECK(!absent(upper));
+    remove(upper);
+    remove(valid);
+}
+
 int main(int argc, char** argv) {
     makeCodes();
     if (argc > 1) return show(argc, argv);
@@ -1019,6 +1085,7 @@ int main(int argc, char** argv) {
     testMcs54();
     testMcsMalformed();
     testMcsRoom();
+    testMcsExportRefused();
     printf(failures ? "card_savestest: %d failure(s)\n" : "card_savestest: ok\n", failures);
     return failures != 0;
 }

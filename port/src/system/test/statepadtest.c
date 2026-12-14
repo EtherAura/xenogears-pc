@@ -337,6 +337,26 @@ int main(int argc, char** argv) {
     CHECK(selectChordFilter(0) == 0 && selectChordFilter(0) == 0);
     /* R1 held first is the game's; Select joining it is not. */
     CHECK(selectChordFilter(R1) == R1 && selectChordFilter(R1 | SEL) == R1 && selectChordFilter(0) == 0);
+    /* Square is a partner too (the dialogue backlog): Select+Square is a chord, Square kept
+     * from the game until it is let go and no Select tap afterwards. */
+    CHECK(selectChordFilter(0) == 0);
+    CHECK(selectChordFilter(SEL) == 0 && selectChordFilter(SEL | PAD_SQUARE) == 0);
+    CHECK(selectChordFilter(PAD_SQUARE) == 0 && selectChordFilter(0) == 0);
+    CHECK(selectChordFilter(0) == 0 && selectChordFilter(0) == 0);
+    /* Square held first is the game's; Select joining it is not. */
+    CHECK(selectChordFilter(PAD_SQUARE) == PAD_SQUARE);
+    CHECK(selectChordFilter(PAD_SQUARE | SEL) == PAD_SQUARE && selectChordFilter(0) == 0);
+    CHECK(selectChordFilter(0) == 0);
+    /* Triangle is no partner: it reaches the game while held with Select, and the
+     * Select let go is still handed over as a tap. */
+    {
+        const unsigned triangle = 0x0010u;
+        CHECK(selectChordFilter(0) == 0);
+        CHECK(selectChordFilter(SEL) == 0 && selectChordFilter(SEL | triangle) == triangle);
+        CHECK(selectChordFilter(SEL | triangle) == triangle);
+        for (int i = 0; i < SELECT_TAP; i++) CHECK(selectChordFilter(0) == SEL);
+        CHECK(selectChordFilter(0) == 0 && selectChordFilter(0) == 0);
+    }
 
     /* States unavailable (an online session, a suspended game): Select is the game's again. */
     available = 0;

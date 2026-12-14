@@ -58,6 +58,10 @@ extern void cardVBlank(void) __attribute__((weak));
 /* displaylock.c: the optional lock of the vblank to the display (weak: tests
  * that link this file alone have none). */
 extern void displayLockVBlank(void) __attribute__((weak));
+#if defined(__linux__) && !defined(__ANDROID__)
+/* The optional CPU clock hint for a burst of game-thread work. */
+extern void coresHintVBlank(int realtime) __attribute__((weak));
+#endif
 /* savestate.c: the game parks there for a save state or a rewind capture
  * (weak, like the GPU's: tests that link this file alone have none). */
 extern void stateVBlankPoint(void) __attribute__((weak));
@@ -243,11 +247,13 @@ void hwSetGameSpeed(int factor) {
     if (factor == gameSpeed || inWorld) {
         return;
     }
-    double now = hwNow();
+    double now = stepNow;
     if (!stepClock) {
-        /* The real clock goes on from where it is, `factor` times real time. */
-        startAt = now;
-        startNs = pausedAt != 0 ? pausedAt : SDL_GetTicksNS();
+        /* A scheduler delay between two reads would be lost at the
+         * change of rate. Anchor both clocks at a single instant. */
+        uint64_t ticks = pausedAt != 0 ? pausedAt : SDL_GetTicksNS();
+        startAt = now = clockAt(ticks);
+        startNs = ticks;
     }
     audioBaseA = hwAudioTime(now);
     audioBaseV = now;
@@ -817,6 +823,9 @@ static void vblankInterrupt(void* arg) {
         nextVBlank = now + hwVSyncPeriod(); /* a long stall (debugger, window drag): skip */
     }
     hwScheduleAt(nextVBlank, vblankInterrupt, arg);
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (coresHintVBlank != NULL) coresHintVBlank(!stepClock && !inWorld);
+#endif
     if (displayLockVBlank != NULL && !stepClock) {
         displayLockVBlank();
     }
@@ -825,6 +834,11 @@ static void vblankInterrupt(void* arg) {
     }
     if (gpuVBlank != NULL) {
         gpuVBlank();
+        /* A present or resize can stall inside this interrupt. Remove
+         * the gap before callbacks and VSync read the clock. Otherwise
+         * hwVSyncResume sets its deadline before hwBusy removes the gap
+         * and waits the same interval a second time. */
+        gapCheck();
     }
     padVBlank();
     if (cardVBlank != NULL) {
@@ -853,8 +867,7 @@ double hwVBlankToTime(double vblank) {
     return nextVBlank + (vblank - (vblankCount + 1)) * hwVSyncPeriod();
 }
 
-uint32_t hwWaitVSync(void) {
-    hwSafePoint();
+static uint32_t waitVSyncAfterSafePoint(void) {
     uint32_t start = vblankCount;
     if (inWorld) {
         /* A world has no vblank: a frame's time passes in it. */
@@ -890,13 +903,20 @@ uint32_t hwWaitVSync(void) {
     return vblankCount;
 }
 
+uint32_t hwWaitVSync(void) {
+    hwSafePoint();
+    return waitVSyncAfterSafePoint();
+}
+
 uint32_t hwWaitVSyncSince(uint32_t previous) {
     /* Keep the original single safe point on deterministic/world clocks:
      * even one extra safe point advances a stepped-clock replay slightly. */
     if (stepClock || inWorld || blocked()) return hwWaitVSync();
     hwSafePoint();
     if ((int32_t)(vblankCount - previous) <= 0) {
-        return hwWaitVSync();
+        /* A second safe point can deliver the very vblank we are
+         * waiting for, then start a fresh wait one tick too late. */
+        return waitVSyncAfterSafePoint();
     }
     /* The same park as hwWaitVSync's, later in the frame: the vblank
      * arrived while the game drew, and the safe point above has run its

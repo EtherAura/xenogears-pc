@@ -93,6 +93,8 @@ layout(local_size_x = 8, local_size_y = 8) in;
 // keeps none of the others' code, registers or shared memory, so more of it
 // runs at once. The results are the same.
 layout(constant_id = 0) const int ONLY_PASS = -1;
+// One paired variant for scenes without moving cloud shadows or sun glare.
+layout(constant_id = 1) const bool CLEAR_PAIR = false;
 
 layout(set = 0, binding = 0, r32ui) uniform uimage2D color;
 layout(set = 0, binding = 1, r32ui) uniform readonly uimage2D depth;
@@ -107,7 +109,7 @@ layout(set = 0, binding = 6, r32ui) uniform readonly uimage2D otherDepth;
 layout(set = 0, binding = 5, rgba16f) uniform image2D tempA;
 layout(set = 0, binding = 6, rgba16f) uniform image2D tempB;
 layout(set = 0, binding = 7, rgba16f) uniform image2D tempC;
-layout(set = 0, binding = 8, rgba16f) uniform image2D terms;   // r: top light, g: shade, b: depth code, a: backdrop fade
+layout(set = 0, binding = 8, rgba16f) uniform image2D terms;   // r: top light, g: shade, b: depth code, a: cast shadow
 layout(set = 0, binding = 9, rgba16f) uniform image2D shadowImg; // r: cast shadow, b: depth code
 // The quarter grid.
 layout(set = 0, binding = 10, rgba16f) uniform image2D quarterA;     // the surroundings' brightness
@@ -122,15 +124,15 @@ layout(set = 0, binding = 17) uniform sampler2D poolLayer;   // quarterPool
 layout(set = 0, binding = 18) uniform sampler2D glowLayer;   // glow
 layout(set = 0, binding = 19) uniform sampler2D termsLayer;  // terms
 layout(set = 0, binding = 20) uniform sampler2D wideLayer;   // quarterWide
-layout(set = 0, binding = 21) uniform sampler2D castLayer;   // shadowImg
 // The frame's span buffer: at block (pc.lens.w, in vec4s) the sun and the
 // shadow's darkness, the count of ground points, then the ground points
 // (vk.c lightBlock).
 // The fog's colour is written there too (FOG_SLOT), by pass 18; after it the
 // light shafts' settings (SHAFT_SLOT) and the clouds' (CLOUD_SLOT, two).
-layout(std430, set = 0, binding = 22) buffer Spans { vec4 block[]; };
+#define SPAN_BINDING 21
+layout(std430, set = 0, binding = SPAN_BINDING) buffer Spans { vec4 block[]; };
 // The same buffer as words: the particles' tile masks, set with atomicOr.
-layout(std430, set = 0, binding = 22) buffer SpanWords { uint words[]; };
+layout(std430, set = 0, binding = SPAN_BINDING) buffer SpanWords { uint words[]; };
 
 layout(push_constant) uniform Light {
     int pass;
@@ -161,7 +163,7 @@ const uint DEPTH_FIGURE = 0x40000000u;
 // hires.frag's marks (a primitive the game lights itself; a blended one over what is drawn), and the depth without any.
 const uint DEPTH_LIT = 0x20000000u, DEPTH_WET = 0x10000000u, DEPTH_VALUE = 0x0FFFFFFFu;
 const int DEBUG = 1, ALL = 2, CHARACTERS = 4; // CHARACTERS: the sprites take the lighting too (xg-rgcf.5.19)
-const int HDR_HIGHLIGHTS = 8;
+const int HDR_HIGHLIGHTS = 8, SAME_DITHER = 16;
 
 // A depth code fits a 16-bit float: the view depth for scenery, its negative
 // for a figure, 0 where there is none (nothing drawn, or a kept picture).
@@ -654,7 +656,7 @@ void topAndShade(ivec2 t) {
         }
         occlusion *= fade / float(SHADE_DIRS * SHADE_STEPS);
     }
-    imageStore(terms, t, vec4(top, occlusion, code, fade));
+    imageStore(terms, t, vec4(top, occlusion, code, 0.0));
 }
 
 // The shade smoothed along surfaces: across scenery of nearly the same depth
@@ -958,30 +960,42 @@ void castBlur(ivec2 t, ivec2 axis, bool second) {
         }
         if (total > 0.0) own.r = sum / total;
     }
-    if (second) imageStore(shadowImg, t, own);
-    else imageStore(tempB, t, own);
+    if (second) {
+        // The shadow and the surface terms use the same depth (geo.a).
+        // Pack them here, on the small grid, to filter once per shown pixel.
+        // Shadows can run on their own, without passes 7-9.
+        bool surface = pc.strength.x > 0.0 || pc.strength.y > 0.0 || (pc.flags & ALL) != 0;
+        vec2 light = surface ? imageLoad(terms, t).rg : vec2(0.0);
+        imageStore(terms, t, vec4(light, own.b, own.r));
+    } else imageStore(tempB, t, own);
 }
 
-// The cast shadow at a point of the copy: filtered inside a surface, the four
-// grid pixels one by one at an outline (as the top light and shade are read).
-float castAt(vec2 at, vec2 uv, float code) {
+// Top light, shade and cast shadow. Inside a surface a single filtered
+// read suffices. At an outline weight the four neighbours by depth as
+// well as position. Sprites always take their own light this way, even
+// when the cast shadow on them can use the filtered read.
+vec3 lightAt(vec2 at, vec2 uv, float code, bool figure) {
     float z = abs(code);
-    vec4 around = textureLod(castLayer, uv, 0.0);
-    if (abs(around.b - code) <= 0.004 * z) return around.r;
+    vec4 around = textureLod(termsLayer, uv, 0.0);
+    bool smoothDepth = abs(around.b - code) <= 0.004 * z;
+    if (smoothDepth && !figure) return around.rga;
     vec2 f = at - 0.5;
     ivec2 t0 = ivec2(floor(f));
     vec2 w = f - vec2(t0);
-    float sum = 0.0, total = 0.0;
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
     for (int k = 0; k < 4; k++) {
         ivec2 o = ivec2(k & 1, k >> 1);
-        vec4 v = imageLoad(shadowImg, inside(t0 + o));
+        vec4 v = imageLoad(terms, inside(t0 + o));
         if (v.b == 0.0 || (v.b > 0.0) != (code > 0.0)) continue;
         float weight = (o.x == 1 ? w.x : 1.0 - w.x) * (o.y == 1 ? w.y : 1.0 - w.y);
         weight = (weight + 0.02) * exp(-abs(abs(v.b) - z) / (0.02 * z));
-        sum += v.r * weight;
+        sum += v.rga * weight;
         total += weight;
     }
-    return total > 1.0e-5 ? sum / total : 0.0;
+    vec3 result = total > 1.0e-5 ? sum / total : vec3(0.0);
+    if (smoothDepth) result.z = around.a;
+    return result;
 }
 
 // Brighter by a factor with a shoulder: black stays black, white stays white.
@@ -1388,6 +1402,19 @@ vec2 dustFoot(vec4 p) { return p.xy * pc.view.w / p.z + pc.lens.xy; }
 // in the same order (DUST_MAX is under 64).
 shared uint dustNear[2];
 
+#ifdef PAIR_COMPOSITE
+// At 12x the two views' coordinates round differently for some thirds
+// of a pixel. Give each of three adjacent groups every third column so
+// more lanes can share their lighting result with the inset together.
+// Leave a partial block in order, including the out-of-bounds lanes.
+int pairColumn(int x) {
+    if (pc.n != 12) return x;
+    int start = x / 24 * 24;
+    if (start + 24 > pc.size.x) return x;
+    return start + (x % 24) / 8 + 3 * (x % 8);
+}
+#endif
+
 void dustShare() {
     uint i = gl_LocalInvocationIndex;
     if (i < 2u) dustNear[i] = 0u;
@@ -1398,13 +1425,15 @@ void dustShare() {
         if (p.z > 1.0) {
             float r = dustRadius(p, b);
             vec2 middle = dustFoot(p) - vec2(0.0, r * (0.3 + 0.8 * p.w)), reach = vec2(r, 0.6 * r) * 1.01 + 0.01;
-            vec2 g0 = vec2(gl_WorkGroupID.xy * 8u);
+            ivec2 g0 = ivec2(gl_WorkGroupID.xy) * 8, g1 = g0 + 7;
 #ifdef PAIR_COMPOSITE
+            g0.x = pairColumn(g0.x);
+            g1.x = pairColumn(g1.x);
             vec2 offset = vec2(0.0);
 #else
             vec2 offset = vec2(pc.layer);
 #endif
-            vec2 lo = (g0 + 0.5) / float(pc.n) + offset, hi = (g0 + 7.5) / float(pc.n) + offset;
+            vec2 lo = (vec2(g0) + 0.5) / float(pc.n) + offset, hi = (vec2(g1) + 0.5) / float(pc.n) + offset;
             if (all(greaterThanEqual(hi, middle - reach)) && all(lessThanEqual(lo, middle + reach)))
                 atomicOr(dustNear[i >> 5], 1u << (i & 31u));
         }
@@ -1463,6 +1492,8 @@ vec3 areaLean(vec3 c, vec3 mean, float k) {
 
 // Water glints: how brightly the water at a pixel sparkles this frame (0: no water there, or no glint).
 float glintAt(vec2 at, uint raw, float code, uint word, int b) {
+    // Reject dry land and sky that cannot be sea before computing the ray.
+    if (raw == DEPTH_FAR ? block[b + KEEP_SLOT].w <= 0.0 : (raw & DEPTH_WET) == 0u) return 0.0;
     vec3 up = pc.view.xyz;
     vec3 ray = normalize(vec3(at - pc.lens.xy, pc.view.w));
     float down = -dot(ray, up); // above 0: below the horizon
@@ -1474,12 +1505,10 @@ float glintAt(vec2 at, uint raw, float code, uint word, int b) {
     if (raw == DEPTH_FAR) {
         // The open sea: a level plane a fixed height under the eye. Not where the fill below the horizon is a sky
         // (KEEP_SLOT w: Shevat's, under its walkways, sparkled all over).
-        if (block[b + KEEP_SLOT].w <= 0.0) return 0.0;
         water = blue * clamp((down - 0.02) / 0.03, 0.0, 1.0);
         t = GLINT_SEA * pc.lens.z / max(down, 1.0e-3);
     } else {
         // A pool: blended over level scenery, on that scenery's own plane.
-        if ((raw & DEPTH_WET) == 0u) return 0.0;
         vec3 n = imageLoad(geo, inside(ivec2(at))).xyz;
         water = blue * clamp((abs(dot(n, up)) - 0.6) / 0.2, 0.0, 1.0);
         t = code / max(ray.z, 1.0e-3);
@@ -1519,54 +1548,38 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
 uint compositeWord(vec2 at, uint word, uint raw) {
     float code = depthCode(raw);
     vec3 c = light(word);
+    int b = int(pc.lens.w);
+    // A drawn pixel that repeats the open sky's own colour is that sky (SKY_MOST above): a far quad's texels round
+    // its cloud. It comes out as the sky where nothing is drawn does, as the game drew it with only what every
+    // pixel takes (the glow, the grade, the glare, the vignette): no lighting, cloud shadows, fog, lean, sunbeams or
+    // range. Each of those once took the quad's whole rectangle and left the sky round it alone, so each cloud was
+    // a box on the sky (xg-quub: the fog's, a paler one; xg-whvu: the top light's, a darker one, the light kept
+    // dividing all the scenery in a view from above by up to 1.3).
+    float open = 0.0;
+    if ((pc.flags & DEBUG) == 0 && b >= 0 && code > 0.0 && block[b + 1].y >= 0.0) {
+        vec3 off = abs(ownColour(word) - block[b + 1].yzw);
+        open = 1.0 - smoothstep(SKY_SAME, SKY_OTHER, max(off.r, max(off.g, off.b)));
+    }
+    // Fully open pixels take only the sky result. Leave partial coverage
+    // to the two original finishes, including the HDR contribution.
+    if (open == 1.0) {
+        raw = DEPTH_FAR;
+        code = 0.0;
+        open = 0.0;
+    }
     // This pixel's place on the PS1 grid, kept inside the part of the layers
     // this frame made (the images may be larger).
     vec2 uv = clamp(at, vec2(0.5), vec2(pc.work) - 0.5) / vec2(textureSize(glowLayer, 0));
 
     bool all = (pc.flags & (DEBUG | ALL)) != 0;
-    bool surface = code > 0.0 && (all || pc.strength.x > 0.0 || pc.strength.y > 0.0);
-    float top = 0.0, shade = 0.0;
-    vec4 smooth4 = surface ? textureLod(termsLayer, uv, 0.0) : vec4(0.0);
-    if (surface && abs(smooth4.b - code) <= 0.004 * code) {
-        // Inside a surface: the four PS1 pixels around are on it too.
-        top = smooth4.r;
-        shade = smooth4.g;
-    } else if (surface) {
-        // At an outline: the four one by one, by closeness on the screen and in depth.
-        vec2 f = at - 0.5;
-        ivec2 t0 = ivec2(floor(f));
-        vec2 w = f - vec2(t0);
-        float total = 0.0;
-        for (int k = 0; k < 4; k++) {
-            ivec2 o = ivec2(k & 1, k >> 1);
-            vec4 v = imageLoad(terms, inside(t0 + o));
-            if (v.b <= 0.0) continue;
-            float weight = (o.x == 1 ? w.x : 1.0 - w.x) * (o.y == 1 ? w.y : 1.0 - w.y);
-            weight = (weight + 0.02) * exp(-abs(v.b - code) / (0.02 * code));
-            top += v.r * weight;
-            shade += v.g * weight;
-            total += weight;
-        }
-        if (total > 1.0e-5) { top /= total; shade /= total; } else { top = 0.0; shade = 0.0; }
-    }
-    // A sprite's own terms (pass 24): the four grid pixels around, those of a sprite at its depth.
-    vec4 figureTerms = vec4(0.0);
-    if (code < 0.0 && (pc.flags & CHARACTERS) != 0) {
-        vec2 f = at - 0.5;
-        ivec2 t0 = ivec2(floor(f));
-        vec2 w = f - vec2(t0);
-        float total = 0.0, z = -code;
-        for (int k = 0; k < 4; k++) {
-            ivec2 o = ivec2(k & 1, k >> 1);
-            vec4 v = imageLoad(terms, inside(t0 + o));
-            if (v.b >= 0.0) continue;
-            float weight = (o.x == 1 ? w.x : 1.0 - w.x) * (o.y == 1 ? w.y : 1.0 - w.y);
-            weight = (weight + 0.02) * exp(-abs(-v.b - z) / (0.02 * z));
-            figureTerms += vec4(v.r, v.g, 0.0, 0.0) * weight;
-            total += weight;
-        }
-        figureTerms = total > 1.0e-5 ? figureTerms / total : vec4(0.0);
-    }
+    float dark = b >= 0 ? block[b].w : 0.0;
+    bool shadowed = code != 0.0 && b >= 0 && (all || dark > 0.0);
+    bool lit = all || pc.strength.x > 0.0 || pc.strength.y > 0.0;
+    bool figure = code < 0.0 && (pc.flags & CHARACTERS) != 0 && lit;
+    bool surface = code > 0.0 && lit;
+    vec3 local = surface || figure || shadowed ? lightAt(at, uv, code, figure) : vec3(0.0);
+    float top = surface ? local.x : 0.0, shade = surface ? local.y : 0.0;
+    float shadow = shadowed ? local.z : 0.0;
     vec3 pool = vec3(0.0);
     if (code != 0.0 && (all || pc.strength.z > 0.0)) {
         float z = abs(code);
@@ -1593,10 +1606,7 @@ uint compositeWord(vec2 at, uint word, uint raw) {
         pool *= BOUNCE_GAIN;
     }
     vec3 halo = all || pc.strength.w > 0.0 ? textureLod(glowLayer, uv, 0.0).rgb : vec3(0.0);
-    int b = int(pc.lens.w);
-    float dark = b >= 0 ? block[b].w : 0.0;
-    float shadow = code != 0.0 && b >= 0 && (all || dark > 0.0) ? castAt(at, uv, code) : 0.0;
-    float cloudDark = b >= 0 ? block[b + CLOUD_SLOT].x : 0.0;
+    float cloudDark = !CLEAR_PAIR && b >= 0 ? block[b + CLOUD_SLOT].x : 0.0;
     float cloud = code != 0.0 && cloudDark > 0.0 ? cloudAt(at, abs(code), b) : 0.0;
 
     if ((pc.flags & DEBUG) != 0) {
@@ -1617,11 +1627,11 @@ uint compositeWord(vec2 at, uint word, uint raw) {
         if (b >= 0) f /= block[b + KEEP_SLOT].y; // about the picture's own brightness (KEEP_SLOT)
         c = f > 1.0 ? brighten(c, vec3(f)) : c * mix(f, 1.0, painted);
     }
-    if (code < 0.0 && (pc.flags & CHARACTERS) != 0) {
+    if (figure) {
         // The sprites in the light, by the top light's strength (Medium's: 1).
         float k = pc.strength.x / TOP_MEDIUM;
-        c *= max(1.0 + FIGURE_ROUND * k * figureTerms.r, 0.0);
-        float s = 1.0 - clamp(FIGURE_SHADE * pc.strength.y * SHADE_GAIN * figureTerms.g, 0.0, FIGURE_SHADE_MOST);
+        c *= max(1.0 + FIGURE_ROUND * k * local.x, 0.0);
+        float s = 1.0 - clamp(FIGURE_SHADE * pc.strength.y * SHADE_GAIN * local.y, 0.0, FIGURE_SHADE_MOST);
         c *= s * s;
     }
     if (pc.strength.z > 0.0) c = brighten(c, 1.0 + pc.strength.z * pool);
@@ -1656,17 +1666,6 @@ uint compositeWord(vec2 at, uint word, uint raw) {
     if (code != 0.0 && cloudDark > 0.0) {
         float under = block[b + CLOUD_SLOT + 1].w > 0.0 ? backdropFade(abs(code)) : 1.0; // as cloudAt fades them
         c = brighten(c, vec3(mix(1.0, block[b + KEEP_SLOT].x, under)));
-    }
-    // A drawn pixel that repeats the open sky's own colour is that sky (SKY_MOST above): a far quad's texels round
-    // its cloud. It comes out as the sky where nothing is drawn does, as the game drew it with only what every
-    // pixel takes (the glow, the grade, the glare, the vignette): no lighting, cloud shadows, fog, lean, sunbeams or
-    // range. Each of those once took the quad's whole rectangle and left the sky round it alone, so each cloud was
-    // a box on the sky (xg-quub: the fog's, a paler one; xg-whvu: the top light's, a darker one, the light kept
-    // dividing all the scenery in a view from above by up to 1.3).
-    float open = 0.0;
-    if (b >= 0 && code > 0.0 && block[b + 1].y >= 0.0) {
-        vec3 off = abs(ownColour(word) - block[b + 1].yzw);
-        open = 1.0 - smoothstep(SKY_SAME, SKY_OTHER, max(off.r, max(off.g, off.b)));
     }
     // Share the finish code. Only a pixel close to the sky's colour evaluates it a second time.
     vec3 shafts, glare, shown;
@@ -1715,19 +1714,50 @@ void composite(ivec2 l) {
     vec2 at = (vec2(l) + 0.5) / float(pc.n);
 #ifndef PAIR_COMPOSITE
     at += vec2(pc.layer);
+#else
+    // The dust and clear variants keep one copy of the lighting math.
+    // Inlining it twice can change rounding by a colour step. Only run
+    // it again when the two copies have different inputs.
+    ivec2 other = l - pc.layer * pc.n;
+    bool inset = all(greaterThanEqual(other, ivec2(0))) && all(lessThan(other, unpackPair(pc.taps)));
+    ivec2 otherP = unpackPair(pc.pass) + other;
+    const uint flags = 0x03000000u; // mask and coverage belong to each copy
+    if (ONLY_PASS == 19 || CLEAR_PAIR) {
+        uint under = inset ? imageLoad(otherColor, otherP).r : 0u;
+        uint z = inset ? imageLoad(otherDepth, other).r : 0u;
+        vec2 otherAt = (vec2(other) + 0.5) / float(pc.n) + vec2(pc.layer);
+        bool same = ((under ^ word) & ~flags) == 0u && z == raw && all(equal(at, otherAt));
+        for (int j = 0; j < (inset && !same ? 2 : 1); ++j) {
+            bool first = j == 0;
+            uint before = first ? word : under;
+            uint lit = compositeWord(first ? at : otherAt, before, first ? raw : z);
+            uint result = compositeDither(lit, before, first ? p : otherP);
+            if (first && result != word) imageStore(color, p, uvec4(result));
+            if (inset && (!first || same)) {
+                if (first && (pc.flags & SAME_DITHER) == 0) result = compositeDither(lit, under, otherP);
+                result = (result & ~flags) | (under & flags);
+                if (result != under) imageStore(otherColor, otherP, uvec4(result));
+            }
+        }
+        return;
+    }
 #endif
     uint lit = compositeWord(at, word, raw);
     uint outWord = compositeDither(lit, word, p);
     if (outWord != word) imageStore(color, p, uvec4(outWord));
 #ifdef PAIR_COMPOSITE
-    ivec2 other = l - pc.layer * pc.n;
-    if (all(greaterThanEqual(other, ivec2(0))) && all(lessThan(other, unpackPair(pc.taps)))) {
-        ivec2 otherP = unpackPair(pc.pass) + other;
+    if (inset) {
         uint under = imageLoad(otherColor, otherP).r;
         uint z = imageLoad(otherDepth, other).r;
         vec2 otherAt = (vec2(other) + 0.5) / float(pc.n) + vec2(pc.layer);
-        uint otherLit = under == word && z == raw && all(equal(at, otherAt)) ? lit : compositeWord(otherAt, under, z);
-        uint over = compositeDither(otherLit, under, otherP);
+        bool same = ((under ^ word) & ~flags) == 0u && z == raw && all(equal(at, otherAt));
+        uint over;
+        if (same) {
+            uint shaded = (pc.flags & SAME_DITHER) != 0 ? outWord : compositeDither(lit, under, otherP);
+            over = (shaded & ~flags) | (under & flags);
+        } else {
+            over = compositeDither(compositeWord(otherAt, under, z), under, otherP);
+        }
         if (over != under) imageStore(otherColor, otherP, uvec4(over));
     }
 #endif
@@ -1775,7 +1805,7 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
         shafts = clamp(shaftLight(at, raw, b), 0.0, 1.0);
         shown = 1.0 - (1.0 - shown) * (1.0 - shafts);
     }
-    if (b >= 0 && block[b + SHAFT_SLOT].z > 0.0 && block[b + SHAFT_SLOT].w > 0.0) {
+    if (!CLEAR_PAIR && b >= 0 && block[b + SHAFT_SLOT].z > 0.0 && block[b + SHAFT_SLOT].w > 0.0) {
         glare = clamp(glareLight(at, b), 0.0, 1.0);
         // The glare keeps the dark end too (xg-rgcf.5.32; measured from above the world map: its wide tail
         // raised the darkest 2% of the picture by 11 points): a dark pixel takes GLARE_DARK_KEEP of it.
@@ -1819,18 +1849,20 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
 const int PARTICLES_MAX = 2048, PARTICLE_EMBERS = 1536; // embers from this index on
 const int PART_SLOT = 8 + MAX_FIGURES + 1 + 2 * 48 + 5;   // after footstep dust's puffs, the range's three, the surfaces' and the light kept (vk.c LIGHT_BLOCK_BYTES)
 const int PART_REC = PART_SLOT + 5, PART_MASK = PART_REC + 3 * PARTICLES_MAX;
-const int PARTICLE_TILES = 64 * 16; // the masks' room (vk.c PARTICLE_TILES)
+const int PARTICLE_TILES = 64 * 16;
+const int MASK_WORDS = PARTICLES_MAX / 32;
+const int PART_SUMMARY = PART_MASK + PARTICLE_TILES * MASK_WORDS / 4; // vec4s, vk_internal.h PARTICLE_MASK_BYTES
 
 // The tiles over the frame: 16 PS1 pixels a side, twice that while the frame
 // would take more than the masks' room (a large world map frame).
 ivec3 particleTiles() {
-    int side = 16;
-    ivec2 n = (pc.work + side - 1) / side;
+    int shift = 4;
+    ivec2 n = (pc.work + 15) >> shift;
     while (n.x * n.y > PARTICLE_TILES) {
-        side *= 2;
-        n = (pc.work + side - 1) / side;
+        shift++;
+        n = (pc.work + (1 << shift) - 1) >> shift;
     }
-    return ivec3(n, side);
+    return ivec3(n, 1 << shift);
 }
 const vec3 DUST_COLOUR = vec3(1.0, 0.95, 0.86), EMBER_COLOUR = vec3(1.0, 0.72, 0.35);
 
@@ -1975,59 +2007,40 @@ void particleRecord(int i) {
     float side = float(grid.z);
     ivec2 lo = clamp(ivec2(floor(clamp(at - reach, vec2(-1.0), vec2(pc.work)) / side)), ivec2(0), tiles - 1);
     ivec2 hi = clamp(ivec2(floor(clamp(at + reach, vec2(-1.0), vec2(pc.work)) / side)), ivec2(0), tiles - 1);
-    uint words0 = uint(b + PART_MASK) * 4u + uint(i >> 5);
+    // Mark the occupied words here, once per particle and tile. A tile
+    // covers 576 workgroups at 12x. Each used to rebuild the same two
+    // words from the entire 2048-bit mask and wait at two barriers.
+    uint w = uint(i) >> 5;
     for (int ty = lo.y; ty <= hi.y; ty++)
-        for (int tx = lo.x; tx <= hi.x; tx++)
-            atomicOr(words[words0 + uint(ty * tiles.x + tx) * uint(PARTICLES_MAX / 32)], 1u << uint(i & 31));
+        for (int tx = lo.x; tx <= hi.x; tx++) {
+            uint tile = uint(ty * tiles.x + tx);
+            atomicOr(words[uint(b + PART_MASK) * 4u + tile * MASK_WORDS + w], 1u << uint(i & 31));
+            atomicOr(words[uint(b + PART_SUMMARY) * 4u + tile * 2u + (w >> 5)], 1u << (w & 31u));
+        }
 }
-
-// Pass 21's groups (8 by 8 pixels of the copy) lie in at most two tiles each
-// way (a tile is 16 PS1 pixels a side or more, the group at most 8): their
-// masks are read once into the group's memory, with which of each one's
-// words hold any particle, so a pixel reads only those, in the same order.
-shared uint partMask[4][PARTICLES_MAX / 32];
-shared uint partWords[4][2];
 
 ivec2 particleTileAt(vec2 at, ivec3 grid) { return clamp(ivec2(floor(at / float(grid.z))), ivec2(0), grid.xy - 1); }
-ivec2 particleGroupTile(ivec3 grid) {
-    return particleTileAt((vec2(gl_WorkGroupID.xy * 8u) + 0.5) / float(pc.n) + vec2(pc.layer), grid);
+// A paired dispatch starts on the wide grid. pc.layer then locates
+// the inset, instead of translating a separate dispatch into that grid.
+vec2 particleLayer() {
+#ifdef PAIR_COMPOSITE
+    return vec2(0.0);
+#else
+    return vec2(pc.layer);
+#endif
 }
-
-void particlesShare() {
-    int b = int(pc.lens.w);
-    ivec3 grid = particleTiles();
-    ivec2 first = particleGroupTile(grid);
-    uint i = gl_LocalInvocationIndex; // PARTICLES_MAX / 32 words a tile: one each
-    if (i < 8u) partWords[i >> 1][i & 1u] = 0u;
-    barrier();
-    for (int k = 0; k < 4; k++) {
-        ivec2 tile = first + ivec2(k & 1, k >> 1);
-        uint m = tile.x < grid.x && tile.y < grid.y
-                     ? words[uint(b + PART_MASK) * 4u + uint(tile.y * grid.x + tile.x) * uint(PARTICLES_MAX / 32) + i]
-                     : 0u;
-        partMask[k][i] = m;
-        if (m != 0u) atomicOr(partWords[k][i >> 5], 1u << (i & 31u));
-    }
-    barrier();
-}
-
-void particlesDraw(ivec2 l) {
-    uint raw = imageLoad(depth, l).r;
-    if (raw == DEPTH_FAR || raw == DEPTH_SHARP) return;
+vec3 particlesAt(vec2 at, uint raw, uint mask, uvec2 activeWords, out vec3 emberLight) {
+    emberLight = vec3(0.0);
+    if (raw == DEPTH_FAR || raw == DEPTH_SHARP) return vec3(0.0);
     float z = abs(depthCode(raw));
     int b = int(pc.lens.w);
-    vec2 at = (vec2(l) + 0.5) / float(pc.n) + vec2(pc.layer);
-    ivec3 grid = particleTiles();
-    ivec2 rel = particleTileAt(at, grid) - particleGroupTile(grid);
-    int k = rel.y * 2 + rel.x;
     float least = 0.6 / float(pc.n);
     vec3 add = vec3(0.0);
-    vec3 emberLight = vec3(0.0);
     for (int half_ = 0; half_ < 2; half_++)
-    for (uint used = partWords[k][half_]; used != 0u; ) {
+    for (uint used = activeWords[half_]; used != 0u; ) {
         int w = half_ * 32 + findLSB(used);
         used &= used - 1u;
-        uint m = partMask[k][w];
+        uint m = words[mask + w];
         while (m != 0u) {
             int i = w * 32 + findLSB(m);
             m &= m - 1u;
@@ -2044,9 +2057,10 @@ void particlesDraw(ivec2 l) {
             if ((pc.flags & HDR_HIGHLIGHTS) != 0 && i >= PARTICLE_EMBERS) emberLight += contribution;
         }
     }
-    if (all(lessThan(add, vec3(0.5 / 255.0)))) return;
-    ivec2 p = pc.origin + l;
-    uint word = imageLoad(color, p).r;
+    return add;
+}
+
+uint particleWord(uint word, ivec2 p, vec3 add, vec3 emberLight) {
     uint upper = word & 0xFF000000u;
     if ((pc.flags & HDR_HIGHLIGHTS) != 0) {
         uint emission = hdrEmission(2.0 * hdrPeak(emberLight));
@@ -2056,13 +2070,48 @@ void particlesDraw(ivec2 l) {
     shown = clamp(shown + add * (1.0 - 0.5 * shown), 0.0, 1.0);
     uvec3 o = uvec3(shown * 255.0 + 0.5);
     uint packed = o.r | o.g << 8 | o.b << 16;
-    if ((packed | upper) == word) return;
-    if (packed == (word & 0xFFFFFFu)) {
-        imageStore(color, p, uvec4(packed | upper));
-        return;
-    }
+    if (packed == (word & 0xFFFFFFu)) return packed | upper;
     o = sceneColorMode(o, p, pc.n, pc.color, pc.ditherOrigin);
-    imageStore(color, p, uvec4(upper | o.r | o.g << 8 | o.b << 16));
+    return upper | o.r | o.g << 8 | o.b << 16;
+}
+
+void particlesDraw(ivec2 l) {
+    vec2 at = (vec2(l) + 0.5) / float(pc.n) + particleLayer();
+    int b = int(pc.lens.w);
+    ivec3 grid = particleTiles();
+    ivec2 t = particleTileAt(at, grid);
+    uint tile = uint(t.y * grid.x + t.x);
+    uint summary = uint(b + PART_SUMMARY) * 4u + tile * 2u;
+    uint mask = uint(b + PART_MASK) * 4u + tile * MASK_WORDS;
+    uvec2 activeWords = uvec2(words[summary], words[summary + 1u]);
+    if ((activeWords.x | activeWords.y) == 0u) return;
+    uint raw = imageLoad(depth, l).r;
+    vec3 embers;
+    vec3 add = particlesAt(at, raw, mask, activeWords, embers);
+    const vec3 threshold = vec3(0.5 / 255.0);
+    if (any(greaterThanEqual(add, threshold))) {
+        ivec2 p = pc.origin + l;
+        uint word = imageLoad(color, p).r;
+        uint result = particleWord(word, p, add, embers);
+        if (result != word) imageStore(color, p, uvec4(result));
+    }
+#ifdef PAIR_COMPOSITE
+    // Both pixel centres lie inside the same native tile. At non-power-of-two
+    // scales the inset can round differently within that tile. Re-evaluate
+    // its particles at the original coordinates whenever either input differs.
+    ivec2 other = l - pc.layer * pc.n;
+    if (all(greaterThanEqual(other, ivec2(0))) && all(lessThan(other, unpackPair(pc.taps)))) {
+        uint z = imageLoad(otherDepth, other).r;
+        vec2 otherAt = (vec2(other) + 0.5) / float(pc.n) + vec2(pc.layer);
+        if (z != raw || any(notEqual(at, otherAt))) add = particlesAt(otherAt, z, mask, activeWords, embers);
+        if (any(greaterThanEqual(add, threshold))) {
+            ivec2 p = unpackPair(pc.pass) + other;
+            uint word = imageLoad(otherColor, p).r;
+            uint result = particleWord(word, p, add, embers);
+            if (result != word) imageStore(otherColor, p, uvec4(result));
+        }
+    }
+#endif
 }
 
 // Pass 26: the ends of the picture's range, for the host to keep them (scene.c sceneRangeMeasured).
@@ -2225,8 +2274,13 @@ void film(ivec2 l) {
 void main() {
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
 #ifdef PAIR_COMPOSITE
+    if (ONLY_PASS == 21) {
+        if (t.x < pc.size.x && t.y < pc.size.y) particlesDraw(t);
+        return;
+    }
     int b = int(pc.lens.w);
     if (b >= 0 && block[b + DUST_SLOT].x > 0.0) dustShare();
+    t.x = pairColumn(t.x);
     if (t.x < pc.size.x && t.y < pc.size.y) composite(t);
 #else
     int pass = ONLY_PASS >= 0 ? ONLY_PASS : pc.pass;
@@ -2240,7 +2294,6 @@ void main() {
         return;
     }
     if (pass == 21) {
-        particlesShare(); // every invocation of the group (barriers), then the pixels of the copy
         if (t.x < pc.size.x && t.y < pc.size.y) particlesDraw(t);
         return;
     }

@@ -170,6 +170,165 @@ int main(int argc, char** argv) {
     CHECK(cdSetupFindImages(dir, found, 8) == 0);
     CHECK(cdSetupSkipped(&skip, &more) == 0 && more == 0);
 
+    /* The list keeps at most CD_SETUP_SKIP_MAX and counts the rest in `more`: root/many/skipNN.img, two more
+     * zero-filled raw-length images (not a disc) than the list holds; a search of a clean folder after it resets
+     * `more` to 0. */
+    enum { MANY = CD_SETUP_SKIP_MAX + 2 };
+    snprintf(dir, sizeof dir, "%s/many", root); CHECK(SDL_CreateDirectory(dir));
+    memset(image, 0, sizeof image);
+    for (int i = 0; i < MANY; i++) {
+        snprintf(path, sizeof path, "%s/many/skip%02d.img", root, i); CHECK(save(path, sizeof image));
+    }
+    more = -1;
+    CHECK(cdSetupFindImages(dir, found, 8) == 0);
+    skips = cdSetupSkipped(&skip, &more);
+    CHECK(skips == CD_SETUP_SKIP_MAX && more == MANY - CD_SETUP_SKIP_MAX && skip != NULL);
+    int listed = 0;
+    for (int i = 0; skip && i < skips; i++)
+        if (strstr(skip[i].path, "/many/skip") && skip[i].kind == CD_REFUSED_FOREIGN) listed++;
+    CHECK(listed == CD_SETUP_SKIP_MAX);
+    snprintf(dir, sizeof dir, "%s/empty", root);
+    CHECK(cdSetupFindImages(dir, found, 8) == 0);
+    more = -1;
+    CHECK(cdSetupSkipped(&skip, &more) == 0 && more == 0);
+    for (int i = 0; i < MANY; i++) {
+        snprintf(path, sizeof path, "%s/many/skip%02d.img", root, i); CHECK(SDL_RemovePath(path));
+    }
+    snprintf(dir, sizeof dir, "%s/many", root); CHECK(SDL_RemovePath(dir));
+
+    /* A cooked Xenogears .iso (each raw sector's 2048 bytes of user data, one after another: CD001 at sector 16,
+     * the identity at sector 23) the search left out is listed as cooked in a folder without sheets:
+     * root/cooking/cooked/disc.iso, cut after sector 23 (no SYSTEM.CNF, no file table: refused; a whole one is a disc the
+     * reader takes). */
+    static uint8_t cooked[80 * 2048];
+    fixture(1, 0);
+    for (int i = 0; i < 80; i++) memcpy(cooked + i * 2048, sector(i), 2048);
+    /* (two levels below root: the discovery near root/empty below must not find good.cue) */
+    snprintf(dir, sizeof dir, "%s/cooking/cooked", root); CHECK(SDL_CreateDirectory(dir));
+    snprintf(dir, sizeof dir, "%s/cooking/cookedcue", root); CHECK(SDL_CreateDirectory(dir));
+    /* root/cooking/cookedcue/{good.cue + good.bin (a raw disc), disc.iso (cooked), cooked.cue naming disc.iso} */
+    snprintf(path, sizeof path, "%s/cooking/cookedcue/good.bin", root); CHECK(save(path, sizeof image));
+    snprintf(path, sizeof path, "%s/cooking/cookedcue/good.cue", root);
+    CHECK(text(path, "FILE \"good.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n"));
+    snprintf(path, sizeof path, "%s/cooking/cookedcue/cooked.cue", root);
+    CHECK(text(path, "FILE \"disc.iso\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n"));
+    memcpy(image, cooked, sizeof cooked);
+    CdImageInfo refused;
+    char refusedWhy[256];
+    snprintf(path, sizeof path, "%s/cooking/cooked/disc.iso", root); CHECK(save(path, 24 * 2048));
+    CHECK(!cdVerifyImage(path, &refused, refusedWhy, sizeof refusedWhy) && cdRefusedImageKind(path) == CD_REFUSED_COOKED);
+    snprintf(path, sizeof path, "%s/cooking/cookedcue/disc.iso", root); CHECK(save(path, sizeof cooked));
+    CHECK(cdRefusedImageKind(path) == CD_REFUSED_COOKED); /* (the image is one the verifier calls cooked) */
+    snprintf(path, sizeof path, "%s/cooking/cookedcue/cooked.cue", root);
+    CHECK(!cdVerifyImage(path, &refused, refusedWhy, sizeof refusedWhy) && cdRefusedImageKind(path) == CD_REFUSED_COOKED);
+    snprintf(dir, sizeof dir, "%s/cooking/cooked", root);
+    CHECK(cdSetupFindImages(dir, found, 8) == 0);
+    skips = cdSetupSkipped(&skip, &more);
+    CHECK(skips == 1 && more == 0 && skip != NULL);
+    int cookedIso = 0;
+    for (int i = 0; skip && i < skips; i++)
+        if (strstr(skip[i].path, "cooked/disc.iso")) cookedIso += skip[i].kind == CD_REFUSED_COOKED ? 1 : 100;
+    CHECK(cookedIso == 1); /* once, as cooked */
+    /* Beside a cue sheet the search takes sheets alone: the valid one is found, and neither the .iso nor the sheet
+     * naming it (refused, cooked) is listed. */
+    snprintf(dir, sizeof dir, "%s/cooking/cookedcue", root);
+    CHECK(cdSetupFindImages(dir, found, 8) == 1 && strstr(found[0].path, "cookedcue/good.cue"));
+    skips = cdSetupSkipped(&skip, &more);
+    int besideIso = 0, besideCue = 0;
+    for (int i = 0; skip && i < skips; i++) {
+        if (strstr(skip[i].path, "cookedcue/disc.iso")) besideIso++;
+        if (strstr(skip[i].path, "cookedcue/cooked.cue")) besideCue++;
+    }
+    CHECK(skips == 0 && more == 0 && besideIso == 0 && besideCue == 0);
+
+    /* A .chd or .pbp its reader refused is listed as other, with the reader's reason, in a folder without sheets
+     * and beside a cue sheet alike: root/containers/sheetless/bad.chd and root/containers/withcue/{good.cue +
+     * good.bin (a raw disc), bad.pbp}, the bad ones zero-filled (no container magic: one disc, refused). */
+    snprintf(dir, sizeof dir, "%s/containers/sheetless", root); CHECK(SDL_CreateDirectory(dir));
+    snprintf(dir, sizeof dir, "%s/containers/withcue", root); CHECK(SDL_CreateDirectory(dir));
+    fixture(1, 0);
+    snprintf(path, sizeof path, "%s/containers/withcue/good.bin", root); CHECK(save(path, sizeof image));
+    snprintf(path, sizeof path, "%s/containers/withcue/good.cue", root);
+    CHECK(text(path, "FILE \"good.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n"));
+    memset(image, 0, sizeof image);
+    snprintf(path, sizeof path, "%s/containers/sheetless/bad.chd", root); CHECK(save(path, 4096));
+    snprintf(path, sizeof path, "%s/containers/withcue/bad.pbp", root); CHECK(save(path, 4096));
+    snprintf(dir, sizeof dir, "%s/containers/sheetless", root);
+    more = -1;
+    CHECK(cdSetupFindImages(dir, found, 8) == 0);
+    skips = cdSetupSkipped(&skip, &more);
+    CHECK(skips == 1 && more == 0 && skip != NULL);
+    int badChd = 0;
+    for (int i = 0; skip && i < skips; i++)
+        if (strstr(skip[i].path, "sheetless/bad.chd"))
+            badChd += skip[i].kind == CD_REFUSED_OTHER && skip[i].why[0] != 0 ? 1 : 100;
+    CHECK(badChd == 1); /* once, as other, with a reason */
+    snprintf(dir, sizeof dir, "%s/containers/withcue", root);
+    more = -1;
+    CHECK(cdSetupFindImages(dir, found, 8) == 1 && strstr(found[0].path, "withcue/good.cue"));
+    skips = cdSetupSkipped(&skip, &more);
+    CHECK(skips == 1 && more == 0 && skip != NULL);
+    int badPbp = 0;
+    for (int i = 0; skip && i < skips; i++)
+        if (strstr(skip[i].path, "withcue/bad.pbp"))
+            badPbp += skip[i].kind == CD_REFUSED_OTHER && skip[i].why[0] != 0 ? 1 : 100;
+    CHECK(badPbp == 1); /* once, as other, with a reason, while the sheet beside it is found */
+
+    /* The search opens at most SEARCH_FOLDERS (400) folders: root/capped/{a/dNNN (250 empty folders), b/dNNN (160
+     * empty folders), z/z.bin (a valid US Disc 1)}. A folder lists at most 256 names, so the empty ones are split
+     * between a and b. In name order (any case) the search opens root/capped (1), a (2), a's 250 (3-252), b (253),
+     * b's 160 (254-413), then z would be the 414th: past 400, so z.bin is not found. 414 folders in all, under 1000,
+     * so a cap raised to 1000 (or none) finds it. Depth: capped 3, a/b/z 2, dNNN 1. The control, root/capctl/{a, b
+     * (empty), z/z.bin}, is the same image one level down beside few folders: found. */
+    enum { CAP_A = 250, CAP_B = 160 };
+    snprintf(dir, sizeof dir, "%s/capped/z", root); CHECK(SDL_CreateDirectory(dir));
+    snprintf(dir, sizeof dir, "%s/capctl/a", root); CHECK(SDL_CreateDirectory(dir));
+    snprintf(dir, sizeof dir, "%s/capctl/b", root); CHECK(SDL_CreateDirectory(dir));
+    snprintf(dir, sizeof dir, "%s/capctl/z", root); CHECK(SDL_CreateDirectory(dir));
+    for (int i = 0; i < CAP_A + CAP_B; i++) {
+        snprintf(dir, sizeof dir, "%s/capped/%s/d%03d", root, i < CAP_A ? "a" : "b", i < CAP_A ? i : i - CAP_A);
+        CHECK(SDL_CreateDirectory(dir));
+    }
+    fixture(1, 0);
+    snprintf(path, sizeof path, "%s/capped/z/z.bin", root); CHECK(save(path, sizeof image));
+    snprintf(path, sizeof path, "%s/capctl/z/z.bin", root); CHECK(save(path, sizeof image));
+    snprintf(dir, sizeof dir, "%s/capped", root);
+    CHECK(cdSetupFindImages(dir, found, 8) == 0); /* z is the 414th folder: not opened */
+    snprintf(dir, sizeof dir, "%s/capctl", root);
+    CHECK(cdSetupFindImages(dir, found, 8) == 1 && strstr(found[0].path, "capctl/z/z.bin"));
+    snprintf(path, sizeof path, "%s/capped/z/z.bin", root); CHECK(SDL_RemovePath(path));
+    snprintf(path, sizeof path, "%s/capctl/z/z.bin", root); CHECK(SDL_RemovePath(path));
+    for (int i = 0; i < CAP_A + CAP_B; i++) {
+        snprintf(dir, sizeof dir, "%s/capped/%s/d%03d", root, i < CAP_A ? "a" : "b", i < CAP_A ? i : i - CAP_A);
+        CHECK(SDL_RemovePath(dir));
+    }
+    const char* capDirs[] = {"capped/a", "capped/b", "capped/z", "capped", "capctl/a", "capctl/b", "capctl/z", "capctl"};
+    for (size_t i = 0; i < sizeof capDirs / sizeof capDirs[0]; i++) {
+        snprintf(dir, sizeof dir, "%s/%s", root, capDirs[i]); CHECK(SDL_RemovePath(dir));
+    }
+
+    /* Hidden names (a leading dot) are left out of the search, files and folders alike: root/hidden/{visible.bin
+     * (a valid US Disc 1), .hidden.bin (a valid US Disc 2), .cache/{c.cue + c.bin} (a valid JP Disc 1)}. Only
+     * visible.bin is found. Removed afterwards: root's folders are searched by the discovery below. */
+    snprintf(dir, sizeof dir, "%s/hidden/.cache", root); CHECK(SDL_CreateDirectory(dir));
+    fixture(1, 0);
+    snprintf(path, sizeof path, "%s/hidden/visible.bin", root); CHECK(save(path, sizeof image));
+    fixture(2, 0);
+    snprintf(path, sizeof path, "%s/hidden/.hidden.bin", root); CHECK(save(path, sizeof image));
+    fixture(1, 1);
+    snprintf(path, sizeof path, "%s/hidden/.cache/c.bin", root); CHECK(save(path, sizeof image));
+    snprintf(path, sizeof path, "%s/hidden/.cache/c.cue", root);
+    CHECK(text(path, "FILE \"c.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n"));
+    snprintf(dir, sizeof dir, "%s/hidden", root);
+    int hiddenFound = cdSetupFindImages(dir, found, 8);
+    CHECK(hiddenFound == 1);
+    CHECK(hiddenFound >= 1 && strstr(found[0].path, "hidden/visible.bin") != NULL);
+    const char* hiddenPaths[] = {"hidden/.cache/c.cue", "hidden/.cache/c.bin", "hidden/.cache", "hidden/.hidden.bin",
+                                 "hidden/visible.bin", "hidden"};
+    for (size_t i = 0; i < sizeof hiddenPaths / sizeof hiddenPaths[0]; i++) {
+        snprintf(path, sizeof path, "%s/%s", root, hiddenPaths[i]); CHECK(SDL_RemovePath(path));
+    }
+
     /* Discovery near a path: its folder, the one above it, the folders in them. */
     snprintf(path, sizeof path, "%s/images/us1/gone.cue", root);
     const char* near[] = {path};

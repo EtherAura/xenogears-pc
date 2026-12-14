@@ -99,6 +99,57 @@ int main(void) {
     CHECK(copyAndCheck(large, 10, &pieces) == 0);
     CHECK(parCopyHelpers() == helpers);
     parCopyShutdown();
+
+    /* parCopyLimit: clamped to 0..PARCOPY_HELPERS, and taken from the next
+     * start of the helpers on. Every start and shutdown here is on this
+     * thread (parCopy starts them, parCopyShutdown joins them), so no helper
+     * runs when a limit is expected to take effect. */
+    int spare = cores - 1 > 0 ? cores - 1 : 0;
+#define WANT(n) ((n) < spare ? (n) : spare)
+    CHECK(helpers == WANT(PARCOPY_HELPERS));
+
+    /* 0: the caller alone, on every large call. */
+    parCopyLimit(0);
+    for (int i = 0; i < 2; i++) {
+        CHECK(copyAndCheck(large, 10, &pieces) == 0);
+        CHECK(parCopyHelpers() == 0);
+        parCopyLast(&byCaller, &byHelpers);
+        CHECK(byHelpers == 0);
+        CHECK(byCaller == 10); /* (one per job: no pieces without helpers) */
+    }
+    parCopyShutdown();
+
+    /* Below 0 acts as 0. */
+    parCopyLimit(-3);
+    CHECK(copyAndCheck(large, 10, &pieces) == 0);
+    CHECK(parCopyHelpers() == 0);
+    parCopyLast(&byCaller, &byHelpers);
+    CHECK(byHelpers == 0);
+    parCopyShutdown();
+
+    /* Above PARCOPY_HELPERS acts as PARCOPY_HELPERS (pool.thread[] holds no more). */
+    parCopyLimit(99);
+    CHECK(copyAndCheck(large, 10, &pieces) == 0);
+    CHECK(parCopyHelpers() == WANT(PARCOPY_HELPERS));
+
+    /* A new limit leaves the helpers already running until the next shutdown. */
+    parCopyLimit(1);
+    CHECK(copyAndCheck(large, 10, &pieces) == 0);
+    CHECK(parCopyHelpers() == WANT(PARCOPY_HELPERS));
+    parCopyLast(&byCaller, &byHelpers);
+    if (parCopyHelpers() > 0) CHECK(byCaller + byHelpers == pieces);
+    parCopyShutdown();
+    CHECK(parCopyHelpers() == 0);
+    CHECK(copyAndCheck(large, 10, &pieces) == 0);
+    CHECK(parCopyHelpers() == WANT(1));
+    parCopyLast(&byCaller, &byHelpers);
+    if (parCopyHelpers() > 0) CHECK(byCaller + byHelpers == pieces);
+    parCopyShutdown();
+#undef WANT
+
+    /* The default back, as the rest of the port expects it. */
+    parCopyLimit(PARCOPY_HELPERS);
+    CHECK(parCopyHelpers() == 0);
     printf("parcopytest: %d checks passed (%d helper%s on %d cores)\n", checks, helpers, helpers == 1 ? "" : "s", cores);
     return 0;
 }

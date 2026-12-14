@@ -16,8 +16,11 @@
  * reaches its loop top less often than the vblanks come. Otherwise the game
  * thread's backtrace is taken there and counted by its frames: each distinct
  * wait is one entry, with how often it was seen and the longest stretch
- * without a safe point it was part of. A stretch longer than SAFE_WAIT is one
- * a slot save would have missed.
+ * without a safe point it was part of. A stretch is measured in vblanks since
+ * the last safe point (before the first one, since the first park); one longer
+ * than SAFE_WAIT is one a slot save would have missed, counted once, at the
+ * park where it passes SAFE_WAIT (parks may come every few vblanks, so that is
+ * the crossing, not one exact length).
  *
  * The report (sorted by vblanks seen, symbols by stall.c stallNameOf) is
  * rewritten every DUMP_VBLANKS and at exit. XG_SAFE_AUDIT=- or 1: stderr.
@@ -62,8 +65,9 @@ typedef struct {
 static struct {
     int state; /* 0 not read, 1 on, -1 off */
     char path[1024];
-    uint32_t lastSafe, run;
-    int haveSafe;
+    uint32_t lastSafe, run; /* run: vblanks since the last safe point, or since the first park before any */
+    uint32_t firstPark;
+    int haveSafe, parked;
     uint64_t vblanks, covered, uncovered, stretches, longest;
     uint32_t sinceDump;
     Entry e[ENTRIES];
@@ -122,6 +126,10 @@ static Entry* find(void* const* frames, int n) {
 void safeAuditVBlank(void) {
     if (!on()) return;
     uint32_t now = hwVSyncCount();
+    if (!au.parked) {
+        au.parked = 1;
+        au.firstPark = now;
+    }
     au.vblanks++;
     if (++au.sinceDump >= DUMP_VBLANKS) {
         au.sinceDump = 0;
@@ -133,8 +141,11 @@ void safeAuditVBlank(void) {
         return;
     }
     au.uncovered++;
-    au.run = au.haveSafe ? now - au.lastSafe : au.run + 1;
-    if (au.run == SAFE_WAIT + 1) au.stretches++;
+    uint32_t before = au.run;
+    au.run = now - (au.haveSafe ? au.lastSafe : au.firstPark);
+    /* Parks come every vblank or every few: the run can step over SAFE_WAIT + 1. */
+    int crossed = before <= SAFE_WAIT && au.run > SAFE_WAIT;
+    if (crossed) au.stretches++;
     if (au.run > au.longest) au.longest = au.run;
     void* frames[KEY_FRAMES + SKIP_FRAMES];
     int n = backtrace(frames, KEY_FRAMES + SKIP_FRAMES) - SKIP_FRAMES;
@@ -143,7 +154,7 @@ void safeAuditVBlank(void) {
     if (e == NULL) return;
     e->seen++;
     if (au.run > e->longest) e->longest = au.run;
-    if (au.run == SAFE_WAIT + 1) e->missed++;
+    if (crossed) e->missed++;
 }
 
 static int bySeen(const void* a, const void* b) {

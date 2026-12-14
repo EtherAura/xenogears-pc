@@ -70,6 +70,9 @@ static void put32(uint8_t* p, uint32_t v) {
 #define SHIFT 0x1000000ull /* B is linked 16 MiB above A, as build/pc/schema2 is */
 #define PAIR_HASH 0x1234abcdu
 
+/* The schema's "unions" object (none but in noMemberUnionChecks and selectedUnionChecks). */
+static const char* schemaUnions = "{}";
+
 /* The schema of layout A (shift 0) or B (shift SHIFT, layoutB). A has "gone", B "fresh" in its place.
  * Another shift moves every address by it (modulo 2^64): the same layout linked elsewhere. */
 static char* schemaText(uint64_t shift, int layoutB) {
@@ -125,14 +128,14 @@ static char* schemaText(uint64_t shift, int layoutB) {
         " \"regions\": {\"heapArena\": [%llu, %llu], \"gameStack\": [%llu, %llu], \"pcScratchpad\": [%llu, %llu]},"
         " \"parts\": {\"hw\": \"system/hw.c\"},"
         " \"heap_types\": {\"%08x\": {\"name\": \"Pair\", \"spec\": {\"tid\": \"10\"}}},"
-        " \"counted\": {}, \"unions\": {}}",
+        " \"counted\": {}, \"unions\": %s}",
         layoutB ? "fresh" : "gone", (unsigned long long)(0x1048 + shift), layoutB ? "2147549296" : "2147549256",
         (unsigned long long)(0x1058 + shift), (unsigned long long)(0x1060 + shift),
         (unsigned long long)(0x5000 + shift), (unsigned long long)(0x400000 + shift), (unsigned long long)(0x400000 + shift),
         (unsigned long long)(0x2000 + shift), (unsigned long long)(0x2000 + shift), (unsigned long long)(0x2100 + shift),
         (unsigned long long)(0x1000 + shift), (unsigned long long)(0x1100 + shift), (unsigned long long)(0x10000 + shift),
         (unsigned long long)(0x10100 + shift), (unsigned long long)(0x20000 + shift), (unsigned long long)(0x21000 + shift),
-        (unsigned long long)(0x30000 + shift), (unsigned long long)(0x30400 + shift), PAIR_HASH);
+        (unsigned long long)(0x30000 + shift), (unsigned long long)(0x30400 + shift), PAIR_HASH, schemaUnions);
     return out;
 }
 
@@ -298,6 +301,183 @@ static void stringChecks(void) {
           "consecutive NULs do not index the empty string");
     stateRoStringsFree(ro);
 }
+
+/* A writer schema whose union entry names no member (only "name" is required): Pair converts as a
+ * struct with no union member, its fields carried as without the entry. */
+static void noMemberUnionChecks(void) {
+    char err[300];
+    schemaUnions = "{\"10\": {\"name\": \"Pair\", \"selector\": \"m0_a\", \"views\": [\"x\"]}}";
+    char* ta = schemaText(0, 0);
+    schemaUnions = "{}";
+    char* tb = schemaText(SHIFT, 1);
+    StateSchema* sa = stateSchemaParse(ta, strlen(ta), err, sizeof err);
+    StateSchema* sb = stateSchemaParse(tb, strlen(tb), err, sizeof err);
+    free(ta);
+    free(tb);
+    check(sa && sb, "a union entry without a member parses");
+    if (!sa || !sb) {
+        printf("  %s\n", err);
+        stateSchemaFree(sa);
+        stateSchemaFree(sb);
+        return;
+    }
+    uint8_t ro[0x100 + 4096] = {0};
+    memcpy(ro, "hello", 6);
+    StateRoSegment segA = {0x2000, 0x2100, ro, sizeof ro}, segB = {0x2000 + SHIFT, 0x2100 + SHIFT, ro, sizeof ro};
+    StateRoStrings* stra = stateRoStringsNew(&segA, 1);
+    StateRoStrings* strb = stateRoStringsNew(&segB, 1);
+    Bytes a = {0}, t = {0}, want = {0};
+    stateBody(&a, 0, 5);
+    stateBody(&t, 1, 0);
+    expectedBody(&want, 1);
+    StateConvertSide wa = {a.p, a.n, sa, stateRoStrings(stra)};
+    StateConvertSide wb = {t.p, t.n, sb, stateRoStrings(strb)};
+    StateConvertResult r;
+    int ok = stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+    check(ok, "a conversion whose writer has a union entry without a member");
+    if (!ok) printf("  %s\n", err);
+    check(ok && r.size == want.n && memcmp(r.body, want.p, want.n) == 0,
+          "a union entry without a member: Pair's fields (the variable's and the heap's) carried as without it");
+    stateConvertResultFree(&r);
+    free(a.p);
+    free(t.p);
+    free(want.p);
+    stateRoStringsFree(stra);
+    stateRoStringsFree(strb);
+    stateSchemaFree(sa);
+    stateSchemaFree(sb);
+}
+
+/* text with what inserted after the first at (text freed); NULL where at is not in it. */
+static char* insertAfter(char* text, const char* at, const char* what) {
+    char* p = strstr(text, at);
+    char* out = p ? malloc(strlen(text) + strlen(what) + 1) : NULL;
+    if (out) {
+        size_t head = (size_t)(p - text) + strlen(at);
+        memcpy(out, text, head);
+        strcpy(out + head, what);
+        strcat(out, text + head);
+    }
+    free(text);
+    return out;
+}
+
+/* A union member picked by its selector (PC_STATE_UNION): the variable "tagged" (main.data + 0xA0), a struct
+ * Tagged of a selector "kind" and a member "u", a union TagU of the views x (an s32) and y (a TagY: lo, hi).
+ * The two layouts differ: A has kind at 0, u at 8, TagY's lo at 0 and hi at 4; B has u at 0, kind at 8, TagY's
+ * hi at 0 and lo at 4. Converted with kind 1 (y, the view the selector names) and with kind 5 (no view). */
+#define TAGGED_OFF 0xA0
+static void selectedUnionChecks(void) {
+    static const char typesA[] =
+        "\"110\": {\"k\": \"struct\", \"size\": 16, \"name\": \"Tagged\", \"owner\": \"port\", \"fields\": ["
+        "  {\"name\": \"kind\", \"off\": 0, \"type\": \"20\", \"retail\": null},"
+        "  {\"name\": \"u\", \"off\": 8, \"type\": \"111\", \"retail\": null}]},"
+        " \"111\": {\"k\": \"union\", \"size\": 8, \"name\": \"TagU\", \"owner\": \"port\", \"fields\": ["
+        "  {\"name\": \"x\", \"off\": 0, \"type\": \"20\", \"retail\": null},"
+        "  {\"name\": \"y\", \"off\": 0, \"type\": \"112\", \"retail\": null}]},"
+        " \"112\": {\"k\": \"struct\", \"size\": 8, \"name\": \"TagY\", \"owner\": \"port\", \"fields\": ["
+        "  {\"name\": \"lo\", \"off\": 0, \"type\": \"20\", \"retail\": null},"
+        "  {\"name\": \"hi\", \"off\": 4, \"type\": \"20\", \"retail\": null}]}, ";
+    static const char typesB[] =
+        "\"110\": {\"k\": \"struct\", \"size\": 16, \"name\": \"Tagged\", \"owner\": \"port\", \"fields\": ["
+        "  {\"name\": \"u\", \"off\": 0, \"type\": \"111\", \"retail\": null},"
+        "  {\"name\": \"kind\", \"off\": 8, \"type\": \"20\", \"retail\": null}]},"
+        " \"111\": {\"k\": \"union\", \"size\": 8, \"name\": \"TagU\", \"owner\": \"port\", \"fields\": ["
+        "  {\"name\": \"x\", \"off\": 0, \"type\": \"20\", \"retail\": null},"
+        "  {\"name\": \"y\", \"off\": 0, \"type\": \"112\", \"retail\": null}]},"
+        " \"112\": {\"k\": \"struct\", \"size\": 8, \"name\": \"TagY\", \"owner\": \"port\", \"fields\": ["
+        "  {\"name\": \"hi\", \"off\": 0, \"type\": \"20\", \"retail\": null},"
+        "  {\"name\": \"lo\", \"off\": 4, \"type\": \"20\", \"retail\": null}]}, ";
+    char err[300], varA[256], varB[256];
+    snprintf(varA, sizeof varA,
+             "{\"name\": \"tagged\", \"addr\": %llu, \"size\": 16, \"module\": \"main\", \"section\": \"data\","
+             " \"retail\": null, \"platform\": null, \"tid\": \"110\"}, ",
+             (unsigned long long)(0x1000 + TAGGED_OFF));
+    snprintf(varB, sizeof varB,
+             "{\"name\": \"tagged\", \"addr\": %llu, \"size\": 16, \"module\": \"main\", \"section\": \"data\","
+             " \"retail\": null, \"platform\": null, \"tid\": \"110\"}, ",
+             (unsigned long long)(0x1000 + SHIFT + TAGGED_OFF));
+    schemaUnions = "{\"110\": {\"name\": \"Tagged\", \"selector\": \"kind\", \"member\": \"u\", \"views\": [\"x\", \"y\"]}}";
+    char* ta = insertAfter(insertAfter(schemaText(0, 0), "\"types\": {", typesA), "\"variables\": [", varA);
+    char* tb = insertAfter(insertAfter(schemaText(SHIFT, 1), "\"types\": {", typesB), "\"variables\": [", varB);
+    schemaUnions = "{}";
+    StateSchema* sa = ta ? stateSchemaParse(ta, strlen(ta), err, sizeof err) : NULL;
+    StateSchema* sb = tb ? stateSchemaParse(tb, strlen(tb), err, sizeof err) : NULL;
+    int spliced = ta && tb;
+    free(ta);
+    free(tb);
+    check(sa && sb, "selected union: the two layouts' schemas parse");
+    if (!sa || !sb) {
+        printf("  %s\n", spliced ? err : "schema text not found");
+        stateSchemaFree(sa);
+        stateSchemaFree(sb);
+        return;
+    }
+    uint8_t ro[0x100 + 4096] = {0};
+    memcpy(ro, "hello", 6);
+    StateRoSegment segA = {0x2000, 0x2100, ro, sizeof ro}, segB = {0x2000 + SHIFT, 0x2100 + SHIFT, ro, sizeof ro};
+    StateRoStrings* stra = stateRoStringsNew(&segA, 1);
+    StateRoStrings* strb = stateRoStringsNew(&segB, 1);
+    for (int inRange = 1; inRange >= 0; inRange--) {
+        uint32_t kind = inRange ? 1 : 5;
+        Bytes a = {0}, t = {0};
+        stateBody(&a, 0, 5);
+        stateBody(&t, 1, 0);
+        /* the writer's tagged (layout A): kind, then u as y: lo 0x11111111, hi 0x22222222 */
+        int found = a.n > 18 + 0x100 && a.p[0] == 13 && memcmp(a.p + 1, "mem.main.data", 13) == 0;
+        if (found) {
+            put32(a.p + 18 + TAGGED_OFF + 0, kind);
+            put32(a.p + 18 + TAGGED_OFF + 8, 0x11111111u);
+            put32(a.p + 18 + TAGGED_OFF + 12, 0x22222222u);
+        }
+        StateConvertSide wa = {a.p, a.n, sa, stateRoStrings(stra)};
+        StateConvertSide wb = {t.p, t.n, sb, stateRoStrings(strb)};
+        StateConvertResult r;
+        int ok = found && stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+        check(ok, inRange ? "selected union: converts with the selector on view 1"
+                          : "selected union: converts with the selector out of range");
+        if (!ok) {
+            printf("  %s\n", found ? err : "writer's data chunk not found");
+            free(a.p);
+            free(t.p);
+            continue;
+        }
+        const uint8_t* data = NULL;
+        for (size_t i = 0; i + 18 + 0x100 <= r.size; i++) {
+            if (r.body[i] == 13 && memcmp(r.body + i + 1, "mem.main.data", 13) == 0) {
+                data = r.body + i + 18;
+                break;
+            }
+        }
+        /* the reader's tagged (layout B): u's y with hi at 0 and lo at 4, kind at 8 */
+        uint8_t want[12];
+        put32(want + 0, 0x22222222u);
+        put32(want + 4, 0x11111111u);
+        put32(want + 8, kind);
+        int64_t everyView = warningCount(r.encodeWarnings, r.encodeWarningCount, "union TagU encoded through every view");
+        if (inRange) {
+            check(data && memcmp(data + TAGGED_OFF, want, sizeof want) == 0,
+                  "selected union: the selector's view (y) arrives at the reader's offsets of its fields, the selector "
+                  "at the reader's");
+            check(everyView == 0 &&
+                      warningCount(r.decodeWarnings, r.decodeWarningCount, "union view not in this build (bytes kept)") == 0,
+                  "selected union: a selector in range encodes only its view, unwarned");
+        } else {
+            check(data && memcmp(data + TAGGED_OFF, want, sizeof want) == 0,
+                  "selected union: a selector out of range carries the member's bytes through every view (y, the most "
+                  "typed, last) to the reader's offsets");
+            check(everyView == 1, "selected union: a selector out of range warns once that the union went through every view");
+        }
+        stateConvertResultFree(&r);
+        free(a.p);
+        free(t.p);
+    }
+    stateRoStringsFree(stra);
+    stateRoStringsFree(strb);
+    stateSchemaFree(sa);
+    stateSchemaFree(sb);
+}
+#undef TAGGED_OFF
 
 static void convertChecks(void) {
     char err[300];
@@ -1128,6 +1308,8 @@ int main(int argc, char** argv) {
         return convertFiles(argc, argv);
     }
     convertChecks();
+    noMemberUnionChecks();
+    selectedUnionChecks();
     stringChecks();
     rulesChecks();
     repeatedChunkChecks();

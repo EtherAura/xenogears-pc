@@ -47,10 +47,12 @@ void workersShutdown(void) {
 
 static void poolStart(void) {
     if (pool.count > 0) return;
-    int helpers = WORKERS_HELPERS;
-    helpers = (int)envInt("XG_WORKERS", helpers);
-    if (helpers < 0) helpers = 0;
-    if (helpers > WORKERS_MAX - 1) helpers = WORKERS_MAX - 1;
+    /* Clamped as read (a long), before the cast: a value past int's range
+     * gives the most helpers, not what its low bits say. */
+    long asked = envInt("XG_WORKERS", WORKERS_HELPERS);
+    if (asked < 0) asked = 0;
+    if (asked > WORKERS_MAX - 1) asked = WORKERS_MAX - 1;
+    int helpers = (int)asked;
     pool.count = 1;
     for (int i = 1; i <= helpers; i++) {
         pool.go[i] = SDL_CreateSemaphore(0);

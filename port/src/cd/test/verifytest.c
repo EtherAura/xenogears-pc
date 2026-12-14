@@ -6,12 +6,12 @@
 #include <string.h>
 #include <stdint.h>
 
-static int checks, driveCalls;
+static int checks, driveCalls, scheduled, changeFails;
 #include "test/check.h"
 int cdChangeDisc(const char* p) {
     (void)p;
     driveCalls++;
-    return 1;
+    return !changeFails; /* changeFails: the image is gone or unreadable when the shell opens */
 }
 int cdInsertDisc(const char* p) {
     (void)p;
@@ -23,6 +23,7 @@ double hwNow(void) {
 }
 void hwScheduleAt(double when, void (*callback)(void*), void* arg) {
     (void)when;
+    scheduled++;
     callback(arg); /* the next safe point: at once */
 }
 void hwEventHandler(void (*fn)(void*)) { (void)fn; } /* (swap.c's HW_EVENT_HANDLER) */
@@ -80,6 +81,33 @@ static int textIndex(const char* path, CdImageInfo* info, char* why, size_t size
     int ok = cdReadImageIndex(disc, 1, info, table, dirs, why, size);
     discClose(disc);
     return ok;
+}
+/* The fixture's SYSTEM.CNF (sector 43) holding `text` alone. */
+static void systemCnf(const char* text) {
+    memset(sector(43), 0, 2048);
+    snprintf((char*)sector(43), 2048, "%s", text);
+}
+/* The image as it stands, saved to `path`, refused for its ISO root or SYSTEM.CNF (verify.c rootFile and boot). */
+static int refusedCnf(const char* path) {
+    CdImageInfo info;
+    char why[256];
+    return save(path) && !cdVerifyImage(path, &info, why, sizeof why) && strstr(why, "Cannot read SYSTEM.CNF") != NULL;
+}
+/* The image as it stands, saved to `path`, accepted as the US disc 1 booting SLUS_006.64. */
+static int acceptedUs1(const char* path) {
+    CdImageInfo info;
+    char why[256];
+    return save(path) && cdVerifyImage(path, &info, why, sizeof why) && info.disc == 1 && !strcmp(info.region, "US") &&
+           !strcmp(info.boot, "SLUS_006.64");
+}
+/* discIsJapanese on the image as it stands, saved to `path`: 1, 0, or -1 when it does not open. */
+static int japanese(const char* path) {
+    if (!save(path)) return -1;
+    CdDisc* d = discOpen(path);
+    if (d == NULL) return -1;
+    int jp = discIsJapanese(d);
+    discClose(d);
+    return jp;
 }
 /* A probe thread's failed open (movievideo.c compareMovies): its own error
  * text, the missing file's. */
@@ -205,6 +233,7 @@ int main(int argc, char** argv) {
     CHECK(!cdVerifyImage("", &info[0], why, sizeof why));
     snprintf(bad, sizeof bad, "%s/bad.bin", dir);
     snprintf(cue, sizeof cue, "%s/bad.cue", dir);
+    SDL_RemovePath(bad); /* missing, whatever an earlier failed run left there */
     CHECK(!cdVerifyImage(bad, &info[0], why, sizeof why));
     FILE* f = fopen(cue, "wb");
     CHECK(f != NULL);
@@ -254,18 +283,176 @@ int main(int argc, char** argv) {
         CHECK(f && fprintf(f, "%s", refused[k][0]) > 0 && fclose(f) == 0);
         CHECK(discOpen(cue) == NULL && strstr(discLastError(), refused[k][1]));
     }
+    /* A file alone with no ISO 9660 volume (disc.c loneFileSectors): a whole number of 2352-byte sectors opens as
+     * raw sectors, one track; any other size is not a disc image; an empty file is refused before that. */
+    {
+        char lone[1024];
+        snprintf(lone, sizeof lone, "%s/x.bin", dir);
+        f = fopen(lone, "wb");
+        CHECK(f && fwrite(zeros, 1, sizeof zeros, f) == sizeof zeros && fwrite(zeros, 1, sizeof zeros, f) == sizeof zeros &&
+              fwrite(zeros, 1, sizeof zeros, f) == sizeof zeros && fclose(f) == 0);
+        CdDisc* d = discOpen(lone);
+        CHECK(d != NULL && discTrackCount(d) == 1 && discSectorCount(d) == 3 && discCooked(d) == 0);
+        if (d != NULL) discClose(d);
+        snprintf(lone, sizeof lone, "%s/y.bin", dir);
+        f = fopen(lone, "wb");
+        CHECK(f && fwrite(zeros, 1, 1000, f) == 1000 && fclose(f) == 0);
+        d = discOpen(lone);
+        CHECK(d == NULL && strstr(discLastError(), "not a disc image"));
+        if (d != NULL) discClose(d);
+        snprintf(lone, sizeof lone, "%s/empty.bin", dir);
+        f = fopen(lone, "wb");
+        CHECK(f && fclose(f) == 0);
+        d = discOpen(lone);
+        CHECK(d == NULL && strstr(discLastError(), "empty or unreadable"));
+        if (d != NULL) discClose(d);
+    }
+    /* A sheet of two FILEs, its times counted by hand: file A, 20 raw data sectors, is track 1 and its POSTGAP of 3
+     * virtual sectors; file B, 30 audio sectors, holds track 2 (INDEX 00 at B's start, INDEX 01 5 sectors in) and
+     * track 3, whose PREGAP of 4 virtual sectors goes in front of its INDEX 01 10 sectors into B. Disc times:
+     * A 0-19, postgap 20-22, B 0-9 at 23-32 (track 2's INDEX 00 at 23, INDEX 01 at 28), pregap 33-36, B 10-29 at
+     * 37-56. Track indices here are discTrackStart's and discTrackAt's, from 0. */
+    {
+        enum { A_SECTORS = 20, B_SECTORS = 30, POSTGAP = 3, PREGAP = 4 };
+        static uint8_t fileA[A_SECTORS][2352], fileB[B_SECTORS][2352];
+        for (int i = 0; i < A_SECTORS; i++)
+            for (int k = 0; k < 2352; k++) fileA[i][k] = (uint8_t)(i * 31 + k * 7 + 1);
+        for (int i = 0; i < B_SECTORS; i++)
+            for (int k = 0; k < 2352; k++) fileB[i][k] = (uint8_t)(i * 17 + k * 5 + 0x40);
+        char pathA[1024], pathB[1024], sheet[1024];
+        snprintf(pathA, sizeof pathA, "%s/multi a.bin", dir);
+        snprintf(pathB, sizeof pathB, "%s/multi b.bin", dir);
+        snprintf(sheet, sizeof sheet, "%s/multi.cue", dir);
+        FILE* a = fopen(pathA, "wb");
+        FILE* b = fopen(pathB, "wb");
+        CHECK(a && b && fwrite(fileA, sizeof fileA, 1, a) == 1 && fwrite(fileB, sizeof fileB, 1, b) == 1 &&
+              fclose(a) == 0 && fclose(b) == 0);
+        FILE* s = fopen(sheet, "w");
+        CHECK(s && fprintf(s, "FILE \"multi a.bin\" BINARY\n"
+                              "  TRACK 01 MODE2/2352\n"
+                              "    INDEX 01 00:00:00\n"
+                              "    POSTGAP 00:00:03\n"
+                              "FILE \"multi b.bin\" BINARY\n"
+                              "  TRACK 02 AUDIO\n"
+                              "    INDEX 00 00:00:00\n"
+                              "    INDEX 01 00:00:05\n"
+                              "  TRACK 03 AUDIO\n"
+                              "    PREGAP 00:00:04\n"
+                              "    INDEX 01 00:00:10\n") > 0 && fclose(s) == 0);
+        CdDisc* d = discOpen(sheet);
+        CHECK(d != NULL);
+        if (d != NULL) {
+            CHECK(discTrackCount(d) == 3);
+            CHECK(discTrackNumber(d, 0) == 1 && discTrackNumber(d, 1) == 2 && discTrackNumber(d, 2) == 3);
+            CHECK(!discTrackIsAudio(d, 0) && discTrackIsAudio(d, 1) && discTrackIsAudio(d, 2));
+            CHECK(discTrackStart(d, 0) == 0);
+            CHECK(discTrackStart(d, 1) == A_SECTORS + POSTGAP + 5);
+            CHECK(discTrackStart(d, 2) == A_SECTORS + POSTGAP + 10 + PREGAP);
+            CHECK(discSectorCount(d) == A_SECTORS + POSTGAP + B_SECTORS + PREGAP);
+            /* Each LBA's track: the postgap is track 1's, track 2 starts at its INDEX 00, track 3 at its pregap. */
+            int at = 1;
+            for (int lba = 0; lba < A_SECTORS + POSTGAP + B_SECTORS + PREGAP; lba++) {
+                int want = lba < A_SECTORS + POSTGAP ? 0 : lba < A_SECTORS + POSTGAP + 10 ? 1 : 2;
+                at &= discTrackAt(d, lba) == want;
+            }
+            CHECK(at);
+            uint8_t raw[2352];
+            static const uint8_t zeros2352[2352];
+            /* The postgap: a data track's empty sector, Mode 2 with its own time in the header. */
+            int gap = 1;
+            for (int lba = A_SECTORS; lba < A_SECTORS + POSTGAP; lba++) {
+                int t = lba + 150;
+                gap &= discRead(d, lba, raw) && raw[0] == 0 && raw[1] == 0xFF && raw[11] == 0 &&
+                       raw[12] == (t / 4500 / 10 * 16 + t / 4500 % 10) &&
+                       raw[13] == (t / 75 % 60 / 10 * 16 + t / 75 % 60 % 10) &&
+                       raw[14] == (t % 75 / 10 * 16 + t % 75 % 10) && raw[15] == 2 &&
+                       !memcmp(raw + 16, zeros2352, 2352 - 16);
+            }
+            CHECK(gap);
+            /* Track 3's pregap: audio silence, no header. */
+            gap = 1;
+            for (int lba = A_SECTORS + POSTGAP + 10; lba < A_SECTORS + POSTGAP + 10 + PREGAP; lba++) {
+                memset(raw, 0xAA, sizeof raw);
+                gap &= discRead(d, lba, raw) && !memcmp(raw, zeros2352, sizeof raw);
+            }
+            CHECK(gap);
+            /* Every file sector reads as its file's bytes. */
+            int same = 1;
+            for (int i = 0; i < A_SECTORS; i++) same &= discRead(d, i, raw) && !memcmp(raw, fileA[i], sizeof raw);
+            CHECK(same);
+            same = 1;
+            for (int i = 0; i < B_SECTORS; i++) {
+                int lba = A_SECTORS + POSTGAP + i + (i >= 10 ? PREGAP : 0);
+                same &= discRead(d, lba, raw) && !memcmp(raw, fileB[i], sizeof raw);
+            }
+            CHECK(same);
+            CHECK(!discRead(d, A_SECTORS + POSTGAP + B_SECTORS + PREGAP, raw) && !discRead(d, -1, raw));
+            discClose(d);
+        }
+    }
     fixture(1, 0);
     image[23 * 2352 + 15] = 1;
     CHECK(save(bad));
     CHECK(!cdVerifyImage(bad, &info[0], why, sizeof why) && strstr(why, "identity"));
+    /* A malformed ISO root or SYSTEM.CNF is refused, never read out of bounds (verify.c rootFile and boot): a record
+     * too short, a name longer than its record, the root's sector past the image, a root of no bytes or over 128 KiB,
+     * a record running past the root's length, SYSTEM.CNF of no bytes or over a sector, without "cdrom:", or with
+     * no name after it. */
     fixture(1, 0);
     sector(44)[0] = 4;
-    CHECK(save(bad));
-    CHECK(!cdVerifyImage(bad, &info[0], why, sizeof why) && strstr(why, "SYSTEM.CNF"));
+    CHECK(refusedCnf(bad));
     fixture(1, 0);
     sector(44)[32] = 200;
-    CHECK(save(bad));
-    CHECK(!cdVerifyImage(bad, &info[0], why, sizeof why));
+    CHECK(refusedCnf(bad));
+    fixture(1, 0);
+    put32(sector(16) + 158, 80); /* the image's 80 sectors are 0 to 79 */
+    CHECK(refusedCnf(bad));
+    fixture(1, 0);
+    put32(sector(16) + 166, 0);
+    CHECK(refusedCnf(bad));
+    fixture(1, 0);
+    put32(sector(16) + 166, 128 * 1024 + 1);
+    CHECK(refusedCnf(bad));
+    fixture(1, 0);
+    put32(sector(16) + 166, 45); /* the 46-byte record runs one byte past the root */
+    CHECK(refusedCnf(bad));
+    fixture(1, 0);
+    put32(sector(44) + 10, 0);
+    CHECK(refusedCnf(bad));
+    fixture(1, 0);
+    put32(sector(44) + 10, 2049);
+    CHECK(refusedCnf(bad));
+    fixture(1, 0);
+    systemCnf("BOOT = cdrom;SLUS_006.64;1\r\n");
+    CHECK(refusedCnf(bad));
+    fixture(1, 0);
+    systemCnf("BOOT = cdrom:\\;1\r\n");
+    CHECK(refusedCnf(bad));
+    /* Accepted: a whole sector of SYSTEM.CNF; "cdrom:/" with a forward slash; the SYSTEM.CNF record in the second
+     * sector of a 4096-byte root, after a record of another name in the first. */
+    fixture(1, 0);
+    put32(sector(44) + 10, 2048);
+    CHECK(acceptedUs1(bad));
+    fixture(1, 0);
+    systemCnf("BOOT = cdrom:/SLUS_006.64;1\r\n");
+    CHECK(acceptedUs1(bad));
+    fixture(1, 0);
+    put32(sector(16) + 166, 4096);
+    memcpy(sector(45), sector(44), 46);
+    sector(44)[33 + 9] = 'X'; /* SYSTEM.CNX;1 */
+    CHECK(acceptedUs1(bad));
+    /* discIsJapanese (cd/drive.c's Japanese image): by the boot executable SYSTEM.CNF names; no disc, or one whose
+     * SYSTEM.CNF cannot be read, is not Japanese. */
+    CHECK(!discIsJapanese(NULL));
+    fixture(1, 1);
+    CHECK(japanese(bad) == 1);
+    fixture(2, 1);
+    CHECK(japanese(bad) == 1);
+    fixture(1, 0);
+    CHECK(japanese(bad) == 0);
+    fixture(1, 1);
+    put32(sector(44) + 10, 0);
+    CHECK(japanese(bad) == 0);
     fixture(1, 0);
     put32(sector(24) + 3, 0x7FFFFFFF);
     CHECK(save(bad));
@@ -344,6 +531,21 @@ int main(int argc, char** argv) {
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_DISC2", "", true);
     cdSwapInit(first);
     CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), second) && cdSwapOtherNumber() == 2);
+    /* A Stop then a read is no wait (swap.c cdSwapNoteCommand: any command but Getstat ends it): Getstat polls
+     * after a Setloc or ReadN schedule nothing and change no disc, however many; the next Stop counts afresh. */
+    scheduled = driveCalls = 0;
+    cdSwapNoteCommand(CDC_STOP);
+    for (int i = 0; i < 3; i++) cdSwapNoteCommand(CDC_NOP);
+    cdSwapNoteCommand(CDC_SETLOC);
+    CHECK(!cdSwapWanted());
+    for (int i = 0; i < 8; i++) cdSwapNoteCommand(CDC_NOP);
+    CHECK(!cdSwapWanted() && driveCalls == 0 && scheduled == 0);
+    cdSwapNoteCommand(CDC_STOP);
+    for (int i = 0; i < 3; i++) cdSwapNoteCommand(CDC_NOP);
+    cdSwapNoteCommand(CDC_READN);
+    for (int i = 0; i < 8; i++) cdSwapNoteCommand(CDC_NOP);
+    CHECK(!cdSwapWanted() && driveCalls == 0 && scheduled == 0 && !cdSwapTakeMissing());
+    CHECK(!strcmp(cdSwapPath(0), first) && !strcmp(cdSwapPath(1), second) && cdSwapOtherNumber() == 2);
     /* The game waits for it (a Stop, then Getstat polls): in at the 4th poll, the drive's disc 1 then the other. */
     cdSwapNoteCommand(CDC_STOP);
     for (int i = 0; i < 3; i++) cdSwapNoteCommand(CDC_NOP);
@@ -382,6 +584,64 @@ int main(int argc, char** argv) {
     cdSwapNoteCommand(CDC_STOP);
     for (int i = 0; i < 4; i++) cdSwapNoteCommand(CDC_NOP);
     CHECK(driveCalls == 2 && !strcmp(cdSwapPath(0), automatic[0]) && !cdSwapTakeMissing());
+    driveCalls = 0;
+    /* Manual swaps (disc_swap=manual): a Stop and any number of Getstat polls schedule nothing and change no disc
+     * (swap.c cdSwapNoteCommand's !manualOnly); the swap key or the menu (cdSwapRequest) swaps during the wait, and
+     * outside one does nothing (its cdSwapWanted test). Each scenario starts from cdSwapInit and a command that
+     * ends any wait. */
+    cdSwapInit(paths[0]);
+    cdSwapNoteCommand(CDC_PAUSE);
+    CHECK(cdSwapSetOther(paths[1]) && !strcmp(cdSwapPath(1), paths[1]));
+    cdSwapSetAutomatic(0);
+    CHECK(!cdSwapAutomatic());
+    scheduled = driveCalls = 0;
+    CHECK(cdSwapRequest() == -1 && driveCalls == 0); /* no wait yet */
+    cdSwapNoteCommand(CDC_STOP);
+    for (int i = 0; i < 8; i++) cdSwapNoteCommand(CDC_NOP);
+    CHECK(scheduled == 0 && driveCalls == 0 && cdSwapWanted() && !strcmp(cdSwapPath(0), paths[0]));
+    CHECK(!cdSwapTakeMissing());
+    CHECK(cdSwapRequest() == 1 && driveCalls == 1);
+    CHECK(!strcmp(cdSwapPath(0), paths[1]) && !strcmp(cdSwapPath(1), paths[0]) && !cdSwapWanted());
+    CHECK(cdSwapRequest() == -1 && driveCalls == 1); /* the wait is over: a second press does nothing */
+    cdSwapNoteCommand(CDC_STOP);
+    cdSwapNoteCommand(CDC_NOP);
+    cdSwapNoteCommand(CDC_PAUSE); /* a wait ended by another command */
+    CHECK(cdSwapRequest() == -1 && driveCalls == 1 && scheduled == 0);
+    cdSwapSetAutomatic(1);
+    CHECK(cdSwapAutomatic());
+    /* A save state's load or a reset (cdSwapForReset): the other disc goes in at once through cdInsertDisc, the
+     * paths and disc numbers exchanged and any wait forgotten; with no other disc, 0 and nothing changes. */
+    driveCalls = 0;
+    cdSwapNoteCommand(CDC_STOP);
+    cdSwapNoteCommand(CDC_NOP);
+    CHECK(cdSwapWanted());
+    CHECK(cdSwapForReset() == 1 && driveCalls == 1 && !cdSwapWanted());
+    CHECK(!strcmp(cdSwapPath(0), paths[0]) && !strcmp(cdSwapPath(1), paths[1]) && cdSwapOtherNumber() == 2);
+    CHECK(cdSwapForReset() == 1 && driveCalls == 2 && !strcmp(cdSwapPath(0), paths[1]) && cdSwapOtherNumber() == 1);
+    cdSwapInit(automatic[0]);
+    cdSwapNoteCommand(CDC_PAUSE);
+    CHECK(cdSwapSetOther("")); /* disc2 back to none (the menu set it above): only the other release's image here */
+    driveCalls = 0;
+    CHECK(cdSwapPath(1) == NULL && cdSwapForReset() == 0 && driveCalls == 0 && !strcmp(cdSwapPath(0), automatic[0]));
+    /* The other disc gone when the game asks for it (cdChangeDisc fails in swapEvent): forgotten, so the player is
+     * asked, once; set again, it goes in at the game's next poll. */
+    cdSwapInit(paths[0]);
+    cdSwapNoteCommand(CDC_PAUSE);
+    CHECK(cdSwapSetOther(paths[1]) && cdSwapAutomatic());
+    changeFails = 1;
+    scheduled = driveCalls = 0;
+    cdSwapNoteCommand(CDC_STOP);
+    for (int i = 0; i < 3; i++) cdSwapNoteCommand(CDC_NOP);
+    CHECK(!cdSwapTakeMissing() && driveCalls == 0);
+    cdSwapNoteCommand(CDC_NOP);
+    CHECK(scheduled == 1 && driveCalls == 1 && cdSwapPath(1) == NULL && !strcmp(cdSwapPath(0), paths[0]));
+    CHECK(cdSwapTakeMissing() && !cdSwapTakeMissing());
+    for (int i = 0; i < 8; i++) cdSwapNoteCommand(CDC_NOP);
+    CHECK(scheduled == 1 && driveCalls == 1 && !cdSwapTakeMissing());
+    changeFails = 0;
+    CHECK(cdSwapSetOther(paths[1]) && driveCalls == 1);
+    cdSwapNoteCommand(CDC_NOP);
+    CHECK(driveCalls == 2 && !strcmp(cdSwapPath(0), paths[1]) && !strcmp(cdSwapPath(1), paths[0]));
     driveCalls = 0;
     /* The other release's discs beside the game's (cd/regional.c's Japanese
      * audio, system/gametext.c): the image's folder, the one above and the
@@ -479,6 +739,61 @@ int main(int argc, char** argv) {
             free(table);
             free(index);
         }
+    }
+
+    /* Why a refused image is of no use (cdRefusedImageKind, which picks the setup screen's message): nothing to read
+     * (no path, an empty one, a missing file, a folder); a raw Xenogears image, whose own reason stands; a cooked one
+     * (2048-byte sectors: the volume descriptor at 16, the identity at 23); a file of something else. A sheet is told
+     * by the files it names, found beside it, also in another case than the sheet writes (this host's filesystem
+     * tells case apart, so only the lookup in another case finds it). */
+    {
+        char kinds[1100], rawKind[1200], cookedKind[1200], foreign[1200], sheet[1200];
+        snprintf(kinds, sizeof kinds, "%s/kinds", dir);
+        CHECK(SDL_CreateDirectory(kinds));
+        snprintf(rawKind, sizeof rawKind, "%s/kinds raw.bin", kinds);
+        snprintf(cookedKind, sizeof cookedKind, "%s/kinds cooked.iso", kinds);
+        snprintf(foreign, sizeof foreign, "%s/kinds foreign.bin", kinds);
+        snprintf(sheet, sizeof sheet, "%s/kinds.cue", kinds);
+        fixture(1, 0);
+        CHECK(save(rawKind));
+        FILE* c = fopen(cookedKind, "wb");
+        int wroteCooked = c != NULL;
+        for (int i = 0; wroteCooked && i < 80; i++) wroteCooked = fwrite(sector(i), 1, 2048, c) == 2048;
+        CHECK(c && fclose(c) == 0 && wroteCooked);
+        f = fopen(foreign, "wb");
+        CHECK(f && fwrite(zeros, 1, sizeof zeros, f) == sizeof zeros && fclose(f) == 0);
+        char missingKind[1200];
+        snprintf(missingKind, sizeof missingKind, "%s/kinds missing.bin", kinds);
+        CHECK(cdRefusedImageKind(NULL) == CD_REFUSED_UNREADABLE);
+        CHECK(cdRefusedImageKind("") == CD_REFUSED_UNREADABLE);
+        CHECK(cdRefusedImageKind(missingKind) == CD_REFUSED_UNREADABLE);
+        CHECK(cdRefusedImageKind(kinds) == CD_REFUSED_UNREADABLE);
+        CHECK(cdRefusedImageKind(rawKind) == CD_REFUSED_OTHER);
+        CHECK(cdRefusedImageKind(cookedKind) == CD_REFUSED_COOKED);
+        CHECK(cdRefusedImageKind(foreign) == CD_REFUSED_FOREIGN);
+        static const char* const sheets[][2] = {
+            {"FILE \"kinds cooked.iso\" BINARY\n TRACK 01 MODE1/2048\n  INDEX 01 00:00:00\n", "cooked"},
+            {"FILE \"KINDS COOKED.ISO\" BINARY\n TRACK 01 MODE1/2048\n  INDEX 01 00:00:00\n", "cooked"},
+            {"FILE \"Kinds Cooked.iso\" BINARY\n TRACK 01 MODE1/2048\n  INDEX 01 00:00:00\n", "cooked"},
+            {"FILE \"kinds raw.bin\" BINARY\n TRACK 01 MODE2/2352\n  INDEX 01 00:00:00\n", "other"},
+            {"FILE \"kinds foreign.bin\" BINARY\n TRACK 01 MODE2/2352\n  INDEX 01 00:00:00\n", "other"},
+            {"FILE \"kinds missing.bin\" BINARY\n TRACK 01 MODE2/2352\n  INDEX 01 00:00:00\n", "other"},
+        };
+        for (size_t k = 0; k < sizeof sheets / sizeof sheets[0]; k++) {
+            f = fopen(sheet, "w");
+            CHECK(f && fprintf(f, "%s", sheets[k][0]) > 0 && fclose(f) == 0);
+            int want = !strcmp(sheets[k][1], "cooked") ? CD_REFUSED_COOKED : CD_REFUSED_OTHER;
+            CHECK(cdRefusedImageKind(sheet) == want);
+        }
+        /* The sheet's extension in another case is still a sheet. */
+        char upper[1200];
+        snprintf(upper, sizeof upper, "%s/kinds upper.CUE", kinds);
+        f = fopen(upper, "w");
+        CHECK(f && fprintf(f, "%s", sheets[0][0]) > 0 && fclose(f) == 0);
+        CHECK(cdRefusedImageKind(upper) == CD_REFUSED_COOKED);
+        const char* made[] = {rawKind, cookedKind, foreign, sheet, upper};
+        for (size_t k = 0; k < sizeof made / sizeof made[0]; k++) CHECK(SDL_RemovePath(made[k]));
+        CHECK(SDL_RemovePath(kinds));
     }
 
     /* discLastError is each thread's own (xg-89ft.38): a probe thread's failed

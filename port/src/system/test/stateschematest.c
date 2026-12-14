@@ -56,13 +56,75 @@ static void jsonChecks(void) {
     check(jsonGet(d, root, "missing") == JSON_NONE, "an absent key");
     jsonFree(d);
 
-    const char* bad[] = {"{\"a\" 1}", "[1, 2", "\"abc", "{\"a\": tru}", "[1] 2", "{\"a\": \"\\q\"}", "[18446744073709551616]"};
+    /* "a\x01" "b": split so the hex escape stops at 01 (a raw control character in a string) */
+    const char* bad[] = {"{\"a\" 1}", "[1, 2", "\"abc", "{\"a\": tru}", "[1] 2", "{\"a\": \"\\q\"}", "[18446744073709551616]",
+                         "[\"a\x01" "b\"]", "[\"\\u12\"]", "[\"\\u12zz\"]", "[1,]", "{\"a\":1,}"};
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         JsonDoc* b = jsonParse(bad[i], strlen(bad[i]), err, sizeof err);
         char what[100];
         snprintf(what, sizeof what, "refused: %s", bad[i]);
         check(b == NULL && strstr(err, "at byte") != NULL, what);
         jsonFree(b);
+    }
+    /* the root is depth 0 and the reader refuses depth > 256: 257 nested arrays parse, 258 do not */
+    char nested[2 * 258 + 1];
+    for (int levels = 257; levels <= 258; levels++) {
+        for (int i = 0; i < levels; i++) {
+            nested[i] = '[';
+            nested[levels + i] = ']';
+        }
+        nested[2 * levels] = 0;
+        JsonDoc* b = jsonParse(nested, strlen(nested), err, sizeof err);
+        if (levels == 257) {
+            check(b != NULL, "257 nested arrays parse");
+        } else {
+            check(b == NULL && strstr(err, "at byte") != NULL, "258 nested arrays refused");
+        }
+        jsonFree(b);
+    }
+    /* a lone surrogate, high or low, decodes as U+FFFD */
+    const char* lone[] = {"[\"\\ud800x\"]", "[\"\\udc00\"]"};
+    const char* loneText[] = {"\xef\xbf\xbdx", "\xef\xbf\xbd"};
+    for (size_t i = 0; i < sizeof lone / sizeof lone[0]; i++) {
+        JsonDoc* b = jsonParse(lone[i], strlen(lone[i]), err, sizeof err);
+        char what[100];
+        snprintf(what, sizeof what, "a lone surrogate as U+FFFD: %s", lone[i]);
+        check(b != NULL && strcmp(jsonString(b, jsonFirst(b, jsonRoot(b))), loneText[i]) == 0, what);
+        jsonFree(b);
+    }
+    const char* badNumber[] = {"[1.2.3]", "[1.5-3]", "[1e]", "[1-2]"};
+    for (size_t i = 0; i < sizeof badNumber / sizeof badNumber[0]; i++) {
+        JsonDoc* b = jsonParse(badNumber[i], strlen(badNumber[i]), err, sizeof err);
+        char what[100];
+        snprintf(what, sizeof what, "refused as a bad number: %s", badNumber[i]);
+        check(b == NULL && strstr(err, "bad number") != NULL && strstr(err, "at byte") != NULL, what);
+        jsonFree(b);
+    }
+    const char* reals = "[1e5, 1.5e-3, -0.25, 2E+10]";
+    const double realValues[] = {1e5, 1.5e-3, -0.25, 2E+10};
+    JsonDoc* r = jsonParse(reals, strlen(reals), err, sizeof err);
+    check(r != NULL, "well-formed reals parse");
+    if (r) {
+        JsonRef e = jsonFirst(r, jsonRoot(r));
+        for (size_t i = 0; i < sizeof realValues / sizeof realValues[0]; i++, e = jsonNext(r, e)) {
+            char what[100];
+            snprintf(what, sizeof what, "a well-formed real: %g", realValues[i]);
+            check(jsonType(r, e) == JSON_REAL && jsonReal(r, e) == realValues[i], what);
+        }
+        jsonFree(r);
+    }
+    const char* farReals = "[1e300, -1e300, 1e999, 2.9]";
+    const int64_t farInts[] = {INT64_MAX, INT64_MIN, INT64_MAX, 2};
+    JsonDoc* f = jsonParse(farReals, strlen(farReals), err, sizeof err);
+    check(f != NULL, "reals past int64's range parse");
+    if (f) {
+        JsonRef e = jsonFirst(f, jsonRoot(f));
+        for (size_t i = 0; i < sizeof farInts / sizeof farInts[0]; i++, e = jsonNext(f, e)) {
+            char what[100];
+            snprintf(what, sizeof what, "a real as an integer, clamped to int64: element %zu", i);
+            check(jsonInt(f, e) == farInts[i], what);
+        }
+        jsonFree(f);
     }
 }
 
@@ -407,6 +469,103 @@ static void functionAliasChecks(void) {
     stateSchemaFree(s);
 }
 
+/* A type that contains itself by value (through a field or an array's element) is refused, with the type named;
+ * one that holds a pointer to itself still loads, and so does a long chain of types without a cycle. */
+static void typeCycleChecks(void) {
+    static const char* const cyclic[] = {
+        "{\"types\": {\"10\": {\"k\": \"struct\", \"size\": 4, \"fields\": [{\"name\": \"m0\", \"off\": 0, \"type\": \"10\"}]}}}",
+        "{\"types\": {\"11\": {\"k\": \"arr\", \"of\": \"12\", \"n\": 2, \"size\": 8},"
+        " \"12\": {\"k\": \"struct\", \"size\": 4, \"fields\": [{\"name\": \"m0\", \"off\": 0, \"type\": \"11\"}]}}}",
+        "{\"types\": {\"13\": {\"k\": \"union\", \"size\": 4, \"fields\": [{\"name\": \"m0\", \"off\": 0, \"type\": \"14\"}]},"
+        " \"14\": {\"k\": \"arr\", \"of\": \"14\", \"n\": 1, \"size\": 4}}}",
+    };
+    static const char* const names[] = {"10", "11", "14"};
+    char err[200], what[300];
+    for (size_t i = 0; i < sizeof cyclic / sizeof cyclic[0]; i++) {
+        err[0] = '\0';
+        StateSchema* s = stateSchemaParse(cyclic[i], strlen(cyclic[i]), err, sizeof err);
+        char name[40];
+        snprintf(name, sizeof name, "type %s contains itself", names[i]);
+        snprintf(what, sizeof what, "a schema whose type contains itself by value is refused, naming it: %s", cyclic[i]);
+        check(s == NULL && strstr(err, name) != NULL, what);
+        if (s == NULL && strstr(err, name) == NULL) printf("  err: %s\n", err);
+        stateSchemaFree(s);
+    }
+    const char* self = "{\"types\": {\"20\": {\"k\": \"struct\", \"size\": 8, \"fields\": [{\"name\": \"m0\", \"off\": 0, \"type\": \"21\"},"
+                       " {\"name\": \"m4\", \"off\": 4, \"type\": \"22\"}]}, \"21\": {\"k\": \"ptr\", \"size\": 4, \"to\": \"20\"},"
+                       " \"22\": {\"k\": \"arr\", \"of\": \"21\", \"n\": 1, \"size\": 4}}}";
+    StateSchema* s = stateSchemaParse(self, strlen(self), err, sizeof err);
+    check(s != NULL, "a struct holding pointers to itself loads");
+    stateSchemaFree(s);
+
+    /* a long acyclic chain: type i is an array of type i+1, the last a struct with an int and the first's element */
+    enum { CHAIN = 100000 };
+    char* text = malloc((size_t)CHAIN * 64 + 256);
+    if (!text) {
+        check(0, "memory for a long chain of types");
+        return;
+    }
+    size_t at = (size_t)sprintf(text, "{\"types\": {");
+    for (int i = 0; i < CHAIN; i++) {
+        at += (size_t)sprintf(text + at, "\"%d\": {\"k\": \"arr\", \"of\": \"%d\", \"n\": 1, \"size\": 4}, ", i, i + 1);
+    }
+    sprintf(text + at, "\"%d\": {\"k\": \"struct\", \"size\": 4, \"fields\": [{\"name\": \"m0\", \"off\": 0, \"type\": \"%d\"},"
+                       " {\"name\": \"m4\", \"off\": 0, \"type\": \"x\"}]}, \"x\": {\"k\": \"int\", \"size\": 4}}}",
+            CHAIN, CHAIN + 1);
+    s = stateSchemaParse(text, strlen(text), err, sizeof err);
+    free(text);
+    check(s != NULL, "a long chain of types without a cycle loads");
+    if (!s) printf("  %s\n", err);
+    stateSchemaFree(s);
+}
+
+/* A type's size or count, or a field's offset, bit or width out of range is refused before any narrowing cast,
+ * the type (and the field) named; a real past int64's range (1e300) counts as out of range. */
+static void typeRangeChecks(void) {
+    static const struct {
+        const char* json;
+        const char* named;
+    } bad[] = {
+        {"{\"types\": {\"10\": {\"k\": \"int\", \"size\": -1}}}", "type 10: size -1"},
+        {"{\"types\": {\"11\": {\"k\": \"arr\", \"of\": \"12\", \"n\": 1e300, \"size\": 4}, \"12\": {\"k\": \"int\", \"size\": 4}}}",
+         "type 11: n "},
+        {"{\"types\": {\"13\": {\"k\": \"struct\", \"size\": 4, \"name\": \"S\", \"fields\": [{\"name\": \"m0\", \"off\": -4,"
+         " \"type\": \"20\"}]}, \"20\": {\"k\": \"int\", \"size\": 4}}}",
+         "type 13 (S) field m0: off -4"},
+        {"{\"types\": {\"14\": {\"k\": \"struct\", \"size\": 4, \"fields\": [{\"name\": \"m0\", \"off\": 0, \"type\": \"20\","
+         " \"bits\": 3, \"bit\": -1}]}, \"20\": {\"k\": \"int\", \"size\": 4}}}",
+         "type 14 field m0: bit -1"},
+        {"{\"types\": {\"15\": {\"k\": \"struct\", \"size\": 4, \"fields\": [{\"name\": \"m0\", \"off\": 0, \"type\": \"20\","
+         " \"bits\": -3, \"bit\": 0}]}, \"20\": {\"k\": \"int\", \"size\": 4}}}",
+         "type 15 field m0: bits -3"},
+        {"{\"types\": {\"16\": {\"k\": \"struct\", \"size\": 16, \"fields\": [{\"name\": \"m0\", \"off\": 0, \"type\": \"20\","
+         " \"bits\": 65, \"bit\": 0}]}, \"20\": {\"k\": \"int\", \"size\": 16}}}",
+         "type 16 field m0: bits 65"},
+        {"{\"types\": {\"17\": {\"k\": \"struct\", \"size\": 8, \"fields\": [{\"name\": \"m0\", \"off\": 0, \"type\": \"20\","
+         " \"bits\": 4294967304, \"bit\": 0}]}, \"20\": {\"k\": \"int\", \"size\": 8}}}",
+         "type 17 field m0: bits 4294967304"},
+    };
+    char err[200], what[400];
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        err[0] = '\0';
+        StateSchema* s = stateSchemaParse(bad[i].json, strlen(bad[i].json), err, sizeof err);
+        snprintf(what, sizeof what, "a schema with a value out of range is refused, naming it (%s): %s", bad[i].named,
+                 bad[i].json);
+        check(s == NULL && strstr(err, bad[i].named) != NULL, what);
+        if (s == NULL && strstr(err, bad[i].named) == NULL) printf("  err: %s\n", err);
+        stateSchemaFree(s);
+    }
+    /* the limits themselves still load: width 64, size and count up to the stated limit (1 GiB) */
+    const char* edge = "{\"types\": {\"30\": {\"k\": \"struct\", \"size\": 8, \"fields\": [{\"name\": \"m0\", \"off\": 0,"
+                       " \"type\": \"31\", \"bits\": 64, \"bit\": 0}]}, \"31\": {\"k\": \"int\", \"size\": 8},"
+                       " \"32\": {\"k\": \"arr\", \"of\": \"33\", \"n\": 1073741824, \"size\": 1073741824},"
+                       " \"33\": {\"k\": \"int\", \"size\": 1}}}";
+    StateSchema* s = stateSchemaParse(edge, strlen(edge), err, sizeof err);
+    check(s != NULL, "a schema at the range limits loads");
+    if (!s) printf("  %s\n", err);
+    stateSchemaFree(s);
+}
+
 /* ---- the indexes of a real schema, for tools/test_stateschema_c.py ---------------------------------- */
 
 static void dump(const char* path, uint64_t bias) {
@@ -531,6 +690,8 @@ int main(int argc, char** argv) {
     schemaChecks();
     ruleChecks();
     functionAliasChecks();
+    typeCycleChecks();
+    typeRangeChecks();
     if (failures == 0) {
         printf("stateschematest: all checks passed\n");
     }

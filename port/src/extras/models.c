@@ -17,7 +17,7 @@
 #include "main/memory.h"
 #include "main/model.h"
 #include "pc_convert.h"
-#include "psyq.h"
+#include "model_packet.h"
 #include "models_vm.h"
 #include "sandbox.h"
 #include "../game/battle/fxview.h"
@@ -1763,60 +1763,6 @@ int xgSceneBattle(const XgScene* s) {
 
 /* ---- texture pages --------------------------------------------------------------------------- */
 
-/* The GP0 polygon packet after its tag (PS1 words): the texture's page, CLUT
- * and the texels its vertices use. */
-typedef struct {
-    int textured, semi, raw, quad, gouraud, n;
-    uint8_t code;
-    uint16_t tpage, clut;
-    uint8_t u[4], v[4];
-    uint8_t r[4], g[4], b[4];
-} Packet;
-
-static int readPacket(const u8* prim, Packet* p) {
-    const u32* w = (const u32*)(prim + PRIM_OFS(4));
-    uint8_t code = (uint8_t)(w[0] >> 24);
-    memset(p, 0, sizeof(*p));
-    if ((code & 0xE0) != 0x20) {
-        return 0;
-    }
-    p->code = code;
-    p->gouraud = (code & 0x10) != 0;
-    p->quad = (code & 0x08) != 0;
-    p->textured = (code & 0x04) != 0;
-    p->semi = (code & 0x02) != 0;
-    p->raw = (code & 0x01) != 0;
-    p->n = p->quad ? 4 : 3;
-    int at = 0;
-    for (int k = 0; k < p->n; k++) {
-        u32 c = k == 0 || p->gouraud ? w[at++] : w[0];
-        p->r[k] = (uint8_t)c;
-        p->g[k] = (uint8_t)(c >> 8);
-        p->b[k] = (uint8_t)(c >> 16);
-        at++; /* xy */
-        if (p->textured) {
-            u32 t = w[at++];
-            p->u[k] = (uint8_t)t;
-            p->v[k] = (uint8_t)(t >> 8);
-            if (k == 0) {
-                p->clut = (uint16_t)(t >> 16);
-            } else if (k == 1) {
-                p->tpage = (uint16_t)(t >> 16);
-            }
-        }
-    }
-    return 1;
-}
-
-/* The polygon definitions of main's model code (model.c polyRenderDefs):
- * the primitive's size for each mesh block family. */
-typedef struct {
-    void* render[6];
-    void* init;
-    s32 indexSize, displayListSize, primSize;
-} PolyDef;
-extern PolyDef polyRenderDefs[17];
-
 int xgScenePages(XgScene* s, XgScenePage* out, int max) {
     if (!s->built) {
         return 0;
@@ -1838,8 +1784,8 @@ int xgScenePages(XgScene* s, XgScenePage* out, int max) {
                 break;
             }
             for (int k = 0; k < polys; k++, prim += polyRenderDefs[type].primSize) {
-                Packet p;
-                if (!readPacket(prim, &p) || !p.textured) {
+                ModelPacket p;
+                if (!modelReadPacket(prim, &p) || !p.textured) {
                     continue;
                 }
                 uint16_t clut = (p.tpage >> 7 & 3) == 2 ? 0 : p.clut;

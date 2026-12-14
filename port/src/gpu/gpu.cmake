@@ -22,6 +22,8 @@ set(XG_GPU_DIR "${CMAKE_CURRENT_LIST_DIR}")
 xg_port_test(interpolationtest src/gpu/test/interpolationtest.c PORT src/gpu/interpolation_core.c LIBS m)
 # TV colour's matrices (tvcolor.c, xg-bdf9): no device needed.
 xg_port_test(tvcolortest src/gpu/test/tvcolortest.c PORT src/gpu/tvcolor.c LIBS m)
+# The ordered passes' bounds, estimate, band planner and rectangle check (ordered.c, xg-trmx8): no device needed.
+xg_port_test(orderedtest src/gpu/test/orderedtest.c PORT src/gpu/ordered.c LIBS m)
 # The loader's driver filter (driverfilter.c, xg-auhu): its globs and which machines are worth one. No device needed.
 xg_port_test(driverfiltertest src/gpu/test/driverfiltertest.c PORT src/gpu/driverfilter.c)
 # The pipeline cache's file (pipelinecache.c, xg-rsej) on synthetic bytes: no device needed.
@@ -111,6 +113,7 @@ xg_gpu_shader(hires.frag hires_coarse_depth_msaa.frag -DINTERLOCK -DMSAA -DCOARS
 xg_gpu_shader(hires.frag hires_wide_coarse_depth_msaa.frag -DINTERLOCK -DMSAA -DWIDE -DCOARSE -DDEPTH)
 xg_gpu_shader(dof.comp dof.comp)
 xg_gpu_shader(dof.comp dof_composite.comp -DDOF_COMPOSITE)
+xg_gpu_shader(dof.comp dof_pair.comp -DDOF_COMPOSITE -DPAIR_COMPOSITE)
 xg_gpu_shader(light.comp light.comp)
 xg_gpu_shader(light.comp light_pair.comp -DPAIR_COMPOSITE)
 xg_gpu_shader(hires_util.frag hires_util.frag)
@@ -264,6 +267,7 @@ endif()
 
 # Test programs (not part of `all`): the GPU layer with a minimal clock.
 #   gputest      primitives with known results (test/gputest.c)
+#   scenepairgputest  paired and independent scene draws, dust, blur, particles and pass statistics
 #   gpucase      a GP0 operation list (the black-box measurements' workloads)
 #   gpureplay    a LIBGPU call trace recorded in PCSX-Redux, compared with its VRAM
 #   presenttest  every display mode at several window sizes through the
@@ -277,20 +281,25 @@ endif()
 #   pipelinecachegputest  the pipelines' cache on a device: its file written, taken again,
 #                and refused when it is not whole or not the device's
 #                (test/pipelinecachegputest.c)
-foreach(tool celgputest orderedgputest driverfiltergputest pipelinecachegputest cpueffecttest highrefreshtest interpolationgputest gputest gpucase gpureplay presenttest presentfiltertest verticaltest distortiontest transitiontest geometrytest texturetest texturefiltertest textureedgetest texturepackgputest portraitgputest glyphgputest promptgputest slangtest moviepacktest autoresolutiontest)
+foreach(tool celgputest orderedgputest scenepairgputest driverfiltergputest pipelinecachegputest cpueffecttest highrefreshtest interpolationgputest gputest gpucase gpureplay presenttest presentfiltertest verticaltest distortiontest transitiontest geometrytest texturetest texturefiltertest textureedgetest texturepackgputest portraitgputest glyphgputest promptgputest slangtest moviepacktest autoresolutiontest)
     if(NOT XG_GPU_SOURCES OR NOT EXISTS "${XG_GPU_DIR}/test/${tool}.c")
         continue()
     endif()
     # present.c keeps its display options in settings.ini (port/src/system/settings.c).
     set(clock "${XG_GPU_DIR}/test/testclock.c")
+    set(test_engine src/system/engine.c)
     if(tool STREQUAL "highrefreshtest")
         set(clock "${XG_GPU_DIR}/../system/hw.c"
             "${XG_GPU_DIR}/../spu/core.c" "${XG_GPU_DIR}/../spu/binaural.c" "${XG_GPU_DIR}/../spu/voice.c"
             "${XG_GPU_DIR}/../spu/reverb.c" "${XG_GPU_DIR}/../spu/tables.c"
             "${XG_GPU_DIR}/../spu/cdin.c")
+    elseif(tool STREQUAL "scenepairgputest")
+        # The shared test engine turns off lighting and depth of field.
+        # Compile the Enhanced engine for the scene preparation checks.
+        set(test_engine)
     endif()
     xg_port_test(${tool} "${XG_GPU_DIR}/test/${tool}.c" ${clock} $<TARGET_OBJECTS:gpu_test_code>
-        PORT src/system/settings.c src/system/engine.c src/system/speedup.c src/gte/precision.c src/system/cputime.c
+        PORT src/system/settings.c ${test_engine} src/system/speedup.c src/gte/precision.c src/system/cputime.c
         INCLUDES "${XG_GPU_SHADER_OUT}" DEFINES XG_ROOT="${XG_ROOT}" LIBS SDL3::SDL3 Vulkan::Headers m)
     add_dependencies(${tool} gpu_shaders)
     if(XG_GLSLANG_LIBS)
@@ -308,6 +317,8 @@ foreach(tool celgputest orderedgputest driverfiltergputest pipelinecachegputest 
         target_compile_options(${tool} PRIVATE -Wall -Wextra -Wno-unused-parameter)
     endif()
 endforeach()
+target_sources(scenepairgputest PRIVATE src/system/engine.c)
+target_compile_definitions(scenepairgputest PRIVATE XG_ENGINE_ENHANCED=1)
 target_compile_options(highrefreshtest PRIVATE -ffunction-sections -fdata-sections)
 target_link_options(highrefreshtest PRIVATE -Wl,--gc-sections)
 if(MINGW)

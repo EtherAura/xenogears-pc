@@ -48,6 +48,13 @@
 #include "engine.h"
 #include "env.h"
 
+/* gpuCycles indexes the GPU costs by ps1time.h's PT_ kinds: a kind added or removed
+ * there needs ps1time_model.h regenerated (tools/ps1time_fit.py) to match. */
+_Static_assert(sizeof(ps1timeModelGpuCount) / sizeof(ps1timeModelGpuCount[0]) == PT_KINDS,
+               "ps1timeModelGpuCount is not PT_KINDS long: regenerate ps1time_model.h (tools/ps1time_fit.py)");
+_Static_assert(sizeof(ps1timeModelGpuPixel) / sizeof(ps1timeModelGpuPixel[0]) == PT_KINDS,
+               "ps1timeModelGpuPixel is not PT_KINDS long: regenerate ps1time_model.h (tools/ps1time_fit.py)");
+
 extern uint32_t hwGameSafePoints; /* hw.c: the game's own safe points, outside interrupt callbacks */
 
 static int ready;
@@ -122,6 +129,10 @@ static struct {
  * "prim <cycles>", "other <cycles>", "mode <n> <cycles>", "fn <name> <cycles>". */
 static double modelSafePoint = PS1TIME_MODEL_SAFE_POINT, modelPrim = PS1TIME_MODEL_PRIM, modelOther = PS1TIME_MODEL_OTHER;
 static double modelMode[8];
+/* init copies ps1timeModelMode into modelMode whole. */
+_Static_assert(sizeof(ps1timeModelMode) == sizeof(modelMode),
+               "ps1timeModelMode and modelMode differ in length: regenerate ps1time_model.h (tools/ps1time_fit.py) "
+               "or resize modelMode (and its & 7 masks)");
 static struct {
     char name[64];
     double cycles;
@@ -352,8 +363,6 @@ static int workSince(uint32_t* spOut, uint32_t* primsOut, char* out, size_t size
     return any || gte || sp > 2;
 }
 
-/* The PS1's CPU time for the stretch so far: the clock moves on to its end. `ends`:
- * the stretch ends at a VSync call (its per-mode cost). */
 /* The clock went back (a save state or rewind loaded): the stretch and the GPU's work
  * start again from now. Not part of a save state: a stretch is at most a frame's work. */
 static void clockCheck(double now) {
@@ -374,6 +383,8 @@ static void carry(uint32_t sp, uint32_t prims) {
     carryPrims += prims;
 }
 
+/* The PS1's CPU time for the stretch so far: the clock moves on to its end. `ends`:
+ * the stretch ends at a VSync call (its per-mode cost). */
 static void charge(uint32_t sp, uint32_t prims, int ends) {
     sp += carrySp;
     prims += carryPrims;

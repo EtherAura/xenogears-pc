@@ -1,4 +1,4 @@
-/* The BIOS must report a save failure when its disk backup cannot be made. */
+/* Exercise synchronous BIOS card operations and their on-disk results. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,9 +19,12 @@ void hwEventHandler(HwEvent fn) { (void)fn; } /* (bu.c's HW_EVENT_HANDLER) */
 void DeliverEvent(uint32_t ev, int32_t spec) {}
 void InitCARD(s32 padEnable);
 s32 func_80040534(char* path, s32 mode);
+s32 func_80040544(s32 fd, void* buf, s32 n);
 s32 func_80040554(s32 fd, void* buf, s32 n);
 s32 func_80040564(s32 fd);
 s32 func_80040574(char* path);
+void* func_80040584(char* path, void* dir);
+void* func_80040594(void* dir);
 s32 func_800405A4(char* oldPath, char* newPath);
 s32 func_800405B4(char* path);
 
@@ -73,6 +76,81 @@ int main(int argc, char** argv) {
     CHECK(fd >= 2 && func_80040554(fd, data, sizeof(data)) == sizeof(data));
     CHECK(!c->dirty && cardLoadFile(c->path, disk, CARD_SIZE) && disk[CARD_BLOCK] == 42);
     CHECK(func_80040564(fd) == fd);
-    printf("card BIOS persistence errors: %d checks passed\n", checks);
+
+    const int createOneBlock = 0x10200;
+    fd = func_80040534("bu00:TENT", createOneBlock);
+    CHECK(fd >= 2);
+    CHECK(!c->dirty && cardLoadFile(c->path, disk, CARD_SIZE));
+    CHECK(memcmp(disk, c->data, CARD_SIZE) == 0);
+    int tentBlock = cardFindFile(disk, "TENT");
+    CHECK(tentBlock > 0 && cardFindFile(disk, "TEST") > 0);
+
+    memset(data, 0xA5, sizeof(data));
+    CHECK(func_80040554(fd, data, sizeof(data)) == sizeof(data));
+    CHECK(!c->dirty && cardLoadFile(c->path, disk, CARD_SIZE));
+    CHECK(memcmp(disk, c->data, CARD_SIZE) == 0);
+    CHECK(memcmp(disk + tentBlock * CARD_BLOCK, data, sizeof(data)) == 0);
+    CHECK(func_80040564(fd) == fd);
+
+    fd = func_80040534("bu00:TENT", 0);
+    CHECK(fd >= 2);
+    uint8_t readback[CARD_BLOCK + CARD_FRAME];
+    CHECK(func_80040544(fd, readback, CARD_FRAME - 1) == -1);
+    CHECK(func_80040544(fd, readback, 0) == -1);
+    CHECK(func_80040544(fd, readback, sizeof(readback)) == -1);
+    CHECK(func_80040544(fd, readback, CARD_FRAME) == CARD_FRAME);
+    CHECK(memcmp(readback, data, sizeof(data)) == 0);
+    CHECK(func_80040544(fd, readback, CARD_BLOCK - CARD_FRAME) == CARD_BLOCK - CARD_FRAME);
+    CHECK(func_80040544(fd, readback, CARD_FRAME) == -1);
+    CHECK(func_80040564(fd) == fd);
+
+    char dir[0x24] = {0};
+    CHECK(func_80040584("bu00:", dir) == dir && strcmp(dir, "TEST") == 0);
+    CHECK(func_80040594(dir) == dir && strcmp(dir, "TENT") == 0);
+    CHECK(func_80040594(dir) == NULL);
+    CHECK(func_80040584("bu00:TE?T", dir) == dir && strcmp(dir, "TEST") == 0);
+    CHECK(func_80040594(dir) == dir && strcmp(dir, "TENT") == 0);
+    CHECK(func_80040594(dir) == NULL);
+    CHECK(func_80040584("bu00:?EST", dir) == dir && strcmp(dir, "TEST") == 0);
+    CHECK(func_80040594(dir) == NULL);
+    CHECK(func_80040584("bu00:T*", dir) == dir && strcmp(dir, "TEST") == 0);
+    CHECK(func_80040594(dir) == dir && strcmp(dir, "TENT") == 0);
+    CHECK(func_80040594(dir) == NULL);
+    CHECK(func_80040584("bu00:TEN*", dir) == dir && strcmp(dir, "TENT") == 0);
+    CHECK(func_80040594(dir) == NULL);
+
+    memcpy(original, disk, CARD_SIZE);
+    CHECK(func_80040534("bu00:TENT", createOneBlock) == -1);
+    CHECK(func_80040534("bu00:BAD?", createOneBlock) == -1);
+    CHECK(func_80040534("bu00:BAD*", createOneBlock) == -1);
+    CHECK(!func_800405A4("bu00:TENT", "bu00:TEST"));
+    CHECK(!c->dirty && cardLoadFile(c->path, disk, CARD_SIZE));
+    CHECK(memcmp(disk, original, CARD_SIZE) == 0 && memcmp(c->data, original, CARD_SIZE) == 0);
+
+    CHECK(func_800405A4("bu00:TENT", "bu00:SAVED"));
+    CHECK(!c->dirty && cardLoadFile(c->path, disk, CARD_SIZE));
+    CHECK(memcmp(disk, c->data, CARD_SIZE) == 0);
+    CHECK(cardFindFile(disk, "TENT") == 0 && cardFindFile(disk, "SAVED") == tentBlock);
+    CHECK(memcmp(disk + CARD_BLOCK, original + CARD_BLOCK, CARD_SIZE - CARD_BLOCK) == 0);
+
+    CHECK(func_800405B4("bu00:SAVED"));
+    CHECK(func_80040534("bu00:SAVED", 0) == -1);
+    CHECK(!c->dirty && cardLoadFile(c->path, disk, CARD_SIZE));
+    CHECK(memcmp(disk, c->data, CARD_SIZE) == 0);
+    CHECK(cardFindFile(disk, "SAVED") == 0 && cardFindFile(disk, "TEST") > 0);
+    CHECK(memcmp(disk + CARD_BLOCK, original + CARD_BLOCK, CARD_SIZE - CARD_BLOCK) == 0);
+
+    /* Format writes only the header, directory and broken-sector list. */
+    const size_t formatBytes = 36 * CARD_FRAME;
+    c->data[formatBytes - 1] ^= 0xFF;
+    c->data[formatBytes] = 0x5A;
+    CHECK(cardSaveImage(c->path, c->data));
+    cardFormatImage(original);
+    memcpy(original + formatBytes, c->data + formatBytes, CARD_SIZE - formatBytes);
+    CHECK(func_80040574("bu00:"));
+    CHECK(!c->dirty && cardLoadFile(c->path, disk, CARD_SIZE));
+    CHECK(memcmp(disk, original, CARD_SIZE) == 0 && memcmp(c->data, original, CARD_SIZE) == 0);
+    CHECK(func_80040584("bu00:", dir) == NULL);
+    printf("card BIOS: %d checks passed\n", checks);
     return 0;
 }

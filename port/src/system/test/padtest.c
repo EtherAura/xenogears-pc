@@ -808,6 +808,8 @@ int main(int argc, char** argv) {
         notify(SDL_EVENT_WINDOW_FOCUS_GAINED, 0);
         SDL_free(padMenuGamepads(&menuPads));
         CHECK(menuPads == 0); /* switching back with confirm held */
+        PadMenuInput blocked = padMenuInput(true);
+        CHECK(!blocked.held && !blocked.down[4] && !blocked.down[5]);
         neutral(pj);
         SDL_free(padMenuGamepads(&menuPads));
         CHECK(menuPads == 2);
@@ -1076,7 +1078,17 @@ int main(int argc, char** argv) {
     SDL_SetJoystickVirtualButton(xj, SDL_GAMEPAD_BUTTON_SOUTH, true);
     SDL_UpdateJoysticks();
     CHECK(padGamepadHeld(ps, 4) && !padGamepadHeld(ps, 5) && padGamepadHeld(xbox, 4));
+    SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_RIGHTX, 16000);
+    SDL_SetJoystickVirtualAxis(xj, SDL_GAMEPAD_AXIS_RIGHTX, -30000);
+    SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_RIGHTY, 16001);
+    SDL_UpdateJoysticks();
+    PadMenuInput sampled = padMenuInput(true);
+    CHECK(sampled.held && sampled.down[4] && !sampled.down[5]);
+    CHECK(sampled.rightX == -30000 / 32767.0f && sampled.rightY == 16001 / 32767.0f);
     neutral(pj); neutral(xj);
+    PadMenuInput released = padMenuInput(true);
+    CHECK(sampled.down[4] && !released.down[4] && !released.held);
+    CHECK(released.rightX == 0 && released.rightY == 0);
     SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_LEFTX, 8192);
     SDL_UpdateJoysticks();
     CHECK(!padGamepadHeld(ps, 3));

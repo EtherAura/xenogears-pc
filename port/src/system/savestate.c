@@ -54,6 +54,7 @@
 #include "statefile.h"
 #include "stateimage.h"
 #include "parcopy.h"
+#include "rewind.h"
 #include "stateportable.h"
 #include "system.h"
 #include "world.h"
@@ -110,8 +111,6 @@ struct XgState {
     char why[256];
     int late; /* LIST, or a SAVE into the anchor: device reads may be queued (xgStateLate) */
     int wideFull; /* SAVE: include a compatible wide snapshot for older readers */
-    int nested; /* SAVE: a part saved aside first, then one chunk of the body (walk's wide.full) */
-    size_t lastData; /* SAVE: where the last chunk's bytes are in out */
     /* SAVE, a whole capture (copyLater): the large chunks of static memory, whose bytes are put into out
      * after the walk by several threads at once (copiesFinish) */
     int later;
@@ -157,11 +156,18 @@ static int grow(XgState* s, size_t more) {
     if (s->size + more <= s->cap) {
         return 1;
     }
-    size_t cap = s->cap ? s->cap : (size_t)24 << 20;
+    /* The wide target adds three 2 MiB strips. Leave room for them
+     * before writing the first chunk, so the first wide capture doesn't
+     * have to relocate a nearly full 24 MiB body. */
+    size_t cap = s->cap ? s->cap : (size_t)(s->wideFull ? 32 : 24) << 20;
     while (cap < s->size + more) {
         cap *= 2;
     }
     uint8_t* p = realloc(s->out, cap);
+    if (p == NULL && !s->cap && s->wideFull && more <= ((size_t)24 << 20)) {
+        cap = (size_t)24 << 20;
+        p = realloc(s->out, cap);
+    }
     if (p == NULL) {
         fprintf(stderr, "state: out of memory for %zu bytes\n", cap);
         fail(s, "out of memory");
@@ -179,19 +185,13 @@ static int grow(XgState* s, size_t more) {
  * their bytes need not be copied the moment they are listed: a capture notes where each goes and
  * copies them all once the walk is done, the game thread and its helpers together (parcopy.h). The
  * body is the same to the byte. A chunk under STATE_COPY_LATER, one from memory of the moment (a
- * module's own buffer, the stack of the caller) is copied where it is listed, as before; so are the
- * chunks inside a part saved aside (walk's wide.full), whose whole is then one chunk copied with the
- * rest. */
+ * module's own buffer, the stack of the caller) is copied where it is listed, as before. */
 #define STATE_COPY_LATER ((size_t)64 << 10)
 
 static int staticMemory(const void* p, size_t n);
 
-/* walk's part saved aside: kept from one capture to the next (nestedSpare), so its bytes stay where
- * they are until the capture is over, as static memory does. */
-static const void* stableAside;
-
 static int copyLater(XgState* s, const void* p, size_t n) {
-    if (!s->later || n < STATE_COPY_LATER || !(p == stableAside || staticMemory(p, n))) return 0;
+    if (!s->later || n < STATE_COPY_LATER || !staticMemory(p, n)) return 0;
     if (s->copyCount == s->copyCap) {
         int cap = s->copyCap ? s->copyCap * 2 : 64;
         struct LaterCopy* more = realloc(s->copies, (size_t)cap * sizeof(*more));
@@ -280,11 +280,11 @@ typedef struct {
     uint16_t* dst;
     size_t off;
     int bound; /* 0: unbound, 1: dst, 2: listing.out + off, 3: complete chunk at index off,
-                * 4: lateBody + off (a body: the anchor's), 5: the same in a part saved aside */
+                * 4: lateBody + off (a body: the anchor's) */
 } LateRead;
 
 /* Two queues, as the device keeps two sets of copies (gpu_internal.h): a list's (a rewind capture:
- * bound 1 to 3) and a body's (the anchor: bound 4 and 5). Each is queued, waited for and put in
+ * bound 1 to 3) and a body's (the anchor: bound 4). Each is queued, waited for and put in
  * place without the other. One queue made the anchor complete rewind's last capture before it could
  * queue its own reads: the pack worker's whole job for that capture (its device pixels compared, its
  * delta packed), waited for by the game thread, 4 ms once a second at 8x on an RTX 3070 Ti with
@@ -365,7 +365,7 @@ static int lateBind(const void* p, size_t n, int keep, size_t off, int entry, in
  * 1 when one of them is the whole chunk: every byte of it comes from the device, so what p
  * holds now (the caller's buffer, not yet read into) need not be copied first: the wide
  * target's strips were 6 MB of that in each anchor (xg-mnkt). */
-static int lateBindBody(const XgState* s, const void* p, size_t n, size_t off) {
+static int lateBindBody(const void* p, size_t n, size_t off) {
     LateRead* lates = lateq[GVK_LATE_BODY].r;
     int lateCount = lateq[GVK_LATE_BODY].count;
     int whole = 0;
@@ -374,23 +374,12 @@ static int lateBindBody(const XgState* s, const void* p, size_t n, size_t off) {
         uintptr_t start = (uintptr_t)p, d = (uintptr_t)l->dst;
         size_t span = ((size_t)(l->h - 1) * (size_t)l->pitch + (size_t)l->w) * 2;
         if (!l->bound && d >= start && d - start <= n && span <= n - (d - start)) {
-            l->bound = s->nested ? 5 : 4;
+            l->bound = 4;
             l->off = off + (size_t)(d - start);
             whole |= d == start && l->pitch == l->w && span == n;
         }
     }
     return whole;
-}
-
-/* A part saved aside is now the chunk at `off` of the body: its late reads follow it there. */
-static void lateBindNested(size_t off) {
-    LateRead* lates = lateq[GVK_LATE_BODY].r;
-    for (int i = 0; i < lateq[GVK_LATE_BODY].count; i++) {
-        if (lates[i].bound == 5) {
-            lates[i].bound = 4;
-            lates[i].off += off;
-        }
-    }
 }
 
 static StateChunkRef* listed;
@@ -529,11 +518,10 @@ void xgStateIo(XgState* s, const char* name, void* p, size_t n) {
             return;
         }
         s->size += stateChunkHead(s->out + s->size, (const uint8_t*)tag, len, n);
-        int owed = s->late && lateq[GVK_LATE_BODY].count > 0 && lateBindBody(s, p, n, s->size);
+        int owed = s->late && lateq[GVK_LATE_BODY].count > 0 && lateBindBody(p, n, s->size);
         if (n > 0 && !owed && !copyLater(s, p, n)) {
             memcpy(s->out + s->size, p, n);
         }
-        s->lastData = s->size;
         s->size += n;
         return;
     }
@@ -740,25 +728,19 @@ static void walk(XgState* s) {
     for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]) && !s->failed; i++) {
         s->part = parts[i].name;
         if (s->wideFull && parts[i].io == wideStateIo) {
-            /* Saved aside into a buffer kept for the next capture: a new one each time was 24 MB asked
-             * of the system and given back, a millisecond of the anchor in page faults (xg-mnkt). */
-            static struct {
-                uint8_t* out;
-                size_t cap;
-            } nestedSpare;
-            XgState exact = {.mode = MODE_SAVE, .part = s->part, .late = s->late, .nested = 1,
-                             .out = nestedSpare.out, .cap = nestedSpare.cap};
-            wideStateIo(&exact);
-            nestedSpare.out = exact.out;
-            nestedSpare.cap = exact.cap;
+            /* Older readers need the fallback first. Write wide.full's
+             * nested chunks straight into the body, leaving room for its
+             * fixed-size header. Offsets survive a grow and the late GPU
+             * reads now fill their final slots without an interim copy. */
             wideStateIoFallback(s);
-            if (exact.failed) {
-                fail(s, "%s", exact.why);
-            }
-            stableAside = exact.out;
-            xgStateIo(s, STATE_WIDE_FULL_CHUNK, exact.out, exact.size);
-            stableAside = NULL;
-            lateBindNested(s->lastData);
+            char tag[256];
+            int len = tagOf(s, STATE_WIDE_FULL_CHUNK, tag);
+            if (!grow(s, STATE_CHUNK_HEAD(len))) break;
+            size_t head = s->size;
+            s->size += STATE_CHUNK_HEAD(len);
+            size_t data = s->size;
+            wideStateIo(s);
+            if (!s->failed) stateChunkHead(s->out + head, (const uint8_t*)tag, len, s->size - data);
         } else {
             parts[i].io(s);
         }
@@ -981,8 +963,13 @@ int stateCaptureLate(uint8_t** body, size_t* cap, size_t* size, int wideFull, ch
     stateLateBodyFinish(); /* (the body before's, were it still owed: their set has one buffer) */
     gp0StateFlush();
     walk(&s);
-    gvkLateSubmit(GVK_LATE_BODY); /* the device's copies start now, not with the frame's drawing */
-    copiesFinish(&s); /* (while the device copies its own) */
+    /* The copies are already recorded before any subsequent drawing.
+     * Normally let the frame submit them. A separate submission uses an
+     * extra frame context and can make this vblank wait on two fences.
+     * Rewind can need the pixels one vblank later. An immediate save
+     * without rewind can still submit them itself through gvkLateWait. */
+    if (rewindEnabled()) gvkLateSubmit(GVK_LATE_BODY);
+    copiesFinish(&s);
     CPU_TIME_END(CPU_STATE);
     *body = s.out; /* (on a failure the buffer as it was, kept for the next) */
     *cap = s.cap;
@@ -1198,7 +1185,7 @@ int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_
 static void restore(const StateHeader* h, const uint8_t* body) {
     XgState s;
     stateLateFinish();
-    stateAnchorDrop(); /* (a slot's load takes the slot's own: serveLoad) */
+    stateAnchorDrop(); /* (a raw load takes the slot's own, a converted one none: serveLoad) */
     memset(&s, 0, sizeof s);
     s.mode = MODE_LOAD;
     stateChunkBegin(&s.in, body, (size_t)h->bodySize);
@@ -1220,6 +1207,7 @@ static size_t bootPackedSize, bootRawSize;
 static StateHeader bootHeader;
 
 void stateRememberBoot(void) {
+    if (stateAnchorEnabled()) gvkPrepareAnchorReadback();
     size_t size;
     uint8_t* raw = stateCapture(&size, 0);
     if (raw == NULL) {

@@ -5,6 +5,8 @@
     python tools/bench.py --build build/pc/release --device NVIDIA --upscale 1,4,12
     python tools/bench.py --jp --build build/pc/release-jp --build build/pc/enhanced-jp
     python tools/bench.py --scene f13 --scene b3:0:1 --vblanks 900 --device Intel --env XG_ASPECT=16:9
+    python tools/bench.py --scene lahan18 --upscale 4 --warmup 700 --env XG_ASPECT=16:9 --env XG_CLOCK=step
+    python tools/bench.py --scene lahan18 --upscale 10,12 --warmup 700 --wait-quiet 5
     python tools/bench.py --window                          # on the desktop (a real window), not headless
     python tools/bench.py --pin 2 --spin 3                  # a steady clock: game on CPU 2, a spinner on its sibling
 
@@ -17,10 +19,25 @@ game under taskset on that CPU and --spin CPU keeps a busy process on another
 (the pinned core's sibling thread holds the core at full clock); the numbers
 are then the code's, not the governor's.
 
-Every scene runs on the real clock (the game paced by the host, as a player
-sees it) with XG_CPU_TIMING=summary and XG_GPU_TIMING=summary, headless
-(SDL's offscreen video) on the Vulkan device asked for, and quits at its end
-vblank. What is kept per run, from the two summaries:
+By default each scene runs on the real clock with XG_CPU_TIMING=1 and
+XG_GPU_TIMING=1, headless on the requested Vulkan device. The JSON keeps
+the five slowest vblanks in each of warm-up and steady playback under
+"slowest", including the CPU timing breakdown for each one. vkcopymax,
+vksubmitmax and vkallocmax are the longest host calls recording a rectangle
+copy, submitting a frame and allocating an R32 image on the game thread.
+vkreusemax, vksyncmax and vkidlemax distinguish the longest wait to reuse
+a frame, an explicit fence wait (such as a readback) and a device drain
+(including any flush). These maxima overlap the CPU parts and do not
+measure GPU execution. "gpu_waits" ranks the five longest steady GPU waits
+separately so CPU stalls cannot bury them. When timestamps are enabled,
+"gpu_completed" is the work reported during that vblank. Its submissions
+can be older, and the pass times do not add to the host wait. The table
+uses the steady measurements when available.
+
+On Linux, wait is the game thread's p99 time runnable but waiting for a
+CPU. CPU pressure is the percentage of the entire run when at least one
+task on the host waited for a CPU (PSI some). A quiet start cannot rule
+out a competing build later. Inspect runq on the slow frames themselves.
 
   wall     mean/worst host milliseconds per vblank (16.71 is the native rate;
            more means the game could not keep up: 1000/mean is the achieved
@@ -30,6 +47,9 @@ vblank. What is kept per run, from the two summaries:
            own code and the virtual PS1), gp0 (GPU command decoding), spans
            (the CPU rasteriser), cache (texture/CLUT cache emulation), spu,
            present, gpuwait, state (save-state/rewind captures), idle;
+           runq is time runnable on the CPU. vkuploadmax is wall time
+           recording one VRAM upload (including any preemption), with the
+           corresponding payload in vkuploadb. Neither measures GPU work.
   gpu      GPU time per vblank from timestamp queries, split by pass kind:
            draw (the exact VRAM), wide, hires/hiwide (the hi-res copy),
            hiutil, copy, present.
@@ -48,7 +68,9 @@ point: pass --build twice.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import datetime as dt
+import heapq
 import json
 import os
 import re
@@ -71,13 +93,62 @@ GPU_LINE = re.compile(r"gpu time: (\d+) vblanks, mean ([\d.]+) ms, worst ([\d.]+
 PAIRS = re.compile(r" (\w+) ([\d.]+)/([\d.]+)")
 
 
-def engine_of(build: Path) -> str:
-    return "enhanced" if (build / "xenogears-enhanced").exists() or (build / "xenogears-enhanced.exe").exists() \
-        else "original"
+def engine_of(executable: Path, log: str) -> str:
+    """The running engine after startup redirects. For older builds use the selected executable."""
+    active = re.search(r"^engine: active (original|enhanced)$", log, re.M)
+    if active:
+        return active.group(1)
+    return "enhanced" if executable.stem == "xenogears-enhanced" else "original"
+
+
+def cpu_pressure() -> tuple[float, int] | None:
+    """Linux CPU PSI some, as a 10-second average and a cumulative microsecond count."""
+    try:
+        with open("/proc/pressure/cpu") as f:
+            for line in f:
+                if line.startswith("some "):
+                    fields = dict(item.split("=", 1) for item in line.split()[1:])
+                    return float(fields["avg10"]), int(fields["total"])
+    except (OSError, KeyError, ValueError):
+        pass
+    return None
+
+
+def wait_for_cpu(limit: float | None) -> tuple[float, int] | None:
+    sample = cpu_pressure()
+    if limit is None:
+        return sample
+    if sample is not None and sample[0] > limit:
+        print(f"CPU pressure {sample[0]:.1f}%, waiting up to 60s for {limit:g}%", file=sys.stderr)
+    deadline = time.monotonic() + 60
+    while sample is not None and sample[0] > limit:
+        if time.monotonic() >= deadline:
+            print(f"CPU pressure still {sample[0]:.1f}% after 60s, running under load", file=sys.stderr)
+            break
+        time.sleep(1)
+        sample = cpu_pressure()
+    if sample is None:
+        print("CPU pressure unavailable, running without waiting", file=sys.stderr)
+    return sample
+
+
+@contextmanager
+def spin_cpu(cpu: int | None):
+    """Do not keep a core busy between runs, during a quiet wait or after an interruption."""
+    if cpu is None:
+        yield
+        return
+    spinner = subprocess.Popen(["taskset", "-c", str(cpu), "sh", "-c", "while :; do :; done"])
+    try:
+        yield
+    finally:
+        spinner.kill()
+        spinner.wait()
 
 
 def run_one(build: Path, out: Path, scene: str, jp: bool, upscale: str, device: str, window: bool,
-            vblanks: int | None, extra: dict, warmup: int = 180, pin: int | None = None) -> dict:
+            vblanks: int | None, extra: dict, warmup: int = 180, pin: int | None = None,
+            wait_quiet: float | None = None, spin: int | None = None) -> dict:
     spec = ed.scene_spec(scene, vblanks)
     out.mkdir(parents=True, exist_ok=True)
     (out / "cards").mkdir(exist_ok=True)
@@ -98,17 +169,22 @@ def run_one(build: Path, out: Path, scene: str, jp: bool, upscale: str, device: 
         env.update({"XG_HEADLESS": "1", "SDL_VIDEO_DRIVER": "offscreen"})
     env.update(spec["env"])
     env.update(extra)
-    exe = sc.executable(build)[0]
+    exe, game = sc.executable(build)
+    before = wait_for_cpu(wait_quiet)
     started = time.monotonic()
-    with open(out / "port.log", "w") as log:
+    with open(out / "port.log", "w") as log, spin_cpu(spin):
         pinned = ["taskset", "-c", str(pin)] if pin is not None else []
         p = subprocess.run(["timeout", "-s", "INT", "-k", "30", "900", *pinned, *exe, str(ROOT / sc.DISCS[region + spec["disc"]])],
                            env=env, stdout=log, stderr=subprocess.STDOUT, cwd=out)
     seconds = time.monotonic() - started
+    after = cpu_pressure()
     text = (out / "port.log").read_text(errors="replace")
     r: dict = {"scene": scene, "build": str(build.relative_to(ROOT)) if build.is_relative_to(ROOT) else str(build),
-               "engine": engine_of(build), "upscale": upscale, "device": device, "window": window,
+               "engine": engine_of(game, text), "upscale": upscale, "device": device, "window": window,
                "end_vblank": m, "exit": p.returncode, "seconds": round(seconds, 2)}
+    if before is not None and after is not None and after[1] >= before[1] and seconds > 0:
+        r["cpu_pressure"] = {"avg10_before": before[0], "avg10_after": after[0],
+                             "during": round((after[1] - before[1]) / (seconds * 10_000), 2)}
     c = CPU_LINE.search(text)
     if c:
         r["vblanks"] = int(c.group(1))
@@ -149,7 +225,9 @@ def run_one(build: Path, out: Path, scene: str, jp: bool, upscale: str, device: 
 
 
 VB_LINE = re.compile(r"^cpu: vb (\d+) wall ([\d.]+) cpu ([\d.]+) \| (.*?) \| late ([\d.]+) dry (\d+)", re.M)
+VB_PART = re.compile(r"(\w+) ([\d.]+)")
 GPU_VB = re.compile(r"^gpu time: vb (\d+) ([\d.]+) ms(.*)$", re.M)
+GPU_PASS = re.compile(r"(\w+) ([\d.]+)/(\d+)")
 
 
 def steady(text: str, r: dict, warmup: int) -> None:
@@ -158,7 +236,22 @@ def steady(text: str, r: dict, warmup: int) -> None:
     the parts, the late vblanks and the dry pushes in the steady part only."""
     rows = [(int(m.group(1)), float(m.group(2)), float(m.group(3)), m.group(4), float(m.group(5)), int(m.group(6)))
             for m in VB_LINE.finditer(text)]
+    if not rows:
+        return
+
+    # A scene transition can land before warmup. Keep the timings together
+    # so an unrelated maximum (e.g. a fence wait) cannot explain a hitch.
+    def sample(row: tuple) -> dict:
+        vb, wall, cpu, parts, late, dry = row
+        return dict(vblank=vb, wall=wall, cpu=cpu, late=late, dry=dry,
+                    parts={k: float(v) for k, v in VB_PART.findall(parts)})
+
+    def slowest(samples: list) -> list[dict]:
+        return [sample(x) for x in heapq.nlargest(5, samples, key=lambda x: x[1])]
+
+    before = [x for x in rows if x[0] < warmup]
     rows = [x for x in rows if x[0] >= warmup]
+    r["slowest"] = {"warmup": slowest(before), "steady": slowest(rows)}
     if not rows:
         return
 
@@ -171,13 +264,30 @@ def steady(text: str, r: dict, warmup: int) -> None:
                 "late_1ms": sum(1 for x in rows if x[4] > 1.0), "late_frame": sum(1 for x in rows if x[4] > 16.71),
                 "late_worst": max(x[4] for x in rows), "dry": sum(x[5] for x in rows)}
     parts: dict[str, list[float]] = {}
+    waits = []
     for x in rows:
-        for name, val in re.findall(r"(\w+) ([\d.]+)", x[3]):
-            parts.setdefault(name, []).append(float(val))
+        for name, val in VB_PART.findall(x[3]):
+            ms = float(val)
+            parts.setdefault(name, []).append(ms)
+            if name == "gpuwait" and ms > 0:
+                waits.append((ms, x))
     for name, vals in parts.items():
         st[name] = stats(vals)
     r["steady"] = st
-    gpu = [float(m.group(2)) for m in GPU_VB.finditer(text) if int(m.group(1)) >= warmup]
+    peaks = [sample(x) for _, x in heapq.nlargest(5, waits, key=lambda item: item[0])]
+    r["gpu_waits"] = peaks
+    by_vblank = {x["vblank"]: x for x in peaks}
+    gpu = []
+    for m in GPU_VB.finditer(text):
+        vb = int(m.group(1))
+        if vb < warmup:
+            continue
+        ms = float(m.group(2))
+        gpu.append(ms)
+        if vb in by_vblank:
+            by_vblank[vb]["gpu_completed"] = {
+                "ms": ms, "passes": {k: {"ms": float(t), "count": int(n)}
+                                      for k, t, n in GPU_PASS.findall(m.group(3))}}
     if gpu:
         r["steady"]["gpu"] = stats(gpu)
 
@@ -202,6 +312,24 @@ def cell(r: dict) -> str:
     s += f" / {gpu:.2f}" if gpu is not None else " / -"
     if dry:
         s += f" dry {dry}"
+    if st and "runq" in st and sys.platform.startswith("linux"):
+        s += f" CPU runq p99 {st['runq']['p99']:.3f} ms"
+    if st and "gpuwait" in st:
+        wait = st["gpuwait"]
+        s += f" GPU wait p99 {wait['p99']:.3f} ms max {wait['worst']:.3f} ms"
+        if r.get("gpu_waits"):
+            peak = r["gpu_waits"][0]
+            s += f" at vb {peak['vblank']}"
+            # The global maxima may be from entirely different vblanks.
+            parts = peak["parts"]
+            kind = max(("reuse", "sync", "idle"), key=lambda k: parts.get(f"vk{k}max", 0))
+            ms = parts.get(f"vk{kind}max", 0)
+            if ms:
+                s += f" ({kind} {ms:.3f} ms)"
+    if st and "vkuploadmax" in st:
+        s += f" upload record max {st['vkuploadmax']['worst']:.3f} ms"
+    if "cpu_pressure" in r:
+        s += f" CPU pressure {r['cpu_pressure']['during']:.1f}%"
     if r.get("course_differs"):
         s += " [other course]"
     return s
@@ -220,9 +348,11 @@ def table(results: list[dict], builds: list[str]) -> str:
     course_marks(results)
     scenes = list(dict.fromkeys(r["scene"] for r in results))
     scales = list(dict.fromkeys(r["upscale"] for r in results))
-    lines = ["Cells, steady state after the warm-up: wall ms per vblank (99th percentile) [vblanks more than a "
-             "frame late] / game CPU ms / GPU ms. Native: 16.71 ms wall. [other course]: the run did not play the "
-             "same game as the scene's first run (screen-kind timeline or final game state differ): not comparable.",
+    lines = ["Steady measurements show wall ms per vblank (99th percentile) [vblanks more than a "
+             "frame late] / game CPU ms / GPU ms. Native playback takes 16.71 ms per vblank. "
+             "CPU runq is the game thread's runnable delay. GPU wait is host time waiting on the device. "
+             "CPU pressure covers the host over the whole run. "
+             "[other course] marks a different screen timeline or final game state.",
              "",
              "| scene | upscale | " + " | ".join(builds) + " |", "|---|---|" + "---|" * len(builds)]
     for scene in scenes:
@@ -250,7 +380,11 @@ def main() -> int:
     ap.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="for every run")
     ap.add_argument("--pin", type=int, metavar="CPU", help="run the game on this CPU (taskset)")
     ap.add_argument("--spin", type=int, metavar="CPU", help="keep a busy process on this CPU during the runs (a steady clock)")
+    ap.add_argument("--wait-quiet", type=float, metavar="PERCENT",
+                    help="wait up to 60s per run for Linux CPU pressure (10s average) to fall to this percentage")
     args = ap.parse_args()
+    if args.wait_quiet is not None and not 0 <= args.wait_quiet <= 100:
+        ap.error("--wait-quiet must be between 0 and 100")
     builds = [ROOT / b if not Path(b).is_absolute() else Path(b) for b in (args.build or ["build/pc/release", "build/pc/enhanced"])]
     scenes = args.scene or DEFAULT_SCENES
     scales = [s.strip() for s in args.upscale.split(",") if s.strip()]
@@ -259,25 +393,19 @@ def main() -> int:
     stamp = dt.datetime.now().strftime("%Y-%m-%d-%H%M")
     name = f"{stamp}-{re.sub(r'[^A-Za-z0-9]+', '', args.device)}{'-jp' if args.jp else ''}{('-' + args.tag) if args.tag else ''}"
     results: list[dict] = []
-    spinner = None
-    if args.spin is not None:
-        spinner = subprocess.Popen(["taskset", "-c", str(args.spin), "sh", "-c", "while :; do :; done"])
     for scene in scenes:
         for scale in scales:
             for b in builds:
                 run_dir = out / name / f"{scene}-{scale}x-{b.name}"
                 r = run_one(b, run_dir, scene, args.jp, scale, args.device, args.window, args.vblanks, extra,
-                            args.warmup, args.pin)
+                            args.warmup, args.pin, args.wait_quiet, args.spin)
                 results.append(r)
                 print(f"{scene:9} {scale:>4}x {b.name:14} {cell(r)}  ({r['seconds']} s)", flush=True)
                 (out / f"{name}.json").parent.mkdir(parents=True, exist_ok=True)
                 (out / f"{name}.json").write_text(json.dumps({"date": stamp, "device": args.device,
                                                                "device_name": r.get("device_name", ""),
                                                                "jp": args.jp, "window": args.window, "env": extra, "pin": args.pin, "spin": args.spin,
-                                                               "runs": results}, indent=1) + "\n")
-    if spinner is not None:
-        spinner.kill()
-        spinner.wait()
+                                                               "wait_quiet": args.wait_quiet, "runs": results}, indent=1) + "\n")
     build_names = [str(b.relative_to(ROOT)) if b.is_relative_to(ROOT) else str(b) for b in builds]
     md = f"# Benchmark {stamp}, device {args.device} ({results[0].get('device_name', '') if results else ''})" \
          f"{', JP' if args.jp else ''}{', window' if args.window else ', headless'}\n\n" + table(results, build_names) + "\n"

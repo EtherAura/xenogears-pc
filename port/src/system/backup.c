@@ -269,6 +269,10 @@ int backupRead(const char* zip, const char* dir, int* files, char* why, size_t s
             char name[1024];
             snprintf(name, sizeof name, "%.*s", (int)nameLen, (const char*)c + 46);
             at = next;
+            if (nameLen >= sizeof name) { /* (refused before name[nameLen - 1] is read) */
+                ok = fail(why, size, "the backup names a file outside the save folder: %s", name);
+                break;
+            }
             if (nameLen > 0 && name[nameLen - 1] == '/') continue; /* a folder's own entry */
             if (strlen(name) != nameLen || !safeName(name)) {
                 ok = fail(why, size, "the backup names a file outside the save folder: %s", name);

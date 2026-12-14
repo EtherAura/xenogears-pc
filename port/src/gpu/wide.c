@@ -356,6 +356,13 @@ static int marginFor(const GpuDisplay* d) {
     return mi < cap ? mi : cap;
 }
 
+/* The first display, if the current mode would give it margins. */
+int wideStartupWidth(void) {
+    GpuDisplay d = {.w = 320, .h = 240, .clocks = 8, .enabled = 1};
+    int m = marginFor(&d);
+    return m ? d.w + 2 * m : 0;
+}
+
 /* ---- frame buffers --------------------------------------------------------------- */
 
 static int overlaps(VRect a, VRect b) {
@@ -823,6 +830,25 @@ static int slotFor(int whole) {
 /* A row of black for the margins of captures and pictures without any. */
 static const uint16_t blackRow[WIDE_W];
 
+/* During a descending run of strip moves (libgpu.c walk), only the last
+ * occupant of each slot needs its padding. The strip itself is always
+ * copied in order. Finish the entire slot before any other packet, even
+ * when a slot is no longer live: save states include the physical rows. */
+static int deferPadding;
+static int paddingY[WIDE_SLOTS];
+
+void wideStripPadding(int defer) {
+    if (!defer) {
+        for (int k = 0; k < WIDE_SLOTS; k++) {
+            if (!paddingY[k]) continue;
+            gvkCopy(0, VRAM_W - WIDE_STRIP_W, paddingY[k], 1, WIDE_SLOT_X,
+                    WIDE_SLOT_Y + k * WIDE_SLOT_H + WIDE_STRIP_H, WIDE_STRIP_W, WIDE_SLOT_H - WIDE_STRIP_H);
+            paddingY[k] = 0;
+        }
+    }
+    deferPadding = defer;
+}
+
 /* The capture at dst of src: the wide picture of src when f (the frame
  * buffer it is in) was drawn wide this frame, else the 4:3 picture in VRAM
  * (f NULL: VRAM at src, a whole-screen picture), with black margins when it
@@ -864,6 +890,17 @@ static void capture(WideFb* f, VRect src, VRect dst) {
     s->bottom = bottom;
     s->shifted = wideSrc && shiftedIn(f, src); /* only where the frame's centre differs */
     s->narrow = narrow;
+    /* Tell the copy about the last transfer before the first. Otherwise
+     * a short capture and its padding can each grow the whole canvas. */
+    int extra = WIDE_SLOT_H - top - h - bottom;
+    if (dst.y0 + h + bottom + extra > VRAM_H) {
+        extra = VRAM_H - dst.y0 - h - bottom;
+    }
+    if (extra < 0 || dst.x0 + w > VRAM_W) extra = 0;
+    if (deferPadding && (sm || top || bottom || dst.x0 != VRAM_W - WIDE_STRIP_W || w != WIDE_STRIP_W ||
+                         h != WIDE_STRIP_H || extra != WIDE_SLOT_H - h))
+        wideStripPadding(0);
+    gvkPrepareWideCapture(WIDE_SLOT_X + w + 2 * sm, s->row + h + bottom + extra, whole ? w : 0, h);
     if (wideSrc && !narrow) {
         gvkCopy(1, src.x0 - f->r.x0 + f->m - sm, src.y0 + f->dy - top, 1, WIDE_SLOT_X, s->row - top, w + 2 * sm, h + top + bottom);
     } else {
@@ -885,11 +922,9 @@ static void capture(WideFb* f, VRect src, VRect dst) {
     if (below < h) {
         gvkCopy(0, src.x0, src.y0 + below, 1, WIDE_SLOT_X + sm, s->row + below, w, h - below);
     }
-    int extra = WIDE_SLOT_H - top - h - bottom;
-    if (dst.y0 + h + bottom + extra > VRAM_H) {
-        extra = VRAM_H - dst.y0 - h - bottom;
-    }
-    if (extra > 0 && dst.x0 + w <= VRAM_W) {
+    if (deferPadding) {
+        paddingY[k] = dst.y0 + h;
+    } else if (extra > 0) {
         gvkCopy(0, dst.x0, dst.y0 + h + bottom, 1, WIDE_SLOT_X + sm, s->row + h + bottom, w, extra);
     }
     wideSlotsLive = 1;

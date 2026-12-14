@@ -990,16 +990,35 @@ void updateInstallTidy(const UpdateInstallPlace* p) {
     }
     char target[1500], fresh[1500], old[1500];
     if (strcmp(l.state, "swapping") == 0) { /* interrupted while swapping: finished */
+        int failed = 0;
         for (int i = 0; i < l.count; i++) {
             join(target, sizeof target, l.root, l.rel[i], "");
             join(fresh, sizeof fresh, l.root, l.rel[i], ".new");
             join(old, sizeof old, l.root, l.rel[i], ".old");
             if (!exists(fresh)) continue;
             if (exists(target)) {
-                SDL_RemovePath(old);
-                SDL_RenamePath(target, old);
+                if (exists(old) && !SDL_RemovePath(old)) {
+                    fprintf(stderr, "update: cannot remove %s: %s\n", old, SDL_GetError());
+                    failed = 1;
+                    continue;
+                }
+                if (!SDL_RenamePath(target, old)) {
+                    fprintf(stderr, "update: cannot move %s aside: %s\n", target, SDL_GetError());
+                    failed = 1;
+                    continue;
+                }
             }
-            SDL_RenamePath(fresh, target);
+            if (!SDL_RenamePath(fresh, target)) {
+                fprintf(stderr, "update: cannot put %s in place: %s\n", target, SDL_GetError());
+                if (exists(old) && !exists(target)) SDL_RenamePath(old, target); /* never its only copy lost */
+                failed = 1;
+            }
+        }
+        if (failed) { /* the list kept at swapping, the .new files with it: the next start tries again */
+            fprintf(stderr, "update: an interrupted install in %s could not be finished; tried again at the next "
+                    "start\n", l.root);
+            listFree(&l);
+            return;
         }
         snprintf(l.state, sizeof l.state, "swapped");
         listWrite(p->downloads, &l);

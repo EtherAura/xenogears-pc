@@ -36,6 +36,9 @@ int main(void) {
     CHECK(assigned == 1 && lastId == id && lastFresh == 1); /* assigned while still fresh */
     CHECK(memcmp(data + 0x1E00, "XGID", 4) == 0);
     CHECK(data[0x1E04] == (u8)id && data[0x1E07] == (u8)(id >> 24));
+    /* all four id bytes, little-endian */
+    CHECK(data[0x1E04] == (u8)portGameId() && data[0x1E05] == (u8)(portGameId() >> 8) &&
+          data[0x1E06] == (u8)(portGameId() >> 16) && data[0x1E07] == (u8)(portGameId() >> 24));
     /* only the tail is touched */
     int clean = 1;
     for (int i = 0; i < 0x1E00; i++) clean &= data[i] == 0;
@@ -55,6 +58,26 @@ int main(void) {
     CHECK(portGameId() == 0 && portGameFresh() == 0);
     pcGameIdSaveTail(data); /* gets one now, and the hook sees it was not fresh */
     CHECK(portGameId() != 0 && portGameId() != id && assigned == 2 && lastFresh == 0);
+
+    /* a near-miss magic is no id, whatever follows it (loads assign nothing) */
+    static const char* const nearMiss[] = {"XGIE", "YGID"};
+    for (int m = 0; m < 2; m++) {
+        memset(data, 0, sizeof(data));
+        memcpy(data + 0x1E00, nearMiss[m], 4);
+        data[0x1E04] = 0x78; data[0x1E05] = 0x56; data[0x1E06] = 0x34; data[0x1E07] = 0x12;
+        pcGameIdNewGame();
+        pcGameIdLoadTail(data);
+        CHECK(portGameId() == 0 && portGameFresh() == 0);
+    }
+
+    /* a hand-built tail decodes all four id bytes, little-endian */
+    memset(data, 0, sizeof(data));
+    memcpy(data + 0x1E00, "XGID", 4);
+    data[0x1E04] = 0x78; data[0x1E05] = 0x56; data[0x1E06] = 0x34; data[0x1E07] = 0x12;
+    pcGameIdNewGame();
+    pcGameIdLoadTail(data);
+    CHECK(portGameId() == 0x12345678u && portGameFresh() == 0 && lastId == 0x12345678u && lastFresh == 0);
+    CHECK(assigned == 2);
 
     printf(failures ? "gameidtest: %d failure(s)\n" : "gameidtest: ok\n", failures);
     return failures != 0;

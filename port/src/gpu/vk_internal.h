@@ -92,6 +92,7 @@
     X(vkCreateImage)                    \
     X(vkDestroyImage)                   \
     X(vkGetImageMemoryRequirements)     \
+    X(vkGetImageMemoryRequirements2)    \
     X(vkGetImageSparseMemoryRequirements) \
     X(vkAllocateMemory)                 \
     X(vkFreeMemory)                     \
@@ -99,6 +100,7 @@
     X(vkCreateBuffer)                   \
     X(vkDestroyBuffer)                  \
     X(vkGetBufferMemoryRequirements)    \
+    X(vkGetBufferMemoryRequirements2)   \
     X(vkBindBufferMemory)               \
     X(vkMapMemory)                      \
     X(vkCreateImageView)                \
@@ -219,11 +221,15 @@ PFN_vkGetInstanceProcAddr gvkCompatInstanceProcAddr(void);
 #define LIGHT_RANGE_GROUP_VEC4S 8 /* a group's bins for the one group to add up: light.comp 2 * RANGE_BINS floats */
 #define LIGHT_FILM 27 /* the matte and the grain, the scene's last step (xg-rgcf.5.41) */
 #define LIGHT_PASS_COUNT 28
+#define DOF_PASS_COUNT 10
 /* XG_GPU_TIMING=1: GPU time per kind of pass, from timestamp queries. */
 /* light.comp's working images: eight on the PS1's pixel grid, six on a quarter of it. */
 #define SCENE_LIGHT_GRID 8
 #define SCENE_LIGHT_IMAGES 14
-#define SCENE_LIGHT_FILTERED 6 /* of those, read filtered too */
+#define SCENE_LIGHT_FILTERED 5 /* of those, read filtered too */
+static inline int sceneLightExtent(int layer, int pixels) {
+    return layer < SCENE_LIGHT_GRID ? pixels : (pixels + 3) / 4;
+}
 /* light.comp's last binding: the frame's span buffer, which carries each
  * scene's sun and actors' ground points (lightBlock). */
 #define SCENE_LIGHT_BINDINGS (2 + SCENE_LIGHT_IMAGES + SCENE_LIGHT_FILTERED + 1)
@@ -241,11 +247,12 @@ PFN_vkGetInstanceProcAddr gvkCompatInstanceProcAddr(void);
 /* With ambient particles (xg-rgcf.5.10), after it: the room's frame and the
  * particles' settings (5 vec4s), a record of 3 vec4s per particle (light.comp
  * pass 20 writes them), and a 2048-bit mask per 16x16 PS1-pixel tile of the
- * frame, the particles that may cover it (zeroed here, pass 20 sets the bits);
+ * frame, then one bit per nonempty mask word (pass 20 sets both);
  * light.comp's PART_* slots. */
 #define PARTICLES_MAX 2048
 #define PARTICLE_TILES (64 * 16)
-#define PARTICLE_BLOCK_BYTES ((5 + 3 * PARTICLES_MAX) * 16 + PARTICLE_TILES * (PARTICLES_MAX / 8))
+#define PARTICLE_MASK_BYTES (PARTICLE_TILES * (PARTICLES_MAX / 8 + PARTICLES_MAX / 32 / 8))
+#define PARTICLE_BLOCK_BYTES ((5 + 3 * PARTICLES_MAX) * 16 + PARTICLE_MASK_BYTES)
 /* GT_PRESENT includes the wait for the swapchain image: a vblank's submission
  * waits for it at the colour attachment output stage, so the present pass's
  * time grows with the frame's slack (on the Pixel 6.6 ms with an idle field,
@@ -270,6 +277,12 @@ typedef struct {
 } HostBuffer;
 
 typedef struct {
+    uint32_t tris, runs, pairs;
+    float area, semi, textured, surface, fringe, runMax;
+    uint8_t interlock, coarse, ordered, native;
+} HiPassStats;
+
+typedef struct {
     VkCommandBuffer cmd;
     VkFence fence;
     VkSemaphore acquired;
@@ -278,10 +291,11 @@ typedef struct {
     size_t interpolationRunUsed[16];
     HostBuffer staging;
     HostBuffer spans;
-    VkDescriptorSet set;
+    VkDescriptorSet set, wideTailSet; /* same inputs, second part of the wide canvas as the draw target */
     size_t vertexUsed;
     size_t stagingUsed;
     size_t spanUsed;
+    unsigned passes; /* passes in this recording when retaining command storage */
     /* Decoded texture snapshots share the span arena, never overwritten
      * while this context has queued draws or a fence in flight. */
     struct { uint64_t revision; int u,v,w,h,scale; uint32_t base; } samples[256];
@@ -296,7 +310,7 @@ typedef struct {
     /* XG_HIRES_STATS=1 (with XG_GPU_TIMING=1): each hi-res pass's triangles
      * and 1x pixel area (all, semi-transparent, textured), printed with its
      * GPU time when its timestamps come back. */
-    struct { uint32_t tris, runs; float area, semi, textured, surface, fringe, runMax; uint8_t interlock, coarse; } passStats[GT_QUERIES / 2];
+    HiPassStats passStats[GT_QUERIES / 2];
     /* Auto resolution uses two queries for the whole recording, so a busy
      * fallback frame cannot overflow the per-pass diagnostic query pool. */
     VkQueryPool autoQueries;
@@ -390,6 +404,13 @@ typedef struct {
     VkDeviceMemory hiWideMemory;
     VkImageView hiWideView;
     int hiWideW, hiWideH; /* allocated 1x extent; unused rows come from native on growth */
+    /* Rows starting at hiWideSplit live in a second image to fit the
+     * device's dimensions or limit the peak allocation during growth. */
+    VkImage hiWideTail;
+    VkDeviceMemory hiWideTailMemory;
+    VkImageView hiWideTailView;
+    int hiWideSplit, hiWideTailW, hiWideTailH, hiWideTailDraw;
+    int hiCaptureWidth; /* initial width including the field wave's scratch, or 0 */
     int hiWideSystem;
     VkImage widePicture;
     VkDeviceMemory widePictureMemory;
@@ -406,7 +427,7 @@ typedef struct {
     int hiWideColdPxW, hiWideColdPxH; /* the cold image's own extent (hi-res pixels; it may be larger) */
     VkImage hiWideSpare; VkDeviceMemory hiWideSpareMemory; VkImageView hiWideSpareView;
     int hiWideSpareW, hiWideSpareH; /* a cold image whose rows went back, kept for the next trim (hiColdSpare) */
-    unsigned hiSetsStale; /* frame contexts whose hi set still names a replaced canvas (hiTrimWideBody) */
+    unsigned hiSetsStale; /* contexts whose hi set still names a replaced canvas (hiCopyWideAndRetire) */
     struct { VkImage image; VkDeviceMemory memory; VkImageView view; unsigned pending; } hiRetired[4];
     int hiWideQuiet, hiWideQuietH; /* trim windows in a row with unused rows, and the most they used */
     int hiWideKept; /* unused rows kept resident for want of heap pressure, logged once */
@@ -427,6 +448,7 @@ typedef struct {
     VkImage hiStash;
     VkDeviceMemory hiStashMemory;
     VkImageView hiStashView;
+    VkDescriptorSet hiStashSet;
     VkImage dummy32; /* bound where a hi-res image is not made */
     VkDeviceMemory dummy32Memory;
     VkImageView dummy32View;
@@ -482,13 +504,13 @@ typedef struct {
          * sets it while its passes are recorded, the copies are at 0. */
         int ditherX, ditherY;
         VkSampler sampler;
-        VkPipeline dof, dofComposite;
+        VkPipeline dof, dofComposite, dofPair, dofOnly[DOF_PASS_COUNT];
         VkPipelineLayout dofLayout;
         VkDescriptorSetLayout dofSetLayout;
         VkDescriptorPool pool;
         /* The lighting (shaders/light.comp): its pipeline with the rest, its
          * working images at the first scene that is lit. */
-        VkPipeline light, lightPair;
+        VkPipeline light, lightPair, lightDustPair, lightClearPair, particlePair;
         /* The passes that take the most time, each a pipeline made for
          * that pass alone (light.comp ONLY_PASS; sceneCompile's list);
          * VK_NULL_HANDLE: light's (lightPipeline). */
@@ -515,6 +537,14 @@ typedef struct {
     VkFormat presentFormat;
 
     VkCommandPool commandPool;
+    VkCommandBuffer retained; /* idle, never submitted again without a reset */
+    unsigned peakPasses;
+    VkCommandBufferUsageFlags sceneFrameUsage;
+    int recycleWide, earlyCapture, earlyStash, splitCapture, prepareScene, moveUp;
+    VkDeviceMemory sceneBlock; /* the retired canvas backing the first depth and scratch images */
+    unsigned sceneBlockUsers;
+    int mesaUhd770;
+    VkDeviceMemory frameBlock; /* owns the frame buffers' shared mapping, if any */
     FrameCtx frames[FRAMES];
     int cur;
     int rendering;
@@ -580,6 +610,9 @@ typedef struct {
     int timingSwapchainReadback;
     int graphicsPresentQueue; /* the presentation worker can record graphics on its queue */
     int radeonFifoCopy; /* Windows Radeon with a separate present-capable transfer family. */
+    int mailboxSpare; /* Allow one extra image for Wayland Mailbox. */
+    int radvWayland;
+    uint64_t slowReuse[3]; /* Last burst, then the two latest long frame waits, in ns. */
     VkCommandPool rescuePool;
     VkCommandBuffer rescueCmd;
     VkFence rescueFence;
@@ -678,6 +711,7 @@ typedef struct {
         VkPipeline nativeDraw[2], nativeCopy;
         uint64_t nativePasses;
         VkPipeline priorityDraw[2][2][2]; /* smooth, wide, scene depth */
+        VkPipeline priorityNative[2][2]; /* true colour with native texels: wide, scene depth */
         VkImage priorityImage;
         VkDeviceMemory priorityMemory;
         VkImageView priorityView;
@@ -726,6 +760,8 @@ typedef struct {
     struct {
         int interpolationLog; /* the interpolation_log setting (XG_INTERPOLATION_LOG), as interpolation.c reads it: smooth motion's decisions */
         int hiresStats; /* XG_HIRES_STATS=1: a line per hi-res pass (gtHarvest) */
+        int lightComputeBarrier, lightSpecialize; /* device defaults, overridable for comparisons */
+        int polaris, dofSpecialize; /* measured RADV paths, selected at device creation */
         int stats;      /* XG_VK_STATS=1: a line per vblank (batches, passes, submissions, readbacks), per readback, and the totals */
     } env;
     /* A lost device (deviceLost): lost is set once by whichever thread sees it first; thread is
@@ -756,6 +792,7 @@ enum {
     VK_FAIL_PRESENT = 1u << 8,    /* "present": the presentation's pipeline (nothing lower: the game ends) */
     VK_FAIL_UNSUITED = 1u << 9,   /* "unsuited": every device rated as one of 1.1 without R16_UINT storage images */
     VK_FAIL_LOST = 1u << 10,      /* "lost": the submit after the second picture reported lost (submitFrame) */
+    VK_FAIL_FRAME_BLOCK = 1u << 11, /* "frameblock": the shared frame buffer mapping */
 };
 
 /* What the pipelines this thread makes belong to, from makingBegin to makingEnd: the XG_VK_FAIL step whose
@@ -834,7 +871,7 @@ typedef struct {
     int32_t flags;
 } HiUtilConstants;
 
-enum { HI_OP_REPLICATE, HI_OP_LOAD, HI_OP_MASK, HI_OP_BLIT, HI_OP_BLUR };
+enum { HI_OP_REPLICATE, HI_OP_LOAD, HI_OP_MASK, HI_OP_BLIT, HI_OP_BLUR, HI_OP_FILL, HI_OP_SUBTRACT, HI_OP_MOVE_UP };
 
 /* What is waited for before something the device may use is replaced (vk.c deviceIdle). */
 enum { DEVICE_IDLE_SUBMITTED, DEVICE_IDLE_FLUSH };
@@ -858,6 +895,7 @@ void destroyHostBuffer(HostBuffer* b);
 void createImage16(VkImage* image, VkDeviceMemory* memory, VkImageUsageFlags usage, int w, int h);
 int createImage32Memory(VkImage* image, VkDeviceMemory* memory, VkImageView* view, int w, int h, int system);
 int createImage32(VkImage* image, VkDeviceMemory* memory, VkImageView* view, int w, int h);
+int acquireImage32(VkImage* image, VkDeviceMemory* memory, VkImageView* view, int w, int h);
 void destroyImage(VkImage* image, VkDeviceMemory* memory, VkImageView* view);
 void copyImage(VkImage from, int fx, int fy, VkImage to, int tx, int ty, int w, int h);
 VkPipeline createPipeline(const uint32_t* vs, size_t vsSize, const uint32_t* fs, size_t fsSize, int draw,
@@ -922,6 +960,8 @@ void hiSpareAhead(int w, int h);
 int hiWideToSystem(void);
 int hiScratchFor(int w, int h);
 void hiRecoverImages(void);
+VkImage hiPreparedCapture(int columns); /* borrowed until the next preparation or take */
+int takeSceneLayer(int w, int h, VkImage* image, VkDeviceMemory* memory, VkImageView* view);
 int deviceHeapPercent(VkDeviceSize extra);
 /* The pack images kept on the GPU: placed (an offset in words, or -1), their copies recorded. */
 int64_t resPlace(const TextureSample* s, size_t pixels, int kind);
@@ -932,12 +972,17 @@ void drawOrdered(FrameCtx* f, const void* src, size_t stride, VkDeviceSize offse
                  int scale, int raster, int w, int h, int kind, const void* constants, uint32_t constantBytes,
                  VkDescriptorSet targetSet, VkDescriptorSet depthSet, const int32_t* depth, const OrderedMsaaBand* aa);
 int hiViewportSize(int extent);
+int hiWideRasterHeight(int n, int rows);
 int hiTrianglesDisjoint(const HiVertex* a, const HiVertex* b);
 /* The lists' direct passes for a run of a hi-res batch or of a replay where the device has them
  * (vk.direct.state > 0), the lists for the rest of it (vk.c). */
 void hiDirectRun(FrameCtx* f, VkDescriptorSet target, VkDescriptorSet depthSet, int wide, const HiVertex* v,
                  VkDeviceSize at, uint32_t count, int tw, int th, int bw, int bh, const HiDrawConstants* c, int smooth);
 int hiBatchDisjoint(const HiVertex* v, uint32_t count);
+/* Exclusive vertex ends of consecutive disjoint rectangle layers. Returns
+ * the number of layers, or zero if the entire run cannot be partitioned. */
+#define HI_RECT_LAYERS 8
+uint32_t hiRectLayers(const HiVertex* v, uint32_t count, uint32_t ends[HI_RECT_LAYERS]);
 int hiSceneTriangle(const HiVertex* a);
 VkRect2D hiMsaaScissor(const HiVertex* vertices, uint32_t count, int raster, int w, int h);
 VkPipeline hiMsaaPipeline(int samples, int depth, int coarse, int wide);
@@ -956,6 +1001,7 @@ int dofScale(int n);
 
 /* ---- vk_present.c, for vk.c --------------------------------------------------- */
 
+int presentNativeMailbox(void);
 /* The presentation worker's queued pictures: collected, waited for, stopped. */
 void presentCollect(void);
 void presentDrain(void);
@@ -989,6 +1035,7 @@ int sceneMakeNow(int now);
 int sceneBuildCollect(int wait);
 void sceneDestroy(void);
 int sceneDepthImage(int t, int w, int h);
+int makeSceneLayer(int w, int h, int allowSystem, int releasePresent, VkImage* image, VkDeviceMemory* memory, VkImageView* view);
 int sceneWorkImages(int w, int h, int releasePresent);
 int sceneLightImages(int w, int h);
 int gvkCompactPackCache(void); /* after draining, when a render target allocation failed */

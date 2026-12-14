@@ -19,8 +19,11 @@
 int VSync(int mode);
 void ResetCallback(void);
 void etcSoftReset(void);
+void* VSyncCallbacks(int idx, void (*func)(void));
 void pcBattleVSync(void);
 void pcFieldVSync(void);
+void pcVSyncBetween(void (*draw)(void));
+void pcVSyncFlipMark(void);
 static uint32_t count;
 static double fraction;
 static int waits, catchups, resumes, online, presents, checks;
@@ -39,8 +42,10 @@ void hwBusy(double seconds) {
 }
 double hwHBlankRate(void) { return 60.0 * 263; }
 uint32_t hwWaitVSync(void) { waits++; fraction = 0; return ++count; }
+static uint32_t sinceArg; /* the base the last catch-up counted from */
 uint32_t hwWaitVSyncSince(uint32_t previous) {
     catchups++;
+    sinceArg = previous;
     return (int32_t)(count-previous)>0 ? count : hwWaitVSync();
 }
 void hwVSyncResume(void) { resumes++; }
@@ -55,7 +60,31 @@ void ps1timeMode(int mode) { (void)mode; }
 void hwPresentPoll(void) { presents++; }
 int hwVBlankIdle(void) { return 0; }
 int netplayActive(void) { return online; }
-void hwClockHold(int on) { (void)on; }
+/* Record each hold call: the current state, the count and the sequence
+ * ('1'/'0', last eight calls) that pcVSyncBetween's draw sits inside. */
+static int holdOn, holdCalls;
+static char holdSeq[9];
+void hwClockHold(int on) {
+    holdOn = on;
+    if (holdCalls < 8) holdSeq[holdCalls] = on ? '1' : '0';
+    holdCalls++;
+}
+static void holdReset(void) { holdCalls = 0; for (int i = 0; i < 9; i++) holdSeq[i] = '\0'; }
+/* pcVSyncBetween's probe draw: what it saw, and an optional nested VSync(2)
+ * pair whose second call waits to its own target (the re-entry check). */
+static int probeDraws, probeHold, probeWaits, probeReenter;
+static uint32_t probeCount;
+static void probeDraw(void) {
+    probeDraws++;
+    probeHold = holdOn;
+    probeCount = count;
+    probeWaits = waits;
+    if (probeReenter) {
+        probeReenter = 0;
+        VSync(2); /* at its target already: no wait, then one */
+        VSync(2); /* waits to lastVSync + 1: would draw if re-entered */
+    }
+}
 const char* portOption(const char* name) { (void)name; return NULL; }
 void ExitCriticalSection(void) {}
 /* libetc.c's unused callees are defined here to avoid relying on --gc-sections,
@@ -163,8 +192,18 @@ static int replayPacing(void) {
     printf("Replay battle flip: matched %u, wait delta %d, catch-up delta %d, resume delta %d\n",
            (unsigned)count, waits - beforeWaits, catchups - beforeCatchups, resumes - beforeResumes);
     beforeWaits = waits;
-    /* The mode-1 replay has no VSync(2) row before the next mode entry. */
+    /* The mode-1 replay has no VSync(2) row before the next mode entry. It
+     * waits to lastVSync + 1 (105) and once more, but while the replay logs
+     * vblanks a registered picture between is not drawn. */
+    CHECK(slowdownLogVBlank(&logged) && !online);
+    int beforeDraws = probeDraws;
+    holdReset();
+    pcVSyncBetween(probeDraw);
     VSync(2);
+    pcVSyncBetween(NULL);
+    printf("Between under replay: draw delta %d, hold calls %d, wait delta %d\n",
+           probeDraws - beforeDraws, holdCalls, waits - beforeWaits);
+    CHECK(probeDraws == beforeDraws && holdCalls == 0);
     CHECK(!slowdownMatched());
     CHECK(slowdownLogVBlank(&logged) && logged == 106);
     CHECK(count == 106 && waits == beforeWaits + 2 && catchups == beforeCatchups);
@@ -244,6 +283,323 @@ static int replayPacing(void) {
     CHECK(resumes == beforeResumes + 1);
     CHECK(!slowdownLogVBlank(&logged));
     CHECK(!slowdownMatched());
+    return 0;
+}
+
+/* An F1 soft reset (softReboot from hwWaitVSync) can longjmp out of a
+ * VSync(2) loop that registered a picture between; the loop never clears it.
+ * After etcSoftReset and the next ResetCallback, the first waiting VSync(2)
+ * must not call the dead loop's draw. */
+static int betweenDraws;
+static void countBetween(void) { betweenDraws++; }
+static int softResetDropsBetween(void) {
+    pcVSyncBetween(countBetween);
+    etcSoftReset();
+    ResetCallback();
+    int64_t logged;
+    CHECK(!slowdownLogVBlank(&logged) && !online);
+    uint32_t start = count;
+    int beforeWaits = waits;
+    VSync(2); /* waits to lastVSync + 1 (the between's vblank), then once more */
+    printf("Soft reset between: draw count %d, wait delta %d\n", betweenDraws, waits - beforeWaits);
+    CHECK(count == start + 2 && waits == beforeWaits + 2);
+    CHECK(betweenDraws == 0);
+    return 0;
+}
+
+/* pcVSyncBetween's contract on the native clock (no replay, offline). Each
+ * part starts from lastVSync == count (the previous VSync's return). */
+static int betweenContract(void) {
+    int64_t logged;
+    CHECK(!slowdownLogVBlank(&logged) && !online);
+    uint32_t start;
+    int beforeWaits, beforeDraws;
+
+    /* 1. Once, inside a VSync(2) that waited, at exactly lastVSync + 1, with
+     * the clock held around the draw only. */
+    pcVSyncBetween(probeDraw);
+    holdReset();
+    start = count;
+    beforeWaits = waits;
+    beforeDraws = probeDraws;
+    probeHold = -1;
+    VSync(2);
+    printf("Between draw: draws %d at vblank +%d after %d wait(s), hold %d inside, "
+           "hold calls \"%s\", then hold %d, vblank +%d\n",
+           probeDraws - beforeDraws, (int)(probeCount - start), probeWaits - beforeWaits,
+           probeHold, holdSeq, holdOn, (int)(count - start));
+    CHECK(probeDraws == beforeDraws + 1);
+    CHECK(probeCount == start + 1 && probeWaits == beforeWaits + 1);
+    CHECK(probeHold == 1);
+    CHECK(holdCalls == 2 && holdSeq[0] == '1' && holdSeq[1] == '0' && holdOn == 0);
+    CHECK(count == start + 2 && waits == beforeWaits + 2);
+
+    /* 2. No re-entry: the draw's own nested VSync(2) pair (the second waits
+     * to its target) does not draw again; the registration comes back. */
+    holdReset();
+    start = count;
+    beforeDraws = probeDraws;
+    probeReenter = 1;
+    VSync(2);
+    int nestedDraws = probeDraws - beforeDraws;
+    printf("Between re-entry: draws %d, hold calls \"%s\", vblank +%d\n",
+           nestedDraws, holdSeq, (int)(count - start));
+    CHECK(probeReenter == 0 && nestedDraws == 1);
+    CHECK(holdCalls == 2 && holdSeq[0] == '1' && holdSeq[1] == '0' && holdOn == 0);
+    /* Outer wait to +1, inner pair to +2 and +3/+4, outer's own wait to +5. */
+    CHECK(count == start + 5);
+    holdReset();
+    start = count;
+    beforeDraws = probeDraws;
+    VSync(2);
+    printf("Between after re-entry: draws %d at vblank +%d\n",
+           probeDraws - beforeDraws, (int)(probeCount - start));
+    CHECK(probeDraws == beforeDraws + 1 && probeCount == start + 1 && holdCalls == 2);
+
+    /* 3. Not online. */
+    holdReset();
+    start = count;
+    beforeWaits = waits;
+    beforeDraws = probeDraws;
+    online = 1;
+    VSync(2);
+    online = 0;
+    printf("Between online: draws %d, hold calls %d, wait delta %d\n",
+           probeDraws - beforeDraws, holdCalls, waits - beforeWaits);
+    CHECK(probeDraws == beforeDraws && holdCalls == 0);
+    CHECK(count == start + 2 && waits == beforeWaits + 2);
+
+    /* 5. Not when the frame's work already passed the target (no wait). */
+    holdReset();
+    count += 2;
+    start = count;
+    beforeWaits = waits;
+    beforeDraws = probeDraws;
+    VSync(2);
+    printf("Between without a wait: draws %d, hold calls %d, wait delta %d\n",
+           probeDraws - beforeDraws, holdCalls, waits - beforeWaits);
+    CHECK(probeDraws == beforeDraws && holdCalls == 0);
+    CHECK(count == start + 1 && waits == beforeWaits + 1);
+
+    /* 6. Not for VSync(3), which waits to lastVSync + 2. */
+    holdReset();
+    start = count;
+    beforeWaits = waits;
+    beforeDraws = probeDraws;
+    VSync(3);
+    printf("Between VSync(3): draws %d, hold calls %d, wait delta %d\n",
+           probeDraws - beforeDraws, holdCalls, waits - beforeWaits);
+    CHECK(probeDraws == beforeDraws && holdCalls == 0);
+    CHECK(count == start + 3 && waits == beforeWaits + 3);
+
+    /* 7. Not after pcVSyncBetween(NULL). */
+    pcVSyncBetween(NULL);
+    holdReset();
+    start = count;
+    beforeWaits = waits;
+    beforeDraws = probeDraws;
+    VSync(2);
+    printf("Between cleared: draws %d, hold calls %d, wait delta %d\n",
+           probeDraws - beforeDraws, holdCalls, waits - beforeWaits);
+    CHECK(probeDraws == beforeDraws && holdCalls == 0);
+    CHECK(count == start + 2 && waits == beforeWaits + 2);
+    CHECK(!online && !slowdownLogVBlank(&logged));
+    return 0;
+}
+
+/* The Enhanced 60 Hz field's frame between marks the vblank it reached
+ * (pcVSyncFlipMark); with Speedup the main flip's catch-up counts from that
+ * mark when it lies after lastVSync and not after now, else from lastVSync.
+ * sinceArg shows the base each catch-up used. Native clock, offline. */
+static int flipMarkCatchUp(void) {
+    int64_t logged;
+    CHECK(!slowdownLogVBlank(&logged) && !online);
+    int wasSpeedup = speedupEnabled();
+    uint32_t entryCount = count;
+    speedupSetEnabled(1);
+    uint32_t last;
+    int beforeWaits, beforeCatchups;
+
+    /* 1. A mark after lastVSync, at now: the frame between took the vblank
+     * after the last flip, so the flip waits for a new one. */
+    VSync(0);
+    last = count;
+    count++;
+    pcVSyncFlipMark();
+    beforeWaits = waits;
+    beforeCatchups = catchups;
+    fieldSite();
+    printf("Flip mark at now: base %+d, wait delta %d, vblank %+d\n",
+           (int)(sinceArg - last), waits - beforeWaits, (int)(count - last));
+    CHECK(nearSite(fieldSite) && catchups == beforeCatchups + 1);
+    CHECK(sinceArg == last + 1);
+    CHECK(waits == beforeWaits + 1 && count == last + 2);
+
+    /* 2. A mark after lastVSync, before now: the rendering passed a vblank
+     * after the frame between's, so the flip still returns at once. */
+    last = count;
+    count++;
+    pcVSyncFlipMark();
+    count++;
+    beforeWaits = waits;
+    beforeCatchups = catchups;
+    pcFieldVSync();
+    CHECK(catchups == beforeCatchups + 1 && sinceArg == last + 1);
+    CHECK(waits == beforeWaits && count == last + 2);
+
+    /* 3. That mark is now before lastVSync (the flip returned at its count):
+     * ignored, the catch-up counts from lastVSync and returns at once. */
+    last = count;
+    count++;
+    beforeWaits = waits;
+    beforeCatchups = catchups;
+    pcFieldVSync();
+    printf("Flip mark before lastVSync: base %+d, wait delta %d\n",
+           (int)(sinceArg - last), waits - beforeWaits);
+    CHECK(catchups == beforeCatchups + 1 && sinceArg == last);
+    CHECK(waits == beforeWaits && count == last + 1);
+
+    /* 4. A mark equal to lastVSync is not later: ignored. */
+    last = count;
+    pcVSyncFlipMark();
+    count++;
+    beforeWaits = waits;
+    pcFieldVSync();
+    CHECK(sinceArg == last && waits == beforeWaits && count == last + 1);
+
+    /* 5. A mark ahead of the current count (as after a state load that put
+     * the count back): ignored, the flip returns at once as before. */
+    last = count;
+    count = last + 5;
+    pcVSyncFlipMark();
+    count = last + 1;
+    beforeWaits = waits;
+    beforeCatchups = catchups;
+    pcFieldVSync();
+    printf("Flip mark ahead of now: base %+d, wait delta %d, vblank %+d\n",
+           (int)(sinceArg - last), waits - beforeWaits, (int)(count - last));
+    CHECK(catchups == beforeCatchups + 1 && sinceArg == last);
+    CHECK(waits == beforeWaits && count == last + 1);
+
+    /* 6. Across the uint32 wrap: lastVSync near UINT32_MAX, the mark and now
+     * past 0. The mark is later, so the flip waits for a new vblank. */
+    count = UINT32_MAX - 2;
+    VSync(0);
+    last = count;
+    CHECK(last == UINT32_MAX - 1);
+    count = 1;
+    pcVSyncFlipMark();
+    beforeWaits = waits;
+    beforeCatchups = catchups;
+    pcFieldVSync();
+    printf("Flip mark across the wrap: base %u, wait delta %d, vblank %u\n",
+           (unsigned)sinceArg, waits - beforeWaits, (unsigned)count);
+    CHECK(catchups == beforeCatchups + 1 && sinceArg == 1);
+    CHECK(waits == beforeWaits + 1 && count == 2);
+
+    /* 7. Across the wrap, a mark ahead of now: ignored. */
+    count = UINT32_MAX - 2;
+    VSync(0);
+    last = count;
+    count = 2;
+    pcVSyncFlipMark();
+    count = 0;
+    beforeWaits = waits;
+    pcFieldVSync();
+    CHECK(sinceArg == last && waits == beforeWaits && count == 0);
+
+    /* 8. Without Speedup the main flip waits natively: no catch-up. */
+    last = count;
+    count++;
+    pcVSyncFlipMark();
+    speedupSetEnabled(0);
+    beforeWaits = waits;
+    beforeCatchups = catchups;
+    pcFieldVSync();
+    CHECK(catchups == beforeCatchups && waits == beforeWaits + 1 && count == last + 2);
+
+    /* Restore: a fresh library start drops the mark (etcSoftReset). */
+    count = entryCount;
+    fraction = 0;
+    etcSoftReset();
+    ResetCallback();
+    speedupSetEnabled(wasSpeedup);
+    CHECK(speedupEnabled() == wasSpeedup);
+    return 0;
+}
+
+/* LIBETC's callback table: etcVBlank runs the eight slots in index order only
+ * while the library is started (ResetCallback until etcSoftReset), the first
+ * ResetCallback clears them, VSyncCallbacks returns the previous function and
+ * masks the index with 7. VSyncCallbacks(4, ...) stands in for VSyncCallback,
+ * whose slowdownBoot would disturb the replay. No clock or counter moves. */
+static char cbLog[16];
+static int cbLen;
+static void cbLogReset(void) { cbLen = 0; for (int i = 0; i < 16; i++) cbLog[i] = '\0'; }
+static void cbPut(char c) { if (cbLen < 15) cbLog[cbLen++] = c; }
+static void cbA(void) { cbPut('A'); }
+static void cbB(void) { cbPut('B'); }
+static void cbC(void) { cbPut('C'); }
+static void cbD(void) { cbPut('D'); }
+static int vsyncCallbackTable(void) {
+    uint32_t entryCount = count;
+    int beforeWaits = waits, beforeCatchups = catchups;
+    int beforePresents = presents, beforeResumes = resumes;
+
+    /* 1. Not started: etcVBlank runs nothing, even with a slot set. */
+    etcSoftReset();
+    VSyncCallbacks(4, cbA);
+    cbLogReset();
+    etcVBlank();
+    printf("Callbacks before ResetCallback: \"%s\"\n", cbLog);
+    CHECK(cbLen == 0);
+
+    /* 2. The first ResetCallback clears every slot (cbA included). */
+    ResetCallback();
+    for (int i = 0; i < 8; i++) {
+        CHECK(VSyncCallbacks(i, cbB) == NULL);
+        CHECK(VSyncCallbacks(i, NULL) == (void*)cbB);
+    }
+    /* A second ResetCallback keeps a registered callback. */
+    VSyncCallbacks(4, cbA);
+    ResetCallback();
+    cbLogReset();
+    etcVBlank();
+    CHECK(cbLen == 1 && cbLog[0] == 'A');
+
+    /* 3. The previous function comes back; index 12 is slot 4. */
+    CHECK(VSyncCallbacks(12, cbB) == (void*)cbA);
+    CHECK(VSyncCallbacks(4, cbC) == (void*)cbB);
+    CHECK(VSyncCallbacks(4, NULL) == (void*)cbC);
+    CHECK(VSyncCallbacks(4, NULL) == NULL);
+
+    /* 4. Several slots, registered out of order: one etcVBlank runs each
+     * once, in index order. */
+    VSyncCallbacks(7, cbD);
+    VSyncCallbacks(0, cbA);
+    VSyncCallbacks(4, cbC);
+    VSyncCallbacks(2, cbB);
+    cbLogReset();
+    etcVBlank();
+    printf("Callbacks in slots 7, 0, 4, 2: \"%s\"\n", cbLog);
+    CHECK(cbLen == 4 && cbLog[0] == 'A' && cbLog[1] == 'B' && cbLog[2] == 'C' && cbLog[3] == 'D');
+
+    /* 5. After etcSoftReset, etcVBlank runs nothing. */
+    etcSoftReset();
+    cbLogReset();
+    etcVBlank();
+    printf("Callbacks after etcSoftReset: \"%s\"\n", cbLog);
+    CHECK(cbLen == 0);
+
+    /* Restore: clear the slots set here, then the baseline library start. */
+    VSyncCallbacks(0, NULL);
+    VSyncCallbacks(2, NULL);
+    VSyncCallbacks(4, NULL);
+    VSyncCallbacks(7, NULL);
+    etcSoftReset();
+    ResetCallback();
+    CHECK(count == entryCount && waits == beforeWaits && catchups == beforeCatchups);
+    CHECK(presents == beforePresents && resumes == beforeResumes);
     return 0;
 }
 
@@ -391,6 +747,10 @@ int main(void) {
     pcFieldVSync(); VSync(-1); VSync(-1); CHECK(presents==4);
     VSync(1); VSync(1); CHECK(presents==4);
     if (replayPacing() != 0) return 1;
+    if (softResetDropsBetween() != 0) return 1;
+    if (betweenContract() != 0) return 1;
+    if (flipMarkCatchUp() != 0) return 1;
+    if (vsyncCallbackTable() != 0) return 1;
     /* Every settings change reaches the kept value: a netplay pin too. */
     speedupSetEnabled(0); CHECK(!speedupEnabled());
     settingsPin("speedup","1"); CHECK(speedupEnabled());

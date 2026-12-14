@@ -82,6 +82,88 @@ static void backReferences(void) {
           "back-reference: distance beyond the decoded prefix is refused");
 }
 
+/* This stream pins the on-disk packed format: it is built here by hand, not
+ * by statePack, so changing the encoder and decoder together still fails.
+ * One block: 272 literals (token nibble 15, extension bytes 255 and 2), a
+ * match at distance 3 of 277 bytes (nibble 15 + MIN_MATCH 4, extension bytes
+ * 255 and 3), then a literal-only sequence of three bytes ending the block. */
+#define PIN_LIT (15 + 255 + 2)
+#define PIN_MATCH (15 + 4 + 255 + 3)
+#define PIN_RAW (PIN_LIT + PIN_MATCH + 3)
+#define PIN_PACKED (1 + 2 + PIN_LIT + 2 + 2 + 1 + 3)
+
+static void putLe32(uint8_t* p, uint32_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static void pinnedStream(void) {
+    uint8_t stream[8 + PIN_PACKED];
+    uint8_t want[PIN_RAW];
+    uint8_t out[PIN_RAW + 8];
+    size_t p = 0;
+
+    putLe32(stream, PIN_RAW);        /* raw size */
+    putLe32(stream + 4, PIN_PACKED); /* packed size (< raw: a packed block) */
+    p = 8;
+    stream[p++] = 0xFF; /* literal count nibble 15 (high), match nibble 15 (low) */
+    stream[p++] = 255;  /* literal count extension: 255 continues */
+    stream[p++] = 2;    /* ... and 2 ends it: 15 + 255 + 2 literals */
+    for (size_t i = 0; i < PIN_LIT; i++) {
+        stream[p++] = (uint8_t)(i + 1);
+    }
+    stream[p++] = 3;    /* distance, little-endian u16: 3 */
+    stream[p++] = 0;
+    stream[p++] = 255;  /* match length extension: 255 continues */
+    stream[p++] = 3;    /* ... and 3 ends it: 15 + 4 + 255 + 3 bytes */
+    stream[p++] = 0x30; /* the last sequence: three literals, no match */
+    stream[p++] = 'X';
+    stream[p++] = 'Y';
+    stream[p++] = 'Z';
+    check(p == sizeof stream, "pinned stream: built to its declared size");
+
+    /* The expected bytes, by hand: the literals, the last three repeated, XYZ. */
+    for (size_t i = 0; i < PIN_LIT; i++) {
+        want[i] = (uint8_t)(i + 1);
+    }
+    for (size_t i = 0; i < PIN_MATCH; i++) {
+        want[PIN_LIT + i] = (uint8_t)(PIN_LIT - 3 + i % 3 + 1);
+    }
+    memcpy(want + PIN_LIT + PIN_MATCH, "XYZ", 3);
+
+    memset(out, 0xEE, sizeof out);
+    check(stateUnpack(stream, sizeof stream, out, PIN_RAW) == 1 && memcmp(out, want, PIN_RAW) == 0,
+          "pinned stream: extended literal and match lengths decode to the expected bytes");
+
+    /* One extension byte dropped, the packed size fixed to the shorter stream. */
+    uint8_t shorter[sizeof stream - 1];
+    const uint8_t guard[8] = {0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE};
+
+    /* The match's 255 dropped (stream offset 8 + 3 + 272 + 2): its length is
+     * 15 + 4 + 3 = 22, so the block decodes 272 + 22 + 3 bytes, short of raw. */
+    size_t at = 8 + 3 + PIN_LIT + 2;
+    memcpy(shorter, stream, at);
+    memcpy(shorter + at, stream + at + 1, sizeof stream - at - 1);
+    putLe32(shorter + 4, PIN_PACKED - 1);
+    memset(out, 0xEE, sizeof out);
+    check(stateUnpack(shorter, sizeof shorter, out, PIN_RAW) == 0,
+          "pinned stream: a dropped match length extension byte is refused");
+    check(memcmp(out + PIN_RAW, guard, sizeof guard) == 0, "pinned stream: a dropped match byte stays in bounds");
+
+    /* The literal count's 255 dropped (stream offset 9): 17 literals, then
+     * literals 18 and 19 read as distance 0x1312, past the 17 bytes decoded. */
+    at = 9;
+    memcpy(shorter, stream, at);
+    memcpy(shorter + at, stream + at + 1, sizeof stream - at - 1);
+    putLe32(shorter + 4, PIN_PACKED - 1);
+    memset(out, 0xEE, sizeof out);
+    check(stateUnpack(shorter, sizeof shorter, out, PIN_RAW) == 0,
+          "pinned stream: a dropped literal count extension byte is refused");
+    check(memcmp(out + PIN_RAW, guard, sizeof guard) == 0, "pinned stream: a dropped literal byte stays in bounds");
+}
+
 /* A chunk appended to a body at *n (its head by stateChunkHead). */
 static void put(uint8_t* body, size_t* n, const char* tag, const void* data, size_t size) {
     *n += stateChunkHead(body + *n, (const uint8_t*)tag, (int)strlen(tag), size);
@@ -153,11 +235,46 @@ static void chunks(void) {
     got = stateUnwrapWideBody(wide, w);
     check(got == 0, "chunks: wide.full separated from the wide header is refused");
     check(memcmp(wide, want, w) == 0, "chunks: refusing a separated wide.full leaves the body unchanged");
+
+    w = 0; /* the wide header and target with no wide.full */
+    put(wide, &w, "mem.heap", "h", 1);
+    put(wide, &w, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_HEAD), "old", 3);
+    put(wide, &w, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_TARGET), "px", 2);
+    put(wide, &w, "prim.p", "z", 1);
+    memcpy(want, wide, w);
+    got = stateUnwrapWideBody(wide, w);
+    check(got == 0, "chunks: a body with no wide.full is refused");
+    check(memcmp(wide, want, w) == 0, "chunks: refusing a missing wide.full leaves the body unchanged");
+
+    w = 0; /* the wide header followed by an empty wide.full */
+    put(wide, &w, "mem.heap", "h", 1);
+    put(wide, &w, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_HEAD), "old", 3);
+    put(wide, &w, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_FULL_CHUNK), "", 0);
+    put(wide, &w, "prim.p", "z", 1);
+    memcpy(want, wide, w);
+    got = stateUnwrapWideBody(wide, w);
+    check(got == 0, "chunks: an empty wide.full is refused");
+    check(memcmp(wide, want, w) == 0, "chunks: refusing an empty wide.full leaves the body unchanged");
+
+    w = 0; /* the wide header followed by a wide.full whose size runs past the body's end */
+    put(wide, &w, "mem.heap", "h", 1);
+    put(wide, &w, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_HEAD), "old", 3);
+    put(wide, &w, STATE_TAG(STATE_WIDE_PART, STATE_WIDE_FULL_CHUNK), inner, k);
+    size_t cut = w - 2;
+    stateChunkBegin(&it, wide, cut);
+    while (stateChunkNext(&it, &c)) {
+    }
+    check(it.damaged, "chunks: a truncated wide.full stops the walk damaged");
+    memcpy(want, wide, w);
+    got = stateUnwrapWideBody(wide, cut);
+    check(got == 0, "chunks: a truncated wide.full is refused");
+    check(memcmp(wide, want, w) == 0, "chunks: refusing a truncated wide.full leaves the body unchanged");
 }
 
 int main(void) {
     chunks();
     backReferences();
+    pinnedStream();
     roundTrip("empty", (const uint8_t*)"", 0, 0);
     roundTrip("one", (const uint8_t*)"x", 1, 0);
     roundTrip("short", (const uint8_t*)"abcabcabcabcabcabcabc", 21, 0);

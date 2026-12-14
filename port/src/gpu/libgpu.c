@@ -745,6 +745,7 @@ static int isEnd(OTag tag) {
 /* Feed a linked list of packets to GP0, as the DMA's linked-list mode does. */
 static void walk(const OTag* p, const void* uiTag) {
     long guard = 0;
+    int lastStrip = -1;
     int markScene = uiTag != NULL && (hiresSceneScaleNow() < hiresScaleNow() || hiresSceneMsaaNow() || hiresSceneEdgesNow() ||
                                       hiresAnisotropyNow());
     if (markScene) gp0SceneRaster(1);
@@ -755,9 +756,18 @@ static void walk(const OTag* p, const void* uiTag) {
      * the packets their depth, and the tag after it ends it. */
     if (sceneWalkOn) sceneWalkBegin();
     while (p != NULL) {
-        if (markScene && p == uiTag) gp0SceneRaster(0);
         OTag tag = *p;
         int len = (int)(tag >> 56);
+        /* Consecutive bottom-to-top moves cannot change the VRAM rows
+         * below the previous strip, or texture from its wide slot. */
+        int strip = len == 5 && p != uiTag ? gp0StripRow((const uint32_t*)(p + 1)) : -1;
+        if (lastStrip >= 0 && (strip < 0 || strip >= lastStrip)) {
+            wideStripPadding(0);
+            lastStrip = -1;
+        }
+        if (strip >= 0 && lastStrip < 0) wideStripPadding(1);
+        lastStrip = strip;
+        if (markScene && p == uiTag) gp0SceneRaster(0);
         if (sceneWalkOn) sceneWalkTag(p);
         if (len != 0) {
             const WidePacket* wp = widePacket(p);
@@ -781,6 +791,7 @@ static void walk(const OTag* p, const void* uiTag) {
             break;
         }
     }
+    if (lastStrip >= 0) wideStripPadding(0);
     if (markScene) gp0SceneRaster(0);
     if (sceneWalkOn) sceneWalkEnd();
     if (traceFile != NULL) {

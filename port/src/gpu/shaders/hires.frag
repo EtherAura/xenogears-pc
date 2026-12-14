@@ -122,6 +122,7 @@ layout(set = 0, binding = 0, r16ui) uniform readonly uimage2D vram;
 layout(set = 0, binding = 3, r32ui) uniform coherent uimage2D hiVram;
 layout(set = 0, binding = 4, r32ui) uniform coherent uimage2D hiWide;
 layout(set = 0, binding = 6, r32ui) uniform readonly uimage2D replayCache;
+layout(set = 0, binding = 7, r32ui) uniform readonly uimage2D otherWide;
 #ifdef WIDE
 #define DST hiWide
 #define REPLAY_SOURCE hiVram
@@ -263,6 +264,9 @@ uint word15(uint c) {
 }
 
 ivec2 floorDiv(ivec2 a, int b) {
+    // The scale is positive and uniform for the whole draw. An arithmetic
+    // shift rounds negative texture coordinates down, just as this path does.
+    if ((b & (b - 1)) == 0) return a >> findLSB(b);
     return ivec2(a.x >= 0 ? a.x / b : -((-a.x + b - 1) / b), a.y >= 0 ? a.y / b : -((-a.y + b - 1) / b));
 }
 
@@ -328,11 +332,11 @@ ivec3 blend8(uint mode, ivec3 b, ivec3 f) {
 // drops the low 3 bits (psx-spx "24bit RGB to 15bit RGB Dithering"), so its pattern averages about 4 below v; a plain v
 // would lift every dark shaded layer (fog, haze) above the PS1's black.
 ivec3 ditherAverage(ivec3 v) {
-    ivec3 sum = ivec3(0);
-    for (int d = -4; d <= 3; d++) {
-        sum += expand5(clamp(v + d, 0, 255) >> 3);
-    }
-    return (sum + 4) >> 3;
+    // The eight samples span two adjacent 5-bit levels. After expansion
+    // they advance by 8, plus 1 at every fourth level. The rounded mean
+    // takes that extra unit halfway through the step.
+    v = clamp(v, 4, 252);
+    return v - 4 + (v >> 5);
 }
 
 // RGBA snapshots are immutable for this draw. Alpha encodes clear/STP,
@@ -617,25 +621,34 @@ bool hiKeeps(uint dst, uint mode) {
            ((mode & DRAW_CHECK_MASK) == 0u || (dst & MASK) == 0u);
 }
 
+// Full-resolution interlock and priority draws with only native texels can drop the
+// sample, capture and colour-mode branches. Keep the scale dynamic.
+#if (defined(INTERLOCK) || defined(DIRECT)) && !defined(COARSE) && !defined(MSAA)
+layout(constant_id = 2) const bool nativeTrueColor = false;
+#else
+const bool nativeTrueColor = false;
+#endif
+
 // The copy's new word at pixel pp (inside the 1x pixel q) over dst: colour
 // in the push constant's mode, the mask bit and the display coverage.
 uint hiPixel(uint dst, ivec2 pp, ivec2 q, uint mode, bool resolved, uint fill, bool raw, bool semi, uint semiMode,
              bool dithered, ivec3 front8, ivec3 front5, uint maskOut, uint emission) {
+    int colorMode = nativeTrueColor ? 0 : pc.color;
     uint color;
     if (resolved || (mode & DRAW_FILL) != 0u) {
         color = fill;
     } else if (raw) {
         color = pack8(semi ? blend8(semiMode, rgb8(dst), front8) : min(front8, ivec3(255)));
-    } else if (pc.color == 0 && dithered) {
+    } else if (colorMode == 0 && dithered) {
         ivec3 f = ditherAverage(front8);
         color = pack8(semi ? blend8(semiMode, rgb8(dst), f) : f);
-    } else if (pc.color == 0) {
+    } else if (colorMode == 0) {
         ivec3 f = expand5(front5);
         ivec3 b = rgb8(dst);
         ivec3 v = !semi ? f : semiMode == 3u ? b + expand5(front5 >> 2) : blend8(semiMode, b, f);
         color = pack8(clamp(v, ivec3(0), ivec3(255)));
     } else if (dithered) {
-        ivec2 dp = pc.color == 1 ? q + pc.ditherOrigin : pp + pc.ditherOrigin * HI_SCALE;
+        ivec2 dp = colorMode == 1 ? q + pc.ditherOrigin : pp + pc.ditherOrigin * HI_SCALE;
         int d = dither[(dp.y & 3) * 4 + (dp.x & 3)];
         ivec3 f = clamp((front8 + d) >> 3, 0, 31);
         color = pack8(expand5(semi ? ivec3(blend5(semiMode, rgb8(dst) >> 3, f)) : f));
@@ -664,9 +677,10 @@ bool ownsClip(ivec2 q, uint low, uint high) {
 #endif
 
 void main() {
-    bool evolving = (vSample.w & 0x100000u) != 0u;
-    bool cachedCapture = (vSample.w & 0x400000u) != 0u;
-    bool replayed = (evolving || cachedCapture) && (vSample.w & 0x200000u) == 0u && imageLoad(replayCache,ivec2(0,256)).r != 0u;
+    uint sampleFlags = nativeTrueColor ? 0u : vSample.w;
+    bool evolving = (sampleFlags & 0x100000u) != 0u;
+    bool cachedCapture = (sampleFlags & 0x400000u) != 0u;
+    bool replayed = (evolving || cachedCapture) && (sampleFlags & 0x200000u) == 0u && imageLoad(replayCache,ivec2(0,256)).r != 0u;
     int n = HI_SCALE;
     // Expand the reduced grid inside each native pixel. Rounding the two
     // boundaries up partitions even ratios such as a 2x raster in a 5x copy
@@ -684,7 +698,9 @@ void main() {
     vec2 nativeAt = vec2(q * raster + (vRasterShift / n) * raster) + 0.5;
 #else
     ivec2 p = ivec2(gl_FragCoord.xy) - vRasterShift;
-    ivec2 q = p / n;
+    // Screen coordinates use truncation toward zero. Undoing a raster
+    // shift can put either component below zero, so bias just those lanes.
+    ivec2 q = ((n & (n - 1)) == 0) ? ((p + ((p >> 31) & (n - 1))) >> findLSB(n)) : p / n;
     const ivec2 extent = ivec2(1);
     const float step = 1.0;
     vec2 nativeAt = vec2(q * n + vRasterShift) + 0.5;
@@ -694,7 +710,7 @@ void main() {
     bool isWideOnly = (vMode & WIDE_ONLY) != 0u;
     bool isTwin = (vMode & TWIN) != 0u;
     ivec2 wp = ivec2(gl_FragCoord.xy);
-    ivec2 wq = wp / n;
+    ivec2 wq = ((n & (n - 1)) == 0) ? wp >> findLSB(n) : wp / n;
     if (isTwin) nativeAt = vec2(wq * n) + 0.5;
 #endif
     // Texture coordinates and colour as the PS1 samples them, centred on
@@ -715,7 +731,7 @@ void main() {
 #ifdef WIDE
     // An immutable capture's 1x wide replay can carry exact Gouraud spans.
     // Use the same integer colour sample as draw.frag on those pixels.
-    if ((vSample.w & 0x80000u) != 0u && vSample.z == 2u) {
+    if ((sampleFlags & 0x80000u) != 0u && vSample.z == 2u) {
         uint first = vSample.y;
         int row = q.y - int(pixels[first]);
         if (row >= 0 && row < int(pixels[first + 1u])) {
@@ -809,7 +825,8 @@ void main() {
 #endif
     bool semi = (mode & DRAW_SEMI) != 0u;
     bool dithered = (mode & DRAW_DITHER) != 0u;
-    bool raw = pc.color == 3; // 8-bit fronts everywhere
+    int colorMode = nativeTrueColor ? 0 : pc.color;
+    bool raw = colorMode == 3; // 8-bit fronts everywhere
     uint maskOut = (mode & DRAW_SET_MASK) != 0u ? MASK : 0u;
     ivec3 c8 = clamp(ivec3(floor(colorAt + 0.5)), ivec3(0), ivec3(255));
     ivec3 front8 = ivec3(0);  // the dithered paths: 8-bit (may exceed 255)
@@ -880,17 +897,17 @@ void main() {
             uint depth = (tpage >> 7) & 3u;
             uint word;
             bool clear;
-            if ((vSample.w & 0x80000u) != 0u) {
+            if ((sampleFlags & 0x80000u) != 0u) {
                 // Owned frozen capture, or the ordered private framebuffer.
                 ivec2 offset = ivec2(int(vSample.x << 16) >> 16, int(vSample.x) >> 16);
                 ivec2 at = uv*n + sub + offset*n;
-                if((vSample.w&0x10000u)!=0u)word=imageLoad(replayCache,at).r;
-                else word = all(greaterThanEqual(at,ivec2(0))) && all(lessThan(at,imageSize(DST))) ? (evolving && (vSample.w&0x800000u)==0u ? imageLoad(DST,at).r : imageLoad(REPLAY_SOURCE,at).r) : 0u;
+                if((sampleFlags&0x10000u)!=0u)word=imageLoad(replayCache,at).r;
+                else word = all(greaterThanEqual(at,ivec2(0))) && all(lessThan(at,imageSize(DST))) ? (evolving && (sampleFlags&0x800000u)==0u ? imageLoad(DST,at).r : imageLoad(REPLAY_SOURCE,at).r) : 0u;
                 clear = (word & (MASK | 0xF8F8F8u)) == 0u;
-            } else if ((vSample.w & 16u) != 0u && (vSample.w & 255u) >= 17u) {
+            } else if ((sampleFlags & 16u) != 0u && (sampleFlags & 255u) >= 17u) {
                 // The display-copy sample stores filter + 1 in its low byte.
-                word = anisotropicPixel(uvAt, uvDx, uvDy, lo, hi, (vSample.w & 255u) - 1u, clear);
-            } else if (vSample.w != 0u) {
+                word = anisotropicPixel(uvAt, uvDx, uvDy, lo, hi, (sampleFlags & 255u) - 1u, clear);
+            } else if (sampleFlags != 0u) {
                 word = filteredPixel(uvAt,lo,hi,clear);
             } else if ((tpage & ~0x60u) == 0x8180u) {
                 uint c = promptTexel(clut,uint(uv.x),uint(uv.y));
@@ -917,7 +934,17 @@ void main() {
                     int dx = int(vWideTex << 16) >> 16;
                     int dy = int(vWideTex << 1) >> 17;
                     ivec2 w = ivec2(((tx + uv.x + dx) & 2047) * n + sub.x, ((ty + uv.y + dy) & 2047) * n + sub.y);
-                    word = all(lessThan(w, pc.wideSize)) ? imageLoad(hiWide, w).r : 0u;
+                    // A tall canvas is split on a capture slot boundary.
+                    // Binding 4 always names the draw target. A negative
+                    // height marks a draw into the second part.
+                    word = 0u;
+                    if (all(lessThan(w, abs(pc.wideSize)))) {
+                        bool second = pc.wideSize.y < 0;
+                        int split = second ? imageSize(otherWide).y : imageSize(hiWide).y;
+                        bool below = w.y >= split;
+                        if (below) w.y -= split;
+                        word = below == second ? imageLoad(hiWide, w).r : imageLoad(otherWide, w).r;
+                    }
                 } else {
                     word = imageLoad(hiVram, a).r;
                 }
@@ -935,7 +962,7 @@ void main() {
             ivec3 t8 = rgb8(word);
             ivec3 t5 = t8 >> 3;
             if (dithered || raw) {
-                front8 = pc.color == 0 || raw ? (t8 * m) >> 7 : (t5 * m) >> 4;
+                front8 = colorMode == 0 || raw ? (t8 * m) >> 7 : (t5 * m) >> 4;
             } else {
                 front5 = (t5 * m) >> 7;
             }

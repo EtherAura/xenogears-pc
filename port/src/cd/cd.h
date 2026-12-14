@@ -72,9 +72,10 @@ int cdSwapAutomatic(void);
 void cdSwapSetAutomatic(int on);
 
 /* boot.c: a run that starts on disc 2 uses that disc's file tables, as its
- * own executable would (kernelMain passes main's embedded tables; only the
- * first call, at power-on, acts). cdBootDiscNumber: the disc in the drive
- * (1, 2), 0 if not a Xenogears disc. */
+ * own executable would (kernelMain passes main's embedded tables; the first
+ * call, at power-on, acts, and later ones only after cdBootTablesReload).
+ * cdBootDiscNumber: the disc in the drive (the n of "DS0n_XENOGEARS", 1-9),
+ * 0 if not a Xenogears disc. */
 void cdBootTables(uint8_t* fileTable, uint16_t* directoryTable);
 int cdBootDiscNumber(void);
 /* The next cdBootTables (a soft reset after cdSwapForReset) reads the tables

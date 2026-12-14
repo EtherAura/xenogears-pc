@@ -223,12 +223,22 @@ static void parseNumber(Parser* ps, Node* n) {
         }
         memcpy(buf, s, len);
         buf[len] = 0;
+        char* end;
+        double r = strtod(buf, &end);
+        if (end != buf + len) {
+            fail(ps, "bad number");
+            return;
+        }
         n->type = JSON_REAL;
-        n->v.r = strtod(buf, NULL);
+        n->v.r = r;
     } else {
         int neg = *s == '-';
         uint64_t v = 0;
         for (const char* c = s + neg; c < p; c++) {
+            if (!(*c >= '0' && *c <= '9')) {
+                fail(ps, "bad number");
+                return;
+            }
             uint64_t d = (uint64_t)(*c - '0');
             if (v > (UINT64_MAX - d) / 10) {
                 fail(ps, "integer out of range");
@@ -442,7 +452,15 @@ int64_t jsonInt(const JsonDoc* d, JsonRef r) {
     const Node* n = node(d, r);
     if (!n) return 0;
     if (n->type == JSON_INT) return n->v.i;
-    if (n->type == JSON_REAL) return (int64_t)n->v.r;
+    if (n->type == JSON_REAL) {
+        /* Casting a real outside int64's range (or NaN) is undefined: clamp
+         * first, comparing against 2^63 as doubles (both bounds exact). */
+        double r = n->v.r;
+        if (r != r) return 0;
+        if (r >= 9223372036854775808.0) return INT64_MAX;
+        if (r < -9223372036854775808.0) return INT64_MIN;
+        return (int64_t)r;
+    }
     return n->type == JSON_TRUE;
 }
 

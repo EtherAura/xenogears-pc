@@ -36,6 +36,81 @@
 #include <errno.h>
 #include <sched.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+
+/* Older libc headers leave sched_attr to the kernel headers, which may
+ * also declare libc's struct sched_param. */
+#ifndef SCHED_FLAG_UTIL_CLAMP_MIN
+#include <linux/sched.h>
+#ifdef SCHED_FLAG_UTIL_CLAMP_MIN
+#define sched_param kernel_sched_param
+#include <linux/sched/types.h>
+#undef sched_param
+#endif
+#endif
+
+#if defined(SYS_sched_getattr) && defined(SYS_sched_setattr) && defined(SCHED_ATTR_SIZE_VER1)
+/* With schedutil and discrete ACPI clock steps a burst after a frame
+ * wait can run entirely at the lowest clock. Ask for capacity only on
+ * the calling thread. Leave the governor, affinity and nice value alone. */
+static _Thread_local struct {
+    int enabled;
+    uint64_t lastCpu;
+    CoreHint ticks;
+} clockHint;
+
+static int frequencySetting(int cpu, const char* leaf, const char* value) {
+    char path[128], name[64];
+    snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/%s", cpu, leaf);
+    FILE* f = fopen(path, "r");
+    if (!f) return 0;
+    int match = fscanf(f, "%63s", name) == 1 && !strcmp(name, value);
+    fclose(f);
+    return match;
+}
+
+static void startClockHint(void) {
+    settingsDescribe("performance_hints", "performance_hints: auto (schedutil with acpi-cpufreq), on or off. "
+                     "Request a higher CPU clock during heavy frames on Linux. XG_PERFORMANCE_HINTS overrides for one run");
+    if (envFlag("XG_HEADLESS")) return;
+    int cpu = sched_getcpu();
+    int automatic = cpu >= 0 && frequencySetting(cpu, "scaling_driver", "acpi-cpufreq") &&
+                    frequencySetting(cpu, "scaling_governor", "schedutil");
+    clockHint.enabled = settingsBool("performance_hints", automatic);
+}
+
+static int setClockHint(int on) {
+    struct sched_attr a = {0};
+    if (syscall(SYS_sched_getattr, 0, &a, sizeof a, 0) || a.size < SCHED_ATTR_SIZE_VER1) return 0;
+    /* Respect a launcher or user limit, including one changed mid-game. */
+    if (a.sched_util_min != (on ? 0u : 1024u) || (on && (a.sched_util_max != 1024 || a.sched_policy != SCHED_OTHER)))
+        return 0;
+    a.sched_flags = (a.sched_flags & SCHED_FLAG_RESET_ON_FORK) | SCHED_FLAG_KEEP_ALL | SCHED_FLAG_UTIL_CLAMP_MIN;
+    a.sched_util_min = on ? 1024 : 0;
+    return syscall(SYS_sched_setattr, 0, &a, 0) == 0;
+}
+
+void coresHintVBlank(int realtime) {
+    if (!clockHint.enabled) return;
+    int wasActive = clockHint.ticks.active != 0;
+    struct timespec ts;
+    if (!realtime || clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts)) {
+        clockHint.ticks = (CoreHint){0};
+        clockHint.lastCpu = 0;
+    } else {
+        uint64_t cpu = (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+        if (clockHint.lastCpu && cpu > clockHint.lastCpu) coreHintTick(&clockHint.ticks, cpu - clockHint.lastCpu);
+        clockHint.lastCpu = cpu;
+    }
+    int active = clockHint.ticks.active != 0;
+    if (active != wasActive && !setClockHint(active)) clockHint.enabled = 0;
+}
+#else
+static void startClockHint(void) {}
+void coresHintVBlank(int realtime) { (void)realtime; }
+#endif
 
 static cpu_set_t startMask; /* the game thread's cores before the pin */
 static cpu_set_t fastMask;  /* and after it */
@@ -156,6 +231,7 @@ void coresPinGameThread(void) {
     const char* v;
     char list[256];
     int count;
+    startClockHint();
     settingsDescribe("fast_cores", "fast_cores: auto (default: on a CPU with fast and slow cores, such as Intel's P- and "
                                    "E-cores, the game thread stays on the fast ones) or off (wherever the system's "
                                    "scheduler puts it); XG_FAST_CORES overrides for one run");

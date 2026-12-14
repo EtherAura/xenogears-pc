@@ -179,6 +179,32 @@ class GpuTests(unittest.TestCase):
     OFF = "off (XG_VK_ROBUST=0)"
     ON = "as the game sets it"
 
+    def test_startup_gpu_and_crash_build(self):
+        log = "\n".join([
+            line(17, "another", "vulkan: using other, no interlock"),
+            line(18, "xenogears", "vulkan: device 0: PowerVR DXT, Vulkan 1.3"),
+            line(18, "xenogears", "vulkan: using PowerVR DXT, no interlock"),
+            line(19, "DEBUG   ", "Build fingerprint: 'google/frankel/frankel:16/BD1A.250702.001/13724644:user/release-keys'",
+                 level="F"),
+        ])
+        self.assertEqual(lab.graphics_info(log, False), {
+            "gpu": "vulkan: using PowerVR DXT, no interlock", "vulkan_version": "1.3", "android_build": "BD1A.250702.001"})
+
+    def test_gpu_version_follows_selected_device(self):
+        log = "\n".join([gl("Android build CP1A.260505.005"),
+                         gl("gputest: vulkan: device 0: Other GPU, Vulkan 1.3"),
+                         gl("gputest: vulkan: device 1: PowerVR DXT, Vulkan 1.4 (interlock)"),
+                         gl("gputest: vulkan: using PowerVR DXT, fragment shader interlock")])
+        self.assertEqual(lab.graphics_info(log, True), {
+            "gpu": "PowerVR DXT, fragment shader interlock", "vulkan_version": "1.4", "android_build": "CP1A.260505.005"})
+        ambiguous = log + "\n" + gl("gputest: vulkan: device 2: PowerVR DXT, Vulkan 1.3")
+        self.assertEqual(lab.graphics_info(ambiguous, True)["vulkan_version"], "")
+
+    def test_missing_version_and_build_in_older_log(self):
+        log = gl("gputest: vulkan: using Mali-G715, no interlock")
+        self.assertEqual(lab.graphics_info(log, True), {
+            "gpu": "Mali-G715, no interlock", "vulkan_version": "", "android_build": ""})
+
     def test_all_pass(self):
         log = "\n".join(scenario(1, self.OFF, {"gputest": "exit 0", "orderedgputest": "exit 0"})
                         + scenario(2, self.ON, {"gputest": "exit 0", "orderedgputest": "exit 0"}))
@@ -228,7 +254,8 @@ class GpuTests(unittest.TestCase):
 
     def test_read_existing_results_without_submitting(self):
         url = "gs://bucket/run/"
-        log = "\n".join(scenario(1, self.OFF, {"gputest": "exit 0"}) + scenario(2, self.ON, {"gputest": "exit 0"}))
+        log = "\n".join([gl("Android build ABC.123"), gl("gputest: vulkan: device 0: Mali-G715, Vulkan 1.3")]
+                        + scenario(1, self.OFF, {"gputest": "exit 0"}) + scenario(2, self.ON, {"gputest": "exit 0"}))
 
         def storage(cmd, timeout):
             if cmd[1:3] == ["storage", "ls"]:
@@ -248,6 +275,8 @@ class GpuTests(unittest.TestCase):
                     mock.patch.object(asc, "say"):
                 self.assertEqual(lab.main(), 1)
             report = json.loads((Path(root) / "report.json").read_text())
+            self.assertEqual(report["stallion"]["vulkan_version"], "1.3")
+            self.assertEqual(report["stallion"]["android_build"], "ABC.123")
             self.assertEqual(report["stallion"]["problems"], [f"scenario {n} missing results for transitiontest"
                                                              for n in (1, 2)])
 

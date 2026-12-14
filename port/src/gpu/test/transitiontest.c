@@ -236,11 +236,14 @@ int main(int argc,char**argv) {
     testSetEnv("XG_SETTINGS","none");testSetEnv("XG_DUMP_PRESENT",argv[1]);
     CHECK(SDL_Init(SDL_INIT_VIDEO));CHECK(gpuInit(NULL));gpuVBlank();
     static const char* aspects[]={"4:3","16:9","21:9","32:9","48:9"};unsigned stamp=100;
-    int reportedScale=12,maxDim;uint64_t heapBytes;
-    gvkHiLimits(&maxDim,&heapBytes);
-    if(reportedScale>maxDim/WIDE_H)reportedScale=maxDim/WIDE_H;
-    CHECK(reportedScale>=1);
-    if(reported)printf("transitiontest: reported profile at %dx (device limit %d)\n",reportedScale,maxDim);
+    int reportedScale=1;
+    if(reported) {
+        CHECK(presentSetAspectText("16:9"));presentSetExpandedVertical(1);
+        hiresSetUpscale(12);
+        reportedScale=hiresStartupScale();
+        CHECK(reportedScale>=1);
+        printf("transitiontest: reported profile at %dx\n",reportedScale);
+    }
     if(getenv("XG_TRANSITION_FEEDBACK_ONLY")){CHECK(!feedbackTests(argv[1],5000));gpuShutdown();SDL_Quit();printf("transition feedback: %d checks pass\n",checks);return 0;}
     for(int n=reported?reportedScale:1;n<=(reported?reportedScale:4);n*=2)for(int a=0;a<5;a++)for(int e=0;e<2;e++)for(int b=0;b<2;b++)for(int grid=0;grid<2;grid++) {
         if(reported && (a!=1 || !e))continue;

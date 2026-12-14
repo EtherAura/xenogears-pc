@@ -15,10 +15,11 @@
  * behind the frame (xgStateLate) and in place by the next one, the clock going on. It is taken
  * beside rewind's captures, neither waiting for the other (stateAnchorTake). It costs a
  * few milliseconds of the game thread, so it is taken only after a frame that had that much
- * idle time (hwIdleSeconds), and at the latest every ANCHOR_LATEST vblanks. A load takes the
- * loaded slot's own (the game may be put back between safe points); a rewind keeps it while
- * it is still in the past; a restart drops it. Without one (before the first safe point of a
- * run) a slot save waits for a safe point as it always did. XG_STATE_ANCHOR=0 turns it off.
+ * idle time (hwIdleSeconds), and at the latest every ANCHOR_LATEST vblanks. A raw load takes
+ * the loaded slot's own (the game may be put back between safe points); a converted load
+ * leaves none; a rewind keeps it while it is still in the past; a restart drops it. Without
+ * one (before the first safe point of a run, or after a converted load until the next) a slot
+ * save waits for a safe point as it always did. XG_STATE_ANCHOR=0 turns it off.
  */
 
 #include "savestate.h"
@@ -61,7 +62,7 @@ static struct {
     int on;        /* 0 unknown, 1 on, -1 off */
 } anchor = {.cost = 0.003};
 
-static int anchorOn(void) {
+int stateAnchorEnabled(void) {
 #ifdef XG_PORTABLE_SLOTS_OFF
     return 0;
 #else
@@ -161,7 +162,7 @@ void stateAnchorRewound(uint32_t now) {
 
 /* Whether an anchor is there. */
 static int anchorHeld(void) {
-    return anchorOn() && (anchor.ready.valid || anchor.next.valid);
+    return stateAnchorEnabled() && (anchor.ready.valid || anchor.next.valid);
 }
 
 /* At a safe point: whether to take the anchor now. */
@@ -169,7 +170,7 @@ static int anchorDue(void) {
     double idle = hwIdleSeconds();
     double had = idle - anchor.idleAt; /* the frame before's idle time */
     anchor.idleAt = idle;
-    if (!anchorOn() || !stateAvailable(NULL)) {
+    if (!stateAnchorEnabled() || !stateAvailable(NULL)) {
         return 0;
     }
     if (anchor.any) {
@@ -227,7 +228,7 @@ void stateAnchorFromFile(const StateFileImage* file, int exact) {
     uint8_t* body = NULL;
     char why[200];
     stateAnchorDrop();
-    if (!anchorOn() || !file->trusted || !(file->header.flags & STATE_FLAG_PORTABLE) ||
+    if (!stateAnchorEnabled() || !file->trusted || !(file->header.flags & STATE_FLAG_PORTABLE) ||
         memcmp(file->header.buildId, stateBuildId(), 16) != 0 ||
         !stateFileImageStored(file, &h, &body, why, sizeof why)) {
         return;

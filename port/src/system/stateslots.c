@@ -184,7 +184,7 @@ static void finishJob(int wait) {
         worker = NULL;
     }
     fprintf(stderr, "state: %s\n", jobNote);
-    if (job != NULL && strcmp(job->what, "undo") != 0) {
+    if (strcmp(job->what, "undo") != 0) {
         if (jobSaved && job->slot > 0) {
             presentNotice(N_("Saved to slot %d"), job->slot);
         } else if (jobSaved) {
@@ -193,13 +193,11 @@ static void finishJob(int wait) {
             notSaved(job->slot, jobOutOfMemory ? N_("Out of memory") : N_("The file cannot be written"));
         }
     }
-    if (job != NULL) {
-        free(job->thumb);
-        free(job->body);
-        free(job->exact);
-        free(job);
-        job = NULL;
-    }
+    free(job->thumb);
+    free(job->body);
+    free(job->exact);
+    free(job);
+    job = NULL;
     SDL_SetAtomicInt(&jobDone, 0);
 }
 
@@ -619,6 +617,12 @@ int stateUndoSave(void) {
         SDL_strlcpy(why, SDL_GetError(), sizeof why);
         if (movedAside && !installed) {
             undoRename(aside, path);
+        } else if (installed && both) {
+            /* The third rename failed: the slot holds the older state and the newer one is at
+             * .aside, where nothing looks. Put both back. */
+            if (undoRename(path, kept)) {
+                undoRename(aside, path);
+            }
         }
         stateLog("Cannot undo the save to slot %d: %s", slot, why);
         presentNoticeWhy(N_("The file cannot be written"), N_("Cannot undo the save to slot %d"), slot);

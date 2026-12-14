@@ -582,20 +582,23 @@ static int wanted(const GpuDisplay* d, int W, int H) {
         }
     }
     n = n > 12 ? 12 : n;
-    /* What the device holds: VRAM 1024N across, the wide target 2048N down;
-     * all of it in a share of its memory. */
+    /* A device that fits the 1024-wide VRAM can also fit the 2048 wide
+     * rows in two images. Budget all the rows across both. */
     int maxDim;
     uint64_t heap;
     gvkHiLimits(&maxDim, &heap);
     int aw = 4, ah = 3;
     int wide = presentAspect(&aw, &ah) == PRESENT_ASPECT_WIDE || presentExpandedVertical();
-    int cols = gvkHiWideWidth();
-    if (wide && cols == 0) {
-        cols = 240 * aw / ah + 8; /* a 320-wide picture's margins */
-    }
+    int cols = gvkWideUsedWidth();
+    int expected = wide ? 240 * aw / ah + 8 : 0; /* a 320-wide picture's margins */
+    if (cols < expected) cols = expected;
+    cols = (cols + 63) & ~63;
+    if (cols > WIDE_W) cols = WIDE_W;
+    int width = cols > VRAM_W ? cols : VRAM_W;
+    if (cols < gvkHiWideWidth()) cols = gvkHiWideWidth(); /* include growth headroom in the budget */
     double budget = (double)heap * 0.4;
     budget = budget > 3.0e9 ? 3.0e9 : budget;
-    while (n >= 2 && (VRAM_W * n > maxDim || (wide && WIDE_H * n > maxDim) || bytesAt(n, cols) > budget ||
+    while (n >= 2 && (width * n > maxDim || bytesAt(n, cols) > budget ||
                       (hr.failedAt != 0 && n >= hr.failedAt))) {
         n--;
     }

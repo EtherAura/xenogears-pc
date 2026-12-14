@@ -31,6 +31,13 @@ extern int cpuTimingOn;
 
 void cpuTimeBegin(int kind);
 void cpuTimeEnd(int kind);
+/* Longest individual Vulkan calls on the game thread. These overlap
+ * the exclusive parts above, so keep them out of CPU_KINDS. */
+enum { CPU_VK_COPY, CPU_VK_SUBMIT, CPU_VK_ALLOC, CPU_VK_REUSE, CPU_VK_SYNC, CPU_VK_IDLE, CPU_VK_CALLS };
+uint64_t cpuTimeVkStart(void); /* zero without XG_CPU_TIMING, including the overlay alone */
+void cpuTimeVkCall(int call, uint64_t startNs);
+/* Command recording only. Keep the unpadded payload of the slowest upload. */
+void cpuTimeVkUpload(uint64_t startNs, uint64_t bytes);
 /* Each vblank (libgpu.c), on the game thread. */
 void cpuTimingVBlank(uint32_t vblank);
 /* For game C, which has no port headers: part 0..3 = CPU_BKEEP..CPU_BPUT, on

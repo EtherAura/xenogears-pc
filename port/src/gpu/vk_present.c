@@ -61,6 +61,10 @@ void gpuHostReset(void) {
     interpolationReset();
 }
 void gpuHostClock(int realtime) { hostPresent.realtime = realtime != 0; gpuHostReset(); }
+int presentNativeMailbox(void) {
+    return vk.swapchain && vk.presentMode == VK_PRESENT_MODE_MAILBOX_KHR && vk.swapchainImageCount <= 4 &&
+           hostPresent.realtime && !hostPresent.active && !speedupEnabled();
+}
 uint64_t gpuHostDeadline(void) {
     uint64_t deadline = interpPacerDeadline(&hostPresent.pacer);
     return hostPresent.deferred > deadline ? hostPresent.deferred : deadline;
@@ -207,6 +211,7 @@ static VkResult timingPresent(VkQueue queue,const VkPresentInfoKHR* info,uint64_
 /* ---- swapchain ---------------------------------------------------------------- */
 
 static void destroySwapchainViews(void) {
+    memset(vk.slowReuse, 0, sizeof(vk.slowReuse));
     for (uint32_t i = 0; i < vk.swapchainImageCount; i++) {
         vkDestroyImageView(vk.device, vk.swapchainViews[i], NULL);
         vkDestroySemaphore(vk.device, vk.presented[i], NULL);
@@ -1059,12 +1064,29 @@ int createSwapchain(void) {
                             ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
                             : (VkCompositeAlphaFlagBitsKHR)(caps.supportedCompositeAlpha & -caps.supportedCompositeAlpha);
     si.presentMode = choosePresentMode();
+    /* Wayland may still hold a displayed image when all three frame
+     * contexts have pictures to submit. Give Mailbox one spare without
+     * extending the acquire deadline or adding another frame in flight. */
+    if (vk.mailboxSpare && !hdr && si.presentMode == VK_PRESENT_MODE_MAILBOX_KHR &&
+        images == 3 && (!caps.maxImageCount || caps.maxImageCount >= 4)) {
+        const char* driver = SDL_GetCurrentVideoDriver();
+        if (driver && !SDL_strcmp(driver, "wayland")) {
+            int fill = deviceHeapPercent((VkDeviceSize)extent.width * extent.height * 4 * 4);
+            if (fill >= 0 && fill < HI_TRIM_HEAP_PERCENT) si.minImageCount = 4;
+        }
+    }
     vk.bufferedMode=bufferedPresentation();
     si.clipped = VK_TRUE;
     si.oldSwapchain = vk.swapchain;
     VkSwapchainKHR swapchain;
     VkResult r = vkCreateSwapchainKHR(vk.device, &si, NULL, &swapchain);
     destroySwapchain();
+    if (si.minImageCount > images && r != VK_SUCCESS &&
+        r != VK_ERROR_SURFACE_LOST_KHR && r != VK_ERROR_DEVICE_LOST) {
+        si.minImageCount = images;
+        si.oldSwapchain = VK_NULL_HANDLE;
+        r = vkCreateSwapchainKHR(vk.device, &si, NULL, &swapchain);
+    }
     if (hdr && otherHdr.format != VK_FORMAT_UNDEFINED && r != VK_SUCCESS &&
         r != VK_ERROR_SURFACE_LOST_KHR && r != VK_ERROR_DEVICE_LOST) {
         gpuWarnOnce("alternate hdr swapchain", "vulkan: HDR swapchain rejected (%d); trying the other HDR format", (int)r);
@@ -1802,7 +1824,8 @@ static void selectEnhancedPicture(PresentConstants* pc) {
         vk.pictureOverride = vk.widePictureSet;
         pc->src = 5;
         pc->disp[0] = pc->disp[1] = 0;
-    } else if (pc->src == 0 || (pc->src == 1 && pc->disp[0] + pc->disp[2] <= vk.hiWideW)) {
+    } else if (pc->src == 0 || (pc->src == 1 && pc->disp[0] + pc->disp[2] <= vk.hiWideW &&
+                                pc->disp[1] + pc->disp[3] <= vk.hiWideH)) {
         pc->src += 2;
         if (pc->src == 3) {
             pc->wideSize[0] = vk.hiWideW * vk.hiN;
@@ -2434,7 +2457,12 @@ void gvkPresent(const GpuDisplay* d, uint32_t vblank) {
         else {
             if (rows>vk.hiWideQuietH) vk.hiWideQuietH=rows;
             int percent;
-            if (++vk.hiWideQuiet==1 && hiWidePressure(&percent))
+            /* A short gap between the whole pictures and the wave is
+             * common. On NVIDIA even allocating the spare on a worker
+             * can block queue submission. Wait for half the quiet period
+             * before predicting a trim, leaving the other half to prepare. */
+            int prepareAt = vk.splitCapture && vk.hiN >= 10 ? HI_TRIM_WINDOWS / 2 : 1;
+            if (++vk.hiWideQuiet == prepareAt && hiWidePressure(&percent))
                 hiSpareAhead(vk.hiWideW*vk.hiN,(vk.hiWideH-VRAM_H)*vk.hiN); /* what the trim's new cold image would be */
             if (vk.hiWideQuiet>=HI_TRIM_WINDOWS) {
                 if (hiWidePressure(&percent)) {

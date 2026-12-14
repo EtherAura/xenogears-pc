@@ -21,7 +21,7 @@
 #endif
 #include "psyq.h"
 #include "gpu/gpu.h"
-#include "gpu/gpu_internal.h"
+#include "gpu/vk_internal.h"
 #include "gpu/interpolation.h"
 #include "gpu/texture.h"
 #include "pc_interpolation.h"
@@ -1050,6 +1050,29 @@ static void testCpuOverwrite(void) {
     restoreScale();
 }
 
+/* A framebuffer crosses a page edge. Its distant scratch strip makes
+ * the global bounding box sparse. Either side should need one download. */
+static void testReadbackPages(void) {
+    interpolationReset(); fullEnv(); useScale(0);
+    for (int side = 0; side < 2; ++side) {
+        gpuReadVram(NULL);
+        vramOwnedReset();
+        uint32_t rects[] = {0x600000f8, 0, 320 | 32 << 16, 0x60f80000, 960, 64 | 32 << 16};
+        gp0Write(rects, 6);
+        gp0Flush();
+        uint64_t before = vk.statReadbacks;
+        int x = side ? 319 : 0;
+        vramSyncRect((VRect){x, 0, x, 0});
+        checks++;
+        if (vk.statReadbacks != before + 1 || vramIsDrawn((VRect){0, 0, 319, 31}) ||
+            !vramIsDrawn((VRect){960, 0, 1023, 31}) || vramShadow[31][319-x] != 31) {
+            failures++; puts("FAIL framebuffer readback across pages");
+        }
+        expect("separate scratch strip", 1023, 31, 0x7c00);
+    }
+    restoreScale();
+}
+
 /* A tile the CPU read after the frame drew it is drawn by the CPU while the
  * frames that follow draw it again (vram.c vramCpuOwned): the same pixels,
  * and a read needs no device download. */
@@ -1060,11 +1083,18 @@ static void testCpuOwned(void) {
     gp0Write(rect,3);
     checks++; if(!vramIsDrawn((VRect){80,80,87,87})) { failures++; puts("FAIL owned: the first draw is the device's"); }
     expect("owned: device draw",82,82,0x001f); /* read back: the tile is now read after a draw */
+    /* A hitch delivers empty vblanks between the read and the redraw. */
+    for (int i = 0; i < 12; i++) vramOwnedVBlank();
     rect[0]=0x60f80000; /* blue, the same place */
     gp0Write(rect,3);
     checks++; if(vramIsDrawn((VRect){80,80,87,87})) { failures++; puts("FAIL owned: the redraw needs a device download"); }
     expect("owned: CPU draw",82,82,0x7c00);
     expect("owned: CPU draw keeps the neighbours",88,82,pixel(88,82));
+    for (int i = 0; i < 9; i++) {
+        vramOwnedDraw((VRect){0,0,15,15});
+        vramOwnedVBlank();
+    }
+    checks++; if(vramCpuOwned((VRect){80,80,87,87})) { failures++; puts("FAIL owned: stale after nine drawn frames"); }
     restoreScale();
 }
 
@@ -1167,6 +1197,35 @@ static void copyWithProvenanceCheck(RECT* r, int x, int y) {
     if (vramTileGeneration(x / 16, y / 16) != latest + 1) {
         failures++; puts("FAIL copy provenance depends on source residency");
     }
+}
+
+/* An overlapping masked move reads scratch through the frame's descriptor
+ * set. Exercise the first binding with an upload pending and again as the
+ * frame contexts cycle, including a replacement of an existing image. */
+static void testScratchBindings(void) {
+    useScale(2);
+    fullEnv();
+    VPiece from = {.r = {32, 460, 35, 460}}, to = {.r = {33, 460, 36, 460}};
+    for (int i = 0; i <= FRAMES; i++) {
+        if (i == FRAMES) {
+            checks++;
+            if (!hiScratchFor(768, 512)) { failures++; puts("FAIL scratch growth"); }
+        }
+        fill(32, 460, 5, 1, i & 1 ? 0x7c00 : 0x001f);
+        gvkHiMove(&from, 1, &to, 1, 4, 1, 1, 0);
+        uint32_t got[16], want = 0x1000000u | (i & 1 ? 0xff0000u : 0xffu);
+        checks++;
+        if (!gvkHiRead(0, got, 66, 920, 8, 2)) { failures++; continue; }
+        for (int j = 0; j < 16; j++) {
+            checks++;
+            if ((got[j] & 0x1ffffff) != want) {
+                failures++;
+                printf("FAIL masked scratch move %d pixel %d: %08x, want %08x\n", i, j, got[j], want);
+                break;
+            }
+        }
+    }
+    restoreScale();
 }
 
 static void testCopyOrdering(void) {
@@ -1389,6 +1448,27 @@ static void testOffsetOverflow(void) {
     fullEnv();
 }
 
+/* An anchor records its copy now, even when the frame submits it later.
+ * Overwriting the source must not change the snapshot. Also cover a save
+ * asking for the pixels before the next frame submission. */
+static void testAnchorReadback(void) {
+    const VRect r = {0, 0, 3, 0};
+    const uint16_t pixels[2][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}};
+    gvkPrepareAnchorReadback();
+    for (int submit = 0; submit < 2; ++submit) {
+        gvkUploadWide(r, pixels[submit], 4);
+        ptrdiff_t at = gvkLateRead(GVK_LATE_BODY, 1, r);
+        gvkUploadWide(r, pixels[1 - submit], 4);
+        if (submit) gvkSubmit();
+        const uint16_t* saved = gvkLateWait(GVK_LATE_BODY);
+        checks++;
+        if (at < 0 || !saved || memcmp(saved + at, pixels[submit], sizeof pixels[submit])) {
+            failures++;
+            printf("FAIL anchor readback with frame submission %d\n", submit);
+        }
+    }
+}
+
 static int callbackCount;
 /* A rewind stores every native backing column, including hidden captures.
  * Restoring it must retain the selected scale and only allocate columns the
@@ -1506,6 +1586,202 @@ static void testWideRows(void) {
     detailed=0;for(int i=0;i<144;i++)if(recovered[i]&(1u<<25))detailed=1;
     checks++; if (detailed) { failures++; puts("FAIL native restore retained abandoned cold enhancement"); }
     free(native);free(before);free(after);restoreScale();
+}
+
+/* The old image can still have queued draws when a capture grows it.
+ * The image must retain those enhanced pixels, and only a spare budget
+ * may reserve rows past the slot being written. */
+static void testCaptureRows(void) {
+    enum { W = 128, N = 2, FIRST = WIDE_SLOT_Y + WIDE_SLOT_H };
+    const char* env = getenv("XG_TEST_HI_HEAP_PERCENT");
+    char* saved = SDL_strdup(env ? env : "-1");
+    for (int tight = 0; tight <= 1; ++tight) {
+        testSetEnv("XG_TEST_HI_HEAP_PERCENT", tight ? "90" : "10");
+        gvkHiConfigure(0, HIRES_COLOR_DITHER_1X);
+        gvkRestoreWideWidth(W);
+        useScale(N);
+        int limit = vk.hiWideSplit < WIDE_VIEW_Y ? vk.hiWideSplit : WIDE_VIEW_Y;
+        int expected = tight || gvkHiWideSystem() ? FIRST : limit;
+        HiVertex v[3] = {0};
+        for (int i = 0; i < 3; ++i) v[i] = (HiVertex){
+            .x = 8.25f + (i == 1 ? 12 : 0), .y = 8.25f + (i == 2 ? 12 : 0),
+            .r = 214, .g = 42, .b = 86, .w = 1, .mode = DRAW_PRECISE | DRAW_SURFACE | DRAW_SET_MASK,
+            .clipMax = (W - 1) | ((VRAM_H - 1) << 16)};
+        gvkHiDrawWide(v, 3);
+        gvkPrepareWideCapture(W, FIRST, 0, 0);
+        checks++;
+        if (gvkHiWideHeight() != expected) { failures++; puts("FAIL capture slot reservation"); }
+        VkImage image = vk.hiWide;
+        uint32_t src[8 * 8], dst[8 * 8];
+        gvkCopy(1, 9, 9, 1, 0, WIDE_SLOT_Y, 4, 4);
+        gvkCopy(1, 9, 9, 1, 0, FIRST - 4, 4, 4);
+        checks++;
+        if (vk.hiWide != image || !gvkHiRead(1, src, 9*N, 9*N, 8, 8) || !(src[0] & (1u << 25)) ||
+            !gvkHiRead(1, dst, 0, (FIRST-4)*N, 8, 8) || memcmp(src, dst, sizeof(src))) {
+            failures++; puts("FAIL capture transfers lost enhanced pixels");
+        }
+        restoreScale();
+    }
+    testSetEnv("XG_TEST_HI_HEAP_PERCENT", saved);
+    SDL_free(saved);
+}
+
+/* Exercise the tight 12x layout at 2x. The field's first scratch draw
+ * and strip moves must leave the two whole captures in the same image.
+ * Rotate through every set after adding the second image. */
+static void testSplitCapture(int texture) {
+    enum { N = 2, SPLIT = WIDE_SLOT_Y + 2 * WIDE_SLOT_H };
+    const char* env = getenv("XG_TEST_HI_HEAP_PERCENT");
+    char* saved = SDL_strdup(env ? env : "-1");
+    testSetEnv("XG_TEST_HI_HEAP_PERCENT", "90");
+    gvkHiConfigure(0, HIRES_COLOR_DITHER_1X);
+    gvkRestoreWideWidth(0);
+    useScale(N);
+    vk.hiWideSplit = SPLIT;
+    vk.hiCaptureWidth = 512;
+    gvkWideTouch(431);
+    gvkPrepareWideCapture(432, SPLIT, 320, 224);
+    VkImage first = vk.hiWide;
+    checks++;
+    if (gvkWideUsedWidth() != 432 || gvkHiWideWidth() != 512 || gvkHiWideHeight() != SPLIT) {
+        failures++; puts("FAIL split capture reserved width");
+    }
+    gvkWideTouch(487);
+    uint16_t red = 31;
+    gvkUploadWide((VRect){487, 0, 487, 0}, &red, 1);
+    gvkCopy(1, 487, 0, 1, 0, SPLIT - 1, 1, 1);
+    gvkPrepareWideCapture(WIDE_STRIP_W, SPLIT + WIDE_SLOT_H, 0, WIDE_STRIP_H);
+    checks++;
+    if (vk.hiWide != first || !vk.hiWideTail || vk.hiWideTailW != WIDE_STRIP_W ||
+        gvkHiWideHeight() != WIDE_VIEW_Y || gvkWideUsedWidth() != 488) {
+        failures++; puts("FAIL split capture replaced the main image");
+    }
+    for (int k = 0; k < FRAMES; k++) {
+        int y = WIDE_VIEW_Y - 1 - k;
+        uint32_t got = 0;
+        gvkCopy(1, 0, SPLIT - 1, 1, k, y, 1, 1);
+        checks++;
+        if (!gvkHiRead(1, &got, k*N, y*N, 1, 1) || got != 255) {
+            failures++; puts("FAIL queued copy across capture split");
+        }
+    }
+    /* Pixels outside the strips are still native. A wider read must
+     * recover them without replacing the first image or losing a strip. */
+    uint16_t green = 31u << 5;
+    uint32_t got = 0;
+    gvkRestoreWide((VRect){127, SPLIT, 127, SPLIT}, &green, 1);
+    checks++;
+    if (vk.hiWideTailW != WIDE_STRIP_W) { failures++; puts("FAIL early capture widening"); }
+    if (texture) {
+        /* A zero U reads the last column of the strip. Then force bit
+         * six in the texture window, redirecting it to native column 127. */
+        gvkCopy(1, 487, 0, 1, 63, SPLIT, 1, 1);
+        HiVertex tri[3];
+        for (int i = 0; i < 3; ++i) tri[i] = (HiVertex){
+            .x = i == 1 ? 8 : 0, .y = i == 2 ? 8 : 0, .w = 1,
+            .mode = DRAW_TEXTURED | DRAW_RAW | DRAW_PRECISE, .tex = 2u << 7,
+            .wideTex = WIDE_TEX(63, SPLIT), .clipMax = 7 | (7 << 16)
+        };
+        gvkHiDrawWide(tri, 3);
+        checks++;
+        if (!gvkHiRead(1, &got, N, 0, 1, 1) || got != 255 || vk.hiWideTailW != WIDE_STRIP_W) {
+            failures++; puts("FAIL sampling the edge of a capture strip");
+        }
+        for (int i = 0; i < 3; ++i) tri[i].texWindow = 8 | (8 << 10);
+        gvkHiDrawWide(tri, 3);
+    } else {
+        gvkCopy(1, 127, SPLIT, 1, 1, 0, 1, 1);
+    }
+    checks++;
+    if (vk.hiWide != first || vk.hiWideTailW != vk.hiWideW ||
+        !gvkHiRead(1, &got, N, 0, 1, 1) || got != 0xff00 ||
+        !gvkHiRead(1, &got, 0, (WIDE_VIEW_Y - 1)*N, 1, 1) || got != 255) {
+        failures++; puts("FAIL widening a strip-only capture");
+    }
+    restoreScale();
+    testSetEnv("XG_TEST_HI_HEAP_PERCENT", saved);
+    SDL_free(saved);
+}
+
+/* Exercise the 12x layout of a 16384-pixel device at 2x, including on
+ * machines whose own limit would allow a single image. */
+static void testSplitWideRows(void) {
+    enum { N = 2, SPLIT = WIDE_VIEW_Y - WIDE_SLOT_H, W = 16, H = 8 };
+    uint32_t limit = vk.limits.maxViewportDimensions[1];
+    char aspect[64];
+    snprintf(aspect, sizeof(aspect), "%s", presentAspectText());
+    vk.limits.maxViewportDimensions[1] = SPLIT * N;
+    presentSetAspectText("16:9");
+    testWideRows(); /* hidden geometry, trimming, widening and restoring */
+    testCaptureRows();
+    gvkRestoreWideWidth(64);
+    useScale(N);
+    checks++;
+    if (hiresStartupScale() != N || vk.hiWideSplit != SPLIT) {
+        failures++; puts("FAIL wide scale used the full virtual height");
+    }
+    gvkRestoreWideState(64, WIDE_VIEW_Y);
+    uint16_t words[H * W];
+    uint32_t original[H * W * N * N], result[H * W * N * N];
+    for (int i = 0; i < H * W; ++i) words[i] = (uint16_t)(i * 139 + 71);
+    VRect box = {0, SPLIT - H/2, W - 1, SPLIT + H/2 - 1};
+    gvkUploadWide(box, words, W);
+    checks++;
+    if (!gvkHiRead(1, original, 0, box.y0*N, W*N, H*N)) {
+        failures++; puts("FAIL wide read across capture boundary");
+    } else {
+        int bad = 0;
+        for (int y = 0; y < H*N; ++y) for (int x = 0; x < W*N; ++x) {
+            uint32_t c = words[y/N*W + x/N];
+            uint32_t rgb = ((c & 31u) << 3) | ((c & 0x3e0u) << 6) | ((c & 0x7c00u) << 9);
+            if (original[y*W*N+x] != (rgb | ((rgb >> 5) & 0x070707u))) bad = 1;
+        }
+        checks++; if (bad) { failures++; puts("FAIL split wide upload"); }
+        /* Offset the destination by one row so each side splits the copy
+         * at a different point. Return it to the live rows. */
+        gvkCopy(1, 0, box.y0, 1, W, box.y0 + 1, W, H);
+        gvkCopy(1, W, box.y0 + 1, 1, 0, 0, W, H);
+        checks++;
+        if (!gvkHiRead(1, result, 0, 0, W*N, H*N) || memcmp(original, result, sizeof(result))) {
+            failures++; puts("FAIL transfer across split wide image");
+        }
+        gvkUploadWideMasked(box, words, W);
+        for (int i = 0; i < H*W*N*N; ++i) original[i] |= 1u << 24;
+        checks++;
+        if (!gvkHiRead(1, result, 0, box.y0*N, W*N, H*N) || memcmp(original, result, sizeof(result))) {
+            failures++; puts("FAIL masked transfer across split wide image");
+        }
+        checks++;
+        if (!gvkKeepWide(0, box.y0, W, H)) {
+            failures++; puts("FAIL keeping split wide rows");
+        } else {
+            gvkUploadWide(box, words, W);
+            gvkKeepWidePutBack();
+            checks++;
+            if (!gvkHiRead(1, result, 0, box.y0*N, W*N, H*N) || memcmp(original, result, sizeof(result))) {
+                failures++; puts("FAIL restoring kept split wide rows");
+            }
+        }
+        /* Texture a triangle crossing the boundary from a texel in the
+         * fourth capture slot. Both halves must find the same source. */
+        HiVertex tri[3];
+        for (int i = 0; i < 3; ++i) tri[i] = (HiVertex){
+            .x = 32 + (i == 1 ? 16 : 0), .y = SPLIT - 4 + (i == 2 ? 12 : 0), .w = 1,
+            .mode = DRAW_TEXTURED | DRAW_RAW | DRAW_PRECISE, .tex = 2u << 7,
+            .wideTex = WIDE_TEX(0, SPLIT), .clipMax = 63 | (WIDE_H - 1) << 16
+        };
+        gvkHiDrawWide(tri, 3);
+        uint32_t want = original[H/2*N*W*N] & 0xffffffu;
+        for (int y = SPLIT - 1; y <= SPLIT; ++y) {
+            checks++;
+            if (!gvkHiRead(1, result, 33*N, y*N, 1, 1) || (result[0] & 0xffffffu) != want) {
+                failures++; printf("FAIL split wide texture at row %d\n", y);
+            }
+        }
+    }
+    restoreScale();
+    presentSetAspectText(aspect);
+    vk.limits.maxViewportDimensions[1] = limit;
 }
 
 /* A failed overlap allocation must retain every enhanced bit, including
@@ -1767,6 +2043,34 @@ static void testSceneMsaa(void) {
     restoreScale();
 }
 
+/* After the half-texel bias both coordinates are -1/8. Their native
+ * texel is (-1,-1), wrapping to the far corner of the 15-bit page. */
+static void testNegativeTexel(void) {
+    HiVertex tri[3];
+    for (int k = 0; k < 3; ++k) {
+        tri[k] = (HiVertex){.x = k == 1 ? 40 : 32, .y = k == 2 ? 40 : 32, .w = 1,
+                            .u = -0.625f, .v = -0.625f, .uvMin = UINT32_MAX,
+                            .mode = DRAW_TEXTURED | DRAW_RAW | DRAW_PRECISE,
+                            .tex = 10 | (1 << 4) | (2 << 7), .clipMax = 1023u | (511u << 16)};
+    }
+    for (int n = 3; n <= 4; ++n) {
+        useScale(n);
+        uint16_t red = 31, black = 0;
+        gvkHiLoad((VRect){895, 511, 895, 511}, &red, 1, HI_LOAD_REPLICATE, 0, NULL, 0);
+        /* Truncating to zero would read one subpixel before (640,256). */
+        gvkHiLoad((VRect){639, 255, 639, 255}, &black, 1, HI_LOAD_REPLICATE, 0, NULL, 0);
+        gvkHiLoad((VRect){33, 33, 33, 33}, &black, 1, HI_LOAD_REPLICATE, 0, NULL, 0);
+        gvkHiDraw(tri, 3);
+        uint32_t pixel = 0;
+        checks++;
+        if (!gvkHiRead(0, &pixel, 33 * n, 33 * n, 1, 1) || (pixel & 0xffffffu) != 255) {
+            failures++;
+            printf("FAIL negative texture coordinates at %dx: %08x\n", n, pixel);
+        }
+    }
+    restoreScale();
+}
+
 static void testAnisotropy(void) {
     useScale(2);
     hiresSetColor(HIRES_COLOR_RAW);
@@ -1847,19 +2151,27 @@ int main(int argc, char** argv) {
     testNativeCache();
     testNativeWave();
     testCpuOverwrite();
+    testReadbackPages();
     testCpuOwned();
     testResolvedBoxes();
     testQuadHalves();
+    testScratchBindings();
     testCopyOrdering();
     testMeasuredOrder();
     testLibgpuClear();
     testSync();
     testWideRestore();
+    testAnchorReadback();
     testWideRows();
+    testCaptureRows();
+    testSplitCapture(0);
+    testSplitCapture(1);
+    testSplitWideRows();
     testWideGrowthPressure();
     testWideGrowthExhausted();
     testSceneRaster();
     testSceneMsaa();
+    testNegativeTexel();
     testAnisotropy();
 
     DISPENV disp;

@@ -86,6 +86,8 @@ IGNORE = {
     "XG_OPTION": "a placeholder in usage text (--start XG_OPTION=VALUE)",
     "XG_FLOW_RETURNED": "test_android_alignment_flow.py: its fixture script's output marker",
     "XG_FIXTURE_INHERITED": "test_arch_package.py: the start of its fixture's compiler flag markers",
+    "XG_KEYWORDS": "test_gentoo_package.py: unrelated assignment in an ebuild fixture",
+    "XG_TEST_LOCK_SENTINEL": "test_tool_tests.py: marker for environment inheritance in a fixture subprocess",
 }
 
 NAME = re.compile(r"(?<![A-Za-z0-9_])XG_[A-Z0-9_]*")

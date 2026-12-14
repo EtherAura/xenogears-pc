@@ -56,6 +56,15 @@ line = "vulkan: %%s failed (%%d) at src/gpu/vk.c:%%d" %% (%r, -4, %r.get(run, 39
 def say(s):
     sys.stderr.write(s + "\n")
     sys.stderr.flush()
+def abort():
+    # SIGABRT with no core dump: RLIMIT_CORE 0 alone doesn't stop one when core_pattern
+    # is a pipe (systemd-coredump); an undumpable process gets none (xg-1pm8).
+    import resource
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if sys.platform.startswith("linux"):
+        import ctypes
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
+    os.abort()
 print("fake game: booting " + run, flush=True)
 if mode in ("ok", "ok-said-lost", "boot-underrun", "battle-underrun", "unaccounted-underrun"):
     captures = ("XG_SWEEP_LOG", "XG_INVARIANT_LOG", "XG_AUDIO_DUMP")
@@ -76,25 +85,25 @@ if mode in ("ok", "ok-said-lost", "boot-underrun", "battle-underrun", "unaccount
     sys.exit(0)
 if mode == "lost":
     say(line)
-    os.abort()
+    abort()
 if mode == "lost-exit":      # reported, then a plain failing exit, no abort
     say(line)
     sys.exit(3)
 if mode == "other-code":     # another Vulkan error: not a lost device
     say(line.replace("(-4)", "(-3)"))
-    os.abort()
+    abort()
 if mode == "bare":           # -4 without the port's line
     say("gpu: error -4 failed (-4)")
     say("  " + line + " (quoted, not at a line's start)")
-    os.abort()
+    abort()
 if mode == "abort":          # a crash with no Vulkan report
     say("xenogears: src/system/main.c:99: main: Assertion `0' failed.")
-    os.abort()
+    abort()
 if mode == "said-abort":     # that crash's line and the status timeout gives for one, no signal raised
     say("xenogears: src/system/main.c:99: main: Assertion `0' failed.")
     sys.exit(128 + 6)
 if mode == "silent-abort":
-    os.abort()
+    abort()
 if mode == "fail":
     say("battle: no such scene")
     sys.exit(7)

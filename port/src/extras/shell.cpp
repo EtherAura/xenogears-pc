@@ -770,7 +770,7 @@ bool keyboardOwn(SDL_Scancode k) {
     }
 }
 
-bool buttonHeld(int b, bool typing) {
+bool buttonHeld(int b, bool typing, const PadMenuInput& input) {
     if (b < 0) {
         return false;
     }
@@ -780,14 +780,7 @@ bool buttonHeld(int b, bool typing) {
             return true;
         }
     }
-    int count = 0;
-    SDL_JoystickID* ids = padMenuGamepads(&count);
-    bool held = false;
-    for (int i = 0; i < count && !held; i++) {
-        held = padGamepadHeld(ids[i], b);
-    }
-    SDL_free(ids);
-    return held;
+    return input.down[b];
 }
 
 // Each frame: the buttons' changes to ImGui and the right stick (the active
@@ -796,24 +789,15 @@ void feedButtons(bool quiet) {
     ImGuiIO& io = ImGui::GetIO();
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     bool typing = io.WantTextInput;
+    const PadMenuInput input = padMenuInput(false);
     for (int i = 0; i < NAV_BUTTONS; i++) {
-        bool down = buttonHeld(padButtonIndex(navButtons[i].button), typing);
+        bool down = buttonHeld(padButtonIndex(navButtons[i].button), typing, input);
         if (down != navDown[i] && !quiet) {
             io.AddKeyEvent(navButtons[i].key, down);
         }
         navDown[i] = down;
     }
-    float sx = 0, sy = 0;
-    int count = 0;
-    SDL_JoystickID* ids = padMenuGamepads(&count);
-    for (int i = 0; i < count; i++) {
-        SDL_Gamepad* pad = SDL_GetGamepadFromID(ids[i]);
-        float x = pad != nullptr ? SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX) / 32767.0f : 0.0f;
-        float y = pad != nullptr ? SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY) / 32767.0f : 0.0f;
-        sx = fabsf(x) > fabsf(sx) ? x : sx;
-        sy = fabsf(y) > fabsf(sy) ? y : sy;
-    }
-    SDL_free(ids);
+    float sx = input.rightX, sy = input.rightY;
     if (st.scriptStick) { sx = st.scriptStickX; sy = st.scriptStickY; }
     sx = fabsf(sx) < 0.25f ? 0.0f : sx;
     sy = fabsf(sy) < 0.25f ? 0.0f : sy;

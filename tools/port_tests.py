@@ -181,6 +181,7 @@ KNOWN: dict[str, str] = {}
 # Tests that open a Vulkan device (xenogears: the extras' scripted checks).
 GPU = {
     "celgputest",
+    "scenepairgputest",
     "orderedgputest", "cpueffecttest", "highrefreshtest", "autoresolutiontest", "interpolationgputest", "distortion-replay", "transitiontest",
     "distortiontest", "driverfiltergputest", "geometrytest", "glyphgputest", "gputest",
     "moviepacktest", "pipelinecachegputest", "presentfiltertest", "presenttest", "promptgputest", "slangtest", "texturefiltertest",
@@ -937,7 +938,7 @@ class Runner:
             else:
                 self.skip(name, f"needs US Disc {n} in bin/")
         if all(x.exists() for x in discs) or self.listing:
-            self.run("mdectest-retail", b / "mdectest", *discs, target="mdectest")
+            self.run("mdectest-retail", b / "mdectest", *discs, target="mdectest", expect=r"with retail frames")
         else:
             self.skip("mdectest-retail", "needs all four US and JP disc images in bin/")
         # The gallery's movie captions (xg-5r34, port/src/extras/test/gallery_subtitles.py): scripted

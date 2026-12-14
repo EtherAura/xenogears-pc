@@ -17,6 +17,7 @@ arenarulestest              plain
 autoresolutiontest          plain
 backlogtest                 plain
 backuptest                  plain
+batchrastertest             plain
 battlepacingtest            plain
 battlepacingtest_boot       plain
 battlespeedtest             plain
@@ -26,11 +27,14 @@ card_historytest            planned
 card_savechecktest          planned
 card_savestest              plain
 card_speeduptest            planned
+cd_boottest                 plain
 cd_drivetest                plain
+cd_xatest                   plain
 celgputest                  planned
 celpacktest                 planned
 corestest                   plain
 cpueffecttest               plain
+cputimetest                 plain
 disc_containertest          plain
 disc_setuptest              plain
 disc_verifytest             plain
@@ -44,6 +48,7 @@ extras_enemyspritestest     plain extras
 extras_field_assetstest     plain extras
 extras_field_scriptstest    plain extras
 extras_fieldlocationstest   plain extras
+extras_gauntletbossestest   plain extras
 extras_jukeboxbankstest     plain extras
 extras_manifesttest         plain extras
 extras_navigationtest       plain extras
@@ -51,6 +56,7 @@ extras_observetest          plain extras
 extras_ratestest            plain extras
 extras_spritecataloguetest  plain extras
 extras_versuslisttest       plain extras
+extras_modelpackettest      plain extras
 extras_writertest           plain extras
 fieldactiontest             plain
 fieldcompasstest            plain
@@ -110,17 +116,22 @@ gte_precisiontest           plain
 gte_vectortest              plain
 highrefreshtest             planned
 hostpolltest                plain
+imagejobtest                plain
 interpolationgputest        planned
 interpolationtest           plain
 jpegtest                    plain
+lzsstest                    plain
 mdectest                    plain
 model_geometrytest          plain
+modelconverttest            plain
 mousemenutest               plain
 moviepacktest               planned
 movievideotest              planned
 netplaytest                 plain
 orderedgputest              plain
+orderedtest                 plain
 pad_profiletest             planned
+palettetest                 plain
 parcopytest                 plain
 pipelinecachegputest        planned
 pipelinecachetest           plain
@@ -131,13 +142,17 @@ presenttest                 planned
 promptgputest               planned
 provenancetest              plain
 pwbrulestest                plain
+quittest                    plain
 regional_audiotest          planned
 releasetest                 plain
 retailheaptest              plain
 rewindpacktest              plain
 rumbletest                  plain
+safeaudittest               plain
 safestarttest               plain
+scenepairgputest            plain
 seamreusetest               plain
+settingstest                settings
 shaderpresettest            planned
 slangtest                   planned
 slidestacktest              plain
@@ -155,6 +170,7 @@ stateslotstest              plain
 statepadtest                plain
 stateanchortest             plain
 stateschematest             plain
+statetypestest              plain
 texturecachetest            plain
 textureedgetest             plain
 texturefiltertest           plain
@@ -164,6 +180,7 @@ texturetest                 plain
 thin_geometrytest           plain
 touchtest                   plain
 transitiontest              planned
+trigtest                    plain
 tvcolortest                 plain
 ui_l10ntest                 plain
 ui_motiontest               plain
@@ -190,3 +207,4 @@ updatemanifesttest          plain
 updatequestiontest          plain
 userfoldertest              plain
 verticaltest                plain
+workerstest                 plain

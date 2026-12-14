@@ -48,13 +48,18 @@ typedef struct {
     int fallback;   /* poseVertex: no subpixel projection; preciseX/Y hold the integer position */
 } PVertex;
 
-/* A batch's native written and read rectangles, exact, beside their tiles: two rectangles in
- * one 16-pixel tile need not meet (nativeHit). Overflowing, the tiles alone decide. */
+/* The tile mask rejects most misses. Keep the rectangles too so disjoint
+ * regions within a tile can share a batch. On overflow the mask suffices. */
 #define EXACT_RECTS 512
 typedef struct {
-    int n, overflow;
-    VRect r[EXACT_RECTS];
-} ExactRects;
+    TileSet tiles;
+    int count, overflow;
+    VRect rects[EXACT_RECTS];
+} BatchRegion;
+
+typedef struct {
+    BatchRegion written, read;
+} BatchTarget;
 
 static struct {
     uint32_t e1;        /* draw mode: texpage, semi-transparency, depth, dither (bits 0-13) */
@@ -89,9 +94,7 @@ static struct {
     int loadPos, loadTotal;
     uint16_t loadBuf[VRAM_W * VRAM_H + 2];
 
-    TileSet batchWritten;
-    TileSet batchRead;
-    ExactRects batchWrittenExact, batchReadExact; /* the same rectangles, exact (nativeHit) */
+    BatchTarget nativeBatch, wideBatch;
 
     /* The wide copy (wide.c): while `wide` is set, a command is being drawn
      * into the wide target, in its coordinates (wd); pkt is the packet's
@@ -116,8 +119,6 @@ static struct {
     int hiSliverOnly;
     int wideShiftY;
     int wideShift; /* target x = VRAM x + wideShift while `wide` */
-    TileSet batchWideWritten; /* the wide target's writes */
-    TileSet batchWideRead;    /* texels read from the wide target (wideTex) */
     WideDraw wd;
     const WidePacket* pkt;
     uint32_t wideTex;
@@ -167,11 +168,8 @@ static struct {
     int32_t clutKey;
 } gp;
 
-/* A primitive's native conflict with the batch is decided by the exact rectangles where the
- * tiles hit, so a batch is split only where they really meet: the fire of the opening
- * flashback split hundreds of times a frame (50-60 ms at 12x); exact, its worst frame has 41%
- * fewer hires batches, the pictures unchanged. XG_BATCH_EXACT=0: the tiles alone
- * decide, as before; XG_BATCH_LOG=1 prints the breaks and the hits the rectangles cleared. */
+/* XG_BATCH_EXACT=0 lets the tiles alone decide. XG_BATCH_LOG=1 prints
+ * the breaks and the tile hits cleared by the rectangle checks. */
 static int exactOn = -1;
 static uint64_t exactCleared, exactBreaks;
 static void exactSummary(void) {
@@ -185,25 +183,40 @@ static int exactUsed(void) {
     }
     return exactOn;
 }
-static void nativeClear(TileSet* t, ExactRects* e) {
-    tilesClear(t);
-    e->n = 0;
-    e->overflow = 0;
+static void regionClear(BatchRegion* region) {
+    tilesClear(&region->tiles);
+    region->count = region->overflow = 0;
 }
-static void nativeAdd(TileSet* t, ExactRects* e, VRect r) {
-    tilesAdd(t, r);
-    if (e->n < EXACT_RECTS) e->r[e->n++] = r;
-    else e->overflow = 1;
+
+static void batchClear(int keepWide) {
+    regionClear(&gp.nativeBatch.written);
+    regionClear(&gp.nativeBatch.read);
+    if (!keepWide) {
+        regionClear(&gp.wideBatch.written);
+        regionClear(&gp.wideBatch.read);
+    }
 }
-static int nativeHit(const TileSet* t, const ExactRects* e, VRect r) {
-    if (!tilesHit(t, r)) return 0;
-    if (e->overflow) return 1;
-    for (int i = 0; i < e->n; i++) {
-        const VRect* q = &e->r[i];
-        if (q->x0 <= r.x1 && r.x0 <= q->x1 && q->y0 <= r.y1 && r.y0 <= q->y1) return 1;
+
+static void regionAdd(BatchRegion* region, VRect bounds) {
+    tilesAdd(&region->tiles, bounds);
+    if (region->count < EXACT_RECTS) region->rects[region->count++] = bounds;
+    else region->overflow = 1;
+}
+
+static int regionHit(const BatchRegion* region, VRect bounds) {
+    if (!tilesHit(&region->tiles, bounds)) return 0;
+    if (region->overflow) return 1;
+    for (int index = 0; index < region->count; index++) {
+        const VRect* other = &region->rects[index];
+        if (other->x0 <= bounds.x1 && bounds.x0 <= other->x1 &&
+            other->y0 <= bounds.y1 && bounds.y0 <= other->y1) return 1;
     }
     ++exactCleared;
     return !exactUsed();
+}
+
+static int batchWriteConflict(const BatchTarget* target, VRect bounds) {
+    return regionHit(&target->read, bounds) || (!gvkOrderedWrites() && regionHit(&target->written, bounds));
 }
 
 /* XG_GP0_PROBE=x,y: log every command that may draw VRAM pixel (x, y). */
@@ -463,10 +476,7 @@ void gp0Reset(void) {
     gp.count = 0;
     gp.polyline = 0;
     gp.loading = 0;
-    nativeClear(&gp.batchWritten, &gp.batchWrittenExact);
-    nativeClear(&gp.batchRead, &gp.batchReadExact);
-    tilesClear(&gp.batchWideWritten);
-    tilesClear(&gp.batchWideRead);
+    batchClear(0);
     const char* p = envText("XG_GP0_PROBE");
     if (p != NULL) {
         sscanf(p, "%d,%d", &probeX, &probeY);
@@ -479,12 +489,7 @@ static void batchBreak(void) {
     ++exactBreaks;
     int keepWide = !gp.wide && gvkNativeBarrier();
     if (gp.wide) gvkBarrier();
-    nativeClear(&gp.batchWritten, &gp.batchWrittenExact);
-    nativeClear(&gp.batchRead, &gp.batchReadExact);
-    if (!keepWide) {
-        tilesClear(&gp.batchWideWritten);
-        tilesClear(&gp.batchWideRead);
-    }
+    batchClear(keepWide);
 }
 
 /* Clip an inclusive rectangle to VRAM; 0 if nothing is left. */
@@ -602,6 +607,20 @@ static int wideReadsNative(const ReadSet* reads) {
     return 0;
 }
 
+/* Wide draws can read either target. Native texture reads always conflict
+ * with native writes, even when the destination is wide. */
+static void batchTrack(BatchTarget* target, VRect bounds, const ReadSet* nativeReads, const VRect* wideRead) {
+    int conflict = batchWriteConflict(target, bounds) ||
+                   (wideRead && regionHit(&gp.wideBatch.written, *wideRead));
+    for (int index = 0; nativeReads && index < nativeReads->n && !conflict; index++)
+        conflict = regionHit(&gp.nativeBatch.written, nativeReads->r[index]);
+    if (conflict) batchBreak();
+    regionAdd(&target->written, bounds);
+    if (wideRead) regionAdd(&gp.wideBatch.read, *wideRead);
+    for (int index = 0; nativeReads && index < nativeReads->n; index++)
+        regionAdd(&gp.nativeBatch.read, nativeReads->r[index]);
+}
+
 /* A game command's wide draw that counts as scene (execute: not an effect,
  * not PC_WIDE_NOT_SCENE; fills and the port's own pieces never do). */
 static int wideSceneDraw;
@@ -650,28 +669,10 @@ static int batchAddWide(VRect w, const ReadSet* reads) {
      * the wide target's are tracked like VRAM's (wideTiles). */
     VRect wideRead;
     int hasWideRead = wideReadRect(reads, &wideRead);
-    int nativeRead=wideReadsNative(reads);
     gvkWideTouch(w.x1);
     w = hiPad(w, WIDE_FRAME_W);
-    if (w.y1 > VRAM_H - 1) {
-        w.y1 = VRAM_H - 1;
-    }
-    w = wideTiles(w);
-    int conflict = tilesHit(&gp.batchWideRead, w) || (!gvkOrderedWrites() && tilesHit(&gp.batchWideWritten, w)) ||
-                   (hasWideRead && tilesHit(&gp.batchWideWritten, wideRead));
-    for (int i = 0; nativeRead && i < reads->n && !conflict; i++) {
-        conflict = nativeHit(&gp.batchWritten, &gp.batchWrittenExact, reads->r[i]);
-    }
-    if (conflict) {
-        batchBreak();
-    }
-    tilesAdd(&gp.batchWideWritten, w);
-    if (hasWideRead) {
-        tilesAdd(&gp.batchWideRead, wideRead);
-    }
-    for (int i = 0; nativeRead && i < reads->n; i++) {
-        nativeAdd(&gp.batchRead, &gp.batchReadExact, reads->r[i]);
-    }
+    if (w.y1 > VRAM_H - 1) w.y1 = VRAM_H - 1;
+    batchTrack(&gp.wideBatch, wideTiles(w), wideReadsNative(reads) ? reads : NULL, hasWideRead ? &wideRead : NULL);
     gpuDrawIssued();
     return 1;
 }
@@ -699,18 +700,8 @@ static int batchAdd(VRect w, const ReadSet* reads) {
     }
     vramKeepDraw(w); /* a picture between's keep (vram.c): the tiles before the draw */
     VRect t = hiPad(w, VRAM_W);
-    int conflict = nativeHit(&gp.batchRead, &gp.batchReadExact, t) || (!gvkOrderedWrites() && nativeHit(&gp.batchWritten, &gp.batchWrittenExact, t));
-    for (int i = 0; reads != NULL && i < reads->n && !conflict; i++) {
-        conflict = nativeHit(&gp.batchWritten, &gp.batchWrittenExact, reads->r[i]);
-    }
-    if (conflict) {
-        batchBreak();
-    }
+    batchTrack(&gp.nativeBatch, t, reads, NULL);
     vramOwnedDraw(w);
-    nativeAdd(&gp.batchWritten, &gp.batchWrittenExact, t);
-    for (int i = 0; reads != NULL && i < reads->n; i++) {
-        nativeAdd(&gp.batchRead, &gp.batchReadExact, reads->r[i]);
-    }
     if (gvkHiScale() != 0) {
         hiresMarkDetail(t);
     }
@@ -1389,6 +1380,27 @@ static int hiSeal(const HiVertex src[3], HiVertex out[21], unsigned perimeter, i
     return n;
 }
 
+/* A strip reaches at most one unit along the edge and one across it.
+ * Leave another unit for rasterization. An edge is invisible only if both
+ * ends are beyond the same side of this copy's draw area. */
+static unsigned visibleSeams(const HiVertex vertices[3], unsigned perimeter) {
+    if (vertices->mode & (DRAW_FILL | DRAW_RESOLVED)) return perimeter;
+    float left = (vertices->clipMin & 65535) - 3.0f;
+    float top = (vertices->clipMin >> 16) - 3.0f;
+    float right = (vertices->clipMax & 65535) + 4.0f;
+    float bottom = (vertices->clipMax >> 16) + 4.0f;
+    unsigned outside[3];
+    for (int corner = 0; corner < 3; ++corner) {
+        const HiVertex* vertex = &vertices[corner];
+        outside[corner] = (vertex->x < left) | ((vertex->x > right) << 1) |
+                          ((vertex->y < top) << 2) | ((vertex->y > bottom) << 3);
+    }
+    if (outside[0] & outside[1]) perimeter &= ~1u;
+    if (outside[1] & outside[2]) perimeter &= ~2u;
+    if (outside[2] & outside[0]) perimeter &= ~4u;
+    return perimeter;
+}
+
 static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uint32_t mode, uint32_t tex,
                        uint32_t uvMin, uint32_t uvMax, unsigned perimeter) {
     if (gp.poseSkip) return; /* its actor's pose is drawn instead */
@@ -1438,6 +1450,10 @@ static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uin
         sceneVertexZ(&o[i], p[i]);
     }
 
+    if (seal) {
+        perimeter = visibleSeams(o, perimeter);
+        seal = perimeter != 0;
+    }
     if (seal && !gp.sampled && gvkHiSealFace(o, perimeter, gp.sceneOn, gp.wide)) return;
     HiVertex sealed[21];
     int n = seal ? gp0SealTriangle(o, sealed, perimeter, gp.sceneOn) : 0;
@@ -1978,6 +1994,19 @@ static void selfRow(const SelfDraw* s, int y, int* xa, int* xb) {
     }
 }
 
+/* A cache line holds four VRAM words, including their original values
+ * after a write. Only a tag miss reloads it and clears the stale hint. */
+static uint16_t cacheWord(unsigned depth, unsigned ax, unsigned ay) {
+    int slot = depth == 0 ? (ay & 63) << 2 | (ax >> 2 & 3) : (ay & 31) << 3 | (ax >> 2 & 7);
+    int32_t tag = (int32_t)(ay << 8 | ax >> 2);
+    if (gp.tex[slot].tag != tag) {
+        memcpy(gp.tex[slot].data, &vramShadow[ay][ax & ~3u], sizeof(gp.tex[slot].data));
+        gp.tex[slot].tag = tag;
+        cacheReloaded(slot);
+    }
+    return gp.tex[slot].data[ax & 3];
+}
+
 /* The texel pixel (x, y) reads, if it is in the target this pass draws (as
  * draw.frag addresses it; a CLUT entry is not followed). */
 static int selfTexel(const SelfDraw* s, int x, int y, int* ax, int* ay) {
@@ -2062,17 +2091,16 @@ static void batchRetrack(VRect w, const ReadSet* reads) {
     if (gp.wide) {
         VRect wideRead;
         if (wideReadRect(reads, &wideRead)) {
-            tilesAdd(&gp.batchWideRead, wideRead);
+            regionAdd(&gp.wideBatch.read, wideRead);
         }
-        if (w.y1 > VRAM_H - 1) {
-            w.y1 = VRAM_H - 1;
-        }
-        tilesAdd(&gp.batchWideWritten, wideTiles(w));
+        w = hiPad(w, WIDE_FRAME_W);
+        if (w.y1 > VRAM_H - 1) w.y1 = VRAM_H - 1;
+        regionAdd(&gp.wideBatch.written, wideTiles(w));
     } else if (clipToVram(&w)) {
-        nativeAdd(&gp.batchWritten, &gp.batchWrittenExact, w);
+        regionAdd(&gp.nativeBatch.written, hiPad(w, VRAM_W));
     }
-    for (int i = 0; i < reads->n; i++) {
-        nativeAdd(&gp.batchRead, &gp.batchReadExact, reads->r[i]);
+    for (int index = 0; index < reads->n; index++) {
+        regionAdd(&gp.nativeBatch.read, reads->r[index]);
     }
 }
 
@@ -2212,14 +2240,7 @@ static uint16_t cacheTexel(const SelfDraw* s, int x, int y, int* stale) {
     int ax = 0, ay = 0;
     selfTexel(s, x, y, &ax, &ay);
     unsigned depth = (s->tpage >> 7) & 3;
-    int slot = depth == 0 ? (ay & 63) << 2 | (ax >> 2 & 3) : (ay & 31) << 3 | (ax >> 2 & 7);
-    int32_t tag = ay << 8 | ax >> 2;
-    if (gp.tex[slot].tag != tag) {
-        memcpy(gp.tex[slot].data, &vramShadow[ay][ax & ~3], sizeof(gp.tex[slot].data));
-        gp.tex[slot].tag = tag;
-        cacheReloaded(slot);
-    }
-    uint16_t word = gp.tex[slot].data[ax & 3];
+    uint16_t word = cacheWord(depth, ax, ay);
     uint16_t current = vramShadow[ay][ax];
     if (depth >= 2) {
         if (word != current) *stale = 1;
@@ -2257,18 +2278,23 @@ static int cacheRow(const SelfDraw* s, const int32_t* row, int clutClean, int32_
     const uint16_t* palette = vramShadow[(clut >> 6) & 511];
     unsigned cx = (clut & 63) * 16;
     int stale = 0;
+    /* Horizontal framebuffer samples (wave strips) stay on one VRAM
+     * row. No palette or per-pixel V step, but U can wrap or run backwards. */
+    if (depth >= 2 && !dv) {
+        unsigned ay = ty + (((va >> 16) & 255 & ~my) | oy);
+        for (int x = row[0]; x <= row[1]; ++x, ua += du) {
+            unsigned ax = (tx + (((ua >> 16) & 255 & ~mx) | ox)) & (VRAM_W - 1);
+            uint16_t word = cacheWord(depth, ax, ay);
+            *out++ = word;
+            stale |= word != vramShadow[ay][ax];
+        }
+        return stale;
+    }
     for (int x = row[0]; x <= row[1]; x++, ua += du, va += dv) {
         unsigned u = ((unsigned)((int32_t)ua >> 16) & 255 & ~mx) | ox;
         unsigned v = ((unsigned)((int32_t)va >> 16) & 255 & ~my) | oy;
         unsigned ax = (tx + (u >> shift)) & (VRAM_W - 1), ay = (ty + v) & (VRAM_H - 1);
-        int slot = depth == 0 ? (ay & 63) << 2 | (ax >> 2 & 3) : (ay & 31) << 3 | (ax >> 2 & 7);
-        int32_t tag = (int32_t)(ay << 8 | ax >> 2);
-        if (gp.tex[slot].tag != tag) {
-            memcpy(gp.tex[slot].data, &vramShadow[ay][ax & ~3u], sizeof(gp.tex[slot].data));
-            gp.tex[slot].tag = tag;
-            cacheReloaded(slot);
-        }
-        uint16_t word = gp.tex[slot].data[ax & 3], current = vramShadow[ay][ax];
+        uint16_t word = cacheWord(depth, ax, ay), current = vramShadow[ay][ax];
         if (depth >= 2) {
             *out++ = word;
             stale |= word != current;
@@ -2283,6 +2309,11 @@ static int cacheRow(const SelfDraw* s, const int32_t* row, int clutClean, int32_
         }
     }
     return stale;
+}
+
+static int cacheDither(unsigned mode, int x, int y) {
+    static const int8_t dither[16] = {-4,0,-3,1,2,-2,3,-1,-3,1,-4,0,3,-1,2,-2};
+    return mode & DRAW_DITHER ? dither[(y & 3) * 4 + (x & 3)] : 0;
 }
 
 /* A feedback primitive's pixel, shaded and blended on the CPU copy, so that
@@ -2324,8 +2355,7 @@ static void cacheShade(const SelfDraw* s, const int32_t* row, int x, int y, uint
         }
     }
 
-    static const int8_t dither[16] = {-4,0,-3,1,2,-2,3,-1,-3,1,-4,0,3,-1,2,-2};
-    int d = mode & DRAW_DITHER ? dither[(y & 3) * 4 + (x & 3)] : 0;
+    int d = cacheDither(mode, x, y);
     for (int c = 0; c < 3; c++) {
         int front = (color[c] + d) >> 3;
         color[c] = front < 0 ? 0 : front > 31 ? 31 : front;
@@ -2343,6 +2373,89 @@ static void cacheShade(const SelfDraw* s, const int32_t* row, int x, int y, uint
         }
     }
     vramShadow[y][x] = mask | color[0] | (color[1] << 5) | (color[2] << 10);
+}
+
+static int cacheNeutral(const SelfDraw* draw) {
+    /* Raw texels enter the dither step with exactly the same channels as
+     * a factor of 128, independent of the packet's vertex colour. */
+    return (draw->mode & (DRAW_TEXTURED | DRAW_SEMI | DRAW_GOURAUD)) == DRAW_TEXTURED &&
+           ((draw->mode & DRAW_RAW) || (draw->color->r == 128 && draw->color->g == 128 && draw->color->b == 128));
+}
+
+/* With a factor of 128 each channel before dither is exactly eight times
+ * the texel channel. Only the negative half of the dither matrix changes
+ * the result, subtracting one from each nonzero channel without borrowing. */
+static void cacheNeutralRow(unsigned mode, int line, int first, int last, const int32_t* texels) {
+    uint16_t* dest = vramShadow[line];
+    uint16_t mask = mode & DRAW_SET_MASK ? 0x8000 : 0;
+    for (int column = first; column <= last; column++) {
+        uint16_t texel = (uint16_t)texels[column - first];
+        if (!texel || ((mode & DRAW_CHECK_MASK) && (dest[column] & 0x8000))) continue;
+        if ((mode & DRAW_DITHER) && ((line ^ column) & 1) == 0) {
+            unsigned drop = ((texel & 0x001f) != 0) | (((texel & 0x03e0) != 0) << 5) | (((texel & 0x7c00) != 0) << 10);
+            texel -= drop;
+        }
+        dest[column] = texel | mask;
+    }
+}
+
+/* The native framebuffer under a distortion mesh is shaded on the CPU.
+ * Most of its textured faces use a constant tint. Keep the texture walk
+ * and its stale-line checks unchanged, then shade a row with the same
+ * quantisation before blending as cacheShade. */
+static int cacheTint(const SelfDraw* s) {
+    return (s->mode & (DRAW_TEXTURED | DRAW_GOURAUD | DRAW_CHECK_MASK)) == DRAW_TEXTURED &&
+           (!(s->mode & DRAW_SEMI) || ((s->mode >> DRAW_SEMI_SHIFT) & 3) == 1);
+}
+
+static int tintedChannel(unsigned channel, int tint, int dither, unsigned back) {
+    int front = (((int)(channel & 31) * tint >> 4) + dither) >> 3;
+    int sum = (front < 0 ? 0 : front) + (int)(back & 31);
+    return sum > 31 ? 31 : sum;
+}
+
+static void cacheTintRow(const SelfDraw* s, int y, int first, int last, const int32_t* texels) {
+    uint16_t* dst = vramShadow[y];
+    unsigned mode = s->mode;
+    unsigned mask = mode & DRAW_SET_MASK ? 0x8000 : 0;
+    int r = 128, g = 128, b = 128;
+    if (!(mode & DRAW_RAW)) {
+        r = s->color->r;
+        g = s->color->g;
+        b = s->color->b;
+    }
+    for (int x = first; x <= last; ++x) {
+        unsigned texel = (uint16_t)texels[x - first];
+        if (!texel) continue;
+        unsigned back = (mode & DRAW_SEMI) && (texel & 0x8000) ? dst[x] : 0;
+        int d = cacheDither(mode, x, y);
+        dst[x] = mask | (texel & 0x8000) | tintedChannel(texel, r, d, back) |
+                 (tintedChannel(texel >> 5, g, d, back >> 5) << 5) |
+                 (tintedChannel(texel >> 10, b, d, back >> 10) << 10);
+    }
+}
+
+/* An untextured subtractive fade can cover the entire framebuffer.
+ * Quantise its colour once and saturate each destination channel at zero. */
+static void cacheSolidRect(const SelfDraw* s) {
+    VRect box = s->box;
+    unsigned flags = DRAW_SEMI | (3u << DRAW_SEMI_SHIFT) | DRAW_CHECK_MASK | DRAW_DITHER;
+    if ((s->mode & flags) != (DRAW_SEMI | (2u << DRAW_SEMI_SHIFT))) {
+        for (int y = box.y0; y <= box.y1; ++y)
+            for (int x = box.x0; x <= box.x1; ++x) cacheShade(s, NULL, x, y, 0);
+        return;
+    }
+    unsigned mask = s->mode & DRAW_SET_MASK ? 0x8000 : 0;
+    unsigned r = s->color->r >> 3, g = s->color->g >> 3, b = s->color->b >> 3;
+    for (int y = box.y0; y <= box.y1; ++y) {
+        uint16_t* dst = vramShadow[y];
+        for (int x = box.x0; x <= box.x1; ++x) {
+            unsigned pixel = dst[x];
+            unsigned red = pixel & 31, green = (pixel >> 5) & 31, blue = (pixel >> 10) & 31;
+            dst[x] = mask | (red > r ? red - r : 0) | ((green > g ? green - g : 0) << 5) |
+                     ((blue > b ? blue - b : 0) << 10);
+        }
+    }
 }
 
 static void cacheHiResolve(VRect box) {
@@ -2368,13 +2481,7 @@ static void cacheTouch(const int32_t* rec) {
             unsigned u = ((unsigned)((int32_t)ua >> 16) & 255 & ~mx) | ox;
             unsigned v = ((unsigned)((int32_t)va >> 16) & 255 & ~my) | oy;
             unsigned ax = (tx + (u >> shift)) & (VRAM_W - 1), ay = (ty + v) & (VRAM_H - 1);
-            int slot = depth == 0 ? (ay & 63) << 2 | (ax >> 2 & 3) : (ay & 31) << 3 | (ax >> 2 & 7);
-            int32_t tag = (int32_t)(ay << 8 | ax >> 2);
-            if (gp.tex[slot].tag != tag) {
-                memcpy(gp.tex[slot].data, &vramShadow[ay][ax & ~3u], sizeof(gp.tex[slot].data));
-                gp.tex[slot].tag = tag;
-                cacheReloaded(slot);
-            }
+            cacheWord(depth, ax, ay);
         }
     }
 }
@@ -2633,11 +2740,19 @@ static int cacheRaster(const SelfDraw* s, const ReadSet* reads, int* ints) {
         count = (count + 3) & ~3;
     }
     if (cpuWave) {
+        int neutral = cacheNeutral(s), tint = cacheTint(s);
         for (int i = 0; i <= s->box.y1 - s->box.y0; i++) {
             int y = selfRowAt(s, i);
             const int32_t* row = spanBuf + SPAN_HEADER + (y - spanBuf[0]) * SPAN_ROW;
-            for (int x = row[0]; x <= row[1]; x++)
-                cacheShade(s, row, x, y, (uint16_t)spanBuf[row[7] + x - row[0]]);
+            const int32_t* texels = spanBuf + row[7];
+            if (neutral) {
+                cacheNeutralRow(s->mode, y, row[0], row[1], texels);
+            } else if (tint) {
+                cacheTintRow(s, y, row[0], row[1], texels);
+            } else {
+                for (int x = row[0]; x <= row[1]; x++)
+                    cacheShade(s, row, x, y, (uint16_t)texels[x - row[0]]);
+            }
         }
         if (stale) interpolationReject("stale-cached-texels");
     }
@@ -2646,10 +2761,6 @@ static int cacheRaster(const SelfDraw* s, const ReadSet* reads, int* ints) {
          * native cache walk is not an additional GPU texture dependency. */
         batchAdd(s->box,feedback || stale ? NULL : reads);
         vramDeferCpuDraw(s->box);
-        /* cacheRaster synchronized these tiles before shading them. The
-         * upload contains the final pixels; reading them back adds a GPU
-         * wait per triangle without changing the CPU image. */
-        vramResolveCpuDraw(s->box);
         if (cpuWave && !stale) return 3;
         /* The hi-res copy of a command the wide pass drew comes from its
          * triangles, as the wide pass's does (plainHiReplay): the copies
@@ -2705,31 +2816,12 @@ static int batchAddHi(VRect w, const ReadSet* reads) {
         gvkWideTouch(w.x1);
     }
     VRect t = hiPad(w, width);
-    TileSet* written = gp.wide ? &gp.batchWideWritten : &gp.batchWritten;
-    TileSet* read = gp.wide ? &gp.batchWideRead : &gp.batchRead;
-    VRect wideRead;
-    int hasWideRead = gp.wide && wideReadRect(reads, &wideRead);
     if (gp.wide) {
-        t = wideTiles(t);
-    }
-    int conflict = (gp.wide ? tilesHit(read, t) : nativeHit(&gp.batchRead, &gp.batchReadExact, t)) ||
-                   (!gvkOrderedWrites() && (gp.wide ? tilesHit(written, t) : nativeHit(&gp.batchWritten, &gp.batchWrittenExact, t))) ||
-                   (hasWideRead && tilesHit(&gp.batchWideWritten, wideRead));
-    for (int i = 0; reads != NULL && i < reads->n && !conflict; i++) {
-        conflict = nativeHit(&gp.batchWritten, &gp.batchWrittenExact, reads->r[i]);
-    }
-    if (conflict) {
-        batchBreak();
-    }
-    if (gp.wide) tilesAdd(written, t);
-    else nativeAdd(&gp.batchWritten, &gp.batchWrittenExact, t);
-    if (hasWideRead) {
-        tilesAdd(&gp.batchWideRead, wideRead);
-    }
-    for (int i = 0; reads != NULL && i < reads->n; i++) {
-        nativeAdd(&gp.batchRead, &gp.batchReadExact, reads->r[i]);
-    }
-    if (!gp.wide) {
+        VRect wideRead;
+        int hasWideRead = wideReadRect(reads, &wideRead);
+        batchTrack(&gp.wideBatch, wideTiles(t), reads, hasWideRead ? &wideRead : NULL);
+    } else {
+        batchTrack(&gp.nativeBatch, t, reads, NULL);
         hiresMarkDetail(t);
     }
     return 1;
@@ -2928,7 +3020,6 @@ static void triangle(const PVertex* a, const PVertex* b, const PVertex* c, uint3
             for (int x = row[0]; x <= row[1]; x++) cacheShade(&s, row, x, y, 0);
         }
         vramDeferCpuDraw(box);
-        vramResolveCpuDraw(box);
         prepareFaceTexture(a, b, c, mode,tex,uvMin,uvMax,box,&reads);
         if (hi) hiTriangle(a,b,c,mode,tex,uvMin,uvMax,perimeter);
         return;
@@ -3781,10 +3872,8 @@ static void rectangle(int x, int y, int w, int h, int u0, int v0, const PVertex*
         vramSyncRect(box);
         if (!batchAdd(wr,&reads)) return;
         SelfDraw draw={.box=box,.mode=mode,.color=color};
-        for(int yy=box.y0;yy<=box.y1;yy++)
-            for(int xx=box.x0;xx<=box.x1;xx++) cacheShade(&draw,NULL,xx,yy,0);
+        cacheSolidRect(&draw);
         vramDeferCpuDraw(box);
-        vramResolveCpuDraw(box);
         if(gvkHiScale()) hiQuad(x,y,x+w,y+h,u0,v0,w*du,h*dv,color,mode,tpage|clut<<16,0,0);
         return;
     }
@@ -3795,22 +3884,15 @@ static void rectangle(int x, int y, int w, int h, int u0, int v0, const PVertex*
             t.y1 = VRAM_H - 1;
         }
         gvkWideTouch(t.x1);
-        t = wideTiles(t);
-        if (tilesHit(&gp.batchWideRead, t) || (!gvkOrderedWrites() && tilesHit(&gp.batchWideWritten, t))) {
-            batchBreak();
-        }
-        tilesAdd(&gp.batchWideWritten, t);
+        batchTrack(&gp.wideBatch, wideTiles(t), NULL, NULL);
         gpuDrawIssued();
     } else if (mode & DRAW_FILL) {
         if (!clipToVram(&wr)) {
             return;
         }
-        int conflict = nativeHit(&gp.batchRead, &gp.batchReadExact, wr) || (!gvkOrderedWrites() && nativeHit(&gp.batchWritten, &gp.batchWrittenExact, wr));
-        if (conflict) {
-            batchBreak();
-        }
+        if (batchWriteConflict(&gp.nativeBatch, wr)) batchBreak();
         gp0VramChanging(wr);
-        nativeAdd(&gp.batchWritten, &gp.batchWrittenExact, wr);
+        regionAdd(&gp.nativeBatch.written, wr);
         gpuDrawIssued();
     } else if (!batchAdd(wr, &reads)) {
         return;
@@ -4554,6 +4636,16 @@ static void execute(void) {
     if (gp.pkt && gp.pkt->geometry == PC_GEOMETRY_ONLY) gp.e1 = nativeE1;
 }
 
+/* Recognize a complete five-word SetDrawMove at a packet boundary. The
+ * same words in a load, polyline or split command can mean something else. */
+int gp0StripRow(const uint32_t* words) {
+    if (gp.count || gp.loading || gp.polyline || words[0] != 0x01000000u || words[1] != 0x80000000u ||
+        words[4] != (WIDE_STRIP_H << 16 | WIDE_STRIP_W) || (words[3] & 0xffff) != VRAM_W - WIDE_STRIP_W)
+        return -1;
+    int y = (int)(words[3] >> 16);
+    return y <= VRAM_H - WIDE_SLOT_H ? y : -1;
+}
+
 void gp0Write(const uint32_t* words, int n) {
     CPU_TIME_BEGIN(CPU_GP0);
     int shareHi = gvkHiSharedEnabled();
@@ -4646,9 +4738,6 @@ void gp0StateIo(XgState* s) {
     xgStateIo(s, "cachePend", cachePend, owed * sizeof(int32_t));
     if (xgStateLoading(s)) {
         cachePendUsed = (int)owed;
-        nativeClear(&gp.batchWritten, &gp.batchWrittenExact);
-        nativeClear(&gp.batchRead, &gp.batchReadExact);
-        tilesClear(&gp.batchWideWritten);
-        tilesClear(&gp.batchWideRead);
+        batchClear(0);
     }
 }

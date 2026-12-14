@@ -63,7 +63,26 @@ static int sealDepthReference(const HiVertex src[3], HiVertex out[21], unsigned 
     return n;
 }
 
+static int clippedEdges(void) {
+    HiVertex vertices[3] = {{.x = -10, .y = 10, .clipMax = 99 | (99u << 16)},
+                            {.x = -12, .y = 70}, {.x = 80, .y = 10}};
+    CHECK(visibleSeams(vertices, 7) == 6);
+    CHECK(visibleSeams(vertices, 3) == 2);
+    vertices[1].x = -1;
+    CHECK(visibleSeams(vertices, 7) == 7);
+    vertices[1].x = vertices[2].x = 110;
+    CHECK(visibleSeams(vertices, 7) == 5);
+    vertices[0].y = vertices[2].y = -4;
+    CHECK(visibleSeams(vertices, 7) == 1);
+    vertices[0].y = vertices[1].y = vertices[2].y = 110;
+    CHECK(!visibleSeams(vertices, 7));
+    vertices[0].mode = DRAW_FILL;
+    CHECK(visibleSeams(vertices, 7) == 7);
+    return 0;
+}
+
 int main(void) {
+    if (clippedEdges()) return 1;
     HiVertex v[3], actual[21], expected[21];
     for (unsigned n = 0; n < 12000; n++) {
         face(v, n);

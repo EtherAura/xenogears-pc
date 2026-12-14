@@ -142,7 +142,9 @@ int driveOverdue(double slack);
  * position on (zeros past the end), as the CD DMA would. */
 void driveReadFifo(void* dst, int bytes);
 
-/* The last INT1's raw sector (2352 bytes), for the streaming library. */
+/* The last INT1's raw sector (2352 bytes), for a test or a caller that needs
+ * its header (cd_drivetest reads the MSF there); the streaming library reads
+ * the FIFO through driveReadFifo instead. */
 const uint8_t* driveCurrentSector(void);
 
 /* Acknowledge pending interrupts (CdFlush): drop due, undelivered ones. */
@@ -164,6 +166,9 @@ int cdReadyCallbackSet(void);
 /* ---- xa.c: XA-ADPCM sectors the drive sends to the SPU ---- */
 
 void xaSubmitSector(const uint8_t* raw);
+/* Decode a raw 2352-byte XA audio sector into interleaved stereo frames (mono on both sides) with the CD
+ * controller's history: the frame count, and the sample rate in *rate. */
+int xaDecodeSector(const uint8_t* raw, int16_t* lr, int* rate);
 /* ---- world.c: a world of its own (cd.h cdWorldCreate) ---- */
 
 /* Each file's part of a world: *PartSize bytes, made by *PartInit, exchanged

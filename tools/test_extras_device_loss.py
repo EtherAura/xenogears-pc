@@ -93,7 +93,12 @@ def abort(*lines):
     for x in lines:
         print(x, file=sys.stderr)
     sys.stderr.flush()
+    # RLIMIT_CORE 0 alone doesn't stop a dump when core_pattern is a pipe
+    # (systemd-coredump); an undumpable process gets none (xg-1pm8).
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if sys.platform.startswith("linux"):
+        import ctypes
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
     os.abort()
 
 

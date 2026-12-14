@@ -14,6 +14,19 @@ static void motionCallback(const ImDrawList*, const ImDrawCmd*) {}
 
 int main() {
     ImGui::CreateContext();
+    // A slow redraw may skip several poses. Dwell time in the menu must
+    // never wrap the clock back into the opening turn.
+    for (bool leaving : {false, true}) {
+        const unsigned count = leaving ? menuMotion::LEAVING_FRAMES : menuMotion::OPENING_FRAMES;
+        const uint64_t duration = leaving ? menuMotion::LEAVING_NS : menuMotion::OPENING_NS;
+        require(menuMotion::frameAt(0, leaving) == 0);
+        require(menuMotion::frameAt(duration / 2, leaving) == count / 2);
+        require(menuMotion::frameAt(duration - 1, leaving) == count - 1);
+        require(menuMotion::frameAt(duration, leaving) == count);
+        require(menuMotion::frameAt(UINT64_MAX, leaving) == count);
+    }
+    require(menuMotion::frameAt(100000000, true) == menuMotion::LEAVING_FRAMES);
+    require(menuMotion::frameAt(160000000, false) == menuMotion::OPENING_FRAMES);
     for (float unit : {1.0f, 1.25f, 2.0f, 7.0f}) {
         ImVec2 center(240*unit, 160*unit);
         for (unsigned frame = 0; frame <= 40; frame++) {

@@ -36,6 +36,7 @@
 
 #define _GNU_SOURCE 1 /* pread, syscall, O_CLOEXEC (a thread's run-queue wait) */
 #include "cputime.h"
+#include "engine.h"
 #include "env.h"
 
 #include <SDL3/SDL.h>
@@ -71,6 +72,8 @@ static const char* const names[CPU_KINDS] = {"gp0",   "spans", "cache", "spu",  
 static struct {
     int checked, lines, env;
     uint64_t acc[CPU_KINDS]; /* ns since the last vblank */
+    uint64_t vkMax[CPU_VK_CALLS]; /* host time in one call, not GPU execution */
+    uint64_t uploadMax, uploadBytes;
     uint64_t bytes[2];       /* the between's memory and VRAM bytes copied since the last vblank */
     int stack[16], depth;
     uint64_t since;          /* when the innermost running part last started or resumed */
@@ -88,7 +91,15 @@ static uint64_t now(void) {
     return SDL_GetTicksNS();
 }
 
-/* The calling thread's CPU time, in ns. */
+/* A failed read must not look like a real zero at the start of a thread.
+ * Skip intervals crossing a missing reading or a counter that went backwards.
+ * The next vblank still takes the latest reading as its baseline. */
+static int threadDeltaMs(uint64_t previous, uint64_t current, double* ms) {
+    int valid = current != UINT64_MAX && current >= previous;
+    *ms = valid ? (double)(current - previous) * 1e-6 : 0;
+    return valid;
+}
+
 /* Nanoseconds the game thread has waited runnable for a CPU (Linux schedstat: its second
  * field), so 'idle' splits into waiting to run (other processes held the cores: runq) and
  * blocked (disk, locks, the device). 0 elsewhere. */
@@ -102,20 +113,21 @@ static uint64_t threadRunq(void) {
     }
     char buf[96];
     ssize_t n = fd >= 0 ? pread(fd, buf, sizeof buf - 1, 0) : -1;
-    if (n <= 0) return 0;
+    if (n <= 0) return UINT64_MAX;
     buf[n] = 0;
     unsigned long long run = 0, wait = 0;
-    return sscanf(buf, "%llu %llu", &run, &wait) == 2 ? wait : 0;
+    return sscanf(buf, "%llu %llu", &run, &wait) == 2 ? wait : UINT64_MAX;
 #else
     return 0;
 #endif
 }
 
+/* The calling thread's CPU time, in ns. */
 static uint64_t threadCpu(void) {
 #ifdef _WIN32
     FILETIME c, e, k, u;
     if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) {
-        return 0;
+        return UINT64_MAX;
     }
     uint64_t kernel = (uint64_t)k.dwHighDateTime << 32 | k.dwLowDateTime;
     uint64_t user = (uint64_t)u.dwHighDateTime << 32 | u.dwLowDateTime;
@@ -123,7 +135,7 @@ static uint64_t threadCpu(void) {
 #else
     struct timespec ts;
     if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) {
-        return 0;
+        return UINT64_MAX;
     }
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 #endif
@@ -188,6 +200,30 @@ static void summary(void) {
             t.late1ms, t.lateFrame, t.lateWorst, t.dry, t.cut, t.starved);
 }
 
+uint64_t cpuTimeVkStart(void) {
+    return cpuTimingOn && t.env ? now() : 0;
+}
+
+void cpuTimeVkCall(int call, uint64_t startNs) {
+    uint64_t elapsed = now() - startNs;
+    if (elapsed > t.vkMax[call]) t.vkMax[call] = elapsed;
+}
+
+void cpuTimeVkUpload(uint64_t startNs, uint64_t bytes) {
+    uint64_t elapsed = now() - startNs;
+    if (elapsed > t.uploadMax) {
+        t.uploadMax = elapsed;
+        t.uploadBytes = bytes;
+    }
+}
+
+static void resetFrame(void) {
+    memset(t.acc, 0, sizeof(t.acc));
+    memset(t.bytes, 0, sizeof(t.bytes));
+    memset(t.vkMax, 0, sizeof(t.vkMax));
+    t.uploadMax = t.uploadBytes = 0;
+}
+
 /* The timing starts: the counts from now. */
 static void start(void) {
     t.lastWall = now();
@@ -198,8 +234,7 @@ static void start(void) {
     t.lastStarved = spuOutputStarved != NULL ? spuOutputStarved() : 0;
     t.since = t.lastWall;
     t.depth = 0; /* a part stopped mid-way while the timing was off ended unseen */
-    memset(t.acc, 0, sizeof(t.acc));
-    memset(t.bytes, 0, sizeof(t.bytes));
+    resetFrame();
     cpuTimingOn = 1;
 }
 
@@ -225,6 +260,7 @@ void cpuTimingVBlank(uint32_t vblank) {
         t.checked = 1;
         const char* v = envText("XG_CPU_TIMING");
         if (v != NULL && strcmp(v, "0") != 0) {
+            fprintf(stderr, "engine: active %s\n", engineName(engineThis()));
             t.env = 1;
             t.lines = strcmp(v, "summary") != 0;
             atexit(summary);
@@ -247,15 +283,17 @@ void cpuTimingVBlank(uint32_t vblank) {
         t.acc[t.stack[t.depth - 1]] += wall - t.since;
         t.since = wall;
     }
-    double ms[CPU_KINDS], wallMs = (double)(wall - t.lastWall) * 1e-6, cpuMs = (double)(cpu - t.lastCpu) * 1e-6;
+    double ms[CPU_KINDS], wallMs = (double)(wall - t.lastWall) * 1e-6, cpuMs, runqMs;
+    int haveCpu = threadDeltaMs(t.lastCpu, cpu, &cpuMs);
+    threadDeltaMs(t.lastRunq, runq, &runqMs);
     double onCpu = 0;
     for (int k = 0; k < CPU_KINDS; k++) {
         ms[k] = (double)t.acc[k] * 1e-6;
         onCpu += k != CPU_GPUWAIT ? ms[k] : 0;
         note(k, ms[k]);
     }
-    double runqMs = (double)(runq - t.lastRunq) * 1e-6;
-    double game = cpuMs - onCpu, idle = wallMs - cpuMs - ms[CPU_GPUWAIT] - runqMs;
+    double game = cpuMs - onCpu;
+    double idle = haveCpu ? wallMs - cpuMs - ms[CPU_GPUWAIT] - runqMs : 0;
     game = game < 0 ? 0 : game;
     idle = idle < 0 ? 0 : idle;
     note(CPU_KINDS, wallMs);
@@ -287,14 +325,18 @@ void cpuTimingVBlank(uint32_t vblank) {
         fprintf(stderr,
                 "cpu: vb %u wall %.3f cpu %.3f | game %.3f gp0 %.3f spans %.3f cache %.3f spu %.3f present %.3f "
                 "gpuwait %.3f state %.3f spin %.3f load %.3f bkeep %.3f bmem %.3f bdraw %.3f bput %.3f bmemb %llu "
-                "vramb %llu runq %.3f idle %.3f | late %.3f dry %d cut %d starved %d\n",
+                "vramb %llu vkcopymax %.3f vksubmitmax %.3f vkallocmax %.3f "
+                "vkreusemax %.3f vksyncmax %.3f vkidlemax %.3f vkuploadmax %.3f vkuploadb %llu runq %.3f idle %.3f | "
+                "late %.3f dry %d cut %d starved %d\n",
                 vblank, wallMs, cpuMs, game, ms[CPU_GP0], ms[CPU_SPANS], ms[CPU_CACHE], ms[CPU_SPU], ms[CPU_PRESENT],
                 ms[CPU_GPUWAIT], ms[CPU_STATE], ms[CPU_SPIN], ms[CPU_LOAD], ms[CPU_BKEEP], ms[CPU_BMEM], ms[CPU_BDRAW],
-                ms[CPU_BPUT], (unsigned long long)t.bytes[0], (unsigned long long)t.bytes[1], runqMs, idle, late, dry,
-                cut, starved);
+                ms[CPU_BPUT], (unsigned long long)t.bytes[0], (unsigned long long)t.bytes[1],
+                t.vkMax[CPU_VK_COPY] * 1e-6, t.vkMax[CPU_VK_SUBMIT] * 1e-6, t.vkMax[CPU_VK_ALLOC] * 1e-6,
+                t.vkMax[CPU_VK_REUSE] * 1e-6, t.vkMax[CPU_VK_SYNC] * 1e-6, t.vkMax[CPU_VK_IDLE] * 1e-6,
+                t.uploadMax * 1e-6, (unsigned long long)t.uploadBytes,
+                runqMs, idle, late, dry, cut, starved);
     }
-    memset(t.acc, 0, sizeof(t.acc));
-    memset(t.bytes, 0, sizeof(t.bytes));
+    resetFrame();
     t.lastWall = wall;
     t.lastCpu = cpu;
     t.lastRunq = runq;
