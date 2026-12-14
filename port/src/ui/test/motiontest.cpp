@@ -14,19 +14,29 @@ static void motionCallback(const ImDrawList*, const ImDrawCmd*) {}
 
 int main() {
     ImGui::CreateContext();
-    // A slow redraw may skip several poses. Dwell time in the menu must
-    // never wrap the clock back into the opening turn.
-    for (bool leaving : {false, true}) {
-        const unsigned count = leaving ? menuMotion::LEAVING_FRAMES : menuMotion::OPENING_FRAMES;
-        const uint64_t duration = leaving ? menuMotion::LEAVING_NS : menuMotion::OPENING_NS;
-        require(menuMotion::frameAt(0, leaving) == 0);
-        require(menuMotion::frameAt(duration / 2, leaving) == count / 2);
-        require(menuMotion::frameAt(duration - 1, leaving) == count - 1);
-        require(menuMotion::frameAt(duration, leaving) == count);
-        require(menuMotion::frameAt(UINT64_MAX, leaving) == count);
+    // The game advances one pose per vblank. Missed redraws and long
+    // dwell times must neither extend nor restart a turn.
+    for (uint64_t period : {16666667, 16715000, 20000000}) {
+        for (bool leaving : {false, true}) {
+            const unsigned count = leaving ? 22 : 33;
+            const uint64_t duration = period * count;
+            for (unsigned i = 0; i <= count; ++i)
+                require(menuMotion::frameAt(i * period, period, leaving) == i);
+            require(menuMotion::frameAt(7 * period + period / 2, period, leaving) > 7.49);
+            require(menuMotion::frameAt(7 * period + period / 2, period, leaving) <= 7.5);
+            require(menuMotion::frameAt(duration - 1, period, leaving) < count);
+            require(menuMotion::frameAt(duration, period, leaving) == count);
+            require(menuMotion::frameAt(UINT64_MAX, period, leaving) == count);
+        }
     }
-    require(menuMotion::frameAt(100000000, true) == menuMotion::LEAVING_FRAMES);
-    require(menuMotion::frameAt(160000000, false) == menuMotion::OPENING_FRAMES);
+    // A fractional pose also drives the pointer and the final turn to rest.
+    auto mid = menuMotion::opening(ImVec2(0,0), 1, 7.5);
+    ImVec2 point(32, 45), recovered;
+    require(mid.depth == 1688 && mid.inverse(mid.project(point), &recovered));
+    require(std::fabs(recovered.x-point.x) < .01f && std::fabs(recovered.y-point.y) < .01f);
+    auto settling = menuMotion::opening(ImVec2(0,0), 1, 32.5);
+    require(settling.depth == 512 && std::fabs(settling.sine - std::sin(-6.28318530718f / 64)) < 1e-5f);
+    require(menuMotion::leaving(ImVec2(0,0), 1, 7.5).depth == 992);
     for (float unit : {1.0f, 1.25f, 2.0f, 7.0f}) {
         ImVec2 center(240*unit, 160*unit);
         for (unsigned frame = 0; frame <= 40; frame++) {

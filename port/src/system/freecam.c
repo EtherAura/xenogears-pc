@@ -48,6 +48,7 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846 /* not in ISO C */
 #endif
+#include <limits.h>
 #include <stdlib.h>
 
 #include <stdio.h>
@@ -72,8 +73,10 @@ extern s32 fieldMapNumber;
 #define TURN_SPEED (2.2)    /* radians a second at full stick */
 #define TILT_SPEED (1.1)
 #define ZOOM_SPEED (0.9)    /* zoom factor change a second */
-#define PITCH_MIN (8.0 * M_PI / 180)
-#define PITCH_MAX (75.0 * M_PI / 180)
+#define PITCH_MIN_DEG 8.0
+#define PITCH_MAX_DEG 75.0
+#define PITCH_MIN (PITCH_MIN_DEG * M_PI / 180)
+#define PITCH_MAX (PITCH_MAX_DEG * M_PI / 180)
 #define ZOOM_MIN 0.3
 #define ZOOM_MAX 1.4
 #define BLEND_TIME 0.4      /* seconds between the game's camera and the free one */
@@ -196,6 +199,12 @@ static void wallClip(const VECTOR* at, VECTOR* eye, double dt) {
 
 static int sweepRequested(void) { return envText("XG_FREECAM_SWEEP") != NULL; }
 
+static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+/* An angle into [-pi, pi]. One inside is returned as it is; one outside by remainder(), which is
+ * exact and always returns (a loop of 2*pi steps never ends once a - 2*pi == a: 1e30, inf).
+ * Inf and NaN give NaN. */
+static double wrap(double a) { return a >= -M_PI && a <= M_PI ? a : remainder(a, 2 * M_PI); }
+
 int pcFreeCameraEnabled(void) {
     if (!fc.read) {
         fc.read = 1;
@@ -203,11 +212,15 @@ int pcFreeCameraEnabled(void) {
                                         "with the right stick, zoomed with L2 + stick up/down, or J/L, I/K, U/O; R3 or Home recentres");
         const char* s = envText("XG_FREECAM");
         if (s) {
+            /* a field that is not finite takes its default; the others are held to the camera's
+             * ranges (pitch 0 stays: it means the game's own pitch) */
             char* e;
+            double v;
             fc.forced = 1; fc.startZoom = 1;
-            fc.startPitch = strtod(s, &e);
-            if (*e == ',') fc.startZoom = strtod(e + 1, &e);
-            if (*e == ',') fc.startTurn = strtod(e + 1, &e);
+            v = strtod(s, &e);
+            fc.startPitch = !isfinite(v) || v == 0 ? 0 : clampd(v, PITCH_MIN_DEG, PITCH_MAX_DEG);
+            if (*e == ',') { v = strtod(e + 1, &e); fc.startZoom = isfinite(v) ? clampd(v, ZOOM_MIN, ZOOM_MAX) : 1; }
+            if (*e == ',') { v = strtod(e + 1, &e); fc.startTurn = !isfinite(v) ? 0 : fabs(v) > 360 ? fmod(v, 360) : v; }
         }
     }
     return fc.forced || sweepRequested() || settingsBool("free_camera", 0);
@@ -251,7 +264,11 @@ static int sweepPose(uint32_t now, double* heading, double* pitch, double* zoom,
     if (!sw.read) {
         sw.read = 1;
         const char* e = envText("XG_FREECAM_SWEEP");
-        if (e && sscanf(e, "%d,%d,%d", &sw.first, &sw.gap, &sw.cycles) == 3 && sw.cycles > 0) sw.on = 1;
+        /* refused for a negative first or gap (a period of 0 or less divides by 0 or never
+         * ends) and a gap the period's int cannot hold */
+        if (e && sscanf(e, "%d,%d,%d", &sw.first, &sw.gap, &sw.cycles) == 3 && sw.cycles > 0 && sw.first >= 0 &&
+            sw.gap >= 0 && sw.gap <= INT_MAX - SWEEP_LENGTH)
+            sw.on = 1;
     }
     if (!sw.on || (int)now < sw.first) return 0;
     int t = (int)now - sw.first, period = SWEEP_LENGTH + sw.gap;
@@ -263,9 +280,6 @@ static int sweepPose(uint32_t now, double* heading, double* pitch, double* zoom,
     *chars = phase < SWEEP_HOLD / 2;
     return 1;
 }
-
-static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
-static double wrap(double a) { while (a > M_PI) a -= 2 * M_PI; while (a < -M_PI) a += 2 * M_PI; return a; }
 
 /* The room review found no free camera in the sampled shots of these fields;
  * the wide review also identified flat paintings, cockpits and map screens.
@@ -667,7 +681,14 @@ void pcWorldCameraFrame(void) {
     if (start) {   /* XG_WORLDCAM=tilt,zoom (tests): degrees from the game's pitch, distance factor */
         const char* e = envText("XG_WORLDCAM");
         double t = 0, z = 1;
-        if (e && sscanf(e, "%lf,%lf", &t, &z) >= 1) { wc.tilt = t * M_PI / 180; wc.zoom = z; }
+        if (e && sscanf(e, "%lf,%lf", &t, &z) >= 1) {
+            /* a field that is not finite takes its default; both held to the ranges here, as the
+             * frames that return early (the first-person look) never reach the clamps below */
+            if (!isfinite(t)) t = 0;
+            if (!isfinite(z)) z = 1;
+            wc.tilt = fmax(WORLD_TILT_MIN, fmin(WORLD_TILT_MAX, t * M_PI / 180));
+            wc.zoom = fmax(WORLD_ZOOM_MIN, fmin(WORLD_ZOOM_MAX, z));
+        }
         start = 0;
     }
     if (look.active) return;

@@ -38,7 +38,7 @@ static const struct {
 /* the GPU, per queued job: a base, per primitive and per pixel by kind (ps1time.h's
  * PT_ order), per semi-transparent and per shaded textured pixel */
 #define PS1TIME_MODEL_GPU_JOB 0.0
-static const double ps1timeModelGpuCount[13] = {0};
-static const double ps1timeModelGpuPixel[13] = {0};
+static const double ps1timeModelGpuCount[PT_KINDS] = {0};
+static const double ps1timeModelGpuPixel[PT_KINDS] = {0};
 #define PS1TIME_MODEL_GPU_SEMI 0.0
 #define PS1TIME_MODEL_GPU_SHADED 0.0

@@ -63,6 +63,7 @@ fieldcompasstest            plain
 fieldflagbranchtest         plain
 fieldspeedtest              elsewhere         # tools/test_field_speed.py (tools/tool_tests.toml)
 fieldwalkmeshtest           plain
+freecamtest                 plain
 gallery_battletest          plain
 gallery_mediatest           plain
 gallery_scenetest           plain

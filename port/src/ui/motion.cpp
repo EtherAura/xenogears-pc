@@ -21,13 +21,15 @@ bool View::inverse(ImVec2 p, ImVec2* out) const {
     return true;
 }
 
-View opening(ImVec2 center, float unit, unsigned frame) {
+View opening(ImVec2 center, float unit, double frame) {
     if (frame >= OPENING_FRAMES) return {center, 512 * unit, 512 * unit, 0, 1};
-    float angle = float(frame * 0x7c) * (6.28318530718f / 4096);
-    return {center, 512 * unit, float(0x800 - frame * 0x30) * unit, std::sin(angle), std::cos(angle)};
+    // Frame 32 has reached full size. Only the last 0x80 of the turn remains.
+    float angle = float(frame <= 32 ? frame * 0x7c : 0xf80 + (frame - 32) * 0x80) * (6.28318530718f / 4096);
+    float depth = std::max(512.0f, float(0x800 - frame * 0x30));
+    return {center, 512 * unit, depth * unit, std::sin(angle), std::cos(angle)};
 }
 
-View leaving(ImVec2 center, float unit, unsigned frame) {
+View leaving(ImVec2 center, float unit, double frame) {
     float angle = -float(frame * 0x60) * (6.28318530718f / 4096);
     return {center, 512 * unit, float(0x200 + frame * 0x40) * unit,
             std::sin(angle), std::cos(angle)};

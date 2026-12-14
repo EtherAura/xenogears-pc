@@ -506,6 +506,9 @@ xg_port_test(rumbletest src/system/test/rumbletest.c PORT src/system/rumble.c sr
 # Quitting (system/quit.c): the shutdown's order, quitShutdown without the GPU, the start-after handoff and a
 # quitNow made during the shutdown; its hooks recorded, no thread (quitInit is never called).
 xg_port_test(quittest src/system/test/quittest.c PORT src/system/quit.c LIBS SDL3::SDL3)
+# The free camera's test switches (system/freecam.c whole, xg-xil4q): wrap() always returns, non-finite and
+# out-of-range XG_FREECAM/XG_WORLDCAM fields refused or held to the ranges, bad XG_FREECAM_SWEEP refused.
+xg_port_test(freecamtest src/system/test/freecamtest.c PORT src/system/settings.c LIBS SDL3::SDL3 m)
 xg_port_test(spu_outputtest src/spu/test/outputtest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 # The arena's match rules for custom teams (system/arena_rules.c): the disc's catalog, each side's
 # cap, the teams a review needs, confirming on one machine and the online lobby's outcome.

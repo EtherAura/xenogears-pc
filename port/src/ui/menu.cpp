@@ -150,7 +150,7 @@ struct State {
     bool groupAtTop;       // the cursor went to a group (L2/R2): its block goes to the pane's top
     unsigned long openedAt; // st.frames when the menu last opened
     ImGuiID lastContentNav;  // the pane's cursor item last frame (scrollToBlock)
-    unsigned motionFrame = menuMotion::OPENING_FRAMES; // same pose for drawing, pointer and text input
+    double motionFrame = menuMotion::OPENING_FRAMES; // same pose for drawing, pointer and text input
     bool leaving;
     bool resetWanted, quitWanted; // a Reset or Quit chosen on the arc and confirmed: act on it once the menu closes
     bool resetAsk, quitAsk;       // their confirmation is open (##reset-ask, ##quit-ask)
@@ -2492,6 +2492,7 @@ static void closeCursor(void) {
 
 void run() {
     uint64_t motionStart = SDL_GetTicksNS();
+    const uint64_t periodNs = (uint64_t)(hwVSyncPeriod() * 1e9);
     const bool turns = !st.setup && !st.backlog && !st.ask;
     const bool cursorWasVisible = SDL_CursorVisible();
     if (!skin::native() && skin::init()) {
@@ -2555,7 +2556,7 @@ void run() {
             suspend(true); // nothing drawn meanwhile; the menu as it was after
             next = SDL_GetTicksNS();
         }
-        if (turns) st.motionFrame = menuMotion::frameAt(SDL_GetTicksNS() - motionStart, st.leaving);
+        if (turns) st.motionFrame = menuMotion::frameAt(SDL_GetTicksNS() - motionStart, periodNs, st.leaving);
         if (st.leaving && st.motionFrame == menuMotion::LEAVING_FRAMES) break;
         frame(presentWindow());
         if (!st.closing && !st.backlog && !st.ask && st.opened && st.section == EXTRAS && canOpenExtras()) {
@@ -2590,8 +2591,8 @@ void run() {
         hwPausedFrame();
         st.frames++;
         uint64_t now = SDL_GetTicksNS();
-        next += (uint64_t)(hwVSyncPeriod() * 1e9); // the menu redraws at the vblank rate
-        if (st.leaving) next = std::min(next, motionStart + menuMotion::LEAVING_NS);
+        next += periodNs;
+        if (st.leaving) next = std::min(next, motionStart + periodNs * menuMotion::LEAVING_FRAMES);
         if (next > now) {
             SDL_DelayNS(next - now);
         } else {

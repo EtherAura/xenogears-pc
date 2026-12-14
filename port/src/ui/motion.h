@@ -16,14 +16,11 @@ constexpr unsigned OPENING_FRAMES = 33;
 // 2524 when the main menu is back), not the whole turn to z 0xE00 (48).
 constexpr unsigned LEAVING_FRAMES = 22;
 
-// F1 uses the game's poses on a shorter clock. Sample once per redraw so
-// a missed refresh skips a pose instead of keeping the game paused longer.
-constexpr uint64_t OPENING_NS = 160000000;
-constexpr uint64_t LEAVING_NS = 100000000;
-constexpr unsigned frameAt(uint64_t elapsedNs, bool leaving) {
+// One pose per game vblank. Keep the fractional part for redraws between
+// poses, and catch up to elapsed time after a late frame.
+constexpr double frameAt(uint64_t elapsedNs, uint64_t periodNs, bool leaving) {
     const unsigned count = leaving ? LEAVING_FRAMES : OPENING_FRAMES;
-    const uint64_t duration = leaving ? LEAVING_NS : OPENING_NS;
-    return elapsedNs >= duration ? count : unsigned(elapsedNs * count / duration);
+    return elapsedNs >= periodNs * count ? count : double(elapsedNs) / periodNs;
 }
 
 struct View {
@@ -36,8 +33,8 @@ struct View {
 // center: the projection's centre, the game screen's (160, 112) (the menu's
 // SetGeomOffset(0xA0, 0x70), SetGeomScreen(0x200)); unit: window pixels per
 // game pixel; frame: from 0.
-View opening(ImVec2 center, float unit, unsigned frame);
-View leaving(ImVec2 center, float unit, unsigned frame);
+View opening(ImVec2 center, float unit, double frame);
+View leaving(ImVec2 center, float unit, double frame);
 View expanding(ImVec2 center, ImVec2 size, float unit, unsigned frame);
 // Clip text/sprite quads before projecting: a rectangular GPU scissor alone would
 // let text outside a scrolling pane spill across its tilted edges.
